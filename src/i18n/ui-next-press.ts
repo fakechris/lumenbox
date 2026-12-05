@@ -5,6 +5,10 @@
  */
 export const UI_NEXT_PRESS: Record<string, readonly [string, string]> = {
   "ui.next.inbox.go": ["去{place}处理", "Go to {place}"],
+  // Pressing an item under "Needs you" lands on its message (INV-2739): beside it, the way to its card, else to its work.
+  "ui.next.land.answer": ["在这里回应", "Answer it"],
+  "ui.next.land.open": ["打开这项工作", "Open the work"],
+  "ui.next.land.report": ["报告", "the report"],
   // Which agent answers a person's direct messages in a chat channel, and the press that makes it this one (INV-2221).
   "ui.next.member.makeHome": ["让它接手我的私聊", "Have it answer my direct messages"],
   "ui.next.member.isHome": ["你在聊天渠道里的私聊，不 @ 名字时由它接手。", "It answers your direct messages in a chat channel, when you name nobody."],

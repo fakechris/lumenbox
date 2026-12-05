@@ -410,6 +410,9 @@ test("a required skill's install and sign-in run only after the box's person agr
     assert.equal(setupRan().length, before, "nothing of the new lines ran");
     await say("agree hello-tool");
     assert.equal(setup.forBox("b1")[0]!.state, "agreed");
+    // Installed already: only the sign-in is owed for the new lines, and it is said in a person's turn.
+    assert.match(await index(), /the person agreed; then offer the Hello sign-in/);
+    personTurn();
 
     // Every yes and no is on the ledger with who, which box, which version and digest; and a restarted host reads it.
     const ledger = readFileSync(join(home, ORG_SKILL_SETUP_LEDGER), "utf8").trim().split("\n").map(line => JSON.parse(line) as Record<string, unknown>).filter(line => line.kind === "consent");
@@ -432,6 +435,14 @@ test("a required skill's install and sign-in run only after the box's person agr
     const declared = parseSkillFile(helloSkill()["SKILL.md"]!).meta;
     for (const check of [declared.installed, declared.signed_in]) assert.equal((await box.exec(setupLine(String(check), place, "hello-tool"))).exit_code, 0, `${String(check)} after the rebuild`);
     assert.equal(execSync(setupLine("sh scripts/hello whoami", place, "hello-tool").replaceAll(DOCKER_WORK, dir), { env, shell: "/bin/sh" }).toString(), "signed in\n");
+    assert.doesNotMatch(await index(), /install it with/);
+    // A rebuild that loses the tool (INV-2744): the box connects again and is synced; its checks run though the agent was told before, and it is told again, once.
+    rmSync(join(dir, ".lumenbox", "tools", "bin", "hello"));
+    box = counted(diskBox(dir, { up: true }, env));
+    await again.sync.syncDue();
+    assert.match(await index(), /the person agreed; install it with `[^`]*sh scripts\/install\.sh --again`/);
+    personTurn();
+    assert.doesNotMatch(await index(), /install it with/, "said once for this failure");
 
     // Engines read the box's own skills directory: the organisation's skill is linked into it, and listed once by the host.
     const link = join(dir, "skills", "hello-tool");

@@ -35,11 +35,21 @@
  *   nothing of it runs until then. Once a turn a person opened has carried that, it is not asked
  *   again for those lines: the person can come back to it in their settings. A no is remembered.
  * - **Knowing what is owed, after a yes.** After a box is synced, and right after a yes, each
- *   agreed skill's check lines are run there (`check`). Never before a yes, never for other lines.
- * - **Telling the agent, once.** What is owed rides in the skills index of that box's agents
- *   (`due`) until a turn a person opened has carried it; then it is written down and not said again.
- *   The skill is still listed, and its SKILL.md still says how to sign in. An install is run by the
- *   agent; a sign-in is offered, and the password is the person's (docs/15).
+ *   agreed skill's check lines are run there (`check`) — every time, whether or not the agent was
+ *   told before. Never before a yes, never for other lines.
+ * - **Telling the agent, once per failure** (INV-2744). A box is rebuilt over the same id and
+ *   volumes, and a tool that was installed can be gone. So what is said is kept per *failure
+ *   episode*: one opens when a skill's check (installed, or signed in) fails after it passed, or
+ *   fails at the first check of those lines in this box; it is over when every check passes. What
+ *   is owed rides in the skills index of the box's agents (`due`) until a turn a person opened has
+ *   carried it; then that episode is written down as told and not said again. While a told episode
+ *   is still failing, every turn that ends in the box looks again, so the agent's install is seen to
+ *   pass before a rebuild takes it away. A check that passes
+ *   again is written down too (a `passed` line), so its next failure is said again, once — after a
+ *   restart as well. A box that cannot be reached answers nothing: no episode opens or closes.
+ *   A `told` line written before episodes existed reads as a closed one. The skill is still listed,
+ *   and its SKILL.md still says how to sign in. An install is run by the agent; a sign-in is
+ *   offered, and the password is the person's (docs/15).
  */
 
 import { createHash } from "node:crypto";
@@ -142,9 +152,24 @@ export interface OrgSkillSetupDeps {
 
 interface Owed { install: boolean; signIn: boolean }
 
-/** One line of the ledger. `told` (also a line with no `kind`, as written before consents existed), `asked`, `consent`. */
+type CheckName = keyof Owed;
+
+/**
+ * A run of failed checks of one skill's lines in one box: numbered from 1, said to the agent at
+ * most once. `failing` is which of its checks fail now; empty, the episode is over.
+ */
+interface Episode { number: number; failing: CheckName[]; told: boolean }
+
+/**
+ * One line of the ledger. `told` (also a line with no `kind`, as written before consents existed),
+ * `asked`, `consent`, `passed`. `told` names its failure episode and the checks that failed;
+ * `passed`, the checks of that episode that pass now. A `told` without an episode was written
+ * before episodes existed and reads as one already over.
+ */
 interface SetupLine {
-  kind?: "told" | "asked" | "consent";
+  kind?: "told" | "asked" | "consent" | "passed";
+  episode?: number;
+  checks?: CheckName[];
   at: string;
   box: string;
   slug: string;
@@ -172,15 +197,18 @@ const ANSWER = /^\s*(agree|yes|同意|decline|no|拒绝|不同意)\s+([a-z0-9][a
 export class OrgSkillSetup {
   /** box → slug → what its checks said was not done. Absent: not checked, so nothing is claimed. */
   private readonly owed = new Map<string, Map<string, Owed>>();
-  /** `box/slug/digest` of what has been said, and of what has been asked, in a turn a person opened. */
-  private readonly told = new Set<string>();
+  /** `box/slug/digest` → its latest failure episode: its number, whether its checks still fail, whether a turn a person opened carried it. */
+  private readonly episodes = new Map<string, Episode>();
+  /** `box/slug/digest` of what has been asked in a turn a person opened. */
   private readonly asked = new Set<string>();
   /** `box/slug` → the last yes or no, with the digest it was for. */
   private readonly answers = new Map<string, SetupLine>();
-  /** box → what the index carried since the last turn ended there: `asked` or `told`, by slug and digest. */
-  private readonly carried = new Map<string, Map<string, { kind: "asked" | "told"; digest: string }>>();
+  /** box → what the index carried since the last turn ended there: `asked` or `told` (with its episode), by slug and digest. */
+  private readonly carried = new Map<string, Map<string, { kind: "asked" | "told"; digest: string; episode?: number }>>();
   /** box → the required skills last checked there, so an answer knows the lines it agrees to. */
   private readonly declared = new Map<string, readonly DeclaredSetup[]>();
+  /** box → the look after a turn that is running there (`lookAgain`). */
+  private readonly looking = new Map<string, Promise<void>>();
   private readonly lines: SetupLine[] = [];
 
   constructor(private readonly path: string | undefined, private readonly deps: OrgSkillSetupDeps) {
@@ -198,7 +226,40 @@ export class OrgSkillSetup {
     const key = `${line.box}/${line.slug}/${line.digest ?? ""}`;
     if (line.kind === "consent") this.answers.set(`${line.box}/${line.slug}`, line);
     else if (line.kind === "asked") this.asked.add(key);
-    else this.told.add(key);
+    else if (line.kind === "passed") {
+      const episode = this.episodes.get(key);
+      if (episode !== undefined && episode.number === line.episode) episode.failing = episode.failing.filter(check => !(line.checks ?? []).includes(check));
+    } else {
+      // A told line: its episode, failing until a passed line says otherwise; with none (written before episodes), one already over.
+      const episode = typeof line.episode === "number" ? line.episode : 0;
+      const failing = episode === 0 ? [] : line.checks ?? ["install", "signIn"];
+      this.episodes.set(key, { number: Math.max(episode, this.episodes.get(key)?.number ?? 0), failing, told: true });
+    }
+  }
+
+  /**
+   * What one check of an agreed skill found. A check failing that passed at the last look (or was
+   * never looked at in this episode) opens a new episode; a check passing that failed leaves it,
+   * and when none fails the episode is over.
+   */
+  private checked(key: string, failing: CheckName[], line: Pick<SetupLine, "box" | "slug" | "digest">): void {
+    const episode = this.episodes.get(key);
+    if (failing.some(check => !(episode?.failing ?? []).includes(check))) {
+      this.episodes.set(key, { number: (episode?.number ?? 0) + 1, failing, told: false });
+      return;
+    }
+    if (episode === undefined) return;
+    const passed = episode.failing.filter(check => !failing.includes(check));
+    if (passed.length === 0) return;
+    episode.failing = failing;
+    // Only a told episode is on the ledger, so only its checks that now pass are written: an untold one is simply forgotten.
+    if (episode.told) this.write({ kind: "passed", at: this.stamp(), ...line, episode: episode.number, checks: passed });
+  }
+
+  /** The open failure episode of these lines in this box that no turn a person opened has carried yet. */
+  private untold(key: string): Episode | undefined {
+    const episode = this.episodes.get(key);
+    return episode !== undefined && episode.failing.length > 0 && !episode.told ? episode : undefined;
   }
 
   private write(line: SetupLine): void {
@@ -273,7 +334,11 @@ export class OrgSkillSetup {
     }
   }
 
-  /** Runs the check lines of each required skill the box's person agreed to and has not been told of. Never anything else. Never throws. */
+  /**
+   * Runs the check lines of each required skill the box's person agreed to, told or not: a tool
+   * that was there can be gone after a rebuild. Never anything else. Never throws. A check the box
+   * did not answer counts for nothing.
+   */
   async check(boxId: string, skills: readonly DeclaredSetup[]): Promise<void> {
     this.declared.set(boxId, skills);
     const client = this.deps.client(boxId);
@@ -284,10 +349,11 @@ export class OrgSkillSetup {
       for (const { slug, setup } of skills) {
         if (setup === undefined) continue;
         const digest = linesDigest(setup);
-        if (this.consent(boxId, slug, digest) !== "agreed" || this.told.has(`${boxId}/${slug}/${digest}`)) continue;
+        if (this.consent(boxId, slug, digest) !== "agreed") continue;
         const installed = setup.install === undefined ? true : await done(setup.install.check, slug);
         const signedIn = setup.signIn === undefined ? true : await done(setup.signIn.check, slug);
         if (installed === undefined || signedIn === undefined) continue;
+        this.checked(`${boxId}/${slug}/${digest}`, [...(installed ? [] : ["install" as const]), ...(signedIn ? [] : ["signIn" as const])], { box: boxId, slug, digest });
         if (!installed || !signedIn) owed.set(slug, { install: !installed, signIn: !signedIn });
       }
     }
@@ -300,8 +366,8 @@ export class OrgSkillSetup {
     const digest = linesDigest(skill.setup);
     const state = this.consent(boxId, skill.slug, digest);
     const place = this.deps.place(boxId);
-    const carry = (kind: "asked" | "told") => {
-      this.carried.set(boxId, (this.carried.get(boxId) ?? new Map()).set(skill.slug, { kind, digest }));
+    const carry = (kind: "asked" | "told", episode?: number) => {
+      this.carried.set(boxId, (this.carried.get(boxId) ?? new Map()).set(skill.slug, { kind, digest, ...(episode !== undefined ? { episode } : {}) }));
     };
     if (state === "declined") return undefined;
     if (state === "waiting") {
@@ -317,7 +383,8 @@ export class OrgSkillSetup {
         `Ask once; they answer by writing \`agree ${skill.slug}\` or \`decline ${skill.slug}\`, or in Settings → Mine. Do not run these lines, or any its SKILL.md names, before they agree.`;
     }
     const owed = this.owed.get(boxId)?.get(skill.slug);
-    if (owed === undefined || this.told.has(`${boxId}/${skill.slug}/${digest}`)) return undefined;
+    const episode = this.untold(`${boxId}/${skill.slug}/${digest}`);
+    if (owed === undefined || episode === undefined) return undefined;
     const parts: string[] = [];
     if (owed.install && skill.setup.install !== undefined) {
       parts.push(`install it with \`${setupLine(skill.setup.install.run, place, skill.slug)}\` (done when \`${skill.setup.install.check}\` exits 0 there)`);
@@ -326,28 +393,52 @@ export class OrgSkillSetup {
       parts.push(`then offer the ${skill.setup.signIn.name} sign-in: \`${setupLine(skill.setup.signIn.start, place, skill.slug)}\` starts it (done when \`${skill.setup.signIn.check}\` exits 0 there)`);
     }
     if (parts.length === 0) return undefined;
-    carry("told");
+    carry("told", episode.number);
     return `the person agreed; ${parts.join("; ")}.`;
   }
 
   /**
    * A turn ended. When a person opened it and the index of its box carried a question or what is
-   * owed, that has now been said: written down, and not said again for those lines.
+   * owed, that has now been said: written down, and not said again for those lines (what is owed:
+   * not again in that failure episode). Then, while something told in that box is still owed, its
+   * checks are run again (`lookAgain`). Resolves when that look is done; never rejects.
    */
-  noteTurn(event: { type: string; agentId?: string; conversation?: string }): void {
-    if (event.type !== "turn_finished" || event.agentId === undefined) return;
+  noteTurn(event: { type: string; agentId?: string; conversation?: string }): Promise<void> {
+    if (event.type !== "turn_finished" || event.agentId === undefined) return Promise.resolve();
     const boxId = this.deps.boxOf(event.agentId);
-    const carried = boxId === undefined ? undefined : this.carried.get(boxId);
-    if (boxId === undefined || carried === undefined || carried.size === 0 || !this.deps.personOpened(event.agentId, event.conversation)) return;
+    if (boxId === undefined) return Promise.resolve();
+    this.noteCarried(boxId, event.agentId, event.conversation);
+    return this.lookAgain(boxId);
+  }
+
+  /**
+   * The agent was told and may have done it: without a look, a pass is never seen, and a rebuild
+   * that takes the tool away reads as the same failure, so it is never said again. Only while an
+   * episode told in this box is still failing, and one look at a time.
+   */
+  private lookAgain(boxId: string): Promise<void> {
+    const running = this.looking.get(boxId);
+    if (running !== undefined) return running;
+    const open = [...this.episodes].some(([key, episode]) => key.startsWith(`${boxId}/`) && episode.told && episode.failing.length > 0);
+    if (!open) return Promise.resolve();
+    const look = this.check(boxId, this.declared.get(boxId) ?? []).finally(() => this.looking.delete(boxId));
+    this.looking.set(boxId, look);
+    return look;
+  }
+
+  private noteCarried(boxId: string, agentId: string, conversation: string | undefined): void {
+    const carried = this.carried.get(boxId);
+    if (carried === undefined || carried.size === 0 || !this.deps.personOpened(agentId, conversation)) return;
     this.carried.delete(boxId);
-    for (const [slug, { kind, digest }] of carried) {
+    for (const [slug, { kind, digest, episode }] of carried) {
       const key = `${boxId}/${slug}/${digest}`;
-      if ((kind === "asked" ? this.asked : this.told).has(key)) continue;
+      if (kind === "asked" ? this.asked.has(key) : this.untold(key)?.number !== episode) continue;
       // A question carried after a yes arrived in the same turn is moot: only what is still waiting is marked asked.
       if (kind === "asked" && this.consent(boxId, slug, digest) !== "waiting") continue;
-      this.write({ kind, at: this.stamp(), box: boxId, slug, digest, agent: event.agentId });
+      const checks = kind === "told" ? { episode, checks: this.untold(key)!.failing } : {};
+      this.write({ kind, at: this.stamp(), box: boxId, slug, digest, ...checks, agent: agentId });
       if (kind === "told") this.owed.get(boxId)?.delete(slug);
-      this.deps.log(`organisation skills: ${event.agentId} ${kind === "asked" ? "asked for agreement to" : "was told what is owed of"} ${slug} in ${boxId}`);
+      this.deps.log(`organisation skills: ${agentId} ${kind === "asked" ? "asked for agreement to" : "was told what is owed of"} ${slug} in ${boxId}`);
     }
   }
 }
