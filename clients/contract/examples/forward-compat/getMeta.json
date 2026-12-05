@@ -1,9 +1,9 @@
 {
-  "api": "1.16",
+  "api": "1.17",
   "server": "0.4.22",
   "build": {
     "version": "0.4.22",
-    "commit": "91f89111",
+    "commit": "00021379",
     "fieldAddedLater": {
       "note": "A field this version of the document does not have."
     }
@@ -41,6 +41,10 @@
     "listEventLedger",
     "getLedgerEvent",
     "listRoutineRuns",
+    "listConversationForks",
+    "listWorkForks",
+    "getFork",
+    "cancelFork",
     "decideApproval",
     "answerInboxItem",
     "decideWork",

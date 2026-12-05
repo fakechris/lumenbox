@@ -1,0 +1,38 @@
+{
+  "id": "pw-figures",
+  "conversationId": "c_VCqSJep_lJevgYJGkuJu2Rbj2V1DnCkVbFMyci840rgdSsfYzhDH5yqY2P-VcJNDb2OzaIlJ",
+  "parentConversationId": "c_OaOivsdjz07d7TPh2T11E6wrYVtYVD88BRe1vIYge6YPlHZiHkzOom5",
+  "agentId": "00000000-0000-4000-8000-000000000030",
+  "agentName": "Writer",
+  "title": "Last month's subscribers",
+  "brief": "count last month's new subscribers",
+  "status": "done",
+  "workId": "t1",
+  "handover": {
+    "forwardedRequest": "How many people subscribed last month?",
+    "scope": "Read the mailing list's export",
+    "doNotTouch": [
+      "the list itself"
+    ],
+    "doneWhen": "The month's total is known"
+  },
+  "mode": "explore",
+  "model": "model-a",
+  "startedAt": "2026-11-28T09:30:00Z",
+  "updatedAt": "2026-11-28T09:35:00Z",
+  "steps": [
+    {
+      "event": "spawned",
+      "at": "2026-11-28T09:30:00Z"
+    },
+    {
+      "event": "started",
+      "at": "2026-11-28T09:31:00Z"
+    },
+    {
+      "event": "reported",
+      "at": "2026-11-28T09:35:00Z",
+      "status": "done"
+    }
+  ]
+}

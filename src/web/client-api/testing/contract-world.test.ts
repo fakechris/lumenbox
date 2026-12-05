@@ -137,6 +137,7 @@ export async function server(t: TestContext, options: { door?: boolean; urgent?:
   const question = new QuestionWatch(join(home, "questions.jsonl")).ask({ agentId: writer.id, agentName: "Writer", conversation: "main", question: "Which cover, the red or the blue?", asker: "dee", ttlMs: 3_600_000 }).question;
   const questionId = question.id;
   const ledgers = await seedLedgers(home, { writer: writer.id, patBot: patBot.id }, options.urgent === true);
+  const forks = await seedForks(home, { writer: writer.id, patBot: patBot.id, t1: t1.id });
   // One token whose time is over, minted before the server reads the store.
   const expired = new McpTokenStore(join(home, "mcp-tokens.json")).mintClient({ kind: "personal", principalId: "dee", label: "old", scopes: SCOPE_NAMES, expiresAt: new Date(Date.now() - 60_000), by: "test" }).token;
   // And a device signed in 31 days ago and never used since: its refresh token's time is over.
@@ -188,7 +189,7 @@ export async function server(t: TestContext, options: { door?: boolean; urgent?:
   const main = conversationIdOf(writer.id, "main");
   /** What `{id}` names when a call does not say: an agent the caller reaches, its conversation, its deliverable, or work they may read. */
   const defaultId = (path: string) => (path.startsWith("/agents") || path.startsWith("/desktops") ? writer.id : path.startsWith("/conversations") ? main : path.startsWith("/deliverables") ? ids.deliverable
-    : path.startsWith("/event-ledger") ? ledgers.accepted : path.startsWith("/routines") ? "digest" : t1.id);
+    : path.startsWith("/event-ledger") ? ledgers.accepted : path.startsWith("/routines") ? "digest" : path.startsWith("/forks") ? forks.done : t1.id);
   /** Until no turn runs and nothing is written in the Writer's conversations: a read then answers the same twice. */
   const quiet = async (token: string) => {
     let last = "";
@@ -266,7 +267,7 @@ export async function server(t: TestContext, options: { door?: boolean; urgent?:
     assert.ok(line !== undefined, `an inbox change for ${itemId}: ${JSON.stringify(changes.items.filter(item => item.type === "inbox"))}`);
     return line.seq;
   };
-  return { base, home, logs, gateway, expired, staleRefresh, reused, questionId, ledgers, keyedPhone, inboxSeq, roster, mint, fresh, call, op, operator, Principals, ids, restart, url: () => base, session, doorCode, phone, pairingCode, main, quiet, upload, model, sandbox };
+  return { base, home, logs, gateway, expired, staleRefresh, reused, questionId, ledgers, forks, keyedPhone, inboxSeq, roster, mint, fresh, call, op, operator, Principals, ids, restart, url: () => base, session, doorCode, phone, pairingCode, main, quiet, upload, model, sandbox };
 }
 
 /**
@@ -316,6 +317,33 @@ async function seedLedgers(home: string, agents: { writer: string; patBot: strin
   return { accepted, answered, refused, pat };
 }
 
+/**
+ * The Writer's background runs from its own conversation, as the fork ledger's history keeps them (INV-2710), before the server reads
+ * it: one sent for the plan that reported done, one for the plan waiting on the outside approval `ap-reach` it asked for, one stopped
+ * already, one still running with no turn the host can stop (no sandbox job, no live turn), and PatBot's, nobody else's to read.
+ */
+async function seedForks(home: string, agents: { writer: string; patBot: string; t1: string }) {
+  const { ForkEvents } = await import("../../../host/fork-events.ts");
+  const forks = new ForkEvents(join(home, "fork-events.jsonl"));
+  const at = (minutesAgo: number) => new Date(Date.now() - minutesAgo * 60_000);
+  const sent = (id: string, child: string, minutesAgo: number, more: Partial<Parameters<typeof forks.spawned>[0]> = {}, agentId = agents.writer) =>
+    forks.spawned({ id, agentId, parent: "main", child, brief: `look into ${child}`, ...more }, at(minutesAgo));
+  sent("pw-figures", "fork/main-figures", 30, {
+    title: "Last month's subscribers", brief: "count last month's new subscribers", taskId: agents.t1, mode: "explore", scope: "Read the mailing list's export",
+    doNotTouch: ["the list itself"], doneWhen: "The month's total is known", forwardedRequest: "How many people subscribed last month?",
+  });
+  forks.started(agents.writer, "fork/main-figures", at(29), "model-a");
+  forks.reported("pw-figures", "done", undefined, at(25));
+  sent("pw-post", "fork/main-post", 20, { title: "Post the issue", taskId: agents.t1, mode: "execute" });
+  forks.started(agents.writer, "fork/main-post", at(19));
+  forks.waiting(agents.writer, "fork/main-post", "post the issue to the newsletter list", "ap-reach", at(18));
+  sent("pw-stopped", "fork/main-stopped", 15);
+  forks.cancelled("pw-stopped", "not needed any more", at(14));
+  sent("pw-loose", "fork/main-loose", 10);
+  sent("pw-pat", "fork/main-pat", 5, {}, agents.patBot);
+  return { done: "pw-figures", waiting: "pw-post", stopped: "pw-stopped", loose: "pw-loose", pat: "pw-pat", conversation: conversationIdOf(agents.writer, "fork/main-figures") };
+}
+
 /** A body each operation that takes one accepts as well-formed (what it then finds in it is another matter). */
 export const VERIFIER = "v".repeat(43);
 /** The app's own address every sign-in in these tests starts with, and so must finish with (RFC 6749 §4.1.3). */
@@ -335,6 +363,7 @@ export const WELL_FORMED: Record<string, Record<string, unknown>> = {
   issueDesktopTicket: { mode: "view" },
   desktopClipboard: { text: "Text from the phone", paste: true },
   setDevicePush: { pushToken: `LumenPushToken[${"A".repeat(22)}]`, connId: "conn_contract" },
+  cancelFork: { reason: "no longer needed" },
 };
 /** An image's first bytes: what `/uploads` checks an image by. */
 export const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(32, 1)]);
@@ -379,6 +408,8 @@ export const SUCCEED: Record<string, (box: Box, token: string) => Promise<Respon
   setDevicePush: async box => box.call(box.op("setDevicePush"), { token: (await box.phone()).tokens.accessToken, body: { ...WELL_FORMED.setDevicePush, level: "needs-you-and-completions", quietFrom: "22:00", quietUntil: "07:00", timeZone: "Asia/Shanghai" } }),
   clearDevicePush: async box => box.call(box.op("clearDevicePush"), { token: (await box.phone()).tokens.accessToken }),
   testDevicePush: async box => box.call(box.op("testDevicePush"), { token: await wokenPhone(box) }),
+  // A run stopped already: the stop answers the same, and stops nothing twice (a live run's stop: forks.test.ts).
+  cancelFork: (box, token) => box.call(box.op("cancelFork"), { token, id: box.forks.stopped, body: WELL_FORMED.cancelFork }),
 };
 
 /** A phone signed in for Dee that asked to be woken: its access token. */

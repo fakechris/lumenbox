@@ -18,6 +18,7 @@
 import { createHash } from "node:crypto";
 import type { ServerResponse } from "node:http";
 import { activityPhrases } from "../../host/activity-phrase.ts";
+import { isForkChild } from "../../host/pending-work.ts";
 import { actionText } from "../../host/show-ui-catalog.ts";
 import { type Call, Refused, refuse, stream } from "./frame.ts";
 import { acceptUpload, attachedUploads, withAttachments } from "../conversation-uploads.ts";
@@ -29,9 +30,10 @@ import { sightOf } from "./visibility.ts";
 /** Who did it, as the gate records it (inbox.ts): the person, and the device or token. */
 const deciderOf = (call: Call): string => `user:${call.caller!.person.id} ${call.caller!.credential.kind === "device" ? "device" : "token"}:${call.caller!.credential.id}`;
 
-/** A conversation the caller may write in: a driver's. (A fork's is never a v1 conversation: the page shows it under its parent.) */
+/** A conversation the caller may write in: a driver's, and never a fork's, which only the turn that started it steers (INV-2710). */
 function writable(call: Call, id: string) {
   const found = conversationFor(call, id);
+  if (isForkChild(found.conversation)) return refuse("fork-read-only");
   if (call.caller!.person.role === "viewer") return refuse("api-role-needed");
   return found;
 }
@@ -68,7 +70,8 @@ async function sendThrough(call: Call, found: { id: string; agent: { id: string 
   const sent = await call.deps.chat.send({ agentId: found.agent.id, text, conversation: found.conversation, userId: call.caller!.person.id, messageId, ...(surfaceAction !== undefined ? { surfaceAction } : {}) });
   if ("failed" in sent) throw new Error(`a message was not admitted: ${sent.failed}`);
   if ("refused" in sent) {
-    if (sent.refused === "agent-unknown" || sent.refused === "fork-read-only") return refuse("api-not-found");
+    if (sent.refused === "agent-unknown") return refuse("api-not-found");
+    if (sent.refused === "fork-read-only") return refuse("fork-read-only");
     if (sent.refused === "text-required") return refuse("api-param-invalid", { name: "text", why: "words" });
     return refuse(sent.refused as ApiErrorCode, sent.vars ?? {});
   }

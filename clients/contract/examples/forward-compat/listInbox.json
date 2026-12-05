@@ -15,7 +15,7 @@
         "added-later"
       ],
       "stepUpRequired": true,
-      "agentId": "00000000-0000-4000-8000-00000000002f",
+      "agentId": "00000000-0000-4000-8000-000000000030",
       "draft": {
         "kind": "added-later",
         "target": "the newsletter list",
@@ -43,7 +43,8 @@
         "added-later"
       ],
       "stepUpRequired": true,
-      "agentId": "00000000-0000-4000-8000-00000000002f",
+      "agentId": "00000000-0000-4000-8000-000000000030",
+      "forkId": "pw-post",
       "approval": {
         "id": "ap-reach",
         "description": "post the issue to the newsletter list",
@@ -76,7 +77,7 @@
         "added-later"
       ],
       "stepUpRequired": false,
-      "agentId": "00000000-0000-4000-8000-00000000002f",
+      "agentId": "00000000-0000-4000-8000-000000000030",
       "approval": {
         "id": "ap-self",
         "description": "rename draft.md to issue.md",
@@ -102,13 +103,13 @@
       "ifIgnored": "With no answer by 2026-11-28 11:00Z, Writer decides and says which way.",
       "deadline": "2026-11-28T11:00:00Z",
       "agentName": "Writer",
-      "id": "question:vXs6A2gnZj",
+      "id": "question:qmxaydrvq1",
       "actions": [
         "added-later"
       ],
       "stepUpRequired": false,
-      "agentId": "00000000-0000-4000-8000-00000000002f",
-      "conversationId": "c_yUdeGmEMq4wbbO1Cjvsb-oKwuXAa2Dr_k3tgyxAnc7EKHdw7BArvKAl",
+      "agentId": "00000000-0000-4000-8000-000000000030",
+      "conversationId": "c_OaOivsdjz07d7TPh2T11E6wrYVtYVD88BRe1vIYge6YPlHZiHkzOom5",
       "question": {
         "conversation": "main",
         "fieldAddedLater": {

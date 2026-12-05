@@ -25,6 +25,9 @@ import com.lumenopen.lumenbox.generated.models.PushDispatch
 import com.lumenopen.lumenbox.generated.models.DeviceSignIn
 import com.lumenopen.lumenbox.generated.models.DeviceTokens
 import com.lumenopen.lumenbox.generated.models.EventPage
+import com.lumenopen.lumenbox.generated.models.Fork
+import com.lumenopen.lumenbox.generated.models.ForkCancelled
+import com.lumenopen.lumenbox.generated.models.ForkList
 import com.lumenopen.lumenbox.generated.models.InboxPage
 import com.lumenopen.lumenbox.generated.models.LedgerEvent
 import com.lumenopen.lumenbox.generated.models.Me
@@ -79,6 +82,9 @@ class ForwardCompatibilityTest {
         "DeviceSignIn" to DeviceSignIn.serializer(),
         "DeviceTokens" to DeviceTokens.serializer(),
         "EventPage" to EventPage.serializer(),
+        "Fork" to Fork.serializer(),
+        "ForkCancelled" to ForkCancelled.serializer(),
+        "ForkList" to ForkList.serializer(),
         "InboxPage" to InboxPage.serializer(),
         "LedgerEvent" to LedgerEvent.serializer(),
         "Me" to Me.serializer(),
