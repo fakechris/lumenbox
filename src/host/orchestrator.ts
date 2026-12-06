@@ -680,12 +680,12 @@ export class Orchestrator {
     hooked: async () => (await this.skillsEverywhere()).flatMap(({ boxId, skills }) => routinesOf(boxId, skills).hooked),
     listeners: async () => (await this.skillsEverywhere()).flatMap(({ boxId, skills }) => routinesOf(boxId, skills).listening),
     // A routine reached the end its file declares (routine-end.ts, INV-2654).
-    ended: ended => noteRoutineEnded(this.exceptions, ended),
+    ended: ended => noteRoutineEnded(this.exceptions, { ...ended, slug: this.scheduler.keyOf(ended) }), // its list entry under the routine's key, so a Retry reaches its box (INV-2784)
     taskOver: id => closedAs(this.tasks?.get(id)),
-    observed: (slug, would) => this.policy.notifyObserved(slug, would), finished: (skill, agent, result, reason) => noteRoutineEnd(this.exceptions, skill.slug, agent, result, reason), // The observe-mode audit row (INV-1458); every run's end on the exception list (INV-1741).
+    observed: (slug, would) => this.policy.notifyObserved(slug, would), finished: (skill, agent, result, reason) => noteRoutineEnd(this.exceptions, this.scheduler.keyOf(skill), agent, result, reason), // The observe-mode audit row (INV-1458); every run's end on the exception list (INV-1741).
     busy: (skill, agent) => routineBusy(this.bus, this.registry, id => this.tasks?.get(id)?.title)(skill, agent) ?? this.borrowed.unavailable(skill, agent),
     lostDesktop: (skill, agent, before) => desktopLostNote({ exceptions: this.exceptions, hasDesktop: name => desktopIndexOn(this.registry.boxOf(this.registry.resolve(name).id), () => 1) !== undefined })(skill, agent, before),
-    stalled: (stall, over) => noteRoutineStall(this.exceptions, stall, id => this.registry.tryGet(id)?.profile.name ?? id, over),
+    stalled: (stall, over) => noteRoutineStall(this.exceptions, { ...stall, slug: this.scheduler.keyOf(stall) }, id => this.registry.tryGet(id)?.profile.name ?? id, over),
     priorCommitments: slug => priorCommitmentsPrompt(this.commitments.lastFor(slug), this.tasks?.list() ?? []),
     // One run, in the routine's own conversation, and what it said to whoever it reports to (routine-run.ts, INV-2641).
     run: (agent, prompt, deliver, slug, toolScope, deliverWhen, identity, origin, urgency) => runRoutine(this.routineHost(), { agent, prompt, deliver, slug, toolScope, deliverWhen, identity, origin, urgency }),
@@ -880,7 +880,8 @@ export class Orchestrator {
         ? new SkillProvenance(null)
         : (options.skillProvenance ??
           new SkillProvenance(join(agentboxHome(), "skill-provenance.jsonl")));
-    this.skillProvenance.routineBorn = slug => this.scheduler.created(slug); // a routine's count of runs starts where it was made (INV-2689)
+    // A routine's count of runs starts where it was made (INV-2689), in the box of the agent that wrote it (INV-2784).
+    this.skillProvenance.routineBorn = (slug, agent) => this.scheduler.created(slug, this.registry.tryGet(agent) === undefined ? undefined : this.registry.boxOf(agent).id);
     this.hooks =
       options.hooks === null
         ? undefined

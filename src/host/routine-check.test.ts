@@ -254,7 +254,7 @@ test("only a timed window waits on the check: an urgent call, a run by hand and 
   const w = world({ answers: [...TRIED], hooked: [urgent], routine: { end: { maxRuns: 5 } } });
   await w.scheduler.checks.try("orders");
   const asked = w.asked.length;
-  assert.deepEqual(await w.scheduler.fireWebhook("orders", "the payment provider is down"), { ok: true });
+  assert.deepEqual(await w.scheduler.fireWebhook({ slug: "orders" }, "the payment provider is down"), { ok: true });
   await settle();
   assert.deepEqual(await w.scheduler.runNow("orders"), { ok: true });
   await settle(); await settle();

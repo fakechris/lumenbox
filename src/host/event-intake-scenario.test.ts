@@ -312,7 +312,7 @@ test("an urgent call while a routine is mid-run: the run makes way within one ro
       await until(() => personAtWork, "a person is being answered");
       const before = world.sent.length;
 
-      const fired = await host.scheduler.fireWebhook("disk-alert", "db-1 disk at 97%", "monitor");
+      const fired = await host.scheduler.fireWebhook({ slug: "disk-alert" }, "db-1 disk at 97%", "monitor");
       assert.deepEqual(fired, { ok: true });
       await until(() => alertAtWork, "the urgent run started beside everything else");
 
@@ -396,7 +396,7 @@ test("urgent alerts while the agent is paused at its spend line: each is on the 
       for (let n = 0; n < PUSHES_PER_DAY; n++) world.pushBudget.admit({ agentId: frontId, chatKey: GROUP, text: "report" });
       writePause(registry.dirFor(frontId), { by: "LumenBox (spend limit)", at: new Date().toISOString(), reason: "reached its daily spend line" });
 
-      const calls = [await host.scheduler.fireWebhook("disk-alert", "db-1 disk at 97%", "monitor"), await host.scheduler.fireWebhook("disk-alert", "db-1 disk at 98%", "monitor")];
+      const calls = [await host.scheduler.fireWebhook({ slug: "disk-alert" }, "db-1 disk at 97%", "monitor"), await host.scheduler.fireWebhook({ slug: "disk-alert" }, "db-1 disk at 98%", "monitor")];
       for (const call of calls) {
         assert.deepEqual([call.ok, "recorded" in call && call.recorded], [false, true], "a conflict still, and one that says the call is on the record");
         assert.match(!call.ok ? call.reason : "", /^Disk alert did not run: its agent is paused; send it again later\. This call was recorded and nothing ran; it is not run later\.$/);
@@ -422,7 +422,7 @@ test("urgent alerts while the agent is paused at its spend line: each is on the 
       assert.equal(listed().length, 1, "the entry stays until a person dismisses it");
 
       // The next alert runs, and its run is told — in the host's words, once — how many it missed and why.
-      assert.deepEqual(await host.scheduler.fireWebhook("disk-alert", "db-1 disk at 61%", "monitor"), { ok: true });
+      assert.deepEqual(await host.scheduler.fireWebhook({ slug: "disk-alert" }, "db-1 disk at 61%", "monitor"), { ok: true });
       await world.settled();
       await bus.idle();
       const runFor = (body: string) => alertRuns.find(opened => opened.includes(body)) ?? "";
@@ -431,7 +431,7 @@ test("urgent alerts while the agent is paused at its spend line: each is on the 
       assert.match(runFor("61%"), /none was run then and none is replayed now/);
       assert.doesNotMatch(runFor("61%"), /9[78]%/, "what the missed calls said is not in the run's prompt");
       assert.match(inGroup().at(-1)!.text, /db-1 is at 61% now/);
-      assert.deepEqual(await host.scheduler.fireWebhook("disk-alert", "db-1 disk at 60%", "monitor"), { ok: true });
+      assert.deepEqual(await host.scheduler.fireWebhook({ slug: "disk-alert" }, "db-1 disk at 60%", "monitor"), { ok: true });
       await world.settled();
       await bus.idle();
       assert.match(runFor("60%"), /db-1 disk at 60%/);
