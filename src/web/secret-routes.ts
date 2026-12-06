@@ -88,6 +88,8 @@ export interface SecretRouteContext {
   by: string;
   notPending(id: string): unknown;
   valueRequired(): unknown;
+  /** Called for each answered secret so conversational Custom connectors auto-register (INV-2777). */
+  onSecretSaved?(saved: { secretId: string; description?: string; agentId?: string }): void;
 }
 
 const scopeOf = (raw: unknown): SecretUse | undefined => (raw === "sandbox" || raw === "host" ? raw : undefined);
@@ -138,8 +140,18 @@ export async function secretRequestRoute(deps: SecretAnswerDeps, context: Secret
       return { act: "vault.answer", subject: answer.id, ...(row !== undefined ? { after: `agent:${row.agentId} · ${where === "sandbox" ? "this computer and its sandbox" : "this computer"}` } : {}) };
     });
   if (acts.length > 0 && context.actRefused(...acts)) return true;
+  const savedMeta = answers
+    .map(answer => ({ answer, row: deps.pending.get(answer.id) }))
+    .filter(pair => pair.row !== undefined && pair.row.kind !== "value");
   const answered = answerSecrets(deps, { answers, skipped, ...(typeof body.note === "string" ? { note: body.note } : {}) }, context.by);
-  if (answered.outcome === "saved") context.send(200, { saved: true, items: answered.saved });
+  if (answered.outcome === "saved") {
+    if (context.onSecretSaved) {
+      for (const pair of savedMeta) {
+        context.onSecretSaved({ secretId: pair.answer.id, description: pair.row?.description, agentId: pair.row?.agentId });
+      }
+    }
+    context.send(200, { saved: true, items: answered.saved });
+  }
   else if (answered.outcome === "unknown") context.send(404, context.notPending(first));
   else context.send(400, context.valueRequired());
   return true;
