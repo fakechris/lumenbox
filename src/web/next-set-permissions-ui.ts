@@ -24,7 +24,7 @@ export const NEXT_SET_PERMISSIONS_CSS = `
 `;
 
 export const NEXT_SET_PERMISSIONS_JS = `
-var permUi = { data: null, loading: false, error: "", openKey: "" };
+var permUi = { data: null, loading: false, error: "", openKey: "", confirming: "" };
 
 function loadPermUi() {
   permUi.loading = true;
@@ -140,15 +140,19 @@ function renderPermissionsLedger(view) {
   resetSec.appendChild(el("h2", "group", t("ui.next.perm.resetTitle")));
   resetSec.appendChild(el("p", "why", t("ui.next.perm.resetDesc")));
   var bar = el("div", "perm-reset-bar");
-  var clearBtn = el("button", "act", t("ui.next.perm.clearBrowser"));
+  var clearBtn = el("button", permUi.confirming === "clear" ? "act-danger" : "act", t(permUi.confirming === "clear" ? "ui.next.perm.clearBrowserSure" : "ui.next.perm.clearBrowser"));
   clearBtn.addEventListener("click", function () {
+    if (permUi.confirming !== "clear") { permUi.confirming = "clear"; render(); return; }
+    permUi.confirming = "";
     postJson("/api/permissions/clear-browser", {}).then(function (got) {
       toast(tCount("ui.next.perm.clearedBrowser", got.clearedCount || 0));
       loadPermUi();
     }, failed);
   });
-  var resetBtn = el("button", "act-danger", t("ui.next.perm.resetBtn"));
+  var resetBtn = el("button", "act-danger", t(permUi.confirming === "reset" ? "ui.next.perm.resetBtnSure" : "ui.next.perm.resetBtn"));
   resetBtn.addEventListener("click", function () {
+    if (permUi.confirming !== "reset") { permUi.confirming = "reset"; render(); return; }
+    permUi.confirming = "";
     postJson("/api/permissions/reset", {}).then(function (got) {
       toast(tCount("ui.next.perm.resetDone", got.revokedCount || 0));
       loadPermUi();

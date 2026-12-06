@@ -368,4 +368,8 @@ export const UI_NEXT_WORKSPACE: Record<string, readonly [zh: string, en: string]
   "ui.next.shcat.approveRequired": ["升为组织必装", "Promote to required"],
   "ui.next.shcat.reject": ["驳回", "Reject"],
   "ui.next.shcat.noPending": ["当前没有待审核的共享提交。", "No pending shared catalog submissions."],
+  // ── Security center two-step confirmations (INV-2793) ────────────────────────────────────────
+  "ui.next.perm.clearBrowserSure": ["确认清除浏览器 Cookie", "Confirm clear cookies"],
+  "ui.next.perm.resetBtnSure": ["确认重置默认权限", "Confirm reset"],
+  "ui.next.vault.removeSure": ["确认移除", "Confirm remove"],
 };
