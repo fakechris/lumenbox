@@ -13,6 +13,29 @@ export async function until(page, check, ms = 15000, every = 100) {
   }
 }
 
+/**
+ * The page has caught up with the conversation it has open: no working line, no message of the person's still being sent, and
+ * no re-read of the thread in flight. Run in the page (`page.evaluate`); the names are the page's own (next-chat-ui.ts,
+ * next-chat-sync.ts).
+ */
+export function pageCaughtUp() {
+  if (document.querySelector(".livebar")) return false;
+  if (typeof chatComposer === "object" && chatComposer.pending.size > 0) return false;
+  return !(typeof chatSync === "object" && chatSync.phase === "reading");
+}
+
+/**
+ * Waits until nothing more is coming in the open conversation (INV-2765); false when the time runs out. `quiet()` is the
+ * server's word that no turn runs there and nothing the person sent waits to be read; then the page must have caught up.
+ * The working line alone was the old wait, and it is also missing *before* a turn: while the page checks the model and
+ * posts the message, and while the re-read that follows a send holds the turn's first events until its answer lands
+ * (INV-2550). A slow runner sat in that gap when it read the thread, 1 s into a turn that takes longer than that, and
+ * the reply was not there yet. The server is asked first: once it is quiet, a page still behind is reading or working.
+ */
+export async function settle(page, quiet, ms = 45000, every = 150) {
+  return until(page, async () => (await quiet()) && (await page.evaluate(pageCaughtUp)), ms, every);
+}
+
 /** Everything a step's checks look at, read in one pass. */
 export function read(page) {
   return page.evaluate(() => {
