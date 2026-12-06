@@ -309,14 +309,7 @@ function bubble(entry, bare) {
   if (entry.provenance === "unknown") node.insertBefore(el("div", "why", t("ui.next.chat.unknown")), node.firstChild);
   // Where a request came from when it was not typed here: the chat it arrived through, or a routine.
   if (entry.source && !isRoutineBrief) node.insertBefore(doorMark(entry.source) || el("div", "why", t("ui.next.chat.source." + entry.source)), node.firstChild);
-  // What a Tell carried (INV-1853): each file a card that downloads it, from the box or from the task's kept copy.
-  (entry.files || []).forEach(function (file) {
-    var card = el("a", "file", file.name);
-    card.href = file.deliverable ? "/api/tasks/deliverable?task=" + encodeURIComponent(file.deliverable.task) + "&id=" + encodeURIComponent(file.deliverable.id) : "/api/file?download=1&path=" + encodeURIComponent(file.path || "");
-    node.appendChild(card);
-    // Its copy as sent let go for space or removed (INV-2769): said under it, since the link now opens the sandbox's file.
-    if (!file.deliverable && (file.copyGone === "space-limit" || file.copyGone === "removed")) node.appendChild(el("div", "why", t("ui.next.chat.copyGone." + file.copyGone)));
-  });
+  (entry.files || []).forEach(function (file) { toldFile(file, entry.conversation || chat.conversation).forEach(function (one) { node.appendChild(one); }); });
   if (entry.role === "assistant" && entry.decisions && entry.decisions.length && typeof renderDecisionCheckpoints === "function") {
     renderDecisionCheckpoints(node, entry.decisions);
   }
@@ -328,6 +321,22 @@ function bubble(entry, bare) {
   if (!bare) node.appendChild(messageTools(entry));
   if (entry.lost) node.appendChild(el("div", "why", t("ui.next.chat.notDelivered", { name: (next.agents[chat.agentId] || {}).name || "" })));
   return node;
+}
+
+/**
+ * A file a Tell carried (INV-1853), as a card. A task's deliverable opens from the task's copy. Any other file opens from the
+ * copy kept as it was sent (INV-2770), the bytes a phone opens too, whatever the sandbox did to it since; one sent before
+ * copies were kept, or whose copy could not be written, opens from the sandbox as it always did. A copy let go or removed
+ * (INV-2769) is said under the name, and the card opens nothing: the sandbox's file now may not be what was sent.
+ */
+function toldFile(file, conversation) {
+  var gone = !file.deliverable && (file.copyGone === "space-limit" || file.copyGone === "removed");
+  if (gone) return [el("span", "file", file.name), el("div", "why", t("ui.next.chat.copyGone." + file.copyGone))];
+  var card = el("a", "file", file.name), q = encodeURIComponent;
+  card.href = file.deliverable ? "/api/tasks/deliverable?task=" + q(file.deliverable.task) + "&id=" + q(file.deliverable.id)
+    : file.sha256 ? "/api/sent-file?agent=" + q(chat.agentId) + "&conversation=" + q(conversation || "main") + "&sha256=" + q(file.sha256) + "&name=" + q(file.name)
+    : "/api/file?download=1&path=" + q(file.path || "");
+  return [card];
 }
 
 /** What the person sent that the agent has not taken in yet (INV-2386): at the end, just above what it is doing now, quieter, and saying so. */

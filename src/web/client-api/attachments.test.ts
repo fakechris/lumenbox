@@ -9,6 +9,8 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import vm from "node:vm";
+import { NEXT_CHAT_JS } from "../next-chat-ui.ts";
 import { problemsOf } from "./routes.ts";
 import { OPERATIONS, SCHEMAS, SCOPE_NAMES, type Operation, type Schema } from "./schema.ts";
 import { conversationIdOf, attachmentIdOf } from "./conversations.ts";
@@ -211,4 +213,64 @@ test("a file is read as its conversation is: refused to a credential that may no
   const fresh = await api.read<Record_>("getAttachment", dee.token, notes.id);
   assert.equal((await fetch(`${api.base()}/api/client-tokens/revoke`, { method: "POST", headers: api.operator, body: JSON.stringify({ id: dee.credential.id }) })).status, 200);
   assert.deepEqual(await api.refusal(await fetch(`${api.base()}${fresh.url}`)), [410, "link-expired"]);
+});
+
+/** The page's card for a file a Tell carried (next-chat-ui.ts `toldFile`), drawn as the page draws it for this agent. */
+function pageCards(agentId: string) {
+  const el = (tag: string, className = "", text = "") => ({ tag, className, textContent: text, href: undefined as string | undefined });
+  const context = vm.createContext({ window: {}, document: { body: { dataset: {} } }, navigator: { onLine: true, platform: "Linux" }, location: { search: "" }, next: { agents: {} }, el, t: (key: string) => key });
+  vm.runInContext(NEXT_CHAT_JS, context);
+  vm.runInContext(`chat.agentId = ${JSON.stringify(agentId)}`, context);
+  const toldFile = vm.runInContext("toldFile", context) as (file: unknown, conversation: string) => ReturnType<typeof el>[];
+  return (entries: { kind: string; files?: { name: string }[] }[], conversation: string) =>
+    entries.flatMap(entry => (entry.kind === "text" ? entry.files ?? [] : [])).map(file => ({ file, drawn: [...toldFile(file, conversation)] })); // spread: an array of this realm, for deepEqual
+}
+
+test("the page opens a sent file from the copy a phone opens, never the sandbox's file now; with no copy kept, by its path as before", async t => {
+  const world = await sent(t);
+  const api = await serve(t, world);
+  const dee = (await api.mint({ principalId: "dee", scopes: SCOPE_NAMES })).token, main = conversationIdOf(world.writer.id, "main");
+  const page = async (conversation: string) => {
+    const answer = await fetch(`${api.base()}/api/transcript?agent=${encodeURIComponent(world.writer.id)}&conversation=${conversation}`, { headers: api.operator });
+    assert.equal(answer.status, 200);
+    return pageCards(world.writer.id)((await answer.json()) as { kind: string; files?: { name: string }[] }[], conversation);
+  };
+  const open = async (href: string) => {
+    const answer = await fetch(`${api.base()}${href}`, { headers: api.operator });
+    return { status: answer.status, sha: answer.headers.get("x-content-sha256"), bytes: Buffer.from(await answer.arrayBuffer()) };
+  };
+
+  // The notes are rewritten in the sandbox, then deleted: the page's card opens the bytes the phone gets, digest for digest.
+  world.sandbox.uploads.set(world.notes, Buffer.from("Rewritten the next morning.\n"));
+  const [plan, notes] = await page("main");
+  assert.match(plan!.drawn[0]!.href!, /^\/api\/tasks\/deliverable\?task=/, "a deliverable keeps its task's route");
+  assert.match(notes!.drawn[0]!.href!, /^\/api\/sent-file\?/, "a file sent with a copy opens from it");
+  const v1 = (await api.read<{ items: { attachments?: Attachment[] }[] }>("listMessages", dee, main)).items.flatMap(item => item.attachments ?? []).find(file => file.name === "notes.txt")!;
+  const record = await api.read<Record_>("getAttachment", dee, v1.id);
+  const phone = Buffer.from(await (await fetch(`${api.base()}${record.url}`)).arrayBuffer());
+  for (const when of ["rewritten", "deleted"]) {
+    const mac = await open(notes!.drawn[0]!.href!);
+    assert.equal(mac.status, 200, when);
+    assert.ok(mac.bytes.equals(NOTES), `${when}: the page opens the bytes as sent`);
+    assert.deepEqual([digest(mac.bytes), mac.sha], [digest(phone), record.sha256], `${when}: the same bytes as /api/v1/attachments`);
+    world.sandbox.uploads.delete(world.notes);
+  }
+  // Another conversation's name opens nothing with the same digest.
+  assert.equal((await open(notes!.drawn[0]!.href!.replace("conversation=main", "conversation=side"))).status, 404);
+
+  // A copy removed: the page says so under the name and links nowhere; the link it gave before answers 404, not the sandbox.
+  world.sandbox.uploads.set(world.notes, Buffer.from("Something else entirely.\n"));
+  const { deliverablesDir, sentFilesKey } = await import("../../host/task-deliverables.ts");
+  rmSync(join(deliverablesDir(world.tasksFile), sentFilesKey(world.writer.id, "main"), digest(NOTES)));
+  const gone = (await page("main"))[1]!;
+  assert.deepEqual(gone.drawn.map(node => [node.tag, node.href, node.textContent]), [["span", undefined, "notes.txt"], ["div", undefined, "ui.next.chat.copyGone.removed"]]);
+  const refused = await fetch(`${api.base()}${notes!.drawn[0]!.href!}`, { headers: api.operator });
+  assert.deepEqual([refused.status, ((await refused.json()) as { code: string }).code], [404, "attachment-missing"]);
+
+  // No copy was kept (as for a message sent before copies were): the page opens it by its path in the sandbox, as it always did.
+  const blocked = join(deliverablesDir(world.tasksFile), sentFilesKey(world.writer.id, "side"));
+  writeFileSync(blocked, "in the way");
+  await world.tell("side", "turn-2");
+  const unkept = (await page("side")).find(card => card.file.name === "notes.txt")!;
+  assert.deepEqual(unkept.drawn.map(node => [node.tag, node.href]), [["a", `/api/file?download=1&path=${encodeURIComponent(world.notes)}`]]);
 });

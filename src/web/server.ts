@@ -329,7 +329,7 @@ import { McpTokenStore } from "./mcp-tokens.ts";
 import { mountClientApi } from "./client-api/mount.ts";
 import { promptAdmission, type SendMessageDeps, sendMessage } from "./send-message.ts";
 import { recordSent } from "./client-api/chat-access.ts";
-import { readSnapshot } from "../host/task-deliverables.ts"; import { keptUsage, removeAgent } from "../host/kept-files.ts"; import { keepToConfiguredLimit, limitBytesOf, limitState, withKeptState } from "../host/kept-limit.ts";
+import { keptUsage, removeAgent } from "../host/kept-files.ts"; import { keepToConfiguredLimit, limitBytesOf, limitState, withKeptState } from "../host/kept-limit.ts";
 import { reachOf, readerOf } from "./reach.ts";
 import { clientTokenRoute } from "./client-token-routes.ts"; // docs/106 §4
 import { Vault, type Grant } from "../host/vault.ts";
@@ -962,7 +962,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
   const boxDriver = options.personalBoxDriver ?? provisionedBoxDriver(options.desktop === true, { log });
   // The private sites the sandbox's browser may open (INV-2368): sent with every browser action, and on a cluster put into its network rules.
   const browserSiteList = new BrowserSitesStore(agentboxHome()); feedBrowserSites(() => browserSiteList.sent(principals.installation().mode));
-  const siteSessions = createSiteSessions(agentboxHome(), () => registry.box.id, () => orchestrator.boxClient());
+  const siteSessions = createSiteSessions(agentboxHome(), () => registry.box.id, orchestrator);
   void boxDriver.allowBrowserSites?.(browserSiteList.list()).catch((error: unknown) => log(`private sites not carried to the cluster's network rules: ${String(error)}`));
   const personalBoxes = new PersonalBoxes({
     home: join(agentboxHome(), "personal-boxes"), entries: () => registry.listBoxes(),
@@ -3093,7 +3093,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
       unread: (id, conversation) => unreadIn(orchestrator.bus, id, conversation), // not read yet (INV-2386)
       chatKeyFor: id => conversations.chatKeyFor(id), boxOf: id => chatBoxOf(id), ...chatFiles({ boxOf: chatBoxOf, workRoot: workRootOf, log, mayEnter: (box, identity) => mayEnterBox(box, principals.resolve(identity).id) }),
       record: entry => recordSent(messages, entry) }, boxClient: id => orchestrator.boxClient(id), forks: forkAccess(orchestrator, registry, conversationLive, forkUsageRecords), // its device; desktops, forks (INV-2214, INV-2710)
-    keptBytes: (key, sha256) => (orchestrator.tasks?.path == null ? undefined : readSnapshot(orchestrator.tasks.path, key, { sha256 })), pushGatewayUrl: pushGatewayUrl(), // phones woken (INV-2326)
+    tasksFile: () => orchestrator.tasks?.path ?? undefined, pushGatewayUrl: pushGatewayUrl(), // phones woken (INV-2326)
     appRedirects: appRedirects(), ...ledgerAccess(orchestrator, registry, vault, pushBudget) }); // the https app links a sign-in's code may go to (INV-2332); the ledgers (INV-2711/2712)
   tellClients = v1.live;
 
@@ -3944,7 +3944,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
           return;
         }
 
-        const mayReadTask = (task: Task) => readable.task(task); if (deliverableRoute(route, url, res, { tasks: orchestrator.tasks, mayReadTask, send })) return; if (taskGateRoute(route, url, res, { tasks: orchestrator.tasks, mayReadTask, readTranscript: (agentId, conversation) => registry.readTranscript(agentId, conversation), roster: () => registry.list().map(record => ({ id: record.id, name: record.profile.name })), verdictOf: callId => orchestrator.policy.verdicts.get(callId), send })) return; // the gate's verdicts on its steps, the chat's own join (INV-1672) // a task's deliverable, to whoever sees the task (INV-1663)
+        const mayReadTask = (task: Task) => readable.task(task); if (deliverableRoute(route, url, res, { tasks: orchestrator.tasks, mayReadTask, mayReadAgent, send })) return; if (taskGateRoute(route, url, res, { tasks: orchestrator.tasks, mayReadTask, readTranscript: (agentId, conversation) => registry.readTranscript(agentId, conversation), roster: () => registry.list().map(record => ({ id: record.id, name: record.profile.name })), verdictOf: callId => orchestrator.policy.verdicts.get(callId), send })) return; // the gate's verdicts on its steps, the chat's own join (INV-1672) // a task's deliverable, to whoever sees the task (INV-1663)
         if (await taskExportRoute(route, url, req, res, { exports: taskExports, access: () => { principals.reload(); unavailableBoxes = undefined; agentBoxes.clear(); const allowed = admit({ authorization: req.headers.authorization, cookie: req.headers.cookie, query: url.searchParams.get("token"), direct: isDirectLocal(req) }).allow; return { task: id => { const task = orchestrator.tasks?.get(id); return allowed && !!task && mayReadTask(task); }, agent: id => allowed && mayReadAgent(id), box: id => allowed && mayReadBox(id) }; }, send })) return;
         if (taskCostRoute(route, url, res, { executions: taskExecutions, refused: () => refusedRole("admin"), access: { task: id => { const task = orchestrator.tasks?.get(id); return task !== undefined && mayReadTask(task); }, agent: mayReadAgent, box: mayReadBox }, records: () => orchestrator.usage.since(0, Number.MAX_SAFE_INTEGER), rates: configuredRates, compacted: () => orchestrator.usage.compacted(), send })) return;
         let readingBuilt = false; const childReferences = new Map<string, string[]>(), readingCache = new Map<string, ReturnType<typeof workReading>>();

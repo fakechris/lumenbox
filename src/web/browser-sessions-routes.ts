@@ -17,18 +17,22 @@ import type { BrowserRequest, BrowserResponse } from "../protocol/index.ts";
 import { unrecorded } from "./admin-act.ts";
 import { apiError } from "./api-error.ts";
 
+/**
+ * The box a request names, or the installation's own when it names none (INV-2757): the cookies
+ * go where the record says they are, and a named box that is not connected is refused — never
+ * the default box's browser instead.
+ */
 export function createSiteSessions(
   home: string,
   defaultBoxId: () => string,
-  client: () => { browser(req: BrowserRequest): Promise<BrowserResponse> } | undefined
+  boxes: { boxClientById(boxId: string): { browser(req: BrowserRequest): Promise<BrowserResponse> } | undefined }
 ): Pick<BrowserSessionsDeps, "store" | "dispatch"> {
   const store = new BrowserSessionStore(home);
   return {
     store,
     dispatch: async (boxId, request) => {
-      const box = client();
-      if (!box) throw new Error("No box is currently connected.");
-      return { boxId: boxId ?? defaultBoxId(), result: await box.browser(request) };
+      const id = boxId ?? defaultBoxId(), box = boxes.boxClientById(id);
+      return { boxId: id, result: box === undefined ? undefined : await box.browser(request) };
     },
   };
 }
@@ -38,12 +42,17 @@ export interface BrowserSessionsDeps {
   record: WriteAdminAct;
   refusedAdmin: () => boolean;
   readJson: () => Promise<Record<string, unknown>>;
-  dispatch: (boxId: string | undefined, request: BrowserRequest) => Promise<{ boxId: string; result: BrowserResponse }>;
+  /** `result` is undefined when the box is not connected: nothing was sent, and nothing is recorded as done. */
+  dispatch: (boxId: string | undefined, request: BrowserRequest) => Promise<{ boxId: string; result: BrowserResponse | undefined }>;
   log: (line: string) => void;
   now?: () => string;
 }
 
 type Reply = { status: number; body: unknown };
+
+function notConnected(boxId: string): Reply {
+  return { status: 503, body: { ...apiError("box-not-running"), boxId } };
+}
 
 export async function browserSessionsRoute(
   route: string,
@@ -99,6 +108,7 @@ export async function browserSessionsRoute(
       display,
       session: { domain, origin, cookies: allowed, storage },
     });
+    if (result === undefined) return notConnected(resolvedBoxId);
     const session = deps.store.upsert({
       boxId: resolvedBoxId,
       display,
@@ -128,6 +138,7 @@ export async function browserSessionsRoute(
     display,
     session: { domain, origin },
   });
+  if (result === undefined) return notConnected(resolvedBoxId);
   const removed = deps.store.remove(resolvedBoxId, display, domain);
   deps.log(`revoked browser session for ${domain} on box ${resolvedBoxId} display ${display}`);
   return {

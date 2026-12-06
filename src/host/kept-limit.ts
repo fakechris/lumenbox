@@ -99,7 +99,7 @@ type ShownFile = { sha256?: string; copyGone?: "space-limit" | "removed" };
 
 /**
  * A conversation's entries as the page and `/api/v1` read them, each file sent with a copy marked when the
- * copy is gone and why. The file itself is not touched: the page still opens it from the sandbox.
+ * copy is gone and why. The file itself is not touched, and the page opens nothing in its place (next-chat-ui.ts `toldFile`).
  */
 export function withKeptState<E extends { kind: string; files?: ShownFile[] }>(entries: E[], tasksFile: string | null | undefined, agentId: string, conversation: string): E[] {
   if (tasksFile == null) return entries;
