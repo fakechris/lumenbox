@@ -23,7 +23,6 @@ export const NEXT_SET_DEVICES_JS = `
 var devicesUi = {
   phones: null,
   loadingPhones: false,
-  bridgePolicy: (function () { try { return localStorage.getItem("lumenbox.browserBridgePolicy") || "sandbox_only"; } catch (_) { return "sandbox_only"; } })(),
 };
 
 function loadDevicesPhones() {
@@ -50,8 +49,9 @@ function renderSandboxLayerCard(item) {
   card.dataset.sandboxCard = item.id || "";
   var head = el("div", "dev-card-head");
   var title = el("div", "dev-card-title");
+  var realState = item.state || (item.connected === false ? "stopped" : "ready");
   var dot = el("span", "dev-dot");
-  var dotState = sandboxStateDotClass(item.state || "ready");
+  var dotState = sandboxStateDotClass(realState);
   if (dotState) dot.classList.add(dotState);
   title.appendChild(dot);
   title.appendChild(el("span", "", typeof sandboxTitle === "function" ? sandboxTitle(item) : (item.name || item.id)));
@@ -64,7 +64,8 @@ function renderSandboxLayerCard(item) {
     .map(function (id) { return next.agents[id]; })
     .filter(function (a) { return a && a.boxId === item.id; });
   var meta = el("div", "dev-meta");
-  meta.appendChild(el("span", "", t("ui.first.state." + (item.state || "ready"))));
+  var stateText = item.connected === false && !item.state ? t("ui.next.devices.offline") : t("ui.first.state." + realState);
+  meta.appendChild(el("span", "", stateText));
   meta.appendChild(el("span", "", tCount("ui.next.settings.agentCount", agents.length)));
   if (item.kind) meta.appendChild(el("span", "chip", String(item.kind)));
   card.appendChild(meta);
@@ -130,30 +131,26 @@ function renderThisComputerCard() {
   return card;
 }
 
-function renderBrowserBridgeCard() {
+function renderBrowserBridgeCard(sandboxes) {
   var card = el("div", "dev-card");
   card.dataset.deviceCard = "browser-bridge";
+  var anyReady = Array.isArray(sandboxes) && sandboxes.some(function (b) {
+    return b && b.connected !== false && b.state !== "stopped" && b.state !== "failed";
+  });
   var head = el("div", "dev-card-head");
   var title = el("div", "dev-card-title");
   var dot = el("span", "dev-dot");
-  dot.classList.add("dev-dot-ok");
+  if (anyReady) dot.classList.add("dev-dot-ok");
   title.appendChild(dot);
   title.appendChild(el("span", "", t("ui.next.devices.browserBridge")));
   head.appendChild(title);
-  head.appendChild(el("span", "chip", t("ui.next.devices.sandboxBrowserReady")));
+  head.appendChild(el("span", "chip", t(anyReady ? "ui.next.devices.sandboxBrowserReady" : "ui.next.devices.offline")));
   card.appendChild(head);
 
   card.appendChild(el("p", "why", t("ui.next.devices.browserBridgeDesc")));
-  var policySel = selectOf([
-    ["sandbox_only", t("ui.next.devices.browserPolicy.sandboxOnly")],
-    ["bridge_ask", t("ui.next.devices.browserPolicy.bridgeAsk")],
-  ], devicesUi.bridgePolicy);
-  policySel.addEventListener("change", function () {
-    devicesUi.bridgePolicy = policySel.value;
-    try { localStorage.setItem("lumenbox.browserBridgePolicy", policySel.value); } catch (_) {}
-    toast(t("ui.next.devices.browserPolicySaved"));
-  });
-  card.appendChild(labelled(t("ui.next.devices.browserPolicyLabel"), policySel));
+  var note = el("div", "dev-meta");
+  note.appendChild(el("span", "chip", t("ui.next.devices.browserBridgeUnavailable")));
+  card.appendChild(note);
   return card;
 }
 
@@ -220,7 +217,7 @@ function renderDevicesLayeredWorkspace(view) {
   layer2.appendChild(el("p", "why", t("ui.next.devices.layer2Desc")));
   var grid2 = el("div", "dev-grid");
   grid2.appendChild(renderThisComputerCard());
-  grid2.appendChild(renderBrowserBridgeCard());
+  grid2.appendChild(renderBrowserBridgeCard(sandboxes));
   grid2.appendChild(renderPhonesCard());
   layer2.appendChild(grid2);
   view.appendChild(layer2);
