@@ -262,3 +262,167 @@ test("INV-2789: probeMcpEntry blocks loopback, metadata, private IPs, DNS rebind
     cleanup();
   }
 });
+
+test("INV-2788: vault secret ownership, scoped IDs, URL/args sanitization, /api/apps/custom parity, ledger, and migration", async () => {
+  const { dir, cleanup } = makeTempHome();
+  try {
+    const store = new CustomConnectorStore(dir);
+    const vaultMap = new Map<string, { value: string; grants: { holder: string }[] }>();
+    vaultMap.set("OPENAI_API_KEY", { value: "sk-org-master-key", grants: [{ holder: "*" }] });
+    vaultMap.set("ALICE_OWN_KEY", { value: "alice-personal-token", grants: [{ holder: "principal:u-alice" }] });
+
+    const ledgerActs: { act: string; subject: string; to?: string; by?: string }[] = [];
+    const deps: AppConnectorRouteDeps = {
+      store,
+      vault: {
+        list: () => Array.from(vaultMap.entries()).map(([id, v]) => ({ id, grants: v.grants })),
+        heldValues: () => new Map(Array.from(vaultMap.entries()).map(([id, v]) => [id, v.value])),
+        setSecret: ({ id, value, grants }) => { vaultMap.set(id, { value, grants: [...grants] }); },
+        removeSecret: id => vaultMap.delete(id),
+      },
+      oauthProviders: () => [],
+      oauthConnected: () => [],
+      mcpStatuses: () => [],
+      probe: async () => ({ ok: true, tools: [], overBudget: false, budget: 30 }),
+    };
+
+    const call = async (route: string, body: Record<string, unknown>, overrides: Partial<AppConnectorRouteContext> = {}) => {
+      let status = 0;
+      let payload: unknown = null;
+      const role = overrides.role ?? "driver";
+      const principalId = overrides.principalId ?? "u-alice";
+      const handled = await appConnectorRoute(deps, {
+        route,
+        locale: "en",
+        role,
+        principalId,
+        isOrganisation: true,
+        personalBoxId: "box-alice",
+        visibleBoxIds: ["box-alice"],
+        body: async () => body,
+        send: (s, b) => { status = s; payload = b; },
+        adminActRefused: act => { ledgerActs.push({ ...act, by: principalId }); return false; },
+        ...overrides,
+      });
+      assert.equal(handled, true);
+      return { status, payload: payload as Record<string, unknown> };
+    };
+
+    // 1. Driver cannot register an org-level secret via /api/apps/custom or delete it
+    const hijack = await call("POST /api/apps/custom", { secretId: "OPENAI_API_KEY", riskAcknowledged: true });
+    assert.equal(hijack.status, 403);
+    assert.equal(vaultMap.has("OPENAI_API_KEY"), true);
+
+    // 2. /api/apps/custom enforces riskAcknowledged, personalBoxId, and allowMemberCustomMcp
+    const noRiskCustom = await call("POST /api/apps/custom", { secretId: "ALICE_OWN_KEY" });
+    assert.equal(noRiskCustom.status, 400);
+    const noBoxCustom = await call("POST /api/apps/custom", { secretId: "ALICE_OWN_KEY", riskAcknowledged: true }, { personalBoxId: undefined });
+    assert.equal(noBoxCustom.status, 403);
+    const otherBoxCustom = await call("POST /api/apps/custom", { secretId: "ALICE_OWN_KEY", boxId: "box-bob", riskAcknowledged: true });
+    assert.equal(otherBoxCustom.status, 403);
+
+    // 3. Driver referencing own pre-existing secret via /api/apps/custom does NOT delete it on /api/apps/remove
+    const ownCustom = await call("POST /api/apps/custom", { secretId: "ALICE_OWN_KEY", riskAcknowledged: true });
+    assert.equal(ownCustom.status, 200);
+    const ownItem = ownCustom.payload.item as { id: string };
+    const rmOwn = await call("POST /api/apps/remove", { id: ownItem.id });
+    assert.equal(rmOwn.status, 200);
+    assert.equal(vaultMap.has("ALICE_OWN_KEY"), true, "pre-existing secret referenced via /api/apps/custom must not be deleted");
+
+    // 4. Same-name connector across installation (admin) and sandbox (driver) never collide or overwrite
+    const adminGithub = await call("POST /api/apps/mcp/save", {
+      mode: "url", name: "github", url: "https://mcp.github.com/sse", authMode: "bearer", token: "admin-token-A",
+    }, { role: "admin", principalId: "u-admin" });
+    assert.equal(adminGithub.status, 200);
+    const adminItem = (adminGithub.payload.items as { id: string; secretIds: string[] }[])[0]!;
+    const adminSecretId = adminItem.secretIds[0]!;
+
+    const aliceGithub = await call("POST /api/apps/mcp/save", {
+      mode: "url", name: "github", url: "https://mcp.github.com/sse", authMode: "bearer", token: "alice-token-B", riskAcknowledged: true,
+    });
+    assert.equal(aliceGithub.status, 200);
+    const aliceItem = (aliceGithub.payload.items as { id: string; secretIds: string[] }[])[0]!;
+    const aliceSecretId = aliceItem.secretIds[0]!;
+    assert.notEqual(adminSecretId, aliceSecretId);
+    assert.equal(vaultMap.get(adminSecretId)?.value, "admin-token-A");
+    assert.deepEqual(vaultMap.get(adminSecretId)?.grants, [{ holder: "*" }]);
+    assert.equal(vaultMap.get(aliceSecretId)?.value, "alice-token-B");
+
+    // Removing Alice's github connector removes ONLY Alice's secret, never Admin's
+    const rmAlice = await call("POST /api/apps/remove", { id: aliceItem.id });
+    assert.equal(rmAlice.status, 200);
+    assert.equal(vaultMap.has(aliceSecretId), false);
+    assert.equal(vaultMap.get(adminSecretId)?.value, "admin-token-A");
+
+    // 5. URL userinfo/query secrets and stdio args secrets are stripped into Vault, never stored or returned plaintext
+    const urlSecretSave = await call("POST /api/apps/mcp/save", {
+      mode: "url",
+      name: "SecretUrlMcp",
+      url: "https://alice:topsecretpw@mcp.example.com/sse?api_key=sk-url-secret-12345678&mode=fast",
+      riskAcknowledged: true,
+    });
+    assert.equal(urlSecretSave.status, 200);
+    const jsonArgsSave = await call("POST /api/apps/mcp/save", {
+      mode: "json",
+      json: JSON.stringify({
+        mcpServers: {
+          cliTool: {
+            command: "$LUMENBOX_TOOLS/bin/cli-mcp",
+            args: ["--api-key", "sk-arg-secret-98765432", "--token=ghp_1234567890abcdef"],
+          },
+        },
+      }),
+      riskAcknowledged: true,
+    });
+    assert.equal(jsonArgsSave.status, 200);
+
+    const disk = readFileSync(join(dir, "custom-connectors.json"), "utf8");
+    assert.equal(disk.includes("topsecretpw"), false);
+    assert.equal(disk.includes("sk-url-secret-12345678"), false);
+    assert.equal(disk.includes("sk-arg-secret-98765432"), false);
+    assert.equal(disk.includes("ghp_1234567890abcdef"), false);
+
+    const listed = await call("GET /api/apps", {});
+    const listedStr = JSON.stringify(listed.payload);
+    assert.equal(listedStr.includes("topsecretpw"), false);
+    assert.equal(listedStr.includes("sk-url-secret-12345678"), false);
+    assert.equal(listedStr.includes("sk-arg-secret-98765432"), false);
+
+    // 6. Member mutations are recorded in the administration ledger
+    assert.ok(ledgerActs.some(a => a.act === "apps.mcp-save" && a.by === "u-alice"));
+    assert.ok(ledgerActs.some(a => a.act === "apps.custom" && a.by === "u-alice"));
+    assert.ok(ledgerActs.some(a => a.act === "apps.remove" && a.by === "u-alice"));
+
+    // 7. Legacy unscoped mcp_<name>_<KEY> secret IDs migrate cleanly
+    const legacyDir = makeTempHome();
+    try {
+      const legacyStore = new CustomConnectorStore(legacyDir.dir);
+      legacyStore.upsert({
+        name: "legacy-gh",
+        kind: "mcp",
+        source: "wizard-url",
+        scope: "installation",
+        transport: "url",
+        url: "https://mcp.github.com/sse",
+        secretIds: ["mcp_legacy_gh_TOKEN"],
+        discoveredTools: [],
+        enabled: true,
+        backgroundSync: false,
+        status: "connected",
+      });
+      const legacyVault = new Map<string, string>([["mcp_legacy_gh_TOKEN", "legacy-val-1"]]);
+      const count = legacyStore.migrateLegacySecretIds({
+        heldValues: () => legacyVault,
+        setSecret: ({ id, value }) => { legacyVault.set(id, value); },
+      });
+      assert.equal(count, 1);
+      const migrated = legacyStore.listAll()[0]!;
+      assert.match(migrated.secretIds[0]!, /^mcp_org_/);
+      assert.equal(legacyVault.get(migrated.secretIds[0]!), "legacy-val-1");
+    } finally {
+      legacyDir.cleanup();
+    }
+  } finally {
+    cleanup();
+  }
+});

@@ -211,7 +211,11 @@ function renderConnectedCard(item) {
   card.appendChild(meta);
 
   if (item.description || item.url || item.persistentPath) {
-    card.appendChild(el("div", "app-card-desc", item.description || item.url || item.persistentPath));
+    var safeUrl = item.url || "";
+    if (safeUrl) {
+      try { var parsedU = new URL(safeUrl); safeUrl = parsedU.origin + parsedU.pathname; } catch (_) {}
+    }
+    card.appendChild(el("div", "app-card-desc", item.description || safeUrl || item.persistentPath));
   }
 
   var acts = el("div", "app-card-acts");

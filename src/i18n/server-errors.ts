@@ -420,6 +420,7 @@ export const SERVER_ERRORS = {
   "err.apps-not-found": ["未找到该应用连接。", "Connector not found."],
   "err.apps-change-denied": ["你没有权限修改该应用连接。", "You do not have permission to change this connector."],
   "err.apps-remove-denied": ["你没有权限移除该应用连接。", "You do not have permission to remove this connector."],
+  "err.apps-secret-denied": ["你只能引用自己拥有全部授权的密钥。", "You may only reference secrets that belong solely to you."],
   // ── secure store & permissions ledger (INV-2778) ─────────────────────────────────────────────
   "err.security-denied": ["你没有权限访问或修改安全保险箱与权限策略。", "Permission denied."],
   "err.security-site-required": ["请填写至少一个网站域名。", "At least one website domain is required."],
