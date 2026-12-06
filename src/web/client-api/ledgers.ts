@@ -23,6 +23,7 @@ import { startOf } from "./start.ts";
 import { apiTime } from "./times.ts";
 import { decodeCursor, encodeCursor, limitOf, sightOf } from "./visibility.ts";
 import { type ReadRun, type ReadStall, routineRunsFor, runLookup } from "../routine-runs-read.ts";
+import { routineBox } from "../routine-switch.ts";
 
 /** What the ledger operations read (mount.ts wires it to the orchestrator's own). */
 export interface LedgerAccess {
@@ -143,22 +144,25 @@ export async function listRoutines(call: Call) {
   return { items: items.sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id)) };
 }
 
-/** The page's Pause and Turn on (routine-switch.ts), on a routine of the installation's own box the caller may see. */
+/** The page's Pause and Turn on (routine-switch.ts), on the routine the caller may see, in the box it lives in (INV-2754). */
 export async function updateRoutine(call: Call) {
-  const ledgers = ledgersOf(call), start = startOf(call), slug = String(call.params.id);
-  const before = (await routinesNow(ledgers)).find(entry => entry.slug === slug);
-  // The switch writes the installation's own box's files: a routine of another box is not one it can reach.
-  if (before === undefined || !routineSeen(call, ledgers, before).seen || (before.boxId ?? start.ownBoxId()) !== start.ownBoxId()) return refuse("api-not-found");
+  const ledgers = ledgersOf(call), start = startOf(call), slug = String(call.params.id), own = ledgers.registry.box.id;
+  const seen = (await routinesNow(ledgers)).filter(entry => routineSeen(call, ledgers, entry).seen);
+  // An id is a slug: two boxes' routines of one slug are not told apart by it, and the switch never picks one of them.
+  const place = routineBox(seen, slug, undefined, own);
+  if (!place.ok) return refuse("api-not-found");
+  const here = (entry: RoutineEntry) => entry.slug === slug && (entry.boxId ?? own) === place.boxId;
+  const before = seen.find(here)!;
   const { person } = call.caller!;
   if (person.role === "viewer") return refuse("api-role-needed");
-  const switched = await start.switchRoutine(slug, { paused: call.body.enabled !== true }, person.name);
+  const switched = await start.switchRoutine({ slug, boxId: place.boxId }, { paused: call.body.enabled !== true }, person.name);
   if (!switched.ok) {
     if (switched.code === "skill-placeholders") return refuse("skill-placeholders", switched.vars ?? {});
     if (switched.code === "no-box") return refuse("box-not-running");
     return refuse("api-not-found");
   }
-  call.deps.log(`client api ${call.requestId}: ${switched.paused === true ? "paused" : "resumed"} routine ${slug} for ${person.id}`);
-  const after = (await routinesNow(ledgers)).find(entry => entry.slug === slug) ?? before;
+  call.deps.log(`client api ${call.requestId}: ${switched.paused === true ? "paused" : "resumed"} routine ${slug} in ${place.boxId} for ${person.id}`);
+  const after = (await routinesNow(ledgers)).find(here) ?? before;
   return routineResource(after, routineSeen(call, ledgers, after).agent);
 }
 

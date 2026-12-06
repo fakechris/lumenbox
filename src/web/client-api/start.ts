@@ -31,9 +31,7 @@ export interface StartAccess {
   /** The skills an agent's turn is offered. */
   skillsOf(agentId: string): Promise<readonly Skill[]>;
   /** The page's Pause and Turn on (routine-switch.ts); `by` is the person, as the record names them. */
-  switchRoutine(slug: string, change: RoutineChange, by: string): Promise<RoutineSwitched>;
-  /** The installation's own box: the only one whose routines the switch reaches. */
-  ownBoxId(): string;
+  switchRoutine(routine: { slug: string; boxId: string }, change: RoutineChange, by: string): Promise<RoutineSwitched>;
 }
 
 export const startOf = (call: Call): StartAccess => call.deps.start ?? refuse("api-not-found");

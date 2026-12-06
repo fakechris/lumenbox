@@ -318,6 +318,8 @@ export const SERVER_ERRORS = {
   "err.control-plane-missing": ["这个沙盒没有接入控制面。", "This sandbox is not attached to a control plane."],
   "err.share-id-invalid": ["这不是分享 id。", "That is not a share id."],
   "err.routine-mode": ["mode 必须是 off、observe 或 auto。", "mode must be off, observe or auto."],
+  "err.routine-unknown": ["你能看到的沙盒里没有叫{slug}的例行任务。", "No sandbox you can see has a routine called {slug}."],
+  "err.routine-ambiguous": ["不止一只沙盒有叫{slug}的例行任务。请说明是哪只沙盒的（boxId）。", "More than one sandbox has a routine called {slug}. Say which sandbox's (boxId)."],
   "err.skill-slug-invalid": ["这不是 skill 的 slug。", "That is not a skill slug."],
   // ── teaching ─────────────────────────────────────────────────────────────────────────────────
   "err.teach-needs-answer": ["请查看教学问题并给出回答", "Review a teaching question and provide an answer"],
