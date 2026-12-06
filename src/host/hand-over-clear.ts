@@ -30,7 +30,7 @@
 
 import type { WriteAdminAct } from "./admin-ledger.ts";
 import type { BoxEntry } from "../box/boxes.ts";
-import { DOCKER_HOME, toolsDir } from "./box-paths.ts";
+import { DOCKER_HOME, skillsDir, toolsDir } from "./box-paths.ts";
 import type { PersonalBoxes } from "./personal-boxes.ts";
 
 export const CLEARED_PLACES = ["tools", "config", "browser", "home"] as const;
@@ -52,15 +52,24 @@ export const HOME_KEPT = [".config", ".local", ".cache", ".npm", ".bashrc", ".pr
 /** Inside what the image put there, where a sign-in is kept: XDG data and state (keyrings, a tool's `auth.json`), the engines' own logins. */
 export const HOME_SIGN_INS = [".local/share/*", ".local/state/*", ".claude/.credentials.json", ".pi/agent/auth.json"] as const;
 
+/**
+ * The links the image makes from each engine's skills place to the box's skills (docker/box/Dockerfile, entrypoint.sh),
+ * relative to the home. The clear removes `~/.config/opencode` with the rest of `~/.config`, and a link may have been
+ * replaced: each is made again, pointing at the box's skills, where its engine's home is, so an agent keeps its skills
+ * after a hand-over without a restart. opencode's home is made as the entrypoint makes it, always.
+ */
+export const ENGINE_SKILL_LINKS = [".config/opencode/skill", ".claude/skills", ".pi/agent/skills", ".agents/skills"] as const;
+
 const quoted = (value: string) => `'${value.replaceAll("'", `'\\''`)}'`;
 
 /**
  * The shell that clears a box's sign-ins, run as the box's user. Prints `held: <places>` (those that held anything)
- * and exits 0 only when, afterwards, the tool state is empty and no browser profile and no `~/.<name>` of the
- * person's is left. The browser pattern starts `[-]-`, so it never matches the shell running it.
+ * and exits 0 only when, afterwards, the tool state is empty, no browser profile and no `~/.<name>` of the
+ * person's is left, and opencode's skills link is back (`ENGINE_SKILL_LINKS`). The browser pattern starts `[-]-`, so it never matches the shell running it.
  */
-export function clearSignInsCommand(place: { tools: string; home?: string; skel?: string }): string {
+export function clearSignInsCommand(place: { tools: string; home?: string; skel?: string; skills?: string }): string {
   const home = place.home ?? DOCKER_HOME;
+  const links = ENGINE_SKILL_LINKS.map(link => `"$h"/${link}`).join(" ");
   const own = `case "\${p##*/}" in ${HOME_KEPT.join("|")}) continue;; esac; [ -e "$p" ] || [ -L "$p" ] || continue`;
   const signIns = HOME_SIGN_INS.map(path => `"$h"/${path}`).join(" ");
   return [
@@ -74,8 +83,10 @@ export function clearSignInsCommand(place: { tools: string; home?: string; skel?
     `[ -d "$skel" ] && cp -R "$skel/." "$cfg/"`,
     `d=""; for p in "$h"/.[!.]* "$h"/..?*; do ${own}; d=1; rm -rf "$p" 2>/dev/null; done`,
     `for p in ${signIns}; do [ -e "$p" ] || [ -L "$p" ] || continue; d=1; rm -rf "$p" 2>/dev/null; done; [ -n "$d" ] && held="$held home"`,
+    `skills=${quoted(place.skills ?? skillsDir(undefined))}; mkdir -p "$cfg/opencode"`,
+    `for l in ${links}; do [ -d "\${l%/*}" ] || continue; [ -L "$l" ] || rm -rf "$l"; ln -sfn "$skills" "$l"; done`,
     `left=""; for p in "$h"/.[!.]* "$h"/..?*; do ${own}; left=1; done; for p in ${signIns}; do [ -e "$p" ] || [ -L "$p" ] && left=1; done`,
-    `echo "held:$held"; [ -z "$(ls -A "$tools/state")" ] && ! ls -d "$cfg"/box-chrome-* >/dev/null 2>&1 && [ -z "$left" ]`,
+    `echo "held:$held"; [ -z "$(ls -A "$tools/state")" ] && ! ls -d "$cfg"/box-chrome-* >/dev/null 2>&1 && [ -z "$left" ] && [ -L "$cfg/opencode/skill" ]`,
   ].join("\n");
 }
 

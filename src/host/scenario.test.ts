@@ -6848,7 +6848,14 @@ async function handOverEpisode(stopped: boolean) {
   for (const path of [".ssh/id_ed25519", ".netrc", ".docker/config.json", ".git-credentials", ".mytool/token", ".claude/.credentials.json", ".local/share/opencode/auth.json"]) put(`/home/box/${path}`, "ann's");
   put("/home/box/.bashrc", "# the image's\n");
   put("/home/box/.local/bin/tool", "#!/bin/sh\n");
-  mkdirSync(at("/home/box/.claude/skills"), { recursive: true });
+  // The image's links from each engine's skills place to the box's skills (INV-2755): opencode's is in ~/.config, which the clear empties;
+  // Claude's is there; pi's was replaced by a directory of Ann's; mcode is not installed (no ~/.agents), so it gets none.
+  const { readlinkSync, symlinkSync } = await import("node:fs");
+  mkdirSync(at("/home/box/work/skills"), { recursive: true });
+  mkdirSync(at("/home/box/.config/opencode"), { recursive: true });
+  mkdirSync(at("/home/box/.claude"), { recursive: true });
+  for (const link of [".config/opencode/skill", ".claude/skills"]) symlinkSync(at("/home/box/work/skills"), at(`/home/box/${link}`));
+  put("/home/box/.pi/agent/skills/ann-notes.md", "ann's");
   const { BrowserSessionStore } = await import("./browser-session-store.ts");
   const { browserSessionsRoute } = await import("../web/browser-sessions-routes.ts");
   const sites = new BrowserSessionStore(home);
@@ -6933,7 +6940,10 @@ async function handOverEpisode(stopped: boolean) {
     assert.ok(existsSync(at("/home/box/.config/lumenbox/boxd-token.json")), "the box daemon's own state stays");
     // The container's own layer: every ~/.<name> of Ann's and the logins inside the image's own are gone; what the image put there stays.
     for (const path of [".ssh", ".netrc", ".docker", ".git-credentials", ".mytool", ".claude/.credentials.json", ".local/share/opencode"]) assert.equal(existsSync(at(`/home/box/${path}`)), false, path);
-    for (const path of [".bashrc", ".local/bin/tool", ".claude/skills"]) assert.ok(existsSync(at(`/home/box/${path}`)), path);
+    for (const path of [".bashrc", ".local/bin/tool"]) assert.ok(existsSync(at(`/home/box/${path}`)), path);
+    // Every engine's skills link is there, to the box's skills, before the first turn: opencode's made again after ~/.config was emptied, pi's put back.
+    for (const link of [".config/opencode/skill", ".claude/skills", ".pi/agent/skills"]) assert.equal(readlinkSync(at(`/home/box/${link}`)), at("/home/box/work/skills"), link);
+    assert.equal(existsSync(at("/home/box/.agents")), false, "no link for an engine that is not installed");
     // The site Ann imported is no longer listed: its profile is gone. Another box's stays.
     const listed = await browserSessionsRoute("GET /api/browser-sessions", { store: sites, record: () => {}, refusedAdmin: () => false, readJson: async () => ({}), dispatch: async () => { throw new Error("not asked"); }, log: () => {} });
     assert.deepEqual((listed!.body as { sessions: { boxId: string }[] }).sessions.map(entry => entry.boxId), ["another-box"]);
