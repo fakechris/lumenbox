@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "LumenBox client API",
-    "version": "1.19",
+    "version": "1.20",
     "description": "LumenBox client API, v1 (docs/106 §4). Additions only inside v1: a new operation, a new optional field, a new known value — each raises the revision `GET /api/v1/meta` reports.\n\nConventions, the same for every operation:\n- JSON, camelCase. Ids are opaque strings: compare them, never parse them. Times are RFC 3339 in UTC, to the second (`2026-11-28T10:00:00Z`).\n- A field with no value is absent, never null.\n- A client ignores fields it does not know.\n- A string listed with `x-extensible-enum` is an open enumeration: a client treats a value it does not know as \"other\", shows the item's plain words, and offers to open it on the page or the desktop app when it cannot act on it.\n- Lists take `?limit=` (1–100) and `?cursor=` and answer `{ items, nextCursor }`; `nextCursor` is absent on the last page.\n- Errors are `{ code, error, requestId }`: `code` is stable and is what a program reads; `error` is a sentence in the request's language (`Accept-Language`). Every answer carries `X-Request-Id`.\n- An unknown path answers 404 `api-operation-unknown`; a known path with a method it does not take, 405 `api-method-not-allowed`. A resource the caller may not see answers 404 exactly as one that does not exist.\n- Reads carry `ETag`; a request with a matching `If-None-Match` answers 304 with no body.\n- Every `POST` accepts `Idempotency-Key`: a repeat within 24 hours with the same body answers the first answer —\n  within 30 seconds, from memory only, for an operation whose answer or request holds a secret (`x-secret-answer`: a token, or a secret for the vault).\n- 429 carries `Retry-After` in seconds.\n- A deprecated operation answers with `Deprecation` and `Sunset` headers for a full release line before it goes. Operations listed in `meta.preview` may change in any release.\n\nCredentials (`Authorization: Bearer`): a personal token (`lbxp_…`) is a person's own script; a service token (`lbxs_…`) is an integration an Admin named, limited to its view;\na device credential (`lbxd_…`, fifteen minutes, renewed with its refresh token `lbxr_…` at `POST /auth/refresh`) is a person's phone or desktop client.\nA request body is JSON: a field the operation does not take is refused (`api-param-unknown`), and `null` is the same as absent.\nWhat a call may do is the person's role, intersected with the token's scopes, intersected with what that person may see; a token never raises anything.\nCross-origin browser calls are not answered with CORS headers.",
     "license": {
       "name": "GPL-3.0-only",
@@ -655,6 +655,186 @@
             "description": "`api-not-found`: No such resource, or none the credential may read: the two are one answer.",
             "x-error-codes": [
               "api-not-found"
+            ],
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`sign-in-limited`: Too many tries with tokens that did not work from this address; wait the seconds `Retry-After` names.\n`api-rate-limited`: Too many requests; wait the seconds `Retry-After` names.",
+            "x-error-codes": [
+              "sign-in-limited",
+              "api-rate-limited"
+            ],
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Retry-After": {
+                "description": "Seconds to wait.",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "`api-internal`: The server failed; `requestId` names the failure in its log.",
+            "x-error-codes": [
+              "api-internal"
+            ],
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/boxes": {
+      "get": {
+        "operationId": "listBoxes",
+        "summary": "The boxes the caller holds",
+        "description": "Each box the person holds, with its state and, with `work:decide`, how many items wait on them from it — counted from `GET /inbox`, by the box of each item's agent. A box held by somebody else is not listed; a service token lists only boxes holding an agent its view names.\n\nScope `agents:read`.",
+        "tags": [
+          "stable"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "x-scope": "agents:read",
+        "x-tier": "stable",
+        "parameters": [
+          {
+            "name": "If-None-Match",
+            "in": "header",
+            "required": false,
+            "description": "An `ETag` this client holds: 304 when it still matches.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The boxes the caller holds, by name.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "ETag": {
+                "description": "Send it back as `If-None-Match`.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BoxList"
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "Unchanged since the `ETag` in `If-None-Match`.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`api-param-unknown`: The operation takes no parameter of this name.",
+            "x-error-codes": [
+              "api-param-unknown"
+            ],
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`api-credential-needed`: The operation needs `Authorization: Bearer <token>`.\n`api-credential-invalid`: The token is not one this installation issued, or it was revoked.\n`api-credential-expired`: The token's lifetime is over.\n`access-removed`: The person the token acts for no longer has access, or this device was removed or signed out. A client drops what it stored for this installation.",
+            "x-error-codes": [
+              "api-credential-needed",
+              "api-credential-invalid",
+              "api-credential-expired",
+              "access-removed"
+            ],
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`api-scope-needed`: The token does not carry the scope the operation needs.",
+            "x-error-codes": [
+              "api-scope-needed"
             ],
             "headers": {
               "X-Request-Id": {
@@ -14443,6 +14623,90 @@
           "enabled"
         ],
         "additionalProperties": false
+      },
+      "Box": {
+        "type": "object",
+        "description": "A box the caller holds: on an organisation the personal box they are the one member of, on a personal installation its one box.",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "The box: what `Agent.boxId` names."
+          },
+          "name": {
+            "type": "string",
+            "description": "Its name, as the page shows it."
+          },
+          "state": {
+            "type": "string",
+            "description": "`ready`: up and answering. `unreachable`: up by its record and not answering. `provisioning`: being made. `failed`: could not be made or started. `detached`: stopped, its data kept. `deleting`: being removed. `interrupted`: an operation on it stopped half way.",
+            "x-extensible-enum": [
+              "ready",
+              "unreachable",
+              "provisioning",
+              "failed",
+              "detached",
+              "deleting",
+              "interrupted"
+            ]
+          },
+          "handedFrom": {
+            "$ref": "#/components/schemas/BoxHandOver"
+          },
+          "needsYou": {
+            "type": "integer",
+            "description": "How many of the items `GET /inbox` lists wait on the caller from an agent in this box. Absent without `work:decide`."
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "state"
+        ]
+      },
+      "BoxHandOver": {
+        "type": "object",
+        "description": "The box was handed to the caller by an Admin from the person who held it before.",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Who held it before."
+          },
+          "at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When it was handed over."
+          },
+          "signIns": {
+            "type": "string",
+            "description": "That person's sign-ins to outside services in the box: `clearing` — the host is clearing them; `cleared`; `uncleared` — handed over before the host cleared any, so its browser and tools may still be signed in as them.",
+            "x-extensible-enum": [
+              "clearing",
+              "cleared",
+              "uncleared"
+            ]
+          }
+        },
+        "required": [
+          "name",
+          "at",
+          "signIns"
+        ]
+      },
+      "BoxList": {
+        "type": "object",
+        "description": "The boxes the caller holds, by name.",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Box"
+            },
+            "description": "The boxes."
+          }
+        },
+        "required": [
+          "items"
+        ]
       }
     }
   }

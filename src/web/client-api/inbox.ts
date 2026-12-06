@@ -159,9 +159,13 @@ export async function inboxOf(call: Call): Promise<Built[]> {
 
 const resourceOf = ({ hidden: _hidden, ...item }: Built) => item;
 
+/** What `GET /inbox` lists: what needs the person, and what is only to read when `information` is asked for too (docs/121 §3). `GET /boxes` counts the same. */
+export async function inboxItems(call: Call, information = false): Promise<Built[]> {
+  return (await inboxOf(call)).filter(item => item.decision || information);
+}
+
 export async function listInbox(call: Call) {
-  // What needs the person, unless they asked for what is only to read as well (docs/121 §3).
-  const items = (await inboxOf(call)).filter(item => item.decision || call.params.include === "information");
+  const items = await inboxItems(call, call.params.include === "information");
   const after = decodeCursor(call.params.cursor, "inbox", (value: unknown): value is string => typeof value === "string");
   const at = after === undefined ? -1 : items.findIndex(item => item.id === after);
   // The item a cursor stopped at was answered meanwhile: say so, rather than start the list again under the client's feet.

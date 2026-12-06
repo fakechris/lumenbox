@@ -113,8 +113,11 @@ test("personal mode: pair from the QR code's fragment, resume through a relay pr
   assert.equal(installationIdOf(b.offer.hostPublicKey), meta.installation.id);
   assert.equal(typeof meta.installation.name, "string");
   assert.equal(typeof (await phoneA.ok<{ durableSeq: number }>("getChanges", { query: { since: 0 } })).durableSeq, "number");
-  const agents = await phoneA.ok<{ items: { id: string; name: string }[] }>("listAgents");
+  const agents = await phoneA.ok<{ items: { id: string; name: string; boxId: string }[] }>("listAgents");
   assert.deepEqual(agents.items.map(agent => agent.name), ["Ada"]);
+  // The boxes the Owner holds (INV-2752): on a Mac its one box, in the shape an organisation's list has — the one Ada is in.
+  const held = await phoneA.ok<{ items: { id: string; needsYou?: number }[] }>("listBoxes");
+  assert.deepEqual(held.items.map(box => [box.id, typeof box.needsYou]), [[agents.items[0]!.boxId, "number"]]);
   const desktop = { agentId: agents.items[0]!.id };
   await phoneA.ok("issueDesktopTicket", { params: desktop, body: { mode: "view" } });
   assert.deepEqual(await phoneA.ok("desktopClipboard", { params: desktop, body: { text: "From the phone", paste: true } }), { text: "From the phone", pasted: true });

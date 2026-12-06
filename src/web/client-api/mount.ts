@@ -39,6 +39,7 @@ import type { BoxClient } from "../../box/client.ts";
 import type { TaskDeliverable } from "../../host/task-deliverables.ts";
 import { CHANGES_LEDGER, ChangeLedger } from "./change-ledger.ts";
 import { type ClientApiDeps, type ClientWorld, clientApi } from "./frame.ts";
+import { type BoxSources, heldBoxes } from "./boxes.ts";
 import { pushDispatch, wakeDevices } from "./push.ts";
 import { PushLog } from "./push-log.ts";
 import { parsePushGatewayUrl } from "../../push-gateway/gateway-url.ts";
@@ -110,6 +111,8 @@ export function mountClientApi(server: {
   allowanceSpent?(agentId: string): boolean;
   /** Background runs as the page reads and stops them (fork-read.ts `forkAccess`, INV-2710). */
   forks?: ForkAccess;
+  /** What the page's box lists read beyond the registry: the connections, and a person's personal computers (boxes.ts, INV-2752). */
+  boxes?: Pick<BoxSources, "connected" | "personal">;
 }) {
   const { registry, principals } = server;
   // What changed, on disk, for a client that comes back later (change-ledger.ts).
@@ -154,6 +157,10 @@ export function mountClientApi(server: {
         boxId: box.id, boxName: box.name, teams: record.profile.tags ?? [], hidden: record.profile.hidden === true, working: server.working(record.id), hasDesktop: hasDesktop(record.id),
       };
     }),
+    heldBoxes: person => heldBoxes({
+      mode: () => principals.installation().mode, installationBox: () => registry.box.id, entries: () => registry.listBoxes(),
+      connected: () => server.boxes?.connected() ?? new Set(), personal: id => server.boxes?.personal(id) ?? [],
+    }, person.id),
     tasks: server.tasks,
     // The page's own attention (GET /api/attention), for one person and these tasks: what makes the "waiting on you" mark and the board's order.
     attention: (person, tasks) => attentionFor({

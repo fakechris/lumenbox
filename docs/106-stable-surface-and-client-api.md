@@ -103,7 +103,7 @@ moves to `/api/v1` feature by feature; a feature a second client needs is built 
 |---|---|---|
 | Discovery | `GET /meta`, `GET /me` | any |
 | Auth & devices | `GET /auth/providers`, `POST /auth/oauth/start`, `POST /auth/oauth/exchange` (PKCE `S256`), `POST /auth/pair`, `POST /auth/refresh`, `POST /auth/logout`; `GET /devices`, `DELETE /devices/{id}`; `PUT /devices/self/push`, `DELETE /devices/self/push` | any for `/auth/*`; `devices:manage` (own devices) |
-| Agents | `GET /agents`, `GET /agents/{id}` | `agents:read` |
+| Agents | `GET /agents`, `GET /agents/{id}`; `GET /boxes` (the boxes the person holds, each with its state and how many `/inbox` items wait on them in it) | `agents:read` |
 | Work (All work) | `GET /work` (filter by state, agent, top-level work, "waits on me"), `GET /work/{id}`, `GET /work/{id}/history` | `work:read` |
 | Board | `GET /board` — the same work as columns and ordered cards, the projection the page shows | `work:read` |
 | Decisions | `GET /inbox` (what needs this person, discriminated by kind — tool approvals, outbox drafts, secrets, questions, results set up to be accepted, paused routines, exceptions — each with `ifIgnored`; `include=information` adds what is only to read, `decision: false`, docs/121 §3), `GET /notifications/{seq}` (summary for wake-only push, docs/110 §5), `POST /work/{id}/decisions` (count as done, put off, stop), `POST /approvals/{id}` (allow `once` or `session`, deny; requires a server-verifiable biometric step-up proof bound to `(approvalId, decision)` when `stepUpRequired` is true, docs/110 §4), `POST /inbox/{id}/answer` (questions, outbox drafts, secret prompts to vault) | `work:decide` |
@@ -789,6 +789,21 @@ shape A) tells them apart by `Meta.installation.id` and shows `Meta.installation
 - **The pairing answer does not carry the id.** A phone pairing with a personal installation already holds
   `hostPub` from the QR code, and the id is a function of it; an organisation's `/meta` is readable before
   sign-in. A field in the pairing answer would only repeat what the phone has.
+
+**The boxes a person holds (INV-2752, 1.20).** `client-api/boxes.ts`, `client-api/schema-boxes.ts`. docs/123 §4: a phone
+groups by box and switches between them. What was decided here:
+
+- **"Holds" is the page's "yours"**, not "may enter": on an organisation the personal box whose one member the person is
+  (first-screen-route.ts `yoursOf`) and the personal computers made for them (personal-boxes.ts), handed-over ones
+  included; on a personal installation its one box. A box everyone may enter is not listed — its agents are in `/agents`.
+  Nobody else's box is listed, so there is no `GET /boxes/{id}` to answer 404 for.
+- **The state is the host's word**, not a new one: a personal computer's record (`provisioning`, `ready`, `failed`,
+  `detached`, `deleting`, `interrupted`), and `unreachable` when it is `ready` by its record and the server has no
+  connection to it — as the page's list of computers says on Kubernetes. The host keeps no "rebuilding" state a
+  server could read (a rebuild is the box command's, box-rebuild.ts), so none is offered.
+- **`needsYou` is `/inbox`'s list**, counted by the box of each item's agent (`inbox.ts` `inboxItems`), given only to a
+  credential with `work:decide`. An item with no agent counts in no box.
+- **`handedFrom`** is the record's (INV-2298): who held it, when, and what became of their sign-ins (INV-2753).
 
 **The contract package (INV-2217).** The document, a real answer of every operation and every
 error, the forward-compatibility examples and the relay's vectors go to the phone apps as one

@@ -1,0 +1,16 @@
+{
+  "items": [
+    {
+      "id": "dee-box",
+      "name": "Dee's sandbox",
+      "state": "added-later",
+      "needsYou": 0,
+      "fieldAddedLater": {
+        "note": "A field this version of the document does not have."
+      }
+    }
+  ],
+  "fieldAddedLater": {
+    "note": "A field this version of the document does not have."
+  }
+}

@@ -102,6 +102,8 @@ export async function server(t: TestContext, options: { door?: boolean; urgent?:
   const { TaskStore } = await import("../../../host/tasks.ts");
   const registry = new AgentRegistry(join(home, "agents"));
   registry.attachBox({ id: "pat-box", name: "Pat's sandbox", kind: "attached", members: ["pat"], displayFloor: 1, workDir: "/work", createdAt: new Date().toISOString() });
+  // And Dee's own, with no agent in it yet: what `GET /boxes` lists for her (INV-2752).
+  registry.attachBox({ id: "dee-box", name: "Dee's sandbox", kind: "attached", members: ["dee"], displayFloor: 1, workDir: "/work", createdAt: new Date().toISOString() });
   const writer = registry.create({ name: "Writer", title: "editor", description: "Writes the newsletter.", tags: ["media"] });
   const hidden = registry.create({ name: "Quiet", hidden: true });
   const patBot = registry.create({ name: "PatBot", boxId: "pat-box" });

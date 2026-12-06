@@ -1,0 +1,61 @@
+/**
+ * The release walk's "nothing more is coming" (INV-2765), against a page and a server whose timeline is fixed, the way a slow
+ * CI runner produced it: the message goes, the re-read that follows the send holds the turn's first events, so the working
+ * line is not drawn for a while; the turn runs and ends; the page re-reads and only then draws the reply. The walk used to
+ * wait for the working line to be gone, which was already true before the turn was drawn, and read the thread without it.
+ */
+import assert from "node:assert/strict";
+import test from "node:test";
+import vm from "node:vm";
+import { settle } from "./lib/walk-page.mjs";
+
+/** A page and a server on one clock that moves only when the walk waits. `at` says what holds from which millisecond on. */
+function timeline(at) {
+  let now = 0;
+  const state = () => {
+    const holding = at.filter(([from]) => from <= now).at(-1)?.[1] ?? {};
+    return { sending: false, reading: false, working: false, live: false, reply: false, ...holding };
+  };
+  const page = {
+    waitForTimeout: async ms => { now += ms; await new Promise(setImmediate); },
+    // The walk's own predicate, run against what the page holds now, as page.evaluate runs it in the browser.
+    evaluate: async fn => {
+      const s = state();
+      return vm.runInNewContext(`(${fn})()`, {
+        document: { querySelector: selector => (selector === ".livebar" && s.working ? {} : null) },
+        chatComposer: { pending: new Set(s.sending ? ["sending"] : []) }, chatSync: { phase: s.reading ? "reading" : "ready" },
+      });
+    },
+  };
+  return { page, quiet: async () => !state().live, now: () => now, replyShown: () => state().reply };
+}
+
+// Enter was pressed at 0. The page checks the model and posts the message until 200; the turn starts on the server at 150; the
+// page's re-read after the send holds turn_started until 700; the turn ends at 1500; its re-read lands with the reply at 1900.
+const slow = [
+  [0, { sending: true }], [150, { sending: true, live: true }], [200, { reading: true, live: true }],
+  [700, { working: true, live: true }], [1500, { reading: true }], [1900, { reply: true }],
+];
+
+test("INV-2765: the walk reads the thread only once the turn a send started has ended and the page has drawn its reply", async () => {
+  // The walk's send waits 250 ms after Enter before it asks whether the agent is done.
+  const t = timeline(slow); await t.page.waitForTimeout(250);
+  assert.equal(await settle(t.page, t.quiet, 45000, 150), true, "the wait ran out");
+  assert.ok(t.replyShown(), `the walk went on at ${t.now()} ms, before the page drew the reply`);
+});
+
+test("INV-2765: each half of the wait is needed — the server's word alone, or the page's alone, goes on too early", async () => {
+  // The server quiet while the page still re-reads after the turn: the page must catch up.
+  const behind = timeline([[0, { reading: true }], [400, { reply: true }]]);
+  assert.equal(await settle(behind.page, behind.quiet, 45000, 150), true);
+  assert.ok(behind.replyShown(), `went on at ${behind.now()} ms while the page was still re-reading`);
+  // The page has not heard of the turn yet while the server runs it: the server must be asked.
+  const unheard = timeline([[0, { live: true }], [600, { reply: true }]]);
+  assert.equal(await settle(unheard.page, unheard.quiet, 45000, 150), true);
+  assert.ok(unheard.replyShown(), `went on at ${unheard.now()} ms while the server still ran the turn`);
+});
+
+test("INV-2765: a page that never catches up is a wait that runs out, not one that hangs", async () => {
+  const stuck = timeline([[0, { working: true }]]);
+  assert.equal(await settle(stuck.page, stuck.quiet, 50, 10), false);
+});

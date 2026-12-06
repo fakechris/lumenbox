@@ -47,6 +47,7 @@ let schemas: [String: (Data) throws -> Any] = [
     "DevicePage": { try decode(Components.Schemas.DevicePage.self, $0) },
     "DevicePush": { try decode(Components.Schemas.DevicePush.self, $0) },
     "DevicePushRemoved": { try decode(Components.Schemas.DevicePushRemoved.self, $0) },
+    "BoxList": { try decode(Components.Schemas.BoxList.self, $0) },
     "PushDiagnostics": { try decode(Components.Schemas.PushDiagnostics.self, $0) },
     "PushDispatch": { try decode(Components.Schemas.PushDispatch.self, $0) },
     "DeviceSignIn": { try decode(Components.Schemas.DeviceSignIn.self, $0) },
