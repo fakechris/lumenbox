@@ -879,9 +879,10 @@ export const STEPS = [
         return nodes.slice(after).map(clean);
       }, c.multiStepBefore);
       const foldTexts = await c.page.evaluate(() => [...document.querySelectorAll(".thread details.fold")].map(node => (node.textContent || "").replace(/\s+/g, " ").trim()));
-      const notes = [c.s.multiStepNote1, c.s.multiStepNote2, c.s.multiStepNote3];
+      const notes = [c.s.multiStepNote2, c.s.multiStepNote3];
       return [
-        ...want(readBubbles.length === 2, `expected 2 assistant bubbles (Tell + closing reply), saw ${readBubbles.length}: ${JSON.stringify(readBubbles)}`),
+        ...want(readBubbles.length === 3, `expected 3 assistant bubbles (opening + Tell + closing reply), saw ${readBubbles.length}: ${JSON.stringify(readBubbles)}`),
+        ...want(has(readBubbles, c.s.multiStepNote1), `opening reply "${c.s.multiStepNote1}" missing: ${JSON.stringify(readBubbles)}`),
         ...want(has(readBubbles, c.s.multiStepTell), `Tell bubble "${c.s.multiStepTell}" missing: ${JSON.stringify(readBubbles)}`),
         ...want(has(readBubbles, c.s.multiStepDone), `closing reply "${c.s.multiStepDone}" missing: ${JSON.stringify(readBubbles)}`),
         ...notes.flatMap(note => want(!has(readBubbles, note) && !inc(seen.visible, note), `intermediate narration "${note}" leaked into a visible bubble`)),

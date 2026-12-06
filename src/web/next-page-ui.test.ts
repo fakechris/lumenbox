@@ -1809,15 +1809,15 @@ test("a turn's process is one line saying how long it took, a teammate's message
   drawEntries(thread, entries);
   const said = (node: Fake): string => node.text + node.kids.map(said).join("");
   assert.deepEqual(thread.kids.map(node => node.cls === "fold" ? node.kids[0]!.text : node.text),
-    ["Fix the export time zone.", "ui.next.chat.worked(8)", "Fixed; Bob is checking.", "ui.next.chat.with(Bob|2)", "Bob confirmed."],
-    "both runs of steps and intermediate narration between them are one fold timed from the last thing said to the next; the teammate's two messages one more");
+    ["Fix the export time zone.", "Looking now.", "ui.next.chat.worked(8)", "Fixed; Bob is checking.", "ui.next.chat.with(Bob|2)", "Bob confirmed."],
+    "opening reply stays a standalone bubble (INV-2794); both runs of steps between it and the closing reply are one fold; the teammate's two messages one more");
   const [steps, peer] = thread.kids.filter(node => node.cls === "fold");
-  assert.ok(!thread.kids.filter(node => node.cls !== "fold").some(node => said(node).includes("npm test") || said(node).includes("Looking now.")), "no step input or intermediate narration is drawn outside its fold");
-  assert.ok(said(steps!).includes("Looking now.") && said(steps!).includes("running a command") && said(steps!).includes("editing src/export.ts"), "opened, the fold has intermediate narration and every step");
+  assert.ok(!thread.kids.filter(node => node.cls !== "fold").some(node => said(node).includes("npm test") || said(node).includes("one failing")), "no step input or unshown aside is drawn outside its fold");
+  assert.ok(said(steps!).includes("running a command") && said(steps!).includes("editing src/export.ts"), "opened, the fold has every step");
   assert.ok(said(peer!).includes(long) && said(peer!).includes("One nit."), "opened, the teammate's words are whole, not clipped");
 });
 
-test("a single turn with multiple text+tool_use blocks renders one closing assistant bubble plus Tell, with intermediate narration folded and deduplicated (INV-2771)", async () => {
+test("a single turn with multiple text+tool_use blocks renders opening, Tell, and closing bubbles, with pure mid-turn narration folded and deduplicated (INV-2771, INV-2794)", async () => {
   const { toDisplayEntries } = await import("./transcript.ts");
   const raw = [
     { role: "user", text: "不是标注啊，你就正常重新做一次就行", fromPerson: true, at: "2026-12-06T05:11:08Z", turnId: "t-redo" },
@@ -1842,14 +1842,20 @@ test("a single turn with multiple text+tool_use blocks renders one closing assis
   const thread = fakeEl("div", "thread");
   drawEntries(thread, entries);
   const assistantBubbles = thread.kids.filter(node => node.cls === "msg").map(node => node.text);
-  assert.deepEqual(assistantBubbles, ["阶段进展：原始数据已核对完毕。", "已经按最新方法论重新整理完成。"], "only Tell and the closing reply render as assistant bubbles");
+  assert.deepEqual(assistantBubbles, ["明白，把标注那套去掉，正常重做。", "阶段进展：原始数据已核对完毕。", "已经按最新方法论重新整理完成。"], "opening reply, Tell, and closing reply render as full assistant bubbles");
   const folds = thread.kids.filter(node => node.cls === "fold");
-  assert.equal(folds.length, 1, "all intermediate tool steps and narration before Tell collapse into one steps fold");
+  assert.equal(folds.length, 1, "pure mid-turn tool steps and narration before Tell collapse into one steps fold");
   const textOf = (node: Fake): string => node.text + node.kids.map(textOf).join("");
   const foldText = textOf(folds[0]!);
-  assert.ok(foldText.includes("明白，把标注那套去掉，正常重做。"), "opening narration is preserved inside the steps fold");
   assert.ok(foldText.includes("数据都读完了，开始整理。"), "later intermediate narration is preserved inside the steps fold");
   assert.equal(foldText.split("明白，不搞标注那套。").length - 1, 1, "identical repeated intermediate narration is deduplicated in the steps fold");
+  // Opening reply is also included in Copy as Markdown and Find in Thread (INV-2794)
+  const threadMarkdown = pageFunction("threadMarkdown", {}) as (list: unknown[], name: string, you: string) => string;
+  const threadFinds = pageFunction("threadFinds", {}) as (entry: unknown, q: string) => boolean;
+  const md = threadMarkdown(entries, "Ada", "You");
+  assert.ok(md.includes("明白，把标注那套去掉，正常重做。"), "opening reply appears in Markdown export");
+  assert.ok(!md.includes("数据都读完了，开始整理。"), "pure mid-turn aside stays out of Markdown export");
+  assert.ok(entries.some(e => threadFinds(e, "把标注那套去掉")), "opening reply is searchable via thread find");
 });
 
 test("workedFor and split folds around teammate replies", () => {

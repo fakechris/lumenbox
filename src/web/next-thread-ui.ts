@@ -8,7 +8,7 @@ export const NEXT_THREAD_JS = `
 function threadMarkdown(entries, agentName, you) {
   var out = [];
   entries.forEach(function (entry) {
-    if (entry.kind !== "text" || entry.aside || entry.opening || !entry.text) return;
+    if (entry.kind !== "text" || entry.aside || !entry.text) return;
     out.push("## " + (entry.role === "user" ? you : agentName) + (entry.at ? " · " + String(entry.at).slice(0, 16).replace("T", " ") : ""));
     out.push(entry.text.trim());
   });
@@ -17,7 +17,7 @@ function threadMarkdown(entries, agentName, you) {
 
 /** Whether an entry is something said that holds what is being looked for. */
 function threadFinds(entry, wanted) {
-  return entry.kind === "text" && !entry.aside && !entry.opening && String(entry.text || "").toLowerCase().indexOf(wanted) >= 0;
+  return entry.kind === "text" && !entry.aside && String(entry.text || "").toLowerCase().indexOf(wanted) >= 0;
 }
 
 function closeFind() { chat.find = ""; $("find").hidden = true; $("find-text").value = ""; render(); }

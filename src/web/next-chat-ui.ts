@@ -509,10 +509,10 @@ function drawEntries(target, entries, between, conversation) {
       return;
     }
     if (entry.kind === "text" && entry.role === "user") lastAsk = null; // answered by what was said next
-    if (entry.kind === "text" && entry.role === "assistant" && !entry.told && (entry.opening || entry.aside)) {
-      // Mid-turn narration beside tool calls belongs in the expandable steps fold, not as standalone bubbles (INV-2771);
-      // commentary nobody was shown (aside without live/opening) stays out of the thread altogether.
-      if (entry.opening || entry.live) {
+    if (entry.kind === "text" && entry.role === "assistant" && !entry.told && entry.aside) {
+      // Pure mid-turn narration beside tool calls belongs in the expandable steps fold (INV-2771);
+      // standalone opening replies (entry.opening) are messages sent to the person and stay as full bubbles (INV-2794).
+      if (entry.live) {
         var note = String(entry.text || "").trim();
         if (note && !steps.some(function (step) { return step.note && step.text === note; })) steps.push({ note: true, text: note });
       }
