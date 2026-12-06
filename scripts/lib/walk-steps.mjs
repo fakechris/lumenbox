@@ -2022,4 +2022,32 @@ export const STEPS = [
     ],
     needs: 0,
   },
+  {
+    // INV-2777: Connect Apps (Apps & MCP) workspace + Add custom MCP dual-mode wizard (JSON) + disconnect.
+    name: "Connect apps (Apps & MCP): add custom MCP via mcpServers JSON, see it Connected, and disconnect",
+    act: async c => {
+      await c.open();
+      await c.page.evaluate(() => { appsUi.data = null; openSettingsPane("doors"); });
+      await c.page.locator("[data-apps-workspace]").waitFor({ state: "visible", timeout: 10000 });
+      await c.page.locator("[data-add-custom-mcp]").click();
+      await c.page.locator('[data-mcp-mode="json"]').click();
+      await c.page.locator(".mcp-wizard textarea").fill(JSON.stringify({
+        mcpServers: { walkdemo: { command: "npx", args: ["-y", "@example/walk-mcp"] } },
+      }));
+      await c.page.locator(".mcp-wizard input[type='checkbox']").last().check();
+      await c.page.locator(".mcp-wizard .act-primary").click();
+      const card = c.page.locator(".app-card", { hasText: "walkdemo" }).first();
+      c.mcpCardVisible = await card.waitFor({ state: "visible", timeout: 10000 }).then(() => true, () => false);
+      if (c.mcpCardVisible) {
+        await card.locator(".act-danger").click();
+        c.mcpCardRemoved = await card.waitFor({ state: "hidden", timeout: 10000 }).then(() => true, () => false);
+      }
+      await c.open();
+    },
+    expect: async c => [
+      ...want(c.mcpCardVisible, "newly added custom MCP card 'walkdemo' did not appear in Connected apps"),
+      ...want(c.mcpCardRemoved, "clicking Disconnect did not remove the custom MCP card"),
+    ],
+    needs: 0,
+  },
 ];

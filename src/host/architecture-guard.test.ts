@@ -533,6 +533,13 @@ const ADMIN_ROUTES: Record<string, AdminRouteRecord> = {
   "POST /api/supervision/test": { not: "tries the supervisor's connection" },
   "POST /api/supervision/runs": { not: "starts a supervision run" },
   "POST /api/supervision/onboarding": { not: "the supervisor's first-run questions" },
+  // Apps & MCP connectors (INV-2777)
+  "POST /api/apps/policy": { acts: ["apps.policy"] },
+  "POST /api/apps/mcp/test": { not: "probes an MCP endpoint without changing state" },
+  "POST /api/apps/mcp/save": { acts: ["apps.mcp-save"] },
+  "POST /api/apps/custom": { acts: ["apps.custom"] },
+  "POST /api/apps/toggle": { acts: ["apps.toggle"] },
+  "POST /api/apps/remove": { acts: ["apps.remove"] },
 };
 
 /** The text of the parenthesised arguments that open at `at`, counting parentheses outside strings and comments. */

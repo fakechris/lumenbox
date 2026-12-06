@@ -41,6 +41,7 @@ import { NEXT_TEACH_JS } from "./next-teach-ui.ts";
 import { NEXT_SET_MINE_JS } from "./next-set-mine-ui.ts"; import { NEXT_SET_PHONES_JS } from "./next-set-phones-ui.ts";
 import { NEXT_SET_MODEL_JS } from "./next-set-model-ui.ts";
 import { NEXT_SET_DOORS_CSS, NEXT_SET_DOORS_JS } from "./next-set-doors-ui.ts";
+import { NEXT_SET_CONNECTORS_CSS, NEXT_SET_CONNECTORS_JS } from "./next-set-connectors-ui.ts";
 import { NEXT_SET_TEAM_JS } from "./next-set-team-ui.ts"; import { NEXT_SET_DIRECTORY_CSS, NEXT_SET_DIRECTORY_JS } from "./next-set-directory-ui.ts";
 import { NEXT_SET_ORG_SKILLS_CSS, NEXT_SET_ORG_SKILLS_JS } from "./next-set-org-skills-ui.ts";
 import { NEXT_SET_LIMITS_JS } from "./next-set-limits-ui.ts";
@@ -489,7 +490,7 @@ export const NEXT_HTML = `<!doctype html>
 <script src="/vendor/markdown-it.js"></script>
 <style>${STYLE}${NEXT_SET_DIRECTORY_CSS}${NEXT_SET_ORG_SKILLS_CSS}${FIRST_SCREEN_CSS}${NEXT_SET_ORGANISATION_CSS}${NEXT_SET_DOORS_CSS}${NEXT_SET_CLIENT_TOKENS_CSS}${NEXT_AUTO_HOOKS_CSS}${NEXT_SET_THIS_COMPUTER_CSS}${NEXT_LOCAL_CSS}
 ${NEXT_DOCK_CSS}${NEXT_FOCUS_CSS}${NEXT_REVIEW_CSS}${NEXT_FORK_CSS}${NEXT_CARDS_CSS}${NEXT_ATTACH_CSS}${NEXT_ASK_CSS}${NEXT_CONTROLS_CSS}
-${NEXT_SIDEBAR_COLLAPSE_CSS}${NEXT_SETTINGS_WORKSPACE_CSS}${NEXT_AGENT_DRAWER_CSS}</style>
+${NEXT_SIDEBAR_COLLAPSE_CSS}${NEXT_SETTINGS_WORKSPACE_CSS}${NEXT_AGENT_DRAWER_CSS}${NEXT_SET_CONNECTORS_CSS}</style>
 </head>
 <body>
 <script>
@@ -680,6 +681,7 @@ ${NEXT_SET_PHONES_JS}
 ${NEXT_SET_CLIENT_TOKENS_JS}
 ${NEXT_SET_MODEL_JS}
 ${NEXT_SET_DOORS_JS}
+${NEXT_SET_CONNECTORS_JS}
 ${NEXT_SET_TEAM_JS}
 ${NEXT_SET_AUDIT_JS}
 ${NEXT_SET_DIRECTORY_JS}

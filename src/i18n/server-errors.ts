@@ -405,6 +405,21 @@ export const SERVER_ERRORS = {
   "err.this-computer-unknown-grant": ["这个连接已经不在了。", "This connection is no longer there."],
   "err.this-computer-bad-state": ["守护进程的状态只能是 starting、running、restarting、failed、stopped 或 unconfined。", "The daemon's state is one of starting, running, restarting, failed, stopped or unconfined."],
   "err.this-computer-bad-mode": ["模式只能是只读（ro）或可修改（rw）。", "The mode is ro (read-only) or rw (can change)."],
+  // ── apps & custom MCP connectors (INV-2777) ──────────────────────────────────────────────────
+  "err.apps-denied": ["你没有权限访问或修改应用连接。", "Permission denied."],
+  "err.apps-admin-only": ["只有管理员可以修改组织级自定义 MCP 策略。", "Only an Admin may change organisation custom MCP policy."],
+  "err.apps-name-required": ["请填写 MCP 服务器名称。", "Server name is required."],
+  "err.apps-url-required": ["请填写 MCP 服务器地址。", "Server URL is required."],
+  "err.apps-url-invalid": ["MCP 服务器地址格式无效。", "Invalid server URL."],
+  "err.apps-url-scheme": ["MCP 服务器地址必须使用 http 或 https。", "Server URL must use http or https."],
+  "err.apps-member-disabled": ["管理员已关闭成员自定义 MCP 连接权限。", "Your organisation Admin has disabled custom MCP servers for members."],
+  "err.apps-risk-required": ["请先确认第三方 MCP 服务器风险提示。", "Please confirm the risk acknowledgement before adding a custom MCP server."],
+  "err.apps-personal-sandbox-only": ["成员只能在自己的个人沙盒中添加自定义 MCP 服务器。", "Members may only add custom MCP servers inside their own personal sandbox."],
+  "err.apps-custom-missing": ["请提供连接器名称或密钥标识。", "name or secretId is required."],
+  "err.apps-custom-other-sandbox": ["不能为其他成员的沙盒注册自定义连接器。", "Cannot register a custom connector for another member's sandbox."],
+  "err.apps-not-found": ["未找到该应用连接。", "Connector not found."],
+  "err.apps-change-denied": ["你没有权限修改该应用连接。", "You do not have permission to change this connector."],
+  "err.apps-remove-denied": ["你没有权限移除该应用连接。", "You do not have permission to remove this connector."],
 } as const satisfies Record<string, readonly [zh: string, en: string]>;
 
 /** A refusal's stable name: the key without `err.`. */

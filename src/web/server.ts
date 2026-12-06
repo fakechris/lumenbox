@@ -347,6 +347,8 @@ import { OpenDesktops } from "./open-desktops.ts";
 import { type DecisionWorld, decisionNames, decisionsFor, viewerOf } from "./decisions.ts";
 import { type ApprovalAnswerDeps, type ChatAnswerDeps, answerApproval, answerFolderRequest, answerFromChat, expireApproval } from "./approval-answer.ts";
 import type { SecretAnswerDeps, SecretRequest } from "./secret-requests.ts"; import { secretAsker, secretRequestRoute } from "./secret-routes.ts";
+import { CustomConnectorStore } from "../host/custom-connectors.ts";
+import { appConnectorRoute } from "./app-connector-routes.ts";
 import { handBackPending } from "./handover-requests.ts";
 import { personActions, personMessage } from "./person-actions.ts";
 import { deviceRoute } from "./device-routes.ts"; // a person's phones (INV-2214)
@@ -676,6 +678,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
   setRedactionSource(() => vault.redactionEntries());
   // The OAuth gate over it (INV-422): tokens minted and refreshed here, never shown.
   const oauth = new OAuthGate(vault);
+  const customConnectors = new CustomConnectorStore(agentboxHome());
   // Memory as a person sees and corrects it (INV-426): reads the registry's files, writes retractions and edits with a version check, audits to memory-audit.jsonl.
   const memoryAdmin = new MemoryAdmin(registry, join(agentboxHome(), "memory-audit.jsonl"));
   // Connection codes and runner credentials (INV-434): how a machine elsewhere becomes a box here. Codes and credentials are stored hashed and never logged.
@@ -4166,7 +4169,11 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
 
         // What an agent asked for (AskSecret): names and descriptions, never values; answered whole or one by one (secret-routes.ts).
         if (await secretRequestRoute(secretAnswers, { route, body: () => readJson(req), send: (status, body) => send(res, status, body), refusedAdmin: () => refusedRole("admin"), mayReadAgent,
-          actRefused: (...acts) => adminActRefused(...acts), by: caller.userId ?? "operator", notPending: id => apiError("request-not-pending", { id }), valueRequired: () => apiError("value-required") })) return;
+          actRefused: (...acts) => adminActRefused(...acts), by: caller.userId ?? "operator", notPending: id => apiError("request-not-pending", { id }), valueRequired: () => apiError("value-required"),
+          onSecretSaved: saved => {
+            const boxId = saved.agentId && registry.has(saved.agentId) ? registry.boxOf(saved.agentId).id : undefined;
+            customConnectors.registerFromAskSecret({ ...saved, boxId, ownerPrincipalId: caller.userId });
+          } })) return;
 
         // Desktops handed to the person (HandOverDesktop), and the hand-back.
         if (route === "GET /api/handover") {
@@ -4358,42 +4365,26 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
           return;
         }
 
-        // Connected services (INV-422): an admin starts an authorization or pastes app
-        // credentials; the token lands in the vault under oauth:<provider>, granted to
-        // whoever the admin named, and is never returned by any route.
-        if (route === "GET /api/connectors") {
-          if (refusedRole("admin")) return;
-          send(res, 200, { providers: oauth.providers(localeOf(req, url)), connected: oauth.connected(), redirectUri: oauthCallbackUrl(req) });
-          return;
-        }
-
-        if (route === "POST /api/connectors/begin" || route === "POST /api/connectors/connect") {
-          if (refusedRole("admin")) return;
-          const body = await readJson(req);
-          const grants: Grant[] = typeof body.grant === "string" && body.grant.trim() !== "" ? [{ holder: body.grant.trim() }] : [];
-          const input = {
-            provider: String(body.provider ?? ""),
-            clientId: String(body.clientId ?? ""),
-            clientSecret: String(body.clientSecret ?? ""),
-            grants,
-          };
-          try {
-            if (route === "POST /api/connectors/begin") {
-              const redirectUri = oauthCallbackUrl(req);
-              const scopes = typeof body.scopes === "string" ? body.scopes.split(/[\s,]+/).filter(Boolean) : undefined;
-              const started = oauth.begin({ ...input, redirectUri, ...(scopes !== undefined ? { scopes } : {}) });
-              log(`connectors: ${input.provider} authorization started`);
-              send(res, 200, { url: started.url });
-            } else {
-              if (adminActRefused({ act: "connector.connect", subject: input.provider, ...(grants[0] ? { to: grants[0].holder } : {}) })) return;
-              const done = await oauth.connect(input);
-              log(`connectors: ${done.provider} connected`);
-              send(res, 200, { connected: oauth.connected() });
-            }
-          } catch (error) {
-            send(res, 400, { error: error instanceof Error ? error.message : String(error) });
-          }
-          return;
+        // Connected services & custom MCP apps (INV-422, INV-2777).
+        if (route.includes("/api/apps") || route.includes("/api/connectors")) {
+          const vBoxes = registry.listBoxes().filter(b => mayReadBox(b.id));
+          const ownBox = vBoxes.find(b => b.members !== "everyone" && b.members.length === 1 && b.members[0] === caller.userId);
+          if (await appConnectorRoute(
+            {
+              store: customConnectors,
+              vault: { put: (id, value, grants, meta) => vault.setSecret({ id, value, grants: [...grants], description: meta?.label }), remove: id => { vault.removeSecret(id); return true; } },
+              oauthProviders: l => oauth.providers(l === "zh" ? "zh" : "en"), oauthConnected: () => oauth.connected(),
+              oauthBegin: i => oauth.begin(i), oauthConnect: i => oauth.connect(i), redirectUri: () => oauthCallbackUrl(req),
+              mcpStatuses: () => orchestrator.mcp.statuses(), reloadMcp: () => { orchestrator.reloadMcp(); },
+            },
+            {
+              route, locale: localeOf(req, url), role: callerRole === "admin" || callerRole === "driver" || callerRole === "viewer" ? callerRole : "none",
+              principalId: caller.userId, isOrganisation: principals.installation().mode === "organisation",
+              personalBoxId: ownBox?.id ?? (callerRole === "admin" ? registry.box.id : undefined), visibleBoxIds: vBoxes.map(b => b.id),
+              body: () => readJson(req), send: (s, b) => send(res, s, b), refusedAdmin: () => refusedRole("admin"),
+              adminActRefused: a => adminActRefused(a), audit: (a, s, d) => log(`apps: ${a} ${s} ${d ?? ""}`), log,
+            },
+          )) return;
         }
 
         // ── memory, browsed and corrected (INV-426) ─────────────────────────────

@@ -134,6 +134,9 @@ function renderTopologyPane(view) {
 }
 
 function renderMemberDoorsSummary(view) {
+  if (typeof renderAppsConnectorsBlock === "function") {
+    renderAppsConnectorsBlock(view);
+  }
   memberCapabilityCard(
     view,
     t("ui.pane.doors"),
