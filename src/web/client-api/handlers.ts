@@ -30,14 +30,17 @@ export const HANDLERS: Handlers = {
   startConversation, listTemplates, listSkills, listRoutines, updateRoutine,
   getDeliverable, downloadDeliverable, issueDesktopTicket, desktopClipboard: Object.assign(useDesktopClipboard, { authorize: authorizeDesktopClipboard }),
 
-  getMeta: ({ deps }) => ({
-    api: API_VERSION,
-    server: deps.version,
-    build: { version: deps.version, commit: deps.buildCommit || "unknown" },
-    installation: { mode: deps.installationMode() },
-    capabilities: OPERATIONS.filter(operation => operation.tier === "stable").map(operation => operation.operationId),
-    preview: OPERATIONS.filter(operation => (operation.tier as string) === "preview").map(operation => operation.operationId),
-  }),
+  getMeta: ({ deps }) => {
+    const which = deps.installation?.();
+    return {
+      api: API_VERSION,
+      server: deps.version,
+      build: { version: deps.version, commit: deps.buildCommit || "unknown" },
+      installation: { mode: deps.installationMode(), ...(which !== undefined ? { id: which.id, name: which.name } : {}) },
+      capabilities: OPERATIONS.filter(operation => operation.tier === "stable").map(operation => operation.operationId),
+      preview: OPERATIONS.filter(operation => (operation.tier as string) === "preview").map(operation => operation.operationId),
+    };
+  },
 
   getMe: meOf,
 };

@@ -1,12 +1,14 @@
 {
-  "api": "1.18",
+  "api": "1.19",
   "server": "0.4.22",
   "build": {
     "version": "0.4.22",
-    "commit": "f2af7c55"
+    "commit": "634387f1"
   },
   "installation": {
-    "mode": "organisation"
+    "mode": "organisation",
+    "id": "box_NqT_68BYoyX60lDg7FmvW1uf0aQy7OAKIT9Q",
+    "name": "box.example.test"
   },
   "capabilities": [
     "getMeta",

@@ -1,7 +1,7 @@
 /**
  * A person's phones, in Settings → Mine (INV-2214, docs/110 §4): connecting one with a QR code, the list,
  * removing a lost one; and the "sign in again" a sign-in too old to mint a token or show a code is told
- * (INV-2318). No space beside a {blank} in the Chinese.
+ * (INV-2318); the name phones show for this installation (INV-2751). No space beside a {blank} in the Chinese.
  */
 export const UI_PHONES: Record<string, readonly [string, string]> = {
   "ui.next.mine.phones": ["手机", "Phones"],
@@ -15,6 +15,13 @@ export const UI_PHONES: Record<string, readonly [string, string]> = {
   "ui.next.mine.removePhone": ["移除", "Remove"],
   "ui.next.mine.lastUsed": ["上次使用{when}", "last used {when}"],
   "ui.next.mine.signInAgain": ["重新登录", "Sign in again"],
+  "ui.next.mine.computerShownAs": ["手机上本机叫{name}。", "Phones show this computer as {name}."],
+  "ui.next.mine.serverShownAs": ["手机上这个组织的服务器叫{name}。", "Phones show this organisation's server as {name}."],
+  "ui.next.mine.rename": ["改名", "Rename"],
+  "ui.next.mine.nameLabel": ["手机上显示的名字", "The name phones show"],
+  "ui.next.mine.saveName": ["保存", "Save"],
+  "ui.next.mine.cancelName": ["取消", "Cancel"],
+  "ui.next.mine.defaultName": ["恢复默认名字", "Back to the default name"],
   "ui.next.mine.platform.ios": ["iOS", "iOS"],
   "ui.next.mine.platform.android": ["Android", "Android"],
   "ui.next.mine.platform.macos": ["macOS", "macOS"],

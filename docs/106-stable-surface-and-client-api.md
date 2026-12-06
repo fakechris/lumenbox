@@ -319,7 +319,8 @@ and a resource declared outside `schema.ts`.
 - **Times to the second**: `2026-11-28T10:00:00Z`. The Swift generator's default decoder refuses a
   fraction (measured: `.000Z` fails `getMe` in `clients/codegen/swift`).
 - **`/meta` needs no credential**: a phone reads it before it signs in (docs/110 §4). It names the
-  server's version; that is the price of a client seeing what the server can do.
+  server's version; that is the price of a client seeing what the server can do. Since 1.19 it also
+  names the installation (`installation.id`, `installation.name`, INV-2751, §8 "Which installation").
 - **v1 takes v1 credentials only.** The page's cookie and the installation token are refused on
   `/api/v1` (`api-credential-invalid`), at every level; the page keeps its internal routes until a
   feature moves (§4).
@@ -760,6 +761,33 @@ the routine half in `client-api/ledgers.ts`; the page's side in `web/client-star
   routine of the installation's own box, a driver's (`work:decide`); turning on one with an unfilled
   placeholder is `409 skill-placeholders`. How often a routine runs is its file's; no host setting is a
   routine's do-not-disturb, so neither is offered.
+
+**Which installation (INV-2751, 1.19).** `web/installation-identity.ts`; the derivation in
+`mobile-relay/pairing.ts` (`installationIdOf`). A phone holding pairings with several Macs (docs/123 §3,
+shape A) tells them apart by `Meta.installation.id` and shows `Meta.installation.name`. What was decided here:
+
+- **A personal installation's id is its relay host key's fingerprint**, not a minted UUID: `key_` and the
+  base64url of the first 16 bytes of SHA-256(`lumenbox-installation/1` || the 32-byte host public key in
+  `relay-host-key.json`). That key is the one the pairing QR code's `hostPub` carried and every `Noise_IK`
+  handshake proves, so a phone can compute the id from the key it pinned and check what `/meta` says; it is
+  the same after a restart and after pairing again, and differs between installations. Only the public key's
+  fingerprint leaves the host. The contract package carries vectors (`vectors/installation-id.json`).
+- **With phone access off and no key yet, reading the id makes the key** (mode `0600`, as the relay would),
+  rather than a second identity file or no id. One key, one id: what a local client read before is what a
+  phone reads after phone access is turned on, and turning it off changes nothing. Removing
+  `relay-host-key.json` makes a new installation to every phone — as it already did, since no paired phone's
+  handshake would succeed.
+- **An organisation's id is the server's own**: its own box's id (`box.json`, `registry.box.id`), the
+  identifier the server already has, which its connect codes carry and the first screen calls
+  `installationId`. No second identifier was made. An organisation does not use the relay, so it has no host key.
+- **`name` is a label.** By default the computer's name (`os.hostname()` without `.local`); on an
+  organisation the host of its public address, because `/meta` is answered before sign-in and the server's
+  own machine name is nobody's business. The Owner or an Admin changes it in Settings → Mine → Phones
+  (`POST /api/installation/name`, written to the administration ledger as `installation.rename` first;
+  `null` goes back to the default; kept in `installation-name.json`). The id never changes with it.
+- **The pairing answer does not carry the id.** A phone pairing with a personal installation already holds
+  `hostPub` from the QR code, and the id is a function of it; an organisation's `/meta` is readable before
+  sign-in. A field in the pairing answer would only repeat what the phone has.
 
 **The contract package (INV-2217).** The document, a real answer of every operation and every
 error, the forward-compatibility examples and the relay's vectors go to the phone apps as one

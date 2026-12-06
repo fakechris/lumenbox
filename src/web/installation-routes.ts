@@ -12,12 +12,28 @@ import { apiError } from "./api-error.ts";
 import { existsSync, readFileSync } from "node:fs";
 import { editionEvidence, holdsSeveralPeople, PersonalInstallationOnly } from "../host/installation.ts";
 import type { Principals } from "../host/principals.ts";
+import { cleanName, type InstallationIdentity } from "./installation-identity.ts";
 import { manualPage, PERSONAL_ONLY_PAGE } from "./manual-link.ts";
 import { confirmMerge, declineMerge, MergeRefused, mergePreview, type MergePaths } from "../host/self-merge.ts";
 
-export function installationRoute(route: string, deps: { principals: Principals }): { status: number; body: unknown } | undefined {
-  if (route === "GET /api/installation") return { status: 200, body: { installation: deps.principals.installation() } };
-  return undefined;
+/**
+ * `GET /api/installation` also says which installation this is to a phone (installation-identity.ts, INV-2751): its
+ * stable `id`, the `name` phones show, and whether that name was given. `POST /api/installation/name` (`{ name }`,
+ * `null` or blank for the default) is the Owner's or an Admin's, written to the administration ledger first.
+ */
+export async function installationRoute(route: string, deps: {
+  principals: Principals; identity: InstallationIdentity; record: WriteAdminAct; refusedAdmin: () => boolean; readJson: () => Promise<Record<string, unknown>>;
+}): Promise<{ status: number; body: unknown } | undefined> {
+  const identity = () => ({ id: deps.identity.id(), name: deps.identity.name(), named: deps.identity.named() });
+  if (route === "GET /api/installation") return { status: 200, body: { installation: deps.principals.installation(), identity: identity() } };
+  if (route !== "POST /api/installation/name") return undefined;
+  if (deps.refusedAdmin()) return { status: 0, body: undefined };
+  const body = await deps.readJson();
+  if (body.name !== null && typeof body.name !== "string") return { status: 400, body: apiError("body-invalid") };
+  const before = deps.identity.name(), after = body.name === null ? undefined : cleanName(body.name);
+  const refused = unrecorded(deps.record, { act: "installation.rename", before, after: after ?? "(default)" }); if (refused) return refused;
+  deps.identity.rename(after ?? null);
+  return { status: 200, body: { identity: identity() } };
 }
 
 /** The status and body fields for an error a route threw: on a personal installation's refusal, 409 with the sentence, `needs` and the manual page. */

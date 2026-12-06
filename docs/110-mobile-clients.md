@@ -178,6 +178,11 @@ reconnection**:
   refused on reconnect, and its tokens answer `access-removed`. Other phones are untouched.
 - **Sleep.** The desktop app's suspend notice is `POST /api/mobile-relay/sleeping`; every connected
   phone gets `host_sleeping`.
+- **Which Mac (INV-2751).** `/api/v1` `Meta.installation.id` is the host key's fingerprint, `key_` and
+  the base64url of the first 16 bytes of SHA-256(`lumenbox-installation/1` || `hostPub`), so a phone
+  holding several pairings computes it from the QR code's `hostPub` and checks it against `/meta`; the
+  pairing answer does not repeat it. The key is made the first time the id is read if phone access was
+  never on, so turning phone access on does not change the id (docs/106 §8, "Which installation").
 
 ### 3.3 Mac sleep and lid-close behaviour
 
@@ -403,7 +408,8 @@ and checked by the suite (`scripts/contract-package.test.mjs`):
   - chunk framing at the boundary: 65,509 bytes is one full chunk (65,535 − 16-byte tag −
     10-byte header), 65,510 is two;
   - two records to refuse;
-  - a whole multiplexed exchange whose 16-byte window runs out.
+  - a whole multiplexed exchange whose 16-byte window runs out;
+  - a personal installation's `Meta.installation.id` from its host public key (INV-2751, §3.2.1).
 - `manifest.json`: the version and every file's role, schema and SHA-256.
 
 What varies between captures (ids, tokens, times, ports) is replaced by stand-ins of the same

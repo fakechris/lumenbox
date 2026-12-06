@@ -1,7 +1,7 @@
 {
   "items": [
     {
-      "id": "dev_089efe5cce520e2e",
+      "id": "dev_979412dfa321cdef",
       "name": "Dee's phone",
       "platform": "added-later",
       "signInMethod": "added-later",
@@ -18,7 +18,7 @@
         "added-later"
       ],
       "createdAt": "2026-11-28T10:00:00Z",
-      "lastUsedAt": "2026-11-28T09:59:00Z",
+      "lastUsedAt": "2026-11-28T10:00:00Z",
       "current": false,
       "stepUpKey": false,
       "push": false,
@@ -27,7 +27,7 @@
       }
     },
     {
-      "id": "dev_b9244f4a468c5bbb",
+      "id": "dev_089efe5cce520e2e",
       "name": "Dee's tablet",
       "platform": "added-later",
       "signInMethod": "added-later",
@@ -76,7 +76,7 @@
       }
     },
     {
-      "id": "dev_34d9641d2b83f7fd",
+      "id": "dev_b9244f4a468c5bbb",
       "name": "copied phone",
       "platform": "added-later",
       "signInMethod": "added-later",
@@ -102,7 +102,7 @@
       }
     },
     {
-      "id": "dev_75f35c99715148a5",
+      "id": "dev_34d9641d2b83f7fd",
       "name": "old phone",
       "platform": "added-later",
       "signInMethod": "added-later",

@@ -1,7 +1,7 @@
 {
   "status": "added-later",
   "tokens": {
-    "deviceId": "dev_b9244f4a468c5bbb",
+    "deviceId": "dev_089efe5cce520e2e",
     "tokenType": "added-later",
     "accessToken": "lbxd_adf4d5a922251ff822b6d4708f7a4e0e14df3e9d60cc233ea5d02b1c5eedf1b0",
     "expiresInSeconds": 900,
@@ -28,7 +28,7 @@
     "name": "Dee",
     "role": "added-later",
     "credential": {
-      "id": "dev_b9244f4a468c5bbb",
+      "id": "dev_089efe5cce520e2e",
       "kind": "added-later",
       "label": "Dee's tablet",
       "scopes": [

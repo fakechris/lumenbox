@@ -22,7 +22,7 @@ import { rmSync, writeFileSync } from "node:fs";
 import { connect } from "node:net";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { type ConnectedPhoneSession, connectPhoneIk, generateX25519Keypair, pairPhoneWithOffer, parsePairingOfferUri } from "../../mobile-relay/index.ts";
+import { type ConnectedPhoneSession, connectPhoneIk, generateX25519Keypair, installationIdOf, pairPhoneWithOffer, parsePairingOfferUri } from "../../mobile-relay/index.ts";
 import { AttachedBoxProvisioner } from "../../box/provisioner.ts";
 import { fakeBox, scriptedModel } from "./testing/fakes.ts";
 import { server } from "./testing/contract-world.test.ts";
@@ -107,7 +107,11 @@ test("personal mode: pair from the QR code's fragment, resume through a relay pr
   // Read: who, what changed, the agents and their conversations — each answer the package's document allows, nothing more.
   const me = await phoneA.ok<{ id: string; credential: { kind: string; id: string } }>("getMe");
   assert.deepEqual([me.id, me.credential.kind, me.credential.id], ["local:owner", "device", a.tokens.deviceId]);
-  await phoneA.ok("getMeta", { token: null });
+  // Which Mac this is (INV-2751): the fingerprint of the key the QR code carried and the handshake proved, the same for a second pairing.
+  const meta = await phoneA.ok<{ installation: { mode: string; id: string; name: string } }>("getMeta", { token: null });
+  assert.deepEqual([meta.installation.mode, meta.installation.id], ["single-machine", installationIdOf(a.offer.hostPublicKey)]);
+  assert.equal(installationIdOf(b.offer.hostPublicKey), meta.installation.id);
+  assert.equal(typeof meta.installation.name, "string");
   assert.equal(typeof (await phoneA.ok<{ durableSeq: number }>("getChanges", { query: { since: 0 } })).durableSeq, "number");
   const agents = await phoneA.ok<{ items: { id: string; name: string }[] }>("listAgents");
   assert.deepEqual(agents.items.map(agent => agent.name), ["Ada"]);

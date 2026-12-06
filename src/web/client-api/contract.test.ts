@@ -92,11 +92,19 @@ test("every operation in the document answers its resource — every field docum
 
 test("what meta and me say: the revision, the stable operations, the person, the credential and never the token", async t => {
   const box = await server(t);
-  const meta = await (await box.call(OPERATIONS[0])).json() as { api: string; capabilities: string[]; preview: string[]; installation: { mode: string } };
+  type Meta = { api: string; capabilities: string[]; preview: string[]; installation: { mode: string; id: string; name: string } };
+  const meta = await (await box.call(OPERATIONS[0])).json() as Meta;
   assert.match(meta.api, /^1\.\d+$/);
   assert.deepEqual(meta.capabilities, OPERATIONS.filter(operation => operation.tier === "stable").map(operation => operation.operationId));
   assert.deepEqual(meta.preview, []);
-  assert.equal(meta.installation.mode, "organisation");
+  // Which installation (INV-2751): an organisation is its own box's id, called by its public address until an Admin names it.
+  const own = JSON.parse(readFileSync(join(box.home, "agents", "box.json"), "utf8")) as { id: string };
+  assert.deepEqual(meta.installation, { mode: "organisation", id: own.id, name: "box.example.test" });
+  const renamed = await fetch(`${box.base}/api/installation/name`, { method: "POST", headers: box.operator, body: JSON.stringify({ name: "Acme LumenBox" }) });
+  assert.equal(renamed.status, 200);
+  await box.restart();
+  const after = await (await box.call(OPERATIONS[0])).json() as Meta;
+  assert.deepEqual(after.installation, { mode: "organisation", id: own.id, name: "Acme LumenBox" }, "a new name, the same id, after a restart too");
   const getMe = OPERATIONS.find(operation => operation.operationId === "getMe")!;
 
   const personal = await box.mint({ principalId: "vic", label: "my script", scopes: ["work:read"] });

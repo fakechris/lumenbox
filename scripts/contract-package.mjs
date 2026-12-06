@@ -18,6 +18,7 @@
  *   vectors/noise-relay.json              NK pairing and IK reconnect with prologue `lumenbox-relay/1`
  *   vectors/records.json                  chunk framing at the 65,509-byte boundary, and records to refuse
  *   vectors/mux.json                      a multiplexed exchange whose flow control runs out of window
+ *   vectors/installation-id.json          a personal installation's `Meta.installation.id` from its host public key
  *   manifest.json                         the version, and every file with its role, schema and SHA-256
  *
  * Examples are real answers, not written by hand: `--capture` runs the two contract test files with
@@ -45,7 +46,7 @@ import { hermeticEnv } from "./test-env.mjs";
 export const ROOT = fileURLToPath(new URL("..", import.meta.url));
 export const PACKAGE_DIR = "clients/contract";
 /** Raise with any change to what the package holds; the surface ratchet refuses a change without it. */
-export const PACKAGE_REVISION = 15;
+export const PACKAGE_REVISION = 16;
 const OPENAPI = "docs/api/v1.openapi.json";
 const CAPTURED_FROM = ["src/web/client-api/contract.test.ts", "src/web/client-api/contract-errors.test.ts", "src/web/client-api/conversations.test.ts"];
 
@@ -245,6 +246,7 @@ export async function buildPackage(captured, root = ROOT) {
   add("vectors/noise-cacophony.json", json({ about: "The Noise specification's vectors (Revision 34), unmodified. messages[0..1] the handshake; then transport, initiator → responder at even indexes.", vectors: vectors.CACOPHONY_VECTORS }), { role: "vectors" });
   add("vectors/noise-relay.json", json({ about: "This relay's handshakes from fixed keys, prologue lumenbox-relay/1 (hex of its UTF-8): NK pairing with the pair_hello / pair_ready payloads, IK reconnect with an empty payload and the admission; two transport messages each way.", vectors: vectors.relayVectors() }), { role: "vectors" });
   add("vectors/records.json", json({ about: "Chunk framing under a fixed key from nonce 0: plaintext chunk kind(1) flags(1) totalLength(u32 BE) streamId(u32 BE) data(<= maxChunkData); wire (u16 BE length || ciphertext)+. flags: 1 first, 2 final. A large plaintext is byte i = i mod 251.", ...vectors.recordVectors() }), { role: "vectors" });
+  add("vectors/installation-id.json", json({ about: "A personal installation's Meta.installation.id: \"key_\" + base64url(first 16 bytes of SHA-256(UTF-8 domain || 32-byte host public key)). hostPub is base64url, as the pairing QR code's fragment carries it.", ...vectors.installationIdVectors() }), { role: "vectors" });
   add("vectors/mux.json", json({ about: "A phone's and a host's multiplexer over the IK session of noise-relay.json (each direction's transport cipher from nonce 0), window 16 bytes: every wire record in the order sent, and what it decrypts to.", ...(await vectors.muxVectors()) }), { role: "vectors" });
 
   const version = `${doc.info.version}.${PACKAGE_REVISION}`;
@@ -306,6 +308,7 @@ export async function checkPackage(dir = join(ROOT, PACKAGE_DIR), root = ROOT) {
   for (const vector of [...read("vectors/noise-cacophony.json").vectors, ...read("vectors/noise-relay.json").vectors]) out.push(...vectors.replayHandshake(vector));
   out.push(...vectors.replayRecords(read("vectors/records.json")));
   out.push(...(await vectors.replayMux(read("vectors/mux.json"))));
+  out.push(...vectors.replayInstallationIds(read("vectors/installation-id.json")));
   return out;
 }
 
