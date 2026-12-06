@@ -491,9 +491,14 @@ test("the working line says what the tool is doing in the reader's language, nev
   const recorded = toDisplayEntries([{ role: "user", text: "你可以创建agent吗", fromPerson: true, at: "t" }, { role: "assistant", kind: "blocks", at: "t", blocks: [{ type: "text", text: "先看参数。" }, { type: "tool_use", id: "1", name: "Tasks", input: {} }] },
     { role: "user", kind: "results", at: "t", blocks: [{ type: "tool_result", tool_use_id: "1", content: "ok" }] }, { role: "assistant", kind: "blocks", at: "t", blocks: [{ type: "text", text: "能建。我先看一下任务板。" }, { type: "tool_use", id: "2", name: "Tasks", input: {} }] }] as never, []);
   assert.deepEqual(recorded.filter(entry => entry.kind === "text").map(entry => [entry.text, (entry as { live?: true }).live ?? (entry as { opening?: true }).opening]), [["你可以创建agent吗", undefined], ["先看参数。", true], ["能建。我先看一下任务板。", true]], "the record says the same: the first line said first, the next said before its step");
-  const thread = fakeEl("div", "thread"), drawEntries = pageFunction("drawEntries", { el: fakeEl, t: (key: string) => key, workedFor: () => "", fold: () => fakeEl("details", "fold"), drawnSaid: pageFunction("drawnSaid", { bubble: (entry: { text: string }) => fakeEl("div", "msg", entry.text) }) }) as (target: Fake, entries: unknown[]) => unknown;
+  const thread = fakeEl("div", "thread");
+  const foldShared = { el: fakeEl, document: { createTextNode: (text: string) => fakeEl("#text", "", text) } };
+  const drawEntries = pageFunction("drawEntries", { el: fakeEl, t: (key: string) => key, tCount: (key: string, n: number) => `${key}(${n})`, clip: (text: string) => text, workedFor: () => "", fold: pageFunction("fold", foldShared), drawnSaid: pageFunction("drawnSaid", { bubble: (entry: { text: string }) => fakeEl("div", "msg", entry.text) }) }) as (target: Fake, entries: unknown[]) => unknown;
   drawEntries(thread, [said, { kind: "text", role: "assistant", aside: true, text: "a draft a gate sent back" }]);
-  assert.deepEqual(thread.kids.map(node => node.text), ["能建。我先看一下任务板。"], "drawn as said; commentary nobody was shown stays out");
+  const textOf = (node: Fake): string => node.text + node.kids.map(textOf).join("");
+  assert.deepEqual(thread.kids.map(node => node.cls), ["fold"], "intermediate tool narration goes into the steps fold, not a standalone bubble (INV-2771)");
+  assert.ok(textOf(thread.kids[0]!).includes("能建。我先看一下任务板。"), "the intermediate narration is readable inside the fold");
+  assert.ok(!textOf(thread.kids[0]!).includes("a draft a gate sent back"), "commentary nobody was shown stays out");
   vm.runInContext("chatEvent", f.context)({ agentId: "ada", conversation: "main", type: "turn_finished" });
   assert.equal(f.chat.live, null, "and the record's copy replaces it when the turn ends");
 });
@@ -1631,12 +1636,57 @@ test("a turn's process is one line saying how long it took, a teammate's message
   drawEntries(thread, entries);
   const said = (node: Fake): string => node.text + node.kids.map(said).join("");
   assert.deepEqual(thread.kids.map(node => node.cls === "fold" ? node.kids[0]!.text : node.text),
-    ["Fix the export time zone.", "Looking now.", "ui.next.chat.worked(8)", "Fixed; Bob is checking.", "ui.next.chat.with(Bob|2)", "Bob confirmed."],
-    "both runs of steps and the aside between them are one line timed from the last thing said to the next; the teammate's two messages one more");
+    ["Fix the export time zone.", "ui.next.chat.worked(8)", "Fixed; Bob is checking.", "ui.next.chat.with(Bob|2)", "Bob confirmed."],
+    "both runs of steps and intermediate narration between them are one fold timed from the last thing said to the next; the teammate's two messages one more");
   const [steps, peer] = thread.kids.filter(node => node.cls === "fold");
-  assert.ok(!thread.kids.filter(node => node.cls !== "fold").some(node => said(node).includes("npm test")), "no step's input is drawn outside its fold");
-  assert.ok(said(steps!).includes("running a command") && said(steps!).includes("editing src/export.ts"), "opened, the fold has every step");
+  assert.ok(!thread.kids.filter(node => node.cls !== "fold").some(node => said(node).includes("npm test") || said(node).includes("Looking now.")), "no step input or intermediate narration is drawn outside its fold");
+  assert.ok(said(steps!).includes("Looking now.") && said(steps!).includes("running a command") && said(steps!).includes("editing src/export.ts"), "opened, the fold has intermediate narration and every step");
   assert.ok(said(peer!).includes(long) && said(peer!).includes("One nit."), "opened, the teammate's words are whole, not clipped");
+});
+
+test("a single turn with multiple text+tool_use blocks renders one closing assistant bubble plus Tell, with intermediate narration folded and deduplicated (INV-2771)", async () => {
+  const { toDisplayEntries } = await import("./transcript.ts");
+  const raw = [
+    { role: "user", text: "不是标注啊，你就正常重新做一次就行", fromPerson: true, at: "2026-12-06T05:11:08Z", turnId: "t-redo" },
+    { role: "assistant", kind: "blocks", at: "2026-12-06T05:11:31Z", turnId: "t-redo", blocks: [{ type: "text", text: "明白，把标注那套去掉，正常重做。" }, { type: "tool_use", id: "c1", name: "bash", input: { command: "ls data" } }] },
+    { role: "user", kind: "results", at: "2026-12-06T05:11:32Z", turnId: "t-redo", blocks: [{ type: "tool_result", tool_use_id: "c1", content: "a.csv" }] },
+    { role: "assistant", kind: "blocks", at: "2026-12-06T05:11:38Z", turnId: "t-redo", blocks: [{ type: "text", text: "明白，不搞标注那套。" }, { type: "tool_use", id: "c2", name: "read_file", input: { path: "data/a.csv" } }] },
+    { role: "user", kind: "results", at: "2026-12-06T05:11:39Z", turnId: "t-redo", blocks: [{ type: "tool_result", tool_use_id: "c2", content: "rows" }] },
+    { role: "assistant", kind: "blocks", at: "2026-12-06T05:11:46Z", turnId: "t-redo", blocks: [{ type: "text", text: "明白，不搞标注那套。" }, { type: "tool_use", id: "c3", name: "read_file", input: { path: "data/b.csv" } }] },
+    { role: "user", kind: "results", at: "2026-12-06T05:11:47Z", turnId: "t-redo", blocks: [{ type: "tool_result", tool_use_id: "c3", content: "rows" }] },
+    { role: "assistant", kind: "blocks", at: "2026-12-06T05:12:00Z", turnId: "t-redo", blocks: [{ type: "text", text: "数据都读完了，开始整理。" }, { type: "tool_use", id: "c4", name: "Tell", input: { text: "阶段进展：原始数据已核对完毕。" } }] },
+    { role: "user", kind: "results", at: "2026-12-06T05:12:01Z", turnId: "t-redo", blocks: [{ type: "tool_result", tool_use_id: "c4", content: "ok" }] },
+    { role: "assistant", text: "已经按最新方法论重新整理完成。", at: "2026-12-06T05:13:00Z", turnId: "t-redo" },
+  ];
+  const entries = toDisplayEntries(raw as never, []);
+  const t = (key: string, params?: Record<string, unknown>) => params ? `${key}(${Object.values(params).join("|")})` : key;
+  const document = { createTextNode: (text: string) => fakeEl("#text", "", text) };
+  const workedFor = pageFunction("workedFor", { t, Date, Math }) as (from: string, to: string) => string;
+  const tCount = pageFunction("tCount", { t, MSG: MESSAGES.en });
+  const bubble = (entry: { role: string; text: string }) => fakeEl("div", entry.role === "user" ? "msg-me" : "msg", entry.text);
+  const shared = { t, tCount, el: fakeEl, document, clip: pageFunction("clip", { String }), workedFor, withMembers: pageFunction("withMembers", { t }), bubble, drawnSaid: pageFunction("drawnSaid", { bubble }) };
+  const drawEntries = pageFunction("drawEntries", { ...shared, fold: pageFunction("fold", shared) }) as (target: Fake, list: unknown[]) => unknown;
+  const thread = fakeEl("div", "thread");
+  drawEntries(thread, entries);
+  const assistantBubbles = thread.kids.filter(node => node.cls === "msg").map(node => node.text);
+  assert.deepEqual(assistantBubbles, ["阶段进展：原始数据已核对完毕。", "已经按最新方法论重新整理完成。"], "only Tell and the closing reply render as assistant bubbles");
+  const folds = thread.kids.filter(node => node.cls === "fold");
+  assert.equal(folds.length, 1, "all intermediate tool steps and narration before Tell collapse into one steps fold");
+  const textOf = (node: Fake): string => node.text + node.kids.map(textOf).join("");
+  const foldText = textOf(folds[0]!);
+  assert.ok(foldText.includes("明白，把标注那套去掉，正常重做。"), "opening narration is preserved inside the steps fold");
+  assert.ok(foldText.includes("数据都读完了，开始整理。"), "later intermediate narration is preserved inside the steps fold");
+  assert.equal(foldText.split("明白，不搞标注那套。").length - 1, 1, "identical repeated intermediate narration is deduplicated in the steps fold");
+});
+
+test("workedFor and split folds around teammate replies", () => {
+  const t = (key: string, params?: Record<string, unknown>) => params ? `${key}(${Object.values(params).join("|")})` : key;
+  const document = { createTextNode: (text: string) => fakeEl("#text", "", text) };
+  const workedFor = pageFunction("workedFor", { t, Date, Math }) as (from: string, to: string) => string;
+  const tCount = pageFunction("tCount", { t, MSG: MESSAGES.en });
+  const bubble = (entry: { text: string }) => fakeEl("div", "msg", entry.text);
+  const shared = { t, tCount, el: fakeEl, document, clip: pageFunction("clip", { String }), workedFor, withMembers: pageFunction("withMembers", { t }), bubble, drawnSaid: pageFunction("drawnSaid", { bubble }) };
+  const drawEntries = pageFunction("drawEntries", { ...shared, fold: pageFunction("fold", shared) }) as (target: Fake, entries: unknown[]) => unknown;
 
   assert.equal(workedFor("2026-11-20T09:00:00Z", "2026-11-20T09:00:40Z"), "ui.next.chat.workedBrief");
   assert.equal(workedFor("2026-11-20T09:00:00Z", "2026-11-20T10:30:00Z"), "ui.next.chat.workedHours(1.5)");

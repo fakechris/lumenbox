@@ -376,8 +376,9 @@ function fold(summary, lines) {
   var box = el("details", "fold"), list = el("ul");
   box.appendChild(el("summary", "", summary));
   lines.forEach(function (line) {
-    var item = el("li", line.bad ? "bad" : "");
-    item.appendChild(el("b", "", line.head)); item.appendChild(document.createTextNode(" " + line.text));
+    var item = el("li", line.bad ? "bad" : line.note ? "step-note" : "");
+    if (line.head) { item.appendChild(el("b", "", line.head)); item.appendChild(document.createTextNode(" " + line.text)); }
+    else item.appendChild(document.createTextNode(line.text));
     list.appendChild(item);
   });
   box.appendChild(list);
@@ -457,8 +458,13 @@ function drawEntries(target, entries, between, conversation) {
   var steps = [], lastAsk = null, drawn = {}, since = "", lastAt = "";
   function flush(until) {
     if (steps.length === 0) return;
-    var summary = workedFor(since, until || lastAt) || tCount("ui.next.chat.steps", steps.length);
-    target.appendChild(fold(summary, steps.map(function (tool) { return { head: (tool.phrase && tool.phrase["{{@locale}}"]) || tool.name, text: clip(tool.detail, 160), bad: tool.isError }; })));
+    var toolCount = steps.filter(function (step) { return !step.note; }).length;
+    var summary = workedFor(since, until || lastAt) || tCount("ui.next.chat.steps", toolCount || steps.length);
+    target.appendChild(fold(summary, steps.map(function (step) {
+      return step.note
+        ? { head: "", text: clip(step.text, 240), note: true }
+        : { head: (step.phrase && step.phrase["{{@locale}}"]) || step.name, text: clip(step.detail, 160), bad: step.isError };
+    })));
     steps = [];
     since = until || lastAt; // the next run starts where this one ended, not at what was said before it
   }
@@ -491,7 +497,15 @@ function drawEntries(target, entries, between, conversation) {
       return;
     }
     if (entry.kind === "text" && entry.role === "user") lastAsk = null; // answered by what was said next
-    if (entry.kind === "text" && entry.aside && !entry.live) return; // commentary nobody was shown: the fold's, not the thread's
+    if (entry.kind === "text" && entry.role === "assistant" && !entry.told && (entry.opening || entry.aside)) {
+      // Mid-turn narration beside tool calls belongs in the expandable steps fold, not as standalone bubbles (INV-2771);
+      // commentary nobody was shown (aside without live/opening) stays out of the thread altogether.
+      if (entry.opening || entry.live) {
+        var note = String(entry.text || "").trim();
+        if (note && !steps.some(function (step) { return step.note && step.text === note; })) steps.push({ note: true, text: note });
+      }
+      return;
+    }
     flush(entry.at);
     since = entry.at || ""; // after an untimed entry nothing can be timed: the fold says how many steps instead
     if (entry.kind === "text") target.appendChild(drawnSaid(entry, index)); // next-land-ui.ts
