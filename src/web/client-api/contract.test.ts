@@ -21,6 +21,7 @@ import { problemsOf } from "./routes.ts";
 import { OPERATIONS, SCHEMAS, SCOPE_NAMES, type Operation, type Schema } from "./schema.ts";
 import type { AttentionItem } from "../../host/attention.ts";
 import { itemIdOf } from "./inbox.ts";
+import { nextLogic } from "../next-logic-ui.ts";
 import { server, APP_LINK, REDIRECT, SUCCEED, WELL_FORMED, assertRefusal, capture, wokenPhone, type Doc } from "./testing/contract-world.test.ts";
 
 test("every operation in the document answers its resource — every field documented, none missing — with ETag, 304 and a request id", async t => {
@@ -682,7 +683,7 @@ test("the page and /api/v1 say the same of where each piece of work stands, for 
   const box = await server(t);
   type PageTask = { id: string; stage?: string; reading?: { blocker?: { kind: string; endsWhen: string } }; receipt?: { what: string } };
   type Standing = { id: string; stage?: string; needsPerson?: boolean; waitReason?: string; waitEndsWhen?: string; settled?: string; waitsOnMe: boolean; waitKind?: string };
-  const owedTo: Record<string, string[]> = {};
+  const owedTo: Record<string, string[]> = {}, pageGroups: Record<string, { you: string[]; others: string[] }> = {};
   for (const [principalId, identity] of [["dee", "ding:dee-staff"], ["ann", "ding:ann-staff"]] as const) {
     const token = (await box.mint({ principalId, label: "stage", scopes: SCOPE_NAMES })).token;
     const page = new Map(((await (await fetch(`${box.base}/api/tasks`, { headers: { cookie: box.session(identity) } })).json()) as { tasks: PageTask[] }).tasks.map(task => [task.id, task]));
@@ -699,9 +700,22 @@ test("the page and /api/v1 say the same of where each piece of work stands, for 
       assert.deepEqual([item.waitsOnMe, item.waitKind], [marked.has(item.id), marked.get(item.id)], `${principalId}: ${item.id} waits on them on both, for the same thing`);
     }
     owedTo[principalId] = work.filter(item => item.waitsOnMe).map(item => `${item.id}:${item.waitKind}`);
+    // The work view's sections, as the page draws them for this person from what it loads (next-views-ui.ts), in All work and in
+    // System work: "Waiting on you" is `?waitsOnMe=true`, exactly; work that needs somebody else is "Not waiting on you" (INV-2773).
+    const section: Record<string, string[]> = { you: [], others: [] };
+    for (const records of ["user", "internal"]) {
+      const rows = ((await (await fetch(`${box.base}/api/tasks/list?records=${records}&limit=100`, { headers: { cookie: box.session(identity) } })).json()) as { tasks: { id: string; status: string; reading?: { phase: string } }[] }).tasks;
+      const groups = nextLogic.nextWorkGroups(rows, mine);
+      for (const name of ["you", "others"]) section[name]!.push(...groups[name]!.map(row => row.id));
+    }
+    const owed = ((await (await box.call(box.op("listWork"), { token, query: "?waitsOnMe=true" })).json()) as { items: Standing[] }).items.map(item => item.id);
+    assert.deepEqual(section.you!.sort(), owed.sort(), `${principalId}: the page's "Waiting on you" is what /api/v1 says waits on them`);
+    pageGroups[principalId] = { you: section.you!, others: section.others!.sort() };
   }
   // The Writer's open question in the plan's conversation was put to Dee: the plan waits on her, on both, and on nobody else (INV-2750).
   assert.deepEqual(owedTo, { dee: [`${box.ids.t1}:question`], ann: [] });
+  // The lead story is blocked with nothing to choose: it needs somebody, and is under nobody's "Waiting on you"; the plan is not Ann's.
+  assert.deepEqual(pageGroups, { dee: { you: [box.ids.t1], others: [box.ids.t2] }, ann: { you: [], others: [box.ids.t1, box.ids.t2].sort() } });
   // Dee's three: a question waits on the plan, the lead story is blocked with nothing to choose, nobody has started the photographer.
   const dee = (await box.mint({ principalId: "dee", label: "stages", scopes: SCOPE_NAMES })).token;
   const stages = ((await (await box.call(box.op("listWork"), { token: dee })).json()) as { items: Standing[] }).items.map(item => [item.id, item.stage]).sort();
