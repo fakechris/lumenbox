@@ -1,0 +1,4 @@
+section: Security
+inv: INV-2753
+
+- A sandbox handed to somebody else no longer keeps the previous holder's sign-ins. Before its agents next work there, LumenBox clears each skill's tool sign-in (`$LUMENBOX_TOOLS/state`), everything in `~/.config` but the sandbox's own state and the image's desktop settings, and the browser's logins (its running browsers are closed first); files, agents, memory and routines stay. A sandbox handed over while stopped is cleared when it next starts. Each skill that checks its sign-in then finds it signed out, and the agent offers the new holder the sign-in as themselves. The administration record gets one line — which sandbox, from whom to whom, what each place held — and the audit export carries it; the sandbox's page says what was cleared instead of asking the new holder to sign out by hand.
