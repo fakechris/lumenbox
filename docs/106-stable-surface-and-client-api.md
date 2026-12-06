@@ -761,7 +761,8 @@ the routine half in `client-api/ledgers.ts`; the page's side in `web/client-star
   person may not enter, or that wakes an agent they may not read, is 404. `PATCH` takes `enabled` only and
   goes through the page's own Pause and Turn on (`switchRoutine`, `POST /api/schedules/pause|resume`), in the
   box the routine lives in, a driver's (`work:decide`); an id two routines the person sees share (two boxes
-  may each have one of a slug) is 404 rather than a guess (INV-2754); turning on one with an unfilled
+  may each have one of a slug) is 404 rather than a guess (INV-2754; since 1.25 each has an id of its own,
+  below, INV-2758); turning on one with an unfilled
   placeholder is `409 skill-placeholders`. How often a routine runs is its file's; no host setting is a
   routine's do-not-disturb, so neither is offered.
 
@@ -897,6 +898,27 @@ item leaves `GET /inbox` and the `DecisionAck` was all a phone kept of it. What 
   when the conversation's record changed (chat-access.ts), so a list does not reread every record.
 - Not here: a change record when somebody looks. A look is one person's; telling every reader of the agent of it would be
   noise, so another device of the same person reads the new count on its next read.
+
+**Two boxes' routines of one slug (INV-2758, 1.25).** `client-api/ledgers.ts` (`routineIds`, `routinesNamed`). The scheduler
+keeps each box's routine apart (INV-2756, host/routine-ledger.ts), but through 1.24 a routine's v1 id was its slug, so a person
+who sees two boxes each with a `daily-report` was listed two equal ids, and `PATCH /routines/{id}` and `…/runs` answered 404
+for both. What was decided here:
+
+- **An id that named a routine still names it.** A routine's id is its slug, as before, unless the caller sees another routine
+  of that slug in another box; then each of them is `slug@boxId`. Every id that answered before answers the same routine; the
+  only ids that change are the ones that named nothing. A slug never holds `@`, so the two forms cannot be confused.
+- **The id is the caller's**, as visibility is: a person who may enter only one of the two boxes sees one routine and its bare
+  slug. An id can therefore change when a second routine of its slug appears; the bare slug then answers 404 rather than
+  pick one, as INV-2754 decided, and the next `GET /routines` gives both their new ids.
+- **`slug@boxId` names any routine**, whichever form it is listed by, so a client that keeps a routine across that change
+  may store it from `Routine.boxId` (new: the box it lives in, in `Agent.boxId`'s terms). `Conversation.routineId`,
+  `Message.routineId` and `LedgerEvent.routineId` stay the slug — they are read without the scheduler — and `{slug}@{the
+  agent's boxId}` is the id that always reaches that routine.
+- **A paused routine's inbox item** was `routine-paused:<slug>` for each box's, so two held routines of one slug were one
+  id twice. Its id is now `routine-paused:` and the scheduler's own key (host/routine-ledger.ts `routineKeyIn`): the slug for
+  the installation's own box, as before, and `slug@boxId` for another. The key is the same for every person, as the change
+  record needs (`inboxRouting` reckons for everyone at once). `InboxItem.routineId` (new) is the routine in the caller's
+  own ids, what `PATCH /routines/{id}` takes to turn it on again.
 
 **The contract package (INV-2217).** The document, a real answer of every operation and every
 error, the forward-compatibility examples and the relay's vectors go to the phone apps as one

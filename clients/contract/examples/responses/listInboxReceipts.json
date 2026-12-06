@@ -1,7 +1,7 @@
 {
   "items": [
     {
-      "id": "rc_LyjhYOOXlzzRmFgkVL3SfP",
+      "id": "rc_bax1H0tFx0ONfktIE-TN2b",
       "itemId": "approval:ap-done",
       "kind": "approval",
       "outcome": "allowed",
@@ -13,7 +13,7 @@
         "you": true,
         "deviceId": "dev_seed"
       },
-      "agentId": "00000000-0000-4000-8000-000000000039",
+      "agentId": "00000000-0000-4000-8000-000000000038",
       "agentName": "Quiet",
       "approval": {
         "id": "ap-done",

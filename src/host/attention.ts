@@ -141,7 +141,7 @@ export interface AttentionInput {
   /** Failures a person took on with Hand to me (INV-1741): theirs to settle — retry, fix or dismiss — from the Issues view. */
   exceptionsHanded?: readonly { id: string; kind: string; subject: string; reason: string; attempt: number; task?: string; handedBy?: string; agent?: string }[];
   /** Routines the host stopped (INV-1665): failing K times in a row is one reason. Everyone's, since a person must turn it back on. */
-  routinesHeld?: readonly { slug: string; name: string; at: string; by: string; code: string; reason: string; agentId?: string; boxId?: string }[];
+  routinesHeld?: readonly { slug: string; name: string; at: string; by: string; code: string; reason: string; agentId?: string; boxId?: string; key?: string }[];
   /** Routines whose windows keep being skipped (INV-2646): the exception list's open entries of that sort, one each however many windows. */
   routinesStalled?: readonly { id: string; subject: string; agent?: string; skip: StallFacts; urgent?: true }[];
   /** Urgent events nobody has dismissed (exceptions.ts `noteUrgentEvent`, INV-2643): the host's own sentence about each. */
@@ -322,7 +322,7 @@ export function attentionFor(input: AttentionInput): Attention {
   for (const held of input.routinesHeld ?? []) {
     const when = `Paused ${held.at.slice(0, 16).replace("T", " ")}Z`, who = held.agentId !== undefined ? input.nameOf(held.agentId) : "its agent";
     mine.push({
-      kind: "routine-paused", ref: held.slug, title: `Resume the routine ${held.name}: paused, ${held.reason}`, ignored: { code: "routine-stays" },
+      kind: "routine-paused", ref: held.key ?? held.slug, title: `Resume the routine ${held.name}: paused, ${held.reason}`, ignored: { code: "routine-stays" },
       // What ends it is the cause's own (INV-2646): nobody writing is not a failure to fix, and its count is not a failure count.
       detail: held.code === "consecutive_failures" ? `${when}; fix the cause, then resume it — its failure count starts again.` : `${when}. ${wayOut({ ...held, held: true }, who)}`,
       // Its box goes with it, so Turn on reaches this routine and not another box's of the slug (INV-2756).

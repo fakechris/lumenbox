@@ -15,7 +15,7 @@
         "reject"
       ],
       "stepUpRequired": true,
-      "agentId": "00000000-0000-4000-8000-000000000032",
+      "agentId": "00000000-0000-4000-8000-000000000031",
       "draft": {
         "kind": "message",
         "target": "the newsletter list",
@@ -37,7 +37,7 @@
         "deny"
       ],
       "stepUpRequired": true,
-      "agentId": "00000000-0000-4000-8000-000000000032",
+      "agentId": "00000000-0000-4000-8000-000000000031",
       "forkId": "pw-post",
       "approval": {
         "id": "ap-reach",
@@ -65,7 +65,7 @@
         "deny"
       ],
       "stepUpRequired": false,
-      "agentId": "00000000-0000-4000-8000-000000000032",
+      "agentId": "00000000-0000-4000-8000-000000000031",
       "approval": {
         "id": "ap-self",
         "description": "rename draft.md to issue.md",
@@ -85,13 +85,13 @@
       "ifIgnored": "With no answer by 2026-11-28 10:59Z, Writer decides and says which way.",
       "deadline": "2026-11-28T11:00:00Z",
       "agentName": "Writer",
-      "id": "question:JqV33sWU4J",
+      "id": "question:qmxbujxrz1",
       "actions": [
         "answer"
       ],
       "stepUpRequired": false,
-      "agentId": "00000000-0000-4000-8000-000000000032",
-      "conversationId": "c_Lr4Z6IGMJEYcxVH6rXKXhYs2b7sVk4IOy2X--nOBR0nW2P-yMQFoYR2",
+      "agentId": "00000000-0000-4000-8000-000000000031",
+      "conversationId": "c_bCyD1xRKq1nfT1cXUBMLUGbBxxLTMNMNnqd4ivHqZYnCCyJpmDT6T9f",
       "question": {
         "conversation": "main"
       }

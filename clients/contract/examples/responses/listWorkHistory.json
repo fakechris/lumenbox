@@ -11,14 +11,14 @@
     {
       "at": "2026-11-28T10:00:00Z",
       "byKind": "agent",
-      "byId": "00000000-0000-4000-8000-000000000032",
+      "byId": "00000000-0000-4000-8000-000000000031",
       "byName": "Writer",
       "note": "proposed to close: the plan is in the shared folder (closes 2026-11-30T10:00:00.000Z unless dee objects)"
     },
     {
       "at": "2026-11-28T10:00:00Z",
       "byKind": "agent",
-      "byId": "00000000-0000-4000-8000-000000000032",
+      "byId": "00000000-0000-4000-8000-000000000031",
       "byName": "Writer",
       "note": "delivered plan.md — the plan"
     }

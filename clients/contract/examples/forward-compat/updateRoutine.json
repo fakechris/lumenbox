@@ -1,10 +1,11 @@
 {
   "id": "digest",
+  "boxId": "box_OaOivsdjz07d7TPh2T11E6wrYVtYVD88BRe1",
   "name": "Digest",
   "kind": "added-later",
   "schedule": "0 9 * * 1",
   "described": "at 09:00 on Mon",
-  "agentId": "00000000-0000-4000-8000-000000000032",
+  "agentId": "00000000-0000-4000-8000-000000000031",
   "agentName": "Writer",
   "enabled": false,
   "mode": "added-later",
