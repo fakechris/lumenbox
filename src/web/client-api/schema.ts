@@ -24,6 +24,7 @@ import { type Param, cursor, idParam, limit } from "./schema-types.ts";
 import { LEDGER_OPERATIONS, LEDGER_SCHEMAS } from "./schema-ledgers.ts";
 import { FORK_OPERATIONS, FORK_SCHEMAS } from "./schema-forks.ts";
 import { BOX_OPERATIONS, BOX_SCHEMAS } from "./schema-boxes.ts";
+import { RECEIPT_OPERATIONS, RECEIPT_SCHEMAS } from "./schema-receipts.ts";
 import { ATTACHMENT_OPERATIONS, ATTACHMENT_SCHEMAS } from "./schema-attachments.ts";
 import { START_OPERATIONS, START_SCHEMAS } from "./schema-start.ts";
 import { TASK_STAGES } from "../../host/task-stage.ts";
@@ -34,7 +35,7 @@ export { CREDENTIAL_KINDS, DEVICE_SCOPES, SCOPES, SCOPE_NAMES, SERVICE_SCOPES } 
 export type { ClientTokenKind, CredentialKind, Param, Schema, Scope } from "./schema-types.ts";
 
 /** "1.<revision>": raised by every addition (docs/106 §4.1). The surface ratchet refuses an addition that leaves it. */
-export const API_REVISION = 22;
+export const API_REVISION = 23;
 export const API_VERSION = `1.${API_REVISION}`;
 export const API_PREFIX = "/api/v1";
 
@@ -56,7 +57,7 @@ export const WORK_STATES = ["open", "doing", "blocked", "review", "done", "dropp
 export const WAIT_KINDS = ["question", "review", "close-proposal", "reauthorize", "flagged", "nudged", "waiting"] as const;
 export const AGENT_STATUSES = ["working", "idle"] as const;
 export const ACTOR_KINDS = ["person", "agent", "system"] as const;
-export const CHANGE_TYPES = ["work", "agent", "inbox", "conversation", "message", "deliverable", "fork"] as const;
+export const CHANGE_TYPES = ["work", "agent", "inbox", "conversation", "message", "deliverable", "fork", "receipt"] as const;
 /** A conversation: an agent's own (`main`, the page's chat), an outside chat's, or another thread. */
 export const CONVERSATION_KINDS = ["main", "chat", "other"] as const;
 /** What one entry of a conversation is, as the page draws it (web/transcript.ts). */
@@ -235,12 +236,13 @@ export const SCHEMAS = {
     type: known([
       "What changed: `work`, `agent`, `inbox` (something now waits on a person, or no longer does: `GET /inbox`; `upsert` is also what a wake-only push names),",
       "`conversation` (it is new, or something was sent in it) or `message` (a new one in `conversationId`: `GET /conversations/{conversationId}/messages?after=`),",
-      "`fork` (a background run took a step: `GET /forks/{id}`; `conversationId` sent it out).",
+      "`fork` (a background run took a step: `GET /forks/{id}`; `conversationId` sent it out),",
+      "`receipt` (something that waited on a person was answered or ended: `GET /inbox/receipts/{id}`; `workId` the work it was on).",
     ].join(" "), CHANGE_TYPES),
     id: text("Its id."),
     op: known("`upsert`: it is new or changed. `delete`: it is gone.", CHANGE_OPS),
     conversationId: text("For a `message`: the conversation it is in. For a `fork`: the conversation that sent it out."),
-    workId: text("For a `deliverable`: the work it was handed over for."),
+    workId: text("For a `deliverable`: the work it was handed over for. For a `receipt`: the work it was answered on, if any."),
   }, ["seq", "at", "type", "id", "op"]),
   Changes: object([
     "What changed since `since`, oldest first, each thing once (its newest change).",
@@ -601,6 +603,7 @@ export const SCHEMAS = {
   ...ATTACHMENT_SCHEMAS,
   ...START_SCHEMAS,
   ...BOX_SCHEMAS,
+  ...RECEIPT_SCHEMAS,
 } as const satisfies Record<string, Schema>;
 export type SchemaName = keyof typeof SCHEMAS;
 
@@ -716,7 +719,7 @@ export const OPERATIONS = [
       "For a client waking from sleep, starting, or reconnecting: what changed since `since`, read from a ledger on the server's disk that survives restarts",
       "and is kept 30 days. A change is listed only when the caller may read the thing now (or, gone, could have read it); its words are fetched, not sent.",
       "Changes are of work, agents, the inbox, conversations and messages; an agent's `status` (working or idle) is not a change. Any credential: each change is shown",
-      "by the scope its type needs — `work:read` for work, `agents:read` for agents, `work:decide` for the inbox, `chat:read` for conversations and messages (and a",
+      "by the scope its type needs — `work:read` for work and receipts, `agents:read` for agents, `work:decide` for the inbox, `chat:read` for conversations and messages (and a",
       "service token's view with conversation text) — and a credential without it is not told of it.",
     ].join(" "),
   },
@@ -814,6 +817,7 @@ export const OPERATIONS = [
       "listed with `include=information`. Changes to what needs the person, and urgent events, arrive in `/changes` and `/events` as type `inbox`.",
     ].join(" "),
   },
+  ...RECEIPT_OPERATIONS,
   ...LEDGER_OPERATIONS,
   ...FORK_OPERATIONS,
   ...ATTACHMENT_OPERATIONS,

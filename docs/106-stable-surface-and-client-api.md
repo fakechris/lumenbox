@@ -3,7 +3,7 @@
      family: spec
      status: current
      domain: compatibility
-     updated: 2026-12-05
+     updated: 2026-12-06
 -->
 # What stays stable: release lines, the stable list, remote access, and the client API
 
@@ -107,6 +107,7 @@ moves to `/api/v1` feature by feature; a feature a second client needs is built 
 | Work (All work) | `GET /work` (filter by state, agent, top-level work, "waits on me"), `GET /work/{id}`, `GET /work/{id}/history` | `work:read` |
 | Board | `GET /board` — the same work as columns and ordered cards, the projection the page shows | `work:read` |
 | Decisions | `GET /inbox` (what needs this person, discriminated by kind — tool approvals, outbox drafts, secrets, questions, results set up to be accepted, paused routines, exceptions — each with `ifIgnored`; `include=information` adds what is only to read, `decision: false`, docs/121 §3), `GET /notifications/{seq}` (summary for wake-only push, docs/110 §5), `POST /work/{id}/decisions` (count as done, put off, stop), `POST /approvals/{id}` (allow `once` or `session`, deny; requires a server-verifiable biometric step-up proof bound to `(approvalId, decision)` when `stepUpRequired` is true, docs/110 §4), `POST /inbox/{id}/answer` (questions, outbox drafts, secret prompts to vault) | `work:decide` |
+| Receipts | `GET /inbox/receipts?since=` (what became of what waited: each answer to an approval, a question on work or a result, and each the host ended — outcome, who and through which door, when, the person's words with `chat:read`), `GET /inbox/receipts/{id}` | `work:read` |
 | Starting | `POST /conversations` (the first message to an agent, with what the share sheet handed over), `GET /templates` (the shelf, read only), `GET /skills?agentId=` (for `/`) | `chat:write`; `agents:read` |
 | Routines | `GET /routines`, `PATCH /routines/{id}` (`enabled` only: the page's Pause and Turn on), `GET /routines/{id}/runs` | `work:read`; `work:decide` to switch |
 | Conversations | `GET /conversations`, `GET /conversations/{id}/messages`, `POST /conversations/{id}/messages` (`clientMessageId` + `attachmentIds`), `POST /conversations/{id}/card-actions` (structured `ShowUI` actions), `POST /conversations/{id}/stop`, `POST /uploads` (scoped image, file and voice attachments) | `chat:read`, `chat:write` |
@@ -850,6 +851,32 @@ decided here:
   task-deliverables.ts `readSent` — the function `/attachments` reads through — so the Mac and a phone open the
   same bytes; no copy there is `attachment-missing`, never the sandbox's file. A deliverable keeps its task's
   route; a file with no digest (sent before 1.21, or its copy not written) still opens by its path (`/api/file`).
+
+**What became of what waited (INV-2707, 1.23).** `client-api/receipts.ts`, `client-api/schema-receipts.ts`. An answered
+item leaves `GET /inbox` and the `DecisionAck` was all a phone kept of it. What was decided here:
+
+- **No receipt ledger of its own.** The Mac's dock reads two records and so does this: a work's history read as answers
+  to its waits (person-word.ts `settlementsOf`; the dock's line `receiptOf` is the newest of them on the newest wait), and
+  the gate's record of every consent answered or ended (consent-record.ts, one reader per record shared with the
+  conversation's consent lines). Each answer is a receipt of its own — answered, then sent back, is two — with an id
+  derived from the record (the work, the change's time and writer; the approval), so it never changes.
+- **`since` is a `/changes` position.** The change ledger gets one `receipt` record per receipt, routed as its item
+  (the work, its agent and who asked), never its words; the list pages by those records' `seq`. A time cursor would
+  skip a receipt recorded late with an earlier time (an expiry written after the fact, a consent read from the record
+  after a restart); a `seq` only rises, so what comes later is listed later (INV-2409). On first start after the
+  upgrade the receipts of the last 29 days are recorded once; older ones are past what the ledger keeps.
+- **Seen as `/changes` routes it**, with `work:read` — not `work:decide`, which no service token holds: a receipt is a
+  record of work, read as its work is (reach.ts: its agent's box, or the person who asked), an approval as its agent
+  is, narrowed by a service token's view. Out of sight is 404, as for one that does not exist.
+- **The person's words are conversation text**: what they wrote, the files they handed, a refusal's reason and the
+  exact text a consent covered come only with `chat:read` and, for a service token, a view with conversation text.
+- **The door is what the record names.** A consent's decider says it (`user:<id> device:<id>` is `phone`, `token:` is
+  `app`, `channel:` the chat's, none the page — consent-in-thread.ts `whoAnswered`, as the line says it). A work's
+  history names the person only: the page writes the identity a person signed in with, which is what a chat writes
+  too, and a phone writes their roster id; so a work's receipt claims a door only for the page's own writer (`web`)
+  and the host, and leaves it out otherwise rather than guess.
+- **Outcomes** use `DecisionAck`'s words where the same thing happened (`allowed`, `denied`, `answered`, `done`,
+  `stopped`); `returned`, `closed`, `lapsed`, `expired`, `withdrawn` are what only a receipt sees.
 
 **The contract package (INV-2217).** The document, a real answer of every operation and every
 error, the forward-compatibility examples and the relay's vectors go to the phone apps as one

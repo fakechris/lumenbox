@@ -14,6 +14,7 @@ import { downloadAttachment, getAttachment } from "./attachments.ts";
 import { authorizeDesktopClipboard, issueDesktopTicket, useDesktopClipboard } from "./desktops.ts";
 import type { Handlers } from "./frame.ts";
 import { answerInboxItem, decideApproval, decideWork, listInbox } from "./inbox.ts";
+import { getInboxReceipt, listInboxReceipts } from "./receipts.ts";
 import { clearDevicePush, getNotification, getPushDiagnostics, setDevicePush, testDevicePush } from "./push.ts";
 import { cancelFork, getFork, listConversationForks, listWorkForks } from "./forks.ts";
 import { getLedgerEvent, listEventLedger, listRoutineRuns, listRoutines, updateRoutine } from "./ledgers.ts";
@@ -26,7 +27,7 @@ import { API_VERSION, OPERATIONS } from "./schema.ts";
 export const HANDLERS: Handlers = {
   listAgents, getAgent, listBoxes, listWork, getWork, listWorkHistory, getBoard, getChanges, streamEvents,
   listAuthProviders, startOAuth, exchangeOAuthCode, pairDevice, refreshDeviceToken, signOutDevice, listDevices, deleteDevice, setDevicePush, clearDevicePush, getPushDiagnostics, testDevicePush,
-  listInbox, decideApproval, answerInboxItem, decideWork, getNotification, listEventLedger, getLedgerEvent, listRoutineRuns,
+  listInbox, listInboxReceipts, getInboxReceipt, decideApproval, answerInboxItem, decideWork, getNotification, listEventLedger, getLedgerEvent, listRoutineRuns,
   listConversationForks, listWorkForks, getFork, cancelFork,
   listConversations, listMessages, sendMessage, sendNow, sendCardAction, stopTurn, streamConversation, uploadFile,
   startConversation, listTemplates, listSkills, listRoutines, updateRoutine,

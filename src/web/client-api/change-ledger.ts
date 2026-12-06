@@ -29,8 +29,9 @@ export const RETAIN_LINES = 200_000;
  * `conversation`: one is new or something was sent in it; `message`: a new entry in `conversationId`. Both routed by `assigneeId`, the agent.
  * `push-test`: a device woke itself as a test (INV-2706), `id` the device: a `seq` for its wake, told to nobody (visibility.ts).
  * `fork`: a background run took a step (INV-2710), `id` its ledger id; routed by `assigneeId`, its agent, with `conversationId` the one that started it.
+ * `receipt`: something that waited on a person was answered or ended (INV-2707), `id` the receipt's; routed by `workId`, else `assigneeId`.
  */
-export type ChangeType = "work" | "agent" | "inbox" | "conversation" | "message" | "deliverable" | "push-test" | "fork";
+export type ChangeType = "work" | "agent" | "inbox" | "conversation" | "message" | "deliverable" | "push-test" | "fork" | "receipt";
 export type ChangeOp = "upsert" | "delete";
 
 /** A line of the ledger. `seq`, `at`, `type`, `id`, `op` are what a client is shown; the rest is for judging who may be. */
@@ -49,7 +50,7 @@ export interface ChangeLine {
   /** Message: the conversation it is in; fork: the one that started it (both shown to a client). Conversation: how far its messages had been written, `<context>:<entries>`. */
   conversationId?: string;
   through?: string;
-  /** Deliverable: the work it was handed over for (shown to a client), routed as that work is by `requester` and `assigneeId`. */
+  /** Deliverable and receipt: the work it was handed over for, or answered on (shown to a client), routed as that work is by `requester` and `assigneeId`. */
   workId?: string;
 }
 

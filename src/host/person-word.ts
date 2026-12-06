@@ -66,16 +66,27 @@ export function awaitsPerson(task: Pick<Task, "history" | "assigneeId" | "title"
 
 /** The receipt and which change it was read from. */
 function settlement(task: Pick<Task, "history" | "assigneeId" | "title">, isAgent: (id: string) => boolean): { receipt: Receipt; index: number } | undefined {
-  const from = askedAt(task);
-  if (from < 0) return undefined;
-  const asked = task.history[from]!;
-  for (let index = task.history.length - 1; index > from; index--) {
-    const change = task.history[index]!, what = answerIn(change, asked.status, task, isAgent);
-    if (what === undefined) continue;
-    const said = what === "closed" || what === "lapsed" ? "" : (change.note ?? "").trim();
-    return { index, receipt: { what, title: splitAsk(asked.note).ask?.title ?? task.title, by: change.by, at: change.at, ...(said !== "" ? { text: clipKeepingFiles(said, 600) } : {}), ...(change.heard ? { heard: true as const } : {}) } };
-  }
-  return undefined;
+  const newest = settlementsOf(task, isAgent).at(-1);
+  return newest !== undefined && newest.index > askedAt(task) ? newest : undefined;
+}
+
+/**
+ * Every answer to every wait in the task's history, oldest first, each with the change it was read from and whether the wait was
+ * for a result (`review`) or for words (`blocked`). The card's line (`receiptOf`) is the newest of these when it answers the
+ * newest wait; `/api/v1/inbox/receipts` lists them all (INV-2707), so a person reads the same answer on the Mac and the phone.
+ */
+export function settlementsOf(task: Pick<Task, "history" | "assigneeId" | "title">, isAgent: (id: string) => boolean = () => false): { receipt: Receipt; index: number; waited: "blocked" | "review" }[] {
+  const found: { receipt: Receipt; index: number; waited: "blocked" | "review" }[] = [];
+  let asked: TaskChange | undefined;
+  task.history.forEach((change, index) => {
+    if (change.by === task.assigneeId && (change.status === "blocked" || change.status === "review")) { asked = change; return; }
+    const what = asked === undefined ? undefined : answerIn(change, asked.status, task, isAgent);
+    if (asked === undefined || what === undefined) return;
+    const said = what === "closed" || what === "lapsed" ? "" : (change.note ?? "").trim(), title = splitAsk(asked.note).ask?.title ?? task.title;
+    const receipt: Receipt = { what, title, by: change.by, at: change.at, ...(said !== "" ? { text: clipKeepingFiles(said, 600) } : {}), ...(change.heard ? { heard: true as const } : {}) };
+    found.push({ receipt, index, waited: asked.status === "review" ? "review" : "blocked" });
+  });
+  return found;
 }
 
 /** How the member is told a person's words on its work: the line before them and the line after, as personWordLine writes them. */

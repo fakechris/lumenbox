@@ -19,6 +19,8 @@ import com.lumenopen.lumenbox.generated.models.DesktopClipboardRequest
 import com.lumenopen.lumenbox.generated.models.DesktopClipboardResult
 import com.lumenopen.lumenbox.generated.models.DesktopTicket
 import com.lumenopen.lumenbox.generated.models.BoxList
+import com.lumenopen.lumenbox.generated.models.InboxReceipt
+import com.lumenopen.lumenbox.generated.models.InboxReceiptPage
 import com.lumenopen.lumenbox.generated.models.DeviceEnded
 import com.lumenopen.lumenbox.generated.models.DevicePage
 import com.lumenopen.lumenbox.generated.models.DevicePush
@@ -96,6 +98,8 @@ class ForwardCompatibilityTest {
         "ForkCancelled" to ForkCancelled.serializer(),
         "ForkList" to ForkList.serializer(),
         "InboxPage" to InboxPage.serializer(),
+        "InboxReceipt" to InboxReceipt.serializer(),
+        "InboxReceiptPage" to InboxReceiptPage.serializer(),
         "LedgerEvent" to LedgerEvent.serializer(),
         "Me" to Me.serializer(),
         "MessagePage" to MessagePage.serializer(),

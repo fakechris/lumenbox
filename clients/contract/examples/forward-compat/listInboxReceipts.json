@@ -1,0 +1,40 @@
+{
+  "items": [
+    {
+      "id": "rc_LyjhYOOXlzzRmFgkVL3SfP",
+      "itemId": "approval:ap-done",
+      "kind": "added-later",
+      "outcome": "added-later",
+      "at": "2026-11-28T10:00:00Z",
+      "by": {
+        "kind": "added-later",
+        "door": "added-later",
+        "name": "Dee",
+        "you": true,
+        "deviceId": "dev_seed",
+        "fieldAddedLater": {
+          "note": "A field this version of the document does not have."
+        }
+      },
+      "agentId": "00000000-0000-4000-8000-000000000039",
+      "agentName": "Quiet",
+      "approval": {
+        "id": "ap-done",
+        "decision": "added-later",
+        "detail": "tidy the archive",
+        "fieldAddedLater": {
+          "note": "A field this version of the document does not have."
+        }
+      },
+      "fieldAddedLater": {
+        "note": "A field this version of the document does not have."
+      }
+    }
+  ],
+  "durableSeq": 9007199254740001,
+  "hasMore": false,
+  "reset": false,
+  "fieldAddedLater": {
+    "note": "A field this version of the document does not have."
+  }
+}

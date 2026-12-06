@@ -37,7 +37,10 @@ import { ClientDesktopTickets, type DesktopAccess } from "./desktops.ts";
 import { desktopIndexOn } from "../../box/boxes.ts";
 import type { BoxClient } from "../../box/client.ts";
 import { readSent, readSnapshot } from "../../host/task-deliverables.ts";
-import { CHANGES_LEDGER, ChangeLedger } from "./change-ledger.ts";
+import { CHANGES_LEDGER, ChangeLedger, RETAIN_DAYS } from "./change-ledger.ts";
+import { type ReceiptAccess, answeredOf, receiptChanges } from "./receipts.ts";
+import { consentRecordAt } from "../../host/consent-record.ts";
+import { whoAnswered } from "../consent-in-thread.ts";
 import { type ClientApiDeps, type ClientWorld, clientApi } from "./frame.ts";
 import { type BoxSources, heldBoxes } from "./boxes.ts";
 import { pushDispatch, wakeDevices } from "./push.ts";
@@ -233,6 +236,13 @@ export function mountClientApi(server: {
       secrets: [...decisions.secrets.pending.values()].filter(request => reach.agent(request.agentId)), paused: decisions.world.paused(),
     };
   };
+  // What became of what waited: the gate's record of consents, read by the conversation's lines too, and the board (receipts.ts).
+  const consents = consentRecordAt(decisions.approvals.policy.path);
+  const receipts: ReceiptAccess = {
+    consents: () => consents.all(),
+    whoAnswered: (row, me) => whoAnswered(row, principals, me),
+    personOf: id => { const person = principals.byId(id) ?? principals.personOf(id); return person === undefined ? undefined : { id: person.id, name: person.name }; },
+  };
   // What waits on anybody, diffed against what the ledger last said: a change record per item that came or went, routed, never its words.
   let noting: Promise<void> | undefined;
   const noteInbox = (): Promise<void> => (noting ??= (async () => {
@@ -240,6 +250,10 @@ export function mountClientApi(server: {
     const all = await decisionsFor(decisions.world, everyone);
     const found = { items: [...all.mine, ...all.unread], approvals: decisions.world.approvals(), drafts: decisions.world.drafts(), tasks: decisions.world.tasks(), secrets: [...decisions.secrets.pending.values()] };
     for (const line of inboxChanges(changes.lastOf("inbox"), inboxRouting(found))) changes.append(line);
+    // And what was answered: a record per receipt not yet told of, oldest first (receipts.ts). One the ledger has let go of is not told again.
+    const answered = answeredOf(decisions.world.tasks(), receipts.consents(), id => registry.has(id));
+    const horizon = Date.now() - (RETAIN_DAYS - 1) * 24 * 3_600_000;
+    for (const line of receiptChanges(new Set(changes.lastOf("receipt").keys()), answered, horizon)) changes.append(line);
   })().catch(error => { server.log(`inbox changes: ${error instanceof Error ? error.message : String(error)}`); }).finally(() => { noting = undefined; }));
   const inboxWatch = setInterval(() => { void noteInbox(); }, 5_000);
   inboxWatch.unref();
@@ -328,7 +342,7 @@ export function mountClientApi(server: {
       testSeq: id => changes.append({ type: "push-test", id, op: "upsert" }).seq,
     },
     ...(server.ledgers !== undefined ? { ledgers: server.ledgers } : {}), ...(server.allowanceSpent !== undefined ? { allowanceSpent: server.allowanceSpent } : {}),
-    ...(server.forks !== undefined ? { forks: server.forks } : {}), ...(server.start !== undefined ? { start: server.start } : {}),
+    receipts, ...(server.forks !== undefined ? { forks: server.forks } : {}), ...(server.start !== undefined ? { start: server.start } : {}),
   };
   const api = clientApi(deps);
   // Phones woken as the ledger is written (push.ts), by the dispatcher a device's test goes through too.
