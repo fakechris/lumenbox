@@ -10,8 +10,10 @@ import {
   type CustomConnectorStore,
   type McpProbeResult,
   type ParsedMcpEntry,
+  buildScopedConnectorSecretId,
   parseMcpServersJson,
   probeMcpEntry,
+  sanitizeUrlSecrets,
 } from "../host/custom-connectors.ts";
 import type { Grant } from "../host/vault.ts";
 import { OrgConnectorStore } from "../host/org-connectors.ts";
@@ -22,6 +24,8 @@ import { topologyRoute, type TopologyRouteDeps } from "./topology-routes.ts";
 import { apiError, type ApiError } from "./api-error.ts";
 
 export interface AppConnectorVault {
+  list?(): readonly { id: string; grants: readonly Grant[] }[];
+  heldValues?(): ReadonlyMap<string, string>;
   put?(id: string, value: string, grants: readonly Grant[], meta?: { label?: string }): void;
   setSecret?(input: { id: string; value: string; grants: Grant[]; description?: string }): void;
   remove?(id: string): boolean;
@@ -65,6 +69,7 @@ export interface AppConnectorRouteContext {
   isOrganisation: boolean;
   personalBoxId?: string;
   visibleBoxIds: readonly string[];
+  ownAgentIds?: readonly string[];
   teams?: readonly string[];
   body(): Promise<Record<string, unknown>>;
   send(status: number, body: unknown): void;
@@ -81,6 +86,39 @@ function canMutateConnector(ctx: AppConnectorRouteContext, item: CustomConnector
   if (item.ownerPrincipalId && ctx.principalId && item.ownerPrincipalId === ctx.principalId) return true;
   if (item.boxId && ctx.personalBoxId && item.boxId === ctx.personalBoxId) return true;
   return false;
+}
+
+/** Whether every grant on a Vault secret belongs solely to this caller (INV-2788). */
+function callerOwnsVaultSecret(vault: AppConnectorVault, secretId: string, ctx: AppConnectorRouteContext): boolean {
+  if (ctx.role === "admin") return true;
+  if (ctx.role !== "driver") return false;
+  if (!vault.list) return false;
+  const found = vault.list().find(s => s.id === secretId);
+  if (!found || found.grants.length === 0) return false;
+  const ownAgents = new Set(ctx.ownAgentIds ?? []);
+  return found.grants.every(g => {
+    if (g.holder === "*") return false;
+    if (ctx.principalId && g.holder === `principal:${ctx.principalId}`) return true;
+    if (ctx.personalBoxId && g.holder === `box:${ctx.personalBoxId}`) return true;
+    if (g.holder.startsWith("agent:") && ownAgents.has(g.holder.slice(6))) return true;
+    return false;
+  });
+}
+
+/** Shared policy & sandbox-isolation gate for member connector writes (INV-2788). */
+function checkMemberConnectorWrite(
+  ctx: AppConnectorRouteContext,
+  body: Record<string, unknown>,
+  policy: { allowMemberCustomMcp: boolean },
+): { status: number; body: ApiError } | null {
+  if (ctx.role === "admin") return null;
+  if (!policy.allowMemberCustomMcp) return { status: 403, body: apiError("apps-member-disabled") };
+  if (body.riskAcknowledged !== true) return { status: 400, body: apiError("apps-risk-required") };
+  const targetBox = typeof body.boxId === "string" && body.boxId.trim() ? body.boxId.trim() : ctx.personalBoxId;
+  if (!ctx.personalBoxId || !targetBox || targetBox !== ctx.personalBoxId || body.scope === "installation") {
+    return { status: 403, body: apiError("apps-personal-sandbox-only") };
+  }
+  return null;
 }
 
 function parseWizardInput(body: Record<string, unknown>): { ok: true; entries: ParsedMcpEntry[]; bearerToken?: string; source: "wizard-url" | "wizard-json" } | { ok: false; refusal: ApiError | { error: string } } {
@@ -103,16 +141,22 @@ function parseWizardInput(body: Record<string, unknown>): { ok: true; entries: P
   if (parsedUrl.protocol !== "https:" && parsedUrl.protocol !== "http:") {
     return { ok: false, refusal: apiError("apps-url-scheme") };
   }
-  const authMode = body.authMode === "bearer" || body.authMode === "oauth" ? body.authMode : "none";
+  const urlSanitized = sanitizeUrlSecrets(parsedUrl.toString(), name);
+  const authMode = body.authMode === "bearer" || body.authMode === "oauth"
+    ? body.authMode
+    : urlSanitized.extracted.length > 0 ? "bearer" : "none";
   const token = typeof body.token === "string" && body.token.trim() ? body.token.trim() : undefined;
-  const extractedSecrets = authMode === "bearer" && token
-    ? [{ key: `${name.toUpperCase().replace(/[^A-Z0-9_]/g, "_")}_TOKEN`, value: token }]
-    : [];
+  const extractedSecrets = [
+    ...urlSanitized.extracted,
+    ...(authMode === "bearer" && token
+      ? [{ key: `${name.toUpperCase().replace(/[^A-Z0-9_]/g, "_")}_TOKEN`, value: token }]
+      : []),
+  ];
   return {
     ok: true,
     source: "wizard-url",
     bearerToken: token,
-    entries: [{ name, transport: "url", url: parsedUrl.toString(), authMode, extractedSecrets }],
+    entries: [{ name, transport: "url", url: urlSanitized.sanitizedUrl, authMode, extractedSecrets }],
   };
 }
 
@@ -199,6 +243,7 @@ export async function appConnectorRoute(deps: AppConnectorRouteDeps, ctx: AppCon
     return true;
   }
   if (!ctx.route.includes("/api/apps")) return false;
+  deps.store.migrateLegacySecretIds(deps.vault);
   if (ctx.role === "none" || ctx.role === "viewer") {
     ctx.send(403, apiError("apps-denied"));
     return true;
@@ -290,20 +335,10 @@ export async function appConnectorRoute(deps: AppConnectorRouteDeps, ctx: AppCon
   if (ctx.route === "POST /api/apps/mcp/save") {
     const body = await ctx.body();
     const policy = deps.store.policy();
-    if (!admin) {
-      if (!policy.allowMemberCustomMcp) {
-        ctx.send(403, apiError("apps-member-disabled"));
-        return true;
-      }
-      if (body.riskAcknowledged !== true) {
-        ctx.send(400, apiError("apps-risk-required"));
-        return true;
-      }
-      const targetBox = typeof body.boxId === "string" && body.boxId.trim() ? body.boxId.trim() : ctx.personalBoxId;
-      if (!ctx.personalBoxId || !targetBox || targetBox !== ctx.personalBoxId || body.scope === "installation") {
-        ctx.send(403, apiError("apps-personal-sandbox-only"));
-        return true;
-      }
+    const denied = checkMemberConnectorWrite(ctx, body, policy);
+    if (denied) {
+      ctx.send(denied.status, denied.body);
+      return true;
     }
     const parsed = parseWizardInput(body);
     if (!parsed.ok) {
@@ -314,7 +349,7 @@ export async function appConnectorRoute(deps: AppConnectorRouteDeps, ctx: AppCon
     const boxId = scope === "sandbox"
       ? (typeof body.boxId === "string" && body.boxId.trim() ? body.boxId.trim() : ctx.personalBoxId)
       : undefined;
-    if (admin && ctx.adminActRefused?.({ act: "apps.mcp-save", subject: parsed.entries.map(e => e.name).join(","), to: scope })) return true;
+    if (ctx.adminActRefused?.({ act: "apps.mcp-save", subject: parsed.entries.map(e => e.name).join(","), to: scope })) return true;
     const allowedTools = Array.isArray(body.allowedTools)
       ? body.allowedTools.filter((item): item is string => typeof item === "string" && item.trim().length > 0)
       : undefined;
@@ -327,7 +362,7 @@ export async function appConnectorRoute(deps: AppConnectorRouteDeps, ctx: AppCon
     for (const entry of parsed.entries) {
       const secretIds: string[] = [];
       for (const secret of entry.extractedSecrets) {
-        const secretId = `mcp_${entry.name.toLowerCase().replace(/[^a-z0-9_]/g, "_")}_${secret.key}`.slice(0, 80);
+        const secretId = buildScopedConnectorSecretId(scope, boxId, entry.name, secret.key);
         const grants: Grant[] = boxId ? [{ holder: `box:${boxId}` }] : [{ holder: "*" }];
         if (deps.vault.setSecret) deps.vault.setSecret({ id: secretId, value: secret.value, grants, description: `${entry.name} (${secret.key})` });
         else deps.vault.put?.(secretId, secret.value, grants, { label: `${entry.name} (${secret.key})` });
@@ -348,6 +383,7 @@ export async function appConnectorRoute(deps: AppConnectorRouteDeps, ctx: AppCon
         args: entry.args,
         persistentPath: entry.persistentPath,
         secretIds,
+        ownedSecretIds: secretIds,
         discoveredTools,
         ...(allowedTools && allowedTools.length > 0 ? { allowedTools } : {}),
         enabled: true,
@@ -365,18 +401,27 @@ export async function appConnectorRoute(deps: AppConnectorRouteDeps, ctx: AppCon
 
   if (ctx.route === "POST /api/apps/custom") {
     const body = await ctx.body();
+    const policy = deps.store.policy();
+    const denied = checkMemberConnectorWrite(ctx, body, policy);
+    if (denied) {
+      ctx.send(denied.status, denied.body);
+      return true;
+    }
     const secretId = String(body.secretId ?? "").trim();
     const name = String(body.name ?? "").trim();
     if (!secretId && !name) {
       ctx.send(400, apiError("apps-custom-missing"));
       return true;
     }
-    const targetBox = typeof body.boxId === "string" && body.boxId.trim() ? body.boxId.trim() : ctx.personalBoxId;
-    if (!admin && targetBox && ctx.personalBoxId && targetBox !== ctx.personalBoxId) {
-      ctx.send(403, apiError("apps-custom-other-sandbox"));
+    if (secretId && !callerOwnsVaultSecret(deps.vault, secretId, ctx)) {
+      ctx.send(403, apiError("apps-secret-denied"));
       return true;
     }
-    if (admin && ctx.adminActRefused?.({ act: "apps.custom", subject: secretId || name, ...(targetBox ? { to: targetBox } : {}) })) return true;
+    const scope: "installation" | "sandbox" = admin && body.scope !== "sandbox" && !body.boxId ? "installation" : "sandbox";
+    const targetBox = scope === "sandbox"
+      ? (typeof body.boxId === "string" && body.boxId.trim() ? body.boxId.trim() : ctx.personalBoxId)
+      : undefined;
+    if (ctx.adminActRefused?.({ act: "apps.custom", subject: secretId || name, ...(targetBox ? { to: targetBox } : {}) })) return true;
     const record = secretId
       ? deps.store.registerFromAskSecret({
         secretId,
@@ -384,17 +429,19 @@ export async function appConnectorRoute(deps: AppConnectorRouteDeps, ctx: AppCon
         agentId: typeof body.agentId === "string" ? body.agentId : undefined,
         boxId: targetBox,
         ownerPrincipalId: ctx.principalId,
+        ownsSecret: false,
       })
       : deps.store.upsert({
         name,
         description: typeof body.description === "string" ? body.description : undefined,
         kind: "custom",
         source: "chat",
-        scope: targetBox ? "sandbox" : "installation",
+        scope,
         boxId: targetBox,
         agentId: typeof body.agentId === "string" ? body.agentId : undefined,
         ownerPrincipalId: ctx.principalId,
         secretIds: [],
+        ownedSecretIds: [],
         discoveredTools: [],
         enabled: true,
         backgroundSync: false,
@@ -416,7 +463,7 @@ export async function appConnectorRoute(deps: AppConnectorRouteDeps, ctx: AppCon
       ctx.send(403, apiError("apps-change-denied"));
       return true;
     }
-    if (admin && ctx.adminActRefused?.({ act: "apps.toggle", subject: existing.name })) return true;
+    if (ctx.adminActRefused?.({ act: "apps.toggle", subject: existing.name })) return true;
     const updated = deps.store.toggle(id, {
       ...(typeof body.enabled === "boolean" ? { enabled: body.enabled } : {}),
       ...(typeof body.backgroundSync === "boolean" ? { backgroundSync: body.backgroundSync } : {}),
@@ -438,10 +485,16 @@ export async function appConnectorRoute(deps: AppConnectorRouteDeps, ctx: AppCon
       ctx.send(403, apiError("apps-remove-denied"));
       return true;
     }
-    if (admin && ctx.adminActRefused?.({ act: "apps.remove", subject: existing.name })) return true;
+    if (ctx.adminActRefused?.({ act: "apps.remove", subject: existing.name })) return true;
     const removed = deps.store.remove(id);
     if (removed) {
-      for (const secretId of removed.secretIds) {
+      const stillReferenced = new Set(deps.store.listAll().flatMap(item => item.secretIds));
+      const removable = removed.ownedSecretIds !== undefined
+        ? removed.ownedSecretIds
+        : removed.secretIds.filter(sid => sid.startsWith("mcp_"));
+      for (const secretId of removable) {
+        if (stillReferenced.has(secretId)) continue;
+        if (deps.vault.list && !callerOwnsVaultSecret(deps.vault, secretId, ctx)) continue;
         if (deps.vault.removeSecret) deps.vault.removeSecret(secretId);
         else deps.vault.remove?.(secretId);
       }
