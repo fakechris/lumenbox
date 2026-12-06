@@ -852,7 +852,11 @@ function applyChatEvent(event) {
   else if (event.type === "compacted" && chat.live) { chat.live.doing = t("ui.next.chat.compacted"); render(); }
   else if (event.type === "turn_budget_hit" && chat.live) { chat.live.doing = t("ui.next.chat.budget", { n: event.limit }); render(); }
   else if (event.type === "turn_interrupted" && chat.live && chat.live.stopping) render(); // stopping: the line stays until it has ended
-  else if (event.type === "turn_finished" || event.type === "turn_failed" || event.type === "turn_interrupted") { chat.live = null; chat.liveSurfaces = {}; loadThread(); }
+  else if (event.type === "turn_finished" || event.type === "turn_failed" || event.type === "turn_interrupted") {
+    // What it was saying stays where it is until the record holding it is read, which puts the record's copy in its place (INV-2767).
+    if (chat.live && chat.live.text.trim() && ownTurn()) chat.entries = chat.entries.concat([{ kind: "text", role: "assistant", text: chat.live.text, messageAt: chat.live.at }]);
+    chat.live = null; chat.liveSurfaces = {}; loadThread();
+  }
   else if (event.type === "question_expired") { chat.expired[event.question] = true; render(); }
   else if (event.type === "prompt" || event.type === "reset") loadThread();
 }

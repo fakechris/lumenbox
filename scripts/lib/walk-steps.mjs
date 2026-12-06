@@ -797,6 +797,40 @@ export const STEPS = [
     reload: "once the turn has ended",
   },
   {
+    // INV-2767: a turn's end took its words off the page before the record holding them was read again, so the redraw the
+    // page's own refresh makes 400 ms on showed neither, and the answer vanished until the slow read came back.
+    name: "on a slow server the agent's last words stay on the page from the turn's end until the record is read",
+    act: async c => {
+      const pattern = "**/api/transcript?**", slow = async route => { await c.page.waitForTimeout(700); await route.continue(); };
+      await c.page.route(pattern, slow);
+      try {
+        // Every frame: whether the answer is in the thread, kept as the moments it came and went.
+        await c.page.evaluate(words => {
+          const seen = [];
+          window.__walkAnswer = seen;
+          let was = false;
+          const look = () => {
+            const now = (document.querySelector(".thread")?.innerText || "").replace(/\s+/g, "").includes(words);
+            if (now !== was) { seen.push(now); was = now; }
+            if (window.__walkAnswer === seen) requestAnimationFrame(look);
+          };
+          look();
+        }, sq(c.s.slowDone));
+        await c.send(c.w.slowRead); await c.idle();
+        await until(c.page, async () => inc((await c.seen()).visible, c.s.slowDone), 5000, 50);
+        await c.page.waitForTimeout(1000); // the refresh and the slow read have both landed
+        c.answerSeen = await c.page.evaluate(() => { const seen = window.__walkAnswer; window.__walkAnswer = null; return seen; });
+        c.answerCount = await c.page.evaluate(words => (document.querySelector(".thread")?.innerText || "").replace(/\s+/g, "").split(words).length - 1, sq(c.s.slowDone));
+      } finally { await c.page.unroute(pattern, slow); }
+    },
+    expect: async c => [
+      ...want(c.answerSeen?.[0] === true, `the answer "${c.s.slowDone}" was never drawn`),
+      ...want(c.answerSeen?.length === 1, `the answer left the thread after it was drawn (drawn, gone: ${JSON.stringify(c.answerSeen)})`),
+      ...want(c.answerCount === 1, `the answer "${c.s.slowDone}" is in the thread ${c.answerCount} times, not once`),
+    ],
+    needs: 0,
+  },
+  {
     name: "Remind me later on a request: nobody is woken and the card is gone until then",
     act: async c => {
       await c.send(c.w.later); await until(c.page, async () => !!(await c.seen()).needPill, 15000); await c.idle(); await c.openNeed();
