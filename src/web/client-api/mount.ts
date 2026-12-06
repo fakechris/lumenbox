@@ -13,7 +13,8 @@ import type { IncomingMessage } from "node:http";
 import { join } from "node:path";
 import type { AgentRegistry } from "../../agents/registry.ts";
 import { attentionFor } from "../../host/attention.ts";
-import type { Principals } from "../../host/principals.ts";
+import { type Principals, soleAdmin } from "../../host/principals.ts";
+import type { AgentFacts } from "../agent-facts.ts";
 import type { Task } from "../../host/tasks.ts";
 import type { StageWorld } from "../../host/task-stage.ts";
 import { tr } from "../../i18n/messages.ts";
@@ -116,8 +117,12 @@ export function mountClientApi(server: {
   forks?: ForkAccess;
   /** What the page's box lists read beyond the registry: the connections, and a person's personal computers (boxes.ts, INV-2752). */
   boxes?: Pick<BoxSources, "connected" | "personal">;
+  /** Each person's unread, as the page's rows read and write it (agent-facts.ts, INV-2708). */
+  unread?: AgentFacts;
 }) {
   const { registry, principals } = server;
+  // The operator's look and the one Admin's are one reader's, as a token minted with nobody signed in is that Admin's (INV-1681).
+  if (server.unread !== undefined) server.unread.soleAdmin = () => soleAdmin(principals.list());
   // What changed, on disk, for a client that comes back later (change-ledger.ts).
   const changes = new ChangeLedger(join(server.home, CHANGES_LEDGER), server.log);
   // A fork's every step is a change of its own, routed by its agent as its conversation is; the conversation that started it is named.
@@ -341,7 +346,7 @@ export function mountClientApi(server: {
       of: id => devices.pushTargets(holds).find(target => target.credential.id === id)?.push,
       testSeq: id => changes.append({ type: "push-test", id, op: "upsert" }).seq,
     },
-    ...(server.ledgers !== undefined ? { ledgers: server.ledgers } : {}), ...(server.allowanceSpent !== undefined ? { allowanceSpent: server.allowanceSpent } : {}),
+    ...(server.ledgers !== undefined ? { ledgers: server.ledgers } : {}), ...(server.unread !== undefined ? { unread: server.unread } : {}), ...(server.allowanceSpent !== undefined ? { allowanceSpent: server.allowanceSpent } : {}),
     receipts, ...(server.forks !== undefined ? { forks: server.forks } : {}), ...(server.start !== undefined ? { start: server.start } : {}),
   };
   const api = clientApi(deps);

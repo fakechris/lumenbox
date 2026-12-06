@@ -10,6 +10,7 @@ import com.lumenopen.lumenbox.generated.models.Attachment
 import com.lumenopen.lumenbox.generated.models.AuthProviderList
 import com.lumenopen.lumenbox.generated.models.Board
 import com.lumenopen.lumenbox.generated.models.Changes
+import com.lumenopen.lumenbox.generated.models.Conversation
 import com.lumenopen.lumenbox.generated.models.ConversationEvent
 import com.lumenopen.lumenbox.generated.models.ConversationPage
 import com.lumenopen.lumenbox.generated.models.ConversationStarted
@@ -76,6 +77,7 @@ class ForwardCompatibilityTest {
         "AuthProviderList" to AuthProviderList.serializer(),
         "Board" to Board.serializer(),
         "Changes" to Changes.serializer(),
+        "Conversation" to Conversation.serializer(),
         "ConversationEvent" to ConversationEvent.serializer(),
         "ConversationPage" to ConversationPage.serializer(),
         "ConversationStarted" to ConversationStarted.serializer(),

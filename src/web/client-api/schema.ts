@@ -27,6 +27,7 @@ import { BOX_OPERATIONS, BOX_SCHEMAS } from "./schema-boxes.ts";
 import { RECEIPT_OPERATIONS, RECEIPT_SCHEMAS } from "./schema-receipts.ts";
 import { ATTACHMENT_OPERATIONS, ATTACHMENT_SCHEMAS } from "./schema-attachments.ts";
 import { START_OPERATIONS, START_SCHEMAS } from "./schema-start.ts";
+import { AGENT_UNREAD_FIELDS, CONVERSATION_UNREAD_FIELDS, UNREAD_OPERATIONS, UNREAD_SCHEMAS } from "./schema-unread.ts";
 import { TASK_STAGES } from "../../host/task-stage.ts";
 import { WAIT_ENDINGS, WAIT_REASONS } from "../../host/work-reading.ts";
 import { RECEIPT_KINDS } from "../../host/person-word.ts";
@@ -35,7 +36,7 @@ export { CREDENTIAL_KINDS, DEVICE_SCOPES, SCOPES, SCOPE_NAMES, SERVICE_SCOPES } 
 export type { ClientTokenKind, CredentialKind, Param, Schema, Scope } from "./schema-types.ts";
 
 /** "1.<revision>": raised by every addition (docs/106 §4.1). The surface ratchet refuses an addition that leaves it. */
-export const API_REVISION = 23;
+export const API_REVISION = 24;
 export const API_VERSION = `1.${API_REVISION}`;
 export const API_PREFIX = "/api/v1";
 
@@ -143,6 +144,7 @@ export const SCHEMAS = {
     status: known("`working`: in a turn now. `idle`: not.", AGENT_STATUSES),
     isHome: flag("Whether a direct message from the person reaches this agent."),
     hasDesktop: flag("Whether its sandbox has a desktop to watch now (`POST /desktops/{agentId}/tickets`). Like `status`, not a durable change."),
+    ...AGENT_UNREAD_FIELDS,
   }, ["id", "name", "boxId", "boxName", "teams", "status", "isHome"]),
   AgentPage: object("A page of agents, by name.", {
     items: list(ref("Agent"), "The agents on this page."),
@@ -444,6 +446,7 @@ export const SCHEMAS = {
     unreadSentIds: list(text("A `messageId`."), "What a person sent here that the agent has not read yet, oldest first: queued behind what it is doing, or held. Absent when there is none."),
     canWrite: flag("Whether the caller may send in it: a driver's credential with `chat:write`."),
     routineId: text("The routine whose own conversation this is, where its runs happen: what `GET /routines/{id}/runs` names. Absent on any other."),
+    ...CONVERSATION_UNREAD_FIELDS,
   }, ["id", "agentId", "agentName", "kind", "title", "running", "canWrite"]),
   ConversationPage: object("Conversations, most recently written first.", {
     items: list(ref("Conversation"), "The conversations on this page."),
@@ -604,6 +607,7 @@ export const SCHEMAS = {
   ...START_SCHEMAS,
   ...BOX_SCHEMAS,
   ...RECEIPT_SCHEMAS,
+  ...UNREAD_SCHEMAS,
 } as const satisfies Record<string, Schema>;
 export type SchemaName = keyof typeof SCHEMAS;
 
@@ -856,6 +860,7 @@ export const OPERATIONS = [
     summary: "The conversations the caller may read",
     description: "Every conversation with an agent the person may reach — each agent's `main` first among equals by time — most recently written first. An agent hidden from listings is left out.",
   },
+  ...UNREAD_OPERATIONS,
   {
     operationId: "listMessages", method: "GET", path: "/conversations/{id}/messages", auth: "credential", scope: "chat:read", tier: "stable", response: "MessagePage",
     pathParams: [conversationParam],

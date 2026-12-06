@@ -80,8 +80,10 @@ test("a restart keeps every fact; past the line the ledger is rewritten as one s
     first.setAwaiting("ada", "main", { kind: "approval", reason: "cp report.md outbox/", since: T(2) });
     first.viewed("bob", "main", T(3));
     first.note({ kind: "channelIn", agentId: "bob", conversation: "feishu-oc_1", at: T(4) });
+    first.viewed("ada", "main", T(5), "dee"); // Dee's own look (INV-2708)
     const again = new ConversationState(path, () => new Date(T(10)));
-    assert.deepEqual(again.summary("ada", "main"), { agentId: "ada", conversation: "main", lastActivityAt: T(1), unreadCount: 1, awaiting: { kind: "approval", reason: "cp report.md outbox/", since: T(2) } });
+    assert.deepEqual(again.summary("ada", "main"), { agentId: "ada", conversation: "main", lastActivityAt: T(1), unreadCount: 1, awaiting: { kind: "approval", reason: "cp report.md outbox/", since: T(2) } }, "Dee's look is not anybody else's");
+    assert.deepEqual([again.summary("ada", "main", "dee").unreadCount, again.summary("ada", "main", "dee").lastViewedAt], [0, T(5)]);
     assert.deepEqual(again.summary("bob", "main"), { agentId: "bob", conversation: "main", lastViewedAt: T(3), unreadCount: 0 });
     assert.equal(again.all().length, 3);
 
@@ -91,6 +93,7 @@ test("a restart keeps every fact; past the line the ledger is rewritten as one s
     assert.ok(lines.some(line => JSON.parse(line).kind === "state"), "the rewrite is one state line per conversation, followed by what came after it");
     const third = new ConversationState(path);
     assert.equal(third.summary("ada", "main").unreadCount, 1 + COMPACT_AT + 5);
+    assert.equal(third.summary("ada", "main", "dee").unreadCount, COMPACT_AT + 5, "a reader's own count outlives the rewrite");
     assert.equal(third.summary("ada", "main").awaiting?.reason, "cp report.md outbox/");
     assert.equal(third.summary("bob", "feishu-oc_1").unreadCount, 1);
   } finally {

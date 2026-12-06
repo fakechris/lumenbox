@@ -75,7 +75,7 @@ test("the page's events become a conversation's live stream and its change recor
     currentTurn: (_agentId, conversation) => conversation === "main" ? ownerTurn : null,
     unread: () => [], display: () => entries, chatKeyFor: () => undefined,
     boxOf: () => { throw new Error("unused"); }, receiveFiles: async () => undefined, record: () => {},
-  }, { listConversations: () => [{ id: "main" }], conversationFirstLine: () => undefined, contextStore: () => ({ current: () => ({ epoch: 0 }) }) as never }, ledger, () => {});
+  }, { listConversations: () => [{ id: "main" }], conversationFirstLine: () => undefined, contextStore: () => ({ current: () => ({ epoch: 0 }) }) as never, transcriptPathFor: () => "/nonexistent" }, ledger, () => {});
   t.after(chat.close);
   const heard: LiveEvent[] = [];
   const unwatch = chat.access.watch("a2", "main", event => heard.push(event));
@@ -130,7 +130,7 @@ test("an already active runtime turn seeds a stable stream identity", t => {
     currentTurn: (_agentId, conversation) => conversation === "peer-thread" ? activeTurn : null,
     unread: () => [], display: () => [], chatKeyFor: () => undefined,
     boxOf: () => { throw new Error("unused"); }, receiveFiles: async () => undefined, record: () => {},
-  }, { listConversations: () => [{ id: "main" }], conversationFirstLine: () => undefined, contextStore: () => ({ current: () => ({ epoch: 0 }) }) as never }, ledger, () => {});
+  }, { listConversations: () => [{ id: "main" }], conversationFirstLine: () => undefined, contextStore: () => ({ current: () => ({ epoch: 0 }) }) as never, transcriptPathFor: () => "/nonexistent" }, ledger, () => {});
   t.after(chat.close);
   const first = chat.access.activeTurnId("a2", "peer-thread");
   assert.equal(first, activeTurn.turnId, "the owner answers even though its start event predates this subscriber");
@@ -154,7 +154,7 @@ test("a failure or interruption ends only its owner conversation turn identity",
     currentTurn: (_agentId, conversation) => activeTurns.get(conversation) ?? null,
     unread: () => [], display: () => [], chatKeyFor: () => undefined,
     boxOf: () => { throw new Error("unused"); }, receiveFiles: async () => undefined, record: () => {},
-  }, { listConversations: () => [{ id: "main" }], conversationFirstLine: () => undefined, contextStore: () => ({ current: () => ({ epoch: 0 }) }) as never }, ledger, () => {});
+  }, { listConversations: () => [{ id: "main" }], conversationFirstLine: () => undefined, contextStore: () => ({ current: () => ({ epoch: 0 }) }) as never, transcriptPathFor: () => "/nonexistent" }, ledger, () => {});
   t.after(chat.close);
   chat.live({ type: "turn_started", agentId: "a2", conversation: "main", turnId: "turn-main" });
   chat.live({ type: "turn_started", agentId: "a2", conversation: "peer-thread", turnId: "turn-peer" });

@@ -1,0 +1,20 @@
+{
+  "id": "c_Lr4Z6IGMJEYcxVH6rXKXhYs2b7sVk4IOy2X--nOBR0nW2P-yMQFoYR2",
+  "agentId": "00000000-0000-4000-8000-000000000032",
+  "agentName": "Writer",
+  "kind": "main",
+  "title": "Writer",
+  "updatedAt": "2026-11-28T10:00:00Z",
+  "running": false,
+  "canWrite": true,
+  "hasUnread": false,
+  "unreadCount": 0,
+  "lastViewedAt": "2026-11-28T10:00:00Z",
+  "lastActivityAt": "2026-11-28T10:00:00Z",
+  "latest": {
+    "messageId": "m_2_WYAxS9qQ1hvf242aXKtM",
+    "kind": "agent",
+    "at": "2026-11-28T10:00:00Z",
+    "summary": "回复了"
+  }
+}

@@ -22,6 +22,7 @@ import { routineOfConversation } from "../../host/routine-session.ts";
 import { inlineTypeOf } from "../../host/task-deliverables.ts";
 import { deliverableIdOf } from "./deliverables.ts";
 import { apiTime } from "./times.ts";
+import { tr } from "../../i18n/messages.ts";
 import { decodeCursor, encodeCursor, limitOf, sightOf } from "./visibility.ts";
 
 /** One live event of a conversation, as the stream sends it (chat.ts maps the page's events to these). */
@@ -49,6 +50,8 @@ export interface ChatAccess {
   unread(agentId: string, conversation: string): readonly string[];
   /** The current context's number and what the page draws of it. */
   display(agentId: string, conversation: string): { epoch: number; entries: readonly DisplayEntry[] };
+  /** The latest message somebody said in the current context (`messagesOf`), read again only when the record changed (INV-2708). */
+  latest?(agentId: string, conversation: string): Record<string, unknown> | undefined;
   /** The page's own send path (send-message.ts). */
   send(input: SendMessage): Promise<SendResult>;
   /** The record of what was sent, with the device (`messages.jsonl`). */
@@ -187,7 +190,37 @@ export function conversationOf(call: Call, agent: AgentFact, row: { id: string; 
     ...(row.lastAt !== undefined && !Number.isNaN(Date.parse(row.lastAt)) ? { updatedAt: apiTime(row.lastAt) } : {}), running: chat.running(agent.id, row.id),
     ...unreadOf(chat.unread(agent.id, row.id)), canWrite: person.role !== "viewer" && credential.scopes.includes("chat:write"),
     ...(routineOfConversation(row.id) !== undefined ? { routineId: routineOfConversation(row.id) } : {}),
+    ...readingOf(call, agent.id, row.id),
   };
+}
+
+/**
+ * The caller's own unread in a conversation — the page's count (agent-facts.ts), for this person alone — and who said the latest
+ * thing in it, in `Message`'s terms with one line saying what it was and never its words (INV-2708). A service token is nobody's
+ * reader: it is told when the conversation last moved, never what is unread.
+ */
+function readingOf(call: Call, agentId: string, conversation: string) {
+  const { credential, person } = call.caller!, facts = call.deps.unread?.forConversation(agentId, conversation, person.id), mine = credential.kind !== "service" ? facts : undefined;
+  const said = call.deps.chat.latest?.(agentId, conversation);
+  const files = Array.isArray(said?.files) ? said.files.length : 0;
+  return {
+    ...(mine !== undefined ? { hasUnread: mine.unreadCount > 0, unreadCount: mine.unreadCount, ...(mine.lastViewedAt !== undefined ? { lastViewedAt: apiTime(mine.lastViewedAt) } : {}) } : {}),
+    ...(facts?.lastActivityAt !== undefined ? { lastActivityAt: apiTime(facts.lastActivityAt) } : {}),
+    ...(said !== undefined ? {
+      latest: {
+        messageId: said.id, kind: said.kind, ...(said.from !== undefined ? { from: said.from } : {}), ...(said.at !== undefined ? { at: said.at } : {}),
+        ...(sightOf(call).text ? { summary: files > 0 ? tr("api.latest.files", call.locale, { count: files }) : tr(`api.latest.${String(said.kind)}`, call.locale) } : {}),
+      },
+    } : {}),
+  };
+}
+
+/** `POST /conversations/{id}/read`: the page's look, for the caller alone (INV-2708). A service token has no unread of its own. */
+export function markConversationRead(call: Call) {
+  const found = conversationFor(call, String(call.params.id));
+  if (call.caller!.credential.kind === "service" || call.deps.unread === undefined) return refuse("api-not-found");
+  call.deps.unread.markRead(found.agent.id, found.conversation, call.caller!.person.id);
+  return conversationOf(call, found.agent, call.deps.chat.conversations(found.agent.id).find(row => row.id === found.conversation) ?? { id: found.conversation });
 }
 
 const unreadOf = (ids: readonly string[]) => (ids.length > 0 ? { unreadSentIds: [...ids] } : {});

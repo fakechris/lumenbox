@@ -1,9 +1,9 @@
 {
-  "api": "1.23",
+  "api": "1.24",
   "server": "0.4.23",
   "build": {
     "version": "0.4.23",
-    "commit": "a8aab068"
+    "commit": "f5ab5326"
   },
   "installation": {
     "mode": "organisation",
@@ -51,6 +51,7 @@
     "decideWork",
     "getNotification",
     "listConversations",
+    "markConversationRead",
     "listMessages",
     "sendMessage",
     "sendNow",

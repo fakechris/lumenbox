@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "LumenBox client API",
-    "version": "1.23",
+    "version": "1.24",
     "description": "LumenBox client API, v1 (docs/106 §4). Additions only inside v1: a new operation, a new optional field, a new known value — each raises the revision `GET /api/v1/meta` reports.\n\nConventions, the same for every operation:\n- JSON, camelCase. Ids are opaque strings: compare them, never parse them. Times are RFC 3339 in UTC, to the second (`2026-11-28T10:00:00Z`).\n- A field with no value is absent, never null.\n- A client ignores fields it does not know.\n- A string listed with `x-extensible-enum` is an open enumeration: a client treats a value it does not know as \"other\", shows the item's plain words, and offers to open it on the page or the desktop app when it cannot act on it.\n- Lists take `?limit=` (1–100) and `?cursor=` and answer `{ items, nextCursor }`; `nextCursor` is absent on the last page.\n- Errors are `{ code, error, requestId }`: `code` is stable and is what a program reads; `error` is a sentence in the request's language (`Accept-Language`). Every answer carries `X-Request-Id`.\n- An unknown path answers 404 `api-operation-unknown`; a known path with a method it does not take, 405 `api-method-not-allowed`. A resource the caller may not see answers 404 exactly as one that does not exist.\n- Reads carry `ETag`; a request with a matching `If-None-Match` answers 304 with no body.\n- Every `POST` accepts `Idempotency-Key`: a repeat within 24 hours with the same body answers the first answer —\n  within 30 seconds, from memory only, for an operation whose answer or request holds a secret (`x-secret-answer`: a token, or a secret for the vault).\n- 429 carries `Retry-After` in seconds.\n- A deprecated operation answers with `Deprecation` and `Sunset` headers for a full release line before it goes. Operations listed in `meta.preview` may change in any release.\n\nCredentials (`Authorization: Bearer`): a personal token (`lbxp_…`) is a person's own script; a service token (`lbxs_…`) is an integration an Admin named, limited to its view;\na device credential (`lbxd_…`, fifteen minutes, renewed with its refresh token `lbxr_…` at `POST /auth/refresh`) is a person's phone or desktop client.\nA request body is JSON: a field the operation does not take is refused (`api-param-unknown`), and `null` is the same as absent.\nWhat a call may do is the person's role, intersected with the token's scopes, intersected with what that person may see; a token never raises anything.\nCross-origin browser calls are not answered with CORS headers.",
     "license": {
       "name": "GPL-3.0-only",
@@ -8084,6 +8084,202 @@
         }
       }
     },
+    "/api/v1/conversations/{id}/read": {
+      "post": {
+        "operationId": "markConversationRead",
+        "summary": "Mark a conversation read for the caller",
+        "description": "What the page writes when the person looks at it, for this person alone: the conversation's and its agent's unread drop to 0 here, on the page and on the person's other devices; another member's are untouched. Answers the conversation as it now stands. An internal thread keeps no unread, and marking one changes nothing. A service token has no unread of its own: 404.\n\nScope `chat:read`.",
+        "tags": [
+          "stable"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "x-scope": "chat:read",
+        "x-tier": "stable",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "The conversation's id.",
+            "schema": {
+              "type": "string",
+              "maxLength": 400
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "A key the client keeps for this request: a repeat within 24 hours answers the first answer."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A conversation with an agent the caller may reach, as the page's chat lists it. A service token reads none unless its view includes conversation text.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Conversation"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`api-param-invalid`: A parameter has a value the operation does not take.\n`api-param-unknown`: The operation takes no parameter of this name.\n`api-idempotency-key-invalid`: `Idempotency-Key` is 8 to 128 of A–Z, a–z, 0–9, `_ . : -`.",
+            "x-error-codes": [
+              "api-param-invalid",
+              "api-param-unknown",
+              "api-idempotency-key-invalid"
+            ],
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`api-credential-needed`: The operation needs `Authorization: Bearer <token>`.\n`api-credential-invalid`: The token is not one this installation issued, or it was revoked.\n`api-credential-expired`: The token's lifetime is over.\n`access-removed`: The person the token acts for no longer has access, or this device was removed or signed out. A client drops what it stored for this installation.",
+            "x-error-codes": [
+              "api-credential-needed",
+              "api-credential-invalid",
+              "api-credential-expired",
+              "access-removed"
+            ],
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`api-scope-needed`: The token does not carry the scope the operation needs.",
+            "x-error-codes": [
+              "api-scope-needed"
+            ],
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`api-not-found`: No such resource, or none the credential may read: the two are one answer.",
+            "x-error-codes": [
+              "api-not-found"
+            ],
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`sign-in-limited`: Too many tries with tokens that did not work from this address; wait the seconds `Retry-After` names.\n`api-rate-limited`: Too many requests; wait the seconds `Retry-After` names.",
+            "x-error-codes": [
+              "sign-in-limited",
+              "api-rate-limited"
+            ],
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Retry-After": {
+                "description": "Seconds to wait.",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "`api-internal`: The server failed; `requestId` names the failure in its log.",
+            "x-error-codes": [
+              "api-internal"
+            ],
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/conversations/{id}/messages": {
       "get": {
         "operationId": "listMessages",
@@ -11841,6 +12037,18 @@
           "hasDesktop": {
             "type": "boolean",
             "description": "Whether its sandbox has a desktop to watch now (`POST /desktops/{agentId}/tickets`). Like `status`, not a durable change."
+          },
+          "unreadCount": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "How much arrived in the agent's conversations since the caller last looked at each — the page's own count for its row. Internal threads (background runs, a routine's own conversation, threads between agents) are not counted. Absent for a service token."
+          },
+          "unreadIn": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AgentUnreadIn"
+            },
+            "description": "Where the unread are, one entry per conversation with any. Absent when there are none, and for a service token."
           }
         },
         "required": [
@@ -13411,6 +13619,28 @@
           "routineId": {
             "type": "string",
             "description": "The routine whose own conversation this is, where its runs happen: what `GET /routines/{id}/runs` names. Absent on any other."
+          },
+          "hasUnread": {
+            "type": "boolean",
+            "description": "Whether anything arrived since the caller last looked (`unreadCount` above 0). Absent for a service token."
+          },
+          "unreadCount": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "How much arrived since the caller last looked: what `Agent.unreadIn` says of it. 0 in an internal thread. Absent for a service token."
+          },
+          "lastActivityAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the agent, a door or a person last said something in it."
+          },
+          "lastViewedAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the caller last looked at it, here or on the page. Absent for a service token."
+          },
+          "latest": {
+            "$ref": "#/components/schemas/ConversationLatest"
           }
         },
         "required": [
@@ -15879,6 +16109,63 @@
           "durableSeq",
           "hasMore",
           "reset"
+        ]
+      },
+      "AgentUnreadIn": {
+        "type": "object",
+        "description": "Unread in one of the agent's conversations.",
+        "properties": {
+          "conversationId": {
+            "type": "string",
+            "description": "The conversation: what `Conversation.id` names."
+          },
+          "count": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "How much arrived there since the caller last looked."
+          }
+        },
+        "required": [
+          "conversationId",
+          "count"
+        ]
+      },
+      "ConversationLatest": {
+        "type": "object",
+        "description": "The latest thing said in a conversation, without its words: who said it, in `Message`'s own terms.",
+        "properties": {
+          "messageId": {
+            "type": "string",
+            "description": "That message: a `Message.id`."
+          },
+          "kind": {
+            "type": "string",
+            "description": "What it is, as `Message.kind`: `person`, `agent`, `teammate`, `question` or `card` — a step, a status or a notice is not said by anyone.",
+            "x-extensible-enum": [
+              "person",
+              "agent",
+              "teammate",
+              "question",
+              "card"
+            ]
+          },
+          "from": {
+            "type": "string",
+            "description": "Who, as `Message.from`: a teammate's name, or the chat a person wrote in. Absent for the agent, and for a person on the page or a phone."
+          },
+          "at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When."
+          },
+          "summary": {
+            "type": "string",
+            "description": "One line saying what it was, never its words, e.g. \"Sent 2 files\" — in the request's language. Absent for a service token whose view leaves out conversation text."
+          }
+        },
+        "required": [
+          "messageId",
+          "kind"
         ]
       }
     }

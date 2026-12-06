@@ -2,9 +2,18 @@
 
 import type { AgentFact, Call } from "./frame.ts";
 import { refuse } from "./frame.ts";
+import { conversationIdOf } from "./conversations.ts";
 import { decodeCursor, encodeCursor, limitOf, sightOf } from "./visibility.ts";
 
-function agentOf(fact: AgentFact, home: string | undefined) {
+/** The person's unread with the agent: the page's row (`AgentRowFacts`), read for them (INV-2708). A service token is nobody's reader. */
+function unreadWith(call: Call, agentId: string) {
+  const { credential, person } = call.caller!;
+  const row = credential.kind === "service" ? undefined : call.deps.unread?.forAgent(agentId, { awaiting: new Map(), waitingOn: new Map(), reader: person.id });
+  if (row === undefined) return {};
+  return { unreadCount: row.unreadCount, ...(row.unreadIn !== undefined ? { unreadIn: row.unreadIn.map(entry => ({ conversationId: conversationIdOf(agentId, entry.conversation), count: entry.count })) } : {}) };
+}
+
+function agentOf(call: Call, fact: AgentFact, home: string | undefined) {
   return {
     id: fact.id,
     name: fact.name,
@@ -16,6 +25,7 @@ function agentOf(fact: AgentFact, home: string | undefined) {
     status: fact.working ? "working" : "idle",
     isHome: fact.id === home,
     ...(fact.hasDesktop !== undefined ? { hasDesktop: fact.hasDesktop } : {}),
+    ...unreadWith(call, fact.id),
   };
 }
 
@@ -31,7 +41,7 @@ export function listAgents(call: Call) {
   const rest = after === undefined ? rows : rows.filter(row => before(after, row.key));
   const page = rest.slice(0, limitOf(call));
   return {
-    items: page.map(row => agentOf(row.fact, home)),
+    items: page.map(row => agentOf(call, row.fact, home)),
     ...(rest.length > page.length ? { nextCursor: encodeCursor(page.at(-1)!.key, "agents") } : {}),
   };
 }
@@ -40,5 +50,5 @@ export function getAgent(call: Call) {
   const id = String(call.params.id);
   const fact = call.deps.world.agents().find(agent => agent.id === id);
   if (fact === undefined || !sightOf(call).agent(id)) return refuse("api-not-found");
-  return agentOf(fact, call.deps.homeAgentOf(call.caller!.person.id));
+  return agentOf(call, fact, call.deps.homeAgentOf(call.caller!.person.id));
 }

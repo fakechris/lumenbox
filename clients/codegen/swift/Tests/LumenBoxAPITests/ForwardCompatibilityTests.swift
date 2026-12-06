@@ -36,6 +36,7 @@ let schemas: [String: (Data) throws -> Any] = [
     "AuthProviderList": { try decode(Components.Schemas.AuthProviderList.self, $0) },
     "Board": { try decode(Components.Schemas.Board.self, $0) },
     "Changes": { try decode(Components.Schemas.Changes.self, $0) },
+    "Conversation": { try decode(Components.Schemas.Conversation.self, $0) },
     "ConversationEvent": { try decode(Components.Schemas.ConversationEvent.self, $0) },
     "ConversationPage": { try decode(Components.Schemas.ConversationPage.self, $0) },
     "ConversationStarted": { try decode(Components.Schemas.ConversationStarted.self, $0) },
