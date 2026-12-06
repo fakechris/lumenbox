@@ -42,7 +42,7 @@ import { agentboxHome } from "../config.ts";
 import { decidingRule, type Rule, type RuleReader } from "./rules.ts";
 import { agentRulesFor, type ToolPermissions } from "./tool-permissions.ts";
 import { askReasons, type GateVerdict, GateVerdicts, verdictOf } from "./gate-verdict.ts"; import type { PolicyLimits } from "./policy-limits.ts";
-import { sideEffectOf, tierAsks, tierGateMode, type SideEffectTier, type TierGateMode } from "./side-effects.ts"; import { levelAllows } from "./autonomy-level.ts";
+import { sideEffectOf, tierAsks, tierGateMode, type SideEffectTier, type TierGateMode } from "./side-effects.ts"; import { handsBack, levelAllows } from "./autonomy-level.ts";
 import { describeTaint, noteAllowedCall, type Taint, taintOf, TurnTaint } from "./egress-taint.ts";
 import { approvalReason, type Card, cardOf, describeRequest, fingerprintOf, tooLargeToApprove } from "./policy-describe.ts";import { consentPhrases, type Phrase } from "./activity-phrase.ts";
 import { describeLocalRule, type LocalAsk, type LocalRule, localRuleCovers, localRuleFingerprint, localRuleOf } from "./local-consent.ts";
@@ -283,6 +283,8 @@ export interface PolicyGateOptions {
   spendUnavailable?: () => string | undefined;
   /** The hosts an agent's box may reach (its bundles' egressHosts), for the taint rule (INV-1309). Absent: none. */
   egressAllow?: (agentId: string) => readonly string[];
+  /** Per-principal default approval mode (`important_only` | `always_ask`, INV-2791). */
+  approvalDefaultMode?: (principalId?: string) => "important_only" | "always_ask";
   now?: () => Date;
   log?: (line: string) => void;
 }
@@ -308,6 +310,7 @@ export class PolicyGate {
   /** What a reusable grant belongs to: the box (INV-539). */
   private readonly subjectOf: (agentId: string) => string;
   private readonly egressAllow: (agentId: string) => readonly string[];
+  private readonly approvalDefaultMode: (principalId?: string) => "important_only" | "always_ask";
   /** Turns that read a secret (INV-1309) or outside content (INV-1366, per `externalTool`, set by the orchestrator). */
   readonly taint = new TurnTaint();
   externalTool: ((tool: string) => boolean) | undefined;
@@ -366,6 +369,7 @@ export class PolicyGate {
     // which; the agent's own id when nobody wired it, which is what a unit test is.
     this.subjectOf = options.boxOf ?? ((agentId: string) => agentId);
     this.egressAllow = options.egressAllow ?? (() => []);
+    this.approvalDefaultMode = options.approvalDefaultMode ?? (() => "important_only");
     this.replay();
   }
 
@@ -598,7 +602,8 @@ export class PolicyGate {
     // AGENTBOX_APPROVAL_TOOLS would, and an operator's allow rule lifts it the same way.
     const tierWouldAsk = gate !== "off" && tierAsks(tier); const byLevel = request.taskLevel !== undefined ? levelAllows(request.taskLevel, tier) : "allow"; /* the task's own level (INV-1650): a refusal says where the task stops; an ask joins the card below */ if (byLevel === "deny") return { decision: { allow: false, reason: `This task is at L${request.taskLevel}: it stops before acting on the world — hand back what you have (a summary at L1, a plan at L2) and say what the next step would be.` } };
     const hostBoxAsk = request.onHostBox === true ? hostBoxWrite(request.tool, request.input) : undefined;
-    const configuredAsk = this.needsApproval(request) || (gate === "enforce" && tierWouldAsk) || byLevel === "ask" || hostBoxAsk !== undefined || later !== undefined;
+    const defaultAlwaysAsk = this.approvalDefaultMode(request.principalId) === "always_ask" && !handsBack(request.tool, request.input, undefined);
+    const configuredAsk = this.needsApproval(request) || (gate === "enforce" && tierWouldAsk) || byLevel === "ask" || hostBoxAsk !== undefined || later !== undefined || defaultAlwaysAsk;
     const mustAsk = isHostCommand(request.tool) || request.local !== undefined || request.irreversible !== undefined || this.lastTaint !== undefined || request.reviewAsks !== undefined;
     const asks = rule?.effect === "ask" || mustAsk || (configuredAsk && rule?.effect !== "allow");
     this.lastAsks = askReasons({ ...(rule !== undefined ? { rule } : {}), hostCommand: isHostCommand(request.tool), ...(request.irreversible !== undefined ? { irreversible: request.irreversible } : {}), tainted: this.lastTaint !== undefined, ...(request.reviewAsks !== undefined ? { reviewAsks: request.reviewAsks } : {}),

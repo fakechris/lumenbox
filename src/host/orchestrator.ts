@@ -1,4 +1,5 @@
 import { readPause, writePause } from "../agents/pause.ts";
+import { PermissionsPrefsStore } from "./permissions-store.ts";
 import { GovernanceLedger, resourceKey, routineResource } from "./work-governance.ts";
 import { ResultChecks } from "./result-check-policy.ts";
 import { runResultCheck } from "./result-check-runner.ts"; import { settleDelivered, settleReviews, type SettleWorld } from "./review-settle.ts";
@@ -405,7 +406,9 @@ export class Orchestrator {
    * spend source, so the budget is measured against what was actually billed rather than an
    * estimate.
    */
+  readonly permissionsPrefs = new PermissionsPrefsStore(agentboxHome());
   readonly policy = new PolicyGate({
+    approvalDefaultMode: principalId => this.permissionsPrefs.get(principalId).defaultMode,
     boxOf: agentId => {
       try {
         return this.registry.boxOf(agentId).id;
