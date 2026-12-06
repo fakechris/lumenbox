@@ -51,6 +51,7 @@ export interface AgentboxConfig {
   effort?: "lean" | "standard" | "open";
   /** Minutes between two things a member tells the person in one turn (Tell, INV-1853). Absent means 2; 0 lifts the wait, not the three-a-turn limit. */
   tellGapMinutes?: number;
+  /** Megabytes the kept files may take (docs/05 §2.7a, host/kept-limit.ts) before the copies sent longest ago go. Absent means `KEPT_FILES_LIMIT_MB`. */ keptFilesLimitMB?: number;
   quiet?: { minutes?: number; capMinutes?: number; urgent?: string[] }; // when a message nobody asked for may go into a conversation (INV-1928); read and bounded by quiet-delivery.ts
   /**
    * The local hour (0–23) at which an unattended upgrade may run.
@@ -252,6 +253,9 @@ export const DEFAULT_CONFIG: AgentboxConfig = {
   activityLimit: 400,
 };
 
+/** 2 GB: 80 files at the 25 MB a Tell may carry, about twenty months of a heavy user's delivered files (docs/108); measured use was 61 KB (INV-2769). */
+export const KEPT_FILES_LIMIT_MB = 2048;
+
 /** Above this, a page would spend its first seconds rendering history. */
 const MAX_ACTIVITY_LIMIT = 20_000;
 
@@ -367,6 +371,7 @@ export function loadConfig(onWarn: (message: string) => void = () => {}): Agentb
   return {
     activityLimit: readInteger(raw.activityLimit, DEFAULT_CONFIG.activityLimit, { min: 1, max: MAX_ACTIVITY_LIMIT }, "activityLimit", onWarn),
     ...(raw.tellGapMinutes !== undefined ? { tellGapMinutes: readInteger(raw.tellGapMinutes, 2, { min: 0, max: 720 }, "tellGapMinutes", onWarn) } : {}),
+    ...(raw.keptFilesLimitMB !== undefined ? { keptFilesLimitMB: readInteger(raw.keptFilesLimitMB, KEPT_FILES_LIMIT_MB, { min: 1, max: 16_777_216 }, "keptFilesLimitMB", onWarn) } : {}),
     ...(typeof raw.quiet === "object" && raw.quiet !== null && !Array.isArray(raw.quiet) ? { quiet: raw.quiet as NonNullable<AgentboxConfig["quiet"]> } : {}),
     ...(readTurnBudget(raw.turnBudget, onWarn) !== undefined ? { turnBudget: readTurnBudget(raw.turnBudget, onWarn) } : {}),
     ...(typeof raw.longWork === "object" && raw.longWork !== null && !Array.isArray(raw.longWork) ? { longWork: raw.longWork as NonNullable<AgentboxConfig["longWork"]> } : {}),

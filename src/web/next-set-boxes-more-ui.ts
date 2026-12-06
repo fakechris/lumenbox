@@ -156,6 +156,12 @@ function diagnosticsBlock() {
   body.appendChild(fact(t("ui.next.boxset.diag.loop"), t("ui.next.boxset.diag.loopValue", { p50: Math.round(loop.p50Ms || 0), p99: Math.round(loop.p99Ms || 0), max: Math.round(loop.maxMs || 0) })));
   body.appendChild(fact(t("ui.next.boxset.diag.readers"), String(data.eventSubscribers || 0)));
   if (memory.memoryCurrent !== undefined) body.appendChild(fact(t("ui.next.boxset.diag.box"), megabytes(memory.memoryCurrent) + " / " + (memory.memoryMax === "max" ? "∞" : megabytes(memory.memoryMax))));
+  // What the kept files take of their limit (INV-2769): past it the oldest sent copies go, so near it is said.
+  var kept = data.keptFiles;
+  if (kept) {
+    body.appendChild(fact(t("ui.next.boxset.diag.kept"), (kept.usedBytes < 1048576 ? Math.ceil(kept.usedBytes / 1024) + " KB" : megabytes(kept.usedBytes)) + " / " + megabytes(kept.limitBytes)));
+    if (kept.over || kept.near) body.appendChild(el("p", "why", t(kept.over ? "ui.next.boxset.diag.keptOver" : "ui.next.boxset.diag.keptNear")));
+  }
   (data.agents || []).filter(function (row) { return row.activeTurns || row.queued || row.watchedJobs; }).forEach(function (row) {
     body.appendChild(fact(row.name, t("ui.next.boxset.diag.agent", { turns: row.activeTurns || 0, queued: row.queued || 0, jobs: row.watchedJobs || 0 })));
   });

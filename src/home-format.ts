@@ -99,7 +99,7 @@ export const HOME_REFUSED_EXIT = 78;
  */
 export const HOME_COMMANDS: ReadonlySet<string> = new Set([
   "box", "backup", "agents", "agent", "template", "eval", "skills", "improve", "bundle", "routines", "events", "host", "chat", "control", "egress", "web",
-  "golden", "extensions", "recover-work", "usage", "day", "digest", "audit", "scan-records",
+  "golden", "extensions", "recover-work", "usage", "doctor", "day", "digest", "audit", "scan-records",
 ]);
 /**
  * Commands with no installation behind them. Help and the like; the two a client machine runs

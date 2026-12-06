@@ -1330,6 +1330,7 @@ State:
                             What the model cost, from the records. A day, one
                             piece of work across every attempt at it, or one
                             task through the turns its board history names.
+  doctor                    What the home holds against its limits: the kept files.
   scan-records              What credential-shaped text is in the records, and
                             whether any value you hold appears verbatim. Values
                             are compared, never printed. A pattern match is not
@@ -1814,6 +1815,7 @@ async function main(): Promise<number> {
 
     case "skill": return (await import("./host/skill-pack.ts")).cmdSkill(rest, { out, err, home: homedir(), claudeDir: process.env.CLAUDE_CONFIG_DIR, codexHome: process.env.CODEX_HOME, mcpUrl: process.env.AGENTBOX_MCP_URL }); // INV-1668: the LumenBox skill pack for Claude Code / Codex
     case "recover-work": return (await import("./host/work-recovery.ts")).recoverWorkCommand(rest,{out,err});
+    case "doctor": return (await import("./host/doctor-cli.ts")).cmdDoctor(out); // INV-2769
     case "where":
       out(`state:  ${agentboxHome()}`);
       out(`agents: ${defaultAgentsRoot()}`);

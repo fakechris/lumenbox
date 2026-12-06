@@ -88,7 +88,7 @@ export function keptUsage(tasksFile: string): KeptUsage {
 }
 
 /** Removes one entry, and its blob when no entry links to it any more. Returns the bytes that left the disk. */
-function removeEntry(tasksFile: string, entry: Pick<Entry, "file" | "sha256">): number {
+export function removeEntry(tasksFile: string, entry: Pick<Entry, "file" | "sha256">): number {
   const before = statSync(entry.file), blob = statOrUndefined(blobFile(tasksFile, entry.sha256));
   unlinkSync(entry.file);
   // No blob: the entry was a copy of its own, and its bytes go with it unless something else links to it.

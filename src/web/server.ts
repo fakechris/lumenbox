@@ -329,7 +329,7 @@ import { McpTokenStore } from "./mcp-tokens.ts";
 import { mountClientApi } from "./client-api/mount.ts";
 import { promptAdmission, type SendMessageDeps, sendMessage } from "./send-message.ts";
 import { recordSent } from "./client-api/chat-access.ts";
-import { readSnapshot } from "../host/task-deliverables.ts"; import { removeAgent } from "../host/kept-files.ts";
+import { readSnapshot } from "../host/task-deliverables.ts"; import { keptUsage, removeAgent } from "../host/kept-files.ts"; import { keepToConfiguredLimit, limitBytesOf, limitState, withKeptState } from "../host/kept-limit.ts";
 import { reachOf, readerOf } from "./reach.ts";
 import { clientTokenRoute } from "./client-token-routes.ts"; // docs/106 §4
 import { Vault, type Grant } from "../host/vault.ts";
@@ -592,6 +592,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
     remember(event);
     events.publish(event);
     tellClients(event);
+    if (event.type === "told" && event.files?.some(file => file.sha256 !== undefined)) keepToConfiguredLimit(orchestrator.tasks?.path, log);
   };
 
   const provisioner = (() => {
@@ -3059,10 +3060,11 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
   /** What the page draws of a conversation (transcript.ts): `GET /api/transcript` and `/api/v1` read the same. */
   const displayOf = (id: string, conversation: string) => {
     const transcript = registry.readTranscript(id, conversation);
-    return toDisplayEntries(transcript, registry.list().map(record => ({ id: record.id, name: record.profile.name })),
+    return withKeptState(toDisplayEntries(transcript, registry.list().map(record => ({ id: record.id, name: record.profile.name })),
       callId => orchestrator.policy.verdicts.get(callId), conversations.chatKeyFor(conversation) !== undefined, messageId => orchestrator.bus.heard?.get(id, messageId), turn => orchestrator.bus.heard?.saidIn(id, turn) ?? [],
-      questionIdForCall(transcript, questions.list(), id, conversation));
+      questionIdForCall(transcript, questions.list(), id, conversation)), orchestrator.tasks?.path, id, conversation); // a sent copy let go is said (INV-2769)
   };
+  keepToConfiguredLimit(orchestrator.tasks?.path, log); // the kept files' limit: at start, then after each Tell that kept a file (kept-limit.ts)
   const sendDeps: SendMessageDeps = { has: id => registry.has(id), modelReady: id => modelReady(registry, orchestrator.provider, id), log, // a person's message (send-message.ts)
     settleIn: (id, conversation) => orchestrator.settleIn(id, conversation),
     surfaceWork: input => surfaceActionWork({ ...input, surfaces, focus: orchestrator.bus.workAttention, tasks: orchestrator.tasks }), chatKeyFor: id => conversations.chatKeyFor(id),
@@ -5538,7 +5540,8 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
         const sited = await browserSitesRoute(route, { store: browserSiteList, record: adminAct, refusedAdmin: () => refusedRole("admin"), readJson: () => readJson(req) as Promise<Record<string, unknown>>,
           mode: () => principals.installation().mode, backend: () => (kubernetes ? "kubernetes" : "docker"), changed: sites => boxDriver.allowBrowserSites?.(sites) ?? Promise.resolve(), log, sessions: siteSessions });
         if (sited !== undefined) { if (sited.status !== 0) send(res, sited.status, sited.body); return; } // INV-2368, INV-2731
-        const diagnostics = await diagnosticsRoute(route, { record: adminAct, refusedAdmin: () => refusedRole("admin"), agents: () => registry.list().map(agent => ({ id: agent.id, name: agent.profile.name })), activeTurns: id => orchestrator.bus.activeTurnsOf(id), queued: id => orchestrator.bus.pendingCount(id), watchedJobs: id => orchestrator.jobWatch.countFor(id), eventSubscribers: () => events.size, box: () => orchestrator.boxClient(), home: agentboxHome() }); if (diagnostics !== undefined) { if (diagnostics.status !== 0) send(res, diagnostics.status, diagnostics.body); return; } // INV-1559
+        const diagnostics = await diagnosticsRoute(route, { record: adminAct, refusedAdmin: () => refusedRole("admin"), agents: () => registry.list().map(agent => ({ id: agent.id, name: agent.profile.name })), activeTurns: id => orchestrator.bus.activeTurnsOf(id), queued: id => orchestrator.bus.pendingCount(id), watchedJobs: id => orchestrator.jobWatch.countFor(id), eventSubscribers: () => events.size, box: () => orchestrator.boxClient(), home: agentboxHome(),
+          keptFiles: () => { const path = orchestrator.tasks?.path; if (path == null) return undefined; const usage = keptUsage(path); return { ...usage, ...limitState(usage.bytes, limitBytesOf(loadConfig())) }; } }); if (diagnostics !== undefined) { if (diagnostics.status !== 0) send(res, diagnostics.status, diagnostics.body); return; } // INV-1559
         const rest = await providerRestRoute(route, { refusedAdmin: () => refusedRole("admin"), readJson: () => readJson(req) as Promise<Record<string, unknown>>, rests: providerRests, quotaLine: locale => quotaStatusLine(Date.now(), locale), locale: localeOf(req, url) }); if (rest !== undefined) { if (rest.status !== 0) send(res, rest.status, rest.body); return; } // INV-1577
         const fallbacks = await fallbackRoute(route, { record: adminAct,
           refusedAdmin: () => refusedRole("admin"), readJson: () => readJson(req) as Promise<Record<string, unknown>>,

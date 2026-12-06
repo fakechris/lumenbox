@@ -837,6 +837,14 @@ decided here:
   out of `attachments`, so it is always as long as `files`.
 - **No size question arises**: a Tell refuses a file past 25 MB (the deliverables' and the chat outbox's cap)
   before anything is sent, so every sent file has a copy unless writing it failed.
+- **A copy may go, and the message says why (INV-2769, 1.22).** The kept files have an installation limit
+  (`keptFilesLimitMB`, docs/05 §2.7a): past it the copies only conversations hold are let go, sent longest ago
+  first, and a copy also goes with its agent's records or by a Forget. Such a file is still listed, with
+  `unavailable: true` and `unavailableReason` — `not-kept` (sent before copies were kept, or writing the copy
+  failed), `space-limit`, or `removed` — an open enumeration a client shows as "other" when it does not know the
+  value; its `sizeBytes` stays when it was recorded. The page draws the same reason under the file (`copyGone` on
+  its display entry, the same `displayOf`), since its link then opens the sandbox's file as it is now. A
+  deliverable's own bytes are never let go for space, so a sent deliverable is not affected.
 
 **The contract package (INV-2217).** The document, a real answer of every operation and every
 error, the forward-compatibility examples and the relay's vectors go to the phone apps as one
