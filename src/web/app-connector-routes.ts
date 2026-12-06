@@ -14,8 +14,10 @@ import {
   probeMcpEntry,
 } from "../host/custom-connectors.ts";
 import type { Grant } from "../host/vault.ts";
-import type { OrgConnectorStore } from "../host/org-connectors.ts";
+import { OrgConnectorStore } from "../host/org-connectors.ts";
+import { OrgSharedCatalogStore } from "../host/org-shared-catalog.ts";
 import { orgConnectorRoute } from "./org-connector-routes.ts";
+import { orgSharedCatalogRoute } from "./org-shared-catalog-routes.ts";
 import { topologyRoute, type TopologyRouteDeps } from "./topology-routes.ts";
 import { apiError, type ApiError } from "./api-error.ts";
 
@@ -50,6 +52,7 @@ export interface AppConnectorRouteDeps {
   probe?: (entry: ParsedMcpEntry, bearerToken?: string) => Promise<McpProbeResult>;
   chatChannels?(): { id: string; type: string; name: string; running: boolean; credentialsSet: boolean }[];
   orgConnectors?: OrgConnectorStore;
+  orgCatalog?: OrgSharedCatalogStore;
   topology?: TopologyRouteDeps;
 }
 
@@ -58,6 +61,7 @@ export interface AppConnectorRouteContext {
   locale: string;
   role: "admin" | "driver" | "viewer" | "none";
   principalId?: string;
+  principalName?: string;
   isOrganisation: boolean;
   personalBoxId?: string;
   visibleBoxIds: readonly string[];
@@ -112,6 +116,15 @@ function parseWizardInput(body: Record<string, unknown>): { ok: true; entries: P
   };
 }
 
+export function isAppConnectorRoute(route: string): boolean {
+  return route.includes("/api/apps") || route.includes("/api/connectors") || route.includes("/api/org-connectors")
+    || route.includes("/api/org-catalog") || route.includes("/api/org-topology") || route === "GET /api/chat-channels/summary";
+}
+
+export function createOrgConnectorStores(home: string): { orgConnectors: OrgConnectorStore; orgCatalog: OrgSharedCatalogStore } {
+  return { orgConnectors: new OrgConnectorStore(home), orgCatalog: new OrgSharedCatalogStore(home) };
+}
+
 export async function appConnectorRoute(deps: AppConnectorRouteDeps, ctx: AppConnectorRouteContext): Promise<boolean> {
   if (ctx.route === "GET /api/connectors") {
     if (ctx.refusedAdmin?.()) return true;
@@ -146,6 +159,18 @@ export async function appConnectorRoute(deps: AppConnectorRouteDeps, ctx: AppCon
       route: ctx.route, role: ctx.role, principalId: ctx.principalId,
       body: ctx.body, send: ctx.send, refusedAdmin: () => ctx.refusedAdmin?.() ?? false,
     });
+  }
+  if (ctx.route.includes("/api/org-catalog") && deps.orgCatalog) {
+    return orgSharedCatalogRoute(
+      { store: deps.orgCatalog },
+      {
+        route: ctx.route, role: ctx.role, principalId: ctx.principalId, principalName: ctx.principalName,
+        personalBoxId: ctx.personalBoxId, body: ctx.body, send: ctx.send,
+        refusedAdmin: () => ctx.refusedAdmin?.() ?? false,
+        adminActRefused: a => ctx.adminActRefused?.(a) ?? false,
+        log: line => ctx.log?.(line),
+      },
+    );
   }
   if (ctx.route.includes("/api/org-connectors") && deps.orgConnectors) {
     return orgConnectorRoute(

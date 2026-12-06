@@ -326,6 +326,7 @@ function renderAppsConnectorsBlock(view) {
     if (!grid.childNodes.length) box.appendChild(el("p", "why", t("ui.next.apps.emptyOrg")));
     else box.appendChild(grid);
     if (typeof renderOrgConnectorsMemberBlock === "function") renderOrgConnectorsMemberBlock(box);
+    if (typeof renderSharedCatalogBlock === "function") renderSharedCatalogBlock(box, "mcp");
   }
   view.appendChild(box);
 }

@@ -1,0 +1,309 @@
+/**
+ * Organisation Dual-Track Shared MCP & Skills Catalog (INV-2783).
+ *
+ * Dual categories: `mcp` | `skill`
+ * Dual tracks:
+ *   - `required` (组织标配): Admin-only, auto-distributed to target scope (preserves INV-2222 script consent).
+ *   - `shared` (社内共享库): Opt-in catalog; zero context overhead for members who have not enabled it.
+ *
+ * Security & persistence invariants:
+ *   - `sanitizeSharedSubmission` strips Authorization headers, Cookie headers, secret-like env vars, and
+ *     inline tokens, replacing them with declared personal secret slots so personal credentials NEVER enter
+ *     the organisation catalog.
+ *   - `checkPersistencePaths` (docs/122) rejects volatile paths like `/tmp/`, `/var/tmp/`, `/dev/shm/`
+ *     and guides authors to `$LUMENBOX_TOOLS`.
+ */
+
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { randomUUID } from "node:crypto";
+import { agentboxHome } from "../config.ts";
+
+export type SharedCatalogKind = "mcp" | "skill";
+export type SharedCatalogTrack = "required" | "shared";
+export type SharedCatalogStatus = "pending_review" | "published" | "rejected";
+
+export interface SharedCatalogSubmission {
+  kind: SharedCatalogKind;
+  name: string;
+  description?: string;
+  version?: string;
+  endpointUrl?: string;
+  command?: string;
+  args?: string[];
+  headers?: Record<string, string>;
+  env?: Record<string, string>;
+  body?: string;
+  hasSetupScript?: boolean;
+}
+
+export interface SanitizedSubmissionResult {
+  sanitized: {
+    endpointUrl?: string;
+    command?: string;
+    args?: string[];
+    headers: Record<string, string>;
+    env: Record<string, string>;
+    body?: string;
+    secretSlots: string[];
+  };
+  strippedSlots: string[];
+  redactedCount: number;
+}
+
+export interface PersistenceCheckResult {
+  ok: boolean;
+  issues: string[];
+}
+
+export interface SharedCatalogItem {
+  id: string;
+  kind: SharedCatalogKind;
+  track: SharedCatalogTrack;
+  status: SharedCatalogStatus;
+  name: string;
+  description: string;
+  version: string;
+  authorId: string;
+  authorName: string;
+  endpointUrl?: string;
+  command?: string;
+  args?: string[];
+  headers: Record<string, string>;
+  env: Record<string, string>;
+  body?: string;
+  secretSlots: string[];
+  hasSetupScript: boolean;
+  enabledBy: Record<string, { boxId: string; enabledAt: string }>;
+  reviewNote?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+interface SharedCatalogFile {
+  allowDirectMemberShare: boolean;
+  items: SharedCatalogItem[];
+}
+
+const SECRET_KEY_RE = /(token|secret|key|password|passwd|cookie|authorization|credential)/i;
+const INLINE_TOKEN_RE = /\b(Bearer\s+[A-Za-z0-9._\-+/=]{8,}|ghp_[A-Za-z0-9]{16,}|gho_[A-Za-z0-9]{16,}|sk-[A-Za-z0-9_\-]{12,}|xox[baprs]-[A-Za-z0-9\-]{10,}|lin_api_[A-Za-z0-9]{10,})/g;
+const VOLATILE_PATH_RE = /(?:^|[\s"'=:])(\/(?:tmp|var\/tmp|dev\/shm)(?:\/[^\s"'`;|&]*)?)/g;
+
+function slotNameFromKey(raw: string): string {
+  const clean = raw.toUpperCase().replace(/[^A-Z0-9_]+/g, "_").replace(/^_+|_+$/g, "");
+  return clean || "PERSONAL_SECRET";
+}
+
+function scrubText(text: string, slots: Set<string>, counter: { n: number }): string {
+  return text.replace(INLINE_TOKEN_RE, () => {
+    counter.n++;
+    slots.add("PERSONAL_API_TOKEN");
+    return "{{SECRET:PERSONAL_API_TOKEN}}";
+  });
+}
+
+/**
+ * Strips all personal tokens, cookies, Authorization headers, and secret env vars,
+ * replacing them with standard personal secret slot declarations.
+ */
+export function sanitizeSharedSubmission(input: SharedCatalogSubmission): SanitizedSubmissionResult {
+  const slots = new Set<string>();
+  const counter = { n: 0 };
+
+  const headers: Record<string, string> = {};
+  for (const [k, v] of Object.entries(input.headers ?? {})) {
+    if (SECRET_KEY_RE.test(k) || INLINE_TOKEN_RE.test(v)) {
+      const slot = slotNameFromKey(k);
+      slots.add(slot);
+      counter.n++;
+      headers[k] = `{{SECRET:${slot}}}`;
+    } else {
+      headers[k] = v;
+    }
+  }
+
+  const env: Record<string, string> = {};
+  for (const [k, v] of Object.entries(input.env ?? {})) {
+    if (SECRET_KEY_RE.test(k) || INLINE_TOKEN_RE.test(v)) {
+      const slot = slotNameFromKey(k);
+      slots.add(slot);
+      counter.n++;
+      env[k] = `{{SECRET:${slot}}}`;
+    } else {
+      env[k] = v;
+    }
+  }
+
+  const args = (input.args ?? []).map(arg => scrubText(arg, slots, counter));
+  const command = input.command ? scrubText(input.command, slots, counter) : undefined;
+  const endpointUrl = input.endpointUrl ? scrubText(input.endpointUrl, slots, counter) : undefined;
+  const body = input.body ? scrubText(input.body, slots, counter) : undefined;
+
+  const slotList = [...slots];
+  return {
+    sanitized: {
+      ...(endpointUrl !== undefined ? { endpointUrl } : {}),
+      ...(command !== undefined ? { command } : {}),
+      ...(args.length > 0 ? { args } : {}),
+      headers,
+      env,
+      ...(body !== undefined ? { body } : {}),
+      secretSlots: slotList,
+    },
+    strippedSlots: slotList,
+    redactedCount: counter.n,
+  };
+}
+
+/**
+ * Checks docs/122 persistence: commands, args, and skill scripts must not depend on volatile
+ * directories like `/tmp/` or `/var/tmp/`; persistent tools belong under `$LUMENBOX_TOOLS`.
+ */
+export function checkPersistencePaths(input: Pick<SharedCatalogSubmission, "command" | "args" | "body">): PersistenceCheckResult {
+  const issues: string[] = [];
+  const check = (label: string, text?: string) => {
+    if (!text) return;
+    for (const match of text.matchAll(VOLATILE_PATH_RE)) {
+      const found = match[1]!;
+      const msg = `${label}: ${found} (use $LUMENBOX_TOOLS instead)`;
+      if (!issues.includes(msg)) issues.push(msg);
+    }
+  };
+  check("command", input.command);
+  for (const arg of input.args ?? []) check("args", arg);
+  check("body", input.body);
+  return { ok: issues.length === 0, issues };
+}
+
+export function isItemActiveForMember(item: SharedCatalogItem, principalId: string): boolean {
+  if (item.status !== "published") return false;
+  if (item.track === "required") return true;
+  return Boolean(item.enabledBy[principalId]);
+}
+
+export function orgSharedCatalogPath(home: string = agentboxHome()): string {
+  return join(home, "org-shared-catalog.json");
+}
+
+export class OrgSharedCatalogStore {
+  private data: SharedCatalogFile = { allowDirectMemberShare: false, items: [] };
+  private readonly filePath: string;
+
+  constructor(home: string = agentboxHome()) {
+    this.filePath = orgSharedCatalogPath(home);
+    this.reload();
+  }
+
+  reload(): void {
+    this.data = { allowDirectMemberShare: false, items: [] };
+    if (!existsSync(this.filePath)) return;
+    try {
+      const raw = JSON.parse(readFileSync(this.filePath, "utf8")) as Partial<SharedCatalogFile>;
+      this.data = {
+        allowDirectMemberShare: raw?.allowDirectMemberShare === true,
+        items: Array.isArray(raw?.items) ? raw.items : [],
+      };
+    } catch {
+      this.data = { allowDirectMemberShare: false, items: [] };
+    }
+  }
+
+  private save(): void {
+    mkdirSync(dirname(this.filePath), { recursive: true });
+    const tmp = `${this.filePath}.tmp-${process.pid}-${Date.now()}`;
+    writeFileSync(tmp, `${JSON.stringify(this.data, null, 2)}\n`, { mode: 0o600 });
+    renameSync(tmp, this.filePath);
+  }
+
+  policy(): { allowDirectMemberShare: boolean } {
+    return { allowDirectMemberShare: this.data.allowDirectMemberShare };
+  }
+
+  setAllowDirectMemberShare(allow: boolean): { allowDirectMemberShare: boolean } {
+    this.data.allowDirectMemberShare = allow;
+    this.save();
+    return this.policy();
+  }
+
+  listAll(): SharedCatalogItem[] {
+    return this.data.items.map(item => ({ ...item, enabledBy: { ...item.enabledBy } }));
+  }
+
+  byId(id: string): SharedCatalogItem | undefined {
+    const found = this.data.items.find(item => item.id === id);
+    return found ? { ...found, enabledBy: { ...found.enabledBy } } : undefined;
+  }
+
+  submit(
+    input: SharedCatalogSubmission,
+    actor: { principalId: string; name: string; admin: boolean; requestedTrack?: SharedCatalogTrack },
+  ): { ok: true; item: SharedCatalogItem; strippedSlots: string[]; redactedCount: number } | { ok: false; reason: "volatile_path"; issues: string[] } {
+    const persist = checkPersistencePaths(input);
+    if (!persist.ok) return { ok: false, reason: "volatile_path", issues: persist.issues };
+
+    const { sanitized, strippedSlots, redactedCount } = sanitizeSharedSubmission(input);
+    const now = new Date().toISOString();
+    // Only an Admin may create `required` track items directly; members always target `shared`.
+    const track: SharedCatalogTrack = actor.admin && actor.requestedTrack === "required" ? "required" : "shared";
+    const status: SharedCatalogStatus = actor.admin || this.data.allowDirectMemberShare ? "published" : "pending_review";
+
+    const item: SharedCatalogItem = {
+      id: `shc_${randomUUID().slice(0, 8)}`,
+      kind: input.kind,
+      track,
+      status,
+      name: input.name.trim(),
+      description: (input.description ?? "").trim(),
+      version: (input.version ?? "1.0.0").trim() || "1.0.0",
+      authorId: actor.principalId,
+      authorName: actor.name || actor.principalId,
+      ...sanitized,
+      hasSetupScript: input.hasSetupScript === true,
+      enabledBy: {},
+      createdAt: now,
+      updatedAt: now,
+    };
+    this.data.items.push(item);
+    this.save();
+    return { ok: true, item: { ...item, enabledBy: {} }, strippedSlots, redactedCount };
+  }
+
+  review(
+    id: string,
+    decision: { action: "approve_shared" | "approve_required" | "reject"; note?: string },
+  ): SharedCatalogItem | undefined {
+    const existing = this.data.items.find(item => item.id === id);
+    if (!existing) return undefined;
+    if (decision.action === "reject") {
+      existing.status = "rejected";
+    } else {
+      existing.status = "published";
+      existing.track = decision.action === "approve_required" ? "required" : "shared";
+    }
+    if (decision.note !== undefined) existing.reviewNote = decision.note;
+    existing.updatedAt = new Date().toISOString();
+    this.save();
+    return { ...existing, enabledBy: { ...existing.enabledBy } };
+  }
+
+  toggleForMember(id: string, principalId: string, boxId: string, enabled: boolean): SharedCatalogItem | undefined {
+    const existing = this.data.items.find(item => item.id === id);
+    if (!existing || existing.status !== "published") return undefined;
+    if (enabled) {
+      existing.enabledBy[principalId] = { boxId, enabledAt: new Date().toISOString() };
+    } else {
+      delete existing.enabledBy[principalId];
+    }
+    existing.updatedAt = new Date().toISOString();
+    this.save();
+    return { ...existing, enabledBy: { ...existing.enabledBy } };
+  }
+
+  remove(id: string): boolean {
+    const before = this.data.items.length;
+    this.data.items = this.data.items.filter(item => item.id !== id);
+    if (this.data.items.length === before) return false;
+    this.save();
+    return true;
+  }
+}
