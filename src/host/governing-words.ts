@@ -8,19 +8,24 @@
  * standing rules ("never send a draft outside the office"), the correction that changed a limit.
  * What must survive is what still governs, so the budget is spent in this order:
  *
- *   1. the first thing the person said that is still on record — the request the work began with;
+ *   1. the first thing the person said that is still on record — the request the work began with —
+ *      and, when the latest message is not itself a rule/correction, the latest instruction so old
+ *      rules can never crowd out what the person just asked;
  *   2. every message that states a rule or a correction — whole when they all fit in half the
  *      budget, otherwise cut to the sentences that state them, newest first if even that is too much;
  *   3. everything else, newest first, in what is left.
  *
- * A value an explicit correction replaced ("20 pages, not 12") is taken out of every earlier
- * message first and the correction's anchor put in its place, so the superseded value is not
- * carried as if it still held. Whatever is cut or left out is still in the record, which is append-only;
- * the render says so and names the anchor ReadHistory reads it from.
+ * A value an explicit correction replaced ("20 pages, not 12") is taken out of earlier messages
+ * when it matches unambiguously (single occurrence, or anchored by shared context words in the
+ * same clause) and the correction's anchor put in its place, so the superseded value is not
+ * carried as if it still held without wiping unrelated uses of the same number. Whatever is cut
+ * or left out is still in the record, which is append-only; the render says so and names the
+ * anchor ReadHistory reads it from.
  *
  * Detection is deterministic — a word list per language, no model call — and therefore crude. It
- * errs towards keeping: an incidental "never" or "不能" (a false positive) only costs room that
- * would have gone to an older routine message. What it misses (a false negative) is a rule said
+ * errs towards keeping: an incidental "never", "always" or "不能" (a false positive) may compete
+ * with other rules and older routine messages for budget, though the first request and the latest
+ * instruction are always reserved first. What it misses (a false negative) is a rule said
  * without any marker ("the tables go in the appendix"), a correction that does not say what it
  * replaces, and a superseded value that is not a number followed by the same unit; those messages
  * fall back to newest first, as before.
@@ -94,17 +99,93 @@ function replacedBy(sentence: string): { old: string; unit: string } | undefined
   return undefined;
 }
 
+const CONTEXT_STOP_EN = new Set([
+  "the", "and", "for", "with", "that", "this", "from", "into", "onto", "about", "after", "before",
+  "not", "now", "are", "was", "were", "has", "have", "had", "will", "would", "should", "could",
+  "instead", "rather", "than", "longer", "correction", "actually", "meant", "scratch", "changed",
+  "change", "make", "keep", "use", "people", "person",
+]);
+
+/** Meaningful context tokens (English words ≥ 3 chars and CJK bigrams) used to anchor a correction. */
+function contextTokens(text: string, unit: string): Set<string> {
+  const tokens = new Set<string>();
+  const lower = text.toLowerCase();
+  for (const m of lower.matchAll(/[a-z]{3,}/g)) {
+    const w = m[0].replace(/(?<=[a-z]{3})s$/, "");
+    if (w !== unit && !CONTEXT_STOP_EN.has(w) && !CONTEXT_STOP_EN.has(m[0])) tokens.add(w);
+  }
+  const cjkCleaned = text.replace(/更正|纠正|改成|改为|改一下|换成|不是|而是|而非|不再是|其实|应该是|我是说|说错了|为准/g, " ");
+  for (const run of cjkCleaned.matchAll(/[一-鿿]{2,}/g)) {
+    const s = run[0];
+    for (let i = 0; i <= s.length - 2; i++) {
+      const bg = s.slice(i, i + 2);
+      if (bg !== unit) tokens.add(bg);
+    }
+  }
+  return tokens;
+}
+
+/** Local clause around a match inside `text` so sibling clauses with the same number stay distinct. */
+function localClause(text: string, start: number, end: number): string {
+  const before = text.slice(0, start);
+  const after = text.slice(end);
+  const leftBreak = Math.max(
+    before.lastIndexOf(","), before.lastIndexOf(";"), before.lastIndexOf("."), before.lastIndexOf(":"),
+    before.lastIndexOf("\n"), before.lastIndexOf("，"), before.lastIndexOf("；"), before.lastIndexOf("。"),
+    before.lastIndexOf("、"), before.lastIndexOf(" and "), before.lastIndexOf(" but "),
+  );
+  const rightMatches = [
+    after.indexOf(","), after.indexOf(";"), after.indexOf("."), after.indexOf("\n"),
+    after.indexOf("，"), after.indexOf("；"), after.indexOf("。"), after.indexOf("、"),
+    after.indexOf(" and "), after.indexOf(" but "),
+  ].filter(i => i >= 0);
+  const left = leftBreak >= 0 ? leftBreak + 1 : 0;
+  const right = rightMatches.length > 0 ? end + Math.min(...rightMatches) : text.length;
+  return text.slice(left, right);
+}
+
 /** Earlier words with each value an explicit later correction replaced swapped for that correction's anchor. */
 function withoutSuperseded(words: readonly PersonWord[]): PersonWord[] {
   const out = [...words];
   words.forEach((correction, at) => {
-    for (const replaced of sentencesOf(correction.text).map(replacedBy)) {
+    for (const sentence of sentencesOf(correction.text)) {
+      const replaced = replacedBy(sentence);
       if (replaced === undefined) continue;
       const stale = new RegExp(`(?<![\\d.])${replaced.old.replace(".", "\\.")}(?!\\.?\\d)[\\s-]*(?:[a-z]+|[一-鿿])`, "gi");
+      const matches: { wordIndex: number; start: number; end: number; score: number }[] = [];
+      const corrTokens = contextTokens(sentence, replaced.unit);
       for (let index = 0; index < at; index++) {
         const word = out[index]!;
-        const text = word.text.replace(stale, value => (unitAfter(value, replaced.old.length) === replaced.unit ? `[corrected later, at ${correction.source}]` : value));
-        if (text !== word.text) out[index] = { ...word, text, shortened: true };
+        for (const m of word.text.matchAll(stale)) {
+          if (unitAfter(m[0], replaced.old.length) !== replaced.unit) continue;
+          const start = m.index ?? 0;
+          const end = start + m[0].length;
+          const clauseTokens = contextTokens(localClause(word.text, start, end), replaced.unit);
+          let score = 0;
+          for (const tok of corrTokens) if (clauseTokens.has(tok)) score++;
+          matches.push({ wordIndex: index, start, end, score });
+        }
+      }
+      if (matches.length === 0) continue;
+      let targets = matches;
+      if (matches.length > 1) {
+        const maxScore = Math.max(...matches.map(m => m.score));
+        if (maxScore === 0) continue; // Ambiguous across multiple occurrences: do not wipe unrelated values.
+        targets = matches.filter(m => m.score === maxScore);
+      }
+      const byWord = new Map<number, { start: number; end: number }[]>();
+      for (const t of targets) {
+        const list = byWord.get(t.wordIndex) ?? [];
+        list.push({ start: t.start, end: t.end });
+        byWord.set(t.wordIndex, list);
+      }
+      for (const [wordIndex, spans] of byWord) {
+        const word = out[wordIndex]!;
+        let text = word.text;
+        for (const span of spans.sort((a, b) => b.start - a.start)) {
+          text = `${text.slice(0, span.start)}[corrected later, at ${correction.source}]${text.slice(span.end)}`;
+        }
+        if (text !== word.text) out[wordIndex] = { ...word, text, shortened: true };
       }
     }
   });
@@ -132,7 +213,14 @@ export function chooseGoverning(
   };
 
   const ruling = new Set(candidates.flatMap((word, index) => (index > 0 && governingSentences(word.text).length > 0 ? [index] : [])));
-  const whole = [candidates[0]!, ...[...ruling].map(index => candidates[index]!)];
+  const lastIndex = candidates.length - 1;
+  // Always reserve the latest ordinary instruction before spending budget on older rules (INV-2798).
+  if (lastIndex > 0 && !ruling.has(lastIndex)) tryAdd(lastIndex, candidates[lastIndex]!);
+
+  const whole = [
+    ...inOrder(),
+    ...[...ruling].filter(index => !chosen.has(index)).map(index => candidates[index]!),
+  ];
   if (size(whole, 0) <= budget / 2) {
     for (const index of ruling) chosen.set(index, candidates[index]!);
   } else {
@@ -148,7 +236,7 @@ export function chooseGoverning(
   }
   // The rest, newest first, while it fits: a gap in the middle would read as if nothing was said there.
   for (let index = candidates.length - 1; index > 0; index--) {
-    if (ruling.has(index)) continue;
+    if (ruling.has(index) || chosen.has(index)) continue;
     if (!tryAdd(index, candidates[index]!)) break;
   }
   const words = inOrder();

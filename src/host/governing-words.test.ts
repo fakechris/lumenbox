@@ -81,3 +81,42 @@ test("a value an explicit correction replaced is not carried, in English or in C
   const other = chooseGoverning([word("e0#0", "Keep it to 12 pages; meet at 12 noon."), word("e0#1", "Make it 20 pages.")], size, 4_000).words;
   assert.equal(other[0]!.text, "Keep it to 12 pages; meet at 12 noon.");
 });
+
+test("INV-2798: context-anchored correction only replaces the matching occurrence, leaving other uses of the same number intact", () => {
+  const en = chooseGoverning([
+    word("e0#0", "Plan the offsite: 12 people at the launch and 12 people at the dinner."),
+    word("e0#1", "For the dinner, 8 people, not 12."),
+  ], size, 4_000).words;
+  assert.equal(
+    en[0]!.text,
+    "Plan the offsite: 12 people at the launch and [corrected later, at e0#1] at the dinner.",
+    "launch headcount must stay intact while dinner headcount is marked superseded",
+  );
+
+  const zh = chooseGoverning([
+    word("e0#0", "活动安排：发布会12人，晚宴12人。"),
+    word("e0#1", "晚宴8人，不是12人。"),
+  ], size, 4_000).words;
+  assert.equal(
+    zh[0]!.text,
+    "活动安排：发布会12人，晚宴[corrected later, at e0#1]。",
+    "Chinese context-anchored correction keeps launch headcount intact",
+  );
+});
+
+test("INV-2798: many older rule-like messages never crowd out the latest ordinary user instruction under budget", () => {
+  const first = word("e0#0", "Build the quarterly briefing deck.");
+  const oldRules = Array.from({ length: 29 }, (_, i) =>
+    word(`e0#${i + 1}`, `Note ${i + 1}: always use palette variant ${i + 1} for chart series ${i + 1}. ${ROUTINE}`, i + 2),
+  );
+  const latest = word(
+    "e0#30",
+    `Please draft the final Q4 executive summary covering revenue growth, customer retention, and regional expansion. ${"Include verified metrics for each region and link the source workbook. ".repeat(12)}`,
+    32,
+  );
+  const { words, omitted } = chooseGoverning([first, ...oldRules, latest], size, 4_000);
+  assert.equal(words[0]!.source, "e0#0", "first request kept");
+  assert.equal(words.at(-1)!.source, "e0#30", "latest ordinary instruction must survive even with 29 older rule-like messages");
+  assert.equal(words.at(-1)!.text, latest.text, "latest ordinary instruction kept verbatim");
+  assert.ok(size(words, omitted) <= 4_000, "stays within budget");
+});
