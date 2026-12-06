@@ -16,6 +16,7 @@ import {
 import type { Grant } from "../host/vault.ts";
 import type { OrgConnectorStore } from "../host/org-connectors.ts";
 import { orgConnectorRoute } from "./org-connector-routes.ts";
+import { topologyRoute, type TopologyRouteDeps } from "./topology-routes.ts";
 import { apiError, type ApiError } from "./api-error.ts";
 
 export interface AppConnectorVault {
@@ -49,6 +50,7 @@ export interface AppConnectorRouteDeps {
   probe?: (entry: ParsedMcpEntry, bearerToken?: string) => Promise<McpProbeResult>;
   chatChannels?(): { id: string; type: string; name: string; running: boolean; credentialsSet: boolean }[];
   orgConnectors?: OrgConnectorStore;
+  topology?: TopologyRouteDeps;
 }
 
 export interface AppConnectorRouteContext {
@@ -138,6 +140,12 @@ export async function appConnectorRoute(deps: AppConnectorRouteDeps, ctx: AppCon
       ctx.send(400, { error: error instanceof Error ? error.message : String(error) });
     }
     return true;
+  }
+  if (ctx.route.includes("/api/org-topology") && deps.topology) {
+    return topologyRoute(deps.topology, {
+      route: ctx.route, role: ctx.role, principalId: ctx.principalId,
+      body: ctx.body, send: ctx.send, refusedAdmin: () => ctx.refusedAdmin?.() ?? false,
+    });
   }
   if (ctx.route.includes("/api/org-connectors") && deps.orgConnectors) {
     return orgConnectorRoute(

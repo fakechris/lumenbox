@@ -552,6 +552,8 @@ const ADMIN_ROUTES: Record<string, AdminRouteRecord> = {
   "POST /api/org-connectors/handover-clear": { acts: ["org-connector.handover-clear"] },
   "POST /api/org-connectors/bind": { not: "a member binds their own personal credential on an org connector" },
   "POST /api/org-connectors/unbind": { not: "a member removes their own personal binding on an org connector" },
+  // Organisation 3-pivot topology (INV-2782)
+  "POST /api/org-topology/machine-impact": { not: "previews affected sandboxes and members before a machine maintenance or upgrade" },
 };
 
 /** The text of the parenthesised arguments that open at `at`, counting parentheses outside strings and comments. */

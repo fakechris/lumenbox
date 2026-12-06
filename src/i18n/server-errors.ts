@@ -432,6 +432,9 @@ export const SERVER_ERRORS = {
   "err.org-connectors-mode-invalid": ["连接模式必须是 oauth_app、managed_secret 或 shared_template。", "Connector mode must be oauth_app, managed_secret, or shared_template."],
   "err.org-connectors-not-found": ["未找到该组织连接。", "Organisation connector not found."],
   "err.org-connectors-box-required": ["请指定要清理个人绑定的沙盒标识。", "Sandbox boxId is required."],
+  // ── organisation topology (INV-2782) ─────────────────────────────────────────────────────────
+  "err.topology-denied": ["你没有权限查看组织拓扑。", "Permission denied."],
+  "err.topology-machine-not-found": ["未找到指定的计算机器。", "Compute machine not found."],
 } as const satisfies Record<string, readonly [zh: string, en: string]>;
 
 /** A refusal's stable name: the key without `err.`. */
