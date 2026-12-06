@@ -14,6 +14,7 @@ import {
   probeMcpEntry,
 } from "../host/custom-connectors.ts";
 import type { Grant } from "../host/vault.ts";
+import { apiError, type ApiError } from "./api-error.ts";
 
 export interface AppConnectorVault {
   put(id: string, value: string, grants: readonly Grant[], meta?: { label?: string }): void;
@@ -58,25 +59,25 @@ function canMutateConnector(ctx: AppConnectorRouteContext, item: CustomConnector
   return false;
 }
 
-function parseWizardInput(body: Record<string, unknown>): { ok: true; entries: ParsedMcpEntry[]; bearerToken?: string; source: "wizard-url" | "wizard-json" } | { ok: false; error: string } {
+function parseWizardInput(body: Record<string, unknown>): { ok: true; entries: ParsedMcpEntry[]; bearerToken?: string; source: "wizard-url" | "wizard-json" } | { ok: false; refusal: ApiError | { error: string } } {
   const mode = body.mode === "json" ? "json" : "url";
   if (mode === "json") {
     const parsed = parseMcpServersJson(String(body.json ?? ""));
-    if (!parsed.ok) return parsed;
+    if (!parsed.ok) return { ok: false, refusal: { error: parsed.error } };
     return { ok: true, entries: parsed.entries, source: "wizard-json" };
   }
   const name = String(body.name ?? "").trim();
   const rawUrl = String(body.url ?? "").trim();
-  if (!name) return { ok: false, error: "Server name is required." };
-  if (!rawUrl) return { ok: false, error: "Server URL is required." };
+  if (!name) return { ok: false, refusal: apiError("apps-name-required") };
+  if (!rawUrl) return { ok: false, refusal: apiError("apps-url-required") };
   let parsedUrl: URL;
   try {
     parsedUrl = new URL(rawUrl);
   } catch {
-    return { ok: false, error: "Invalid server URL." };
+    return { ok: false, refusal: apiError("apps-url-invalid") };
   }
   if (parsedUrl.protocol !== "https:" && parsedUrl.protocol !== "http:") {
-    return { ok: false, error: "Server URL must use http or https." };
+    return { ok: false, refusal: apiError("apps-url-scheme") };
   }
   const authMode = body.authMode === "bearer" || body.authMode === "oauth" ? body.authMode : "none";
   const token = typeof body.token === "string" && body.token.trim() ? body.token.trim() : undefined;
@@ -122,7 +123,7 @@ export async function appConnectorRoute(deps: AppConnectorRouteDeps, ctx: AppCon
   }
   if (!ctx.route.includes("/api/apps")) return false;
   if (ctx.role === "none" || ctx.role === "viewer") {
-    ctx.send(403, { error: "Permission denied." });
+    ctx.send(403, apiError("apps-denied"));
     return true;
   }
   const admin = ctx.role === "admin";
@@ -167,11 +168,12 @@ export async function appConnectorRoute(deps: AppConnectorRouteDeps, ctx: AppCon
 
   if (ctx.route === "POST /api/apps/policy") {
     if (!admin) {
-      ctx.send(403, { error: "Only an Admin may change organisation custom MCP policy." });
+      ctx.send(403, apiError("apps-admin-only"));
       return true;
     }
     const body = await ctx.body();
     const allow = body.allowMemberCustomMcp !== false;
+    if (ctx.adminActRefused?.({ act: "apps.policy", subject: "allowMemberCustomMcp", to: String(allow) })) return true;
     const updated = deps.store.setAllowMemberCustomMcp(allow);
     ctx.audit?.("apps.policy", "allowMemberCustomMcp", String(allow));
     ctx.send(200, { policy: updated });
@@ -182,7 +184,7 @@ export async function appConnectorRoute(deps: AppConnectorRouteDeps, ctx: AppCon
     const body = await ctx.body();
     const parsed = parseWizardInput(body);
     if (!parsed.ok) {
-      ctx.send(400, { ok: false, error: parsed.error });
+      ctx.send(400, { ok: false, ...parsed.refusal });
       return true;
     }
     const first = parsed.entries[0]!;
@@ -202,28 +204,29 @@ export async function appConnectorRoute(deps: AppConnectorRouteDeps, ctx: AppCon
     const policy = deps.store.policy();
     if (!admin) {
       if (!policy.allowMemberCustomMcp) {
-        ctx.send(403, { error: "Your organisation Admin has disabled custom MCP servers for members." });
+        ctx.send(403, apiError("apps-member-disabled"));
         return true;
       }
       if (body.riskAcknowledged !== true) {
-        ctx.send(400, { error: "Please confirm the risk acknowledgement before adding a custom MCP server." });
+        ctx.send(400, apiError("apps-risk-required"));
         return true;
       }
       const targetBox = typeof body.boxId === "string" && body.boxId.trim() ? body.boxId.trim() : ctx.personalBoxId;
       if (!ctx.personalBoxId || !targetBox || targetBox !== ctx.personalBoxId || body.scope === "installation") {
-        ctx.send(403, { error: "Members may only add custom MCP servers inside their own personal sandbox." });
+        ctx.send(403, apiError("apps-personal-sandbox-only"));
         return true;
       }
     }
     const parsed = parseWizardInput(body);
     if (!parsed.ok) {
-      ctx.send(400, { error: parsed.error });
+      ctx.send(400, parsed.refusal);
       return true;
     }
     const scope: "installation" | "sandbox" = admin && body.scope !== "sandbox" ? "installation" : "sandbox";
     const boxId = scope === "sandbox"
       ? (typeof body.boxId === "string" && body.boxId.trim() ? body.boxId.trim() : ctx.personalBoxId)
       : undefined;
+    if (admin && ctx.adminActRefused?.({ act: "apps.mcp-save", subject: parsed.entries.map(e => e.name).join(","), to: scope })) return true;
     const allowedTools = Array.isArray(body.allowedTools)
       ? body.allowedTools.filter((item): item is string => typeof item === "string" && item.trim().length > 0)
       : undefined;
@@ -276,14 +279,15 @@ export async function appConnectorRoute(deps: AppConnectorRouteDeps, ctx: AppCon
     const secretId = String(body.secretId ?? "").trim();
     const name = String(body.name ?? "").trim();
     if (!secretId && !name) {
-      ctx.send(400, { error: "name or secretId is required." });
+      ctx.send(400, apiError("apps-custom-missing"));
       return true;
     }
     const targetBox = typeof body.boxId === "string" && body.boxId.trim() ? body.boxId.trim() : ctx.personalBoxId;
     if (!admin && targetBox && ctx.personalBoxId && targetBox !== ctx.personalBoxId) {
-      ctx.send(403, { error: "Cannot register a custom connector for another member's sandbox." });
+      ctx.send(403, apiError("apps-custom-other-sandbox"));
       return true;
     }
+    if (admin && ctx.adminActRefused?.({ act: "apps.custom", subject: secretId || name, ...(targetBox ? { to: targetBox } : {}) })) return true;
     const record = secretId
       ? deps.store.registerFromAskSecret({
         secretId,
@@ -316,13 +320,14 @@ export async function appConnectorRoute(deps: AppConnectorRouteDeps, ctx: AppCon
     const id = String(body.id ?? "").trim();
     const existing = deps.store.byId(id);
     if (!existing) {
-      ctx.send(404, { error: "Connector not found." });
+      ctx.send(404, apiError("apps-not-found"));
       return true;
     }
     if (!canMutateConnector(ctx, existing)) {
-      ctx.send(403, { error: "You do not have permission to change this connector." });
+      ctx.send(403, apiError("apps-change-denied"));
       return true;
     }
+    if (admin && ctx.adminActRefused?.({ act: "apps.toggle", subject: existing.name })) return true;
     const updated = deps.store.toggle(id, {
       ...(typeof body.enabled === "boolean" ? { enabled: body.enabled } : {}),
       ...(typeof body.backgroundSync === "boolean" ? { backgroundSync: body.backgroundSync } : {}),
@@ -337,13 +342,14 @@ export async function appConnectorRoute(deps: AppConnectorRouteDeps, ctx: AppCon
     const id = String(body.id ?? "").trim();
     const existing = deps.store.byId(id);
     if (!existing) {
-      ctx.send(404, { error: "Connector not found." });
+      ctx.send(404, apiError("apps-not-found"));
       return true;
     }
     if (!canMutateConnector(ctx, existing)) {
-      ctx.send(403, { error: "You do not have permission to remove this connector." });
+      ctx.send(403, apiError("apps-remove-denied"));
       return true;
     }
+    if (admin && ctx.adminActRefused?.({ act: "apps.remove", subject: existing.name })) return true;
     const removed = deps.store.remove(id);
     if (removed) {
       for (const secretId of removed.secretIds) deps.vault.remove(secretId);
