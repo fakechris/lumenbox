@@ -140,8 +140,9 @@ test("securityCenterRoute enforces member isolation, hides plaintext, and suppor
   assert.equal(overwriteOrg.body.code, "security-secret-denied");
 
   const removeBob = await call("POST /api/secure-store/remove", "driver", { id: "BOB_TOKEN" });
-  assert.equal(removeBob.status, 403);
-  assert.equal(removeBob.body.code, "security-secret-denied");
+  assert.equal(removeBob.status, 404);
+  assert.equal(removeBob.body.code, "security-secret-not-found");
+  assert.ok(vault.list().some(s => s.id === "BOB_TOKEN"), "Bob's token must remain intact");
 
   // 5. Driver reads Permissions Ledger — scoped to alice's own sandbox/agents
   const permBefore = await call("GET /api/permissions", "driver");
@@ -266,4 +267,107 @@ test("INV-2792: personal install usability & box: migration, per-owner site isol
     }, { principalId: "u-admin", personalBoxId: "box-admin" });
     assert.equal(adminOverwriteAlice.status, 403);
     assert.equal(vault.resolve(aliceId, { agentId: "agent-a", principalId: "u-alice" }), "alice-pw");
+});
+
+test("INV-2793: offline clear returns 503 & keeps records, members cannot touch shared sandboxes/agents, ledger records each box and actor", async () => {
+  const dir = tempDir("inv2793-");
+  const vault = new Vault(join(dir, "vault.json"), join(dir, "vault-audit.jsonl"));
+  const prefs = new PermissionsPrefsStore(dir);
+  const sessions = new BrowserSessionStore(dir);
+  sessions.upsert({ boxId: "box-alice", display: 1, domain: "mail.example.com", origin: "https://mail.example.com", cookieCount: 3, storageKeys: 0, source: "chrome", importedAt: "2026-12-06T00:00:00Z" });
+  sessions.upsert({ boxId: "box-team", display: 1, domain: "admin.example.com", origin: "https://admin.example.com", cookieCount: 9, storageKeys: 0, source: "chrome", importedAt: "2026-12-06T00:00:00Z" });
+
+  const standing = [
+    { fingerprint: "fp-alice", agentId: "agent-alice", description: "ls" },
+    { fingerprint: "fp-team", agentId: "agent-team", description: "deploy" },
+  ];
+  const revokedWithBy: { fp: string; by?: string }[] = [];
+  const ledgerActs: { act: string; subject: string }[] = [];
+
+  // 1. Offline sandbox dispatch returns undefined -> revokeStoredBrowserSession returns false and KEEPS record
+  const offlineOk = await revokeStoredBrowserSession(
+    sessions.list()[0]!,
+    async boxId => ({ boxId: boxId ?? "", result: undefined }),
+    (b, d, dom) => sessions.remove(b, d, dom),
+  );
+  assert.equal(offlineOk, false);
+  assert.equal(sessions.list().length, 2, "offline sandbox must not delete stored session record");
+
+  const runRoute = async (
+    route: string,
+    role: "admin" | "driver",
+    opts: { personalBoxId?: string; visibleBoxIds?: string[]; ownAgentIds?: string[]; offline?: boolean } = {},
+  ) => {
+    let status = 0;
+    let payload: any = null;
+    await securityCenterRoute(
+      {
+        vault,
+        neededBy: () => ({}),
+        prefs,
+        connectors: () => [],
+        browserSites: () => [],
+        browserSessions: () => sessions.list(),
+        revokeBrowserSession: r => revokeStoredBrowserSession(
+          r,
+          async boxId => ({ boxId: boxId ?? "", result: opts.offline ? undefined : { url: "", title: "", snapshot: "" } }),
+          (b, d, dom) => sessions.remove(b, d, dom),
+        ),
+        standingGrants: () => [...standing],
+        revokeStanding: (fp, by) => {
+          revokedWithBy.push({ fp, by });
+          const idx = standing.findIndex(s => s.fingerprint === fp);
+          if (idx >= 0) { standing.splice(idx, 1); return true; }
+          return false;
+        },
+        routines: () => [],
+      },
+      {
+        route,
+        role,
+        principalId: role === "admin" ? "u-admin" : "u-alice",
+        personalBoxId: opts.personalBoxId,
+        visibleBoxIds: opts.visibleBoxIds ?? ["box-alice", "box-team"],
+        ownAgentIds: opts.ownAgentIds ?? ["agent-alice"],
+        seesAgent: () => true, // even if driver can see team agent, reset must only touch ownAgentIds
+        body: async () => ({}),
+        send: (s, b) => { status = s; payload = b; },
+        refusedAdmin: () => false,
+        adminActRefused: act => { ledgerActs.push({ act: act.act, subject: act.subject }); return false; },
+        log: () => {},
+      },
+    );
+    return { status, body: payload };
+  };
+
+  // 2. Driver without personalBoxId cannot see or clear team sandbox sessions
+  const permNoPersonal = await runRoute("GET /api/permissions", "driver", { personalBoxId: undefined });
+  assert.equal(permNoPersonal.body.counts.websites, 0);
+  const clearNoPersonal = await runRoute("POST /api/permissions/clear-browser", "driver", { personalBoxId: undefined });
+  assert.equal(clearNoPersonal.status, 200);
+  assert.equal(clearNoPersonal.body.clearedCount, 0);
+  assert.equal(sessions.list().length, 2, "shared team sandbox sessions must remain untouched");
+
+  // 3. Offline clear returns 503 and preserves records
+  const clearOffline = await runRoute("POST /api/permissions/clear-browser", "driver", { personalBoxId: "box-alice", offline: true });
+  assert.equal(clearOffline.status, 503);
+  assert.equal(clearOffline.body.code, "security-sandbox-offline");
+  assert.equal(sessions.list().length, 2);
+
+  // 4. Driver reset revokes ONLY ownAgentIds (never team agent), passes `by`, and writes ledger
+  const resetDriver = await runRoute("POST /api/permissions/reset", "driver", { personalBoxId: "box-alice" });
+  assert.equal(resetDriver.status, 200);
+  assert.equal(resetDriver.body.revokedCount, 1);
+  assert.deepEqual(revokedWithBy, [{ fp: "fp-alice", by: "u-alice" }]);
+  assert.equal(standing.length, 1);
+  assert.equal(standing[0]!.agentId, "agent-team");
+  assert.ok(ledgerActs.some(a => a.act === "permissions.reset" && a.subject === "u-alice"));
+
+  // 5. Admin clearing all sandboxes records one ledger act per affected boxId
+  ledgerActs.length = 0;
+  const clearAdmin = await runRoute("POST /api/permissions/clear-browser", "admin", { personalBoxId: "box-alice", offline: false });
+  assert.equal(clearAdmin.status, 200);
+  assert.equal(clearAdmin.body.clearedCount, 2);
+  const clearedSubjects = ledgerActs.filter(a => a.act === "permissions.clear-browser").map(a => a.subject).sort();
+  assert.deepEqual(clearedSubjects, ["box-alice", "box-team"]);
 });

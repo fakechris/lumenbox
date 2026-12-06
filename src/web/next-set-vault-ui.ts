@@ -17,7 +17,7 @@ export const NEXT_SET_VAULT_CSS = `
 `;
 
 export const NEXT_SET_VAULT_JS = `
-var vaultUi = { data: null, loading: false, error: "", adding: false, kind: "website", saving: false };
+var vaultUi = { data: null, loading: false, error: "", adding: false, kind: "website", saving: false, confirmRemove: "" };
 
 function loadVaultUi() {
   vaultUi.loading = true;
@@ -49,8 +49,10 @@ function vaultCredentialCard(item) {
 
   if (item.canRemove) {
     var acts = el("div", "acts");
-    var rm = el("button", "act-danger", t("ui.next.vault.remove"));
+    var rm = el("button", "act-danger", t(vaultUi.confirmRemove === item.id ? "ui.next.vault.removeSure" : "ui.next.vault.remove"));
     rm.addEventListener("click", function () {
+      if (vaultUi.confirmRemove !== item.id) { vaultUi.confirmRemove = item.id; render(); return; }
+      vaultUi.confirmRemove = "";
       postJson("/api/secure-store/remove", { id: item.id }).then(function () {
         toast(t("ui.next.vault.removed"));
         loadVaultUi();

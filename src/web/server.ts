@@ -4325,7 +4325,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
         // Credential vault, scoped Secure Store & Permissions Ledger (INV-402, INV-2778).
         if (route.includes("/api/vault") || route.includes("/api/secure-store") || route.includes("/api/permissions")) {
           const vBoxes = registry.listBoxes().filter(b => mayReadBox(b.id));
-          const ownBox = vBoxes.find(b => b.members !== "everyone" && b.members.length === 1 && b.members[0] === caller.userId);
+          const ownBoxId = [...yoursOf(vBoxes, personOf(), principals.installation().mode, registry.box.id)][0];
           if (await securityCenterRoute(
             {
               vault,
@@ -4336,13 +4336,13 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
               browserSessions: () => siteSessions.store.list(),
               revokeBrowserSession: r => revokeStoredBrowserSession(r, siteSessions.dispatch, (b, d, dom) => siteSessions.store.remove(b, d, dom)),
               standingGrants: () => orchestrator.policy.standingGrants(),
-              revokeStanding: fp => orchestrator.policy.revokeStanding(fp),
+              revokeStanding: (fp, by) => orchestrator.policy.revokeStanding(fp, by),
               routines: async () => (await orchestrator.scheduler.status({ includeListeners: true })).map(e => ({ agentId: e.agent ?? "", name: e.name, triggerType: e.schedule || "listener", enabled: e.paused !== true })),
             },
             {
               route, role: callerRole === "admin" || callerRole === "driver" || callerRole === "viewer" ? callerRole : "none",
-              principalId: caller.userId, personalBoxId: ownBox?.id ?? (callerRole === "admin" ? registry.box.id : undefined),
-              visibleBoxIds: vBoxes.map(b => b.id), ownAgentIds: registry.list().filter(a => ownBox && registry.boxOf(a.id).id === ownBox.id).map(a => a.id),
+              principalId: caller.userId, personalBoxId: ownBoxId,
+              visibleBoxIds: vBoxes.map(b => b.id), ownAgentIds: registry.list().filter(a => ownBoxId && registry.boxOf(a.id).id === ownBoxId).map(a => a.id),
               seesAgent, body: () => readJson(req), send: (s, b) => send(res, s, b),
               refusedAdmin: () => refusedRole("admin"), adminActRefused: a => adminActRefused(a), log,
             },
@@ -4351,7 +4351,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
 
         if (isAppConnectorRoute(route)) {
           const vBoxes = registry.listBoxes().filter(b => mayReadBox(b.id));
-          const ownBox = vBoxes.find(b => b.members !== "everyone" && b.members.length === 1 && b.members[0] === caller.userId);
+          const ownBoxId = [...yoursOf(vBoxes, personOf(), principals.installation().mode, registry.box.id)][0];
           if (await appConnectorRoute(
             {
               store: orchestrator.customConnectors, vault, ...orgStores,
@@ -4364,7 +4364,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
             {
               route, locale: localeOf(req, url), role: callerRole === "admin" || callerRole === "driver" || callerRole === "viewer" ? callerRole : "none",
               principalId: caller.userId, principalName: caller.userId ? principals.byId(caller.userId)?.name : undefined, isOrganisation: principals.installation().mode === "organisation",
-              personalBoxId: ownBox?.id ?? (callerRole === "admin" ? registry.box.id : undefined), visibleBoxIds: vBoxes.map(b => b.id),
+              personalBoxId: ownBoxId, visibleBoxIds: vBoxes.map(b => b.id),
               body: () => readJson(req), send: (s, b) => send(res, s, b), refusedAdmin: () => refusedRole("admin"),
               adminActRefused: a => adminActRefused(a), audit: (a, s, d) => log(`apps: ${a} ${s} ${d ?? ""}`), log,
             },

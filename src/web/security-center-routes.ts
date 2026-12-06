@@ -42,7 +42,7 @@ export interface SecurityCenterDeps {
   browserSessions(): SiteSessionRecord[];
   revokeBrowserSession(record: SiteSessionRecord): Promise<boolean>;
   standingGrants(): StandingGrantSummary[];
-  revokeStanding(fingerprint: string): boolean;
+  revokeStanding(fingerprint: string, by?: string): boolean;
   routines(): RoutinePermissionSummary[] | Promise<RoutinePermissionSummary[]>;
 }
 
@@ -299,15 +299,12 @@ export async function securityCenterRoute(deps: SecurityCenterDeps, ctx: Securit
     const body = await ctx.body();
     const id = String(body.id ?? "").trim();
     const existing = deps.vault.list().find(item => item.id === id);
-    if (!existing) {
+    // Do not distinguish "does not exist" from "belongs to someone else" (INV-2793).
+    if (!existing || !ownedByCaller(existing, ctx)) {
       ctx.send(404, apiError("security-secret-not-found"));
       return true;
     }
-    if (!ownedByCaller(existing, ctx)) {
-      ctx.send(403, apiError("security-secret-denied"));
-      return true;
-    }
-    if (admin && ctx.adminActRefused({ act: "secure-store.remove", subject: id })) return true;
+    if (ctx.adminActRefused({ act: "secure-store.remove", subject: id })) return true;
     deps.vault.removeSecret(id);
     ctx.log(`secure-store: removed credential ${id}`);
     ctx.send(200, { ok: true, removed: id });
@@ -325,8 +322,8 @@ export async function securityCenterRoute(deps: SecurityCenterDeps, ctx: Securit
         enabled: item.enabled,
         toolCount: item.discoveredTools.length,
       }));
-    const visibleBoxSet = new Set(ctx.visibleBoxIds);
-    const sessions = deps.browserSessions().filter(s => admin || visibleBoxSet.has(s.boxId));
+    // Members only see their own personal sandbox's browser sessions and their own agents' standing grants (INV-2793).
+    const sessions = deps.browserSessions().filter(s => admin || (ctx.personalBoxId !== undefined && s.boxId === ctx.personalBoxId));
     const allowedSites = admin ? deps.browserSites() : [];
     const websites = [
       ...sessions.map(s => ({
@@ -340,8 +337,9 @@ export async function securityCenterRoute(deps: SecurityCenterDeps, ctx: Securit
         .filter(site => !sessions.some(s => s.domain === site))
         .map(site => ({ kind: "allowlist" as const, domain: site, boxId: "", cookieCount: 0, importedAt: "" })),
     ];
-    const local = deps.standingGrants().filter(grant => ctx.seesAgent(grant.agentId));
-    const routines = (await deps.routines()).filter(r => !r.agentId || ctx.seesAgent(r.agentId));
+    const ownAgentSet = new Set(ctx.ownAgentIds);
+    const local = deps.standingGrants().filter(grant => (admin ? ctx.seesAgent(grant.agentId) : ownAgentSet.has(grant.agentId)));
+    const routines = (await deps.routines()).filter(r => !r.agentId || (admin ? ctx.seesAgent(r.agentId) : ownAgentSet.has(r.agentId)));
     ctx.send(200, {
       defaultMode: pref.defaultMode,
       updatedAt: pref.updatedAt,
@@ -365,7 +363,7 @@ export async function securityCenterRoute(deps: SecurityCenterDeps, ctx: Securit
       return true;
     }
     const subject = ctx.principalId ?? "default";
-    if (admin && ctx.adminActRefused({ act: "permissions.default", subject, to: mode })) return true;
+    if (ctx.adminActRefused({ act: "permissions.default", subject, to: mode })) return true;
     const saved = deps.prefs.setMode(ctx.principalId, mode as ApprovalDefaultMode);
     ctx.log(`permissions: default mode set to ${saved.defaultMode} (${subject})`);
     ctx.send(200, { ok: true, ...saved });
@@ -373,33 +371,47 @@ export async function securityCenterRoute(deps: SecurityCenterDeps, ctx: Securit
   }
 
   if (ctx.route === "POST /api/permissions/reset") {
-    const subject = ctx.principalId ?? "default";
-    if (admin && ctx.adminActRefused({ act: "permissions.reset", subject })) return true;
+    const ownAgentSet = new Set(ctx.ownAgentIds);
+    const grants = deps.standingGrants().filter(grant => (admin ? ctx.seesAgent(grant.agentId) : ownAgentSet.has(grant.agentId)));
+    const subject = admin ? "all" : (ctx.principalId ?? "default");
+    if (ctx.adminActRefused({ act: "permissions.reset", subject })) return true;
     const saved = deps.prefs.reset(ctx.principalId);
-    const grants = deps.standingGrants().filter(grant => ctx.seesAgent(grant.agentId));
+    const by = ctx.principalId ?? "operator";
     let revokedCount = 0;
     for (const grant of grants) {
-      if (deps.revokeStanding(grant.fingerprint)) revokedCount++;
+      if (deps.revokeStanding(grant.fingerprint, by)) revokedCount++;
     }
-    ctx.log(`permissions: reset defaults for ${subject} (revoked ${revokedCount} standing grant(s))`);
+    ctx.log(`permissions: reset defaults for ${subject} by ${by} (revoked ${revokedCount} standing grant(s))`);
     ctx.send(200, { ok: true, defaultMode: saved.defaultMode, revokedCount });
     return true;
   }
 
   if (ctx.route === "POST /api/permissions/clear-browser") {
-    const visibleBoxSet = new Set(ctx.visibleBoxIds);
+    // Members may ONLY clear their own personal sandbox; never fall back to shared/team sandboxes (INV-2793).
     const targetSessions = deps.browserSessions().filter(s => {
       if (admin) return true;
-      if (ctx.personalBoxId) return s.boxId === ctx.personalBoxId;
-      return visibleBoxSet.has(s.boxId);
+      return ctx.personalBoxId !== undefined && s.boxId === ctx.personalBoxId;
     });
-    const subject = ctx.personalBoxId ?? (admin ? "all" : "visible");
-    if (admin && ctx.adminActRefused({ act: "permissions.clear-browser", subject })) return true;
-    let clearedCount = 0;
-    for (const session of targetSessions) {
-      if (await deps.revokeBrowserSession(session)) clearedCount++;
+    const affectedBoxes = Array.from(new Set(targetSessions.map(s => s.boxId)));
+    for (const boxId of affectedBoxes) {
+      if (ctx.adminActRefused({ act: "permissions.clear-browser", subject: boxId })) return true;
     }
-    ctx.log(`permissions: cleared ${clearedCount} sandbox browser session(s) (${subject})`);
+    let clearedCount = 0;
+    const failedBoxes: string[] = [];
+    for (const session of targetSessions) {
+      const ok = await deps.revokeBrowserSession(session);
+      if (ok) {
+        clearedCount++;
+      } else if (!failedBoxes.includes(session.boxId)) {
+        failedBoxes.push(session.boxId);
+      }
+    }
+    if (failedBoxes.length > 0) {
+      ctx.log(`permissions: browser clear incomplete — offline sandbox(es): ${failedBoxes.join(", ")}`);
+      ctx.send(503, { ...apiError("security-sandbox-offline"), clearedCount, failedBoxes });
+      return true;
+    }
+    ctx.log(`permissions: cleared ${clearedCount} sandbox browser session(s) across ${affectedBoxes.join(",") || "none"}`);
     ctx.send(200, { ok: true, clearedCount });
     return true;
   }
@@ -407,20 +419,21 @@ export async function securityCenterRoute(deps: SecurityCenterDeps, ctx: Securit
   return false;
 }
 
-/** Helper to revoke one stored browser session (best-effort live box dispatch + store cleanup). */
+/** Helper to revoke one stored browser session: ONLY removes stored metadata after the live sandbox confirms revocation (INV-2793). */
 export async function revokeStoredBrowserSession(
   record: SiteSessionRecord,
   dispatch: (boxId: string | undefined, request: BrowserRequest) => Promise<{ boxId: string; result: BrowserResponse | undefined }>,
   removeFromStore: (boxId: string, display: number, domain: string) => boolean
 ): Promise<boolean> {
   try {
-    await dispatch(record.boxId, {
+    const reply = await dispatch(record.boxId, {
       op: "revoke_session",
       display: record.display,
       session: { domain: record.domain, origin: record.origin },
     });
+    if (!reply.result) return false;
   } catch {
-    // Box may be offline; still clear stored metadata so the user's ledger reflects the reset.
+    return false;
   }
   return removeFromStore(record.boxId, record.display, record.domain);
 }
