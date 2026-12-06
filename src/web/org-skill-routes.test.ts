@@ -213,6 +213,17 @@ test("admin only on every route, an organisation only; publish from an upload, a
     role = "admin"; who = "p-admin";
     assert.deepEqual(await consentOf(), { agreed: 1, waiting: 0, declined: ["Bo"] }, "who declined, by name, and nothing else is done about it");
     assert.equal(checked.length, 1, "nothing ran in Bo's box");
+    // Ann's box is handed to Cy (INV-2755): her yes stands, and Cy sees it as Ann's, from before the hand-over, and may withdraw it.
+    setup.handedOver("b1", { at: new Date().toISOString(), from: "p-ann", to: "p-cy" });
+    owners.b1 = "p-cy"; role = "driver"; who = "p-cy";
+    type Answered = { boxes: { skills: { state: string; answer?: { by: string; byName: string; beforeHandOver: boolean } }[] }[] };
+    const inherited = ((await call("GET /api/org-skills/consents/mine"))!.body as Answered).boxes[0]!.skills[0]!;
+    assert.equal(inherited.state, "agreed", "a hand-over does not end the yes");
+    assert.deepEqual([inherited.answer?.by, inherited.answer?.byName, inherited.answer?.beforeHandOver], ["p-ann", "p-ann", true], "it is shown as the previous holder's");
+    body = { box: "b1", slug: "hello", agree: false };
+    await new Promise(resolve => setTimeout(resolve, 5));
+    const withdrawn = ((await call("POST /api/org-skills/consent"))!.body as Answered).boxes[0]!.skills[0]!;
+    assert.deepEqual([withdrawn.state, withdrawn.answer?.by, withdrawn.answer?.beforeHandOver], ["declined", "p-cy", false], "the new holder withdrew it, as theirs");
   } finally {
     rmSync(home, { recursive: true, force: true });
   }

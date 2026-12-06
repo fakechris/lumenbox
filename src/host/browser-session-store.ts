@@ -62,6 +62,14 @@ export class BrowserSessionStore {
     return { ...next };
   }
 
+  /** Every record of one box, when its browser profiles were cleared (a hand-over, INV-2755): none of those sessions is there any more. */
+  forgetBox(boxId: string): void {
+    const kept = this.records.filter((r) => r.boxId !== boxId);
+    if (kept.length === this.records.length) return;
+    this.records = kept;
+    this.save();
+  }
+
   remove(boxId: string, display: number, domain: string): boolean {
     const id = recordId(boxId, display, domain);
     const before = this.records.length;
