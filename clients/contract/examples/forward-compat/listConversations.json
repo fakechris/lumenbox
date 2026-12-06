@@ -9,6 +9,18 @@
       "updatedAt": "2026-11-28T10:00:00Z",
       "running": false,
       "canWrite": true,
+      "hasUnread": true,
+      "unreadCount": 2,
+      "lastActivityAt": "2026-11-28T10:00:00Z",
+      "latest": {
+        "messageId": "m_2_WYAxS9qQ1hvf242aXKtM",
+        "kind": "added-later",
+        "at": "2026-11-28T10:00:00Z",
+        "summary": "回复了",
+        "fieldAddedLater": {
+          "note": "A field this version of the document does not have."
+        }
+      },
       "fieldAddedLater": {
         "note": "A field this version of the document does not have."
       }

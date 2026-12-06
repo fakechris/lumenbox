@@ -146,17 +146,27 @@ test("waiting on the person is their own list: an outbox draft, stale authority 
   rmSync(dir, { recursive: true, force: true });
 });
 
-test("the page's writes: viewed clears, unread restores, a stranger is refused, an unknown agent is 404", async () => {
-  const { facts, state } = harness();
+test("the page's writes: viewed clears, unread restores, each for the person looking alone; a stranger is refused, an unknown agent is 404 (INV-2708)", async () => {
+  const { facts } = harness();
+  facts.soleAdmin = () => "pat";
   facts.noteTurnEvent({ type: "text", agentId: "vic", conversation: "main" });
-  const call = (route: string, body: Record<string, unknown>, refused = false) => agentFactsRoute(route, state, { readJson: async () => body, refused: () => refused, hasAgent: id => id === "vic" });
+  const call = (route: string, body: Record<string, unknown>, reader = "", refused = false) => agentFactsRoute(route, facts, { readJson: async () => body, refused: () => refused, hasAgent: id => id === "vic", reader });
+  const rowFor = (reader: string) => facts.forAgent("vic", { awaiting: new Map(), waitingOn: new Map(), reader });
   assert.equal(await call("GET /api/agents", {}), undefined);
-  assert.equal((await call("POST /api/agents/viewed", { id: "vic" }, true))?.status, 0);
+  assert.equal((await call("POST /api/agents/viewed", { id: "vic" }, "", true))?.status, 0);
   assert.equal((await call("POST /api/agents/viewed", { id: "nobody" }))?.status, 404);
   const viewed = await call("POST /api/agents/viewed", { id: "vic", conversation: "main" });
   assert.equal(viewed?.status, 200);
-  assert.equal(facts.forAgent("vic").unreadCount, 0);
+  assert.equal(rowFor("").unreadCount, 0);
+  assert.equal(rowFor("pat").unreadCount, 0, "the operator and the one Admin are one reader");
+  assert.equal(rowFor("dee").unreadCount, 1, "another member's look clears nothing of Dee's");
+  facts.noteTurnEvent({ type: "turn_finished", agentId: "vic" });
+  facts.noteTurnEvent({ type: "text", agentId: "vic", conversation: "main" });
+  assert.deepEqual([rowFor("pat").unreadCount, rowFor("dee").unreadCount], [1, 2], "what arrives after counts for every reader");
+  await call("POST /api/agents/viewed", { id: "vic" }, "dee");
+  assert.deepEqual([rowFor("pat").unreadCount, rowFor("dee").unreadCount], [1, 0], "Dee's look is hers");
   const again = await call("POST /api/agents/unread", { id: "vic" });
   assert.equal((again!.body as { unreadCount: number }).unreadCount, 1);
-  assert.equal(facts.forAgent("vic").marker, "unread");
+  assert.equal(rowFor("").marker, "unread");
+  assert.equal(rowFor("dee").marker, undefined, "and marking unread is the marker's own too");
 });

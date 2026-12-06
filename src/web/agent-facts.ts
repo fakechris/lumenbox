@@ -57,8 +57,11 @@ export interface AgentRowFacts {
 export interface RowAwaiting { kind: AttentionItem["kind"]; reason: string }
 /** Whom else it waits on, by name when they are a person on the roster, and for what kind of thing; never an account id. */
 export interface RowWaitingOn { kind: AttentionItem["kind"]; name?: string }
-/** Every agent's waits for one person, read once per request (`agentWaits`) and handed to each row. */
-export interface AgentWaits { awaiting: ReadonlyMap<string, RowAwaiting>; waitingOn: ReadonlyMap<string, RowWaitingOn> }
+/**
+ * Every agent's waits for one person, read once per request (`agentWaits`) and handed to each row, and whose rows they are:
+ * `reader` is the person's id, `""` for the operator (`AgentFacts.readerOf`).
+ */
+export interface AgentWaits { awaiting: ReadonlyMap<string, RowAwaiting>; waitingOn: ReadonlyMap<string, RowWaitingOn>; reader?: string }
 
 /**
  * What each agent waits on this person for, from their decisions (decisions.ts), and — for a signed-in person — what it
@@ -67,13 +70,13 @@ export interface AgentWaits { awaiting: ReadonlyMap<string, RowAwaiting>; waitin
  * per agent.
  */
 export async function agentWaits(world: DecisionWorld, viewer: Viewer): Promise<AgentWaits> {
-  const read = readOnce(world);
+  const read = readOnce(world), reader = viewer.all ? "" : viewer.principalId;
   const awaiting = new Map<string, RowAwaiting>(), waitingOn = new Map<string, RowWaitingOn>();
   const mine = [...(await decisionsFor(read, viewer)).mine].sort((a, b) => urgencyOf(a.kind) - urgencyOf(b.kind));
   for (const item of mine) {
     if (item.agentId !== undefined && isDecision(item) && !awaiting.has(item.agentId)) awaiting.set(item.agentId, { kind: item.kind, reason: item.title.replace(/\s+/g, " ").slice(0, 120) });
   }
-  if (viewer.all) return { awaiting, waitingOn }; // the operator: everything is theirs
+  if (viewer.all) return { awaiting, waitingOn, reader }; // the operator: everything is theirs
   const tasks = new Map(read.tasks().map(task => [task.id, task]));
   for (const item of (await decisionsFor({ ...read, listed: undefined }, { ...viewer, all: true })).mine) { // what the server lists is nobody's in particular
     const other = item.for;
@@ -86,7 +89,7 @@ export async function agentWaits(world: DecisionWorld, viewer: Viewer): Promise<
     const name = read.nameOf(other);
     waitingOn.set(item.agentId, { kind: item.kind, ...(name !== other ? { name } : {}) });
   }
-  return { awaiting, waitingOn };
+  return { awaiting, waitingOn, reader };
 }
 
 /** The world with each record read at most once: two projections of one request see the same records. */
@@ -111,7 +114,30 @@ export class AgentFacts {
   /** The step each agent's running turn is on, until the turn ends. */
   private readonly doing = new Map<string, { conversation: string; phrase: Phrase }>();
 
+  /** The installation's one Admin, whom the operator's credential stands for (INV-1681); wired by the client API, which knows the roster. */
+  soleAdmin?: () => string | undefined;
+
   constructor(readonly state: ConversationState, private readonly deps: AgentFactsDeps) {}
+
+  /**
+   * Whose unread a look or a row is (INV-2708): a person's roster id. The operator — the page with nobody signed in, `""` — and the
+   * installation's one Admin are one reader, as a token minted with nobody signed in is that Admin's, so the page and that Admin's
+   * phone clear each other's count.
+   */
+  readerOf(principalId: string): string {
+    return principalId === "" || principalId === this.soleAdmin?.() ? "" : principalId;
+  }
+
+  /** One conversation's facts as this reader sees them; a hidden thread counts nothing. */
+  forConversation(agentId: string, conversation: string, principalId: string): ConversationFacts {
+    return isHiddenConversation(conversation) ? { agentId, conversation, unreadCount: 0 } : this.state.summary(agentId, conversation, this.readerOf(principalId));
+  }
+
+  /** This reader looked: the page's own write (`POST /api/agents/viewed`), for a reader the client API names. A hidden thread keeps nothing. */
+  markRead(agentId: string, conversation: string, principalId: string): ConversationFacts {
+    if (isHiddenConversation(conversation)) return this.forConversation(agentId, conversation, principalId);
+    return this.state.viewed(agentId, conversation, undefined, this.readerOf(principalId));
+  }
 
   /** A turn's events: the first prose of a turn in a conversation is the agent speaking; the turn's end resets. */
   noteTurnEvent(event: { type: string; agentId?: string; conversation?: string; tool?: string; input?: unknown }): void {
@@ -139,10 +165,11 @@ export class AgentFacts {
    * The row's facts: the agent's conversations folded, and the marker. Hidden internal threads (forks, peer/work/audit
    * threads hidden by `registry.listConversations`) are not counted: nobody can open them from the page to clear an
    * unread badge, so counting them leaves a permanent unread count on the row. `waits`: what the agents wait on the
-   * person the request is for (`agentWaits`); none given, nothing waits.
+   * person the request is for (`agentWaits`), and who they are; none given, nothing waits, and the unread are as somebody who
+   * never looked on their own reads them.
    */
   forAgent(agentId: string, waits?: AgentWaits): AgentRowFacts {
-    const own = this.state.all().filter(facts => facts.agentId === agentId && !isHiddenConversation(facts.conversation));
+    const own = this.state.all(waits?.reader === undefined ? undefined : this.readerOf(waits.reader)).filter(facts => facts.agentId === agentId && !isHiddenConversation(facts.conversation));
     const latest = (pick: (facts: ConversationFacts) => string | undefined): string | undefined =>
       own.map(pick).filter((at): at is string => at !== undefined).sort().at(-1);
     const unreadCount = own.reduce((sum, facts) => sum + facts.unreadCount, 0);
@@ -162,11 +189,11 @@ export class AgentFacts {
   }
 }
 
-/** The page's two writes: it looked at a conversation, or asked to be reminded of one. */
+/** The page's two writes: it looked at a conversation, or asked to be reminded of one — each for the person looking (`reader`, as `agentWaits` names them). */
 export async function agentFactsRoute(
   route: string,
-  state: ConversationState,
-  deps: { readJson: () => Promise<Record<string, unknown>>; refused: () => boolean; hasAgent: (id: string) => boolean }
+  facts: AgentFacts,
+  deps: { readJson: () => Promise<Record<string, unknown>>; refused: () => boolean; hasAgent: (id: string) => boolean; reader: string }
 ): Promise<{ status: number; body: unknown } | undefined> {
   if (route !== "POST /api/agents/viewed" && route !== "POST /api/agents/unread") return undefined;
   if (deps.refused()) return { status: 0, body: null };
@@ -174,5 +201,6 @@ export async function agentFactsRoute(
   const id = String(body.id ?? "");
   if (!deps.hasAgent(id)) return { status: 404, body: apiError("agent-unknown", { agent: id }) };
   const conversation = String(body.conversation ?? "main") || "main";
-  return { status: 200, body: route === "POST /api/agents/viewed" ? state.viewed(id, conversation) : state.markUnread(id, conversation) };
+  const reader = facts.readerOf(deps.reader);
+  return { status: 200, body: route === "POST /api/agents/viewed" ? facts.state.viewed(id, conversation, undefined, reader) : facts.state.markUnread(id, conversation, reader) };
 }

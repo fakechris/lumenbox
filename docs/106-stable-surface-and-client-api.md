@@ -110,7 +110,7 @@ moves to `/api/v1` feature by feature; a feature a second client needs is built 
 | Receipts | `GET /inbox/receipts?since=` (what became of what waited: each answer to an approval, a question on work or a result, and each the host ended — outcome, who and through which door, when, the person's words with `chat:read`), `GET /inbox/receipts/{id}` | `work:read` |
 | Starting | `POST /conversations` (the first message to an agent, with what the share sheet handed over), `GET /templates` (the shelf, read only), `GET /skills?agentId=` (for `/`) | `chat:write`; `agents:read` |
 | Routines | `GET /routines`, `PATCH /routines/{id}` (`enabled` only: the page's Pause and Turn on), `GET /routines/{id}/runs` | `work:read`; `work:decide` to switch |
-| Conversations | `GET /conversations`, `GET /conversations/{id}/messages`, `POST /conversations/{id}/messages` (`clientMessageId` + `attachmentIds`), `POST /conversations/{id}/card-actions` (structured `ShowUI` actions), `POST /conversations/{id}/stop`, `POST /uploads` (scoped image, file and voice attachments) | `chat:read`, `chat:write` |
+| Conversations | `GET /conversations`, `GET /conversations/{id}/messages`, `POST /conversations/{id}/messages` (`clientMessageId` + `attachmentIds`), `POST /conversations/{id}/card-actions` (structured `ShowUI` actions), `POST /conversations/{id}/stop`, `POST /uploads` (scoped image, file and voice attachments), `POST /conversations/{id}/read` (the caller's own unread to 0) | `chat:read`, `chat:write` |
 | Background runs | `GET /conversations/{id}/forks`, `GET /work/{id}/forks`, `GET /forks/{id}` (status, what it waits on, what it does now, handover, steps; its own conversation read-only), `POST /forks/{id}/cancel` | `chat:read`; `chat:write` to stop |
 | Results | `GET /deliverables/{id}`, content by a link that expires in minutes | `files:read` |
 | Files sent in a conversation | `GET /attachments/{id}` (`Message.attachments[].id`), content by a link that expires in minutes | `chat:read` |
@@ -877,6 +877,26 @@ item leaves `GET /inbox` and the `DecisionAck` was all a phone kept of it. What 
   and the host, and leaves it out otherwise rather than guess.
 - **Outcomes** use `DecisionAck`'s words where the same thing happened (`allowed`, `denied`, `answered`, `done`,
   `stopped`); `returned`, `closed`, `lapsed`, `expired`, `withdrawn` are what only a receipt sees.
+
+**Each person's unread (INV-2708, 1.24).** `client-api/schema-unread.ts`; read in `client-api/agents.ts` and
+`client-api/conversations.ts`. A phone could only keep its own list of what it had shown, lost on the next device:
+
+- **One count, the page's.** `Agent.unreadCount` / `unreadIn` are the sidebar row's `AgentRowFacts` (agent-facts.ts), and
+  `Conversation.unreadCount` the same ledger's count for one conversation (host/conversation-state.ts), so the two agree by
+  construction. `POST /conversations/{id}/read` writes what the page's `POST /api/agents/viewed` writes, into the same ledger.
+  Internal threads (`isHiddenConversation`: background runs, a routine's own conversation, threads between agents) count 0.
+- **Unread is each person's.** A look names its reader (the roster id; the page with nobody signed in and the installation's
+  one Admin are one reader, as a token minted with nobody signed in is that Admin's, INV-1681). Another member's look clears
+  nothing of mine; activity counts for every reader. A reader who has never looked reads the conversation as the ledger had it
+  before looks had readers, plus everything since — what was read then was read by everybody.
+- **A service token is nobody's reader**: it is told no unread and its mark-read is 404. It is told when a conversation last
+  moved, and who said the latest thing.
+- **Who said the latest** (`Conversation.latest`) is the last message somebody said — a person, the agent, a teammate, a
+  question or a card, never a step, a status or a notice — in `Message`'s own `kind` and `from`, with one line saying what it
+  was in the request's language and never its words; that line needs a view with conversation text. It is read again only
+  when the conversation's record changed (chat-access.ts), so a list does not reread every record.
+- Not here: a change record when somebody looks. A look is one person's; telling every reader of the agent of it would be
+  noise, so another device of the same person reads the new count on its next read.
 
 **The contract package (INV-2217).** The document, a real answer of every operation and every
 error, the forward-compatibility examples and the relay's vectors go to the phone apps as one

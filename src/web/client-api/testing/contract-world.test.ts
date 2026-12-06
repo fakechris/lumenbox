@@ -436,6 +436,7 @@ export const SUCCEED: Record<string, (box: Box, token: string) => Promise<Respon
     return pressed;
   },
   stopTurn: (box, token) => box.call(box.op("stopTurn"), { token }),
+  markConversationRead: (box, token) => box.call(box.op("markConversationRead"), { token }),
   uploadFile: (box, token) => box.upload(token, PNG, "image/png"),
   issueDesktopTicket: (box, token) => box.call(box.op("issueDesktopTicket"), { token, body: WELL_FORMED.issueDesktopTicket }),
   desktopClipboard: (box, token) => box.call(box.op("desktopClipboard"), { token, body: WELL_FORMED.desktopClipboard }),

@@ -11,6 +11,7 @@
   "status": "added-later",
   "isHome": false,
   "hasDesktop": true,
+  "unreadCount": 0,
   "fieldAddedLater": {
     "note": "A field this version of the document does not have."
   }

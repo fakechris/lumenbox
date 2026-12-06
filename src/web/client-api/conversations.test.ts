@@ -11,7 +11,7 @@
 
 import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { problemsOf } from "./routes.ts";
 import { OPERATIONS, SCHEMAS, SCOPE_NAMES, type Operation, type Schema } from "./schema.ts";
@@ -161,6 +161,60 @@ test("a person reads the conversations of agents they may reach, as the page dra
   assert.equal((await box.call("listMessages", { token: blind, id: main })).status, 404);
   const reader = await box.mint({ kind: "service", principalId: "ann", scopes: ["chat:read"], view: { allAgents: true, conversationText: true } });
   assert.equal((await box.read<Page<Message>>("listMessages", { token: reader, id: main })).items.length, 6);
+});
+
+test("each person's unread is the page's own: Agent and Conversation agree with the row, a look on the page or the phone clears it on both, another member's look clears nothing, an internal thread counts nothing (INV-2708)", async t => {
+  const box = await server(t);
+  const { AgentRegistry } = await import("../../agents/registry.ts");
+  new AgentRegistry(join(box.home, "agents")).appendTranscript(box.writer.id, { role: "assistant", text: "A second topic.", at: "2026-11-28T11:00:00.000Z" }, "topic-1");
+  // What arrived, in the ledger the page's rows read: two in main, one in topic-1, one in a thread between agents nobody opens.
+  const said = (conversation: string, at: string) => JSON.stringify({ kind: "activity", agentId: box.writer.id, conversation, at, unread: true });
+  writeFileSync(join(box.home, "conversation-state.jsonl"), `${[said("main", "2026-11-28T10:00:00.000Z"), said("main", "2026-11-28T10:01:00.000Z"), said("topic-1", "2026-11-28T11:00:00.000Z"), said("peer-0123456789abcdef0123456789abcdef", "2026-11-28T11:00:00.000Z")].join("\n")}\n`);
+  await box.restart();
+  const main = conversationIdOf(box.writer.id, "main"), topic = conversationIdOf(box.writer.id, "topic-1");
+  const { makeSession, sessionKey, SESSION_COOKIE } = await import("../session.ts");
+  // The page as the operator (the installation's token), or as a person signed in on it.
+  const page = (identity?: string): Record<string, string> => (identity === undefined ? box.operator
+    : { "content-type": "application/json", cookie: `${SESSION_COOKIE}=${encodeURIComponent(makeSession(identity, sessionKey("t0k"), 0, Math.floor(Date.now() / 1000)))}` });
+  type Row = { unreadCount: number; unreadIn?: { conversation: string; count: number }[] };
+  const row = async (identity?: string): Promise<Row> => ((await (await fetch(`${box.base()}/api/state`, { headers: page(identity) })).json()) as { agents: { id: string; facts: Row }[] }).agents.find(agent => agent.id === box.writer.id)!.facts;
+  const look = async (conversation: string, identity?: string) => assert.equal((await fetch(`${box.base()}/api/agents/viewed`, { method: "POST", headers: page(identity), body: JSON.stringify({ id: box.writer.id, conversation }) })).status, 200);
+  type Agent = { unreadCount?: number; unreadIn?: { conversationId: string; count: number }[] };
+  type Reading = Conversation & { hasUnread?: boolean; unreadCount?: number; lastActivityAt?: string; latest?: { messageId: string; kind: string; from?: string; at?: string; summary?: string } };
+  const phone = (await box.phone()).accessToken, ann = await box.mint({ principalId: "ann", scopes: SCOPE_NAMES });
+  /** What the phone says of the Writer, and whether it agrees with the page's row for the same person. */
+  const agrees = async (token: string, identity?: string) => {
+    const agent = await box.read<Agent>("getAgent", { token, id: box.writer.id }), facts = await row(identity);
+    assert.deepEqual([agent.unreadCount, agent.unreadIn], [facts.unreadCount, facts.unreadIn?.map(entry => ({ conversationId: conversationIdOf(box.writer.id, entry.conversation), count: entry.count }))], "Agent is the page's row");
+    const listed = (await box.read<Page<Reading>>("listConversations", { token, query: `?agentId=${box.writer.id}` })).items;
+    for (const entry of listed) assert.equal(entry.unreadCount, agent.unreadIn?.find(where => where.conversationId === entry.id)?.count ?? 0, `${entry.id} agrees with unreadIn`);
+    return { count: agent.unreadCount, main: listed.find(entry => entry.id === main)!, topic: listed.find(entry => entry.id === topic)! };
+  };
+  const first = await agrees(phone, "ding:dee-staff");
+  assert.equal(first.count, 3, "the thread between agents is not counted");
+  assert.deepEqual([first.main.hasUnread, first.main.unreadCount, first.main.lastActivityAt], [true, 2, "2026-11-28T10:01:00Z"]);
+  const last = (await box.read<Page<Message>>("listMessages", { token: phone, id: main })).items.at(-1)!;
+  assert.deepEqual(first.main.latest, { messageId: last.id, kind: "agent", at: "2026-11-28T10:00:00Z", summary: "回复了" }, "the agent said the latest, and the line says so without its words, in the request's language");
+
+  // Ann reads main on her phone: Dee's count stands, and the operator's page — Ann is the one Admin — reads it read too.
+  assert.equal((await box.read<Reading>("markConversationRead", { token: ann, id: main })).unreadCount, 0);
+  assert.equal((await agrees(phone, "ding:dee-staff")).main.unreadCount, 2, "another member's look clears nothing of Dee's");
+  assert.equal((await row()).unreadIn?.find(entry => entry.conversation === "main"), undefined, "the operator and the one Admin are one reader");
+  await agrees(ann);
+  // Dee looks at main on the page: her phone reads 0 there. She marks topic-1 read on the phone: the page reads 0 for her.
+  await look("main", "ding:dee-staff");
+  assert.deepEqual([(await agrees(phone, "ding:dee-staff")).main.unreadCount, (await row("ding:dee-staff")).unreadCount], [0, 1]);
+  await box.read<Reading>("markConversationRead", { token: phone, id: topic });
+  assert.equal((await row("ding:dee-staff")).unreadCount, 0, "the phone's look is the page's");
+  assert.equal((await agrees(ann)).count, 1, "and Dee's looks clear nothing of Ann's");
+
+  // Out of reach is not found; a service token is nobody's reader — it reads who said the latest and marks nothing.
+  assert.equal((await box.call("markConversationRead", { token: phone, id: conversationIdOf(box.patBot.id, "main") })).status, 404);
+  const reader = await box.mint({ kind: "service", principalId: "ann", scopes: ["agents:read", "chat:read"], view: { allAgents: true, conversationText: true } });
+  assert.equal((await box.call("markConversationRead", { token: reader, id: main })).status, 404);
+  const seen = (await box.read<Page<Reading>>("listConversations", { token: reader, headers: { "accept-language": "en" } })).items.find(entry => entry.id === main)!;
+  assert.deepEqual([seen.unreadCount, seen.hasUnread, seen.latest?.summary], [undefined, undefined, "Replied"]);
+  assert.equal((await box.read<Agent>("getAgent", { token: reader, id: box.writer.id })).unreadCount, undefined);
 });
 
 test("a message sent again — the same Idempotency-Key, the same clientMessageId with another key, after a restart — reaches the agent once, through the page's path", async t => {

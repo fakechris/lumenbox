@@ -25,6 +25,11 @@
  * Viewed is a moment, not a scroll position: opening the conversation while the window is
  * focused, or the window regaining focus on it, marks it viewed and clears the count; a message
  * that arrives while the person is looking is read as it lands. "Mark as unread" puts one back.
+ *
+ * Viewed and unread are each person's own (INV-2708): a look names its reader, and another member
+ * looking clears nothing of mine. A reader who has never looked at a conversation reads it as the
+ * ledger had it before looks had readers — what was read then was read by everybody — plus all
+ * that arrived since. Activity is the conversation's, and counts for every reader.
  */
 
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
@@ -48,13 +53,19 @@ export interface Awaiting {
   since: string;
 }
 
-export interface ConversationFacts {
+/** One reader's own view of a conversation: when they last looked, and how much arrived since. */
+export interface ReaderView {
+  lastViewedAt?: string;
+  unreadCount: number;
+}
+
+export interface ConversationFacts extends ReaderView {
   agentId: string;
   conversation: string;
   lastActivityAt?: string;
-  lastViewedAt?: string;
-  unreadCount: number;
   awaiting?: Awaiting;
+  /** Each reader who has looked or marked it unread, by their key; anybody else reads `lastViewedAt` and `unreadCount` above. */
+  readers?: Record<string, ReaderView>;
 }
 
 export interface ActivityEvent {
@@ -68,8 +79,8 @@ export interface ActivityEvent {
 
 type Line =
   | { kind: "activity"; agentId: string; conversation: string; at: string; unread: boolean }
-  | { kind: "viewed"; agentId: string; conversation: string; at: string }
-  | { kind: "unread"; agentId: string; conversation: string; at: string }
+  | { kind: "viewed"; agentId: string; conversation: string; at: string; reader?: string }
+  | { kind: "unread"; agentId: string; conversation: string; at: string; reader?: string }
   | { kind: "awaiting"; agentId: string; conversation: string; awaiting: Awaiting | null }
   | { kind: "state"; facts: ConversationFacts };
 
@@ -94,16 +105,16 @@ export class ConversationState {
     return this.summary(event.agentId, event.conversation);
   }
 
-  /** The person looked: opened the conversation while focused, or focus came back to it. */
-  viewed(agentId: string, conversation: string, at = this.now().toISOString()): ConversationFacts {
-    this.write({ kind: "viewed", agentId, conversation, at });
-    return this.summary(agentId, conversation);
+  /** The person looked: opened the conversation while focused, or focus came back to it. `reader`: whose look it is; none, everybody's. */
+  viewed(agentId: string, conversation: string, at = this.now().toISOString(), reader?: string): ConversationFacts {
+    this.write({ kind: "viewed", agentId, conversation, at, ...(reader !== undefined ? { reader } : {}) });
+    return this.summary(agentId, conversation, reader);
   }
 
   /** The person wants to come back to this: one unread, and the view time moved behind the last activity. */
-  markUnread(agentId: string, conversation: string): ConversationFacts {
-    this.write({ kind: "unread", agentId, conversation, at: this.now().toISOString() });
-    return this.summary(agentId, conversation);
+  markUnread(agentId: string, conversation: string, reader?: string): ConversationFacts {
+    this.write({ kind: "unread", agentId, conversation, at: this.now().toISOString(), ...(reader !== undefined ? { reader } : {}) });
+    return this.summary(agentId, conversation, reader);
   }
 
   /** What the agent waits on the person for, or nothing. Set by whoever knows; the same awaiting twice is written once. */
@@ -114,14 +125,15 @@ export class ConversationState {
     return this.summary(agentId, conversation);
   }
 
-  summary(agentId: string, conversation: string): ConversationFacts {
+  /** The conversation as `reader` sees it (`seenBy`); none given, as somebody who never looked on their own does. */
+  summary(agentId: string, conversation: string, reader?: string): ConversationFacts {
     const found = this.facts.get(key(agentId, conversation));
-    return found !== undefined ? { ...found, ...(found.awaiting !== undefined ? { awaiting: { ...found.awaiting } } : {}) } : { agentId, conversation, unreadCount: 0 };
+    return found !== undefined ? seenBy({ ...found, ...(found.awaiting !== undefined ? { awaiting: { ...found.awaiting } } : {}) }, reader) : { agentId, conversation, unreadCount: 0 };
   }
 
-  /** Every conversation with a fact on it, for the roster. */
-  all(): ConversationFacts[] {
-    return [...this.facts.values()].map(facts => ({ ...facts }));
+  /** Every conversation with a fact on it, for the roster, each as `reader` sees it. */
+  all(reader?: string): ConversationFacts[] {
+    return [...this.facts.values()].map(facts => seenBy(facts, reader));
   }
 
   /** Whether the conversation has something the person has not seen. */
@@ -152,18 +164,22 @@ export class ConversationState {
     switch (line.kind) {
       case "activity":
         facts.lastActivityAt = line.at;
-        if (line.unread) facts.unreadCount += 1;
+        if (line.unread) for (const view of [facts, ...Object.values(facts.readers ?? {})]) view.unreadCount += 1; // unread to every reader
         else facts.lastViewedAt = line.at; // the person was looking, or speaking: seen as it lands
         break;
-      case "viewed":
-        facts.lastViewedAt = line.at;
-        facts.unreadCount = 0;
+      case "viewed": {
+        const view = viewOf(facts, line.reader);
+        view.lastViewedAt = line.at;
+        view.unreadCount = 0;
         break;
-      case "unread":
-        facts.unreadCount = Math.max(facts.unreadCount, 1);
+      }
+      case "unread": {
+        const view = viewOf(facts, line.reader);
+        view.unreadCount = Math.max(view.unreadCount, 1);
         // The view time steps behind the last activity, so "new since you" has something to sit above.
-        if (facts.lastActivityAt !== undefined) facts.lastViewedAt = new Date(Date.parse(facts.lastActivityAt) - 1).toISOString();
+        if (facts.lastActivityAt !== undefined) view.lastViewedAt = new Date(Date.parse(facts.lastActivityAt) - 1).toISOString();
         break;
+      }
       case "awaiting":
         if (line.awaiting === null) delete facts.awaiting;
         else facts.awaiting = { ...line.awaiting };
@@ -198,6 +214,21 @@ export class ConversationState {
       }
     }
   }
+}
+
+/** The view a look writes: the reader's own, begun from what everybody had; none named, everybody's. */
+function viewOf(facts: ConversationFacts, reader: string | undefined): ReaderView {
+  if (reader === undefined) return facts;
+  facts.readers ??= {};
+  facts.readers[reader] ??= { ...(facts.lastViewedAt !== undefined ? { lastViewedAt: facts.lastViewedAt } : {}), unreadCount: facts.unreadCount };
+  return facts.readers[reader];
+}
+
+/** A conversation's facts as one reader sees them: their own look when they have one, else everybody's; never the other readers'. */
+export function seenBy(facts: ConversationFacts, reader: string | undefined): ConversationFacts {
+  const { readers, lastViewedAt, unreadCount, ...rest } = facts;
+  const view = (reader !== undefined ? readers?.[reader] : undefined) ?? { ...(lastViewedAt !== undefined ? { lastViewedAt } : {}), unreadCount };
+  return { ...rest, ...(view.lastViewedAt !== undefined ? { lastViewedAt: view.lastViewedAt } : {}), unreadCount: view.unreadCount };
 }
 
 function sameAwaiting(a: Awaiting | undefined, b: Awaiting | undefined): boolean {

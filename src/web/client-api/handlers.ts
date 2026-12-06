@@ -8,7 +8,7 @@ import { getAgent, listAgents } from "./agents.ts";
 import { listBoxes } from "./boxes.ts";
 import { deleteDevice, exchangeOAuthCode, listAuthProviders, listDevices, pairDevice, refreshDeviceToken, signOutDevice, startOAuth } from "./auth.ts";
 import { sendCardAction, sendMessage, sendNow, stopTurn, streamConversation, uploadFile } from "./chat.ts";
-import { listConversations, listMessages } from "./conversations.ts";
+import { listConversations, listMessages, markConversationRead } from "./conversations.ts";
 import { downloadDeliverable, getDeliverable } from "./deliverables.ts";
 import { downloadAttachment, getAttachment } from "./attachments.ts";
 import { authorizeDesktopClipboard, issueDesktopTicket, useDesktopClipboard } from "./desktops.ts";
@@ -29,7 +29,7 @@ export const HANDLERS: Handlers = {
   listAuthProviders, startOAuth, exchangeOAuthCode, pairDevice, refreshDeviceToken, signOutDevice, listDevices, deleteDevice, setDevicePush, clearDevicePush, getPushDiagnostics, testDevicePush,
   listInbox, listInboxReceipts, getInboxReceipt, decideApproval, answerInboxItem, decideWork, getNotification, listEventLedger, getLedgerEvent, listRoutineRuns,
   listConversationForks, listWorkForks, getFork, cancelFork,
-  listConversations, listMessages, sendMessage, sendNow, sendCardAction, stopTurn, streamConversation, uploadFile,
+  listConversations, listMessages, markConversationRead, sendMessage, sendNow, sendCardAction, stopTurn, streamConversation, uploadFile,
   startConversation, listTemplates, listSkills, listRoutines, updateRoutine,
   getDeliverable, downloadDeliverable, getAttachment, downloadAttachment, issueDesktopTicket, desktopClipboard: Object.assign(useDesktopClipboard, { authorize: authorizeDesktopClipboard }),
 

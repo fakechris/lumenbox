@@ -162,6 +162,13 @@ export const SERVER_WORDS: Record<string, readonly [zh: string, en: string]> = {
   "api.push.outcome.device-not-registered": ["没有送到：推送网关说这台手机上的应用已不在，令牌已被忘掉，请重新登记。", "Not delivered: the gateway says the app is gone from this phone. Its token is forgotten; register again."],
   "api.push.outcome.gateway-refused": ["没有送到：推送网关收下了，但没能送达。", "Not delivered: the push gateway took it and could not deliver it."],
   "api.push.outcome.gateway-unreachable": ["没有送到：推送网关没有应答，或者应答了错误。", "Not delivered: the push gateway did not answer, or answered with an error."],
+  // What the latest thing said in a conversation was, never its words (Conversation.latest.summary, INV-2708).
+  "api.latest.person": ["发了一条消息", "Sent a message"],
+  "api.latest.agent": ["回复了", "Replied"],
+  "api.latest.teammate": ["同事发来消息", "A teammate wrote"],
+  "api.latest.question": ["提了一个问题", "Asked a question"],
+  "api.latest.card": ["发来一张卡片", "Sent a card"],
+  "api.latest.files": ["发来{count}个文件", "Sent {count} file(s)"],
   "device.asked-to-join": ["你在这里还没有被激活。你的加入申请已经交给管理员；激活之后，再登录一次就可以了。", "You have not been activated here yet. Your request to join is with the Admins; once they activate you, sign in again."],
   "page.desktop.box-down": ["沙盒暂时不可用。用 agentbox box up 启动它。", "The sandbox is not available. Start it with agentbox box up."],
 };

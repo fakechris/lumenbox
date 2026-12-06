@@ -10,6 +10,7 @@
  *   once with no backlog of messages: a client fetches it whole. Never the words.
  */
 
+import { statSync } from "node:fs";
 import type { AgentRegistry } from "../../agents/registry.ts";
 import { MAIN_CONVERSATION, conversationIdFor } from "../../agents/registry.ts";
 import type { CurrentTurn } from "../../agents/active-turn.ts";
@@ -64,13 +65,28 @@ const NOTE_MS = 2_000;
 /** Events after which a conversation's record may have grown. */
 const WRITES = new Set(["prompt", "steered", "turn_started", "turn_finished", "tool_end", "told", "aborted"]);
 
-export function chatAccess(world: ChatWorld, registry: Pick<AgentRegistry, "listConversations" | "conversationFirstLine" | "contextStore">, changes: ChangeLedger, log: (line: string) => void) {
+/** What is said by somebody: a step, a status line or a notice is not, so it is never the latest thing said. */
+const SAID = new Set(["person", "agent", "teammate", "question", "card"]);
+
+export function chatAccess(world: ChatWorld, registry: Pick<AgentRegistry, "listConversations" | "conversationFirstLine" | "contextStore" | "transcriptPathFor">, changes: ChangeLedger, log: (line: string) => void) {
   const watchers = new Map<string, Set<(event: LiveEvent) => void>>();
   const dirty = new Set<string>(), sentIn = new Set<string>();
   const keyOf = (agentId: string, conversation: string) => `${agentId}\n${conversation}`;
   const uploads = new Map<string, UploadRecord>();
   // The ledger's last word on each conversation: read once, then kept as it is written.
   const last = new Map<string, ChangeLine>(changes.lastOf("conversation"));
+  // The latest thing said in each conversation read, kept until its record changes: a list of conversations reads no whole record twice.
+  const said = new Map<string, { stamp: string; message: Record<string, unknown> | undefined }>();
+  function latest(agentId: string, conversation: string): Record<string, unknown> | undefined {
+    const key = keyOf(agentId, conversation), epoch = registry.contextStore(agentId, conversation).current().epoch;
+    let stamp = `${epoch}:none`;
+    try { const stat = statSync(registry.transcriptPathFor(agentId, conversation)); stamp = `${epoch}:${stat.size}:${stat.mtimeMs}`; } catch { /* no record yet */ }
+    const kept = said.get(key);
+    if (kept?.stamp === stamp) return kept.message;
+    const message = messagesOf(conversationIdOf(agentId, conversation), epoch, world.display(agentId, conversation), "en").map(row => row.message).findLast(row => SAID.has(String(row.kind)));
+    said.set(key, { stamp, message });
+    return message;
+  }
 
   const tell = (agentId: string, conversation: string, event: LiveEvent) => {
     for (const listener of watchers.get(keyOf(agentId, conversation)) ?? []) {
@@ -151,6 +167,7 @@ export function chatAccess(world: ChatWorld, registry: Pick<AgentRegistry, "list
     activeTurnId: (agentId, conversation) => world.currentTurn(agentId, conversation)?.turnId ?? null,
     unread: (agentId, conversation) => world.unread(agentId, conversation).map(row => row.messageId),
     display: (agentId, conversation) => ({ epoch: registry.contextStore(agentId, conversation).current().epoch, entries: world.display(agentId, conversation) }),
+    latest,
     send: input => world.send(input),
     record: entry => world.record(entry),
     stop: (agentId, by) => world.stop(agentId, by),

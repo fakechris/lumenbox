@@ -33,6 +33,7 @@ import type { ForkAccess } from "../fork-read.ts";
 import type { StartAccess } from "./start.ts";
 import type { ReceiptAccess } from "./receipts.ts";
 import type { HeldBox } from "./boxes.ts";
+import type { AgentFacts } from "../agent-facts.ts";
 import { matchRoute, readBody, readParams, type ParamValue } from "./routes.ts";
 import { HANDLERS } from "./handlers.ts";
 import { API_PREFIX, ERRORS, OPERATIONS, UPLOAD_MAX_BYTES, type ApiErrorCode, type Operation, type OperationId } from "./schema.ts";
@@ -111,6 +112,8 @@ export interface ClientApiDeps {
   forks?: ForkAccess;
   /** What answered items are read from beside the board, and who answered (receipts.ts); absent, those operations list nothing and answer 404. */
   receipts?: ReceiptAccess;
+  /** Each person's unread, the page's own (agent-facts.ts, INV-2708); absent, no unread is said and marking read answers 404. */
+  unread?: Pick<AgentFacts, "forAgent" | "forConversation" | "markRead">;
   /** The template shelf, an agent's skills and the routine switch, as the page has them (start.ts); absent, those operations answer 404. */
   start?: StartAccess;
   /** Whether an agent's daily allowance of unprompted messages is spent (push-budget.ts): what an ordinary wake keeps to (push.ts). */
