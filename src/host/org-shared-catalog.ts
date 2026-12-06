@@ -163,9 +163,7 @@ export function checkPersistencePaths(input: Pick<SharedCatalogSubmission, "comm
   const issues: string[] = [];
   const check = (label: string, text?: string) => {
     if (!text) return;
-    VOLATILE_PATH_RE.lastIndex = 0;
-    let match: RegExpExecArray | null;
-    while ((match = VOLATILE_PATH_RE.exec(text)) !== null) {
+    for (const match of text.matchAll(VOLATILE_PATH_RE)) {
       const found = match[1]!;
       const msg = `${label}: ${found} (use $LUMENBOX_TOOLS instead)`;
       if (!issues.includes(msg)) issues.push(msg);
