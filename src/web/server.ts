@@ -348,6 +348,7 @@ import { type DecisionWorld, decisionNames, decisionsFor, viewerOf } from "./dec
 import { type ApprovalAnswerDeps, type ChatAnswerDeps, answerApproval, answerFolderRequest, answerFromChat, expireApproval } from "./approval-answer.ts";
 import type { SecretAnswerDeps, SecretRequest } from "./secret-requests.ts"; import { secretAsker, secretRequestRoute } from "./secret-routes.ts";
 import { CustomConnectorStore } from "../host/custom-connectors.ts";
+import { OrgConnectorStore } from "../host/org-connectors.ts";
 import { appConnectorRoute, summarizeChatChannels } from "./app-connector-routes.ts";
 import { PermissionsPrefsStore } from "../host/permissions-store.ts";
 import { revokeStoredBrowserSession, securityCenterRoute } from "./security-center-routes.ts";
@@ -681,6 +682,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
   // The OAuth gate over it (INV-422): tokens minted and refreshed here, never shown.
   const oauth = new OAuthGate(vault);
   const customConnectors = new CustomConnectorStore(agentboxHome());
+  const orgConnectors = new OrgConnectorStore(agentboxHome());
   const permissionsPrefs = new PermissionsPrefsStore(agentboxHome());
   // Memory as a person sees and corrects it (INV-426): reads the registry's files, writes retractions and edits with a version check, audits to memory-audit.jsonl.
   const memoryAdmin = new MemoryAdmin(registry, join(agentboxHome(), "memory-audit.jsonl"));
@@ -4352,12 +4354,12 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
           )) return;
         }
 
-        if (route.includes("/api/apps") || route.includes("/api/connectors") || route === "GET /api/chat-channels/summary") {
+        if (route.includes("/api/apps") || route.includes("/api/connectors") || route.includes("/api/org-connectors") || route === "GET /api/chat-channels/summary") {
           const vBoxes = registry.listBoxes().filter(b => mayReadBox(b.id));
           const ownBox = vBoxes.find(b => b.members !== "everyone" && b.members.length === 1 && b.members[0] === caller.userId);
           if (await appConnectorRoute(
             {
-              store: customConnectors, vault,
+              store: customConnectors, vault, orgConnectors,
               oauthProviders: l => oauth.providers(l === "zh" ? "zh" : "en"), oauthConnected: () => oauth.connected(),
               oauthBegin: i => oauth.begin(i), oauthConnect: i => oauth.connect(i), redirectUri: () => oauthCallbackUrl(req),
               mcpStatuses: () => orchestrator.mcp.statuses(), reloadMcp: () => { orchestrator.reloadMcp(); },

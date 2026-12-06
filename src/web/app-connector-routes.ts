@@ -14,6 +14,8 @@ import {
   probeMcpEntry,
 } from "../host/custom-connectors.ts";
 import type { Grant } from "../host/vault.ts";
+import type { OrgConnectorStore } from "../host/org-connectors.ts";
+import { orgConnectorRoute } from "./org-connector-routes.ts";
 import { apiError, type ApiError } from "./api-error.ts";
 
 export interface AppConnectorVault {
@@ -46,6 +48,7 @@ export interface AppConnectorRouteDeps {
   reloadMcp?(): void;
   probe?: (entry: ParsedMcpEntry, bearerToken?: string) => Promise<McpProbeResult>;
   chatChannels?(): { id: string; type: string; name: string; running: boolean; credentialsSet: boolean }[];
+  orgConnectors?: OrgConnectorStore;
 }
 
 export interface AppConnectorRouteContext {
@@ -56,6 +59,7 @@ export interface AppConnectorRouteContext {
   isOrganisation: boolean;
   personalBoxId?: string;
   visibleBoxIds: readonly string[];
+  teams?: readonly string[];
   body(): Promise<Record<string, unknown>>;
   send(status: number, body: unknown): void;
   refusedAdmin?(): boolean;
@@ -134,6 +138,24 @@ export async function appConnectorRoute(deps: AppConnectorRouteDeps, ctx: AppCon
       ctx.send(400, { error: error instanceof Error ? error.message : String(error) });
     }
     return true;
+  }
+  if (ctx.route.includes("/api/org-connectors") && deps.orgConnectors) {
+    return orgConnectorRoute(
+      {
+        store: deps.orgConnectors,
+        vault: {
+          setSecret: i => { if (deps.vault.setSecret) deps.vault.setSecret(i); else deps.vault.put?.(i.id, i.value, i.grants, { label: i.description }); },
+          removeSecret: id => { if (deps.vault.removeSecret) deps.vault.removeSecret(id); else deps.vault.remove?.(id); },
+        },
+      },
+      {
+        route: ctx.route, role: ctx.role, principalId: ctx.principalId, personalBoxId: ctx.personalBoxId,
+        teams: ctx.teams ?? [], visibleBoxIds: ctx.visibleBoxIds, body: ctx.body, send: ctx.send,
+        refusedAdmin: () => ctx.refusedAdmin?.() ?? false,
+        adminActRefused: a => ctx.adminActRefused?.(a) ?? false,
+        log: line => ctx.log?.(line),
+      },
+    );
   }
   if (ctx.route === "GET /api/chat-channels/summary") {
     if (ctx.role === "none" || ctx.role === "viewer") {

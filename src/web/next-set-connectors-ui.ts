@@ -325,6 +325,7 @@ function renderAppsConnectorsBlock(view) {
     orgItems.forEach(function (item) { grid.appendChild(renderConnectedCard(item)); });
     if (!grid.childNodes.length) box.appendChild(el("p", "why", t("ui.next.apps.emptyOrg")));
     else box.appendChild(grid);
+    if (typeof renderOrgConnectorsMemberBlock === "function") renderOrgConnectorsMemberBlock(box);
   }
   view.appendChild(box);
 }
