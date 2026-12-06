@@ -21,7 +21,7 @@ import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { invariants, read, until } from "./lib/walk-page.mjs";
+import { invariants, read, settle, until } from "./lib/walk-page.mjs";
 import { SAYS, WORDS } from "./lib/walk-script.mjs";
 import { launchBrowser, startFixture } from "./lib/walk-server.mjs";
 import { STEPS } from "./lib/walk-steps.mjs";
@@ -65,7 +65,14 @@ async function walk(lang, browser, words) {
     t: (key, vars) => (words[lang][key] === undefined ? `«${key}»` : fill(words[lang][key], vars)),
     seen: () => read(page),
     send: async (text, recorded = text) => { if (await page.locator("#need-focus").isVisible()) await page.keyboard.press("Escape"); await page.fill("#composer-text", text); await page.keyboard.press("Enter"); c.said.push(recorded); await page.waitForTimeout(250); },
-    idle: async () => { await until(page, async () => (await page.locator(".livebar").count()) === 0, 45000, 150); await page.waitForTimeout(500); },
+    idle: async () => { await settle(page, c.quiet); await page.waitForTimeout(500); },
+    /** No turn runs in the conversation the page has open, and nothing the person sent there waits to be read: the server's word. */
+    quiet: async () => {
+      const [agent, conversation] = await page.evaluate(() => (typeof chat === "object" ? [chat.agentId, chat.conversation] : ["", ""]));
+      if (!agent) return true;
+      const got = await c.get(`/api/transcript?sync=1&unread=1&agent=${encodeURIComponent(agent)}&conversation=${encodeURIComponent(conversation || "main")}`);
+      return !got.live && !(got.entries ?? []).some(entry => entry.unread);
+    },
     openNeed: async () => {
       if (await page.locator("#need-focus").isHidden()) {
         await page.locator("#need-pill .need-pill").waitFor({ state: "visible", timeout: 15000 });
