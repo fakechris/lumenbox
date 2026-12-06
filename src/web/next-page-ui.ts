@@ -20,6 +20,9 @@ import { NEXT_SCREEN_JS } from "./next-screen-ui.ts";
 import { NEXT_FILES_JS } from "./next-files-ui.ts";
 import { NEXT_FILE_ICONS_JS } from "./next-file-icons-ui.ts";
 import { NEXT_SETTINGS_JS } from "./next-settings-ui.ts";
+import { NEXT_SETTINGS_WORKSPACE_CSS, NEXT_SETTINGS_WORKSPACE_JS } from "./next-settings-workspace-ui.ts";
+import { NEXT_SIDEBAR_COLLAPSE_CSS, NEXT_SIDEBAR_COLLAPSE_JS } from "./next-sidebar-collapse-ui.ts";
+import { NEXT_AGENT_DRAWER_CSS, NEXT_AGENT_DRAWER_JS } from "./next-agent-drawer-ui.ts";
 import { NEXT_AUTO_JS } from "./next-auto-ui.ts";
 import { NEXT_AUTO_HOOKS_CSS } from "./next-auto-hooks-ui.ts";
 import { NEXT_REMINDER_JS } from "./next-reminder-ui.ts";
@@ -485,7 +488,8 @@ export const NEXT_HTML = `<!doctype html>
 <script>${STRIP_TOKEN_JS}${SIGN_IN_AGAIN_JS}</script>
 <script src="/vendor/markdown-it.js"></script>
 <style>${STYLE}${NEXT_SET_DIRECTORY_CSS}${NEXT_SET_ORG_SKILLS_CSS}${FIRST_SCREEN_CSS}${NEXT_SET_ORGANISATION_CSS}${NEXT_SET_DOORS_CSS}${NEXT_SET_CLIENT_TOKENS_CSS}${NEXT_AUTO_HOOKS_CSS}${NEXT_SET_THIS_COMPUTER_CSS}${NEXT_LOCAL_CSS}
-${NEXT_DOCK_CSS}${NEXT_FOCUS_CSS}${NEXT_REVIEW_CSS}${NEXT_FORK_CSS}${NEXT_CARDS_CSS}${NEXT_ATTACH_CSS}${NEXT_ASK_CSS}${NEXT_CONTROLS_CSS}</style>
+${NEXT_DOCK_CSS}${NEXT_FOCUS_CSS}${NEXT_REVIEW_CSS}${NEXT_FORK_CSS}${NEXT_CARDS_CSS}${NEXT_ATTACH_CSS}${NEXT_ASK_CSS}${NEXT_CONTROLS_CSS}
+${NEXT_SIDEBAR_COLLAPSE_CSS}${NEXT_SETTINGS_WORKSPACE_CSS}${NEXT_AGENT_DRAWER_CSS}</style>
 </head>
 <body>
 <script>
@@ -497,7 +501,8 @@ ${NEXT_DOCK_CSS}${NEXT_FOCUS_CSS}${NEXT_REVIEW_CSS}${NEXT_FORK_CSS}${NEXT_CARDS_
 })();
 </script>
 <nav class="side" aria-label="{{ui.next.nav.label}}">
-  <div class="brand"><span class="logo" aria-hidden="true">L</span>{{ui.next.title}}</div>
+  <div class="brand"><span class="logo" aria-hidden="true">L</span><span class="brand-title">{{ui.next.title}}</span>
+    <button type="button" class="side-toggle" id="side-toggle" aria-expanded="true" aria-label="{{ui.next.side.collapse}}" title="{{ui.next.side.collapse}}">«</button></div>
   <div id="box-members" hidden></div>
   <div class="side-needs-box" id="needs-box" hidden>
     <button class="needs" id="needs" data-nav="inbox" hidden></button>
@@ -523,6 +528,7 @@ ${NEXT_DOCK_CSS}${NEXT_FOCUS_CSS}${NEXT_REVIEW_CSS}${NEXT_FORK_CSS}${NEXT_CARDS_
 <main>
   <header class="bar">
     <button class="back" id="back" aria-label="{{ui.next.side.label}}">‹</button>
+    <button type="button" class="chat-avatar" id="chat-agent-avatar" aria-label="{{ui.next.member.label}}" title="{{ui.next.member.label}}" hidden></button>
     <h1 id="view-title"></h1><span class="hint" id="view-hint"></span>
     <button class="act" id="screen-toggle" aria-pressed="false" hidden>{{ui.next.screen.toggle}}</button>
     <button class="act" id="thread-more" aria-label="{{ui.next.thread.more}}" title="{{ui.next.thread.more}}" hidden>⋯</button>
@@ -647,7 +653,10 @@ ${NEXT_DIAGNOSTICS_JS}
 ${NEXT_FILE_ICONS_JS}
 ${NEXT_SCREEN_JS}
 ${NEXT_FILES_JS}
+${NEXT_SETTINGS_WORKSPACE_JS}
 ${NEXT_SETTINGS_JS}
+${NEXT_SIDEBAR_COLLAPSE_JS}
+${NEXT_AGENT_DRAWER_JS}
 ${FIRST_SCREEN_JS}
 ${NEXT_AUTO_JS}
 ${NEXT_REMINDER_JS}

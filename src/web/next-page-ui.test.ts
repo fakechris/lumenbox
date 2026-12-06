@@ -16,6 +16,9 @@ import { deliveredFiles } from "../host/delivered-files.ts";
 import { NEXT_AUTO_JS } from "./next-auto-ui.ts";
 import { NEXT_PANEL_JS } from "./next-panel-ui.ts";
 import { NEXT_FILES_JS } from "./next-files-ui.ts";
+import { NEXT_SETTINGS_WORKSPACE_JS } from "./next-settings-workspace-ui.ts";
+import { NEXT_SIDEBAR_COLLAPSE_JS } from "./next-sidebar-collapse-ui.ts";
+import { NEXT_AGENT_DRAWER_JS } from "./next-agent-drawer-ui.ts";
 import { NEXT_FILE_ICONS_JS } from "./next-file-icons-ui.ts";
 import { NEXT_CHAT_JS } from "./next-chat-ui.ts";
 import { NEXT_DOCK_JS } from "./next-dock-ui.ts";
@@ -326,9 +329,14 @@ test("one word per row: whose move it is decides the word (docs/99 §4)", () => 
 
 test("every word has a section, and the inbox sorts by what the person must do", () => {
   for (const key of ["running", "queued", "checking", "waiting", "answer", "stuck", "proposal", "review", "done", "stopped"]) {
-    assert.ok(["running", "you", "review", "done"].includes(nextLogic.nextGroupOf(key)), key);
+    assert.ok(["running", "others", "done"].includes(nextLogic.nextGroupOf(key)), key);
+    assert.equal(nextLogic.nextGroupOf(key, true), "you", `${key}: what waits on the person looking is theirs, whatever its word`);
   }
-  assert.equal(nextLogic.nextGroupOf("stuck"), "you");
+  // Needing a person is not needing this one (INV-2773): stuck, a question or a result nobody owes here is somebody else's.
+  assert.deepEqual(["stuck", "answer", "review"].map(key => nextLogic.nextGroupOf(key)), ["others", "others", "others"]);
+  const rows = [{ id: "t1", status: "blocked", reading: { phase: "needs" } }, { id: "t2", status: "blocked", reading: { phase: "needs" } }, { id: "t3", status: "doing", reading: { phase: "working" } }];
+  const groups = nextLogic.nextWorkGroups(rows, [{ ref: "c:main", tasks: ["t3"] }, { ref: "t1" }]);
+  assert.deepEqual([groups.you!.map(row => row.id), groups.others!.map(row => row.id)], [["t1", "t3"], ["t2"]], "a question asked on running work makes it theirs too");
   assert.equal(nextLogic.nextInboxGroupOf("approval"), "approve");
   assert.equal(nextLogic.nextInboxGroupOf("question"), "answer");
   assert.equal(nextLogic.nextInboxGroupOf("review"), "review");
@@ -1283,35 +1291,200 @@ test("reopening Boxes settings refreshes its status and preserves the settings r
   assert.deepEqual(writes, [["settings", "boxes"], ["settings", "boxes"]]);
 });
 
-test("member Settings has only personal panes; an installation pane cannot be opened by a deep link", () => {
-  const settings = { pane: "model", me: { role: "driver" } };
-  const fail = () => assert.fail("an installation setting was rendered for a member");
+test("member Settings opens connectors, skills, security and org topology in grouped two-column workspace while blocking admin panes (INV-2776)", () => {
+  const settings = { pane: "model", me: { role: "driver" }, returnView: "chat" };
+  let org = true;
+  const fail = () => assert.fail("an admin-only installation setting was rendered for a member");
+  const rendered: string[] = [];
   const settingPanes = pageFunction("settingsPanes", {
-    canOperateInstallation: () => settings.me.role === "admin", canDriveAgents: () => settings.me.role !== "viewer",
+    canOperateInstallation: () => settings.me.role === "admin",
+    canDriveAgents: () => settings.me.role !== "viewer",
+    isOrganisation: () => org,
+    shellPanes: () => [],
   });
+  assert.deepEqual(
+    [...(settingPanes() as string[])],
+    ["mine", "memory", "doors", "boxes", "skills", "vault", "supervision", "topology"],
+    "driver in an organisation sees general, connectors, security and topology panes",
+  );
+  org = false;
+  assert.deepEqual(
+    [...(settingPanes() as string[])],
+    ["mine", "memory", "doors", "boxes", "skills", "vault", "supervision"],
+    "personal driver omits organisation topology",
+  );
+  org = true;
   const navigations: string[][] = [];
   const openSettingsPane = pageFunction("openSettingsPane", {
-    settingsPanes: settingPanes, canDriveAgents: () => settings.me.role !== "viewer",
+    settingsPanes: settingPanes,
+    canDriveAgents: () => settings.me.role !== "viewer",
     navigateView: (view: string, pane: string) => { navigations.push([view, pane]); settings.pane = pane; },
   });
+  const wsCtx = vm.createContext({});
+  vm.runInContext(NEXT_SETTINGS_WORKSPACE_JS, wsCtx);
+  const settingsGroupsFor = wsCtx.settingsGroupsFor as (panes: string[]) => { key: string; panes: string[] }[];
+  const renderSettingsPaneContent = pageFunction("renderSettingsPaneContent", {
+    NATIVE_PANES: { model: fail, mine: () => rendered.push("mine"), skills: () => rendered.push("skills"), vault: () => rendered.push("vault"), topology: () => rendered.push("topology") },
+    renderMemberDoorsSummary: () => rendered.push("member-doors"),
+    renderMemberBoxesSummary: () => rendered.push("member-boxes"),
+    renderMemberPermissionsSummary: () => rendered.push("member-permissions"),
+  });
   const renderSettings = pageFunction("renderSettings", {
-    settings, settingsPanes: settingPanes, canOperateInstallation: () => false, openSettingsPane,
-    NATIVE_PANES: { model: fail, mine: () => {} }, renderLongWork: fail, el: fakeEl, t: String,
+    settings, settingsPanes: settingPanes, settingsGroupsFor, renderSettingsPaneContent,
+    canOperateInstallation: () => false, openSettingsPane, renderLongWork: fail,
+    returnFromSettings: () => navigations.push(["chat", ""]), el: fakeEl, t: String,
   });
   const view = fakeEl("div");
   renderSettings(view);
-  assert.deepEqual(view.kids[0]!.kids.map(row => row.kids[0]!.kids[0]!.text), ["ui.pane.mine", "ui.pane.memory"]);
+  const shell = view.kids[0]!;
+  assert.equal(shell.cls, "settings-shell");
+  const navGroups = shell.kids[0]!.kids.map(group => ({
+    key: group.dataset.settingsGroup,
+    panes: group.kids.slice(1).map(item => item.dataset.settingsPane),
+  }));
+  assert.deepEqual(navGroups, [
+    { key: "general", panes: ["mine", "memory"] },
+    { key: "connectors", panes: ["doors", "boxes", "skills"] },
+    { key: "security", panes: ["vault", "supervision"] },
+    { key: "org", panes: ["topology"] },
+  ]);
   openSettingsPane("model");
-  view.kids[0]!.kids[0]!.press!();
-  const mine = fakeEl("div");
-  renderSettings(mine);
-  mine.kids[0]!.press!();
+  openSettingsPane("audit");
+  openSettingsPane("organisation");
+  assert.deepEqual(navigations, [], "admin-only panes cannot be opened by deep link");
+  openSettingsPane("doors");
+  const doorsView = fakeEl("div");
+  renderSettings(doorsView);
+  assert.deepEqual(rendered, ["mine", "member-doors"]);
   settings.me.role = "viewer";
   openSettingsPane("");
-  assert.deepEqual(navigations, [["settings", "mine"], ["settings", ""]]);
   const viewer = fakeEl("div");
   renderSettings(viewer);
   assert.equal(viewer.kids.length, 0);
+});
+
+test("collapsible left sidebar persists manual toggle and auto-collapses in Settings (INV-2776)", () => {
+  const store: Record<string, string> = {};
+  const toggle = fakeEl("button");
+  const body = { dataset: {} as Record<string, string> };
+  const next = { view: "chat" };
+  const ctx = vm.createContext({
+    localStorage: {
+      getItem: (k: string) => (k in store ? store[k] : null),
+      setItem: (k: string, v: string) => { store[k] = v; },
+    },
+    document: { body, querySelectorAll: () => [] },
+    window: { innerWidth: 1120, addEventListener() {} },
+    $: (id: string) => (id === "side-toggle" ? toggle : null),
+    t: (key: string) => key,
+    next,
+  });
+  vm.runInContext(NEXT_SIDEBAR_COLLAPSE_JS, ctx);
+  vm.runInContext("sideCollapseStart()", ctx);
+  assert.equal(body.dataset.sideCollapsed, undefined, "expanded by default in chat");
+  next.view = "settings";
+  vm.runInContext("syncSideCollapseForContext()", ctx);
+  assert.equal(body.dataset.sideCollapsed, "1", "auto-collapses in Settings to avoid 3-column crowding");
+  next.view = "chat";
+  vm.runInContext("syncSideCollapseForContext()", ctx);
+  assert.equal(body.dataset.sideCollapsed, undefined, "auto-restores when returning to chat");
+  vm.runInContext("toggleSideCollapse()", ctx);
+  assert.equal(body.dataset.sideCollapsed, "1");
+  assert.equal(store["lumen-side-collapsed"], "1", "manual collapse persists in localStorage");
+  vm.runInContext("toggleSideCollapse()", ctx);
+  assert.equal(body.dataset.sideCollapsed, undefined);
+  assert.equal(store["lumen-side-collapsed"], "0");
+});
+
+test("Files separates workspace deliverables from collapsed System files (INV-2776)", async () => {
+  const boxes = [{ id: "own", name: "Your sandbox" }];
+  const node = (tag: string, cls = "", text = "") => ({
+    tag, cls, text, kids: [] as unknown[], dataset: {} as Record<string, string>, classList: { add() {} },
+    appendChild(child: unknown) { this.kids.push(child); },
+    addEventListener() {},
+    setAttribute() {},
+  });
+  let view = node("main");
+  const context = vm.createContext({
+    boxes: { list: boxes }, chat: { box: "own" }, next: { view: "files" },
+    boxById: (id: string) => boxes.find(b => b.id === id),
+    el: node, t: (key: string, vars?: { n?: number }) => key + (vars?.n !== undefined ? ":" + vars.n : ""),
+    bytes: (n: number) => String(n),
+    getJson: () => Promise.resolve({
+      root: "/work",
+      path: "/work",
+      entries: [
+        { name: "report.md", type: "file", size: 120 },
+        { name: "AGENTS.md", type: "file", size: 80 },
+        { name: "SOUL.md", type: "file", size: 60 },
+        { name: "MEMORY.md", type: "file", size: 40 },
+        { name: "subagents", type: "directory" },
+        { name: ".env", type: "file", size: 10 },
+      ],
+    }),
+    render: () => { view = node("main"); vm.runInContext("renderFiles(view)", Object.assign(context, { view })); },
+  });
+  vm.runInContext(NEXT_FILE_ICONS_JS, context);
+  vm.runInContext(NEXT_FILES_JS, context);
+  vm.runInContext("render()", context);
+  await Promise.resolve();
+  const list = view.kids[0] as ReturnType<typeof node>;
+  const primaryNames = list.kids.filter(k => (k as ReturnType<typeof node>).cls === "file").map(k => JSON.stringify(k));
+  assert.equal(primaryNames.length, 1, "only deliverable report.md stays in the primary list");
+  assert.match(primaryNames[0]!, /report\.md/);
+  const sysFold = list.kids.find(k => (k as ReturnType<typeof node>).dataset.foldKey === "files-system") as ReturnType<typeof node>;
+  assert.ok(sysFold, "system files fold is rendered at the bottom");
+  assert.equal((sysFold.kids[0] as ReturnType<typeof node>).text, "ui.next.files.systemFiles:5");
+  const sysJson = JSON.stringify(sysFold);
+  for (const name of ["AGENTS.md", "SOUL.md", "MEMORY.md", "subagents/", ".env"]) {
+    assert.match(sysJson, new RegExp(name.replace(".", "\\.")));
+  }
+});
+
+test("Agent right drawer renders Activity, Approvals with count badge, Identity SOUL+MEMORY cards and Config (INV-2776)", async () => {
+  const inner = fakeEl("div");
+  const memberTitle = fakeEl("b");
+  const memberPanel = { hidden: false };
+  const openedSettings: string[] = [];
+  const ctx = vm.createContext({
+    el: fakeEl, t: (key: string, vars?: { n?: number }) => key + (vars?.n !== undefined ? ":" + vars.n : ""),
+    tCount: (key: string, n: number) => key + ":" + n,
+    initial: (s: string) => s.slice(0, 1).toUpperCase(),
+    $: (id: string) => (id === "member-inner" ? inner : id === "member-title" ? memberTitle : id === "member" ? memberPanel : null),
+    next: {
+      agents: { ada: { id: "ada", name: "Ada", title: "Research lead", description: "Careful analyst", boxId: "own", tools: ["read_file", "bash"], running: true } },
+      mine: [{ id: "a1", agentId: "ada", kind: "approval", title: "Run deploy" }],
+      rows: [{ id: "t1", assigneeId: "ada", title: "Draft memo" }],
+    },
+    member: { id: "ada", creating: false, paused: {}, allTools: ["read_file", "bash", "web"], open: "" },
+    boxById: () => ({ id: "own", name: "Your sandbox", yours: true }),
+    sandboxTitle: () => "Your sandbox",
+    settingsPanes: () => ["mine", "memory", "doors", "skills"],
+    openSettingsPane: (pane: string) => openedSettings.push(pane),
+    closeMember: () => { memberPanel.hidden = true; },
+    workRow: (row: { title: string }) => fakeEl("div", "row", row.title),
+    inboxRow: (item: { title: string }) => fakeEl("div", "row", item.title),
+    getJson: () => Promise.resolve({ entries: [{ text: "Prefers concise tables" }, { text: "Uses zh" }] }),
+    renderMember: () => {
+      inner.kids.length = 0;
+      vm.runInContext("renderAgentDrawerHeader(inner, next.agents.ada, agentDrawerApprovals('ada').length); renderAgentDrawerIdentity(inner, next.agents.ada);", Object.assign(ctx, { inner }));
+    },
+  });
+  vm.runInContext(NEXT_AGENT_DRAWER_JS, ctx);
+  vm.runInContext("renderMember()", ctx);
+  await Promise.resolve();
+  const flatText = (n: Fake): string => [n.text, ...n.kids.map(flatText)].filter(Boolean).join(" | ");
+  const serialized = flatText(inner);
+  assert.match(serialized, /Ada/);
+  assert.match(serialized, /ui\.next\.drawer\.tab\.approvals/);
+  assert.match(serialized, /Careful analyst/);
+  assert.match(serialized, /ui\.next\.drawer\.memoryCount:2/);
+  inner.kids.length = 0;
+  vm.runInContext("renderAgentDrawerApprovals(inner, next.agents.ada)", ctx);
+  assert.match(flatText(inner), /Run deploy/);
+  inner.kids.length = 0;
+  vm.runInContext("renderAgentDrawerActivity(inner, next.agents.ada)", ctx);
+  assert.match(flatText(inner), /Draft memo/);
 });
 
 test("a member's checklist is their own sandbox and their agent; a viewer gets no list", () => {

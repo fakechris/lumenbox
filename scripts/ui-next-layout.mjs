@@ -184,10 +184,10 @@ try {
   });
   const settings = await admin.newPage();
   const people = settings.getByRole("heading", { name: "People", exact: true });
-  const overview = settings.getByRole("heading", { name: "Other settings", exact: true });
+  const nav = settings.locator(".settings-shell .settings-nav");
   await settings.goto(`${meta.base}/?ui=next&lang=en`);
   await settings.locator('[data-nav="settings"]').click();
-  await overview.waitFor();
+  await nav.waitFor();
   await settings.getByRole("button", { name: /^Team\b/ }).click();
   await people.waitFor();
   const teamUrl = settings.url();
@@ -195,16 +195,16 @@ try {
   await settings.reload();
   await people.waitFor();
   await settings.goBack();
-  await overview.waitFor();
+  await nav.waitFor();
+  assert.equal(new URL(settings.url()).searchParams.has("pane"), false);
   await settings.goForward();
   await people.waitFor();
   await settings.locator('[data-nav="work"]').click();
   await settings.goBack();
   await people.waitFor();
   assert.equal(settings.url(), teamUrl);
-  await settings.getByRole("button", { name: /Settings · Team/ }).click();
-  await overview.waitFor();
-  assert.equal(new URL(settings.url()).searchParams.has("pane"), false);
+  await settings.getByRole("button", { name: "Back to chat", exact: true }).click();
+  await settings.locator("#composer-text").waitFor();
 
   // An agent opened from the sidebar while in Settings: the address is the conversation's, so a reload stays in it (INV-2324).
   await settings.goto(`${meta.base}/?ui=next&lang=en&view=settings&pane=doors`);
@@ -390,7 +390,7 @@ try {
 
   const deepLink = await admin.newPage();
   await deepLink.goto(teamUrl.replace("pane=team", "pane=constructor"));
-  await deepLink.getByRole("heading", { name: "Other settings", exact: true }).waitFor();
+  await deepLink.locator(".settings-shell .settings-nav").waitFor();
   await deepLink.goto(teamUrl);
   await deepLink.getByRole("heading", { name: "People", exact: true }).waitFor();
   await deepLink.getByRole("button", { name: "Make an invitation" }).click();

@@ -101,6 +101,7 @@ if (typeof window !== "undefined" && typeof window.setInterval === "function") {
 function agentRow(agent) {
   var row = el("button", "agent"), body = el("span", "body");
   row.setAttribute("aria-current", String(next.view === "chat" && agent.id === chat.agentId));
+  row.title = agent.name + (agent.title ? " · " + agent.title : "");
   var title = el("div", "title-row"); title.appendChild(el("span", "title", agent.name));
   // The one that answers this person's direct messages in a chat channel (INV-2221).
   if (settings.me && settings.me.homeAgentId === agent.id) { var mark = el("span", "home-mark", t("ui.next.agent.home")); mark.title = t("ui.next.member.isHome"); title.appendChild(mark); }
@@ -618,6 +619,8 @@ function renderChat(view) {
   var agent = next.agents[chat.agentId];
   rememberPlace();
   $("view-title").textContent = agent ? agent.name : t("ui.next.nav.chat"); $("view-title").title = agent ? t("ui.next.thread.agent") : "";
+  var avatar = $("chat-agent-avatar");
+  if (avatar) { avatar.hidden = !agent; if (agent) { avatar.textContent = initial(agent.name); avatar.title = agent.name + " · " + t("ui.next.member.label"); } }
   $("view-hint").textContent = agent ? roleOf(agent) : "";
   $("composer").hidden = !agent;
   $("composer-plus").hidden = !agent || watchOnly(); renderLocalBand(agent); renderPlusMenu(agent); // a file (INV-2492), this computer's folders (INV-2394)

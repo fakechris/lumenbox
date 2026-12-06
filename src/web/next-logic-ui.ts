@@ -6,6 +6,7 @@
  * (work-reading.ts); these functions only choose the word, the group and the order. They are plain
  * functions shipped to the page as their own source, so the test and the page run the same code.
  */
+import { owedWork } from "./decisions.ts";
 
 /** The word a row carries, and the colour family it belongs to. */
 function nextStateOf(row: { status: string; receipt?: unknown; reading?: { phase: string; blocker?: { kind: string } } }): { key: string; tone: string } {
@@ -29,12 +30,24 @@ function nextStateOf(row: { status: string; receipt?: unknown; reading?: { phase
   return { key: "waiting", tone: "idle" };
 }
 
-/** Which section of the work view a row sits in. */
-function nextGroupOf(stateKey: string): string {
+/**
+ * Which section of the work view a row sits in. "Waiting on you" is what waits on the person looking (`owed`: decisions.ts `owedWork`,
+ * the judgement `/api/v1`'s `waitsOnMe` reads, INV-2773), a result to confirm too (docs/121 §5), whatever its word; work that needs a
+ * person who is not them, or nobody in particular, is "Not waiting on you": a row's word says it needs somebody, never that it is theirs.
+ */
+function nextGroupOf(stateKey: string, owed = false): string {
+  if (owed) return "you";
   if (stateKey === "running" || stateKey === "queued" || stateKey === "checking" || stateKey === "waiting" || stateKey === "answered") return "running";
-  if (stateKey === "answer" || stateKey === "stuck" || stateKey === "proposal" || stateKey === "noReply") return "you";
-  if (stateKey === "review") return "review";
+  if (stateKey === "answer" || stateKey === "stuck" || stateKey === "proposal" || stateKey === "noReply" || stateKey === "review") return "others";
   return "done";
+}
+
+/** The work view's sections for the person looking: each row by its word and whether it waits on them (`mine`: `/api/attention`'s). */
+function nextWorkGroups<R extends { id: string; status: string; reading?: { phase: string } }>(rows: readonly R[], mine: readonly { ref: string; tasks?: readonly string[] }[]): Record<string, R[]> {
+  const owed = new Set(owedWork(mine).map(item => item.ref));
+  const groups: Record<string, R[]> = { running: [], you: [], others: [], done: [] };
+  for (const row of rows) groups[nextGroupOf(nextStateOf(row).key, owed.has(row.id))]!.push(row);
+  return groups;
 }
 
 /** Which section of the inbox an attention item sits in. */
@@ -82,7 +95,7 @@ function nextLaterTimes(now: Date): { key: string; at: string }[] {
   return [...(now.getHours() < 17 ? [{ key: "tonight", at: at(0, 18) }] : []), { key: "tomorrow", at: at(1, 9) }, { key: "monday", at: at(toMonday === 1 ? 8 : toMonday, 9) }];
 }
 
-export const nextLogic = { nextStateOf, nextGroupOf, nextInboxGroupOf, nextProgressOf, nextAgo, nextNeedOf, nextLaterTimes };
+export const nextLogic = { nextStateOf, nextGroupOf, nextWorkGroups, nextInboxGroupOf, nextProgressOf, nextAgo, nextNeedOf, nextLaterTimes };
 
 /** The same functions, as page source. */
-export const NEXT_LOGIC_JS = [nextStateOf, nextGroupOf, nextInboxGroupOf, nextProgressOf, nextAgo, nextNeedOf, nextLaterTimes].map(fn => fn.toString()).join("\n");
+export const NEXT_LOGIC_JS = [owedWork, nextStateOf, nextGroupOf, nextWorkGroups, nextInboxGroupOf, nextProgressOf, nextAgo, nextNeedOf, nextLaterTimes].map(fn => fn.toString()).join("\n");

@@ -88,6 +88,13 @@ function renderMember() {
   if (member.creating && member.way === "") { inner.appendChild(newAgentChoices()); return; }
   if (member.creating) inner.appendChild(newAgentBack());
   if (member.creating && member.way !== "blank") { inner.appendChild(member.way === "import" ? importBlock() : templateList()); return; }
+  if (!member.creating && typeof renderAgentDrawerHeader === "function") {
+    var approvals = typeof agentDrawerApprovals === "function" ? agentDrawerApprovals(agent.id) : [];
+    renderAgentDrawerHeader(inner, agent, approvals.length);
+    if (agentDrawer.tab === "identity") { renderAgentDrawerIdentity(inner, agent); return; }
+    if (agentDrawer.tab === "activity") { renderAgentDrawerActivity(inner, agent); return; }
+    if (agentDrawer.tab === "approvals") { renderAgentDrawerApprovals(inner, agent); return; }
+  }
   var form = el("div", "setting"), name = field(t("ui.next.member.name"), agent.name), title = field(t("ui.next.member.role"), agent.title), persona = field(t("ui.next.member.persona"), agent.description, true);
   var tools = toolChoices(agent, member.creating), save = el("button", "act-primary", t(member.creating ? "ui.next.member.create" : "ui.next.settings.save"));
   agentConfigFor(member.creating ? "" : member.id);
@@ -154,18 +161,27 @@ function loadPauses() {
 function openMember(agentId) {
   if (!canDriveAgents()) return;
   member.id = agentId || ""; member.creating = !agentId; member.open = ""; shelf.made = null;
+  if (typeof agentDrawer !== "undefined" && agentId) agentDrawer.tab = "identity";
   member.way = shelf.shared ? "import" : ""; // a shared link arrives at Import, already read
   member.boxId = ""; // the person's own sandbox, not the open agent's (memberTarget, INV-2420)
   $("member").hidden = false; $("scrim").hidden = false;
+  if (typeof syncSideCollapseForContext === "function") syncSideCollapseForContext();
   renderMember();
 }
-function closeMember() { $("member").hidden = true; if ($("panel").hidden) $("scrim").hidden = true; }
+function closeMember() {
+  $("member").hidden = true;
+  if ($("panel").hidden) $("scrim").hidden = true;
+  if (typeof syncSideCollapseForContext === "function") syncSideCollapseForContext();
+}
 
 function memberStart() {
   $("member-close").addEventListener("click", closeMember);
   $("scrim").addEventListener("click", closeMember);
   $("agent-new").addEventListener("click", function () { openMember(""); });
   $("view-title").addEventListener("click", function () { if (next.view === "chat" && chat.agentId) openMember(chat.agentId); });
+  var avatar = $("chat-agent-avatar");
+  if (avatar) avatar.addEventListener("click", function () { if (next.view === "chat" && chat.agentId) openMember(chat.agentId); });
+  document.addEventListener("keydown", function (event) { if (event.key === "Escape" && !$("member").hidden) closeMember(); });
   loadPauses();
 }
 `;
