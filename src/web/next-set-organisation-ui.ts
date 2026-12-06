@@ -277,5 +277,6 @@ function renderOrganisationPane(view) {
   var data = doors.data, connected = organisationApps(data).some(function (record) { return appConnected(data, record); });
   [organisationAppBlock(data, connected), organisationAddressBlock(data), organisationActivateBlock()].forEach(function (block) { view.appendChild(block); });
   if (typeof renderOrgConnectorsAdminBlock === "function") renderOrgConnectorsAdminBlock(view);
+  if (typeof renderOrgCatalogAdminBlock === "function") renderOrgCatalogAdminBlock(view);
 }
 `;

@@ -206,6 +206,7 @@ function renderSkillsPane(view) {
     sec.appendChild(el("p", "why", t("ui.next.skills.empty")));
   }
   view.appendChild(sec);
+  if (typeof renderSharedCatalogBlock === "function") renderSharedCatalogBlock(view, "skill");
 
   if (admin && typeof orgSkillsBlock === "function") {
     var adv = el("details", "fold");

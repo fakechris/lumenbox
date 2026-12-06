@@ -438,6 +438,12 @@ export const SERVER_ERRORS = {
   // ── organisation topology (INV-2782) ─────────────────────────────────────────────────────────
   "err.topology-denied": ["你没有权限查看组织拓扑。", "Permission denied."],
   "err.topology-machine-not-found": ["未找到指定的计算机器。", "Compute machine not found."],
+  // ── organisation dual-track shared catalog (INV-2783) ────────────────────────────────────────
+  "err.org-catalog-denied": ["你没有权限访问或操作组织共享库。", "Permission denied."],
+  "err.org-catalog-name-required": ["请填写要分享的 MCP 或技能名称。", "Name is required."],
+  "err.org-catalog-volatile-path": ["检测到非持久化临时路径（如 /tmp），请改用 $LUMENBOX_TOOLS 或工作卷路径后再分享。", "Detected non-persistent temporary path (such as /tmp). Move tools under $LUMENBOX_TOOLS or the work volume before sharing."],
+  "err.org-catalog-review-invalid": ["审核动作必须是 approve_shared、approve_required 或 reject。", "Review action must be approve_shared, approve_required, or reject."],
+  "err.org-catalog-not-found": ["未找到指定的共享库条目。", "Shared catalog item not found."],
 } as const satisfies Record<string, readonly [zh: string, en: string]>;
 
 /** A refusal's stable name: the key without `err.`. */

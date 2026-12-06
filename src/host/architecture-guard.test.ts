@@ -554,6 +554,13 @@ const ADMIN_ROUTES: Record<string, AdminRouteRecord> = {
   "POST /api/org-connectors/unbind": { not: "a member removes their own personal binding on an org connector" },
   // Organisation 3-pivot topology (INV-2782)
   "POST /api/org-topology/machine-impact": { not: "previews affected sandboxes and members before a machine maintenance or upgrade" },
+  // Organisation dual-track shared catalog (INV-2783)
+  "POST /api/org-catalog/review": { acts: ["org-catalog.review"] },
+  "POST /api/org-catalog/policy": { acts: ["org-catalog.policy"] },
+  "POST /api/org-catalog/remove": { acts: ["org-catalog.remove"] },
+  "POST /api/org-catalog/preview": { not: "dry-run secret sanitization and persistence check without changing state" },
+  "POST /api/org-catalog/submit": { not: "a member submits a sanitized MCP or skill to the organisation shared catalog" },
+  "POST /api/org-catalog/toggle": { not: "a member enables or disables a shared catalog item for their own sandbox" },
 };
 
 /** The text of the parenthesised arguments that open at `at`, counting parentheses outside strings and comments. */
