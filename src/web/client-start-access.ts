@@ -15,14 +15,14 @@ import { type RoutineSwitchDeps, switchRoutine } from "./routine-switch.ts";
 import { shelfLists } from "./template-intake.ts";
 
 export function clientStartAccess(
-  orchestrator: { boxClient(): BoxClient | undefined; scheduler: Pick<Scheduler, "resume">; skills: Pick<SkillCache, "refresh">; skillsFor(boxId: string): Pick<SkillCache, "refresh">; bundles: Pick<BundleStore, "forBox"> },
-  registry: Pick<AgentRegistry, "defaultBox" | "boxOf" | "get" | "box">,
+  orchestrator: { boxClientById(boxId: string): BoxClient | undefined; scheduler: Pick<Scheduler, "resume">; skillsFor(boxId: string): Pick<SkillCache, "refresh">; bundles: Pick<BundleStore, "forBox"> },
+  registry: Pick<AgentRegistry, "boxById" | "defaultBox" | "boxOf" | "get" | "box">,
 ): { routineSwitch: RoutineSwitchDeps; start: StartAccess } {
   const routineSwitch: RoutineSwitchDeps = {
-    box: () => orchestrator.boxClient(), // the installation's own box
-    dir: () => skillsDir(registry.defaultBox()),
+    box: boxId => orchestrator.boxClientById(boxId), // the box the routine lives in (INV-2754)
+    dir: boxId => { const box = boxId === registry.box.id ? registry.defaultBox() : registry.boxById(boxId); if (box === undefined) throw new Error(`no box ${boxId}`); return skillsDir(box); },
     resume: (slug, by) => orchestrator.scheduler.resume(slug, by),
-    refresh: () => orchestrator.skills.refresh(true),
+    refresh: boxId => orchestrator.skillsFor(boxId).refresh(true),
   };
   return {
     routineSwitch,
@@ -33,8 +33,7 @@ export function clientStartAccess(
         const box = registry.boxOf(agentId);
         return visibleTo(narrowSkills((await orchestrator.skillsFor(box.id).refresh()).skills, orchestrator.bundles.forBox(box)), registry.get(agentId).profile.name);
       },
-      switchRoutine: (slug, change, by) => switchRoutine(routineSwitch, slug, change, by),
-      ownBoxId: () => registry.box.id,
+      switchRoutine: (routine, change, by) => switchRoutine(routineSwitch, routine, change, by),
     },
   };
 }

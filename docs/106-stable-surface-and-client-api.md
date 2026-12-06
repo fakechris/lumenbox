@@ -757,8 +757,9 @@ the routine half in `client-api/ledgers.ts`; the page's side in `web/client-star
 - **`GET /routines` and `PATCH /routines/{id}`** read and switch what the Automations page does, with the
   visibility `GET /routines/{id}/runs` already had (one function, `routineSeen`): a routine in a box the
   person may not enter, or that wakes an agent they may not read, is 404. `PATCH` takes `enabled` only and
-  goes through the page's own Pause and Turn on (`switchRoutine`, `POST /api/schedules/pause|resume`), on a
-  routine of the installation's own box, a driver's (`work:decide`); turning on one with an unfilled
+  goes through the page's own Pause and Turn on (`switchRoutine`, `POST /api/schedules/pause|resume`), in the
+  box the routine lives in, a driver's (`work:decide`); an id two routines the person sees share (two boxes
+  may each have one of a slug) is 404 rather than a guess (INV-2754); turning on one with an unfilled
   placeholder is `409 skill-placeholders`. How often a routine runs is its file's; no host setting is a
   routine's do-not-disturb, so neither is offered.
 

@@ -275,7 +275,7 @@ import { providerRests, quotaStatusLine } from "../host/provider-rest.ts";
 import { providerRestRoute, restNotice } from "./provider-rest-routes.ts";
 import { fallbackRoute } from "./provider-fallback-routes.ts";
 import { routineRunsRoute, runLookup } from "./routine-runs-routes.ts"; import { eventLedgerRoute, ledgerAccess } from "./event-ledger-routes.ts";
-import { clientStartAccess } from "./client-start-access.ts"; import { switchRoutine } from "./routine-switch.ts";
+import { clientStartAccess } from "./client-start-access.ts"; import { switchFromPage } from "./routine-switch.ts";
 import { deliverableRoute } from "./deliverable-routes.ts";
 import { taskGateRoute } from "./task-gate-routes.ts";
 import { isForkChild } from "../host/pending-work.ts";
@@ -398,6 +398,7 @@ import { readTemplateAt } from "../host/template-directory.ts";
 import { SKILL_FILENAME, authoringHints, parseSkillFile, slugify } from "../host/skills.ts";
 import { type BoxPlace, skillsDir, workDir } from "../host/box-paths.ts";
 import { orgSkillRoute, startOrgSkills } from "./org-skill-routes.ts";
+import { startHandOverClear } from "../host/hand-over-clear.ts";
 import { catchUpFloor } from "../channels/ingress.ts";
 import { REPLAY_MAX_AGE_MS } from "../channels/feishu.ts";
 import { ActivityLog } from "./activity.ts";
@@ -2436,6 +2437,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
   // The organisation's skill library, placed in every box (INV-2222, docs/109 §6); nothing on a personal installation.
   const orgSkills = startOrgSkills({ home: agentboxHome(), host: orchestrator, mode: () => boxRegistrationModeAt(principalsPath(), options.desktop === true), held: () => vault.heldValues(), log,
     nameOf: id => principals.byId(id)?.name ?? id, box: id => registry.boxById(id), resolve: id => principals.resolve(id).id, isAdmin: id => principals.roleOf(id) === "admin", mayEnter: mayEnterBox });
+  startHandOverClear(orchestrator, personalBoxes, { record: adminRecord, checked: orgSkills.check, log }); // a box handed over loses its previous holder's sign-ins before its next turn (INV-2753)
   if (!kubernetes) void boxUpdate.check();
   // The box's image against the one this app expects (INV-1538, docs/12 §6). Checked every ten minutes; admins are told once per
   // image, in their chats and on the attention page; the update itself is Settings → Boxes → Apply update, or "upgrade" in reply —
@@ -6388,14 +6390,11 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
         // A paused routine is one frontmatter line; turning it on or off is that line (routine-switch.ts, one path with /api/v1).
         if (route === "POST /api/schedules/resume" || route === "POST /api/schedules/pause" || route === "POST /api/schedules/mode") {
           if (refused()) return;
-          const body = await readJson(req);
-          const slug = String(body.slug ?? "").trim(), mode = route.endsWith("/mode") ? String(body.mode ?? "") : undefined;
-          if (mode !== undefined && !["off", "observe", "auto"].includes(mode)) { send(res, 400, apiError("routine-mode")); return; }
-          const change = mode !== undefined ? { mode: mode as "off" | "observe" | "auto" } : { paused: !route.endsWith("/resume") };
-          const switched = await switchRoutine(routineSwitch, slug, change, caller.userId === undefined ? "the operator" : principals.resolve(caller.userId).name ?? caller.userId);
+          const body = await readJson(req), seen = (await orchestrator.scheduler.status({ includeListeners: true })).filter(entry => mayReadBox(entry.boxId ?? registry.box.id)); // the page's list (INV-2754)
+          const switched = await switchFromPage(routineSwitch, route, body, seen, registry.box.id, caller.userId === undefined ? "the operator" : principals.resolve(caller.userId).name ?? caller.userId);
           if (!switched.ok) { send(res, switched.status, apiError(switched.code, switched.vars)); return; }
-          log(`${mode !== undefined ? `mode ${mode} for` : switched.paused === false ? "resumed" : "paused"} ${slug}${caller.userId === undefined ? "" : ` for ${caller.userId}`}`);
-          send(res, 200, { ok: true, paused: switched.paused, ...(mode !== undefined ? { mode } : {}) });
+          log(`${switched.mode !== undefined ? `mode ${switched.mode} for` : switched.paused === false ? "resumed" : "paused"} ${String(body.slug)} in ${switched.boxId}${caller.userId === undefined ? "" : ` for ${caller.userId}`}`);
+          send(res, 200, { ok: true, paused: switched.paused, ...(switched.mode !== undefined ? { mode: switched.mode } : {}) });
           return;
         }
 

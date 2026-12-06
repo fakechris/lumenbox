@@ -5,6 +5,7 @@ import { DatabaseSync } from "node:sqlite";
 import type { BoxEntry } from "../box/boxes.ts";
 import { DOCKER_WORK } from "./box-paths.ts";
 import { personalBoxesOf } from "./box-quota.ts";
+import type { ClearedPlace, PendingClear } from "./hand-over-clear.ts";
 
 type Status = "provisioning" | "ready" | "failed" | "deleting" | "detached" | "deleted";
 export function personalBoxUsesQuota(status: Status | "interrupted"): boolean {
@@ -33,8 +34,11 @@ export interface PersonalBoxRecord {
   stateChangedAt?: string;
   /** An Admin asked to hand this box to somebody else while its owner can still sign in: the owner agrees or declines (INV-2298). */
   transferAsked?: TransferAsk;
-  /** Whose box this was before a hand-over: their sign-ins may still be in it (INV-2298). */
-  handedFrom?: { owner: string; name: string; at: string };
+  /**
+   * Whose box this was before a hand-over (INV-2298), and their sign-ins in it (INV-2753, `hand-over-clear.ts`): `pending`
+   * until the host cleared them, then what each place held. Absent on a hand-over made before the host cleared any.
+   */
+  handedFrom?: { owner: string; name: string; at: string; clear?: "pending" | ClearedPlace[] };
 }
 export interface TransferAsk { to: string; toName: string; by: string; at: string; reason?: string }
 /** What a driver found of a ready box after a server restart (INV-1692). */
@@ -94,6 +98,8 @@ export class PersonalBoxes {
   private readonly path: string;
   private readonly locks = new Map<string, DatabaseSync>();
   private readonly active = new Map<string, Promise<PersonalBoxRecord>>();
+  /** Called after a box changed hands: the host clears the previous holder's sign-ins (set by `attachHandOverClear`'s caller). */
+  handedOver: (id: string) => void = () => {};
   constructor(private readonly options: Options) {
     mkdirSync(options.home, { recursive: true, mode: 0o700 });
     this.path = join(options.home, "personal-boxes.sqlite");
@@ -512,7 +518,20 @@ export class PersonalBoxes {
       if (this.options.entries().some(entry => entry.id === id)) this.options.attach({ ...this.entry(row), members: [owner] });
       const { transferAsked: _asked, ...rest } = row;
       this.save(db, { ...rest, owner, ownerName, retained: false, request: `transfer-${randomUUID()}`,
-        ...(row.owner !== owner ? { handedFrom: { owner: row.owner, name: row.ownerName ?? row.owner, at: new Date().toISOString() } } : {}) });
+        ...(row.owner !== owner ? { handedFrom: { owner: row.owner, name: row.ownerName ?? row.owner, at: new Date().toISOString(), clear: "pending" as const } } : {}) });
+    });
+    this.handedOver(id);
+  }
+  /** A hand-over whose previous holder's sign-ins are still in the box (INV-2753). */
+  signInsToClear(id: string): PendingClear | undefined {
+    const row = this.read(db => this.records(db).find(record => record.id === id && record.status !== "deleted"));
+    return row?.handedFrom?.clear === "pending" ? { from: row.handedFrom.owner, to: row.owner, at: row.handedFrom.at } : undefined;
+  }
+  /** The clear of the hand-over made `at` is done; a later hand-over made meanwhile still waits for its own. */
+  signInsCleared(id: string, held: ClearedPlace[], at: string): void {
+    this.transaction(db => {
+      const row = this.records(db).find(record => record.id === id);
+      if (row?.handedFrom?.clear === "pending" && row.handedFrom.at === at) this.save(db, { ...row, handedFrom: { ...row.handedFrom, clear: held } });
     });
   }
   /** Records an Admin's request to hand the box over; replaces an earlier one. Nothing changes hands until the owner agrees. */

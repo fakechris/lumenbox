@@ -170,7 +170,7 @@ function renderAuto(view) {
     if (modeChip) row.appendChild(modeChip);
     row.appendChild(el("span", routine.paused ? "chip" : "chip-run", t(routine.paused ? "ui.next.auto.paused" : "ui.next.auto.on")));
     toggle.addEventListener("click", function () {
-      postJson(routine.paused ? "/api/schedules/resume" : "/api/schedules/pause", { slug: routine.slug }).then(function () {
+      postJson(routine.paused ? "/api/schedules/resume" : "/api/schedules/pause", { slug: routine.slug, boxId: routine.boxId }).then(function () {
         if (routine === created) auto.createdSlug = "";
         reloadAuto();
       }, failed);

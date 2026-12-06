@@ -5224,16 +5224,16 @@ function automationRow(s, rows) {
   var holdWhy = s.hold && s.hold.code === "idle_owner" ? "{{ui.app.paused-idle}}" : esc(s.hold ? s.hold.reason : ""), pausedTag = s.paused
     ? '<span style="color:var(--warn);font-size:10.5px;border:1px solid var(--border);border-radius:5px;padding:0 5px"' + (s.hold ? ' title="' + holdWhy + '">{{ui.app.paused-by}} ' + esc(s.hold.by) : ">{{ui.app.paused-2}}") + "</span>"
     : "";
-  var toggle = s.paused ? '<button class="btn ghost sm" data-resume="' + esc(s.slug) + '">{{ui.app.turn-on}}</button>'
-    : '<button class="btn ghost sm" data-pause="' + esc(s.slug) + '">{{ui.app.pause}}</button>';
+  // The box it lives in goes with each press: two boxes may each have a routine of this slug (INV-2754).
+  var press = '<button class="btn ghost sm" data-box="' + esc(s.boxId || "") + '" ';
+  var toggle = press + (s.paused ? 'data-resume="' + esc(s.slug) + '">{{ui.app.turn-on}}' : 'data-pause="' + esc(s.slug) + '">{{ui.app.pause}}') + "</button>";
   // How it may act (INV-1458); a file that says nothing is auto, marked so.
   var mode = s.mode || "auto";
   var modeTag = mode === "auto" && !s.modeDefaulted ? "" :
     '<span style="color:' + (mode === "observe" ? "var(--accent-2)" : mode === "off" ? "var(--warn)" : "var(--muted)") + ';font-size:10.5px;border:1px solid var(--border);border-radius:5px;padding:0 5px">' +
       (s.modeDefaulted ? "{{ui.app.auto-no-mode-set}}" : mode) + "</span>";
-  var modeSwitch = mode === "auto"
-    ? '<button class="btn ghost sm" data-mode="observe" data-mode-slug="' + esc(s.slug) + '" title="{{ui.app.record-what-it-would-run}}">{{ui.app.observe}}</button>'
-    : '<button class="btn ghost sm" data-mode="auto" data-mode-slug="' + esc(s.slug) + '" title="{{ui.app.let-it-run}}">{{ui.app.let-it-run}}</button>';
+  var modeSwitch = press + 'data-mode-slug="' + esc(s.slug) + (mode === "auto"
+    ? '" data-mode="observe" title="{{ui.app.record-what-it-would-run}}">{{ui.app.observe}}' : '" data-mode="auto" title="{{ui.app.let-it-run}}">{{ui.app.let-it-run}}') + "</button>";
   var observed = (s.observed || []).length
     ? '<div class="dim" style="font-size:11px;margin-top:3px">{{ui.app.would-have-run}} ' + s.observed.length + ' {{ui.app.time}}' + (s.observed.length === 1 ? "" : "{{ui.plural.s}}") + ' {{ui.app.last}} ' + esc(new Date(s.observed[0].at).toLocaleString()) + ': ' + esc(s.observed[0].would) + "</div>"
     : "";
@@ -5381,7 +5381,7 @@ document.getElementById("autolist").addEventListener("click", function (e) {
   if (modeSlug) {
     e.preventDefault();
     e.target.disabled = true;
-    fetch("/api/schedules/mode", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ slug: modeSlug, mode: get("data-mode") }) })
+    fetch("/api/schedules/mode", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ slug: modeSlug, boxId: get("data-box"), mode: get("data-mode") }) })
       .then(function (r) { return r.json(); })
       .then(function (data) { if (data.error) alert(data.error); setTimeout(refreshAutomations, 400); })
       .catch(function () { setTimeout(refreshAutomations, 400); });
@@ -5394,7 +5394,7 @@ document.getElementById("autolist").addEventListener("click", function (e) {
     fetch(get("data-resume") ? "/api/schedules/resume" : "/api/schedules/pause", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ slug: toggleSlug }),
+      body: JSON.stringify({ slug: toggleSlug, boxId: get("data-box") }),
     })
       .then(function (r) { return r.json(); })
       .then(function (data) {

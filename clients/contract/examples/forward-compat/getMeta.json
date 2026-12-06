@@ -3,7 +3,7 @@
   "server": "0.4.22",
   "build": {
     "version": "0.4.22",
-    "commit": "634387f1",
+    "commit": "bc679d72",
     "fieldAddedLater": {
       "note": "A field this version of the document does not have."
     }

@@ -1,7 +1,7 @@
 {
   "status": "authenticated",
   "tokens": {
-    "deviceId": "dev_089efe5cce520e2e",
+    "deviceId": "dev_b9244f4a468c5bbb",
     "tokenType": "Bearer",
     "accessToken": "lbxd_adf4d5a922251ff822b6d4708f7a4e0e14df3e9d60cc233ea5d02b1c5eedf1b0",
     "expiresInSeconds": 900,
@@ -25,7 +25,7 @@
     "name": "Dee",
     "role": "driver",
     "credential": {
-      "id": "dev_089efe5cce520e2e",
+      "id": "dev_b9244f4a468c5bbb",
       "kind": "device",
       "label": "Dee's tablet",
       "scopes": [
