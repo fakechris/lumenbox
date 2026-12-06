@@ -118,7 +118,7 @@ test("the desktop page bridges text clipboard shortcuts and exposes touch contro
     handlers.set(name, handler);
   };
   const handlers = new Map<string, Handler>(), copied: string[] = [];
-  const writes: unknown[] = [], timers: (() => void)[] = [];
+  const writes: unknown[] = [], timers: (() => void)[] = [], intervals: (() => void)[] = [];
   let held = "already in the box", focused = true, terminal = false;
   let reads = 0, gestureWrites = 0, rejectGesture = false;
   class ClipboardItem {
@@ -133,7 +133,7 @@ test("the desktop page bridges text clipboard shortcuts and exposes touch contro
     return item!.data["text/plain"]!.then(async blob => { copied.push(await blob.text()); });
   } } };
   const body = el("body"), status = () => body.children[0]!;
-  const document = { addEventListener: assertCapture, body, hasFocus: () => focused, createElement: (tag: string) => Object.assign(el(tag), { style: { cssText: "" }, onclick: () => {} }) };
+  const document = { addEventListener: assertCapture, body, hasFocus: () => focused, visibilityState: "visible", createElement: (tag: string) => Object.assign(el(tag), { style: { cssText: "" }, onclick: () => {} }) };
   const window = { addEventListener: assertCapture, parent: { navigator: { clipboard: {
     async writeText(text: string) { copied.push(text); },
   } } } };
@@ -141,6 +141,7 @@ test("the desktop page bridges text clipboard shortcuts and exposes touch contro
     window, document, navigator, ClipboardItem, Blob, location: { pathname: "/desktop/b/another/3/vnc.html" },
     matchMedia: (query: string) => ({ matches: query === "(pointer: coarse)" }),
     setTimeout: (fn: () => void, delay: number) => { assert.ok(delay > 0); return timers.push(fn); }, clearTimeout() {},
+    setInterval: (fn: () => void) => { intervals.push(fn); return intervals.length; }, clearInterval() {},
     fetch: async (path: string, req: { method: string; body: string }) => {
       assert.equal(path, "/desktop/b/another/3/clipboard");
       assert.equal(req.method, "POST");
@@ -289,6 +290,16 @@ test("the desktop page bridges text clipboard shortcuts and exposes touch contro
   await idle();
   assert.equal(status().hidden, false);
   assert.match(status().textContent, /无法粘贴/);
+
+  // A copy in the box reaches the host with no gesture: the page watches the sandbox clipboard.
+  held = "copied in the box";
+  intervals.forEach(fn => { fn(); });
+  await idle();
+  assert.equal(copied.at(-1), held, "a clipboard change in the sandbox is copied to the host without a gesture");
+  const beforeWatch = copied.length;
+  intervals.forEach(fn => { fn(); });
+  await idle();
+  assert.equal(copied.length, beforeWatch, "an unchanged sandbox clipboard is not copied again");
 });
 
 test("the panel's Files tab reads the open agent's sandbox and says what it is, empty, or refused (INV-2493)", async () => {

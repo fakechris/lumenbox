@@ -166,6 +166,44 @@ export function withDesktopClipboard(html: string, locale: Locale): string {
       blurClipboard = navigator.clipboard;
       try { if (window.parent !== window) blurClipboard = window.parent.navigator.clipboard; } catch (error) {}
     });
+    var offered, offerBar;
+    function offerToCopy(text) {
+      offered = text;
+      if (!offerBar) {
+        offerBar = document.createElement("div");
+        offerBar.setAttribute("role", "status");
+        offerBar.style.cssText = "position:fixed;bottom:10px;left:10px;z-index:1000;padding:8px;border-radius:6px;background:#222;color:white;font:14px sans-serif";
+        var control = document.createElement("button");
+        control.type = "button"; control.textContent = words.copy;
+        control.style.cssText = "margin-left:8px;padding:4px 10px";
+        control.onclick = function () {
+          var text = offered;
+          if (!text || !navigator.clipboard) return;
+          navigator.clipboard.writeText(text).then(function () {
+            last = text; offered = undefined; offerBar.hidden = true;
+          }, failed);
+        };
+        offerBar.appendChild(control);
+        document.body.appendChild(offerBar);
+      }
+      offerBar.hidden = false;
+    }
+    // What the box copies reaches this machine without a gesture: the page watches the sandbox
+    // clipboard and writes the host one. Where the browser refuses (Safari, an unfocused page),
+    // the button is the one gesture it insists on.
+    function toHost(text) {
+      if (!text || text === last || text === offered) return;
+      if (!navigator.clipboard || !navigator.clipboard.writeText) { offerToCopy(text); return; }
+      navigator.clipboard.writeText(text).then(function () {
+        last = text; offered = undefined; if (offerBar) offerBar.hidden = true;
+      }, function () { offerToCopy(text); });
+    }
+    function watchBox() {
+      if (document.visibilityState !== "visible") return;
+      request({}).then(function (got) { toHost(got.text); }, function () {});
+    }
+    setInterval(watchBox, 1500);
+    document.addEventListener("visibilitychange", function () { if (document.visibilityState === "visible") watchBox(); }, true);
     if (matchMedia("(pointer: coarse)").matches && navigator.clipboard) {
       var panel = document.createElement("div");
       panel.style.cssText = "position:fixed;right:10px;bottom:10px;z-index:1000;display:flex;gap:6px;opacity:.85";
