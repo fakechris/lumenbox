@@ -546,6 +546,12 @@ const ADMIN_ROUTES: Record<string, AdminRouteRecord> = {
   "POST /api/permissions/default": { acts: ["permissions.default"] },
   "POST /api/permissions/reset": { acts: ["permissions.reset"] },
   "POST /api/permissions/clear-browser": { acts: ["permissions.clear-browser"] },
+  // Organisation unified connectors (INV-2781)
+  "POST /api/org-connectors/save": { acts: ["org-connector.save"] },
+  "POST /api/org-connectors/remove": { acts: ["org-connector.remove"] },
+  "POST /api/org-connectors/handover-clear": { acts: ["org-connector.handover-clear"] },
+  "POST /api/org-connectors/bind": { not: "a member binds their own personal credential on an org connector" },
+  "POST /api/org-connectors/unbind": { not: "a member removes their own personal binding on an org connector" },
 };
 
 /** The text of the parenthesised arguments that open at `at`, counting parentheses outside strings and comments. */
