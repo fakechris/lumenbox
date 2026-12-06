@@ -67,8 +67,9 @@ select:disabled {
   cursor: not-allowed;
 }
 
-/* Unified single-line text inputs: exact height parity with select and .act buttons. */
-input:not([type="checkbox"]):not([type="radio"]):not([type="file"]):not([type="hidden"]) {
+/* Unified single-line text inputs: exact height parity with select and .act buttons.
+ * Wrapped in :where() so compact controls (.teams input, .desk input) and disabled state override cleanly. */
+:where(input:not([type="checkbox"]):not([type="radio"]):not([type="file"]):not([type="hidden"])) {
   box-sizing: border-box;
   height: var(--ctrl-md);
   padding: 0 var(--ctrl-px);
@@ -80,18 +81,26 @@ input:not([type="checkbox"]):not([type="radio"]):not([type="file"]):not([type="h
   font-size: 13.5px;
   line-height: 1.2;
 }
+input:not([type="checkbox"]):not([type="radio"]):not([type="file"]):not([type="hidden"]):disabled,
+textarea:disabled {
+  opacity: .55;
+  color: var(--muted);
+  background: var(--surface);
+  border-color: var(--border);
+  cursor: not-allowed;
+}
 .setting select,
 #panel-inner .fold-body select {
   height: var(--ctrl-md);
   padding: 0 var(--ctrl-select-pr) 0 var(--ctrl-px);
   background: var(--bg) var(--ctrl-chevron) no-repeat right 9px center;
 }
-.setting input:not([type="checkbox"]):not([type="radio"]):not([type="file"]):not([type="hidden"]),
+:where(.setting input:not([type="checkbox"]):not([type="radio"]):not([type="file"]):not([type="hidden"]),
 .setting label input:not([type]),
 .row .under input,
 .find input,
 .card-need input,
-#panel-inner .fold-body input {
+#panel-inner .fold-body input) {
   height: var(--ctrl-md);
   padding: 0 var(--ctrl-px);
   border-radius: var(--radius-md);

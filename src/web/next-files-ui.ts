@@ -90,9 +90,10 @@ function renderFiles(view) {
       var type = workFileType(entry);
       return type === "directory" || type === "file";
     });
+    var atRoot = !folder || !workFiles.root || folder.replace(/\\/+$/, "") === workFiles.root.replace(/\\/+$/, "");
     var primary = [], systemEntries = [];
     entries.forEach(function (entry) {
-      if (isSystemWorkspaceEntry(entry)) systemEntries.push(entry);
+      if (atRoot && isSystemWorkspaceEntry(entry)) systemEntries.push(entry);
       else primary.push(entry);
     });
     if (!primary.length && !systemEntries.length) list.appendChild(el("p", "why", t("ui.next.screen.empty")));
