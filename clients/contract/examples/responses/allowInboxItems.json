@@ -1,0 +1,15 @@
+{
+  "results": [
+    {
+      "id": "approval:ap-self",
+      "outcome": "refused",
+      "refusal": "not-found"
+    },
+    {
+      "id": "approval:ap-reach",
+      "outcome": "refused",
+      "refusal": "step-up-required"
+    }
+  ],
+  "at": "2026-11-28T10:00:00Z"
+}

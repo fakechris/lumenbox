@@ -1,6 +1,6 @@
 {
   "at": "2026-11-28T10:00:00Z",
-  "seq": 11,
+  "seq": 17,
   "kind": "test",
   "outcome": "sent",
   "reason": "已交给推送网关。"

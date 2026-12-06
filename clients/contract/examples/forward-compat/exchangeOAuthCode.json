@@ -1,12 +1,12 @@
 {
   "status": "added-later",
   "tokens": {
-    "deviceId": "dev_2d65c8f432d48e51",
+    "deviceId": "dev_65046be59587dbc7",
     "tokenType": "added-later",
-    "accessToken": "lbxd_65046be59587dbc77bd7efed22f0e429d2bbf9ee8e399cdda16e657ccbda8429",
+    "accessToken": "lbxd_ebceedcb4ee8c3763dfde7a97a01151c2a3aa2a56413fec470de77d0495b3475",
     "expiresInSeconds": 900,
     "accessTokenExpiresAt": "2026-11-28T10:15:00Z",
-    "refreshToken": "lbxr_ebceedcb4ee8c3763dfde7a97a01151c2a3aa2a56413fec470de77d0495b3475",
+    "refreshToken": "lbxr_24de664ca80bbe523fcbe8a0e70a63bf47d02107cb4a7d0b10bfa05998ccdd15",
     "refreshTokenExpiresAt": "2026-12-28T10:00:00Z",
     "scopes": [
       "added-later",
@@ -28,7 +28,7 @@
     "name": "Dee",
     "role": "added-later",
     "credential": {
-      "id": "dev_2d65c8f432d48e51",
+      "id": "dev_65046be59587dbc7",
       "kind": "added-later",
       "label": "Dee's phone",
       "scopes": [

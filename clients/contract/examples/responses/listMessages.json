@@ -1,8 +1,8 @@
 {
   "items": [
     {
-      "id": "m_E7QMzmQ3r6xZSL8I3I_80Z",
-      "conversationId": "c_Lr4Z6IGMJEYcxVH6rXKXhYs2b7sVk4IOy2X--nOBR0nW2P-yMQFoYR2",
+      "id": "m_RP_VYb--etZ89k-7nGMljC",
+      "conversationId": "c_VCqSJep_lJevgYJGkuJu2Rbj2V1DnCkVbFMyci840rgdSsfYzhDH5yq",
       "kind": "steps",
       "at": "2026-11-28T10:00:00Z",
       "steps": [
@@ -10,8 +10,8 @@
       ]
     },
     {
-      "id": "m_jfGDMwdrMRQBnKk3Nrb5y3",
-      "conversationId": "c_Lr4Z6IGMJEYcxVH6rXKXhYs2b7sVk4IOy2X--nOBR0nW2P-yMQFoYR2",
+      "id": "m_bXzH7yBSczOWcXoiqVnozV",
+      "conversationId": "c_VCqSJep_lJevgYJGkuJu2Rbj2V1DnCkVbFMyci840rgdSsfYzhDH5yq",
       "kind": "agent",
       "at": "2026-11-28T10:00:00Z",
       "text": "The plan, and my notes from the call.",
@@ -21,14 +21,14 @@
       ],
       "attachments": [
         {
-          "id": "at_96Bu5jCvYdzDWTIp1K441tuSsIm5cz-EzRpXX_E5Q9X9LB-k78Y937_XeUaAygybDtLzUBaOr9rhI4IsWRGAnKCrow_PcYoV6BVDR08jzjhRgu_DuklHSj-HoLkewT4l_iBBj-j9rJttAj3uVYKv_wb7jEKO7ogjwQxlCm11orvJk9",
+          "id": "at_t057uEPFjd-C5lMrO4BS5lD7D85CjwsDZacUHL3Jh02JfE2Wc76sEoHJrRXA1fwXeYQU7FF-PmQaAZjOvd49Cq3d1c1ac1rn4Nr11p8nfo1oCicu2DjBFZGjNBdM6qTRx6dJGT-QFsxl3VqN2AlulUjdrxI8UvGR20QVzxrXbZm3lO",
           "name": "plan.md",
           "mimeType": "text/plain; charset=utf-8",
           "sizeBytes": 23,
           "deliverableId": "dl_dDEKZDE"
         },
         {
-          "id": "at_bCyD1xRKq1nfT1cXUBMLUGbBxxLTMNMNnqd4ivHqZYnCCyJpmDT6T9fH8g2FBW1vetuQDe-f0o9ydBbkdIpOlflYdya-s2vJ6ADZFRzHEH_tyB3PP--iM4nJwxkoCQSRd6Gh3vQ1DyGWGngyGyy3t5U-2Hgwy2Z-qD1AWSirmNSwe8c5",
+          "id": "at_Lr4Z6IGMJEYcxVH6rXKXhYs2b7sVk4IOy2X--nOBR0nW2P-yMQFoYR2kjQjAuw0IWvpw-b_z2BYzX_szSaJtAcHb_s4lbB6dM2yiK5auPYQjqJcCv0oSVRXZKy77k7jm1neIb0aPYe6wclKGvcnoE5i8hzkVd8I0ZbrQCuk2dibLXefj",
           "name": "notes.txt",
           "mimeType": "text/plain; charset=utf-8",
           "sizeBytes": 21
@@ -36,18 +36,18 @@
       ]
     },
     {
-      "id": "m_RP_VYb--etZ89k-7nGMljC",
-      "conversationId": "c_Lr4Z6IGMJEYcxVH6rXKXhYs2b7sVk4IOy2X--nOBR0nW2P-yMQFoYR2",
+      "id": "m_jiPBCxMqn6UeLPT6wRfYao",
+      "conversationId": "c_VCqSJep_lJevgYJGkuJu2Rbj2V1DnCkVbFMyci840rgdSsfYzhDH5yq",
       "kind": "person",
       "at": "2026-11-28T10:00:00Z",
       "text": "The blue one.",
       "sentIds": [
-        "00000000-0000-4000-8000-000000000051"
+        "00000000-0000-4000-8000-000000000054"
       ]
     },
     {
-      "id": "m_2_WYAxS9qQ1hvf242aXKtM",
-      "conversationId": "c_Lr4Z6IGMJEYcxVH6rXKXhYs2b7sVk4IOy2X--nOBR0nW2P-yMQFoYR2",
+      "id": "m_k6La98L5hotINnPhj81NIv",
+      "conversationId": "c_VCqSJep_lJevgYJGkuJu2Rbj2V1DnCkVbFMyci840rgdSsfYzhDH5yq",
       "kind": "agent",
       "at": "2026-11-28T10:00:00Z",
       "text": "Done."

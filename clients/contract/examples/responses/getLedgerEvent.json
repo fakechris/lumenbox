@@ -1,7 +1,7 @@
 {
-  "id": "XNzM-r3hsd_MyBk",
+  "id": "ev-d3a81f13-2f0",
   "at": "2026-11-28T10:00:00Z",
-  "agentId": "00000000-0000-4000-8000-000000000032",
+  "agentId": "00000000-0000-4000-8000-000000000033",
   "agentName": "Writer",
   "source": {
     "kind": "channel",
@@ -15,7 +15,7 @@
   },
   "disposition": "accepted",
   "open": true,
-  "conversationId": "c_DejUQp3fo4R25wcQccI6VoWO47aDZ_ou6YoT5AplM64IaNWIH6s6msC64DxpNlDB6m9f",
+  "conversationId": "c_AopO_uFcsu1SQeCu9hMMKSc8Ku5OlPhzucVT_gGKOcuP1cHgYrRgK3F-LGBdR6fJ3fjf",
   "steps": [
     {
       "how": "accepted",

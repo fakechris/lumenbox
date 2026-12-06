@@ -13,7 +13,7 @@
         "you": true,
         "deviceId": "dev_seed"
       },
-      "agentId": "00000000-0000-4000-8000-000000000039",
+      "agentId": "00000000-0000-4000-8000-00000000003b",
       "agentName": "Quiet",
       "approval": {
         "id": "ap-done",
@@ -22,7 +22,7 @@
       }
     }
   ],
-  "durableSeq": 11,
+  "durableSeq": 17,
   "hasMore": false,
   "reset": false
 }

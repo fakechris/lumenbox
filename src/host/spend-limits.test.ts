@@ -13,9 +13,9 @@ useTempDirCleanup();
 const RATES = { m: { inputPerM: 1_000, outputPerM: 2_000, cacheReadPerM: 100, cacheWritePerM: 100 } };
 const row = (agentId: string, turnId: string, input: number, output = 0, model = "m", extra: Partial<SpendRow> = {}): SpendRow => ({ agentId, agentName: agentId, turnId, model, inputTokens: input, outputTokens: output, cacheReadTokens: 0, cacheWriteTokens: 0, ...extra });
 
-function harness(options: { ledger?: SpendRow[]; path?: string; clock?: { now: Date } } = {}) {
+function harness(options: { ledger?: SpendRow[]; path?: string; clock?: { now: Date }; paused?: Map<string, string> } = {}) {
   const clock = options.clock ?? { now: new Date(2026, 10, 4, 9, 0, 0) };
-  const paused = new Map<string, string>();
+  const paused = options.paused ?? new Map<string, string>(); // the durable pause, which a restart keeps
   const calls = { pause: [] as string[], resume: [] as string[], notify: [] as string[] };
   const deps: SpendLimitDeps = {
     ledger: () => options.ledger ?? [],
@@ -119,7 +119,7 @@ test("at the daily line the verdict carries the pause: the record first, then th
     assert.deepEqual(await limits.sweep(), []);
     assert.ok(paused.has("vic"));
     // The settings and the pause survive a restart.
-    const again = harness({ path, clock }).limits;
+    const again = harness({ path, clock, paused }).limits;
     assert.deepEqual(again.pausedForSpend(), [{ agentId: "vic", day: "2026-11-04" }]);
     assert.equal(again.limitsOf("vic").perDay, 2);
     // Next day: resumed, with the reason; the day's tally starts again.
@@ -141,6 +141,7 @@ test("a person who resumed the agent before midnight is not overridden by the sw
   assert.equal(hit.kind, "hit_day");
   await (hit as { enforce: () => Promise<void> }).enforce();
   paused.delete("vic"); // the person's Resume
+  assert.deepEqual(limits.pausedForSpend(), [], "resumed by a person: no longer listed as paused for spend, before the sweep too");
   clock.now = new Date(2026, 10, 5, 1, 0, 0);
   assert.deepEqual(await limits.sweep(), []);
   assert.deepEqual(calls.resume, []);

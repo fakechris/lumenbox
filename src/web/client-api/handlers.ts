@@ -4,7 +4,7 @@
  * name never reaches a client, and the contract tests check that on every answer.
  */
 
-import { getAgent, listAgents } from "./agents.ts";
+import { getAgent, listAgents, pauseAgent, resumeAgent } from "./agents.ts";
 import { listBoxes } from "./boxes.ts";
 import { deleteDevice, exchangeOAuthCode, listAuthProviders, listDevices, pairDevice, refreshDeviceToken, signOutDevice, startOAuth } from "./auth.ts";
 import { sendCardAction, sendMessage, sendNow, stopTurn, streamConversation, uploadFile } from "./chat.ts";
@@ -13,7 +13,7 @@ import { downloadDeliverable, getDeliverable } from "./deliverables.ts";
 import { downloadAttachment, getAttachment } from "./attachments.ts";
 import { authorizeDesktopClipboard, issueDesktopTicket, useDesktopClipboard } from "./desktops.ts";
 import type { Handlers } from "./frame.ts";
-import { answerInboxItem, decideApproval, decideWork, listInbox } from "./inbox.ts";
+import { allowInboxItems, answerInboxItem, decideApproval, decideWork, listInbox } from "./inbox.ts";
 import { getInboxReceipt, listInboxReceipts } from "./receipts.ts";
 import { clearDevicePush, getNotification, getPushDiagnostics, setDevicePush, testDevicePush } from "./push.ts";
 import { cancelFork, getFork, listConversationForks, listWorkForks } from "./forks.ts";
@@ -25,9 +25,9 @@ import { getChanges, streamEvents } from "./sync.ts";
 import { API_VERSION, OPERATIONS } from "./schema.ts";
 
 export const HANDLERS: Handlers = {
-  listAgents, getAgent, listBoxes, listWork, getWork, listWorkHistory, getBoard, getChanges, streamEvents,
+  listAgents, getAgent, pauseAgent, resumeAgent, listBoxes, listWork, getWork, listWorkHistory, getBoard, getChanges, streamEvents,
   listAuthProviders, startOAuth, exchangeOAuthCode, pairDevice, refreshDeviceToken, signOutDevice, listDevices, deleteDevice, setDevicePush, clearDevicePush, getPushDiagnostics, testDevicePush,
-  listInbox, listInboxReceipts, getInboxReceipt, decideApproval, answerInboxItem, decideWork, getNotification, listEventLedger, getLedgerEvent, listRoutineRuns,
+  listInbox, listInboxReceipts, getInboxReceipt, decideApproval, allowInboxItems, answerInboxItem, decideWork, getNotification, listEventLedger, getLedgerEvent, listRoutineRuns,
   listConversationForks, listWorkForks, getFork, cancelFork,
   listConversations, listMessages, markConversationRead, sendMessage, sendNow, sendCardAction, stopTurn, streamConversation, uploadFile,
   startConversation, listTemplates, listSkills, listRoutines, updateRoutine,

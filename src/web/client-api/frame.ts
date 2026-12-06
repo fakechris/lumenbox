@@ -34,6 +34,7 @@ import type { StartAccess } from "./start.ts";
 import type { ReceiptAccess } from "./receipts.ts";
 import type { HeldBox } from "./boxes.ts";
 import type { AgentFacts } from "../agent-facts.ts";
+import type { AgentPauseAccess } from "./agents.ts";
 import { matchRoute, readBody, readParams, type ParamValue } from "./routes.ts";
 import { HANDLERS } from "./handlers.ts";
 import { API_PREFIX, ERRORS, OPERATIONS, UPLOAD_MAX_BYTES, type ApiErrorCode, type Operation, type OperationId } from "./schema.ts";
@@ -114,6 +115,8 @@ export interface ClientApiDeps {
   receipts?: ReceiptAccess;
   /** Each person's unread, the page's own (agent-facts.ts, INV-2708); absent, no unread is said and marking read answers 404. */
   unread?: Pick<AgentFacts, "forAgent" | "forConversation" | "markRead">;
+  /** Pausing and resuming an agent, the page's own (host/agent-pause.ts, INV-1554); absent, those operations answer 404 and nothing offers `resume`. */
+  pauses?: AgentPauseAccess;
   /** The template shelf, an agent's skills and the routine switch, as the page has them (start.ts); absent, those operations answer 404. */
   start?: StartAccess;
   /** Whether an agent's daily allowance of unprompted messages is spent (push-budget.ts): what an ordinary wake keeps to (push.ts). */
