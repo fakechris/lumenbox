@@ -2069,6 +2069,7 @@ export const STEPS = [
       c.vaultCardText = c.vaultCardVisible ? await card.innerText() : "";
       if (c.vaultCardVisible) {
         await card.locator(".act-danger").click();
+        await card.locator(".act-danger").click();
         c.vaultCardRemoved = await card.waitFor({ state: "hidden", timeout: 10000 }).then(() => true, () => false);
       }
       await c.page.evaluate(() => { permUi.data = null; openSettingsPane("supervision"); });
@@ -2077,6 +2078,7 @@ export const STEPS = [
       c.permModeSwitched = await until(c.page, async () =>
         (await c.page.locator('[data-perm-mode="always_ask"]').getAttribute("aria-pressed")) === "true", 5000, 50);
       c.permDrillCount = await c.page.locator("[data-perm-drill]").count();
+      await c.page.locator(".perm-reset-bar .act-danger").click();
       await c.page.locator(".perm-reset-bar .act-danger").click();
       c.permResetBack = await until(c.page, async () =>
         (await c.page.locator('[data-perm-mode="important_only"]').getAttribute("aria-pressed")) === "true", 5000, 50);
