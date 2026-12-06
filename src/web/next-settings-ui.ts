@@ -7,13 +7,23 @@
  * itself, when next, and a switch.
  */
 export const NEXT_SETTINGS_JS = `
-var settings = { long: null, routines: null, setup: null, pane: "", me: null };
+var settings = { long: null, routines: null, setup: null, pane: "", returnView: "chat", me: null };
 
 function canOperateInstallation() { return !!settings.me && settings.me.role === "admin"; }
 function canDriveAgents() { return canOperateInstallation() || (!!settings.me && settings.me.role === "driver"); }
 function settingsPanes() {
-  // Settings → Organisation leads an Admin's list on an organisation (INV-2311).
-  return canOperateInstallation() ? (isOrganisation() ? ["organisation"] : []).concat(SETTING_PANES, shellPanes()) : canDriveAgents() ? ["mine", "memory"] : [];
+  var extra = typeof shellPanes === "function" ? shellPanes() : [];
+  var org = typeof isOrganisation === "function" && isOrganisation();
+  if (canOperateInstallation()) {
+    // Settings → Organisation leads an Admin's list on an organisation (INV-2311).
+    var base = SETTING_PANES.filter(function (key) { return key !== "topology" || org; });
+    return (org ? ["organisation"] : []).concat(base, extra);
+  }
+  if (canDriveAgents()) {
+    var member = typeof DRIVER_SETTINGS_PANES !== "undefined" ? DRIVER_SETTINGS_PANES.slice() : ["mine", "memory", "doors", "boxes", "skills", "vault", "supervision"];
+    return member.concat(org ? ["topology"] : [], extra);
+  }
+  return [];
 }
 
 function numberField(labelText, value, min, max) {
@@ -31,35 +41,59 @@ function openSettingsPane(key) {
   navigateView("settings", key);
 }
 
+function renderSettingsPaneContent(stage, key, admin) {
+  if (!admin) {
+    if (key === "doors" && typeof renderMemberDoorsSummary === "function") { renderMemberDoorsSummary(stage); return; }
+    if (key === "boxes" && typeof renderMemberBoxesSummary === "function") { renderMemberBoxesSummary(stage); return; }
+    if (key === "supervision" && typeof renderMemberPermissionsSummary === "function") { renderMemberPermissionsSummary(stage); return; }
+  }
+  if (NATIVE_PANES[key]) NATIVE_PANES[key](stage);
+}
+
 function renderSettings(view) {
   var panes = settingsPanes(), admin = canOperateInstallation();
-  if (panes.indexOf(settings.pane) >= 0) {
-    var back = el("button", "file", "‹ " + t("ui.next.side.settings") + " · " + t("ui.pane." + settings.pane));
-    back.addEventListener("click", function () { openSettingsPane(""); });
-    view.appendChild(back);
-    NATIVE_PANES[settings.pane](view);
-    return;
-  }
   if (!panes.length) return;
-  if (admin) renderLongWork(view);
-  var more = el("div", "list");
-  if (admin) more.appendChild(el("h2", "group", t("ui.next.settings.more")));
-  panes.forEach(function (key) {
-    var row = el("button", "row"), body = el("span", "body");
-    body.appendChild(el("div", "title", t("ui.pane." + key)));
-    body.appendChild(el("div", "why", t("ui.pane." + key + ".about")));
-    row.appendChild(body);
-    row.addEventListener("click", function () { openSettingsPane(key); });
-    more.appendChild(row);
+  var active = panes.indexOf(settings.pane) >= 0 ? settings.pane : panes[0];
+  var shell = el("div", "settings-shell"), nav = el("nav", "settings-nav"), stage = el("div", "settings-stage");
+  nav.setAttribute("aria-label", t("ui.next.side.settings"));
+  var groups = typeof settingsGroupsFor === "function" ? settingsGroupsFor(panes) : [{ key: "general", panes: panes }];
+  groups.forEach(function (group) {
+    var box = el("div", "settings-group");
+    box.dataset.settingsGroup = group.key;
+    box.appendChild(el("div", "settings-group-title", t("ui.next.settings.group." + group.key)));
+    group.panes.forEach(function (key) {
+      var item = el("button", "settings-item");
+      item.dataset.settingsPane = key;
+      if (key === active) item.setAttribute("aria-current", "page");
+      item.appendChild(el("span", "", t("ui.pane." + key)));
+      item.addEventListener("click", function () { openSettingsPane(key); });
+      box.appendChild(item);
+    });
+    nav.appendChild(box);
   });
-  view.appendChild(more);
-  if (!admin) return;
-  var status = el("button", "row"), body = el("span", "body");
-  body.appendChild(el("div", "title", t("ui.next.side.system")));
-  body.appendChild(el("div", "why", t("ui.next.system.open")));
-  status.appendChild(body);
-  status.addEventListener("click", function () { system.state = null; navigateView("system"); });
-  more.appendChild(status);
+  if (admin) {
+    var sysGroup = el("div", "settings-group"), status = el("button", "settings-item");
+    status.dataset.settingsPane = "system";
+    status.appendChild(el("span", "", t("ui.next.side.system")));
+    status.addEventListener("click", function () { system.state = null; navigateView("system"); });
+    sysGroup.appendChild(status);
+    nav.appendChild(sysGroup);
+  }
+  var head = el("div", "settings-stage-head"), headCopy = el("div");
+  headCopy.appendChild(el("h2", "", t("ui.pane." + active)));
+  headCopy.appendChild(el("p", "", t("ui.pane." + active + ".about")));
+  head.appendChild(headCopy);
+  if (typeof returnFromSettings === "function") {
+    var back = el("button", "act", t("ui.next.settings.backToChat"));
+    back.addEventListener("click", returnFromSettings);
+    head.appendChild(back);
+  }
+  stage.appendChild(head);
+  if (admin && !settings.pane) renderLongWork(stage);
+  renderSettingsPaneContent(stage, active, admin);
+  shell.appendChild(nav);
+  shell.appendChild(stage);
+  view.appendChild(shell);
 }
 
 function renderLongWork(view) {
@@ -93,9 +127,10 @@ function renderLongWork(view) {
   view.appendChild(long);
 }
 
-var SETTING_PANES = ["model", "boxes", "doors", "team", "audit", "mine", "memory", "supervision", "guests"];
+var SETTING_PANES = ["model", "boxes", "doors", "skills", "vault", "topology", "team", "audit", "mine", "memory", "supervision", "guests"];
 var NATIVE_PANES = {
   mine: renderMinePane, model: renderModelPane, doors: renderDoorsPane, team: renderTeamPane, audit: renderAuditPane, boxes: renderBoxesPane,
   memory: renderMemoryPane, supervision: renderSupervisionPane, guests: renderGuestsPane, machine: renderMachinePane, organisations: renderOrganisationsPane, organisation: renderOrganisationPane,
+  skills: renderSkillsPane, vault: renderVaultPane, topology: renderTopologyPane,
 };
 `;

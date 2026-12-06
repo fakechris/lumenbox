@@ -1992,4 +1992,34 @@ export const STEPS = [
     },
     needs: 0,
   },
+  {
+    // INV-2776: collapsible left sidebar, grouped two-column Settings workspace, and right-side Agent Inspector drawer.
+    name: "collapsible sidebar, grouped two-column Settings workspace, and right-side agent drawer",
+    act: async c => {
+      await c.open();
+      await c.page.locator("#side-toggle").click();
+      c.sideCollapsed = await c.page.evaluate(() => document.body.dataset.sideCollapsed === "1");
+      await c.page.locator("#side-toggle").click();
+      c.sideExpanded = await c.page.evaluate(() => document.body.dataset.sideCollapsed !== "1");
+      await c.page.locator('[data-nav="settings"]').click();
+      await c.page.locator(".settings-shell .settings-nav").waitFor({ state: "visible", timeout: 10000 });
+      c.settingsGroups = await c.page.locator("[data-settings-group]").evaluateAll(nodes => nodes.map(n => n.dataset.settingsGroup));
+      await c.page.keyboard.press("Escape");
+      c.returnedToChat = await until(c.page, async () => await c.page.evaluate(() => document.body.dataset.view === "chat"), 5000, 50);
+      await c.page.locator("#chat-agent-avatar").click();
+      await c.page.locator("#member .drawer-tabs").waitFor({ state: "visible", timeout: 10000 });
+      c.drawerTabs = await c.page.locator("#member [data-drawer-tab]").evaluateAll(nodes => nodes.map(n => n.dataset.drawerTab));
+      c.drawerCards = await c.page.locator("#member .drawer-card").count();
+      await c.page.keyboard.press("Escape");
+      c.drawerClosed = await until(c.page, async () => await c.page.locator("#member").isHidden(), 5000, 50);
+    },
+    expect: async c => [
+      ...want(c.sideCollapsed && c.sideExpanded, `sidebar toggle did not collapse and expand cleanly: ${JSON.stringify([c.sideCollapsed, c.sideExpanded])}`),
+      ...want(c.settingsGroups.includes("general") && c.settingsGroups.includes("connectors") && c.settingsGroups.includes("security"), `grouped settings nav missing expected groups: ${JSON.stringify(c.settingsGroups)}`),
+      ...want(c.returnedToChat, "pressing Escape in Settings did not return to chat"),
+      ...want(JSON.stringify(c.drawerTabs) === JSON.stringify(["activity", "approvals", "identity", "config"]) && c.drawerCards === 2, `agent drawer did not render expected tabs/cards: ${JSON.stringify([c.drawerTabs, c.drawerCards])}`),
+      ...want(c.drawerClosed, "pressing Escape did not close the agent drawer"),
+    ],
+    needs: 0,
+  },
 ];
