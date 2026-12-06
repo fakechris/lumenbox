@@ -30,6 +30,7 @@ import type { DecisionAccess } from "./inbox.ts";
 import type { PushAccess } from "./push.ts";
 import type { LedgerAccess } from "./ledgers.ts";
 import type { ForkAccess } from "../fork-read.ts";
+import type { StartAccess } from "./start.ts";
 import { matchRoute, readBody, readParams, type ParamValue } from "./routes.ts";
 import { HANDLERS } from "./handlers.ts";
 import { API_PREFIX, ERRORS, OPERATIONS, UPLOAD_MAX_BYTES, type ApiErrorCode, type Operation, type OperationId } from "./schema.ts";
@@ -104,6 +105,8 @@ export interface ClientApiDeps {
   ledgers?: LedgerAccess;
   /** Background runs (forks) as the page reads and stops them (fork-read.ts); absent, those operations answer 404. */
   forks?: ForkAccess;
+  /** The template shelf, an agent's skills and the routine switch, as the page has them (start.ts); absent, those operations answer 404. */
+  start?: StartAccess;
   /** Whether an agent's daily allowance of unprompted messages is spent (push-budget.ts): what an ordinary wake keeps to (push.ts). */
   allowanceSpent?(agentId: string): boolean;
   /** The roster person with this id, now; undefined once they are gone. */
@@ -316,8 +319,9 @@ export function clientApi(deps: ClientApiDeps, table: { operations: readonly Ope
       if (operation.signIn === true) { const wait = deps.signIns.blocked(req); if (wait !== undefined) throw new Refused("sign-in-limited", { seconds: wait }, { "retry-after": String(wait) }); }
       const bytes = operation.upload === true ? await readRawBody(req) : undefined;
       const upload = bytes === undefined ? undefined : { bytes, type: String(req.headers["content-type"] ?? "").split(";")[0]!.trim().toLowerCase() };
-      // An upload's request, for a repeat: what it is for and a digest of its bytes.
-      const raw = upload !== undefined ? { query: read.values, type: upload.type, sha256: createHash("sha256").update(upload.bytes).digest("hex") } : operation.method === "POST" || operation.method === "PUT" ? await readJsonBody(req) : {};
+      // An upload's request, for a repeat: what it is for and a digest of its bytes. A read or a removal has no body.
+      const bodied = operation.method !== "GET" && operation.method !== "DELETE";
+      const raw = upload !== undefined ? { query: read.values, type: upload.type, sha256: createHash("sha256").update(upload.bytes).digest("hex") } : bodied ? await readJsonBody(req) : {};
       const body = upload !== undefined ? { values: {} } : readBody(operation, raw);
       if ("code" in body) throw new Refused(body.code, { name: body.vars.name, why: body.vars.why ?? "" });
       const handler = table.handlers[operation.operationId];

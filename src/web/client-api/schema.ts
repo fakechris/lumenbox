@@ -23,6 +23,7 @@ export { ENDED_WORK_STATES, INBOX_ACTIONS, INBOX_KINDS, NOTIFICATION_KINDS, PUSH
 import { type Param, cursor, idParam, limit } from "./schema-types.ts";
 import { LEDGER_OPERATIONS, LEDGER_SCHEMAS } from "./schema-ledgers.ts";
 import { FORK_OPERATIONS, FORK_SCHEMAS } from "./schema-forks.ts";
+import { START_OPERATIONS, START_SCHEMAS } from "./schema-start.ts";
 import { TASK_STAGES } from "../../host/task-stage.ts";
 import { WAIT_ENDINGS, WAIT_REASONS } from "../../host/work-reading.ts";
 import { RECEIPT_KINDS } from "../../host/person-word.ts";
@@ -31,7 +32,7 @@ export { CREDENTIAL_KINDS, DEVICE_SCOPES, SCOPES, SCOPE_NAMES, SERVICE_SCOPES } 
 export type { ClientTokenKind, CredentialKind, Param, Schema, Scope } from "./schema-types.ts";
 
 /** "1.<revision>": raised by every addition (docs/106 §4.1). The surface ratchet refuses an addition that leaves it. */
-export const API_REVISION = 17;
+export const API_REVISION = 18;
 export const API_VERSION = `1.${API_REVISION}`;
 export const API_PREFIX = "/api/v1";
 
@@ -590,6 +591,7 @@ export const SCHEMAS = {
   ...DEVICE_PUSH_SCHEMAS,
   ...LEDGER_SCHEMAS,
   ...FORK_SCHEMAS,
+  ...START_SCHEMAS,
 } as const satisfies Record<string, Schema>;
 export type SchemaName = keyof typeof SCHEMAS;
 
@@ -599,7 +601,7 @@ const conversationParam: Param = { name: "id", description: "The conversation's 
 
 export interface Operation {
   operationId: string;
-  method: "GET" | "POST" | "PUT" | "DELETE";
+  method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
   /** Under `API_PREFIX`; `{name}` is a path parameter. */
   path: string;
   summary: string;
@@ -940,6 +942,7 @@ export const OPERATIONS = [
     summary: "Read or write an agent's desktop clipboard",
     description: "Requires box membership and a driver or admin role. Paste is optional and does not grant control of the desktop stream.",
   },
+  ...START_OPERATIONS,
 ] as const satisfies readonly Operation[];
 export type OperationId = (typeof OPERATIONS)[number]["operationId"];
 

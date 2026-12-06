@@ -13,8 +13,9 @@ import { authorizeDesktopClipboard, issueDesktopTicket, useDesktopClipboard } fr
 import type { Handlers } from "./frame.ts";
 import { answerInboxItem, decideApproval, decideWork, listInbox } from "./inbox.ts";
 import { clearDevicePush, getNotification, getPushDiagnostics, setDevicePush, testDevicePush } from "./push.ts";
-import { getLedgerEvent, listEventLedger, listRoutineRuns } from "./ledgers.ts";
 import { cancelFork, getFork, listConversationForks, listWorkForks } from "./forks.ts";
+import { getLedgerEvent, listEventLedger, listRoutineRuns, listRoutines, updateRoutine } from "./ledgers.ts";
+import { listSkills, listTemplates, startConversation } from "./start.ts";
 import { meOf } from "./me.ts";
 import { getBoard, getWork, listWork, listWorkHistory } from "./work.ts";
 import { getChanges, streamEvents } from "./sync.ts";
@@ -26,6 +27,7 @@ export const HANDLERS: Handlers = {
   listInbox, decideApproval, answerInboxItem, decideWork, getNotification, listEventLedger, getLedgerEvent, listRoutineRuns,
   listConversationForks, listWorkForks, getFork, cancelFork,
   listConversations, listMessages, sendMessage, sendNow, sendCardAction, stopTurn, streamConversation, uploadFile,
+  startConversation, listTemplates, listSkills, listRoutines, updateRoutine,
   getDeliverable, downloadDeliverable, issueDesktopTicket, desktopClipboard: Object.assign(useDesktopClipboard, { authorize: authorizeDesktopClipboard }),
 
   getMeta: ({ deps }) => ({

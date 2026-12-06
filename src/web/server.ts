@@ -275,6 +275,7 @@ import { providerRests, quotaStatusLine } from "../host/provider-rest.ts";
 import { providerRestRoute, restNotice } from "./provider-rest-routes.ts";
 import { fallbackRoute } from "./provider-fallback-routes.ts";
 import { routineRunsRoute, runLookup } from "./routine-runs-routes.ts"; import { eventLedgerRoute, ledgerAccess } from "./event-ledger-routes.ts";
+import { clientStartAccess } from "./client-start-access.ts"; import { switchRoutine } from "./routine-switch.ts";
 import { deliverableRoute } from "./deliverable-routes.ts";
 import { taskGateRoute } from "./task-gate-routes.ts";
 import { isForkChild } from "../host/pending-work.ts";
@@ -391,7 +392,7 @@ import { chatBoxFor, chatFiles } from "./chat-files.ts";
 import { PersonReach } from "../host/reach-person.ts";
 import { attachedBox, tokenOf } from "../box/boxes.ts";
 import { MemberOnboarding } from "./member-onboarding.ts";
-import { catalogTemplate, parseTemplate, resolveBundleRefs, rewriteFrontmatter, templatesEnabled, unresolvedPlaceholders } from "../host/template.ts";
+import { catalogTemplate, parseTemplate, resolveBundleRefs, templatesEnabled } from "../host/template.ts";
 import { readTemplateAt } from "../host/template-directory.ts";
 import { SKILL_FILENAME, authoringHints, parseSkillFile, slugify } from "../host/skills.ts";
 import { type BoxPlace, skillsDir, workDir } from "../host/box-paths.ts";
@@ -3067,7 +3068,8 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
     ...questionSendCallbacks(questions, principals, () => soleAdmin(principals.list()),
       event => broadcast({ type: "prompt", ...withHandedFiles(event) })),
     failed: (agentId, message) => broadcast({ type: "error", agentId, message }) };
-  const v1 = mountClientApi({ tokens: mcpTokens, principals, homeOf: id => chatRoute.homeOf(id), version: build.version, buildCommit: build.commit, signIns: () => signIns, attemptFrom, home: agentboxHome(), log, // /api/v1
+  const { routineSwitch, start: startAccess } = clientStartAccess(orchestrator, registry); // the routine switch, the shelf and the skills: one with /api/v1 (INV-2264)
+  const v1 = mountClientApi({ tokens: mcpTokens, start: startAccess, principals, homeOf: id => chatRoute.homeOf(id), version: build.version, buildCommit: build.commit, signIns: () => signIns, attemptFrom, home: agentboxHome(), log, // /api/v1
     registry, tasks: () => orchestrator.tasks?.list() ?? [], working: id => orchestrator.bus.isActive(id), unavailable: unavailableHere, taskActive, checkPending, stageWorld: sideDoorStage,
     onTask: listener => { orchestrator.tasks?.onChange(listener); orchestrator.tasks?.onCreate(listener); }, // the change ledger hears the board (change-ledger.ts)
     recordToken, recordMint, doors: () => webSignInDoors(channelRecords, channelCredentialsSet, configuredPublicUrl()), publicUrl: () => configuredPublicUrl(), // devices (INV-2214)
@@ -6380,36 +6382,17 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
           res.end(text);
           return;
         }
-        // A paused routine is one frontmatter line; turning it on or off is that line.
+        // A paused routine is one frontmatter line; turning it on or off is that line (routine-switch.ts, one path with /api/v1).
         if (route === "POST /api/schedules/resume" || route === "POST /api/schedules/pause" || route === "POST /api/schedules/mode") {
           if (refused()) return;
           const body = await readJson(req);
-          const slug = String(body.slug ?? "").trim();
-          const mode = route.endsWith("/mode") ? String(body.mode ?? "") : undefined;
-          const box = orchestrator.boxClient();
-          if (box === undefined || !/^[A-Za-z0-9._-]+$/.test(slug) || (mode !== undefined && !["off", "observe", "auto"].includes(mode))) {
-            send(res, 400, apiError(box === undefined ? "no-box" : mode !== undefined ? "routine-mode" : "skill-slug-invalid")); return;
-          }
-          const path = `${skillsDir(registry.defaultBox())}/${slug}/${SKILL_FILENAME}`; // orchestrator.boxClient() is the installation's own box
-          try {
-            const existing = await box.readFile(path);
-            const resumed = route.endsWith("/resume"); if (resumed) orchestrator.scheduler.resume(slug, caller.userId === undefined ? "the operator" : principals.resolve(caller.userId).name ?? caller.userId); // a host pause clears with the file's (INV-1665)
-            if (resumed) {
-              const left = unresolvedPlaceholders(existing.content);
-              if (left.length > 0) {
-                send(res, 409, apiError("skill-placeholders", { slug, left: left.map(id => `{${id}}`).join(", ") }));
-                return;
-              }
-            }
-            const updated = mode !== undefined ? rewriteFrontmatter(existing.content, { set: { mode } })
-              : resumed ? rewriteFrontmatter(existing.content, { drop: ["paused"] }) : rewriteFrontmatter(existing.content, { set: { paused: "true" } });
-            await box.writeFile(path, updated);
-            await orchestrator.skills.refresh(true);
-            log(`${mode !== undefined ? `mode ${mode} for` : resumed ? "resumed" : "paused"} ${slug}${caller.userId === undefined ? "" : ` for ${caller.userId}`}`);
-            send(res, 200, { ok: true, paused: mode === undefined ? !resumed : undefined, ...(mode !== undefined ? { mode } : {}) });
-          } catch (error) {
-            send(res, 404, apiError("skill-read-failed", { path, detail: error instanceof Error ? error.message : String(error) }));
-          }
+          const slug = String(body.slug ?? "").trim(), mode = route.endsWith("/mode") ? String(body.mode ?? "") : undefined;
+          if (mode !== undefined && !["off", "observe", "auto"].includes(mode)) { send(res, 400, apiError("routine-mode")); return; }
+          const change = mode !== undefined ? { mode: mode as "off" | "observe" | "auto" } : { paused: !route.endsWith("/resume") };
+          const switched = await switchRoutine(routineSwitch, slug, change, caller.userId === undefined ? "the operator" : principals.resolve(caller.userId).name ?? caller.userId);
+          if (!switched.ok) { send(res, switched.status, apiError(switched.code, switched.vars)); return; }
+          log(`${mode !== undefined ? `mode ${mode} for` : switched.paused === false ? "resumed" : "paused"} ${slug}${caller.userId === undefined ? "" : ` for ${caller.userId}`}`);
+          send(res, 200, { ok: true, paused: switched.paused, ...(mode !== undefined ? { mode } : {}) });
           return;
         }
 
