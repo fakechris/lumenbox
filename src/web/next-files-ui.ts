@@ -15,6 +15,39 @@ function readWorkFiles(box, dir) {
   });
 }
 
+var WORKSPACE_SYSTEM_FILES = {
+  "agents.md": 1, "soul.md": 1, "memory.md": 1, "user.md": 1, "heartbeat.md": 1,
+  "identity.md": 1, "tools.md": 1, "bootstrap.md": 1, "claude.md": 1,
+};
+var WORKSPACE_SYSTEM_DIRS = { "memory": 1, "subagents": 1, ".agentbox": 1, ".lumenbox": 1 };
+
+function isSystemWorkspaceEntry(entry) {
+  var name = String((entry && entry.name) || ""), lower = name.toLowerCase(), type = workFileType(entry);
+  if (!name) return false;
+  if (name.charAt(0) === ".") return true;
+  if (type === "directory") return !!WORKSPACE_SYSTEM_DIRS[lower];
+  return !!WORKSPACE_SYSTEM_FILES[lower];
+}
+
+function workFileRow(entry, active, folder) {
+  var path = folder.replace(/\\/$/, "") + "/" + entry.name;
+  if (workFileType(entry) === "directory") {
+    var open = el("button", "file");
+    open.appendChild(fileTypeIcon(entry.name, "directory"));
+    open.appendChild(el("span", "file-name", entry.name + "/"));
+    open.addEventListener("click", function () { readWorkFiles(active.id, path); render(); });
+    return open;
+  }
+  var row = el("div", "file"), name = el("span", "file-name", entry.name + (entry.type === "file" ? " · " + bytes(entry.size) : ""));
+  var keep = el("a", "act", t("ui.next.template.download"));
+  row.appendChild(fileTypeIcon(entry.name, workFileType(entry)));
+  row.appendChild(name);
+  keep.href = "/api/file?boxId=" + encodeURIComponent(active.id) + "&path=" + encodeURIComponent(path);
+  keep.setAttribute("aria-label", t("ui.next.files.download", { name: entry.name }));
+  row.appendChild(keep);
+  return row;
+}
+
 function workFileType(entry) {
   if (entry.type === "symlink" && entry.target_in_work === true) return entry.target_type;
   return entry.type;
@@ -57,25 +90,22 @@ function renderFiles(view) {
       var type = workFileType(entry);
       return type === "directory" || type === "file";
     });
-    if (!entries.length) list.appendChild(el("p", "why", t("ui.next.screen.empty")));
+    var primary = [], systemEntries = [];
     entries.forEach(function (entry) {
-      var path = folder.replace(/\\/$/, "") + "/" + entry.name;
-      if (workFileType(entry) === "directory") {
-        var open = el("button", "file");
-        open.appendChild(fileTypeIcon(entry.name, "directory"));
-        open.appendChild(el("span", "file-name", entry.name + "/"));
-        open.addEventListener("click", function () { readWorkFiles(active.id, path); render(); });
-        list.appendChild(open);
-      } else {
-        var row = el("div", "file"), name = el("span", "file-name", entry.name + (entry.type === "file" ? " · " + bytes(entry.size) : ""));
-        var keep = el("a", "act", t("ui.next.template.download"));
-        row.appendChild(fileTypeIcon(entry.name, workFileType(entry)));
-        row.appendChild(name);
-        keep.href = "/api/file?boxId=" + encodeURIComponent(active.id) + "&path=" + encodeURIComponent(path);
-        keep.setAttribute("aria-label", t("ui.next.files.download", { name: entry.name }));
-        row.appendChild(keep); list.appendChild(row);
-      }
+      if (isSystemWorkspaceEntry(entry)) systemEntries.push(entry);
+      else primary.push(entry);
     });
+    if (!primary.length && !systemEntries.length) list.appendChild(el("p", "why", t("ui.next.screen.empty")));
+    primary.forEach(function (entry) { list.appendChild(workFileRow(entry, active, folder)); });
+    if (systemEntries.length) {
+      var sysFold = el("details", "fold"), sysList = el("div", "files-system-list");
+      if (sysFold.classList && sysFold.classList.add) sysFold.classList.add("files-system");
+      if (sysFold.dataset) sysFold.dataset.foldKey = "files-system";
+      sysFold.appendChild(el("summary", "", t("ui.next.files.systemFiles", { n: systemEntries.length })));
+      systemEntries.forEach(function (entry) { sysList.appendChild(workFileRow(entry, active, folder)); });
+      sysFold.appendChild(sysList);
+      list.appendChild(sysFold);
+    }
   }
   view.appendChild(list);
 }

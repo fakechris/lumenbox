@@ -399,6 +399,7 @@ function renderView(view) {
   view.replaceChildren();
   if (settings.me && ((next.view === "system" && !canOperateInstallation()) || (next.view === "settings" && !canDriveAgents()))) next.view = "chat";
   document.body.dataset.view = next.view;
+  if (typeof syncSideCollapseForContext === "function") syncSideCollapseForContext();
   $("agent-new").hidden = !canDriveAgents() || !boxesKnown().length;
   renderSide(); memberTargetRedraw(false); // an open new-agent panel follows its sandbox starting (INV-2420)
   $("work-tools").hidden = next.view !== "work";
@@ -411,6 +412,7 @@ function renderView(view) {
   renderScreen();
   renderThreadTools(0);
   if (next.view === "chat") { renderChat(view); return; }
+  if ($("chat-agent-avatar")) $("chat-agent-avatar").hidden = true;
   $("view-title").title = "";
   $("view-title").textContent = t(next.view === "system" ? "ui.next.side.system" : next.view === "boxes" ? "ui.next.side.boxes2" : next.view === "settings" || next.view === "auto" ? "ui.next.side." + next.view : "ui.next.nav." + next.view);
   $("view-hint").textContent = next.view === "settings" && !canOperateInstallation() ? "" : t("ui.next." + next.view + ".hint");
@@ -506,6 +508,7 @@ function selectView(view, pane) {
 }
 
 function navigateView(view, pane) {
+  if (view === "settings" && typeof next !== "undefined" && next.view !== "settings") settings.returnView = next.view || "chat";
   selectView(view, pane);
   document.body.dataset.open = "1"; writeViewAddress(view, settings.pane); renderOpenedView();
 }
@@ -558,6 +561,8 @@ function nextStart() {
   threadStart();
   screenStart();
   memberStart();
+  if (typeof sideCollapseStart === "function") sideCollapseStart();
+  if (typeof settingsShortcutStart === "function") settingsShortcutStart();
   cardsStart(); localStart(); attachStart();
   // Under the desktop app the header is also the window's title bar, and on a Mac its corner holds the window's buttons.
   if (navigator.userAgent.indexOf("Electron") >= 0) {

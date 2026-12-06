@@ -153,6 +153,36 @@ export const SETTINGS_PANES: readonly SettingsPane[] = [
     apis: [],
     mounted: "script",
   },
+  {
+    key: "skills",
+    title: "Skills",
+    titleZh: "技能",
+    about: "Reusable skills available in your sandbox, their connector or setup readiness, and shared organisation skills.",
+    aboutZh: "沙盒中可用的技能、连接授权与环境就绪状态，以及组织下发和共享的技能。",
+    config: [],
+    apis: ["/api/org-skills"],
+    mounted: "rebuilt",
+  },
+  {
+    key: "vault",
+    title: "Secure store",
+    titleZh: "密码与密钥保险箱",
+    about: "Website credentials and API keys held safely for agents to use within their allowed scope without exposing plaintext in chat.",
+    aboutZh: "安全保存网站登录凭据与接口密钥，供智能体在授权范围内使用且不在对话中暴露明文。",
+    config: [],
+    apis: ["/api/vault"],
+    mounted: "rebuilt",
+  },
+  {
+    key: "topology",
+    title: "Members, sandboxes & machines",
+    titleZh: "成员、沙盒与机器拓扑",
+    about: "Organisation view of members, personal and team sandboxes, and host machines — collaboration map for members and resource lifecycle for admins.",
+    aboutZh: "组织内的成员、个人与团队沙盒及计算机器映射：普通成员查看协作地图与自身沙盒状态，管理员管理资源与交接。",
+    config: [],
+    apis: ["/api/boxes"],
+    mounted: "rebuilt",
+  },
 ];
 
 export function settingsPane(key: string): SettingsPane {
