@@ -185,13 +185,13 @@ test("a check is relied on only once a person has tried it and seen it answer bo
 
   // The page's door to the same trial: a driver's call, like Run now. A viewer is refused before the box is asked anything.
   const door = (refused: boolean, slug: string) => routineRunsRoute("POST /api/schedules/check", new URL("http://x/api/schedules/check"), w.scheduler,
-    { readJson: async () => ({ slug }), refused: () => refused, agentOf: () => undefined, mayReadAgent: () => true, conversationOf: () => "main" });
+    { readJson: async () => ({ slug }), refused: () => refused, agentOf: () => undefined, mayReadAgent: () => true, mayReadBox: () => true, conversationOf: () => "main" });
   const asked = w.asked.length;
   assert.deepEqual(await door(true, "orders"), { status: 0, body: null });
   assert.equal(w.asked.length, asked);
   assert.equal((await door(false, "nope"))?.status, 409);
   const stranger = await routineRunsRoute("POST /api/schedules/check", new URL("http://x/api/schedules/check"), w.scheduler,
-    { readJson: async () => ({ slug: "orders" }), refused: () => false, agentOf: () => undefined, mayReadAgent: () => false, conversationOf: () => "main" });
+    { readJson: async () => ({ slug: "orders" }), refused: () => false, agentOf: () => undefined, mayReadAgent: () => false, mayReadBox: () => true, conversationOf: () => "main" });
   assert.deepEqual([stranger?.status, w.asked.length], [403, asked], "nor for a driver who may not read the agent the script would run as");
   const answered = await door(false, "orders");
   assert.ok(answered !== undefined);

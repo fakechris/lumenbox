@@ -178,17 +178,19 @@ export async function updateRoutine(call: Call) {
 
 export async function listRoutineRuns(call: Call) {
   const ledgers = ledgersOf(call), id = String(call.params.id), sight = sightOf(call), own = ledgers.registry.box.id;
-  const look = { ...runLookup(ledgers.registry), mayReadAgent: sight.agent, conversationOf: conversationIdFor };
+  const reach = call.deps.world.reachOf(call.caller!.person);
+  const look = { ...runLookup(ledgers.registry), mayReadAgent: sight.agent, mayReadBox: (box: string | undefined) => reach.box(box ?? own), conversationOf: conversationIdFor };
   // `slug@boxId` names the box; a bare id is a slug (a slug never holds `@`).
   const at = id.indexOf("@"), slug = at < 0 ? id : id.slice(0, at), asked = at < 0 ? undefined : id.slice(at + 1);
   const all = await routinesNow(ledgers), seen = all.filter(entry => routineSeen(call, ledgers, entry).seen);
   // Each box's routine has its own runs (INV-2756), each by its own id (INV-2758): one the id names that the caller may not
-  // see is no routine to them; a bare slug names the own box's alone, so another box's routine of it is not read by it.
+  // see is no routine to them; a bare slug names the own box's alone, so another box's routine of it is never read by it,
+  // even when the own box has none (INV-2787) — the box is always said to the reading, which refuses one out of reach.
   const named = routinesNamed(seen, own, id);
   if (named.length !== 1 && routinesNamed(all, own, id).length > 0) return refuse("api-not-found");
   const known = named.length === 1 ? named[0] : undefined;
-  if (known === undefined && asked !== undefined && !call.deps.world.reachOf(call.caller!.person).box(asked)) return refuse("api-not-found");
-  const read = await routineRunsFor(ledgers.scheduler, slug, limitOf(call, 20), look, known !== undefined ? known.boxId : asked);
+  const read = await routineRunsFor(ledgers.scheduler, slug, limitOf(call, 20), look, known !== undefined ? known.boxId ?? own : asked ?? own);
+  if (read === undefined) return refuse("api-not-found");
   // One removed since is known by its history: what of it the caller may read.
   if (known === undefined && read.runs.length === 0) return refuse("api-not-found");
   return {
