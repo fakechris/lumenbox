@@ -347,7 +347,6 @@ import type { SecretAnswerDeps, SecretRequest } from "./secret-requests.ts"; imp
 import { CustomConnectorStore } from "../host/custom-connectors.ts";
 import { appConnectorRoute, createOrgConnectorStores, isAppConnectorRoute, summarizeChatChannels } from "./app-connector-routes.ts";
 import { buildServerTopologyDeps } from "./topology-routes.ts";
-import { PermissionsPrefsStore } from "../host/permissions-store.ts";
 import { revokeStoredBrowserSession, securityCenterRoute } from "./security-center-routes.ts";
 import { buildServerSkillsDeps, catalogPayload, SkillsPrefsStore, skillsHealthRoute } from "./skills-health-routes.ts";
 import { handBackPending } from "./handover-requests.ts";
@@ -681,7 +680,6 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
   const oauth = new OAuthGate(vault);
   const customConnectors = new CustomConnectorStore(agentboxHome());
   const orgStores = createOrgConnectorStores(agentboxHome());
-  const permissionsPrefs = new PermissionsPrefsStore(agentboxHome());
   const skillsPrefs = new SkillsPrefsStore(agentboxHome());
   // Memory as a person sees and corrects it (INV-426): reads the registry's files, writes retractions and edits with a version check, audits to memory-audit.jsonl.
   const memoryAdmin = new MemoryAdmin(registry, join(agentboxHome(), "memory-audit.jsonl"));
@@ -4334,7 +4332,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
             {
               vault,
               neededBy: () => secretsNeededBy(orchestrator.credentials, registry.list().map(a => a.id), registry.listBoxes().flatMap(b => orchestrator.skillsFor(b.id).current().skills)),
-              prefs: permissionsPrefs,
+              prefs: orchestrator.permissionsPrefs,
               connectors: opts => customConnectors.listVisible(opts),
               browserSites: () => browserSiteList.list(),
               browserSessions: () => siteSessions.store.list(),
