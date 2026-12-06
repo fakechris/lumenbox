@@ -21,8 +21,8 @@ export interface RoutineSwitchDeps {
   box(boxId: string): Pick<BoxClient, "readFile" | "writeFile"> | undefined;
   /** That box's skills directory (`skillsDir`). */
   dir(boxId: string): string;
-  /** The host's own pause, cleared by turning the routine on (schedule.ts `resume`). */
-  resume(slug: string, by: string): void;
+  /** The host's own pause of this routine, in this box, cleared by turning it on (schedule.ts `resume`, INV-2756). */
+  resume(routine: { slug: string; boxId: string }, by: string): void;
   /** Read that box's skills again, so the scheduler sees the file as it now is. */
   refresh(boxId: string): Promise<unknown>;
 }
@@ -53,7 +53,7 @@ export async function switchRoutine(deps: RoutineSwitchDeps, { slug, boxId }: { 
     const content = existing.content ?? "";
     const resumed = "paused" in change && !change.paused;
     if (resumed) {
-      deps.resume(slug, by); // a host pause clears with the file's (INV-1665)
+      deps.resume({ slug, boxId }, by); // a host pause clears with the file's (INV-1665), this box's only (INV-2756)
       const left = unresolvedPlaceholders(content);
       if (left.length > 0) return { ok: false, status: 409, code: "skill-placeholders", vars: { slug, left: left.map(id => `{${id}}`).join(", ") } };
     }

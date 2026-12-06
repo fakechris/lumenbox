@@ -60,6 +60,8 @@ function feedActionError(action, changed) {
 `;
 export const ATTENTION_PANEL_JS = String.raw`// One attention item as a line: in the panel above the board, or (onBoard) as the mark on its task's own row (INV-1654).
 function attentionRow(item, owed, onBoard) {
+  // The routine's box goes with its Turn on: two boxes may each have a routine of the slug (INV-2756).
+  var resumeRoutine = '<button class="btn sm" data-routine-resume="' + esc(item.ref) + '" data-box="' + esc((item.place && item.place.boxId) || "") + '">{{ui.app.resume}}</button>';
   var act =
     item.kind === "verification" ? '<a class="btn sm ghost" href="/verification/' + esc(item.ref) + '" target="_blank" rel="noopener">' + esc(t("ui.attention.open")) + "</a>" :
     item.kind === "box-update" ? '<button class="btn sm ghost" data-att-box-settings>{{ui.tf.boxSettings}}</button>' :
@@ -67,7 +69,7 @@ function attentionRow(item, owed, onBoard) {
     item.kind === "close-proposal" ? '<button class="btn sm ghost" data-att-keep="' + esc(item.ref) + '">' + esc(t("ui.attention.keepOpen")) + "</button>" :
     item.kind === "nudged" ? '<button class="btn sm ghost" data-att-drop="' + esc(item.ref) + '">' + esc(t("ui.attention.close")) + '</button><button class="btn sm ghost" data-att-snooze="' + esc(item.ref) + '">' + esc(t("ui.attention.notNow")) + "</button>" :
     item.kind === "question" && !/^t\d+$/.test(item.ref) ? '<button class="btn sm ghost" data-att-open="' + esc(item.ref) + '">' + esc(t("ui.attention.answer")) + "</button>" :
-    item.kind === "paused" ? '<button class="btn sm ghost" data-att-open="' + esc(item.ref) + '">' + esc(t("ui.attention.open")) + "</button>" : item.kind === "routine-paused" ? '<button class="btn sm" data-routine-resume="' + esc(item.ref) + '">{{ui.app.resume}}</button>' : item.kind === "exception" ? '<button class="btn sm" data-exc-retry="' + esc(item.ref) + '">{{ui.exceptions.retry}}</button><button class="btn sm ghost" data-exc-dismiss="' + esc(item.ref) + '">{{ui.exceptions.dismiss}}</button>' : // routine-runs-ui.ts (INV-1665), exceptions-ui.ts (INV-1741)
+    item.kind === "paused" ? '<button class="btn sm ghost" data-att-open="' + esc(item.ref) + '">' + esc(t("ui.attention.open")) + "</button>" : item.kind === "routine-paused" ? resumeRoutine : item.kind === "exception" ? '<button class="btn sm" data-exc-retry="' + esc(item.ref) + '">{{ui.exceptions.retry}}</button><button class="btn sm ghost" data-exc-dismiss="' + esc(item.ref) + '">{{ui.exceptions.dismiss}}</button>' : // routine-runs-ui.ts (INV-1665), exceptions-ui.ts (INV-1741)
     onBoard ? "" : '<button class="btn sm ghost" data-att-task="' + esc(item.ref) + '">' + esc(t("ui.attention.open")) + "</button>";
   return '<div class="attention-row' + (onBoard ? (owed ? ' attention-owed' : ' attention-waiting') : '') + '" title="' + esc((item.reading ? item.reading.title : item.title) + " — " + item.detail) + '">' +
     '<div class="attention-copy">' + (onBoard ? '<span class="attention-label">' + (owed ? "{{ui.app.needs-you}} " : "{{ui.tf.waitingFor}} ") + '</span>' : '<strong>' + (item.reading ? workReadingLink(item.reading) : esc(item.title)) + '</strong> ') + '<span class="dim">' + esc(item.detail) + (item.reading && !onBoard ? " · " + esc(workReadingPhase(item.reading)) : "") + '</span></div>' +

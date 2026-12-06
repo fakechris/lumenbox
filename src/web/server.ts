@@ -4125,10 +4125,11 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
 
         if (route === "POST /api/schedules/run") {
           if (refused()) return;
-          const slug = String((await readJson(req)).slug ?? ""), entry = (await orchestrator.scheduler.status()).find(row => row.slug === slug);
+          const body = await readJson(req), slug = String(body.slug ?? ""), asked = typeof body.boxId === "string" && body.boxId !== "" ? body.boxId : undefined; // the row's box: two may share a slug (INV-2756)
+          const entry = (await orchestrator.scheduler.status()).find(row => row.slug === slug && (asked === undefined || (row.boxId ?? registry.box.id) === asked));
           const runner = entry && orchestrator.scheduler.runnerDecision({ slug, runAs: entry.agent, boxId: entry.boxId }).agent; // the agent that owns it, whose box decides (INV-2094)
           if (entry && callerRole !== "admin" && !(runner ? mayReadAgent(runner) : mayReadBox(entry.boxId ?? registry.box.id))) { send(res, 403, apiError("box-not-yours")); return; }
-          const result = await orchestrator.scheduler.runNow(slug);
+          const result = await orchestrator.scheduler.runNow(slug, asked);
           if (!result.ok) {
             send(res, 400, { error: result.reason });
             return;

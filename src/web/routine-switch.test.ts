@@ -1,7 +1,8 @@
 /**
  * Two boxes, each with a routine of the same slug (INV-2754): the page's Pause, Turn on and mode buttons and
  * `PATCH /api/v1/routines/{id}` write the file of the routine they were pressed on, in the box it lives in, and never the
- * other box's routine of that slug. A press that does not say which of two is refused rather than guessed.
+ * other box's routine of that slug. A press that does not say which of two is refused rather than guessed. The scheduler
+ * keeps them apart too (INV-2756): the host's pause, "Needs you"'s Turn on, Run now and the run list are each one box's.
  */
 
 import assert from "node:assert/strict";
@@ -63,6 +64,11 @@ test("a routine is paused, turned on and switched in the box it lives in, never 
     // Box B is Ada's; Bob may not enter it. Both boxes have a `daily-report`, and only B has `b-only`.
     const b = registry.attachBox({ id: "box-b", name: "B", kind: "attached", endpoint: { baseUrl: other.url, tokenFile: join(home, "b.token") },
       members: ["ada"], displayFloor: 10, workDir: "/home/box/work", createdAt: new Date().toISOString() });
+    // The host paused both: A's line is from before lines named a box, so it is the own box's; B's names its box.
+    writeFileSync(join(home, "schedules.jsonl"), [
+      { slug: "daily-report", at: "2026-08-20T08:00:00.000Z", event: "held", by: "host", code: "consecutive_failures", reason: "A failed" },
+      { slug: "daily-report", box: "box-b", at: "2026-08-20T08:00:00.000Z", event: "held", by: "host", code: "consecutive_failures", reason: "B failed" },
+    ].map(line => JSON.stringify(line)).join("\n") + "\n");
     const routine = (name: string) => `---\nname: ${name}\ndescription: Use when the day is reported.\nschedule: 0 9 * * *\n---\n\nReport the day.\n`;
     const fileIn = (box: typeof b) => `${skillsDir(box)}/daily-report/SKILL.md`;
     own.files.set(fileIn(registry.defaultBox()), routine("Daily report A"));
@@ -80,6 +86,13 @@ test("a routine is paused, turned on and switched in the box it lives in, never 
     const a = () => own.files.get(fileIn(registry.defaultBox()))!, bFile = () => other.files.get(fileIn(b))!;
     const listed = (await (await fetch(base + "/api/schedules", { headers: as("ada") })).json()) as { schedules: { slug: string; boxId?: string }[] };
     assert.deepEqual(listed.schedules.filter(entry => entry.slug === "daily-report").map(entry => entry.boxId).sort(), [registry.box.id, "box-b"].sort(), "the page lists both, each with its box");
+    const holdIn = async (boxId: string) => ((await (await fetch(base + "/api/schedules", { headers: as("ada") })).json()) as { schedules: { slug: string; boxId?: string; hold?: { reason: string } }[] })
+      .schedules.find(entry => entry.slug === "daily-report" && entry.boxId === boxId)?.hold?.reason;
+    assert.deepEqual([await holdIn(registry.box.id), await holdIn("box-b")], ["A failed", "B failed"], "each the host's pause of its own routine");
+    // "Needs you" lists both, and each Turn on carries its routine's box.
+    const attention = (await (await fetch(base + "/api/attention", { headers: as("ada") })).json()) as { mine: { kind: string; place?: { boxId?: string } }[]; unread: { kind: string; place?: { boxId?: string } }[] };
+    const paused = [...attention.mine, ...attention.unread].filter(item => item.kind === "routine-paused");
+    assert.deepEqual(paused.map(item => item.place?.boxId).sort(), [registry.box.id, "box-b"].sort());
 
     // Paused on B's row: B's file says so, A's does not.
     assert.equal((await press("/api/schedules/pause", { slug: "daily-report", boxId: "box-b" })).status, 200);
@@ -89,9 +102,17 @@ test("a routine is paused, turned on and switched in the box it lives in, never 
     assert.equal((await press("/api/schedules/mode", { slug: "daily-report", boxId: registry.box.id, mode: "observe" })).status, 200);
     assert.match(a(), /^mode: observe$/m);
     assert.doesNotMatch(bFile(), /^mode:/m);
-    // Turned on again on B's row.
+    // Turned on again on B's row — as "Needs you"'s Turn on presses it: B's host pause is lifted, A's stays.
     assert.equal((await press("/api/schedules/resume", { slug: "daily-report", boxId: "box-b" })).status, 200);
     assert.doesNotMatch(bFile(), /paused/);
+    assert.deepEqual([await holdIn(registry.box.id), await holdIn("box-b")], ["A failed", undefined]);
+    // The run list of each is its own: A's pause is on A's, none on B's.
+    const runsOf = async (boxId: string) => ((await (await fetch(`${base}/api/schedules/runs?slug=daily-report&boxId=${boxId}`, { headers: as("ada") })).json()) as { hold: { reason: string } | null }).hold?.reason;
+    assert.deepEqual([await runsOf(registry.box.id), await runsOf("box-b")], ["A failed", undefined]);
+    // Run now: which of the two is said, and only that one is tried — A is held; B has nobody to run it here.
+    assert.match((await press("/api/schedules/run", { slug: "daily-report" })).body.error ?? "", /More than one box/);
+    assert.match((await press("/api/schedules/run", { slug: "daily-report", boxId: registry.box.id })).body.error ?? "", /Daily report A is paused \(A failed\)/);
+    assert.match((await press("/api/schedules/run", { slug: "daily-report", boxId: "box-b" })).body.error ?? "", /No agent to run Daily report B/);
 
     // Which of the two, unsaid: refused, nothing written.
     const unsaid = await press("/api/schedules/pause", { slug: "daily-report" });
@@ -114,6 +135,10 @@ test("a routine is paused, turned on and switched in the box it lives in, never 
     assert.doesNotMatch(other.files.get(`${skillsDir(b)}/b-only/SKILL.md`)!, /paused/);
     assert.equal((await v1("daily-report", false)).status, 404);
     assert.doesNotMatch(bFile(), /paused/);
+    // And their runs: an id two routines share is not told apart; one seen once reads its own box's.
+    const v1Runs = (id: string) => fetch(`${base}/api/v1/routines/${id}/runs`, { headers: { authorization: `Bearer ${phone}` } });
+    assert.equal((await v1Runs("daily-report")).status, 404);
+    assert.equal((await v1Runs("b-only")).status, 200);
   } finally {
     stop?.();
     own.server.close(); other.server.close();
