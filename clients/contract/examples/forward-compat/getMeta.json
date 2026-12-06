@@ -1,9 +1,9 @@
 {
-  "api": "1.24",
+  "api": "1.25",
   "server": "0.4.23",
   "build": {
     "version": "0.4.23",
-    "commit": "f5ab5326",
+    "commit": "7657b4b1",
     "fieldAddedLater": {
       "note": "A field this version of the document does not have."
     }

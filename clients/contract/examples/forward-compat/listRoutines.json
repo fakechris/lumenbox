@@ -2,6 +2,7 @@
   "items": [
     {
       "id": "digest",
+      "boxId": "box_NqT_68BYoyX60lDg7FmvW1uf0aQy7OAKIT9Q",
       "name": "Digest",
       "kind": "added-later",
       "schedule": "0 9 * * 1",
@@ -11,7 +12,7 @@
       "enabled": true,
       "mode": "added-later",
       "running": false,
-      "nextRunAt": "2026-11-29T06:28:00Z",
+      "nextRunAt": "2026-11-29T05:21:00Z",
       "lastRunAt": "2026-11-28T09:30:00Z",
       "failures": 1,
       "fieldAddedLater": {
@@ -20,6 +21,7 @@
     },
     {
       "id": "unfilled",
+      "boxId": "box_NqT_68BYoyX60lDg7FmvW1uf0aQy7OAKIT9Q",
       "name": "Unfilled",
       "kind": "added-later",
       "schedule": "0 8 1 1 *",

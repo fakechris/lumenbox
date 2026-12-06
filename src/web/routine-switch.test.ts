@@ -74,7 +74,9 @@ test("a routine is paused, turned on and switched in the box it lives in, never 
     own.files.set(fileIn(registry.defaultBox()), routine("Daily report A"));
     other.files.set(fileIn(b), routine("Daily report B"));
     other.files.set(`${skillsDir(b)}/b-only/SKILL.md`, routine("B only"));
-    const phone = new McpTokenStore(join(home, "mcp-tokens.json")).mintClient({ kind: "personal", principalId: "ada", label: "phone", scopes: SCOPE_NAMES, expiresAt: new Date(Date.now() + 3_600_000), by: "test" }).token;
+    const tokens = new McpTokenStore(join(home, "mcp-tokens.json"));
+    const mint = (principalId: string) => tokens.mintClient({ kind: "personal", principalId, label: "phone", scopes: SCOPE_NAMES, expiresAt: new Date(Date.now() + 3_600_000), by: "test" }).token;
+    const phone = mint("ada"), bobToken = mint("bob");
 
     let base = "";
     stop = await startWebServer({ port: 0, host: "127.0.0.1", token: "t0k", boxProvisioner: new AttachedBoxProvisioner({ baseUrl: own.url, token: "daemon" }), onLog: () => {}, onReady: url => { base = url; } });
@@ -93,6 +95,10 @@ test("a routine is paused, turned on and switched in the box it lives in, never 
     const attention = (await (await fetch(base + "/api/attention", { headers: as("ada") })).json()) as { mine: { kind: string; place?: { boxId?: string } }[]; unread: { kind: string; place?: { boxId?: string } }[] };
     const paused = [...attention.mine, ...attention.unread].filter(item => item.kind === "routine-paused");
     assert.deepEqual(paused.map(item => item.place?.boxId).sort(), [registry.box.id, "box-b"].sort());
+    // On a phone each is its own item, naming its own routine by its v1 id (INV-2758): the own box's keeps the id it always had.
+    const inbox = (await (await fetch(`${base}/api/v1/inbox`, { headers: { authorization: `Bearer ${phone}` } })).json()) as { items: { id: string; kind: string; routineId?: string }[] };
+    assert.deepEqual(inbox.items.filter(item => item.kind === "routine-paused").map(item => [item.id, item.routineId]).sort(),
+      [["routine-paused:daily-report", "daily-report"], ["routine-paused:daily-report@box-b", "daily-report@box-b"]]);
 
     // Paused on B's row: B's file says so, A's does not.
     assert.equal((await press("/api/schedules/pause", { slug: "daily-report", boxId: "box-b" })).status, 200);
@@ -128,17 +134,44 @@ test("a routine is paused, turned on and switched in the box it lives in, never 
     assert.match(a(), /^paused: true$/m);
     assert.doesNotMatch(bFile(), /paused/);
 
-    // /api/v1 the same way: an id seen once is switched in its own box; two of one id are not told apart, so neither is written.
-    const v1 = (id: string, enabled: boolean) => fetch(`${base}/api/v1/routines/${id}`, { method: "PATCH", headers: { authorization: `Bearer ${phone}`, "content-type": "application/json" }, body: JSON.stringify({ enabled }) });
-    const resumed = await v1("b-only", true);
+    // /api/v1 (INV-2758): a routine's id is the scheduler's key, whoever asks: the slug in the installation's own box, as
+    // through 1.24, and `slug@box` in another — B's `b-only` too, though no other routine has its slug.
+    const bearer = (token: string) => ({ authorization: `Bearer ${token}`, "content-type": "application/json" });
+    const listV1 = async (token = phone) => ((await (await fetch(`${base}/api/v1/routines`, { headers: bearer(token) })).json()) as { items: { id: string; boxId: string; name: string }[] }).items;
+    assert.deepEqual((await listV1()).map(item => [item.name, item.id, item.boxId]),
+      [["B only", "b-only@box-b", "box-b"], ["Daily report A", "daily-report", registry.box.id], ["Daily report B", "daily-report@box-b", "box-b"]]);
+    const v1 = (id: string, enabled: boolean, token = phone) => fetch(`${base}/api/v1/routines/${encodeURIComponent(id)}`, { method: "PATCH", headers: bearer(token), body: JSON.stringify({ enabled }) });
+    const resumed = await v1("b-only@box-b", true);
     assert.equal(resumed.status, 200, await resumed.clone().text());
+    assert.equal((await resumed.json() as { id: string }).id, "b-only@box-b");
     assert.doesNotMatch(other.files.get(`${skillsDir(b)}/b-only/SKILL.md`)!, /paused/);
-    assert.equal((await v1("daily-report", false)).status, 404);
-    assert.doesNotMatch(bFile(), /paused/);
-    // And their runs: an id two routines share is not told apart; one seen once reads its own box's.
-    const v1Runs = (id: string) => fetch(`${base}/api/v1/routines/${id}/runs`, { headers: { authorization: `Bearer ${phone}` } });
-    assert.equal((await v1Runs("daily-report")).status, 404);
-    assert.equal((await v1Runs("b-only")).status, 200);
+    assert.equal((await v1("b-only", false)).status, 404, "a bare slug names the own box's routine alone");
+    assert.doesNotMatch(other.files.get(`${skillsDir(b)}/b-only/SKILL.md`)!, /paused/);
+    // A's was paused by Bob above. The bare slug is A's; B's is its own id; each press reaches one file.
+    const pausedB = await v1("daily-report@box-b", false);
+    assert.deepEqual([pausedB.status, (await pausedB.json() as { id: string }).id], [200, "daily-report@box-b"]);
+    assert.match(bFile(), /^paused: true$/m);
+    const resumedA = await v1("daily-report", true);
+    assert.deepEqual([resumedA.status, (await resumedA.json() as { id: string }).id], [200, "daily-report"]);
+    assert.doesNotMatch(a(), /paused/);
+    assert.match(bFile(), /^paused: true$/m, "turning A's on leaves B's paused");
+    const ownAlias = `daily-report@${registry.box.id}`;
+    const aliased = await v1(ownAlias, false);
+    assert.deepEqual([aliased.status, (await aliased.json() as { id: string }).id], [200, "daily-report"], "`slug@ownBox` names the own box's routine, listed by its slug");
+    assert.match(a(), /^paused: true$/m);
+    // And their runs, each its own box's: Turn on cleared A's host pause, B's was cleared above.
+    const v1Runs = (id: string, token = phone) => fetch(`${base}/api/v1/routines/${encodeURIComponent(id)}/runs`, { headers: bearer(token) });
+    const runsV1 = async (id: string) => (await (await v1Runs(id)).json()) as { routineId: string; routineName: string; hold?: { reason: string } };
+    assert.deepEqual([await runsV1("daily-report"), await runsV1(ownAlias), await runsV1("daily-report@box-b")].map(page => [page.routineId, page.routineName, page.hold?.reason]),
+      [["daily-report", "Daily report A", undefined], ["daily-report", "Daily report A", undefined], ["daily-report@box-b", "Daily report B", undefined]]);
+    assert.equal((await v1Runs("b-only")).status, 404);
+    assert.equal((await v1Runs("b-only@box-b")).status, 200);
+    // Bob sees A's alone, by the same id; B's — by any id — is none of his.
+    assert.deepEqual((await listV1(bobToken)).map(item => item.id), ["daily-report"]);
+    assert.equal((await v1Runs("daily-report", bobToken)).status, 200);
+    assert.equal((await v1Runs("daily-report@box-b", bobToken)).status, 404);
+    assert.equal((await v1("daily-report@box-b", false, bobToken)).status, 404);
+    assert.equal((await v1Runs("b-only@box-b", bobToken)).status, 404);
   } finally {
     stop?.();
     own.server.close(); other.server.close();

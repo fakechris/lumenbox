@@ -42,9 +42,6 @@ function openSettingsPane(key) {
 }
 
 function renderSettingsPaneContent(stage, key, admin) {
-  if (!admin) {
-    if (key === "supervision" && typeof renderMemberPermissionsSummary === "function") { renderMemberPermissionsSummary(stage); return; }
-  }
   if (NATIVE_PANES[key]) NATIVE_PANES[key](stage);
 }
 
