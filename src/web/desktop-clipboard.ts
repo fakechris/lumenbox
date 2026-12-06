@@ -193,7 +193,7 @@ export function withDesktopClipboard(html: string, locale: Locale): string {
         var dismiss = document.createElement("button");
         dismiss.type = "button"; dismiss.textContent = "\u00d7"; dismiss.setAttribute("aria-label", words.dismiss);
         dismiss.style.cssText = "padding:4px 8px";
-        dismiss.onclick = function () { offered = undefined; offerBar.hidden = true; };
+        dismiss.onclick = function () { if (offered !== undefined) last = offered; offered = undefined; offerBar.hidden = true; };
         offerBar.appendChild(offerLabel); offerBar.appendChild(control); offerBar.appendChild(dismiss);
         document.body.appendChild(offerBar);
       }
@@ -223,7 +223,11 @@ export function withDesktopClipboard(html: string, locale: Locale): string {
     }
     setInterval(watchBox, 1500);
     document.addEventListener("visibilitychange", function () { if (document.visibilityState === "visible") watchBox(); }, true);
-    window.addEventListener("pointerdown", function () { lastInput = Date.now(); }, true);
+    window.addEventListener("pointerdown", function (event) {
+      // A click on the offer line is an answer to it, not work in the desktop.
+      if (offerBar && typeof offerBar.contains === "function" && event.target && offerBar.contains(event.target)) return;
+      lastInput = Date.now();
+    }, true);
     if (matchMedia("(pointer: coarse)").matches && navigator.clipboard) {
       var panel = document.createElement("div");
       panel.style.cssText = "position:fixed;right:10px;bottom:10px;z-index:1000;display:flex;gap:6px;opacity:.85";

@@ -18,6 +18,7 @@ class Node {
   disabled = false;
   constructor(readonly tag: string, readonly cls = "", public textContent = "") {}
   appendChild(child: Node) { this.children.push(child); }
+  contains(node: Node) { return node === this || this.children.includes(node); }
   replaceChildren(...children: Node[]) { this.children = children; }
   addEventListener(name: string, run: () => void) { this.handlers.set(name, run); }
   setAttribute(name: string, value: string) { this.attributes.set(name, value); }
@@ -357,6 +358,16 @@ test("the desktop page exports a copy only after the person touched the desktop,
   (bar.children[1] as unknown as { onclick: () => void }).onclick();
   await idle();
   assert.deepEqual(copied, [held], "the offer copies when the person clicks it");
+
+  // Dismissing the offer refuses that text for good: it is not written, and it is not offered again.
+  held = "refused by the person";
+  await tick();
+  const second = body.children[1]!;
+  (second.children[2] as unknown as { onclick: () => void }).onclick();
+  handlers.get("pointerdown")!({ target: second });
+  await tick();
+  assert.notEqual(copied.at(-1), "refused by the person", "a dismissed offer is not written to the host");
+  assert.equal(body.children[1]!.hidden, true, "a dismissed offer is not shown again for the same text");
 
   // A copy the person just made in the desktop is written without a gesture.
   handlers.get("pointerdown")!({});
