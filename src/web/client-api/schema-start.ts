@@ -133,8 +133,9 @@ export const START_OPERATIONS = [
     pathParams: [idParam("routine")], errors: ["api-not-found", "api-role-needed", "skill-placeholders", "box-not-running"],
     summary: "Pause a routine, or turn it on again",
     description: [
-      "The page's Pause and Turn on, on a routine of the installation's own box: a driver's. Turning one on that still has a placeholder to fill in is",
-      "refused (`skill-placeholders`). A routine the caller may not see answers 404, as one that does not exist.",
+      "The page's Pause and Turn on, in the box the routine lives in: a driver's. Turning one on that still has a placeholder to fill in is",
+      "refused (`skill-placeholders`). A routine the caller may not see answers 404, as one that does not exist, and so does an id two routines",
+      "the caller sees share (two boxes may each have a routine of one slug): neither is switched.",
     ].join(" "),
   },
 ] as const satisfies readonly Operation[];

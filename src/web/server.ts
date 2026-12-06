@@ -275,7 +275,7 @@ import { providerRests, quotaStatusLine } from "../host/provider-rest.ts";
 import { providerRestRoute, restNotice } from "./provider-rest-routes.ts";
 import { fallbackRoute } from "./provider-fallback-routes.ts";
 import { routineRunsRoute, runLookup } from "./routine-runs-routes.ts"; import { eventLedgerRoute, ledgerAccess } from "./event-ledger-routes.ts";
-import { clientStartAccess } from "./client-start-access.ts"; import { switchRoutine } from "./routine-switch.ts";
+import { clientStartAccess } from "./client-start-access.ts"; import { switchFromPage } from "./routine-switch.ts";
 import { deliverableRoute } from "./deliverable-routes.ts";
 import { taskGateRoute } from "./task-gate-routes.ts";
 import { isForkChild } from "../host/pending-work.ts";
@@ -6387,14 +6387,11 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
         // A paused routine is one frontmatter line; turning it on or off is that line (routine-switch.ts, one path with /api/v1).
         if (route === "POST /api/schedules/resume" || route === "POST /api/schedules/pause" || route === "POST /api/schedules/mode") {
           if (refused()) return;
-          const body = await readJson(req);
-          const slug = String(body.slug ?? "").trim(), mode = route.endsWith("/mode") ? String(body.mode ?? "") : undefined;
-          if (mode !== undefined && !["off", "observe", "auto"].includes(mode)) { send(res, 400, apiError("routine-mode")); return; }
-          const change = mode !== undefined ? { mode: mode as "off" | "observe" | "auto" } : { paused: !route.endsWith("/resume") };
-          const switched = await switchRoutine(routineSwitch, slug, change, caller.userId === undefined ? "the operator" : principals.resolve(caller.userId).name ?? caller.userId);
+          const body = await readJson(req), seen = (await orchestrator.scheduler.status({ includeListeners: true })).filter(entry => mayReadBox(entry.boxId ?? registry.box.id)); // the page's list (INV-2754)
+          const switched = await switchFromPage(routineSwitch, route, body, seen, registry.box.id, caller.userId === undefined ? "the operator" : principals.resolve(caller.userId).name ?? caller.userId);
           if (!switched.ok) { send(res, switched.status, apiError(switched.code, switched.vars)); return; }
-          log(`${mode !== undefined ? `mode ${mode} for` : switched.paused === false ? "resumed" : "paused"} ${slug}${caller.userId === undefined ? "" : ` for ${caller.userId}`}`);
-          send(res, 200, { ok: true, paused: switched.paused, ...(mode !== undefined ? { mode } : {}) });
+          log(`${switched.mode !== undefined ? `mode ${switched.mode} for` : switched.paused === false ? "resumed" : "paused"} ${String(body.slug)} in ${switched.boxId}${caller.userId === undefined ? "" : ` for ${caller.userId}`}`);
+          send(res, 200, { ok: true, paused: switched.paused, ...(switched.mode !== undefined ? { mode: switched.mode } : {}) });
           return;
         }
 
