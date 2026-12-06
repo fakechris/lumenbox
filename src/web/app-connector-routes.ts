@@ -32,14 +32,32 @@ export interface AppConnectorVault {
   removeSecret?(id: string): unknown;
 }
 
+export function hasChannelCredentials(
+  record: { id: string; type: string },
+  envBase: string,
+  savedEnv?: Readonly<Record<string, string | undefined>>,
+  procEnv?: Readonly<Record<string, string | undefined>>,
+): boolean {
+  const has = (k: string) => {
+    const v = procEnv?.[k] ?? savedEnv?.[k];
+    return typeof v === "string" && v.trim() !== "";
+  };
+  if (record.type === "feishu") return has(`${envBase}_APP_ID`) && has(`${envBase}_APP_SECRET`);
+  if (record.type === "dingtalk") return has(`${envBase}_CLIENT_ID`) && has(`${envBase}_CLIENT_SECRET`);
+  if (record.type === "telegram") return has(`${envBase}_BOT_TOKEN`) || has("TELEGRAM_BOT_TOKEN");
+  return false;
+}
+
 export function summarizeChatChannels(
   liveList: readonly { name: string; running: boolean }[],
-  records: readonly { id: string; type: string; name?: string }[],
+  records: readonly { id: string; type: string; name?: string; credentialsSet?: boolean }[],
+  hasCredentials?: (record: { id: string; type: string; name?: string }) => boolean,
 ): { id: string; type: string; name: string; running: boolean; credentialsSet: boolean }[] {
   const live = new Map(liveList.map(c => [c.name, c.running]));
   return records.map(r => {
     const on = live.get(r.id) === true || (r.name ? live.get(r.name) === true : false);
-    return { id: r.id, type: r.type, name: r.name || r.id, running: on, credentialsSet: on };
+    const creds = hasCredentials ? hasCredentials(r) : (r.credentialsSet === true || on);
+    return { id: r.id, type: r.type, name: r.name || r.id, running: on, credentialsSet: creds };
   });
 }
 

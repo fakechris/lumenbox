@@ -344,7 +344,7 @@ import { OpenDesktops } from "./open-desktops.ts";
 import { type DecisionWorld, decisionNames, decisionsFor, viewerOf } from "./decisions.ts";
 import { type ApprovalAnswerDeps, type ChatAnswerDeps, answerApproval, answerFolderRequest, answerFromChat, expireApproval } from "./approval-answer.ts";
 import type { SecretAnswerDeps, SecretRequest } from "./secret-requests.ts"; import { secretAsker, secretRequestRoute } from "./secret-routes.ts";
-import { appConnectorRoute, createOrgConnectorStores, isAppConnectorRoute, summarizeChatChannels } from "./app-connector-routes.ts";
+import { appConnectorRoute, createOrgConnectorStores, hasChannelCredentials, isAppConnectorRoute, summarizeChatChannels } from "./app-connector-routes.ts";
 import { buildServerTopologyDeps } from "./topology-routes.ts";
 import { revokeStoredBrowserSession, securityCenterRoute } from "./security-center-routes.ts";
 import { buildServerSkillsDeps, catalogPayload, SkillsPrefsStore, skillsHealthRoute } from "./skills-health-routes.ts";
@@ -4358,7 +4358,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
               oauthProviders: l => oauth.providers(l === "zh" ? "zh" : "en"), oauthConnected: () => oauth.connected(),
               oauthBegin: i => oauth.begin(i), oauthConnect: i => oauth.connect(i), redirectUri: () => oauthCallbackUrl(req),
               mcpStatuses: () => orchestrator.mcp.statuses(), reloadMcp: () => { orchestrator.reloadMcp(); },
-              chatChannels: () => summarizeChatChannels(channels.list("en"), channelRecords),
+              chatChannels: () => summarizeChatChannels(channels.list("en"), channelRecords, r => hasChannelCredentials(r, channelEnvBase(r.id), loadConfig().env, process.env)),
               topology: buildServerTopologyDeps(principals, registry, mayReadBox, kubernetes),
             },
             {

@@ -55,8 +55,11 @@ function renderDefaultAgentPicker() {
   box.appendChild(el("h2", "group", t("ui.next.chatChannels.defaultAgentTitle")));
   box.appendChild(el("p", "why", t("ui.next.chatChannels.defaultAgentDesc")));
   var agents = Object.keys((typeof next !== "undefined" && next.agents) || {}).map(function (id) { return next.agents[id]; });
-  var current = (settings.me && settings.me.homeAgentId) || (agents[0] ? agents[0].id : "");
-  var sel = selectOf(agents.map(function (a) { return [a.id, a.name || a.id]; }), current);
+  var current = (settings.me && settings.me.homeAgentId) || "";
+  var options = [["", t("ui.next.chatChannels.defaultAgentUnset")]].concat(
+    agents.map(function (a) { return [a.id, a.name || a.id]; })
+  );
+  var sel = selectOf(options, current);
   sel.dataset.chatDefaultAgent = "1";
   var save = el("button", "act-primary", t("ui.next.settings.save"));
   save.addEventListener("click", function () {
@@ -170,15 +173,19 @@ function renderChatChannelsWorkspace(view) {
     return;
   }
 
-  // Personal edition: minimal 5-channel cards + Stream/QR wizard
+  // Personal edition: only real configurable Stream-mode channels (Feishu, DingTalk)
   var grid = el("div", "chat-grid");
-  ["feishu", "dingtalk", "wecom", "wechat", "telegram"].forEach(function (brand) {
+  ["feishu", "dingtalk"].forEach(function (brand) {
     var existing = channels.filter(function (c) { return c.type === brand; })[0];
     var card = el("div", "chat-card");
     card.dataset.chatBrand = brand;
     var head = el("div", "chat-card-head");
     head.appendChild(el("span", "chat-card-name", t("ui.next.chatChannels.brand." + brand)));
-    var statusKey = existing && existing.running ? "ui.next.apps.status.connected" : "ui.next.chatChannels.noPublicUrl";
+    var statusKey = existing && existing.running
+      ? "ui.next.apps.status.connected"
+      : existing && existing.credentialsSet
+        ? "ui.next.chatChannels.configuredStopped"
+        : "ui.next.chatChannels.noPublicUrl";
     head.appendChild(el("span", "chip", t(statusKey)));
     card.appendChild(head);
     card.appendChild(el("p", "why", t("ui.next.chatChannels.brandDesc." + brand)));
