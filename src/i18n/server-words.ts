@@ -134,6 +134,8 @@ export const SERVER_WORDS: Record<string, readonly [zh: string, en: string]> = {
   "page.desktop.clipboard-paste": ["粘贴", "Paste"],
   "page.desktop.clipboard-copy": ["复制", "Copy"],
   "page.desktop.clipboard-failed": ["无法粘贴。请检查浏览器的剪贴板权限或重新打开桌面。", "Could not paste. Check browser clipboard permissions or reopen the desktop."],
+  "page.desktop.clipboard-sandbox": ["沙盒剪贴板", "Sandbox clipboard"],
+  "page.desktop.clipboard-dismiss": ["关闭", "Dismiss"],
   "page.desktop.clipboard-update": [
     "文字已在沙盒的剪贴板上。请在沙盒里按 Shift+Insert，或右键点击并选择「粘贴」。更新沙盒后即可直接粘贴。",
     "The text is on the sandbox's clipboard. Press Shift+Insert or right-click and choose Paste there. Update the sandbox to paste directly.",

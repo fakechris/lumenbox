@@ -454,20 +454,22 @@ await check("box-clip survives the shell tool's process-group cleanup", async ()
   return "bare xclip is lost, box-clip persists";
 });
 
-await check("the clipboard is one clipboard", async () => {
-  // X has two selections and applications disagree about which is "the" clipboard;
-  // without syncing them, a copy in one app does not paste in another, and the VNC
-  // clipboard carries whichever one happened to be set.
-  // One command: xclip owns the selection only while it lives, and a separate exec ends
-  // its process group — which is why splitting this in two reported an empty PRIMARY.
+await check("the clipboard survives and a selection does not become one", async () => {
+  // CLIPBOARD is what Ctrl-V pastes and what the desktop page exports to the person's own
+  // clipboard. PRIMARY is not mirrored into it: that would export every text selection, and
+  // reading a line would overwrite what they had copied on their machine.
+  // One command: xclip owns the selection only while it lives, and a separate exec ends its
+  // process group — which is why splitting this in two reported an empty selection.
   const both = await box.exec(
-    "DISPLAY=:1 sh -c 'printf clip-sync-ok | xclip -selection clipboard >/dev/null 2>&1; sleep 2; " +
-      "timeout 8 xclip -o -selection clipboard; echo; timeout 8 xclip -o -selection primary'"
+    "DISPLAY=:1 sh -c 'printf clip-sync-ok | xclip -selection clipboard >/dev/null 2>&1; sleep 1; " +
+      "timeout 8 xclip -o -selection clipboard; echo; " +
+      "printf selection-only | timeout 3 xclip -selection primary >/dev/null 2>&1; sleep 1; " +
+      "timeout 8 xclip -o -selection clipboard'"
   );
-  const [clipboard = "", primary = ""] = both.stdout.trim().split("\n");
+  const [clipboard = "", after = ""] = both.stdout.trim().split("\n");
   assert(clipboard.trim() === "clip-sync-ok", `CLIPBOARD holds ${clipboard}`);
-  assert(primary.trim() === "clip-sync-ok", `PRIMARY holds ${primary}`);
-  return "PRIMARY and CLIPBOARD agree";
+  assert(after.trim() === "clip-sync-ok", `a selection leaked into CLIPBOARD: ${after}`);
+  return "CLIPBOARD survives; a selection does not become one";
 });
 
 await check("a page opened with box-chrome has a control tree, not a screenshot fallback (INV-1494)", async () => {
