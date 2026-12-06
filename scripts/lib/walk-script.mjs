@@ -24,6 +24,7 @@ export const WORDS = {
     later: "催一下合同盖章", two: "建两个", local: "在本机的文件夹里跑一下 npm test", attach: "看看这个文件",
     workerStart: "启动并行子任务检查文件", workerFollowup: "补充一条无关说明", workerPair: "把这个文件分给两个后台子任务核对",
     setup: "把 aimdr 配好", setupAgain: "把 aimdr 配好，再试一次", slowRead: "用一句话说说进度",
+    multiStep: "按最新方法论正常重做一次",
   },
   en: {
     report: "Generate the quarterly report", essay: "Write a very long summary",
@@ -41,6 +42,7 @@ export const WORDS = {
     later: "Chase the contract stamp", two: "Create two", local: "Run npm test in my folder on this computer", attach: "Have a look at this file",
     workerStart: "Start a background worker to check the file", workerFollowup: "One unrelated follow-up", workerPair: "Split checking this file between two background runs",
     setup: "Set up aimdr", setupAgain: "Set up aimdr again", slowRead: "Give me the progress in one line",
+    multiStep: "Redo the analysis normally from scratch",
   },
 };
 
@@ -61,6 +63,8 @@ export const SAYS = {
     streamA: "三次全中，不是偶发。我把这轮的日志挖出来。", streamB: "三次都失败。我换个方向查：看用的是哪个 client ID。", midwayDone: "是管理员也一样：卡在组织授权上。",
     setupWait: "在卡片上填一下地址和密钥，我就接着配。", setupDone: "aimdr 配好了，密钥没出现在输出里。", setupLeak: "密钥出现在了输出里。", slowDone: "进度一句话：都在按计划走。",
     urlFor: "平台地址", keyFor: "copilot 接口的密钥", keyStep: "在控制台里新建一个密钥，复制到卡片上",
+    multiStepNote1: "明白，把标注那套去掉，先读原始数据。", multiStepNote2: "明白了，不搞标注那套，继续读下一份。", multiStepNote3: "数据都读完了，开始整理结果。",
+    multiStepTell: "阶段进展：已确认无需标注，正在生成最终稿。", multiStepDone: "已按最新方法论重新整理完成。",
   },
   en: {
     reportDone: "The quarterly report is ready.", essay: "Here is a very long summary.", region: "Which region: Europe or the US?", askWait: "Waiting for your answer.", regionDone: "Europe it is.", topicRegionDone: "I got the answer in the topic.", crossPersonDone: "I will wait for Chris to answer this question.",
@@ -78,6 +82,8 @@ export const SAYS = {
     streamA: "Three out of three: not a fluke. Digging out this round's log.", streamB: "All three failed. Trying another way: which client ID it uses.", midwayDone: "Admin or not: it stops at the organisation's grant.",
     setupWait: "Fill in the address and the key on the card and I'll carry on.", setupDone: "aimdr is set up; the key never showed in the output.", setupLeak: "The key showed in the output.", slowDone: "Progress in one line: all on plan.",
     urlFor: "the platform address", keyFor: "the copilot API key", keyStep: "Create a key in the console and paste it on the card",
+    multiStepNote1: "Got it, dropping the annotation step and reading the raw data.", multiStepNote2: "Understood, skipping annotations and reading the next file.", multiStepNote3: "All files read, compiling the result now.",
+    multiStepTell: "Progress update: skipping annotations and writing the final version.", multiStepDone: "Redone normally with the latest methodology.",
   },
 };
 
@@ -111,6 +117,13 @@ export function reply(lang, said, turn) {
   }
   // One step, then one line the turn ends on (INV-2767): the line streams after the read the turn's start asked for has landed.
   if (has(w.slowRead)) return rounds < 1 ? [call("bash", { command: "git log --oneline -3" })] : [text(s.slowDone, { wait: 1500 })];
+  // Multiple narrated tool calls + one Tell + one closing reply in a single turn (INV-2771).
+  if (has(w.multiStep)) {
+    if (rounds === 0) return [text(s.multiStepNote1), call("bash", { command: "ls -1 data/" }, "ms1")];
+    if (rounds === 1) return [text(s.multiStepNote2), call("bash", { command: "head -n 5 data/a.csv" }, "ms2")];
+    if (rounds === 2) return [text(s.multiStepNote3), call("Tell", { text: s.multiStepTell }, "msTell"), call("bash", { command: "wc -l data/a.csv" }, "ms3")];
+    return [text(s.multiStepDone)];
+  }
   if (has(w.workerStart)) {
     const path = said.startsWith(w.workerStart) ? said.slice(w.workerStart.length).trim() : "";
     if (!path) return [text(s.workerStarted)];
@@ -161,9 +174,11 @@ export function reply(lang, said, turn) {
   if (has(w.queued1) || has(w.queued2)) return [text(s.queuedDone)];
   if (has(w.sendNowFirst) && has(w.sendNowSecond)) return [text(s.ok)];
   if (has(w.sendNowBusy)) return rounds < 1 ? [call("read_file", { path: "/work/annual.txt" })] : [text(s.ok)];
-  // Words shown as they stream, then a step that takes a while: what the person says meanwhile is below those words (INV-2495).
+  // Words shown via Tell mid-turn, then a wait so the turn stays open while the person speaks below those words (INV-2495).
   if (has(w.midway)) return [text(s.midwayDone)];
-  if (has(w.streamed)) return rounds < 2 ? [text(rounds < 1 ? s.streamA : s.streamB), call("bash", { command: `grep -c denied auth-${rounds + 1}.log` }, "grep", { wait: 4000 })] : [text(s.ok)];
+  if (has(w.streamed)) return rounds < 1
+    ? [call("Tell", { text: `${s.streamA}\n${s.streamB}` }, "streamTell"), call("bash", { command: "grep -c denied auth-1.log" }, "grep")]
+    : [text(s.ok, { wait: 6000 })];
   if (has(w.report)) return rounds < 3 ? [call("bash", { command: `python report.py --step ${rounds + 1}` })] : [text(s.reportDone)];
   if (has(w.essay)) return [text(s.essay, { wait: 60000 })];
   if (has(w.crossPerson)) return [text(s.crossPersonDone)];

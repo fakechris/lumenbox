@@ -831,6 +831,38 @@ export const STEPS = [
     needs: 0,
   },
   {
+    // INV-2771: a turn with N narrated tool calls produces 0 intermediate assistant bubbles, 1 closing assistant message,
+    // and preserves Tell as its own bubble; intermediate narration stays inside the expandable steps fold.
+    name: "a turn with several narrated tool calls renders one closing assistant message plus Tell; intermediate narration stays in the steps fold",
+    act: async c => {
+      c.multiStepBefore = await c.page.locator(".thread .msg").count();
+      await c.send(c.w.multiStep);
+      await c.idle();
+    },
+    expect: async (c, seen) => {
+      const readBubbles = await c.page.evaluate(after => {
+        const nodes = [...document.querySelectorAll(".thread .msg")];
+        const clean = node => {
+          const copy = node.cloneNode(true);
+          for (const n of copy.querySelectorAll(".msg-tools, .msg-time, .why")) n.remove();
+          return (copy.textContent || "").replace(/\s+/g, " ").trim();
+        };
+        return nodes.slice(after).map(clean);
+      }, c.multiStepBefore);
+      const foldTexts = await c.page.evaluate(() => [...document.querySelectorAll(".thread details.fold")].map(node => (node.textContent || "").replace(/\s+/g, " ").trim()));
+      const notes = [c.s.multiStepNote1, c.s.multiStepNote2, c.s.multiStepNote3];
+      return [
+        ...want(readBubbles.length === 2, `expected 2 assistant bubbles (Tell + closing reply), saw ${readBubbles.length}: ${JSON.stringify(readBubbles)}`),
+        ...want(has(readBubbles, c.s.multiStepTell), `Tell bubble "${c.s.multiStepTell}" missing: ${JSON.stringify(readBubbles)}`),
+        ...want(has(readBubbles, c.s.multiStepDone), `closing reply "${c.s.multiStepDone}" missing: ${JSON.stringify(readBubbles)}`),
+        ...notes.flatMap(note => want(!has(readBubbles, note) && !inc(seen.visible, note), `intermediate narration "${note}" leaked into a visible bubble`)),
+        ...notes.flatMap(note => want(has(foldTexts, note), `intermediate narration "${note}" missing from the steps fold`)),
+      ];
+    },
+    needs: 0,
+    reload: "after the multi-step turn",
+  },
+  {
     name: "Remind me later on a request: nobody is woken and the card is gone until then",
     act: async c => {
       await c.send(c.w.later); await until(c.page, async () => !!(await c.seen()).needPill, 15000); await c.idle(); await c.openNeed();

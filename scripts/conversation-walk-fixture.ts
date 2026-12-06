@@ -171,8 +171,9 @@ function respond(res: ServerResponse, body: { stream?: boolean }, blocks: Block[
   })();
 }
 const model = createServer((req, res) => {
-  let raw = ""; req.on("data", c => { raw += c; });
+  const chunks: Buffer[] = []; req.on("data", c => { chunks.push(Buffer.isBuffer(c) ? c : Buffer.from(c)); });
   req.on("end", () => {
+    const raw = Buffer.concat(chunks).toString("utf8");
     if (req.url?.startsWith("/walk/turns")) { res.writeHead(200, { "content-type": "application/json" }); res.end(JSON.stringify([...turns])); return; }
     if (req.url === "/walk/add-other") {
       try {
