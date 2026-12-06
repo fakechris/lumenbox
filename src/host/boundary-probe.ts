@@ -85,9 +85,14 @@ export class ProbeKeeper {
     return incident;
   }
 
-  /** The newest incident per agent from the last day, for the "needs you" list. */
+  /**
+   * The newest incident per agent from the last day, for the "needs you" list. `paused` is whether the probes paused the agent
+   * that day and it is paused still: a later probe of a paused agent does not hide the pause, and a person's resume ends it.
+   */
   recent(now: number = this.deps.now?.() ?? Date.now()): ProbeIncident[] {
-    const seen = new Set<string>();
-    return this.incidents.filter(incident => now - Date.parse(incident.at) < 24 * 3_600_000 && !seen.has(incident.agentId) && seen.add(incident.agentId) !== undefined);
+    const today = this.incidents.filter(incident => now - Date.parse(incident.at) < 24 * 3_600_000), seen = new Set<string>();
+    return today.filter(incident => !seen.has(incident.agentId) && seen.add(incident.agentId) !== undefined).map(incident => ({
+      ...incident, paused: this.deps.isPaused(incident.agentId) && today.some(each => each.agentId === incident.agentId && each.paused),
+    }));
   }
 }

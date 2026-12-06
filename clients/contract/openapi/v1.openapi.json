@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "LumenBox client API",
-    "version": "1.25",
+    "version": "1.26",
     "description": "LumenBox client API, v1 (docs/106 §4). Additions only inside v1: a new operation, a new optional field, a new known value — each raises the revision `GET /api/v1/meta` reports.\n\nConventions, the same for every operation:\n- JSON, camelCase. Ids are opaque strings: compare them, never parse them. Times are RFC 3339 in UTC, to the second (`2026-11-28T10:00:00Z`).\n- A field with no value is absent, never null.\n- A client ignores fields it does not know.\n- A string listed with `x-extensible-enum` is an open enumeration: a client treats a value it does not know as \"other\", shows the item's plain words, and offers to open it on the page or the desktop app when it cannot act on it.\n- Lists take `?limit=` (1–100) and `?cursor=` and answer `{ items, nextCursor }`; `nextCursor` is absent on the last page.\n- Errors are `{ code, error, requestId }`: `code` is stable and is what a program reads; `error` is a sentence in the request's language (`Accept-Language`). Every answer carries `X-Request-Id`.\n- An unknown path answers 404 `api-operation-unknown`; a known path with a method it does not take, 405 `api-method-not-allowed`. A resource the caller may not see answers 404 exactly as one that does not exist.\n- Reads carry `ETag`; a request with a matching `If-None-Match` answers 304 with no body.\n- Every `POST` accepts `Idempotency-Key`: a repeat within 24 hours with the same body answers the first answer —\n  within 30 seconds, from memory only, for an operation whose answer or request holds a secret (`x-secret-answer`: a token, or a secret for the vault).\n- 429 carries `Retry-After` in seconds.\n- A deprecated operation answers with `Deprecation` and `Sunset` headers for a full release line before it goes. Operations listed in `meta.preview` may change in any release.\n\nCredentials (`Authorization: Bearer`): a personal token (`lbxp_…`) is a person's own script; a service token (`lbxs_…`) is an integration an Admin named, limited to its view;\na device credential (`lbxd_…`, fifteen minutes, renewed with its refresh token `lbxr_…` at `POST /auth/refresh`) is a person's phone or desktop client.\nA request body is JSON: a field the operation does not take is refused (`api-param-unknown`), and `null` is the same as absent.\nWhat a call may do is the person's role, intersected with the token's scopes, intersected with what that person may see; a token never raises anything.\nCross-origin browser calls are not answered with CORS headers.",
     "license": {
       "name": "GPL-3.0-only",
@@ -704,6 +704,506 @@
             "description": "`api-internal`: The server failed; `requestId` names the failure in its log.",
             "x-error-codes": [
               "api-internal"
+            ],
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/agents/{id}/pause": {
+      "post": {
+        "operationId": "pauseAgent",
+        "summary": "Pause an agent until somebody resumes it",
+        "description": "The page's Pause (Settings → Team → Agents): the turn in flight ends, its background jobs are stopped, and it starts nothing until resumed. Takes an Admin, as on the page; recorded in the administration ledger with the person and the credential. Paused already: `unchanged`. An agent the caller may not reach is 404. Since 1.26.\n\nScope `work:decide`.",
+        "tags": [
+          "stable"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "x-scope": "work:decide",
+        "x-tier": "stable",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "The agent's id.",
+            "schema": {
+              "type": "string",
+              "maxLength": 200
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "A key the client keeps for this request: a repeat within 24 hours answers the first answer."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgentPauseRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "What pausing or resuming did.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentPauseAck"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`api-param-invalid`: A parameter has a value the operation does not take.\n`api-param-unknown`: The operation takes no parameter of this name.\n`api-idempotency-key-invalid`: `Idempotency-Key` is 8 to 128 of A–Z, a–z, 0–9, `_ . : -`.",
+            "x-error-codes": [
+              "api-param-invalid",
+              "api-param-unknown",
+              "api-idempotency-key-invalid"
+            ],
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`api-credential-needed`: The operation needs `Authorization: Bearer <token>`.\n`api-credential-invalid`: The token is not one this installation issued, or it was revoked.\n`api-credential-expired`: The token's lifetime is over.\n`access-removed`: The person the token acts for no longer has access, or this device was removed or signed out. A client drops what it stored for this installation.",
+            "x-error-codes": [
+              "api-credential-needed",
+              "api-credential-invalid",
+              "api-credential-expired",
+              "access-removed"
+            ],
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`api-scope-needed`: The token does not carry the scope the operation needs.\n`api-role-needed`: The person's role does not allow this answer: answering for an agent takes a driver, saving a secret an Admin.",
+            "x-error-codes": [
+              "api-scope-needed",
+              "api-role-needed"
+            ],
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`api-not-found`: No such resource, or none the credential may read: the two are one answer.",
+            "x-error-codes": [
+              "api-not-found"
+            ],
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`api-idempotency-conflict`: This `Idempotency-Key` was used for a different request — another body or another target — within the operation's replay window (its `Idempotency-Key` says how long).",
+            "x-error-codes": [
+              "api-idempotency-conflict"
+            ],
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`sign-in-limited`: Too many tries with tokens that did not work from this address; wait the seconds `Retry-After` names.\n`api-rate-limited`: Too many requests; wait the seconds `Retry-After` names.",
+            "x-error-codes": [
+              "sign-in-limited",
+              "api-rate-limited"
+            ],
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Retry-After": {
+                "description": "Seconds to wait.",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "`api-internal`: The server failed; `requestId` names the failure in its log.",
+            "x-error-codes": [
+              "api-internal"
+            ],
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`admin-ledger-failed`: The administration record could not be written, so nothing was done: an Admin's act is recorded before it takes effect.",
+            "x-error-codes": [
+              "admin-ledger-failed"
+            ],
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/agents/{id}/resume": {
+      "post": {
+        "operationId": "resumeAgent",
+        "summary": "Resume a paused agent",
+        "description": "The page's Resume, for any pause: a person's, the daily spend line's (it then runs on for the rest of the day; the line is not raised), or the boundary probes'. The agent is told who resumed it and reads what waited. Takes an Admin and `stepUp` (decision `resume`, item the agent's id); an inbox item it ends offers `resume`. Not paused: `unchanged`, with no proof needed. Since 1.26.\n\nScope `work:decide`.",
+        "tags": [
+          "stable"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "x-scope": "work:decide",
+        "x-tier": "stable",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "The agent's id.",
+            "schema": {
+              "type": "string",
+              "maxLength": 200
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "A key the client keeps for this request: a repeat within 24 hours answers the first answer."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgentResumeRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "What pausing or resuming did.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentPauseAck"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`api-param-invalid`: A parameter has a value the operation does not take.\n`api-param-unknown`: The operation takes no parameter of this name.\n`api-idempotency-key-invalid`: `Idempotency-Key` is 8 to 128 of A–Z, a–z, 0–9, `_ . : -`.",
+            "x-error-codes": [
+              "api-param-invalid",
+              "api-param-unknown",
+              "api-idempotency-key-invalid"
+            ],
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`api-credential-needed`: The operation needs `Authorization: Bearer <token>`.\n`api-credential-invalid`: The token is not one this installation issued, or it was revoked.\n`api-credential-expired`: The token's lifetime is over.\n`access-removed`: The person the token acts for no longer has access, or this device was removed or signed out. A client drops what it stored for this installation.",
+            "x-error-codes": [
+              "api-credential-needed",
+              "api-credential-invalid",
+              "api-credential-expired",
+              "access-removed"
+            ],
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`api-scope-needed`: The token does not carry the scope the operation needs.\n`api-role-needed`: The person's role does not allow this answer: answering for an agent takes a driver, saving a secret an Admin.\n`step-up-required`: Allowing this needs a step-up proof (`stepUp`) from a device that registered a step-up key; a token without one cannot allow it.\n`step-up-invalid`: The step-up proof is not this device's registered key's signature over this decision.",
+            "x-error-codes": [
+              "api-scope-needed",
+              "api-role-needed",
+              "step-up-required",
+              "step-up-invalid"
+            ],
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`api-not-found`: No such resource, or none the credential may read: the two are one answer.",
+            "x-error-codes": [
+              "api-not-found"
+            ],
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`api-idempotency-conflict`: This `Idempotency-Key` was used for a different request — another body or another target — within the operation's replay window (its `Idempotency-Key` says how long).",
+            "x-error-codes": [
+              "api-idempotency-conflict"
+            ],
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`sign-in-limited`: Too many tries with tokens that did not work from this address; wait the seconds `Retry-After` names.\n`api-rate-limited`: Too many requests; wait the seconds `Retry-After` names.",
+            "x-error-codes": [
+              "sign-in-limited",
+              "api-rate-limited"
+            ],
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Retry-After": {
+                "description": "Seconds to wait.",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "`api-internal`: The server failed; `requestId` names the failure in its log.",
+            "x-error-codes": [
+              "api-internal"
+            ],
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`admin-ledger-failed`: The administration record could not be written, so nothing was done: an Admin's act is recorded before it takes effect.",
+            "x-error-codes": [
+              "admin-ledger-failed"
             ],
             "headers": {
               "X-Request-Id": {
@@ -4171,6 +4671,67 @@
             }
           },
           {
+            "name": "agentId",
+            "in": "query",
+            "required": false,
+            "description": "Only items with this agent. Since 1.26.",
+            "schema": {
+              "type": "string",
+              "maxLength": 200
+            }
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "required": false,
+            "description": "Only items of this kind. Since 1.26.",
+            "schema": {
+              "type": "string",
+              "x-extensible-enum": [
+                "approval",
+                "outbox",
+                "question",
+                "secret",
+                "close-proposal",
+                "review",
+                "reauthorize",
+                "flagged",
+                "nudged",
+                "paused",
+                "routine-paused",
+                "exception",
+                "undeliverable",
+                "unanswered",
+                "verification",
+                "org-knowledge",
+                "team-memory",
+                "boundary-probe",
+                "box-update",
+                "spend-limit",
+                "provider-resting"
+              ]
+            }
+          },
+          {
+            "name": "decision",
+            "in": "query",
+            "required": false,
+            "description": "`true`: only what needs the person; `false`: only what is only to read (`include` is then not needed). Since 1.26.",
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "description": "Only items whose title, detail or agent name holds these words, in any case. Since 1.26.",
+            "schema": {
+              "type": "string",
+              "maxLength": 200
+            }
+          },
+          {
             "name": "limit",
             "in": "query",
             "required": false,
@@ -7370,6 +7931,203 @@
             "x-error-codes": [
               "api-idempotency-conflict",
               "decision-refused"
+            ],
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`sign-in-limited`: Too many tries with tokens that did not work from this address; wait the seconds `Retry-After` names.\n`api-rate-limited`: Too many requests; wait the seconds `Retry-After` names.",
+            "x-error-codes": [
+              "sign-in-limited",
+              "api-rate-limited"
+            ],
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Retry-After": {
+                "description": "Seconds to wait.",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "`api-internal`: The server failed; `requestId` names the failure in its log.",
+            "x-error-codes": [
+              "api-internal"
+            ],
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/inbox/allow": {
+      "post": {
+        "operationId": "allowInboxItems",
+        "summary": "Allow several low-risk approvals, each named",
+        "description": "Each approval named is checked on its own, as `POST /approvals/{id}` would check it, against the fingerprint the client was shown: what needs a step-up, `always`, an approval that changed, and one that is not the caller's are refused one by one, and the others are allowed. One line per approval goes to the gate's record, naming `user:<person> device:<id>`. Since 1.26.\n\nScope `work:decide`.",
+        "tags": [
+          "stable"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "x-scope": "work:decide",
+        "x-tier": "stable",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "A key the client keeps for this request: a repeat within 24 hours answers the first answer."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InboxAllowRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "What became of each approval named, in the order named.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InboxAllowResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`api-param-invalid`: A parameter has a value the operation does not take.\n`api-param-unknown`: The operation takes no parameter of this name.\n`api-idempotency-key-invalid`: `Idempotency-Key` is 8 to 128 of A–Z, a–z, 0–9, `_ . : -`.",
+            "x-error-codes": [
+              "api-param-invalid",
+              "api-param-unknown",
+              "api-idempotency-key-invalid"
+            ],
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`api-credential-needed`: The operation needs `Authorization: Bearer <token>`.\n`api-credential-invalid`: The token is not one this installation issued, or it was revoked.\n`api-credential-expired`: The token's lifetime is over.\n`access-removed`: The person the token acts for no longer has access, or this device was removed or signed out. A client drops what it stored for this installation.",
+            "x-error-codes": [
+              "api-credential-needed",
+              "api-credential-invalid",
+              "api-credential-expired",
+              "access-removed"
+            ],
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`api-scope-needed`: The token does not carry the scope the operation needs.\n`api-role-needed`: The person's role does not allow this answer: answering for an agent takes a driver, saving a secret an Admin.",
+            "x-error-codes": [
+              "api-scope-needed",
+              "api-role-needed"
+            ],
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`api-idempotency-conflict`: This `Idempotency-Key` was used for a different request — another body or another target — within the operation's replay window (its `Idempotency-Key` says how long).",
+            "x-error-codes": [
+              "api-idempotency-conflict"
             ],
             "headers": {
               "X-Request-Id": {
@@ -11722,6 +12480,7 @@
               "step-up-required",
               "step-up-invalid",
               "inbox-answer-invalid",
+              "admin-ledger-failed",
               "decision-refused",
               "console-context-command",
               "model-not-configured",
@@ -12049,6 +12808,9 @@
               "$ref": "#/components/schemas/AgentUnreadIn"
             },
             "description": "Where the unread are, one entry per conversation with any. Absent when there are none, and for a service token."
+          },
+          "pause": {
+            "$ref": "#/components/schemas/AgentPause"
           }
         },
         "required": [
@@ -12931,7 +13693,7 @@
       },
       "InboxItem": {
         "type": "object",
-        "description": "One thing waiting on the person, as the page lists it under \"Needs you\" — or, with `decision` false, something only to read. Discriminated by `kind`: the field named like the kind (`approval`, `draft`, `question`, `secret`, `closeProposal`) carries what that kind needs, and `actions` says what may be done here, each at its own operation: `allow`/`deny` at `POST /approvals/{approval.id}`; `answer`, `approve`, `edit`, `reject`, `save`, `dismiss` at `POST /inbox/{id}/answer`; `done`, `keep-open`, `put-off`, `stop` at `POST /work/{workId}/decisions`; `open-on-page`: nothing here. A kind a client does not know is shown by `title` and `detail`, and opened on the page.",
+        "description": "One thing waiting on the person, as the page lists it under \"Needs you\" — or, with `decision` false, something only to read. Discriminated by `kind`: the field named like the kind (`approval`, `draft`, `question`, `secret`, `closeProposal`) carries what that kind needs, and `actions` says what may be done here, each at its own operation: `allow`/`deny` at `POST /approvals/{approval.id}`; `answer`, `approve`, `edit`, `reject`, `save`, `dismiss` at `POST /inbox/{id}/answer`; `done`, `keep-open`, `put-off`, `stop` at `POST /work/{workId}/decisions`; `resume` at `POST /agents/{agentId}/resume`; `open-on-page`: nothing here. A kind a client does not know is shown by `title` and `detail`, and opened on the page.",
         "properties": {
           "id": {
             "type": "string",
@@ -12998,6 +13760,7 @@
                 "keep-open",
                 "put-off",
                 "stop",
+                "resume",
                 "open-on-page"
               ]
             },
@@ -13005,7 +13768,7 @@
           },
           "stepUpRequired": {
             "type": "boolean",
-            "description": "Whether allowing or approving needs a step-up proof (`stepUp`): the action leaves the box or touches authority."
+            "description": "Whether allowing, approving or resuming needs a step-up proof (`stepUp`): the action leaves the box, touches authority or spends."
           },
           "deadline": {
             "type": "string",
@@ -13118,6 +13881,10 @@
             "type": "string",
             "format": "date-time",
             "description": "When it was asked."
+          },
+          "fingerprint": {
+            "type": "string",
+            "description": "What the gate binds consent to: the exact action. `POST /inbox/allow` names it back. Since 1.26."
           }
         },
         "required": [
@@ -13325,6 +14092,7 @@
               "keep-open",
               "put-off",
               "stop",
+              "resume",
               "open-on-page"
             ]
           },
@@ -13501,6 +14269,7 @@
                 "keep-open",
                 "put-off",
                 "stop",
+                "resume",
                 "open-on-page"
               ]
             },
@@ -16174,6 +16943,189 @@
         "required": [
           "messageId",
           "kind"
+        ]
+      },
+      "AgentPause": {
+        "type": "object",
+        "description": "The agent is paused (INV-1554): it starts no turn, and messages to it wait until it is resumed. Said to an Admin, as the page says it; absent when it is not paused, and for anyone else. Since 1.26.",
+        "properties": {
+          "at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Since when, when the record says."
+          },
+          "by": {
+            "type": "string",
+            "description": "Who paused it: a person's name, or LumenBox for its own lines (`LumenBox (spend limit)`, `LumenBox (boundary probes)`)."
+          },
+          "reason": {
+            "type": "string",
+            "description": "Why, when they said."
+          }
+        },
+        "required": [
+          "by"
+        ]
+      },
+      "AgentPauseRequest": {
+        "type": "object",
+        "description": "Pausing an agent.",
+        "properties": {
+          "reason": {
+            "type": "string",
+            "description": "Why: kept with the pause and told to the agent when it is resumed.",
+            "maxLength": 200
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "AgentResumeRequest": {
+        "type": "object",
+        "description": "Resuming an agent: it may spend again, so the device signs decision `resume` for the agent's id, detail `-`.",
+        "properties": {
+          "stepUp": {
+            "$ref": "#/components/schemas/StepUpProof"
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "AgentPauseAck": {
+        "type": "object",
+        "description": "What pausing or resuming did.",
+        "properties": {
+          "agentId": {
+            "type": "string",
+            "description": "The agent."
+          },
+          "outcome": {
+            "type": "string",
+            "description": "`paused`, `resumed`, or `unchanged`: it was paused already, or was not paused.",
+            "x-extensible-enum": [
+              "paused",
+              "resumed",
+              "unchanged"
+            ]
+          },
+          "paused": {
+            "type": "boolean",
+            "description": "Whether it is paused now."
+          },
+          "pause": {
+            "$ref": "#/components/schemas/AgentPause"
+          },
+          "at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When."
+          }
+        },
+        "required": [
+          "agentId",
+          "outcome",
+          "paused",
+          "at"
+        ]
+      },
+      "InboxAllowRequest": {
+        "type": "object",
+        "description": "Allowing approvals, each named. At most 50, no id twice.",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/InboxAllowItem"
+            },
+            "description": "The approvals, as `GET /inbox` listed them."
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "additionalProperties": false
+      },
+      "InboxAllowItem": {
+        "type": "object",
+        "description": "One approval to allow, and what the client was shown of it.",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "The inbox item: `InboxItem.id` of kind `approval`.",
+            "maxLength": 200
+          },
+          "fingerprint": {
+            "type": "string",
+            "description": "`InboxItem.approval.fingerprint` as listed: an approval whose action is not that one now is not allowed.",
+            "maxLength": 200
+          },
+          "scope": {
+            "type": "string",
+            "description": "`once` (the default) or `session`, one of the item's `approval.scopes`. `always` is refused.",
+            "x-extensible-enum": [
+              "once",
+              "session"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "fingerprint"
+        ]
+      },
+      "InboxAllowResult": {
+        "type": "object",
+        "description": "What became of each approval named, in the order named.",
+        "properties": {
+          "results": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/InboxAllowOutcome"
+            },
+            "description": "One per approval named."
+          },
+          "at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When."
+          }
+        },
+        "required": [
+          "results",
+          "at"
+        ]
+      },
+      "InboxAllowOutcome": {
+        "type": "object",
+        "description": "What became of one approval of a batch.",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "The inbox item, as named."
+          },
+          "outcome": {
+            "type": "string",
+            "description": "`allowed`, or `refused`: nothing was done to it.",
+            "x-extensible-enum": [
+              "allowed",
+              "refused"
+            ]
+          },
+          "refusal": {
+            "type": "string",
+            "description": "Why it was refused: `not-found` (answered already, no such item, or not the caller's to see), `step-up-required` (`stepUpRequired`: allow it on its own at `POST /approvals/{id}`), `changed` (the fingerprint is not the approval's), `always-refused`, `scope-invalid`.",
+            "x-extensible-enum": [
+              "not-found",
+              "step-up-required",
+              "changed",
+              "always-refused",
+              "scope-invalid"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "outcome"
         ]
       }
     }

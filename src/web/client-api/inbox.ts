@@ -28,6 +28,7 @@ import { conversationIdOf } from "./conversations.ts";
 import { type eventResource, inboxEventOf } from "./ledgers.ts";
 import { forkOfApproval } from "./forks.ts";
 import { decodeCursor, encodeCursor, limitOf, sightOf } from "./visibility.ts";
+import { ALLOW_MAX_ITEMS, type ALLOW_REFUSALS } from "./schema-intervene.ts";
 
 /** What the decision operations read and do (mount.ts wires it to the server's own paths). */
 export interface DecisionAccess {
@@ -67,6 +68,8 @@ type Built = {
 
 /** What may be done here about work the item is on, by kind; the rest is the page's. */
 const WORK_ACTIONS: Record<string, string[]> = { "close-proposal": ["done", "keep-open"], review: ["done", "put-off"], nudged: ["done", "put-off", "stop"], reauthorize: ["stop"], flagged: ["stop"] };
+/** The kinds about an agent LumenBox paused (attention.ts `listedItem`): `resume` answers them. A `paused` item is a chain the bus stopped, answered by a message. */
+const PAUSED_AGENT_KINDS: ReadonlySet<string> = new Set(["spend-limit", "boundary-probe"]);
 const isAt = (value: string | undefined): value is string => value !== undefined && !Number.isNaN(Date.parse(value));
 
 /** An item's id: what it is and which record it is, opaque to a client. One rule for the list, the answers and the change record. */
@@ -106,7 +109,7 @@ export async function inboxOf(call: Call): Promise<Built[]> {
         ...(approval.returnTo?.work?.taskId !== undefined ? { workId: approval.returnTo.work.taskId } : {}), ...forkOfApproval(call, approval.agentId, approval.id),
         approval: {
           id: approval.id, description: approval.description, ...(approval.action !== undefined ? { action: approval.action } : {}), ...(approval.why !== undefined ? { why: approval.why } : {}),
-          ...(approval.tier !== undefined ? { tier: approval.tier } : {}), scopes, requestedAt: apiTime(approval.requestedAt),
+          ...(approval.tier !== undefined ? { tier: approval.tier } : {}), scopes, requestedAt: apiTime(approval.requestedAt), fingerprint: approval.fingerprint,
         },
         hidden: { approvalId: approval.id },
       });
@@ -144,6 +147,12 @@ export async function inboxOf(call: Call): Promise<Built[]> {
         ...base, id: itemIdOf(item), actions: mayDecide && agentId !== undefined ? ["answer"] : ["open-on-page"], stepUpRequired: false,
         ...(agentId !== undefined ? { agentId, ...conversationAt(agentId, "main") } : {}), hidden: agentId !== undefined ? { agentId, conversation: "main" } : {},
       });
+    } else if (PAUSED_AGENT_KINDS.has(item.kind) && item.agentId !== undefined) {
+      // An agent LumenBox paused (its daily spend line, or reaching for this machine's credentials): resumed here by an Admin,
+      // as on the page, while it is paused still (INV-2535). Resuming lets it spend again, so it is stepped up.
+      const agentId = sight.agent(item.agentId) ? item.agentId : undefined;
+      const resumable = agentId !== undefined && person.role === "admin" && call.deps.pauses?.pauseOf(agentId) !== undefined;
+      built.push({ ...base, id: itemIdOf(item), actions: resumable ? ["resume"] : ["open-on-page"], stepUpRequired: resumable, ...(agentId !== undefined ? { agentId } : {}), hidden: {} });
     } else {
       const work = task !== undefined && WORK_ACTIONS[item.kind] !== undefined;
       // A paused routine's ref is the scheduler's key, which is the routine's v1 id (INV-2758).
@@ -168,25 +177,40 @@ export async function inboxItems(call: Call, information = false): Promise<Built
   return (await inboxOf(call)).filter(item => item.decision || information);
 }
 
+/**
+ * The filters `GET /inbox` was given (INV-2535), as a predicate and as the key a cursor is made for: with none, the key is
+ * what it always was, so a cursor from before still works. `decision=false` lists what is only to read, with or without `include`.
+ */
+function inboxFilter(call: Call) {
+  const { agentId, kind, decision, q } = call.params;
+  const words = typeof q === "string" ? q.trim().toLocaleLowerCase() : "";
+  const given = [agentId, kind, decision, words === "" ? undefined : words];
+  const keep = (item: Built): boolean => (agentId === undefined || item.agentId === agentId) && (kind === undefined || item.kind === kind)
+    && (decision === undefined || item.decision === decision)
+    && (words === "" || [item.title, item.detail, item.agentName ?? ""].some(field => field.toLocaleLowerCase().includes(words)));
+  return { keep, key: given.every(value => value === undefined) ? "inbox" : `inbox:${JSON.stringify(given.map(value => value ?? null))}` };
+}
+
 export async function listInbox(call: Call) {
-  const items = await inboxItems(call, call.params.include === "information");
-  const after = decodeCursor(call.params.cursor, "inbox", (value: unknown): value is string => typeof value === "string");
+  const filter = inboxFilter(call);
+  const items = (await inboxItems(call, call.params.include === "information" || call.params.decision === false)).filter(filter.keep);
+  const after = decodeCursor(call.params.cursor, filter.key, (value: unknown): value is string => typeof value === "string");
   const at = after === undefined ? -1 : items.findIndex(item => item.id === after);
   // The item a cursor stopped at was answered meanwhile: say so, rather than start the list again under the client's feet.
   if (after !== undefined && at < 0) return refuse("api-cursor-invalid");
   const rest = items.slice(at + 1);
   const page = rest.slice(0, limitOf(call));
-  return { items: page.map(resourceOf), ...(rest.length > page.length ? { nextCursor: encodeCursor(page.at(-1)!.id, "inbox") } : {}) };
+  return { items: page.map(resourceOf), ...(rest.length > page.length ? { nextCursor: encodeCursor(page.at(-1)!.id, filter.key) } : {}) };
 }
 
 /** Who answered, as the gate records it: the person, and the device or token they answered with (docs/106 §5 R8). */
-const deciderOf = (call: Call): string => {
+export const deciderOf = (call: Call): string => {
   const { person, credential } = call.caller!;
   return `user:${person.id} ${credential.kind === "device" ? "device" : "token"}:${credential.id}`;
 };
 
 /** Refuses unless the caller is a device whose registered key signed exactly this decision. */
-function stepUp(call: Call, itemId: string, decision: string, detail: string): void {
+export function stepUp(call: Call, itemId: string, decision: string, detail: string): void {
   const { credential } = call.caller!;
   const proof = call.body.stepUp as { keyId?: string; signature?: string } | undefined;
   const key = credential.kind === "device" ? call.deps.decisions.stepUpKeyOf(credential.id) : undefined;
@@ -215,6 +239,38 @@ export async function decideApproval(call: Call) {
   if (item.stepUpRequired) stepUp(call, id, `allow:${scope}`, "-");
   if (!call.deps.decisions.answerApproval({ id, allow: true, scope, decider: deciderOf(call) })) return refuse("api-not-found");
   return { id, outcome: "allowed", at: now() };
+}
+
+/**
+ * `POST /inbox/allow` (INV-2535): approvals allowed together, each named with what the client was shown of it. Each is checked
+ * on its own as `decideApproval` checks one, and refused on its own: one that needs a step-up, asks `always`, changed since it
+ * was shown or is not the caller's is refused, and nothing about it lets another through or holds one back. Per item, not all
+ * or nothing: each allowed one is exactly what the person was shown and may allow without a step-up, so allowing it alone
+ * would be right, and a refusal says why. Each allowed one is its own line in the gate's record, as one allowed alone is.
+ */
+export async function allowInboxItems(call: Call) {
+  if (call.caller!.person.role === "viewer") return refuse("api-role-needed");
+  const raw = call.body.items as unknown[];
+  const invalid = (why: string) => refuse("api-param-invalid", { name: "items", why });
+  if (raw.length === 0 || raw.length > ALLOW_MAX_ITEMS) return invalid(`1 to ${ALLOW_MAX_ITEMS} approvals`);
+  const asked = raw.map(entry => {
+    const { id, fingerprint, scope } = (typeof entry === "object" && entry !== null ? entry : {}) as Record<string, unknown>;
+    if (typeof id !== "string" || typeof fingerprint !== "string" || (scope !== undefined && scope !== null && typeof scope !== "string")) return invalid("each has an id and a fingerprint");
+    return { id, fingerprint, scope: typeof scope === "string" ? scope : "once" };
+  });
+  if (new Set(asked.map(entry => entry.id)).size !== asked.length) return invalid("no id twice");
+  const listed = new Map((await inboxOf(call)).filter(item => item.kind === "approval").map(item => [item.id, item]));
+  const results = asked.map(({ id, fingerprint, scope }) => {
+    const item = listed.get(id), refused = (refusal: (typeof ALLOW_REFUSALS)[number]) => ({ id, outcome: "refused", refusal });
+    if (item === undefined || !item.actions.includes("allow")) return refused("not-found");
+    if (item.stepUpRequired) return refused("step-up-required");
+    if (item.approval!.fingerprint !== fingerprint) return refused("changed");
+    if (scope === "always") return refused("always-refused");
+    if (!(item.approval!.scopes as string[]).includes(scope)) return refused("scope-invalid");
+    const allowed = call.deps.decisions.answerApproval({ id: item.hidden.approvalId!, allow: true, scope: scope as "once" | "session", decider: deciderOf(call) });
+    return allowed ? { id, outcome: "allowed" } : refused("not-found");
+  });
+  return { results, at: now() };
 }
 
 export async function answerInboxItem(call: Call) {

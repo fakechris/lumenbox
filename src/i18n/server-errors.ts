@@ -429,6 +429,12 @@ export const SERVER_ERRORS = {
   // ── skills health & toggle (INV-2780) ────────────────────────────────────────────────────────
   "err.skills-denied": ["你没有权限查看或调整技能状态。", "Permission denied."],
   "err.skills-slug-required": ["请提供技能标识 slug。", "Skill slug is required."],
+  // ── organisation unified connectors (INV-2781) ───────────────────────────────────────────────
+  "err.org-connectors-denied": ["你没有权限访问或操作该组织连接。", "Permission denied."],
+  "err.org-connectors-name-required": ["请填写组织连接名称。", "Connector name is required."],
+  "err.org-connectors-mode-invalid": ["连接模式必须是 oauth_app、managed_secret 或 shared_template。", "Connector mode must be oauth_app, managed_secret, or shared_template."],
+  "err.org-connectors-not-found": ["未找到该组织连接。", "Organisation connector not found."],
+  "err.org-connectors-box-required": ["请指定要清理个人绑定的沙盒标识。", "Sandbox boxId is required."],
 } as const satisfies Record<string, readonly [zh: string, en: string]>;
 
 /** A refusal's stable name: the key without `err.`. */

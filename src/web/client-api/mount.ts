@@ -15,6 +15,9 @@ import type { AgentRegistry } from "../../agents/registry.ts";
 import { attentionFor } from "../../host/attention.ts";
 import { type Principals, soleAdmin } from "../../host/principals.ts";
 import type { AgentFacts } from "../agent-facts.ts";
+import type { AgentPauses } from "../../host/agent-pause.ts";
+import type { WriteAdminAct } from "../../host/admin-ledger.ts";
+import type { AgentPauseAccess } from "./agents.ts";
 import type { Task } from "../../host/tasks.ts";
 import type { StageWorld } from "../../host/task-stage.ts";
 import { tr } from "../../i18n/messages.ts";
@@ -52,6 +55,11 @@ import { parseAppRedirects } from "../app-redirects.ts";
 export const CLIENT_API_IDEMPOTENCY = "client-api-idempotency.jsonl";
 /** Devices' credentials, as hashes (device-credentials.ts). */
 export const DEVICES_FILE = "devices.json";
+
+/** The pause as the client API reads and takes it: the server's own, bound, and the ledger the page's Pause writes to. */
+const pauseAccess = (from: { agents: Pick<AgentPauses, "pauseOf" | "pause" | "resume">; record: WriteAdminAct }): AgentPauseAccess => ({
+  pauseOf: id => from.agents.pauseOf(id), pause: (id, by, reason) => from.agents.pause(id, by, reason), resume: (id, by) => from.agents.resume(id, by), record: from.record,
+});
 
 export function mountClientApi(server: {
   tokens: McpTokenStore;
@@ -119,6 +127,8 @@ export function mountClientApi(server: {
   boxes?: Pick<BoxSources, "connected" | "personal">;
   /** Each person's unread, as the page's rows read and write it (agent-facts.ts, INV-2708). */
   unread?: AgentFacts;
+  /** The page's pause (host/agent-pause.ts, INV-1554) and the administration ledger its Pause writes to (INV-2535). */
+  pauses?: { agents: Pick<AgentPauses, "pauseOf" | "pause" | "resume">; record: WriteAdminAct };
 }) {
   const { registry, principals } = server;
   // The operator's look and the one Admin's are one reader's, as a token minted with nobody signed in is that Admin's (INV-1681).
@@ -139,7 +149,9 @@ export function mountClientApi(server: {
   // restart announces only what did change; then before each read of the ledger and every few seconds.
   const printOf = (id: string): { print: string; boxId: string } => {
     const record = registry.tryGet(id)!, box = registry.boxOf(id);
-    const shown = [record.profile.name, record.profile.title ?? "", record.profile.description, record.profile.tags ?? [], record.profile.hidden === true, box.id, box.name];
+    // A pause is part of what an Admin is shown (INV-2535); an agent never paused prints as it did before.
+    const pause = server.pauses?.agents.pauseOf(id);
+    const shown = [record.profile.name, record.profile.title ?? "", record.profile.description, record.profile.tags ?? [], record.profile.hidden === true, box.id, box.name, ...(pause !== undefined ? [pause.at] : [])];
     return { print: createHash("sha256").update(JSON.stringify(shown)).digest("base64url").slice(0, 16), boxId: box.id };
   };
   const noteAgents = (): void => {
@@ -348,6 +360,7 @@ export function mountClientApi(server: {
     },
     ...(server.ledgers !== undefined ? { ledgers: server.ledgers } : {}), ...(server.unread !== undefined ? { unread: server.unread } : {}), ...(server.allowanceSpent !== undefined ? { allowanceSpent: server.allowanceSpent } : {}),
     receipts, ...(server.forks !== undefined ? { forks: server.forks } : {}), ...(server.start !== undefined ? { start: server.start } : {}),
+    ...(server.pauses !== undefined ? { pauses: pauseAccess(server.pauses) } : {}),
   };
   const api = clientApi(deps);
   // Phones woken as the ledger is written (push.ts), by the dispatcher a device's test goes through too.

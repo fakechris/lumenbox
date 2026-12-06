@@ -32,6 +32,7 @@ func decode<T: Decodable>(_ type: T.Type, _ data: Data) throws -> Any { try deco
 let schemas: [String: (Data) throws -> Any] = [
     "Agent": { try decode(Components.Schemas.Agent.self, $0) },
     "AgentPage": { try decode(Components.Schemas.AgentPage.self, $0) },
+    "AgentPauseAck": { try decode(Components.Schemas.AgentPauseAck.self, $0) },
     "Attachment": { try decode(Components.Schemas.Attachment.self, $0) },
     "AuthProviderList": { try decode(Components.Schemas.AuthProviderList.self, $0) },
     "Board": { try decode(Components.Schemas.Board.self, $0) },
@@ -59,6 +60,7 @@ let schemas: [String: (Data) throws -> Any] = [
     "Fork": { try decode(Components.Schemas.Fork.self, $0) },
     "ForkCancelled": { try decode(Components.Schemas.ForkCancelled.self, $0) },
     "ForkList": { try decode(Components.Schemas.ForkList.self, $0) },
+    "InboxAllowResult": { try decode(Components.Schemas.InboxAllowResult.self, $0) },
     "InboxPage": { try decode(Components.Schemas.InboxPage.self, $0) },
     "InboxReceipt": { try decode(Components.Schemas.InboxReceipt.self, $0) },
     "InboxReceiptPage": { try decode(Components.Schemas.InboxReceiptPage.self, $0) },

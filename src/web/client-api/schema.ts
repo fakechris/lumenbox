@@ -28,6 +28,7 @@ import { RECEIPT_OPERATIONS, RECEIPT_SCHEMAS } from "./schema-receipts.ts";
 import { ATTACHMENT_OPERATIONS, ATTACHMENT_SCHEMAS } from "./schema-attachments.ts";
 import { START_OPERATIONS, START_SCHEMAS } from "./schema-start.ts";
 import { AGENT_UNREAD_FIELDS, CONVERSATION_UNREAD_FIELDS, UNREAD_OPERATIONS, UNREAD_SCHEMAS } from "./schema-unread.ts";
+import { AGENT_PAUSE_FIELDS, ALLOW_OPERATION, INBOX_FILTERS, INTERVENE_SCHEMAS, PAUSE_OPERATIONS } from "./schema-intervene.ts";
 import { TASK_STAGES } from "../../host/task-stage.ts";
 import { WAIT_ENDINGS, WAIT_REASONS } from "../../host/work-reading.ts";
 import { RECEIPT_KINDS } from "../../host/person-word.ts";
@@ -36,7 +37,7 @@ export { CREDENTIAL_KINDS, DEVICE_SCOPES, SCOPES, SCOPE_NAMES, SERVICE_SCOPES } 
 export type { ClientTokenKind, CredentialKind, Param, Schema, Scope } from "./schema-types.ts";
 
 /** "1.<revision>": raised by every addition (docs/106 §4.1). The surface ratchet refuses an addition that leaves it. */
-export const API_REVISION = 25;
+export const API_REVISION = 26;
 export const API_VERSION = `1.${API_REVISION}`;
 export const API_PREFIX = "/api/v1";
 
@@ -145,6 +146,7 @@ export const SCHEMAS = {
     isHome: flag("Whether a direct message from the person reaches this agent."),
     hasDesktop: flag("Whether its sandbox has a desktop to watch now (`POST /desktops/{agentId}/tickets`). Like `status`, not a durable change."),
     ...AGENT_UNREAD_FIELDS,
+    ...AGENT_PAUSE_FIELDS,
   }, ["id", "name", "boxId", "boxName", "teams", "status", "isHome"]),
   AgentPage: object("A page of agents, by name.", {
     items: list(ref("Agent"), "The agents on this page."),
@@ -339,7 +341,7 @@ export const SCHEMAS = {
     "One thing waiting on the person, as the page lists it under \"Needs you\" — or, with `decision` false, something only to read. Discriminated by `kind`: the field named like the kind",
     "(`approval`, `draft`, `question`, `secret`, `closeProposal`) carries what that kind needs, and `actions` says what may be done here, each at its own operation:",
     "`allow`/`deny` at `POST /approvals/{approval.id}`; `answer`, `approve`, `edit`, `reject`, `save`, `dismiss` at `POST /inbox/{id}/answer`;",
-    "`done`, `keep-open`, `put-off`, `stop` at `POST /work/{workId}/decisions`; `open-on-page`: nothing here.",
+    "`done`, `keep-open`, `put-off`, `stop` at `POST /work/{workId}/decisions`; `resume` at `POST /agents/{agentId}/resume`; `open-on-page`: nothing here.",
     "A kind a client does not know is shown by `title` and `detail`, and opened on the page.",
   ].join(" "), {
     id: text("The item: what `POST /inbox/{id}/answer` names. Opaque."),
@@ -352,7 +354,7 @@ export const SCHEMAS = {
     ].join(" ")),
     ifIgnored: text("What happens if the person does nothing: for an item that needs them, the consequence and when; for information, its default."),
     actions: list(known("An action.", INBOX_ACTIONS), "What may be done here. Empty: open it on the page."),
-    stepUpRequired: flag("Whether allowing or approving needs a step-up proof (`stepUp`): the action leaves the box or touches authority."),
+    stepUpRequired: flag("Whether allowing, approving or resuming needs a step-up proof (`stepUp`): the action leaves the box, touches authority or spends."),
     deadline: time("When the clock runs out and the default happens, when there is one."),
     agentId: text("The agent it is with, when one is and the caller may read it."),
     agentName: text("That agent's name, or the person it is with."),
@@ -376,6 +378,7 @@ export const SCHEMAS = {
     tier: known("What the action does, in the policy gate's classes: `reach`, `spend`, `credential`, `irreversible`, `run-later` leave the box or touch authority.", EFFECT_TIERS),
     scopes: list(known("A scope this item may be allowed for.", ["once", "session"]), "`once`, and `session` unless only this one call may be allowed."),
     requestedAt: time("When it was asked."),
+    fingerprint: text("What the gate binds consent to: the exact action. `POST /inbox/allow` names it back. Since 1.26."),
   }, ["id", "description", "scopes", "requestedAt"]),
   InboxDraft: object("What an agent wants to send or do outside the box, held in the Outbox (kind `outbox`).", {
     kind: known("What the step is.", OUTBOX_DRAFT_KINDS),
@@ -609,6 +612,7 @@ export const SCHEMAS = {
   ...BOX_SCHEMAS,
   ...RECEIPT_SCHEMAS,
   ...UNREAD_SCHEMAS,
+  ...INTERVENE_SCHEMAS,
 } as const satisfies Record<string, Schema>;
 export type SchemaName = keyof typeof SCHEMAS;
 
@@ -678,6 +682,7 @@ export const OPERATIONS = [
     summary: "One agent",
     description: "An agent the caller may not reach answers 404, as one that does not exist.",
   },
+  ...PAUSE_OPERATIONS,
   ...BOX_OPERATIONS,
   {
     operationId: "listWork", method: "GET", path: "/work", auth: "credential", scope: "work:read", tier: "stable", response: "WorkPage",
@@ -811,7 +816,7 @@ export const OPERATIONS = [
     operationId: "listInbox", method: "GET", path: "/inbox", auth: "credential", scope: "work:decide", tier: "stable", response: "InboxPage",
     query: [
       { name: "include", description: "`information`: also what is only to read (`decision` false), each with its default.", schema: { type: "string", "x-extensible-enum": ["information"] } },
-      limit("How many items.", 50), cursor,
+      ...INBOX_FILTERS, limit("How many items.", 50), cursor,
     ],
     errors: ["api-cursor-invalid"],
     summary: "What needs the person",
@@ -854,6 +859,7 @@ export const OPERATIONS = [
       "(no trusted record of what runs), it is refused with `decision-refused` and nothing is dropped: stop it on the page.",
     ].join(" "),
   },
+  ALLOW_OPERATION,
   NOTIFICATION_OPERATION,
   {
     operationId: "listConversations", method: "GET", path: "/conversations", auth: "credential", scope: "chat:read", tier: "stable", response: "ConversationPage",

@@ -62,8 +62,7 @@ export const PROVED_ELSEWHERE: Partial<Record<ApiErrorCode, string>> = {
   "model-not-configured": "conversations.test.ts: a message to an agent whose model has no credential here is refused before it is taken",
   "box-not-running": "chat.test.ts: an upload to a conversation whose sandbox is not running",
   "deliverable-missing": "results.test.ts: a deliverable whose kept copy no longer matches its digest",
-  "attachment-missing": "attachments.test.ts: a sent file whose kept copy is lost, asked for by its id and by the link given before",
-};
+  "attachment-missing": "attachments.test.ts: a sent file whose kept copy is lost, asked for by its id and by the link given before",};
 
 /**
  * `door`: an organisation's DingTalk door a phone signs in through (INV-2214); off, the installation has none, as the read slice's tests were written for.
@@ -399,6 +398,9 @@ export const WELL_FORMED: Record<string, Record<string, unknown>> = {
   cancelFork: { reason: "no longer needed" },
   startConversation: { clientMessageId: "contract-start-0001", agentId: "no-such-agent", text: "hello" },
   updateRoutine: { enabled: true },
+  pauseAgent: { reason: "too many messages" },
+  resumeAgent: {},
+  allowInboxItems: { items: [{ id: "approval:no-such", fingerprint: "fp-no-such" }] },
 };
 /** An image's first bytes: what `/uploads` checks an image by. */
 export const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(32, 1)]);
@@ -452,6 +454,15 @@ export const SUCCEED: Record<string, (box: Box, token: string) => Promise<Respon
     forwardedContext: { sourceApp: "DingTalk", title: "Cover options", url: "https://example.com/covers", records: [{ from: "Kim", at: "09:12", text: "Red or blue?" }, { from: "Lee", text: "Blue." }] },
   } }),
   updateRoutine: (box, token) => box.call(box.op("updateRoutine"), { token, body: { enabled: false } }),
+  // Ann, an Admin, pauses the agent hidden from listings and resumes it from her phone, signing the resume (INV-2535).
+  pauseAgent: async box => box.call(box.op("pauseAgent"), { token: (await box.mint({ principalId: "ann", label: "ann", scopes: SCOPE_NAMES })).token, id: box.ids.hidden, body: WELL_FORMED.pauseAgent }),
+  resumeAgent: async box => {
+    await (await SUCCEED.pauseAgent!(box, "")).body?.cancel();
+    const phone = await box.keyedPhone("ding:ann-staff");
+    return box.call(box.op("resumeAgent"), { token: phone.token, id: box.ids.hidden, body: { stepUp: phone.proof(box.ids.hidden, "resume") } });
+  },
+  // Dee names two approvals: one she answered already, one that needs a step-up — each refused on its own, nothing allowed.
+  allowInboxItems: (box, token) => box.call(box.op("allowInboxItems"), { token, body: { items: [{ id: "approval:ap-self", fingerprint: "fp-ap-self" }, { id: "approval:ap-reach", fingerprint: "fp-ap-reach" }] } }),
 };
 
 /** A phone signed in for Dee that asked to be woken: its access token. */

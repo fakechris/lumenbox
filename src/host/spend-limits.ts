@@ -160,9 +160,9 @@ export class SpendLimits {
     return { day: tally.day, spent: tally.spent, reserved: tally.reserved, unpricedTokens: tally.unpricedTokens, unpricedModels: [...tally.unpricedModels].sort(), limits: this.limitsOf(agentId), ...(tally.pausedAt !== undefined ? { pausedAt: tally.pausedAt } : {}) };
   }
 
-  /** The agents this module paused and has not yet resumed. */
+  /** The agents this module paused that are paused still: one a person resumed is not listed as paused, though the day's line stays reached. */
   pausedForSpend(): { agentId: string; day: string }[] {
-    return [...this.pausedByUs.entries()].map(([agentId, day]) => ({ agentId, day }));
+    return [...this.pausedByUs.entries()].filter(([agentId]) => this.deps.isPaused(agentId)).map(([agentId, day]) => ({ agentId, day }));
   }
 
   /**
