@@ -1,0 +1,178 @@
+/**
+ * Unit tests for Secure Store & Permissions Ledger routes (INV-2778).
+ */
+
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { join } from "node:path";
+import { Vault } from "../host/vault.ts";
+import { maskAccountIdentifier, PermissionsPrefsStore } from "../host/permissions-store.ts";
+import { BrowserSessionStore } from "../host/browser-session-store.ts";
+import { revokeStoredBrowserSession, securityCenterRoute, type SecurityCenterContext, type SecurityCenterDeps } from "./security-center-routes.ts";
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
+test("maskAccountIdentifier masks email and username identifiers without leaking full values (INV-2778)", () => {
+  assert.equal(maskAccountIdentifier("sally@gmail.com"), "s***@g***.com");
+  assert.equal(maskAccountIdentifier("alice.smith@corp.example.io"), "a***@c***.io");
+  assert.equal(maskAccountIdentifier("chris"), "ch***s");
+  assert.equal(maskAccountIdentifier("ab"), "a***");
+});
+
+test("securityCenterRoute enforces member isolation, hides plaintext, and supports permissions ledger + reset (INV-2778)", async () => {
+  const dir = tempDir("inv2778-");
+  const vault = new Vault(join(dir, "vault.json"), join(dir, "vault-audit.jsonl"));
+  const prefs = new PermissionsPrefsStore(dir);
+  const sessions = new BrowserSessionStore(dir);
+  const standing = [
+    { fingerprint: "fp-alice", agentId: "agent-alice", description: "git status" },
+    { fingerprint: "fp-bob", agentId: "agent-bob", description: "rm -rf" },
+  ];
+  const adminActs: string[] = [];
+
+  // Seed an organisation-wide secret and another member's secret
+  vault.setSecret({ id: "ORG_MASTER_KEY", description: "Org key", value: "super-secret-org", grants: [{ holder: "*" }] });
+  vault.setSecret({ id: "BOB_TOKEN", description: "Bob token", value: "super-secret-bob", grants: [{ holder: "principal:bob" }] });
+
+  sessions.upsert({
+    boxId: "box-alice",
+    display: 1,
+    domain: "linear.app",
+    origin: "https://linear.app",
+    source: "desktop-ui",
+    cookieCount: 4,
+    storageKeys: 1,
+    importedAt: "2026-12-06T00:00:00Z",
+  });
+  sessions.upsert({
+    boxId: "box-bob",
+    display: 1,
+    domain: "notion.so",
+    origin: "https://notion.so",
+    source: "desktop-ui",
+    cookieCount: 2,
+    storageKeys: 0,
+    importedAt: "2026-12-06T00:00:00Z",
+  });
+
+  const deps: SecurityCenterDeps = {
+    vault,
+    neededBy: () => ({}),
+    prefs,
+    connectors: () => [],
+    browserSites: () => ["intranet.example.com"],
+    browserSessions: () => sessions.list(),
+    revokeBrowserSession: record => revokeStoredBrowserSession(
+      record,
+      async (boxId) => ({ boxId: boxId ?? "box-alice", result: { ok: true, url: "", title: "", snapshot: "", note: "cleared" } }),
+      (b, d, dom) => sessions.remove(b, d, dom),
+    ),
+    standingGrants: () => [...standing],
+    revokeStanding: fp => {
+      const idx = standing.findIndex(item => item.fingerprint === fp);
+      if (idx < 0) return false;
+      standing.splice(idx, 1);
+      return true;
+    },
+    routines: async () => [
+      { agentId: "agent-alice", name: "Daily digest", triggerType: "schedule", enabled: true },
+      { agentId: "agent-bob", name: "Bob sync", triggerType: "schedule", enabled: true },
+    ],
+  };
+
+  async function call(
+    route: string,
+    role: SecurityCenterContext["role"],
+    bodyObj: Record<string, unknown> = {},
+    overrides: Partial<SecurityCenterContext> = {},
+  ): Promise<{ status: number; body: Record<string, any> }> {
+    let reply = { status: 0, body: {} as Record<string, any> };
+    const handled = await securityCenterRoute(deps, {
+      route,
+      role,
+      principalId: role === "driver" ? "alice" : "admin-1",
+      personalBoxId: role === "driver" ? "box-alice" : "box-main",
+      visibleBoxIds: role === "driver" ? ["box-alice"] : ["box-main", "box-alice", "box-bob"],
+      ownAgentIds: role === "driver" ? ["agent-alice"] : ["agent-main"],
+      seesAgent: id => role === "admin" || id === "agent-alice",
+      body: async () => bodyObj,
+      send: (status, body) => { reply = { status, body: body as Record<string, any> }; },
+      refusedAdmin: () => {
+        if (role !== "admin") { reply = { status: 403, body: { code: "role-needed" } }; return true; }
+        return false;
+      },
+      adminActRefused: act => { adminActs.push(act.act); return false; },
+      log: () => {},
+      ...overrides,
+    });
+    assert.equal(handled, true, `expected ${route} to be handled`);
+    return reply;
+  }
+
+  // 1. Viewer is refused
+  const viewerRes = await call("GET /api/secure-store", "viewer");
+  assert.equal(viewerRes.status, 403);
+  assert.equal(viewerRes.body.code, "security-denied");
+
+  // 2. Driver cannot see ORG_MASTER_KEY or BOB_TOKEN
+  const initialDriver = await call("GET /api/secure-store", "driver");
+  assert.equal(initialDriver.status, 200);
+  assert.deepEqual(initialDriver.body.websites, []);
+  assert.deepEqual(initialDriver.body.apiKeys, []);
+
+  // 3. Driver saves a website login credential: masked account returned, plaintext NEVER returned
+  const saveWeb = await call("POST /api/secure-store/save", "driver", {
+    kind: "website",
+    site: "https://github.com/login",
+    account: "alice@company.com",
+    value: "my-top-secret-password",
+  });
+  assert.equal(saveWeb.status, 200);
+  assert.equal(saveWeb.body.item.kind, "website");
+  assert.deepEqual(saveWeb.body.item.domains, ["github.com"]);
+  assert.equal(saveWeb.body.item.maskedAccount, "a***@c***.com");
+  assert.equal(JSON.stringify(saveWeb.body).includes("my-top-secret-password"), false);
+
+  // 4. Driver cannot overwrite or remove ORG_MASTER_KEY or BOB_TOKEN
+  const overwriteOrg = await call("POST /api/secure-store/save", "driver", { kind: "api", id: "ORG_MASTER_KEY", value: "hijack" });
+  assert.equal(overwriteOrg.status, 403);
+  assert.equal(overwriteOrg.body.code, "security-secret-denied");
+
+  const removeBob = await call("POST /api/secure-store/remove", "driver", { id: "BOB_TOKEN" });
+  assert.equal(removeBob.status, 403);
+  assert.equal(removeBob.body.code, "security-secret-denied");
+
+  // 5. Driver reads Permissions Ledger — scoped to alice's own sandbox/agents
+  const permBefore = await call("GET /api/permissions", "driver");
+  assert.equal(permBefore.status, 200);
+  assert.equal(permBefore.body.defaultMode, "important_only");
+  assert.equal(permBefore.body.counts.websites, 1);
+  assert.equal(permBefore.body.counts.local, 1);
+  assert.equal(permBefore.body.counts.routines, 1);
+
+  // 6. Switch default approval mode to always_ask
+  const setMode = await call("POST /api/permissions/default", "driver", { defaultMode: "always_ask" });
+  assert.equal(setMode.status, 200);
+  assert.equal(setMode.body.defaultMode, "always_ask");
+
+  // 7. Clear sandbox browser cookies clears only alice's box, not bob's
+  const clearRes = await call("POST /api/permissions/clear-browser", "driver");
+  assert.equal(clearRes.status, 200);
+  assert.equal(clearRes.body.clearedCount, 1);
+  assert.equal(sessions.list().length, 1);
+  assert.equal(sessions.list()[0]!.boxId, "box-bob");
+
+  // 8. Reset defaults restores important_only and revokes only alice's standing grant
+  const resetRes = await call("POST /api/permissions/reset", "driver");
+  assert.equal(resetRes.status, 200);
+  assert.equal(resetRes.body.defaultMode, "important_only");
+  assert.equal(resetRes.body.revokedCount, 1);
+  assert.equal(standing.length, 1);
+  assert.equal(standing[0]!.agentId, "agent-bob");
+
+  // 9. Admin mutation records admin ledger acts
+  const adminMode = await call("POST /api/permissions/default", "admin", { defaultMode: "always_ask" });
+  assert.equal(adminMode.status, 200);
+  assert.ok(adminActs.includes("permissions.default"));
+});
