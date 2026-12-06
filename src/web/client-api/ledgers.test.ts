@@ -94,6 +94,25 @@ test("the event ledger and a routine's runs: the page and /api/v1 say the same f
   assert.deepEqual(((await page("/api/schedules/runs?slug=pat-digest")) as { runs: unknown[] }).runs, []);
   assert.equal((await v1("listRoutineRuns", { id: "pat-digest" })).status, 404);
   assert.equal((await v1("listRoutineRuns", { id: "no-such-routine" })).status, 404);
+
+  // INV-2795: A personal token with only `work:read` (no `chat:read`) must NOT receive event words, replyTo.chat,
+  // conversationId, routine run output, checkSaid, or unchanged check reason.
+  const workOnlyToken = (await box.mint({ principalId: "dee", label: "work-only", scopes: ["work:read"] })).token;
+  const workOnlyEvents = (await v1("listEventLedger", { token: workOnlyToken })).body as { items: Event[] };
+  assert.ok(workOnlyEvents.items.length > 0);
+  for (const ev of workOnlyEvents.items) {
+    assert.equal(ev.words, undefined, "work:read token must not see event words");
+    assert.equal(ev.conversationId, undefined, "work:read token must not see conversationId");
+    assert.equal(ev.replyTo.chat, undefined, "work:read token must not see replyTo.chat");
+  }
+  const workOnlyRuns = (await v1("listRoutineRuns", { token: workOnlyToken, id: "digest" })).body as { items: { outcome: string; output?: string; reason?: string; checkSaid?: string; conversationId?: string }[] };
+  assert.equal(workOnlyRuns.items.length, 3);
+  for (const run of workOnlyRuns.items) {
+    assert.equal(run.output, undefined, "work:read token must not see run output");
+    assert.equal(run.checkSaid, undefined, "work:read token must not see run checkSaid");
+    assert.equal(run.conversationId, undefined, "work:read token must not see run conversationId");
+    if (run.outcome === "unchanged") assert.equal(run.reason, undefined, "work:read token must not see unchanged check script output");
+  }
 });
 
 test("in a routine's own conversation the routine's brief and the agent's words in its runs are marked as the routine's, and what a person wrote there is not", () => {
