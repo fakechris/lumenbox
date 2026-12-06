@@ -1,13 +1,13 @@
 {
-  "api": "1.25",
+  "api": "1.26",
   "server": "0.4.23",
   "build": {
     "version": "0.4.23",
-    "commit": "7657b4b1"
+    "commit": "bac9f978"
   },
   "installation": {
     "mode": "organisation",
-    "id": "box_NqT_68BYoyX60lDg7FmvW1uf0aQy7OAKIT9Q",
+    "id": "box_bCyD1xRKq1nfT1cXUBMLUGbBxxLTMNMNnqd4",
     "name": "box.example.test"
   },
   "capabilities": [
@@ -15,6 +15,8 @@
     "getMe",
     "listAgents",
     "getAgent",
+    "pauseAgent",
+    "resumeAgent",
     "listBoxes",
     "listWork",
     "getWork",
@@ -49,6 +51,7 @@
     "decideApproval",
     "answerInboxItem",
     "decideWork",
+    "allowInboxItems",
     "getNotification",
     "listConversations",
     "markConversationRead",

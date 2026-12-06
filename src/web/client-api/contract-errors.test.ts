@@ -8,7 +8,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { openApiDocument } from "./openapi.ts";
 import { ERRORS, OPERATIONS, SCOPE_NAMES, type ApiErrorCode, type Operation } from "./schema.ts";
@@ -36,7 +36,18 @@ test("every error the document lists for an operation is provoked on it, and an 
   const CONFLICT_FIELD: Record<string, string> = {
     startOAuth: "state", exchangeOAuthCode: "code", pairDevice: "code", refreshDeviceToken: "refreshToken", decideApproval: "reason", answerInboxItem: "reason", decideWork: "note",
     sendMessage: "text", sendCardAction: "action", issueDesktopTicket: "mode", desktopClipboard: "text", setDevicePush: "connId", cancelFork: "reason",
-    startConversation: "agentId", updateRoutine: "enabled",
+    startConversation: "agentId", updateRoutine: "enabled", pauseAgent: "reason", allowInboxItems: "items",
+  };
+  const ann = (await box.mint({ principalId: "ann", label: "ann", scopes: SCOPE_NAMES })).token;
+  /** The agent hidden from listings, paused by Ann: what a resume is refused on. */
+  const paused = async () => { await (await box.call(box.op("pauseAgent"), { token: ann, id: box.ids.hidden, body: {} })).body?.cancel(); };
+  const proof = (signature: string) => ({ keyId: "key-1", signature });
+  /** The administration ledger cannot be written while `act` runs: a directory stands where its file goes. */
+  const ledgerDown = async (act: () => Promise<Response>) => {
+    const ledger = join(box.home, "administration.jsonl");
+    rmSync(ledger, { force: true });
+    mkdirSync(ledger);
+    try { return await act(); } finally { rmSync(ledger, { recursive: true, force: true }); }
   };
   const starting = (body: Record<string, unknown>) => ({ ...WELL_FORMED.startConversation, agentId: box.ids.writer, ...body });
   /** Where an operation is made to answer a code its own way: a credential in the body, not in `Authorization`. */
@@ -54,6 +65,39 @@ test("every error the document lists for an operation is provoked on it, and an 
       "access-removed": async () => {
         const { code, verifier } = await box.doorCode("union-ivy");
         return ivyLeavesBefore(() => box.call(box.op("exchangeOAuthCode"), { body: { code, codeVerifier: verifier, redirectUri: REDIRECT, deviceName: "Ivy's phone", platform: "ios" } }));
+      },
+    },
+    // Pausing takes an Admin; resuming, an Admin's signed proof. A changed proof under one key is another request.
+    pauseAgent: {
+      "api-role-needed": () => box.call(box.op("pauseAgent"), { token: dee, body: {} }),
+      "admin-ledger-failed": () => ledgerDown(() => box.call(box.op("pauseAgent"), { token: ann, id: box.ids.writer, body: {} })),
+    },
+    resumeAgent: {
+      // Its one field is an object the frame does not look inside: a body that is no object at all.
+      "api-param-invalid": () => box.call(box.op("resumeAgent"), { token: ann, body: [] }),
+      "admin-ledger-failed": async () => {
+        await paused();
+        const phone = await box.keyedPhone("ding:ann-staff");
+        return ledgerDown(() => box.call(box.op("resumeAgent"), { token: phone.token, id: box.ids.hidden, body: { stepUp: phone.proof(box.ids.hidden, "resume") } }));
+      },
+      "api-role-needed": () => box.call(box.op("resumeAgent"), { token: dee, body: {} }),
+      "step-up-required": async () => { await paused(); return box.call(box.op("resumeAgent"), { token: ann, id: box.ids.hidden, body: {} }); },
+      "step-up-invalid": async () => {
+        await paused();
+        return box.call(box.op("resumeAgent"), { token: (await box.keyedPhone("ding:ann-staff")).token, id: box.ids.hidden, body: { stepUp: proof(randomBytes(64).toString("base64url")) } });
+      },
+      "api-idempotency-conflict": async () => {
+        const headers = { "idempotency-key": `key-${randomBytes(6).toString("hex")}` };
+        await (await box.call(box.op("resumeAgent"), { token: dee, body: { stepUp: proof("aaaa") }, headers })).body?.cancel();
+        return box.call(box.op("resumeAgent"), { token: dee, body: { stepUp: proof("bbbb") }, headers });
+      },
+    },
+    allowInboxItems: {
+      "api-role-needed": () => box.call(box.op("allowInboxItems"), { token: viewer, body: WELL_FORMED.allowInboxItems }),
+      "api-idempotency-conflict": async () => {
+        const headers = { "idempotency-key": `key-${randomBytes(6).toString("hex")}` }, item = { id: "approval:no-such", fingerprint: "fp-no-such" };
+        await (await box.call(box.op("allowInboxItems"), { token: dee, body: { items: [item] }, headers })).body?.cancel();
+        return box.call(box.op("allowInboxItems"), { token: dee, body: { items: [{ ...item, fingerprint: "fp-other" }] }, headers });
       },
     },
     decideApproval: {
@@ -253,7 +297,7 @@ test("every error the document lists for an operation is provoked on it, and an 
     "link-expired": undefined, "desktop-control-refused": undefined, "desktop-unavailable": undefined, "deliverable-missing": undefined, "attachment-missing": undefined,
     "desktop-clipboard-refused": undefined, "desktop-clipboard-failed": undefined, "skill-placeholders": undefined,
     "console-context-command": undefined, "upload-unknown": undefined, "upload-too-large": undefined, "upload-type-refused": undefined, "model-not-configured": undefined, "box-not-running": undefined,
-    "fork-cancel-failed": undefined,
+    "fork-cancel-failed": undefined, "admin-ledger-failed": undefined,
     // A background run's own conversation: read as its parent's is, written in by nobody but the turn that sent it out.
     "fork-read-only": operation => box.call(operation, { token: dee, id: box.forks.conversation, ...bodyOf(operation) }),
     // No card is drawn under this name: the press does nothing and makes no work.

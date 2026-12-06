@@ -15,7 +15,7 @@
         "added-later"
       ],
       "stepUpRequired": true,
-      "agentId": "00000000-0000-4000-8000-000000000032",
+      "agentId": "00000000-0000-4000-8000-000000000033",
       "draft": {
         "kind": "added-later",
         "target": "the newsletter list",
@@ -43,7 +43,7 @@
         "added-later"
       ],
       "stepUpRequired": true,
-      "agentId": "00000000-0000-4000-8000-000000000032",
+      "agentId": "00000000-0000-4000-8000-000000000033",
       "forkId": "pw-post",
       "approval": {
         "id": "ap-reach",
@@ -55,6 +55,7 @@
           "added-later"
         ],
         "requestedAt": "2026-11-28T10:00:00Z",
+        "fingerprint": "fp-ap-reach",
         "fieldAddedLater": {
           "note": "A field this version of the document does not have."
         }
@@ -77,7 +78,7 @@
         "added-later"
       ],
       "stepUpRequired": false,
-      "agentId": "00000000-0000-4000-8000-000000000032",
+      "agentId": "00000000-0000-4000-8000-000000000033",
       "approval": {
         "id": "ap-self",
         "description": "rename draft.md to issue.md",
@@ -87,6 +88,7 @@
           "added-later"
         ],
         "requestedAt": "2026-11-28T10:00:00Z",
+        "fingerprint": "fp-ap-self",
         "fieldAddedLater": {
           "note": "A field this version of the document does not have."
         }
@@ -103,13 +105,13 @@
       "ifIgnored": "With no answer by 2026-11-28 11:00Z, Writer decides and says which way.",
       "deadline": "2026-11-28T11:00:00Z",
       "agentName": "Writer",
-      "id": "question:JqV33sWU4J",
+      "id": "question:ITIAVZYpWK",
       "actions": [
         "added-later"
       ],
       "stepUpRequired": false,
-      "agentId": "00000000-0000-4000-8000-000000000032",
-      "conversationId": "c_Lr4Z6IGMJEYcxVH6rXKXhYs2b7sVk4IOy2X--nOBR0nW2P-yMQFoYR2",
+      "agentId": "00000000-0000-4000-8000-000000000033",
+      "conversationId": "c_VCqSJep_lJevgYJGkuJu2Rbj2V1DnCkVbFMyci840rgdSsfYzhDH5yq",
       "question": {
         "conversation": "main",
         "fieldAddedLater": {

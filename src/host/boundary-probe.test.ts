@@ -43,6 +43,10 @@ test("each probe is said to admins; the third in an hour pauses the agent; a pau
   assert.match(said[2] ?? "", /3 in an hour, so Bob is paused until someone resumes them/);
   await keeper.report("bob", probe);
   assert.deepEqual(paused, ["bob"], "already paused: not again");
+  assert.equal(keeper.recent()[0]?.paused, true, "a later probe of the paused agent does not hide the pause");
+  paused.splice(0); // a person's resume
+  assert.equal(keeper.recent()[0]?.paused, false, "resumed: no longer listed as paused");
+  (paused as string[]).push("bob");
   clock += 2 * 3_600_000;
   assert.equal((await keeper.report("eve", probe)).count, 1, "per agent");
   assert.deepEqual(keeper.recent().map(i => i.agentId), ["eve", "bob"], "newest first, one per agent, from the last day");

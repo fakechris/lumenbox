@@ -1,0 +1,24 @@
+{
+  "results": [
+    {
+      "id": "approval:ap-self",
+      "outcome": "added-later",
+      "refusal": "added-later",
+      "fieldAddedLater": {
+        "note": "A field this version of the document does not have."
+      }
+    },
+    {
+      "id": "approval:ap-reach",
+      "outcome": "added-later",
+      "refusal": "added-later",
+      "fieldAddedLater": {
+        "note": "A field this version of the document does not have."
+      }
+    }
+  ],
+  "at": "2026-11-28T10:00:00Z",
+  "fieldAddedLater": {
+    "note": "A field this version of the document does not have."
+  }
+}

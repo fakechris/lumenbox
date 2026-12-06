@@ -1,0 +1,11 @@
+{
+  "agentId": "00000000-0000-4000-8000-00000000003b",
+  "outcome": "paused",
+  "paused": true,
+  "pause": {
+    "at": "2026-11-28T10:00:00Z",
+    "by": "Ann",
+    "reason": "too many messages"
+  },
+  "at": "2026-11-28T10:00:00Z"
+}

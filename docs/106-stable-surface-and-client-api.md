@@ -922,6 +922,41 @@ for both. What was decided here:
   same for every person, as the change record needs (`inboxRouting` reckons for everyone at once). `InboxItem.routineId`
   (new) is that key: the routine's id, what `PATCH /routines/{id}` takes to turn it on again.
 
+**Stepping in from a phone (INV-2535, 1.26).** `client-api/schema-intervene.ts`; handled in `client-api/agents.ts` and
+`client-api/inbox.ts`. A phone met an agent paused at its spend line, or a long list of small approvals, and could only open
+the page. What was decided here:
+
+- **Pause and resume are the page's own** (host/agent-pause.ts, INV-1554): the same record, the same receipt and note to the
+  agent, the same act on the administration ledger (`agent.pause`, `agent.resume`, with the person's roster id, role and the
+  credential's id). The page lets an Admin do it and so does this; a driver or a viewer is `api-role-needed`, an agent the
+  caller does not reach is 404. Resuming a spend-line pause is the same resume: the agent runs on for the rest of the day
+  (SpendLimits does not pause it twice in a day) and its line is not raised. A repeat is `unchanged`; `Idempotency-Key`
+  replays the first answer.
+- **Resuming is stepped up, pausing is not.** Stopping is always safe; resuming lets the agent spend again, so it takes
+  the device's proof (decision `resume`, the agent's id as the item), as allowing an outside action does. An Admin's
+  script cannot resume.
+- **Which inbox items offer `resume`.** `spend-limit` and `boundary-probe` — the agents LumenBox paused — while the agent
+  is paused still, to an Admin who reaches it; anyone else is offered `open-on-page`. A `paused` item is not an agent pause:
+  it is a chain the bus stopped between two agents, and is answered with a message, as before. A pause a person made is
+  not an inbox item. Resumed, the spend line's item goes at once (SpendLimits lists only agents still paused), and the
+  probes' item stops asking for a decision; `/changes` carries an `agent` upsert for the pause and the resume, and an
+  `inbox` delete for an item that needed somebody.
+- **`Agent.pause` is said to an Admin only**, as the page's pause list and sidebar tag are.
+- **Inbox filters** (`agentId`, `kind`, `decision`, `q`) narrow the same list. With none, the cursor is made for the filters
+  `inbox` as before, so an old client's cursor works; with any, the cursor is made for those filters and refused under
+  others. `decision=false` lists what is only to read without `include`. `q` matches the title, the detail and the agent's
+  name, in any case — never a draft's body or a question's words.
+- **Allowing several approvals: per item, not all or nothing.** Each named approval is checked as `POST /approvals/{id}`
+  would check it alone, against the fingerprint the client was shown (`InboxApproval.fingerprint`, the gate's own binding),
+  and allowed or refused on its own with the reason. All or nothing was rejected: an approval that is allowed is exactly the
+  one the person was shown and may allow without a step-up, so allowing it does not depend on its neighbours, and holding it
+  back because another in the list was stale would only make the person ask again. What it never does: allow by a filter (an
+  empty list is refused), allow anything with `stepUpRequired` (that is answered on its own, with a proof), grant `always`.
+  Each allowed one is its own line in the gate's record, naming `user:<person> device:<id>`.
+- **Found on the way:** the server's list of items only an Admin is shown asked the roster for the role of the viewer's id
+  as a sign-in, so `/api/v1/inbox` — which reads by roster id — never showed an Admin those items. It reads the person by
+  either now.
+
 **The contract package (INV-2217).** The document, a real answer of every operation and every
 error, the forward-compatibility examples and the relay's vectors go to the phone apps as one
 versioned directory, `clients/contract/` (docs/110 §6.1). It sits on the surface ratchet. A change

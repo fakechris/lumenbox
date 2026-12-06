@@ -1,0 +1,9 @@
+{
+  "agentId": "00000000-0000-4000-8000-00000000003b",
+  "outcome": "added-later",
+  "paused": false,
+  "at": "2026-11-28T10:00:00Z",
+  "fieldAddedLater": {
+    "note": "A field this version of the document does not have."
+  }
+}

@@ -1,5 +1,5 @@
 {
-  "seq": 5,
+  "seq": 6,
   "itemId": "outbox:dr-1",
   "kind": "outbox",
   "title": "Approve or refuse: Writer's message to the newsletter list",
@@ -11,7 +11,7 @@
     "reject"
   ],
   "stepUpRequired": true,
-  "agentId": "00000000-0000-4000-8000-000000000032",
+  "agentId": "00000000-0000-4000-8000-000000000033",
   "agentName": "Writer",
   "ifIgnored": "It is refused automatically at 2026-11-29 10:00Z."
 }

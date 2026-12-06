@@ -6,6 +6,7 @@
 import com.lumenopen.lumenbox.generated.infrastructure.Serializer
 import com.lumenopen.lumenbox.generated.models.Agent
 import com.lumenopen.lumenbox.generated.models.AgentPage
+import com.lumenopen.lumenbox.generated.models.AgentPauseAck
 import com.lumenopen.lumenbox.generated.models.Attachment
 import com.lumenopen.lumenbox.generated.models.AuthProviderList
 import com.lumenopen.lumenbox.generated.models.Board
@@ -34,6 +35,7 @@ import com.lumenopen.lumenbox.generated.models.EventPage
 import com.lumenopen.lumenbox.generated.models.Fork
 import com.lumenopen.lumenbox.generated.models.ForkCancelled
 import com.lumenopen.lumenbox.generated.models.ForkList
+import com.lumenopen.lumenbox.generated.models.InboxAllowResult
 import com.lumenopen.lumenbox.generated.models.InboxPage
 import com.lumenopen.lumenbox.generated.models.LedgerEvent
 import com.lumenopen.lumenbox.generated.models.Me
@@ -73,6 +75,7 @@ class ForwardCompatibilityTest {
     private val schemas: Map<String, KSerializer<*>> = mapOf(
         "Agent" to Agent.serializer(),
         "AgentPage" to AgentPage.serializer(),
+        "AgentPauseAck" to AgentPauseAck.serializer(),
         "Attachment" to Attachment.serializer(),
         "AuthProviderList" to AuthProviderList.serializer(),
         "Board" to Board.serializer(),
@@ -99,6 +102,7 @@ class ForwardCompatibilityTest {
         "Fork" to Fork.serializer(),
         "ForkCancelled" to ForkCancelled.serializer(),
         "ForkList" to ForkList.serializer(),
+        "InboxAllowResult" to InboxAllowResult.serializer(),
         "InboxPage" to InboxPage.serializer(),
         "InboxReceipt" to InboxReceipt.serializer(),
         "InboxReceiptPage" to InboxReceiptPage.serializer(),

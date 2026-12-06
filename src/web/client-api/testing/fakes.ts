@@ -65,7 +65,7 @@ export async function fakeBox(t: TestContext) {
       res.end(JSON.stringify({ entries: [...entries].map(([name, type]) => ({ name, type, size: 1 })) }));
       return;
     }
-    res.end(JSON.stringify({ entries: [], skills: [], recordings: [], sessions: [], stdout: "", stderr: "", exit_code: 0 }));
+    res.end(JSON.stringify({ entries: [], skills: [], recordings: [], sessions: [], jobs: [], stdout: "", stderr: "", exit_code: 0 }));
   });
   // A desktop's socket: answered as a WebSocket, held open, and named by the path it asked for.
   const sockets: { path: string; socket: import("node:net").Socket }[] = [];

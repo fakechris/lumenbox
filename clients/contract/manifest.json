@@ -1,14 +1,32 @@
 {
   "name": "lumenbox-contract",
-  "version": "1.25.24",
-  "api": "1.25",
+  "version": "1.26.25",
+  "api": "1.26",
   "about": "What the LumenBox server promises a client, for lumenbox-ios and lumenbox-android to vendor at a version. Built by scripts/contract-package.mjs; every example fits openapi/v1.openapi.json and every vector replays there.",
   "files": [
     {
       "path": "openapi/v1.openapi.json",
       "role": "openapi",
-      "sha256": "cff8018d5cb281056ba7bb0785700f31df342d0be36990fa0ca951cb05c1e5ec",
-      "bytes": 571432
+      "sha256": "9d1a02fd7d2bcb58d36ec2ad6afa7c944a6ee6e7750da6176faf0b66b259e368",
+      "bytes": 604692
+    },
+    {
+      "path": "examples/responses/allowInboxItems.json",
+      "role": "response",
+      "operationId": "allowInboxItems",
+      "schema": "InboxAllowResult",
+      "source": "contract test",
+      "sha256": "47ce99ff3254a843fcbfc4c463381e884f5b09648dfe6126ca6c3bbf15fb5d51",
+      "bytes": 266
+    },
+    {
+      "path": "examples/forward-compat/allowInboxItems.json",
+      "role": "forward-compat",
+      "operationId": "allowInboxItems",
+      "schema": "InboxAllowResult",
+      "source": "examples/responses/allowInboxItems.json, as a newer server",
+      "sha256": "f880c3079279bbdcf4a7b1a1c7318a50883ee2eccd927a764ae74d88f038e9f5",
+      "bytes": 577
     },
     {
       "path": "examples/responses/answerInboxItem.json",
@@ -16,7 +34,7 @@
       "operationId": "answerInboxItem",
       "schema": "DecisionAck",
       "source": "contract test",
-      "sha256": "1f1ccd537f5099f67839dec13caa45d4527fc2fbcc531efd81843e27b7ee278c",
+      "sha256": "6a7a3c2cffb4fcb2d94ce7adce3dad0e1f0e766b6e750d4a97e663046e69a1bf",
       "bytes": 91
     },
     {
@@ -25,7 +43,7 @@
       "operationId": "answerInboxItem",
       "schema": "DecisionAck",
       "source": "examples/responses/answerInboxItem.json, as a newer server",
-      "sha256": "29a5c9b88c81731a5c654ec7dae833836360e84c1da2eaf11d8f71464b68e07e",
+      "sha256": "28ebaafe5033b763b8cf08ae6f2100f5dbc015889d24f5a292910392a967207b",
       "bytes": 188
     },
     {
@@ -52,7 +70,7 @@
       "operationId": "clearDevicePush",
       "schema": "DevicePushRemoved",
       "source": "contract test",
-      "sha256": "03903ad4e1d0a8dfc09e9d8093d7fb974094a35bb778b3b5db78f3f0c5c2a372",
+      "sha256": "d05508cda655253e93845a0d1119bc282bb7c3f7fb20ac1ffcc90144e6358d06",
       "bytes": 61
     },
     {
@@ -61,7 +79,7 @@
       "operationId": "clearDevicePush",
       "schema": "DevicePushRemoved",
       "source": "examples/responses/clearDevicePush.json, as a newer server",
-      "sha256": "771b1ed2cd1ae802bc55e66f038701a115d0ed5d53147794bc5cb268a2224b04",
+      "sha256": "00362b412aa397e7e004e02ae7f7a95aafd84f455615c31be7d7b67b6b089cb9",
       "bytes": 155
     },
     {
@@ -106,7 +124,7 @@
       "operationId": "deleteDevice",
       "schema": "DeviceEnded",
       "source": "contract test",
-      "sha256": "9dcfee5c6256c44fc0d30468648e62f2d86e26be7f45c9a91594d664567c89ea",
+      "sha256": "1909de95dcfee6dde6c90035b7bc45ca8077c01c54fafb853277bf995fec5be6",
       "bytes": 72
     },
     {
@@ -115,7 +133,7 @@
       "operationId": "deleteDevice",
       "schema": "DeviceEnded",
       "source": "examples/responses/deleteDevice.json, as a newer server",
-      "sha256": "8a9cb693028585373a52b2e69b3b89dd9fc562094d8e46cf3c156a4fb465fb3a",
+      "sha256": "35c4db33cbe4bca9fd14e3b81402c1b95d8f34f44525310ad40f9029bb14c232",
       "bytes": 166
     },
     {
@@ -142,7 +160,7 @@
       "operationId": "exchangeOAuthCode",
       "schema": "DeviceSignIn",
       "source": "contract test",
-      "sha256": "b99aa54f31af9d7ff5f81ca8bea5c34c712311343058d04b5a46c0f0fc7b31de",
+      "sha256": "5c346212c010619b20fcd7d458de4522e8b6b14679e2bf324271313937f6e27d",
       "bytes": 1162
     },
     {
@@ -151,7 +169,7 @@
       "operationId": "exchangeOAuthCode",
       "schema": "DeviceSignIn",
       "source": "examples/responses/exchangeOAuthCode.json, as a newer server",
-      "sha256": "90531c2c467d5e6793c426004ee995df492335773b9eb605e05366c8c66b9941",
+      "sha256": "17119b10d0886c017473f8cde77d8588bbaf3ae0da4db73c31d9f39bc2f10421",
       "bytes": 1567
     },
     {
@@ -160,7 +178,7 @@
       "operationId": "getAgent",
       "schema": "Agent",
       "source": "contract test",
-      "sha256": "3dfe77a0c7bf8707f841ad32995a111d1a5b59d9bbdf8c47bbdc13df0b5f00ec",
+      "sha256": "7112226fe4a22d2fb117f6cd796370cd5b9ec60222053713422f3defb4c98c24",
       "bytes": 330
     },
     {
@@ -169,7 +187,7 @@
       "operationId": "getAgent",
       "schema": "Agent",
       "source": "examples/responses/getAgent.json, as a newer server",
-      "sha256": "c6369aa84bc906c04faf4d55cbe2564bf4a51f8f0d9498d184cd05c4675cc8fb",
+      "sha256": "4af34211cd07ad10408f5e42fde0248cc10d67028e5f27192723b539ebae317f",
       "bytes": 431
     },
     {
@@ -178,7 +196,7 @@
       "operationId": "getAttachment",
       "schema": "Attachment",
       "source": "contract test",
-      "sha256": "992673684004d7505fb7c49f033ffcf9ea39dc9d7b498bd5c806a6a34e71982b",
+      "sha256": "719d08ff4fdef33bde8ec51e659b3e4c66c12c005d299085bbcd2b591088e737",
       "bytes": 751
     },
     {
@@ -187,7 +205,7 @@
       "operationId": "getAttachment",
       "schema": "Attachment",
       "source": "examples/responses/getAttachment.json, as a newer server",
-      "sha256": "3a52285b4516ecbe734fd88c8def1da3c254e74359c4acbe4fd6852dbdb06575",
+      "sha256": "269fc546ba3c3d0eba0e54ba55ca274754ece1fbe59836b872ec414c8236d1ed",
       "bytes": 859
     },
     {
@@ -196,7 +214,7 @@
       "operationId": "getBoard",
       "schema": "Board",
       "source": "contract test",
-      "sha256": "73065f04d0d24c513046a8eb0e8e3bc2d900d818cae62b999b776060e45d713c",
+      "sha256": "fa88a5d2f5c32c7c85ca0c1d71e51cb426de0712903fc30c3c190c885103fc7c",
       "bytes": 2532
     },
     {
@@ -205,7 +223,7 @@
       "operationId": "getBoard",
       "schema": "Board",
       "source": "examples/responses/getBoard.json, as a newer server",
-      "sha256": "1670eb1a68e459310e528c622ac0a3887eb14aa746adc0a1646f6162db03eff1",
+      "sha256": "aaf448a605d0187d6f35fd4a9e2c7e2ca664fd3829198605b5df98a4fb90e3b5",
       "bytes": 3806
     },
     {
@@ -214,8 +232,8 @@
       "operationId": "getChanges",
       "schema": "Changes",
       "source": "contract test",
-      "sha256": "c73b740077856c5f0f14cfae782add2108f8085c1cae41b451cdadb7b5b1992e",
-      "bytes": 1114
+      "sha256": "09aa80950b25ef0a0afb9869e197acd8b6cd57e6f804531163987f43d22b7b75",
+      "bytes": 1781
     },
     {
       "path": "examples/forward-compat/getChanges.json",
@@ -223,8 +241,8 @@
       "operationId": "getChanges",
       "schema": "Changes",
       "source": "examples/responses/getChanges.json, as a newer server",
-      "sha256": "7949501ecbad848405a14806033fef03c420c31852da3cfbd92acb9c1eb7a4bc",
-      "bytes": 2145
+      "sha256": "088e3154238c79ab5a0c5992afddd0b7afa3c577ac2c1cd72912b3e6d0c29792",
+      "bytes": 3191
     },
     {
       "path": "examples/responses/getDeliverable.json",
@@ -232,7 +250,7 @@
       "operationId": "getDeliverable",
       "schema": "Deliverable",
       "source": "contract test",
-      "sha256": "e784460c34c65e36cec77f24b01bcb00d7fab13c96bbc29c51478a135f9af949",
+      "sha256": "67a5b2ba991a1335bdd7d5acc194e256aa9a3d698476c68c3231d4c900b6f887",
       "bytes": 403
     },
     {
@@ -241,7 +259,7 @@
       "operationId": "getDeliverable",
       "schema": "Deliverable",
       "source": "examples/responses/getDeliverable.json, as a newer server",
-      "sha256": "a05fb4da0712e445d44f67e2ebf7d57766a3f987c94f5817e7a87651710aebaf",
+      "sha256": "da209487779b3ae97862d24405def79cc97ab7d8212db9a2838e7fe6952e5ad2",
       "bytes": 511
     },
     {
@@ -250,7 +268,7 @@
       "operationId": "getFork",
       "schema": "Fork",
       "source": "contract test",
-      "sha256": "a55282d93971a447259a24eca4f17045ee5c0b7d5a8d82470a9a6bce9ef4a05b",
+      "sha256": "a69ab146e5c70e725ef65d093bcdeee19ecdfc0b690a14bef1d8edb76efa7623",
       "bytes": 1029
     },
     {
@@ -259,7 +277,7 @@
       "operationId": "getFork",
       "schema": "Fork",
       "source": "examples/responses/getFork.json, as a newer server",
-      "sha256": "534edc285c26d8310138a00424511b4ad61f9aa40d72cad7de8d01ad7f369fb9",
+      "sha256": "19331c6962bd7db5dfcfaa4f2812d30bcb50dc525ec4bf9160b8d227fbe07ac2",
       "bytes": 1563
     },
     {
@@ -268,7 +286,7 @@
       "operationId": "getInboxReceipt",
       "schema": "InboxReceipt",
       "source": "contract test",
-      "sha256": "ef3cef96bf9bd668f34aca1ff6502a2307819517aacf2ce2704c59da3056bb92",
+      "sha256": "4419b4af027bdcbd827e0434155804bb73b6133235d58a95767f2c41a224f26f",
       "bytes": 447
     },
     {
@@ -277,7 +295,7 @@
       "operationId": "getInboxReceipt",
       "schema": "InboxReceipt",
       "source": "examples/responses/getInboxReceipt.json, as a newer server",
-      "sha256": "ab42ef2ec295a3dce82f7acc46c404fab091ce091ae3cce7ac1d42feb584a7a3",
+      "sha256": "8cbc3a35209fbcf1eb36b69780930d7972d86182096e265c7a75fd7777b3c1cf",
       "bytes": 766
     },
     {
@@ -286,7 +304,7 @@
       "operationId": "getLedgerEvent",
       "schema": "LedgerEvent",
       "source": "contract test",
-      "sha256": "93861c7fb7496770497e090949402d5275463978345bee476f02d0799baf0d8b",
+      "sha256": "b9961f7fa8a15efd5c6d18ea17feebfcf99d2c31f6d2c97cec76b96296813be4",
       "bytes": 673
     },
     {
@@ -295,7 +313,7 @@
       "operationId": "getLedgerEvent",
       "schema": "LedgerEvent",
       "source": "examples/responses/getLedgerEvent.json, as a newer server",
-      "sha256": "cb402903b842a79131291b2081da7f6587c77a54059f9069346ea7a792f7001a",
+      "sha256": "910982c44d3846ddd8de029c812e2d9b9b3a1b45e2f060b670ead31a39b33957",
       "bytes": 1205
     },
     {
@@ -304,7 +322,7 @@
       "operationId": "getMe",
       "schema": "Me",
       "source": "contract test",
-      "sha256": "646159dbeaca0fa9c41beae7b5969f1b731b924b800272e679a23b742fc6c92d",
+      "sha256": "3ba5222e81d143078b9a6fcbb4bb6ffa5794ef84048b13c4a46b2197535ce909",
       "bytes": 522
     },
     {
@@ -313,7 +331,7 @@
       "operationId": "getMe",
       "schema": "Me",
       "source": "examples/responses/getMe.json, as a newer server",
-      "sha256": "0e8114fd90942e19225df2bba06edf1c65e549aafe04b456c2675a9cf73e5606",
+      "sha256": "10166f1fb143c6b8ca86dacf1e9623bc4e1ecf9f2f67dc4418ccd27344c35843",
       "bytes": 716
     },
     {
@@ -322,8 +340,8 @@
       "operationId": "getMeta",
       "schema": "Meta",
       "source": "contract test",
-      "sha256": "e5347a9964f6d8a48d41f53f9e8966b2cbdedd0a0559f789aff149ed2057d654",
-      "bytes": 1482
+      "sha256": "2964c44997d2dd97501997042152047a1239d8fac376957ddf487a9f339482e0",
+      "bytes": 1542
     },
     {
       "path": "examples/forward-compat/getMeta.json",
@@ -331,8 +349,8 @@
       "operationId": "getMeta",
       "schema": "Meta",
       "source": "examples/responses/getMeta.json, as a newer server",
-      "sha256": "912e7acda4cbe0ef154fbff1098d90931aa871fdd007363f22dadbe961753b04",
-      "bytes": 1775
+      "sha256": "04e03b6212779555915d651aa6b6200459f71cad8b3098f8c998c3ae5cce1672",
+      "bytes": 1835
     },
     {
       "path": "examples/responses/getNotification.json",
@@ -340,7 +358,7 @@
       "operationId": "getNotification",
       "schema": "Notification",
       "source": "contract test",
-      "sha256": "479809f7ae431ded2d591b66522049b13ad55d464f7fd0d31540abec4c72bd2d",
+      "sha256": "a874e5c4f771475a4111978066f4a83190a0278b2346b3bc1d8531cef56a9a88",
       "bytes": 439
     },
     {
@@ -349,7 +367,7 @@
       "operationId": "getNotification",
       "schema": "Notification",
       "source": "examples/responses/getNotification.json, as a newer server",
-      "sha256": "06125037dbaa3ab19370d7da394096e4f2a57a351889003e4185015595022fa3",
+      "sha256": "8bfa7d41e3ec2b5362933691b971fee5d631df676a8c9e6bb65e73e57505f33a",
       "bytes": 569
     },
     {
@@ -358,7 +376,7 @@
       "operationId": "getPushDiagnostics",
       "schema": "PushDiagnostics",
       "source": "contract test",
-      "sha256": "5d97ed83f1375d2d4ee54e630a096568d1a40bb8c7c2b3b46cf8b610bf6924ef",
+      "sha256": "7d2963f4cdf584ab416b7ca701a25da9c9b5a5adc3e5c9e8ba1670bef27b7a1d",
       "bytes": 278
     },
     {
@@ -367,7 +385,7 @@
       "operationId": "getPushDiagnostics",
       "schema": "PushDiagnostics",
       "source": "examples/responses/getPushDiagnostics.json, as a newer server",
-      "sha256": "eb3b86df6c98fca251ddd7754dc3b056f95743a5ae953a75e57c666f3a68949f",
+      "sha256": "1863adb710c8c1ffdf4ca798ae509d6a375f2f23993bfcec49e94e471282e710",
       "bytes": 508
     },
     {
@@ -376,7 +394,7 @@
       "operationId": "getWork",
       "schema": "Work",
       "source": "contract test",
-      "sha256": "3c77db7b791f8d3c6300d1efb2741361374869832ed5a0517d535d074aa52e49",
+      "sha256": "470f536b66a13356dc338a9ad5dfc807a4b78862c0e3b5759297f90c6d53fad9",
       "bytes": 761
     },
     {
@@ -385,7 +403,7 @@
       "operationId": "getWork",
       "schema": "Work",
       "source": "examples/responses/getWork.json, as a newer server",
-      "sha256": "1846fd536bd7caa6d964b452b24ed7fb2b8d40d6ac40f5f615cbc5e7e30d576d",
+      "sha256": "59502c28f901728adfb0838182ecb962b0c2f1d419ca62f465b0e1d1d1b04610",
       "bytes": 983
     },
     {
@@ -394,7 +412,7 @@
       "operationId": "issueDesktopTicket",
       "schema": "DesktopTicket",
       "source": "contract test",
-      "sha256": "1ce17211a06b9d3396f33beb4fc8f05fb2d029d234eaf6693baab013e96969b6",
+      "sha256": "6199b10b479096bb1f13c56b625a668cffac6c25b86b827b12248b7485b5e498",
       "bytes": 303
     },
     {
@@ -403,7 +421,7 @@
       "operationId": "issueDesktopTicket",
       "schema": "DesktopTicket",
       "source": "examples/responses/issueDesktopTicket.json, as a newer server",
-      "sha256": "26817bc9c1ea109f0ea560a406a2167e0153621dd415f72fdccc253d255b619e",
+      "sha256": "935c0e7f0cc298c9ef7908bd1ca831b619e049497d0ff5df937cd1b2617c8cef",
       "bytes": 404
     },
     {
@@ -412,7 +430,7 @@
       "operationId": "listAgents",
       "schema": "AgentPage",
       "source": "contract test",
-      "sha256": "d710a763cbd8b783d2a037b7ebc8a1233e9931a6a85a7b269636ab2f9f07d68b",
+      "sha256": "614b2fda7621cd0e0b4c2852069ed088f3ee1d3892332996e9e583654a07b53f",
       "bytes": 411
     },
     {
@@ -421,7 +439,7 @@
       "operationId": "listAgents",
       "schema": "AgentPage",
       "source": "examples/responses/listAgents.json, as a newer server",
-      "sha256": "961c456935167b8b5e8ec910577517f483746ff54b35f8ad2c1475373cd6930f",
+      "sha256": "2d0ea82f2faa910c1e52fb19b46b5c0083dd0b5880886c3963018129eeabae70",
       "bytes": 618
     },
     {
@@ -466,7 +484,7 @@
       "operationId": "listConversationForks",
       "schema": "ForkList",
       "source": "contract test",
-      "sha256": "0517bc3d99608d507a4c9390478098c23a3769cc6a24a5df6584829bdedc9cef",
+      "sha256": "279c42fe3c821708633c990f7e9e5abaa475bccc2ae52008d7089538a0c3f4b8",
       "bytes": 2700
     },
     {
@@ -475,7 +493,7 @@
       "operationId": "listConversationForks",
       "schema": "ForkList",
       "source": "examples/responses/listConversationForks.json, as a newer server",
-      "sha256": "24c6758ae2fa95bcee78cd89348d9f103d52ea0967d11450b0fc263a410746cf",
+      "sha256": "17bf7375fc6dc05f2827875874bd8c6f8dd39af655cfe25deb79037bf9cc5a6f",
       "bytes": 3355
     },
     {
@@ -484,7 +502,7 @@
       "operationId": "listConversations",
       "schema": "ConversationPage",
       "source": "contract test",
-      "sha256": "4d2af3f61a25abd62081ebdf212648b897043d07e49d813133b5f421e2eb0c0c",
+      "sha256": "5ec79bd986a68ffb0e9331ef91aee9c8c778b7501734a85f6c99db5edbd38746",
       "bytes": 596
     },
     {
@@ -493,7 +511,7 @@
       "operationId": "listConversations",
       "schema": "ConversationPage",
       "source": "examples/responses/listConversations.json, as a newer server",
-      "sha256": "b241a373bf391878bca3e6f246a1c73b5e0362bb4eeb6e7df4474896ae258c18",
+      "sha256": "65dbd10829cb540800e70d0c0f9277a687a7ec9e538b13b2cb0c72731eb87005",
       "bytes": 921
     },
     {
@@ -502,7 +520,7 @@
       "operationId": "listDevices",
       "schema": "DevicePage",
       "source": "contract test",
-      "sha256": "cdc98b2da9816482f02622807f266ba01ddb9123a3800e3b994b34a7d489d638",
+      "sha256": "a764ed1fc574557ce7df69738983ecbf4b09edde072d567b9a75f505f253d155",
       "bytes": 2652
     },
     {
@@ -511,7 +529,7 @@
       "operationId": "listDevices",
       "schema": "DevicePage",
       "source": "examples/responses/listDevices.json, as a newer server",
-      "sha256": "f8f9d9763d0d3d4046f4a2c675fb926194bf8bf6fe4f086e4b0358b3234351f5",
+      "sha256": "a9843d6fb9dfac89e1b92b14df3653a301e3f78d43ad140add088860066a6572",
       "bytes": 3304
     },
     {
@@ -520,7 +538,7 @@
       "operationId": "listEventLedger",
       "schema": "EventPage",
       "source": "contract test",
-      "sha256": "935e099c127497c0993605552429d8b0418808e38bd62cd6dedc696f3721e3d9",
+      "sha256": "ea86fc03f1615650c43cb5ebbc42ebcc3d343ac1f5dfe667e69820dda2eef031",
       "bytes": 2586
     },
     {
@@ -529,7 +547,7 @@
       "operationId": "listEventLedger",
       "schema": "EventPage",
       "source": "examples/responses/listEventLedger.json, as a newer server",
-      "sha256": "49f9acadc45680dab2a99c22816e0464ca5e34959f48e6c52f043bea316949c4",
+      "sha256": "aabc0841a3a6bfbe3a3e773bc792ae47391ed9a7f0db53308962ec5f0597cc0d",
       "bytes": 4456
     },
     {
@@ -538,8 +556,8 @@
       "operationId": "listInbox",
       "schema": "InboxPage",
       "source": "contract test",
-      "sha256": "bf729ac4591693570009e434a89c6949af0ca91a15aa1ca2a22a86be23721353",
-      "bytes": 3047
+      "sha256": "3cd6afe52cc0cd66e88bb255a64be2aaccaae74501ba0b2597d347c3b3fa939c",
+      "bytes": 3122
     },
     {
       "path": "examples/forward-compat/listInbox.json",
@@ -547,8 +565,8 @@
       "operationId": "listInbox",
       "schema": "InboxPage",
       "source": "examples/responses/listInbox.json, as a newer server",
-      "sha256": "294f98e0b9e6050403d1e9c88f59027544501d0e2b388a8e8a12b91ae5fbd94a",
-      "bytes": 4113
+      "sha256": "cdda694e93efe4262f920d4d6c691bf0be34842ddcd5a1f08bfa41caaa31002e",
+      "bytes": 4188
     },
     {
       "path": "examples/responses/listInboxReceipts.json",
@@ -556,7 +574,7 @@
       "operationId": "listInboxReceipts",
       "schema": "InboxReceiptPage",
       "source": "contract test",
-      "sha256": "a13ee12d4212cbca389ac52953978cd51f20f3cc0a79bb88c836b390103ec95a",
+      "sha256": "57495cb5e074609957866809c046ae6c876e4b7803244af112db89ae82cb0530",
       "bytes": 610
     },
     {
@@ -565,7 +583,7 @@
       "operationId": "listInboxReceipts",
       "schema": "InboxReceiptPage",
       "source": "examples/responses/listInboxReceipts.json, as a newer server",
-      "sha256": "af22633d5a408afc3e3cc9e85afee75b8397586b37155ab963a7078439b7e2c4",
+      "sha256": "42434a575609d46b400b2d0b1b0259992d31d85e1be96cdc389ee346352f20c6",
       "bytes": 1073
     },
     {
@@ -574,7 +592,7 @@
       "operationId": "listMessages",
       "schema": "MessagePage",
       "source": "contract test",
-      "sha256": "4a1aa24564aa035a6a5c7f2d210648e91237cd333b431d006ec2abf87c4fa99d",
+      "sha256": "258fd22b47a1407f8d1993ecc724bacd6ae8df3ad97da828201d5bae85c0cfdb",
       "bytes": 1833
     },
     {
@@ -583,7 +601,7 @@
       "operationId": "listMessages",
       "schema": "MessagePage",
       "source": "examples/responses/listMessages.json, as a newer server",
-      "sha256": "ccee75acb214178b40a8969c836b386de2b53b28c65582a1ec2f75cab3796f7b",
+      "sha256": "b65f97d34c77147bad2c722020191ddba19feb986f5915bfd5419f04be7b0611",
       "bytes": 2638
     },
     {
@@ -592,7 +610,7 @@
       "operationId": "listRoutineRuns",
       "schema": "RoutineRunPage",
       "source": "contract test",
-      "sha256": "22fc3f662998d6b80db55ff0802160f6b1e22959c060ea2ca94db3f992a774bb",
+      "sha256": "4adb9a883f702b56280f6893a366eb5490335b3523b028a7f2289797127adcea",
       "bytes": 1186
     },
     {
@@ -601,7 +619,7 @@
       "operationId": "listRoutineRuns",
       "schema": "RoutineRunPage",
       "source": "examples/responses/listRoutineRuns.json, as a newer server",
-      "sha256": "18e513cb686fd19819ff09606aa54caa6599f9526d75c1a342891dcace929950",
+      "sha256": "c21ac5e7c23624a5127590583257e4850af169853c604eca817d0d714df5a434",
       "bytes": 1612
     },
     {
@@ -610,7 +628,7 @@
       "operationId": "listRoutines",
       "schema": "RoutinePage",
       "source": "contract test",
-      "sha256": "bafe8f2cbd286246fef71a60c6d015159d34676477b053bf483a6ad84cdc82d8",
+      "sha256": "eaf234f8933f84a57ea0b03fe1ae53c269b677a1aec42e3c865f1404de8b307d",
       "bytes": 909
     },
     {
@@ -619,7 +637,7 @@
       "operationId": "listRoutines",
       "schema": "RoutinePage",
       "source": "examples/responses/listRoutines.json, as a newer server",
-      "sha256": "49c96db577c7ee3c6f6247a5d9496911d3f12b4dfb29f3109506cefc78fa3534",
+      "sha256": "31a3605e2b58c6b7aab1cb82eb7d2b351e9ff9ed2229ac4a49145e8e0749d07b",
       "bytes": 1235
     },
     {
@@ -664,7 +682,7 @@
       "operationId": "listWork",
       "schema": "WorkPage",
       "source": "contract test",
-      "sha256": "19a13cc9d4c84a42a74e567fe30183cdf3ea025c536a5456c57ad75fed893315",
+      "sha256": "8c88be9ad5171c6b092ae51d8a5c7376c0335d06850473329aaaab9a11d4b822",
       "bytes": 1698
     },
     {
@@ -673,7 +691,7 @@
       "operationId": "listWork",
       "schema": "WorkPage",
       "source": "examples/responses/listWork.json, as a newer server",
-      "sha256": "f4efe1328a145bd2a79dea5526f80318720e059ade890743057a6d97c9954f49",
+      "sha256": "6d29c77bc6e4844466632ef13a9c521ab2bc757b9460fc96e647ece6fc6b6634",
       "bytes": 2255
     },
     {
@@ -682,7 +700,7 @@
       "operationId": "listWorkForks",
       "schema": "ForkList",
       "source": "contract test",
-      "sha256": "47bc76edf3756c6b5a8c3ec4f0d734e38c28c9710a76975b21b53dbbc84d7fff",
+      "sha256": "514b16bc9ecc57d85c6172ed72a291e4692d9c6c6d53720835f3b4a52c8d5c3a",
       "bytes": 1623
     },
     {
@@ -691,7 +709,7 @@
       "operationId": "listWorkForks",
       "schema": "ForkList",
       "source": "examples/responses/listWorkForks.json, as a newer server",
-      "sha256": "d434e55eddc49836e68a1f2d98ba0e3b908e76edc23b489e8e911d9a40a8458d",
+      "sha256": "a1f5a893b5a07cc1297e28556c59a407b44d717778ef4e12a582391acbeda869",
       "bytes": 2060
     },
     {
@@ -700,7 +718,7 @@
       "operationId": "listWorkHistory",
       "schema": "WorkChangePage",
       "source": "contract test",
-      "sha256": "031deb4d7e118d1999915b653e8bee6546bddf08ae01e19d06908b242399546d",
+      "sha256": "90b82553b89d85457ece07ff4b59caaadce2937f29497aa03b958139ad34441d",
       "bytes": 734
     },
     {
@@ -709,7 +727,7 @@
       "operationId": "listWorkHistory",
       "schema": "WorkChangePage",
       "source": "examples/responses/listWorkHistory.json, as a newer server",
-      "sha256": "120a945921b9d46b75d6aad1420f0a5a786f0282dc1279cd550df15f7ff08d6c",
+      "sha256": "aec8114cb613868e520122ded841006f22913174e5840301cbdb81c7f6cc2b89",
       "bytes": 1170
     },
     {
@@ -718,7 +736,7 @@
       "operationId": "markConversationRead",
       "schema": "Conversation",
       "source": "contract test",
-      "sha256": "0b761b07db9af959f339d1c239e430dfea07b9c8c10be817e186c9abb46c54ee",
+      "sha256": "2ee3cbe754b7f2abb52159c1f68c59fc3bb11368e5bce45ac26be3fd37bed7b9",
       "bytes": 542
     },
     {
@@ -727,7 +745,7 @@
       "operationId": "markConversationRead",
       "schema": "Conversation",
       "source": "examples/responses/markConversationRead.json, as a newer server",
-      "sha256": "c106e12da44c72f1406915238e51ac14db4a5b6affb3ce7b5164fb00b16002e2",
+      "sha256": "163d49f89ed0798eef0b0ec1b44506e7dd73cb47b8265030b78602617f836e08",
       "bytes": 749
     },
     {
@@ -736,7 +754,7 @@
       "operationId": "pairDevice",
       "schema": "DeviceSignIn",
       "source": "contract test",
-      "sha256": "33a257ab09b4642ba43aa832164dab76c31219066369f9e3e17e197c4cee4736",
+      "sha256": "a319f7ee38a88a2d09882ca82e9ab453fb807ec306d182f748906915ae723f4d",
       "bytes": 1163
     },
     {
@@ -745,8 +763,26 @@
       "operationId": "pairDevice",
       "schema": "DeviceSignIn",
       "source": "examples/responses/pairDevice.json, as a newer server",
-      "sha256": "8d7613a0aafa15df5b046741a36ce691437fc7d685dec014db8dadb098ba0e58",
+      "sha256": "95a605d602bae95ce14606dedf15f47b89cce8030a630d6501e57b923be0a50a",
       "bytes": 1568
+    },
+    {
+      "path": "examples/responses/pauseAgent.json",
+      "role": "response",
+      "operationId": "pauseAgent",
+      "schema": "AgentPauseAck",
+      "source": "contract test",
+      "sha256": "8dd9212c546bb78ae68140a6400c4de1655550ca5eb40bd326c572cff896d229",
+      "bytes": 232
+    },
+    {
+      "path": "examples/forward-compat/pauseAgent.json",
+      "role": "forward-compat",
+      "operationId": "pauseAgent",
+      "schema": "AgentPauseAck",
+      "source": "examples/responses/pauseAgent.json, as a newer server",
+      "sha256": "0a37de2e71f88740fb8960d8f033a590939727e5ac51deaadd5cf69c74ddfc4a",
+      "bytes": 431
     },
     {
       "path": "examples/responses/refreshDeviceToken.json",
@@ -754,7 +790,7 @@
       "operationId": "refreshDeviceToken",
       "schema": "DeviceTokens",
       "source": "contract test",
-      "sha256": "045c496ad5fc38089dab5dd5a9800e51c6060e818a7ed23879d06575b729aaaa",
+      "sha256": "8e647a88ee7855d5ac92d32b153d5c8cd0153d9d561a666ed0f8054728b0344d",
       "bytes": 568
     },
     {
@@ -763,8 +799,26 @@
       "operationId": "refreshDeviceToken",
       "schema": "DeviceTokens",
       "source": "examples/responses/refreshDeviceToken.json, as a newer server",
-      "sha256": "0b2d157a2cdfc47d031f474f19cfc7b1ec2a779d322b6d3fd9d886f48c94c271",
+      "sha256": "deea432b2a4505eb6576a351c751e28e1eb5eac7df0c3c12db1345a16a21c892",
       "bytes": 663
+    },
+    {
+      "path": "examples/responses/resumeAgent.json",
+      "role": "response",
+      "operationId": "resumeAgent",
+      "schema": "AgentPauseAck",
+      "source": "contract test",
+      "sha256": "fbdff6aa61b52267d8a3551f03309ceafc8a8b9dfcd879fc18dc9f038bab7a0e",
+      "bytes": 131
+    },
+    {
+      "path": "examples/forward-compat/resumeAgent.json",
+      "role": "forward-compat",
+      "operationId": "resumeAgent",
+      "schema": "AgentPauseAck",
+      "source": "examples/responses/resumeAgent.json, as a newer server",
+      "sha256": "550f941fcf8b11eea9129069d6d36a4121be1ded4fda5abe9a92f0b72a7c51c3",
+      "bytes": 229
     },
     {
       "path": "examples/responses/sendCardAction.json",
@@ -772,7 +826,7 @@
       "operationId": "sendCardAction",
       "schema": "MessageSent",
       "source": "contract test",
-      "sha256": "e795ae8f371198474d4ec371f4d4591e46af757ea8aaf48c87b4572102a836f8",
+      "sha256": "6b7ea578377761ebc707eec1fe76972263993ac2b48ac92426ba66684bc51784",
       "bytes": 230
     },
     {
@@ -781,7 +835,7 @@
       "operationId": "sendCardAction",
       "schema": "MessageSent",
       "source": "examples/responses/sendCardAction.json, as a newer server",
-      "sha256": "0546e471a2cd551262bc485ce8ee8579102d863cebbdbad593b5744714cc9200",
+      "sha256": "0984b78d4e285e2feee54f7bebb5a1c438ba29c80b277189edc5d46bf163d531",
       "bytes": 324
     },
     {
@@ -790,7 +844,7 @@
       "operationId": "sendMessage",
       "schema": "MessageSent",
       "source": "contract test",
-      "sha256": "e19d8d34097302f5f1b6b7d946f9580f2379b43955ed0af73b29bc185b10c413",
+      "sha256": "a98cc65a1675422ecba144c637a0b6be1215f0e01ce040a7cec41a12e092345d",
       "bytes": 229
     },
     {
@@ -799,7 +853,7 @@
       "operationId": "sendMessage",
       "schema": "MessageSent",
       "source": "examples/responses/sendMessage.json, as a newer server",
-      "sha256": "1af8956af3e9ad51ea86806b5a5b6b601c5b0b9212865a24ecafcf0beec0d399",
+      "sha256": "82b67f32c5f48020909bb507584edc073932cb60390d34a0eac165aa6cc42ae4",
       "bytes": 323
     },
     {
@@ -808,7 +862,7 @@
       "operationId": "sendNow",
       "schema": "SendNow",
       "source": "contract test",
-      "sha256": "e8345b2bc8c5084184b0e895ef4260d1f633a6a521d58120c93bf5ccd84db91f",
+      "sha256": "c03ec43dd967203e493a142486265c1b296ffd5dbc7fc4830e72a96178fe0989",
       "bytes": 146
     },
     {
@@ -817,7 +871,7 @@
       "operationId": "sendNow",
       "schema": "SendNow",
       "source": "examples/responses/sendNow.json, as a newer server",
-      "sha256": "1d1a701735193831c988cb5191df520461340170935e06b408137c58501ab2ff",
+      "sha256": "49f86ac4a546b71201fc603cefdf7db8e96ce1ce0c1635ad305dd7b902ca1429",
       "bytes": 240
     },
     {
@@ -826,7 +880,7 @@
       "operationId": "setDevicePush",
       "schema": "DevicePush",
       "source": "contract test",
-      "sha256": "2e21103afad40f5b113718ab190df4f5df6634f7ffd7f92b5017343b4e511663",
+      "sha256": "816ef71cdfb1c060ad0a4c2a712b1cfe4947ea3a69db53cde14c9dbfac0e73c4",
       "bytes": 255
     },
     {
@@ -835,7 +889,7 @@
       "operationId": "setDevicePush",
       "schema": "DevicePush",
       "source": "examples/responses/setDevicePush.json, as a newer server",
-      "sha256": "81dbddbcbb87163c345bb7f08297f1a88c235ab9ac28a3c642a1ed78e15650a5",
+      "sha256": "0524599a395aa515a8ff1cd9aebdc0a243c9b565bc46a4ca35739bf7dfad5365",
       "bytes": 342
     },
     {
@@ -844,7 +898,7 @@
       "operationId": "signOutDevice",
       "schema": "DeviceEnded",
       "source": "contract test",
-      "sha256": "d26b6fa75f3e705fef5b25cf808c9c2a3dd17b689f3cb66ee684786e45196977",
+      "sha256": "129dc23e9acc6f3cf6ba06af5fef888921e89ff1c0c004d866dea2551221f4e0",
       "bytes": 72
     },
     {
@@ -853,7 +907,7 @@
       "operationId": "signOutDevice",
       "schema": "DeviceEnded",
       "source": "examples/responses/signOutDevice.json, as a newer server",
-      "sha256": "5b9d5103b4b0e19065c6d2bb4a043d0988d0fe72013dbf1ed08e322731a38a7e",
+      "sha256": "827a5f1d94b431c4b25a3f40a74cb048e7abb0214b5f13575becfda8538380b4",
       "bytes": 166
     },
     {
@@ -862,7 +916,7 @@
       "operationId": "startConversation",
       "schema": "ConversationStarted",
       "source": "contract test",
-      "sha256": "4e682c7b279fc4c9a907d9017c2f836c76b3c167fc5d1c94fd7448cbbb077d5a",
+      "sha256": "d3c7f4ff0a72e8b2b177fa9dab66326614ee5137a53445508eeca9de7813d953",
       "bytes": 852
     },
     {
@@ -871,7 +925,7 @@
       "operationId": "startConversation",
       "schema": "ConversationStarted",
       "source": "examples/responses/startConversation.json, as a newer server",
-      "sha256": "25c88c5192170361c28c42faf971ad7d240053cffa1b8d532e5739db41322423",
+      "sha256": "f008e957378a96dceba8eedf445441d65ed88bd02d08f5c08bf04cb24b838fbc",
       "bytes": 1265
     },
     {
@@ -880,7 +934,7 @@
       "operationId": "startOAuth",
       "schema": "OAuthStarted",
       "source": "contract test",
-      "sha256": "ebbdf71b6deef2ca989bf3b114644d1aea1173bd1d4bc48641a3fde434e3ba69",
+      "sha256": "09a6eb6838f4d80e087fe03dda1b91d11f0b4a2b30ca73bdb2712cb75a062e2b",
       "bytes": 158
     },
     {
@@ -889,7 +943,7 @@
       "operationId": "startOAuth",
       "schema": "OAuthStarted",
       "source": "examples/responses/startOAuth.json, as a newer server",
-      "sha256": "c47b4ea1d2b0c02c05f7c74b8c46c6e421afb0e4e119f6acce967a6536592187",
+      "sha256": "d65ea2fdc6cc28ac3509c51b134af4b2b85d0692acfce99a0c8ce70096bc80d4",
       "bytes": 252
     },
     {
@@ -898,7 +952,7 @@
       "operationId": "stopTurn",
       "schema": "TurnStop",
       "source": "contract test",
-      "sha256": "285e93d62a862a6899b3458745369d31f4bb0f7693502fd21cb74aa4cdf04b3b",
+      "sha256": "0cd0662afe91d888896747b01685356a3cd7d22f604a327639ed0c6a6f678886",
       "bytes": 135
     },
     {
@@ -907,7 +961,7 @@
       "operationId": "stopTurn",
       "schema": "TurnStop",
       "source": "examples/responses/stopTurn.json, as a newer server",
-      "sha256": "dd7b1624659b7ed55b30b204df30178cb17573f3fd7e3569bd4ba7035e3f2960",
+      "sha256": "2200247b6fb453c8bafd6b61664eefea9e3e2c0e4f9b4dc1d098a1a9054d0d6d",
       "bytes": 229
     },
     {
@@ -916,7 +970,7 @@
       "operationId": "testDevicePush",
       "schema": "PushDispatch",
       "source": "contract test",
-      "sha256": "1fe54cc0e3ecbec6a806b6502cb373791ba52eae692ce947e574c22fe00a4be3",
+      "sha256": "b128a432eaccc550eb5941ff53ee5050737a7f2419095ae045a72746b1ae8040",
       "bytes": 127
     },
     {
@@ -934,7 +988,7 @@
       "operationId": "updateRoutine",
       "schema": "Routine",
       "source": "contract test",
-      "sha256": "cc71f6edece387c196084af4f391c7f9b24a99d072336d0b73cd4f4545a6f65b",
+      "sha256": "da1b2a72aad01786c7308bf17122afbee9d7622016a7ded9326410a584ea5079",
       "bytes": 371
     },
     {
@@ -943,7 +997,7 @@
       "operationId": "updateRoutine",
       "schema": "Routine",
       "source": "examples/responses/updateRoutine.json, as a newer server",
-      "sha256": "55c1c1451a9f4d13af45bda839dbd189b88835be3e525125199728e1b5223522",
+      "sha256": "a7407f4ae4fe5bd979eae3768cb0fce0297973ec75a4d6ea6dcd099c38beddac",
       "bytes": 475
     },
     {
@@ -952,7 +1006,7 @@
       "operationId": "uploadFile",
       "schema": "Upload",
       "source": "contract test",
-      "sha256": "1143e1762d6df50ba55394d8248dc032bc690787c51f46cf64c75e4421c0f90c",
+      "sha256": "5b58f387432692abccebf0f258ba92dd6323faae0e3a0177ebfe9d027753a1e7",
       "bytes": 258
     },
     {
@@ -961,7 +1015,7 @@
       "operationId": "uploadFile",
       "schema": "Upload",
       "source": "examples/responses/uploadFile.json, as a newer server",
-      "sha256": "569c149855b5a6de157078a6ad171d6edcaeb0f3ac3f299e301ff00427c0c347",
+      "sha256": "e6a482c717a94b21b9952288599d872462f1fbfe3d4dbac6df74672ab38606ef",
       "bytes": 372
     },
     {
@@ -970,7 +1024,7 @@
       "operationId": "streamConversation",
       "schema": "ConversationEvent",
       "source": "a live stream in a contract test",
-      "sha256": "3f9fe051cf11b175f09d49bb2f773d4a013efe0ac543cc345a5afb42666e5385",
+      "sha256": "ac5ab1756bc1fcee86eec01301e19b830bce19c4a42224652f2c5ef471708c65",
       "bytes": 81
     },
     {
@@ -979,7 +1033,7 @@
       "operationId": "streamConversation",
       "schema": "ConversationEvent",
       "source": "examples/events/streamConversation.message.json, as a newer server",
-      "sha256": "a4982aba6c49cfea14532d37d92aeed13658a782c04558a792b1acea08cbcf46",
+      "sha256": "fa4fd85a2c84d481bc6eecc37efef833424ac766b7e6d8a5fda497fe6c63c507",
       "bytes": 279
     },
     {
@@ -988,7 +1042,7 @@
       "operationId": "streamConversation",
       "schema": "ConversationEvent",
       "source": "a live stream in a contract test",
-      "sha256": "a38c86b1e80b57f7ec4827ec07171a988c96d5b7caa74d322858d30c253f1c49",
+      "sha256": "d220f1013c460541a52bd1de9ff84d07c359cffb26ece83cfbfc0322ae6dc80f",
       "bytes": 94
     },
     {
@@ -997,7 +1051,7 @@
       "operationId": "streamConversation",
       "schema": "ConversationEvent",
       "source": "examples/events/streamConversation.sent.json, as a newer server",
-      "sha256": "1b868f2e7f764d10d4b3edb3bfa6791bca723f2003c117e8d8bc3849a21e00b6",
+      "sha256": "aef08855a237418387718ce48dd2392312ed25954f7294a7f4d278b6ab18ea65",
       "bytes": 295
     },
     {
@@ -1006,7 +1060,7 @@
       "operationId": "streamConversation",
       "schema": "ConversationEvent",
       "source": "a live stream in a contract test",
-      "sha256": "8c28f9f688bb4c2b145edf7fae5233805c992b5c621e694fb57e4be05276afec",
+      "sha256": "8ebf072efb4648c3a3c870db6dd7c7a4f28acd111c6d9f7f9d36d3655b736354",
       "bytes": 113
     },
     {
@@ -1015,7 +1069,7 @@
       "operationId": "streamConversation",
       "schema": "ConversationEvent",
       "source": "examples/events/streamConversation.text.json, as a newer server",
-      "sha256": "ec5c8019de26a3805e271b9c96962e1ff40a9fd847d4da055323aec1d2fdfb7c",
+      "sha256": "154bb0ac332a7e05b86135b14d347b3087308e92e06d74f5e16230b70cdd4e50",
       "bytes": 314
     },
     {
@@ -1024,7 +1078,7 @@
       "operationId": "streamConversation",
       "schema": "ConversationEvent",
       "source": "a live stream in a contract test",
-      "sha256": "879ec65be0913d965059f85fa9587ec4a167c3d7bbeff321f9db4528ae49643b",
+      "sha256": "092c45628af9705775d148c49909e4b5aa28b8a88a13d1c2d7362bbde43c4187",
       "bytes": 115
     },
     {
@@ -1033,7 +1087,7 @@
       "operationId": "streamConversation",
       "schema": "ConversationEvent",
       "source": "examples/events/streamConversation.turn.json, as a newer server",
-      "sha256": "652d8e9580013d31b49b4c1cd0e2b3b3f9b2b034158aa3b47a38ff467acae1d7",
+      "sha256": "f4d65733bbe35c82bacc679a508f5880910835783342e36c3b4996dd72159359",
       "bytes": 320
     },
     {
@@ -1065,13 +1119,23 @@
       "bytes": 152
     },
     {
+      "path": "examples/errors/admin-ledger-failed.json",
+      "role": "error",
+      "code": "admin-ledger-failed",
+      "status": 503,
+      "schema": "Error",
+      "source": "contract test",
+      "sha256": "b7b1ac036bd6f9323792fc9a973ff1396a5230c84cc10329b757184498538709",
+      "bytes": 202
+    },
+    {
       "path": "examples/errors/api-credential-expired.json",
       "role": "error",
       "code": "api-credential-expired",
       "status": 401,
       "schema": "Error",
       "source": "contract test",
-      "sha256": "19264af77483c94a95ec895d867bb3b48ab7806da4ba9b1cc94d2d8f29dd9445",
+      "sha256": "5fa37d89e847b1d1555e4cddac4089bd8eab4980cad598bbeccf90a13ff01e31",
       "bytes": 176
     },
     {
@@ -1081,7 +1145,7 @@
       "status": 401,
       "schema": "Error",
       "source": "contract test",
-      "sha256": "732d0ba9fd504a3b8c4390cba3d396be8bfc83d857b758ca5e4eec740bc03dba",
+      "sha256": "e977776d678c8042ea2bc04a1e54d16d31ad89675b3c07a02acea25e2bafb816",
       "bytes": 175
     },
     {
@@ -1091,7 +1155,7 @@
       "status": 401,
       "schema": "Error",
       "source": "contract test",
-      "sha256": "94522c7dd4df29b3c103eb4dccdcd0b804c6d886321563c71ed4ef6bafe46e41",
+      "sha256": "592e36b41440aa5f52d97a5259faf0abeb9604a93e245582aba9dd62c7242e91",
       "bytes": 191
     },
     {
@@ -1101,7 +1165,7 @@
       "status": 400,
       "schema": "Error",
       "source": "contract test",
-      "sha256": "dbeabe83bcfce2c867050907c53ca5e7bb4d77102b7f9c2036f943fe65c07f19",
+      "sha256": "bf5b30c0f0f93222a145d3ce3c333da4013eaec4cb86fe93f4f67b9de36b31df",
       "bytes": 207
     },
     {
@@ -1111,7 +1175,7 @@
       "status": 409,
       "schema": "Error",
       "source": "contract test",
-      "sha256": "d8f80df78e772d9c903cac4c3b56fb483fda9ddb42f2fa4887a293ae91bd53ae",
+      "sha256": "2791ca86ed4255b5421296ed86b382394f67cebe358cb4c085d17962afdb84ec",
       "bytes": 176
     },
     {
@@ -1121,7 +1185,7 @@
       "status": 400,
       "schema": "Error",
       "source": "contract test",
-      "sha256": "3d69829974a5c5108bdc0c25eb77eccfedea0186c3476b288ae6a92c8067f921",
+      "sha256": "3410bd3aaad292bbc900a858fee81031f9e5a6e176248bd1e6caf4a0f91e8822",
       "bytes": 186
     },
     {
@@ -1141,7 +1205,7 @@
       "status": 404,
       "schema": "Error",
       "source": "contract test",
-      "sha256": "a8e9e4fdb1aa083e37ee9bf92d806b9f2cab5907cc64e23c2f37c64067896b5d",
+      "sha256": "31bb893243a2d0d99cd5b02102ae7acbb780a4c683a5e3c8adfaae83d6d034f0",
       "bytes": 115
     },
     {
@@ -1151,7 +1215,7 @@
       "status": 400,
       "schema": "Error",
       "source": "contract test",
-      "sha256": "adc074cbd820cb8f6e2f0518e2ddb31d339cade5c1d5cfdccbec28781aa42e13",
+      "sha256": "ad9ea7990f58fbef6b3cf3408cf315d9f6aaa48f82b5ecd96cd784a7547f0028",
       "bytes": 158
     },
     {
@@ -1161,7 +1225,7 @@
       "status": 400,
       "schema": "Error",
       "source": "contract test",
-      "sha256": "fc161bf8cb59b072383d63447d961538e1452a959a3975704b91a1c4a65b2c48",
+      "sha256": "0be99c0cdcc35123bdc42099769bc9defb7cc8fb232ba227cc6ad684e2d8baaf",
       "bytes": 146
     },
     {
@@ -1171,7 +1235,7 @@
       "status": 429,
       "schema": "Error",
       "source": "contract test",
-      "sha256": "18aa2853998d8cffb3fdf455763968bf547dbaac29bc603acb38888d70505b3a",
+      "sha256": "373ed5b6f558a4f570d5aa8b89ebcec0262c624a9a24ca52c83a3f0c87a8e5d6",
       "bytes": 140
     },
     {
@@ -1181,7 +1245,7 @@
       "status": 403,
       "schema": "Error",
       "source": "contract test",
-      "sha256": "babddafdd4db4d9134dd40f592aaf23343efc5e67182dc5c534d04d5f369ba09",
+      "sha256": "ee5eb2a92d23bc223d3cca140a833615fdeacee8e9a5f0a391ad920cfc89663a",
       "bytes": 228
     },
     {
@@ -1191,7 +1255,7 @@
       "status": 403,
       "schema": "Error",
       "source": "contract test",
-      "sha256": "99527433f49d139e3a78ad85eef5a01b8a2c5e5fb859acd5db7825eb7ff7b53c",
+      "sha256": "4764abaab42950f93ecce6d7b9bb9bf23608a632ad01b3ae0e330cf9f1abf470",
       "bytes": 149
     },
     {
@@ -1201,7 +1265,7 @@
       "status": 403,
       "schema": "Error",
       "source": "contract test",
-      "sha256": "ff9f0eef334903c9f6bfa69625a49fc88350927e985319adb4c8c8e4e9703d36",
+      "sha256": "4eb0dc6a5284aa75830f11cb8d195efc5a61d12ece2dde409f14c6f65250977e",
       "bytes": 245
     },
     {
@@ -1221,7 +1285,7 @@
       "status": 400,
       "schema": "Error",
       "source": "contract test",
-      "sha256": "706b19364e98e144fa0a4fe823593b802d4843d77f684fba127efb30a01944b0",
+      "sha256": "f6bdbc92adb8460797f20b67e0801eda502bfd828eb0707ab2ddadafe3f94cc9",
       "bytes": 179
     },
     {
@@ -1231,7 +1295,7 @@
       "status": 400,
       "schema": "Error",
       "source": "contract test",
-      "sha256": "5a16129750357784f02919ee3f23e5f2b238bbe10802088802d99b041789d162",
+      "sha256": "01d7168a73d9c28bbdf5a3dd696a19e0dd89dae30dbce23d22cc6d89ba47c9b4",
       "bytes": 195
     },
     {
@@ -1241,7 +1305,7 @@
       "status": 400,
       "schema": "Error",
       "source": "contract test",
-      "sha256": "a07b78150eb5ec50ed81c0b08efd968fa947959daeab6d67d27e0d52d68ac666",
+      "sha256": "61b3ecca551f2f9939ff4eb996559b8e865b2e48afb1ac0be3ea21d4e71a25dc",
       "bytes": 220
     },
     {
@@ -1261,7 +1325,7 @@
       "status": 409,
       "schema": "Error",
       "source": "contract test",
-      "sha256": "1f0c17e42cc139e3d85566b09d9ea40095d8ff6dfd44ccd92cce8424e448730e",
+      "sha256": "cb4c646d90e96f4a30aec392d25a1b0fc9bb219fd349855d29c4491c31d4230a",
       "bytes": 257
     },
     {
@@ -1271,7 +1335,7 @@
       "status": 409,
       "schema": "Error",
       "source": "contract test",
-      "sha256": "7579ec8f4f8027fbf0ca5855d6512d5e193f37fd897e3de6ccb25d1a7d49ee82",
+      "sha256": "c69599cdfa7423102f5dd9131a88c17e9440a7670c92de1b5dc3f44f97f751dd",
       "bytes": 174
     },
     {
@@ -1291,7 +1355,7 @@
       "status": 502,
       "schema": "Error",
       "source": "contract test",
-      "sha256": "430448ebfa4f3dff06d25370b9b4a41d52aa2e9fdf605b0382efa008857c4b2b",
+      "sha256": "591713c2b8413b3ee77688a8c97377cbc17a329fe42207457df91cc91faa6a56",
       "bytes": 153
     },
     {
@@ -1301,7 +1365,7 @@
       "status": 403,
       "schema": "Error",
       "source": "contract test",
-      "sha256": "01577626b791fdebcf3a682711f12877558bda5b83e149813ebd6016e8b47c0e",
+      "sha256": "e3ab2ea5119c6f8d4e812c5978c2decc52c83368213d8c78578f8f0bccb44732",
       "bytes": 175
     },
     {
@@ -1311,7 +1375,7 @@
       "status": 403,
       "schema": "Error",
       "source": "contract test",
-      "sha256": "25a20740b3c1f3971446ea5fb53a95d43f9754dfafea17010c88c2d93bf0913f",
+      "sha256": "d61caf073f714647ed8059796ed4d57c36412385f43d734087bf1468dcaca672",
       "bytes": 152
     },
     {
@@ -1321,7 +1385,7 @@
       "status": 409,
       "schema": "Error",
       "source": "contract test",
-      "sha256": "171e7a03319bd36004f03a105b79c84bd70b9a7da7e6d2fe5f240a44fccd6e8d",
+      "sha256": "fb58a03ac0fbec58353e08b73ffef0f317f4dace3a0c26077b80f236afb3b4c3",
       "bytes": 163
     },
     {
@@ -1331,7 +1395,7 @@
       "status": 403,
       "schema": "Error",
       "source": "contract test",
-      "sha256": "d08ddb07fbbecbe4c14d62531087555b1f820f76cebe4388fb6c81339f808331",
+      "sha256": "cd201c095ea525891e39f36c86602211db98d815b0fb9224f50e7c7dc5264fa2",
       "bytes": 246
     },
     {
@@ -1341,7 +1405,7 @@
       "status": 409,
       "schema": "Error",
       "source": "contract test",
-      "sha256": "686a1de2bc843616d073da0f38ad5893491f450d1865c97fbd05bd892f4444d3",
+      "sha256": "56ea03ee0d321448619719c91ecd00385ab12d95f0f4d72906e357474d6f4a5d",
       "bytes": 268
     },
     {
@@ -1351,7 +1415,7 @@
       "status": 409,
       "schema": "Error",
       "source": "contract test",
-      "sha256": "98ebdf4adeab6a15525c584d741b6632a98839dab7c14e97798985525708afa2",
+      "sha256": "fed19047d0ef080eb07dc57a3513ef6a91539d21b2473baf3ae2c8b7b17a6c77",
       "bytes": 197
     },
     {
@@ -1361,7 +1425,7 @@
       "status": 400,
       "schema": "Error",
       "source": "contract test",
-      "sha256": "77312196ccf7116ad838fdfe02835321889ef1ecf1526945e87e61641e394570",
+      "sha256": "9ffed0c0bd31fbff8ebecbfdd5552cce4518485d61a512ebd5c3242154b7c811",
       "bytes": 167
     },
     {
@@ -1371,7 +1435,7 @@
       "status": 410,
       "schema": "Error",
       "source": "contract test",
-      "sha256": "92189d1e4213a9e108845ad708ecdfeeb8e45c65c559cb7c2ae8a3c7a00bc88f",
+      "sha256": "34871dbdf0d6fcbd1ae3cd91f5baaf86f3e665d728a8745b4de053480935b371",
       "bytes": 231
     },
     {
@@ -1391,7 +1455,7 @@
       "status": 400,
       "schema": "Error",
       "source": "contract test",
-      "sha256": "43e797aa634b1a661884e626f022c5df4a878367141dfd825d6ec664e09ea818",
+      "sha256": "4b6364fe0f7064ff644ac32fd8c3ff20878997f5ed597607efa70127ff4989a2",
       "bytes": 203
     },
     {
@@ -1401,7 +1465,7 @@
       "status": 409,
       "schema": "Error",
       "source": "contract test",
-      "sha256": "7339f26bbd765fa947f4bceeec922204db9634d175b24e60ad8d448a785a35ff",
+      "sha256": "d57fdfee0db359f3fe85f14402e2f23023f0ccdb54c5892f6f44bb98db9de733",
       "bytes": 203
     },
     {
@@ -1411,7 +1475,7 @@
       "status": 429,
       "schema": "Error",
       "source": "contract test",
-      "sha256": "81dca286e16a271cfa14a8b33b8c4208b23899480b7be131f472ddf9a2e57b34",
+      "sha256": "8e164e67cea7f36e162493cad0ed258fab691cfb0ac7ccde9fbf2f2de32897ba",
       "bytes": 144
     },
     {
@@ -1421,7 +1485,7 @@
       "status": 409,
       "schema": "Error",
       "source": "contract test",
-      "sha256": "fb173d38ac5d95828659072b496750a160eb70885606332a3afbfb59b9614695",
+      "sha256": "cdf826b8a5b28abef9f08c29bbe5329887efc4682e6ad03131841a6d2cafb4cb",
       "bytes": 171
     },
     {
@@ -1431,7 +1495,7 @@
       "status": 403,
       "schema": "Error",
       "source": "contract test",
-      "sha256": "e5c09ebec2a3186706233055b1132ae914030be4ef84c64a0d6297b90e2241a8",
+      "sha256": "e7eacdda619dd26fead71242b910153733b679743518daf68f760034b23f3b4d",
       "bytes": 177
     },
     {
@@ -1441,7 +1505,7 @@
       "status": 403,
       "schema": "Error",
       "source": "contract test",
-      "sha256": "ae67bbb314982ed0470b7f9e81addeaf717521dfadc0fe0580e4f831c2adadf1",
+      "sha256": "ed75757b990aac1d02e610f0da39b043b6957ad2822e677da37b4905de9570ca",
       "bytes": 223
     },
     {
@@ -1451,7 +1515,7 @@
       "status": 409,
       "schema": "Error",
       "source": "contract test",
-      "sha256": "374e71d81bcd0d10d3583180d135c15d842b68f88b6f30e8aeefd6c9a7313777",
+      "sha256": "d43bd2c90402b6a8ca1789224096811a0f3593a67e33d9175119069338ad6cf0",
       "bytes": 275
     },
     {
@@ -1461,7 +1525,7 @@
       "status": 413,
       "schema": "Error",
       "source": "contract test",
-      "sha256": "0ffaec58a7911057b340d4dc7e9dd6f3f22beedf8686b5624c335b2d22411be5",
+      "sha256": "5c8c4a2bc99031589c106fb19ae392c2808281c96f2771125705ca1c2b8363b5",
       "bytes": 215
     },
     {
@@ -1471,7 +1535,7 @@
       "status": 415,
       "schema": "Error",
       "source": "contract test",
-      "sha256": "cac15a50e6ef0628957afc1f54816d5427f2bcb297153eea02fbf9a5fdefcdf2",
+      "sha256": "952135fb0706527a11144a08207534fd5598f590b1ca5067cc9eca334d955b87",
       "bytes": 184
     },
     {
@@ -1481,7 +1545,7 @@
       "status": 400,
       "schema": "Error",
       "source": "contract test",
-      "sha256": "931dccbda1f85294577ee685804463da0e0beb75ff2f5ed5d7aef1bf2f0e470a",
+      "sha256": "5a3af31c7a593e2d24f8be3315d9d20c2a78f998bce056aa6526a40e9d506330",
       "bytes": 181
     },
     {
@@ -1489,7 +1553,7 @@
       "role": "forward-compat",
       "schema": "Error",
       "source": "examples/errors/api-not-found.json, a code this version does not know",
-      "sha256": "6f273c99249adea16822a491d6bbaafe9be547e05e22708525baeeb577e51b87",
+      "sha256": "c48ca8a48d320a656c477d374c59e07453a7b1657f865339ed3e910b3bbb0004",
       "bytes": 207
     },
     {
