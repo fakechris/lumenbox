@@ -10,6 +10,7 @@ import { deleteDevice, exchangeOAuthCode, listAuthProviders, listDevices, pairDe
 import { sendCardAction, sendMessage, sendNow, stopTurn, streamConversation, uploadFile } from "./chat.ts";
 import { listConversations, listMessages } from "./conversations.ts";
 import { downloadDeliverable, getDeliverable } from "./deliverables.ts";
+import { downloadAttachment, getAttachment } from "./attachments.ts";
 import { authorizeDesktopClipboard, issueDesktopTicket, useDesktopClipboard } from "./desktops.ts";
 import type { Handlers } from "./frame.ts";
 import { answerInboxItem, decideApproval, decideWork, listInbox } from "./inbox.ts";
@@ -29,7 +30,7 @@ export const HANDLERS: Handlers = {
   listConversationForks, listWorkForks, getFork, cancelFork,
   listConversations, listMessages, sendMessage, sendNow, sendCardAction, stopTurn, streamConversation, uploadFile,
   startConversation, listTemplates, listSkills, listRoutines, updateRoutine,
-  getDeliverable, downloadDeliverable, issueDesktopTicket, desktopClipboard: Object.assign(useDesktopClipboard, { authorize: authorizeDesktopClipboard }),
+  getDeliverable, downloadDeliverable, getAttachment, downloadAttachment, issueDesktopTicket, desktopClipboard: Object.assign(useDesktopClipboard, { authorize: authorizeDesktopClipboard }),
 
   getMeta: ({ deps }) => {
     const which = deps.installation?.();

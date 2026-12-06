@@ -3,7 +3,7 @@
   "name": "Dee",
   "role": "driver",
   "credential": {
-    "id": "tok_199ea564c81a34f2",
+    "id": "tok_7d3ceb71cdfc214e",
     "kind": "personal",
     "label": "script",
     "scopes": [
@@ -20,6 +20,6 @@
     ],
     "createdAt": "2026-11-28T10:00:00Z",
     "expiresAt": "2026-12-28T10:00:00Z",
-    "lastUsedAt": "2026-11-28T09:59:00Z"
+    "lastUsedAt": "2026-11-28T10:00:00Z"
   }
 }

@@ -19,6 +19,8 @@ import type { Locale } from "../../i18n/locale.ts";
 import type { AgentFact, Call } from "./frame.ts";
 import { refuse } from "./frame.ts";
 import { routineOfConversation } from "../../host/routine-session.ts";
+import { inlineTypeOf } from "../../host/task-deliverables.ts";
+import { deliverableIdOf } from "./deliverables.ts";
 import { apiTime } from "./times.ts";
 import { decodeCursor, encodeCursor, limitOf, sightOf } from "./visibility.ts";
 
@@ -83,6 +85,30 @@ function placeOf(conversationId: string, id: string): { epoch: number; at: [numb
 }
 const after = (a: readonly [number, number], b: readonly [number, number]): boolean => a[0] > b[0] || (a[0] === b[0] && a[1] > b[1]);
 
+/**
+ * A file sent in a conversation (INV-2735): its conversation, the digest of the copy kept as it was sent, and its name, opaque
+ * to a client. The copy is looked for under that conversation's name only (task-deliverables.ts `sentFilesKey`), so an id made
+ * up for a conversation the caller reads opens nothing sent in another. No digest: no copy was kept.
+ */
+export const attachmentIdOf = (conversationId: string, sha256: string, name: string): string => `at_${Buffer.from(`${conversationId}\n${sha256}\n${name}`).toString("base64url")}`;
+
+export function attachmentOfId(id: string): { conversationId: string; sha256: string; name: string } | undefined {
+  if (!id.startsWith("at_")) return undefined;
+  const [conversationId = "", sha256 = "", ...rest] = Buffer.from(id.slice(3), "base64url").toString("utf8").split("\n");
+  const name = rest.join("\n");
+  return /^([0-9a-f]{64})?$/.test(sha256) && name !== "" && attachmentIdOf(conversationId, sha256, name) === id ? { conversationId, sha256, name } : undefined;
+}
+
+type SentFile = NonNullable<Extract<DisplayEntry, { kind: "text" }>["files"]>[number];
+/** What `Message.attachments` says of one file: `unavailable` when no copy was kept as it was sent (sent before one was). */
+function attachmentOf(conversationId: string, file: SentFile) {
+  return {
+    id: attachmentIdOf(conversationId, file.sha256 ?? "", file.name), name: file.name, mimeType: inlineTypeOf(file.name) ?? "application/octet-stream",
+    ...(file.size !== undefined ? { sizeBytes: file.size } : {}), ...(file.deliverable !== undefined ? { deliverableId: deliverableIdOf(file.deliverable.task, file.deliverable.id) } : {}),
+    ...(file.sha256 === undefined ? { unavailable: true } : {}),
+  };
+}
+
 // --- what the page draws, as messages -----------------------------------------------------------
 
 type Built = { at: [number, number]; message: Record<string, unknown> };
@@ -104,7 +130,8 @@ export function messagesOf(conversationId: string, epoch: number, entries: reado
     const at = "at" in entry && typeof entry.at === "string" && !Number.isNaN(Date.parse(entry.at)) ? { at: apiTime(entry.at) } : {};
     if (entry.kind === "text") {
       const from = entry.source !== undefined ? { from: entry.source } : {}, sent = entry.causedBy !== undefined && entry.causedBy.length > 0 ? { sentIds: [...entry.causedBy] } : {};
-      const files = entry.files !== undefined && entry.files.length > 0 ? { files: entry.files.map(file => file.name) } : {};
+      const files = entry.files !== undefined && entry.files.length > 0
+        ? { files: entry.files.map(file => file.name), attachments: entry.files.map(file => attachmentOf(conversationId, file)) } : {};
       if (entry.role === "user") add(index, 0, { kind: "person", ...at, text: entry.text, ...from, ...sent, ...ofRoutine(true, entry.source) });
       else add(index, 0, { kind: "agent", ...at, text: entry.text, ...(entry.aside === true ? { aside: true } : {}), ...files, ...ofRoutine(false) });
     } else if (entry.kind === "peer") {

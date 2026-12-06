@@ -1,6 +1,6 @@
 {
   "conversation": {
-    "id": "c_bCyD1xRKq1nfT1cXUBMLUGbBxxLTMNMNnqd4ivHqZYnCCyJpmDT6T9f",
+    "id": "c_Lr4Z6IGMJEYcxVH6rXKXhYs2b7sVk4IOy2X--nOBR0nW2P-yMQFoYR2",
     "agentId": "00000000-0000-4000-8000-000000000032",
     "agentName": "Writer",
     "kind": "main",
@@ -10,9 +10,9 @@
     "canWrite": true
   },
   "sent": {
-    "messageId": "ZmtKV6BZxqLVf3Jh_CWIaJFmKaZ4quYGi7bfRY8JpTb",
-    "clientMessageId": "ZaVQUWJq-JIewNQKejy",
-    "conversationId": "c_bCyD1xRKq1nfT1cXUBMLUGbBxxLTMNMNnqd4ivHqZYnCCyJpmDT6T9f",
+    "messageId": "4T_2_dqPgxkhw8HgZlidqTOul_K1t3R7yiD5C9jDy1j",
+    "clientMessageId": "ak3bWvTKURlwXV56Upa",
+    "conversationId": "c_Lr4Z6IGMJEYcxVH6rXKXhYs2b7sVk4IOy2X--nOBR0nW2P-yMQFoYR2",
     "acceptedAt": "2026-11-28T10:00:00Z"
   }
 }
