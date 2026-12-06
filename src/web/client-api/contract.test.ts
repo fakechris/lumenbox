@@ -216,7 +216,8 @@ test("agents, work and the board show what the page shows this person: their box
   assert.deepEqual([child.state, child.topLevelId, child.parentId, child.agentId, child.summary], ["blocked", ids.t1, ids.t1, ids.writer, "Halfway through the draft."]);
   const planned = work.items.find(item => item.id === ids.t1)!;
   // The writer proposes closing what Dee asked for: it closes by itself if she says nothing, so it is hers to read, not to decide (docs/121 §3).
-  assert.deepEqual([planned.waitsOnMe, planned.waitKind], [false, undefined], "a close proposal does not wait on Dee");
+  // What waits on her is the Writer's question in the plan's conversation, as the page's row says (INV-2750).
+  assert.deepEqual([planned.waitsOnMe, planned.waitKind], [true, "question"], "the question waits on Dee, not the close proposal");
   assert.equal(planned.description, "Draft the plan for the December issue.");
   // The conversation it was asked in, as the id `/conversations/{id}` takes (INV-2328): it opens.
   assert.ok(planned.conversationId?.startsWith("c_"), String(planned.conversationId));
@@ -226,7 +227,7 @@ test("agents, work and the board show what the page shows this person: their box
   assert.deepEqual(await only("?state=blocked"), [ids.t2]);
   assert.deepEqual(await only(`?agentId=${ids.writer}`), [ids.t1, ids.t2].sort());
   assert.deepEqual(await only(`?topLevelId=${ids.t1}`), [ids.t1, ids.t2].sort());
-  assert.deepEqual([await only("?waitsOnMe=true"), await only("?waitsOnMe=false")], [[], [ids.t1, ids.t2, ids.t4].sort()]);
+  assert.deepEqual([await only("?waitsOnMe=true"), await only("?waitsOnMe=false")], [[ids.t1], [ids.t2, ids.t4].sort()]);
   assert.deepEqual(await only(`?agentId=${ids.patBot}`), [], "an agent Dee cannot reach holds nothing Dee sees");
   // Pages: one at a time, every item once, and a cursor is for the filters it was given with.
   const seen: string[] = [];
@@ -677,13 +678,17 @@ test("the page's Needs you and /api/v1/inbox are one list for the same person: o
   assert.deepEqual(told.filter(item => !item.decision).map(item => [item.id, /^It closes at /.test(item.ifIgnored ?? "")]), [[`close-proposal:${box.ids.t1}`, true]]);
 });
 
-test("the page and /api/v1 say the same of where each piece of work stands, for the same person: its stage, why it waits and what ends that, how its wait ended (INV-2709)", async t => {
+test("the page and /api/v1 say the same of where each piece of work stands, for the same person: its stage, why it waits and what ends that, how its wait ended, and whether it waits on them (INV-2709, INV-2750)", async t => {
   const box = await server(t);
   type PageTask = { id: string; stage?: string; reading?: { blocker?: { kind: string; endsWhen: string } }; receipt?: { what: string } };
-  type Standing = { id: string; stage?: string; needsPerson?: boolean; waitReason?: string; waitEndsWhen?: string; settled?: string };
+  type Standing = { id: string; stage?: string; needsPerson?: boolean; waitReason?: string; waitEndsWhen?: string; settled?: string; waitsOnMe: boolean; waitKind?: string };
+  const owedTo: Record<string, string[]> = {};
   for (const [principalId, identity] of [["dee", "ding:dee-staff"], ["ann", "ding:ann-staff"]] as const) {
     const token = (await box.mint({ principalId, label: "stage", scopes: SCOPE_NAMES })).token;
     const page = new Map(((await (await fetch(`${box.base}/api/tasks`, { headers: { cookie: box.session(identity) } })).json()) as { tasks: PageTask[] }).tasks.map(task => [task.id, task]));
+    // The page's "waiting on you" for this person: an item on the work's row, or a question listed as itself naming the work it was asked on.
+    const { mine } = await (await fetch(`${box.base}/api/attention`, { headers: { cookie: box.session(identity) } })).json() as { mine: { kind: string; ref: string; tasks?: string[] }[] };
+    const marked = new Map(mine.flatMap(item => (item.tasks ?? []).map(ref => [ref, item.kind] as const)).concat(mine.map(item => [item.ref, item.kind] as const)));
     const work = ((await (await box.call(box.op("listWork"), { token })).json()) as { items: Standing[] }).items;
     assert.ok(work.length > 0, principalId);
     for (const item of work) {
@@ -691,8 +696,12 @@ test("the page and /api/v1 say the same of where each piece of work stands, for 
       assert.ok(shown !== undefined, `${principalId}: ${item.id} is on the page too`);
       assert.deepEqual([item.stage, item.waitReason, item.waitEndsWhen, item.settled], [shown.stage, shown.reading?.blocker?.kind, shown.reading?.blocker?.endsWhen, shown.receipt?.what], `${principalId}: ${item.id}`);
       assert.equal(item.needsPerson, item.stage!.startsWith("person/"));
+      assert.deepEqual([item.waitsOnMe, item.waitKind], [marked.has(item.id), marked.get(item.id)], `${principalId}: ${item.id} waits on them on both, for the same thing`);
     }
+    owedTo[principalId] = work.filter(item => item.waitsOnMe).map(item => `${item.id}:${item.waitKind}`);
   }
+  // The Writer's open question in the plan's conversation was put to Dee: the plan waits on her, on both, and on nobody else (INV-2750).
+  assert.deepEqual(owedTo, { dee: [`${box.ids.t1}:question`], ann: [] });
   // Dee's three: a question waits on the plan, the lead story is blocked with nothing to choose, nobody has started the photographer.
   const dee = (await box.mint({ principalId: "dee", label: "stages", scopes: SCOPE_NAMES })).token;
   const stages = ((await (await box.call(box.op("listWork"), { token: dee })).json()) as { items: Standing[] }).items.map(item => [item.id, item.stage]).sort();

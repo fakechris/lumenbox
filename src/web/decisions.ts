@@ -71,6 +71,15 @@ export function viewerOf(person: { id: string; identities: readonly string[] } |
   return { principalId: person?.id ?? "", identities: person?.identities ?? [], all: person === undefined, sees: { agent: reach.agent, box: reach.box, task: reach.task } };
 }
 
+/**
+ * The open questions a viewer is asked: a question is its agent's, so nobody outside that agent's boxes is asked it. One put to
+ * a person (`asker`, `forPerson`) waits on that person alone, which attentionFor decides for every surface (INV-2329). The page's
+ * attention and `/api/v1`'s work read this one list, so a row and a `Work` say the same of what waits on them (INV-2750).
+ */
+export function questionsFor(world: Pick<DecisionWorld, "questions">, viewer: Pick<Viewer, "all" | "sees">): WatchedQuestion[] {
+  return world.questions().filter(question => viewer.all || question.agentId === undefined || viewer.sees.agent(question.agentId));
+}
+
 export async function decisionsFor(world: DecisionWorld, viewer: Viewer): Promise<Attention> {
   const { sees, all } = viewer;
   const agentOk = (agentId: string | undefined) => all || agentId === undefined || sees.agent(agentId);
@@ -78,9 +87,7 @@ export async function decisionsFor(world: DecisionWorld, viewer: Viewer): Promis
     principalId: viewer.principalId,
     identities: viewer.identities,
     tasks: world.tasks().filter(task => all || sees.task(task)),
-    // A question is its agent's: nobody outside that agent's boxes is asked it. One put to a person (`asker`, `forPerson`)
-    // waits on that person alone, which attentionFor decides for both surfaces (INV-2329).
-    questions: world.questions().filter(question => agentOk(question.agentId)),
+    questions: questionsFor(world, viewer),
     nameOf: world.nameOf,
     unanswered: world.unanswered(),
     workOf: world.workOf,

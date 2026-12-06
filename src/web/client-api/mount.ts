@@ -27,7 +27,7 @@ import type { Attempt, SignInDoor, SignInGuard } from "../sign-in-limits.ts";
 import type { TokenRecord } from "../token-ledger.ts";
 import type { DeviceAuth } from "./auth.ts";
 import { type ApprovalAnswerDeps, answerApproval } from "../approval-answer.ts";
-import { type DecisionWorld, decisionsFor, viewerOf } from "../decisions.ts";
+import { type DecisionWorld, decisionsFor, questionsFor, viewerOf } from "../decisions.ts";
 import { type OutboxAnswerDeps, answerDraft } from "../outbox-answer.ts";
 import { type SecretAnswerDeps, answerSecret, dismissSecret } from "../secret-requests.ts";
 import { type DecisionAccess, inboxChanges, inboxRouting } from "./inbox.ts";
@@ -164,7 +164,8 @@ export function mountClientApi(server: {
     tasks: server.tasks,
     // The page's own attention (GET /api/attention), for one person and these tasks: what makes the "waiting on you" mark and the board's order.
     attention: (person, tasks) => attentionFor({
-      principalId: person.id, identities: principals.byId(person.id)?.identities ?? [], tasks, questions: [],
+      // The open questions as the page's attention reads them (decisions.ts `questionsFor`, INV-2750): work an agent asked about waits on its person here too.
+      principalId: person.id, identities: principals.byId(person.id)?.identities ?? [], tasks, questions: questionsFor(server.decisions.world, { all: false, sees: world.reachOf(person) }),
       nameOf: id => registry.tryGet(id)?.profile.name ?? principals.byId(id)?.name ?? id,
       agentIds: new Set(registry.list().map(agent => agent.id)), personIds: new Set(principals.list().flatMap(entry => [entry.id, ...entry.identities])),
       active: server.taskActive, checkPending: server.checkPending,
