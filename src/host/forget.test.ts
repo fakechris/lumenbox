@@ -8,6 +8,8 @@ import { dispatchTool } from "./tools.ts";
 import { ForgetPlans, forgetOutcomeReport, forgetPlanReport, executeForget, inventory } from "./forget.ts";
 import { fetchedDir } from "./fetched.ts";
 import { resultsDir } from "./results.ts";
+import { keptUsage } from "./kept-files.ts";
+import { sentFilesKey, writeSnapshot } from "./task-deliverables.ts";
 import { loadSkills } from "./skills.ts";
 import { Scheduler } from "./schedule.ts";
 
@@ -70,6 +72,9 @@ function world() {
   const result = join(resultsDir(home), "2026-09", "t1-u1.txt");
   mkdirSync(dirname(result), { recursive: true });
   writeFileSync(result, `lab export ${SECRET}`);
+  // A file the agent sent holding it, and one that does not (INV-2769).
+  writeSnapshot(tasks.path!, sentFilesKey(ada.id, "feishu-u1"), Buffer.from(`lab sheet: ${SECRET}`));
+  writeSnapshot(tasks.path!, sentFilesKey(ada.id, "feishu-u1"), Buffer.from("a calendar invite"));
   const task = tasks.create({ title: `Book a follow-up about ${SECRET}`, requester: ada.id })!;
   tasks.update(task.id, { title: "Book a follow-up" }, ada.id); // the old wording survives only in an earlier snapshot
   writeFileSync(join(home, "commitments.jsonl"), `${JSON.stringify({ text: `recheck ${SECRET}` })}\n${JSON.stringify({ text: "ship it" })}\n`);
@@ -84,6 +89,7 @@ test("the plan finds every place, and its report never repeats the words", async
     assert.equal(found.sharedMemory, 1);
     assert.equal(found.fetchedPages, 1);
     assert.equal(found.keptResults, 1);
+    assert.equal(found.keptFiles, 1);
     assert.equal(found.commitments, 1);
     assert.deepEqual(found.routines, ["health-digest"], "the routine is the producer");
     assert.deepEqual(found.skills, ["notes"], "a skill that mentions it is listed, not rewritten");
@@ -161,6 +167,8 @@ test("forget end to end: plan, the person's yes, confirm — producer paused fir
     assert.doesNotMatch(readFileSync(w.registry.sharedMemoryPathFor(w.ada.id), "utf8"), /HbA1c/);
     assert.equal(existsSync(join(fetchedDir(w.home), "2026-09", "abc-1.md")), false);
     assert.equal(existsSync(join(resultsDir(w.home), "2026-09", "t1-u1.txt")), false);
+    assert.match(done.text, /1 file\(s\) kept as delivered or sent/);
+    assert.equal(keptUsage(w.tasks.path!).entries, 1, "the sent file that held it is gone; the invite stays");
     assert.equal(w.tasks.fileMentions(SECRET), false, "the board's earlier snapshots are rewritten too");
     assert.doesNotMatch(readFileSync(join(w.home, "commitments.jsonl"), "utf8"), /HbA1c/);
     assert.match(readFileSync(join(w.home, "commitments.jsonl"), "utf8"), /ship it/);

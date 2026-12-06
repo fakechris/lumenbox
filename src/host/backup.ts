@@ -23,10 +23,13 @@
  */
 
 import { chmodSync, cpSync, existsSync, mkdirSync, readdirSync, renameSync, rmSync, statSync } from "node:fs";
-import { basename, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { agentboxHome, envNumber } from "../config.ts";
 import { TRANSCRIPT_INDEX_FILENAME } from "./transcript-index.ts";
+import { BLOBS_DIRNAME } from "./task-deliverables.ts";
+
+const isKeptBlobs = (source: string): boolean => basename(source) === BLOBS_DIRNAME && basename(dirname(source)) === "deliverables";
 
 /** Where snapshots go, unless told otherwise. Beside the state, not inside it. */
 export function backupRoot(): string {
@@ -102,8 +105,10 @@ export function backupNow(options: { stamp: string; from?: string; to?: string }
   const partial = `${path}.partial`;
   rmSync(partial, { recursive: true, force: true });
   // The transcript index is derived and rebuilt when missing (transcript-index.ts): a copy of it would
-  // only double the backup, and a copy of a WAL database taken mid-write is not one anyway.
-  cpSync(from, partial, { recursive: true, dereference: false, filter: source => !basename(source).startsWith(TRANSCRIPT_INDEX_FILENAME) });
+  // only double the backup, and a copy of a WAL database taken mid-write is not one anyway. The kept files'
+  // shared blobs likewise: a copy follows no hard link, every entry carries its whole bytes, and the blob
+  // would be them a second time (kept-files.ts).
+  cpSync(from, partial, { recursive: true, dereference: false, filter: source => !basename(source).startsWith(TRANSCRIPT_INDEX_FILENAME) && !isKeptBlobs(source) });
   chmodSync(partial, 0o700);
   rmSync(path, { recursive: true, force: true });
   // Rename, not a second copy: `partial` and the final name are both under `root`, so they are on

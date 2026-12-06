@@ -16,6 +16,10 @@
  *    cleaned, so it cannot write the phrase back. Then the copies. Then searched a third time, and
  *    "forgotten" is said only for what that last search found gone.
  *
+ * Files kept as they were delivered or sent (kept-files.ts) are copies like any other: one whose text
+ * holds the phrase goes under every key that names it, and the record of it on a task stays and says
+ * the file is gone. A picture or a PDF is seldom found by its text; that is said here, not hidden.
+ *
  * Kept, by decision and said so: raw transcripts, the message log and audit logs (docs/handoff-
  * 2026-09-24-memory-provenance.md: withdrawing never deletes the record of what was said), and
  * skills that merely mention the phrase, which are the person's to edit. The report counts these
@@ -28,6 +32,7 @@ import type { AgentRegistry } from "../agents/registry.ts";
 import type { BoxClient } from "../box/client.ts";
 import type { TaskStore } from "./tasks.ts";
 import { fetchedDir } from "./fetched.ts";
+import { keptMentioning, removeDigests } from "./kept-files.ts";
 import { resultsDir } from "./results.ts";
 import { loadSkills } from "./skills.ts";
 import { rewriteFrontmatter } from "./template.ts";
@@ -54,6 +59,8 @@ export interface ForgetInventory {
   memoryMirror: number;
   fetchedPages: number;
   keptResults: number;
+  /** Files kept as delivered or sent whose text holds it (kept-files.ts, INV-2769). */
+  keptFiles: number;
   tasks: number;
   commitments: number;
   /** Routines — scheduled, listening, webhook — whose text holds it: the producers. */
@@ -95,6 +102,7 @@ export async function inventory(phrase: string, stores: ForgetStores): Promise<F
     memoryMirror: (await mirrorFilesMentioning(stores, needle)).length,
     fetchedPages: filesMentioning(fetchedDir(stores.home), needle).length,
     keptResults: filesMentioning(resultsDir(stores.home), needle).length,
+    keptFiles: stores.tasks?.path == null ? 0 : keptMentioning(stores.tasks.path, phrase).length,
     tasks: stores.tasks?.mentioning(phrase) ?? 0,
     commitments: linesMentioning(join(stores.home, "commitments.jsonl"), needle),
     routines,
@@ -109,7 +117,7 @@ export async function inventory(phrase: string, stores: ForgetStores): Promise<F
 
 export interface ForgetOutcome {
   /** What was done, by place. */
-  done: { memory: number; sharedMemory: number; memoryMirror: number; fetchedPages: number; keptResults: number; tasks: number; taskHistory: boolean; commitments: number; routinesPaused: string[] };
+  done: { memory: number; sharedMemory: number; memoryMirror: number; fetchedPages: number; keptResults: number; keptFiles: number; tasks: number; taskHistory: boolean; commitments: number; routinesPaused: string[] };
   /** The fresh search afterwards: anything non-zero here in a cleanable place was not forgotten. */
   after: ForgetInventory;
 }
@@ -130,6 +138,7 @@ export async function executeForget(phrase: string, stores: ForgetStores): Promi
   const memoryMirror = await refreshMirrors(stores, needle, memory.agents);
   const fetchedPages = deleteAll(filesMentioning(fetchedDir(stores.home), needle));
   const keptResults = deleteAll(filesMentioning(resultsDir(stores.home), needle));
+  const keptFiles = stores.tasks?.path == null ? 0 : removeDigests(stores.tasks.path, keptMentioning(stores.tasks.path, phrase));
   // Whether the board's history held it, asked before the rewrite: a task renamed since keeps the
   // old wording only in an earlier snapshot, and that rewrite is worth saying.
   const taskHistory = stores.tasks?.fileMentions(phrase) ?? false;
@@ -138,7 +147,7 @@ export async function executeForget(phrase: string, stores: ForgetStores): Promi
   // 3. A fresh look, so "forgotten" is a finding, not an intention.
   const after = await inventory(phrase, stores);
   return {
-    done: { memory: memory.personal, sharedMemory: memory.shared, memoryMirror, fetchedPages, keptResults, tasks, taskHistory, commitments, routinesPaused },
+    done: { memory: memory.personal, sharedMemory: memory.shared, memoryMirror, fetchedPages, keptResults, keptFiles, tasks, taskHistory, commitments, routinesPaused },
     after,
   };
 }
@@ -150,7 +159,7 @@ export async function executeForget(phrase: string, stores: ForgetStores): Promi
 export function forgetPlanReport(found: ForgetInventory, planId: string): string {
   const places = cleanablePlaces(found);
   if (places.length === 0 && found.routines.length === 0) {
-    return `Nothing to forget: it is not in memory, kept pages, kept results, the board or any routine. ${keptLine(found)}`.trim();
+    return `Nothing to forget: it is not in memory, kept pages, kept results, kept files, the board or any routine. ${keptLine(found)}`.trim();
   }
   return (
     `Plan ${planId} — nothing has been changed yet.\n` +
@@ -171,6 +180,7 @@ export function forgetOutcomeReport(outcome: ForgetOutcome): string {
     d.memoryMirror > 0 ? `${d.memoryMirror} memory mirror file(s) in the box` : "",
     d.fetchedPages > 0 ? `${d.fetchedPages} kept page(s)` : "",
     d.keptResults > 0 ? `${d.keptResults} kept tool result(s)` : "",
+    d.keptFiles > 0 ? `${d.keptFiles} file(s) kept as delivered or sent` : "",
     d.tasks > 0 ? `${d.tasks} task(s), history included` : d.taskHistory ? "earlier wording in the board's task history" : "",
     d.commitments > 0 ? `${d.commitments} commitment line(s)` : "",
   ].filter(line => line !== "");
@@ -191,6 +201,7 @@ function cleanablePlaces(found: ForgetInventory): string[] {
     found.memoryMirror > 0 ? `${found.memoryMirror} memory mirror file(s)` : "",
     found.fetchedPages > 0 ? `${found.fetchedPages} kept page(s)` : "",
     found.keptResults > 0 ? `${found.keptResults} kept tool result(s)` : "",
+    found.keptFiles > 0 ? `${found.keptFiles} file(s) kept as delivered or sent` : "",
     found.tasks > 0 ? `${found.tasks} task(s)` : "",
     found.commitments > 0 ? `${found.commitments} commitment line(s)` : "",
   ].filter(line => line !== "");

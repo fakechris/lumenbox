@@ -13,10 +13,16 @@
  * when — rides on the task like its history. Each delivery is its own record; deliveries of one path
  * are listed as versions of one file (delivered-files.ts). Not built: diffs between versions, and a
  * library of files across tasks.
+ *
+ * One copy per digest (INV-2769): the bytes are written once to `deliverables/.blobs/<sha256>` and
+ * each key's entry is a hard link to it, so a file sent in three conversations and delivered on a task
+ * takes its size once. The entry is still the file every reader opens; the blob is only the shared
+ * inode, and the bytes go when the last entry does (kept-files.ts). Where a link cannot be made the
+ * entry is a copy of its own, as before.
  */
 
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, linkSync, mkdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { boxPathsNamed } from "./named-files.ts";
 import type { Task, TaskChange } from "./tasks.ts";
@@ -51,9 +57,20 @@ export function deliverablesDir(tasksFile: string): string {
   return join(dirname(tasksFile), "deliverables");
 }
 
-function snapshotFile(tasksFile: string, taskId: string, sha256: string): string {
-  return join(deliverablesDir(tasksFile), taskId.replace(/[^A-Za-z0-9_-]/g, "_"), sha256);
+/** The directory one key's entries are in: a task id, or a conversation's `sentFilesKey`. Never `.blobs`: a key is word characters. */
+export function keyDir(tasksFile: string, key: string): string {
+  return join(deliverablesDir(tasksFile), key.replace(/[^A-Za-z0-9_-]/g, "_"));
 }
+
+function snapshotFile(tasksFile: string, taskId: string, sha256: string): string {
+  return join(keyDir(tasksFile, taskId), sha256);
+}
+
+/** The one copy of these bytes every entry links to (INV-2769). */
+export function blobFile(tasksFile: string, sha256: string): string {
+  return join(deliverablesDir(tasksFile), BLOBS_DIRNAME, sha256);
+}
+export const BLOBS_DIRNAME = ".blobs";
 
 export function digestOf(bytes: Buffer): string {
   return createHash("sha256").update(bytes).digest("hex");
@@ -62,19 +79,42 @@ export function digestOf(bytes: Buffer): string {
 /**
  * Writes the snapshot, once. Content-addressed, so a second delivery of the same bytes is the
  * same file, and a file that is already there is never rewritten — which is what makes it
- * immutable in practice, not only by permission bits.
+ * immutable in practice, not only by permission bits. The bytes go to the shared blob once and the
+ * key's entry links to it; keeping them again marks them as kept now (the shared inode's mtime), which
+ * is the order the store's space limit lets copies go in.
  */
 export function writeSnapshot(tasksFile: string, taskId: string, bytes: Buffer): string {
   const sha256 = digestOf(bytes);
   const file = snapshotFile(tasksFile, taskId, sha256);
-  if (existsSync(file)) return sha256;
+  if (!existsSync(file)) {
+    const blob = blobFile(tasksFile, sha256);
+    // A blob that is no longer these bytes is never linked to: the entry gets a copy of its own.
+    const sound = writeOnce(blob, bytes) || digestOf(readFileSync(blob)) === sha256;
+    mkdirSync(dirname(file), { recursive: true });
+    try {
+      if (!sound) throw Object.assign(new Error("altered blob"), { code: "EALTERED" });
+      linkSync(blob, file);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") writeOnce(file, bytes); // no hard links here, or an altered blob: an entry of its own
+    }
+  }
+  try {
+    const now = new Date();
+    utimesSync(file, now, now);
+  } catch { /* the order of letting go is a preference; the copy is what matters */ }
+  return sha256;
+}
+
+/** Whether this call wrote it: false when it was already there. */
+function writeOnce(file: string, bytes: Buffer): boolean {
   mkdirSync(dirname(file), { recursive: true });
   try {
     writeFileSync(file, bytes, { flag: "wx", mode: 0o444 });
+    return true;
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+    return false;
   }
-  return sha256;
 }
 
 /**

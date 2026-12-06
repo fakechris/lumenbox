@@ -23,7 +23,7 @@ this file and the headers disagree. Edit the header, not this table.
 | [02-product](02-product.md) | Product | current | 2026-11-06 |
 | [03-architecture](03-architecture.md) | Architecture | superseded by [113-system-overview](113-system-overview.md) — four views of the whole system replace three parts and two topologies; isolation, egress, failure model and the desktop contract are restated in §6 there | 2026-11-29 |
 | [04-design](04-design.md) | Design | current | 2026-11-19 |
-| [05-data](05-data.md) | Data | current | 2026-11-29 |
+| [05-data](05-data.md) | Data | current | 2026-12-05 |
 | [08-control-plane](08-control-plane.md) | Control plane | current | 2026-11-06 |
 | [101-speaking-unprompted](101-speaking-unprompted.md) | Speaking unprompted: what a member says to a person nobody asked it to say | current | 2026-12-04 |
 | [106-stable-surface-and-client-api](106-stable-surface-and-client-api.md) | What stays stable: release lines, the stable list, remote access, and the client API | current | 2026-12-05 |
@@ -78,7 +78,7 @@ this file and the headers disagree. Edit the header, not this table.
 | [100-evaluation](100-evaluation.md) | The evaluation report: one corpus, k attempts, four numbers | current | 2026-12-04 |
 | [103-acceptance-stories](103-acceptance-stories.md) | Acceptance stories: the user-goal checks a release is walked through | current | 2026-11-24 |
 | [105-terminal-benchmark](105-terminal-benchmark.md) | LumenBox on a public terminal benchmark: the Harbor adapter, the eval toolset, and the first run | current | 2026-11-27 |
-| [108-resource-requirements](108-resource-requirements.md) | Resource requirements and capacity sizing | current | 2026-11-29 |
+| [108-resource-requirements](108-resource-requirements.md) | Resource requirements and capacity sizing | current | 2026-12-05 |
 | [119-personal-agent-benchmark](119-personal-agent-benchmark.md) | LumenBox on a personal-assistant Harbor benchmark: MCP bridge, L5 eval mode, and 14-task baseline | current | 2026-12-04 |
 | [12-upgrades](12-upgrades.md) | Upgrading somebody's box | current | 2026-11-24 |
 | [13-design-review](13-design-review.md) | What goes to adversarial review before it is built | current | 2026-08-25 |

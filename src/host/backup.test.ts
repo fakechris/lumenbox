@@ -12,6 +12,7 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { BackupSchedule, KEEP_BACKUPS, backupNow } from "./backup.ts";
+import { writeSnapshot } from "./task-deliverables.ts";
 
 import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
 
@@ -36,6 +37,19 @@ test("a snapshot copies the whole tree and says what it took", () => {
       readFileSync(join(result.path, "agents", "agent-1", "transcript.jsonl"), "utf8"),
       '{"role":"user","text":"hi"}\n'
     );
+  } finally {
+    cleanup();
+  }
+});
+
+test("a snapshot carries every kept file whole and leaves out the blobs they share, which would be the same bytes again (INV-2769)", () => {
+  const { dir, to, cleanup } = state();
+  try {
+    const sha256 = writeSnapshot(join(dir, "tasks.jsonl"), "t1", Buffer.from("the report"));
+    writeSnapshot(join(dir, "tasks.jsonl"), "t2", Buffer.from("the report"));
+    const result = backupNow({ stamp: "2026-12-05T10-00-00", from: dir, to });
+    for (const key of ["t1", "t2"]) assert.equal(readFileSync(join(result.path, "deliverables", key, sha256), "utf8"), "the report");
+    assert.equal(existsSync(join(result.path, "deliverables", ".blobs")), false);
   } finally {
     cleanup();
   }

@@ -329,7 +329,7 @@ import { McpTokenStore } from "./mcp-tokens.ts";
 import { mountClientApi } from "./client-api/mount.ts";
 import { promptAdmission, type SendMessageDeps, sendMessage } from "./send-message.ts";
 import { recordSent } from "./client-api/chat-access.ts";
-import { readSnapshot } from "../host/task-deliverables.ts";
+import { readSnapshot } from "../host/task-deliverables.ts"; import { removeAgent } from "../host/kept-files.ts";
 import { reachOf, readerOf } from "./reach.ts";
 import { clientTokenRoute } from "./client-token-routes.ts"; // docs/106 §4
 import { Vault, type Grant } from "../host/vault.ts";
@@ -966,7 +966,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
   const personalBoxes = new PersonalBoxes({
     home: join(agentboxHome(), "personal-boxes"), entries: () => registry.listBoxes(),
     quota: personalQuota, authorize: mayProvision, checkResidents: residentRules.check,
-    removeResidents: id => { for (const agent of registry.agentsIn(id)) registry.remove(agent.id, { archive: false }); },
+    removeResidents: id => { for (const agent of registry.agentsIn(id)) removeAgent(registry, orchestrator.tasks?.path, agent.id, { archive: false }); }, // its sent copies too (INV-2769)
     attach: entry => { if (registry.boxById(entry.id)) registry.updateBox(entry.id, { endpoint: entry.endpoint, members: entry.members }); else registry.attachBox(entry); openDesktops.recheck(); },
     detach: id => { orchestrator.detachBox(id); openDesktops.recheck(); }, residents: id => registry.agentsIn(id).length,
     driver: boxDriver,
@@ -6474,7 +6474,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
           }
           const archive = body.records !== "delete";
           const name = registry.get(agentId).profile.name;
-          const result = registry.remove(agentId, { archive });
+          const result = removeAgent(registry, orchestrator.tasks?.path, agentId, { archive }); // deleted with its records: its conversations' sent copies too (kept-files.ts, INV-2769)
           log(
             archive
               ? `deleted agent ${name}; records archived to ${result.archivedTo}`

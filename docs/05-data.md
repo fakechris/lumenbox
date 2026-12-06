@@ -3,7 +3,7 @@
      family: spec
      status: current
      domain: storage
-     updated: 2026-11-29
+     updated: 2026-12-05
 -->
 # Data
 
@@ -152,6 +152,17 @@ roster that cannot be parsed fails the migration and the home stays format 1. It
 neither does the server afterwards on these people's behalf: somebody made by the migration keeps
 what they were activated under, a box at their first use, whatever `personalBoxAt` (§2.5) says. A
 home that has such activations and cannot be written is refused until it is upgraded writable.
+
+**Format 3 shares one copy per digest in the deliverables' store** (INV-2769, §2.7a). Before it,
+each key's entry was a file of its own, so the same bytes delivered on a task and sent in two
+conversations were on disk three times. The migration (`shareKept`, `src/host/kept-files.ts`) makes
+every entry a hard link to `deliverables/.blobs/<sha256>`: the first entry of a digest by linking it
+there (no bytes copied), each later one by reading it, checking it against the digest it is named by,
+and renaming a fresh link over it, so an entry is at every moment the old copy or the link. An entry
+whose bytes no longer match its name is left alone — readers already refuse it. The home is copied
+first only where an entry is not yet shared (`keptNeedSharing`); a home with no kept files is stamped.
+A home whose board is elsewhere (`AGENTBOX_TASKS_LOG`) is not reached; its new entries share from
+then on and its old ones stay a copy each.
 
 **The upgrade fixture.** `src/fixtures/home-0.4.9/` is a home 0.4.9 wrote — two agents, a
 conversation with a tool call, a memory record, a plan, a task, `config.json` — produced by
@@ -1065,7 +1076,7 @@ deliberately not built, so nobody assumes it: retention keyed to the work the ev
 supported rather than to when it was read. Evidence almost always wants the former, and we
 have no link from an artefact to the work that cited it. That link is the prerequisite.
 
-### 2.7a `deliverables/<taskId>/<sha256>` — what a task produced (INV-1663)
+### 2.7a `deliverables/<key>/<sha256>` — what a task produced, and what a conversation was sent (INV-1663, INV-2735, INV-2769)
 
 Beside `tasks.jsonl`, the copy of every file an agent marked with `DeliverFile`
 (`src/host/task-deliverables.ts`). Taken off the box when it is delivered, named by its SHA-256,
@@ -1074,8 +1085,40 @@ bytes that were handed over whatever the box does next. The record — `id` (`d1
 size, digest, the agent's one-line note, who, when, the turn — rides on the task as `deliverables`,
 at most 50 per task. A delivery in an outside chat is also copied into that chat's outbox (§3.1b),
 which is how it reaches the person there. Not kept: versions or diffs between deliveries, or any
-library across tasks. Not yet pruned: a closed task that leaves the board at compaction leaves its
-snapshots behind.
+library across tasks.
+
+The same store keeps every file an agent sends with `Tell` (INV-2735), as it was sent, under the
+conversation's key `sent-<32 hex>` — a digest of the agent and the conversation, so one
+conversation's key never opens another's copies (`sentFilesKey`). That copy is what
+`Message.attachments` and `GET /api/v1/attachments/{id}` answer from (docs/106).
+
+**One copy per digest** (INV-2769). The bytes are written once to `deliverables/.blobs/<sha256>`;
+each key's entry is a hard link to it. The entry is still what every reader opens and checks
+against its digest; the blob is the shared inode. Keeping bytes that are already there costs a link,
+not their size, and marks them as kept now (the inode's mtime). A blob already there that no longer
+matches its digest is never linked to: the new entry gets a copy of its own, as it does on a
+filesystem with no hard links. A backup (`backup.ts`) leaves `.blobs` out: a copy follows no hard
+link, so every entry in it already carries its whole bytes.
+
+**Letting go, by owner** (`src/host/kept-files.ts`). An entry is removed when what owns it is
+removed, and its bytes when no entry links to them any more:
+
+| What is removed | What goes from the store | What stays |
+|---|---|---|
+| An agent deleted with its records (`POST /api/agents/delete` with `records: "delete"`, or a personal box's residents when the box is deleted) | the sent keys of every conversation it has — its main one, each `listConversations` names, its routines' — read before its directory goes | bytes another key still links to |
+| An agent deleted with its records archived | nothing: the records can be moved back, and its copies are theirs | everything |
+| A confirmed `Forget` (forget.ts) | every entry, under any key, of a kept file whose text (read as UTF-8, without case) holds the phrase; the task's record of it stays and says the file is missing | files whose text does not hold it — a picture or a PDF is seldom found by its text, and the plan's counts are all the person is shown |
+
+Nothing else removes a task's or a conversation's entries, because nothing else removes a task or a
+conversation: a closed task leaves the board for the month's archive (`retireClosed`, `task-progress-storage.ts`) and can
+be read back, and `/new` (§2.2.0) moves a transcript under `.epochs/` where the conversation's
+earlier messages are still read — so their files are still offered. A conversation that only
+`listConversations` does not name (a worker's, a review's) leaves its sent copies behind when its
+agent is deleted.
+
+What the store held on the operator's own installation on 2026-12-05 (read-only, before format 3):
+61,667 bytes in 7 files under 5 task keys (largest 12,899 bytes), no sent key yet, no digest under two
+keys. A long-running remote installation was not reachable to measure.
 
 A task assigned through the side door (`assign_task`) also keeps the agent's final reply to the
 turn it ran (INV-1676, `src/host/task-reply.ts`): one history move by the agent, `reply: true`,
