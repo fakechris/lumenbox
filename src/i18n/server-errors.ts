@@ -426,6 +426,9 @@ export const SERVER_ERRORS = {
   "err.security-secret-denied": ["你没有权限查看或修改该凭据。", "You do not have permission to change or remove this credential."],
   "err.security-secret-not-found": ["未找到该凭据。", "Credential not found."],
   "err.security-mode-invalid": ["默认询问策略只能是 important_only 或 always_ask。", "Default approval mode must be important_only or always_ask."],
+  // ── skills health & toggle (INV-2780) ────────────────────────────────────────────────────────
+  "err.skills-denied": ["你没有权限查看或调整技能状态。", "Permission denied."],
+  "err.skills-slug-required": ["请提供技能标识 slug。", "Skill slug is required."],
 } as const satisfies Record<string, readonly [zh: string, en: string]>;
 
 /** A refusal's stable name: the key without `err.`. */

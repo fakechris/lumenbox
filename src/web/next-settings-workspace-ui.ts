@@ -67,29 +67,6 @@ function memberCapabilityCard(view, title, about, rows, action) {
   view.appendChild(box);
 }
 
-function renderSkillsPane(view) {
-  var admin = canOperateInstallation();
-  var box = el("section", "setting");
-  box.appendChild(el("h2", "group", t("ui.pane.skills")));
-  box.appendChild(el("p", "why", t("ui.pane.skills.about")));
-  var agents = typeof next !== "undefined" ? Object.keys(next.agents || {}).map(function (id) { return next.agents[id]; }) : [];
-  var line = el("div", "fact");
-  line.appendChild(el("span", "", t("ui.next.settings.skillsActiveAgents")));
-  line.appendChild(el("span", "why", String(agents.length)));
-  box.appendChild(line);
-  if (admin && typeof renderOrgSkillsBlock === "function") {
-    box.appendChild(el("p", "note", t("ui.next.settings.skillsAdminHint")));
-  } else {
-    box.appendChild(el("p", "note", t("ui.next.settings.skillsMemberHint")));
-  }
-  view.appendChild(box);
-  if (admin && typeof orgSkillsBlock === "function") {
-    var host = el("div");
-    orgSkillsBlock(host);
-    view.appendChild(host);
-  }
-}
-
 function renderTopologyPane(view) {
   var admin = canOperateInstallation();
   var known = typeof boxesKnown === "function" ? boxesKnown() : [];

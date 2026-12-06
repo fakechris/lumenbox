@@ -2123,4 +2123,29 @@ export const STEPS = [
     ],
     needs: 0,
   },
+  {
+    // INV-2780: Skills health cards workspace + composer '+' quick menu (Use a skill & Connect apps / MCP).
+    name: "Skills health cards workspace and composer '+' quick menu",
+    act: async c => {
+      await c.open();
+      await c.page.evaluate(() => { skillsUi.data = null; openSettingsPane("skills"); });
+      await c.page.locator("[data-skills-workspace]").waitFor({ state: "visible", timeout: 10000 });
+      c.hasSkillsSearch = await c.page.locator("[data-skills-search]").isVisible();
+      c.hasCreateBtn = await c.page.locator("[data-skills-create]").isVisible();
+      await c.open();
+      await c.page.locator("#composer-plus").waitFor({ state: "visible", timeout: 10000 });
+      await c.page.locator("#composer-plus").click();
+      await c.page.locator('#plus-menu [data-plus-action="skill"]').waitFor({ state: "visible", timeout: 5000 });
+      c.hasPlusApps = await c.page.locator('#plus-menu [data-plus-action="apps"]').isVisible();
+      await c.page.locator('#plus-menu [data-plus-action="skill"]').click();
+      c.composerSlash = await c.page.locator("#composer-text").inputValue();
+      await c.page.locator("#composer-text").fill("");
+    },
+    expect: async c => [
+      ...want(c.hasSkillsSearch && c.hasCreateBtn, `skills workspace missing search or create button: ${JSON.stringify([c.hasSkillsSearch, c.hasCreateBtn])}`),
+      ...want(c.hasPlusApps, "composer '+' menu did not offer Connect apps / MCP"),
+      ...want(c.composerSlash === "/", `clicking Use a skill in '+' menu did not insert '/': ${JSON.stringify(c.composerSlash)}`),
+    ],
+    needs: 0,
+  },
 ];

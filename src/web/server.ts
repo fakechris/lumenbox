@@ -211,11 +211,8 @@ import { bindForkBroadcast, type ForkUpdateEvent, forkAccess, forkChildrenOf, fo
 import { unreadIn } from "../agents/not-read-yet.ts";
 import { lastReply } from "../agents/conversation-tail.ts";
 import {
-  CATALOG_CONNECTORS,
-  CATALOG_CREWS,
-  CATALOG_EXPERTS,
   crewTeam, expertNamed,
-  shelfTemplates, summaryIn,
+  shelfTemplates,
 } from "../host/catalog.ts";
 import { connectedFor, type CreatedRow, createdReply, createdRow, shelfLists, templateDocumentOf, templatePreviewOf } from "./template-intake.ts"; import { catalogMembers } from "../host/catalog-install.ts";
 import { templateImportHttpStatus } from "../host/template-import-planner.ts";
@@ -351,6 +348,7 @@ import { CustomConnectorStore } from "../host/custom-connectors.ts";
 import { appConnectorRoute, summarizeChatChannels } from "./app-connector-routes.ts";
 import { PermissionsPrefsStore } from "../host/permissions-store.ts";
 import { revokeStoredBrowserSession, securityCenterRoute } from "./security-center-routes.ts";
+import { catalogPayload, SkillsPrefsStore, skillsHealthRoute } from "./skills-health-routes.ts";
 import { handBackPending } from "./handover-requests.ts";
 import { personActions, personMessage } from "./person-actions.ts";
 import { deviceRoute } from "./device-routes.ts"; // a person's phones (INV-2214)
@@ -682,6 +680,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
   const oauth = new OAuthGate(vault);
   const customConnectors = new CustomConnectorStore(agentboxHome());
   const permissionsPrefs = new PermissionsPrefsStore(agentboxHome());
+  const skillsPrefs = new SkillsPrefsStore(agentboxHome());
   // Memory as a person sees and corrects it (INV-426): reads the registry's files, writes retractions and edits with a version check, audits to memory-audit.jsonl.
   const memoryAdmin = new MemoryAdmin(registry, join(agentboxHome(), "memory-audit.jsonl"));
   // Connection codes and runner credentials (INV-434): how a machine elsewhere becomes a box here. Codes and credentials are stored hashed and never logged.
@@ -4952,32 +4951,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
         if (await uploadRoute(route, req, url, res, { send, readJson: () => readJson(req), refused, has: id => registry.has(id), files: v1.files, home: agentboxHome(), log, // the composer's files (INV-2492)
           personId: personOf(), ownWork: () => ({ work: workRootOf(registry.defaultBox()), client: orchestrator.boxClient() }) })) return;
 
-        if (route === "GET /api/catalog") {
-          send(res, 200, {
-            experts: CATALOG_EXPERTS.map(entry => ({
-              slug: entry.slug,
-              domain: entry.domain,
-              name: entry.name,
-              title: entry.title,
-              summary: summaryIn(entry, localeOf(req, url)),
-              description: entry.description,
-              tools: entry.tools,
-              skills: entry.skills,
-            })),
-            crews: CATALOG_CREWS.map(crew => ({
-              slug: crew.slug,
-              domain: crew.domain,
-              name: crew.name,
-              summary: summaryIn(crew, localeOf(req, url)),
-              members: crew.members.map(slug => {
-                const row = expertNamed(slug);
-                return { slug, name: row?.name, title: row?.title };
-              }),
-            })),
-            connectors: CATALOG_CONNECTORS,
-          });
-          return;
-        }
+        if (route === "GET /api/catalog") { send(res, 200, catalogPayload(localeOf(req, url))); return; }
 
         if (route === "POST /api/catalog/install") {
           if (refused()) return;
@@ -5220,21 +5194,26 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
           }
           return;
         }
-        if (route === "GET /api/skills") {
-          const loaded = await orchestrator.skills.refresh();
-          send(res, 200, {
-            skills: loaded.skills.map(skill => ({
-              slug: skill.slug,
-              name: skill.name,
-              description: skill.description,
-              scope: skill.scope,
-              path: skill.path,
-            })),
-            // Surfaced rather than swallowed: a skill with no description is invisible to the agent
-            // while appearing to exist, and the person who wrote it is the only one who can fix it.
-            problems: loaded.problems,
-          });
-          return;
+        if (route === "GET /api/skills" || route === "GET /api/skills/health" || route === "POST /api/skills/toggle") {
+          const vBoxes = registry.listBoxes().filter(b => mayReadBox(b.id));
+          const ownBox = vBoxes.find(b => b.members !== "everyone" && b.members.length === 1 && b.members[0] === caller.userId);
+          const targetBox = ownBox?.id ?? registry.defaultBox().id;
+          const byId = caller.userId ?? orchestrator.people.operator;
+          if (await skillsHealthRoute(
+            {
+              prefs: skillsPrefs,
+              loadSkills: b => (b ? orchestrator.skillsFor(b) : orchestrator.skills).refresh(),
+              connectedConnectors: () => [...oauth.connected().map(c => c.provider), ...customConnectors.listVisible({ admin: callerRole === "admin", principalId: caller.userId, visibleBoxIds: vBoxes.map(b => b.id) }).filter(c => c.enabled).map(c => c.name)],
+              availableSecrets: () => vault.list().map(s => s.id),
+              pendingConsents: b => orgSkills.setup.forBox(b).map(s => ({ slug: s.slug, agreed: s.state === "agreed", summary: s.lines.join("\n") })),
+              mayConsent: b => orgSkills.mayConsent(b, byId),
+            },
+            {
+              route, role: callerRole === "admin" || callerRole === "driver" || callerRole === "viewer" ? callerRole : "none",
+              principalId: caller.userId, boxId: targetBox, body: () => readJson(req), send: (s, b) => send(res, s, b),
+              adminActRefused: a => adminActRefused(a), log,
+            },
+          )) return;
         }
 
         if (route === "GET /api/progress") {

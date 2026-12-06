@@ -219,6 +219,31 @@ function renderPlusMenu(agent) {
   upload.type = "button"; upload.appendChild(fileIcon()); upload.appendChild(what);
   upload.addEventListener("click", function () { localUi.plus = false; renderPlusMenu(agent); $("attach-input").click(); });
   menu.appendChild(upload);
+  var useSkill = el("button", ""), skillCopy = el("span", "", t("ui.next.plus.useSkill"));
+  useSkill.type = "button"; useSkill.dataset.plusAction = "skill";
+  skillCopy.appendChild(el("span", "sub", t("ui.next.plus.useSkillSub")));
+  useSkill.appendChild(skillCopy);
+  useSkill.addEventListener("click", function () {
+    localUi.plus = false; renderPlusMenu(agent);
+    var input = $("composer-text");
+    if (!input) return;
+    input.value = "/"; input.focus();
+    input.selectionStart = input.selectionEnd = 1;
+    if (typeof renderComposerMenu === "function") renderComposerMenu();
+  });
+  menu.appendChild(useSkill);
+  if (typeof canDriveAgents === "function" && canDriveAgents()) {
+    var connectApp = el("button", ""), appCopy = el("span", "", t("ui.next.plus.connectApps"));
+    connectApp.type = "button"; connectApp.dataset.plusAction = "apps";
+    appCopy.appendChild(el("span", "sub", t("ui.next.plus.connectAppsSub")));
+    connectApp.appendChild(appCopy);
+    connectApp.addEventListener("click", function () {
+      localUi.plus = false; renderPlusMenu(agent);
+      if (typeof doorsTab !== "undefined") doorsTab = "apps";
+      openSettingsPane("doors");
+    });
+    menu.appendChild(connectApp);
+  }
   if (!view) return;
   menu.appendChild(el("div", "hr"));
   var name = tcName(view), connected = localGrants(agent.id), first = !(view.grants || []).length && !localStorage.getItem("lb.local.explained");
