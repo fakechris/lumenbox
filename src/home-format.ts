@@ -21,9 +21,10 @@
  *   - **Idempotent, and safe to meet its own half-finished work.** A crash between `run` and the
  *     stamp means the next start runs it again. A migration that throws leaves `FORMAT` where it
  *     was, and the next start retries.
- *   - **`rewrites: true` when it changes or moves stored data.** The whole home is then copied
- *     first (`backup`, the host's own snapshot), once per start, and the copy's path is in the
- *     ledger and in the message if the migration fails. A migration that only stamps needs none.
+ *   - **`rewrites: true` when it changes or moves stored data, and `backs` naming what it changes.**
+ *     Those paths are copied first (`backup`, host/format-backups.ts), once per start, and the copy's
+ *     path is in the ledger and in the message if the migration fails. A rewriting migration that
+ *     names nothing has the whole home copied. A migration that only stamps needs no copy.
  *   - **`needed` when most homes have nothing for it.** A rewriting migration may say whether
  *     *this* home holds anything it would change. Where it does not, the migration is a stamp:
  *     not run, no copy taken, and a home that cannot be written is still read (INV-2220).
@@ -52,6 +53,12 @@ export interface HomeMigration {
   /** Whether it changes or moves stored data. True means a backup is taken first. */
   rewrites: boolean;
   /**
+   * The paths under the home it changes, relative to it: the backup before it copies only these, and
+   * putting them back (with `FORMAT` set to the format before) undoes it. Absent on a rewriting
+   * migration, the whole home is copied. A path it creates and the copy lacks is named as absent.
+   */
+  backs?: ReadonlyArray<string>;
+  /**
    * Whether this home holds anything the migration would change; absent means it always does.
    * Asked before the copy is taken and on a home that may not be writable, so it is cheap, writes
    * nothing, and reads a missing or torn file as nothing to do.
@@ -79,14 +86,14 @@ export const HOME_MIGRATIONS: readonly HomeMigration[] = [
    * saying so (host/enrolment.ts). A home with no such activation — every personal installation,
    * and an organisation whose activated people have all signed in — is only stamped.
    */
-  { to: 2, name: "activations nobody signed in on become roster people", rewrites: true, needed: standingActivationsOwed, run: enrolStandingActivations },
+  { to: 2, name: "activations nobody signed in on become roster people", rewrites: true, backs: ["principals.json", "activations.jsonl"], needed: standingActivationsOwed, run: enrolStandingActivations },
   /**
    * Format 3 (INV-2769, docs/05 §2.7a): the deliverables' store keeps one copy per digest. Each entry
    * written before becomes a hard link to `deliverables/.blobs/<sha256>` — the first of a digest by
    * linking it there, each later one by a checked replace — so no bytes are copied and a duplicate's
    * space comes back (host/kept-files.ts). A home with no kept files, or with every entry linked, is only stamped.
    */
-  { to: 3, name: "kept files share one copy per digest", rewrites: true, needed: keptNeedSharing, run: shareKept },
+  { to: 3, name: "kept files share one copy per digest", rewrites: true, backs: ["deliverables"], needed: keptNeedSharing, run: shareKept },
 ];
 
 /** The exit status of a command that refused the home (EX_CONFIG). Not a crash: starting again changes nothing, and the desktop app shows the message instead of retrying (electron/home-refused.cjs mirrors the number). */
@@ -143,11 +150,17 @@ export interface LedgerEntry {
   backup?: string;
 }
 
+/** What one backup before a migration must hold: the home's format before it, and the paths the migrations from there on change (absent: the whole home). */
+export interface BackupScope {
+  format: number;
+  paths?: readonly string[];
+}
+
 export interface OpenHomeOptions {
   home: string;
   appVersion: string;
-  /** Copies the home somewhere safe and returns where; called at most once, before the first rewriting migration. */
-  backup?: (stamp: string) => string;
+  /** Copies what the scope names somewhere safe and returns where; called at most once, before the first rewriting migration. */
+  backup?: (stamp: string, scope: BackupScope) => string;
   log?: (line: string) => void;
   now?: () => Date;
   /** The registry; a parameter so a test can add a migration that does not exist yet. */
@@ -162,6 +175,8 @@ export interface OpenedHome {
   created: boolean;
   /** True when the number could not be written because the home is read-only, and nothing but the stamp was owed. */
   unstamped?: true;
+  /** Where this call copied the home's changed paths before rewriting them. */
+  backup?: string;
 }
 
 /** The ledger, oldest first. A torn last line — what a crash leaves — is skipped, as every reader here does. */
@@ -306,6 +321,16 @@ function rewritesHere(migration: HomeMigration, home: string): boolean {
   return migration.rewrites && (migration.needed === undefined || migration.needed(home));
 }
 
+/**
+ * What the one copy of a start holds: every path a rewriting migration from here on names, since a later
+ * one's `needed` may only become true once an earlier one has run. One that names nothing widens it to the whole home.
+ */
+function scopeOf(pending: readonly HomeMigration[], format: number): BackupScope {
+  const rewriting = pending.filter(migration => migration.rewrites);
+  if (rewriting.some(migration => migration.backs === undefined)) return { format };
+  return { format, paths: [...new Set(rewriting.flatMap(migration => migration.backs ?? []))] };
+}
+
 /** A home that cannot be written: another user's, or a read-only mount. */
 const READ_ONLY: ReadonlySet<string> = new Set(["EACCES", "EPERM", "EROFS"]);
 
@@ -348,12 +373,12 @@ function bringForward(options: OpenHomeOptions): OpenedHome {
         if (options.backup === undefined) throw new HomeFormatError(`Format ${migration.to} (${migration.name}) rewrites stored data and there is no way to back ${home} up first. Nothing was changed.`);
         const stamp = `${now().toISOString().slice(0, 19).replace(/:/g, "-")}-before-format-${migration.to}`;
         try {
-          backup = options.backup(stamp);
+          backup = options.backup(stamp, scopeOf(migrations.slice(migration.to - 1), migration.to - 1));
         } catch (error) {
           const why = error instanceof Error ? error.message : String(error);
           throw new HomeFormatError(`${home} could not be backed up before format ${migration.to} (${migration.name}): ${why}. Nothing was changed; the next start tries again.`, { cause: error });
         }
-        log(`home: copied to ${backup} before upgrading the stored data`);
+        log(`home: copied what the upgrade changes to ${backup}`);
       }
       try {
         if (!stampOnly) migration.run(home);
@@ -370,7 +395,7 @@ function bringForward(options: OpenHomeOptions): OpenedHome {
       applied.push(migration.to);
       log(`home: now format ${migration.to} (${migration.name})`);
     }
-    return { format: current, applied, created: false };
+    return { format: current, applied, created: false, ...(backup !== undefined ? { backup } : {}) };
   } finally {
     unlock();
   }
