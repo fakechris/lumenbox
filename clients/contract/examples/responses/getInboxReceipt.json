@@ -1,0 +1,21 @@
+{
+  "id": "rc_LyjhYOOXlzzRmFgkVL3SfP",
+  "itemId": "approval:ap-done",
+  "kind": "approval",
+  "outcome": "allowed",
+  "at": "2026-11-28T10:00:00Z",
+  "by": {
+    "kind": "person",
+    "door": "phone",
+    "name": "Dee",
+    "you": true,
+    "deviceId": "dev_seed"
+  },
+  "agentId": "00000000-0000-4000-8000-000000000039",
+  "agentName": "Quiet",
+  "approval": {
+    "id": "ap-done",
+    "decision": "once",
+    "detail": "tidy the archive"
+  }
+}

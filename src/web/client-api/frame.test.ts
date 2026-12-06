@@ -38,7 +38,7 @@ async function frame(t: TestContext, handlers: Record<string, Handler>, clock: {
   const logs: string[] = [];
   const api = clientApi({
     world: { reachOf: () => ({ box: () => true, agent: () => true, task: () => true }), agents: () => [], tasks: () => [], attention: () => ({ mine: [], theirs: [] }), actor: () => undefined,
-      changes: { latest: 0, after: () => ({ reset: false, lines: [] }), onAppend: () => () => {}, onClose: () => () => {} }, noteAgents: () => {} },
+      changes: { latest: 0, floor: 0, after: () => ({ reset: false, lines: [] }), onAppend: () => () => {}, onClose: () => () => {} }, noteAgents: () => {} },
     tokens: { clientFor: presented => {
       auth.used();
       return presented !== "lbxp_good" ? { refused: "invalid" } : auth.refusal !== undefined ? { refused: auth.refusal } : { credential };

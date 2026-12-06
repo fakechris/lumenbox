@@ -1,10 +1,10 @@
 {
-  "deviceId": "dev_b9244f4a468c5bbb",
+  "deviceId": "dev_6f68012da051ff68",
   "tokenType": "added-later",
-  "accessToken": "lbxd_d49be4f53de295cbe812953b3c9230c39ac47b791469f466cbac4879b1705f07",
+  "accessToken": "lbxd_40948519b8740e5cbf1b028fc0de5d9cf79a992a270737ee138f4fa444a2a9c0",
   "expiresInSeconds": 900,
   "accessTokenExpiresAt": "2026-11-28T10:15:00Z",
-  "refreshToken": "lbxr_32f121ca7a4ebf3a01f8a81d1bd8433abe8fa67bba902d78b1167dc5baad7690",
+  "refreshToken": "lbxr_96da5a191ab5f791f268a956aa98ae862bbf18c993bc414d7d38f0b81ce5a814",
   "refreshTokenExpiresAt": "2026-12-28T10:00:00Z",
   "scopes": [
     "added-later",

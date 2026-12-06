@@ -13,7 +13,7 @@
  */
 
 import { MAIN_CONVERSATION } from "../agents/registry.ts";
-import { ConsentRecord, decidedByPerson, type ConsentDecided } from "../host/consent-record.ts";
+import { consentRecordAt, decidedByPerson, type ConsentDecided } from "../host/consent-record.ts";
 import { soleAdmin, type Principals } from "../host/principals.ts";
 import type { ConsentBy, DisplayEntry } from "./transcript.ts";
 
@@ -22,7 +22,7 @@ type People = Pick<Principals, "list" | "personOf" | "resolve">;
 
 /** The consent lines of one conversation, for whoever reads it (`viewer`: the reader's sign-in; none is the installation's operator). */
 export function consentsIn(path: string, people: People) {
-  const record = new ConsentRecord(path);
+  const record = consentRecordAt(path);
   return (agentId: string, conversation: string, shown: readonly DisplayEntry[], viewer: string | undefined): ConsentLine[] => {
     const steps = new Set(shown.flatMap(entry => entry.kind === "tools" ? entry.tools.flatMap(tool => tool.gate?.approvalId !== undefined ? [tool.gate.approvalId] : []) : []));
     const me = viewer === undefined ? soleAdmin(people.list()) : people.resolve(viewer).id;

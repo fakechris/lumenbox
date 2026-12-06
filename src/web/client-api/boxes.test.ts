@@ -55,7 +55,7 @@ async function api(t: TestContext, mode: "single-machine" | "organisation") {
     world: {
       reachOf: person => ({ box: id => { const set = members.get(id); return set === "everyone" || (set?.includes(person.id) ?? false); }, agent: id => AGENTS.some(row => row.id === id && (members.get(row.boxId) === "everyone" || (members.get(row.boxId) as string[]).includes(person.id))), task: () => true }),
       agents: () => AGENTS, heldBoxes: person => heldBoxes(sources(mode, ["shared", "ann-2", "dee-1"]), person.id), tasks: () => [], attention: () => ({ mine: [], theirs: [] }), actor: () => undefined,
-      changes: { latest: 0, after: () => ({ reset: false, lines: [] }), onAppend: () => () => {}, onClose: () => () => {} }, noteAgents: () => {},
+      changes: { latest: 0, floor: 0, after: () => ({ reset: false, lines: [] }), onAppend: () => () => {}, onClose: () => () => {} }, noteAgents: () => {},
     },
     tokens: { clientFor: presented => (presented !== undefined && tokens[presented] !== undefined ? { credential: tokens[presented]! } : { refused: "invalid" }), touch: () => "2026-12-05T00:00:00.000Z" },
     person: id => (id === "ann" ? { id, name: "Ann", role: "admin" } : id === "dee" ? { id, name: "Dee", role: "driver" } : undefined),

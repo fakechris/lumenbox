@@ -1,9 +1,9 @@
 {
-  "api": "1.21",
-  "server": "0.4.22",
+  "api": "1.23",
+  "server": "0.4.23",
   "build": {
-    "version": "0.4.22",
-    "commit": "3484709a"
+    "version": "0.4.23",
+    "commit": "a8aab068"
   },
   "installation": {
     "mode": "organisation",
@@ -35,6 +35,8 @@
     "getPushDiagnostics",
     "testDevicePush",
     "listInbox",
+    "listInboxReceipts",
+    "getInboxReceipt",
     "listEventLedger",
     "getLedgerEvent",
     "listRoutineRuns",

@@ -47,6 +47,15 @@ type Asked = Extract<PolicyEvent, { kind: "approval-requested" }>;
 /** Who decides is a person through a door, or the host (`host`, `work-control`, `delegated-consent`, …). */
 export const decidedByPerson = (by: string): boolean => by === "user" || by.startsWith("user:") || by.startsWith("channel:");
 
+const readers = new Map<string, ConsentRecord>();
+
+/** The one reader of a gate's record at `path`: the conversation's lines and `/api/v1`'s receipts read the same rows, parsed once. */
+export function consentRecordAt(path: string): ConsentRecord {
+  let reader = readers.get(path);
+  if (reader === undefined) { reader = new ConsentRecord(path); readers.set(path, reader); }
+  return reader;
+}
+
 export class ConsentRecord {
   private offset = 0;
   private readonly asked = new Map<string, Asked>();
@@ -57,8 +66,13 @@ export class ConsentRecord {
 
   /** Every consent of one agent that has been answered or ended, oldest answer first. */
   of(agentId: string): ConsentDecided[] {
+    return this.all().filter(row => row.agentId === agentId);
+  }
+
+  /** Every consent answered or ended, of every agent, oldest answer first: the receipts `/api/v1` lists (INV-2707). */
+  all(): ConsentDecided[] {
     this.catchUp();
-    return [...this.decided.values()].filter(row => row.agentId === agentId).map(row => ({ ...row, call: this.called.has(row.id) })).sort((a, b) => a.at.localeCompare(b.at));
+    return [...this.decided.values()].map(row => ({ ...row, call: this.called.has(row.id) })).sort((a, b) => a.at.localeCompare(b.at));
   }
 
   private catchUp(): void {

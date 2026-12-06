@@ -31,6 +31,7 @@ import type { PushAccess } from "./push.ts";
 import type { LedgerAccess } from "./ledgers.ts";
 import type { ForkAccess } from "../fork-read.ts";
 import type { StartAccess } from "./start.ts";
+import type { ReceiptAccess } from "./receipts.ts";
 import type { HeldBox } from "./boxes.ts";
 import { matchRoute, readBody, readParams, type ParamValue } from "./routes.ts";
 import { HANDLERS } from "./handlers.ts";
@@ -80,7 +81,7 @@ export interface ClientWorld {
   /** Who an id in a task's history is: a person or an agent; undefined for the installation's own bookkeepers. */
   actor(id: string): { kind: "person" | "agent"; name: string } | undefined;
   /** The durable change ledger (change-ledger.ts). */
-  changes: Pick<ChangeLedger, "latest" | "after" | "onAppend" | "onClose">;
+  changes: Pick<ChangeLedger, "latest" | "floor" | "after" | "onAppend" | "onClose">;
   /** Writes what changed in the agents since the ledger last said; called before a read of the ledger. */
   noteAgents(): void;
 }
@@ -108,6 +109,8 @@ export interface ClientApiDeps {
   ledgers?: LedgerAccess;
   /** Background runs (forks) as the page reads and stops them (fork-read.ts); absent, those operations answer 404. */
   forks?: ForkAccess;
+  /** What answered items are read from beside the board, and who answered (receipts.ts); absent, those operations list nothing and answer 404. */
+  receipts?: ReceiptAccess;
   /** The template shelf, an agent's skills and the routine switch, as the page has them (start.ts); absent, those operations answer 404. */
   start?: StartAccess;
   /** Whether an agent's daily allowance of unprompted messages is spent (push-budget.ts): what an ordinary wake keeps to (push.ts). */

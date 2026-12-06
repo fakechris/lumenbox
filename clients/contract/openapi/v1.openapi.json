@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "LumenBox client API",
-    "version": "1.22",
+    "version": "1.23",
     "description": "LumenBox client API, v1 (docs/106 §4). Additions only inside v1: a new operation, a new optional field, a new known value — each raises the revision `GET /api/v1/meta` reports.\n\nConventions, the same for every operation:\n- JSON, camelCase. Ids are opaque strings: compare them, never parse them. Times are RFC 3339 in UTC, to the second (`2026-11-28T10:00:00Z`).\n- A field with no value is absent, never null.\n- A client ignores fields it does not know.\n- A string listed with `x-extensible-enum` is an open enumeration: a client treats a value it does not know as \"other\", shows the item's plain words, and offers to open it on the page or the desktop app when it cannot act on it.\n- Lists take `?limit=` (1–100) and `?cursor=` and answer `{ items, nextCursor }`; `nextCursor` is absent on the last page.\n- Errors are `{ code, error, requestId }`: `code` is stable and is what a program reads; `error` is a sentence in the request's language (`Accept-Language`). Every answer carries `X-Request-Id`.\n- An unknown path answers 404 `api-operation-unknown`; a known path with a method it does not take, 405 `api-method-not-allowed`. A resource the caller may not see answers 404 exactly as one that does not exist.\n- Reads carry `ETag`; a request with a matching `If-None-Match` answers 304 with no body.\n- Every `POST` accepts `Idempotency-Key`: a repeat within 24 hours with the same body answers the first answer —\n  within 30 seconds, from memory only, for an operation whose answer or request holds a secret (`x-secret-answer`: a token, or a secret for the vault).\n- 429 carries `Retry-After` in seconds.\n- A deprecated operation answers with `Deprecation` and `Sunset` headers for a full release line before it goes. Operations listed in `meta.preview` may change in any release.\n\nCredentials (`Authorization: Bearer`): a personal token (`lbxp_…`) is a person's own script; a service token (`lbxs_…`) is an integration an Admin named, limited to its view;\na device credential (`lbxd_…`, fifteen minutes, renewed with its refresh token `lbxr_…` at `POST /auth/refresh`) is a person's phone or desktop client.\nA request body is JSON: a field the operation does not take is refused (`api-param-unknown`), and `null` is the same as absent.\nWhat a call may do is the person's role, intersected with the token's scopes, intersected with what that person may see; a token never raises anything.\nCross-origin browser calls are not answered with CORS headers.",
     "license": {
       "name": "GPL-3.0-only",
@@ -1795,7 +1795,7 @@
       "get": {
         "operationId": "getChanges",
         "summary": "What changed since a position, durably",
-        "description": "For a client waking from sleep, starting, or reconnecting: what changed since `since`, read from a ledger on the server's disk that survives restarts and is kept 30 days. A change is listed only when the caller may read the thing now (or, gone, could have read it); its words are fetched, not sent. Changes are of work, agents, the inbox, conversations and messages; an agent's `status` (working or idle) is not a change. Any credential: each change is shown by the scope its type needs — `work:read` for work, `agents:read` for agents, `work:decide` for the inbox, `chat:read` for conversations and messages (and a service token's view with conversation text) — and a credential without it is not told of it.\n\nAny credential.",
+        "description": "For a client waking from sleep, starting, or reconnecting: what changed since `since`, read from a ledger on the server's disk that survives restarts and is kept 30 days. A change is listed only when the caller may read the thing now (or, gone, could have read it); its words are fetched, not sent. Changes are of work, agents, the inbox, conversations and messages; an agent's `status` (working or idle) is not a change. Any credential: each change is shown by the scope its type needs — `work:read` for work and receipts, `agents:read` for agents, `work:decide` for the inbox, `chat:read` for conversations and messages (and a service token's view with conversation text) — and a credential without it is not told of it.\n\nAny credential.",
         "tags": [
           "stable"
         ],
@@ -4288,6 +4288,421 @@
             "description": "`api-scope-needed`: The token does not carry the scope the operation needs.",
             "x-error-codes": [
               "api-scope-needed"
+            ],
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`sign-in-limited`: Too many tries with tokens that did not work from this address; wait the seconds `Retry-After` names.\n`api-rate-limited`: Too many requests; wait the seconds `Retry-After` names.",
+            "x-error-codes": [
+              "sign-in-limited",
+              "api-rate-limited"
+            ],
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Retry-After": {
+                "description": "Seconds to wait.",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "`api-internal`: The server failed; `requestId` names the failure in its log.",
+            "x-error-codes": [
+              "api-internal"
+            ],
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/inbox/receipts": {
+      "get": {
+        "operationId": "listInboxReceipts",
+        "summary": "What became of what waited on the person",
+        "description": "Each answer to an approval, a question on work or a result, and each the host ended, newest last, from where `since` left off: what was decided, by whom, through which door, when, and — with `chat:read` — what the person wrote. Listed by the position of the `receipt` change record that announced it in `/changes`, so a receipt recorded later never comes before one already read. Seen as `/changes` routes it: its work as the caller may read work, an approval as the caller reaches its agent, narrowed by a service token's view.\n\nScope `work:read`.",
+        "tags": [
+          "stable"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "x-scope": "work:read",
+        "x-tier": "stable",
+        "parameters": [
+          {
+            "name": "since",
+            "in": "query",
+            "required": false,
+            "description": "The `durableSeq` from the last answer; 0 or absent the first time.",
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "format": "int64"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "How many receipts. 1 to 100; 50 when absent.",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
+            }
+          },
+          {
+            "name": "If-None-Match",
+            "in": "header",
+            "required": false,
+            "description": "An `ETag` this client holds: 304 when it still matches.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Receipts after `since`, in the order they were recorded, each once. `reset` is true when receipts were let go between `since` and the first listed: `since` is older than what the server keeps (30 days), and what is listed starts at the oldest kept; or it is from another installation's history, and nothing is listed — go on from `durableSeq`.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "ETag": {
+                "description": "Send it back as `If-None-Match`.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InboxReceiptPage"
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "Unchanged since the `ETag` in `If-None-Match`.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`api-param-invalid`: A parameter has a value the operation does not take.\n`api-param-unknown`: The operation takes no parameter of this name.",
+            "x-error-codes": [
+              "api-param-invalid",
+              "api-param-unknown"
+            ],
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`api-credential-needed`: The operation needs `Authorization: Bearer <token>`.\n`api-credential-invalid`: The token is not one this installation issued, or it was revoked.\n`api-credential-expired`: The token's lifetime is over.\n`access-removed`: The person the token acts for no longer has access, or this device was removed or signed out. A client drops what it stored for this installation.",
+            "x-error-codes": [
+              "api-credential-needed",
+              "api-credential-invalid",
+              "api-credential-expired",
+              "access-removed"
+            ],
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`api-scope-needed`: The token does not carry the scope the operation needs.",
+            "x-error-codes": [
+              "api-scope-needed"
+            ],
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`sign-in-limited`: Too many tries with tokens that did not work from this address; wait the seconds `Retry-After` names.\n`api-rate-limited`: Too many requests; wait the seconds `Retry-After` names.",
+            "x-error-codes": [
+              "sign-in-limited",
+              "api-rate-limited"
+            ],
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Retry-After": {
+                "description": "Seconds to wait.",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "`api-internal`: The server failed; `requestId` names the failure in its log.",
+            "x-error-codes": [
+              "api-internal"
+            ],
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/inbox/receipts/{id}": {
+      "get": {
+        "operationId": "getInboxReceipt",
+        "summary": "One receipt",
+        "description": "A receipt the caller may not read answers 404, as one that does not exist.\n\nScope `work:read`.",
+        "tags": [
+          "stable"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "x-scope": "work:read",
+        "x-tier": "stable",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "The receipt's id.",
+            "schema": {
+              "type": "string",
+              "maxLength": 200
+            }
+          },
+          {
+            "name": "If-None-Match",
+            "in": "header",
+            "required": false,
+            "description": "An `ETag` this client holds: 304 when it still matches.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Something that waited on a person, answered or ended: what the Mac's dock reads of it, from the same records — the work's history for a question or a result, the gate's record for an approval. An answer is a receipt of its own: answered, then sent back, is two.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "ETag": {
+                "description": "Send it back as `If-None-Match`.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InboxReceipt"
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "Unchanged since the `ETag` in `If-None-Match`.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`api-param-invalid`: A parameter has a value the operation does not take.\n`api-param-unknown`: The operation takes no parameter of this name.",
+            "x-error-codes": [
+              "api-param-invalid",
+              "api-param-unknown"
+            ],
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`api-credential-needed`: The operation needs `Authorization: Bearer <token>`.\n`api-credential-invalid`: The token is not one this installation issued, or it was revoked.\n`api-credential-expired`: The token's lifetime is over.\n`access-removed`: The person the token acts for no longer has access, or this device was removed or signed out. A client drops what it stored for this installation.",
+            "x-error-codes": [
+              "api-credential-needed",
+              "api-credential-invalid",
+              "api-credential-expired",
+              "access-removed"
+            ],
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`api-scope-needed`: The token does not carry the scope the operation needs.",
+            "x-error-codes": [
+              "api-scope-needed"
+            ],
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`api-not-found`: No such resource, or none the credential may read: the two are one answer.",
+            "x-error-codes": [
+              "api-not-found"
             ],
             "headers": {
               "X-Request-Id": {
@@ -11800,7 +12215,7 @@
           },
           "type": {
             "type": "string",
-            "description": "What changed: `work`, `agent`, `inbox` (something now waits on a person, or no longer does: `GET /inbox`; `upsert` is also what a wake-only push names), `conversation` (it is new, or something was sent in it) or `message` (a new one in `conversationId`: `GET /conversations/{conversationId}/messages?after=`), `fork` (a background run took a step: `GET /forks/{id}`; `conversationId` sent it out).",
+            "description": "What changed: `work`, `agent`, `inbox` (something now waits on a person, or no longer does: `GET /inbox`; `upsert` is also what a wake-only push names), `conversation` (it is new, or something was sent in it) or `message` (a new one in `conversationId`: `GET /conversations/{conversationId}/messages?after=`), `fork` (a background run took a step: `GET /forks/{id}`; `conversationId` sent it out), `receipt` (something that waited on a person was answered or ended: `GET /inbox/receipts/{id}`; `workId` the work it was on).",
             "x-extensible-enum": [
               "work",
               "agent",
@@ -11808,7 +12223,8 @@
               "conversation",
               "message",
               "deliverable",
-              "fork"
+              "fork",
+              "receipt"
             ]
           },
           "id": {
@@ -11829,7 +12245,7 @@
           },
           "workId": {
             "type": "string",
-            "description": "For a `deliverable`: the work it was handed over for."
+            "description": "For a `deliverable`: the work it was handed over for. For a `receipt`: the work it was answered on, if any."
           }
         },
         "required": [
@@ -15238,6 +15654,231 @@
         },
         "required": [
           "items"
+        ]
+      },
+      "InboxReceipt": {
+        "type": "object",
+        "description": "Something that waited on a person, answered or ended: what the Mac's dock reads of it, from the same records — the work's history for a question or a result, the gate's record for an approval. An answer is a receipt of its own: answered, then sent back, is two.",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "The receipt: what `GET /inbox/receipts/{id}` names and a `receipt` change record's `id`. Opaque; never changes."
+          },
+          "itemId": {
+            "type": "string",
+            "description": "The `GET /inbox` item it settled, as that list named it."
+          },
+          "kind": {
+            "type": "string",
+            "description": "`approval`: a consent. `question`: work that asked the person something. `review`: a result set up to be accepted.",
+            "x-extensible-enum": [
+              "approval",
+              "question",
+              "review"
+            ]
+          },
+          "outcome": {
+            "type": "string",
+            "description": "`allowed`, `denied`, `answered`, `done` (the result accepted), `stopped` (the work dropped): what `DecisionAck` says of the same answer. `returned`: the result sent back. `closed`, `lapsed`: the host ended the work's wait with nobody's word. `expired`: nobody answered the consent in time. `withdrawn`: the consent was no longer wanted (its work stopped).",
+            "x-extensible-enum": [
+              "allowed",
+              "denied",
+              "answered",
+              "done",
+              "stopped",
+              "returned",
+              "closed",
+              "lapsed",
+              "expired",
+              "withdrawn"
+            ]
+          },
+          "at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When it was answered or ended."
+          },
+          "by": {
+            "$ref": "#/components/schemas/InboxReceiptBy"
+          },
+          "agentId": {
+            "type": "string",
+            "description": "The agent it was from."
+          },
+          "agentName": {
+            "type": "string",
+            "description": "That agent's name."
+          },
+          "workId": {
+            "type": "string",
+            "description": "The work it was on: `GET /work/{id}`."
+          },
+          "title": {
+            "type": "string",
+            "description": "What was asked, as the card said it."
+          },
+          "text": {
+            "type": "string",
+            "description": "What the person wrote with the answer, or as the reason a result went back. Present with `chat:read`, and for a service token a view with conversation text."
+          },
+          "files": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/InboxReceiptFile"
+            },
+            "description": "The files the person handed with the answer. Present with `chat:read`, and for a service token a view with conversation text."
+          },
+          "approval": {
+            "$ref": "#/components/schemas/InboxReceiptApproval"
+          }
+        },
+        "required": [
+          "id",
+          "itemId",
+          "kind",
+          "outcome",
+          "at",
+          "by"
+        ]
+      },
+      "InboxReceiptBy": {
+        "type": "object",
+        "description": "Who answered: the host when nobody did, an agent, or a person by the door they came through.",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "description": "`person`, `agent` or `host`.",
+            "x-extensible-enum": [
+              "person",
+              "agent",
+              "host"
+            ]
+          },
+          "name": {
+            "type": "string",
+            "description": "The person's or the agent's name, when the record names somebody on the roster or an agent."
+          },
+          "you": {
+            "type": "boolean",
+            "description": "The caller answered it."
+          },
+          "door": {
+            "type": "string",
+            "description": "Where it was answered: `web` (the page), `phone` (a device signed in to `/api/v1`), `app` (a token), a chat (`feishu`, `dingtalk`, `telegram`, `chat`), or `host`. On work it is known only for the page's own writer and the host: a work's record names the person, and the identity a person signs in to the page with is the one a chat writes too, so no door is guessed from it.",
+            "x-extensible-enum": [
+              "web",
+              "phone",
+              "app",
+              "feishu",
+              "dingtalk",
+              "telegram",
+              "chat",
+              "host"
+            ]
+          },
+          "agentId": {
+            "type": "string",
+            "description": "For `agent`: which."
+          },
+          "deviceId": {
+            "type": "string",
+            "description": "For the caller's own answer from a device: which of theirs (`GET /devices`)."
+          }
+        },
+        "required": [
+          "kind"
+        ]
+      },
+      "InboxReceiptFile": {
+        "type": "object",
+        "description": "A file the person handed with the answer.",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Its name."
+          },
+          "mimeType": {
+            "type": "string",
+            "description": "Its type, when the record says."
+          },
+          "sizeBytes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Its size, when the record says."
+          }
+        },
+        "required": [
+          "name"
+        ]
+      },
+      "InboxReceiptApproval": {
+        "type": "object",
+        "description": "For an `approval`: the consent as it was answered.",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "The approval: what `POST /approvals/{id}` named."
+          },
+          "decision": {
+            "type": "string",
+            "description": "`once`, `session` or `always` (allowed for that long; `always` is given only on the page), `refused`, `expired` or `withdrawn`.",
+            "x-extensible-enum": [
+              "once",
+              "session",
+              "always",
+              "refused",
+              "expired",
+              "withdrawn"
+            ]
+          },
+          "action": {
+            "type": "string",
+            "description": "What kind of action it was, as the card's first line said."
+          },
+          "detail": {
+            "type": "string",
+            "description": "The exact text the consent covered. Present with `chat:read`, and for a service token a view with conversation text."
+          },
+          "reason": {
+            "type": "string",
+            "description": "What the person said refusing it. Present with `chat:read`, and for a service token a view with conversation text."
+          }
+        },
+        "required": [
+          "id",
+          "decision"
+        ]
+      },
+      "InboxReceiptPage": {
+        "type": "object",
+        "description": "Receipts after `since`, in the order they were recorded, each once. `reset` is true when receipts were let go between `since` and the first listed: `since` is older than what the server keeps (30 days), and what is listed starts at the oldest kept; or it is from another installation's history, and nothing is listed — go on from `durableSeq`.",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/InboxReceipt"
+            },
+            "description": "The receipts the caller may read."
+          },
+          "durableSeq": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Send it as `since` next time: everything up to it has been looked at. A `/changes` position."
+          },
+          "hasMore": {
+            "type": "boolean",
+            "description": "Whether more follow `durableSeq` now: ask again at once."
+          },
+          "reset": {
+            "type": "boolean",
+            "description": "Whether receipts were let go before the first listed (see above)."
+          }
+        },
+        "required": [
+          "items",
+          "durableSeq",
+          "hasMore",
+          "reset"
         ]
       }
     }

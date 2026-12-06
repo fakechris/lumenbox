@@ -6,7 +6,8 @@
   "agentId": "00000000-0000-4000-8000-000000000032",
   "agentName": "Writer",
   "conversationId": "c_Lr4Z6IGMJEYcxVH6rXKXhYs2b7sVk4IOy2X--nOBR0nW2P-yMQFoYR2",
-  "waitsOnMe": false,
+  "waitsOnMe": true,
+  "waitKind": "added-later",
   "summary": "delivered plan.md — the plan",
   "description": "Draft the plan for the December issue.",
   "deliverableIds": [

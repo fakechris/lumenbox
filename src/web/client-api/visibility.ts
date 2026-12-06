@@ -71,10 +71,15 @@ export function sightOf(call: Call): Sight {
       if (!scopes.includes("chat:read") || (view !== undefined && !view.conversationText)) return false;
       return line.assigneeId !== undefined && agent(line.assigneeId);
     }
+    if (line.type === "receipt") {
+      // An answer (receipts.ts) is seen as its work is, by those who may read work; one with no work, as its agent is.
+      if (!scopes.includes("work:read")) return false;
+      if (line.workId === undefined) return line.assigneeId !== undefined && agent(line.assigneeId);
+    }
     // A deliverable is seen as the work it was handed over for is, by those who may read files.
     if (line.type === "deliverable" && !scopes.includes("files:read")) return false;
     if (line.type !== "deliverable" && !scopes.includes("work:read")) return false;
-    const now = byId.get(line.type === "deliverable" ? line.workId ?? "" : line.id);
+    const now = byId.get(line.type === "deliverable" || line.type === "receipt" ? line.workId ?? "" : line.id);
     if (now !== undefined) return task(now);
     const former = { requester: line.requester ?? "", ...(line.assigneeId !== undefined ? { assigneeId: line.assigneeId } : {}) };
     if (!reach.task(former)) return false;

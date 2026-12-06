@@ -41,9 +41,16 @@
       "type": "inbox",
       "id": "approval:ap-self",
       "op": "upsert"
+    },
+    {
+      "seq": 9,
+      "at": "2026-11-28T10:00:00Z",
+      "type": "receipt",
+      "id": "rc_LyjhYOOXlzzRmFgkVL3SfP",
+      "op": "upsert"
     }
   ],
-  "durableSeq": 8,
+  "durableSeq": 9,
   "hasMore": false,
   "reset": false
 }

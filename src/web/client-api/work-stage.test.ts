@@ -31,7 +31,7 @@ async function api(t: TestContext, tasks: Task[], stageWorld?: (task: Task) => S
       reachOf: () => ({ box: () => true, agent: () => true, task: () => true }),
       agents: () => [{ id: "a2", name: "Writer", description: "", boxId: "b", boxName: "Box", teams: [], hidden: false, working: false }],
       tasks: () => tasks, attention: () => ({ mine: [], theirs: [] }), actor: () => undefined, ...(stageWorld !== undefined ? { stageWorld } : {}),
-      changes: { latest: 0, after: () => ({ reset: false, lines: [] }), onAppend: () => () => {}, onClose: () => () => {} }, noteAgents: () => {},
+      changes: { latest: 0, floor: 0, after: () => ({ reset: false, lines: [] }), onAppend: () => () => {}, onClose: () => () => {} }, noteAgents: () => {},
     },
     tokens: { clientFor: presented => (presented === "lbxp_dee" ? { credential } : { refused: "invalid" }), touch: () => AT },
     person: id => (id === "dee" ? { id, name: "Dee", role: "driver" } : undefined),

@@ -20,7 +20,8 @@ import { folderAnswerNote } from "../host/local-consent.ts";
 import type { PendingApproval, PolicyGate } from "../host/policy.ts";
 
 export interface ApprovalAnswerDeps {
-  policy: Pick<PolicyGate, "pending" | "grant" | "deny">;
+  /** And where it records what was asked and answered: what a receipt is read from (INV-2707). */
+  policy: Pick<PolicyGate, "pending" | "grant" | "deny" | "path">;
   /** A call parked on this approval resumes by itself once it is answered. */
   parked(id: string): boolean;
   broadcast(event: { type: "approval_settled"; id: string; agentId: string; how: "allowed" | "refused"; scope?: "once" | "session" | "always" }): void;

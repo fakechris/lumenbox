@@ -14,6 +14,7 @@ import { problemsOf } from "../routes.ts";
 import { fakeBox, scriptedModel } from "../testing/fakes.ts";
 import { conversationIdOf } from "../conversations.ts";
 import { deliverableIdOf } from "../deliverables.ts";
+import { receiptIdOf } from "../receipts.ts";
 import { ERRORS, OPERATIONS, SCHEMAS, SCOPE_NAMES, type ApiErrorCode, type Operation, type Schema } from "../schema.ts";
 import { type TestContext } from "node:test";
 import assert from "node:assert/strict";
@@ -134,6 +135,8 @@ export async function server(t: TestContext, options: { door?: boolean; urgent?:
     approval("ap-self", writer.id, "rename draft.md to issue.md", { tier: "self" }),
     approval("ap-pat", patBot.id, "Pat's private deploy", { tier: "reach" }),
     approval("ap-draft", writer.id, "Send the December issue to the list", { harnessResumes: true }),
+    // And one Dee answered from a phone already (INV-2707): what `/inbox/receipts` has to say before anybody answers anything here.
+    approval("ap-done", hidden.id, "tidy the archive", { tier: "self" }), JSON.stringify({ at: asked, kind: "approval-granted", id: "ap-done", by: "user:dee device:dev_seed" }),
   ].join("\n")}\n`);
   const { OutboxDrafts, OUTBOX_FILE } = await import("../../../host/outbox-drafts.ts");
   new OutboxDrafts(join(home, OUTBOX_FILE)).record({ id: "dr-1", agentId: writer.id, agentName: "Writer", conversation: "main", kind: "message", target: "the newsletter list", body: "The December issue is out.", why: "The issue is ready", approvalId: "ap-draft" });
@@ -200,7 +203,7 @@ export async function server(t: TestContext, options: { door?: boolean; urgent?:
   const main = conversationIdOf(writer.id, "main");
   /** What `{id}` names when a call does not say: an agent the caller reaches, its conversation, its deliverable, or work they may read. */
   const defaultId = (path: string) => (path.startsWith("/agents") || path.startsWith("/desktops") ? writer.id : path.startsWith("/conversations") ? main : path.startsWith("/deliverables") ? ids.deliverable : path.startsWith("/attachments") ? ids.attachment
-    : path.startsWith("/event-ledger") ? ledgers.accepted : path.startsWith("/routines") ? "digest" : path.startsWith("/forks") ? forks.done : t1.id);
+    : path.startsWith("/inbox/receipts") ? receiptIdOf("approval\nap-done") : path.startsWith("/event-ledger") ? ledgers.accepted : path.startsWith("/routines") ? "digest" : path.startsWith("/forks") ? forks.done : t1.id);
   /** Until no turn runs and nothing is written in the Writer's conversations: a read then answers the same twice. */
   const quiet = async (token: string) => {
     let last = "";
