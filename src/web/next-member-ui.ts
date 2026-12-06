@@ -181,7 +181,23 @@ function memberStart() {
   $("view-title").addEventListener("click", function () { if (next.view === "chat" && chat.agentId) openMember(chat.agentId); });
   var avatar = $("chat-agent-avatar");
   if (avatar) avatar.addEventListener("click", function () { if (next.view === "chat" && chat.agentId) openMember(chat.agentId); });
-  document.addEventListener("keydown", function (event) { if (event.key === "Escape" && !$("member").hidden) closeMember(); });
+  document.addEventListener("keydown", function (event) {
+    if (event.key !== "Escape" || $("member").hidden) return;
+    if (typeof event.stopImmediatePropagation === "function") event.stopImmediatePropagation();
+    var active = document.activeElement;
+    if (active && (active.tagName === "INPUT" || active.tagName === "TEXTAREA" || active.tagName === "SELECT")) {
+      if (typeof active.blur === "function") active.blur();
+      return;
+    }
+    var fields = $("member").querySelectorAll ? $("member").querySelectorAll("input, textarea") : [];
+    var hasDraft = Array.prototype.some.call(fields, function (field) {
+      if (field.type === "checkbox" || field.type === "radio" || field.type === "hidden" || field.disabled) return false;
+      var val = String(field.value || "");
+      return val.trim() !== "" && val !== String(field.defaultValue || "");
+    });
+    if (hasDraft) return;
+    closeMember();
+  });
   loadPauses();
 }
 `;

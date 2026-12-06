@@ -28,7 +28,11 @@ export const NEXT_AGENT_DRAWER_CSS = `
 `;
 
 export const NEXT_AGENT_DRAWER_JS = `
-var agentDrawer = { tab: "identity", memoryFor: "", memoryCount: null, memorySnippet: "", memoryLoading: false };
+var agentDrawer = {
+  tab: "identity",
+  memoryFor: "", memoryCount: null, memorySnippet: "", memoryLoading: false,
+  soulFor: "", soulText: null, soulLoading: false,
+};
 
 function agentDrawerApprovals(agentId) {
   var mine = (typeof next !== "undefined" && next.mine) || [];
@@ -48,11 +52,11 @@ function loadAgentDrawerMemory(agentId) {
   agentDrawer.memoryCount = null;
   agentDrawer.memorySnippet = "";
   agentDrawer.memoryLoading = true;
-  getJson("/api/memory?agent=" + encodeURIComponent(agentId)).then(function (got) {
+  getJson("/api/memory/agent?agent=" + encodeURIComponent(agentId)).then(function (got) {
     if (agentDrawer.memoryFor !== agentId) return;
-    var items = (got && (got.entries || got.items || got.memories)) || [];
+    var items = (got && (got.own || got.entries || got.items || got.memories)) || [];
     agentDrawer.memoryCount = Array.isArray(items) ? items.length : 0;
-    var first = Array.isArray(items) && items[0] ? (items[0].content || items[0].text || items[0].summary || "") : "";
+    var first = Array.isArray(items) && items[0] ? (items[0].text || items[0].content || items[0].summary || "") : "";
     agentDrawer.memorySnippet = String(first || "").slice(0, 120);
     agentDrawer.memoryLoading = false;
     if (member.id === agentId && !$("member").hidden && agentDrawer.tab === "identity") renderMember();
@@ -60,6 +64,24 @@ function loadAgentDrawerMemory(agentId) {
     if (agentDrawer.memoryFor !== agentId) return;
     agentDrawer.memoryCount = 0;
     agentDrawer.memoryLoading = false;
+  });
+}
+
+function loadAgentDrawerSoul(agentId) {
+  if (!agentId || (agentDrawer.soulFor === agentId && (agentDrawer.soulLoading || agentDrawer.soulText !== null))) return;
+  agentDrawer.soulFor = agentId;
+  agentDrawer.soulText = null;
+  agentDrawer.soulLoading = true;
+  getJson("/api/standing?agent=" + encodeURIComponent(agentId)).then(function (got) {
+    if (agentDrawer.soulFor !== agentId) return;
+    var files = (got && got.files) || {};
+    agentDrawer.soulText = typeof files["SOUL.md"] === "string" ? files["SOUL.md"].trim() : "";
+    agentDrawer.soulLoading = false;
+    if (member.id === agentId && !$("member").hidden && agentDrawer.tab === "identity") renderMember();
+  }, function () {
+    if (agentDrawer.soulFor !== agentId) return;
+    agentDrawer.soulText = "";
+    agentDrawer.soulLoading = false;
   });
 }
 
@@ -94,11 +116,15 @@ function renderAgentDrawerHeader(inner, agent, approvalsCount) {
 
 function renderAgentDrawerIdentity(inner, agent) {
   loadAgentDrawerMemory(agent.id);
+  loadAgentDrawerSoul(agent.id);
   var cards = el("div", "drawer-cards");
 
   var soul = el("div", "drawer-card");
   soul.appendChild(el("div", "drawer-card-head", t("ui.next.drawer.soul")));
-  soul.appendChild(el("div", "drawer-card-body", agent.description || agent.title || t("ui.next.drawer.soulEmpty")));
+  var soulBody = agentDrawer.soulText === null
+    ? (agent.description || agent.title || t("ui.next.auto.reading"))
+    : (agentDrawer.soulText || agent.description || agent.title || t("ui.next.drawer.soulEmpty"));
+  soul.appendChild(el("div", "drawer-card-body", soulBody));
   var soulActs = el("div", "acts"), editSoul = el("button", "act", t("ui.next.drawer.editConfig"));
   editSoul.addEventListener("click", function () { agentDrawer.tab = "config"; renderMember(); });
   soulActs.appendChild(editSoul);

@@ -387,9 +387,7 @@ button.fact { width: 100%; text-align: left; }
 }
 .teams button { font-size: 12px; color: var(--muted); }
 /* The plus sits at the right of the row under it (first-screen-ui.ts .side-add); the team picker leaves it that room (INV-2370). */
-.teams:not([hidden]) { padding-right: 38px; }
-.side-add:has(+ .teams:not([hidden])) { top: 0; margin: 0 4px; }
-.side-add:has(+ .teams:not([hidden])) button { width: 30px; height: 30px; border-radius: 8px; display: inline-flex; align-items: center; justify-content: center; }
+/* .teams:not([hidden]) and .side-add alignment live in next-controls-ui.ts */
 /* Making an agent (INV-2370): the three ways, then the templates, each row saying what it brings. */
 .ways { display: flex; flex-direction: column; gap: 10px; }
 .way { display: flex; flex-direction: column; gap: 3px; text-align: left; padding: 14px 16px; border: 1px solid var(--border-strong); border-radius: 12px; background: var(--surface); }

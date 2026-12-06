@@ -3,6 +3,7 @@
  * element the markup lacks, and that the few decisions it makes for itself are the ones docs/99 §4 lists.
  */
 import { UI_NEXT_STALL } from "../i18n/ui-next-stall.ts";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import vm from "node:vm";
@@ -1485,6 +1486,85 @@ test("Agent right drawer renders Activity, Approvals with count badge, Identity 
   inner.kids.length = 0;
   vm.runInContext("renderAgentDrawerActivity(inner, next.agents.ada)", ctx);
   assert.match(flatText(inner), /Draft memo/);
+});
+
+test("INV-2799: disabled/compact CSS rules, drawer /api/memory/agent + SOUL.md, root-only system fold, and single-layer Esc", async () => {
+  // 1. Controls CSS: :where() base input, explicit :disabled rule, no duplicate .teams:not([hidden]) in next-page-ui.ts
+  const controlsCss = readFileSync(new URL("./next-controls-ui.ts", import.meta.url), "utf8");
+  const pageCss = readFileSync(new URL("./next-page-ui.ts", import.meta.url), "utf8");
+  assert.match(controlsCss, /:where\(input:not\(\[type="checkbox"\]\)/, "base input rule uses :where() so compact controls win");
+  assert.match(controlsCss, /:disabled,\s*\ntextarea:disabled\s*\{/, "disabled inputs have explicit disabled styling");
+  assert.equal(pageCss.includes(".teams:not([hidden]) {"), false, "duplicate .teams:not([hidden]) rule removed from next-page-ui.ts");
+
+  // 2. Agent drawer fetches /api/memory/agent (reads `own`) and /api/standing (renders SOUL.md)
+  const urls: string[] = [];
+  const inner = fakeEl("div");
+  const memberPanel = { hidden: false };
+  const drawerCtx = vm.createContext({
+    el: fakeEl, t: (key: string) => key, tCount: (key: string, n: number) => `${key}:${n}`,
+    initial: (s: string) => s.slice(0, 1).toUpperCase(),
+    $: (id: string) => (id === "member" ? memberPanel : null),
+    next: { agents: { ada: { id: "ada", name: "Ada", title: "Lead", description: "Generic desc", boxId: "own", tools: [] } }, mine: [], rows: [] },
+    member: { id: "ada", creating: false, paused: {}, allTools: [], open: "" },
+    boxById: () => ({ id: "own", name: "Sandbox", yours: true }),
+    sandboxTitle: () => "Sandbox",
+    settingsPanes: () => ["mine", "memory", "doors", "skills"],
+    openSettingsPane: () => {},
+    closeMember: () => { memberPanel.hidden = true; },
+    getJson: (u: string) => {
+      urls.push(u);
+      if (u.startsWith("/api/memory/agent")) return Promise.resolve({ agent: "ada", own: [{ key: "k1", text: "Always verify totals", status: "active" }] });
+      if (u.startsWith("/api/standing")) return Promise.resolve({ agent: "ada", files: { "SOUL.md": "Speak plainly and check every number." } });
+      return Promise.resolve({});
+    },
+    renderMember: () => {
+      inner.kids.length = 0;
+      vm.runInContext("renderAgentDrawerIdentity(inner, next.agents.ada)", Object.assign(drawerCtx, { inner }));
+    },
+  });
+  vm.runInContext(NEXT_AGENT_DRAWER_JS, drawerCtx);
+  vm.runInContext("renderMember()", drawerCtx);
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.ok(urls.some(u => u === "/api/memory/agent?agent=ada"), "must fetch /api/memory/agent");
+  assert.ok(urls.some(u => u === "/api/standing?agent=ada"), "must fetch /api/standing for SOUL.md");
+  const flatText = (n: Fake): string => [n.text, ...n.kids.map(flatText)].filter(Boolean).join(" | ");
+  const out = flatText(inner);
+  assert.match(out, /ui\.next\.drawer\.memoryCount:1/);
+  assert.match(out, /Speak plainly and check every number\./);
+
+  // 3. Files system fold only applies at sandbox root, never inside user subdirectories named `memory`
+  const subBoxes = [{ id: "own", name: "Sandbox", connected: true }];
+  const mkNode = (tag: string, cls = "", text = "") => Object.assign(fakeEl(tag, cls, text), { classList: { add() {} } });
+  let subView = mkNode("main");
+  const filesCtx = vm.createContext({
+    next: { view: "files" },
+    chat: { box: "own" },
+    boxes: { list: subBoxes, loading: false },
+    boxById: (id: string) => subBoxes.find(b => b.id === id),
+    el: mkNode, t: (key: string) => key, bytes: (n: number) => String(n),
+    getJson: () => Promise.resolve({
+      root: "/work",
+      path: "/work/project",
+      entries: [
+        { name: "memory", type: "directory" },
+        { name: "README.md", type: "file", size: 20 },
+      ],
+    }),
+    render: () => { subView = mkNode("main"); vm.runInContext("renderFiles(subView)", Object.assign(filesCtx, { subView })); },
+  });
+  vm.runInContext(NEXT_FILE_ICONS_JS, filesCtx);
+  vm.runInContext(NEXT_FILES_JS, filesCtx);
+  vm.runInContext("render()", filesCtx);
+  await Promise.resolve();
+  const subList = subView.kids[0]!;
+  assert.equal(subList.kids.find(k => k.dataset.foldKey === "files-system"), undefined, "subdirectory `memory` must not be folded as system file");
+  assert.equal(subList.kids.filter(k => k.cls === "file").length, 2, "both memory/ and README.md stay in primary list");
+
+  // 4. Member Esc stops immediate propagation (never closes Settings underneath) and guards unsaved input edits
+  const memberSrc = readFileSync(new URL("./next-member-ui.ts", import.meta.url), "utf8");
+  assert.match(memberSrc, /stopImmediatePropagation/, "member Esc handler must stop propagation to lower layers");
+  assert.match(memberSrc, /hasDraft/, "member Esc handler must guard unsaved edits");
 });
 
 test("a member's checklist is their own sandbox and their agent; a viewer gets no list", () => {
