@@ -62,13 +62,14 @@ function world(options: { quiet: boolean; spent: boolean }) {
   return { woken, stop: () => { stop(); dispatch.stop(); } };
 }
 
-test("an urgent event wakes a phone inside its quiet hours and past its agent's daily allowance; an ordinary needs-you goes through quiet hours and is held once the allowance is spent", async () => {
-  for (const [options, ordinary] of [[{ quiet: true, spent: false }, "sent"], [{ quiet: false, spent: true }, "daily-allowance"], [{ quiet: true, spent: true }, "daily-allowance"], [{ quiet: false, spent: false }, "sent"]] as const) {
+test("an urgent event and an ordinary needs-you (approvals/questions) are never held back by the agent's daily unprompted-message allowance (INV-2795)", async () => {
+  for (const options of [{ quiet: true, spent: false }, { quiet: false, spent: true }, { quiet: true, spent: true }, { quiet: false, spent: false }] as const) {
     const phone = world(options);
-    assert.deepEqual(await phone.woken(), { urgent: true, ordinary }, JSON.stringify(options));
+    assert.deepEqual(await phone.woken(), { urgent: true, ordinary: "sent" }, JSON.stringify(options));
     phone.stop();
   }
-  // Work a person asked for, ending, is owed to them: the allowance is the agent's unprompted words, not what was asked for.
+  // Work a person asked for, ending, is owed to them; needs-you (approvals & questions) is never held by daily allowance.
   assert.equal(heldBack("completion", { level: "needs-you-and-completions" }, new Date(), true), undefined);
+  assert.equal(heldBack("needs-you", { level: "needs-you", quiet: quietNow() }, new Date(), true), undefined, "approvals and questions are never held by daily allowance");
   assert.equal(heldBack("urgent", { level: "needs-you", quiet: quietNow() }, new Date(), true), undefined, "nothing holds an urgent one back");
 });

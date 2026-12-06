@@ -39,14 +39,18 @@ export interface LedgerAccess {
 
 const ledgersOf = (call: Call): LedgerAccess => call.deps.ledgers ?? refuse("api-not-found");
 
+/** Conversation text, reply target, and run output require `chat:read` (and for service tokens, a view that allows text, INV-2795). */
+const canReadChatText = (call: Call): boolean =>
+  call.caller!.credential.scopes.includes("chat:read") && sightOf(call).text;
+
 /** One event as v1 says it: built from the page's own projection, never the record. */
 export function eventResource(call: Call, view: EventView) {
-  const sight = sightOf(call), agent = call.deps.world.agents().find(fact => fact.id === view.agentId);
-  const conversation = sight.text ? { conversationId: conversationIdOf(view.agentId, view.conversation) } : {};
+  const showText = canReadChatText(call), agent = call.deps.world.agents().find(fact => fact.id === view.agentId);
+  const conversation = showText ? { conversationId: conversationIdOf(view.agentId, view.conversation) } : {};
   return {
     id: view.id, at: apiTime(view.at), agentId: view.agentId, ...(agent !== undefined ? { agentName: agent.name } : {}),
-    source: { kind: view.source.kind, name: view.source.name }, urgency: view.urgency, ...(sight.text ? { words: view.words } : {}),
-    replyTo: view.replyTo.kind === "chat" ? { kind: "chat", chat: view.replyTo.chat } : { kind: "people" },
+    source: { kind: view.source.kind, name: view.source.name }, urgency: view.urgency, ...(showText ? { words: view.words } : {}),
+    replyTo: view.replyTo.kind === "chat" ? { kind: "chat", ...(showText ? { chat: view.replyTo.chat } : {}) } : { kind: "people" },
     disposition: view.disposition, open: view.open, ...conversation, ...(view.routine !== undefined ? { routineId: view.routine.slug, routineName: view.routine.name } : {}),
     steps: view.steps.map(step => ({
       how: step.how, at: apiTime(step.at), ...(step.detail !== undefined ? { detail: step.detail } : {}), ...(step.cause !== undefined ? { cause: step.cause } : {}),
@@ -90,17 +94,18 @@ export function inboxEventOf(call: Call, entryId: string) {
 
 const NO_TURN: ReadonlySet<string> = new Set(["skipped", "unchanged", "ended", "observed"]);
 
-function runResource(call: Call, run: ReadRun) {
-  const sight = sightOf(call);
+function runResource(call: Call, run: ReadRun, redact: (text: string) => string) {
+  const showText = canReadChatText(call);
   const ended = run.ms !== undefined && run.outcome !== "running" ? { endedAt: apiTime(new Date(Date.parse(run.at) + run.ms).toISOString()) } : {};
   // A window that started no model turn ran in no conversation.
   const turned = !NO_TURN.has(run.outcome);
-  const where = turned && run.agentId !== undefined && run.conversation !== undefined && sight.text ? { conversationId: conversationIdOf(run.agentId, run.conversation) } : {};
+  const where = turned && run.agentId !== undefined && run.conversation !== undefined && showText ? { conversationId: conversationIdOf(run.agentId, run.conversation) } : {};
+  const showReason = run.reason !== undefined && (run.outcome !== "unchanged" || showText);
   return {
-    startedAt: apiTime(run.at), ...ended, outcome: run.outcome, ...(run.reason !== undefined ? { reason: run.reason } : {}), ...(run.code !== undefined ? { code: run.code } : {}),
+    startedAt: apiTime(run.at), ...ended, outcome: run.outcome, ...(showReason ? { reason: redact(run.reason!) } : {}), ...(run.code !== undefined ? { code: run.code } : {}),
     ...(run.agentId !== undefined ? { agentId: run.agentId, agentName: run.agentName } : {}), ...where,
-    ...(run.said !== undefined && sight.text ? { output: run.said } : {}), ...(run.manual === true ? { manual: true } : {}), ...(run.retry !== undefined ? { retry: run.retry } : {}),
-    ...(run.check !== undefined ? { check: run.check } : {}), ...(run.checkSaid !== undefined ? { checkSaid: run.checkSaid } : {}), ...(run.tokens !== undefined ? { tokens: run.tokens } : {}),
+    ...(run.said !== undefined && showText ? { output: redact(run.said) } : {}), ...(run.manual === true ? { manual: true } : {}), ...(run.retry !== undefined ? { retry: run.retry } : {}),
+    ...(run.check !== undefined ? { check: run.check } : {}), ...(run.checkSaid !== undefined && showText ? { checkSaid: redact(run.checkSaid) } : {}), ...(run.tokens !== undefined ? { tokens: run.tokens } : {}),
   };
 }
 
@@ -194,7 +199,7 @@ export async function listRoutineRuns(call: Call) {
   // One removed since is known by its history: what of it the caller may read.
   if (known === undefined && read.runs.length === 0) return refuse("api-not-found");
   return {
-    routineId: known !== undefined ? routineId(known, own) : routineKeyIn(slug, asked, own), ...(known !== undefined ? { routineName: known.name } : {}), items: read.runs.map(run => runResource(call, run)),
+    routineId: known !== undefined ? routineId(known, own) : routineKeyIn(slug, asked, own), ...(known !== undefined ? { routineName: known.name } : {}), items: read.runs.map(run => runResource(call, run, text => ledgers.redact(text))),
     ...(read.stall !== null ? { stall: stallResource(read.stall) } : {}), ...(read.hold !== null ? { hold: { at: apiTime(read.hold.at), by: read.hold.by, code: read.hold.code, reason: read.hold.reason } } : {}),
     failures: read.failures, doneMeans: read.doneMeans,
   };
