@@ -1,15 +1,20 @@
 /**
  * `agentbox doctor`: what this installation's home holds against its limits, read only (INV-2769).
  *
- * `box-doctor` asks the sandbox what is wrong with it; this asks the host's own state. Today it has one
- * check — the kept files (docs/05 §2.7a): what they take, of how much, and whether that is near the
- * limit past which the copies sent longest ago are let go. It changes nothing: letting go is the
- * running server's, after each Tell that kept a file and at start.
+ * `box-doctor` asks the sandbox what is wrong with it; this asks the host's own state. The kept files
+ * (docs/05 §2.7a): what they take, of how much, and whether that is near the limit past which the
+ * copies sent longest ago are let go. The backups directory (docs/05 §2.0, INV-2772): what it holds
+ * and who wrote it, and which copies from before a format upgrade the next one lets go. It changes
+ * nothing: letting go is the running server's, after each Tell that kept a file and at start, and the
+ * next format upgrade's.
  *
- * Exit status: 0 when every check is fine, 1 when one is near or past its limit.
+ * Exit status: 0 when every check is fine, 1 when one is near or past its limit. The backups never
+ * set it: what is there is the person's to judge.
  */
 
-import { loadConfig } from "../config.ts";
+import { agentboxHome, loadConfig } from "../config.ts";
+import { backupRoot, KEEP_BACKUPS } from "./backup.ts";
+import { type BackupEntry, KEEP_FORMAT_BACKUPS, planBackups } from "./format-backups.ts";
 import { keptUsage } from "./kept-files.ts";
 import { limitBytesOf, limitState } from "./kept-limit.ts";
 import { tasksPath } from "./tasks.ts";
@@ -35,8 +40,26 @@ export function keptFilesReport(tasksFile: string, limitBytes: number): { lines:
   return { lines, attention: state.near || state.over };
 }
 
+const total = (entries: readonly BackupEntry[]): number => entries.reduce((sum, entry) => sum + entry.bytes, 0);
+const listed = (entries: readonly BackupEntry[]): string => `${entries.length} (${amount(total(entries))})`;
+
+/** The backups directory's lines: what it holds, by who wrote it, and what the format-backup rule would remove. Never affects the exit status. */
+export function backupsReport(home: string, root: string, keep: number): string[] {
+  const plan = planBackups({ home, root, keep });
+  const all = [...plan.kept, ...plan.remove, ...plan.snapshots, ...plan.other];
+  const lines = [
+    `backups: ${amount(total(all))} in ${root}`,
+    `  before a format upgrade: ${listed(plan.kept)} kept, the newest ${keep} and the latest upgrade's`,
+    `  agentbox backup snapshots: ${listed(plan.snapshots)}, the newest ${KEEP_BACKUPS} kept by agentbox backup`,
+    `  other (releases, by hand, other homes): ${listed(plan.other)}, never removed by LumenBox`,
+  ];
+  if (plan.remove.length > 0) lines.push(`  the next format upgrade removes ${listed(plan.remove)}: ${plan.remove.map(entry => entry.name).join(", ")}`);
+  return lines;
+}
+
 export function cmdDoctor(out: (line: string) => void): number {
   const kept = keptFilesReport(tasksPath(), limitBytesOf(loadConfig(line => out(line))));
   for (const line of kept.lines) out(line);
+  for (const line of backupsReport(agentboxHome(), backupRoot(), KEEP_FORMAT_BACKUPS)) out(line);
   return kept.attention ? 1 : 0;
 }
