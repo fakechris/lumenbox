@@ -1,0 +1,396 @@
+/**
+ * Web routes for Password & Secret Vault (Secure Store) and Permissions & Guardrails Ledger (INV-2778).
+ * Also hosts the legacy Admin `/api/vault*` endpoints moved out of server.ts to preserve file ceilings.
+ *
+ * Security invariants:
+ *   - Plaintext secret values are NEVER returned by any read path.
+ *   - Regular members (`driver`) only see and mutate credentials exclusively scoped to their own
+ *     principal / personal sandbox / own agents — never organisation-wide `*` or another member's secrets.
+ *   - Admin state mutations record an administration ledger act before taking effect.
+ */
+
+import type { Grant, SecretView, Vault } from "../host/vault.ts";
+import type { CustomConnectorRecord } from "../host/custom-connectors.ts";
+import type { SiteSessionRecord } from "../protocol/browser-session.ts";
+import type { BrowserRequest, BrowserResponse } from "../protocol/index.ts";
+import {
+  maskAccountIdentifier,
+  type ApprovalDefaultMode,
+  type PermissionsPrefsStore,
+} from "../host/permissions-store.ts";
+import { apiError } from "./api-error.ts";
+
+export interface StandingGrantSummary {
+  fingerprint: string;
+  agentId: string;
+  description: string;
+}
+
+export interface RoutinePermissionSummary {
+  agentId: string;
+  name: string;
+  triggerType: string;
+  enabled: boolean;
+}
+
+export interface SecurityCenterDeps {
+  vault: Vault;
+  neededBy(): Record<string, string[]>;
+  prefs: PermissionsPrefsStore;
+  connectors(opts: { admin: boolean; principalId?: string; visibleBoxIds: readonly string[] }): CustomConnectorRecord[];
+  browserSites(): string[];
+  browserSessions(): SiteSessionRecord[];
+  revokeBrowserSession(record: SiteSessionRecord): Promise<boolean>;
+  standingGrants(): StandingGrantSummary[];
+  revokeStanding(fingerprint: string): boolean;
+  routines(): RoutinePermissionSummary[] | Promise<RoutinePermissionSummary[]>;
+}
+
+export interface SecurityCenterContext {
+  route: string;
+  role: "admin" | "driver" | "viewer" | "none";
+  principalId?: string;
+  personalBoxId?: string;
+  visibleBoxIds: readonly string[];
+  ownAgentIds: readonly string[];
+  seesAgent(agentId: string): boolean;
+  body(): Promise<Record<string, unknown>>;
+  send(status: number, body: unknown): void;
+  refusedAdmin(): boolean;
+  adminActRefused(act: { act: string; subject: string; after?: string; to?: string }): boolean;
+  log(line: string): void;
+}
+
+const ACCOUNT_PREFIX = "account:";
+
+function ownedByCaller(secret: SecretView, ctx: SecurityCenterContext): boolean {
+  if (ctx.role === "admin") return true;
+  if (ctx.role !== "driver" || !secret.grants.length) return false;
+  const ownHolders = new Set<string>();
+  if (ctx.principalId) ownHolders.add(`principal:${ctx.principalId}`);
+  if (ctx.personalBoxId) ownHolders.add(`box:${ctx.personalBoxId}`);
+  for (const agentId of ctx.ownAgentIds) ownHolders.add(`agent:${agentId}`);
+  if (ownHolders.size === 0) return false;
+  return secret.grants.every(grant => grant.holder !== "*" && ownHolders.has(grant.holder));
+}
+
+function isOrgScoped(secret: SecretView): boolean {
+  return secret.grants.length === 0 || secret.grants.some(grant => grant.holder === "*");
+}
+
+function extractMaskedAccount(description: string): { maskedAccount: string; label: string } {
+  const parts = description.split(" · ").map(part => part.trim()).filter(Boolean);
+  let maskedAccount = "";
+  const rest: string[] = [];
+  for (const part of parts) {
+    if (part.startsWith(ACCOUNT_PREFIX)) {
+      maskedAccount = part.slice(ACCOUNT_PREFIX.length).trim();
+    } else if (!maskedAccount && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(part)) {
+      maskedAccount = maskAccountIdentifier(part);
+    } else {
+      rest.push(part);
+    }
+  }
+  return { maskedAccount, label: rest.join(" · ") };
+}
+
+function normalizeDomains(raw: unknown): string[] {
+  const list = Array.isArray(raw)
+    ? raw.filter((d): d is string => typeof d === "string")
+    : typeof raw === "string"
+      ? raw.split(/[\s,]+/)
+      : [];
+  const cleaned: string[] = [];
+  for (const item of list) {
+    const trimmed = item.trim().toLowerCase().replace(/^https?:\/\//, "").replace(/\/.*$/, "");
+    if (trimmed && !cleaned.includes(trimmed)) cleaned.push(trimmed);
+  }
+  return cleaned;
+}
+
+function toSecureItem(secret: SecretView, lastUsed: Record<string, { at: string } | undefined>, ctx: SecurityCenterContext) {
+  const kind: "website" | "api" = secret.domains && secret.domains.length > 0 ? "website" : "api";
+  const { maskedAccount, label } = extractMaskedAccount(secret.description || "");
+  return {
+    id: secret.id,
+    kind,
+    label: label || secret.id,
+    maskedAccount,
+    domains: secret.domains ?? [],
+    grants: secret.grants,
+    scope: isOrgScoped(secret) ? "organisation" : "personal",
+    lastUsed: lastUsed[secret.id]?.at ?? null,
+    canRemove: ownedByCaller(secret, ctx),
+  };
+}
+
+function deriveSecretId(kind: "website" | "api", rawId: string, domains: string[], label: string): string {
+  const base = rawId.trim() || (kind === "website" ? `site_${domains[0] ?? label}` : label);
+  const slug = base.replace(/[^a-zA-Z0-9_]+/g, "_").replace(/^_+|_+$/g, "");
+  return (kind === "api" ? slug.toUpperCase() : slug.toLowerCase()).slice(0, 64);
+}
+
+export async function securityCenterRoute(deps: SecurityCenterDeps, ctx: SecurityCenterContext): Promise<boolean> {
+  // ── Legacy Admin Vault routes (moved from server.ts) ─────────────────────────
+  if (ctx.route === "GET /api/vault") {
+    if (ctx.refusedAdmin()) return true;
+    ctx.send(200, { secrets: deps.vault.list(), lastUsed: deps.vault.lastUses(), neededBy: deps.neededBy() });
+    return true;
+  }
+
+  if (ctx.route === "POST /api/vault") {
+    if (ctx.refusedAdmin()) return true;
+    const body = await ctx.body();
+    const id = typeof body.id === "string" ? body.id.trim() : "";
+    if (id === "") {
+      ctx.send(400, apiError("secret-needs-id"));
+      return true;
+    }
+    const grants: Grant[] = Array.isArray(body.grants)
+      ? (body.grants as Record<string, unknown>[])
+          .filter(g => typeof g.holder === "string" && g.holder !== "")
+          .map(g => ({
+            holder: g.holder as string,
+            ...(typeof g.expiresAt === "string" && g.expiresAt !== "" ? { expiresAt: g.expiresAt } : {}),
+            ...(g.sandbox === true ? { sandbox: true as const } : {}),
+          }))
+      : [];
+    const after = grants.map(grant => `${grant.holder}${grant.sandbox ? " +sandbox" : ""}`).join(", ");
+    if (ctx.adminActRefused({ act: "vault.save", subject: id, after })) return true;
+    deps.vault.setSecret({
+      id,
+      ...(typeof body.description === "string" ? { description: body.description } : {}),
+      ...(typeof body.value === "string" && body.value !== "" ? { value: body.value } : {}),
+      grants,
+      ...(body.kind === "git" ? { kind: "git" as const } : body.kind === null ? { kind: null } : {}),
+      ...(Array.isArray(body.domains)
+        ? { domains: (body.domains as unknown[]).filter((d): d is string => typeof d === "string").map(d => d.trim()).filter(Boolean) }
+        : typeof body.domains === "string"
+          ? { domains: body.domains.split(",").map(d => d.trim()).filter(Boolean) }
+          : {}),
+    });
+    ctx.log(`vault: saved secret ${id}`);
+    ctx.send(200, { secrets: deps.vault.list() });
+    return true;
+  }
+
+  if (ctx.route === "POST /api/vault/remove") {
+    if (ctx.refusedAdmin()) return true;
+    const body = await ctx.body();
+    const id = String(body.id ?? "");
+    if (ctx.adminActRefused({ act: "vault.remove", subject: id })) return true;
+    deps.vault.removeSecret(id);
+    ctx.send(200, { secrets: deps.vault.list() });
+    return true;
+  }
+
+  // ── Scoped Secure Store & Permissions Ledger (INV-2778) ──────────────────────
+  if (!ctx.route.includes("/api/secure-store") && !ctx.route.includes("/api/permissions")) return false;
+  if (ctx.role === "none" || ctx.role === "viewer") {
+    ctx.send(403, apiError("security-denied"));
+    return true;
+  }
+  const admin = ctx.role === "admin";
+
+  if (ctx.route === "GET /api/secure-store") {
+    const lastUsed = deps.vault.lastUses();
+    const visible = deps.vault.list().filter(secret => ownedByCaller(secret, ctx));
+    const items = visible.map(secret => toSecureItem(secret, lastUsed, ctx));
+    ctx.send(200, {
+      websites: items.filter(item => item.kind === "website"),
+      apiKeys: items.filter(item => item.kind === "api"),
+      scope: admin ? "admin" : "personal",
+      personalBoxId: ctx.personalBoxId ?? "",
+    });
+    return true;
+  }
+
+  if (ctx.route === "POST /api/secure-store/save") {
+    const body = await ctx.body();
+    const kind: "website" | "api" = body.kind === "website" ? "website" : "api";
+    const domains = kind === "website" ? normalizeDomains(body.domains ?? body.site) : [];
+    const label = String(body.label ?? "").trim();
+    const account = String(body.account ?? "").trim();
+    const value = typeof body.value === "string" ? body.value.trim() : "";
+    const id = deriveSecretId(kind, String(body.id ?? ""), domains, label);
+
+    if (kind === "website" && domains.length === 0) {
+      ctx.send(400, apiError("security-site-required"));
+      return true;
+    }
+    if (!id) {
+      ctx.send(400, apiError("secret-needs-id"));
+      return true;
+    }
+
+    const existing = deps.vault.list().find(item => item.id === id);
+    if (existing && !ownedByCaller(existing, ctx)) {
+      ctx.send(403, apiError("security-secret-denied"));
+      return true;
+    }
+    if (!existing && !value) {
+      ctx.send(400, apiError("value-required"));
+      return true;
+    }
+
+    const scopeChoice = admin && body.scope === "organisation" ? "organisation" : "personal";
+    const sandboxFlag = body.sandbox === true ? ({ sandbox: true as const }) : {};
+    let grants: Grant[];
+    if (scopeChoice === "organisation") {
+      grants = [{ holder: "*", ...sandboxFlag }];
+    } else if (ctx.principalId) {
+      grants = [{ holder: `principal:${ctx.principalId}`, ...sandboxFlag }];
+    } else if (ctx.personalBoxId) {
+      grants = [{ holder: `box:${ctx.personalBoxId}`, ...sandboxFlag }];
+    } else {
+      grants = [{ holder: "*", ...sandboxFlag }];
+    }
+
+    const descParts: string[] = [];
+    if (account) descParts.push(`${ACCOUNT_PREFIX}${maskAccountIdentifier(account)}`);
+    if (label) descParts.push(label);
+    const description = descParts.join(" · ");
+
+    if (admin && ctx.adminActRefused({ act: "secure-store.save", subject: id, to: scopeChoice })) return true;
+    deps.vault.setSecret({
+      id,
+      description,
+      ...(value ? { value } : {}),
+      grants,
+      ...(kind === "website" ? { domains } : {}),
+    });
+    ctx.log(`secure-store: saved ${kind} credential ${id} (${scopeChoice})`);
+    const saved = deps.vault.list().find(item => item.id === id);
+    ctx.send(200, { ok: true, item: saved ? toSecureItem(saved, deps.vault.lastUses(), ctx) : null });
+    return true;
+  }
+
+  if (ctx.route === "POST /api/secure-store/remove") {
+    const body = await ctx.body();
+    const id = String(body.id ?? "").trim();
+    const existing = deps.vault.list().find(item => item.id === id);
+    if (!existing) {
+      ctx.send(404, apiError("security-secret-not-found"));
+      return true;
+    }
+    if (!ownedByCaller(existing, ctx)) {
+      ctx.send(403, apiError("security-secret-denied"));
+      return true;
+    }
+    if (admin && ctx.adminActRefused({ act: "secure-store.remove", subject: id })) return true;
+    deps.vault.removeSecret(id);
+    ctx.log(`secure-store: removed credential ${id}`);
+    ctx.send(200, { ok: true, removed: id });
+    return true;
+  }
+
+  if (ctx.route === "GET /api/permissions") {
+    const pref = deps.prefs.get(ctx.principalId);
+    const connectors = deps.connectors({ admin, principalId: ctx.principalId, visibleBoxIds: ctx.visibleBoxIds })
+      .map(item => ({
+        id: item.id,
+        name: item.name,
+        kind: item.kind,
+        scope: item.scope,
+        enabled: item.enabled,
+        toolCount: item.discoveredTools.length,
+      }));
+    const visibleBoxSet = new Set(ctx.visibleBoxIds);
+    const sessions = deps.browserSessions().filter(s => admin || visibleBoxSet.has(s.boxId));
+    const allowedSites = admin ? deps.browserSites() : [];
+    const websites = [
+      ...sessions.map(s => ({
+        kind: "session" as const,
+        domain: s.domain,
+        boxId: s.boxId,
+        cookieCount: s.cookieCount,
+        importedAt: s.importedAt,
+      })),
+      ...allowedSites
+        .filter(site => !sessions.some(s => s.domain === site))
+        .map(site => ({ kind: "allowlist" as const, domain: site, boxId: "", cookieCount: 0, importedAt: "" })),
+    ];
+    const local = deps.standingGrants().filter(grant => ctx.seesAgent(grant.agentId));
+    const routines = (await deps.routines()).filter(r => !r.agentId || ctx.seesAgent(r.agentId));
+    ctx.send(200, {
+      defaultMode: pref.defaultMode,
+      updatedAt: pref.updatedAt,
+      counts: {
+        connectors: connectors.length,
+        websites: websites.length,
+        local: local.length,
+        routines: routines.length,
+      },
+      items: { connectors, websites, local, routines },
+      browserSessionCount: sessions.length,
+    });
+    return true;
+  }
+
+  if (ctx.route === "POST /api/permissions/default") {
+    const body = await ctx.body();
+    const mode = body.defaultMode;
+    if (mode !== "important_only" && mode !== "always_ask") {
+      ctx.send(400, apiError("security-mode-invalid"));
+      return true;
+    }
+    const subject = ctx.principalId ?? "default";
+    if (admin && ctx.adminActRefused({ act: "permissions.default", subject, to: mode })) return true;
+    const saved = deps.prefs.setMode(ctx.principalId, mode as ApprovalDefaultMode);
+    ctx.log(`permissions: default mode set to ${saved.defaultMode} (${subject})`);
+    ctx.send(200, { ok: true, ...saved });
+    return true;
+  }
+
+  if (ctx.route === "POST /api/permissions/reset") {
+    const subject = ctx.principalId ?? "default";
+    if (admin && ctx.adminActRefused({ act: "permissions.reset", subject })) return true;
+    const saved = deps.prefs.reset(ctx.principalId);
+    const grants = deps.standingGrants().filter(grant => ctx.seesAgent(grant.agentId));
+    let revokedCount = 0;
+    for (const grant of grants) {
+      if (deps.revokeStanding(grant.fingerprint)) revokedCount++;
+    }
+    ctx.log(`permissions: reset defaults for ${subject} (revoked ${revokedCount} standing grant(s))`);
+    ctx.send(200, { ok: true, defaultMode: saved.defaultMode, revokedCount });
+    return true;
+  }
+
+  if (ctx.route === "POST /api/permissions/clear-browser") {
+    const visibleBoxSet = new Set(ctx.visibleBoxIds);
+    const targetSessions = deps.browserSessions().filter(s => {
+      if (admin) return true;
+      if (ctx.personalBoxId) return s.boxId === ctx.personalBoxId;
+      return visibleBoxSet.has(s.boxId);
+    });
+    const subject = ctx.personalBoxId ?? (admin ? "all" : "visible");
+    if (admin && ctx.adminActRefused({ act: "permissions.clear-browser", subject })) return true;
+    let clearedCount = 0;
+    for (const session of targetSessions) {
+      if (await deps.revokeBrowserSession(session)) clearedCount++;
+    }
+    ctx.log(`permissions: cleared ${clearedCount} sandbox browser session(s) (${subject})`);
+    ctx.send(200, { ok: true, clearedCount });
+    return true;
+  }
+
+  return false;
+}
+
+/** Helper to revoke one stored browser session (best-effort live box dispatch + store cleanup). */
+export async function revokeStoredBrowserSession(
+  record: SiteSessionRecord,
+  dispatch: (boxId: string | undefined, request: BrowserRequest) => Promise<{ boxId: string; result: BrowserResponse | undefined }>,
+  removeFromStore: (boxId: string, display: number, domain: string) => boolean
+): Promise<boolean> {
+  try {
+    await dispatch(record.boxId, {
+      op: "revoke_session",
+      display: record.display,
+      session: { domain: record.domain, origin: record.origin },
+    });
+  } catch {
+    // Box may be offline; still clear stored metadata so the user's ledger reflects the reset.
+  }
+  return removeFromStore(record.boxId, record.display, record.domain);
+}

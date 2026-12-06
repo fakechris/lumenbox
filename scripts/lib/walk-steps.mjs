@@ -2050,4 +2050,45 @@ export const STEPS = [
     ],
     needs: 0,
   },
+  {
+    // INV-2778: Password & Secret Vault (add masked website credential & remove) + Permissions Ledger (mode switch & reset).
+    name: "Secure Store & Permissions Ledger: save masked website login, remove it, and switch/reset approval policy",
+    act: async c => {
+      await c.open();
+      await c.page.evaluate(() => { vaultUi.data = null; openSettingsPane("vault"); });
+      await c.page.locator(".vault-banner").waitFor({ state: "visible", timeout: 10000 });
+      await c.page.locator(".settings-stage .act-primary").first().click();
+      await c.page.locator(".vault-form").waitFor({ state: "visible", timeout: 10000 });
+      const inputs = c.page.locator(".vault-form input");
+      await inputs.nth(0).fill("walk.example.com");
+      await inputs.nth(1).fill("alice@example.com");
+      await inputs.nth(2).fill("walk-secret-pass");
+      await c.page.locator(".vault-form .act-primary").click();
+      const card = c.page.locator(".vault-card", { hasText: "walk.example.com" }).first();
+      c.vaultCardVisible = await card.waitFor({ state: "visible", timeout: 10000 }).then(() => true, () => false);
+      c.vaultCardText = c.vaultCardVisible ? await card.innerText() : "";
+      if (c.vaultCardVisible) {
+        await card.locator(".act-danger").click();
+        c.vaultCardRemoved = await card.waitFor({ state: "hidden", timeout: 10000 }).then(() => true, () => false);
+      }
+      await c.page.evaluate(() => { permUi.data = null; openSettingsPane("supervision"); });
+      await c.page.locator('[data-perm-mode="always_ask"]').waitFor({ state: "visible", timeout: 10000 });
+      await c.page.locator('[data-perm-mode="always_ask"]').click();
+      c.permModeSwitched = await until(c.page, async () =>
+        (await c.page.locator('[data-perm-mode="always_ask"]').getAttribute("aria-pressed")) === "true", 5000, 50);
+      c.permDrillCount = await c.page.locator("[data-perm-drill]").count();
+      await c.page.locator(".perm-reset-bar .act-danger").click();
+      c.permResetBack = await until(c.page, async () =>
+        (await c.page.locator('[data-perm-mode="important_only"]').getAttribute("aria-pressed")) === "true", 5000, 50);
+      await c.open();
+    },
+    expect: async c => [
+      ...want(c.vaultCardVisible, "saved website credential did not appear in Secure Store"),
+      ...want(inc(c.vaultCardText, "a***@e***.com") && !inc(c.vaultCardText, "walk-secret-pass"), `vault card did not mask account or leaked plaintext: ${JSON.stringify(c.vaultCardText)}`),
+      ...want(c.vaultCardRemoved, "removing website credential did not remove card from Secure Store"),
+      ...want(c.permModeSwitched && c.permResetBack, `permissions default mode switch/reset failed: ${JSON.stringify([c.permModeSwitched, c.permResetBack])}`),
+      ...want(c.permDrillCount === 4, `expected 4 countable permission drill-downs, got ${c.permDrillCount}`),
+    ],
+    needs: 0,
+  },
 ];

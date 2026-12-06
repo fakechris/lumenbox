@@ -45,7 +45,6 @@ function renderSettingsPaneContent(stage, key, admin) {
   if (!admin) {
     if (key === "doors" && typeof renderMemberDoorsSummary === "function") { renderMemberDoorsSummary(stage); return; }
     if (key === "boxes" && typeof renderMemberBoxesSummary === "function") { renderMemberBoxesSummary(stage); return; }
-    if (key === "supervision" && typeof renderMemberPermissionsSummary === "function") { renderMemberPermissionsSummary(stage); return; }
   }
   if (NATIVE_PANES[key]) NATIVE_PANES[key](stage);
 }
