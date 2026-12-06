@@ -314,6 +314,8 @@ function bubble(entry, bare) {
     var card = el("a", "file", file.name);
     card.href = file.deliverable ? "/api/tasks/deliverable?task=" + encodeURIComponent(file.deliverable.task) + "&id=" + encodeURIComponent(file.deliverable.id) : "/api/file?download=1&path=" + encodeURIComponent(file.path || "");
     node.appendChild(card);
+    // Its copy as sent let go for space or removed (INV-2769): said under it, since the link now opens the sandbox's file.
+    if (!file.deliverable && (file.copyGone === "space-limit" || file.copyGone === "removed")) node.appendChild(el("div", "why", t("ui.next.chat.copyGone." + file.copyGone)));
   });
   if (entry.role === "assistant" && entry.decisions && entry.decisions.length && typeof renderDecisionCheckpoints === "function") {
     renderDecisionCheckpoints(node, entry.decisions);

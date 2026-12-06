@@ -6,7 +6,8 @@
  * and there was no way to say what held it. Two answers, admin only:
  *
  * - GET  /api/diagnostics/resources — the process's memory and event-loop delay, each agent's turns,
- *   queue and watched jobs, the page's open event streams, and the box's cgroup memory and CPU.
+ *   queue and watched jobs, the page's open event streams, the box's cgroup memory and CPU, and what
+ *   the kept files take of their limit (INV-2769).
  * - POST /api/diagnostics/heap-snapshot — a V8 heap snapshot written under the home directory, for
  *   Chrome DevTools → Memory → Load. It holds whatever the process holds, conversations included,
  *   so it is written only when asked and the answer says where it is and how to remove it.
@@ -29,6 +30,8 @@ export interface DiagnosticsDeps {
   watchedJobs: (agentId: string) => number;
   eventSubscribers: () => number;
   box: () => { exec(command: string, options: { timeoutMs?: number; actor?: string }): Promise<{ stdout: string; exit_code: number }> } | undefined;
+  /** What the kept files take of their limit (host/kept-limit.ts, INV-2769); undefined with no board. */
+  keptFiles?: () => Record<string, unknown> | undefined;
   /** Where snapshots go: `<home>/diagnostics`. */
   home: string;
   now?: () => Date;
@@ -83,6 +86,11 @@ export async function boxResources(box: DiagnosticsDeps["box"]): Promise<BoxReso
   }
 }
 
+function keptFilesOf(deps: DiagnosticsDeps): { keptFiles?: Record<string, unknown> } {
+  const kept = deps.keptFiles?.();
+  return kept === undefined ? {} : { keptFiles: kept };
+}
+
 export async function resources(deps: DiagnosticsDeps): Promise<Record<string, unknown>> {
   const memory = process.memoryUsage();
   return {
@@ -93,6 +101,7 @@ export async function resources(deps: DiagnosticsDeps): Promise<Record<string, u
     eventSubscribers: deps.eventSubscribers(),
     agents: deps.agents().map(agent => ({ id: agent.id, name: agent.name, activeTurns: deps.activeTurns(agent.id), queued: deps.queued(agent.id), watchedJobs: deps.watchedJobs(agent.id) })),
     box: await boxResources(deps.box),
+    ...keptFilesOf(deps),
   };
 }
 

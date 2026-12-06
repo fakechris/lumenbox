@@ -948,6 +948,30 @@ export const STEPS = [
     reload: "after the file",
   },
   {
+    // INV-2769: a file the agent sent, its copy kept as sent; once the store's limit lets the copy go, the thread says so under the file.
+    name: "a file told with words is a card; once its kept copy is let go for space, the page says why under it",
+    when: c => c.meta.keptLimit,
+    act: async c => {
+      await c.send(c.w.sendCopy); await c.idle();
+      c.cardBefore = await c.page.locator(".thread a.file", { hasText: "draft.txt" }).count();
+      // What the Tell answered, to say on a failure: the thread shows only what it delivered.
+      const got = JSON.stringify(await c.get(`/api/transcript?agent=${encodeURIComponent(c.meta.agent)}&conversation=main`));
+      c.tellResult = [...got.matchAll(/"name":"Tell"[\s\S]*?"result":"((?:[^"\\]|\\.)*)"/g)].map(match => match[1]).pop();
+      const letGo = await fetch(`${c.meta.model}/walk/kept-limit-zero`, { method: "POST" });
+      if (!letGo.ok) throw new Error(`/walk/kept-limit-zero: ${letGo.status} ${(await letGo.text()).slice(0, 200)}`);
+      c.released = (await letGo.json()).released;
+      await c.page.reload(); await c.idle();
+      await until(c.page, async () => (await c.page.locator(".thread a.file", { hasText: "draft.txt" }).count()) > 0, 10000);
+    },
+    expect: async (c, seen) => [
+      ...want(c.cardBefore > 0, `the told file has no card under the agent's words (the Tell answered: ${JSON.stringify(c.tellResult)})`),
+      ...want(c.released >= 1, `nothing was let go by a zero limit: ${c.released}`),
+      ...want(inc(seen.visible, c.s.sentCopy), `the told words "${c.s.sentCopy}" are not in the thread`),
+      ...want(inc(seen.visible, c.t("ui.next.chat.copyGone.space-limit")), "the page does not say the file's copy was let go for space"),
+    ],
+    needs: 0,
+  },
+  {
     // INV-2496, INV-2591: the agent asks for the same setting name again in a new generation.
     name: "one card asks for an address and a key: a same-name re-ask is a fresh editable generation, and the key is nowhere on the page",
     when: c => c.meta.ask,

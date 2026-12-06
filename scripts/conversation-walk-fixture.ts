@@ -186,6 +186,17 @@ const model = createServer((req, res) => {
       } catch (error) { res.writeHead(500); res.end(String(error)); }
       return;
     }
+    // Every sent copy let go as the store's limit would (INV-2769): what a full store looks like, on the server's own path.
+    if (req.url === "/walk/kept-limit-zero") {
+      void (async () => {
+        try {
+          const { keepUnderLimit } = await from("src/host/kept-limit.ts");
+          const kept = keepUnderLimit(join(process.env.AGENTBOX_HOME!, "tasks.jsonl"), 0);
+          res.writeHead(200, { "content-type": "application/json" }); res.end(JSON.stringify(kept));
+        } catch (error) { res.writeHead(500); res.end(String(error)); }
+      })();
+      return;
+    }
     if (req.url === "/walk/restore-personal") {
       try {
         const path = principalsPath(); writeFileSync(path, personalRosterFile, { mode: 0o600 });
@@ -272,5 +283,6 @@ const stop = await startWebServer({
 personalRosterFile = readFileSync(principalsPath(), "utf8");
 const attach = existsSync(join(root, "src/web/next-attach-ui.ts")); // a file can be given in the conversation (INV-2492)
 const ask = existsSync(join(root, "src/web/next-ask-ui.ts")); // one card for secrets and settings (INV-2496)
-process.stdout.write(JSON.stringify({ base, agent: ada.id, model: modelUrl, folder, lab, attach, ask, hostWork, events, closing }) + "\n");
+const keptLimit = existsSync(join(root, "src/host/kept-limit.ts")); // the kept files' limit (INV-2769)
+process.stdout.write(JSON.stringify({ base, agent: ada.id, model: modelUrl, folder, lab, attach, ask, keptLimit, hostWork, events, closing }) + "\n");
 process.on("SIGTERM", () => { stop(); model.close(); process.exit(); });

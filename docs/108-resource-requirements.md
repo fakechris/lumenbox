@@ -117,7 +117,7 @@ here, per person, and what bounds it today:
 |---|---|---|---|---|
 | Conversations: `agents/<id>/` transcripts (docs/05 §2.2), images stripped | none — kept for good, by design | 0.5 MiB | 3 MiB | 15 MiB |
 | Long tool results and fetched pages: `results/`, `fetched/` (docs/05 §2.7) | 90 days (`AGENTBOX_FETCHED_RETENTION_DAYS`) | 1 MiB | 10 MiB | 80 MiB |
-| Copies of what tasks delivered and conversations were sent: `deliverables/` (docs/05 §2.7a) | one copy per digest; removed with an agent deleted with its records or by `Forget`, otherwise kept | 2 MiB | 15 MiB | 100 MiB |
+| Copies of what tasks delivered and conversations were sent: `deliverables/` (docs/05 §2.7a) | `keptFilesLimitMB` (2 GB): past it the oldest sent copies go; one copy per digest; removed with an agent deleted with its records or by `Forget` | 2 MiB | 15 MiB | 100 MiB |
 | Ledgers that are records: `turns.jsonl`, `policy.jsonl`, `ingress.jsonl` and their monthly archives, `messages.jsonl`, `vault-audit.jsonl`, the audit ledgers (docs/05 §2.3a, §2.4.1) | none — archived, never dropped | 0.5 MiB | 3 MiB | 15 MiB |
 | **Per person per month** | | **~5 MiB** | **~30 MiB** | **~210 MiB** |
 
@@ -135,7 +135,7 @@ records), `activity.jsonl` — plus `config.json`, the roster, skills and templa
 `fetched/` age out (90 days), so their row stops growing after three months; every other row grows
 with use for as long as the organisation runs. Lowering `AGENTBOX_FETCHED_RETENTION_DAYS` shrinks
 only that row. Transcripts and record ledgers are kept on purpose (docs/05 §7); deliverables leave only with
-what owns them (docs/05 §2.7a). So size the volume for the time you mean to run before you next look at it:
+what owns them, and sent copies also past `keptFilesLimitMB` (docs/05 §2.7a) — set it with the volume. So size the volume for the time you mean to run before you next look at it:
 
 | People | Light, 1 year | Moderate, 1 year | Heavy, 1 year |
 |---|---|---|---|

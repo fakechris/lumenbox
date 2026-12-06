@@ -1116,6 +1116,29 @@ earlier messages are still read — so their files are still offered. A conversa
 `listConversations` does not name (a worker's, a review's) leaves its sent copies behind when its
 agent is deleted.
 
+**The limit** (`src/host/kept-limit.ts`). The store may take `keptFilesLimitMB` (config.json; 2048 by
+default, §2.5). The running server applies it at start and after each `Tell` that kept a file: past it,
+the copies only conversations hold are let go, the one kept longest ago first (the shared inode's
+mtime — sent again, a file is today's), until the store fits. A copy a task's entry links to is never
+let go here, open task or closed: what a task delivered is the record of what was handed over and
+leaves only with its owner. When the tasks' own deliverables are past the limit, nothing more goes and
+the log, Settings and `agentbox doctor` say to raise the limit. A blob no entry links to (a crash between
+the blob and its link) is removed at each pass. Each entry let go is a line in
+`deliverables/released.jsonl` — `{ at, key, sha256, bytes, why: "space-limit" }`, append-only, never
+compacted — so a reader can tell "let go for space" from "removed": `/api/v1` lists such a file with
+`unavailable: true` and `unavailableReason` (docs/106), and the page says it under the file, whose link
+then opens the sandbox's file as it is now.
+
+Why 2 GB: 80 files at the 25 MB a Tell may carry, and at docs/108's heavy rate of delivered files
+(100 MiB a person a month) about twenty months of one person's; the measured store below is
+three-thousandths of a percent of it, so no installation running today loses a copy to it. An
+organisation sizes it with the volume (docs/108).
+
+**Seeing it.** Settings → Sandboxes → "What the host process is using" (admin) shows used / limit and
+says when it is past nine tenths (`GET /api/diagnostics/resources`, `keptFiles`). `agentbox doctor`
+prints the same — the bytes, the copies, how many tasks and conversations, what tasks hold, what only
+sent copies hold, what sharing saves — reads only, and exits 1 at nine tenths or past.
+
 What the store held on the operator's own installation on 2026-12-05 (read-only, before format 3):
 61,667 bytes in 7 files under 5 task keys (largest 12,899 bytes), no sent key yet, no digest under two
 keys. A long-running remote installation was not reachable to measure.

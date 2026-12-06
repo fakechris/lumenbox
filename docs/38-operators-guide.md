@@ -2,7 +2,7 @@
      title: The operator's guide (what the README used to be)
      family: guide
      status: current
-     updated: 2026-11-30
+     updated: 2026-12-05
 -->
 # 38 — The operator's guide (what the README used to be)
 
@@ -495,6 +495,8 @@ chat [agent] [message]    Talk to an agent; omit the message for a REPL
                           --provider <name>   anthropic | minimax | custom
                           --model <id>        override the model
 where                     Print state directories
+doctor                    What the home holds against its limits (the kept files);
+                          exit 1 when near or past one
 ```
 
 ### Settings
@@ -515,6 +517,7 @@ re-exporting a variable in every shell to hold a preference is the wrong shape f
 | --- | --- | --- |
 | `activityLimit` | 400 | How many recent events the web UI keeps, so a page opened later still shows what the agents did. Not a record of the run — the transcripts on disk are that — so it is bounded, and older events are dropped first. |
 | `tellGapMinutes` | 2 | The least time between two things a member tells you in the middle of one turn (it may tell you at most three). `0` lifts the wait and keeps the limit of three. |
+| `keptFilesLimitMB` | 2048 | How much the kept files may take: what tasks delivered and the copy of every file an agent sent in a conversation (docs/05 §2.7a). Past it the copies only conversations hold go, sent longest ago first; what a task delivered is never let go. Settings → Sandboxes → What the host process is using, and `agentbox doctor`, show how much is used. |
 | `quiet` | `{ "minutes": 3, "capMinutes": 30 }` | When a message nobody asked for may go into a conversation: it waits until no person has written there for `minutes` (`0` turns the waiting off) and at most `capMinutes`, then goes anyway. `urgent` lists kinds of notice that never wait, by the leading words of what they are about (`["rescued"]`). See docs/101. |
 
 The events themselves are in `~/.agentbox/activity.jsonl`, one per line with the time

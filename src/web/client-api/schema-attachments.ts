@@ -4,7 +4,7 @@
  */
 
 import type { Operation } from "./schema.ts";
-import { flag, object, text, time } from "./schema-types.ts";
+import { flag, known, object, text, time } from "./schema-types.ts";
 
 const attachmentParam = { name: "id", description: "The attachment's id (`Message.attachments[].id`).", schema: { type: "string" as const, maxLength: 1200 } };
 
@@ -15,14 +15,18 @@ export const ATTACHMENT_SCHEMAS = {
   ].join(" "), {
     id: text("What `GET /attachments/{id}` names. Opaque."),
     name: text("Its file name: the same as `files` at this place."),
-    sizeBytes: { type: "integer", format: "int64", description: "Its size, as sent. Absent when `unavailable`." },
+    sizeBytes: { type: "integer", format: "int64", description: "Its size, as sent. Absent when no copy was kept (`unavailableReason` `not-kept`)." },
     mimeType: text("Its type, by its name, as `Deliverable.mimeType` says it: `application/octet-stream` unless a client may show it."),
     deliverableId: text("When the file is a deliverable of the work the agent was on: what `GET /deliverables/{id}` names."),
     unavailable: flag([
-      "No copy was kept when it was sent (it was sent before this server kept them, or keeping one failed — the file was sent all the same): there are",
-      "no bytes to open, and `GET /attachments/{id}` answers",
-      "`attachment-missing`. A client shows the name; with `deliverableId` it may open the deliverable instead.",
+      "There is no copy as it was sent to open: `GET /attachments/{id}` answers `attachment-missing`, and `unavailableReason` says why.",
+      "A client shows the name; with `deliverableId` it may open the deliverable instead.",
     ].join(" ")),
+    unavailableReason: known([
+      "Why `unavailable`, when it is: `not-kept` — none was kept when it was sent (sent before this server kept them, or keeping one failed);",
+      "`space-limit` — let go to keep",
+      "this installation's kept files under their limit, the copies sent longest ago first; `removed` — removed since (a Forget, or lost).",
+    ].join(" "), ["not-kept", "space-limit", "removed"]),
   }, ["id", "name"]),
   Attachment: object([
     "A file sent in a conversation and a link to its bytes, as they were sent. The link needs no credential, works for five minutes, for this one file,",

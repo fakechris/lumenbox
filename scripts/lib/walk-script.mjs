@@ -21,7 +21,7 @@ export const WORDS = {
     busy: "再生成一次季度报告", queued1: "六月的也对一下发票", queued2: "再看看六月的退款",
     sendNowBusy: "读一下年度报告", sendNowFirst: "先看五月的收据", sendNowSecond: "再核对五月的退款",
     streamed: "查一下登录为什么失败", midway: "我记得我是管理员啊",
-    later: "催一下合同盖章", two: "建两个", local: "在本机的文件夹里跑一下 npm test", attach: "看看这个文件",
+    later: "催一下合同盖章", two: "建两个", local: "在本机的文件夹里跑一下 npm test", attach: "看看这个文件", sendCopy: "把草稿作为文件发给我",
     workerStart: "启动并行子任务检查文件", workerFollowup: "补充一条无关说明", workerPair: "把这个文件分给两个后台子任务核对",
     setup: "把 aimdr 配好", setupAgain: "把 aimdr 配好，再试一次", slowRead: "用一句话说说进度",
     multiStep: "按最新方法论正常重做一次",
@@ -39,7 +39,7 @@ export const WORDS = {
     busy: "Generate the quarterly report again", queued1: "And June's invoices", queued2: "June's refunds too",
     sendNowBusy: "Read the annual report", sendNowFirst: "Check May's receipts first", sendNowSecond: "Then check May's refunds",
     streamed: "Find out why sign-in fails", midway: "I am an admin, I think",
-    later: "Chase the contract stamp", two: "Create two", local: "Run npm test in my folder on this computer", attach: "Have a look at this file",
+    later: "Chase the contract stamp", two: "Create two", local: "Run npm test in my folder on this computer", attach: "Have a look at this file", sendCopy: "Send me the draft as a file",
     workerStart: "Start a background worker to check the file", workerFollowup: "One unrelated follow-up", workerPair: "Split checking this file between two background runs",
     setup: "Set up aimdr", setupAgain: "Set up aimdr again", slowRead: "Give me the progress in one line",
     multiStep: "Redo the analysis normally from scratch",
@@ -59,7 +59,7 @@ export const SAYS = {
     queuedDone: "六月的也看了：数字对得上。", laterNote: "请你做：去法务那里给合同盖章\n为什么是你：章在你那里。", laterWait: "等你盖章。",
     twoWait: "两个都等你点。", localWait: "等你同意在本机运行。", ok: "好的。", closed: "按你说的做完了。",
     workerStarted: "文件检查任务已开始。", workerFollowupDone: "收到，这条补充我也记下了。", workerDone: "文件内容已读取。",
-    fileRead: "读到了，里面写着 WALK-42。", fileMissing: "文件里没有我要找的内容。",
+    fileRead: "读到了，里面写着 WALK-42。", sentCopy: "草稿在这里。", fileMissing: "文件里没有我要找的内容。",
     streamA: "三次全中，不是偶发。我把这轮的日志挖出来。", streamB: "三次都失败。我换个方向查：看用的是哪个 client ID。", midwayDone: "是管理员也一样：卡在组织授权上。",
     setupWait: "在卡片上填一下地址和密钥，我就接着配。", setupDone: "aimdr 配好了，密钥没出现在输出里。", setupLeak: "密钥出现在了输出里。", slowDone: "进度一句话：都在按计划走。",
     urlFor: "平台地址", keyFor: "copilot 接口的密钥", keyStep: "在控制台里新建一个密钥，复制到卡片上",
@@ -78,7 +78,7 @@ export const SAYS = {
     laterNote: "Please do: Take the contract to legal for the stamp\nWhy you: You hold the stamp.", laterWait: "Waiting on the stamp.",
     twoWait: "Both wait for your press.", localWait: "Waiting for your yes to run it on this computer.", ok: "OK.", closed: "Done as you said.",
     workerStarted: "The file-check worker is underway.", workerFollowupDone: "Got it; I have noted that follow-up too.", workerDone: "The file has been read.",
-    fileRead: "Read it: it says WALK-42.", fileMissing: "The file did not say what I expected.",
+    fileRead: "Read it: it says WALK-42.", sentCopy: "Here is the draft.", fileMissing: "The file did not say what I expected.",
     streamA: "Three out of three: not a fluke. Digging out this round's log.", streamB: "All three failed. Trying another way: which client ID it uses.", midwayDone: "Admin or not: it stops at the organisation's grant.",
     setupWait: "Fill in the address and the key on the card and I'll carry on.", setupDone: "aimdr is set up; the key never showed in the output.", setupLeak: "The key showed in the output.", slowDone: "Progress in one line: all on plan.",
     urlFor: "the platform address", keyFor: "the copilot API key", keyStep: "Create a key in the console and paste it on the card",
@@ -95,6 +95,7 @@ export const FILE = { name: "walk-notes.txt", text: "WALK-42" };
 
 /** The release notes the agent writes and delivers twice, a draft and its revision (INV-2740): one file with two versions on its panel. */
 export const NOTES = "/home/box/work/notes.md";
+export const DRAFT = "/home/box/work/draft.txt";
 
 let ids = 0;
 /** A tool call, tagged in its id so the next request can tell which steps of the plan were already taken. */
@@ -218,6 +219,11 @@ export function reply(lang, said, turn) {
   if (notice) return plan([close(notice)], s.ok);
   if (has(w.deliver)) {
     return plan([onTask(w.deliver), update(w.deliver, { status: "doing", sign_off: true }), ...notes(s.notesV1, s.notesDraft), submit(s.notesV1)], s.delivered);
+  }
+  // A file told with words, its copy kept as sent (INV-2735); the walk then lets the copy go for space (INV-2769).
+  if (has(w.sendCopy)) {
+    return plan([["draft-write", () => call("write_file", { path: DRAFT, content: "Draft, as sent.\n", overwrite: true }, "draft-write")],
+      ["draft-tell", () => call("Tell", { text: s.sentCopy, files: [DRAFT] }, "draft-tell")]], s.ok);
   }
   if (has(w.later)) return plan([onTask(w.later), update(w.later, { status: "blocked", note: s.laterNote })], s.laterWait);
   if (has(w.local)) return plan([["run", () => call("local_run", { command: "npm test", why: lang === "zh" ? "看看文件夹里有什么" : "See what is in the folder" }, "run")]], s.localWait);

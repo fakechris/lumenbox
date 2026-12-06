@@ -100,12 +100,13 @@ export function attachmentOfId(id: string): { conversationId: string; sha256: st
 }
 
 type SentFile = NonNullable<Extract<DisplayEntry, { kind: "text" }>["files"]>[number];
-/** What `Message.attachments` says of one file: `unavailable` when no copy was kept as it was sent (sent before one was, or writing it failed). */
+/** What `Message.attachments` says of one file: `unavailable`, and why, when there is no copy as it was sent — none was kept (sent before one was, or writing it failed), or it was let go or removed since (INV-2769). */
 function attachmentOf(conversationId: string, file: SentFile) {
+  const why = file.sha256 === undefined ? "not-kept" : file.copyGone;
   return {
     id: attachmentIdOf(conversationId, file.sha256 ?? "", file.name), name: file.name, mimeType: inlineTypeOf(file.name) ?? "application/octet-stream",
     ...(file.size !== undefined ? { sizeBytes: file.size } : {}), ...(file.deliverable !== undefined ? { deliverableId: deliverableIdOf(file.deliverable.task, file.deliverable.id) } : {}),
-    ...(file.sha256 === undefined ? { unavailable: true } : {}),
+    ...(why !== undefined ? { unavailable: true, unavailableReason: why } : {}),
   };
 }
 

@@ -49,7 +49,11 @@ export const ERRORS = {
   "upload-unknown": { status: 400, meaning: "An `attachmentIds` entry is not an upload this person made to this conversation in the last 24 hours." },
   "link-expired": { status: 410, meaning: "This download link's five minutes are over, or its credential or its person's access ended: ask `GET /deliverables/{id}` or `GET /attachments/{id}` for a new one." },
   "deliverable-missing": { status: 409, meaning: "The deliverable is on the record but its kept copy is missing or does not match its digest." },
-  "attachment-missing": { status: 404, meaning: "The file was sent, but no copy of it as sent is kept here: none was kept when it was sent, or the copy is lost or does not match its digest." },
+  "attachment-missing": {
+    status: 404,
+    meaning: "The file was sent, but no copy of it as sent is kept here: none was kept when it was sent, it was let go to keep the installation's kept files " +
+      "under their limit, or it was removed, is lost or does not match its digest.",
+  },
   "desktop-control-refused": { status: 403, meaning: "Driving a desktop is not offered through v1: a ticket is `view` only." },
   "desktop-clipboard-refused": { status: 403, meaning: "Using a desktop clipboard takes a driver or an Admin." },
   "desktop-clipboard-failed": { status: 502, meaning: "The sandbox could not complete the desktop clipboard operation." },

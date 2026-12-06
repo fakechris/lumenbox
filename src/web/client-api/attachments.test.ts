@@ -101,7 +101,7 @@ async function serve(t: TestContext, world: Awaited<ReturnType<typeof sent>>) {
   return { base: () => base, operator, mint, call, read, refusal };
 }
 
-type Attachment = { id: string; name: string; sizeBytes?: number; mimeType?: string; deliverableId?: string; unavailable?: true };
+type Attachment = { id: string; name: string; sizeBytes?: number; mimeType?: string; deliverableId?: string; unavailable?: true; unavailableReason?: string };
 type Record_ = { id: string; conversationId: string; name: string; mimeType: string; sizeBytes: number; sha256: string; url: string; urlExpiresAt: string };
 
 test("a message's files each open by an id, to the bytes as they were sent, whatever the sandbox does to them afterwards; a lost copy is said", async t => {
@@ -152,6 +152,9 @@ test("a message's files each open by an id, to the bytes as they were sent, what
   rmSync(join(deliverablesDir(world.tasksFile), sentFilesKey(world.writer.id, "main"), digest(NOTES)));
   assert.deepEqual(await api.refusal(await api.call("getAttachment", dee, notes!.id)), [404, "attachment-missing"]);
   assert.deepEqual(await api.refusal(await fetch(`${api.base()}${notesRecord.url}`)), [404, "attachment-missing"]);
+  // And the message says so, with why (INV-2769): removed, not let go for space.
+  const after = (await api.read<{ items: { attachments?: Attachment[] }[] }>("listMessages", dee, main)).items.flatMap(item => item.attachments ?? []);
+  assert.deepEqual(after.map(file => [file.name, file.unavailable, file.unavailableReason]), [["plan.md", undefined, undefined], ["notes.txt", true, "removed"]]);
 });
 
 test("a copy that cannot be kept never holds a Tell back: it goes, the phone is told the file is unavailable, the agent and the log say why", async t => {
