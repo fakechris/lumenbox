@@ -179,13 +179,14 @@ test("a routine is paused, turned on and switched in the box it lives in, never 
     assert.equal((await v1("daily-report@box-b", false, bobToken)).status, 404);
     assert.equal((await v1Runs("b-only@box-b", bobToken)).status, 404);
     assert.equal((await v1Runs("b-only", bobToken)).status, 404, "nor by its bare slug, though its run names no agent he may not read");
-    // The page's run list the same: B's runs are Ada's to read. Bob naming B is refused at the door; unsaid, the one routine
-    // of the slug is B's, and that is no routine of his either.
+    // The page's run list the same: B's runs are Ada's to read. Bob naming B is refused at the door; unsaid, B's routine is
+    // none of his, and he is answered as for a slug no box has — nothing tells him it exists.
     const pageRuns = async (query: string, who: string) => { const answer = await fetch(`${base}/api/schedules/runs?${query}`, { headers: as(who) }); return { status: answer.status, body: await answer.json() as { runs?: unknown[]; code?: string } }; };
     assert.deepEqual([(await pageRuns("slug=b-only", "ada")).body.runs?.length, (await pageRuns("slug=b-only&boxId=box-b", "ada")).body.runs?.length], [1, 1]);
     assert.equal((await pageRuns("slug=b-only&boxId=box-b", "bob")).status, 403);
-    const hidden = await pageRuns("slug=b-only", "bob");
-    assert.deepEqual([hidden.status, hidden.body.code, hidden.body.runs], [404, "routine-unknown", undefined]);
+    const hidden = await pageRuns("slug=b-only", "bob"), absent = await pageRuns("slug=no-such-routine", "bob");
+    assert.deepEqual([hidden.status, { ...hidden.body, slug: "" }], [absent.status, { ...absent.body, slug: "" }]);
+    assert.deepEqual([hidden.status, hidden.body.runs], [200, []]);
   } finally {
     stop?.();
     own.server.close(); other.server.close();

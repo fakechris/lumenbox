@@ -37,12 +37,13 @@ export type ReadStall = Pick<RoutineStall, "count" | "since" | "at" | "code" | "
  * `GET /api/schedules/runs` answers and `GET /api/v1/routines/{id}/runs` is built from (INV-2711), so the two cannot differ.
  * A run by an agent the caller may not read is left out, and so is a stall of one. A routine is its slug in its box
  * (INV-2756): another box's routine of the slug has runs, a pause and a stall of its own. Which one: `boxId`, else the one
- * routine of the slug; two of it unasked, or none (a removed routine's history), read the installation's own box's.
- * Undefined when that box is one the caller may not enter (INV-2787): its runs, pause and failures are not read at all.
+ * routine of the slug in a box the caller may enter; two of it unasked, or none (a removed routine's history), read the
+ * installation's own box's. So, unasked, a routine out of reach is as one that is not there (INV-2787); undefined when
+ * the box read is one the caller may not enter: its runs, pause and failures are not read at all.
  */
 export async function routineRunsFor(scheduler: Scheduler, slug: string, limit: number, look: RunLook, boxId?: string) {
   const listed = await scheduler.status(), asked = scheduler.keyOf({ slug, boxId });
-  const of = listed.filter(entry => entry.slug === slug && (boxId === undefined || scheduler.keyOf(entry) === asked)), key = scheduler.keyOf(of.length === 1 ? of[0]! : { slug, boxId });
+  const of = listed.filter(entry => entry.slug === slug && (boxId === undefined ? look.mayReadBox(entry.boxId) : scheduler.keyOf(entry) === asked)), key = scheduler.keyOf(of.length === 1 ? of[0]! : { slug, boxId });
   if (!look.mayReadBox(boxId ?? (of.length === 1 ? of[0]!.boxId : undefined))) return undefined;
   const runs: ReadRun[] = scheduler.runs(key, limit).flatMap(run => {
     const agent = run.agent === undefined ? undefined : look.agentOf(run.agent);
