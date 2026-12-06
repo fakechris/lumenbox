@@ -64,10 +64,13 @@ test("a routine is paused, turned on and switched in the box it lives in, never 
     // Box B is Ada's; Bob may not enter it. Both boxes have a `daily-report`, and only B has `b-only`.
     const b = registry.attachBox({ id: "box-b", name: "B", kind: "attached", endpoint: { baseUrl: other.url, tokenFile: join(home, "b.token") },
       members: ["ada"], displayFloor: 10, workDir: "/home/box/work", createdAt: new Date().toISOString() });
-    // The host paused both: A's line is from before lines named a box, so it is the own box's; B's names its box.
+    // The host paused both: A's line is from before lines named a box, so it is the own box's; B's names its box. B's
+    // `b-only` ran once, by an agent since deleted: a run no agent's reach hides, so only B's box keeps it from Bob.
     writeFileSync(join(home, "schedules.jsonl"), [
       { slug: "daily-report", at: "2026-08-20T08:00:00.000Z", event: "held", by: "host", code: "consecutive_failures", reason: "A failed" },
       { slug: "daily-report", box: "box-b", at: "2026-08-20T08:00:00.000Z", event: "held", by: "host", code: "consecutive_failures", reason: "B failed" },
+      { slug: "b-only", box: "box-b", at: "2026-08-20T07:00:00.000Z", event: "started", agent: "payroll-clerk" },
+      { slug: "b-only", box: "box-b", at: "2026-08-20T07:01:00.000Z", event: "finished", agent: "payroll-clerk", result: "failed", reason: "salaries.xlsx locked" },
     ].map(line => JSON.stringify(line)).join("\n") + "\n");
     const routine = (name: string) => `---\nname: ${name}\ndescription: Use when the day is reported.\nschedule: 0 9 * * *\n---\n\nReport the day.\n`;
     const fileIn = (box: typeof b) => `${skillsDir(box)}/daily-report/SKILL.md`;
@@ -164,14 +167,25 @@ test("a routine is paused, turned on and switched in the box it lives in, never 
     const runsV1 = async (id: string) => (await (await v1Runs(id)).json()) as { routineId: string; routineName: string; hold?: { reason: string } };
     assert.deepEqual([await runsV1("daily-report"), await runsV1(ownAlias), await runsV1("daily-report@box-b")].map(page => [page.routineId, page.routineName, page.hold?.reason]),
       [["daily-report", "Daily report A", undefined], ["daily-report", "Daily report A", undefined], ["daily-report@box-b", "Daily report B", undefined]]);
+    // A bare slug is the own box's routine alone, though only B has one of it and has runs (INV-2787).
     assert.equal((await v1Runs("b-only")).status, 404);
-    assert.equal((await v1Runs("b-only@box-b")).status, 200);
+    const bOnly = await v1Runs("b-only@box-b");
+    assert.equal(bOnly.status, 200);
+    assert.deepEqual(((await bOnly.json()) as { items: { outcome: string; reason?: string }[] }).items.map(run => [run.outcome, run.reason]), [["failed", "salaries.xlsx locked"]]);
     // Bob sees A's alone, by the same id; B's — by any id — is none of his.
     assert.deepEqual((await listV1(bobToken)).map(item => item.id), ["daily-report"]);
     assert.equal((await v1Runs("daily-report", bobToken)).status, 200);
     assert.equal((await v1Runs("daily-report@box-b", bobToken)).status, 404);
     assert.equal((await v1("daily-report@box-b", false, bobToken)).status, 404);
     assert.equal((await v1Runs("b-only@box-b", bobToken)).status, 404);
+    assert.equal((await v1Runs("b-only", bobToken)).status, 404, "nor by its bare slug, though its run names no agent he may not read");
+    // The page's run list the same: B's runs are Ada's to read. Bob naming B is refused at the door; unsaid, the one routine
+    // of the slug is B's, and that is no routine of his either.
+    const pageRuns = async (query: string, who: string) => { const answer = await fetch(`${base}/api/schedules/runs?${query}`, { headers: as(who) }); return { status: answer.status, body: await answer.json() as { runs?: unknown[]; code?: string } }; };
+    assert.deepEqual([(await pageRuns("slug=b-only", "ada")).body.runs?.length, (await pageRuns("slug=b-only&boxId=box-b", "ada")).body.runs?.length], [1, 1]);
+    assert.equal((await pageRuns("slug=b-only&boxId=box-b", "bob")).status, 403);
+    const hidden = await pageRuns("slug=b-only", "bob");
+    assert.deepEqual([hidden.status, hidden.body.code, hidden.body.runs], [404, "routine-unknown", undefined]);
   } finally {
     stop?.();
     own.server.close(); other.server.close();
