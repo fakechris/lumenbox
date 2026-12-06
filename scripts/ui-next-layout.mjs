@@ -160,6 +160,8 @@ try {
     const context = await browser.newContext({ viewport: { width, height }, extraHTTPHeaders: { authorization: "Bearer layout-fixture", "x-agentbox-user": "web:layout-viewer" } });
     const page = await context.newPage();
     await page.goto(`${meta.base}/?ui=next&lang=${lang}&view=settings&pane=doors`);
+    const chatTab = page.locator('[data-doors-tab="chat"]');
+    if (await chatTab.count()) await chatTab.click();
     const set = page.getByRole("button", { name: lang === "en" ? "Set credentials" : "填写凭据", exact: true });
     await set.first().waitFor();
     assert.equal(await set.count(), 2, `${where}: Feishu and DingTalk each offer Set credentials`);
@@ -208,7 +210,7 @@ try {
 
   // An agent opened from the sidebar while in Settings: the address is the conversation's, so a reload stays in it (INV-2324).
   await settings.goto(`${meta.base}/?ui=next&lang=en&view=settings&pane=doors`);
-  await settings.getByRole("heading", { name: "Chat channels", exact: true }).waitFor();
+  await settings.locator("[data-apps-workspace]").waitFor();
   await settings.locator("#agents .agent").first().click();
   await settings.locator("#composer-text").waitFor();
   const back = new URL(settings.url()).searchParams;
@@ -218,7 +220,7 @@ try {
   await settings.locator("#composer-text").waitFor();
   assert.equal(await settings.evaluate(() => document.body.dataset.view), "chat", "a reload lands in the conversation, not in Settings");
   await settings.goBack();
-  await settings.getByRole("heading", { name: "Chat channels", exact: true }).waitFor();
+  await settings.locator("[data-apps-workspace]").waitFor();
 
   // Making an agent (INV-2370): the plus beside the team picker and not over it, the three ways, and each template's button inside the panel.
   for (const lang of ["en", "zh"]) for (const [width, height] of [[1360, 840], [1120, 720]]) {

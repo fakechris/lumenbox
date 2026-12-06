@@ -42,10 +42,6 @@ function openSettingsPane(key) {
 }
 
 function renderSettingsPaneContent(stage, key, admin) {
-  if (!admin) {
-    if (key === "doors" && typeof renderMemberDoorsSummary === "function") { renderMemberDoorsSummary(stage); return; }
-    if (key === "boxes" && typeof renderMemberBoxesSummary === "function") { renderMemberBoxesSummary(stage); return; }
-  }
   if (NATIVE_PANES[key]) NATIVE_PANES[key](stage);
 }
 

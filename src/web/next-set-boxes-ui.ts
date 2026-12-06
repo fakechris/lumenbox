@@ -253,6 +253,8 @@ function regionBlock() {
 }
 
 function renderBoxesPane(view) {
+  if (typeof renderDevicesLayeredWorkspace === "function") renderDevicesLayeredWorkspace(view);
+  if (!canOperateInstallation()) return;
   if (boxSet.config === null) {
     var loading = el("p", "empty", t("ui.next.auto.reading"));
     loading.id = "org-admin-boxes"; loading.setAttribute("tabindex", "-1");
@@ -264,8 +266,16 @@ function renderBoxesPane(view) {
   var backend = boxSet.list && boxSet.list.backend;
   var blocks = (backend === "kubernetes" ? [strandedBlock(), clusterBlock()] : backend ? [regionBlock(), imageBlock(), limitsAndResetBlock(), hostBlock()] : [])
     .concat([attachBlock(), quotaBlock(), browserSitesBlock(), nodesBlock(), diagnosticsBlock()]).filter(function (block) { return !!block; });
-  if (blocks.length) { blocks[0].id = "org-admin-boxes"; blocks[0].setAttribute("tabindex", "-1"); }
-  blocks.forEach(function (block) { view.appendChild(block); });
+  if (blocks.length) {
+    var adv = el("details", "fold");
+    adv.open = true;
+    adv.id = "org-admin-boxes"; adv.setAttribute("tabindex", "-1");
+    adv.appendChild(el("summary", "", t("ui.next.devices.advancedAdmin")));
+    var body = el("div", "fold-body");
+    blocks.forEach(function (block) { body.appendChild(block); });
+    adv.appendChild(body);
+    view.appendChild(adv);
+  }
   if (typeof focusOrganisationTarget === "function") focusOrganisationTarget(view);
 }
 `;

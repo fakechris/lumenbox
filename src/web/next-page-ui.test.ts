@@ -1324,7 +1324,7 @@ test("member Settings opens connectors, skills, security and org topology in gro
   vm.runInContext(NEXT_SETTINGS_WORKSPACE_JS, wsCtx);
   const settingsGroupsFor = wsCtx.settingsGroupsFor as (panes: string[]) => { key: string; panes: string[] }[];
   const renderSettingsPaneContent = pageFunction("renderSettingsPaneContent", {
-    NATIVE_PANES: { model: fail, mine: () => rendered.push("mine"), skills: () => rendered.push("skills"), vault: () => rendered.push("vault"), topology: () => rendered.push("topology") },
+    NATIVE_PANES: { model: fail, mine: () => rendered.push("mine"), doors: () => rendered.push("doors"), boxes: () => rendered.push("boxes"), skills: () => rendered.push("skills"), vault: () => rendered.push("vault"), topology: () => rendered.push("topology") },
     renderMemberDoorsSummary: () => rendered.push("member-doors"),
     renderMemberBoxesSummary: () => rendered.push("member-boxes"),
     renderMemberPermissionsSummary: () => rendered.push("member-permissions"),
@@ -1355,7 +1355,7 @@ test("member Settings opens connectors, skills, security and org topology in gro
   openSettingsPane("doors");
   const doorsView = fakeEl("div");
   renderSettings(doorsView);
-  assert.deepEqual(rendered, ["mine", "member-doors"]);
+  assert.deepEqual(rendered, ["mine", "doors"]);
   settings.me.role = "viewer";
   openSettingsPane("");
   const viewer = fakeEl("div");

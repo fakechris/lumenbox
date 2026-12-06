@@ -17,8 +17,21 @@ import type { Grant } from "../host/vault.ts";
 import { apiError, type ApiError } from "./api-error.ts";
 
 export interface AppConnectorVault {
-  put(id: string, value: string, grants: readonly Grant[], meta?: { label?: string }): void;
-  remove(id: string): boolean;
+  put?(id: string, value: string, grants: readonly Grant[], meta?: { label?: string }): void;
+  setSecret?(input: { id: string; value: string; grants: Grant[]; description?: string }): void;
+  remove?(id: string): boolean;
+  removeSecret?(id: string): unknown;
+}
+
+export function summarizeChatChannels(
+  liveList: readonly { name: string; running: boolean }[],
+  records: readonly { id: string; type: string; name?: string }[],
+): { id: string; type: string; name: string; running: boolean; credentialsSet: boolean }[] {
+  const live = new Map(liveList.map(c => [c.name, c.running]));
+  return records.map(r => {
+    const on = live.get(r.id) === true || (r.name ? live.get(r.name) === true : false);
+    return { id: r.id, type: r.type, name: r.name || r.id, running: on, credentialsSet: on };
+  });
 }
 
 export interface AppConnectorRouteDeps {
@@ -32,6 +45,7 @@ export interface AppConnectorRouteDeps {
   mcpStatuses(): McpServerStatus[];
   reloadMcp?(): void;
   probe?: (entry: ParsedMcpEntry, bearerToken?: string) => Promise<McpProbeResult>;
+  chatChannels?(): { id: string; type: string; name: string; running: boolean; credentialsSet: boolean }[];
 }
 
 export interface AppConnectorRouteContext {
@@ -119,6 +133,14 @@ export async function appConnectorRoute(deps: AppConnectorRouteDeps, ctx: AppCon
     } catch (error) {
       ctx.send(400, { error: error instanceof Error ? error.message : String(error) });
     }
+    return true;
+  }
+  if (ctx.route === "GET /api/chat-channels/summary") {
+    if (ctx.role === "none" || ctx.role === "viewer") {
+      ctx.send(403, apiError("apps-denied"));
+      return true;
+    }
+    ctx.send(200, { channels: deps.chatChannels?.() ?? [], isOrganisation: ctx.isOrganisation });
     return true;
   }
   if (!ctx.route.includes("/api/apps")) return false;
@@ -241,7 +263,8 @@ export async function appConnectorRoute(deps: AppConnectorRouteDeps, ctx: AppCon
       for (const secret of entry.extractedSecrets) {
         const secretId = `mcp_${entry.name.toLowerCase().replace(/[^a-z0-9_]/g, "_")}_${secret.key}`.slice(0, 80);
         const grants: Grant[] = boxId ? [{ holder: `box:${boxId}` }] : [{ holder: "*" }];
-        deps.vault.put(secretId, secret.value, grants, { label: `${entry.name} (${secret.key})` });
+        if (deps.vault.setSecret) deps.vault.setSecret({ id: secretId, value: secret.value, grants, description: `${entry.name} (${secret.key})` });
+        else deps.vault.put?.(secretId, secret.value, grants, { label: `${entry.name} (${secret.key})` });
         secretIds.push(secretId);
       }
       const record = deps.store.upsert({
@@ -352,7 +375,10 @@ export async function appConnectorRoute(deps: AppConnectorRouteDeps, ctx: AppCon
     if (admin && ctx.adminActRefused?.({ act: "apps.remove", subject: existing.name })) return true;
     const removed = deps.store.remove(id);
     if (removed) {
-      for (const secretId of removed.secretIds) deps.vault.remove(secretId);
+      for (const secretId of removed.secretIds) {
+        if (deps.vault.removeSecret) deps.vault.removeSecret(secretId);
+        else deps.vault.remove?.(secretId);
+      }
       ctx.audit?.("apps.remove", removed.name, removed.id);
     }
     ctx.send(200, { ok: true, removed });
