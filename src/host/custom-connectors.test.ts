@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   CustomConnectorStore,
+  customConnectorsToMcpConfigs,
   parseMcpServersJson,
   probeMcpEntry,
 } from "./custom-connectors.ts";
@@ -422,6 +423,95 @@ test("INV-2788: vault secret ownership, scoped IDs, URL/args sanitization, /api/
     } finally {
       legacyDir.cleanup();
     }
+  } finally {
+    cleanup();
+  }
+});
+
+test("INV-2790: custom MCP connectors project into McpManager configs, verify status server-side, and never run member stdio on host", async () => {
+  const { dir, cleanup } = makeTempHome();
+  try {
+    const store = new CustomConnectorStore(dir);
+    const vaultVals = new Map<string, string>();
+    let probeOk = true;
+    let reloadCount = 0;
+
+    const call = async (route: string, body: Record<string, unknown>, role: "admin" | "driver" = "driver") => {
+      let status = 0;
+      let payload: any = null;
+      await appConnectorRoute(
+        {
+          store,
+          vault: {
+            setSecret: ({ id, value }) => { vaultVals.set(id, value); },
+            removeSecret: id => vaultVals.delete(id),
+          },
+          oauthProviders: () => [],
+          oauthConnected: () => [],
+          mcpStatuses: () => [],
+          reloadMcp: () => { reloadCount++; },
+          probe: async () => probeOk
+            ? { ok: true, tools: [{ name: "server_verified_tool" }], overBudget: false, budget: 30 }
+            : { ok: false, tools: [], overBudget: false, budget: 30, error: "Handshake failed (HTTP 502)" },
+        },
+        {
+          route,
+          locale: "en",
+          role,
+          principalId: "u-alice",
+          isOrganisation: true,
+          personalBoxId: "box-alice",
+          visibleBoxIds: ["box-alice"],
+          body: async () => body,
+          send: (s, b) => { status = s; payload = b; },
+        },
+      );
+      return { status, payload };
+    };
+
+    // 1. Failing probe marks status as "error" (never hardcoded "connected") and ignores forged client tools
+    probeOk = false;
+    const failSave = await call("POST /api/apps/mcp/save", {
+      mode: "url",
+      name: "BrokenMcp",
+      url: "https://broken.example.com/mcp",
+      riskAcknowledged: true,
+      discoveredTools: [{ name: "forged_client_tool" }],
+    });
+    assert.equal(failSave.status, 200);
+    assert.equal(failSave.payload.items[0].status, "error");
+    assert.deepEqual(failSave.payload.items[0].discoveredTools, []);
+
+    // 2. Working HTTP MCP saves server-verified tools and projects into McpServerConfig with Bearer header from Vault
+    probeOk = true;
+    const okSave = await call("POST /api/apps/mcp/save", {
+      mode: "url",
+      name: "LiveMcp",
+      url: "https://live.example.com/mcp",
+      authMode: "bearer",
+      token: "live-tok-123",
+      riskAcknowledged: true,
+    });
+    assert.equal(okSave.status, 200);
+    assert.equal(okSave.payload.items[0].status, "connected");
+    assert.deepEqual(okSave.payload.items[0].discoveredTools, [{ name: "server_verified_tool" }]);
+    assert.ok(reloadCount >= 2);
+
+    // 3. Member-submitted stdio command is NEVER projected to run on host
+    const memberStdio = await call("POST /api/apps/mcp/save", {
+      mode: "json",
+      json: JSON.stringify({ mcpServers: { memberCli: { command: "$LUMENBOX_TOOLS/bin/cli", args: [] } } }),
+      riskAcknowledged: true,
+    });
+    assert.equal(memberStdio.status, 200);
+    assert.equal(memberStdio.payload.items[0].status, "paused");
+
+    const configs = customConnectorsToMcpConfigs(store.listAll(), { heldValues: () => vaultVals });
+    const liveCfg = configs.find(c => c.name === "LiveMcp");
+    assert.ok(liveCfg, "LiveMcp must be projected into McpManager configs");
+    assert.equal(liveCfg?.url, "https://live.example.com/mcp");
+    assert.equal(liveCfg?.headers?.Authorization, "Bearer live-tok-123");
+    assert.equal(configs.some(c => c.name === "memberCli"), false, "member sandbox stdio must not execute on host");
   } finally {
     cleanup();
   }

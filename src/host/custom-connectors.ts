@@ -14,7 +14,7 @@ import { lookup as dnsLookup } from "node:dns/promises";
 import { isIP } from "node:net";
 import { browserDenied } from "../egress/hard-deny.ts";
 import { plainAddress } from "../egress/address.ts";
-import { TOOL_BUDGET_WARNING } from "./mcp.ts";
+import { TOOL_BUDGET_WARNING, type McpServerConfig } from "./mcp.ts";
 
 export interface DiscoveredToolSummary {
   name: string;
@@ -485,6 +485,43 @@ export function deriveCustomConnectorName(secretId: string, description?: string
     .map(part => part.charAt(0).toUpperCase() + part.slice(1).toLowerCase())
     .join(" ");
   return cleaned || secretId;
+}
+
+/**
+ * Projects enabled custom MCP connector records into `McpServerConfig` entries for `McpManager` (INV-2790).
+ * - Streamable HTTP (`url`) connectors resolve their Bearer token from Vault.
+ * - Stdio commands are ONLY exposed on the host when explicitly saved with `scope === "installation"` (Admin-approved);
+ *   member-submitted sandbox stdio commands are never executed on the host.
+ */
+export function customConnectorsToMcpConfigs(
+  records: readonly CustomConnectorRecord[],
+  vault?: { heldValues?(): ReadonlyMap<string, string> },
+): McpServerConfig[] {
+  const held = vault?.heldValues?.();
+  const out: McpServerConfig[] = [];
+  const seen = new Set<string>();
+  for (const item of records) {
+    if (item.kind !== "mcp" || !item.enabled) continue;
+    const name = item.name.trim();
+    if (!name || seen.has(name)) continue;
+    if (item.transport === "url" && item.url) {
+      const token = item.secretIds.map(id => held?.get(id)).find(v => typeof v === "string" && v.length > 0);
+      out.push({
+        name,
+        url: item.url,
+        ...(token ? { headers: { Authorization: `Bearer ${token}` } } : {}),
+      });
+      seen.add(name);
+    } else if (item.transport === "stdio" && item.command && item.scope === "installation") {
+      out.push({
+        name,
+        command: item.command,
+        ...(item.args && item.args.length > 0 ? { args: [...item.args] } : {}),
+      });
+      seen.add(name);
+    }
+  }
+  return out;
 }
 
 export class CustomConnectorStore {

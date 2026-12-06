@@ -253,9 +253,19 @@ export async function appConnectorRoute(deps: AppConnectorRouteDeps, ctx: AppCon
 
   if (ctx.route === "GET /api/apps") {
     const policy = deps.store.policy();
-    const visible = deps.store.listVisible({ admin, principalId: ctx.principalId, visibleBoxIds: ctx.visibleBoxIds });
+    const runtimeAll = deps.mcpStatuses();
+    const runtimeByName = new Map(runtimeAll.map(srv => [srv.name, srv]));
+    const visible = deps.store.listVisible({ admin, principalId: ctx.principalId, visibleBoxIds: ctx.visibleBoxIds }).map(item => {
+      const live = item.kind === "mcp" ? runtimeByName.get(item.name) : undefined;
+      if (!live) return item;
+      return {
+        ...item,
+        status: !item.enabled ? "paused" as const : live.running ? "connected" as const : "error" as const,
+        ...(!live.running && live.detail ? { lastError: live.detail } : {}),
+      };
+    });
     const oauthConnected = admin ? deps.oauthConnected() : [];
-    const runtimeMcp = admin ? deps.mcpStatuses() : [];
+    const runtimeMcp = admin ? runtimeAll : [];
     const catalog = [
       ...CONNECTOR_DOORS.map(door => ({
         slug: door.slug,
@@ -353,11 +363,6 @@ export async function appConnectorRoute(deps: AppConnectorRouteDeps, ctx: AppCon
     const allowedTools = Array.isArray(body.allowedTools)
       ? body.allowedTools.filter((item): item is string => typeof item === "string" && item.trim().length > 0)
       : undefined;
-    const discoveredTools = Array.isArray(body.discoveredTools)
-      ? body.discoveredTools
-        .filter((item): item is { name: string; description?: string } => typeof item === "object" && item !== null && typeof (item as { name?: unknown }).name === "string")
-        .map(item => ({ name: item.name, ...(typeof item.description === "string" ? { description: item.description } : {}) }))
-      : [];
     const saved: CustomConnectorRecord[] = [];
     for (const entry of parsed.entries) {
       const secretIds: string[] = [];
@@ -367,6 +372,19 @@ export async function appConnectorRoute(deps: AppConnectorRouteDeps, ctx: AppCon
         if (deps.vault.setSecret) deps.vault.setSecret({ id: secretId, value: secret.value, grants, description: `${entry.name} (${secret.key})` });
         else deps.vault.put?.(secretId, secret.value, grants, { label: `${entry.name} (${secret.key})` });
         secretIds.push(secretId);
+      }
+      // Verify connection & discover tools server-side rather than trusting client-supplied claims (INV-2790).
+      let verifiedStatus: "connected" | "paused" | "error" = "paused";
+      let verifiedError: string | undefined;
+      let discoveredTools: { name: string; description?: string }[] = [];
+      if (entry.transport === "url") {
+        const probeResult = await probeFn(entry, parsed.bearerToken ?? entry.extractedSecrets[0]?.value);
+        verifiedStatus = probeResult.ok ? "connected" : "error";
+        verifiedError = probeResult.ok ? undefined : (probeResult.error ?? "Connection failed.");
+        discoveredTools = probeResult.ok ? probeResult.tools : [];
+      } else if (scope === "installation") {
+        // Stdio commands only run on host when explicitly saved by an Admin at installation scope.
+        verifiedStatus = "connected";
       }
       const record = deps.store.upsert({
         name: entry.name,
@@ -388,13 +406,14 @@ export async function appConnectorRoute(deps: AppConnectorRouteDeps, ctx: AppCon
         ...(allowedTools && allowedTools.length > 0 ? { allowedTools } : {}),
         enabled: true,
         backgroundSync: body.backgroundSync === true,
-        status: "connected",
+        status: verifiedStatus,
+        ...(verifiedError ? { lastError: verifiedError } : {}),
         lastTestedAt: new Date().toISOString(),
       });
       saved.push(record);
       ctx.audit?.("apps.mcp.save", record.name, `${record.scope}:${record.transport}`);
     }
-    if (scope === "installation") deps.reloadMcp?.();
+    deps.reloadMcp?.();
     ctx.send(200, { ok: true, items: saved });
     return true;
   }
@@ -469,6 +488,7 @@ export async function appConnectorRoute(deps: AppConnectorRouteDeps, ctx: AppCon
       ...(typeof body.backgroundSync === "boolean" ? { backgroundSync: body.backgroundSync } : {}),
       ...(Array.isArray(body.allowedTools) ? { allowedTools: body.allowedTools.filter((x): x is string => typeof x === "string") } : {}),
     });
+    if (existing.kind === "mcp") deps.reloadMcp?.();
     ctx.send(200, { ok: true, item: updated });
     return true;
   }
@@ -498,6 +518,7 @@ export async function appConnectorRoute(deps: AppConnectorRouteDeps, ctx: AppCon
         if (deps.vault.removeSecret) deps.vault.removeSecret(secretId);
         else deps.vault.remove?.(secretId);
       }
+      if (removed.kind === "mcp") deps.reloadMcp?.();
       ctx.audit?.("apps.remove", removed.name, removed.id);
     }
     ctx.send(200, { ok: true, removed });
