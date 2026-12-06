@@ -19,7 +19,7 @@ import {
 } from "../protocol/browser-session.ts";
 import { importSiteSessionCdp, revokeSiteSessionCdp } from "../boxd/browser-session-handoff.ts";
 import { BrowserSessionStore, BROWSER_SESSIONS_FILE } from "./browser-session-store.ts";
-import { browserSessionsRoute } from "../web/browser-sessions-routes.ts";
+import { browserSessionsRoute, createSiteSessions } from "../web/browser-sessions-routes.ts";
 import type { BrowserRequest } from "../protocol/index.ts";
 
 test("single-domain cookie filter allows exact & parent domain, strips sibling/cross-domain/spoofed cookies", () => {
@@ -164,6 +164,42 @@ test("end-to-end import and revoke via web route + boxd CDP never leaks cookie v
     assert.equal(cdpCookies.size, 0, "all cookies for app.example.com must be deleted");
     assert.deepEqual(clearedOrigins, ["https://app.example.com"]);
     assert.equal(store.list().length, 0);
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("import and revoke reach only the box the request names, and are recorded under it; a named box that is not connected is refused (INV-2757)", async () => {
+  const home = mkdtempSync(join(tmpdir(), "browser-session-boxes-"));
+  try {
+    const sent: { box: string; op: string }[] = [];
+    const fake = (box: string) => ({ browser: async (req: BrowserRequest) => { sent.push({ box, op: req.op }); return { ok: true, op: req.op } as never; } });
+    const clients = new Map([["box-main", fake("box-main")], ["box-ann", fake("box-ann")]]);
+    const { store, dispatch } = createSiteSessions(home, () => "box-main", { boxClientById: id => clients.get(id) });
+    const call = (route: string, body: Record<string, unknown>) =>
+      browserSessionsRoute(route, { store, dispatch, record: () => true as never, refusedAdmin: () => false, readJson: async () => body, log: () => {} });
+    const cookies = [{ name: "sid", value: "v", domain: "app.example.com" }];
+
+    assert.equal((await call("POST /api/browser-sessions/import", { boxId: "box-ann", domain: "app.example.com", cookies }))?.status, 200);
+    assert.deepEqual(sent, [{ box: "box-ann", op: "import_session" }], "the cookies went to the named box, not the default one");
+    assert.deepEqual(store.list().map(s => s.boxId), ["box-ann"], "and the record names the box that holds them");
+
+    assert.equal((await call("POST /api/browser-sessions/import", { domain: "app.example.com", cookies }))?.status, 200);
+    assert.deepEqual(sent.at(-1), { box: "box-main", op: "import_session" }, "no box named: the installation's own");
+
+    assert.equal((await call("POST /api/browser-sessions/revoke", { boxId: "box-ann", domain: "app.example.com" }))?.status, 200);
+    assert.deepEqual(sent.at(-1), { box: "box-ann", op: "revoke_session" });
+    assert.deepEqual(store.list().map(s => s.boxId), ["box-main"], "only the named box's record goes");
+
+    clients.delete("box-ann");
+    const before = sent.length;
+    const refused = await call("POST /api/browser-sessions/import", { boxId: "box-ann", domain: "app.example.com", cookies });
+    assert.equal(refused?.status, 503);
+    assert.equal((refused?.body as { code?: string } | undefined)?.code, "box-not-running");
+    assert.equal(sent.length, before, "nothing is sent to the default box in its place");
+    assert.deepEqual(store.list().map(s => s.boxId), ["box-main"], "and nothing is recorded for the box that is not there");
+    assert.equal((await call("POST /api/browser-sessions/revoke", { boxId: "box-ann", domain: "app.example.com" }))?.status, 503);
+    assert.equal(sent.length, before);
   } finally {
     rmSync(home, { recursive: true, force: true });
   }

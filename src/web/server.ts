@@ -962,7 +962,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
   const boxDriver = options.personalBoxDriver ?? provisionedBoxDriver(options.desktop === true, { log });
   // The private sites the sandbox's browser may open (INV-2368): sent with every browser action, and on a cluster put into its network rules.
   const browserSiteList = new BrowserSitesStore(agentboxHome()); feedBrowserSites(() => browserSiteList.sent(principals.installation().mode));
-  const siteSessions = createSiteSessions(agentboxHome(), () => registry.box.id, () => orchestrator.boxClient());
+  const siteSessions = createSiteSessions(agentboxHome(), () => registry.box.id, orchestrator);
   void boxDriver.allowBrowserSites?.(browserSiteList.list()).catch((error: unknown) => log(`private sites not carried to the cluster's network rules: ${String(error)}`));
   const personalBoxes = new PersonalBoxes({
     home: join(agentboxHome(), "personal-boxes"), entries: () => registry.listBoxes(),
