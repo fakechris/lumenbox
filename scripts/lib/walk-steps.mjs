@@ -949,25 +949,40 @@ export const STEPS = [
   },
   {
     // INV-2769: a file the agent sent, its copy kept as sent; once the store's limit lets the copy go, the thread says so under the file.
-    name: "a file told with words is a card; once its kept copy is let go for space, the page says why under it",
+    // INV-2770: until then the card opens that copy, the bytes a phone opens; after, it opens nothing rather than the sandbox's file now.
+    name: "a file told with words is a card opening the copy kept as sent; once that copy is let go for space, the page says why and links nowhere",
     when: c => c.meta.keptLimit,
     act: async c => {
       await c.send(c.w.sendCopy); await c.idle();
-      c.cardBefore = await c.page.locator(".thread a.file", { hasText: "draft.txt" }).count();
-      // What the Tell answered, to say on a failure: the thread shows only what it delivered.
-      const got = JSON.stringify(await c.get(`/api/transcript?agent=${encodeURIComponent(c.meta.agent)}&conversation=main`));
+      const card = c.page.locator(".thread a.file", { hasText: "draft.txt" });
+      c.cardBefore = await card.count();
+      c.href = c.cardBefore > 0 ? await card.first().getAttribute("href") : null;
+      // Opened as the page opens it, in its own session: the digest of the bytes, and the one the answer names.
+      c.opened = c.href === null ? null : await c.page.evaluate(async href => {
+        const answer = await fetch(href), bytes = await answer.arrayBuffer();
+        const hex = [...new Uint8Array(await crypto.subtle.digest("SHA-256", bytes))].map(byte => byte.toString(16).padStart(2, "0")).join("");
+        return { status: answer.status, header: answer.headers.get("x-content-sha256"), digest: hex };
+      }, c.href);
+      // What the Tell answered, to say on a failure: the thread shows only what it delivered. And the digest it recorded as sent.
+      const record = await c.get(`/api/transcript?agent=${encodeURIComponent(c.meta.agent)}&conversation=main`), got = JSON.stringify(record);
       c.tellResult = [...got.matchAll(/"name":"Tell"[\s\S]*?"result":"((?:[^"\\]|\\.)*)"/g)].map(match => match[1]).pop();
+      c.recorded = record.flatMap(entry => entry.files ?? []).filter(file => file.name === "draft.txt").map(file => file.sha256).pop();
       const letGo = await fetch(`${c.meta.model}/walk/kept-limit-zero`, { method: "POST" });
       if (!letGo.ok) throw new Error(`/walk/kept-limit-zero: ${letGo.status} ${(await letGo.text()).slice(0, 200)}`);
       c.released = (await letGo.json()).released;
       await c.page.reload(); await c.idle();
-      await until(c.page, async () => (await c.page.locator(".thread a.file", { hasText: "draft.txt" }).count()) > 0, 10000);
+      await until(c.page, async () => (await c.page.locator(".thread .file", { hasText: "draft.txt" }).count()) > 0, 10000);
+      c.linkAfter = await c.page.locator(".thread a.file", { hasText: "draft.txt" }).count();
     },
     expect: async (c, seen) => [
       ...want(c.cardBefore > 0, `the told file has no card under the agent's words (the Tell answered: ${JSON.stringify(c.tellResult)})`),
+      ...want(/^\/api\/sent-file\?/.test(c.href ?? ""), `the card does not open the copy kept as sent: ${c.href}`),
+      ...want(c.opened?.status === 200 && c.opened.digest === c.recorded && c.opened.header === c.recorded,
+        `the card's bytes are not the ones recorded as sent (${c.recorded}): ${JSON.stringify(c.opened)}`),
       ...want(c.released >= 1, `nothing was let go by a zero limit: ${c.released}`),
       ...want(inc(seen.visible, c.s.sentCopy), `the told words "${c.s.sentCopy}" are not in the thread`),
       ...want(inc(seen.visible, c.t("ui.next.chat.copyGone.space-limit")), "the page does not say the file's copy was let go for space"),
+      ...want(c.linkAfter === 0, "the card still links once its copy is gone: the sandbox's file now may not be what was sent"),
     ],
     needs: 0,
   },

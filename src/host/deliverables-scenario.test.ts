@@ -63,7 +63,7 @@ test("an agent delivers the file its task was for; the card lists it and the dow
 
     const server = createServer((req, res) => {
       const url = new URL(req.url ?? "/", "http://localhost");
-      if (!deliverableRoute(`${req.method} ${url.pathname}`, url, res, { tasks, mayReadTask: () => true, send: (r, status) => { r.writeHead(status); r.end(); } })) { res.writeHead(404); res.end(); }
+      if (!deliverableRoute(`${req.method} ${url.pathname}`, url, res, { tasks, mayReadTask: () => true, mayReadAgent: () => true, send: (r, status) => { r.writeHead(status); r.end(); } })) { res.writeHead(404); res.end(); }
     });
     await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
     try {
