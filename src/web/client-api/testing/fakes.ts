@@ -33,6 +33,13 @@ export async function fakeBox(t: TestContext) {
       res.end(JSON.stringify({ text: clipboard.text, ...(req.url === "/clipboard/write" && (body as { paste?: boolean }).paste === true ? { pasted: true } : {}) }));
       return;
     }
+    // A file's bytes as they are now, from what was uploaded: gone, the daemon's 404.
+    if (req.url === "/fs/download") {
+      const kept = uploads.get(body.path!);
+      if (kept === undefined) { res.statusCode = 404; res.end(JSON.stringify({ error: `no such file: ${body.path}` })); return; }
+      res.end(JSON.stringify({ path: body.path, size: kept.length, media_type: "application/octet-stream", base64: kept.toString("base64") }));
+      return;
+    }
     if (req.url === "/fs/upload") { uploads.set(body.path!, Buffer.from(body.base64!, "base64")); res.end(JSON.stringify({ path: body.path, bytes: uploads.get(body.path!)!.length })); return; }
     // A file in parts (boxd upload-part.ts), kept as its size, its digest and its largest part, never whole: a test sends 150 MB.
     if (req.url === "/fs/upload-part") {

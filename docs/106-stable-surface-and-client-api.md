@@ -112,6 +112,7 @@ moves to `/api/v1` feature by feature; a feature a second client needs is built 
 | Conversations | `GET /conversations`, `GET /conversations/{id}/messages`, `POST /conversations/{id}/messages` (`clientMessageId` + `attachmentIds`), `POST /conversations/{id}/card-actions` (structured `ShowUI` actions), `POST /conversations/{id}/stop`, `POST /uploads` (scoped image, file and voice attachments) | `chat:read`, `chat:write` |
 | Background runs | `GET /conversations/{id}/forks`, `GET /work/{id}/forks`, `GET /forks/{id}` (status, what it waits on, what it does now, handover, steps; its own conversation read-only), `POST /forks/{id}/cancel` | `chat:read`; `chat:write` to stop |
 | Results | `GET /deliverables/{id}`, content by a link that expires in minutes | `files:read` |
+| Files sent in a conversation | `GET /attachments/{id}` (`Message.attachments[].id`), content by a link that expires in minutes | `chat:read` |
 | Live changes | `GET /conversations/{id}/stream` (ephemeral live turn deltas while a conversation is open), `GET /events` (resumable SSE for durable changes), `GET /changes?since=<durableSeq>` (ledger-backed incremental sync for a phone waking from background sleep, independent of the in-memory SSE ring) | as the resource |
 | Desktop | `POST /desktops/{agentId}/tickets` → a link valid for one use within 60 s, `view` (`control` is refused in v1: §8.1, `src/web/client-api/desktops.ts`) | `desktop:view` |
 | Desktop clipboard | `POST /desktops/{agentId}/clipboard` → with no text, read; with text, write and optionally paste into the active window. Requires box membership and a driver or Admin; does not enable desktop control. | `desktop:clipboard` |
@@ -804,6 +805,34 @@ groups by box and switches between them. What was decided here:
 - **`needsYou` is `/inbox`'s list**, counted by the box of each item's agent (`inbox.ts` `inboxItems`), given only to a
   credential with `work:decide`. An item with no agent counts in no box.
 - **`handedFrom`** is the record's (INV-2298): who held it, when, and what became of their sign-ins (INV-2753).
+
+**Files sent in a conversation (INV-2735, 1.21).** `client-api/attachments.ts`, `client-api/schema-attachments.ts`;
+the copy is made in `host/tell.ts`. `Message.files` stays a list of names; `Message.attachments` lists the same
+files, in the same order and as many, each `{ id, name, sizeBytes?, mimeType?, deliverableId?, unavailable? }`.
+Operations: `GET /attachments/{id}` (`chat:read`), `GET /attachments/{id}/content?link=` (no credential). What was
+decided here:
+
+- **The bytes are a copy kept as the file was sent**, never the sandbox's file now. Until this the only file an
+  agent sends to a person, a Tell's, was read from the sandbox when it went and kept nowhere: the page opens it by
+  its path (`/api/file`), so a file rewritten or deleted afterwards was what the page showed or nothing. Now the
+  Tell writes each file it carries into the deliverables' store (task-deliverables.ts `writeSnapshot`) under a
+  key of the conversation's (`sentFilesKey`), and records the digest and size beside the name in the heard
+  record. A deliverable it carries is copied there too: one place answers for every sent file, and a copy is
+  written once per content. A copy that cannot be written refuses the Tell, as a file that cannot be read does.
+- **The id is the conversation, the digest and the name**, opaque. The copy is looked for under that
+  conversation's key only, so an id made up for a conversation the caller reads, with a digest from another,
+  opens nothing; and the record is read as the conversation is — an agent out of reach, or a service view
+  without conversation text, answers 404 as for `GET /conversations/{id}/messages`. `chat:read`, not
+  `files:read`: the file is part of what was said.
+- **The link is a deliverable's** (`linkTo`, `linkRefusal`, `sendFile` in deliverables.ts): five minutes, one
+  file, the credential and the person's reach of the agent asked again at every use, `X-Content-SHA256`,
+  `Content-Disposition`, `no-store`.
+- **No copy is `attachment-missing`, 404**, by the record and by its link: a copy lost or no longer matching its
+  digest, or a file sent before copies were kept. Those older files are listed with `unavailable: true` (and
+  their `deliverableId` when they were a deliverable, which still opens); a client shows the name. Nothing is left
+  out of `attachments`, so it is always as long as `files`.
+- **No size question arises**: a Tell refuses a file past 25 MB (the deliverables' and the chat outbox's cap)
+  before anything is sent, so every sent file has a copy.
 
 **The contract package (INV-2217).** The document, a real answer of every operation and every
 error, the forward-compatibility examples and the relay's vectors go to the phone apps as one

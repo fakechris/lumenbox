@@ -6,6 +6,7 @@
 import com.lumenopen.lumenbox.generated.infrastructure.Serializer
 import com.lumenopen.lumenbox.generated.models.Agent
 import com.lumenopen.lumenbox.generated.models.AgentPage
+import com.lumenopen.lumenbox.generated.models.Attachment
 import com.lumenopen.lumenbox.generated.models.AuthProviderList
 import com.lumenopen.lumenbox.generated.models.Board
 import com.lumenopen.lumenbox.generated.models.Changes
@@ -69,6 +70,7 @@ class ForwardCompatibilityTest {
     private val schemas: Map<String, KSerializer<*>> = mapOf(
         "Agent" to Agent.serializer(),
         "AgentPage" to AgentPage.serializer(),
+        "Attachment" to Attachment.serializer(),
         "AuthProviderList" to AuthProviderList.serializer(),
         "Board" to Board.serializer(),
         "Changes" to Changes.serializer(),

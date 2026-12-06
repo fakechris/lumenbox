@@ -122,6 +122,18 @@ test("every error the document lists for an operation is provoked on it, and an 
         return fetch(`${box.base}${url}`);
       },
     },
+    getAttachment: { "api-param-invalid": () => box.call(box.op("getAttachment"), { token: dee, id: "x".repeat(1201) }) },
+    downloadAttachment: {
+      "api-not-found": () => box.call(box.op("downloadAttachment"), { query: "?link=not-a-link" }),
+      "api-param-invalid": () => box.call(box.op("downloadAttachment")),
+      // The credential that asked for the link is revoked: the link ends with it.
+      "link-expired": async () => {
+        const holder = await box.mint({ principalId: "dee", label: "brief", scopes: SCOPE_NAMES });
+        const { url } = await (await box.call(box.op("getAttachment"), { token: holder.token })).json() as { url: string };
+        await (await fetch(`${box.base}/api/client-tokens/revoke`, { method: "POST", headers: box.operator, body: JSON.stringify({ id: holder.credential.id }) })).body?.cancel();
+        return fetch(`${box.base}${url}`);
+      },
+    },
     issueDesktopTicket: {
       "desktop-control-refused": () => box.call(box.op("issueDesktopTicket"), { token: dee, body: { mode: "control" } }),
       // Pat's own sandbox is attached with no address: nothing to watch there now.
@@ -238,7 +250,7 @@ test("every error the document lists for an operation is provoked on it, and an 
     "device-credential-needed": () => box.call(box.op("signOutDevice"), { token: dee }),
     // Each answered on the operation it belongs to (`special`, above).
     "api-role-needed": undefined, "approval-always-refused": undefined, "step-up-required": undefined, "step-up-invalid": undefined, "inbox-answer-invalid": undefined, "decision-refused": undefined,
-    "link-expired": undefined, "desktop-control-refused": undefined, "desktop-unavailable": undefined, "deliverable-missing": undefined,
+    "link-expired": undefined, "desktop-control-refused": undefined, "desktop-unavailable": undefined, "deliverable-missing": undefined, "attachment-missing": undefined,
     "desktop-clipboard-refused": undefined, "desktop-clipboard-failed": undefined, "skill-placeholders": undefined,
     "console-context-command": undefined, "upload-unknown": undefined, "upload-too-large": undefined, "upload-type-refused": undefined, "model-not-configured": undefined, "box-not-running": undefined,
     "fork-cancel-failed": undefined,

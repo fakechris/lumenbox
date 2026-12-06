@@ -1,9 +1,9 @@
 {
-  "api": "1.20",
+  "api": "1.21",
   "server": "0.4.22",
   "build": {
     "version": "0.4.22",
-    "commit": "2528907a"
+    "commit": "3484709a"
   },
   "installation": {
     "mode": "organisation",
@@ -42,6 +42,8 @@
     "listWorkForks",
     "getFork",
     "cancelFork",
+    "getAttachment",
+    "downloadAttachment",
     "decideApproval",
     "answerInboxItem",
     "decideWork",

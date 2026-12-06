@@ -26,7 +26,7 @@ import { checkDeliverable } from "./deliverables.ts";
 import { chatFilesRoot } from "./prompt.ts";
 import type { PushBudget } from "./push-budget.ts";
 import type { QuietQueue } from "./quiet-delivery.ts";
-import { DELIVERABLE_LIMIT_BYTES, readSnapshot } from "./task-deliverables.ts";
+import { DELIVERABLE_LIMIT_BYTES, readSnapshot, sentFilesKey, writeSnapshot } from "./task-deliverables.ts";
 import type { ToolContext, ToolOutcome } from "./tools.ts";
 import type { TurnEvent } from "./turn-events.ts";
 
@@ -51,6 +51,8 @@ export interface TellFile {
   name: string;
   path?: string;
   deliverable?: { task: string; id: string };
+  /** The bytes as sent, kept under the conversation's name (task-deliverables.ts `sentFilesKey`, INV-2735); absent when no copy was kept. */
+  sha256?: string; size?: number;
 }
 
 /** What this turn has put to the person that they have not answered. */
@@ -356,6 +358,14 @@ async function attachments(context: ToolContext, named: readonly string[], conve
     if (bytes.length > DELIVERABLE_LIMIT_BYTES) return `${file.name} is past the 25MB limit; split or compress it`;
     const broken = checkDeliverable(file.name, bytes).filter(problem => problem.severity === "broken");
     if (broken.length > 0) return `${file.name} cannot be opened as its name says: ${broken.map(problem => problem.detail).join("; ")}. Regenerate it in the real format first`;
+    // A copy as sent, so what the conversation offers later (`/api/v1` attachments, INV-2735) is these bytes whatever the box does next.
+    if (context.tasks?.path != null) {
+      try {
+        file = { ...file, sha256: writeSnapshot(context.tasks.path, sentFilesKey(context.agent.id, conversation), bytes), size: bytes.length };
+      } catch (error) {
+        return `${file.name} could not be kept as sent (${error instanceof Error ? error.message : String(error)})`;
+      }
+    }
     loaded.push({ file, bytes });
   }
   const outbox = `${chatFilesRoot(conversation, place)}/outbox`;

@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "LumenBox client API",
-    "version": "1.20",
+    "version": "1.21",
     "description": "LumenBox client API, v1 (docs/106 §4). Additions only inside v1: a new operation, a new optional field, a new known value — each raises the revision `GET /api/v1/meta` reports.\n\nConventions, the same for every operation:\n- JSON, camelCase. Ids are opaque strings: compare them, never parse them. Times are RFC 3339 in UTC, to the second (`2026-11-28T10:00:00Z`).\n- A field with no value is absent, never null.\n- A client ignores fields it does not know.\n- A string listed with `x-extensible-enum` is an open enumeration: a client treats a value it does not know as \"other\", shows the item's plain words, and offers to open it on the page or the desktop app when it cannot act on it.\n- Lists take `?limit=` (1–100) and `?cursor=` and answer `{ items, nextCursor }`; `nextCursor` is absent on the last page.\n- Errors are `{ code, error, requestId }`: `code` is stable and is what a program reads; `error` is a sentence in the request's language (`Accept-Language`). Every answer carries `X-Request-Id`.\n- An unknown path answers 404 `api-operation-unknown`; a known path with a method it does not take, 405 `api-method-not-allowed`. A resource the caller may not see answers 404 exactly as one that does not exist.\n- Reads carry `ETag`; a request with a matching `If-None-Match` answers 304 with no body.\n- Every `POST` accepts `Idempotency-Key`: a repeat within 24 hours with the same body answers the first answer —\n  within 30 seconds, from memory only, for an operation whose answer or request holds a secret (`x-secret-answer`: a token, or a secret for the vault).\n- 429 carries `Retry-After` in seconds.\n- A deprecated operation answers with `Deprecation` and `Sunset` headers for a full release line before it goes. Operations listed in `meta.preview` may change in any release.\n\nCredentials (`Authorization: Bearer`): a personal token (`lbxp_…`) is a person's own script; a service token (`lbxs_…`) is an integration an Admin named, limited to its view;\na device credential (`lbxd_…`, fifteen minutes, renewed with its refresh token `lbxr_…` at `POST /auth/refresh`) is a person's phone or desktop client.\nA request body is JSON: a field the operation does not take is refused (`api-param-unknown`), and `null` is the same as absent.\nWhat a call may do is the person's role, intersected with the token's scopes, intersected with what that person may see; a token never raises anything.\nCross-origin browser calls are not answered with CORS headers.",
     "license": {
       "name": "GPL-3.0-only",
@@ -5894,6 +5894,436 @@
         }
       }
     },
+    "/api/v1/attachments/{id}": {
+      "get": {
+        "operationId": "getAttachment",
+        "summary": "A file sent in a conversation, and a short-lived link to its bytes",
+        "description": "Read as its conversation is: one the caller may not read (for a service token, a view without conversation text) answers 404, as one that does not exist. No copy kept, or the copy lost: `attachment-missing`. The link is good for five minutes; asked again while it has more than a minute left, the same link.\n\nScope `chat:read`.",
+        "tags": [
+          "stable"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "x-scope": "chat:read",
+        "x-tier": "stable",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "The attachment's id (`Message.attachments[].id`).",
+            "schema": {
+              "type": "string",
+              "maxLength": 1200
+            }
+          },
+          {
+            "name": "If-None-Match",
+            "in": "header",
+            "required": false,
+            "description": "An `ETag` this client holds: 304 when it still matches.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A file sent in a conversation and a link to its bytes, as they were sent. The link needs no credential, works for five minutes, for this one file, while the credential that asked still works and its person may still reach the agent; then ask again.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "ETag": {
+                "description": "Send it back as `If-None-Match`.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Attachment"
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "Unchanged since the `ETag` in `If-None-Match`.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`api-param-invalid`: A parameter has a value the operation does not take.\n`api-param-unknown`: The operation takes no parameter of this name.",
+            "x-error-codes": [
+              "api-param-invalid",
+              "api-param-unknown"
+            ],
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`api-credential-needed`: The operation needs `Authorization: Bearer <token>`.\n`api-credential-invalid`: The token is not one this installation issued, or it was revoked.\n`api-credential-expired`: The token's lifetime is over.\n`access-removed`: The person the token acts for no longer has access, or this device was removed or signed out. A client drops what it stored for this installation.",
+            "x-error-codes": [
+              "api-credential-needed",
+              "api-credential-invalid",
+              "api-credential-expired",
+              "access-removed"
+            ],
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`api-scope-needed`: The token does not carry the scope the operation needs.",
+            "x-error-codes": [
+              "api-scope-needed"
+            ],
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`api-not-found`: No such resource, or none the credential may read: the two are one answer.\n`attachment-missing`: The file was sent, but no copy of it as sent is kept here: none was kept when it was sent, or the copy is lost or does not match its digest.",
+            "x-error-codes": [
+              "api-not-found",
+              "attachment-missing"
+            ],
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`sign-in-limited`: Too many tries with tokens that did not work from this address; wait the seconds `Retry-After` names.\n`api-rate-limited`: Too many requests; wait the seconds `Retry-After` names.",
+            "x-error-codes": [
+              "sign-in-limited",
+              "api-rate-limited"
+            ],
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Retry-After": {
+                "description": "Seconds to wait.",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "`api-internal`: The server failed; `requestId` names the failure in its log.",
+            "x-error-codes": [
+              "api-internal"
+            ],
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/attachments/{id}/content": {
+      "get": {
+        "operationId": "downloadAttachment",
+        "summary": "A sent file's bytes, by its link",
+        "description": "What `Attachment.url` names, answered as a deliverable's link is: no credential, `application/octet-stream` unless the file is one a client may show, `Content-Disposition` with its name, `X-Content-SHA256`, `Cache-Control: no-store`. Unknown link: 404; over: 410; the copy lost: 404 `attachment-missing`.\n\nNo credential needed.",
+        "tags": [
+          "stable"
+        ],
+        "security": [],
+        "x-scope": "none",
+        "x-tier": "stable",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "The attachment's id.",
+            "schema": {
+              "type": "string",
+              "maxLength": 1200
+            }
+          },
+          {
+            "name": "link",
+            "in": "query",
+            "required": true,
+            "description": "The link's secret, as `Attachment.url` gives it.",
+            "schema": {
+              "type": "string",
+              "maxLength": 100
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The file's bytes.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Content-SHA256": {
+                "description": "The SHA-256 of the bytes, hex.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "image/png": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "image/jpeg": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "image/gif": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "image/webp": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "video/mp4": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "video/webm": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "application/octet-stream": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`api-param-invalid`: A parameter has a value the operation does not take.\n`api-param-unknown`: The operation takes no parameter of this name.",
+            "x-error-codes": [
+              "api-param-invalid",
+              "api-param-unknown"
+            ],
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`api-not-found`: No such resource, or none the credential may read: the two are one answer.\n`attachment-missing`: The file was sent, but no copy of it as sent is kept here: none was kept when it was sent, or the copy is lost or does not match its digest.",
+            "x-error-codes": [
+              "api-not-found",
+              "attachment-missing"
+            ],
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`link-expired`: This download link's five minutes are over, or its credential or its person's access ended: ask `GET /deliverables/{id}` or `GET /attachments/{id}` for a new one.",
+            "x-error-codes": [
+              "link-expired"
+            ],
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`api-rate-limited`: Too many requests; wait the seconds `Retry-After` names.",
+            "x-error-codes": [
+              "api-rate-limited"
+            ],
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Retry-After": {
+                "description": "Seconds to wait.",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "`api-internal`: The server failed; `requestId` names the failure in its log.",
+            "x-error-codes": [
+              "api-internal"
+            ],
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/approvals/{id}": {
       "post": {
         "operationId": "decideApproval",
@@ -9261,7 +9691,7 @@
             }
           },
           "410": {
-            "description": "`link-expired`: This download link's five minutes are over, or its credential or its person's access ended: ask `GET /deliverables/{id}` for a new one.",
+            "description": "`link-expired`: This download link's five minutes are over, or its credential or its person's access ended: ask `GET /deliverables/{id}` or `GET /attachments/{id}` for a new one.",
             "x-error-codes": [
               "link-expired"
             ],
@@ -10691,6 +11121,7 @@
               "upload-unknown",
               "link-expired",
               "deliverable-missing",
+              "attachment-missing",
               "desktop-control-refused",
               "desktop-clipboard-refused",
               "desktop-clipboard-failed",
@@ -12651,6 +13082,13 @@
             },
             "description": "Files the agent sent with these words."
           },
+          "attachments": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MessageAttachment"
+            },
+            "description": "The same files, in the same order and as many, each with the id that opens it (`GET /attachments/{id}`)."
+          },
           "sentIds": {
             "type": "array",
             "items": {
@@ -14245,6 +14683,91 @@
           "status",
           "stopped",
           "at"
+        ]
+      },
+      "MessageAttachment": {
+        "type": "object",
+        "description": "A file the agent sent with these words, in the order and at the place of its name in `files`. The host keeps a copy of each as it is sent (at most 25 MB: a file past that is refused before anything is sent), so `GET /attachments/{id}` opens what was sent, whatever the sandbox does next.",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "What `GET /attachments/{id}` names. Opaque."
+          },
+          "name": {
+            "type": "string",
+            "description": "Its file name: the same as `files` at this place."
+          },
+          "sizeBytes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Its size, as sent. Absent when `unavailable`."
+          },
+          "mimeType": {
+            "type": "string",
+            "description": "Its type, by its name, as `Deliverable.mimeType` says it: `application/octet-stream` unless a client may show it."
+          },
+          "deliverableId": {
+            "type": "string",
+            "description": "When the file is a deliverable of the work the agent was on: what `GET /deliverables/{id}` names."
+          },
+          "unavailable": {
+            "type": "boolean",
+            "description": "No copy was kept when it was sent (it was sent before this server kept them): there are no bytes to open, and `GET /attachments/{id}` answers `attachment-missing`. A client shows the name; with `deliverableId` it may open the deliverable instead."
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ]
+      },
+      "Attachment": {
+        "type": "object",
+        "description": "A file sent in a conversation and a link to its bytes, as they were sent. The link needs no credential, works for five minutes, for this one file, while the credential that asked still works and its person may still reach the agent; then ask again.",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "The attachment."
+          },
+          "conversationId": {
+            "type": "string",
+            "description": "The conversation it was sent in."
+          },
+          "name": {
+            "type": "string",
+            "description": "Its file name."
+          },
+          "mimeType": {
+            "type": "string",
+            "description": "Its type, by its name: what it is sent as when it is one a client may show (an image, a recording, text); otherwise `application/octet-stream`."
+          },
+          "sizeBytes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Its size."
+          },
+          "sha256": {
+            "type": "string",
+            "description": "The SHA-256 of its bytes, hex: the link's answer carries the same in `X-Content-SHA256`."
+          },
+          "url": {
+            "type": "string",
+            "description": "Where its bytes are: a path on this server, `GET` with no credential."
+          },
+          "urlExpiresAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When `url` stops working."
+          }
+        },
+        "required": [
+          "id",
+          "conversationId",
+          "name",
+          "mimeType",
+          "sizeBytes",
+          "sha256",
+          "url",
+          "urlExpiresAt"
         ]
       },
       "StartConversation": {

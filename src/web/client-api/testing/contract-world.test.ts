@@ -61,6 +61,7 @@ export const PROVED_ELSEWHERE: Partial<Record<ApiErrorCode, string>> = {
   "model-not-configured": "conversations.test.ts: a message to an agent whose model has no credential here is refused before it is taken",
   "box-not-running": "chat.test.ts: an upload to a conversation whose sandbox is not running",
   "deliverable-missing": "results.test.ts: a deliverable whose kept copy no longer matches its digest",
+  "attachment-missing": "attachments.test.ts: a sent file whose kept copy is lost, asked for by its id and by the link given before",
 };
 
 /**
@@ -120,7 +121,8 @@ export async function server(t: TestContext, options: { door?: boolean; urgent?:
   const { writeSnapshot } = await import("../../../host/task-deliverables.ts");
   const plan = Buffer.from("The plan for December.\n");
   const handed = board.deliver(t1.id, { name: "plan.md", path: "/work/plan.md", size: plan.length, sha256: writeSnapshot(join(home, "tasks.jsonl"), t1.id, plan), note: "the plan", at: new Date().toISOString(), by: writer.id })!;
-  const ids = { deliverable: deliverableIdOf(t1.id, handed.id), writer: writer.id, hidden: hidden.id, patBot: patBot.id, t1: t1.id, t2: t2.id, t3: t3.id, t4: t4.id, t5: t5.id };
+  const attachment = await seedSentFiles(home, registry, { writer: writer.id, t1: t1.id, plan: { id: handed.id, bytes: plan } });
+  const ids = { deliverable: deliverableIdOf(t1.id, handed.id), attachment, writer: writer.id, hidden: hidden.id, patBot: patBot.id, t1: t1.id, t2: t2.id, t3: t3.id, t4: t4.id, t5: t5.id };
   // What waits on people (INV-2214), as the gate, the Outbox and the question watch keep it, written before the server reads them:
   // an approval for an action that leaves the box, one that stays in it, one in Pat's box nobody else may see, an Outbox draft and
   // its consent record, and a question the Writer put to Dee.
@@ -197,7 +199,7 @@ export async function server(t: TestContext, options: { door?: boolean; urgent?:
   /** The Writer's own conversation: what `{id}` names for a conversation's operations. */
   const main = conversationIdOf(writer.id, "main");
   /** What `{id}` names when a call does not say: an agent the caller reaches, its conversation, its deliverable, or work they may read. */
-  const defaultId = (path: string) => (path.startsWith("/agents") || path.startsWith("/desktops") ? writer.id : path.startsWith("/conversations") ? main : path.startsWith("/deliverables") ? ids.deliverable
+  const defaultId = (path: string) => (path.startsWith("/agents") || path.startsWith("/desktops") ? writer.id : path.startsWith("/conversations") ? main : path.startsWith("/deliverables") ? ids.deliverable : path.startsWith("/attachments") ? ids.attachment
     : path.startsWith("/event-ledger") ? ledgers.accepted : path.startsWith("/routines") ? "digest" : path.startsWith("/forks") ? forks.done : t1.id);
   /** Until no turn runs and nothing is written in the Writer's conversations: a read then answers the same twice. */
   const quiet = async (token: string) => {
@@ -277,6 +279,25 @@ export async function server(t: TestContext, options: { door?: boolean; urgent?:
     return line.seq;
   };
   return { base, home, logs, gateway, expired, staleRefresh, reused, questionId, ledgers, forks, keyedPhone, inboxSeq, roster, mint, fresh, call, op, operator, Principals, ids, restart, url: () => base, session, doorCode, phone, pairingCode, main, quiet, upload, model, sandbox };
+}
+
+/**
+ * What the Writer told Dee in its own conversation with two files (INV-2735), as the host records a Tell: the plan it delivered
+ * and notes from its sandbox, each kept as sent under the conversation's name. The id of the notes, what `/attachments/{id}` names.
+ */
+async function seedSentFiles(home: string, registry: import("../../../agents/registry.ts").AgentRegistry, at: { writer: string; t1: string; plan: { id: string; bytes: Buffer } }) {
+  const { HeardRecord } = await import("../../../agents/heard-record.ts");
+  const { sentFilesKey, writeSnapshot } = await import("../../../host/task-deliverables.ts");
+  const { attachmentIdOf, conversationIdOf } = await import("../conversations.ts");
+  const notes = Buffer.from("Notes from the call.\n"), key = sentFilesKey(at.writer, "main"), tasksFile = join(home, "tasks.jsonl"), turnId = "turn-told", when = new Date().toISOString();
+  const files = [
+    { name: "plan.md", deliverable: { task: at.t1, id: at.plan.id }, sha256: writeSnapshot(tasksFile, key, at.plan.bytes), size: at.plan.bytes.length },
+    { name: "notes.txt", path: "/home/box/work/notes.txt", sha256: writeSnapshot(tasksFile, key, notes), size: notes.length },
+  ];
+  new HeardRecord(join(home, "heard")).said(at.writer, "main", turnId, "The plan, and my notes from the call.", "told", at.t1, files, "tu-told", when);
+  registry.appendTranscript(at.writer, { role: "assistant", kind: "blocks", turnId, blocks: [{ type: "tool_use", id: "tu-told", name: "Tell", input: { text: "The plan, and my notes from the call." } }], at: when });
+  registry.appendTranscript(at.writer, { role: "user", kind: "results", turnId, blocks: [{ type: "tool_result", tool_use_id: "tu-told", content: "Outcome: ok." }], at: when });
+  return attachmentIdOf(conversationIdOf(at.writer, "main"), files[1]!.sha256, "notes.txt");
 }
 
 /**

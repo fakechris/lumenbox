@@ -39,7 +39,7 @@ export interface SaidRow {
   text: string;
   root?: string;
   /** What a `told` line carried: a path in the box, or a task's kept deliverable. */
-  files?: { name: string; path?: string; deliverable?: { task: string; id: string } }[];
+  files?: { name: string; path?: string; deliverable?: { task: string; id: string }; sha256?: string; size?: number }[];
 }
 
 export interface HeardRow {

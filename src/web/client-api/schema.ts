@@ -24,6 +24,7 @@ import { type Param, cursor, idParam, limit } from "./schema-types.ts";
 import { LEDGER_OPERATIONS, LEDGER_SCHEMAS } from "./schema-ledgers.ts";
 import { FORK_OPERATIONS, FORK_SCHEMAS } from "./schema-forks.ts";
 import { BOX_OPERATIONS, BOX_SCHEMAS } from "./schema-boxes.ts";
+import { ATTACHMENT_OPERATIONS, ATTACHMENT_SCHEMAS } from "./schema-attachments.ts";
 import { START_OPERATIONS, START_SCHEMAS } from "./schema-start.ts";
 import { TASK_STAGES } from "../../host/task-stage.ts";
 import { WAIT_ENDINGS, WAIT_REASONS } from "../../host/work-reading.ts";
@@ -33,7 +34,7 @@ export { CREDENTIAL_KINDS, DEVICE_SCOPES, SCOPES, SCOPE_NAMES, SERVICE_SCOPES } 
 export type { ClientTokenKind, CredentialKind, Param, Schema, Scope } from "./schema-types.ts";
 
 /** "1.<revision>": raised by every addition (docs/106 §4.1). The surface ratchet refuses an addition that leaves it. */
-export const API_REVISION = 20;
+export const API_REVISION = 21;
 export const API_VERSION = `1.${API_REVISION}`;
 export const API_PREFIX = "/api/v1";
 
@@ -462,6 +463,7 @@ export const SCHEMAS = {
     aside: flag("An agent's words beside its steps: commentary rather than its answer."),
     label: text("For a `notice`: what started the turn."),
     files: list(text("A file's name."), "Files the agent sent with these words."),
+    attachments: list(ref("MessageAttachment"), "The same files, in the same order and as many, each with the id that opens it (`GET /attachments/{id}`)."),
     sentIds: list(text("A `messageId`."), "For `person`: the `messageId`s of what was sent and is answered here (`POST …/messages` answers one)."),
     card: ref("MessageCard"),
     question: ref("MessageQuestion"),
@@ -596,6 +598,7 @@ export const SCHEMAS = {
   ...DEVICE_PUSH_SCHEMAS,
   ...LEDGER_SCHEMAS,
   ...FORK_SCHEMAS,
+  ...ATTACHMENT_SCHEMAS,
   ...START_SCHEMAS,
   ...BOX_SCHEMAS,
 } as const satisfies Record<string, Schema>;
@@ -813,6 +816,7 @@ export const OPERATIONS = [
   },
   ...LEDGER_OPERATIONS,
   ...FORK_OPERATIONS,
+  ...ATTACHMENT_OPERATIONS,
   {
     operationId: "decideApproval", method: "POST", path: "/approvals/{id}", auth: "credential", scope: "work:decide", tier: "stable", response: "DecisionAck", requestBody: "ApprovalDecision",
     pathParams: [idParam("approval")], errors: ["api-not-found", "api-role-needed", "approval-always-refused", "step-up-required", "step-up-invalid", "inbox-answer-invalid"],

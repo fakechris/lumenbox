@@ -10,7 +10,7 @@
       "code": "turn_failed",
       "agentId": "00000000-0000-4000-8000-000000000032",
       "agentName": "Writer",
-      "conversationId": "c_iWcOKl_ja21HjcAnW41OaDMmTbHDQXMcLqBNBJ2Uov643Jx8oK-S186y4bANPIB1ejeI",
+      "conversationId": "c_96Bu5jCvYdzDWTIp1K441tuSsIm5cz-EzRpXX_E5Q9X9LB-k78Y937_XeUaAygybDtLz",
       "manual": true
     },
     {
@@ -26,7 +26,7 @@
       "outcome": "done",
       "agentId": "00000000-0000-4000-8000-000000000032",
       "agentName": "Writer",
-      "conversationId": "c_iWcOKl_ja21HjcAnW41OaDMmTbHDQXMcLqBNBJ2Uov643Jx8oK-S186y4bANPIB1ejeI",
+      "conversationId": "c_96Bu5jCvYdzDWTIp1K441tuSsIm5cz-EzRpXX_E5Q9X9LB-k78Y937_XeUaAygybDtLz",
       "output": "12 new subscribers this week.",
       "tokens": 900
     }

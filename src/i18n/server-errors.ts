@@ -378,8 +378,9 @@ export const SERVER_ERRORS = {
   "err.attachments-too-many": ["一条消息最多带10个文件。", "One message can carry at most 10 files."],
   "err.upload-unknown": ["附件不是你在24小时内上传到这个对话的文件。请重新上传。", "An attachment is not a file you uploaded to this conversation in the last 24 hours. Upload it again."],
   // ── deliverables and desktops from a phone (docs/106 §4.2, INV-2214) ──
-  "err.link-expired": ["这个下载链接已失效：它只有五分钟，且只在你仍能查看这项工作时有效。请重新获取。", "This download link has ended: it lasts five minutes, and only while you may still read the work. Ask for a new one."],
+  "err.link-expired": ["这个下载链接已失效：它只有五分钟，且只在你仍能查看它所属的工作或对话时有效。请重新获取。", "This download link has ended: it lasts five minutes, and only while you may still read the work or the conversation it belongs to. Ask for a new one."],
   "err.deliverable-missing": ["记录里有这个交付物，但保存的副本不见了或与摘要不符。", "The deliverable is on the record, but its kept copy is missing or does not match its digest."],
+  "err.attachment-missing": ["这个文件发出过，但这里没有它发出时的副本：发出时没有留存，或副本已丢失、与摘要不符。", "This file was sent, but no copy of it as sent is kept here: none was kept then, or the copy is lost or does not match its digest."],
   "err.desktop-control-refused": ["这里只能观看桌面，不能操作。", "Here a desktop can only be watched, not driven."],
   "err.desktop-clipboard-refused": ["使用桌面剪贴板需要可操作角色或管理员权限。", "Using the desktop clipboard requires a driver or an admin."],
   "err.desktop-clipboard-failed": ["沙盒未能完成桌面剪贴板操作。", "The sandbox could not complete the desktop clipboard operation."],

@@ -36,7 +36,7 @@ import { type DeliverableLink, type FileAccess, deliverableRefs } from "./delive
 import { ClientDesktopTickets, type DesktopAccess } from "./desktops.ts";
 import { desktopIndexOn } from "../../box/boxes.ts";
 import type { BoxClient } from "../../box/client.ts";
-import type { TaskDeliverable } from "../../host/task-deliverables.ts";
+import { sentFilesKey } from "../../host/task-deliverables.ts";
 import { CHANGES_LEDGER, ChangeLedger } from "./change-ledger.ts";
 import { type ClientApiDeps, type ClientWorld, clientApi } from "./frame.ts";
 import { type BoxSources, heldBoxes } from "./boxes.ts";
@@ -97,8 +97,8 @@ export function mountClientApi(server: {
   };
   /** Conversations: what the page draws of them, its send path and Stop, a chat's files (chat-access.ts). */
   chat: ChatWorld;
-  /** A deliverable's kept copy (task-deliverables.ts `readSnapshot`), and whether an agent's sandbox has a desktop to watch now. */
-  deliverableBytes(task: Task, item: TaskDeliverable): Buffer | undefined;
+  /** A kept copy in the deliverables' store by its key (a task id, or a conversation's `sentFilesKey`) and digest (task-deliverables.ts `readSnapshot`), and whether an agent's sandbox has a desktop to watch now. */
+  keptBytes(key: string, sha256: string): Buffer | undefined;
   boxClient(agentId: string): BoxClient | undefined;
   /** `AGENTBOX_APP_REDIRECTS` as given (config.ts): the https app links a sign-in's code may go to (docs/110 §4.4). */
   appRedirects?: string | undefined;
@@ -259,7 +259,7 @@ export function mountClientApi(server: {
     : server.tokens.listClient().some(credential => credential.id === id && Date.parse(credential.expiresAt) > Date.now()));
   const links = new Map<string, DeliverableLink>();
   const files: FileAccess = {
-    bytes: server.deliverableBytes,
+    bytes: (task, item) => server.keptBytes(task.id, item.sha256), sent: (agentId, conversation, sha256) => server.keptBytes(sentFilesKey(agentId, conversation), sha256),
     links: { put: link => { const now = Date.now(); for (const [secret, kept] of links) if (kept.expiresAt < now) links.delete(secret); links.set(link.secret, link); }, get: secret => links.get(secret),
       find: (credentialId, deliverableId) => [...links.values()].find(link => link.credentialId === credentialId && link.deliverableId === deliverableId && link.expiresAt > Date.now()) },
     live: credentialLive,

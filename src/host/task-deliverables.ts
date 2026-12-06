@@ -77,6 +77,15 @@ export function writeSnapshot(tasksFile: string, taskId: string, bytes: Buffer):
   return sha256;
 }
 
+/**
+ * Where the files a conversation was sent are kept (INV-2735): the same store, under a name of the conversation's in
+ * place of a task id, so a file the agent told the person about is the bytes it sent, whatever the box does next. One
+ * conversation's name never opens another's copies, whatever digest is asked for.
+ */
+export function sentFilesKey(agentId: string, conversation: string): string {
+  return `sent-${createHash("sha256").update(`${agentId}\n${conversation}`).digest("hex").slice(0, 32)}`;
+}
+
 /** A deliverable's bytes, checked against the digest it was recorded under; undefined if gone or altered. */
 export function readSnapshot(tasksFile: string, taskId: string, item: Pick<TaskDeliverable, "sha256">): Buffer | undefined {
   const file = snapshotFile(tasksFile, taskId, item.sha256);

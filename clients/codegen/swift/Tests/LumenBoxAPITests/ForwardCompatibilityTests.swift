@@ -32,6 +32,7 @@ func decode<T: Decodable>(_ type: T.Type, _ data: Data) throws -> Any { try deco
 let schemas: [String: (Data) throws -> Any] = [
     "Agent": { try decode(Components.Schemas.Agent.self, $0) },
     "AgentPage": { try decode(Components.Schemas.AgentPage.self, $0) },
+    "Attachment": { try decode(Components.Schemas.Attachment.self, $0) },
     "AuthProviderList": { try decode(Components.Schemas.AuthProviderList.self, $0) },
     "Board": { try decode(Components.Schemas.Board.self, $0) },
     "Changes": { try decode(Components.Schemas.Changes.self, $0) },

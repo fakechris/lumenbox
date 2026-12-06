@@ -32,8 +32,9 @@ test("every operation in the document answers its resource — every field docum
   for (const operation of OPERATIONS as readonly Operation[]) {
     let token = operation.auth === "none" ? undefined : all.token;
     if (operation.download === true) {
-      // A file's bytes, by the link `getDeliverable` gave: no credential, no ETag, the digest in a header.
-      const { url, sha256 } = await (await box.call(box.op("getDeliverable"), { token: all.token })).json() as { url: string; sha256: string };
+      // A file's bytes, by the link its record gave (`getDeliverable`, `getAttachment`): no credential, no ETag, the digest in a header.
+      const record = box.op(operation.operationId.replace(/^download/, "get"));
+      const { url, sha256 } = await (await box.call(record, { token: all.token })).json() as { url: string; sha256: string };
       const file = await fetch(`${box.base}${url}`);
       assert.equal(file.status, 200);
       assert.equal(file.headers.get("x-content-sha256"), sha256);
