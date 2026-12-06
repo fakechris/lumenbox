@@ -7,7 +7,7 @@
 import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdirSync, rmSync } from "node:fs";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { problemsOf } from "./routes.ts";
 import { OPERATIONS, SCHEMAS, SCOPE_NAMES, type Operation, type Schema } from "./schema.ts";
@@ -51,22 +51,28 @@ async function sent(t: TestContext) {
   const sandbox = await fakeBox(t), notes = `${DOCKER_WORK}/notes.txt`;
   sandbox.uploads.set(notes, NOTES);
   // The tool as a turn calls it: on Dee's plan, from the page, the sandbox on loopback.
-  const at = new Date().toISOString(), turnId = "turn-1";
-  const context = {
-    agent: { id: writer.id, profile: { name: "Writer" } }, conversation: "main", turnId, toolUseId: "tu-1", personWaiting: true,
-    box: new BoxClient({ baseUrl: `http://127.0.0.1:${sandbox.port}`, token: "daemon" }), tasks: board, taskBinding: { taskId: plan.id },
-    tell: new Teller({ chatOf: () => undefined, toPage: () => {} }), bus: { heard: new HeardRecord(join(home, "heard")) },
+  const logs: string[] = [];
+  const teller = new Teller({ chatOf: () => undefined, toPage: () => {}, log: line => logs.push(line) }), heard = new HeardRecord(join(home, "heard"));
+  const tell = async (conversation: string, turnId: string) => {
+    const at = new Date().toISOString(), toolUseId = `tu-${turnId}`;
+    const context = {
+      agent: { id: writer.id, profile: { name: "Writer" } }, conversation, turnId, toolUseId, personWaiting: true,
+      box: new BoxClient({ baseUrl: `http://127.0.0.1:${sandbox.port}`, token: "daemon" }), tasks: board, taskBinding: { taskId: plan.id },
+      tell: teller, bus: { heard },
+    };
+    const input = { text: "Here are the plan and my notes.", files: [handed.id, notes] };
+    const told = await tellTool(context as never, input);
+    assert.ok(!told.isError, told.text);
+    for (const entry of [
+      { role: "user", text: "Send me the plan and your notes.", fromPerson: true, turnId, at },
+      { role: "assistant", kind: "blocks", turnId, blocks: [{ type: "tool_use", id: toolUseId, name: "Tell", input }], at },
+      { role: "user", kind: "results", turnId, blocks: [{ type: "tool_result", tool_use_id: toolUseId, content: "Outcome: ok." }], at },
+      { role: "assistant", text: "Both are with you.", turnId, at },
+    ]) registry.appendTranscript(writer.id, entry, conversation);
+    return told.text;
   };
-  const input = { text: "Here are the plan and my notes.", files: [handed.id, notes] };
-  const told = await tellTool(context as never, input);
-  assert.ok(!told.isError, told.text);
-  for (const entry of [
-    { role: "user", text: "Send me the plan and your notes.", fromPerson: true, turnId, at },
-    { role: "assistant", kind: "blocks", turnId, blocks: [{ type: "tool_use", id: "tu-1", name: "Tell", input }], at },
-    { role: "user", kind: "results", turnId, blocks: [{ type: "tool_result", tool_use_id: "tu-1", content: "Outcome: ok." }], at },
-    { role: "assistant", text: "Both are with you.", turnId, at },
-  ]) registry.appendTranscript(writer.id, entry);
-  return { home, registry, writer, patBot, plan, handed, tasksFile, sandbox, notes };
+  await tell("main", "turn-1");
+  return { home, registry, writer, patBot, plan, handed, tasksFile, sandbox, notes, tell, logs };
 }
 
 async function serve(t: TestContext, world: Awaited<ReturnType<typeof sent>>) {
@@ -146,6 +152,32 @@ test("a message's files each open by an id, to the bytes as they were sent, what
   rmSync(join(deliverablesDir(world.tasksFile), sentFilesKey(world.writer.id, "main"), digest(NOTES)));
   assert.deepEqual(await api.refusal(await api.call("getAttachment", dee, notes!.id)), [404, "attachment-missing"]);
   assert.deepEqual(await api.refusal(await fetch(`${api.base()}${notesRecord.url}`)), [404, "attachment-missing"]);
+});
+
+test("a copy that cannot be kept never holds a Tell back: it goes, the phone is told the file is unavailable, the agent and the log say why", async t => {
+  const world = await sent(t);
+  const api = await serve(t, world);
+  const dee = (await api.mint({ principalId: "dee", scopes: SCOPE_NAMES })).token, side = conversationIdOf(world.writer.id, "side");
+  // The store cannot take this conversation's copies: something that is not a directory stands where they go.
+  const { deliverablesDir, sentFilesKey } = await import("../../host/task-deliverables.ts");
+  const blocked = join(deliverablesDir(world.tasksFile), sentFilesKey(world.writer.id, "side"));
+  writeFileSync(blocked, "in the way");
+  const receipt = await world.tell("side", "turn-2");
+  assert.match(receipt, /Sent, but the person's phone cannot open plan\.md, notes\.txt: keeping a copy as sent failed \(.+\)/);
+  assert.equal(world.logs.filter(line => /^tell: (plan\.md|notes\.txt) went to .+\/side with no copy kept as sent \(.+\)/.test(line)).length, 2, world.logs.join("\n"));
+  // Writable again: the next Tell keeps its copies, and says nothing about the phone.
+  rmSync(blocked);
+  assert.doesNotMatch(await world.tell("side", "turn-3"), /phone cannot open/);
+
+  const { items } = await api.read<{ items: { files?: string[]; attachments?: Attachment[] }[] }>("listMessages", dee, side);
+  const [first, second] = items.filter(item => item.files !== undefined);
+  assert.deepEqual(first?.files, ["plan.md", "notes.txt"], "the message is in the thread");
+  assert.deepEqual(first?.attachments?.map(file => [file.name, file.unavailable, file.sizeBytes, file.deliverableId]), [
+    ["plan.md", true, undefined, deliverableIdOf(world.plan.id, world.handed.id)], ["notes.txt", true, undefined, undefined],
+  ]);
+  for (const file of first!.attachments!) assert.deepEqual(await api.refusal(await api.call("getAttachment", dee, file.id)), [404, "attachment-missing"]);
+  assert.deepEqual(second?.attachments?.map(file => [file.name, file.unavailable]), [["plan.md", undefined], ["notes.txt", undefined]]);
+  assert.equal((await api.read<Record_>("getAttachment", dee, second!.attachments![1]!.id)).sha256, digest(NOTES));
 });
 
 test("a file is read as its conversation is: refused to a credential that may not read it, and its link ends in five minutes or with the credential", async t => {

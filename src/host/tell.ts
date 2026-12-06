@@ -51,7 +51,7 @@ export interface TellFile {
   name: string;
   path?: string;
   deliverable?: { task: string; id: string };
-  /** The bytes as sent, kept under the conversation's name (task-deliverables.ts `sentFilesKey`, INV-2735); absent when no copy was kept. */
+  /** The bytes as sent, kept under the conversation's name (task-deliverables.ts `sentFilesKey`, INV-2735); absent when no copy was kept (sent before copies were, or keeping it failed). */
   sha256?: string; size?: number;
 }
 
@@ -116,8 +116,13 @@ export interface TellRequest {
   attach?: () => Promise<TellAttachments | string>;
 }
 
+/** A file that went without a copy kept as sent (INV-2768): the disk full, the store unwritable. It still goes; a phone cannot open it. */
+export interface NotKept { name: string; why: string }
+
 export interface TellAttachments {
   files: TellFile[];
+  /** The files among them whose copy could not be written. */
+  notKept?: NotKept[];
   /** Puts them in the chat's outbox, where a chat's files leave from. */
   stage: () => Promise<void>;
   /** The ones still in the outbox afterwards: not sent. */
@@ -126,8 +131,8 @@ export interface TellAttachments {
 
 /** `queued`: taken, and waiting under this name for the conversation to be quiet. */
 export type TellOutcome =
-  | { delivered: true; where: string; text: string; files: TellFile[]; unsent: string[]; queued: string; at?: never }
-  | { delivered: true; where: string; text: string; files: TellFile[]; unsent: string[]; at: string; queued?: never }
+  | { delivered: true; where: string; text: string; files: TellFile[]; unsent: string[]; notKept?: NotKept[]; queued: string; at?: never }
+  | { delivered: true; where: string; text: string; files: TellFile[]; unsent: string[]; notKept?: NotKept[]; at: string; queued?: never }
   | { delivered: false; why: string };
 
 /** One thing a member told the person, as it is delivered and filed. */
@@ -218,7 +223,12 @@ export class Teller {
       ...(request.callId !== undefined ? { callId: request.callId } : {}), ...(request.turnId !== undefined ? { turnId: request.turnId } : {}), ...(request.work !== undefined ? { work: request.work } : {}),
     };
     const chatKey = this.deps.chatOf(request.conversation);
-    const spend = (): void => { if (verdict.counted) this.deps.budget?.admit({ agentId: request.agentId, chatKey: chatKey ?? `app:${request.conversation}`, text: told.text }); };
+    const notKept = attached?.notKept ?? [], unkept = notKept.length > 0 ? { notKept } : {};
+    // Once the Tell is taken, so the log line is about a file that went.
+    const spend = (): void => {
+      if (verdict.counted) this.deps.budget?.admit({ agentId: request.agentId, chatKey: chatKey ?? `app:${request.conversation}`, text: told.text });
+      for (const file of notKept) this.deps.log?.(`tell: ${file.name} went to ${request.agentId}/${request.conversation} with no copy kept as sent (${file.why}); /api/v1 lists it unavailable`);
+    };
     const quiet = this.deps.quiet;
     if (verdict.wait === true && quiet !== undefined) {
       const { agentId, conversation, text, ...detail } = told;
@@ -226,13 +236,13 @@ export class Teller {
       if (attached !== undefined) this.staging.set(held.id, attached);
       // Counted when it is taken: from here the queue owes its delivery.
       spend();
-      return { delivered: true, queued: held.id, where: `once that conversation is quiet, within ${quiet.capMinutes} min`, text, files: told.files, unsent: [] };
+      return { delivered: true, queued: held.id, where: `once that conversation is quiet, within ${quiet.capMinutes} min`, text, files: told.files, unsent: [], ...unkept };
     }
     const carried = await this.carry(told, attached, `tell ${request.callId ?? `${key}#${before.told + 1}`}`);
     if (typeof carried === "string") return back(carried);
     // Counted only once it reached somebody: a push that failed is not attention anybody spent (INV-530).
     spend();
-    return { delivered: true, where: carried.where, text: told.text, files: told.files, unsent: carried.unsent, at: carried.at };
+    return { delivered: true, where: carried.where, text: told.text, files: told.files, unsent: carried.unsent, ...unkept, at: carried.at };
   }
 
   /** To the chat the conversation came from, its files staged first so the same push carries them, then to the page. A string is why the chat did not take it. */
@@ -334,7 +344,7 @@ async function attachments(context: ToolContext, named: readonly string[], conve
   const box = context.box;
   if (box === undefined) return "there is no box to take a file from";
   const place = { kind: context.boxKind, workDir: context.boxWorkDir }, work = workDir(place);
-  const loaded: { file: TellFile; bytes: Buffer }[] = [];
+  const loaded: { file: TellFile; bytes: Buffer }[] = [], notKept: NotKept[] = [];
   for (const entry of named) {
     let file: TellFile, bytes: Buffer;
     if (entry.startsWith("/")) {
@@ -359,11 +369,13 @@ async function attachments(context: ToolContext, named: readonly string[], conve
     const broken = checkDeliverable(file.name, bytes).filter(problem => problem.severity === "broken");
     if (broken.length > 0) return `${file.name} cannot be opened as its name says: ${broken.map(problem => problem.detail).join("; ")}. Regenerate it in the real format first`;
     // A copy as sent, so what the conversation offers later (`/api/v1` attachments, INV-2735) is these bytes whatever the box does next.
+    // The copy is for a phone and never a condition of sending (INV-2768): one that cannot be written leaves the file without a
+    // digest, which `/api/v1` lists as unavailable, and the Tell goes.
     if (context.tasks?.path != null) {
       try {
         file = { ...file, sha256: writeSnapshot(context.tasks.path, sentFilesKey(context.agent.id, conversation), bytes), size: bytes.length };
       } catch (error) {
-        return `${file.name} could not be kept as sent (${error instanceof Error ? error.message : String(error)})`;
+        notKept.push({ name: file.name, why: error instanceof Error ? error.message : String(error) });
       }
     }
     loaded.push({ file, bytes });
@@ -371,6 +383,7 @@ async function attachments(context: ToolContext, named: readonly string[], conve
   const outbox = `${chatFilesRoot(conversation, place)}/outbox`;
   return {
     files: loaded.map(item => item.file),
+    ...(notKept.length > 0 ? { notKept } : {}),
     stage: async () => {
       await box.exec(`mkdir -p '${outbox.replace(/'/g, `'\\''`)}'`, { actor: "host:tell" });
       for (const { file, bytes } of loaded) if (file.path?.startsWith(`${outbox}/`) !== true) await box.uploadFile(`${outbox}/${file.name}`, bytes.toString("base64"));
@@ -412,12 +425,18 @@ export async function tellTool(context: ToolContext, input: Record<string, unkno
     ...(named.length > 0 ? { attach: () => attachments(context, named, conversation) } : {}),
   });
   if (!outcome.delivered) return refused(outcome.why);
+  const notKept = outcome.notKept ?? [];
+  // The person still gets the file; only a phone cannot open it, and the member should not resend it to fix that.
+  const unkept = (lead: string): string => notKept.length === 0 ? "" :
+    `\n${lead} the person's phone cannot open ${notKept.map(file => file.name).join(", ")}: keeping a copy as sent failed ` +
+    `(${notKept.map(file => file.why).join("; ")}). The app opens it as before.`;
   if (outcome.queued !== undefined) {
     return {
       text:
         `${outcomeLine("ok")} ${JSON.stringify({ queued: outcome.queued })}\n` +
         `Not sent yet: a person is writing in that conversation, or being answered there. It goes ${outcome.where}, and is not lost. ` +
-        `If your reply says it first, or a later fact overtakes it, call Tell with withdraw: "${outcome.queued}", or with replaces: "${outcome.queued}" and the new words.\nKeep working.`,
+        `If your reply says it first, or a later fact overtakes it, call Tell with withdraw: "${outcome.queued}", or with replaces: "${outcome.queued}" and the new words.` +
+        `${unkept("When it goes,")}\nKeep working.`,
     };
   }
   fileTold(context.bus, {
@@ -430,7 +449,7 @@ export async function tellTool(context: ToolContext, input: Record<string, unkno
   return {
     text:
       `${outcomeLine("ok")} ${JSON.stringify({ delivered: true, where: outcome.where, ...(sent.length > 0 ? { files: sent } : {}) })}` +
-      (outcome.unsent.length > 0 ? `\nNot sent: ${outcome.unsent.join(", ")} — still in this chat's outbox, and goes out with your reply.` : "") +
+      (outcome.unsent.length > 0 ? `\nNot sent: ${outcome.unsent.join(", ")} — still in this chat's outbox, and goes out with your reply.` : "") + unkept("Sent, but") +
       "\nKeep working. Your reply is still to be written, and does not repeat this.",
   };
 }

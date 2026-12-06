@@ -19,7 +19,8 @@ export const ATTACHMENT_SCHEMAS = {
     mimeType: text("Its type, by its name, as `Deliverable.mimeType` says it: `application/octet-stream` unless a client may show it."),
     deliverableId: text("When the file is a deliverable of the work the agent was on: what `GET /deliverables/{id}` names."),
     unavailable: flag([
-      "No copy was kept when it was sent (it was sent before this server kept them): there are no bytes to open, and `GET /attachments/{id}` answers",
+      "No copy was kept when it was sent (it was sent before this server kept them, or keeping one failed — the file was sent all the same): there are",
+      "no bytes to open, and `GET /attachments/{id}` answers",
       "`attachment-missing`. A client shows the name; with `deliverableId` it may open the deliverable instead.",
     ].join(" ")),
   }, ["id", "name"]),

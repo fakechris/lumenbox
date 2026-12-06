@@ -818,7 +818,10 @@ decided here:
   Tell writes each file it carries into the deliverables' store (task-deliverables.ts `writeSnapshot`) under a
   key of the conversation's (`sentFilesKey`), and records the digest and size beside the name in the heard
   record. A deliverable it carries is copied there too: one place answers for every sent file, and a copy is
-  written once per content. A copy that cannot be written refuses the Tell, as a file that cannot be read does.
+  written once per content. A copy that cannot be written (a full disk, an unwritable store) never holds the Tell
+  back (INV-2768): the words and the file go, the page opens it by its path as before, the host logs why, the
+  agent's receipt says the phone cannot open that file, and the record holds the name without a digest — so it is
+  listed `unavailable`. Only a file that cannot be read from the sandbox refuses the Tell.
 - **The id is the conversation, the digest and the name**, opaque. The copy is looked for under that
   conversation's key only, so an id made up for a conversation the caller reads, with a digest from another,
   opens nothing; and the record is read as the conversation is — an agent out of reach, or a service view
@@ -828,11 +831,12 @@ decided here:
   file, the credential and the person's reach of the agent asked again at every use, `X-Content-SHA256`,
   `Content-Disposition`, `no-store`.
 - **No copy is `attachment-missing`, 404**, by the record and by its link: a copy lost or no longer matching its
-  digest, or a file sent before copies were kept. Those older files are listed with `unavailable: true` (and
+  digest, a file sent before copies were kept, or one whose copy could not be written. The last two are recorded alike
+  (no digest) and listed alike, with `unavailable: true` (and
   their `deliverableId` when they were a deliverable, which still opens); a client shows the name. Nothing is left
   out of `attachments`, so it is always as long as `files`.
 - **No size question arises**: a Tell refuses a file past 25 MB (the deliverables' and the chat outbox's cap)
-  before anything is sent, so every sent file has a copy.
+  before anything is sent, so every sent file has a copy unless writing it failed.
 
 **The contract package (INV-2217).** The document, a real answer of every operation and every
 error, the forward-compatibility examples and the relay's vectors go to the phone apps as one
