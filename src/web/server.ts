@@ -348,7 +348,7 @@ import { type DecisionWorld, decisionNames, decisionsFor, viewerOf } from "./dec
 import { type ApprovalAnswerDeps, type ChatAnswerDeps, answerApproval, answerFolderRequest, answerFromChat, expireApproval } from "./approval-answer.ts";
 import type { SecretAnswerDeps, SecretRequest } from "./secret-requests.ts"; import { secretAsker, secretRequestRoute } from "./secret-routes.ts";
 import { CustomConnectorStore } from "../host/custom-connectors.ts";
-import { appConnectorRoute } from "./app-connector-routes.ts";
+import { appConnectorRoute, summarizeChatChannels } from "./app-connector-routes.ts";
 import { handBackPending } from "./handover-requests.ts";
 import { personActions, personMessage } from "./person-actions.ts";
 import { deviceRoute } from "./device-routes.ts"; // a person's phones (INV-2214)
@@ -4365,17 +4365,16 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
           return;
         }
 
-        // Connected services & custom MCP apps (INV-422, INV-2777).
-        if (route.includes("/api/apps") || route.includes("/api/connectors")) {
+        if (route.includes("/api/apps") || route.includes("/api/connectors") || route === "GET /api/chat-channels/summary") {
           const vBoxes = registry.listBoxes().filter(b => mayReadBox(b.id));
           const ownBox = vBoxes.find(b => b.members !== "everyone" && b.members.length === 1 && b.members[0] === caller.userId);
           if (await appConnectorRoute(
             {
-              store: customConnectors,
-              vault: { put: (id, value, grants, meta) => vault.setSecret({ id, value, grants: [...grants], description: meta?.label }), remove: id => { vault.removeSecret(id); return true; } },
+              store: customConnectors, vault,
               oauthProviders: l => oauth.providers(l === "zh" ? "zh" : "en"), oauthConnected: () => oauth.connected(),
               oauthBegin: i => oauth.begin(i), oauthConnect: i => oauth.connect(i), redirectUri: () => oauthCallbackUrl(req),
               mcpStatuses: () => orchestrator.mcp.statuses(), reloadMcp: () => { orchestrator.reloadMcp(); },
+              chatChannels: () => summarizeChatChannels(channels.list("en"), channelRecords),
             },
             {
               route, locale: localeOf(req, url), role: callerRole === "admin" || callerRole === "driver" || callerRole === "viewer" ? callerRole : "none",

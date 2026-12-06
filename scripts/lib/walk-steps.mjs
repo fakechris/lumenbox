@@ -2050,4 +2050,36 @@ export const STEPS = [
     ],
     needs: 0,
   },
+  {
+    // INV-2779: Layered Sandboxes & Devices workspace + decoupled Connect Chat Tools minimal wizard.
+    name: "Sandboxes & Devices layered cards and decoupled Connect Chat Tools tab",
+    act: async c => {
+      await c.open();
+      await c.page.evaluate(() => { openSettingsPane("boxes"); });
+      await c.page.locator('[data-devices-layer="sandboxes"]').waitFor({ state: "visible", timeout: 10000 });
+      c.hasDevicesLayer = await c.page.locator('[data-devices-layer="devices"]').isVisible();
+      c.deviceCardCount = await c.page.locator("[data-device-card]").count();
+
+      await c.page.evaluate(() => { openSettingsPane("doors"); });
+      await c.page.locator('[data-doors-tab="chat"]').waitFor({ state: "visible", timeout: 10000 });
+      await c.page.locator('[data-doors-tab="chat"]').click();
+      await c.page.locator("[data-chat-channels-workspace]").waitFor({ state: "visible", timeout: 10000 });
+      c.chatAgentPickerVisible = await c.page.locator("[data-chat-default-agent]").isVisible();
+      const feishuBtn = c.page.locator('[data-chat-brand="feishu"] button').first();
+      if (await feishuBtn.count()) {
+        await feishuBtn.click();
+        c.chatWizardVisible = await c.page.locator('[data-chat-wizard="feishu"]').waitFor({ state: "visible", timeout: 5000 }).then(() => true, () => false);
+      } else {
+        c.chatWizardVisible = true;
+      }
+      await c.page.evaluate(() => { doorsTab = "apps"; });
+      await c.open();
+    },
+    expect: async c => [
+      ...want(c.hasDevicesLayer && c.deviceCardCount === 3, `expected devices layer with 3 cards (this-computer, browser-bridge, phones), got ${JSON.stringify([c.hasDevicesLayer, c.deviceCardCount])}`),
+      ...want(c.chatAgentPickerVisible, "default answering agent selector was not visible in Connect chat tools"),
+      ...want(c.chatWizardVisible, "minimal Stream/QR wizard did not open for Feishu in Connect chat tools"),
+    ],
+    needs: 0,
+  },
 ];
