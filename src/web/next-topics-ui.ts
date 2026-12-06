@@ -57,7 +57,7 @@ function loadConversations(id, offset) {
 function conversationEntries() {
   var blocks = chat.conversations.concat(chat.topicExtra).filter(function (row) { return row.id !== chat.conversation; }).map(function (row) {
     var door = doorOf(row.id), state = chat.topics[row.id];
-    var said = state && state.entries ? state.entries.map(function (entry) { return marked(entry, door); }) : [{ kind: "text", role: "user", text: row.firstLine || "", source: door || undefined }]
+    var said = state && state.entries ? state.entries.map(function (entry) { return marked(entry, door, row.id); }) : [{ kind: "text", role: "user", text: row.firstLine || "", source: door || undefined }]
       .concat(row.lastReply ? [{ kind: "text", role: "assistant", text: row.lastReply.text }] : []);
     return { at: topicTime(row), entries: said };
   }).sort(function (x, y) { return x.at.localeCompare(y.at); });
@@ -71,8 +71,14 @@ function conversationEntries() {
   return out;
 }
 
-/** Said in the chat, so marked with it: the record of a topic carries the chat in its name, not on each line. */
-function marked(entry, door) { return entry.kind === "text" && entry.role === "user" && !entry.source && door ? Object.assign({}, entry, { source: door }) : entry; }
+/**
+ * Said in the chat, so marked with it: the record of a topic carries the chat in its name, not on each line. Words that
+ * carried files also carry the topic's name, so each file opens from that conversation's copy (next-chat-ui.ts toldFile).
+ */
+function marked(entry, door, conversation) {
+  var said = entry.kind === "text" && entry.role === "user" && !entry.source && door ? Object.assign({}, entry, { source: door }) : entry;
+  return said.files && said.files.length ? Object.assign({}, said, { conversation: conversation }) : said;
+}
 
 /** A topic whose last answer is on screen has been read there: its count is cleared as the main conversation's is. */
 function topicsSeen(id) {
@@ -119,7 +125,7 @@ function topicNode(row, results, unread) {
   node.dataset.topic = id; foot.classList.add("topic-foot");
   if (state && state.entries) {
     var body = el("div", "topic-body");
-    drawEntries(body, state.entries.map(function (entry) { return marked(entry, door); }), null, id);
+    drawEntries(body, state.entries.map(function (entry) { return marked(entry, door, id); }), null, id);
     node.appendChild(body);
   } else {
     var asked = el("div", "msg-me"), mark = doorMark(door);

@@ -46,7 +46,7 @@ function setup(conversation = "main") {
 async function download(tasks: TaskStore, taskId: string, id: string, more = ""): Promise<{ status: number; bytes: Buffer; disposition: string | null; type: string | null }> {
   const server = createServer((req, res) => {
     const url = new URL(req.url ?? "/", "http://localhost");
-    if (!deliverableRoute(`${req.method} ${url.pathname}`, url, res, { tasks, mayReadTask: () => true, send: (r, status, body) => { r.writeHead(status); r.end(JSON.stringify(body)); } })) { res.writeHead(404); res.end(); }
+    if (!deliverableRoute(`${req.method} ${url.pathname}`, url, res, { tasks, mayReadTask: () => true, mayReadAgent: () => true, send: (r, status, body) => { r.writeHead(status); r.end(JSON.stringify(body)); } })) { res.writeHead(404); res.end(); }
   });
   await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
   try {

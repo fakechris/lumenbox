@@ -843,8 +843,13 @@ decided here:
   `unavailable: true` and `unavailableReason` — `not-kept` (sent before copies were kept, or writing the copy
   failed), `space-limit`, or `removed` — an open enumeration a client shows as "other" when it does not know the
   value; its `sizeBytes` stays when it was recorded. The page draws the same reason under the file (`copyGone` on
-  its display entry, the same `displayOf`), since its link then opens the sandbox's file as it is now. A
-  deliverable's own bytes are never let go for space, so a sent deliverable is not affected.
+  its display entry, the same `displayOf`), and the card there opens nothing: the sandbox's file now may not be
+  what was sent. A deliverable's own bytes are never let go for space, so a sent deliverable is not affected.
+- **The page opens the same copy (INV-2770).** A sent file with a digest opens on the page from
+  `GET /api/sent-file?agent=&conversation=&sha256=&name=` (deliverable-routes.ts), which reads through
+  task-deliverables.ts `readSent` — the function `/attachments` reads through — so the Mac and a phone open the
+  same bytes; no copy there is `attachment-missing`, never the sandbox's file. A deliverable keeps its task's
+  route; a file with no digest (sent before 1.21, or its copy not written) still opens by its path (`/api/file`).
 
 **The contract package (INV-2217).** The document, a real answer of every operation and every
 error, the forward-compatibility examples and the relay's vectors go to the phone apps as one
