@@ -21,6 +21,10 @@ export interface RoutinePlace { slug: string; boxId?: string }
 /** The key of a routine in the scheduler's state: the one rule for it. */
 export const routineKey = (slug: string, box: string | undefined): string => (box === undefined ? slug : `${slug}@${box}`);
 
+/** The key of a routine in a box, given the installation's own box: no box, or the own box, is the bare slug. */
+export const routineKeyIn = (slug: string, box: string | undefined, home: string | undefined): string =>
+  routineKey(slug, box === undefined || home === undefined || box === home ? undefined : box);
+
 export class RunLedger {
   /** Each key's routine, so a line written under a key names its slug and box on disk. */
   private readonly places = new Map<string, RoutinePlace>();
@@ -30,7 +34,7 @@ export class RunLedger {
 
   /** A routine's key. No box named is the own box, as everywhere a routine is listed. */
   key(routine: { slug: string; boxId?: string | undefined }): string {
-    return routineKey(routine.slug, this.boxOf(routine));
+    return routineKeyIn(routine.slug, routine.boxId, this.home());
   }
 
   /** The same, remembering the routine the key names: only for routines the host read, never for what a request asked. */

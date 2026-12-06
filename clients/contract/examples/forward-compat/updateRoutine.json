@@ -1,5 +1,6 @@
 {
   "id": "digest",
+  "boxId": "box_NqT_68BYoyX60lDg7FmvW1uf0aQy7OAKIT9Q",
   "name": "Digest",
   "kind": "added-later",
   "schedule": "0 9 * * 1",

@@ -23,7 +23,7 @@ import { startOf } from "./start.ts";
 import { apiTime } from "./times.ts";
 import { decodeCursor, encodeCursor, limitOf, sightOf } from "./visibility.ts";
 import { type ReadRun, type ReadStall, routineRunsFor, runLookup } from "../routine-runs-read.ts";
-import { routineBox } from "../routine-switch.ts";
+import { routineKeyIn } from "../../host/routine-ledger.ts";
 
 /** What the ledger operations read (mount.ts wires it to the orchestrator's own). */
 export interface LedgerAccess {
@@ -124,11 +124,24 @@ function routineSeen(call: Call, ledgers: LedgerAccess, entry: RoutineEntry): { 
 
 const routinesNow = async (ledgers: LedgerAccess) => ledgers.scheduler.status({ includeListeners: true });
 
-function routineResource(entry: RoutineEntry, agent: { id: string; name: string } | undefined) {
+/**
+ * A routine's v1 id (INV-2758): the scheduler's own key (host/routine-ledger.ts) — its slug in the installation's own box,
+ * as through 1.24, and `slug@boxId` in any other, whoever asks. So it never changes with what else exists or who looks,
+ * and is the key a paused routine's inbox item names.
+ */
+const routineId = (entry: RoutineEntry, own: string) => routineKeyIn(entry.slug, entry.boxId, own);
+
+/** The routines an id names: their id, or `slug@boxId` for the own box's, which names it too. */
+const routinesNamed = (entries: readonly RoutineEntry[], own: string, id: string) =>
+  entries.filter(entry => routineId(entry, own) === id || `${entry.slug}@${entry.boxId ?? own}` === id);
+
+const routinesSeen = async (call: Call, ledgers: LedgerAccess) => (await routinesNow(ledgers)).filter(entry => routineSeen(call, ledgers, entry).seen);
+
+function routineResource(entry: RoutineEntry, agent: { id: string; name: string } | undefined, id: string, own: string) {
   const at = (value: string | undefined) => (value !== undefined && !Number.isNaN(Date.parse(value)) ? apiTime(value) : undefined);
   const nextRunAt = at(entry.nextRun), lastRunAt = at(entry.lastRun);
   return {
-    id: entry.slug, name: entry.name, kind: entry.kind, schedule: entry.schedule, described: entry.described, ...(entry.timezone !== undefined ? { timezone: entry.timezone } : {}),
+    id, boxId: entry.boxId ?? own, name: entry.name, kind: entry.kind, schedule: entry.schedule, described: entry.described, ...(entry.timezone !== undefined ? { timezone: entry.timezone } : {}),
     ...(agent !== undefined ? { agentId: agent.id, agentName: agent.name } : {}), enabled: !entry.paused,
     ...(entry.hold !== undefined ? { hold: { at: apiTime(entry.hold.at), by: entry.hold.by, code: entry.hold.code, reason: entry.hold.reason } } : {}),
     mode: entry.mode, running: entry.running, ...(nextRunAt !== undefined ? { nextRunAt } : {}), ...(lastRunAt !== undefined ? { lastRunAt } : {}), failures: entry.failures,
@@ -136,49 +149,50 @@ function routineResource(entry: RoutineEntry, agent: { id: string; name: string 
 }
 
 export async function listRoutines(call: Call) {
-  const ledgers = ledgersOf(call);
-  const items = (await routinesNow(ledgers)).flatMap(entry => {
-    const { seen, agent } = routineSeen(call, ledgers, entry);
-    return seen ? [routineResource(entry, agent)] : [];
-  });
+  const ledgers = ledgersOf(call), own = ledgers.registry.box.id;
+  const items = (await routinesSeen(call, ledgers)).map(entry => routineResource(entry, routineSeen(call, ledgers, entry).agent, routineId(entry, own), own));
   return { items: items.sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id)) };
 }
 
 /** The page's Pause and Turn on (routine-switch.ts), on the routine the caller may see, in the box it lives in (INV-2754). */
 export async function updateRoutine(call: Call) {
-  const ledgers = ledgersOf(call), start = startOf(call), slug = String(call.params.id), own = ledgers.registry.box.id;
-  const seen = (await routinesNow(ledgers)).filter(entry => routineSeen(call, ledgers, entry).seen);
-  // An id is a slug: two boxes' routines of one slug are not told apart by it, and the switch never picks one of them. The
-  // id stays the slug (docs/106 §4.1: a 1.x id keeps its meaning); a form that names the box is an addition for a later revision.
-  const place = routineBox(seen, slug, undefined, own);
-  if (!place.ok) return refuse("api-not-found");
-  const here = (entry: RoutineEntry) => entry.slug === slug && (entry.boxId ?? own) === place.boxId;
-  const before = seen.find(here)!;
+  const ledgers = ledgersOf(call), start = startOf(call), id = String(call.params.id), own = ledgers.registry.box.id;
+  const seen = await routinesSeen(call, ledgers);
+  // The routine its id names (INV-2758): one per box, so the switch never picks one of two.
+  const named = routinesNamed(seen, own, id);
+  if (named.length !== 1) return refuse("api-not-found");
+  const before = named[0]!, slug = before.slug, boxId = before.boxId ?? own, listed = routineId(before, own);
+  const here = (entry: RoutineEntry) => entry.slug === slug && (entry.boxId ?? own) === boxId;
   const { person } = call.caller!;
   if (person.role === "viewer") return refuse("api-role-needed");
-  const switched = await start.switchRoutine({ slug, boxId: place.boxId }, { paused: call.body.enabled !== true }, person.name);
+  const switched = await start.switchRoutine({ slug, boxId }, { paused: call.body.enabled !== true }, person.name);
   if (!switched.ok) {
     if (switched.code === "skill-placeholders") return refuse("skill-placeholders", switched.vars ?? {});
     if (switched.code === "no-box") return refuse("box-not-running");
     return refuse("api-not-found");
   }
-  call.deps.log(`client api ${call.requestId}: ${switched.paused === true ? "paused" : "resumed"} routine ${slug} in ${place.boxId} for ${person.id}`);
+  call.deps.log(`client api ${call.requestId}: ${switched.paused === true ? "paused" : "resumed"} routine ${slug} in ${boxId} for ${person.id}`);
   const after = (await routinesNow(ledgers)).find(here) ?? before;
-  return routineResource(after, routineSeen(call, ledgers, after).agent);
+  return routineResource(after, routineSeen(call, ledgers, after).agent, listed, own);
 }
 
 export async function listRoutineRuns(call: Call) {
-  const ledgers = ledgersOf(call), slug = String(call.params.id), sight = sightOf(call);
+  const ledgers = ledgersOf(call), id = String(call.params.id), sight = sightOf(call), own = ledgers.registry.box.id;
   const look = { ...runLookup(ledgers.registry), mayReadAgent: sight.agent, conversationOf: conversationIdFor };
-  const named = (await routinesNow(ledgers)).filter(entry => entry.slug === slug), seen = named.filter(entry => routineSeen(call, ledgers, entry).seen);
-  // Each box's routine has its own runs (INV-2756); an id two routines the caller sees share is not told apart, as in `updateRoutine`.
-  if (named.length > 0 && seen.length !== 1) return refuse("api-not-found");
-  const known = seen[0];
-  const read = await routineRunsFor(ledgers.scheduler, slug, limitOf(call, 20), look, known?.boxId);
+  // `slug@boxId` names the box; a bare id is a slug (a slug never holds `@`).
+  const at = id.indexOf("@"), slug = at < 0 ? id : id.slice(0, at), asked = at < 0 ? undefined : id.slice(at + 1);
+  const all = await routinesNow(ledgers), seen = all.filter(entry => routineSeen(call, ledgers, entry).seen);
+  // Each box's routine has its own runs (INV-2756), each by its own id (INV-2758): one the id names that the caller may not
+  // see is no routine to them; a bare slug names the own box's alone, so another box's routine of it is not read by it.
+  const named = routinesNamed(seen, own, id);
+  if (named.length !== 1 && routinesNamed(all, own, id).length > 0) return refuse("api-not-found");
+  const known = named.length === 1 ? named[0] : undefined;
+  if (known === undefined && asked !== undefined && !call.deps.world.reachOf(call.caller!.person).box(asked)) return refuse("api-not-found");
+  const read = await routineRunsFor(ledgers.scheduler, slug, limitOf(call, 20), look, known !== undefined ? known.boxId : asked);
   // One removed since is known by its history: what of it the caller may read.
   if (known === undefined && read.runs.length === 0) return refuse("api-not-found");
   return {
-    routineId: slug, ...(known !== undefined ? { routineName: known.name } : {}), items: read.runs.map(run => runResource(call, run)),
+    routineId: known !== undefined ? routineId(known, own) : routineKeyIn(slug, asked, own), ...(known !== undefined ? { routineName: known.name } : {}), items: read.runs.map(run => runResource(call, run)),
     ...(read.stall !== null ? { stall: stallResource(read.stall) } : {}), ...(read.hold !== null ? { hold: { at: apiTime(read.hold.at), by: read.hold.by, code: read.hold.code, reason: read.hold.reason } } : {}),
     failures: read.failures, doneMeans: read.doneMeans,
   };

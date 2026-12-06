@@ -14,6 +14,7 @@ import type { PausedChain } from "../agents/bus.ts";
 import { type Attention, type AttentionItem, attentionFor, fileItems } from "../host/attention.ts";
 import type { ExceptionEntry } from "../host/exceptions.ts";
 import { HOST_DOWN } from "../host/routine-stall.ts";
+import { routineKeyIn } from "../host/routine-ledger.ts";
 import type { Draft } from "../host/outbox-drafts.ts";
 import type { Principals } from "../host/principals.ts";
 import type { PendingApproval } from "../host/policy.ts";
@@ -117,7 +118,9 @@ export async function decisionsFor(world: DecisionWorld, viewer: Viewer): Promis
     // A routine's skipped windows wait on a person without anybody handing them over (INV-2646); the host having been down asks for nothing.
     routinesStalled: world.exceptions().flatMap(entry => (entry.skip !== undefined && entry.skip.code !== HOST_DOWN && entry.resolvedAt === undefined && agentOk(entry.agent) ? [{ ...entry, skip: entry.skip }] : [])),
     routinesHeld: (await world.routinesHeld()).filter(entry => sees.box(entry.boxId ?? world.defaultBoxId()))
-      .map(({ slug, name, at, by, code, reason, agentId, boxId }) => ({ slug, name, at, by, code, reason, ...(agentId !== undefined ? { agentId } : {}), ...(boxId !== undefined ? { boxId } : {}) })),
+      // Its key tells two boxes' routines of one slug apart: the item's ref, so its v1 id is one routine's (INV-2758).
+      .map(({ slug, name, at, by, code, reason, agentId, boxId }) => ({ slug, name, at, by, code, reason, key: routineKeyIn(slug, boxId, world.defaultBoxId()),
+        ...(agentId !== undefined ? { agentId } : {}), ...(boxId !== undefined ? { boxId } : {}) })),
     chatKeyOf: world.chatKeyOf,
     active: world.active,
     checkPending: world.checkPending,

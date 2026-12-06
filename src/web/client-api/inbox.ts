@@ -59,6 +59,8 @@ type Built = {
   urgent?: true; event?: ReturnType<typeof eventResource>;
   /** The background run an approval was asked for by and waits on (INV-2710, forks.ts). */
   forkId?: string;
+  /** For `routine-paused`: the routine, as `GET /routines` lists it (INV-2758). */
+  routineId?: string;
   /** Not in the resource: what an answer needs. */
   hidden: { approvalId?: string; draftId?: string; secretId?: string; agentId?: string; conversation?: string; questionId?: string; options?: string[] };
 };
@@ -144,8 +146,10 @@ export async function inboxOf(call: Call): Promise<Built[]> {
       });
     } else {
       const work = task !== undefined && WORK_ACTIONS[item.kind] !== undefined;
+      // A paused routine's ref is the scheduler's key, which is the routine's v1 id (INV-2758).
+      const routine = item.kind === "routine-paused" ? item.ref : undefined;
       built.push({
-        ...base, id: itemIdOf(item), actions: work && mayDecide ? [...WORK_ACTIONS[item.kind]!] : ["open-on-page"], stepUpRequired: false,
+        ...base, id: itemIdOf(item), ...(routine !== undefined ? { routineId: routine } : {}), actions: work && mayDecide ? [...WORK_ACTIONS[item.kind]!] : ["open-on-page"], stepUpRequired: false,
         ...(task !== undefined ? { workId: task.id, ...(task.assigneeId !== undefined ? { agentId: task.assigneeId } : {}) } : {}),
         ...(item.kind === "close-proposal" && task?.closeProposal !== undefined
           ? { closeProposal: { by: item.with ?? task.closeProposal.by, reason: task.closeProposal.reason, ...(isAt(task.closeProposal.decideBy) ? { decideBy: apiTime(task.closeProposal.decideBy) } : {}) } }

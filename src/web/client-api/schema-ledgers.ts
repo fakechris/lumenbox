@@ -38,7 +38,7 @@ export const LEDGER_SCHEMAS = {
     disposition: known("How it stands: the last step's `how`, or `received` before any.", EVENT_DISPOSITIONS),
     open: flag("Whether something is still owed for it: an answer, or background work's result."),
     conversationId: text("The conversation the agent's work on it happened in, when the caller may read it."),
-    routineId: text("The routine it came for: what `GET /routines/{id}/runs` names."),
+    routineId: text("The routine it came for: its slug; `{slug}@{the agent's boxId}` names it in its box for `GET /routines/{id}/runs`."),
     routineName: text("That routine's name."),
     steps: list(ref("EventStep"), "What was done about it, oldest first."),
     background: list(ref("EventWork"), "The background work it was taken to (`accepted`): each owes its result to `replyTo` until `settled`."),
@@ -113,7 +113,7 @@ export const LEDGER_SCHEMAS = {
     reason: text("Why, in a sentence."),
   }, ["at", "by", "code", "reason"]),
   RoutineRunPage: object("A routine's latest windows, newest first, as the Automations page lists them, with what stops it now.", {
-    routineId: text("The routine."),
+    routineId: text("The routine: its `id` as `GET /routines` lists it, also for one removed since."),
     routineName: text("Its name, while it exists."),
     items: list(ref("RoutineRun"), "Its windows."),
     stall: ref("RoutineStall"),
@@ -149,7 +149,7 @@ export const LEDGER_OPERATIONS = [
   },
   {
     operationId: "listRoutineRuns", method: "GET", path: "/routines/{id}/runs", auth: "credential", scope: "work:read", tier: "stable", response: "RoutineRunPage",
-    pathParams: [{ name: "id", description: "The routine's id: its slug, as `routineId` names it.", schema: { type: "string", maxLength: 200 } }],
+    pathParams: [{ name: "id", description: "The routine's `id` as `GET /routines` lists it, or `slug@boxId`.", schema: { type: "string", maxLength: 200 } }],
     query: [limit("How many windows.", 20)], errors: ["api-not-found"],
     summary: "What a routine did, window by window",
     description: [

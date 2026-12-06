@@ -36,7 +36,7 @@ export { CREDENTIAL_KINDS, DEVICE_SCOPES, SCOPES, SCOPE_NAMES, SERVICE_SCOPES } 
 export type { ClientTokenKind, CredentialKind, Param, Schema, Scope } from "./schema-types.ts";
 
 /** "1.<revision>": raised by every addition (docs/106 §4.1). The surface ratchet refuses an addition that leaves it. */
-export const API_REVISION = 24;
+export const API_REVISION = 25;
 export const API_VERSION = `1.${API_REVISION}`;
 export const API_PREFIX = "/api/v1";
 
@@ -366,6 +366,7 @@ export const SCHEMAS = {
     urgent: flag("An urgent event, or the stall of a routine whose events are urgent: listed first, and it wakes a device inside quiet hours and past the daily allowance."),
     event: ref("LedgerEvent"),
     forkId: text("For an `approval` a background run asked for and waits on: that run, what `GET /forks/{id}` names, when the caller may read it."),
+    routineId: text("For `routine-paused`: the routine, what `PATCH /routines/{id}` turns on again. Since 1.25."),
   }, ["id", "kind", "title", "detail", "decision", "actions", "stepUpRequired"]),
   InboxApproval: object("An action waiting for consent (kind `approval`): answered at `POST /approvals/{id}`.", {
     id: text("The approval: what `POST /approvals/{id}` names."),
@@ -445,7 +446,7 @@ export const SCHEMAS = {
     running: flag("Whether the agent is in a turn in it now."),
     unreadSentIds: list(text("A `messageId`."), "What a person sent here that the agent has not read yet, oldest first: queued behind what it is doing, or held. Absent when there is none."),
     canWrite: flag("Whether the caller may send in it: a driver's credential with `chat:write`."),
-    routineId: text("The routine whose own conversation this is, where its runs happen: what `GET /routines/{id}/runs` names. Absent on any other."),
+    routineId: text("The routine whose own conversation this is, where its runs happen: its slug; `{slug}@{the agent's boxId}` names it in its box. Absent on any other."),
     ...CONVERSATION_UNREAD_FIELDS,
   }, ["id", "agentId", "agentName", "kind", "title", "running", "canWrite"]),
   ConversationPage: object("Conversations, most recently written first.", {

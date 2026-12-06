@@ -72,7 +72,11 @@ export const START_SCHEMAS = {
     items: list(ref("Skill"), "Every one."),
   }, ["items"]),
   Routine: object("A routine the caller may see, as the Automations page lists it.", {
-    id: text("Its slug: what `GET /routines/{id}/runs` and `PATCH /routines/{id}` name."),
+    id: text([
+      "What `GET /routines/{id}/runs` and `PATCH /routines/{id}` name: its slug for a routine in the installation's own box, as through 1.24, and",
+      "`slug@boxId` for one in any other box (since 1.25), whoever asks, so it does not change. `slug@boxId` with the own box's id names its routine too.",
+    ].join(" ")),
+    boxId: text("The box it lives in, as `Agent.boxId` names boxes. Since 1.25."),
     name: text("Its name."),
     kind: known("`schedule`: recurring; `once`: at one time; `webhook`: when its URL is called; `message`: when a message matches it.", ROUTINE_KINDS),
     schedule: text("When it runs, as its file says it (`0 9 * * 1-5`, `@at …`), or `webhook` / `message`."),
@@ -134,8 +138,8 @@ export const START_OPERATIONS = [
     summary: "Pause a routine, or turn it on again",
     description: [
       "The page's Pause and Turn on, in the box the routine lives in: a driver's. Turning one on that still has a placeholder to fill in is",
-      "refused (`skill-placeholders`). A routine the caller may not see answers 404, as one that does not exist, and so does an id two routines",
-      "the caller sees share (two boxes may each have a routine of one slug): neither is switched.",
+      "refused (`skill-placeholders`). A routine the caller may not see answers 404, as one that does not exist. Two boxes may each have a",
+      "routine of one slug: each has its own `id`, and a bare slug names only the own box's.",
     ].join(" "),
   },
 ] as const satisfies readonly Operation[];
