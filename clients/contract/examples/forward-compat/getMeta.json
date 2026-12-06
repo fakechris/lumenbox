@@ -3,14 +3,14 @@
   "server": "0.4.23",
   "build": {
     "version": "0.4.23",
-    "commit": "74e91ec9",
+    "commit": "7657b4b1",
     "fieldAddedLater": {
       "note": "A field this version of the document does not have."
     }
   },
   "installation": {
     "mode": "added-later",
-    "id": "box_OaOivsdjz07d7TPh2T11E6wrYVtYVD88BRe1",
+    "id": "box_NqT_68BYoyX60lDg7FmvW1uf0aQy7OAKIT9Q",
     "name": "box.example.test",
     "fieldAddedLater": {
       "note": "A field this version of the document does not have."

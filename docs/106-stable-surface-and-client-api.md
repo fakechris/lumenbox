@@ -899,26 +899,28 @@ item leaves `GET /inbox` and the `DecisionAck` was all a phone kept of it. What 
 - Not here: a change record when somebody looks. A look is one person's; telling every reader of the agent of it would be
   noise, so another device of the same person reads the new count on its next read.
 
-**Two boxes' routines of one slug (INV-2758, 1.25).** `client-api/ledgers.ts` (`routineIds`, `routinesNamed`). The scheduler
+**Two boxes' routines of one slug (INV-2758, 1.25).** `client-api/ledgers.ts` (`routineId`, `routinesNamed`). The scheduler
 keeps each box's routine apart (INV-2756, host/routine-ledger.ts), but through 1.24 a routine's v1 id was its slug, so a person
 who sees two boxes each with a `daily-report` was listed two equal ids, and `PATCH /routines/{id}` and `…/runs` answered 404
 for both. What was decided here:
 
-- **An id that named a routine still names it.** A routine's id is its slug, as before, unless the caller sees another routine
-  of that slug in another box; then each of them is `slug@boxId`. Every id that answered before answers the same routine; the
-  only ids that change are the ones that named nothing. A slug never holds `@`, so the two forms cannot be confused.
-- **The id is the caller's**, as visibility is: a person who may enter only one of the two boxes sees one routine and its bare
-  slug. An id can therefore change when a second routine of its slug appears; the bare slug then answers 404 rather than
-  pick one, as INV-2754 decided, and the next `GET /routines` gives both their new ids.
-- **`slug@boxId` names any routine**, whichever form it is listed by, so a client that keeps a routine across that change
-  may store it from `Routine.boxId` (new: the box it lives in, in `Agent.boxId`'s terms). `Conversation.routineId`,
-  `Message.routineId` and `LedgerEvent.routineId` stay the slug — they are read without the scheduler — and `{slug}@{the
-  agent's boxId}` is the id that always reaches that routine.
-- **A paused routine's inbox item** was `routine-paused:<slug>` for each box's, so two held routines of one slug were one
-  id twice. Its id is now `routine-paused:` and the scheduler's own key (host/routine-ledger.ts `routineKeyIn`): the slug for
-  the installation's own box, as before, and `slug@boxId` for another. The key is the same for every person, as the change
-  record needs (`inboxRouting` reckons for everyone at once). `InboxItem.routineId` (new) is the routine in the caller's
-  own ids, what `PATCH /routines/{id}` takes to turn it on again.
+- **A routine's id is the scheduler's key** (host/routine-ledger.ts `routineKeyIn`): its slug in the installation's own box,
+  as before, and `slug@boxId` in any other box — whether or not another routine has its slug, and whoever asks. So an id never
+  changes later because a second routine of its slug appeared or because of who is looking, and it is the key a paused
+  routine's inbox item names. A slug never holds `@`, so the two forms cannot be confused. Rejected: an id that is the bare
+  slug until the caller sees a second routine of it — it kept every old id, but changed an id under a client whenever such a
+  routine appeared.
+- **Routines in a box other than the installation's own get new ids once, at this upgrade.** That is organisation
+  installations with more than one box, and personal installations with an attached second box; an installation with one box
+  sees no change. A client holding such a routine's bare slug gets 404 for it (a bare slug names only the own box's routine)
+  and reads the new id from `GET /routines`. `Routine.boxId` (new) says which box, in `Agent.boxId`'s terms.
+- **Accepted ids**: the routine's id, and `slug@boxId` with the own box's id as an alias for its bare slug, so `{slug}@{the
+  agent's boxId}` always reaches a routine. `Conversation.routineId`, `Message.routineId` and `LedgerEvent.routineId` stay the
+  slug — they are read without the scheduler — and that form is how a client reaches their routine.
+- **A paused routine's inbox item** was `routine-paused:<slug>` for each box's, so two held routines of one slug were one id
+  twice. Its id is now `routine-paused:` and the same key: unchanged for the own box, `slug@boxId` for another. The key is the
+  same for every person, as the change record needs (`inboxRouting` reckons for everyone at once). `InboxItem.routineId`
+  (new) is that key: the routine's id, what `PATCH /routines/{id}` takes to turn it on again.
 
 **The contract package (INV-2217).** The document, a real answer of every operation and every
 error, the forward-compatibility examples and the relay's vectors go to the phone apps as one

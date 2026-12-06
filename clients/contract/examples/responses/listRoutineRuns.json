@@ -8,7 +8,7 @@
       "outcome": "failed",
       "reason": "the mailing list API answered 500",
       "code": "turn_failed",
-      "agentId": "00000000-0000-4000-8000-000000000031",
+      "agentId": "00000000-0000-4000-8000-000000000032",
       "agentName": "Writer",
       "conversationId": "c_t057uEPFjd-C5lMrO4BS5lD7D85CjwsDZacUHL3Jh02JfE2Wc76sEoHJrRXA1fwXeYQU",
       "manual": true
@@ -17,14 +17,14 @@
       "startedAt": "2026-11-28T09:00:00Z",
       "outcome": "unchanged",
       "reason": "its check found nothing new: no new sign-ups",
-      "agentId": "00000000-0000-4000-8000-000000000031",
+      "agentId": "00000000-0000-4000-8000-000000000032",
       "agentName": "Writer"
     },
     {
       "startedAt": "2026-11-28T08:00:00Z",
       "endedAt": "2026-11-28T08:01:00Z",
       "outcome": "done",
-      "agentId": "00000000-0000-4000-8000-000000000031",
+      "agentId": "00000000-0000-4000-8000-000000000032",
       "agentName": "Writer",
       "conversationId": "c_t057uEPFjd-C5lMrO4BS5lD7D85CjwsDZacUHL3Jh02JfE2Wc76sEoHJrRXA1fwXeYQU",
       "output": "12 new subscribers this week.",

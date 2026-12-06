@@ -1,12 +1,12 @@
 {
   "status": "authenticated",
   "tokens": {
-    "deviceId": "dev_562fe823c35f36b9",
+    "deviceId": "dev_2d65c8f432d48e51",
     "tokenType": "Bearer",
-    "accessToken": "lbxd_2d65c8f432d48e5186024e1a879e156898f558f6032a7bc6de85468803f6d22b",
+    "accessToken": "lbxd_65046be59587dbc77bd7efed22f0e429d2bbf9ee8e399cdda16e657ccbda8429",
     "expiresInSeconds": 900,
     "accessTokenExpiresAt": "2026-11-28T10:15:00Z",
-    "refreshToken": "lbxr_65046be59587dbc77bd7efed22f0e429d2bbf9ee8e399cdda16e657ccbda8429",
+    "refreshToken": "lbxr_ebceedcb4ee8c3763dfde7a97a01151c2a3aa2a56413fec470de77d0495b3475",
     "refreshTokenExpiresAt": "2026-12-28T10:00:00Z",
     "scopes": [
       "agents:read",
@@ -25,7 +25,7 @@
     "name": "Dee",
     "role": "driver",
     "credential": {
-      "id": "dev_562fe823c35f36b9",
+      "id": "dev_2d65c8f432d48e51",
       "kind": "device",
       "label": "Dee's phone",
       "scopes": [

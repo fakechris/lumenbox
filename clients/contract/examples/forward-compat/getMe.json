@@ -3,7 +3,7 @@
   "name": "Dee",
   "role": "added-later",
   "credential": {
-    "id": "tok_3e34097f881690c0",
+    "id": "tok_94841854a5ea197f",
     "kind": "added-later",
     "label": "script",
     "scopes": [
@@ -20,7 +20,7 @@
     ],
     "createdAt": "2026-11-28T10:00:00Z",
     "expiresAt": "2026-12-28T10:00:00Z",
-    "lastUsedAt": "2026-11-28T09:59:00Z",
+    "lastUsedAt": "2026-11-28T10:00:00Z",
     "fieldAddedLater": {
       "note": "A field this version of the document does not have."
     }

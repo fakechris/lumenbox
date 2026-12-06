@@ -113,7 +113,7 @@ export const LEDGER_SCHEMAS = {
     reason: text("Why, in a sentence."),
   }, ["at", "by", "code", "reason"]),
   RoutineRunPage: object("A routine's latest windows, newest first, as the Automations page lists them, with what stops it now.", {
-    routineId: text("The routine: its `id` as `GET /routines` lists it, or the id asked for one removed since."),
+    routineId: text("The routine: its `id` as `GET /routines` lists it, also for one removed since."),
     routineName: text("Its name, while it exists."),
     items: list(ref("RoutineRun"), "Its windows."),
     stall: ref("RoutineStall"),
@@ -149,7 +149,7 @@ export const LEDGER_OPERATIONS = [
   },
   {
     operationId: "listRoutineRuns", method: "GET", path: "/routines/{id}/runs", auth: "credential", scope: "work:read", tier: "stable", response: "RoutineRunPage",
-    pathParams: [{ name: "id", description: "The routine's `id` as `GET /routines` lists it, its slug, or `slug@boxId`.", schema: { type: "string", maxLength: 200 } }],
+    pathParams: [{ name: "id", description: "The routine's `id` as `GET /routines` lists it, or `slug@boxId`.", schema: { type: "string", maxLength: 200 } }],
     query: [limit("How many windows.", 20)], errors: ["api-not-found"],
     summary: "What a routine did, window by window",
     description: [

@@ -25,7 +25,7 @@ import { refuse } from "./frame.ts";
 import { stepUpRequiredFor, stepUpText, verifyStepUp, wordsDigest } from "./step-up.ts";
 import { apiTime } from "./times.ts";
 import { conversationIdOf } from "./conversations.ts";
-import { type eventResource, inboxEventOf, routineIdOf } from "./ledgers.ts";
+import { type eventResource, inboxEventOf } from "./ledgers.ts";
 import { forkOfApproval } from "./forks.ts";
 import { decodeCursor, encodeCursor, limitOf, sightOf } from "./visibility.ts";
 
@@ -59,7 +59,7 @@ type Built = {
   urgent?: true; event?: ReturnType<typeof eventResource>;
   /** The background run an approval was asked for by and waits on (INV-2710, forks.ts). */
   forkId?: string;
-  /** For `routine-paused`: the routine, as `GET /routines` lists it to the caller (INV-2758). */
+  /** For `routine-paused`: the routine, as `GET /routines` lists it (INV-2758). */
   routineId?: string;
   /** Not in the resource: what an answer needs. */
   hidden: { approvalId?: string; draftId?: string; secretId?: string; agentId?: string; conversation?: string; questionId?: string; options?: string[] };
@@ -88,8 +88,6 @@ export async function inboxOf(call: Call): Promise<Built[]> {
   /** The v1 id of the conversation an answer goes into, when the caller may read it. */
   const conversationAt = (agentId: string, conversation: string) => (sight.text && sight.agent(agentId) ? { conversationId: conversationIdOf(agentId, conversation) } : {});
   const built: Built[] = [];
-  // Which routine a paused one is, in the caller's own ids: read only when one is listed (INV-2758).
-  const routineId = found.items.some(item => item.kind === "routine-paused") ? await routineIdOf(call) : undefined;
   for (const item of [...found.items].sort((a, b) => urgencyOf(a.kind) - urgencyOf(b.kind))) {
     const task = tasks.get(item.ref);
     // An urgent one carries the event it stands for: where it came from, the words it arrived with, where an answer goes.
@@ -148,7 +146,8 @@ export async function inboxOf(call: Call): Promise<Built[]> {
       });
     } else {
       const work = task !== undefined && WORK_ACTIONS[item.kind] !== undefined;
-      const routine = item.kind === "routine-paused" && item.place?.view === "auto" ? routineId?.(item.place.routine, item.place.boxId) : undefined;
+      // A paused routine's ref is the scheduler's key, which is the routine's v1 id (INV-2758).
+      const routine = item.kind === "routine-paused" ? item.ref : undefined;
       built.push({
         ...base, id: itemIdOf(item), ...(routine !== undefined ? { routineId: routine } : {}), actions: work && mayDecide ? [...WORK_ACTIONS[item.kind]!] : ["open-on-page"], stepUpRequired: false,
         ...(task !== undefined ? { workId: task.id, ...(task.assigneeId !== undefined ? { agentId: task.assigneeId } : {}) } : {}),

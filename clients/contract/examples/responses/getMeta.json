@@ -3,11 +3,11 @@
   "server": "0.4.23",
   "build": {
     "version": "0.4.23",
-    "commit": "74e91ec9"
+    "commit": "7657b4b1"
   },
   "installation": {
     "mode": "organisation",
-    "id": "box_OaOivsdjz07d7TPh2T11E6wrYVtYVD88BRe1",
+    "id": "box_NqT_68BYoyX60lDg7FmvW1uf0aQy7OAKIT9Q",
     "name": "box.example.test"
   },
   "capabilities": [
