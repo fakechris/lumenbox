@@ -13,6 +13,8 @@ var auto = { draft: null, saving: false, problem: null, createdSlug: "", open: "
 // minute hour day month weekday, as the scheduler reads it
 var AUTO_TIMES = [["hourly", "0 * * * *"], ["daily", "0 9 * * *"], ["weekdays", "0 9 * * 1-5"], ["monday", "0 9 * * 1"]];
 
+/** A routine's runs: its slug in its box, as two boxes may each have a routine of one slug (INV-2756). */
+function runsPath(routine) { return "/api/schedules/runs?slug=" + encodeURIComponent(routine.slug) + "&boxId=" + encodeURIComponent(routine.boxId || "") + "&limit=10"; }
 function reloadAuto() { settings.routines = null; autoHooksForget(); render(); }
 
 function autoComputerNotice(lost) {
@@ -87,7 +89,7 @@ function autoRuns(routine) {
   autoDetailHead(box, routine);
   if (!auto.runs) {
     box.appendChild(el("p", "why", t("ui.next.auto.reading")));
-    getJson("/api/schedules/runs?slug=" + encodeURIComponent(routine.slug) + "&limit=10").then(function (got) { if (auto.open === routine.slug) { auto.runs = got; render(); } }, failed);
+    getJson(runsPath(routine)).then(function (got) { if (auto.open === routine.slug) { auto.runs = got; render(); } }, failed);
     return box;
   }
   // An open history follows the runs as they land: sooner while one is running (INV-2036).
@@ -95,7 +97,7 @@ function autoRuns(routine) {
   clearTimeout(auto.poll);
   auto.poll = setTimeout(function () {
     if (auto.open !== routine.slug || next.view !== "auto" || auto.draft) return;
-    getJson("/api/schedules/runs?slug=" + encodeURIComponent(routine.slug) + "&limit=10").then(function (got) { if (auto.open === routine.slug && next.view === "auto" && !auto.draft) { auto.runs = got; render(); } }, function () {});
+    getJson(runsPath(routine)).then(function (got) { if (auto.open === routine.slug && next.view === "auto" && !auto.draft) { auto.runs = got; render(); } }, function () {});
   }, busy ? 3000 : 15000);
   if (auto.runs.hold) box.appendChild(el("p", "why", auto.runs.hold.code === "idle_owner" ? t("ui.next.auto.heldIdle") : t("ui.next.auto.held", { reason: auto.runs.hold.reason || "" })));
   if (!(auto.runs.runs || []).length) box.appendChild(el("p", "why", t("ui.next.auto.noRuns")));
@@ -178,7 +180,7 @@ function renderAuto(view) {
     run.addEventListener("click", function () {
       if (routine.paused && !routine.hold) { toast(t("ui.next.auto.runPaused")); return; }
       run.disabled = true;
-      postJson("/api/schedules/run", { slug: routine.slug }).then(function () { toast(t("ui.next.auto.started")); auto.runs = null; reloadAuto(); }, function (error) { run.disabled = false; failed(error); });
+      postJson("/api/schedules/run", { slug: routine.slug, boxId: routine.boxId }).then(function () { toast(t("ui.next.auto.started")); auto.runs = null; reloadAuto(); }, function (error) { run.disabled = false; failed(error); });
     });
     if (routine.kind !== "webhook" && routine.kind !== "message") acts.appendChild(run);
     acts.appendChild(toggle); row.appendChild(acts);

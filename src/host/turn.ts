@@ -2529,12 +2529,16 @@ ${outcome.text}`;
       if (!permit?.allowed) { emit({ type: "text", agentId: agent.id, agentName: agent.profile.name, delta: permit?.reason ?? "This result check has no spending authority." }); return; }
     }
     const span = deps.tracer?.start(
-      "llm.round",
+      "chat agentbox",
       {
         // semconv 1.37.0 names (INV-815); the deprecated `gen_ai.system` rides along until 0.5.0.
         [GENAI_SEMCONV.attributes.providerName]: genAiProviderName(provider.label),
         [GENAI_SEMCONV.attributes.legacySystem]: provider.label,
         [GENAI_SEMCONV.attributes.requestModel]: provider.model,
+        // agento11y required: operation, conversation and agent identity.
+        "gen_ai.operation.name": "chat",
+        "gen_ai.conversation.id": conversation,
+        "gen_ai.agent.name": agent.profile.name,
         "agentbox.agent_id": agent.id,
         "agentbox.agent_name": agent.profile.name,
         "agentbox.work_id": workId,

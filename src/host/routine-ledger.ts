@@ -1,0 +1,77 @@
+/**
+ * The run ledger as the scheduler keeps it (INV-1665, INV-2756): `schedules.jsonl`, append-only, and which routine each
+ * line is about.
+ *
+ * A routine is its slug in a box, and an installation may hold several boxes each with a routine of one slug. So in memory
+ * every line is keyed: the slug in the installation's own box, `slug@box` in another. Everything folded from the ledger —
+ * last runs, the host's pauses and failure streaks, stalls, ends, checks, the run list — is then one routine's, and a press
+ * on one box's routine never lifts, runs or reads the other's. On disk a line keeps its `slug` and names `box` only for
+ * another box; a line without `box` is the own box's, which is every line written before, so an installation with one box
+ * reads its history, pauses and streaks exactly as it did.
+ */
+
+import { mkdirSync } from "node:fs";
+import { dirname } from "node:path";
+import { appendLine } from "./jsonl.ts";
+import { readRunLedger, type RunRecord } from "./routine-runs.ts";
+
+/** A routine as a key names it: its slug, and its box when that is not the installation's own. */
+export interface RoutinePlace { slug: string; boxId?: string }
+
+/** The key of a routine in the scheduler's state: the one rule for it. */
+export const routineKey = (slug: string, box: string | undefined): string => (box === undefined ? slug : `${slug}@${box}`);
+
+export class RunLedger {
+  /** Each key's routine, so a line written under a key names its slug and box on disk. */
+  private readonly places = new Map<string, RoutinePlace>();
+
+  /** `home`: the installation's own box, whose routines keep their bare slug; none named, every routine does. `path` undefined keeps nothing on disk. */
+  constructor(private readonly path: string | undefined, private readonly home: () => string | undefined, private readonly log: (line: string) => void) {}
+
+  /** A routine's key. No box named is the own box, as everywhere a routine is listed. */
+  key(routine: { slug: string; boxId?: string | undefined }): string {
+    return routineKey(routine.slug, this.boxOf(routine));
+  }
+
+  /** The same, remembering the routine the key names: only for routines the host read, never for what a request asked. */
+  keep(routine: { slug: string; boxId?: string | undefined }): string {
+    return this.placed(routine.slug, this.boxOf(routine));
+  }
+
+  /** Another box's id, or undefined for the own box. A host that names no own box has one box, and every routine is in it. */
+  private boxOf(routine: { boxId?: string | undefined }): string | undefined {
+    const home = this.home();
+    return routine.boxId === undefined || home === undefined || routine.boxId === home ? undefined : routine.boxId;
+  }
+
+  /** The routine a key names. */
+  place(key: string): RoutinePlace {
+    return this.places.get(key) ?? { slug: key };
+  }
+
+  private placed(slug: string, box: string | undefined): string {
+    const key = routineKey(slug, box);
+    if (!this.places.has(key)) this.places.set(key, { slug, ...(box !== undefined ? { boxId: box } : {}) });
+    return key;
+  }
+
+  /** Every line on disk, oldest first, keyed. Throws when the file cannot be read, for the caller to say. */
+  read(): RunRecord[] {
+    if (this.path === undefined) return [];
+    return readRunLedger(this.path).map(line => ({ ...line, slug: this.placed(line.slug, line.box) }));
+  }
+
+  /** Writes one line of a routine and hands it back keyed. Never throws: a lost line costs a window that may repeat after a restart. */
+  append(key: string, event: RunRecord["event"], at: string, extra: Omit<RunRecord, "slug" | "at" | "event">): RunRecord {
+    const { slug, boxId } = this.place(key);
+    if (this.path !== undefined) {
+      try {
+        mkdirSync(dirname(this.path), { recursive: true });
+        appendLine(this.path, JSON.stringify({ slug, ...(boxId !== undefined ? { box: boxId } : {}), at, event, ...extra }));
+      } catch (error) {
+        this.log(`${slug}: could not write the run history (${error instanceof Error ? error.message : String(error)})`);
+      }
+    }
+    return { slug: key, at, event, ...extra };
+  }
+}

@@ -45,7 +45,7 @@ export const UI_PERSONAL_COMPUTERS: Record<string, readonly [string, string]> = 
   "ui.personal.working": ["正在处理沙盒操作…", "Working on the sandbox…"],
   "ui.personal.preparing": ["正在为你准备第一个沙盒。", "LumenBox is preparing your first sandbox."],
   // Handing a computer over (INV-2298): what it means, said before anyone confirms.
-  "ui.personal.transferSignIns": ["文件、智能体、记忆和例行任务都会随它转交。{owner}留在浏览器、工具和 ~/.config 里的登录会在转交时由 LumenBox 清除，接手的人用自己的账号重新登录。", "Its files, agents, memory and routines go with it. The sign-ins {owner} left in its browser, tools and ~/.config are cleared by LumenBox at the hand-over; whoever takes it over signs in as themselves."],
+  "ui.personal.transferSignIns": ["文件、智能体、记忆和例行任务都会随它转交。{owner}留在浏览器、工具、~/.config 和主目录（~/.ssh 等）里的登录会在转交时由 LumenBox 清除，接手的人用自己的账号重新登录；{owner}对组织 skill 的同意保留，并标明是{owner}给的，接手的人可以撤回。", "Its files, agents, memory and routines go with it. The sign-ins {owner} left in its browser, tools, ~/.config and home folder (~/.ssh and the like) are cleared by LumenBox at the hand-over; whoever takes it over signs in as themselves. {owner}’s answers to organisation skills stay, shown as {owner}’s, and the new holder can withdraw them."],
   "ui.personal.transferAsks": ["{owner}仍能登录，所以这只是一个请求：{owner}同意之前，沙盒不会换主人。", "{owner} can still sign in, so this is a request: the sandbox does not change hands until {owner} agrees."],
   "ui.personal.transferReason": ["理由（写进管理记录）", "Reason (kept in the administration record)"],
   "ui.personal.transferWaiting": ["等待{owner}同意转交给{to}", "Waiting for {owner} to agree to hand it to {to}"],
@@ -59,6 +59,7 @@ export const UI_PERSONAL_COMPUTERS: Record<string, readonly [string, string]> = 
   "ui.personal.cleared.tools": ["工具的登录", "tool sign-ins"],
   "ui.personal.cleared.config": ["~/.config 里的设置与登录", "settings and sign-ins in ~/.config"],
   "ui.personal.cleared.browser": ["浏览器的登录", "browser logins"],
+  "ui.personal.cleared.home": ["主目录里的密钥和登录（~/.ssh 等）", "keys and sign-ins in the home folder (~/.ssh and the like)"],
   "ui.personal.cleared.none": ["里面没有登录", "there were none"],
   // Settings → Computers, an Admin's: the agents an earlier version made in the box that cannot run here (INV-2310).
   "ui.personal.strandedTitle": ["无法运行的智能体", "Agents that cannot run here"],
