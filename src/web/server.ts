@@ -344,7 +344,6 @@ import { OpenDesktops } from "./open-desktops.ts";
 import { type DecisionWorld, decisionNames, decisionsFor, viewerOf } from "./decisions.ts";
 import { type ApprovalAnswerDeps, type ChatAnswerDeps, answerApproval, answerFolderRequest, answerFromChat, expireApproval } from "./approval-answer.ts";
 import type { SecretAnswerDeps, SecretRequest } from "./secret-requests.ts"; import { secretAsker, secretRequestRoute } from "./secret-routes.ts";
-import { CustomConnectorStore } from "../host/custom-connectors.ts";
 import { appConnectorRoute, createOrgConnectorStores, isAppConnectorRoute, summarizeChatChannels } from "./app-connector-routes.ts";
 import { buildServerTopologyDeps } from "./topology-routes.ts";
 import { revokeStoredBrowserSession, securityCenterRoute } from "./security-center-routes.ts";
@@ -678,7 +677,6 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
   setRedactionSource(() => vault.redactionEntries());
   // The OAuth gate over it (INV-422): tokens minted and refreshed here, never shown.
   const oauth = new OAuthGate(vault);
-  const customConnectors = new CustomConnectorStore(agentboxHome());
   const orgStores = createOrgConnectorStores(agentboxHome());
   const skillsPrefs = new SkillsPrefsStore(agentboxHome());
   // Memory as a person sees and corrects it (INV-426): reads the registry's files, writes retractions and edits with a version check, audits to memory-audit.jsonl.
@@ -4176,7 +4174,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
           actRefused: (...acts) => adminActRefused(...acts), by: caller.userId ?? "operator", notPending: id => apiError("request-not-pending", { id }), valueRequired: () => apiError("value-required"),
           onSecretSaved: saved => {
             const boxId = saved.agentId && registry.has(saved.agentId) ? registry.boxOf(saved.agentId).id : undefined;
-            customConnectors.registerFromAskSecret({ ...saved, boxId, ownerPrincipalId: caller.userId });
+            orchestrator.customConnectors.registerFromAskSecret({ ...saved, boxId, ownerPrincipalId: caller.userId });
           } })) return;
 
         // Desktops handed to the person (HandOverDesktop), and the hand-back.
@@ -4333,7 +4331,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
               vault,
               neededBy: () => secretsNeededBy(orchestrator.credentials, registry.list().map(a => a.id), registry.listBoxes().flatMap(b => orchestrator.skillsFor(b.id).current().skills)),
               prefs: orchestrator.permissionsPrefs,
-              connectors: opts => customConnectors.listVisible(opts),
+              connectors: opts => orchestrator.customConnectors.listVisible(opts),
               browserSites: () => browserSiteList.list(),
               browserSessions: () => siteSessions.store.list(),
               revokeBrowserSession: r => revokeStoredBrowserSession(r, siteSessions.dispatch, (b, d, dom) => siteSessions.store.remove(b, d, dom)),
@@ -4356,7 +4354,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
           const ownBox = vBoxes.find(b => b.members !== "everyone" && b.members.length === 1 && b.members[0] === caller.userId);
           if (await appConnectorRoute(
             {
-              store: customConnectors, vault, ...orgStores,
+              store: orchestrator.customConnectors, vault, ...orgStores,
               oauthProviders: l => oauth.providers(l === "zh" ? "zh" : "en"), oauthConnected: () => oauth.connected(),
               oauthBegin: i => oauth.begin(i), oauthConnect: i => oauth.connect(i), redirectUri: () => oauthCallbackUrl(req),
               mcpStatuses: () => orchestrator.mcp.statuses(), reloadMcp: () => { orchestrator.reloadMcp(); },
@@ -5200,7 +5198,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
           const ownBox = vBoxes.find(b => b.members !== "everyone" && b.members.length === 1 && b.members[0] === caller.userId);
           const scope = { admin: callerRole === "admin", principalId: caller.userId, visibleBoxIds: vBoxes.map(b => b.id), byId: caller.userId ?? orchestrator.people.operator };
           if (await skillsHealthRoute(
-            buildServerSkillsDeps(skillsPrefs, orchestrator, oauth, customConnectors, vault, orgSkills, scope),
+            buildServerSkillsDeps(skillsPrefs, orchestrator, oauth, orchestrator.customConnectors, vault, orgSkills, scope),
             { route, role: callerRole === "admin" || callerRole === "driver" || callerRole === "viewer" ? callerRole : "none", principalId: caller.userId, boxId: ownBox?.id ?? registry.defaultBox().id, body: () => readJson(req), send: (s, b) => send(res, s, b), adminActRefused: a => adminActRefused(a), log },
           )) return;
         }

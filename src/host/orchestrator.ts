@@ -1,5 +1,6 @@
 import { readPause, writePause } from "../agents/pause.ts";
 import { PermissionsPrefsStore } from "./permissions-store.ts";
+import { CustomConnectorStore, customConnectorsToMcpConfigs } from "./custom-connectors.ts";
 import { GovernanceLedger, resourceKey, routineResource } from "./work-governance.ts";
 import { ResultChecks } from "./result-check-policy.ts";
 import { runResultCheck } from "./result-check-runner.ts"; import { settleDelivered, settleReviews, type SettleWorld } from "./review-settle.ts";
@@ -511,19 +512,31 @@ export class Orchestrator {
    * One per process like the other stores: each server is a child process, and two
    * managers would mean two of every bridge for no gain.
    */
+  readonly customConnectors = new CustomConnectorStore(agentboxHome());
   readonly mcp: McpManager;
   /** Whether `mcp` was built from config.json, and so can be rebuilt from it. */
   private readonly mcpFromConfig: boolean;
 
+  private allMcpConfigs(log?: (line: string) => void) {
+    const base = mcpServersFrom(loadConfig(log));
+    const seen = new Set(base.map(c => c.name));
+    const custom = customConnectorsToMcpConfigs(this.customConnectors.listAll(), this.options.vault)
+      .filter(c => !seen.has(c.name));
+    return [...base, ...custom];
+  }
+
   /**
-   * Re-reads `mcpServers` from config.json and applies the difference (R36). Undefined when
-   * the manager was injected rather than read from config — a test's, or nobody's.
+   * Re-reads `mcpServers` from config.json + saved custom MCP connectors and applies the difference (R36, INV-2790).
+   * Only revokes active MCP side-door routes when servers actually started or stopped.
    */
   reloadMcp(): { started: string[]; stopped: string[]; kept: string[] } | undefined {
     if (!this.mcpFromConfig) return undefined;
-    const revoked = this.mcpFace.revokeAll("MCP servers reloaded");
-    if (revoked > 0) console.error(`[mcp-face] ${revoked} route(s) revoked by the reload`);
-    return this.mcp.reload(mcpServersFrom(loadConfig(line => console.error(`[config] ${line}`))));
+    const diff = this.mcp.reload(this.allMcpConfigs(line => console.error(`[config] ${line}`)));
+    if (diff.started.length > 0 || diff.stopped.length > 0) {
+      const revoked = this.mcpFace.revokeAll("MCP servers reloaded");
+      if (revoked > 0) console.error(`[mcp-face] ${revoked} route(s) revoked by the reload`);
+    }
+    return diff;
   }
 
   /**
@@ -835,7 +848,7 @@ export class Orchestrator {
     this.mcp =
       options.mcp === null || options.mcp === undefined
         ? new McpManager(
-            options.mcp === null ? [] : mcpServersFrom(loadConfig()),
+            options.mcp === null ? [] : this.allMcpConfigs(),
             line => console.error(`[mcp] ${line}`),
             // Capability ledger (INV-813) and confinement (INV-1344).
             options.mcp === null ? undefined : { ledger: new CapabilityLedger(join(agentboxHome(), "mcp-capabilities.jsonl")), ...(options.hostProcess !== undefined ? { host: options.hostProcess } : {}) }
