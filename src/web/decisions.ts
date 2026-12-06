@@ -100,7 +100,7 @@ export async function decisionsFor(world: DecisionWorld, viewer: Viewer): Promis
     // A routine's skipped windows wait on a person without anybody handing them over (INV-2646); the host having been down asks for nothing.
     routinesStalled: world.exceptions().flatMap(entry => (entry.skip !== undefined && entry.skip.code !== HOST_DOWN && entry.resolvedAt === undefined && agentOk(entry.agent) ? [{ ...entry, skip: entry.skip }] : [])),
     routinesHeld: (await world.routinesHeld()).filter(entry => sees.box(entry.boxId ?? world.defaultBoxId()))
-      .map(({ slug, name, at, by, code, reason, agentId }) => ({ slug, name, at, by, code, reason, ...(agentId !== undefined ? { agentId } : {}) })),
+      .map(({ slug, name, at, by, code, reason, agentId, boxId }) => ({ slug, name, at, by, code, reason, ...(agentId !== undefined ? { agentId } : {}), ...(boxId !== undefined ? { boxId } : {}) })),
     chatKeyOf: world.chatKeyOf,
     active: world.active,
     checkPending: world.checkPending,
