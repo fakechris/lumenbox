@@ -276,7 +276,7 @@ test("disabling a routine is durable across tick, webhook, listener, manual retr
     await scheduler.tick();
     assert.equal((await scheduler.runNow(skill.slug)).ok, false);
     assert.equal(
-      (await scheduler.fireWebhook(skill.slug, "install")).ok,
+      (await scheduler.fireWebhook({ slug: skill.slug }, "install")).ok,
       false,
     );
     assert.deepEqual(

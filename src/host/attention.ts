@@ -331,10 +331,11 @@ export function attentionFor(input: AttentionInput): Attention {
   }
 
   // A routine whose windows keep being skipped (INV-2646): one item however many windows, saying what is in the way and
-  // what ends it. One the host paused for the same cause is the item above, which has the button that resumes it.
-  const heldSlugs = new Set((input.routinesHeld ?? []).map(held => held.slug));
+  // what ends it. One the host paused for the same cause is the item above, which has the button that resumes it. Both are
+  // named by the scheduler's key, so another box's paused routine of the slug hides nothing here (INV-2784).
+  const heldKeys = new Set((input.routinesHeld ?? []).map(held => held.key ?? held.slug));
   for (const entry of input.routinesStalled ?? []) {
-    if (heldSlugs.has(entry.subject)) continue;
+    if (heldKeys.has(entry.subject)) continue;
     const who = entry.agent !== undefined ? input.nameOf(entry.agent) : "its agent";
     mine.push({ kind: "exception", ref: entry.id, ...stallWords(entry.skip, who), stall: entry.skip, ignored: { code: "routine-skips" },
       ...(entry.agent !== undefined ? { agentId: entry.agent, with: who } : {}), ...(entry.urgent === true ? { urgent: true as const } : {}) });

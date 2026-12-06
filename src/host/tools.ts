@@ -365,7 +365,7 @@ export interface ToolContext extends TellContext {
   skillProvenance?: {
     noteWrite(input: { path: string; agentId: string; agentName: string; tool: string; skills?: string; born?: boolean }): string | undefined;
     noteCommand(input: { command: string; agentId: string; agentName: string; skills?: string }): string[];
-    routineBorn?: ((slug: string) => void) | undefined;
+    routineBorn?: ((slug: string, agentId: string) => void) | undefined;
   };
   /**
    * The template this turn is installing, when it is an imported bot's setup turn (docs/29).
@@ -2731,7 +2731,7 @@ export async function dispatchTool(
         };
       }
       const foregroundMs = foregroundWindowMs();
-      const routinesWritten = await shellSkillWrites(box, skillsOf(context), context.templateSetup === undefined ? wrote : [], context.skillProvenance?.routineBorn);
+      const routinesWritten = await shellSkillWrites(box, skillsOf(context), context.templateSetup === undefined ? wrote : [], slug => context.skillProvenance?.routineBorn?.(slug, context.agent.id));
       const running = box.exec(command, {
         cwd: input.cwd ? String(input.cwd) : context.defaultCwd,
         timeoutMs: input.timeout_ms ? Number(input.timeout_ms) : undefined,

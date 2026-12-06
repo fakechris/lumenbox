@@ -4,10 +4,11 @@
  */
 
 import assert from "node:assert/strict";
-import { readFileSync, rmSync } from "node:fs";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { AgentRegistry } from "../agents/registry.ts";
+import { attachedBox } from "../box/boxes.ts";
 import { ExceptionLedger, noteRoutineEnded } from "./exceptions.ts";
 import { Orchestrator } from "./orchestrator.ts";
 import { TurnLedger } from "./resume.ts";
@@ -170,16 +171,23 @@ test("a routine created under the name of one that ended by its count runs its o
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
-test("the host joins the two itself: a write its record of skill writes saw make a routine is a created line on its scheduler's ledger (INV-2689)", () => {
+test("the host joins the two itself: a write its record of skill writes saw make a routine is a created line on its scheduler's ledger, in its writer's box (INV-2689, INV-2784)", () => {
   const root = tempDir("agentbox-routine-end-"), was = process.env.AGENTBOX_HOME;
   process.env.AGENTBOX_HOME = root;
   try {
-    const host = new Orchestrator({ registry: new AgentRegistry(join(root, "agents")), useBox: false, inbox: null, tasks: new TaskStore(null), turns: new TurnLedger(join(root, "turns.jsonl")) });
+    const registry = new AgentRegistry(join(root, "agents")), tokenFile = join(root, "grok.token");
+    writeFileSync(tokenFile, "t\n");
+    const grok = registry.attachBox(attachedBox({ name: "grok", baseUrl: "http://127.0.0.1:1", tokenFile, displayFloor: 10 }));
+    const vera = registry.create({ name: "Vera", boxId: grok.id });
+    const host = new Orchestrator({ registry, useBox: false, inbox: null, tasks: new TaskStore(null), turns: new TurnLedger(join(root, "turns.jsonl")) });
     const wrote = { path: "/home/box/work/skills/nightly-check/SKILL.md", agentId: "ada", agentName: "Ada", tool: "write_file" };
     host.skillProvenance.noteWrite(wrote);
     host.skillProvenance.noteWrite({ ...wrote, born: true });
-    const lines = readFileSync(join(root, "schedules.jsonl"), "utf8").trim().split("\n").map(line => JSON.parse(line) as { slug: string; event: string });
-    assert.deepEqual(lines.map(line => [line.slug, line.event]), [["nightly-check", "created"]], "one line, for the write that made it and not for the one that only wrote it");
+    // Another box's agent makes a routine of the same name in its own box: that box's routine starts its count, not the own box's.
+    host.skillProvenance.noteWrite({ ...wrote, agentId: vera.id, agentName: "Vera", born: true });
+    const lines = readFileSync(join(root, "schedules.jsonl"), "utf8").trim().split("\n").map(line => JSON.parse(line) as { slug: string; event: string; box?: string });
+    assert.deepEqual(lines.map(line => [line.slug, line.event, line.box]), [["nightly-check", "created", undefined], ["nightly-check", "created", grok.id]],
+      "one line for the write that made it and not for the one that only wrote it; the own box's names no box, as before, and the other box's names it");
   } finally {
     if (was === undefined) delete process.env.AGENTBOX_HOME; else process.env.AGENTBOX_HOME = was;
     rmSync(root, { recursive: true, force: true });

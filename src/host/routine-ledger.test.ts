@@ -8,6 +8,8 @@ import assert from "node:assert/strict";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
+import { ExceptionLedger, noteRoutineEnd, type RetryDeps, retryException } from "./exceptions.ts";
+import { cmdRoutines } from "./routine-runs-cli.ts";
 import { parseSchedule, Scheduler, type Scheduled } from "./schedule.ts";
 import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
 
@@ -112,4 +114,59 @@ test("two boxes' routines of one slug are two routines: pause, turn on, last run
   assert.equal(after.find(entry => entry.boxId === "box-a")?.hold, undefined);
   assert.equal(after.find(entry => entry.boxId === "box-a")?.lastRun, "2026-08-20T10:05:00.000Z");
   assert.equal(after.find(entry => entry.boxId === "box-b")?.lastRun, "2026-08-20T09:31:00.000Z");
+});
+
+test("every other door to a routine of a shared slug reaches one box's: its webhook, the exception list's Retry, the CLI's run list (INV-2784)", async () => {
+  const dir = tempDir("agentbox-routine-ledger-"), path = join(dir, "schedules.jsonl");
+  const hookIn = (boxId: string) => ({ slug: "daily-report", name: `Daily report (${boxId})`, path: "/p", boxId });
+  const ran: string[] = [];
+  const scheduler = new Scheduler({
+    homeBox: () => "box-a",
+    due: async () => [routineIn("box-a"), routineIn("box-b")],
+    hooked: async () => [hookIn("box-a"), hookIn("box-b")],
+    run: async agent => { ran.push(agent); }, // each box runs as its own agent: bob in B, ada in A
+    runAndSay: async () => ({ said: "", result: "done" }),
+    defaultAgent: boxId => (boxId === "box-b" ? "bob" : "ada"),
+    path,
+    log: () => {},
+  });
+  const a = scheduler.keyOf({ slug: "daily-report", boxId: "box-a" }), b = scheduler.keyOf({ slug: "daily-report", boxId: "box-b" });
+
+  // A webhook's URL is one box's routine (webhooks.ts keeps one per box and slug): that one runs. None named is refused, not guessed.
+  assert.deepEqual(await scheduler.fireWebhook({ slug: "daily-report", boxId: "box-b" }, "payload"), { ok: true });
+  await settle();
+  assert.deepEqual(ran, ["bob"]);
+  const unnamed = await scheduler.fireWebhook({ slug: "daily-report" }, "payload");
+  assert.match(unnamed.ok ? "" : unnamed.reason, /More than one box has a webhook routine "daily-report"/);
+  assert.deepEqual(await scheduler.fireWebhook({ slug: "daily-report", boxId: "box-a" }, "payload"), { ok: true });
+  await settle();
+  assert.deepEqual(ran, ["bob", "ada"], "the unnamed call ran nothing");
+
+  // A run's failure is on the exception list under its routine's key (orchestrator.ts's wiring), and Retry runs that box's routine.
+  const ledger = new ExceptionLedger(join(dir, "exceptions.jsonl"));
+  noteRoutineEnd(ledger, b, "bob", "failed", "no data");
+  noteRoutineEnd(ledger, a, "ada", "failed", "no data");
+  const entryOf = (key: string) => ledger.list().find(entry => entry.subject === key)!;
+  const deps = { runRoutine: (key: string) => scheduler.runKey(key) } as unknown as RetryDeps;
+  assert.deepEqual(await retryException(ledger, entryOf(b).id, "Chris", deps), { ok: true, detail: "the routine is running" });
+  await settle();
+  assert.deepEqual(await retryException(ledger, entryOf(a).id, "Chris", deps), { ok: true, detail: "the routine is running" });
+  await settle();
+  assert.deepEqual(ran.slice(-2), ["bob", "ada"], "each Retry ran its own box's routine, and the own box's bare key is the own box's, not a refusal");
+
+  // `agentbox routines runs`: the bare slug is the own box's runs, and says the other box has one; --box, or the key, is that box's.
+  const said = (args: string[]) => {
+    const out: string[] = [];
+    assert.equal(cmdRoutines(args, line => out.push(line), () => {}, path, () => ({ home: "box-a", idOf: name => (name === "b" ? "box-b" : undefined) })), 0);
+    return out;
+  };
+  const own = said(["runs", "daily-report"]), other = said(["runs", "daily-report", "--box", "box-b"]);
+  assert.equal(own.filter(line => /ada/.test(line)).length, 2, "the own box's webhook run and its Retry");
+  assert.ok(!own.some(line => /bob/.test(line)), "and none of the other box's");
+  assert.match(own.at(-1)!, /another box has a routine "daily-report": agentbox routines runs daily-report --box box-b/);
+  assert.equal(other.filter(line => /bob/.test(line)).length, 2);
+  assert.ok(!other.some(line => /ada/.test(line)));
+  assert.deepEqual(said(["runs", b]), other, "the key the API's routine id uses reads the same");
+  assert.deepEqual(said(["runs", "daily-report", "--box", "b"]), other, "and a box by its name");
+  assert.deepEqual(said(["runs", "daily-report", "--box", "box-a"]), own.slice(0, -1), "naming the own box is the bare slug");
 });
