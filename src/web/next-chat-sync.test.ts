@@ -136,3 +136,18 @@ test("a missed completion and failed transcript read converge without losing que
   assert.equal(f.reads.length, 0);
   assert.equal(f.timers.size, 0);
 });
+
+// INV-2767: the turn's end took the words off the page before the record holding them was read again, so the redraw the page's
+// own refresh makes 400 ms on (or any other) drew neither, and the answer vanished until the read came back.
+test("the agent's last words stay from the turn's end until the record holding them is read, and are then said once", async () => {
+  const f = fixture(); f.c.chat.entries = [text("A"), user];
+  f.event(1, { type: "text", delta: "Done.", textStart: 0, textEnd: 5 });
+  f.event(2, { type: "turn_finished" });
+  assert.equal(f.reads.length, 1, "the turn's end reads the record again");
+  assert.deepEqual(f.words(), ["A", "P", "Done."], "a draw while that read is out still shows the answer");
+  await f.snapshot(2, [text("A"), user, text("Done.", 5)], 5, false);
+  assert.deepEqual(f.words(), ["A", "P", "Done."], "the record's copy takes its place: said once");
+  f.event(3, { type: "turn_started" }); f.event(4, { type: "text", delta: "Partly", textStart: 0, textEnd: 6 });
+  f.event(5, { type: "turn_failed" }); await f.rejectRead();
+  assert.deepEqual(f.words(), ["A", "P", "Done.", "Partly"], "a read that fails leaves what was said where it was");
+});

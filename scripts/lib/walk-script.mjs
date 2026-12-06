@@ -23,7 +23,7 @@ export const WORDS = {
     streamed: "查一下登录为什么失败", midway: "我记得我是管理员啊",
     later: "催一下合同盖章", two: "建两个", local: "在本机的文件夹里跑一下 npm test", attach: "看看这个文件",
     workerStart: "启动并行子任务检查文件", workerFollowup: "补充一条无关说明", workerPair: "把这个文件分给两个后台子任务核对",
-    setup: "把 aimdr 配好", setupAgain: "把 aimdr 配好，再试一次",
+    setup: "把 aimdr 配好", setupAgain: "把 aimdr 配好，再试一次", slowRead: "用一句话说说进度",
   },
   en: {
     report: "Generate the quarterly report", essay: "Write a very long summary",
@@ -40,7 +40,7 @@ export const WORDS = {
     streamed: "Find out why sign-in fails", midway: "I am an admin, I think",
     later: "Chase the contract stamp", two: "Create two", local: "Run npm test in my folder on this computer", attach: "Have a look at this file",
     workerStart: "Start a background worker to check the file", workerFollowup: "One unrelated follow-up", workerPair: "Split checking this file between two background runs",
-    setup: "Set up aimdr", setupAgain: "Set up aimdr again",
+    setup: "Set up aimdr", setupAgain: "Set up aimdr again", slowRead: "Give me the progress in one line",
   },
 };
 
@@ -59,7 +59,7 @@ export const SAYS = {
     workerStarted: "文件检查任务已开始。", workerFollowupDone: "收到，这条补充我也记下了。", workerDone: "文件内容已读取。",
     fileRead: "读到了，里面写着 WALK-42。", fileMissing: "文件里没有我要找的内容。",
     streamA: "三次全中，不是偶发。我把这轮的日志挖出来。", streamB: "三次都失败。我换个方向查：看用的是哪个 client ID。", midwayDone: "是管理员也一样：卡在组织授权上。",
-    setupWait: "在卡片上填一下地址和密钥，我就接着配。", setupDone: "aimdr 配好了，密钥没出现在输出里。", setupLeak: "密钥出现在了输出里。",
+    setupWait: "在卡片上填一下地址和密钥，我就接着配。", setupDone: "aimdr 配好了，密钥没出现在输出里。", setupLeak: "密钥出现在了输出里。", slowDone: "进度一句话：都在按计划走。",
     urlFor: "平台地址", keyFor: "copilot 接口的密钥", keyStep: "在控制台里新建一个密钥，复制到卡片上",
   },
   en: {
@@ -76,7 +76,7 @@ export const SAYS = {
     workerStarted: "The file-check worker is underway.", workerFollowupDone: "Got it; I have noted that follow-up too.", workerDone: "The file has been read.",
     fileRead: "Read it: it says WALK-42.", fileMissing: "The file did not say what I expected.",
     streamA: "Three out of three: not a fluke. Digging out this round's log.", streamB: "All three failed. Trying another way: which client ID it uses.", midwayDone: "Admin or not: it stops at the organisation's grant.",
-    setupWait: "Fill in the address and the key on the card and I'll carry on.", setupDone: "aimdr is set up; the key never showed in the output.", setupLeak: "The key showed in the output.",
+    setupWait: "Fill in the address and the key on the card and I'll carry on.", setupDone: "aimdr is set up; the key never showed in the output.", setupLeak: "The key showed in the output.", slowDone: "Progress in one line: all on plan.",
     urlFor: "the platform address", keyFor: "the copilot API key", keyStep: "Create a key in the console and paste it on the card",
   },
 };
@@ -109,6 +109,8 @@ export function reply(lang, said, turn) {
       ? [call("read_file", { path: workerPath }, "workerRead")]
       : [text(`${s.workerDone}\nHANDOFF: ${JSON.stringify({ status: "done", reason: "The synthetic file was read." })}`, { wait: 20000 })];
   }
+  // One step, then one line the turn ends on (INV-2767): the line streams after the read the turn's start asked for has landed.
+  if (has(w.slowRead)) return rounds < 1 ? [call("bash", { command: "git log --oneline -3" })] : [text(s.slowDone, { wait: 1500 })];
   if (has(w.workerStart)) {
     const path = said.startsWith(w.workerStart) ? said.slice(w.workerStart.length).trim() : "";
     if (!path) return [text(s.workerStarted)];
