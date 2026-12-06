@@ -354,7 +354,7 @@ test("the desktop page exports a copy only after the person touched the desktop,
   assert.deepEqual(copied, [], "a change nobody made in the desktop is not written to the host");
   const bar = body.children[1]!;
   assert.equal(bar.children.length, 3, "the offer names the text, copies it, and can be dismissed");
-  bar.children[1]!.onclick();
+  (bar.children[1] as unknown as { onclick: () => void }).onclick();
   await idle();
   assert.deepEqual(copied, [held], "the offer copies when the person clicks it");
 
