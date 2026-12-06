@@ -347,6 +347,7 @@ import type { SecretAnswerDeps, SecretRequest } from "./secret-requests.ts"; imp
 import { CustomConnectorStore } from "../host/custom-connectors.ts";
 import { OrgConnectorStore } from "../host/org-connectors.ts";
 import { appConnectorRoute, summarizeChatChannels } from "./app-connector-routes.ts";
+import { buildServerTopologyDeps } from "./topology-routes.ts";
 import { PermissionsPrefsStore } from "../host/permissions-store.ts";
 import { revokeStoredBrowserSession, securityCenterRoute } from "./security-center-routes.ts";
 import { buildServerSkillsDeps, catalogPayload, SkillsPrefsStore, skillsHealthRoute } from "./skills-health-routes.ts";
@@ -4353,7 +4354,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
           )) return;
         }
 
-        if (route.includes("/api/apps") || route.includes("/api/connectors") || route.includes("/api/org-connectors") || route === "GET /api/chat-channels/summary") {
+        if (route.includes("/api/apps") || route.includes("/api/connectors") || route.includes("/api/org-connectors") || route.includes("/api/org-topology") || route === "GET /api/chat-channels/summary") {
           const vBoxes = registry.listBoxes().filter(b => mayReadBox(b.id));
           const ownBox = vBoxes.find(b => b.members !== "everyone" && b.members.length === 1 && b.members[0] === caller.userId);
           if (await appConnectorRoute(
@@ -4363,6 +4364,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
               oauthBegin: i => oauth.begin(i), oauthConnect: i => oauth.connect(i), redirectUri: () => oauthCallbackUrl(req),
               mcpStatuses: () => orchestrator.mcp.statuses(), reloadMcp: () => { orchestrator.reloadMcp(); },
               chatChannels: () => summarizeChatChannels(channels.list("en"), channelRecords),
+              topology: buildServerTopologyDeps(principals, registry, mayReadBox, kubernetes),
             },
             {
               route, locale: localeOf(req, url), role: callerRole === "admin" || callerRole === "driver" || callerRole === "viewer" ? callerRole : "none",

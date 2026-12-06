@@ -67,35 +67,6 @@ function memberCapabilityCard(view, title, about, rows, action) {
   view.appendChild(box);
 }
 
-function renderTopologyPane(view) {
-  var admin = canOperateInstallation();
-  var known = typeof boxesKnown === "function" ? boxesKnown() : [];
-  var sandboxes = typeof mySandboxes === "function" ? mySandboxes(known) : known;
-  var box = el("section", "setting");
-  box.appendChild(el("h2", "group", t("ui.pane.topology")));
-  box.appendChild(el("p", "why", t(admin ? "ui.next.settings.topologyAdminHint" : "ui.next.settings.topologyMemberHint")));
-  if (!sandboxes.length) {
-    box.appendChild(el("p", "why", t("ui.next.files.noBoxes")));
-  } else {
-    sandboxes.forEach(function (item) {
-      var line = el("div", "fact");
-      var title = typeof sandboxTitle === "function" ? sandboxTitle(item) : (item.name || item.id);
-      var count = Object.keys((typeof next !== "undefined" && next.agents) || {}).filter(function (id) { return next.agents[id].boxId === item.id; }).length;
-      line.appendChild(el("span", "", title));
-      line.appendChild(el("span", "why", t("ui.first.state." + (item.state || "ready")) + " · " + tCount("ui.next.settings.agentCount", count)));
-      box.appendChild(line);
-    });
-  }
-  if (admin) {
-    var acts = el("div", "acts"), toBoxes = el("button", "act", t("ui.pane.boxes")), toTeam = el("button", "act", t("ui.pane.team"));
-    toBoxes.addEventListener("click", function () { openSettingsPane("boxes"); });
-    toTeam.addEventListener("click", function () { openSettingsPane("team"); });
-    acts.appendChild(toBoxes); acts.appendChild(toTeam);
-    box.appendChild(acts);
-  }
-  view.appendChild(box);
-}
-
 function renderMemberDoorsSummary(view) {
   if (typeof renderAppsConnectorsBlock === "function") {
     renderAppsConnectorsBlock(view);
