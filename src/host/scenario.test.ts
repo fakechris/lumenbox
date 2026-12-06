@@ -6820,6 +6820,8 @@ test("a box rebuilt over its volume loses the tool its agent installed and was t
  * A box handed from Ann to Bea (INV-2753, docs/123 §4): Ann had signed in to a skill declaring `sign_in` and has a
  * browser open with her session. The box is a directory standing for /home/box, and the host's lines run in a real
  * shell over it. Running (`stopped: false`), the clear starts at the hand-over; stopped, it waits for the box to start.
+ * INV-2755: Ann also left keys in the container's own layer of the home, a site imported into the browser, and her yes
+ * to the organisation skill — which stands, shown as hers.
  */
 async function handOverEpisode(stopped: boolean) {
   const { execSync, spawn } = await import("node:child_process");
@@ -6842,6 +6844,14 @@ async function handOverEpisode(stopped: boolean) {
   put("/home/box/.config/gh/hosts.yml", "github.com:\n  user: ann\n");
   put("/home/box/.config/box-chrome-1/Default/Cookies", "ann's cookies");
   put("/home/box/.config/lumenbox/boxd-token.json", "{}");
+  // The container's own layer (INV-2755): Ann's keys and logins outside the two volumes, beside what the image put there.
+  for (const path of [".ssh/id_ed25519", ".netrc", ".docker/config.json", ".git-credentials", ".mytool/token", ".claude/.credentials.json", ".local/share/opencode/auth.json"]) put(`/home/box/${path}`, "ann's");
+  put("/home/box/.bashrc", "# the image's\n");
+  put("/home/box/.local/bin/tool", "#!/bin/sh\n");
+  mkdirSync(at("/home/box/.claude/skills"), { recursive: true });
+  const { BrowserSessionStore } = await import("./browser-session-store.ts");
+  const { browserSessionsRoute } = await import("../web/browser-sessions-routes.ts");
+  const sites = new BrowserSessionStore(home);
   // Ann's browser, still running on her profile.
   const browser = spawn(process.execPath, ["-e", "setTimeout(() => {}, 60000)", "--", `--user-data-dir=${volume}/.config/box-chrome-1`], { stdio: "ignore" });
   const browserGone = new Promise<boolean>(resolve => { browser.once("exit", () => resolve(true)); setTimeout(() => resolve(false), 8000).unref(); });
@@ -6869,6 +6879,9 @@ async function handOverEpisode(stopped: boolean) {
     attach: () => {}, detach: () => {}, driver: { start: async () => "http://127.0.0.1:9", remove: async () => {} },
   });
   const boxId = (await boxes.create("p-ann", "first", () => true, { ownerName: "Ann" })).id;
+  const site = { display: 1, origin: "https://app.example.com", source: "desktop-ui", cookieCount: 2, storageKeys: 0, importedAt: "2026-12-01T00:00:00.000Z" };
+  sites.upsert({ ...site, boxId, domain: "app.example.com" });
+  sites.upsert({ ...site, boxId: "another-box", domain: "other.example.com" });
   // Ann agreed to the skill, installed it and signed in: its checks pass, nothing is owed.
   await setup.check(boxId, declared);
   assert.equal(await setup.answer(boxId, "hello-tool", true, "p-ann", "page"), true);
@@ -6881,7 +6894,7 @@ async function handOverEpisode(stopped: boolean) {
     registry: { tryGet: () => ({}), boxOf: () => ({ id: boxId }), boxById: () => undefined },
     boxClientById: () => (reachable ? client : undefined),
   };
-  startHandOverClear(host, boxes, { record: administrationLedger(home), checked: id => setup.check(id, declared), log: () => {} });
+  startHandOverClear(host, boxes, { record: administrationLedger(home), checked: id => setup.check(id, declared), answers: setup, sites, log: () => {} });
   reachable = !stopped;
   boxes.transfer(boxId, "p-bea", "Bea");
   if (stopped) {
@@ -6918,6 +6931,20 @@ async function handOverEpisode(stopped: boolean) {
     assert.equal(readFileSync(at("/home/box/work/plan.md"), "utf8"), "Q4 plan\n");
     assert.ok(existsSync(at(`${toolsDir(undefined)}/bin/hello`)), "the installed program stays");
     assert.ok(existsSync(at("/home/box/.config/lumenbox/boxd-token.json")), "the box daemon's own state stays");
+    // The container's own layer: every ~/.<name> of Ann's and the logins inside the image's own are gone; what the image put there stays.
+    for (const path of [".ssh", ".netrc", ".docker", ".git-credentials", ".mytool", ".claude/.credentials.json", ".local/share/opencode"]) assert.equal(existsSync(at(`/home/box/${path}`)), false, path);
+    for (const path of [".bashrc", ".local/bin/tool", ".claude/skills"]) assert.ok(existsSync(at(`/home/box/${path}`)), path);
+    // The site Ann imported is no longer listed: its profile is gone. Another box's stays.
+    const listed = await browserSessionsRoute("GET /api/browser-sessions", { store: sites, record: () => {}, refusedAdmin: () => false, readJson: async () => ({}), dispatch: async () => { throw new Error("not asked"); }, log: () => {} });
+    assert.deepEqual((listed!.body as { sessions: { boxId: string }[] }).sessions.map(entry => entry.boxId), ["another-box"]);
+    // Ann's yes did not lapse (the lines still ran: the agent was told what is owed), and it is shown as hers, from before the hand-over.
+    const answer = setup.forBox(boxId).find(entry => entry.slug === "hello-tool");
+    assert.equal(answer?.state, "agreed");
+    assert.equal(answer?.answer?.by, "p-ann");
+    assert.equal(answer?.answer?.beforeHandOver, true);
+    // The record outlives the process: the setup ledger holds the hand-over, so a restart reads the same.
+    const reread = new OrgSkillSetup(join(home, "org-skill-setup.jsonl"), { client: () => undefined, place: () => ({ work: "", root: "", tools: "" }), personOpened: () => false, boxOf: () => boxId, mayConsent: () => false, log: () => {} });
+    assert.equal(reread.answerGiven(boxId, "hello-tool", answer!.digest)?.beforeHandOver, true);
     assert.equal(result.registry.list().length, 1, "the agent stays");
     // The agent is told the new holder is not signed in, with only the sign-in: the install still passes.
     assert.equal(systems.length, 1);
@@ -6927,8 +6954,11 @@ async function handOverEpisode(stopped: boolean) {
     // One ledger line: which box, from Ann to Bea, and what each place held; and the page says what was cleared.
     const lines = readFileSync(join(home, ADMINISTRATION_LEDGER), "utf8").trim().split("\n").map(line => JSON.parse(line));
     assert.deepEqual(lines.map(line => [line.act, line.box, line.from, line.to, line.items.map((item: { title: string; outcome: string }) => `${item.title}:${item.outcome}`).join(" ")]),
-      [["personal-box.sign-ins-cleared", boxId, "p-ann", "p-bea", "tools:cleared config:cleared browser:cleared"]]);
-    assert.deepEqual(boxes.list("p-bea")[0]?.handedFrom?.clear, ["tools", "config", "browser"]);
+      [["personal-box.sign-ins-cleared", boxId, "p-ann", "p-bea", "tools:cleared config:cleared browser:cleared home:cleared hello-tool:kept"]]);
+    const consent = lines[0].items.find((item: { kind: string }) => item.kind === "org-skill-consent");
+    assert.equal(consent.action, "agreed");
+    assert.match(consent.detail, /^by p-ann at \S+, before the hand-over$/);
+    assert.deepEqual(boxes.list("p-bea")[0]?.handedFrom?.clear, ["tools", "config", "browser", "home"]);
     assert.equal(boxes.signInsToClear(boxId), undefined);
     if (stopped) assert.deepEqual(connected, [boxId], "the box's own connect hooks ran after the clear");
   } finally {
@@ -6937,7 +6967,7 @@ async function handOverEpisode(stopped: boolean) {
   }
 }
 
-test("a box handed over while running: before the new holder's first turn the host has cleared the previous holder's tool sign-in, ~/.config and browser, kept the work, and the agent offers only the sign-in (INV-2753)", async () => {
+test("a box handed over while running: before the new holder's first turn the host has cleared the previous holder's tool sign-in, ~/.config, browser and own-layer home, kept the work and her skill consent (shown as hers), and the agent offers only the sign-in (INV-2753, INV-2755)", async () => {
   await handOverEpisode(false);
 });
 

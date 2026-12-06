@@ -81,13 +81,14 @@ marks the box (`handedFrom.clear: "pending"`); the clear is tried at once, again
 connects, and before any turn of an agent in it, so a box handed over while stopped is cleared when
 it starts. Afterwards every skill's check lines run again: a `signed_in:` that passed for the
 previous holder fails, a new failure episode opens (INV-2744), and the agent offers the new holder
-the sign-in. Three places are cleared, as the box's user, by one shell command:
+the sign-in. Four places are cleared, as the box's user, by one shell command:
 
 | Place | What goes | What stays, and why |
 |---|---|---|
 | **tools** | `$LUMENBOX_TOOLS/state/*` — each skill's tool state, which is where its sign-in is kept (docs/93 §2a) | `$LUMENBOX_TOOLS/bin`: a program installed is the box's; only a sign-in is a person's |
 | **config** | Every entry of the `~/.config` volume but two | `lumenbox/` — the box daemon's own state (`boxd-token.json`, its token rotation): the box's, and clearing it cuts the host off. The image's own entries (`/usr/local/share/agentbox/skel/.config`: desktop launchers, file-manager, dock and GTK settings) are removed and copied back, as every start does |
-| **browser** | The browser profiles: `~/.config/box-chrome-<n>` (one per desktop) and the profiles `box-chrome` seeds a fresh one from (`~/.config/google-chrome`, `~/.config/chromium`, `~/chrome-profile`). The browsers running on them are stopped first, or they would write their cookies back from memory | — |
+| **browser** | The browser profiles: `~/.config/box-chrome-<n>` (one per desktop) and the profiles `box-chrome` seeds a fresh one from (`~/.config/google-chrome`, `~/.config/chromium`, `~/chrome-profile`). The browsers running on them are stopped first, or they would write their cookies back from memory. The host's records of the sites imported into them (`browser-sessions.json`, INV-2731) go too, so `GET /api/browser-sessions` no longer lists them | — |
+| **home** | The container's own layer of the home (INV-2755): every `~/.<name>` but the image's — `~/.ssh`, `~/.netrc`, `~/.docker`, `~/.gitconfig`, `~/.git-credentials`, `~/.npmrc`, `~/.aws`, the shells' histories and any tool's `~/.<name>` — and, inside the image's own, where a sign-in is kept: `~/.local/share/*` and `~/.local/state/*` (keyrings, a tool's `auth.json`), `~/.claude/.credentials.json`, `~/.pi/agent/auth.json` | What the image puts there (`HOME_KEPT`): `.config` (its own row), `.bashrc`, `.profile`, `.bash_logout`, `.npm`, `.cache`, `.local` (programs in `bin`, `lib`), the engines' homes `.claude`, `.pi`, `.agents` with the `skills` links the image made; and every entry without a leading dot, which is work, not a sign-in |
 
 **Whole volume, not a list of tools** (decided with INV-2753). What is in `~/.config` was read off
 the image and the code: the image's skel entries, the box daemon's `lumenbox/`, the browser
@@ -98,19 +99,42 @@ settings and its sign-in sit in the same directory, often the same file, so ther
 between them per directory; and a list of credential directories is never complete. The previous
 holder's settings go with their sign-ins: they were that person's too.
 
+**The container's layer: cleared, not rebuilt** (decided with INV-2755). Nothing outside the two
+volumes should hold state, so recreating the container at the hand-over was the other way. It costs
+more than it clears: no box driver recreates a container (`PersonalBoxDriver` starts and removes;
+recreating is remove-then-start, and start takes the installation's default image, so a hand-over
+would also be an image update nobody confirmed); it stops every desktop, browser, job and routine in
+the box; a rebuild refuses while a job runs and is said and confirmed first (`src/box/box-rebuild.ts`),
+which a hand-over made by an Admin cannot be; it would run inside `turnOpening`, holding the new
+holder's first turn for a container start; and it throws away what was installed with apt or sudo,
+which is the box's, not the person's (the **tools** row keeps `bin` for the same reason). The clear
+reaches the same credentials as the user of the box, in the same command, before the same turn. A
+sweep, not a list, for the same reason as `~/.config`: everything that is not the image's goes.
+
 The host writes one `personal-box.sign-ins-cleared` line to `administration.jsonl` (by `host`, the
 box, `from` and `to`, and for each place whether it held anything: `cleared` or `nothing there`);
 it is a revoking act (§3), and `audit export` carries it with the box. The box's page says what was
 cleared, or that it is to be cleared before the agents next work.
 
+**An organisation skill's consent does not lapse at a hand-over** (owner's decision, 2026-12-05,
+INV-2755). A yes or a no to a skill's lines (docs/109 §5) is the box's, and stays: any rule that ends
+it needs a time or an event to end it, and none is defined precisely. The hand-over is a boundary in
+the record instead. At the hand-over the host writes a `handed-over` line to `org-skill-setup.jsonl`
+(the box, when, from whom, to whom; `OrgSkillSetup.handedOver`), and the
+`personal-box.sign-ins-cleared` line names each answer that stands from before it
+(`kind: org-skill-consent`, the skill, `agreed` or `declined`, `kept`, by whom and when). Settings →
+Mine shows such an answer as the previous holder's — "Ann agreed before the hand-over", with the
+date — open, so the new holder sees it; they withdraw it with Decline there, or `decline <slug>` in
+a chat, and from then on it is their own answer. The lines keep running until they do.
+
 **Not cleared.** A sign-in a skill keeps elsewhere on the work volume (a check line may name
 `$LUMENBOX_WORK/...`), which cannot be told from work; the engine homes under `<work>/.state/<agent>`,
-which hold no credential (each delegation gets the relay's for its run); anything a tool put in the
-container's own layer (`~/.<name>`, `~/.ssh`) — not a volume, gone at the next rebuild, and what
-`setupWarnings` already warns an Admin about at publish; and the box person's consent to an
-organisation skill's lines (docs/109 §5), which stays with the box. A hand-over made before this
-existed has no mark and is not cleared retroactively: the new holder may have signed in since. Its
-page keeps the old warning.
+which hold no credential (each delegation gets the relay's for its run); in the container's own
+layer, a sign-in written into a file the image owns (a token exported in `~/.bashrc`), a file
+without a leading dot in the home, and outside the home altogether (`/tmp`, anything put there with
+sudo) — gone at the next rebuild; and the consent above, which stays and is shown as the previous
+holder's. A hand-over made before this existed has no mark and is not cleared retroactively: the
+new holder may have signed in since. Its page keeps the old warning.
 
 ## 3. What is recorded
 

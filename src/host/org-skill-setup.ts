@@ -33,6 +33,9 @@
  *   digest), and `audit export` carries the box's. A box's own skill asks no consent: the box's
  *   person or their agent put it there, so the host runs its check lines as they are; its install
  *   is the agent's to run, as an organisation skill's is.
+ * - **A hand-over does not end a yes** (decided 2026-12-05, INV-2755). The answer is the box's; the hand-over is a
+ *   boundary in the record (`handedOver`): Settings → Mine shows an earlier answer as the previous holder's, who and
+ *   when, and the new holder withdraws it there or with "decline <slug>".
  * - **Asking, once per version.** Before a yes, the box's skills index says what the skill would run
  *   (install, check, sign-in lines), who published it and which version, and how to answer; and that
  *   nothing of it runs until then. Once a turn a person opened has carried that, it is not asked
@@ -178,7 +181,7 @@ interface Episode { number: number; failing: CheckName[]; told: boolean }
  * before episodes existed and reads as one already over.
  */
 interface SetupLine {
-  kind?: "told" | "asked" | "consent" | "passed";
+  kind?: "told" | "asked" | "consent" | "passed" | "handed-over";
   episode?: number;
   checks?: CheckName[];
   at: string;
@@ -190,9 +193,16 @@ interface SetupLine {
   by?: string;
   via?: "chat" | "page";
   agent?: string;
+  /** A `handed-over` line (INV-2755): when the box changed hands, from whom to whom. Its `slug` is empty. */
+  handedAt?: string;
+  from?: string;
+  to?: string;
 }
 
 export type ConsentState = "agreed" | "declined" | "waiting";
+
+/** Who gave the answer that stands, when, and whether that was before the box was last handed over: then it was the previous holder's. */
+export interface AnswerGiven { by: string; at: string; beforeHandOver: boolean }
 
 /** Where a box's set-up lines run and what they are told: `work`, `root` (the organisation's skills), `tools` (`toolsDir`). */
 export interface SetupPlace { work: string; root: string; tools: string }
@@ -218,6 +228,8 @@ export class OrgSkillSetup {
   private readonly carried = new Map<string, Map<string, { kind: "asked" | "told"; digest: string; episode?: number }>>();
   /** box → the required skills last checked there, so an answer knows the lines it agrees to. */
   private readonly declared = new Map<string, readonly DeclaredSetup[]>();
+  /** box → the latest hand-over noted (`handedOver`): its time, from whom, to whom. */
+  private readonly handOvers = new Map<string, { at: string; from: string; to: string }>();
   /** box → the look after a turn that is running there (`lookAgain`). */
   private readonly looking = new Map<string, Promise<void>>();
   private readonly lines: SetupLine[] = [];
@@ -236,7 +248,9 @@ export class OrgSkillSetup {
     this.lines.push(line);
     const key = `${line.box}/${line.slug}/${line.digest ?? ""}`;
     if (line.kind === "consent") this.answers.set(`${line.box}/${line.slug}`, line);
-    else if (line.kind === "asked") this.asked.add(key);
+    else if (line.kind === "handed-over") {
+      if (line.handedAt !== undefined && line.handedAt > (this.handOvers.get(line.box)?.at ?? "")) this.handOvers.set(line.box, { at: line.handedAt, from: line.from ?? "", to: line.to ?? "" });
+    } else if (line.kind === "asked") this.asked.add(key);
     else if (line.kind === "passed") {
       const episode = this.episodes.get(key);
       if (episode !== undefined && episode.number === line.episode) episode.failing = episode.failing.filter(check => !(line.checks ?? []).includes(check));
@@ -292,8 +306,29 @@ export class OrgSkillSetup {
     return answer.agreed === true ? "agreed" : "declined";
   }
 
-  /** What each required skill would run in this box, and where this box's person stands on it. */
-  forBox(boxId: string): { slug: string; version?: number; publishedBy?: string; digest: string; lines: string[]; state: ConsentState }[] {
+  /** Who gave the answer standing on these lines in this box, when, and whether before the box's last hand-over; none while waiting. */
+  answerGiven(boxId: string, slug: string, digest: string): AnswerGiven | undefined {
+    const answer = this.answers.get(`${boxId}/${slug}`);
+    if (answer === undefined || answer.digest !== digest) return undefined;
+    const handed = this.handOvers.get(boxId)?.at;
+    return { by: answer.by ?? "", at: answer.at, beforeHandOver: handed !== undefined && answer.at <= handed };
+  }
+
+  /**
+   * The box changed hands (INV-2755, docs/111 §2.3). An answer does not lapse: it is the box's, and the new holder may
+   * withdraw it. What changes is the record: one `handed-over` line, once per hand-over, from which every earlier answer
+   * reads as the previous holder's. Returns the answers that stand from before it, for the hand-over's ledger line.
+   */
+  handedOver(boxId: string, hand: { at: string; from: string; to: string }): { slug: string; agreed: boolean; by: string; at: string }[] {
+    if (this.handOvers.get(boxId)?.at !== hand.at) {
+      this.write({ kind: "handed-over", at: this.stamp(), box: boxId, slug: "", handedAt: hand.at, from: hand.from, to: hand.to });
+    }
+    return [...this.answers.values()].filter(line => line.box === boxId && line.at <= hand.at)
+      .map(line => ({ slug: line.slug, agreed: line.agreed === true, by: line.by ?? "", at: line.at }));
+  }
+
+  /** What each required skill would run in this box, where this box's person stands on it, and who gave that answer when. */
+  forBox(boxId: string): { slug: string; version?: number; publishedBy?: string; digest: string; lines: string[]; state: ConsentState; answer?: AnswerGiven }[] {
     return (this.declared.get(boxId) ?? []).flatMap(skill => {
       if (skill.setup === undefined || skill.own !== undefined) return [];
       const digest = linesDigest(skill.setup);
@@ -301,8 +336,8 @@ export class OrgSkillSetup {
         ...(skill.setup.install !== undefined ? [`install: ${skill.setup.install.run}`, `installed: ${skill.setup.install.check}`] : []),
         ...(skill.setup.signIn !== undefined ? [`sign_in: ${skill.setup.signIn.name}`, `sign_in_start: ${skill.setup.signIn.start}`, `signed_in: ${skill.setup.signIn.check}`] : []),
       ];
-      const { slug, version, publishedBy } = skill;
-      return [{ slug, ...(version !== undefined ? { version } : {}), ...(publishedBy !== undefined ? { publishedBy } : {}), digest, lines, state: this.consent(boxId, slug, digest) }];
+      const { slug, version, publishedBy } = skill, answer = this.answerGiven(boxId, slug, digest);
+      return [{ slug, ...(version !== undefined ? { version } : {}), ...(publishedBy !== undefined ? { publishedBy } : {}), digest, lines, state: this.consent(boxId, slug, digest), ...(answer !== undefined ? { answer } : {}) }];
     });
   }
 
