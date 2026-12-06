@@ -46,7 +46,7 @@ import { hermeticEnv } from "./test-env.mjs";
 export const ROOT = fileURLToPath(new URL("..", import.meta.url));
 export const PACKAGE_DIR = "clients/contract";
 /** Raise with any change to what the package holds; the surface ratchet refuses a change without it. */
-export const PACKAGE_REVISION = 17;
+export const PACKAGE_REVISION = 18;
 const OPENAPI = "docs/api/v1.openapi.json";
 const CAPTURED_FROM = ["src/web/client-api/contract.test.ts", "src/web/client-api/contract-errors.test.ts", "src/web/client-api/conversations.test.ts"];
 

@@ -1,0 +1,10 @@
+{
+  "items": [
+    {
+      "id": "dee-box",
+      "name": "Dee's sandbox",
+      "state": "unreachable",
+      "needsYou": 0
+    }
+  ]
+}
