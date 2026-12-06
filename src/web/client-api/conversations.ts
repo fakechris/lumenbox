@@ -100,7 +100,7 @@ export function attachmentOfId(id: string): { conversationId: string; sha256: st
 }
 
 type SentFile = NonNullable<Extract<DisplayEntry, { kind: "text" }>["files"]>[number];
-/** What `Message.attachments` says of one file: `unavailable` when no copy was kept as it was sent (sent before one was). */
+/** What `Message.attachments` says of one file: `unavailable` when no copy was kept as it was sent (sent before one was, or writing it failed). */
 function attachmentOf(conversationId: string, file: SentFile) {
   return {
     id: attachmentIdOf(conversationId, file.sha256 ?? "", file.name), name: file.name, mimeType: inlineTypeOf(file.name) ?? "application/octet-stream",

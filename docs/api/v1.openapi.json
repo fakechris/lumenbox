@@ -14712,7 +14712,7 @@
           },
           "unavailable": {
             "type": "boolean",
-            "description": "No copy was kept when it was sent (it was sent before this server kept them): there are no bytes to open, and `GET /attachments/{id}` answers `attachment-missing`. A client shows the name; with `deliverableId` it may open the deliverable instead."
+            "description": "No copy was kept when it was sent (it was sent before this server kept them, or keeping one failed — the file was sent all the same): there are no bytes to open, and `GET /attachments/{id}` answers `attachment-missing`. A client shows the name; with `deliverableId` it may open the deliverable instead."
           }
         },
         "required": [
