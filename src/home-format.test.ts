@@ -377,7 +377,7 @@ test("format 2: an activation nobody signed in on becomes a roster person, once,
 
   writeFileSync(rosterPath, JSON.stringify(roster));
   const copies: string[] = [];
-  assert.deepEqual(openHome({ home, appVersion: "0.5.0", now: at, backup: stamp => { copies.push(stamp); return `/backups/${stamp}`; } }).applied, [2]);
+  assert.deepEqual(openHome({ home, appVersion: "0.5.0", now: at, backup: stamp => { copies.push(stamp); return `/backups/${stamp}`; } }).applied, [2, 3]);
   assert.equal(copies.length, 1, "the home is copied before the roster is rewritten");
   const people = new Principals(rosterPath).list();
   assert.deepEqual(people.map(person => [person.id, person.name, person.role, person.identities]), [
@@ -410,7 +410,7 @@ test("format 2: an activation nobody signed in on becomes a roster person, once,
   for (const prepare of [() => {}, () => writeFileSync(ledgerPath, `${readFileSync(ledgerPath, "utf8")}{"type":"activate-pers`), () => rmSync(ledgerPath)]) {
     prepare();
     writeFileSync(join(home, HOME_FORMAT_FILE), "1\n");
-    assert.deepEqual(openHome({ home, appVersion: "0.5.0", now: at, backup: () => assert.fail("nothing to change, nothing to copy") }).applied, [2]);
+    assert.deepEqual(openHome({ home, appVersion: "0.5.0", now: at, backup: () => assert.fail("nothing to change, nothing to copy") }).applied, [2, 3]);
     assert.equal(readFormatLedger(home).at(-1)?.backup, undefined);
     assert.equal(readFileSync(rosterPath, "utf8"), rosterDone);
   }

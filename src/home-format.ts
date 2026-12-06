@@ -38,6 +38,7 @@ import { closeSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, 
 import { join } from "node:path";
 import { appendLineDurably } from "./host/jsonl.ts";
 import { enrolStandingActivations, standingActivationsOwed } from "./host/enrolment.ts";
+import { keptNeedSharing, shareKept } from "./host/kept-files.ts";
 
 export const HOME_FORMAT_FILE = "FORMAT";
 export const HOME_FORMAT_LEDGER = "format-migrations.jsonl";
@@ -79,6 +80,13 @@ export const HOME_MIGRATIONS: readonly HomeMigration[] = [
    * and an organisation whose activated people have all signed in — is only stamped.
    */
   { to: 2, name: "activations nobody signed in on become roster people", rewrites: true, needed: standingActivationsOwed, run: enrolStandingActivations },
+  /**
+   * Format 3 (INV-2769, docs/05 §2.7a): the deliverables' store keeps one copy per digest. Each entry
+   * written before becomes a hard link to `deliverables/.blobs/<sha256>` — the first of a digest by
+   * linking it there, each later one by a checked replace — so no bytes are copied and a duplicate's
+   * space comes back (host/kept-files.ts). A home with no kept files, or with every entry linked, is only stamped.
+   */
+  { to: 3, name: "kept files share one copy per digest", rewrites: true, needed: keptNeedSharing, run: shareKept },
 ];
 
 /** The exit status of a command that refused the home (EX_CONFIG). Not a crash: starting again changes nothing, and the desktop app shows the message instead of retrying (electron/home-refused.cjs mirrors the number). */
