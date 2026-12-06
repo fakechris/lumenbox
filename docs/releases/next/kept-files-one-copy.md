@@ -1,2 +1,0 @@
-section: Upgrading
-The files kept as tasks delivered them and as agents sent them in conversations are now stored once however many tasks and conversations hold them, and leave with their owner: deleting an agent together with its records removes the files its conversations sent, and a confirmed Forget removes a kept file whose text holds the words. The first start copies the home first when it holds kept files (home format 3), then turns duplicate copies into one without copying any bytes.

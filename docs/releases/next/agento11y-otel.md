@@ -1,2 +1,0 @@
-section: Model providers
-The OTLP tracer carries the attributes Grafana Agent Observability needs to build conversations from spans: `AGENTBOX_TRACE_AUTH` authenticates to Grafana Cloud or any collector that requires a header, and each span now includes the operation name, conversation id and agent name. Set `AGENTBOX_TRACE_URL` to a Grafana Cloud OTLP gateway (or a local Phoenix, Jaeger or Langfuse) to see every LLM call as a conversation with token usage and cost.

@@ -1,4 +1,0 @@
-section: Client API
-inv: INV-2710
-
-- `/api/v1` 1.17: background runs. `GET /conversations/{id}/forks` and `GET /work/{id}/forks` list the runs an agent sent out — status (the page's seven), title, what each waits on, what it is doing now, how long and how much it has taken — with how many are done and how many still go; `GET /forks/{id}` adds what it was handed (the person's words, scope, what not to touch, when done) and every step. What a run did is its own conversation, read with `/messages` and `/stream` and written in by nobody (`409 fork-read-only`). `POST /forks/{id}/cancel` is the page's stop: recorded `aborted`, its siblings go on, a repeat answers the same. An approval a run asked for names it (`InboxItem.forkId`), and each step of a run is a `fork` change in `/changes` and `/events`.
