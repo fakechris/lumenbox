@@ -38,6 +38,8 @@ test("an Admin cannot take a member's box; the owner's yes hands it over; after 
       driver: { start: async () => "http://127.0.0.1:9", remove: async () => {} },
     });
     const bea = (await boxes.create("bea", "first", () => true, { ownerName: "Bea" })).id;
+    const handed: string[] = [];
+    boxes.handedOver = id => { handed.push(id); };
     const ledger = administrationLedger(home);
     const lines = () => readFileSync(join(home, ADMINISTRATION_LEDGER), "utf8").trim().split("\n").map(line => JSON.parse(line) as Record<string, string>);
     const told: string[] = [];
@@ -66,7 +68,8 @@ test("an Admin cannot take a member's box; the owner's yes hands it over; after 
     assert.equal((await admin({ id: bea, action: "transfer", recipient: "cy", reason: "Cy takes over the accounts" })).status, 202);
     assert.equal((await call("POST /api/personal-boxes/transfer-answer", "web:bea", { id: bea, agree: true })).status, 200);
     assert.equal(ownerOf(bea), "cy", "her yes hands it over");
-    assert.equal(boxes.list("cy")[0]?.handedFrom?.name, "Bea", "Cy's row says whose sign-ins may still be in it");
+    assert.deepEqual([boxes.list("cy")[0]?.handedFrom?.name, boxes.list("cy")[0]?.handedFrom?.clear], ["Bea", "pending"], "Cy's row says whose sign-ins are still to be cleared");
+    assert.deepEqual([handed, boxes.signInsToClear(bea)], [[bea], { from: "bea", to: "cy", at: boxes.list("cy")[0]?.handedFrom?.at }], "the host is told at once, and the box waits for the clear until it is done (INV-2753)");
     assert.deepEqual(told, ["bea asked", "admin declined", "bea asked", "cy handed"]);
 
     // Cy leaves (a sync took his last sign-in): an Admin hands his box to a successor without him.
@@ -109,5 +112,25 @@ test("an Admin cannot take a member's box; the owner's yes hands it over; after 
     assert.equal(boxes.list("bea").length, 1, "a refused plan moved nothing");
   } finally {
     rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("the new holder's page says what a hand-over cleared, that it is still to be cleared, or (made before clearing existed) to sign out (INV-2753)", async () => {
+  const { runInNewContext } = await import("node:vm");
+  const { NEXT_BOXES_JS } = await import("./next-boxes-ui.ts");
+  const { UI_PERSONAL_COMPUTERS } = await import("../i18n/ui-personal-computers.ts");
+  const { fillWords } = await import("../i18n/fill.ts");
+  for (const [lang, at] of [["zh", 0], ["en", 1]] as const) {
+    const t = (key: string, vars?: Record<string, unknown>) => {
+      const words = UI_PERSONAL_COMPUTERS[key];
+      assert.ok(words !== undefined, `${key} has words`);
+      return fillWords(words[at], vars);
+    };
+    const said = (clear: unknown) => runInNewContext(`${NEXT_BOXES_JS}\nhandedText(from);`, { t, from: { name: "Bea", ...(clear !== undefined ? { clear } : {}) } }) as string;
+    const cleared = said(["tools", "browser"]);
+    assert.ok(cleared.includes(t("ui.personal.cleared.tools")) && cleared.includes(t("ui.personal.cleared.browser")) && !cleared.includes(t("ui.personal.cleared.config")), `${lang}: what was cleared, and only that`);
+    assert.ok(said([]).includes(t("ui.personal.cleared.none")), `${lang}: nothing was there`);
+    assert.equal(said("pending"), t("ui.personal.handedClearing", { name: "Bea" }));
+    assert.equal(said(undefined), t("ui.personal.handedUncleared", { name: "Bea" }));
   }
 });

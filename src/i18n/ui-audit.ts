@@ -105,6 +105,7 @@ export const UI_AUDIT: Record<string, readonly [string, string]> = {
   "ui.next.audit.act.personal-box.transfer": ["转交了个人沙盒", "handed a personal sandbox over"],
   "ui.next.audit.act.personal-box.keep": ["保留了个人沙盒", "kept a personal sandbox"],
   "ui.next.audit.act.personal-box.delete": ["删除了个人沙盒", "deleted a personal sandbox"],
+  "ui.next.audit.act.personal-box.sign-ins-cleared": ["清除了个人沙盒里前任持有人的登录", "cleared a personal sandbox of its previous holder's sign-ins"],
   "ui.next.audit.act.work.dispose": ["批量处置了工作", "disposed of work in bulk"],
   "ui.next.audit.act.work.dispose-result": ["批量处置有了结果", "saw a bulk disposal through"],
   "ui.next.audit.act.delivery.send": ["发出了一条暂存的回复", "sent a held reply"],

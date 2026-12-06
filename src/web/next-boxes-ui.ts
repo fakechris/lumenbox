@@ -146,6 +146,14 @@ function editComputerName(title, value, save) {
   });
 }
 
+/** What a hand-over left of the previous holder's sign-ins (INV-2753): cleared, and of what; to be cleared; or a hand-over from before the host cleared any. */
+function handedText(from) {
+  if (from.clear === "pending") return t("ui.personal.handedClearing", { name: from.name });
+  if (!Array.isArray(from.clear)) return t("ui.personal.handedUncleared", { name: from.name });
+  var what = from.clear.map(function (place) { return t("ui.personal.cleared." + place); }).join(", ");
+  return t("ui.personal.handedCleared", { name: from.name, what: what || t("ui.personal.cleared.none") });
+}
+
 function computerText(tag, className, text) {
   var node = el(tag, className, text);
   node.style.whiteSpace = "normal";
@@ -168,7 +176,7 @@ function computerRow(box, mine, people, locked) {
   var asked = box.transferAsked;
   if (asked && !mine) body.appendChild(computerText("div", "why", t("ui.personal.transferWaiting", { owner: box.ownerName, to: asked.toName })));
   if (asked && mine) body.appendChild(computerText("div", "why", t("ui.personal.transferAskedOfYou", { to: asked.toName })));
-  if (box.handedFrom && mine) body.appendChild(computerText("div", "why", t("ui.personal.handedFrom", { name: box.handedFrom.name })));
+  if (box.handedFrom && mine) body.appendChild(computerText("div", "why", handedText(box.handedFrom)));
   var statusLabel = box.status === "unreachable" ? t("ui.next.box.off") : t("ui.personal.state." + box.status);
   row.appendChild(body); row.appendChild(el("span", box.status === "ready" ? "chip-run" : "chip", statusLabel));
   function button(label, run, danger) {

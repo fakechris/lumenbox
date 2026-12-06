@@ -3,7 +3,7 @@
      family: spec
      status: current
      domain: organisation-administration
-     updated: 2026-11-29
+     updated: 2026-12-05
 -->
 # Administering an organisation: who may do what, what is recorded, and the Admin's console
 
@@ -71,6 +71,46 @@ Three rules follow, and every capability in §2 is checked against them:
 | See a secret's value | `Vault.list()` omits values; export redacts | Holds |
 | Act as another person | No impersonation route; tokens are minted for the caller | Holds |
 | Activate a department as Admins; remove the last Admin; let a sync remove the last Admin | `activation-routes.ts`, `people-routes.ts` | Holds |
+
+### 2.3 What a hand-over clears
+
+A box handed to somebody else (docs/123 §4) moves whole: its files, agents, memory and routines
+stay. The previous holder's sign-ins to outside services do not: the host clears them before the
+new holder's agents next work there (`src/host/hand-over-clear.ts`, INV-2753). `PersonalBoxes.transfer`
+marks the box (`handedFrom.clear: "pending"`); the clear is tried at once, again when the box next
+connects, and before any turn of an agent in it, so a box handed over while stopped is cleared when
+it starts. Afterwards every skill's check lines run again: a `signed_in:` that passed for the
+previous holder fails, a new failure episode opens (INV-2744), and the agent offers the new holder
+the sign-in. Three places are cleared, as the box's user, by one shell command:
+
+| Place | What goes | What stays, and why |
+|---|---|---|
+| **tools** | `$LUMENBOX_TOOLS/state/*` — each skill's tool state, which is where its sign-in is kept (docs/93 §2a) | `$LUMENBOX_TOOLS/bin`: a program installed is the box's; only a sign-in is a person's |
+| **config** | Every entry of the `~/.config` volume but two | `lumenbox/` — the box daemon's own state (`boxd-token.json`, its token rotation): the box's, and clearing it cuts the host off. The image's own entries (`/usr/local/share/agentbox/skel/.config`: desktop launchers, file-manager, dock and GTK settings) are removed and copied back, as every start does |
+| **browser** | The browser profiles: `~/.config/box-chrome-<n>` (one per desktop) and the profiles `box-chrome` seeds a fresh one from (`~/.config/google-chrome`, `~/.config/chromium`, `~/chrome-profile`). The browsers running on them are stopped first, or they would write their cookies back from memory | — |
+
+**Whole volume, not a list of tools** (decided with INV-2753). What is in `~/.config` was read off
+the image and the code: the image's skel entries, the box daemon's `lumenbox/`, the browser
+profiles, the shell history (`.bash_history`, which can hold a typed token), and whatever a tool
+that follows XDG writes under its own name — `gh/hosts.yml` (a GitHub token), `dws/`, `git/config`
+(who commits), a skill's tool that chose `~/.config/<name>` over `$LUMENBOX_TOOLS/state`. A tool's
+settings and its sign-in sit in the same directory, often the same file, so there is no line to cut
+between them per directory; and a list of credential directories is never complete. The previous
+holder's settings go with their sign-ins: they were that person's too.
+
+The host writes one `personal-box.sign-ins-cleared` line to `administration.jsonl` (by `host`, the
+box, `from` and `to`, and for each place whether it held anything: `cleared` or `nothing there`);
+it is a revoking act (§3), and `audit export` carries it with the box. The box's page says what was
+cleared, or that it is to be cleared before the agents next work.
+
+**Not cleared.** A sign-in a skill keeps elsewhere on the work volume (a check line may name
+`$LUMENBOX_WORK/...`), which cannot be told from work; the engine homes under `<work>/.state/<agent>`,
+which hold no credential (each delegation gets the relay's for its run); anything a tool put in the
+container's own layer (`~/.<name>`, `~/.ssh`) — not a volume, gone at the next rebuild, and what
+`setupWarnings` already warns an Admin about at publish; and the box person's consent to an
+organisation skill's lines (docs/109 §5), which stays with the box. A hand-over made before this
+existed has no mark and is not cleared retroactively: the new holder may have signed in since. Its
+page keeps the old warning.
 
 ## 3. What is recorded
 
