@@ -124,8 +124,35 @@ function toSecureItem(secret: SecretView, lastUsed: Record<string, { at: string 
   };
 }
 
-function deriveSecretId(kind: "website" | "api", rawId: string, domains: string[], label: string): string {
-  const base = rawId.trim() || (kind === "website" ? `site_${domains[0] ?? label}` : label);
+function canSaveOverSecret(secret: SecretView, ctx: SecurityCenterContext, scopeChoice: "organisation" | "personal"): boolean {
+  if (ctx.role !== "admin") return ownedByCaller(secret, ctx);
+  // An Admin saving a personal credential must never overwrite another member's personal secret
+  // or silently downgrade an organisation `*` secret (INV-2792).
+  if (scopeChoice === "personal" && ctx.principalId) {
+    if (isOrgScoped(secret)) return false;
+    return secret.grants.every(g => g.holder === `principal:${ctx.principalId}` || (ctx.personalBoxId !== undefined && g.holder === `box:${ctx.personalBoxId}`));
+  }
+  // An Admin saving an organisation credential must not overwrite a specific member's personal secret.
+  if (scopeChoice === "organisation" && !isOrgScoped(secret)) {
+    const ownPrincipal = ctx.principalId ? `principal:${ctx.principalId}` : undefined;
+    return secret.grants.every(g => ownPrincipal !== undefined && g.holder === ownPrincipal);
+  }
+  return true;
+}
+
+function ownerTagFor(ctx: SecurityCenterContext, scopeChoice: "organisation" | "personal"): string {
+  if (scopeChoice === "organisation") return "org";
+  if (ctx.principalId) return `p_${ctx.principalId.trim().toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "")}`;
+  return "personal";
+}
+
+function deriveSecretId(kind: "website" | "api", rawId: string, domains: string[], label: string, ownerTag: string): string {
+  const explicit = rawId.trim();
+  const base = explicit
+    ? explicit
+    : kind === "website"
+      ? `site_${ownerTag}_${domains[0] ?? label}`
+      : `${label}_${ownerTag}`;
   const slug = base.replace(/[^a-zA-Z0-9_]+/g, "_").replace(/^_+|_+$/g, "");
   return (kind === "api" ? slug.toUpperCase() : slug.toLowerCase()).slice(0, 64);
 }
@@ -193,6 +220,7 @@ export async function securityCenterRoute(deps: SecurityCenterDeps, ctx: Securit
   const admin = ctx.role === "admin";
 
   if (ctx.route === "GET /api/secure-store") {
+    if (!ctx.principalId) deps.vault.migratePersonalBoxGrants(ctx.personalBoxId);
     const lastUsed = deps.vault.lastUses();
     const visible = deps.vault.list().filter(secret => ownedByCaller(secret, ctx));
     const items = visible.map(secret => toSecureItem(secret, lastUsed, ctx));
@@ -206,13 +234,16 @@ export async function securityCenterRoute(deps: SecurityCenterDeps, ctx: Securit
   }
 
   if (ctx.route === "POST /api/secure-store/save") {
+    if (!ctx.principalId) deps.vault.migratePersonalBoxGrants(ctx.personalBoxId);
     const body = await ctx.body();
     const kind: "website" | "api" = body.kind === "website" ? "website" : "api";
     const domains = kind === "website" ? normalizeDomains(body.domains ?? body.site) : [];
     const label = String(body.label ?? "").trim();
     const account = String(body.account ?? "").trim();
-    const value = typeof body.value === "string" ? body.value.trim() : "";
-    const id = deriveSecretId(kind, String(body.id ?? ""), domains, label);
+    // Never trim secret values: passwords and tokens may legitimately have leading/trailing whitespace (INV-2792).
+    const value = typeof body.value === "string" ? body.value : "";
+    const scopeChoice = admin && body.scope === "organisation" ? "organisation" : "personal";
+    const id = deriveSecretId(kind, String(body.id ?? ""), domains, label, ownerTagFor(ctx, scopeChoice));
 
     if (kind === "website" && domains.length === 0) {
       ctx.send(400, apiError("security-site-required"));
@@ -224,25 +255,23 @@ export async function securityCenterRoute(deps: SecurityCenterDeps, ctx: Securit
     }
 
     const existing = deps.vault.list().find(item => item.id === id);
-    if (existing && !ownedByCaller(existing, ctx)) {
+    if (existing && !canSaveOverSecret(existing, ctx, scopeChoice)) {
       ctx.send(403, apiError("security-secret-denied"));
       return true;
     }
-    if (!existing && !value) {
+    if (!existing && value.length === 0) {
       ctx.send(400, apiError("value-required"));
       return true;
     }
 
-    const scopeChoice = admin && body.scope === "organisation" ? "organisation" : "personal";
     const sandboxFlag = body.sandbox === true ? ({ sandbox: true as const }) : {};
     let grants: Grant[];
     if (scopeChoice === "organisation") {
       grants = [{ holder: "*", ...sandboxFlag }];
     } else if (ctx.principalId) {
       grants = [{ holder: `principal:${ctx.principalId}`, ...sandboxFlag }];
-    } else if (ctx.personalBoxId) {
-      grants = [{ holder: `box:${ctx.personalBoxId}`, ...sandboxFlag }];
     } else {
+      // Unauthenticated personal installation: single owner, grant `*` so agents can resolve it (INV-2792).
       grants = [{ holder: "*", ...sandboxFlag }];
     }
 
@@ -255,7 +284,8 @@ export async function securityCenterRoute(deps: SecurityCenterDeps, ctx: Securit
     deps.vault.setSecret({
       id,
       description,
-      ...(value ? { value } : {}),
+      ...(value.length > 0 ? { value } : {}),
+      ...(account ? { username: account } : {}),
       grants,
       ...(kind === "website" ? { domains } : {}),
     });

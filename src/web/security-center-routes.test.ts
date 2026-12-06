@@ -176,3 +176,94 @@ test("securityCenterRoute enforces member isolation, hides plaintext, and suppor
   assert.equal(adminMode.status, 200);
   assert.ok(adminActs.includes("permissions.default"));
 });
+
+test("INV-2792: personal install usability & box: migration, per-owner site isolation, admin non-overwrite, usable username, and untrimmed value", async () => {
+  const dir = tempDir("inv2792-");
+  const vault = new Vault(join(dir, "vault.json"), join(dir, "vault-audit.jsonl"));
+    const prefs = new PermissionsPrefsStore(dir);
+    const call = async (route: string, role: "admin" | "driver", body: Record<string, unknown>, opts: { principalId?: string; personalBoxId?: string } = {}) => {
+      let status = 0;
+      let payload: any = null;
+      await securityCenterRoute(
+        {
+          vault,
+          neededBy: () => ({}),
+          prefs,
+          connectors: () => [],
+          browserSites: () => [],
+          browserSessions: () => [],
+          revokeBrowserSession: async () => true,
+          standingGrants: () => [],
+          revokeStanding: () => false,
+          routines: () => [],
+        },
+        {
+          route,
+          role,
+          principalId: opts.principalId,
+          personalBoxId: opts.personalBoxId,
+          visibleBoxIds: opts.personalBoxId ? [opts.personalBoxId] : [],
+          ownAgentIds: ["agent-1"],
+          seesAgent: () => true,
+          body: async () => body,
+          send: (s, b) => { status = s; payload = b; },
+          refusedAdmin: () => false,
+          adminActRefused: () => false,
+          log: () => {},
+        },
+      );
+      return { status, body: payload };
+    };
+
+    // 1. Personal installation (no principalId): default personal save is immediately usable by agent; untrimmed value & usable username preserved
+    const personalSave = await call("POST /api/secure-store/save", "admin", {
+      kind: "website",
+      domains: "github.com",
+      account: "chris@example.com",
+      value: "  leading-and-trailing-pw  ",
+      label: "GitHub",
+    }, { principalId: undefined, personalBoxId: "box-local" });
+    assert.equal(personalSave.status, 200);
+    const personalId = personalSave.body.item.id as string;
+    assert.equal(vault.covers(personalId, { agentId: "agent-1" }), true, "personal install secret must be covered for agent");
+    assert.equal(vault.resolve(personalId, { agentId: "agent-1" }), "  leading-and-trailing-pw  ", "secret value must not be trimmed");
+    assert.equal(vault.usernameOf(personalId, { agentId: "agent-1" }), "chris@example.com", "usable username must be stored");
+    assert.equal(JSON.stringify(personalSave.body).includes("chris@example.com"), false, "UI response stays masked");
+
+    // 2. Legacy box:<id> grant on personal install is migrated on GET /api/secure-store
+    vault.setSecret({ id: "legacy_box_secret", value: "old-val", grants: [{ holder: "box:box-local" }] });
+    assert.equal(vault.covers("legacy_box_secret", { agentId: "agent-1" }), false);
+    const getPersonal = await call("GET /api/secure-store", "admin", {}, { principalId: undefined, personalBoxId: "box-local" });
+    assert.equal(getPersonal.status, 200);
+    assert.equal(vault.covers("legacy_box_secret", { agentId: "agent-1" }), true, "migrated box: grant must now be covered for agent");
+
+    // 3. Organisation: Alice, Bob, and Admin each save github.com without overwriting each other
+    const aliceSave = await call("POST /api/secure-store/save", "driver", {
+      kind: "website", domains: "github.com", account: "alice@co.com", value: "alice-pw",
+    }, { principalId: "u-alice", personalBoxId: "box-alice" });
+    assert.equal(aliceSave.status, 200);
+    const aliceId = aliceSave.body.item.id as string;
+
+    const bobSave = await call("POST /api/secure-store/save", "driver", {
+      kind: "website", domains: "github.com", account: "bob@co.com", value: "bob-pw",
+    }, { principalId: "u-bob", personalBoxId: "box-bob" });
+    assert.equal(bobSave.status, 200);
+    const bobId = bobSave.body.item.id as string;
+    assert.notEqual(aliceId, bobId);
+
+    const adminSave = await call("POST /api/secure-store/save", "admin", {
+      kind: "website", domains: "github.com", account: "admin@co.com", value: "admin-pw", scope: "personal",
+    }, { principalId: "u-admin", personalBoxId: "box-admin" });
+    assert.equal(adminSave.status, 200);
+    const adminId = adminSave.body.item.id as string;
+    assert.notEqual(adminId, aliceId);
+    assert.equal(vault.resolve(aliceId, { agentId: "agent-a", principalId: "u-alice" }), "alice-pw");
+    assert.equal(vault.resolve(bobId, { agentId: "agent-b", principalId: "u-bob" }), "bob-pw");
+
+    // Admin explicitly targeting Alice's secret ID is refused (does not overwrite Alice's personal secret)
+    const adminOverwriteAlice = await call("POST /api/secure-store/save", "admin", {
+      id: aliceId, kind: "website", domains: "github.com", value: "hijacked", scope: "personal",
+    }, { principalId: "u-admin", personalBoxId: "box-admin" });
+    assert.equal(adminOverwriteAlice.status, 403);
+    assert.equal(vault.resolve(aliceId, { agentId: "agent-a", principalId: "u-alice" }), "alice-pw");
+});

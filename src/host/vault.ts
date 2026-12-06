@@ -88,6 +88,12 @@ export interface Secret {
    * instead of the command's environment, so a build script or a test under the same command
    * never reads it; only a command that is `gh` itself gets it as GH_TOKEN.
    */
+  /**
+   * Optional usable login username/account for website credentials (INV-2792).
+   * Stored in vault.json alongside `value` and omitted from `SecretView` (`list()`),
+   * while agents with a valid grant can retrieve it via `usernameOf`.
+   */
+  username?: string;
   kind?: "git";
 }
 
@@ -154,7 +160,7 @@ export function vaultAuditPath(): string {
 /** Whether a grant covers this caller right now. Exported for the coverage check before a run (credential-coverage.ts), which must agree with `resolve`. */
 export function grantCovers(
   grant: Grant,
-  caller: { agentId: string; principalId?: string },
+  caller: { agentId: string; principalId?: string; boxId?: string },
   now: number,
   where: SecretUse = "host"
 ): boolean {
@@ -169,6 +175,9 @@ export function grantCovers(
   if (grant.holder === "*") return true;
   if (grant.holder === `agent:${caller.agentId}`) return true;
   if (caller.principalId !== undefined && grant.holder === `principal:${caller.principalId}`) {
+    return true;
+  }
+  if (caller.boxId !== undefined && grant.holder === `box:${caller.boxId}`) {
     return true;
   }
   return false;
@@ -215,6 +224,7 @@ export class Vault {
                 }))
             : [],
           ...(Array.isArray(raw.domains) ? { domains: raw.domains.filter((d: unknown): d is string => typeof d === "string" && d !== "") } : {}),
+          ...(typeof raw.username === "string" && raw.username !== "" ? { username: raw.username } : {}),
           ...(raw.kind === "git" ? { kind: "git" as const } : {}),
           ...(oauthOfRaw(raw.oauth) !== undefined ? { oauth: oauthOfRaw(raw.oauth)! } : {}),
         });
@@ -286,12 +296,47 @@ export class Vault {
     return this.secrets.find(secret => secret.id === id)?.kind;
   }
 
+  /** Usable login username for a website credential when a live grant covers the caller (INV-2792). */
+  usernameOf(id: string, caller: { agentId: string; principalId?: string; boxId?: string; scopeGrants?: boolean }, now: Date = new Date(), where: SecretUse = "host"): string | undefined {
+    const secret = this.secrets.find(s => s.id === id);
+    if (!secret?.username) return undefined;
+    const allowed = (where === "host" && caller.scopeGrants === true)
+      || secret.grants.some(grant => grantCovers(grant, caller, now.getTime(), where));
+    return allowed ? secret.username : undefined;
+  }
+
+  /**
+   * Migrates legacy `box:<id>` grants on unauthenticated personal installations to `*`
+   * so existing personal secrets become usable by agents (INV-2792).
+   */
+  migratePersonalBoxGrants(boxId?: string): number {
+    let migrated = 0;
+    let changed = false;
+    for (const secret of this.secrets) {
+      let secretChanged = false;
+      const nextGrants = secret.grants.map(g => {
+        if (g.holder.startsWith("box:") && (boxId === undefined || g.holder === `box:${boxId}`)) {
+          secretChanged = true;
+          migrated++;
+          return { ...g, holder: "*" };
+        }
+        return g;
+      });
+      if (secretChanged) {
+        secret.grants = nextGrants;
+        changed = true;
+      }
+    }
+    if (changed) this.persist();
+    return migrated;
+  }
+
   /**
    * Creates or updates a secret. A missing `value` keeps the existing one — so an
    * operator editing a description or grants does not have to re-paste the secret,
    * and the UI never has to hold a value it was never shown.
    */
-  setSecret(input: { id: string; description?: string; value?: string; grants?: Grant[]; domains?: string[]; kind?: "git" | null; oauth?: OAuthMeta }): void {
+  setSecret(input: { id: string; description?: string; value?: string; username?: string; grants?: Grant[]; domains?: string[]; kind?: "git" | null; oauth?: OAuthMeta }): void {
     const id = input.id.trim();
     if (id === "") return;
     const existing = this.secrets.find(secret => secret.id === id);
@@ -299,11 +344,13 @@ export class Vault {
       // A new secret with no value is nothing to store.
       return;
     }
+    const nextUsername = input.username !== undefined ? input.username : existing?.username;
     const secret: Secret = {
       id,
       description: input.description ?? existing?.description ?? "",
       value: input.value !== undefined && input.value !== "" ? input.value : existing?.value ?? "",
       grants: input.grants ?? existing?.grants ?? [],
+      ...(nextUsername !== undefined && nextUsername !== "" ? { username: nextUsername } : {}),
       ...((input.domains ?? existing?.domains) !== undefined && (input.domains ?? existing?.domains)!.length > 0
         ? { domains: [...(input.domains ?? existing?.domains)!] }
         : {}),
