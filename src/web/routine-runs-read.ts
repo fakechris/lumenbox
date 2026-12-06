@@ -33,25 +33,29 @@ export type ReadStall = Pick<RoutineStall, "count" | "since" | "at" | "code" | "
 /**
  * One routine's runs as a caller may read them, with its upcoming windows, its hold and its stall: what the page's
  * `GET /api/schedules/runs` answers and `GET /api/v1/routines/{id}/runs` is built from (INV-2711), so the two cannot differ.
- * A run by an agent the caller may not read is left out, and so is a stall of one.
+ * A run by an agent the caller may not read is left out, and so is a stall of one. A routine is its slug in its box
+ * (INV-2756): another box's routine of the slug has runs, a pause and a stall of its own. Which one: `boxId`, else the one
+ * routine of the slug; two of it unasked, or none (a removed routine's history), read the installation's own box's.
  */
-export async function routineRunsFor(scheduler: Scheduler, slug: string, limit: number, look: RunLook) {
-  const runs: ReadRun[] = scheduler.runs(slug, limit).flatMap(run => {
+export async function routineRunsFor(scheduler: Scheduler, slug: string, limit: number, look: RunLook, boxId?: string) {
+  const listed = await scheduler.status(), asked = scheduler.keyOf({ slug, boxId });
+  const of = listed.filter(entry => entry.slug === slug && (boxId === undefined || scheduler.keyOf(entry) === asked)), key = scheduler.keyOf(of.length === 1 ? of[0]! : { slug, boxId });
+  const runs: ReadRun[] = scheduler.runs(key, limit).flatMap(run => {
     const agent = run.agent === undefined ? undefined : look.agentOf(run.agent);
     if (agent !== undefined && !look.mayReadAgent(agent.id)) return [];
     if (agent === undefined) return [run];
     const where = run.conversation !== undefined ? { conversation: run.conversation, own: true } : { conversation: run.deliver !== undefined ? look.conversationOf(run.deliver) : "main" };
     return [{ ...run, agentId: agent.id, agentName: agent.name, ...where }];
   });
-  const upcoming = (await scheduler.status()).find(entry => entry.slug === slug)?.upcoming ?? [];
-  const hold: RoutineHold | null = scheduler.holds.holdOf(slug) ?? null;
-  const open = scheduler.stalls.of(slug), agent = open?.agent === undefined ? undefined : look.agentOf(open.agent);
+  const upcoming = listed.find(entry => scheduler.keyOf(entry) === key)?.upcoming ?? [];
+  const hold: RoutineHold | null = scheduler.holds.holdOf(key) ?? null;
+  const open = scheduler.stalls.of(key), agent = open?.agent === undefined ? undefined : look.agentOf(open.agent);
   let stall: ReadStall | null = null;
   if (open !== undefined && stallListed(open) && (agent === undefined || look.mayReadAgent(agent.id))) {
     const { count, since, at, code, reason, card, by } = open, held = hold !== null ? { held: true as const } : {};
     stall = { count, since, at, code, reason, ...(card !== undefined ? { card } : {}), ...(by !== undefined ? { by } : {}), ...held, ...(agent !== undefined ? { agentId: agent.id } : {}),
       wayOut: wayOut({ code, reason, ...(card !== undefined ? { card } : {}), ...(by !== undefined ? { by } : {}), ...held }, agent?.name ?? "its agent") };
   }
-  return { slug, runs, upcoming, hold, failures: scheduler.holds.streakOf(slug), pauseAfter: scheduler.holds.pauseAfter, doneMeans: DONE_MEANS, stall };
+  return { slug, ...(of.length === 1 && of[0]!.boxId !== undefined ? { boxId: of[0]!.boxId } : {}), runs, upcoming, hold, failures: scheduler.holds.streakOf(key), pauseAfter: scheduler.holds.pauseAfter, doneMeans: DONE_MEANS, stall };
 }
 

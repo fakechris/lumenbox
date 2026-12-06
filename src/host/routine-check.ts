@@ -181,7 +181,9 @@ export interface CheckDoors {
   due: () => Promise<readonly (Checked & { runAs?: string })[]>;
   runner: (skill: Checked & { runAs?: string }) => { agent?: string; reason?: string };
   pauseAfter: number;
-  record: (slug: string, event: "unchanged" | "tried", extra: Pick<RunRecord, "agent" | "reason" | "check" | "checkSaid">) => void;
+  /** A routine's key in the ledger: two boxes' routines of one slug are two routines (routine-ledger.ts, INV-2756). */
+  key: (routine: { slug: string; boxId?: string | undefined }) => string;
+  record: (key: string, event: "unchanged" | "tried", extra: Pick<RunRecord, "agent" | "reason" | "check" | "checkSaid">) => void;
   skip: (skill: Checked, reason: RoutineReason, agent?: string) => void;
   hold: (skill: Checked, reason: RoutineReason) => void;
   log: (line: string) => void;
@@ -214,13 +216,13 @@ export class RoutineChecks {
     this.doors = doors;
   }
 
-  private of(slug: string): Folded {
-    const state = this.folded.get(slug) ?? { failures: 0 };
-    this.folded.set(slug, state);
+  private of(key: string): Folded {
+    const state = this.folded.get(key) ?? { failures: 0 };
+    this.folded.set(key, state);
     return state;
   }
 
-  /** One ledger line. */
+  /** One ledger line, keyed. */
   note(record: RunRecord): void {
     if (record.event === "tried") {
       if (record.check === "changed") this.of(record.slug).triedChanged = record.at;
@@ -238,13 +240,13 @@ export class RoutineChecks {
   }
 
   /** What a run not started by a window is told: the change still owed, if any. */
-  owed(slug: string): string {
-    return owedNote(this.folded.get(slug)?.owed);
+  owed(key: string): string {
+    return owedNote(this.folded.get(key)?.owed);
   }
 
-  status(skill: { slug: string; check?: string }): { check?: CheckStatus } {
+  status(skill: { slug: string; boxId?: string; check?: string }): { check?: CheckStatus } {
     if (skill.check === undefined) return {};
-    const { failures = 0, triedChanged, triedUnchanged } = this.folded.get(skill.slug) ?? {};
+    const { failures = 0, triedChanged, triedUnchanged } = this.folded.get(this.doors().key(skill)) ?? {};
     return { check: { path: skill.check, ...(triedChanged !== undefined ? { triedChanged } : {}), ...(triedUnchanged !== undefined ? { triedUnchanged } : {}), ready: triedChanged !== undefined && triedUnchanged !== undefined, failures } };
   }
 
@@ -254,7 +256,7 @@ export class RoutineChecks {
    */
   async before(skill: Checked, agent: string, stalled?: RoutineStall): Promise<Checkpointed> {
     if (skill.check === undefined) return { started: {} };
-    const doors = this.doors(), state = this.of(skill.slug);
+    const doors = this.doors(), state = this.of(doors.key(skill));
     if (state.triedChanged === undefined || state.triedUnchanged === undefined) {
       const missing = state.triedChanged === undefined && state.triedUnchanged === undefined ? "it has not been tried" : `it has not been seen to say ${state.triedChanged === undefined ? "run" : "skip"}`;
       doors.skip(skill, { code: CHECK_UNTRIED, text: `its check (${skill.check}) is not relied on yet: ${missing}. Open the routine in Automations and press Try the check` }, agent);
@@ -265,7 +267,7 @@ export class RoutineChecks {
     const owed = state.owed;
     if (answer.verdict === "unchanged" && owed === undefined) {
       doors.log(`${skill.name}: its check found nothing new; no turn started`);
-      doors.record(skill.slug, "unchanged", { agent, ...(answer.said !== undefined ? { reason: answer.said } : {}) });
+      doors.record(doors.key(skill), "unchanged", { agent, ...(answer.said !== undefined ? { reason: answer.said } : {}) });
       return { stop: ["started", stalled] };
     }
     if (answer.verdict === "failed") {
@@ -288,8 +290,8 @@ export class RoutineChecks {
    * A person tries a routine's check: twice, against an empty directory that is not the routine's — with nothing seen,
    * then again straight after. Each answer goes on the ledger, and is what makes the check relied on.
    */
-  async try(slug: string): Promise<{ ok: true; tried: CheckVerdict[]; check: CheckStatus } | { ok: false; reason: string }> {
-    const doors = this.doors(), skill = (await doors.due().catch(() => [])).find(candidate => candidate.slug === slug);
+  async try(slug: string, boxId?: string): Promise<{ ok: true; tried: CheckVerdict[]; check: CheckStatus } | { ok: false; reason: string }> {
+    const doors = this.doors(), skill = (await doors.due().catch(() => [])).find(candidate => candidate.slug === slug && (boxId === undefined || doors.key(candidate) === doors.key({ slug, boxId })));
     if (skill === undefined || skill.check === undefined) return { ok: false, reason: skill === undefined ? `No scheduled skill "${slug}".` : `${skill.name} has no check: in its file.` };
     const runner = doors.runner(skill);
     if (runner.agent === undefined) return { ok: false, reason: runner.reason ?? `No agent to run ${skill.name}.` };
@@ -298,7 +300,7 @@ export class RoutineChecks {
     for (const trial of ["fresh", "again"] as const) {
       const answer = await doors.run(skill, runner.agent, trial).catch((error: unknown) => ({ verdict: "failed" as const, said: oneLine(String(error)) }));
       tried.push(answer);
-      doors.record(slug, "tried", { agent: runner.agent, check: answer.verdict, ...(answer.said !== undefined ? { checkSaid: answer.said } : {}) });
+      doors.record(doors.key(skill), "tried", { agent: runner.agent, check: answer.verdict, ...(answer.said !== undefined ? { checkSaid: answer.said } : {}) });
       if (answer.verdict === "failed") break;
     }
     return { ok: true, tried, check: this.status(skill).check! };

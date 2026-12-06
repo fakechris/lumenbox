@@ -5264,7 +5264,7 @@ function automationRow(s, rows) {
     '<div style="display:flex;gap:9px;align-items:baseline">' +
       '<span style="flex:1;font-size:13px;font-weight:500">' + esc(s.name) + " " + origin + " " + pausedTag + " " + modeTag + "</span>" +
       modeSwitch + toggle +
-      (s.kind === "webhook" || s.kind === "message" ? "" : '<button class="btn ghost sm" data-run="' + esc(s.slug) + '"' + (s.running || s.paused ? " disabled" : "") + ">{{ui.app.run-now}}</button>") + '<button class="btn ghost sm" data-runs="' + esc(s.slug) + '" title="{{ui.app.the-last-20-runs-and}}">{{ui.app.runs}}</button>' +
+      (s.kind === "webhook" || s.kind === "message" ? "" : press + 'data-run="' + esc(s.slug) + '"' + (s.running || s.paused ? " disabled" : "") + ">{{ui.app.run-now}}</button>") + press + 'data-runs="' + esc(s.slug) + '" title="{{ui.app.the-last-20-runs-and}}">{{ui.app.runs}}</button>' +
     "</div>" +
     '<div class="dim" style="font-size:11px;margin-top:3px">' + when +
       (s.agent ? " {{ui.app.as}} " + esc(s.agent) : "") + " · " + where + "</div>" +
@@ -5272,7 +5272,7 @@ function automationRow(s, rows) {
     (s.because ? '<div class="dim" style="font-size:11px;font-style:italic">' + esc(s.because) + "</div>" : "") +
     (s.hold ? '<div style="color:var(--warn);font-size:11px;margin-top:3px">{{ui.app.paused}} ' + esc(new Date(s.hold.at).toLocaleString()) + ": " + holdWhy + " {{ui.app.turn-on-resumes-it}}</div>" :
       s.paused ? '<div class="dim" style="font-size:11px">{{ui.app.turn-on-resumes-it}}</div>' : "") + lastResult + observed +
-    hookBlock + '<div data-runs-for="' + esc(s.slug) + '" style="display:none"></div>' +
+    hookBlock + '<div data-runs-for="' + esc(s.slug) + '" data-box="' + esc(s.boxId || "") + '" style="display:none"></div>' +
   "</div>";
 }
 
@@ -5411,7 +5411,7 @@ document.getElementById("autolist").addEventListener("click", function (e) {
   fetch("/api/schedules/run", {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ slug: slug }),
+    body: JSON.stringify({ slug: slug, boxId: get("data-box") }),
   })
     .then(function (r) { return r.json(); })
     .then(function (data) {

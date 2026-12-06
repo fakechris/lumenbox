@@ -148,7 +148,8 @@ export async function listRoutines(call: Call) {
 export async function updateRoutine(call: Call) {
   const ledgers = ledgersOf(call), start = startOf(call), slug = String(call.params.id), own = ledgers.registry.box.id;
   const seen = (await routinesNow(ledgers)).filter(entry => routineSeen(call, ledgers, entry).seen);
-  // An id is a slug: two boxes' routines of one slug are not told apart by it, and the switch never picks one of them.
+  // An id is a slug: two boxes' routines of one slug are not told apart by it, and the switch never picks one of them. The
+  // id stays the slug (docs/106 §4.1: a 1.x id keeps its meaning); a form that names the box is an addition for a later revision.
   const place = routineBox(seen, slug, undefined, own);
   if (!place.ok) return refuse("api-not-found");
   const here = (entry: RoutineEntry) => entry.slug === slug && (entry.boxId ?? own) === place.boxId;
@@ -169,9 +170,11 @@ export async function updateRoutine(call: Call) {
 export async function listRoutineRuns(call: Call) {
   const ledgers = ledgersOf(call), slug = String(call.params.id), sight = sightOf(call);
   const look = { ...runLookup(ledgers.registry), mayReadAgent: sight.agent, conversationOf: conversationIdFor };
-  const known = (await routinesNow(ledgers)).find(entry => entry.slug === slug);
-  if (known !== undefined && !routineSeen(call, ledgers, known).seen) return refuse("api-not-found");
-  const read = await routineRunsFor(ledgers.scheduler, slug, limitOf(call, 20), look);
+  const named = (await routinesNow(ledgers)).filter(entry => entry.slug === slug), seen = named.filter(entry => routineSeen(call, ledgers, entry).seen);
+  // Each box's routine has its own runs (INV-2756); an id two routines the caller sees share is not told apart, as in `updateRoutine`.
+  if (named.length > 0 && seen.length !== 1) return refuse("api-not-found");
+  const known = seen[0];
+  const read = await routineRunsFor(ledgers.scheduler, slug, limitOf(call, 20), look, known?.boxId);
   // One removed since is known by its history: what of it the caller may read.
   if (known === undefined && read.runs.length === 0) return refuse("api-not-found");
   return {
