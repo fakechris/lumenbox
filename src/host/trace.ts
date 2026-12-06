@@ -91,6 +91,12 @@ export interface OtlpTracerOptions {
   log?: (line: string) => void;
   /** Extra resource attributes, beyond service.name. */
   resource?: Record<string, SpanAttributeValue>;
+  /**
+   * Authorization header value for the OTLP endpoint. Grafana Cloud wants
+   * `Basic base64(instanceId:token)`; other collectors may want `Bearer …`.
+   * Absent means no auth header, which is correct for a local Jaeger or Opik.
+   */
+  auth?: string;
   /** Flush cadence and batch size; tests shrink them. */
   flushIntervalMs?: number;
   flushAt?: number;
@@ -151,8 +157,12 @@ export function otlpTracer(baseUrl: string, options?: OtlpTracerOptions): Tracer
   const fetchImpl = options?.fetchImpl ?? fetch;
   const log = options?.log ?? (() => {});
   const flushAt = options?.flushAt ?? 32;
+  const auth = options?.auth;
   const resource = otlpAttributes({
     "service.name": "agentbox-host",
+    // Grafana Agent Observability: opt this service's spans into conversation ingest.
+    // A span-level `agento11y.record=false` can still exclude individual calls.
+    "agento11y.record": true,
     ...(options?.resource ?? {}),
   });
   const queue: FinishedSpan[] = [];
@@ -170,9 +180,11 @@ export function otlpTracer(baseUrl: string, options?: OtlpTracerOptions): Tracer
     sending = true;
     const batch = queue.splice(0, queue.length);
     try {
+      const headers: Record<string, string> = { "content-type": "application/json" };
+      if (auth) headers["authorization"] = auth;
       const response = await fetchImpl(endpoint, {
         method: "POST",
-        headers: { "content-type": "application/json" },
+        headers,
         body: JSON.stringify({
           resourceSpans: [
             {
@@ -239,9 +251,14 @@ export function otlpTracer(baseUrl: string, options?: OtlpTracerOptions): Tracer
  * The tracer the environment asks for, or none. `AGENTBOX_TRACE_URL` unset or
  * blank means no tracer exists at all — the turn engine's `deps.tracer?.` then
  * costs one property lookup per round, and the system behaves exactly as before.
+ *
+ * `AGENTBOX_TRACE_AUTH` carries the Authorization header value for the collector.
+ * Grafana Cloud OTLP: `Basic base64(instanceId:glc_token)`.
+ * Local Jaeger/Phoenix/Opik: leave unset.
  */
 export function tracerFromEnv(env: NodeJS.ProcessEnv = process.env): Tracer | undefined {
   const url = env.AGENTBOX_TRACE_URL?.trim();
   if (url === undefined || url === "") return undefined;
-  return otlpTracer(url, { log: line => console.error(`[trace] ${line}`) });
+  const auth = env.AGENTBOX_TRACE_AUTH?.trim() || undefined;
+  return otlpTracer(url, { auth, log: line => console.error(`[trace] ${line}`) });
 }
