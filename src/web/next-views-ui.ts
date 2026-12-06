@@ -76,11 +76,15 @@ function meter(progress) {
   return bar;
 }
 
-function workRow(row) {
-  var state = nextStateOf(row), node = el("div", "row"), open = el("button", "open");
+/** A row's word; on work that waits on somebody else, never "Needs your answer" (INV-2773). */
+function workState(row, notMine) { var state = nextStateOf(row); return notMine && state.key === "answer" ? { key: "waiting", tone: "idle" } : state; }
+
+function workRow(row, notMine) {
+  var state = workState(row, notMine), node = el("div", "row"), open = el("button", "open");
   var body = el("span", "body");
+  node.dataset.work = row.id;
   body.appendChild(el("div", "title", row.title));
-  body.appendChild(lineNode("why", reasonOf(row))); // next-line-ui.ts
+  body.appendChild(lineNode("why", reasonOf(row, notMine))); // next-line-ui.ts
   var progress = nextProgressOf(row.progress);
   if (progress) body.appendChild(meter(progress));
   open.appendChild(el("span", "who", initial(agentName(row.assigneeId))));
@@ -92,11 +96,11 @@ function workRow(row) {
   return node;
 }
 
-function workCard(row) {
+function workCard(row, notMine) {
   var card = el("button", "card"), foot = el("div", "foot"), progress = nextProgressOf(row.progress);
-  card.appendChild(chip(nextStateOf(row)));
+  card.appendChild(chip(workState(row, notMine)));
   card.appendChild(el("div", "title", row.title));
-  card.appendChild(lineNode("why", reasonOf(row)));
+  card.appendChild(lineNode("why", reasonOf(row, notMine)));
   if (progress) card.appendChild(meter(progress));
   foot.appendChild(el("span", "who", initial(agentName(row.assigneeId))));
   foot.appendChild(el("span", "", agentName(row.assigneeId)));
@@ -106,7 +110,7 @@ function workCard(row) {
   return card;
 }
 
-var WORK_GROUPS = ["running", "you", "review", "done"];
+var WORK_GROUPS = ["running", "you", "others", "done"];
 
 /** Looking for a piece of work by its words: the server searches every record, ended and answered ones too. */
 function findWork(text) {
@@ -154,10 +158,9 @@ function renderWork(view) {
     view.appendChild(hits);
     return;
   }
-  var groups = {};
-  WORK_GROUPS.forEach(function (name) { groups[name] = []; });
   var rows = system ? next.system || [] : next.rows;
-  rows.forEach(function (row) { groups[nextGroupOf(nextStateOf(row).key)].push(row); });
+  // "Waiting on you" is what waits on this person, as /api/v1's waitsOnMe says (INV-2773): read off what needs them.
+  var groups = nextWorkGroups(rows, next.mine);
   if (!system) groups.done = groups.done.slice(0, 10);
   if (rows.length === 0) {
     view.appendChild(el("p", "empty", t(!system ? "ui.next.work.empty" : next.system ? "ui.next.work.systemEmpty" : "ui.next.work.searching")));
@@ -169,7 +172,7 @@ function renderWork(view) {
     if (next.layout === "list" && groups[name].length === 0) return;
     var into = next.layout === "board" ? el("div", "col") : holder;
     into.appendChild(el("h2", "group", t("ui.next.group." + name) + (next.layout === "board" ? " " + groups[name].length : "")));
-    groups[name].forEach(function (row) { into.appendChild(next.layout === "board" ? workCard(row) : workRow(row)); });
+    groups[name].forEach(function (row) { into.appendChild(next.layout === "board" ? workCard(row, name === "others") : workRow(row, name === "others")); });
     if (into !== holder) holder.appendChild(into);
   });
   view.appendChild(holder);

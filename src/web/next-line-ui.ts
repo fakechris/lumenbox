@@ -69,7 +69,7 @@ function nowOnRow(row) {
 }
 
 /** The sentence under a work row's title: what the person is asked, else what the member says it is doing, else where the work stands. */
-function reasonOf(row) {
+function reasonOf(row, notMine) {
   // What the agent itself asks of the person comes before any sentence from the table (INV-1923).
   if (row.ask && !putOff(row)) return row.ask.title;
   var owed = next.mine.concat(next.unread || []).filter(function (item) { return item.ref === row.id; })[0];
@@ -79,6 +79,8 @@ function reasonOf(row) {
   // What a job is waiting on outside the agent — credentials it lacks, most often — is the reason, in the board's words.
   if (row.waitingOn) return row.waitingOn;
   var reading = row.reading || {};
+  // Work that waits on a person who is not the one looking never says "waiting for you" (INV-2773).
+  if (notMine && (reading.reason === "needs" || reading.reason === "review" || (reading.blocker && reading.blocker.kind === "confirmation"))) return t("ui.next.line.waiting-on-other");
   if (reading.blocker && MSG["ui.next.line.blocker." + reading.blocker.kind]) {
     var tools = (reading.blocker.tools || []).join(", ");
     return t("ui.next.line.blocker." + reading.blocker.kind) + (tools ? " (" + tools + ")" : "");

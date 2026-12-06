@@ -516,6 +516,35 @@ export const STEPS = [
     needs: 1,
   },
   {
+    // INV-2773: All work's "Waiting on you" is what waits on the person looking, as /api/v1's waitsOnMe says — a result to
+    // confirm included — read off what needs them; work that needs somebody else is never in it.
+    name: "All work: the result to confirm is under Waiting on you, and that section is exactly the work that waits on the person",
+    act: async c => {
+      const mine = (await c.get("/api/attention")).mine ?? [];
+      c.owedWork = [...new Set(mine.flatMap(item => [item.ref, ...(item.tasks ?? [])]))];
+      await c.open();
+      await c.page.locator('[data-nav="work"]').click();
+      await c.page.locator("#view [data-work]").first().waitFor({ state: "visible", timeout: 10000 });
+      c.workSections = await c.page.evaluate(() => {
+        const sections = {};
+        let at = "";
+        for (const node of document.querySelectorAll("#view .list > *")) {
+          if (node.matches("h2.group")) { at = node.textContent || ""; sections[at] = []; } else if (node.dataset.work) sections[at].push(node.dataset.work);
+        }
+        return sections;
+      });
+      await c.open(); await c.openNeed();
+    },
+    expect: async c => {
+      const you = c.workSections[c.t("ui.next.group.you")] ?? [], listed = Object.values(c.workSections).flat(), owed = c.owedWork.filter(id => listed.includes(id)).sort();
+      return [
+        ...want(you.includes(c.result), `the result to confirm is not under "${c.t("ui.next.group.you")}": ${JSON.stringify(c.workSections)}`),
+        ...want(JSON.stringify([...you].sort()) === JSON.stringify(owed), `"${c.t("ui.next.group.you")}" is not the work that waits on the person (${JSON.stringify(owed)}): ${JSON.stringify(c.workSections)}`),
+      ];
+    },
+    needs: 1,
+  },
+  {
     name: "sent back with a reason: the agent gets a turn and delivers again",
     act: async c => {
       await c.dockButton(c.t("ui.next.act.changes")); await c.page.fill("#need-focus textarea", c.w.sendBack); await c.dockButton(c.t("ui.next.act.send"));

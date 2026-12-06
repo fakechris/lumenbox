@@ -80,6 +80,16 @@ export function questionsFor(world: Pick<DecisionWorld, "questions">, viewer: Pi
   return world.questions().filter(question => viewer.all || question.agentId === undefined || viewer.sees.agent(question.agentId));
 }
 
+/**
+ * The work that waits on a person, read off what needs them (`Attention.mine`): each item as it is, then the work a question listed as
+ * itself was asked on (`tasks`, INV-2750), which has no item of its own; an item of the work's own comes first. `/api/v1`'s `waitsOnMe`
+ * and the page's "Waiting on you" both read this, so the two cannot differ (INV-2773). Plain: the page runs it as its own source.
+ */
+export function owedWork<T extends { ref: string; tasks?: readonly string[] }>(mine: readonly T[]): T[] {
+  const own = new Set(mine.map(item => item.ref));
+  return [...mine, ...mine.flatMap(item => (item.tasks ?? []).filter(ref => !own.has(ref)).map(ref => ({ ...item, ref })))];
+}
+
 export async function decisionsFor(world: DecisionWorld, viewer: Viewer): Promise<Attention> {
   const { sees, all } = viewer;
   const agentOk = (agentId: string | undefined) => all || agentId === undefined || sees.agent(agentId);

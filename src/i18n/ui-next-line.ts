@@ -15,6 +15,8 @@ export const UI_NEXT_LINE: Record<string, readonly [string, string]> = {
   "ui.next.line.await.other": ["等你", "Waiting for you"],
   "ui.next.line.waiting-on": ["在等{name}", "Waiting on {name}"],
   "ui.next.line.waiting-on-other": ["在等其他人", "Waiting on someone else"],
+  // The work view's section for work that needs a person who is not the one looking (INV-2773): never under "Waiting on you".
+  "ui.next.group.others": ["不在等你", "Not waiting on you"],
   "ui.next.line.reason.proposal": ["等你同意后才开始", "Starts once you agree to it"],
   "ui.next.line.reason.queued": ["排着队，还没开始", "Queued, not started yet"],
   "ui.next.line.reason.working": ["正在做", "Working on it"],

@@ -326,9 +326,14 @@ test("one word per row: whose move it is decides the word (docs/99 §4)", () => 
 
 test("every word has a section, and the inbox sorts by what the person must do", () => {
   for (const key of ["running", "queued", "checking", "waiting", "answer", "stuck", "proposal", "review", "done", "stopped"]) {
-    assert.ok(["running", "you", "review", "done"].includes(nextLogic.nextGroupOf(key)), key);
+    assert.ok(["running", "others", "done"].includes(nextLogic.nextGroupOf(key)), key);
+    assert.equal(nextLogic.nextGroupOf(key, true), "you", `${key}: what waits on the person looking is theirs, whatever its word`);
   }
-  assert.equal(nextLogic.nextGroupOf("stuck"), "you");
+  // Needing a person is not needing this one (INV-2773): stuck, a question or a result nobody owes here is somebody else's.
+  assert.deepEqual(["stuck", "answer", "review"].map(key => nextLogic.nextGroupOf(key)), ["others", "others", "others"]);
+  const rows = [{ id: "t1", status: "blocked", reading: { phase: "needs" } }, { id: "t2", status: "blocked", reading: { phase: "needs" } }, { id: "t3", status: "doing", reading: { phase: "working" } }];
+  const groups = nextLogic.nextWorkGroups(rows, [{ ref: "c:main", tasks: ["t3"] }, { ref: "t1" }]);
+  assert.deepEqual([groups.you!.map(row => row.id), groups.others!.map(row => row.id)], [["t1", "t3"], ["t2"]], "a question asked on running work makes it theirs too");
   assert.equal(nextLogic.nextInboxGroupOf("approval"), "approve");
   assert.equal(nextLogic.nextInboxGroupOf("question"), "answer");
   assert.equal(nextLogic.nextInboxGroupOf("review"), "review");
