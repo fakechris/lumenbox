@@ -348,7 +348,9 @@ import { type DecisionWorld, decisionNames, decisionsFor, viewerOf } from "./dec
 import { type ApprovalAnswerDeps, type ChatAnswerDeps, answerApproval, answerFolderRequest, answerFromChat, expireApproval } from "./approval-answer.ts";
 import type { SecretAnswerDeps, SecretRequest } from "./secret-requests.ts"; import { secretAsker, secretRequestRoute } from "./secret-routes.ts";
 import { CustomConnectorStore } from "../host/custom-connectors.ts";
-import { appConnectorRoute } from "./app-connector-routes.ts";
+import { appConnectorRoute, summarizeChatChannels } from "./app-connector-routes.ts";
+import { PermissionsPrefsStore } from "../host/permissions-store.ts";
+import { revokeStoredBrowserSession, securityCenterRoute } from "./security-center-routes.ts";
 import { handBackPending } from "./handover-requests.ts";
 import { personActions, personMessage } from "./person-actions.ts";
 import { deviceRoute } from "./device-routes.ts"; // a person's phones (INV-2214)
@@ -679,6 +681,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
   // The OAuth gate over it (INV-422): tokens minted and refreshed here, never shown.
   const oauth = new OAuthGate(vault);
   const customConnectors = new CustomConnectorStore(agentboxHome());
+  const permissionsPrefs = new PermissionsPrefsStore(agentboxHome());
   // Memory as a person sees and corrects it (INV-426): reads the registry's files, writes retractions and edits with a version check, audits to memory-audit.jsonl.
   const memoryAdmin = new MemoryAdmin(registry, join(agentboxHome(), "memory-audit.jsonl"));
   // Connection codes and runner credentials (INV-434): how a machine elsewhere becomes a box here. Codes and credentials are stored hashed and never logged.
@@ -4322,62 +4325,43 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
           return;
         }
 
-        // The credential vault: names, descriptions and grants — never values. Admin
-        // only, because a secret's grants are who-may-do-what.
-        if (route === "GET /api/vault") {
-          if (refusedRole("admin")) return;
-          send(res, 200, { secrets: vault.list(), lastUsed: vault.lastUses(), neededBy: secretsNeededBy(orchestrator.credentials, registry.list().map(agent => agent.id), registry.listBoxes().flatMap(box => orchestrator.skillsFor(box.id).current().skills)) }); // who needs each, for the Secrets list (INV-1666)
-          return;
+        // Credential vault, scoped Secure Store & Permissions Ledger (INV-402, INV-2778).
+        if (route.includes("/api/vault") || route.includes("/api/secure-store") || route.includes("/api/permissions")) {
+          const vBoxes = registry.listBoxes().filter(b => mayReadBox(b.id));
+          const ownBox = vBoxes.find(b => b.members !== "everyone" && b.members.length === 1 && b.members[0] === caller.userId);
+          if (await securityCenterRoute(
+            {
+              vault,
+              neededBy: () => secretsNeededBy(orchestrator.credentials, registry.list().map(a => a.id), registry.listBoxes().flatMap(b => orchestrator.skillsFor(b.id).current().skills)),
+              prefs: permissionsPrefs,
+              connectors: opts => customConnectors.listVisible(opts),
+              browserSites: () => browserSiteList.list(),
+              browserSessions: () => siteSessions.store.list(),
+              revokeBrowserSession: r => revokeStoredBrowserSession(r, siteSessions.dispatch, (b, d, dom) => siteSessions.store.remove(b, d, dom)),
+              standingGrants: () => orchestrator.policy.standingGrants(),
+              revokeStanding: fp => orchestrator.policy.revokeStanding(fp),
+              routines: async () => (await orchestrator.scheduler.status({ includeListeners: true })).map(e => ({ agentId: e.agent ?? "", name: e.name, triggerType: e.schedule || "listener", enabled: e.paused !== true })),
+            },
+            {
+              route, role: callerRole === "admin" || callerRole === "driver" || callerRole === "viewer" ? callerRole : "none",
+              principalId: caller.userId, personalBoxId: ownBox?.id ?? (callerRole === "admin" ? registry.box.id : undefined),
+              visibleBoxIds: vBoxes.map(b => b.id), ownAgentIds: registry.list().filter(a => ownBox && registry.boxOf(a.id).id === ownBox.id).map(a => a.id),
+              seesAgent, body: () => readJson(req), send: (s, b) => send(res, s, b),
+              refusedAdmin: () => refusedRole("admin"), adminActRefused: a => adminActRefused(a), log,
+            },
+          )) return;
         }
 
-        if (route === "POST /api/vault") {
-          if (refusedRole("admin")) return;
-          const body = await readJson(req);
-          const id = typeof body.id === "string" ? body.id.trim() : "";
-          if (id === "") {
-            send(res, 400, apiError("secret-needs-id"));
-            return;
-          }
-          const grants: Grant[] = Array.isArray(body.grants)
-            ? (body.grants as Record<string, unknown>[])
-                .filter(g => typeof g.holder === "string" && g.holder !== "")
-                .map(g => ({
-                  holder: g.holder as string,
-                  ...(typeof g.expiresAt === "string" && g.expiresAt !== ""
-                    ? { expiresAt: g.expiresAt }
-                    : {}),
-                  ...(g.sandbox === true ? { sandbox: true as const } : {}), // its sandbox too: the person's choice (INV-2496)
-                }))
-            : [];
-          if (adminActRefused({ act: "vault.save", subject: id, after: grants.map(grant => `${grant.holder}${grant.sandbox ? " +sandbox" : ""}`).join(", ") })) return; // who may use it and where, never the value
-          vault.setSecret({
-            id,
-            ...(typeof body.description === "string" ? { description: body.description } : {}),
-            ...(typeof body.value === "string" && body.value !== "" ? { value: body.value } : {}),
-            grants, ...(body.kind === "git" ? { kind: "git" as const } : body.kind === null ? { kind: null } : {}), // git: delivered to git by helper, not to the environment (INV-1408)
-            // Where it may be typed into a page (INV-402). Sent as a list or a comma string.
-            ...(Array.isArray(body.domains)
-              ? { domains: (body.domains as unknown[]).filter((d): d is string => typeof d === "string").map(d => d.trim()).filter(Boolean) }
-              : typeof body.domains === "string"
-                ? { domains: body.domains.split(",").map(d => d.trim()).filter(Boolean) }
-                : {}),
-          });
-          log(`vault: saved secret ${id}`);
-          send(res, 200, { secrets: vault.list() });
-          return;
-        }
-
-        // Connected services & custom MCP apps (INV-422, INV-2777).
-        if (route.includes("/api/apps") || route.includes("/api/connectors")) {
+        if (route.includes("/api/apps") || route.includes("/api/connectors") || route === "GET /api/chat-channels/summary") {
           const vBoxes = registry.listBoxes().filter(b => mayReadBox(b.id));
           const ownBox = vBoxes.find(b => b.members !== "everyone" && b.members.length === 1 && b.members[0] === caller.userId);
           if (await appConnectorRoute(
             {
-              store: customConnectors,
-              vault: { put: (id, value, grants, meta) => vault.setSecret({ id, value, grants: [...grants], description: meta?.label }), remove: id => { vault.removeSecret(id); return true; } },
+              store: customConnectors, vault,
               oauthProviders: l => oauth.providers(l === "zh" ? "zh" : "en"), oauthConnected: () => oauth.connected(),
               oauthBegin: i => oauth.begin(i), oauthConnect: i => oauth.connect(i), redirectUri: () => oauthCallbackUrl(req),
               mcpStatuses: () => orchestrator.mcp.statuses(), reloadMcp: () => { orchestrator.reloadMcp(); },
+              chatChannels: () => summarizeChatChannels(channels.list("en"), channelRecords),
             },
             {
               route, locale: localeOf(req, url), role: callerRole === "admin" || callerRole === "driver" || callerRole === "viewer" ? callerRole : "none",
@@ -4505,15 +4489,6 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
             send(res, 200, { ok: true, ...memoryAdmin.detail(agentId) });
           } else if (result.conflict) send(res, 409, { error: result.why });
           else send(res, 400, { error: result.why });
-          return;
-        }
-
-        if (route === "POST /api/vault/remove") {
-          if (refusedRole("admin")) return;
-          const body = await readJson(req);
-          if (adminActRefused({ act: "vault.remove", subject: String(body.id ?? "") })) return;
-          vault.removeSecret(String(body.id ?? ""));
-          send(res, 200, { secrets: vault.list() });
           return;
         }
 

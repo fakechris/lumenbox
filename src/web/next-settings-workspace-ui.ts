@@ -90,20 +90,6 @@ function renderSkillsPane(view) {
   }
 }
 
-function renderVaultPane(view) {
-  var admin = canOperateInstallation();
-  memberCapabilityCard(
-    view,
-    t("ui.pane.vault"),
-    t("ui.pane.vault.about"),
-    [
-      { label: t("ui.next.settings.vaultScope"), value: t(admin ? "ui.next.settings.vaultScopeAdmin" : "ui.next.settings.vaultScopeMember") },
-      { label: t("ui.next.settings.vaultPlaintext"), value: t("ui.next.settings.vaultProtected") },
-    ],
-    admin ? { label: t("ui.pane.team"), run: function () { openSettingsPane("team"); } } : null
-  );
-}
-
 function renderTopologyPane(view) {
   var admin = canOperateInstallation();
   var known = typeof boxesKnown === "function" ? boxesKnown() : [];
@@ -163,18 +149,6 @@ function renderMemberBoxesSummary(view) {
     t("ui.next.settings.memberBoxesHint"),
     rows.length ? rows : [{ label: t("ui.next.files.box"), value: t("ui.next.files.noBoxes") }],
     { label: t("ui.next.side.boxes2"), run: function () { navigateView("boxes"); } }
-  );
-}
-
-function renderMemberPermissionsSummary(view) {
-  memberCapabilityCard(
-    view,
-    t("ui.pane.supervision"),
-    t("ui.next.settings.memberPermissionsHint"),
-    [
-      { label: t("ui.next.settings.standingApprovals"), value: t("ui.next.settings.manageInMine") },
-    ],
-    { label: t("ui.pane.mine"), run: function () { openSettingsPane("mine"); } }
   );
 }
 

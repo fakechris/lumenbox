@@ -1,0 +1,200 @@
+/**
+ * Decoupled "Connect Chat Tools" workspace & minimal Stream/QR wizard (INV-2779).
+ * Cleanly separated from data/MCP app connectors ("Apps & MCP").
+ *   - Personal edition: step-by-step minimal wizard recommending Stream / QR (no public Webhook URL needed),
+ *     with public Webhook folded under advanced details.
+ *   - Organisation edition (driver & admin): shows ready enterprise Feishu/DingTalk/WeCom bot cards,
+ *     direct-chat guidance, and a personal default answering agent selector (`POST /api/me/home-agent`).
+ */
+
+export const NEXT_SET_CHAT_CHANNELS_CSS = `
+.doors-tabs { display: flex; gap: 6px; padding-bottom: 10px; border-bottom: 1px solid var(--border); }
+.chat-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 10px; }
+.chat-card { display: flex; flex-direction: column; gap: 8px; padding: 13px 14px; border-radius: 12px; border: 1px solid var(--border); background: var(--surface); }
+.chat-card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.chat-card-name { font-weight: 600; font-size: 14px; }
+.chat-wizard { display: flex; flex-direction: column; gap: 10px; padding: 14px; border-radius: 12px; border: 1px solid var(--border-strong); background: var(--surface); }
+.chat-agent-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+`;
+
+export const NEXT_SET_CHAT_CHANNELS_JS = `
+var doorsTab = "apps";
+var chatChanUi = { summary: null, loading: false, wizardType: "", saving: false };
+
+function loadChatChannelsSummary() {
+  if (chatChanUi.loading) return;
+  chatChanUi.loading = true;
+  getJson("/api/chat-channels/summary").then(function (got) {
+    chatChanUi.summary = got;
+  }, function () {
+    chatChanUi.summary = { channels: [], isOrganisation: isOrganisation() };
+  }).then(function () {
+    chatChanUi.loading = false;
+    if (next.view === "settings" && settings.pane === "doors") render();
+  });
+}
+
+function renderDoorsTabBar(view) {
+  var bar = el("div", "doors-tabs");
+  ["apps", "chat"].forEach(function (tab) {
+    var btn = el("button", "seg", t("ui.next.doors.tab." + tab));
+    btn.dataset.doorsTab = tab;
+    btn.setAttribute("aria-pressed", String(doorsTab === tab));
+    btn.addEventListener("click", function () {
+      doorsTab = tab;
+      if (tab === "chat" && chatChanUi.summary === null) loadChatChannelsSummary();
+      render();
+    });
+    bar.appendChild(btn);
+  });
+  view.appendChild(bar);
+}
+
+function renderDefaultAgentPicker() {
+  var box = el("section", "setting");
+  box.appendChild(el("h2", "group", t("ui.next.chatChannels.defaultAgentTitle")));
+  box.appendChild(el("p", "why", t("ui.next.chatChannels.defaultAgentDesc")));
+  var agents = Object.keys((typeof next !== "undefined" && next.agents) || {}).map(function (id) { return next.agents[id]; });
+  var current = (settings.me && settings.me.homeAgentId) || (agents[0] ? agents[0].id : "");
+  var sel = selectOf(agents.map(function (a) { return [a.id, a.name || a.id]; }), current);
+  sel.dataset.chatDefaultAgent = "1";
+  var save = el("button", "act-primary", t("ui.next.settings.save"));
+  save.addEventListener("click", function () {
+    if (!sel.value) return;
+    postJson("/api/me/home-agent", { agentId: sel.value }).then(function (got) {
+      if (settings.me) settings.me.homeAgentId = got.homeAgentId || sel.value;
+      toast(t("ui.next.chatChannels.defaultAgentSaved"));
+      render();
+    }, failed);
+  });
+  var row = el("div", "chat-agent-row");
+  row.appendChild(sel);
+  row.appendChild(save);
+  box.appendChild(row);
+  return box;
+}
+
+function renderPersonalChatWizard() {
+  var type = chatChanUi.wizardType;
+  var box = el("div", "chat-wizard");
+  box.dataset.chatWizard = type;
+  box.appendChild(el("b", "", t("ui.next.chatChannels.wizardTitle", { channel: t("ui.next.chatChannels.brand." + type) })));
+  box.appendChild(el("p", "why", t("ui.next.chatChannels.streamRecommended")));
+
+  var canSave = (type === "feishu" || type === "dingtalk") && canOperateInstallation();
+  if (canSave) {
+    var idInput = el("input"), appIdInput = el("input"), secretInput = el("input");
+    idInput.value = type;
+    appIdInput.placeholder = t("ui.next.chatChannels.appIdPlaceholder");
+    secretInput.type = "password";
+    secretInput.autocomplete = "off";
+    secretInput.placeholder = t("ui.next.chatChannels.secretPlaceholder");
+    box.appendChild(labelled(t("ui.next.chatChannels.appIdLabel"), appIdInput));
+    box.appendChild(labelled(t("ui.next.chatChannels.secretLabel"), secretInput));
+
+    var adv = el("details", "fold");
+    adv.appendChild(el("summary", "", t("ui.next.chatChannels.advancedWebhook")));
+    adv.appendChild(el("p", "why", t("ui.next.chatChannels.advancedWebhookNote")));
+    box.appendChild(adv);
+
+    var acts = el("div", "acts");
+    var save = el("button", "act-primary", t("ui.next.chatChannels.connectNow"));
+    var cancel = el("button", "act", t("ui.next.auto.cancel"));
+    save.disabled = chatChanUi.saving;
+    save.addEventListener("click", function () {
+      if (!appIdInput.value.trim() || !secretInput.value.trim()) { appIdInput.focus(); return; }
+      chatChanUi.saving = true;
+      render();
+      postJson("/api/channels/records", {
+        id: idInput.value.trim(),
+        type: type,
+        appId: appIdInput.value.trim(),
+        appSecret: secretInput.value.trim(),
+      }).then(function () {
+        chatChanUi.saving = false;
+        chatChanUi.wizardType = "";
+        toast(t("ui.next.chatChannels.connectedToast"));
+        loadChatChannelsSummary();
+        if (typeof loadDoors === "function") loadDoors();
+      }, function (error) {
+        chatChanUi.saving = false;
+        failed(error);
+        render();
+      });
+    });
+    cancel.addEventListener("click", function () { chatChanUi.wizardType = ""; render(); });
+    acts.appendChild(save);
+    acts.appendChild(cancel);
+    box.appendChild(acts);
+  } else {
+    box.appendChild(el("p", "why", t("ui.next.chatChannels.qrGuide")));
+    var closeBtn = el("button", "act", t("ui.next.auto.cancel"));
+    closeBtn.addEventListener("click", function () { chatChanUi.wizardType = ""; render(); });
+    box.appendChild(closeBtn);
+  }
+  return box;
+}
+
+function renderChatChannelsWorkspace(view) {
+  if (chatChanUi.summary === null && !chatChanUi.loading) {
+    loadChatChannelsSummary();
+  }
+  var summary = chatChanUi.summary || { channels: [], isOrganisation: isOrganisation() };
+  var channels = summary.channels || [];
+  var org = isOrganisation();
+
+  var wrap = el("section", "setting");
+  wrap.dataset.chatChannelsWorkspace = "1";
+  wrap.appendChild(el("h2", "group", t("ui.next.chatChannels.title")));
+  wrap.appendChild(el("p", "why", t("ui.next.chatChannels.subtitle")));
+
+  if (org) {
+    var ready = channels.filter(function (c) { return c.running || c.credentialsSet; });
+    if (ready.length) {
+      var orgGrid = el("div", "chat-grid");
+      ready.forEach(function (ch) {
+        var card = el("div", "chat-card");
+        var head = el("div", "chat-card-head");
+        head.appendChild(el("span", "chat-card-name", ch.name || t("ui.next.chatChannels.brand." + ch.type)));
+        head.appendChild(el("span", "chip", t(ch.running ? "ui.next.chatChannels.orgReady" : "ui.next.doors.off")));
+        card.appendChild(head);
+        card.appendChild(el("p", "why", t("ui.next.chatChannels.orgDirectHint")));
+        orgGrid.appendChild(card);
+      });
+      wrap.appendChild(orgGrid);
+    } else {
+      wrap.appendChild(el("p", "why", t("ui.next.chatChannels.orgNoneReady")));
+    }
+    view.appendChild(wrap);
+    view.appendChild(renderDefaultAgentPicker());
+    return;
+  }
+
+  // Personal edition: minimal 5-channel cards + Stream/QR wizard
+  var grid = el("div", "chat-grid");
+  ["feishu", "dingtalk", "wecom", "wechat", "telegram"].forEach(function (brand) {
+    var existing = channels.filter(function (c) { return c.type === brand; })[0];
+    var card = el("div", "chat-card");
+    card.dataset.chatBrand = brand;
+    var head = el("div", "chat-card-head");
+    head.appendChild(el("span", "chat-card-name", t("ui.next.chatChannels.brand." + brand)));
+    var statusKey = existing && existing.running ? "ui.next.apps.status.connected" : "ui.next.chatChannels.noPublicUrl";
+    head.appendChild(el("span", "chip", t(statusKey)));
+    card.appendChild(head);
+    card.appendChild(el("p", "why", t("ui.next.chatChannels.brandDesc." + brand)));
+    var acts = el("div", "acts");
+    var btn = el("button", existing && existing.running ? "act" : "act-primary", t(existing && existing.running ? "ui.next.chatChannels.configure" : "ui.next.chatChannels.connect"));
+    btn.addEventListener("click", function () {
+      chatChanUi.wizardType = chatChanUi.wizardType === brand ? "" : brand;
+      render();
+    });
+    acts.appendChild(btn);
+    card.appendChild(acts);
+    grid.appendChild(card);
+  });
+  wrap.appendChild(grid);
+  if (chatChanUi.wizardType) wrap.appendChild(renderPersonalChatWizard());
+  view.appendChild(wrap);
+  view.appendChild(renderDefaultAgentPicker());
+}
+`;

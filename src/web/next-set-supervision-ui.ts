@@ -115,8 +115,16 @@ function supervisionRuns() {
 }
 
 function renderSupervisionPane(view) {
-  if (supervision.data === null) { view.appendChild(el("p", "empty", t("ui.next.auto.reading"))); loadSupervision(); return; }
+  if (typeof renderPermissionsLedger === "function") renderPermissionsLedger(view);
+  if (!canOperateInstallation()) return;
+  if (supervision.data === null) { loadSupervision(); return; }
   if (supervision.error) { view.appendChild(el("p", "why", supervision.error)); return; }
-  view.appendChild(supervisionForm()); view.appendChild(supervisionRuns());
+  var adv = el("details", "fold");
+  adv.appendChild(el("summary", "", t("ui.next.perm.advancedSupervision")));
+  var body = el("div", "fold-body");
+  body.appendChild(supervisionForm());
+  body.appendChild(supervisionRuns());
+  adv.appendChild(body);
+  view.appendChild(adv);
 }
 `;
