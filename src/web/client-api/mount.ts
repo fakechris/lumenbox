@@ -36,7 +36,7 @@ import { type DeliverableLink, type FileAccess, deliverableRefs } from "./delive
 import { ClientDesktopTickets, type DesktopAccess } from "./desktops.ts";
 import { desktopIndexOn } from "../../box/boxes.ts";
 import type { BoxClient } from "../../box/client.ts";
-import { sentFilesKey } from "../../host/task-deliverables.ts";
+import { readSent, readSnapshot } from "../../host/task-deliverables.ts";
 import { CHANGES_LEDGER, ChangeLedger } from "./change-ledger.ts";
 import { type ClientApiDeps, type ClientWorld, clientApi } from "./frame.ts";
 import { type BoxSources, heldBoxes } from "./boxes.ts";
@@ -97,8 +97,8 @@ export function mountClientApi(server: {
   };
   /** Conversations: what the page draws of them, its send path and Stop, a chat's files (chat-access.ts). */
   chat: ChatWorld;
-  /** A kept copy in the deliverables' store by its key (a task id, or a conversation's `sentFilesKey`) and digest (task-deliverables.ts `readSnapshot`), and whether an agent's sandbox has a desktop to watch now. */
-  keptBytes(key: string, sha256: string): Buffer | undefined;
+  /** The task board's file, beside which the kept copies are (task-deliverables.ts); undefined with no board. And whether an agent's sandbox has a desktop to watch now. */
+  tasksFile(): string | undefined;
   boxClient(agentId: string): BoxClient | undefined;
   /** `AGENTBOX_APP_REDIRECTS` as given (config.ts): the https app links a sign-in's code may go to (docs/110 §4.4). */
   appRedirects?: string | undefined;
@@ -260,7 +260,8 @@ export function mountClientApi(server: {
     : server.tokens.listClient().some(credential => credential.id === id && Date.parse(credential.expiresAt) > Date.now()));
   const links = new Map<string, DeliverableLink>();
   const files: FileAccess = {
-    bytes: (task, item) => server.keptBytes(task.id, item.sha256), sent: (agentId, conversation, sha256) => server.keptBytes(sentFilesKey(agentId, conversation), sha256),
+    bytes: (task, item) => { const file = server.tasksFile(); return file === undefined ? undefined : readSnapshot(file, task.id, item); },
+    sent: (agentId, conversation, sha256) => { const file = server.tasksFile(); return file === undefined ? undefined : readSent(file, agentId, conversation, sha256); }, // what the page's link opens too (INV-2770)
     links: { put: link => { const now = Date.now(); for (const [secret, kept] of links) if (kept.expiresAt < now) links.delete(secret); links.set(link.secret, link); }, get: secret => links.get(secret),
       find: (credentialId, deliverableId) => [...links.values()].find(link => link.credentialId === credentialId && link.deliverableId === deliverableId && link.expiresAt > Date.now()) },
     live: credentialLive,
