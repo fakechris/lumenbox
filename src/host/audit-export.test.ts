@@ -86,6 +86,9 @@ test("an export is one box's ledgers inside the window, secrets redacted, and re
     // An Admin's acts on a box (INV-2298), written through the ledger's own writer: each with its box.
     const administer = administrationLedger(root, () => new Date("2026-09-10T00:03:00Z"));
     administer({ act: "personal-box.transfer", by: "admin", box: registry.box.id, boxName: "own", from: "ann", to: "bea", reason: "Ann left" });
+    // The host clearing the previous holder's sign-ins after that hand-over (INV-2753): the box's, with what each place held.
+    administer({ act: "personal-box.sign-ins-cleared", by: "host", box: registry.box.id, boxName: "own", from: "ann", to: "bea",
+      items: [{ kind: "sign-ins", title: "tools", outcome: "cleared" }, { kind: "sign-ins", title: "config", outcome: "nothing there" }, { kind: "sign-ins", title: "browser", outcome: "cleared" }] });
     administer({ act: "personal-box.keep", by: "admin", box: grokId, boxName: "grok", from: "bob" });
     administer({ act: "people.role", by: "admin", role: "admin", address: "192.0.2.7", person: "bea", before: "driver", after: "admin" });
     const held = heldValues(root);
@@ -105,7 +108,9 @@ test("an export is one box's ledgers inside the window, secrets redacted, and re
     assert.equal(manifest.files["turns.jsonl"], 1);
     assert.equal(manifest.files["org-skill-setup.jsonl"], 1, "this box's consent, not the other's");
     assert.equal(manifest.files["org-skills.jsonl"], 2, "who published which version and the Admin's decision on an offer; a member's offer is not this box's record");
-    assert.deepEqual(readFileSync(join(out, "administration.jsonl"), "utf8").trim().split("\n").map(line => JSON.parse(line).act), ["personal-box.transfer", "people.role"], "this box's hand-over, not the other's keep; a role is the installation's");
+    assert.deepEqual(readFileSync(join(out, "administration.jsonl"), "utf8").trim().split("\n").map(line => JSON.parse(line).act), ["personal-box.transfer", "personal-box.sign-ins-cleared", "people.role"], "this box's hand-over and what it cleared, not the other's keep; a role is the installation's");
+    const cleared = readFileSync(join(out, "administration.jsonl"), "utf8").trim().split("\n").map(line => JSON.parse(line)).find(line => line.act === "personal-box.sign-ins-cleared");
+    assert.deepEqual([cleared.from, cleared.to, cleared.items.map((item: { title: string; outcome: string }) => `${item.title}:${item.outcome}`)], ["ann", "bea", ["tools:cleared", "config:nothing there", "browser:cleared"]], "from whom to whom, and what each place held");
     assert.equal(manifest.files["activations.jsonl"], 1, "who was let in and told is the installation's, placed by time alone");
     assert.equal(manifest.files[join("transcripts", ada, "main.jsonl")], 2);
     assert.equal(manifest.files[join("transcripts", ada, "side-1.jsonl")], 1);

@@ -6816,6 +6816,135 @@ test("a box rebuilt over its volume loses the tool its agent installed and was t
   }
 });
 
+/**
+ * A box handed from Ann to Bea (INV-2753, docs/123 §4): Ann had signed in to a skill declaring `sign_in` and has a
+ * browser open with her session. The box is a directory standing for /home/box, and the host's lines run in a real
+ * shell over it. Running (`stopped: false`), the clear starts at the hand-over; stopped, it waits for the box to start.
+ */
+async function handOverEpisode(stopped: boolean) {
+  const { execSync, spawn } = await import("node:child_process");
+  const { chmodSync, existsSync, mkdirSync, writeFileSync } = await import("node:fs");
+  const { PersonalBoxes } = await import("./personal-boxes.ts");
+  const { startHandOverClear } = await import("./hand-over-clear.ts");
+  const { administrationLedger, ADMINISTRATION_LEDGER } = await import("./admin-ledger.ts");
+  const parsed = skillFrom("hello-tool", parseSkillFile(readFileSync(join(import.meta.dirname, "fixtures", "org-skill-hello", "SKILL.md"), "utf8")), ["scripts"], orgSkillsDir(undefined));
+  assert.ok("skill" in parsed);
+  const skill: Skill = { ...parsed.skill, origin: "organisation", required: true };
+  const declared = [{ slug: "hello-tool", setup: skill.setup!, version: 1, publishedBy: "Chris" }];
+  const volume = tempDir("agentbox-hand-over-"), home = tempDir("agentbox-hand-over-home-");
+  const at = (path: string) => path.replaceAll("/home/box", volume);
+  const put = (path: string, text: string) => { mkdirSync(join(at(path), ".."), { recursive: true }); writeFileSync(at(path), text); };
+  mkdirSync(at(`${orgSkillsDir(undefined)}/hello-tool`), { recursive: true });
+  put(`${toolsDir(undefined)}/bin/hello`, "#!/bin/sh\necho hello\n");
+  chmodSync(at(`${toolsDir(undefined)}/bin/hello`), 0o755);
+  put(`${toolsDir(undefined)}/state/hello-tool/session`, "ann@hello\n");
+  put("/home/box/work/plan.md", "Q4 plan\n");
+  put("/home/box/.config/gh/hosts.yml", "github.com:\n  user: ann\n");
+  put("/home/box/.config/box-chrome-1/Default/Cookies", "ann's cookies");
+  put("/home/box/.config/lumenbox/boxd-token.json", "{}");
+  // Ann's browser, still running on her profile.
+  const browser = spawn(process.execPath, ["-e", "setTimeout(() => {}, 60000)", "--", `--user-data-dir=${volume}/.config/box-chrome-1`], { stdio: "ignore" });
+  const browserGone = new Promise<boolean>(resolve => { browser.once("exit", () => resolve(true)); setTimeout(() => resolve(false), 8000).unref(); });
+
+  let reachable = true;
+  const ran: string[] = [];
+  const client = { exec: async (command: string) => {
+    ran.push(command);
+    try { return { exit_code: 0, stdout: execSync(at(command), { stdio: "pipe", shell: "/bin/sh" }).toString() }; } catch { return { exit_code: 1, stdout: "" }; }
+  } };
+  let registryOf: AgentRegistry | undefined;
+  const setup = new OrgSkillSetup(join(home, "org-skill-setup.jsonl"), {
+    client: () => (reachable ? client : undefined),
+    place: () => ({ work: "/home/box/work", root: orgSkillsDir(undefined), tools: toolsDir(undefined) }),
+    personOpened: (agentId, conversation) => {
+      const said = (registryOf?.readTranscript(agentId, conversation) ?? []) as { role?: string; kind?: string; fromPerson?: boolean }[];
+      return said.filter(entry => entry.role === "user" && entry.kind === undefined).at(-1)?.fromPerson === true;
+    },
+    boxOf: () => boxId,
+    mayConsent: (_box, who) => who === "p-ann",
+    log: () => {},
+  });
+  const boxes = new PersonalBoxes({
+    home: join(home, "personal-boxes"), entries: () => [], quota: () => undefined, authorize: () => true, residents: () => 1,
+    attach: () => {}, detach: () => {}, driver: { start: async () => "http://127.0.0.1:9", remove: async () => {} },
+  });
+  const boxId = (await boxes.create("p-ann", "first", () => true, { ownerName: "Ann" })).id;
+  // Ann agreed to the skill, installed it and signed in: its checks pass, nothing is owed.
+  await setup.check(boxId, declared);
+  assert.equal(await setup.answer(boxId, "hello-tool", true, "p-ann", "page"), true);
+  assert.equal(setup.due(boxId, skill), undefined, "signed in as Ann: nothing owed");
+
+  const connected: string[] = [];
+  const host = {
+    turnOpening: async (agentId: string, inbound: readonly import("../agents/admitted-message.ts").InboundMessage[]) => { await setup.noteInbound(agentId, inbound); },
+    boxConnected: (id: string) => { connected.push(id); },
+    registry: { tryGet: () => ({}), boxOf: () => ({ id: boxId }), boxById: () => undefined },
+    boxClientById: () => (reachable ? client : undefined),
+  };
+  startHandOverClear(host, boxes, { record: administrationLedger(home), checked: id => setup.check(id, declared), log: () => {} });
+  reachable = !stopped;
+  boxes.transfer(boxId, "p-bea", "Bea");
+  if (stopped) {
+    // Stopped: nothing could be cleared; the box waits for it, and its page says so.
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(boxes.list("p-bea")[0]?.handedFrom?.clear, "pending");
+    assert.ok(existsSync(at(`${toolsDir(undefined)}/state/hello-tool/session`)), "a stopped box is not touched");
+    // It starts: it connects, and the clear runs before anything else there.
+    reachable = true;
+    host.boxConnected(boxId);
+  }
+
+  const systems: string[] = [];
+  const result = await runEpisode({
+    team: [{ name: "Ada" }],
+    says: [],
+    principalId: "p-bea",
+    turnOpening: (agentId, inbound) => host.turnOpening(agentId, inbound),
+    skills: () => [{ ...skill, ...(setup.due(boxId, skill) !== undefined ? { setupDue: setup.due(boxId, skill)! } : {}) }],
+    onBusEvent: event => { if (event.type === "turn_finished") void setup.noteTurn(event); },
+    drive: async ({ registry, say }) => { registryOf = registry; await say("what can you do with Hello for me?"); },
+    script: ({ system }) => {
+      systems.push(system);
+      const start = /offer the Hello sign-in, `([^`]+)` starts it/.exec(system)?.[1];
+      return { say: start !== undefined ? "You are not signed in to Hello here. To use it as you, I can start the Hello sign-in and give you its code." : "Hello is ready." };
+    },
+  });
+  try {
+    // Before Bea's first turn: Ann's tool state, her ~/.config sign-ins and her browser are gone; the work, the program and the box's own state stay.
+    assert.equal(existsSync(at(`${toolsDir(undefined)}/state/hello-tool/session`)), false);
+    assert.equal(existsSync(at("/home/box/.config/gh/hosts.yml")), false);
+    assert.equal(existsSync(at("/home/box/.config/box-chrome-1")), false, "no browser profile with Ann's session");
+    assert.equal(await browserGone, true, "Ann's running browser was stopped");
+    assert.equal(readFileSync(at("/home/box/work/plan.md"), "utf8"), "Q4 plan\n");
+    assert.ok(existsSync(at(`${toolsDir(undefined)}/bin/hello`)), "the installed program stays");
+    assert.ok(existsSync(at("/home/box/.config/lumenbox/boxd-token.json")), "the box daemon's own state stays");
+    assert.equal(result.registry.list().length, 1, "the agent stays");
+    // The agent is told the new holder is not signed in, with only the sign-in: the install still passes.
+    assert.equal(systems.length, 1);
+    assert.match(systems[0]!, /the person agreed; not signed in — only the person can: offer the Hello sign-in, `[^`]*sh scripts\/hello login` starts it/);
+    assert.doesNotMatch(systems[0]!, /not installed/);
+    assert.ok(result.observations.some(entry => entry.kind === "say" && /not signed in to Hello/.test(entry.text ?? "")));
+    // One ledger line: which box, from Ann to Bea, and what each place held; and the page says what was cleared.
+    const lines = readFileSync(join(home, ADMINISTRATION_LEDGER), "utf8").trim().split("\n").map(line => JSON.parse(line));
+    assert.deepEqual(lines.map(line => [line.act, line.box, line.from, line.to, line.items.map((item: { title: string; outcome: string }) => `${item.title}:${item.outcome}`).join(" ")]),
+      [["personal-box.sign-ins-cleared", boxId, "p-ann", "p-bea", "tools:cleared config:cleared browser:cleared"]]);
+    assert.deepEqual(boxes.list("p-bea")[0]?.handedFrom?.clear, ["tools", "config", "browser"]);
+    assert.equal(boxes.signInsToClear(boxId), undefined);
+    if (stopped) assert.deepEqual(connected, [boxId], "the box's own connect hooks ran after the clear");
+  } finally {
+    browser.kill();
+    result.cleanup();
+  }
+}
+
+test("a box handed over while running: before the new holder's first turn the host has cleared the previous holder's tool sign-in, ~/.config and browser, kept the work, and the agent offers only the sign-in (INV-2753)", async () => {
+  await handOverEpisode(false);
+});
+
+test("a box handed over while stopped is cleared when it next starts, before any turn there (INV-2753)", async () => {
+  await handOverEpisode(true);
+});
+
 test("an agent uses a folder on this computer: reads inside, is refused outside, asks to run npm test, always-by-pattern spares the card but not `&&`, and a routine is refused (INV-2394)", async () => {
   const { ThisComputer } = await import("./this-computer.ts");
   const daemonFs = await import("../boxd/fs-service.ts");

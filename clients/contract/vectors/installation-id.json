@@ -1,0 +1,14 @@
+{
+  "about": "A personal installation's Meta.installation.id: \"key_\" + base64url(first 16 bytes of SHA-256(UTF-8 domain || 32-byte host public key)). hostPub is base64url, as the pairing QR code's fragment carries it.",
+  "domain": "lumenbox-installation/1",
+  "vectors": [
+    {
+      "hostPub": "e06Qm75__kTEZaIgA31gjuNYl9Me-XLwf3SJLLD3PxM",
+      "installationId": "key_0M0hS7GPh5Ld0SHMCiaB4g"
+    },
+    {
+      "hostPub": "D6poTtKIZ7l_Smot7l34zpdOdrcBjj8iocTPJnhXDyA",
+      "installationId": "key_pYC-llwooKxs7dTxsg_7ng"
+    }
+  ]
+}

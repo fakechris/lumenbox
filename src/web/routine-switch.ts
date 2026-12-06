@@ -3,8 +3,9 @@
  * (`POST /api/schedules/resume|pause|mode`) and `PATCH /api/v1/routines/{id}` (INV-2264) both go through here, so a
  * routine has one way off and one way back whoever presses it.
  *
- * A paused routine is one frontmatter line of its SKILL.md in the installation's own box; turning it on or off is that
- * line. Turning it on also clears the host's own pause (INV-1665), and is refused while the file still has a
+ * A paused routine is one frontmatter line of its SKILL.md in the box the routine lives in; turning it on or off is that
+ * line. An installation may hold several boxes, each with a routine of the same slug (INV-2754): the switch is told which
+ * box, or finds the one routine of that slug the caller can see, and never picks one of two by its slug. Turning it on also clears the host's own pause (INV-1665), and is refused while the file still has a
  * placeholder nobody filled in, because a run would then act on the placeholder.
  */
 
@@ -16,24 +17,37 @@ import type { ErrorCode } from "../i18n/server-errors.ts";
 export type RoutineChange = { paused: boolean } | { mode: "off" | "observe" | "auto" };
 
 export interface RoutineSwitchDeps {
-  /** The installation's own box, where its routines' files are; undefined while it has none. */
-  box(): Pick<BoxClient, "readFile" | "writeFile"> | undefined;
+  /** The box a routine lives in, where its file is; undefined while it is not connected. */
+  box(boxId: string): Pick<BoxClient, "readFile" | "writeFile"> | undefined;
   /** That box's skills directory (`skillsDir`). */
-  dir(): string;
+  dir(boxId: string): string;
   /** The host's own pause, cleared by turning the routine on (schedule.ts `resume`). */
   resume(slug: string, by: string): void;
-  /** Read the skills again, so the scheduler sees the file as it now is. */
-  refresh(): Promise<unknown>;
+  /** Read that box's skills again, so the scheduler sees the file as it now is. */
+  refresh(boxId: string): Promise<unknown>;
+}
+
+/** A routine as the scheduler lists it (schedule.ts `status`): no `boxId` is the installation's own box. */
+export type RoutinePlace = { slug: string; boxId?: string | undefined };
+
+/**
+ * The box of the routine a press means, out of the routines the caller can see: the one named, or the only one of that
+ * slug. Two of one slug and no box named is refused rather than guessed (INV-2754).
+ */
+export function routineBox(seen: readonly RoutinePlace[], slug: string, asked: string | undefined, ownBoxId: string): { ok: true; boxId: string } | { ok: false; status: number; code: ErrorCode; vars: Record<string, string> } {
+  const boxes = seen.filter(entry => entry.slug === slug).map(entry => entry.boxId ?? ownBoxId).filter(id => asked === undefined || id === asked);
+  if (boxes.length === 1) return { ok: true, boxId: boxes[0]! };
+  return boxes.length === 0 ? { ok: false, status: 404, code: "routine-unknown", vars: { slug } } : { ok: false, status: 409, code: "routine-ambiguous", vars: { slug } };
 }
 
 export type RoutineSwitched = { ok: true; paused?: boolean; mode?: string } | { ok: false; status: number; code: ErrorCode; vars?: Record<string, string> };
 
 /** `by`: who pressed it, as the record names them ("the operator" for the installation's own credential). */
-export async function switchRoutine(deps: RoutineSwitchDeps, slug: string, change: RoutineChange, by: string): Promise<RoutineSwitched> {
-  const box = deps.box();
+export async function switchRoutine(deps: RoutineSwitchDeps, { slug, boxId }: { slug: string; boxId: string }, change: RoutineChange, by: string): Promise<RoutineSwitched> {
+  const box = deps.box(boxId);
   if (box === undefined) return { ok: false, status: 400, code: "no-box" };
   if (!/^[A-Za-z0-9._-]+$/.test(slug)) return { ok: false, status: 400, code: "skill-slug-invalid" };
-  const path = `${deps.dir()}/${slug}/${SKILL_FILENAME}`;
+  const path = `${deps.dir(boxId)}/${slug}/${SKILL_FILENAME}`;
   try {
     const existing = await box.readFile(path);
     const content = existing.content ?? "";
@@ -46,9 +60,22 @@ export async function switchRoutine(deps: RoutineSwitchDeps, slug: string, chang
     const updated = "mode" in change ? rewriteFrontmatter(content, { set: { mode: change.mode } })
       : resumed ? rewriteFrontmatter(content, { drop: ["paused"] }) : rewriteFrontmatter(content, { set: { paused: "true" } });
     await box.writeFile(path, updated);
-    await deps.refresh();
+    await deps.refresh(boxId);
     return "mode" in change ? { ok: true, mode: change.mode } : { ok: true, paused: change.paused };
   } catch (error) {
     return { ok: false, status: 404, code: "skill-read-failed", vars: { path, detail: error instanceof Error ? error.message : String(error) } };
   }
+}
+
+/**
+ * The page's buttons, `POST /api/schedules/resume|pause|mode` with `{ slug, boxId?, mode? }`: `seen` is the page's own list
+ * of routines (those in boxes the caller may read), so a press reaches only a routine the page could have shown.
+ */
+export async function switchFromPage(deps: RoutineSwitchDeps, route: string, body: Record<string, unknown>, seen: readonly RoutinePlace[], ownBoxId: string, by: string): Promise<RoutineSwitched & { boxId?: string }> {
+  const slug = String(body.slug ?? "").trim(), mode = route.endsWith("/mode") ? String(body.mode ?? "") : undefined;
+  if (mode !== undefined && mode !== "off" && mode !== "observe" && mode !== "auto") return { ok: false, status: 400, code: "routine-mode" };
+  const place = routineBox(seen, slug, typeof body.boxId === "string" && body.boxId !== "" ? body.boxId : undefined, ownBoxId);
+  if (!place.ok) return place;
+  const switched = await switchRoutine(deps, { slug, boxId: place.boxId }, mode !== undefined ? { mode } : { paused: !route.endsWith("/resume") }, by);
+  return switched.ok ? { ...switched, boxId: place.boxId } : switched;
 }

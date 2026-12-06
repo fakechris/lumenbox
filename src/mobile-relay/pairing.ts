@@ -3,7 +3,7 @@
  * phones, and direct LAN/tailnet candidate probing (docs/109 §3.1–3.2).
  */
 
-import { randomBytes, timingSafeEqual } from "node:crypto";
+import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import fs from "node:fs";
 import net from "node:net";
 import path from "node:path";
@@ -78,6 +78,19 @@ export function loadOrCreateHostIdentity(homeDir: string): HostRelayIdentity {
     createdAt: new Date().toISOString(),
   });
   return { routeId, keypair };
+}
+
+/** What the installation id hashes before the key: a fingerprint of this key for nothing else. */
+export const INSTALLATION_ID_DOMAIN = "lumenbox-installation/1";
+
+/**
+ * A personal installation's stable id (`/api/v1` `Meta.installation.id`, INV-2751): `key_` and the base64url of the
+ * first 16 bytes of SHA-256(`lumenbox-installation/1` || the 32-byte host public key). A phone computes it from the
+ * `hostPub` its QR code carried and the `Noise_IK` handshake proves: the id names the key, not a string anybody could copy.
+ */
+export function installationIdOf(hostPublicKey: Uint8Array): string {
+  if (hostPublicKey.byteLength !== X25519_KEY_BYTES) throw new PairingError("invalid_host_key", "A host public key is 32 bytes");
+  return `key_${createHash("sha256").update(INSTALLATION_ID_DOMAIN).update(hostPublicKey).digest().subarray(0, 16).toString("base64url")}`;
 }
 
 export interface PairedDeviceRecord {

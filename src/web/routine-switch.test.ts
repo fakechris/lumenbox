@@ -1,0 +1,122 @@
+/**
+ * Two boxes, each with a routine of the same slug (INV-2754): the page's Pause, Turn on and mode buttons and
+ * `PATCH /api/v1/routines/{id}` write the file of the routine they were pressed on, in the box it lives in, and never the
+ * other box's routine of that slug. A press that does not say which of two is refused rather than guessed.
+ */
+
+import assert from "node:assert/strict";
+import { writeFileSync } from "node:fs";
+import { createServer, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
+import { basename, dirname, join } from "node:path";
+import { test } from "node:test";
+import { AgentRegistry } from "../agents/registry.ts";
+import { Principals } from "../host/principals.ts";
+import { AttachedBoxProvisioner } from "../box/provisioner.ts";
+import { skillsDir } from "../host/box-paths.ts";
+import { McpTokenStore } from "./mcp-tokens.ts";
+import { BOXD_PROTOCOL } from "../protocol/index.ts";
+import { SCOPE_NAMES } from "./client-api/schema.ts";
+import { startWebServer } from "./server.ts";
+import { sessionCookie, sessionKey } from "./session.ts";
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
+/** A box daemon whose files are a map: enough for skills to be listed, read and written. */
+async function fakeBox(): Promise<{ server: Server; url: string; files: Map<string, string> }> {
+  const files = new Map<string, string>();
+  const server = createServer(async (req, res) => {
+    let raw = "";
+    for await (const chunk of req) raw += chunk;
+    const body = raw ? JSON.parse(raw) as Record<string, string> : {};
+    const path = String(body.path ?? "");
+    res.setHeader("content-type", "application/json");
+    if (req.url === "/health") { res.end(JSON.stringify({ ok: true, protocol: BOXD_PROTOCOL })); return; }
+    if (req.url === "/fs/read") { const content = files.get(path); if (content === undefined) res.statusCode = 404; res.end(JSON.stringify({ content })); return; }
+    if (req.url === "/fs/write") files.set(path, body.content!);
+    if (req.url === "/fs/list") {
+      const entries = [...files.keys()].flatMap(file => dirname(file) === path ? [{ name: basename(file), type: "file" }]
+        : dirname(dirname(file)) === path ? [{ name: basename(dirname(file)), type: "directory" }] : []);
+      res.end(JSON.stringify({ entries }));
+      return;
+    }
+    res.end(JSON.stringify({ stdout: "", stderr: "", exit_code: 0 }));
+  });
+  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+  return { server, url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, files };
+}
+
+test("a routine is paused, turned on and switched in the box it lives in, never in another box's routine of the same slug", async () => {
+  const home = tempDir("agentbox-routine-switch-");
+  const previous = process.env.AGENTBOX_HOME;
+  process.env.AGENTBOX_HOME = home;
+  const own = await fakeBox(), other = await fakeBox();
+  let stop: (() => void) | undefined;
+  try {
+    new Principals().save([
+      { id: "ada", name: "Ada", role: "driver", identities: ["web:ada"] },
+      { id: "bob", name: "Bob", role: "driver", identities: ["web:bob"] },
+    ]);
+    const registry = new AgentRegistry(join(home, "agents"));
+    writeFileSync(join(home, "b.token"), "token-b");
+    // Box B is Ada's; Bob may not enter it. Both boxes have a `daily-report`, and only B has `b-only`.
+    const b = registry.attachBox({ id: "box-b", name: "B", kind: "attached", endpoint: { baseUrl: other.url, tokenFile: join(home, "b.token") },
+      members: ["ada"], displayFloor: 10, workDir: "/home/box/work", createdAt: new Date().toISOString() });
+    const routine = (name: string) => `---\nname: ${name}\ndescription: Use when the day is reported.\nschedule: 0 9 * * *\n---\n\nReport the day.\n`;
+    const fileIn = (box: typeof b) => `${skillsDir(box)}/daily-report/SKILL.md`;
+    own.files.set(fileIn(registry.defaultBox()), routine("Daily report A"));
+    other.files.set(fileIn(b), routine("Daily report B"));
+    other.files.set(`${skillsDir(b)}/b-only/SKILL.md`, routine("B only"));
+    const phone = new McpTokenStore(join(home, "mcp-tokens.json")).mintClient({ kind: "personal", principalId: "ada", label: "phone", scopes: SCOPE_NAMES, expiresAt: new Date(Date.now() + 3_600_000), by: "test" }).token;
+
+    let base = "";
+    stop = await startWebServer({ port: 0, host: "127.0.0.1", token: "t0k", boxProvisioner: new AttachedBoxProvisioner({ baseUrl: own.url, token: "daemon" }), onLog: () => {}, onReady: url => { base = url; } });
+    const as = (who: string) => ({ cookie: sessionCookie(`web:${who}`, sessionKey("t0k")).split(";")[0]!, "content-type": "application/json" });
+    const press = async (path: string, body: object, who = "ada") => {
+      const answer = await fetch(base + path, { method: "POST", headers: as(who), body: JSON.stringify(body) });
+      return { status: answer.status, body: await answer.json() as { code?: string; error?: string } };
+    };
+    const a = () => own.files.get(fileIn(registry.defaultBox()))!, bFile = () => other.files.get(fileIn(b))!;
+    const listed = (await (await fetch(base + "/api/schedules", { headers: as("ada") })).json()) as { schedules: { slug: string; boxId?: string }[] };
+    assert.deepEqual(listed.schedules.filter(entry => entry.slug === "daily-report").map(entry => entry.boxId).sort(), [registry.box.id, "box-b"].sort(), "the page lists both, each with its box");
+
+    // Paused on B's row: B's file says so, A's does not.
+    assert.equal((await press("/api/schedules/pause", { slug: "daily-report", boxId: "box-b" })).status, 200);
+    assert.match(bFile(), /^paused: true$/m);
+    assert.doesNotMatch(a(), /paused/, "the default box's routine of the same slug is untouched");
+    // Its mode, on A's row: A's file only.
+    assert.equal((await press("/api/schedules/mode", { slug: "daily-report", boxId: registry.box.id, mode: "observe" })).status, 200);
+    assert.match(a(), /^mode: observe$/m);
+    assert.doesNotMatch(bFile(), /^mode:/m);
+    // Turned on again on B's row.
+    assert.equal((await press("/api/schedules/resume", { slug: "daily-report", boxId: "box-b" })).status, 200);
+    assert.doesNotMatch(bFile(), /paused/);
+
+    // Which of the two, unsaid: refused, nothing written.
+    const unsaid = await press("/api/schedules/pause", { slug: "daily-report" });
+    assert.deepEqual([unsaid.status, unsaid.body.code], [409, "routine-ambiguous"]);
+    assert.doesNotMatch(a() + bFile(), /paused/);
+    // One of its slug: found in its own box, as an older page that sends no box would have it.
+    assert.equal((await press("/api/schedules/pause", { slug: "b-only" })).status, 200);
+    assert.match(other.files.get(`${skillsDir(b)}/b-only/SKILL.md`)!, /^paused: true$/m);
+    // Bob may not enter B: its routines are none he can press, and for him `daily-report` is A's alone.
+    const refused = await press("/api/schedules/pause", { slug: "daily-report", boxId: "box-b" }, "bob");
+    assert.deepEqual([refused.status, refused.body.code], [404, "routine-unknown"]);
+    assert.equal((await press("/api/schedules/pause", { slug: "daily-report" }, "bob")).status, 200);
+    assert.match(a(), /^paused: true$/m);
+    assert.doesNotMatch(bFile(), /paused/);
+
+    // /api/v1 the same way: an id seen once is switched in its own box; two of one id are not told apart, so neither is written.
+    const v1 = (id: string, enabled: boolean) => fetch(`${base}/api/v1/routines/${id}`, { method: "PATCH", headers: { authorization: `Bearer ${phone}`, "content-type": "application/json" }, body: JSON.stringify({ enabled }) });
+    const resumed = await v1("b-only", true);
+    assert.equal(resumed.status, 200, await resumed.clone().text());
+    assert.doesNotMatch(other.files.get(`${skillsDir(b)}/b-only/SKILL.md`)!, /paused/);
+    assert.equal((await v1("daily-report", false)).status, 404);
+    assert.doesNotMatch(bFile(), /paused/);
+  } finally {
+    stop?.();
+    own.server.close(); other.server.close();
+    if (previous === undefined) delete process.env.AGENTBOX_HOME; else process.env.AGENTBOX_HOME = previous;
+  }
+});

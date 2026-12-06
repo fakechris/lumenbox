@@ -131,7 +131,7 @@ function autoModeBlock(routine) {
     go.title = t(to === "observe" ? "ui.next.auto.mode.observeHint" : "ui.next.auto.mode.letRunHint");
     go.addEventListener("click", function () {
       go.disabled = true;
-      postJson("/api/schedules/mode", { slug: routine.slug, mode: to }).then(function () {
+      postJson("/api/schedules/mode", { slug: routine.slug, boxId: routine.boxId, mode: to }).then(function () {
         toast(t(to === "observe" ? "ui.next.auto.mode.nowObserving" : "ui.next.auto.mode.nowRunning")); reloadAuto();
       }, function (error) { go.disabled = false; failed(error); });
     });
