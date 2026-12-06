@@ -134,6 +134,11 @@ export function readSnapshot(tasksFile: string, taskId: string, item: Pick<TaskD
   return digestOf(bytes) === item.sha256 ? bytes : undefined;
 }
 
+/** A file's bytes as they were sent in a conversation: what `/api/v1/attachments` and the page's link both open (INV-2735, INV-2770). */
+export function readSent(tasksFile: string, agentId: string, conversation: string, sha256: string): Buffer | undefined {
+  return readSnapshot(tasksFile, sentFilesKey(agentId, conversation), { sha256 });
+}
+
 /** The next task with one more deliverable, or undefined when there is no such task. */
 export function applyDeliverable(
   task: Task | undefined,

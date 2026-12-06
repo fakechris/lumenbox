@@ -1,9 +1,9 @@
 /**
  * Files sent in a conversation (INV-2735): what `Message.attachments` names, opened the way a deliverable is (deliverables.ts).
  *
- * The page opens a file the agent sent by its path in the sandbox, which a phone may not; and a path is the file now, not the
- * one that was sent. So the host keeps a copy of each file as it is sent (host/tell.ts), in the deliverables' store under the
- * conversation's name, and this answers from that copy: a record, and a link to the bytes with the same rules as a deliverable's.
+ * A path in the sandbox is the file now, not the one that was sent, and a phone may not open one. So the host keeps a copy of
+ * each file as it is sent (host/tell.ts), in the deliverables' store under the conversation's name, and this answers from that
+ * copy: a record, and a link to the bytes with the same rules as a deliverable's. The page opens the same copy (INV-2770).
  * A file is read as its conversation is: whoever may read the conversation, while they may.
  */
 
