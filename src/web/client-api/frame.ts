@@ -31,6 +31,7 @@ import type { PushAccess } from "./push.ts";
 import type { LedgerAccess } from "./ledgers.ts";
 import type { ForkAccess } from "../fork-read.ts";
 import type { StartAccess } from "./start.ts";
+import type { HeldBox } from "./boxes.ts";
 import { matchRoute, readBody, readParams, type ParamValue } from "./routes.ts";
 import { HANDLERS } from "./handlers.ts";
 import { API_PREFIX, ERRORS, OPERATIONS, UPLOAD_MAX_BYTES, type ApiErrorCode, type Operation, type OperationId } from "./schema.ts";
@@ -69,6 +70,8 @@ export interface ClientWorld {
   /** What this person may read: the page's own answer (reach.ts). */
   reachOf(person: ClientPerson): Reach;
   agents(): readonly AgentFact[];
+  /** The boxes this person holds, as the page lists them as theirs (boxes.ts `heldBoxes`); absent, `GET /boxes` lists none. */
+  heldBoxes?(person: ClientPerson): readonly HeldBox[];
   tasks(): readonly Task[];
   /** What the person owes and what others wait on, among these tasks, as the page's attention lists it (attention.ts). */
   attention(person: ClientPerson, tasks: readonly Task[]): { mine: readonly BoardItem[]; theirs: readonly BoardItem[] };

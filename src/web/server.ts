@@ -3074,7 +3074,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
   const { routineSwitch, start: startAccess } = clientStartAccess(orchestrator, registry); // the routine switch, the shelf and the skills: one with /api/v1 (INV-2264)
   const installationId = installationIdentity({ home: agentboxHome(), mode: () => principals.installation().mode, ownBoxId: registry.box.id, publicUrl: () => configuredPublicUrl() }); // INV-2751
   const v1 = mountClientApi({ tokens: mcpTokens, start: startAccess, principals, homeOf: id => chatRoute.homeOf(id), version: build.version, buildCommit: build.commit, signIns: () => signIns, attemptFrom, home: agentboxHome(), log, // /api/v1
-    installation: installationId,
+    installation: installationId, boxes: { connected: () => new Set(orchestrator.boxStatus().filter(box => box.connected).map(box => box.id)), personal: id => personalBoxes.list(id) }, // the boxes a person holds (INV-2752)
     registry, tasks: () => orchestrator.tasks?.list() ?? [], working: id => orchestrator.bus.isActive(id), unavailable: unavailableHere, taskActive, checkPending, stageWorld: sideDoorStage,
     onTask: listener => { orchestrator.tasks?.onChange(listener); orchestrator.tasks?.onCreate(listener); }, // the change ledger hears the board (change-ledger.ts)
     recordToken, recordMint, doors: () => webSignInDoors(channelRecords, channelCredentialsSet, configuredPublicUrl()), publicUrl: () => configuredPublicUrl(), // devices (INV-2214)

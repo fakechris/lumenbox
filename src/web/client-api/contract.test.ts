@@ -198,6 +198,14 @@ test("agents, work and the board show what the page shows this person: their box
   assert.equal((await read<{ name: string }>("getAgent", dee, { id: ids.hidden })).name, "Quiet");
   await assertRefusal(await box.call(op("getAgent"), { token: dee, id: ids.patBot }), "api-not-found", "an agent in a box Dee is not in");
   await assertRefusal(await box.call(op("getAgent"), { token: dee, id: "nobody" }), "api-not-found", "and one that does not exist: the same answer");
+  // Boxes (INV-2752): the one each holds, with what waits on them in it as their /inbox lists it — Pat's ask in his, nothing in Dee's.
+  type Held = { items: { id: string; name: string; state: string; needsYou?: number }[] };
+  assert.deepEqual((await read<Held>("listBoxes", dee)).items, [{ id: "dee-box", name: "Dee's sandbox", state: "unreachable", needsYou: 0 }], "Dee's own; not Pat's, not everyone's");
+  const pat = (await box.mint({ principalId: "pat", label: "pat", scopes: SCOPE_NAMES })).token;
+  const patInbox = await read<Page<{ agentId?: string }>>("listInbox", pat);
+  const inPats = patInbox.items.filter(item => item.agentId === ids.patBot).length;
+  assert.ok(inPats > 0, JSON.stringify(patInbox.items));
+  assert.deepEqual((await read<Held>("listBoxes", pat)).items.map(held => [held.id, held.needsYou]), [["pat-box", inPats]]);
 
   // Work: what Dee's boxes hold and what Dee asked for; Pat's errand and Vic's note are not there.
   const work = await read<Page<Work>>("listWork", dee);

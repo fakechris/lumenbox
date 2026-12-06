@@ -1,9 +1,9 @@
 {
-  "api": "1.19",
+  "api": "1.20",
   "server": "0.4.22",
   "build": {
     "version": "0.4.22",
-    "commit": "bc679d72",
+    "commit": "2528907a",
     "fieldAddedLater": {
       "note": "A field this version of the document does not have."
     }
@@ -21,6 +21,7 @@
     "getMe",
     "listAgents",
     "getAgent",
+    "listBoxes",
     "listWork",
     "getWork",
     "listWorkHistory",

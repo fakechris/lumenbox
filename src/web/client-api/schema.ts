@@ -23,6 +23,7 @@ export { ENDED_WORK_STATES, INBOX_ACTIONS, INBOX_KINDS, NOTIFICATION_KINDS, PUSH
 import { type Param, cursor, idParam, limit } from "./schema-types.ts";
 import { LEDGER_OPERATIONS, LEDGER_SCHEMAS } from "./schema-ledgers.ts";
 import { FORK_OPERATIONS, FORK_SCHEMAS } from "./schema-forks.ts";
+import { BOX_OPERATIONS, BOX_SCHEMAS } from "./schema-boxes.ts";
 import { START_OPERATIONS, START_SCHEMAS } from "./schema-start.ts";
 import { TASK_STAGES } from "../../host/task-stage.ts";
 import { WAIT_ENDINGS, WAIT_REASONS } from "../../host/work-reading.ts";
@@ -32,7 +33,7 @@ export { CREDENTIAL_KINDS, DEVICE_SCOPES, SCOPES, SCOPE_NAMES, SERVICE_SCOPES } 
 export type { ClientTokenKind, CredentialKind, Param, Schema, Scope } from "./schema-types.ts";
 
 /** "1.<revision>": raised by every addition (docs/106 §4.1). The surface ratchet refuses an addition that leaves it. */
-export const API_REVISION = 19;
+export const API_REVISION = 20;
 export const API_VERSION = `1.${API_REVISION}`;
 export const API_PREFIX = "/api/v1";
 
@@ -596,6 +597,7 @@ export const SCHEMAS = {
   ...LEDGER_SCHEMAS,
   ...FORK_SCHEMAS,
   ...START_SCHEMAS,
+  ...BOX_SCHEMAS,
 } as const satisfies Record<string, Schema>;
 export type SchemaName = keyof typeof SCHEMAS;
 
@@ -665,6 +667,7 @@ export const OPERATIONS = [
     summary: "One agent",
     description: "An agent the caller may not reach answers 404, as one that does not exist.",
   },
+  ...BOX_OPERATIONS,
   {
     operationId: "listWork", method: "GET", path: "/work", auth: "credential", scope: "work:read", tier: "stable", response: "WorkPage",
     query: [

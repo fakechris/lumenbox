@@ -17,6 +17,7 @@ import com.lumenopen.lumenbox.generated.models.Deliverable
 import com.lumenopen.lumenbox.generated.models.DesktopClipboardRequest
 import com.lumenopen.lumenbox.generated.models.DesktopClipboardResult
 import com.lumenopen.lumenbox.generated.models.DesktopTicket
+import com.lumenopen.lumenbox.generated.models.BoxList
 import com.lumenopen.lumenbox.generated.models.DeviceEnded
 import com.lumenopen.lumenbox.generated.models.DevicePage
 import com.lumenopen.lumenbox.generated.models.DevicePush
@@ -82,6 +83,7 @@ class ForwardCompatibilityTest {
         "DeviceEnded" to DeviceEnded.serializer(),
         "DevicePage" to DevicePage.serializer(),
         "DevicePush" to DevicePush.serializer(),
+        "BoxList" to BoxList.serializer(),
         "DevicePushRemoved" to DevicePushRemoved.serializer(),
         "PushDiagnostics" to PushDiagnostics.serializer(),
         "PushDispatch" to PushDispatch.serializer(),

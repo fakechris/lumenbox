@@ -5,6 +5,7 @@
  */
 
 import { getAgent, listAgents } from "./agents.ts";
+import { listBoxes } from "./boxes.ts";
 import { deleteDevice, exchangeOAuthCode, listAuthProviders, listDevices, pairDevice, refreshDeviceToken, signOutDevice, startOAuth } from "./auth.ts";
 import { sendCardAction, sendMessage, sendNow, stopTurn, streamConversation, uploadFile } from "./chat.ts";
 import { listConversations, listMessages } from "./conversations.ts";
@@ -22,7 +23,7 @@ import { getChanges, streamEvents } from "./sync.ts";
 import { API_VERSION, OPERATIONS } from "./schema.ts";
 
 export const HANDLERS: Handlers = {
-  listAgents, getAgent, listWork, getWork, listWorkHistory, getBoard, getChanges, streamEvents,
+  listAgents, getAgent, listBoxes, listWork, getWork, listWorkHistory, getBoard, getChanges, streamEvents,
   listAuthProviders, startOAuth, exchangeOAuthCode, pairDevice, refreshDeviceToken, signOutDevice, listDevices, deleteDevice, setDevicePush, clearDevicePush, getPushDiagnostics, testDevicePush,
   listInbox, decideApproval, answerInboxItem, decideWork, getNotification, listEventLedger, getLedgerEvent, listRoutineRuns,
   listConversationForks, listWorkForks, getFork, cancelFork,
