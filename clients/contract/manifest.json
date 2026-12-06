@@ -1,14 +1,14 @@
 {
   "name": "lumenbox-contract",
-  "version": "1.18.16",
-  "api": "1.18",
+  "version": "1.19.17",
+  "api": "1.19",
   "about": "What the LumenBox server promises a client, for lumenbox-ios and lumenbox-android to vendor at a version. Built by scripts/contract-package.mjs; every example fits openapi/v1.openapi.json and every vector replays there.",
   "files": [
     {
       "path": "openapi/v1.openapi.json",
       "role": "openapi",
-      "sha256": "8653605a55f4759bda3702b2f8c1c810ae4992a11dcccb9e81eb0ee378500e62",
-      "bytes": 507735
+      "sha256": "e13b3b1c3112f49d4cc8327c8078cbe47415f9ff44124b2f0d2920fa3824dcd2",
+      "bytes": 508542
     },
     {
       "path": "examples/responses/answerInboxItem.json",
@@ -286,8 +286,8 @@
       "operationId": "getMeta",
       "schema": "Meta",
       "source": "contract test",
-      "sha256": "6ea1071520e71fc4403b9aadc7788a825aee1933ceeac21fc9e428a083642fe3",
-      "bytes": 1256
+      "sha256": "da6d49cf7d1c89cb16ac4b2fe2d751877228bd43c45e551cd69e12321a067c0b",
+      "bytes": 1342
     },
     {
       "path": "examples/forward-compat/getMeta.json",
@@ -295,8 +295,8 @@
       "operationId": "getMeta",
       "schema": "Meta",
       "source": "examples/responses/getMeta.json, as a newer server",
-      "sha256": "30425641a0810c4a17c180aeca52de0fd7b5053ced2ab0d31dfd4611cbc123ea",
-      "bytes": 1549
+      "sha256": "30ac1acf6e109f1505981b7578a6ab8bbf63bd8843802444dc70d089aebc1a5d",
+      "bytes": 1635
     },
     {
       "path": "examples/responses/getNotification.json",
@@ -466,7 +466,7 @@
       "operationId": "listEventLedger",
       "schema": "EventPage",
       "source": "contract test",
-      "sha256": "1e48a69c2a2c29da82889ac930f6338ea6d03466560d289c965d4beddd586e4d",
+      "sha256": "4f94d87f644adfa3c50261666c1c70bf384c9291cf6b65ca526749b22d0c6765",
       "bytes": 2586
     },
     {
@@ -475,7 +475,7 @@
       "operationId": "listEventLedger",
       "schema": "EventPage",
       "source": "examples/responses/listEventLedger.json, as a newer server",
-      "sha256": "0f11683c8bd86fa86abde669cc2ce674fc5eb8f5df9d285f4d3eab1cbe3d8926",
+      "sha256": "374e1db54679c749729eb6ef243d2f644dfb26edbaba84cfddb1674165330f54",
       "bytes": 4456
     },
     {
@@ -538,7 +538,7 @@
       "operationId": "listRoutines",
       "schema": "RoutinePage",
       "source": "contract test",
-      "sha256": "d19a258553465403761eb3b4f8a76a8e46dce398fdb6e083d8e764cb1dcf5c04",
+      "sha256": "2b3ba9c920634280bf0deb1b208fcb1e0a7c590702f702e959e2a1acef4296b6",
       "bytes": 791
     },
     {
@@ -547,7 +547,7 @@
       "operationId": "listRoutines",
       "schema": "RoutinePage",
       "source": "examples/responses/listRoutines.json, as a newer server",
-      "sha256": "677151a0ee9bb42dcc714af02058185994aa9edf5358436250aef9e64b7d5cd6",
+      "sha256": "ec7b5dbeaa96889babf5bb4b265a50fccd4778b30461bcc0505de349815ea130",
       "bytes": 1117
     },
     {
@@ -1409,6 +1409,12 @@
       "role": "vectors",
       "sha256": "3e8ce7ed9091d6360f2c63ee8f52ed8dae8c97ede30038128b70a26897a9dc71",
       "bytes": 4069
+    },
+    {
+      "path": "vectors/installation-id.json",
+      "role": "vectors",
+      "sha256": "252a711083cdaddd86968bdf01b8130ae5c3ab919b6ec9cc51c9ea9f65b86dd7",
+      "bytes": 541
     },
     {
       "path": "vectors/mux.json",

@@ -619,10 +619,13 @@ type something and press `→ box` to have it ready for a Ctrl+V in the desktop,
 `← box` to pull out whatever is on the sandbox's clipboard (and onto the host's, where the
 browser permits it). Inside the sandbox, agents use `box-clip copy` and `box-clip paste`.
 
-`autocutsel` keeps X's two selections — PRIMARY, which middle-click pastes, and CLIPBOARD,
-which Ctrl-V pastes — in step, so a copy in one application pastes into another and the
-VNC clipboard carries what was actually copied. `xclip` is there for agents that want to
-put something on the clipboard from a shell.
+`autocutsel` keeps CLIPBOARD — what Ctrl-V pastes — alive while the desktop runs, and the
+desktop page copies a change to it onto your own clipboard without a gesture (where the
+browser allows it; otherwise a button offers the copy). PRIMARY — what middle-click pastes —
+is deliberately not mirrored into CLIPBOARD: a selection is not a copy, and exporting every
+selection would overwrite what you had copied on your own machine. An explicit Copy (the
+terminal's, Ctrl+Shift+C, an application's menu) is what travels. `xclip` is there for agents
+that want to put something on the clipboard from a shell.
 
 Chromium runs under a managed policy that turns off the "unsupported command-line flag"
 infobar. The flag in question is `--no-sandbox`, which is deliberate: the container is the

@@ -119,6 +119,7 @@ test("Admin acts precede valid effects; a missing AskSecret is refused before an
     { route: "/api/guests/knowledge/remove", body: { id: "entry-none" }, act: "guest.knowledge-remove" },
     { route: "/api/guests/hold", body: { door: "door1", chatKey: "chat-1", hold: true }, act: "guest.hold" },
     { route: "/api/installation/merge", body: { decline: true, digest: "d-none" }, act: "installation.merge-declined" },
+    { route: "/api/installation/name", body: { name: "Studio Mac" }, act: "installation.rename" },
     { route: "/api/boxes/attach", body: { name: "lab", baseUrl: "http://127.0.0.1:9/", token: "attached-box-token-0123" }, act: "box.attach" },
     { route: "/api/boxes/update", body: { name: "spare", members: "everyone" }, act: "box.update" },
     { route: "/api/boxes/revoke", body: { box: "spare" }, act: "box.revoke", revoking: true },

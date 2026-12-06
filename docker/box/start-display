@@ -281,22 +281,21 @@ if command -v dconf > /dev/null 2>&1; then
 fi
 
 # ── clipboard ────────────────────────────────────────────────────────────────────
-# X has two selections and applications disagree about which one holds "the clipboard":
-# PRIMARY is what a middle-click pastes, CLIPBOARD is what Ctrl-V pastes. autocutsel
-# keeps them in step, in both directions, which is what makes a copy in one application
-# paste into another — and what makes the VNC clipboard carry the thing the user
-# actually copied rather than whichever selection happened to be set.
+# CLIPBOARD is what Ctrl-V pastes; PRIMARY is what a middle-click pastes. Only CLIPBOARD is
+# kept alive here, on purpose: the desktop page copies a changed CLIPBOARD to the person's own
+# clipboard, so mirroring PRIMARY into it would export every text selection they make — reading
+# a line would overwrite what they had copied on their machine. An explicit copy (the
+# terminal's Copy, Ctrl+Shift+C, an application's menu) sets CLIPBOARD, and that travels.
 # Components the image ships but a drop-in host may lack: started only when present, so the
 # supervisor is not told every pass that something it cannot have has crashed again.
-for selection in PRIMARY CLIPBOARD; do
-  if ! command -v autocutsel > /dev/null 2>&1; then break; fi
-  if ! running_here "autocutsel -selection ${selection}"; then
+if command -v autocutsel > /dev/null 2>&1; then
+  if ! running_here "autocutsel -selection CLIPBOARD"; then
     # Keep the connection-opening PID alive for X-Resource ownership proofs.
-    setsid autocutsel -selection "${selection}" \
+    setsid autocutsel -selection CLIPBOARD \
       >> "/tmp/autocutsel-${N}.log" 2>&1 &
-    repaired+=("autocutsel(${selection})")
+    repaired+=("autocutsel(CLIPBOARD)")
   fi
-done
+fi
 
 # ── desktop icons ────────────────────────────────────────────────────────────────
 if command -v pcmanfm > /dev/null 2>&1 && ! running_here "pcmanfm --desktop"; then

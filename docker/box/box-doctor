@@ -148,7 +148,7 @@ fi
 # ── clipboard ─────────────────────────────────────────────────────────────────────
 if command -v xclip > /dev/null 2>&1; then
   if pgrep -x autocutsel > /dev/null 2>&1; then
-    pass clipboard "xclip present, autocutsel syncing both selections"
+    pass clipboard "xclip present, autocutsel holding the clipboard"
   else
     warn clipboard "autocutsel is not running — a copy may not paste between applications"
   fi
