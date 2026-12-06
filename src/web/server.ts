@@ -349,7 +349,7 @@ import { OrgConnectorStore } from "../host/org-connectors.ts";
 import { appConnectorRoute, summarizeChatChannels } from "./app-connector-routes.ts";
 import { PermissionsPrefsStore } from "../host/permissions-store.ts";
 import { revokeStoredBrowserSession, securityCenterRoute } from "./security-center-routes.ts";
-import { catalogPayload, SkillsPrefsStore, skillsHealthRoute } from "./skills-health-routes.ts";
+import { buildServerSkillsDeps, catalogPayload, SkillsPrefsStore, skillsHealthRoute } from "./skills-health-routes.ts";
 import { handBackPending } from "./handover-requests.ts";
 import { personActions, personMessage } from "./person-actions.ts";
 import { deviceRoute } from "./device-routes.ts"; // a person's phones (INV-2214)
@@ -5199,22 +5199,10 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
         if (route === "GET /api/skills" || route === "GET /api/skills/health" || route === "POST /api/skills/toggle") {
           const vBoxes = registry.listBoxes().filter(b => mayReadBox(b.id));
           const ownBox = vBoxes.find(b => b.members !== "everyone" && b.members.length === 1 && b.members[0] === caller.userId);
-          const targetBox = ownBox?.id ?? registry.defaultBox().id;
-          const byId = caller.userId ?? orchestrator.people.operator;
+          const scope = { admin: callerRole === "admin", principalId: caller.userId, visibleBoxIds: vBoxes.map(b => b.id), byId: caller.userId ?? orchestrator.people.operator };
           if (await skillsHealthRoute(
-            {
-              prefs: skillsPrefs,
-              loadSkills: b => (b ? orchestrator.skillsFor(b) : orchestrator.skills).refresh(),
-              connectedConnectors: () => [...oauth.connected().map(c => c.provider), ...customConnectors.listVisible({ admin: callerRole === "admin", principalId: caller.userId, visibleBoxIds: vBoxes.map(b => b.id) }).filter(c => c.enabled).map(c => c.name)],
-              availableSecrets: () => vault.list().map(s => s.id),
-              pendingConsents: b => orgSkills.setup.forBox(b).map(s => ({ slug: s.slug, agreed: s.state === "agreed", summary: s.lines.join("\n") })),
-              mayConsent: b => orgSkills.mayConsent(b, byId),
-            },
-            {
-              route, role: callerRole === "admin" || callerRole === "driver" || callerRole === "viewer" ? callerRole : "none",
-              principalId: caller.userId, boxId: targetBox, body: () => readJson(req), send: (s, b) => send(res, s, b),
-              adminActRefused: a => adminActRefused(a), log,
-            },
+            buildServerSkillsDeps(skillsPrefs, orchestrator, oauth, customConnectors, vault, orgSkills, scope),
+            { route, role: callerRole === "admin" || callerRole === "driver" || callerRole === "viewer" ? callerRole : "none", principalId: caller.userId, boxId: ownBox?.id ?? registry.defaultBox().id, body: () => readJson(req), send: (s, b) => send(res, s, b), adminActRefused: a => adminActRefused(a), log },
           )) return;
         }
 

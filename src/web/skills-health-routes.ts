@@ -249,3 +249,22 @@ export async function skillsHealthRoute(deps: SkillsHealthDeps, ctx: SkillsHealt
   ctx.send(200, { ok: true, slug, enabled });
   return true;
 }
+
+export function buildServerSkillsDeps(
+  prefs: SkillsPrefsStore,
+  orchestrator: { skills: { refresh(): Promise<{ skills: readonly Skill[]; problems: readonly string[] }> }; skillsFor(b: string): { refresh(): Promise<{ skills: readonly Skill[]; problems: readonly string[] }> } },
+  oauth: { connected(): readonly { provider: string }[] },
+  customConnectors: { listVisible(o: { admin: boolean; principalId?: string; visibleBoxIds: readonly string[] }): readonly { enabled: boolean; name: string }[] },
+  vault: { list(): readonly { id: string }[] },
+  orgSkills: { setup: { forBox(b: string): readonly { slug: string; state: string; lines: readonly string[] }[] }; mayConsent(b: string, by: string): boolean },
+  scope: { admin: boolean; principalId?: string; visibleBoxIds: readonly string[]; byId: string },
+): SkillsHealthDeps {
+  return {
+    prefs,
+    loadSkills: b => (b ? orchestrator.skillsFor(b) : orchestrator.skills).refresh(),
+    connectedConnectors: () => [...oauth.connected().map(c => c.provider), ...customConnectors.listVisible(scope).filter(c => c.enabled).map(c => c.name)],
+    availableSecrets: () => vault.list().map(s => s.id),
+    pendingConsents: b => orgSkills.setup.forBox(b).map(s => ({ slug: s.slug, agreed: s.state === "agreed", summary: s.lines.join("\n") })),
+    mayConsent: b => orgSkills.mayConsent(b, scope.byId),
+  };
+}
