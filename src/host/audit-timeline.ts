@@ -94,7 +94,7 @@ const LEDGERS: Record<string, (line: Line, approvals: Map<string, string>) => Om
     act: text(line.act) ?? "administration", by: text(line.by), person: text(line.person), subject: text(line.subject),
     box: text(line.box), boxName: text(line.boxName), before: text(line.before), after: text(line.after),
     address: text(line.address), door: text(line.door), note: text(line.reason), recordedLate: text(line.recordedLate), items: itemsOf(line.items),
-    ...(line.act === "personal-box.transfer" ? { person: text(line.to), before: text(line.from) } : {}),
+    ...(line.act === "personal-box.transfer" || line.act === "personal-box.sign-ins-cleared" ? { person: text(line.to), before: text(line.from) } : {}),
   }),
   "sign-ins.jsonl": line => ({
     act: `sign-in.${text(line.outcome) ?? "signed-in"}`, by: text(line.account), person: text(line.account),

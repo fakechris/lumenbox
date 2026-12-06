@@ -397,6 +397,7 @@ import { readTemplateAt } from "../host/template-directory.ts";
 import { SKILL_FILENAME, authoringHints, parseSkillFile, slugify } from "../host/skills.ts";
 import { type BoxPlace, skillsDir, workDir } from "../host/box-paths.ts";
 import { orgSkillRoute, startOrgSkills } from "./org-skill-routes.ts";
+import { startHandOverClear } from "../host/hand-over-clear.ts";
 import { catchUpFloor } from "../channels/ingress.ts";
 import { REPLAY_MAX_AGE_MS } from "../channels/feishu.ts";
 import { ActivityLog } from "./activity.ts";
@@ -2435,6 +2436,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
   // The organisation's skill library, placed in every box (INV-2222, docs/109 §6); nothing on a personal installation.
   const orgSkills = startOrgSkills({ home: agentboxHome(), host: orchestrator, mode: () => boxRegistrationModeAt(principalsPath(), options.desktop === true), held: () => vault.heldValues(), log,
     nameOf: id => principals.byId(id)?.name ?? id, box: id => registry.boxById(id), resolve: id => principals.resolve(id).id, isAdmin: id => principals.roleOf(id) === "admin", mayEnter: mayEnterBox });
+  startHandOverClear(orchestrator, personalBoxes, { record: adminRecord, checked: orgSkills.check, log }); // a box handed over loses its previous holder's sign-ins before its next turn (INV-2753)
   if (!kubernetes) void boxUpdate.check();
   // The box's image against the one this app expects (INV-1538, docs/12 §6). Checked every ten minutes; admins are told once per
   // image, in their chats and on the attention page; the update itself is Settings → Boxes → Apply update, or "upgrade" in reply —

@@ -251,10 +251,10 @@ const SWEEP_MS = 60_000;
 export function startOrgSkills(input: {
   home: string; host: OrgSkillsHost; mode: () => InstallationMode; held: () => ReadonlyMap<string, string>; log: (line: string) => void;
   nameOf: (principalId: string) => string;
-} & ConsentDeps): Pick<OrgSkillRouteDeps, "library" | "sync" | "setup" | "mayConsent" | "boxName" | "boxOwnerName"> {
+} & ConsentDeps): Pick<OrgSkillRouteDeps, "library" | "sync" | "setup" | "mayConsent" | "boxName" | "boxOwnerName"> & { check: (boxId: string) => Promise<void> } {
   const library = new OrgSkills(input.home, { mode: input.mode, held: input.held });
   const mayConsent = consentRule(input);
-  const { sync, setup } = attachOrgSkills(input.host, library, input.log, { setupLedger: join(input.home, ORG_SKILL_SETUP_LEDGER), mayConsent, nameOf: input.nameOf });
+  const { sync, setup, check } = attachOrgSkills(input.host, library, input.log, { setupLedger: join(input.home, ORG_SKILL_SETUP_LEDGER), mayConsent, nameOf: input.nameOf });
   setInterval(() => { void sync.syncDue(); }, SWEEP_MS).unref();
   void sync.syncDue();
   const boxName = (boxId: string) => input.box(boxId)?.name ?? boxId;
@@ -262,7 +262,7 @@ export function startOrgSkills(input: {
     const members = input.box(boxId)?.members;
     return Array.isArray(members) && members.length === 1 ? input.nameOf(members[0]!) : boxName(boxId);
   };
-  return { library, sync, setup, mayConsent, boxName, boxOwnerName };
+  return { library, sync, setup, mayConsent, boxName, boxOwnerName, check };
 }
 
 /**
