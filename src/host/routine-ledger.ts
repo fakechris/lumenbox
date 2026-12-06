@@ -25,7 +25,7 @@ export class RunLedger {
   /** Each key's routine, so a line written under a key names its slug and box on disk. */
   private readonly places = new Map<string, RoutinePlace>();
 
-  /** `home`: the installation's own box, whose routines keep their bare slug. `path` undefined keeps nothing on disk. */
+  /** `home`: the installation's own box, whose routines keep their bare slug; none named, every routine does. `path` undefined keeps nothing on disk. */
   constructor(private readonly path: string | undefined, private readonly home: () => string | undefined, private readonly log: (line: string) => void) {}
 
   /** A routine's key. No box named is the own box, as everywhere a routine is listed. */
@@ -38,8 +38,10 @@ export class RunLedger {
     return this.placed(routine.slug, this.boxOf(routine));
   }
 
+  /** Another box's id, or undefined for the own box. A host that names no own box has one box, and every routine is in it. */
   private boxOf(routine: { boxId?: string | undefined }): string | undefined {
-    return routine.boxId === undefined || routine.boxId === this.home() ? undefined : routine.boxId;
+    const home = this.home();
+    return routine.boxId === undefined || home === undefined || routine.boxId === home ? undefined : routine.boxId;
   }
 
   /** The routine a key names. */
