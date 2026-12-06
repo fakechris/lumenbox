@@ -61,6 +61,8 @@ export interface AttentionItem {
   for?: string;
   /** The task's stage by the table in task-stage.ts (INV-1464), on items that are about a task. */
   stage?: TaskStage;
+  /** For a question asked in a task's conversation: the work that waits on the person through it, which has no item of its own (INV-2750). */
+  tasks?: string[];
   /** For a question: whom an answer goes to and the choices offered, so it can be answered where it is listed (INV-1825). */
   answer?: { agentId: string; conversation: string; options?: string[]; questionId?: string }; // questionId: an AskUser question's own id, which a phone's answer names (INV-2214)
   /** An Outbox draft (INV-1739), whole: the page shows the words, the target, the background and the case. */
@@ -501,6 +503,13 @@ export function attentionFor(input: AttentionInput): Attention {
         ...(task.assigneeId !== undefined ? { with: input.nameOf(task.assigneeId) } : {}),
       });
     }
+  }
+  // A question listed as itself names the live work it was asked on (questionsOn, the stage's own match), so a reader with a row
+  // for that work — `/api/v1`'s `Work` — marks it as waiting on the person, as the page's row is marked (INV-2750).
+  for (const item of mine) {
+    if (item.kind !== "question" || item.answer?.questionId === undefined) continue;
+    const on = input.tasks.filter(task => isLive(task) && questionsOn(task, input.questions).some(question => question.id === item.answer!.questionId));
+    if (on.length > 0) item.tasks = on.map(task => task.id);
   }
 
   // An item about a task waits with the task's member, and a decision on it waits on the person whose work it is (INV-2350):

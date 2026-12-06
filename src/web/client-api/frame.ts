@@ -74,7 +74,7 @@ export interface ClientWorld {
   heldBoxes?(person: ClientPerson): readonly HeldBox[];
   tasks(): readonly Task[];
   /** What the person owes and what others wait on, among these tasks, as the page's attention lists it (attention.ts). */
-  attention(person: ClientPerson, tasks: readonly Task[]): { mine: readonly BoardItem[]; theirs: readonly BoardItem[] };
+  attention(person: ClientPerson, tasks: readonly Task[]): { mine: readonly (BoardItem & { tasks?: readonly string[] })[]; theirs: readonly BoardItem[] };
   /** What a task's stage reads beside its record, as the page reads it (task-stage.ts `stageWorldOf`); undefined when it cannot be read, and the stage is then not given. */
   stageWorld?(task: Task): StageWorld | undefined;
   /** Who an id in a task's history is: a person or an agent; undefined for the installation's own bookkeepers. */

@@ -37,8 +37,11 @@ interface Reading {
 function readingOf(call: Call): Reading {
   const sight = sightOf(call);
   const visible = call.deps.world.tasks().filter(sight.task);
-  const { mine, theirs } = call.deps.world.attention(call.caller!.person, visible);
+  const found = call.deps.world.attention(call.caller!.person, visible), theirs = found.theirs;
   const names = new Map(call.deps.world.agents().map(agent => [agent.id, agent.name]));
+  // A question listed as itself marks the work it was asked on, as the page's row is marked (INV-2750); an item of the work's own comes first.
+  const own = new Set(found.mine.map(item => item.ref));
+  const mine = [...found.mine, ...found.mine.flatMap(item => (item.tasks ?? []).filter(ref => !own.has(ref)).map(ref => ({ ...item, ref })))];
   const owed = new Map(mine.filter(item => isTaskRef(item.ref)).map(item => [item.ref, item]));
   // What `conversationFor` would open: the agent's, readable as conversation text with `chat:read`, and still there.
   const mayRead = sight.text && call.caller!.credential.scopes.includes("chat:read");
