@@ -236,6 +236,18 @@ test("an urgent event leads what needs a person, ahead of a question with a dead
   assert.deepEqual([notice.kind, notice.title, notice.detail, notice.urgent], ["exception", 't9 "file the receipts" was archived', "Dismiss it once you have seen it.", undefined]);
 });
 
+test("one box's paused routine hides its own stall and not another box's of the same slug (INV-2784)", () => {
+  const skip = { name: "Daily report", code: "overlap_in_flight", count: 2, since: "2026-12-03T04:00:00.000Z", reason: "busy" };
+  // A's routine is the own box's, keyed by its bare slug; B's is keyed `slug@box` (routine-ledger.ts), on its stall's entry as on its hold.
+  const listed = (key: string) => attentionFor({
+    principalId: "", identities: [], all: true, tasks: [], questions: [], nameOf: id => id,
+    routinesHeld: [{ slug: "daily-report", key, name: "Daily report", at: "2026-12-03T04:00:00.000Z", by: "Chris", code: "paused", reason: "by hand" }],
+    routinesStalled: [{ id: "x-a", subject: "daily-report", agent: "ada", skip }, { id: "x-b", subject: "daily-report@box-b", agent: "bob", skip }],
+  }).mine.map(item => `${item.kind} ${item.ref}`);
+  assert.deepEqual(listed("daily-report"), ["routine-paused daily-report", "exception x-b"], "A paused: its stall is its pause's item, and B's stall is still said");
+  assert.deepEqual(listed("daily-report@box-b"), ["routine-paused daily-report@box-b", "exception x-a"], "B paused: A's stall is still said");
+});
+
 test("a routine the host paused says what ends it by its cause, and its skipped window is not a second item (INV-2646)", () => {
   const held = (code: string, reason: string) => ({ slug: `r-${code}`, name: code, at: "2026-12-03T04:00:00.000Z", by: "host", code, reason, agentId: "ada" });
   const { mine } = attentionFor({

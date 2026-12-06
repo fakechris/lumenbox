@@ -360,8 +360,8 @@ export interface RetryDeps {
   rerunCommand: (agentId: string, conversation: string, command: string) => Promise<{ exit_code?: number; running?: boolean; tail?: string }>;
   /** Tries the chat's pending messages once more; how many went. */
   redeliver: (chatKey: string) => Promise<{ tried: number; sent: number }>;
-  /** Runs the routine now, by hand. */
-  runRoutine: (slug: string) => Promise<{ ok: true } | { ok: false; reason: string }>;
+  /** Runs the routine now, by hand: a routine's entry is under its scheduler key (schedule.ts `keyOf`), so its box's (INV-2784). */
+  runRoutine: (key: string) => Promise<{ ok: true } | { ok: false; reason: string }>;
   /** Asks the box again, reconnecting when it does not answer. */
   reconnectBox: () => Promise<{ connected: boolean; detail: string }>;
   /**
