@@ -21,6 +21,6 @@ test("teams are ordered by their newest member, a waiting member outranking any 
 
 test("the page's copy is the same source and runs as a classic script", () => {
   assert.match(ROW_ORDER_JS, /^function rowOrder\(rows, mode\) \{/);
-  const fn = new Function(`${ROW_ORDER_JS}; return rowOrder([{ name: "B", facts: { lastActivityAt: "2" } }, { name: "A", facts: { awaiting: { since: "1" } } }], "recent").map(function (r) { return r.name; });`);
-  assert.deepEqual(fn(), ["A", "B"]);
+  const fn = new Function(`${ROW_ORDER_JS}; return rowOrder([{ name: "Cy", facts: { lastActivityAt: "2026-12-06T10:06:00Z" } }, { name: "Bob", unreadCount: 3, facts: { lastActivityAt: "2026-12-06T10:05:00Z" } }, { name: "Ada", facts: { awaiting: { since: "2026-12-06T10:00:00Z" }, lastActivityAt: "2026-12-06T10:00:00Z" } }], "recent").map(function (r) { return r.name; });`);
+  assert.deepEqual(fn(), ["Ada", "Bob", "Cy"], "awaiting > unread > recent activity (INV-2796)");
 });

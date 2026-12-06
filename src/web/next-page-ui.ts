@@ -10,6 +10,7 @@ import { COMPONENT_VERSIONS_JS } from "./component-versions.ts";
  * is a link away at the foot of the side column.
  */
 import { AGENT_TARGET_LOGIC_JS } from "./agent-target.ts";
+import { ROW_ORDER_JS } from "./row-order.ts";
 import { NEXT_LOGIC_JS } from "./next-logic-ui.ts"; import { FIRST_SCREEN_LOGIC_JS } from "./first-screen.ts"; import { FIRST_SCREEN_CSS, FIRST_SCREEN_JS } from "./first-screen-ui.ts";
 import { NEXT_VIEWS_JS } from "./next-views-ui.ts";
 import { NEXT_PANEL_JS } from "./next-panel-ui.ts";
@@ -657,6 +658,7 @@ ${COMPONENT_VERSIONS_JS}
 ${NEXT_LOGIC_JS}
 ${FIRST_SCREEN_LOGIC_JS}
 ${AGENT_TARGET_LOGIC_JS}
+${ROW_ORDER_JS}
 ${NEXT_VIEWS_JS}
 ${NEXT_CHAT_JS}
 ${NEXT_PANEL_JS}

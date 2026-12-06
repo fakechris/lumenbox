@@ -9,16 +9,18 @@
 
 export interface OrderedRow {
   name: string;
-  facts?: { lastActivityAt?: string; awaiting?: { since: string } };
+  unreadCount?: number;
+  facts?: { lastActivityAt?: string; awaiting?: { since: string }; unreadCount?: number };
 }
 
-/** Waiting on the person first, then the newest activity, then the name. A→Z is the name alone. */
+/** Waiting on the person first, then per-person unread, then newest activity, then name. A→Z is the name alone (INV-1626, INV-2796). */
 export function rowOrder<T extends OrderedRow>(rows: readonly T[], mode: "recent" | "az"): T[] {
   const byName = (a: OrderedRow, b: OrderedRow): number => a.name.localeCompare(b.name);
   if (mode === "az") return [...rows].sort(byName);
   const moved = (row: OrderedRow): string => (row.facts && row.facts.lastActivityAt) || "";
   const waits = (row: OrderedRow): number => (row.facts && row.facts.awaiting ? 1 : 0);
-  return [...rows].sort((a, b) => waits(b) - waits(a) || (moved(b) > moved(a) ? 1 : moved(b) < moved(a) ? -1 : 0) || byName(a, b));
+  const unread = (row: OrderedRow): number => (((row.unreadCount || (row.facts && row.facts.unreadCount) || 0) > 0) ? 1 : 0);
+  return [...rows].sort((a, b) => waits(b) - waits(a) || unread(b) - unread(a) || (moved(b) > moved(a) ? 1 : moved(b) < moved(a) ? -1 : 0) || byName(a, b));
 }
 
 /** Teams by their most recent member — the comment above the list claimed this for a year; now it is so. */

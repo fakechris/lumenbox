@@ -42,7 +42,7 @@ export const fakeEl = (_tag: string, cls = "", text?: unknown): Fake => {
 };
 export const texts = (node: Fake | null | undefined): string[] => (node ? [node.text, ...node.kids.flatMap(texts)].filter(Boolean) : []);
 
-const DRAWING = ["isOrganisation", "canOperateInstallation", "canDriveAgents", "settingsPanes", "boxesKnown", "agentsHere", "agentRow", "renderSide",
+const DRAWING = ["isOrganisation", "canOperateInstallation", "canDriveAgents", "settingsPanes", "boxesKnown", "rowOrder", "agentsHere", "agentRow", "renderSide",
   "mySandboxes", "sandboxTitle", "sandboxHeading", "sandboxWhy", "goTo", "firstScreenKey", "firstScreenSeen", "firstScreenSee", "firstAgentOf", "setupCard"];
 
 /** Where a press of the first screen led, as `goTo` (first-screen-ui.ts) was asked. */

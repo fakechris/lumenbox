@@ -39,8 +39,12 @@ export const NEXT_SIDEBAR_COLLAPSE_CSS = `
   body[data-side-collapsed="1"] .agents { width: 100%; align-items: center; }
   body[data-side-collapsed="1"] .agent { width: 44px; height: 44px; padding: 0; justify-content: center; position: relative; }
   body[data-side-collapsed="1"] .agent .body,
-  body[data-side-collapsed="1"] .agent .chip,
-  body[data-side-collapsed="1"] .agent .chip-need { display: none; }
+  body[data-side-collapsed="1"] .agent .chip { display: none; }
+  body[data-side-collapsed="1"] .agent .chip-need {
+    display: inline-flex; position: absolute; right: 2px; top: 2px; width: 14px; height: 14px; padding: 0; font-size: 0;
+    border-radius: 50%; background: var(--warn); box-shadow: 0 0 0 2px var(--rail); z-index: 2;
+  }
+  body[data-side-collapsed="1"] .agent:has(.chip-need) .count { display: none; }
   body[data-side-collapsed="1"] .agent .dot { position: absolute; right: 5px; bottom: 5px; box-shadow: 0 0 0 2px var(--rail); }
   body[data-side-collapsed="1"] .agent .count { position: absolute; right: 2px; top: 2px; min-width: 16px; height: 16px; line-height: 16px; font-size: 10px; }
   body[data-side-collapsed="1"] .side-links { width: 100%; align-items: center; }

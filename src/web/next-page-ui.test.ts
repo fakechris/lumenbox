@@ -4105,22 +4105,26 @@ test("inline parallel worker pills, idle background summary bar, and right-pane 
   assert.equal(went.at(-1), "panel t7", "and leads back to it");
 });
 
-test("sidebar agents sort by latest message arrival (newest first) with name tie-breaker", () => {
+test("sidebar agents sort by awaiting > unread > latest message arrival with name tie-breaker and collapsed rail preserves needs-you (INV-2796)", async () => {
+  const { rowOrder } = await import("./row-order.ts");
+  const { NEXT_SIDEBAR_COLLAPSE_CSS } = await import("./next-sidebar-collapse-ui.ts");
   const next = {
     agents: {
-      jian: { id: "jian", name: "Jian", boxId: "b1", facts: { lastActivityAt: "2026-12-04T08:00:00Z" } },
+      cy: { id: "cy", name: "Cy", boxId: "b1", facts: { lastActivityAt: "2026-12-06T10:06:00Z" } },
+      bob: { id: "bob", name: "Bob", boxId: "b1", unreadCount: 3, facts: { lastActivityAt: "2026-12-06T10:05:00Z" } },
+      ada: { id: "ada", name: "Ada", boxId: "b1", facts: { awaiting: { since: "2026-12-06T10:00:00Z" }, lastActivityAt: "2026-12-06T10:00:00Z" } },
       mia: { id: "mia", name: "Mia", boxId: "b1", facts: {} },
-      pa: { id: "pa", name: "Personal affairs", boxId: "b1", facts: { lastActivityAt: "2026-12-04T10:30:00Z" } },
-      vic: { id: "vic", name: "Vic", boxId: "b1", facts: { lastActivityAt: "2026-12-04T09:15:00Z" } },
       alpha: { id: "alpha", name: "Alpha", boxId: "b1" },
     },
   };
-  const agentsHere = pageFunction("agentsHere", { next, chat: { box: "b1" } }) as () => { id: string }[];
+  const agentsHere = pageFunction("agentsHere", { next, chat: { box: "b1" }, rowOrder }) as () => { id: string }[];
   assert.deepEqual(
     Array.from(agentsHere(), a => a.id),
-    ["pa", "vic", "jian", "alpha", "mia"],
-    "newest lastActivityAt comes first; agents without messages follow in alphabetical order",
+    ["ada", "bob", "cy", "alpha", "mia"],
+    "awaiting comes first, then per-person unread, then newest lastActivityAt, then alphabetical",
   );
+  assert.match(NEXT_SIDEBAR_COLLAPSE_CSS, /\.agent \.chip-need\s*\{[^}]*display:\s*inline-flex/, "collapsed sidebar keeps needs-you badge visible");
+  assert.match(NEXT_SIDEBAR_COLLAPSE_CSS, /\.agent:has\(\.chip-need\) \.count\s*\{\s*display:\s*none/, "needs-you badge takes priority over unread count when collapsed");
 });
 
 test("fork inspector CSS keeps contract, stream, and read-only footer from shrinking into each other", async () => {
