@@ -105,7 +105,9 @@ export async function orgSkillRoute(route: string, deps: OrgSkillRouteDeps): Pro
   const refused = (result: { code: OrgSkillRefusal; why: string }) => ({ status: REFUSAL[result.code].status, body: apiError(REFUSAL[result.code].code, { why: result.why }) });
   const offerView = (offer: OrgSkillOffer) => ({ ...offer, byName: deps.nameOf(offer.by), ...(offer.decidedBy !== undefined ? { decidedByName: deps.nameOf(offer.decidedBy) } : {}) });
   // What the organisation's required skills would run in the boxes this person answers for, and their answer.
-  const mineToAnswer = () => deps.sync.status().filter(box => deps.mayConsent(box.boxId, deps.by())).map(box => ({ boxId: box.boxId, name: deps.boxName(box.boxId), skills: deps.setup.forBox(box.boxId) }));
+  // An answer says who gave it, by name: after a hand-over, the previous holder's (INV-2755).
+  const withName = (skill: ReturnType<OrgSkillRouteDeps["setup"]["forBox"]>[number]) => (skill.answer === undefined ? skill : { ...skill, answer: { ...skill.answer, byName: deps.nameOf(skill.answer.by) } });
+  const mineToAnswer = () => deps.sync.status().filter(box => deps.mayConsent(box.boxId, deps.by())).map(box => ({ boxId: box.boxId, name: deps.boxName(box.boxId), skills: deps.setup.forBox(box.boxId).map(withName) }));
   if (route === "GET /api/org-skills/consents/mine") return { status: 200, body: { boxes: mineToAnswer() } };
   if (route === "POST /api/org-skills/consent") {
     const body = await deps.readJson();
@@ -251,7 +253,7 @@ const SWEEP_MS = 60_000;
 export function startOrgSkills(input: {
   home: string; host: OrgSkillsHost; mode: () => InstallationMode; held: () => ReadonlyMap<string, string>; log: (line: string) => void;
   nameOf: (principalId: string) => string;
-} & ConsentDeps): Pick<OrgSkillRouteDeps, "library" | "sync" | "setup" | "mayConsent" | "boxName" | "boxOwnerName"> & { check: (boxId: string) => Promise<void> } {
+} & ConsentDeps): Pick<OrgSkillRouteDeps, "library" | "sync" | "setup" | "mayConsent" | "boxName" | "boxOwnerName"> & { check: (boxId: string) => Promise<void>; answers: Pick<OrgSkillSetup, "handedOver"> } {
   const library = new OrgSkills(input.home, { mode: input.mode, held: input.held });
   const mayConsent = consentRule(input);
   const { sync, setup, check } = attachOrgSkills(input.host, library, input.log, { setupLedger: join(input.home, ORG_SKILL_SETUP_LEDGER), mayConsent, nameOf: input.nameOf });
@@ -262,7 +264,7 @@ export function startOrgSkills(input: {
     const members = input.box(boxId)?.members;
     return Array.isArray(members) && members.length === 1 ? input.nameOf(members[0]!) : boxName(boxId);
   };
-  return { library, sync, setup, mayConsent, boxName, boxOwnerName, check };
+  return { library, sync, setup, mayConsent, boxName, boxOwnerName, check, answers: setup };
 }
 
 /**

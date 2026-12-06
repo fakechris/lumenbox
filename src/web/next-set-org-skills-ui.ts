@@ -228,9 +228,13 @@ function consentBlock() {
   rows.forEach(function (row) {
     var fold = el("details", "fold"), body = el("div", "fold-body"), acts = el("div", "dept-row");
     fold.setAttribute("data-consent", row.skill.slug);
-    fold.open = row.skill.state === "waiting";
+    // An answer given before the sandbox was handed to you is the previous holder's (INV-2755): it stands, and says whose it is.
+    var given = row.skill.answer && row.skill.answer.beforeHandOver ? row.skill.answer : null;
+    fold.open = row.skill.state === "waiting" || given !== null;
     var head = t("ui.next.orgSkills.consentHead", { name: row.skill.slug, box: row.box.name, version: row.skill.version, by: row.skill.publishedBy || "" });
-    fold.appendChild(el("summary", "", head + " — " + t("ui.next.orgSkills.consentState." + row.skill.state)));
+    var state = given ? t("ui.next.orgSkills.consentStateBefore." + row.skill.state, { name: given.byName || given.by }) : t("ui.next.orgSkills.consentState." + row.skill.state);
+    fold.appendChild(el("summary", "", head + " — " + state));
+    if (given) body.appendChild(el("p", "why", t("ui.next.orgSkills.consentBefore." + row.skill.state, { name: given.byName || given.by, at: new Date(given.at).toLocaleString() })));
     var pre = el("pre", "", row.skill.lines.join("\\n")); pre.style.whiteSpace = "pre-wrap";
     body.appendChild(pre);
     [[true, "act-primary", t("ui.next.orgSkills.agree")], [false, "act", t("ui.next.orgSkills.disagree")]].forEach(function (pair) {

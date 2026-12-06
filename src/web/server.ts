@@ -2437,7 +2437,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
   // The organisation's skill library, placed in every box (INV-2222, docs/109 §6); nothing on a personal installation.
   const orgSkills = startOrgSkills({ home: agentboxHome(), host: orchestrator, mode: () => boxRegistrationModeAt(principalsPath(), options.desktop === true), held: () => vault.heldValues(), log,
     nameOf: id => principals.byId(id)?.name ?? id, box: id => registry.boxById(id), resolve: id => principals.resolve(id).id, isAdmin: id => principals.roleOf(id) === "admin", mayEnter: mayEnterBox });
-  startHandOverClear(orchestrator, personalBoxes, { record: adminRecord, checked: orgSkills.check, log }); // a box handed over loses its previous holder's sign-ins before its next turn (INV-2753)
+  startHandOverClear(orchestrator, personalBoxes, { record: adminRecord, checked: orgSkills.check, answers: orgSkills.answers, sites: siteSessions.store, log });
   if (!kubernetes) void boxUpdate.check();
   // The box's image against the one this app expects (INV-1538, docs/12 §6). Checked every ten minutes; admins are told once per
   // image, in their chats and on the attention page; the update itself is Settings → Boxes → Apply update, or "upgrade" in reply —
@@ -4125,10 +4125,11 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
 
         if (route === "POST /api/schedules/run") {
           if (refused()) return;
-          const slug = String((await readJson(req)).slug ?? ""), entry = (await orchestrator.scheduler.status()).find(row => row.slug === slug);
+          const body = await readJson(req), slug = String(body.slug ?? ""), asked = typeof body.boxId === "string" && body.boxId !== "" ? body.boxId : undefined; // the row's box: two may share a slug (INV-2756)
+          const entry = (await orchestrator.scheduler.status()).find(row => row.slug === slug && (asked === undefined || (row.boxId ?? registry.box.id) === asked));
           const runner = entry && orchestrator.scheduler.runnerDecision({ slug, runAs: entry.agent, boxId: entry.boxId }).agent; // the agent that owns it, whose box decides (INV-2094)
           if (entry && callerRole !== "admin" && !(runner ? mayReadAgent(runner) : mayReadBox(entry.boxId ?? registry.box.id))) { send(res, 403, apiError("box-not-yours")); return; }
-          const result = await orchestrator.scheduler.runNow(slug);
+          const result = await orchestrator.scheduler.runNow(slug, asked);
           if (!result.ok) {
             send(res, 400, { error: result.reason });
             return;

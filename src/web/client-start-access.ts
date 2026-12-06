@@ -15,13 +15,13 @@ import { type RoutineSwitchDeps, switchRoutine } from "./routine-switch.ts";
 import { shelfLists } from "./template-intake.ts";
 
 export function clientStartAccess(
-  orchestrator: { boxClientById(boxId: string): BoxClient | undefined; scheduler: Pick<Scheduler, "resume">; skillsFor(boxId: string): Pick<SkillCache, "refresh">; bundles: Pick<BundleStore, "forBox"> },
+  orchestrator: { boxClientById(boxId: string): BoxClient | undefined; scheduler: Pick<Scheduler, "resume" | "keyOf">; skillsFor(boxId: string): Pick<SkillCache, "refresh">; bundles: Pick<BundleStore, "forBox"> },
   registry: Pick<AgentRegistry, "boxById" | "defaultBox" | "boxOf" | "get" | "box">,
 ): { routineSwitch: RoutineSwitchDeps; start: StartAccess } {
   const routineSwitch: RoutineSwitchDeps = {
     box: boxId => orchestrator.boxClientById(boxId), // the box the routine lives in (INV-2754)
     dir: boxId => { const box = boxId === registry.box.id ? registry.defaultBox() : registry.boxById(boxId); if (box === undefined) throw new Error(`no box ${boxId}`); return skillsDir(box); },
-    resume: (slug, by) => orchestrator.scheduler.resume(slug, by),
+    resume: (routine, by) => orchestrator.scheduler.resume(orchestrator.scheduler.keyOf(routine), by),
     refresh: boxId => orchestrator.skillsFor(boxId).refresh(true),
   };
   return {

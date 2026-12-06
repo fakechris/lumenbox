@@ -18,6 +18,7 @@ class Node {
   disabled = false;
   constructor(readonly tag: string, readonly cls = "", public textContent = "") {}
   appendChild(child: Node) { this.children.push(child); }
+  contains(node: Node) { return node === this || this.children.includes(node); }
   replaceChildren(...children: Node[]) { this.children = children; }
   addEventListener(name: string, run: () => void) { this.handlers.set(name, run); }
   setAttribute(name: string, value: string) { this.attributes.set(name, value); }
@@ -118,7 +119,7 @@ test("the desktop page bridges text clipboard shortcuts and exposes touch contro
     handlers.set(name, handler);
   };
   const handlers = new Map<string, Handler>(), copied: string[] = [];
-  const writes: unknown[] = [], timers: (() => void)[] = [];
+  const writes: unknown[] = [], timers: (() => void)[] = [], intervals: (() => void)[] = [];
   let held = "already in the box", focused = true, terminal = false;
   let reads = 0, gestureWrites = 0, rejectGesture = false;
   class ClipboardItem {
@@ -133,7 +134,7 @@ test("the desktop page bridges text clipboard shortcuts and exposes touch contro
     return item!.data["text/plain"]!.then(async blob => { copied.push(await blob.text()); });
   } } };
   const body = el("body"), status = () => body.children[0]!;
-  const document = { addEventListener: assertCapture, body, hasFocus: () => focused, createElement: (tag: string) => Object.assign(el(tag), { style: { cssText: "" }, onclick: () => {} }) };
+  const document = { addEventListener: assertCapture, body, hasFocus: () => focused, visibilityState: "visible", createElement: (tag: string) => Object.assign(el(tag), { style: { cssText: "" }, onclick: () => {} }) };
   const window = { addEventListener: assertCapture, parent: { navigator: { clipboard: {
     async writeText(text: string) { copied.push(text); },
   } } } };
@@ -141,6 +142,7 @@ test("the desktop page bridges text clipboard shortcuts and exposes touch contro
     window, document, navigator, ClipboardItem, Blob, location: { pathname: "/desktop/b/another/3/vnc.html" },
     matchMedia: (query: string) => ({ matches: query === "(pointer: coarse)" }),
     setTimeout: (fn: () => void, delay: number) => { assert.ok(delay > 0); return timers.push(fn); }, clearTimeout() {},
+    setInterval: (fn: () => void) => { intervals.push(fn); return intervals.length; }, clearInterval() {},
     fetch: async (path: string, req: { method: string; body: string }) => {
       assert.equal(path, "/desktop/b/another/3/clipboard");
       assert.equal(req.method, "POST");
@@ -289,6 +291,111 @@ test("the desktop page bridges text clipboard shortcuts and exposes touch contro
   await idle();
   assert.equal(status().hidden, false);
   assert.match(status().textContent, /无法粘贴/);
+
+  // A copy the person just made in the box reaches the host with no gesture: the page watches the
+  // sandbox clipboard, and the click in the desktop is what makes it a copy they meant.
+  handlers.get("pointerdown")!({});
+  held = "copied in the box";
+  intervals.forEach(fn => { fn(); });
+  await idle();
+  assert.equal(copied.at(-1), held, "a clipboard change in the sandbox is copied to the host without a gesture");
+  const beforeWatch = copied.length;
+  intervals.forEach(fn => { fn(); });
+  await idle();
+  assert.equal(copied.length, beforeWatch, "an unchanged sandbox clipboard is not copied again");
+});
+
+test("the desktop page exports a copy only after the person touched the desktop, and never the clipboard it opened with", async () => {
+  const handlers = new Map<string, (event: Record<string, unknown>) => void>(), copied: string[] = [], intervals: (() => void)[] = [];
+  let held = "already there", fetches = 0, failFirst = true, focused = true, visible = true, connected = true;
+  class ClipboardItem { constructor(readonly data: Record<string, Promise<Blob>>) {} }
+  const navigator = { clipboard: {
+    async writeText(text: string) { if (!focused) throw new Error("Document is not focused"); copied.push(text); },
+    async readText() { return ""; },
+    write(items: ClipboardItem[]) { return items[0]!.data["text/plain"]!.then(async blob => { copied.push(await blob.text()); }); },
+  } };
+  const body = el("body");
+  const document = {
+    addEventListener: (name: string, handler: (event: Record<string, unknown>) => void) => { handlers.set(name, handler); },
+    body,
+    documentElement: { classList: { contains: (name: string) => name === "noVNC_connected" && connected } },
+    hasFocus: () => focused,
+    get visibilityState() { return visible ? "visible" : "hidden"; },
+    createElement: (tag: string) => Object.assign(el(tag), { style: { cssText: "" }, onclick: () => {} }),
+  };
+  const window = { addEventListener: (name: string, handler: (event: Record<string, unknown>) => void) => { handlers.set(name, handler); }, parent: {} };
+  const context = vm.createContext({
+    window, document, navigator, ClipboardItem, Blob, location: { pathname: "/desktop/b/box/1/vnc.html" },
+    matchMedia: () => ({ matches: false }),
+    setTimeout: (fn: () => void) => fn, clearTimeout() {},
+    setInterval: (fn: () => void) => { intervals.push(fn); return intervals.length; }, clearInterval() {},
+    fetch: async (_path: string, request: { body: string }) => {
+      fetches++;
+      const body = JSON.parse(request.body);
+      if (body.text === undefined) {
+        if (failFirst) { failFirst = false; throw new Error("sandbox is starting"); }
+        return { ok: true, json: () => ({ text: held }) };
+      }
+      held = body.text;
+      return { ok: true, json: () => ({ text: held, pasted: true }) };
+    },
+  });
+  vm.runInContext(/<script>([\s\S]*)<\/script>/.exec(withDesktopClipboard("<html><body></body></html>", "en"))![1]!, context);
+  const idle = () => new Promise(resolve => setImmediate(resolve));
+  const tick = async () => { intervals.forEach(fn => { fn(); }); await idle(); await idle(); };
+  await idle();
+
+  // The opening read failed. The page must remember what it finds next, not export it.
+  await tick();
+  assert.deepEqual(copied, [], "a failed opening read does not export the clipboard the page finds later");
+
+  // A change nobody in the desktop made: an offer to copy, never a write behind the person's back.
+  held = "written by a page in the sandbox";
+  await tick();
+  assert.deepEqual(copied, [], "a change nobody made in the desktop is not written to the host");
+  const bar = body.children[1]!;
+  assert.equal(bar.children.length, 3, "the offer names the text, copies it, and can be dismissed");
+  (bar.children[1] as unknown as { onclick: () => void }).onclick();
+  await idle();
+  assert.deepEqual(copied, [held], "the offer copies when the person clicks it");
+
+  // Dismissing the offer refuses that text for good: it is not written, and it is not offered again.
+  held = "refused by the person";
+  await tick();
+  const second = body.children[1]!;
+  (second.children[2] as unknown as { onclick: () => void }).onclick();
+  handlers.get("pointerdown")!({ target: second });
+  await tick();
+  assert.notEqual(copied.at(-1), "refused by the person", "a dismissed offer is not written to the host");
+  assert.equal(body.children[1]!.hidden, true, "a dismissed offer is not shown again for the same text");
+
+  // A copy the person just made in the desktop is written without a gesture.
+  handlers.get("pointerdown")!({});
+  held = "copied in the box";
+  await tick();
+  assert.equal(copied.at(-1), "copied in the box", "a copy the person just made is written to the host");
+
+  // A page that is not on screen does not poll.
+  visible = false;
+  const before = fetches;
+  held = "while the page was hidden";
+  await tick();
+  assert.equal(fetches, before, "a hidden page does not poll");
+  visible = true;
+
+  // What was pasted into the sandbox is not read back and exported.
+  handlers.get("paste")!({ clipboardData: { getData: () => "pasted into the box" }, preventDefault: () => {} });
+  await idle();
+  handlers.get("pointerdown")!({});
+  held = "pasted into the box";
+  await tick();
+  assert.notEqual(copied.at(-1), "pasted into the box", "a paste is not echoed back as a copy");
+
+  // A stream that has closed stops the polling, so it cannot hold a desktop it no longer shows.
+  connected = false;
+  const closed = fetches;
+  await tick();
+  assert.equal(fetches, closed, "a closed stream does not poll");
 });
 
 test("the panel's Files tab reads the open agent's sandbox and says what it is, empty, or refused (INV-2493)", async () => {

@@ -53,6 +53,11 @@ export const UI_ORG_SKILLS: Record<string, readonly [string, string]> = {
   "ui.next.orgSkills.consentState.waiting": ["等你决定", "waiting for you"],
   "ui.next.orgSkills.consentState.agreed": ["你已同意", "you agreed"],
   "ui.next.orgSkills.consentState.declined": ["你已拒绝", "you declined"],
+  // An answer the previous holder gave before the sandbox was handed over (INV-2755): it stands; whose it is is said.
+  "ui.next.orgSkills.consentStateBefore.agreed": ["{name}在转交前已同意", "{name} agreed before the hand-over"],
+  "ui.next.orgSkills.consentStateBefore.declined": ["{name}在转交前已拒绝", "{name} declined before the hand-over"],
+  "ui.next.orgSkills.consentBefore.agreed": ["这个同意是{name}在{at}给的，在沙盒转交给你之前。它仍然有效，这些命令会继续运行；你不想让它们运行，点“不同意”撤回。", "{name} agreed on {at}, before this sandbox was handed to you. The agreement stands and these lines keep running; to withdraw it, choose Decline."],
+  "ui.next.orgSkills.consentBefore.declined": ["这个拒绝是{name}在{at}做的，在沙盒转交给你之前。你想让它运行，点“同意运行”。", "{name} declined on {at}, before this sandbox was handed to you. To let it run, choose Agree."],
   "ui.next.orgSkills.agree": ["同意运行", "Agree"],
   "ui.next.orgSkills.disagree": ["不同意", "Decline"],
   "ui.next.orgSkills.setup.title": ["它会在每个沙盒里做什么", "What it does in every sandbox"],

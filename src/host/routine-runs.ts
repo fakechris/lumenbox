@@ -40,6 +40,8 @@ export interface RoutineReason {
 /** One line of the ledger. Append-only, like everything else durable here. */
 export interface RunRecord {
   slug: string;
+  /** On disk, the box the routine lives in when it is not the installation's own (routine-ledger.ts, INV-2756); a line without it is the own box's. */
+  box?: string;
   at: string;
   event: "started" | "finished" | "skipped" | "observed" | "held" | "resumed" | "pause-after" | "ended" | "created" | "unchanged" | "tried";
   /** On `observed`: what would have run, in one line (INV-1458). */
