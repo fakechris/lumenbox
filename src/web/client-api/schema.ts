@@ -32,7 +32,7 @@ export { CREDENTIAL_KINDS, DEVICE_SCOPES, SCOPES, SCOPE_NAMES, SERVICE_SCOPES } 
 export type { ClientTokenKind, CredentialKind, Param, Schema, Scope } from "./schema-types.ts";
 
 /** "1.<revision>": raised by every addition (docs/106 §4.1). The surface ratchet refuses an addition that leaves it. */
-export const API_REVISION = 18;
+export const API_REVISION = 19;
 export const API_VERSION = `1.${API_REVISION}`;
 export const API_PREFIX = "/api/v1";
 
@@ -98,8 +98,12 @@ export const SCHEMAS = {
     capabilities: list(text("An `operationId`."), "Every stable operation this server answers."),
     preview: list(text("An `operationId`."), "Operations this server answers that may change in any release (docs/106 §1)."),
   }, ["api", "server", "installation", "capabilities", "preview"]),
-  Installation: object("The kind of installation.", {
+  Installation: object("Which installation this is, and its kind. A client holding several pairings tells them apart by `id`.", {
     mode: known("A personal installation (one Owner, the desktop app) or an organisation's server.", INSTALLATION_MODES),
+    id: text("Stable for the life of the installation, different on another; opaque. Personal: `key_` and the base64url of the first 16 bytes of"
+      + " SHA-256(`lumenbox-installation/1` || the 32-byte relay host public key) — the key the pairing QR code's `hostPub` carried and every"
+      + " `Noise_IK` handshake proves, so it is the same after a restart or a second pairing. Organisation: the server's own id."),
+    name: text("What to call it: the computer's name (an organisation: its public address's host), or one its Owner or an Admin gave it. A label: it may change, nothing keys on it."),
   }, ["mode"]),
   Me: object("The person the credential acts for, and the credential.", {
     id: text("The person's id."),

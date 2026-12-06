@@ -112,6 +112,8 @@ export interface ClientApiDeps {
   /** The roster person with this id, now; undefined once they are gone. */
   person(id: string): ClientPerson | undefined;
   installationMode(): "single-machine" | "organisation";
+  /** Which installation this is (installation-identity.ts), as `meta.installation`'s `id` and `name`; absent, neither is said. */
+  installation?(): { id: string; name: string };
   /** The server's version, as `meta.server`. */
   version: string;
   buildCommit?: string;

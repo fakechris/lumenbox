@@ -4,7 +4,7 @@
  * same bytes. Exported into the contract package by scripts/contract-package.mjs and replayed by
  * its check; noise.test.ts reads the official vectors from here, so they have one home.
  *
- * Four sets:
+ * Five sets:
  * - **cacophony**: the Noise specification's own vectors for the two protocols the relay speaks,
  *   unmodified (their prologue is "John Galt"), from rweather/noise-c's tests/vector/cacophony.txt.
  * - **relay**: the same two protocols with this relay's prologue `lumenbox-relay/1` and the payloads
@@ -19,6 +19,8 @@
  *   IK session, with a 16-byte window so credit runs out: a request and its answer, a stream whose
  *   40 bytes need two `window_update`s, its end, and the host's sleep notice. Every wire record in
  *   the order sent, with what it decrypts to.
+ * - **installation id**: a personal installation's `Meta.installation.id` from the host public key
+ *   (INV-2751), so a phone can check the id against the key it pinned.
  */
 import { createHash } from "node:crypto";
 import {
@@ -32,6 +34,7 @@ import {
   x25519KeypairFromPrivate,
 } from "./noise.ts";
 import { RelayMux } from "./mux.ts";
+import { INSTALLATION_ID_DOMAIN, installationIdOf } from "./pairing.ts";
 import { CHUNK_HEADER_BYTES, MAX_CHUNK_DATA_BYTES, openRecord, RECORD_KIND_BINARY, RECORD_KIND_CONTROL, RECORD_KIND_TEXT, sealRecord, type RecordKind } from "./records.ts";
 
 type Hex = string;
@@ -342,4 +345,23 @@ export async function replayMux(set: { windowBytes: number; records: MuxRecord[]
   if (now.windowBytes !== set.windowBytes) return [`mux: window ${now.windowBytes}, the package says ${set.windowBytes}`];
   if (now.records.length !== set.records.length) return [`mux: ${now.records.length} records sent, the package has ${set.records.length}`];
   return now.records.flatMap((record, i) => (JSON.stringify(record) === JSON.stringify(set.records[i]) ? [] : [`mux: record ${i} (${record.from}, ${record.control ?? "data"}) differs`]));
+}
+
+// --- installation id ----------------------------------------------------------------------------
+
+export interface InstallationIdVector { hostPub: string; installationId: string }
+
+/** A personal installation's `Meta.installation.id` from the host public key a QR code's `hostPub` carries (pairing.ts `installationIdOf`, INV-2751). */
+export function installationIdVectors(): { domain: string; vectors: InstallationIdVector[] } {
+  const keys = [x25519KeypairFromPrivate(hex(KEYS.host)).publicKey, x25519KeypairFromPrivate(hex(KEYS.phone)).publicKey];
+  return { domain: INSTALLATION_ID_DOMAIN, vectors: keys.map(key => ({ hostPub: Buffer.from(key).toString("base64url"), installationId: installationIdOf(key) })) };
+}
+
+export function replayInstallationIds(set: { domain: string; vectors: InstallationIdVector[] }): string[] {
+  const problems = set.domain === INSTALLATION_ID_DOMAIN ? [] : [`installation id: the domain is ${INSTALLATION_ID_DOMAIN}, the package says ${set.domain}`];
+  for (const vector of set.vectors) {
+    const id = installationIdOf(new Uint8Array(Buffer.from(vector.hostPub, "base64url")));
+    if (id !== vector.installationId) problems.push(`installation id: ${vector.hostPub} gives ${id}, the package says ${vector.installationId}`);
+  }
+  return problems;
 }

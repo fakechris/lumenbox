@@ -54,6 +54,8 @@ export function mountClientApi(server: {
   homeOf(personId: string): { id: string } | undefined;
   version: string;
   buildCommit?: string;
+  /** Which installation this is (installation-identity.ts): `meta.installation`'s `id` and `name`. */
+  installation?: { id(): string; name(): string };
   /** The limiter as it is now: it is replaced when the exposure level is read, after this is built. */
   signIns(): SignInGuard;
   attemptFrom(req: IncomingMessage, door: SignInDoor): Attempt;
@@ -300,6 +302,7 @@ export function mountClientApi(server: {
       return person === undefined ? undefined : { id: person.id, name: person.name, role: person.role };
     },
     installationMode: () => server.principals.installation().mode,
+    ...(server.installation !== undefined ? { installation: () => ({ id: server.installation!.id(), name: server.installation!.name() }) } : {}),
     version: server.version, buildCommit: server.buildCommit,
     homeAgentOf: id => server.homeOf(id)?.id,
     signIns: {

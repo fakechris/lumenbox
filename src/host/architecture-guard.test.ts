@@ -412,6 +412,7 @@ const ADMIN_ROUTES: Record<string, AdminRouteRecord> = {
   "POST /api/channels/approve": { acts: ["people.add"] },
   "POST /api/channels/dismiss": { not: "puts a knock away; nobody is let in" },
   "POST /api/installation/merge": { acts: ["installation.merge", "installation.merge-declined"] },
+  "POST /api/installation/name": { acts: ["installation.rename"] },
   // Credentials: their mint's line in tokens.jsonl, first (token-ledger.ts `appendTokenRecord`)
   "POST /api/channels/invite": { ledger: "tokens.jsonl", writer: "web/token-ledger.ts" },
   "POST /api/boxes/connect-codes": { ledger: "tokens.jsonl", writer: "web/token-ledger.ts" },
