@@ -98,7 +98,7 @@ export const UI_NEXT_WORKSPACE: Record<string, readonly [zh: string, en: string]
   "ui.next.apps.policyAllowMembers": ["允许组织成员在本人个人沙盒内添加自定义 MCP", "Allow members to add custom MCP servers in their personal sandbox"],
   "ui.next.apps.policyDisabledNote": ["管理员已关闭普通成员添加自定义 MCP 的权限；如需接入请联系管理员。", "Your Admin has disabled custom MCP additions for members."],
   // ── Password & Secret Vault (Secure Store) + Permissions Ledger (INV-2778) ───────────────────
-  "ui.next.vault.banner": ["加密保险箱：所有密码与 API 密钥仅在宿主机本地加密保存，明文绝不返回浏览器、绝不写入智能体提示词。", "Encrypted vault: passwords and API keys stay encrypted on the host and are never returned to the browser or written into prompts."],
+  "ui.next.vault.banner": ["加密保险箱：所有密码与 API 密钥仅在机器本地加密保存，明文绝不返回浏览器、绝不写入智能体提示词。", "Encrypted vault: passwords and API keys stay encrypted on the machine and are never returned to the browser or written into prompts."],
   "ui.next.vault.addBtn": ["+ 添加凭据", "+ Add credential"],
   "ui.next.vault.manageGrants": ["高级授权管理", "Advanced grants"],
   "ui.next.vault.kind.website": ["网站登录凭据", "Website login"],
@@ -134,7 +134,7 @@ export const UI_NEXT_WORKSPACE: Record<string, readonly [zh: string, en: string]
   "ui.next.perm.defaultDesc": ["选择智能体在执行操作前的默认确认方式，无需理解底层策略术语。", "Choose when agents should ask for your confirmation before acting."],
   "ui.next.perm.recommended": ["推荐", "Recommended"],
   "ui.next.perm.mode.important_only": ["仅在重要或不可逆操作前询问", "Ask before important or irreversible actions"],
-  "ui.next.perm.modeDesc.important_only": ["常规读取与沙盒内安全操作自动放行；对外发送、删除、付款或写宿主机前必须经你确认。", "Routine reads and safe sandbox steps proceed automatically; external sends, deletes, or host writes ask first."],
+  "ui.next.perm.modeDesc.important_only": ["常规读取与沙盒内安全操作自动放行；对外发送、删除、付款或写本机前必须经你确认。", "Routine reads and safe sandbox steps proceed automatically; external sends, deletes, or machine writes ask first."],
   "ui.next.perm.mode.always_ask": ["每步工具执行前都询问", "Ask before every tool action"],
   "ui.next.perm.modeDesc.always_ask": ["每次调用外部工具、命令或浏览器操作前均暂停等待确认，适合高敏感任务。", "Pause and ask before every external tool, command, or browser action — best for sensitive work."],
   "ui.next.perm.modeSaved": ["默认询问策略已更新", "Default approval policy updated"],
