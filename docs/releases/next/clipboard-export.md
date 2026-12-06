@@ -1,3 +1,5 @@
 section: This computer
 
-- 在盒子里显式复制的内容，现在会自己出现在你本机的剪贴板：桌面页盯着沙盒的 CLIPBOARD，一变就写宿主，不用再按 Cmd+C 或点 `← box`。浏览器允许时是无感的；Safari 或页面失焦时会出现一个"复制"按钮，点一下就是那次手势。为了不把每次划词都带出来，沙盒里不再把 PRIMARY 镜像进 CLIPBOARD——只有终端或应用的显式 Copy 才会同步，划词选一行不会再覆盖你本机刚复制的东西。
+- A copy made in the sandbox — the terminal's Copy, Ctrl+Shift+C, an application's menu — now reaches your own clipboard while the desktop page is open. The click or key you made in the desktop is what makes it a copy you meant; a change nobody made there (an agent, a page inside the sandbox) waits behind a line that names its first words and offers Copy, so nothing can be put on your clipboard behind your back.
+- The sandbox no longer mirrors PRIMARY into CLIPBOARD: a selection is not a copy, and reading a line would otherwise overwrite what you had copied. In the sandbox, a copied text can no longer be pasted with the middle button, and Ctrl+V sees only an explicit Copy (a selection still pastes with the middle button, as it always did).
+- Needs the 0.4.23 sandbox image and a rebuild before it takes effect.

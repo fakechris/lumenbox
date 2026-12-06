@@ -70,6 +70,8 @@ export function withDesktopClipboard(html: string, locale: Locale): string {
     copy: tr("page.desktop.clipboard-copy", locale),
     failed: tr("page.desktop.clipboard-failed", locale),
     update: tr("page.desktop.clipboard-update", locale),
+    sandbox: tr("page.desktop.clipboard-sandbox", locale),
+    dismiss: tr("page.desktop.clipboard-dismiss", locale),
   }).replace(/</g, "\\u003c");
   return html.slice(0, at) + `<script>(function(words){
     var path = location.pathname.replace(/(?:\\/vnc\\.html|\\/)$/, "") + "/clipboard";
@@ -131,12 +133,15 @@ export function withDesktopClipboard(html: string, locale: Locale): string {
     function paste(text) {
       if (!text) return;
       ++revision;
+      pasting++;
       request({text:text, paste:true}).then(function (got) {
+        pasting--;
         last = text;
         if (got.pasted !== true) toast(words.update);
-      }, failed);
+      }, function () { pasting--; failed(); });
     }
     window.addEventListener("keydown", function (event) {
+      lastInput = Date.now();
       if (event.altKey || (!event.ctrlKey && !event.metaKey)) return;
       var key = event.key.toLowerCase();
       if (key === "v" || (key === "c" && event.metaKey)) event.stopImmediatePropagation();
@@ -166,16 +171,18 @@ export function withDesktopClipboard(html: string, locale: Locale): string {
       blurClipboard = navigator.clipboard;
       try { if (window.parent !== window) blurClipboard = window.parent.navigator.clipboard; } catch (error) {}
     });
-    var offered, offerBar;
+    var offered, offerBar, offerLabel, lastInput = 0, pasting = 0;
     function offerToCopy(text) {
       offered = text;
       if (!offerBar) {
         offerBar = document.createElement("div");
         offerBar.setAttribute("role", "status");
-        offerBar.style.cssText = "position:fixed;bottom:10px;left:10px;z-index:1000;padding:8px;border-radius:6px;background:#222;color:white;font:14px sans-serif";
+        offerBar.style.cssText = "position:fixed;bottom:10px;left:10px;z-index:1000;max-width:60vw;padding:8px;border-radius:6px;background:#222;color:white;font:14px sans-serif;display:flex;gap:8px;align-items:center";
+        offerLabel = document.createElement("span");
+        offerLabel.style.cssText = "min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap";
         var control = document.createElement("button");
         control.type = "button"; control.textContent = words.copy;
-        control.style.cssText = "margin-left:8px;padding:4px 10px";
+        control.style.cssText = "padding:4px 10px;white-space:nowrap";
         control.onclick = function () {
           var text = offered;
           if (!text || !navigator.clipboard) return;
@@ -183,16 +190,25 @@ export function withDesktopClipboard(html: string, locale: Locale): string {
             last = text; offered = undefined; offerBar.hidden = true;
           }, failed);
         };
-        offerBar.appendChild(control);
+        var dismiss = document.createElement("button");
+        dismiss.type = "button"; dismiss.textContent = "\u00d7"; dismiss.setAttribute("aria-label", words.dismiss);
+        dismiss.style.cssText = "padding:4px 8px";
+        dismiss.onclick = function () { offered = undefined; offerBar.hidden = true; };
+        offerBar.appendChild(offerLabel); offerBar.appendChild(control); offerBar.appendChild(dismiss);
         document.body.appendChild(offerBar);
       }
+      offerLabel.textContent = words.sandbox + ": " + (text.length > 40 ? text.slice(0, 40) + "\u2026" : text);
       offerBar.hidden = false;
     }
-    // What the box copies reaches this machine without a gesture: the page watches the sandbox
-    // clipboard and writes the host one. Where the browser refuses (Safari, an unfocused page),
-    // the button is the one gesture it insists on.
+    // A change the person just made in the desktop — a click or a key within the last few seconds —
+    // is a copy they mean, and reaches this machine without a gesture. Anything else, an agent or a
+    // page inside the sandbox included, waits for the click on that line: otherwise a page could put
+    // a command on the host clipboard while the person believes it is what they copied.
     function toHost(text) {
-      if (!text || text === last || text === offered) return;
+      if (!text) return;
+      if (last === undefined) { last = text; return; } // the opening read reports what is there; it is never exported
+      if (text === last || text === offered || pasting > 0) return;
+      if (Date.now() - lastInput > 5000) { offerToCopy(text); return; }
       if (!navigator.clipboard || !navigator.clipboard.writeText) { offerToCopy(text); return; }
       navigator.clipboard.writeText(text).then(function () {
         last = text; offered = undefined; if (offerBar) offerBar.hidden = true;
@@ -200,10 +216,14 @@ export function withDesktopClipboard(html: string, locale: Locale): string {
     }
     function watchBox() {
       if (document.visibilityState !== "visible") return;
+      // Only while the stream is up: the socket holds the display, and a page that keeps polling
+      // after it closed would keep a desktop it no longer shows from going idle.
+      if (document.documentElement && document.documentElement.classList && !document.documentElement.classList.contains("noVNC_connected")) return;
       request({}).then(function (got) { toHost(got.text); }, function () {});
     }
     setInterval(watchBox, 1500);
     document.addEventListener("visibilitychange", function () { if (document.visibilityState === "visible") watchBox(); }, true);
+    window.addEventListener("pointerdown", function () { lastInput = Date.now(); }, true);
     if (matchMedia("(pointer: coarse)").matches && navigator.clipboard) {
       var panel = document.createElement("div");
       panel.style.cssText = "position:fixed;right:10px;bottom:10px;z-index:1000;display:flex;gap:6px;opacity:.85";
