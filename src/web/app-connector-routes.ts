@@ -258,6 +258,17 @@ export async function appConnectorRoute(deps: AppConnectorRouteDeps, ctx: AppCon
   }
 
   if (ctx.route === "POST /api/apps/mcp/test") {
+    const policy = deps.store.policy();
+    if (!admin) {
+      if (!policy.allowMemberCustomMcp) {
+        ctx.send(403, apiError("apps-member-disabled"));
+        return true;
+      }
+      if (!ctx.personalBoxId) {
+        ctx.send(403, apiError("apps-personal-sandbox-only"));
+        return true;
+      }
+    }
     const body = await ctx.body();
     const parsed = parseWizardInput(body);
     if (!parsed.ok) {

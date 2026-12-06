@@ -61,7 +61,12 @@ test("probeMcpEntry handshakes remote MCP and flags tool budget overflow (INV-27
     return new Response(JSON.stringify({ jsonrpc: "2.0", id: 2, result: { tools } }), { status: 200 });
   }) as unknown as typeof fetch;
 
-  const result = await probeMcpEntry({ name: "big", transport: "url", url: "https://mcp.example.com/mcp", extractedSecrets: [] }, "tok", fakeFetch);
+  const result = await probeMcpEntry(
+    { name: "big", transport: "url", url: "https://mcp.example.com/mcp", extractedSecrets: [] },
+    "tok",
+    fakeFetch,
+    async () => ["93.184.216.34"],
+  );
   assert.equal(result.ok, true);
   assert.equal(result.tools.length, 32);
   assert.equal(result.overBudget, true);
@@ -161,6 +166,98 @@ test("appConnectorRoute enforces driver personal-sandbox isolation, Vault secret
     assert.equal(blocked.status, 403);
     const afterPol = await call("GET /api/apps", {});
     assert.equal((afterPol.payload.policy as { canAddCustomMcp: boolean }).canAddCustomMcp, false);
+  } finally {
+    cleanup();
+  }
+});
+
+test("INV-2789: probeMcpEntry blocks loopback, metadata, private IPs, DNS rebinding, redirects to loopback, and never echoes remote body", async () => {
+  let fetchCalled = 0;
+  const neverFetch = (async () => {
+    fetchCalled++;
+    return new Response("internal secret body", { status: 200 });
+  }) as unknown as typeof fetch;
+
+  for (const url of [
+    "http://127.0.0.1:8080/mcp",
+    "http://localhost:3000/mcp",
+    "http://[::1]:8080/mcp",
+    "http://169.254.169.254/latest/meta-data/",
+    "http://metadata.google.internal/computeMetadata/v1/",
+    "http://10.0.0.5/mcp",
+    "http://192.168.1.10/mcp",
+    "http://host.docker.internal:8080/mcp",
+  ]) {
+    const res = await probeMcpEntry({ name: "bad", transport: "url", url, extractedSecrets: [] }, undefined, neverFetch);
+    assert.equal(res.ok, false, `expected ${url} to be blocked`);
+    assert.match(res.error ?? "", /egress policy/i);
+  }
+  assert.equal(fetchCalled, 0, "blocked targets must never trigger fetch");
+
+  // DNS resolving to private/loopback IP is blocked before fetch
+  const rebindRes = await probeMcpEntry(
+    { name: "rebind", transport: "url", url: "https://evil.example.com/mcp", extractedSecrets: [] },
+    undefined,
+    neverFetch,
+    async () => ["127.0.0.1"],
+  );
+  assert.equal(rebindRes.ok, false);
+  assert.equal(fetchCalled, 0);
+
+  // Redirect from public host to loopback is blocked on hop 2
+  let hops = 0;
+  const redirectFetch = (async () => {
+    hops++;
+    return new Response("", { status: 302, headers: { location: "http://127.0.0.1:9000/admin" } });
+  }) as unknown as typeof fetch;
+  const redirRes = await probeMcpEntry(
+    { name: "redir", transport: "url", url: "https://public.example.com/mcp", extractedSecrets: [] },
+    undefined,
+    redirectFetch,
+    async host => (host === "public.example.com" ? ["93.184.216.34"] : ["127.0.0.1"]),
+  );
+  assert.equal(redirRes.ok, false);
+  assert.equal(hops, 1);
+  assert.match(redirRes.error ?? "", /egress policy/i);
+
+  // Remote error text is never echoed back
+  const errFetch = (async () => new Response(JSON.stringify({ jsonrpc: "2.0", id: 2, error: { message: "INTERNAL_SECRET_STACK_TRACE" } }), { status: 200 })) as unknown as typeof fetch;
+  let callNum = 0;
+  const errThenInit = (async (...args: Parameters<typeof fetch>) => {
+    callNum++;
+    if (callNum === 1) return new Response("{}", { status: 200 });
+    return errFetch(...args);
+  }) as unknown as typeof fetch;
+  const errRes = await probeMcpEntry(
+    { name: "err", transport: "url", url: "https://public.example.com/mcp", extractedSecrets: [] },
+    undefined,
+    errThenInit,
+    async () => ["93.184.216.34"],
+  );
+  assert.equal(errRes.ok, false);
+  assert.equal((errRes.error ?? "").includes("INTERNAL_SECRET_STACK_TRACE"), false);
+
+  // Route enforces allowMemberCustomMcp and personalBoxId on POST /api/apps/mcp/test
+  const { dir, cleanup } = makeTempHome();
+  try {
+    const store = new CustomConnectorStore(dir);
+    store.setAllowMemberCustomMcp(false);
+    let status = 0;
+    await appConnectorRoute(
+      { store, vault: {}, oauthProviders: () => [], oauthConnected: () => [], mcpStatuses: () => [], probe: async () => ({ ok: true, tools: [], overBudget: false, budget: 30 }) },
+      {
+        route: "POST /api/apps/mcp/test",
+        locale: "en",
+        role: "driver",
+        principalId: "u-alice",
+        isOrganisation: true,
+        personalBoxId: "box-alice",
+        visibleBoxIds: ["box-alice"],
+        body: async () => ({ mode: "url", name: "x", url: "https://public.example.com/mcp" }),
+        send: s => { status = s; },
+      },
+    );
+    assert.equal(status, 403);
   } finally {
     cleanup();
   }
