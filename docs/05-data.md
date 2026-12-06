@@ -89,9 +89,14 @@ the side door), and `supervision` (started by the app once the server answers, w
 the home by then). None of these made `~/.agentbox` before the number existed, and none does now.
 
 1. If the migration rewrites stored data (`rewrites: true`), has work in this home (its optional
-   `needed(home)` — absent means it always has), and no copy has been taken in this start, the whole home is copied first with the host's own snapshot (`backup.ts`), named
-   `<time>-before-format-<n>` beside the other backups. That name is not a dated snapshot's, so
-   the nightly prune neither counts nor removes it. A migration that only stamps takes no copy.
+   `needed(home)` — absent means it always has), and no copy has been taken in this start, what it
+   changes is copied first (`src/host/format-backups.ts`, INV-2772), named `<time>-before-format-<n>`
+   beside the other backups. A rewriting migration names the paths it changes (`backs`); the copy
+   holds every path named by a rewriting migration still to run in this start, and if one of them
+   names nothing, the whole home (the host's own snapshot, `backup.ts`). Format 2 names
+   `principals.json` and `activations.jsonl`, format 3 `deliverables`. The copy is bytes: an entry
+   the kept-files store shares by hard link becomes a file of its own, and `deliverables/.blobs` is
+   left out because every entry already carries its bytes. A migration that only stamps takes no copy.
 2. The migration runs. A rewriting migration whose `needed` says this home holds nothing for it
    is a stamp here: it is not run and no copy is taken. `needed` only reads, and reads a missing
    or torn file as nothing to do.
@@ -105,6 +110,24 @@ meet its own half-finished work**, and is never edited or renumbered once a rele
 it: a home that had migration 3 has had it, and the fix for a wrong one is migration 4. One
 process brings a home forward at a time (`FORMAT.lock` names its holder; a lock a crash left is
 taken over, a live holder stops the second start with a message).
+
+**Undoing a migration from its copy.** Each copy holds `format-backup.json`:
+`{ home, format, paths, absent }` — the home it is of, the format the home was at, the paths copied
+(`null`: the whole home) and the named paths the home did not have. With LumenBox stopped: replace
+each of `paths` under the home with the copy's (or, for `null`, the whole home except `FORMAT` and
+`format-migrations.jsonl`), remove each of `absent`, and write `format` into `FORMAT`. The next start
+runs the migration again, with a fresh copy; the ledger keeps both runs.
+
+**How many copies are kept.** Once a start has taken a copy, the copies of this home past the newest
+`AGENTBOX_FORMAT_BACKUP_KEEP` (default 3, at least 1) are removed, and the one the ledger names for
+the most recent migration is kept whatever its name sorts as. Each removal is logged with its path
+and size before it happens. A copy is this home's when its name is `<time>-before-format-<n>` and
+its `format-backup.json` names this home or is missing (a copy taken before there was a marker was
+of this home). Nothing else in the backups directory is touched: `agentbox backup`'s dated snapshots
+(`<time>` alone) keep their own count (`AGENTBOX_BACKUP_KEEP`, `backup.ts`), and what a release,
+a person or another home put there is never removed. A prune that fails is logged and the start
+goes on. `agentbox doctor` reports the directory's total, split by who wrote it, and which copies
+the next upgrade would remove; it removes nothing.
 
 **A home that cannot be written.** When stamping fails because the home is read-only or another
 user's (`EACCES`, `EPERM`, `EROFS`), the format is at or below the current one, and no migration
@@ -141,7 +164,7 @@ reads `activations.jsonl` and, for every activation that stands, made nobody and
 adds the person to `principals.json` exactly as an activation now does — id and identity
 `<door>:<subject>`, the name and role the activation carries, the link stamped with the door's
 incarnation — and appends one `enrolled` line with `migrated: true` (§2.2f). It rewrites the
-roster, so the home is copied first — but only where there is such an activation
+roster, so it and the ledger are copied first — but only where there is such an activation
 (`standingActivationsOwed`). Every personal installation, and an organisation whose activated
 people have all signed in, is stamped: no copy, and a home that cannot be written is read as
 before. It is limited to a door `channels.json` still has at the
@@ -159,7 +182,7 @@ conversations were on disk three times. The migration (`shareKept`, `src/host/ke
 every entry a hard link to `deliverables/.blobs/<sha256>`: the first entry of a digest by linking it
 there (no bytes copied), each later one by reading it, checking it against the digest it is named by,
 and renaming a fresh link over it, so an entry is at every moment the old copy or the link. An entry
-whose bytes no longer match its name is left alone — readers already refuse it. The home is copied
+whose bytes no longer match its name is left alone — readers already refuse it. `deliverables` is copied
 first only where an entry is not yet shared (`keptNeedSharing`); a home with no kept files is stamped.
 A home whose board is elsewhere (`AGENTBOX_TASKS_LOG`) is not reached; its new entries share from
 then on and its old ones stay a copy each.
