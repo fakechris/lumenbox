@@ -2,10 +2,10 @@
  * A routine's run history and the failure pause, from the page (INV-1665).
  *
  * `GET /api/schedules/runs?slug=&boxId=` is read like `/api/schedules`: a run is no more secret than that
- * the routine exists, except that a run by an agent this caller may not read is left out. The reading
- * is routine-runs-read.ts's, which `GET /api/v1/routines/{id}/runs` is built from too (INV-2711). Changing
- * K — how many failures in a row pause a routine — is a driver's call, like pausing one by hand.
- * Resuming goes through `POST /api/schedules/resume`, the "Turn on" button's route, so a routine
+ * the routine exists, except that a run by an agent this caller may not read is left out, and a routine in a box they
+ * may not enter is not there. The reading is routine-runs-read.ts's, which `GET /api/v1/routines/{id}/runs` is built
+ * from too (INV-2711). Changing K — how many failures in a row pause a routine — is a driver's call, like pausing
+ * one by hand. Resuming goes through `POST /api/schedules/resume`, the "Turn on" button's route, so a routine
  * has one way back on whoever stopped it.
  *
  * `POST /api/schedules/check` tries a routine's own check (routine-check.ts, INV-2653): it runs the routine's
@@ -30,7 +30,9 @@ export async function routineRunsRoute(
   if (route === "GET /api/schedules/runs") {
     const limit = Math.max(1, Math.min(100, Number(url.searchParams.get("limit") ?? 20) || 20));
     const boxId = url.searchParams.get("boxId") || undefined; // the row's box: two boxes may each have a routine of the slug (INV-2756)
-    return { status: 200, body: await routineRunsFor(scheduler, url.searchParams.get("slug") ?? "", limit, deps, boxId) };
+    const slug = url.searchParams.get("slug") ?? "", read = await routineRunsFor(scheduler, slug, limit, deps, boxId);
+    // A routine in a box this caller may not enter is not there, as `/api/schedules` does not list it (INV-2787).
+    return read === undefined ? { status: 404, body: apiError("routine-unknown", { slug }) } : { status: 200, body: read };
   }
   if (route === "POST /api/schedules/check") {
     if (deps.refused()) return { status: 0, body: null };
