@@ -57,7 +57,7 @@ export interface HomeMigration {
    * putting them back (with `FORMAT` set to the format before) undoes it. Absent on a rewriting
    * migration, the whole home is copied. A path it creates and the copy lacks is named as absent.
    */
-  backs?: readonly string[];
+  backs?: ReadonlyArray<string>;
   /**
    * Whether this home holds anything the migration would change; absent means it always does.
    * Asked before the copy is taken and on a home that may not be writable, so it is cheap, writes
