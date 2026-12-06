@@ -39,7 +39,7 @@ import type { DeliverWhen } from "./routine-resolve.ts";
 import type { RunResult } from "./run-result.ts";
 /** How one run ended, as its runner tells it: the result, why, a code, its own turns' tokens (INV-2153), and what it reported in one line (INV-2641). */
 type RunEnd = { result: RunResult; reason?: string; code?: string; tokens?: number; said?: string; found?: string };
-import { RunLedger } from "./routine-ledger.ts";
+import { RunLedger, type RoutinePlace } from "./routine-ledger.ts";
 import { NOT_STARTED, RoutineHolds, runsOf, type RoutineHold, type RoutineReason, type RoutineRun, type RunRecord } from "./routine-runs.ts";
 import { upcomingFires } from "./schedule-time.ts";
 import { IDLE_OWNER, idleDays, idleReason, type IdledRoutine, type IdleOwner } from "./routine-idle.ts";
@@ -856,16 +856,13 @@ export class Scheduler {
    * Same bookkeeping as every other run — the pause switch, the "already running" guard, the
    * records the automations page reads — because to a person this is the same object as a timer,
    * differing only in what starts it. It does not wait for the turn: whatever called the URL is a
-   * phone on a train, and it gets its answer in milliseconds either way.
+   * phone on a train, and it gets its answer in milliseconds either way. Its URL is one box's routine of the slug (webhooks.ts
+   * keeps a URL per box and slug, INV-2784): that box's runs; none named and two boxes with one, refused rather than one guessed.
    */
-  async fireWebhook(
-    slug: string,
-    body: string,
-    from?: string,
-    options: { wait?: boolean } = {}
-  ): Promise<{ ok: true; said?: string } | { ok: false; reason: string; recorded?: true }> {
-    const hooked = this.deps.hooked === undefined ? [] : await this.deps.hooked().catch(() => []);
-    const skill = hooked.find(candidate => candidate.slug === slug);
+  async fireWebhook({ slug, boxId }: RoutinePlace, body: string, from?: string, options: { wait?: boolean } = {}): Promise<{ ok: true; said?: string } | { ok: false; reason: string; recorded?: true }> {
+    const hooked = (this.deps.hooked === undefined ? [] : await this.deps.hooked().catch(() => [])).filter(candidate => candidate.slug === slug && (boxId === undefined || this.keyOf(candidate) === this.keyOf({ slug, boxId })));
+    if (hooked.length > 1) return { ok: false, reason: `More than one box has a webhook routine "${slug}"; its URL must name the box.` };
+    const skill = hooked[0];
     if (skill === undefined) return { ok: false, reason: `No webhook routine "${slug}".` };
     if (this.deps.allowed?.(skill) === false) return { ok: false, reason: "This automation entry was disabled by the operator." };
     const agent = this.runnerFor(skill);
@@ -927,6 +924,9 @@ export class Scheduler {
     this.event(called, this.launch(skill, agent, () => this.deps.run(agent, prompt, skill.deliver, skill.slug, skill.allowedTools, skill.deliverWhen, undefined, undefined, skill.urgency), deliver));
     return { ok: true };
   }
+
+  /** By hand, the routine a key names (`keyOf`): what the exception list's Retry holds (INV-2784). */
+  runKey(key: string): ReturnType<Scheduler["runNow"]> { const { slug, boxId } = this.ledger.place(key); return this.runNow(slug, boxId ?? this.deps.homeBox?.()); }
 
   /**
    * By hand, or (`retry`) the host's automatic retry of a run that failed on a passing cause. `boxId` says which box's

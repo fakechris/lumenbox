@@ -702,7 +702,7 @@ test("webhooks and manual schedules keep the same default and writer identity ga
   for (const skill of skills) {
     assert.equal((await scheduler.runNow(skill.slug)).ok, skill.runAs !== "Quinn");
     await new Promise(resolve => setImmediate(resolve));
-    const fired = await scheduler.fireWebhook(skill.slug, "payload");
+    const fired = await scheduler.fireWebhook({ slug: skill.slug }, "payload");
     assert.equal(fired.ok, skill.runAs !== "Quinn");
     if (!fired.ok) assert.match(fired.reason, /No agent to run/);
     await new Promise(resolve => setImmediate(resolve));
@@ -716,7 +716,7 @@ test("webhooks and manual schedules keep the same default and writer identity ga
   });
   assert.equal((await authored.runNow("routine-2")).ok, true);
   await new Promise(resolve => setImmediate(resolve));
-  assert.equal((await authored.fireWebhook("routine-2", "payload")).ok, true);
+  assert.equal((await authored.fireWebhook({ slug: "routine-2" }, "payload")).ok, true);
   await new Promise(resolve => setImmediate(resolve));
   assert.deepEqual(runs.slice(-2), ["quinn", "quinn"]);
 });
@@ -980,7 +980,7 @@ test("a waiting webhook whose turn never started is told it did not run, and thr
       finished: skill => { ended.push(skill.slug); },
     });
     for (let call = 0; call < 3; call++) {
-      const fired = await scheduler.fireWebhook(hook.slug, "payload", undefined, { wait: true });
+      const fired = await scheduler.fireWebhook({ slug: hook.slug }, "payload", undefined, { wait: true });
       assert.equal(fired.ok, false, "never {ok:true} with empty text");
       assert.match(!fired.ok ? fired.reason : "", /Intake did not run: its agent is busy with an earlier request; send it again later/);
       assert.doesNotMatch(!fired.ok ? fired.reason : "", /secret plan/, "the caller holds the routine's secret, not the chat: no wait reason");
@@ -990,7 +990,7 @@ test("a waiting webhook whose turn never started is told it did not run, and thr
     assert.equal(scheduler.holds.holdOf(hook.slug), undefined, "not the routine's failure: no pause");
     assert.deepEqual(ended, [], "and no issue with a Retry");
     started = true;
-    assert.deepEqual(await scheduler.fireWebhook(hook.slug, "payload", undefined, { wait: true }), { ok: true, said: "Filed." });
+    assert.deepEqual(await scheduler.fireWebhook({ slug: hook.slug }, "payload", undefined, { wait: true }), { ok: true, said: "Filed." });
     assert.equal(scheduler.runs(hook.slug)[0]?.outcome, "done");
     assert.equal(scheduler.runs(hook.slug)[0]?.tokens, 100, "a run that started is billed its own turn's tokens");
   } finally {
@@ -1169,11 +1169,11 @@ test("an urgent call to a routine that is still running takes its place instead 
     scheduler.intake = (event, work) => { events.push({ source: event.source, slug: event.skill.slug, subject: event.subject, ...(event.refused !== undefined ? { refused: event.refused.text } : {}), work: work !== undefined }); };
     scheduler.makeWay = (_agent, slug) => { stops.get(slug)?.(); };
 
-    assert.deepEqual(await scheduler.fireWebhook("intake", "first"), { ok: true });
-    const second = await scheduler.fireWebhook("intake", "second");
+    assert.deepEqual(await scheduler.fireWebhook({ slug: "intake" }, "first"), { ok: true });
+    const second = await scheduler.fireWebhook({ slug: "intake" }, "second");
     assert.match(!second.ok ? second.reason : "", /Intake is already running/, "an ordinary routine does not make way for itself");
 
-    for (let call = 0; call < 4; call++) assert.deepEqual(await scheduler.fireWebhook("disk-alert", `db-1 at 9${call}%`), { ok: true }, "each alert is taken");
+    for (let call = 0; call < 4; call++) assert.deepEqual(await scheduler.fireWebhook({ slug: "disk-alert" }, `db-1 at 9${call}%`), { ok: true }, "each alert is taken");
     assert.equal(runs, 5, "one run of the ordinary routine, and one for every alert");
     const made = scheduler.runs("disk-alert").filter(run => run.outcome !== "running");
     assert.deepEqual(made.map(run => run.code), [SUPERSEDED, SUPERSEDED, SUPERSEDED], "the three runs that made way say so");

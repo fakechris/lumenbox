@@ -246,7 +246,7 @@ for (const state of [
       for (let n = 0; n < PUSHES_PER_DAY; n++) world.pushBudget.admit({ agentId: "nova", chatKey: GROUP, text: "report" });
 
       const answers = [];
-      for (const body of ["db-1 disk at 97%", "db-1 disk at 98%", "db-1 disk at 99%"]) answers.push(await scheduler.fireWebhook("disk-alert", body, "monitor"));
+      for (const body of ["db-1 disk at 97%", "db-1 disk at 98%", "db-1 disk at 99%"]) answers.push(await scheduler.fireWebhook({ slug: "disk-alert" }, body, "monitor"));
       await tick();
 
       // The record: every call, refused, with the cause as a word and as a sentence.
@@ -282,12 +282,12 @@ for (const state of [
       assert.equal(world.said.length, 1);
 
       // The next call runs, and that run is told — once — how many it missed and why.
-      assert.deepEqual(await scheduler.fireWebhook("disk-alert", "db-1 disk at 61%", "monitor"), { ok: true });
+      assert.deepEqual(await scheduler.fireWebhook({ slug: "disk-alert" }, "db-1 disk at 61%", "monitor"), { ok: true });
       await tick();
       assert.match(world.prompts[0]!, /\[host\] While this routine could not run, 3 urgent events for it arrived, the first at /);
       assert.match(world.prompts[0]!, state.agent);
       assert.doesNotMatch(world.prompts[0]!, /db-1 disk at 9[789]%/, "what the missed calls said is not repeated in the host's voice");
-      assert.deepEqual(await scheduler.fireWebhook("disk-alert", "db-1 disk at 60%", "monitor"), { ok: true });
+      assert.deepEqual(await scheduler.fireWebhook({ slug: "disk-alert" }, "db-1 disk at 60%", "monitor"), { ok: true });
       await tick();
       assert.doesNotMatch(world.prompts[1]!, /While this routine could not run/);
     } finally { rmSync(dir, { recursive: true, force: true }); }
@@ -299,7 +299,7 @@ test("a call that finds a credential missing holds the routine: that call and th
   try {
     const missing = { code: "credential_missing", text: "the secret PAGER_TOKEN is not in the vault" };
     const world = routinesOver(dir, { hooked: [diskAlert(), { slug: "intake", name: "Intake", path: "/p", paused: true }] }, { precheck: () => missing });
-    const first = await world.scheduler.fireWebhook("disk-alert", "db-1 disk at 97%"), second = await world.scheduler.fireWebhook("disk-alert", "db-1 disk at 98%");
+    const first = await world.scheduler.fireWebhook({ slug: "disk-alert" }, "db-1 disk at 97%"), second = await world.scheduler.fireWebhook({ slug: "disk-alert" }, "db-1 disk at 98%");
     await tick();
     assert.match(!first.ok ? first.reason : "", /Disk alert is paused \(the secret PAGER_TOKEN is not in the vault\); resume it first\. This call was recorded/);
     assert.deepEqual([second.ok, "recorded" in second && second.recorded], [false, true]);
@@ -307,7 +307,7 @@ test("a call that finds a credential missing holds the routine: that call and th
     assert.equal(world.said.length, 1, "the call that caused the hold and the one that found it standing are one cause");
     assert.match(world.said[0]!.text, /the secret PAGER_TOKEN is not in the vault\. Fix the cause, then turn the routine on again in Automations\./i);
 
-    const quiet = await world.scheduler.fireWebhook("intake", "a form was filed");
+    const quiet = await world.scheduler.fireWebhook({ slug: "intake" }, "a form was filed");
     await tick();
     assert.deepEqual([quiet.ok, "recorded" in quiet && quiet.recorded], [false, true]);
     assert.deepEqual(world.intake.list().at(-1)!.steps.map(step => [step.how, step.detail]), [["refused", "the routine is turned off"]]);

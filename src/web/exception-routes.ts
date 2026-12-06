@@ -63,7 +63,7 @@ export function exceptionRetryDeps(input: {
   watch: (job: Omit<WatchedJob, "startedAt">) => void;
   by: () => string;
   redeliver: (chatKey: string) => Promise<{ tried: number; sent: number }>;
-  runRoutine: (slug: string) => Promise<{ ok: true } | { ok: false; reason: string }>;
+  runRoutine: (key: string) => Promise<{ ok: true } | { ok: false; reason: string }>;
   reconnectBox: () => Promise<{ connected: boolean; detail: string }>;
   notReady?: (taskId: string) => string | undefined;
 }): RetryDeps {

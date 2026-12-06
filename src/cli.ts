@@ -1312,7 +1312,7 @@ Box:
 Agents:
   agents                    List agents
   agent new <name> [desc]   Create an agent
-  routines runs <slug>      A routine's last 20 runs, and whether the host paused it
+  routines runs <slug> [--box B]  A routine's last 20 runs, and whether the host paused it
   events [--agent A] [--source S] [--open|--closed]  What happened and how each was handled
 
 Templates (through the running web server; docs/29):
