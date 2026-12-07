@@ -1168,7 +1168,9 @@ export class Orchestrator {
     const token = tokenOf(entry);
     if (token === undefined) {
       const detail = `${entry.name}: no token readable at ${entry.endpoint.tokenFile}`;
-      this.boxConnectionErrors.set(entry.id, "Box credentials are unavailable."); console.error(`[box] ${detail}`);
+      const message = "Box credentials are unavailable.";
+      if (this.boxConnectionErrors.get(entry.id) !== message) console.error(`[box] ${detail}`);
+      this.boxConnectionErrors.set(entry.id, message);
       return { connected: false, detail };
     }
     const provisioner = new AttachedBoxProvisioner({ baseUrl: entry.endpoint.baseUrl, token });
@@ -1188,8 +1190,11 @@ export class Orchestrator {
       this.boxClients.delete(entry.id);
       this.attachedHealthy.delete(entry.id);
       if (provisioner.observedIdentity !== undefined) this.boxIdentityObservations.set(entry.id, provisioner.observedIdentity);
-      const detail = `${entry.name}: ${error instanceof Error ? error.message : String(error)}`;
-      this.boxConnectionErrors.set(entry.id, error instanceof Error ? error.message : String(error)); console.error(`[box] ${detail}`);
+      const message = error instanceof Error ? error.message : String(error);
+      const detail = `${entry.name}: ${message}`;
+      // The watch dials again every tick. The same reason is one line, not one every 30 seconds (INV-2826).
+      if (this.boxConnectionErrors.get(entry.id) !== message) console.error(`[box] ${detail}`);
+      this.boxConnectionErrors.set(entry.id, message);
       return { connected: false, detail };
     }
   }
@@ -1268,7 +1273,8 @@ export class Orchestrator {
           this.boxClients.delete(entry.id);
           this.boxIdentityObservations.delete(entry.id);
           this.forgetDesktopsOf(entry.id);
-          const detail = error instanceof Error ? error.message : String(error); this.boxConnectionErrors.set(entry.id, detail);
+          const detail = error instanceof Error ? error.message : String(error);
+          // The reconnect below records the error and logs it. Setting it here would hide that first line.
           if (this.attachedHealthy.delete(entry.id)) transitions.push({ name: entry.name, connected: false, detail });
         }
       }

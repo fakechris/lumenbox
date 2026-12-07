@@ -118,7 +118,7 @@ function backgroundRow(entry, conversation) {
   return box;
 }
 
-/** How a turn ended when the agent did not end it: stopped by the person, or out of its allowance. The host's own words are behind the line. */
+/** How a turn ended when the agent did not end it. The sentence is the host's; the stored English stays behind the line. */
 function statusRow(entry) {
   // Stopped (INV-2421) is a settled line like a consent's: what happened · who · when. The text is the host's note to the agent.
   if (entry.what === "stopped") {
@@ -126,6 +126,24 @@ function statusRow(entry) {
     line.appendChild(el("span", "mark-off", "■")); line.appendChild(el("span", "what", t("ui.next.chat.ended.stopped")));
     line.appendChild(el("span", "why", t("ui.next.consent.you") + (entry.at ? " · " + agoText(entry.at) : "")));
     return line;
+  }
+  // A failed turn (INV-2824) is the same kind of line, not a fold that hides the sentence and not something the agent said.
+  if (entry.what === "connection" || entry.what === "failed") {
+    var fail = el("div", "status-fail");
+    var said = el("div", "receipt");
+    said.appendChild(el("span", "mark-off", entry.what === "connection" ? "⊘" : "!"));
+    said.appendChild(el("span", "what-said", t(entry.what === "connection" ? "ui.next.chat.ended.connection" : "ui.next.chat.ended.failed")));
+    if (entry.at) said.appendChild(el("span", "why", agoText(entry.at)));
+    fail.appendChild(said);
+    var nl = String.fromCharCode(10);
+    var raw = String(entry.text || "").split(nl).slice(1).join(nl).trim();
+    if (raw) {
+      var detail = el("details", "fold");
+      detail.appendChild(el("summary", "", t("ui.next.chat.ended.detail")));
+      detail.appendChild(el("pre", "card-code", raw));
+      fail.appendChild(detail);
+    }
+    return fail;
   }
   var box = el("details", "fold");
   box.appendChild(el("summary", "", t("ui.next.chat.ended." + entry.what)));

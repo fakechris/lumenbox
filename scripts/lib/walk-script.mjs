@@ -24,6 +24,7 @@ export const WORDS = {
     later: "催一下合同盖章", two: "建两个", local: "在本机的文件夹里跑一下 npm test", attach: "看看这个文件", sendCopy: "把草稿作为文件发给我",
     workerStart: "启动并行子任务检查文件", workerFollowup: "补充一条无关说明", workerPair: "把这个文件分给两个后台子任务核对",
     setup: "把 aimdr 配好", setupAgain: "把 aimdr 配好，再试一次", slowRead: "用一句话说说进度",
+    modelConnect: "再发一次，看看模型连不连得上",
     multiStep: "按最新方法论正常重做一次",
   },
   en: {
@@ -42,6 +43,7 @@ export const WORDS = {
     later: "Chase the contract stamp", two: "Create two", local: "Run npm test in my folder on this computer", attach: "Have a look at this file", sendCopy: "Send me the draft as a file",
     workerStart: "Start a background worker to check the file", workerFollowup: "One unrelated follow-up", workerPair: "Split checking this file between two background runs",
     setup: "Set up aimdr", setupAgain: "Set up aimdr again", slowRead: "Give me the progress in one line",
+    modelConnect: "Send this again and see if the model connects",
     multiStep: "Redo the analysis normally from scratch",
   },
 };

@@ -63,8 +63,7 @@ import {
   type RoundRecord,
 } from "./progress.ts";
 import {
-  decideRetry, classifyFailure,
-
+  decideRetry, classifyFailure, turnFailedNote,
 } from "./transient.ts"; import { keyOf as fallbackKey, nextFallback, switchLine, type Runtime as FallbackRuntime } from "./provider-fallback.ts";
 import { cacheMetering, cacheReadShare, type UsageKind, type UsageLog, type UsageRecord } from "./usage.ts"; import type { SpendLimits, SpendVerdict } from "./spend-limits.ts";
 import { chooseRelevant, memoryProjectionManifest, SHARED_CHAR_BUDGET, type MemoryRecall } from "./memory.ts"; import { recallable } from "./memory-scope.ts"; import type { OrgKnowledge } from "./org-knowledge.ts"; import type { MemoryConflicts } from "./memory-conflicts.ts";
@@ -2275,18 +2274,18 @@ ${outcome.text}`;
     } // INV-1379
     finish(stoppedBy === undefined ? "done" : "incomplete", stoppedBy);
   } catch (error) {
-    // Said where the person pressed it, as the refused model call says it: the page draws "Stopped · you · when".
-    if (error instanceof TurnAborted && personStopped) {
-      stoppedBy = "person";
-      const at = new Date().toISOString();
-      registry.appendTranscript(agent.id, { role: "assistant", text: STOPPED_REASON, at, turnId, executionId, attempt, textThrough } satisfies TranscriptEntry, conversation);
+    const at = new Date().toISOString();
+    const person = error instanceof TurnAborted && personStopped;
+    const category = error instanceof TurnAborted ? undefined : noteFailureClass(error);
+    if (person) stoppedBy = "person";
+    // A retry that then succeeds never arrives here. Stop stays the stop line; a thrown turn is a host note.
+    if (person || category !== undefined) {
+      registry.appendTranscript(agent.id, {
+        role: "assistant", text: person ? STOPPED_REASON : turnFailedNote(error, category),
+        ...(person ? {} : { host: true as const }), at, turnId, executionId, attempt, textThrough,
+      } satisfies TranscriptEntry, conversation);
     }
-    // An end either way. A turn that failed or was aborted is over, and leaving it open would have
-    // the next startup try to resume something that already reported itself.
-    finish(
-      error instanceof TurnAborted ? "aborted" : "failed",
-      error instanceof TurnAborted ? (personStopped ? "person" : undefined) : noteFailureClass(error)
-    );
+    finish(error instanceof TurnAborted ? "aborted" : "failed", person ? "person" : category);
     throw error;
   } finally {
     if (goal !== undefined) {

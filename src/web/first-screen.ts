@@ -16,7 +16,7 @@
  */
 
 /** A sandbox as `/api/boxes` lists it. */
-interface SandboxRow { id: string; name: string; kind?: string; connected?: boolean; personal?: boolean; yours?: boolean; members?: string | readonly string[] }
+interface SandboxRow { id: string; name: string; kind?: string; connected?: boolean; personal?: boolean; yours?: boolean; members?: string | readonly string[]; detail?: string }
 
 /** What the page knows besides the list: whose installation, whose box is starting, why it did not. */
 interface SandboxFacts {
@@ -37,6 +37,18 @@ interface SandboxFacts {
 type SandboxAct = "start" | "retry" | "docker" | "settings";
 
 interface Sandbox { id: string; name: string; yours: boolean; state: string; reason?: string; detail?: string; act?: SandboxAct }
+
+/**
+ * An attached computer that is down because it cannot be reached, rather than because it was
+ * stopped or the protocol does not match. Empty, a protocol mismatch, and a missing credential
+ * are not this: those already have their own words.
+ */
+function networkFailure(detail: string | undefined): boolean {
+  const text = String(detail ?? "");
+  if (text.trim() === "") return false;
+  if (/newer than this host|older than this host|protocol mismatch|not an attached box|revoked|credentials are unavailable|no token/i.test(text)) return false;
+  return /health failed|operation was aborted|fetch failed|socket hang up|connection refused|ECONN|ENETUNREACH|EHOSTUNREACH|EAI_AGAIN|ENOTFOUND|timed ?out|\btimeout\b|unreachable/i.test(text);
+}
 
 /** A failure as the cluster or the box daemon said it, in words a member can read: the detail stays on Settings → Computers. */
 function sandboxReasonOf(raw: string | undefined): string {
@@ -62,6 +74,7 @@ function sandboxesOf(list: readonly SandboxRow[], facts: SandboxFacts): Sandbox[
     // A person's own sandbox on the organisation's machines that does not answer: its owner tries the connection again from
     // here; an Admin looking at somebody else's has it on Settings → Computers, where its detail is.
     if (box.personal) return { ...one, state: "failed", reason: "noAnswer", ...(yours ? { act: "retry" as const } : facts.admin ? { act: "settings" as const } : {}) };
+    if (networkFailure(box.detail)) return { ...one, state: "failed", reason: "network" };
     return { ...one, state: "stopped" };
   });
   const auto = facts.auto;
@@ -144,8 +157,8 @@ function gettingStartedOf(person: PersonState): Step[] {
   return steps;
 }
 
-export const firstScreen = { sandboxReasonOf, sandboxesOf, sandboxActOf, gettingStartedOf };
+export const firstScreen = { networkFailure, sandboxReasonOf, sandboxesOf, sandboxActOf, gettingStartedOf };
 export type { Destination, PersonState, Sandbox, SandboxFacts, SandboxRow, Step };
 
 /** The same functions, as page source. The constant goes with them: a function's source does not carry what it closes over. */
-export const FIRST_SCREEN_LOGIC_JS = [`var DOCKER_DESKTOP = ${JSON.stringify(DOCKER_DESKTOP)};`, ...[sandboxReasonOf, sandboxesOf, sandboxActOf, gettingStartedOf].map(fn => fn.toString())].join("\n");
+export const FIRST_SCREEN_LOGIC_JS = [`var DOCKER_DESKTOP = ${JSON.stringify(DOCKER_DESKTOP)};`, ...[networkFailure, sandboxReasonOf, sandboxesOf, sandboxActOf, gettingStartedOf].map(fn => fn.toString())].join("\n");

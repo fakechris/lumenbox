@@ -18,9 +18,49 @@ import {
   FirstTokenStallError,
   isFirstTokenStall,
   MAX_RETRY_AFTER_MS,
+  modelConnectionFailed,
+  policyFor,
   serverRetryAfterMs,
+  MODEL_CONNECTION_NOTE,
   TRANSIENT_POLICY,
+  TURN_FAILED_LEAD,
+  turnFailedNote,
 } from "./transient.ts";
+
+test("a model request timeout is transient, and a rejected request that mentions one stays rejected", () => {
+  const timedOut = Object.assign(new Error("Request timed out."), { name: "APIConnectionTimeoutError" });
+  assert.equal(classifyFailure(timedOut), "transient");
+  assert.equal(classifyFailure(new Error("timeout")), "transient");
+  assert.equal(classifyFailure(new Error("The upstream request timed out.")), "transient");
+  assert.equal(policyFor("transient"), TRANSIENT_POLICY);
+  assert.equal(TRANSIENT_POLICY.maxAttempts, 4);
+  assert.equal(decideRetry({ error: timedOut, attempt: 1, aborted: false, outputProduced: false }).retry, true);
+  assert.equal(decideRetry({ error: timedOut, attempt: 3, aborted: false, outputProduced: false }).retry, true);
+  assert.equal(decideRetry({ error: timedOut, attempt: TRANSIENT_POLICY.maxAttempts, aborted: false, outputProduced: false }).retry, false);
+
+  // Permanent still wins: the words "timed out" must not retry a rejected credential.
+  assert.equal(classifyFailure(new Error("Request timed out. invalid api key")), "permanent");
+  assert.equal(classifyFailure(Object.assign(new Error("Request timed out."), { status: 401 })), "permanent");
+  assert.equal(classifyFailure(new Error("rate limit exceeded after timeout")), "capacity");
+
+  assert.equal(modelConnectionFailed(timedOut), true);
+  assert.equal(modelConnectionFailed(new Error("timeout")), true);
+  assert.equal(modelConnectionFailed(new FirstTokenStallError(120_000)), true);
+  assert.equal(modelConnectionFailed(Object.assign(new Error("read ECONNRESET"), { code: "ECONNRESET" })), true);
+  assert.equal(modelConnectionFailed(new Error("fetch failed", { cause: new Error("socket hang up") })), true);
+  // A bare server error is retried, and it is not told as a connection failure.
+  assert.equal(modelConnectionFailed(Object.assign(new Error("x"), { status: 500 })), false);
+  assert.equal(modelConnectionFailed(new Error("Request timed out. invalid api key")), false);
+
+  const wrapped = new Error("The cumulative model recovery allowance is exhausted; progress is partial.", { cause: timedOut });
+  const note = turnFailedNote(wrapped, "timeout");
+  assert.match(note, new RegExp(`^${TURN_FAILED_LEAD} ${MODEL_CONNECTION_NOTE}`));
+  assert.match(note, /Request timed out\./);
+  const other = turnFailedNote(Object.assign(new Error("x"), { status: 500 }), "unknown");
+  assert.equal(other.startsWith(`${TURN_FAILED_LEAD}\n`), true);
+  assert.doesNotMatch(other, /unknown/);
+  assert.match(turnFailedNote(new Error("nope"), "tool_error"), /^This turn did not finish \(tool_error\)\.\nnope$/);
+});
 
 test("a dropped connection is transient however deeply it is wrapped", () => {
   assert.equal(classifyFailure(Object.assign(new Error("boom"), { code: "ECONNRESET" })), "transient");

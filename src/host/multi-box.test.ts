@@ -192,12 +192,24 @@ test("two boxes: files, skills, desktops and memory follow the agent's box; a sc
     assert.equal(orchestrator.boxClient(vera.id) !== undefined, true);
 
     // The watchdog: a box that stops answering is dropped and announced once, dialled again
-    // each tick, and announced once more when it is back.
+    // each tick, and announced once more when it is back. The dial itself is logged once per reason.
     grokHealthy = false;
-    const down = await orchestrator.checkAttachedBoxes();
-    assert.deepEqual(down.map(change => [change.name, change.connected]), [["grok", false]]);
-    assert.equal(orchestrator.boxClient(vera.id), undefined, "its agents have no box while it is down");
-    assert.deepEqual(await orchestrator.checkAttachedBoxes(), [], "still down: nothing new to say");
+    const boxLines: string[] = [];
+    const logError = console.error;
+    console.error = (...args: unknown[]) => {
+      const line = args.map(part => String(part)).join(" ");
+      if (line.startsWith("[box] grok:")) boxLines.push(line);
+      logError.apply(console, args);
+    };
+    try {
+      const down = await orchestrator.checkAttachedBoxes();
+      assert.deepEqual(down.map(change => [change.name, change.connected]), [["grok", false]]);
+      assert.equal(orchestrator.boxClient(vera.id), undefined, "its agents have no box while it is down");
+      assert.deepEqual(await orchestrator.checkAttachedBoxes(), [], "still down: nothing new to say");
+      assert.equal(boxLines.length, 1, `the same failure is not logged every tick:\n${boxLines.join("\n")}`);
+    } finally {
+      console.error = logError;
+    }
     grokHealthy = true;
     const back = await orchestrator.checkAttachedBoxes();
     assert.deepEqual(back.map(change => [change.name, change.connected]), [["grok", true]]);

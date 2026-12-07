@@ -1,3 +1,8 @@
+import { TURN_FAILED_LEAD } from "./transient.ts";
+
+/** A failed-turn note is the host's, even if the record forgot `host`. It is not delivered as the agent's reply. */
+const isDeliveredReply = (entry: { host?: true; text?: string }): boolean => entry.host !== true && !entry.text?.startsWith(TURN_FAILED_LEAD);
+
 /** Select a reply by causal identity, never by when a queued request arrived. */
 export function replyForMessage(entries: readonly unknown[], messageId: string, saidIn?: (turnId: string) => readonly { kind: string; text: string }[]): string {
   const records = entries as readonly { role?: string; kind?: string; text?: string; turnId?: string; causedBy?: readonly string[]; host?: true }[];
@@ -6,7 +11,7 @@ export function replyForMessage(entries: readonly unknown[], messageId: string, 
   const said = saidIn === undefined ? [] : [...turns].flatMap(turn => turn === undefined ? [] : saidIn(turn).filter(row => row.kind === "reply").map(row => row.text));
   if (said.length > 0) return said.join("\n\n");
   // A host-authored line (the empty-output note, INV-775) is for the record, not a reply.
-  return records.filter(entry => entry.role === "assistant" && entry.kind === undefined && entry.host !== true && entry.turnId !== undefined && turns.has(entry.turnId) && entry.text)
+  return records.filter(entry => entry.role === "assistant" && entry.kind === undefined && isDeliveredReply(entry) && entry.turnId !== undefined && turns.has(entry.turnId) && entry.text)
     .map(entry => entry.text!).join("\n\n");
 }
 
@@ -30,7 +35,7 @@ export function silenceForMessage(entries: readonly unknown[], messageId: string
 export function replyAfter(entries: readonly unknown[], from: number): string {
   return (entries as readonly { role?: string; text?: string; kind?: string; host?: true }[])
     .slice(from)
-    .filter(entry => entry.role === "assistant" && entry.kind === undefined && entry.host !== true && entry.text)
+    .filter(entry => entry.role === "assistant" && entry.kind === undefined && isDeliveredReply(entry) && entry.text)
     .map(entry => entry.text as string)
     .join("\n\n");
 }

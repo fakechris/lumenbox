@@ -256,6 +256,25 @@ test("what no request opened folds to one line; a request, and the job it starte
   assert.equal(spanOf(display, folded.first, folded.last).entries.length, folded.last - folded.first + 1, "and the line opens to exactly what it stands for");
 });
 
+test("a turn that did not finish is a host status, once per kind, and not an assistant bubble", async () => {
+  const { asRequests } = await import("./request-thread.ts");
+  const connection = "This turn did not finish. The model connection failed and no reply was written. Send the same message again in a moment.\nRequest timed out.";
+  const failed = "This turn did not finish (tool_error).\ncommand failed";
+  const display = toDisplayEntries([
+    { role: "user", fromPerson: true, text: "box在啊", at: "t" },
+    { role: "assistant", host: true, text: connection, at: "t" },
+    { role: "assistant", host: true, text: connection, at: "t" },
+    { role: "assistant", host: true, text: failed, at: "t" },
+    { role: "assistant", text: "A person stopped this turn. The model connection failed and no reply was written.", at: "t" },
+  ], []);
+  assert.deepEqual(display.map(entry => entry.kind === "status" ? `status:${entry.what}` : entry.kind === "text" ? entry.role : entry.kind), [
+    "user", "status:connection", "status:connection", "status:failed", "status:stopped",
+  ]);
+  assert.deepEqual(asRequests(display).map(entry => entry.kind === "status" ? `status:${entry.what}` : "user"), [
+    "user", "status:connection", "status:failed", "status:stopped",
+  ], "the same host note twice is one line; a different ending is its own");
+});
+
 test("entries with nothing to show are dropped", () => {
   const display = toDisplayEntries(
     [{ role: "assistant", text: "   ", at: "t" }, { role: "assistant", kind: "blocks", blocks: [] }],
