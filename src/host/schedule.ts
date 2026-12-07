@@ -32,7 +32,8 @@
  * and is why it is acceptable.
  */
 
-import { describeSchedule, isDue, nextFire, type Schedule } from "./schedule-time.ts";
+import { describeSchedule, nextFire, type Schedule } from "./schedule-time.ts";
+import { RoutineOnce } from "./routine-once.ts";
 import { envNumber } from "../config.ts";
 import { webhookPrompt } from "./webhooks.ts";
 import type { DeliverWhen } from "./routine-resolve.ts";
@@ -207,6 +208,8 @@ export class Scheduler {
   readonly stalls = new RoutineStalls();
   /** Each routine's timed runs and whether its end was said, folded from the ledger like the stalls (routine-end.ts, INV-2654). */
   readonly ends = new RoutineEnds();
+  /** Whether each one-time routine has had its run, folded from the ledger like the stalls (routine-once.ts, INV-2832). */
+  private readonly oneTime = new RoutineOnce();
   /** Each routine's own check — what it owes, its failures, whether it was tried — folded from the ledger like the stalls (routine-check.ts, INV-2653). */
   readonly checks = new RoutineChecks(() => ({ run: this.deps.check, due: this.deps.due, runner: skill => this.runnerDecision(skill), pauseAfter: this.holds.pauseAfter, log: this.log,
     key: skill => this.key(skill), record: (key, event, extra) => this.record(key, event, extra), skip: (skill, reason, agent) => this.skip(skill, reason, agent), hold: (skill, reason) => void this.hold(skill, reason) }));
@@ -276,7 +279,7 @@ export class Scheduler {
 
   private remember(record: RunRecord): void {
     this.stalls.note(record);
-    this.ends.note(record); this.checks.note(record);
+    this.ends.note(record); this.checks.note(record); this.oneTime.note(record);
     this.records.push(record);
     if (this.records.length > 20_000) this.records.splice(0, this.records.length - 10_000);
   }
@@ -636,7 +639,7 @@ export class Scheduler {
       // log with the fact every thirty seconds.
       if (skill.paused === true || skill.mode === "off") this.stalled(skill, undefined, "off");
       if (this.deps.allowed?.(skill) === false || skill.paused === true || skill.mode === "off" || this.holds.holdOf(key) !== undefined || this.over(skill)) continue;
-      if (!isDue(skill.schedule, this.now(), this.lastRun.get(key), skill.timezone)) continue;
+      if (!this.oneTime.due(key, skill.schedule, this.now(), this.lastRun.get(key), skill.timezone)) continue;
 
       if (this.running.has(key)) {
         // Said, not silent. An hourly job taking seventy minutes meets its own next fire, and piling
@@ -753,6 +756,7 @@ export class Scheduler {
     }[]
   > {
     const skills = await this.deps.due().catch(() => []), k = (skill: { slug: string; boxId?: string }) => this.key(skill);
+    const last = (skill: Scheduled) => this.oneTime.last(k(skill), skill.schedule, this.lastRun.get(k(skill)));
     const scheduled = skills.map(skill => ({
       slug: skill.slug,
       name: skill.name,
@@ -765,10 +769,10 @@ export class Scheduler {
       authoredBy: skill.authoredBy,
       because: skill.because,
       lastRun: this.lastRun.get(k(skill))?.toISOString(),
-      nextRun: skill.paused === true || this.holds.holdOf(k(skill)) !== undefined || this.ended(skill) !== undefined ? undefined : nextFire(skill.schedule, this.now(), this.lastRun.get(k(skill)), skill.timezone)?.toISOString(),
+      nextRun: skill.paused === true || this.holds.holdOf(k(skill)) !== undefined || this.ended(skill) !== undefined ? undefined : nextFire(skill.schedule, this.now(), last(skill), skill.timezone)?.toISOString(),
       running: this.running.has(k(skill)),
       paused: skill.paused === true || this.holds.holdOf(k(skill)) !== undefined,
-      upcoming: skill.paused === true || this.holds.holdOf(k(skill)) !== undefined || this.ended(skill) !== undefined ? [] : upcomingFires(skill.schedule, this.now(), this.lastRun.get(k(skill)), skill.timezone).map(at => at.toISOString()),
+      upcoming: skill.paused === true || this.holds.holdOf(k(skill)) !== undefined || this.ended(skill) !== undefined ? [] : upcomingFires(skill.schedule, this.now(), last(skill), skill.timezone).map(at => at.toISOString()),
       kind: skill.schedule.at !== undefined ? ("once" as const) : ("schedule" as const),
       ...(skill.end !== undefined ? { end: skill.end, runsCounted: this.ends.runsOf(k(skill)), ...(this.ended(skill) !== undefined ? { ended: this.ended(skill)! } : {}) } : {}),
       boxId: skill.boxId, ...this.checks.status(skill),
