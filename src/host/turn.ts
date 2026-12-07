@@ -34,7 +34,7 @@ import type { AgentRecord, AgentRegistry } from "../agents/registry.ts";
 import type { AgentBus, InboundMessage } from "../agents/bus.ts"; import { speakersOf } from "./question-expiry.ts";
 import type { BoxClient } from "../box/client.ts";
 import type { Tracer } from "./trace.ts";
-import { GENAI_SEMCONV, genAiProviderName } from "./trace.ts";
+import { GENAI_SEMCONV, genAiProviderName, truncateForEvent } from "./trace.ts";
 import type { DisplayLease } from "../box/display-lease.ts";
 import { STOPPED_REASON, type PolicyGate } from "./policy.ts";
 import type { Claims } from "./claims.ts";
@@ -2538,6 +2538,7 @@ ${outcome.text}`;
         "gen_ai.operation.name": "chat",
         "gen_ai.conversation.id": conversation,
         "gen_ai.agent.name": agent.profile.name,
+        ...(deps.tracer?.features.agentVersion ? { "gen_ai.agent.version": deps.tracer.features.agentVersion } : {}),
         "agentbox.agent_id": agent.id,
         "agentbox.agent_name": agent.profile.name,
         "agentbox.work_id": workId,
@@ -2727,9 +2728,23 @@ ${outcome.text}`;
       cacheShare = noted?.share ?? cacheReadShare(usage);
       if (noted?.reason !== undefined) console.error(`[usage] ${agent.profile.name}: ${noted.reason}`);
     }
+    // Message events for evaluation: the user's input and the model's response, opt-in.
+    if (span && deps.tracer?.features.messages) {
+      if (round === 0 && inbound.length > 0) {
+        span.addEvent("gen_ai.user.message", { "gen_ai.content": truncateForEvent(inbound.map(m => m.text).join("\n")) });
+      }
+      const assistantText = response.content
+        .filter((block): block is Anthropic.TextBlock => block.type === "text")
+        .map(block => block.text)
+        .join("");
+      if (assistantText) {
+        span.addEvent("gen_ai.assistant.message", { "gen_ai.content": truncateForEvent(assistantText) });
+      }
+    }
     span?.end({
       [GENAI_SEMCONV.attributes.usageInputTokens]: usage.inputTokens,
       [GENAI_SEMCONV.attributes.usageOutputTokens]: usage.outputTokens,
+      [GENAI_SEMCONV.attributes.responseModel]: response.model,
       "agentbox.usage.cache_read_tokens": usage.cacheReadTokens,
       "agentbox.usage.cache_write_tokens": usage.cacheWriteTokens,
       ...(cacheShare !== undefined ? { "agentbox.usage.cache_read_share": cacheShare } : {}),
@@ -3353,7 +3368,17 @@ ${outcome.text}`;
             "If they did ask, quote where; otherwise ask them before doing this.",
           isError: true,
         };
-      } else try {
+      } else { // Tool-call span: a child of the LLM round span, opt-in via AGENTBOX_TRACE_TOOLS=1.
+        const toolSpan = (deps.tracer?.features.tools && span)
+          ? deps.tracer.start(`execute_tool ${toolUse.name}`, {
+              "gen_ai.operation.name": "execute_tool",
+              "gen_ai.tool.name": toolUse.name,
+              "gen_ai.conversation.id": conversation,
+              "gen_ai.agent.name": agent.profile.name,
+              ...(deps.tracer.features.agentVersion ? { "gen_ai.agent.version": deps.tracer.features.agentVersion } : {}),
+            }, { traceId: turnId, parentSpanId: span.spanId })
+          : undefined;
+        try {
         // Checkpointed before it runs (INV-774): a crash from here until the result is on
         // disk leaves this call open in the ledger, which is what lets a restart continue
         // this turn instead of guessing at it.
@@ -3363,7 +3388,8 @@ ${outcome.text}`;
         if (replay !== undefined) {
           const previous = (Array.isArray(replay) ? replay : []).find((part): part is Anthropic.TextBlockParam => (part as { type?: string }).type === "text");
           outcome = { isError: true, text: `Outcome: refused — repeat limit reached; this call was not executed. Current effects are unverified; reconcile the target before further action. Historical result:\n${previous?.text ?? ""}\n\n${replayNote(toolUse.name, budget.repeatsOf(toolUse.name, toolUse.input ?? {}) + 1, chinese)}` };
-        } else outcome = await dispatchTool(
+          toolSpan?.end({}, new Error("repeat limit reached"));
+        } else { outcome = await dispatchTool(
           toolUse.name,
           (toolUse.input ?? {}) as Record<string, unknown>,
           {
@@ -3426,11 +3452,14 @@ ${outcome.text}`;
             callsThisTurn,
           }
         );
-      } catch (error) {
-        outcome = {
-          text: error instanceof Error ? error.message : String(error),
-          isError: true, outcome: boxErrorOutcome(error) ?? "failed",
-        };
+        toolSpan?.end(); }
+        } catch (error) {
+          outcome = {
+            text: error instanceof Error ? error.message : String(error),
+            isError: true, outcome: boxErrorOutcome(error) ?? "failed",
+          };
+          toolSpan?.end({}, error);
+        }
       }
       const routed = work && outcome.unavailable ? (bus.workAttention?.capability(work, agent.id, outcome.unavailable, false), missing.route(outcome.unavailable, outcome.text)) : undefined;
       if (routed) outcome = { ...outcome, text: routed }; else if (work && outcome.unavailable) blockedCapability = outcome.unavailable; // an eval run goes on (host/missing-tools.ts)

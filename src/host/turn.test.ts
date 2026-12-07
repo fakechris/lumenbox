@@ -3850,12 +3850,15 @@ test("a turn traces each LLM call: one span, the turn's trace id, token usage on
     const tracer: Tracer = {
       start(name, attrs, opts) {
         return {
+          spanId: "deadbeef01234567",
+          addEvent() {},
           end(extra, error) {
             ended.push({ name, traceId: opts?.traceId, attrs: { ...attrs, ...extra }, error });
           },
         };
       },
       async flush() {},
+      features: { tools: false, messages: false },
     };
 
     await runTurn(
@@ -3871,6 +3874,7 @@ test("a turn traces each LLM call: one span, the turn's trace id, token usage on
     assert.equal(span!.error, undefined, "a clean round ends clean");
     assert.match(span!.traceId!, /^[0-9a-f-]{36}$/, "the trace id is the turnId, a uuid");
     assert.equal(span!.attrs["gen_ai.request.model"], "claude-opus-5");
+    assert.equal(span!.attrs["gen_ai.response.model"], "claude-opus-5", "response model from the actual API response");
     assert.equal(span!.attrs["gen_ai.provider.name"], "anthropic", "semconv 1.37.0's name and enumeration value (INV-815)");
     assert.equal(span!.attrs["gen_ai.system"], "Anthropic", "the deprecated name rides along until 0.5.0");
     assert.equal(span!.attrs["gen_ai.operation.name"], "chat", "agento11y: operation name on every span");
@@ -3904,8 +3908,9 @@ test("a failed LLM call still ends its span, marked with the error", async () =>
 
     const ended: { error?: unknown }[] = [];
     const tracer: Tracer = {
-      start: () => ({ end: (_extra, error) => ended.push({ error }) }),
+      start: () => ({ spanId: "0000000000000000", addEvent() {}, end: (_extra, error) => ended.push({ error }) }),
       async flush() {},
+      features: { tools: false, messages: false },
     };
 
     await assert.rejects(
@@ -3919,6 +3924,79 @@ test("a failed LLM call still ends its span, marked with the error", async () =>
     );
     assert.equal(ended.length, 1, "the failed call's span was ended, not leaked");
     assert.match(String(ended[0]!.error), /boom/);
+  } finally {
+    cleanup();
+  }
+});
+
+test("AGENTBOX_TRACE_MESSAGES=1 adds user/assistant message events on the span", async () => {
+  const { registry, cleanup } = fixture();
+  try {
+    const ada = registry.create({ name: "Ada" });
+    const bus = new AgentBus(registry, async () => {});
+    const capture: Capture = { params: [] };
+    const { client } = stubClient([message([textBlock("Hello from Ada!")])], capture);
+
+    const events: { name: string; attrs: Record<string, unknown> }[] = [];
+    const tracer: Tracer = {
+      start(_name, _attrs, _opts) {
+        return {
+          spanId: "deadbeef01234567",
+          addEvent(eventName, eventAttrs) { events.push({ name: eventName, attrs: { ...eventAttrs } }); },
+          end() {},
+        };
+      },
+      async flush() {},
+      features: { tools: false, messages: true },
+    };
+
+    await runTurn(
+      ada,
+      [{ id: "m-msg", fromId: "user", fromName: "user", text: "say hello", priority: false, receivedAt: "" }],
+      new AbortController().signal,
+      { client, registry, bus, box: undefined, resolution: undefined, tracer }
+    );
+
+    const userEvt = events.find(e => e.name === "gen_ai.user.message");
+    const assistantEvt = events.find(e => e.name === "gen_ai.assistant.message");
+    assert.ok(userEvt, "user message event emitted");
+    assert.equal(userEvt!.attrs["gen_ai.content"], "say hello");
+    assert.ok(assistantEvt, "assistant message event emitted");
+    assert.equal(assistantEvt!.attrs["gen_ai.content"], "Hello from Ada!");
+  } finally {
+    cleanup();
+  }
+});
+
+test("AGENTBOX_TRACE_VERSION writes gen_ai.agent.version on every span", async () => {
+  const { registry, cleanup } = fixture();
+  try {
+    const ada = registry.create({ name: "Ada" });
+    const bus = new AgentBus(registry, async () => {});
+    const capture: Capture = { params: [] };
+    const { client } = stubClient([message([textBlock("ok")])], capture);
+
+    const ended: { attrs: Record<string, unknown> }[] = [];
+    const tracer: Tracer = {
+      start(_name, attrs) {
+        return {
+          spanId: "deadbeef01234567",
+          addEvent() {},
+          end(extra) { ended.push({ attrs: { ...attrs, ...extra } }); },
+        };
+      },
+      async flush() {},
+      features: { tools: false, messages: false, agentVersion: "2.1.0" },
+    };
+
+    await runTurn(
+      ada,
+      [{ id: "m-ver", fromId: "user", fromName: "user", text: "hi", priority: false, receivedAt: "" }],
+      new AbortController().signal,
+      { client, registry, bus, box: undefined, resolution: undefined, tracer }
+    );
+
+    assert.equal(ended[0]!.attrs["gen_ai.agent.version"], "2.1.0");
   } finally {
     cleanup();
   }
@@ -4043,8 +4121,9 @@ test("the round span carries the three digests and which segments changed (INV-7
     const ledger = new TurnLedger(join(dir, "turns.jsonl"));
     const spans: Record<string, unknown>[] = [];
     const tracer: Tracer = {
-      start: (_name, attrs) => ({ end: extra => spans.push({ ...attrs, ...extra }) }),
+      start: (_name, attrs) => ({ spanId: "0000000000000000", addEvent() {}, end: extra => spans.push({ ...attrs, ...extra }) }),
       async flush() {},
+      features: { tools: false, messages: false },
     };
     for (const text of ["one", "two"]) {
       const { client } = stubClient([message([textBlock("ok")])], { params: [] });

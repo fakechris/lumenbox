@@ -28,6 +28,7 @@ export const GENAI_SEMCONV = {
   attributes: {
     providerName: "gen_ai.provider.name",
     requestModel: "gen_ai.request.model",
+    responseModel: "gen_ai.response.model",
     usageInputTokens: "gen_ai.usage.input_tokens",
     usageOutputTokens: "gen_ai.usage.output_tokens",
     /** Deprecated in 1.37.0; still written beside providerName until 0.5.0 so dashboards keyed on it keep working. */
@@ -61,7 +62,38 @@ export function genAiProviderName(label: string): string {
   return known[bare] ?? bare.replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "");
 }
 
+/**
+ * Feature flags controlling what enrichment the tracer sends beyond the base LLM span.
+ * Every flag defaults off: a plain `AGENTBOX_TRACE_URL` gets exactly what shipped before,
+ * and each layer is opted into by an env var so the operator controls payload size and
+ * privacy exposure.
+ *
+ * ```
+ * AGENTBOX_TRACE_TOOLS=1       # child spans per tool call  → Tools page
+ * AGENTBOX_TRACE_MESSAGES=1    # user/assistant text events  → Evaluations page
+ * AGENTBOX_TRACE_VERSION=1.0   # gen_ai.agent.version        → Experiments page
+ * ```
+ */
+export interface TraceFeatures {
+  /** Emit a child span for each tool execution (gen_ai.operation.name = execute_tool). */
+  tools: boolean;
+  /** Attach user/assistant message content as span events (gen_ai.user.message, gen_ai.assistant.message). */
+  messages: boolean;
+  /** Written as `gen_ai.agent.version` on every span; enables version comparison. */
+  agentVersion?: string;
+}
+
+export const DEFAULT_TRACE_FEATURES: TraceFeatures = { tools: false, messages: false };
+
 export interface SpanHandle {
+  /** The 16-hex-character span ID, for creating child spans in the same trace. */
+  readonly spanId: string;
+  /**
+   * Records a timestamped event on this span. GenAI semconv defines
+   * `gen_ai.user.message`, `gen_ai.assistant.message`, `gen_ai.system.message`
+   * with a `gen_ai.content` attribute carrying the text.
+   */
+  addEvent(name: string, attributes?: Record<string, SpanAttributeValue>): void;
   /**
    * Closes the span and queues it for delivery. `error` marks it failed and
    * records the message; the span is still sent — a failed call is exactly
@@ -74,15 +106,17 @@ export interface Tracer {
   /**
    * Opens a span. `traceId` groups spans across calls: pass a uuid and its
    * dashes are stripped to the 32 hex characters OTLP wants, so every round
-   * of one turn lands in one trace.
+   * of one turn lands in one trace. `parentSpanId` makes this a child span.
    */
   start(
     name: string,
     attributes?: Record<string, SpanAttributeValue>,
-    opts?: { traceId?: string }
+    opts?: { traceId?: string; parentSpanId?: string }
   ): SpanHandle;
   /** Sends whatever is queued now. Exists for tests and clean shutdowns. */
   flush(): Promise<void>;
+  /** What enrichment beyond the base LLM span is active. */
+  readonly features: TraceFeatures;
 }
 
 export interface OtlpTracerOptions {
@@ -100,6 +134,8 @@ export interface OtlpTracerOptions {
   /** Flush cadence and batch size; tests shrink them. */
   flushIntervalMs?: number;
   flushAt?: number;
+  /** Feature flags; absent or partial fields default off. */
+  features?: Partial<TraceFeatures>;
 }
 
 type OtlpValue =
@@ -126,14 +162,22 @@ function traceIdOf(hint: string | undefined): string {
   return /^[0-9a-f]{32}$/i.test(stripped) ? stripped.toLowerCase() : randomBytes(16).toString("hex");
 }
 
+interface OtlpEvent {
+  timeUnixNano: string;
+  name: string;
+  attributes: ReturnType<typeof otlpAttributes>;
+}
+
 interface FinishedSpan {
   traceId: string;
   spanId: string;
+  parentSpanId?: string;
   name: string;
   kind: number;
   startTimeUnixNano: string;
   endTimeUnixNano: string;
   attributes: ReturnType<typeof otlpAttributes>;
+  events?: OtlpEvent[];
   status: { code: number; message?: string };
 }
 
@@ -147,6 +191,9 @@ export function tracesEndpoint(base: string): string {
   return trimmed.endsWith("/v1/traces") ? trimmed : `${trimmed}/v1/traces`;
 }
 
+/** Truncate to a byte-safe length so a single message event does not blow up the OTLP payload. */
+const MESSAGE_CONTENT_LIMIT = 32_768;
+
 /**
  * A minimal OTLP/HTTP tracer. Spans are buffered and posted in batches; every
  * failure is logged (throttled, so a dead endpoint does not spam one line per
@@ -158,6 +205,11 @@ export function otlpTracer(baseUrl: string, options?: OtlpTracerOptions): Tracer
   const log = options?.log ?? (() => {});
   const flushAt = options?.flushAt ?? 32;
   const auth = options?.auth;
+  const features: TraceFeatures = {
+    tools: options?.features?.tools ?? false,
+    messages: options?.features?.messages ?? false,
+    agentVersion: options?.features?.agentVersion,
+  };
   const resource = otlpAttributes({
     "service.name": "agentbox-host",
     // Grafana Agent Observability: opt this service's spans into conversation ingest.
@@ -218,18 +270,30 @@ export function otlpTracer(baseUrl: string, options?: OtlpTracerOptions): Tracer
     start(name, attributes, opts) {
       const spanId = randomBytes(8).toString("hex");
       const traceId = traceIdOf(opts?.traceId);
+      const parentSpanId = opts?.parentSpanId;
       const startNanos = String(Date.now() * 1_000_000);
+      const events: OtlpEvent[] = [];
       return {
+        spanId,
+        addEvent(eventName, eventAttrs) {
+          events.push({
+            timeUnixNano: String(Date.now() * 1_000_000),
+            name: eventName,
+            attributes: otlpAttributes(eventAttrs ?? {}),
+          });
+        },
         end(extra, error) {
           const merged = { ...(attributes ?? {}), ...(extra ?? {}) };
           queue.push({
             traceId,
             spanId,
+            ...(parentSpanId ? { parentSpanId } : {}),
             name,
             kind: 3, // CLIENT: every span here is an outbound LLM call.
             startTimeUnixNano: startNanos,
             endTimeUnixNano: String(Date.now() * 1_000_000),
             attributes: otlpAttributes(merged),
+            ...(events.length > 0 ? { events } : {}),
             status:
               error === undefined
                 ? { code: 1 }
@@ -244,7 +308,13 @@ export function otlpTracer(baseUrl: string, options?: OtlpTracerOptions): Tracer
       };
     },
     flush,
+    features,
   };
+}
+
+/** Truncate text for a message event, respecting the payload budget. */
+export function truncateForEvent(text: string): string {
+  return text.length <= MESSAGE_CONTENT_LIMIT ? text : text.slice(0, MESSAGE_CONTENT_LIMIT) + "…[truncated]";
 }
 
 /**
@@ -255,10 +325,20 @@ export function otlpTracer(baseUrl: string, options?: OtlpTracerOptions): Tracer
  * `AGENTBOX_TRACE_AUTH` carries the Authorization header value for the collector.
  * Grafana Cloud OTLP: `Basic base64(instanceId:glc_token)`.
  * Local Jaeger/Phoenix/Opik: leave unset.
+ *
+ * Feature flags (all default off):
+ * - `AGENTBOX_TRACE_TOOLS=1`     — emit a child span per tool execution
+ * - `AGENTBOX_TRACE_MESSAGES=1`  — attach user/assistant text as span events
+ * - `AGENTBOX_TRACE_VERSION=x.y` — written as gen_ai.agent.version on every span
  */
 export function tracerFromEnv(env: NodeJS.ProcessEnv = process.env): Tracer | undefined {
   const url = env.AGENTBOX_TRACE_URL?.trim();
   if (url === undefined || url === "") return undefined;
   const auth = env.AGENTBOX_TRACE_AUTH?.trim() || undefined;
-  return otlpTracer(url, { auth, log: line => console.error(`[trace] ${line}`) });
+  const features: TraceFeatures = {
+    tools: env.AGENTBOX_TRACE_TOOLS === "1" || env.AGENTBOX_TRACE_TOOLS === "true",
+    messages: env.AGENTBOX_TRACE_MESSAGES === "1" || env.AGENTBOX_TRACE_MESSAGES === "true",
+    agentVersion: env.AGENTBOX_TRACE_VERSION?.trim() || undefined,
+  };
+  return otlpTracer(url, { auth, features, log: line => console.error(`[trace] ${line}`) });
 }
