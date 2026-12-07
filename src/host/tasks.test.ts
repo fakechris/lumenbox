@@ -588,6 +588,32 @@ test("a tasks file over the byte threshold compacts without losing an open task 
   }
 });
 
+test("a temporary goal stays, and a closed probe keeps a work root (INV-2827)", () => {
+  const { path, store, cleanup } = tempStore();
+  try {
+    const at = new Date("2026-12-07T00:00:00.000Z");
+    const goal = store.create({ title: "Run", requester: "ada", temporary: true, goal: { area: "fitness" }, now: at })!;
+    const probe = store.create({ title: "probe", requester: "ada", temporary: true, now: at })!;
+    const rooted = store.create({
+      title: "Probe hold", requester: "ada", temporary: true,
+      workRoot: { state: { id: "w9", owner: "ada", conversation: "ops", generation: 1, epoch: 0, status: "waiting", wait: "interrupted", reason: "execution interrupted", messages: [], peers: [], awaiting: [] } },
+    })!;
+    store.update(rooted.id, { status: "dropped" }, "ada");
+    assert.equal(store.expireTemporary(new Date(at.getTime() + TEMPORARY_TTL_MS + 1)), 1);
+    assert.equal(store.get(goal.id)?.status, "open");
+    assert.equal(store.get(probe.id), undefined);
+    assert.equal(store.get(rooted.id)?.status, "dropped");
+    const marked = store.update(goal.id, { status: "done" }, "ada");
+    assert.equal(marked?.task.status, "done");
+    const archive = readFileSync(archivePathFor(path, new Date()), "utf8");
+    assert.match(archive, new RegExp(`"id":"${probe.id}"`));
+    assert.doesNotMatch(archive, new RegExp(`"id":"${rooted.id}"`));
+    assert.doesNotMatch(archive, new RegExp(`"id":"${goal.id}"`));
+  } finally {
+    cleanup();
+  }
+});
+
 test("a running board compacts when the file grows past the byte threshold (INV-2827)", () => {
   const { path, store, cleanup } = tempStore();
   try {

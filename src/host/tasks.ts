@@ -540,7 +540,7 @@ export class TaskStore {
         `yet. Ask the person to commit it (the board has a Commit button), then take it.`;
     }
     const unready = status === "doing" && task.status !== "doing" && !HARNESS_ACTORS.has(by) ? notReady({ ...task, ...(changes.blockedBy !== undefined ? { blockedBy: changes.blockedBy } : {}) }, this.tasks) : undefined; if (unready !== undefined) { coerced = unready; status = undefined; } // ready means nothing it waits on is open (INV-1740)
-    if (task.temporary && !task.pursuit && (status === "done" || status === "dropped") && by === (task.createdBy ?? task.requester)) status = "dropped";
+    if (task.temporary && !task.pursuit && task.goal === undefined && (status === "done" || status === "dropped") && by === (task.createdBy ?? task.requester)) status = "dropped";
 
     // Legacy acceptance still obeys the store gate; a refusal does not submit work.
     const belongsToTask = this.mayDeliver(task, by, "accept");

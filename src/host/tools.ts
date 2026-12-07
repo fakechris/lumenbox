@@ -4584,6 +4584,7 @@ export async function dispatchTool(
         // A goal is set up once (INV-757). Asking the person the intake questions again for an area
         // that already has a live goal is the failure this refuses; the existing one is followed up.
         const goalArea = typeof input.goal_area === "string" ? input.goal_area.trim() : "";
+        if (goalArea !== "" && input.temporary === true) return { text: "A goal is not a probe. Create it without temporary.", isError: true };
         if (goalArea !== "") {
           const existing = board.openGoalIn(goalArea);
           if (existing !== undefined) {

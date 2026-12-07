@@ -12,17 +12,17 @@ export function temporaryFields(input: { temporary?: boolean; requester: string 
 }
 
 type ExpiringBoard = {
-  list(): { id: string; temporary?: true; pursuit?: unknown; status: string; createdAt: string }[];
+  list(): { id: string; temporary?: true; pursuit?: unknown; goal?: unknown; status: string; createdAt: string }[];
   update(id: string, changes: { status: "dropped"; note: string }, by: string, run: undefined, now: Date): { task: { status: string } } | undefined;
   compactNow(now: Date): void;
 };
 
-/** Live probe cards past their hours are dropped, then the compact archives them. Retention does not apply. */
+/** Live probe cards past their hours are dropped, then the compact archives them. A goal stays for the person. */
 export function expireTemporaryCards(store: ExpiringBoard, now: Date): number {
   const cutoff = now.getTime() - TEMPORARY_TTL_MS;
   let expired = 0;
   for (const task of store.list()) {
-    if (task.temporary !== true || task.pursuit !== undefined || task.status === "done" || task.status === "dropped" || Date.parse(task.createdAt) > cutoff) continue;
+    if (task.temporary !== true || task.pursuit !== undefined || task.goal !== undefined || task.status === "done" || task.status === "dropped" || Date.parse(task.createdAt) > cutoff) continue;
     const moved = store.update(task.id, { status: "dropped", note: "temporary card expired" }, AGING_ACTOR, undefined, now);
     if (moved?.task.status === "dropped") expired += 1;
   }

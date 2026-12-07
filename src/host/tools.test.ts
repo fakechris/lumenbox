@@ -1083,6 +1083,21 @@ test("an assignee reads current task details through Tasks without searching hos
   assert.ok(missing.isError);
 });
 
+test("Tasks refuses a probe mark on a goal (INV-2827)", async () => {
+  const { TaskStore } = await import("./tasks.ts");
+  const tasks = new TaskStore(null);
+  const context = {
+    agent: { id: "ada", profile: { name: "Ada" } },
+    registry: { tryGet: () => undefined, list: () => [] },
+    tasks,
+    bus: {},
+  } as unknown as Parameters<typeof dispatchTool>[2];
+  const refused = await dispatchTool("Tasks", { action: "create", title: "Run", goal_area: "fitness", temporary: true }, context);
+  assert.ok(refused.isError, refused.text);
+  assert.match(refused.text, /not a probe/);
+  assert.equal(tasks.list().length, 0);
+});
+
 test("Tasks prefers a same-name teammate over the caller and preserves explicit self IDs", async () => {
   const { TaskStore } = await import("./tasks.ts");
   const root = tempDir("agentbox-task-assignee-");
