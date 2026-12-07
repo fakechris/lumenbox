@@ -10,6 +10,7 @@
  * work and not a copy of the conversation (the whole reply stays in the agent's transcript).
  */
 
+import { withChange } from "./task-history.ts";
 import type { Task, TaskChange } from "./tasks.ts";
 
 /** How much of a reply the task keeps; the transcript keeps all of it. */
@@ -26,8 +27,7 @@ export function applyReply(task: Task | undefined, by: string, text: string, now
   const note = clampReply(text);
   if (task === undefined || note === "") return undefined;
   const at = now.toISOString();
-  const change: TaskChange = { at, by, note, reply: true };
-  return { ...task, updatedAt: at, history: [...task.history, change].slice(-historyLimit) };
+  return { ...task, updatedAt: at, history: withChange(task.history, { at, by, origin: "agent", note, reply: true }, historyLimit) };
 }
 
 /** The latest reply a task holds, for a record that carries fewer moves than the board keeps. */
