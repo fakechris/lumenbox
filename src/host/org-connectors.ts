@@ -1,31 +1,33 @@
 /**
- * Organisation Unified Connectors store & security enforcement (INV-2781).
- * Supports three enterprise delivery modes:
- *   - `oauth_app`: Admin configures enterprise OAuth app once; members bind their personal account in 1 click
- *     without ever seeing clientSecret. Handover (`clearBindingsForBox`) wipes only the outgoing member's token.
- *   - `managed_secret`: Admin stores a shared secret in the org Vault; host proxy injects auth headers for
- *     in-scope sandboxes with zero plaintext ever entering the sandbox or model context.
- *   - `shared_template`: Admin publishes an MCP endpoint/command template with a personal secret slot;
- *     members activate it by supplying only their personal key.
+ * Organisation connections (INV-2781, INV-2810): what an admin records once for the organisation.
+ *
+ * Three kinds are recorded — an OAuth app (`oauth_app`), a shared secret for an endpoint (`managed_secret`) and an MCP
+ * template with a personal key slot (`shared_template`) — and none of them is used by an agent yet: there is no OAuth
+ * sign-in for members, no host proxy that sends the shared secret, no MCP server started from a template, and no
+ * policy floor. The page says so; nothing here claims otherwise.
+ *
+ * The secrets an admin enters are kept in the vault with no grant at all (`grants: []`): no agent's command, sandbox or
+ * browser fill can resolve them, and only an admin's deliberate scope grant could. Each one has an opaque id of its own
+ * (`orgSecretId`), stored on the record, so two connections never share one, whatever their names.
  */
 
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { agentboxHome } from "../config.ts";
+import type { WriteAdminAct } from "./admin-ledger.ts";
+import type { Grant } from "./vault.ts";
 
 export type OrgConnectorMode = "oauth_app" | "managed_secret" | "shared_template";
 
+/**
+ * Who sees a connection. `teams` is only ever read from a record saved before INV-2810: a person belongs to no team
+ * (agents do), so it never matched a member, and it is no longer accepted.
+ */
 export type OrgConnectorVisibility =
   | { kind: "all_members" }
   | { kind: "teams"; teams: string[] }
   | { kind: "boxes"; boxIds: string[] };
-
-export interface OrgConnectorPolicyFloor {
-  readOnly?: boolean;
-  requireWriteApproval?: boolean;
-  blockedTools?: string[];
-}
 
 export interface MemberConnectorBinding {
   principalId: string;
@@ -46,12 +48,13 @@ export interface OrgConnectorRecord {
   endpointUrl?: string;
   authHeader?: string;
   managedSecretId?: string;
+  /** Its secret was lost to a name collision before INV-2810 (another connection's save overwrote or removed it): an admin enters it again. */
+  secretNeeded?: true;
   transport?: "url" | "stdio";
   command?: string;
   args?: string[];
   secretSlotName?: string;
   visibility: OrgConnectorVisibility;
-  policyFloor: OrgConnectorPolicyFloor;
   enabled: boolean;
   memberBindings: Record<string, MemberConnectorBinding>;
   createdAt: string;
@@ -68,7 +71,6 @@ export function orgConnectorsPath(home: string = agentboxHome()): string {
 
 export interface VisibilityCaller {
   admin: boolean;
-  teams: readonly string[];
   visibleBoxIds: readonly string[];
 }
 
@@ -76,28 +78,16 @@ export function isOrgConnectorVisible(record: OrgConnectorRecord, caller: Visibi
   if (caller.admin) return true;
   if (!record.enabled) return false;
   if (record.visibility.kind === "all_members") return true;
-  if (record.visibility.kind === "teams") {
-    const teamSet = new Set(caller.teams);
-    return record.visibility.teams.some(t => teamSet.has(t));
+  if (record.visibility.kind === "boxes") {
+    const boxSet = new Set(caller.visibleBoxIds);
+    return record.visibility.boxIds.some(b => boxSet.has(b));
   }
-  const boxSet = new Set(caller.visibleBoxIds);
-  return record.visibility.boxIds.some(b => boxSet.has(b));
+  return false;
 }
 
-export function isLockedByPolicyFloor(
-  floor: OrgConnectorPolicyFloor,
-  action: { isWrite: boolean; toolName?: string },
-): { locked: boolean; reason?: "read_only" | "write_approval" | "blocked_tool" } {
-  if (action.toolName && floor.blockedTools?.includes(action.toolName)) {
-    return { locked: true, reason: "blocked_tool" };
-  }
-  if (action.isWrite && floor.readOnly) {
-    return { locked: true, reason: "read_only" };
-  }
-  if (action.isWrite && floor.requireWriteApproval) {
-    return { locked: true, reason: "write_approval" };
-  }
-  return { locked: false };
+/** A vault id for one organisation secret: opaque and new each time, never derived from the connection's name. */
+export function orgSecretId(kind: "oauth" | "managed"): string {
+  return `org_${kind}_${randomUUID().replaceAll("-", "")}`;
 }
 
 export class OrgConnectorStore {
@@ -178,15 +168,7 @@ export class OrgConnectorStore {
     return existing;
   }
 
-  bindMember(id: string, binding: MemberConnectorBinding): OrgConnectorRecord | undefined {
-    const existing = this.items.find(item => item.id === id);
-    if (!existing) return undefined;
-    existing.memberBindings[binding.principalId] = binding;
-    existing.updatedAt = new Date().toISOString();
-    this.save();
-    return { ...existing, memberBindings: { ...existing.memberBindings } };
-  }
-
+  /** A personal key a member saved before INV-2810, when binding still pretended to work: they may remove it. No new binding is made. */
   unbindMember(id: string, principalId: string): MemberConnectorBinding | undefined {
     const existing = this.items.find(item => item.id === id);
     if (!existing) return undefined;
@@ -198,50 +180,86 @@ export class OrgConnectorStore {
     return removed;
   }
 
-  /**
-   * Handover cleanup (docs/123, INV-2753, INV-2781):
-   * Clears all personal member bindings tied to a handed-over sandbox while keeping the
-   * organisation's connector configuration intact for the successor.
-   * Returns removed Vault secretIds so the caller can purge them from Vault.
-   */
-  clearBindingsForBox(boxId: string): { clearedCount: number; removedSecretIds: string[] } {
-    let clearedCount = 0;
-    const removedSecretIds: string[] = [];
-    const now = new Date().toISOString();
-    for (const item of this.items) {
-      for (const [principalId, binding] of Object.entries(item.memberBindings)) {
-        if (binding.boxId === boxId) {
-          delete item.memberBindings[principalId];
-          item.updatedAt = now;
-          clearedCount++;
-          if (binding.secretId) removedSecretIds.push(binding.secretId);
-        }
+  /** Changes stored fields without counting as a save (`updatedAt` stays): for the INV-2810 migration. */
+  patch(id: string, change: Partial<Pick<OrgConnectorRecord, "clientSecretId" | "managedSecretId" | "secretNeeded">>): void {
+    const existing = this.items.find(item => item.id === id);
+    if (!existing) return;
+    for (const [key, value] of Object.entries(change) as [keyof typeof change, unknown][]) {
+      if (value === undefined) delete existing[key];
+      else (existing as unknown as Record<string, unknown>)[key] = value;
+    }
+    this.save();
+  }
+}
+
+/** What the migration needs of the vault: what it holds (no value), whether it could be read, and a write that keeps the value it does not name. */
+export interface OrgSecretVault {
+  list(): readonly { id: string; description: string; grants: readonly Grant[] }[];
+  setSecret(input: { id: string; grants: Grant[] }): void;
+  /** The vault file was there and could not be read (`Vault.unreadable`): it looks empty and is not. */
+  readonly unreadable?: boolean;
+}
+
+/** The vault ids organisation connections use, before INV-2810 and since: reserved, never granted to anyone, never saved by another route. */
+export function isOrgSecretId(id: string): boolean {
+  return /^org_(oauth|managed)_/i.test(id);
+}
+
+const SECRET_FIELDS = ["clientSecretId", "managedSecretId"] as const;
+type SecretUse = { record: OrgConnectorRecord; field: (typeof SECRET_FIELDS)[number] };
+
+/** The connection a secret saved before INV-2810 says it belongs to: its description was `Org … secret (<name>)`. */
+function describedOwner(description: string, uses: readonly SecretUse[]): SecretUse | undefined {
+  const named = /^Org (?:managed proxy|OAuth client) secret \((.*)\)$/.exec(description)?.[1];
+  const owners = named === undefined ? [] : uses.filter(use => use.record.name === named);
+  return owners.length === 1 ? owners[0] : undefined;
+}
+
+/**
+ * INV-2810, at every start and a no-op once done. Before it, an organisation secret was stored under an id made from the
+ * connection's name with a grant to every agent (`*`). Two things are put right:
+ *
+ * - every vault secret under the reserved prefixes (`isOrgSecretId`) loses its grants, whether or not a connection
+ *   still names it, so a lost record or an unreadable org-connectors.json cannot leave one readable;
+ * - connections that shared one id (any two names of only Chinese characters did, and "GitHub" and "github!") stop
+ *   sharing it. Whose value is under it is not guessed: only when the secret's old description names exactly one of
+ *   them does that one keep it. Every other one, and any whose secret is gone (removing one connection removed the
+ *   other's), is marked `secretNeeded` for an admin to enter it again. When the vault could not be read, no record is
+ *   touched on this start: an empty-looking vault proves nothing gone.
+ *
+ * One `org-connector.secrets-migrated` line in the administration ledger names what changed, written before the change.
+ */
+export function migrateOrgConnectorSecrets(store: OrgConnectorStore, vault: OrgSecretVault, record: WriteAdminAct, log: (line: string) => void): void {
+  const secrets = vault.list();
+  const revoke = secrets.filter(secret => isOrgSecretId(secret.id) && secret.grants.length > 0).map(secret => secret.id);
+  const reenter: SecretUse[] = [];
+  if (vault.unreadable === true) {
+    log("org-connectors: the vault could not be read; no connection's secret is marked missing on this start");
+  } else {
+    const held = new Map(secrets.map(secret => [secret.id, secret]));
+    const users = new Map<string, SecretUse[]>();
+    for (const item of store.listAll()) {
+      for (const field of SECRET_FIELDS) {
+        const id = item[field];
+        if (id) users.set(id, [...(users.get(id) ?? []), { record: item, field }]);
       }
     }
-    if (clearedCount > 0) this.save();
-    return { clearedCount, removedSecretIds };
+    for (const [id, uses] of users) {
+      const secret = held.get(id);
+      const keeper = secret === undefined ? undefined : uses.length === 1 ? uses[0] : describedOwner(secret.description, uses);
+      reenter.push(...uses.filter(use => use !== keeper));
+    }
   }
-
-  /**
-   * Host-side proxy header builder for Mode B (`managed_secret`):
-   * Enforces scope visibility and injects the managed secret strictly on the host side.
-   */
-  buildManagedProxyHeaders(
-    id: string,
-    caller: VisibilityCaller,
-    resolveSecret: (secretId: string) => string | undefined,
-  ): { ok: true; headers: Record<string, string> } | { ok: false; reason: "not_found" | "forbidden" | "not_managed" | "missing_secret" } {
-    const record = this.byId(id);
-    if (!record) return { ok: false, reason: "not_found" };
-    if (record.mode !== "managed_secret") return { ok: false, reason: "not_managed" };
-    if (!isOrgConnectorVisible(record, caller)) return { ok: false, reason: "forbidden" };
-    if (!record.managedSecretId) return { ok: false, reason: "missing_secret" };
-    const value = resolveSecret(record.managedSecretId);
-    if (!value) return { ok: false, reason: "missing_secret" };
-    const headerName = record.authHeader?.trim() || "Authorization";
-    const headerValue = headerName.toLowerCase() === "authorization" && !/^(Bearer|Basic)\s+/i.test(value)
-      ? `Bearer ${value}`
-      : value;
-    return { ok: true, headers: { [headerName]: headerValue } };
+  if (revoke.length === 0 && reenter.length === 0) return;
+  try {
+    record({ act: "org-connector.secrets-migrated", by: "host", items: [
+      ...revoke.map(id => ({ kind: "org-secret", title: id, action: "made host-only" })),
+      ...reenter.map(use => ({ kind: "org-connection", title: use.record.name, action: "secret to be entered again" })),
+    ] });
+  } catch (error) {
+    log(`org-connectors: the ledger line for the secret migration could not be written: ${error instanceof Error ? error.message : String(error)}`);
   }
+  for (const id of revoke) vault.setSecret({ id, grants: [] });
+  for (const use of reenter) store.patch(use.record.id, { [use.field]: undefined, secretNeeded: true });
+  log(`org-connectors: ${revoke.length} organisation secret(s) made host-only; ${reenter.length} connection(s) need their secret entered again`);
 }

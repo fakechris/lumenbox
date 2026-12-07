@@ -346,6 +346,7 @@ import { type DecisionWorld, decisionNames, decisionsFor, viewerOf } from "./dec
 import { type ApprovalAnswerDeps, type ChatAnswerDeps, answerApproval, answerFolderRequest, answerFromChat, expireApproval } from "./approval-answer.ts";
 import type { SecretAnswerDeps, SecretRequest } from "./secret-requests.ts"; import { secretAsker, secretRequestRoute } from "./secret-routes.ts";
 import { appConnectorRoute, createOrgConnectorStores, hasChannelCredentials, isAppConnectorRoute, summarizeChatChannels } from "./app-connector-routes.ts";
+import { migrateOrgConnectorSecrets } from "../host/org-connectors.ts";
 import { buildServerTopologyDeps } from "./topology-routes.ts";
 import { securityCenterDeps, securityCenterRoute } from "./security-center-routes.ts";
 import { buildServerSkillsDeps, catalogPayload, SkillsPrefsStore, skillsHealthRoute } from "./skills-health-routes.ts";
@@ -960,6 +961,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
     return !personalBoxesStopping && person?.id === owner && person.identities.length > 0 && roleAtLeast(person.role, "driver") && directoryQuotaContext(owner).eligible;
   };
   const residentRules = boxRules(registry, () => orchestrator.bus.activeAgentIds()), adminRecord = administrationLedger(agentboxHome(), undefined, log); // INV-2298, INV-2337
+  migrateOrgConnectorSecrets(orgStores.orgConnectors, vault, adminRecord, log);
   const diskWatch = new DiskWatch(agentboxHome(), { statfs: options.diskStatfs, log }).start(); // INV-2338: an Admin is told before the volume fills
   const auditStream = organisationAuditStream(agentboxHome(), registry, () => vault.heldValues()); // the organisation's audit package (INV-2314)
   const auditTimeline = organisationAuditTimeline(agentboxHome(), registry, principals, () => vault.heldValues()); // Settings → Audit's timeline (INV-2315)
@@ -4360,6 +4362,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
             {
               route, locale: localeOf(req, url), role: callerRole === "admin" || callerRole === "driver" || callerRole === "viewer" ? callerRole : "none",
               principalId: caller.userId, principalName: caller.userId ? principals.byId(caller.userId)?.name : undefined, isOrganisation: principals.installation().mode === "organisation",
+              personId: personOf(),
               personalBoxId: ownBoxId, visibleBoxIds: vBoxes.map(b => b.id),
               body: () => readJson(req), send: (s, b) => send(res, s, b), refusedAdmin: () => refusedRole("admin"),
               adminActRefused: a => adminActRefused(a), audit: (a, s, d) => log(`apps: ${a} ${s} ${d ?? ""}`), log,

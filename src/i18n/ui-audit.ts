@@ -112,6 +112,10 @@ export const UI_AUDIT: Record<string, readonly [string, string]> = {
   "ui.next.manage.result.kept": ["保留", "kept"],
   "ui.next.manage.act.agreed": ["同意", "agreed"],
   "ui.next.manage.act.declined": ["拒绝", "declined"],
+  // The organisation secrets put right at start (INV-2810): each secret made host-only, each connection that lost its secret to a shared id.
+  "ui.next.audit.act.org-connector.secrets-migrated": ["收回了智能体对组织连接密钥的访问", "took organisation connection secrets out of agents' reach"],
+  "ui.next.manage.act.made host-only": ["改为只在本机，任何智能体都读不到", "kept on this computer only, out of every agent's reach"],
+  "ui.next.manage.act.secret to be entered again": ["密钥需要管理员重新填写", "secret to be entered again by an Admin"],
   "ui.next.audit.act.work.dispose": ["批量处置了工作", "disposed of work in bulk"],
   "ui.next.audit.act.work.dispose-result": ["批量处置有了结果", "saw a bulk disposal through"],
   "ui.next.audit.act.delivery.send": ["发出了一条暂存的回复", "sent a held reply"],

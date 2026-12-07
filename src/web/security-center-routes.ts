@@ -19,6 +19,7 @@ import {
   type PermissionsPrefsStore,
 } from "../host/permissions-store.ts";
 import type { Orchestrator } from "../host/orchestrator.ts";
+import { isOrgSecretId } from "../host/org-connectors.ts";
 import { apiError } from "./api-error.ts";
 import type { BrowserSessionsDeps } from "./browser-sessions-routes.ts";
 
@@ -201,6 +202,11 @@ export async function securityCenterRoute(deps: SecurityCenterDeps, ctx: Securit
       ctx.send(400, apiError("secret-needs-id"));
       return true;
     }
+    // An organisation connection's secret is granted to nobody (INV-2810); its own page enters it, nothing here re-grants it.
+    if (isOrgSecretId(id)) {
+      ctx.send(400, apiError("secret-id-reserved"));
+      return true;
+    }
     const grants: Grant[] = Array.isArray(body.grants)
       ? (body.grants as Record<string, unknown>[])
           .filter(g => typeof g.holder === "string" && g.holder !== "")
@@ -285,6 +291,10 @@ export async function securityCenterRoute(deps: SecurityCenterDeps, ctx: Securit
     }
     if (!id) {
       ctx.send(400, apiError("secret-needs-id"));
+      return true;
+    }
+    if (isOrgSecretId(id)) {
+      ctx.send(400, apiError("secret-id-reserved"));
       return true;
     }
 

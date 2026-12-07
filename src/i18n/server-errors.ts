@@ -437,7 +437,11 @@ export const SERVER_ERRORS = {
   "err.org-connectors-name-required": ["请填写组织连接名称。", "Connector name is required."],
   "err.org-connectors-mode-invalid": ["连接模式必须是 oauth_app、managed_secret 或 shared_template。", "Connector mode must be oauth_app, managed_secret, or shared_template."],
   "err.org-connectors-not-found": ["未找到该组织连接。", "Organisation connector not found."],
-  "err.org-connectors-box-required": ["请指定要清理个人绑定的沙盒标识。", "Sandbox boxId is required."],
+  "err.org-connectors-scope-unsupported": ["这个适用范围不受支持：只能选择全组织成员或指定沙盒（成员不属于团队，按团队限定永远匹配不到人）。", "That scope is not supported: choose all members or specific sandboxes (a person belongs to no team, so a team scope never matches anyone)."],
+  "err.org-connectors-auth-header-invalid": ["认证头只填写头名称（如 Authorization），不要填写密钥值。", "The auth header takes a header name (such as Authorization), never a secret value."],
+  "err.org-connectors-inline-secret": ["地址、命令或参数里带有凭据。请把密钥填到密钥栏，地址和参数里不要放。", "The URL, command or arguments carry a credential. Put the secret in the secret field, not in the URL or arguments."],
+  "err.secret-id-reserved": ["以 org_oauth_ 或 org_managed_ 开头的名称留给组织连接使用，这些密钥只能在组织连接里填写，不能授权给任何人。请换一个名称。", "Names starting with org_oauth_ or org_managed_ belong to organisation connections, whose secrets are entered there and granted to nobody. Choose another name."],
+  "err.org-connectors-not-in-use": ["组织连接还没有接入智能体：成员暂时无法通过它登录账号或启用个人密钥。", "Organisation connections are not used by agents yet: members cannot sign in or add a personal key through one."],
   // ── organisation topology (INV-2782) ─────────────────────────────────────────────────────────
   "err.topology-denied": ["你没有权限查看组织拓扑。", "Permission denied."],
   "err.topology-machine-not-found": ["未找到指定的计算机器。", "Compute machine not found."],

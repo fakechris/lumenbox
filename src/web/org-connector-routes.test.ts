@@ -1,32 +1,40 @@
 /**
- * Unit & security tests for Organisation Unified Connectors (INV-2781):
- *   - Mode A: Org OAuth app -> 1-click member bind (never leaks clientSecret) -> handover clears only outgoing member token
- *   - Mode B: Managed public secret -> host-side proxy header injection, out-of-scope refusal, zero plaintext in API response
- *   - Mode C: Shared MCP template -> member activates with personal key stored in personal scope
- *   - Policy Floor: readOnly / requireWriteApproval / blockedTools lock enforcement
+ * Organisation connections (INV-2781, INV-2810): what is recorded stays out of every agent's reach and out of every
+ * member's view, two connections never share a secret, nothing claims to work that does not, and the records saved
+ * before INV-2810 are put right at start.
  */
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { join } from "node:path";
 import { Vault } from "../host/vault.ts";
-import { isLockedByPolicyFloor, OrgConnectorStore } from "../host/org-connectors.ts";
+import { writeFileSync } from "node:fs";
+import { migrateOrgConnectorSecrets, OrgConnectorStore, orgConnectorsPath, type OrgConnectorRecord } from "../host/org-connectors.ts";
+import type { AdminAct } from "../host/admin-ledger.ts";
 import { orgConnectorRoute, type OrgConnectorRouteContext } from "./org-connector-routes.ts";
 import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
 
 useTempDirCleanup();
 
-test("INV-2781: Mode A/B/C delivery, zero plaintext leakage, scope isolation, handover cleanup & policy floor", async () => {
-  const dir = tempDir("inv2781-");
+/**
+ * `legacy`: an org-connectors.json as an earlier version wrote it (or raw text, for a broken one), and `vaultText` a
+ * vault.json, each in place before it is read.
+ */
+function harness(legacy?: Partial<OrgConnectorRecord>[] | string, vaultText?: string) {
+  const dir = tempDir("inv2810-");
+  if (typeof legacy === "string") writeFileSync(orgConnectorsPath(dir), legacy);
+  else if (legacy) {
+    const items = legacy.map(item => ({ visibility: { kind: "all_members" }, enabled: true, memberBindings: {}, createdAt: "2026-12-01T10:00:00.000Z", updatedAt: "2026-12-01T10:00:00.000Z", ...item }));
+    writeFileSync(orgConnectorsPath(dir), JSON.stringify({ items }));
+  }
+  if (vaultText !== undefined) writeFileSync(join(dir, "vault.json"), vaultText);
   const store = new OrgConnectorStore(dir);
   const vault = new Vault(join(dir, "vault.json"), join(dir, "vault-audit.jsonl"));
   const adminActs: string[] = [];
-
   async function call(
     route: string,
     role: OrgConnectorRouteContext["role"],
     bodyObj: Record<string, unknown> = {},
-    overrides: Partial<OrgConnectorRouteContext> = {},
   ): Promise<{ status: number; body: Record<string, any> }> {
     let reply = { status: 0, body: {} as Record<string, any> };
     const handled = await orgConnectorRoute(
@@ -34,9 +42,8 @@ test("INV-2781: Mode A/B/C delivery, zero plaintext leakage, scope isolation, ha
       {
         route,
         role,
-        principalId: role === "driver" ? "alice" : "admin-1",
-        personalBoxId: role === "driver" ? "box-alice" : "box-main",
-        teams: role === "driver" ? ["engineering"] : [],
+        personId: role === "driver" ? "p-alice" : "p-admin",
+        principalId: role === "driver" ? "feishu:ou_alice" : "web:admin",
         visibleBoxIds: role === "driver" ? ["box-alice"] : ["box-main", "box-alice", "box-bob"],
         body: async () => bodyObj,
         send: (status, body) => { reply = { status, body: body as Record<string, any> }; },
@@ -46,97 +53,142 @@ test("INV-2781: Mode A/B/C delivery, zero plaintext leakage, scope isolation, ha
         },
         adminActRefused: act => { adminActs.push(act.act); return false; },
         log: () => {},
-        ...overrides,
       },
     );
     assert.equal(handled, true);
     return reply;
   }
+  return { dir, store, vault, adminActs, call };
+}
 
-  // 1. Viewer is refused
-  const viewerRes = await call("GET /api/org-connectors", "viewer");
-  assert.equal(viewerRes.status, 403);
+/** Every way an agent's turn asks the vault for a secret: a host command, a sandbox command, a browser fill. */
+function agentCanRead(vault: Vault, id: string): boolean {
+  const caller = { agentId: "agent-of-alice", principalId: "p-alice", boxId: "box-alice" };
+  return vault.resolve(id, caller) !== undefined || vault.resolve(id, { ...caller, where: "sandbox" }) !== undefined
+    || vault.covers(id, caller) || vault.usernameOf(id, caller) !== undefined;
+}
 
-  // 2. Mode A: Admin creates Org OAuth app (clientSecret stored in Vault, never returned)
-  const saveA = await call("POST /api/org-connectors/save", "admin", {
-    name: "Corp Feishu",
-    mode: "oauth_app",
-    provider: "feishu",
-    clientId: "cli_123",
-    clientSecret: "super-secret-oauth-client",
-    visibility: { kind: "all_members" },
-    policyFloor: { requireWriteApproval: true },
-  });
-  assert.equal(saveA.status, 200);
-  assert.equal(saveA.body.item.hasClientSecret, true);
-  assert.equal(JSON.stringify(saveA.body).includes("super-secret-oauth-client"), false);
+test("INV-2810: an organisation secret is stored for the host only, under an id of its own, and no member's agent can read it", async () => {
+  const { store, vault, adminActs, call } = harness();
+  assert.equal((await call("GET /api/org-connectors", "viewer")).status, 403);
+
+  const feishu = await call("POST /api/org-connectors/save", "admin", { name: "飞书", mode: "managed_secret", endpointUrl: "https://mcp.example/feishu", managedSecret: "feishu-secret-A" });
+  const dingtalk = await call("POST /api/org-connectors/save", "admin", { name: "钉钉", mode: "managed_secret", endpointUrl: "https://mcp.example/dingtalk", managedSecret: "dingtalk-secret-B" });
+  const oauth = await call("POST /api/org-connectors/save", "admin", { name: "GitHub", mode: "oauth_app", provider: "github", clientId: "cli_1", clientSecret: "oauth-client-secret-C" });
+  assert.equal(feishu.status, 200);
   assert.ok(adminActs.includes("org-connector.save"));
+  for (const reply of [feishu, dingtalk, oauth]) assert.doesNotMatch(JSON.stringify(reply.body), /secret-[ABC]/, "a save never answers with the value");
 
-  // Member binds in 1 click without touching clientSecret
-  const bindA = await call("POST /api/org-connectors/bind", "driver", { id: saveA.body.item.id });
-  assert.equal(bindA.status, 200);
-  assert.equal(bindA.body.item.bound, true);
+  const [a, b, c] = [feishu, dingtalk, oauth].map(reply => store.byId(reply.body.item.id)!) as [OrgConnectorRecord, OrgConnectorRecord, OrgConnectorRecord];
+  const ids = [a.managedSecretId!, b.managedSecretId!, c.clientSecretId!];
+  assert.equal(new Set(ids).size, 3, "two names of only Chinese characters no longer share one id");
+  for (const id of ids) {
+    assert.deepEqual(vault.list().find(secret => secret.id === id)?.grants, [], "no grant: not `*`, not anyone");
+    assert.equal(agentCanRead(vault, id), false, `a member's agent reads ${id} by no route`);
+  }
+  assert.equal(vault.heldValues().get(b.managedSecretId!), "dingtalk-secret-B", "saving 钉钉 kept its own value");
 
-  // Handover clears alice's binding for box-alice, while keeping Corp Feishu org app intact!
-  const handover = await call("POST /api/org-connectors/handover-clear", "admin", { boxId: "box-alice" });
-  assert.equal(handover.status, 200);
-  assert.equal(handover.body.clearedCount, 1);
-  assert.ok(adminActs.includes("org-connector.handover-clear"));
-  const afterHandover = await call("GET /api/org-connectors", "driver");
-  assert.equal(afterHandover.body.items[0].name, "Corp Feishu");
-  assert.equal(afterHandover.body.items[0].bound, false);
+  const members = await call("GET /api/org-connectors", "driver");
+  assert.doesNotMatch(JSON.stringify(members.body), /secret-[ABC]/);
+  assert.ok(members.body.items.every((item: { inUse: boolean }) => item.inUse === false), "nothing is shown as ready");
 
-  // 3. Mode B: Managed public secret (teams: ["engineering"]) — host proxy injects header, zero plaintext in API
-  const saveB = await call("POST /api/org-connectors/save", "admin", {
-    name: "Internal Warehouse MCP",
-    mode: "managed_secret",
-    endpointUrl: "https://mcp.internal.example/sse",
-    managedSecret: "org-warehouse-token-999",
-    visibility: { kind: "teams", teams: ["engineering"] },
-    policyFloor: { readOnly: true },
-  });
-  assert.equal(saveB.status, 200);
-  assert.equal(JSON.stringify(saveB.body).includes("org-warehouse-token-999"), false);
+  assert.equal((await call("POST /api/org-connectors/remove", "admin", { id: a.id })).status, 200);
+  assert.equal(vault.heldValues().has(a.managedSecretId!), false, "飞书's secret goes with it");
+  assert.equal(vault.heldValues().get(b.managedSecretId!), "dingtalk-secret-B", "removing 飞书 leaves 钉钉's secret");
+});
 
-  const resolveSecret = (id: string) => vault.heldValues().get(id);
-  const proxyOk = store.buildManagedProxyHeaders(
-    saveB.body.item.id,
-    { admin: false, teams: ["engineering"], visibleBoxIds: ["box-alice"] },
-    resolveSecret,
-  );
-  assert.equal(proxyOk.ok, true);
-  if (proxyOk.ok) assert.equal(proxyOk.headers.Authorization, "Bearer org-warehouse-token-999");
+test("INV-2810: what is not wired says so — binding is refused, a team scope and a credential in a URL or argument are refused, members see URLs without credentials", async () => {
+  const { store, call } = harness();
+  const template = await call("POST /api/org-connectors/save", "admin", { name: "Linear", mode: "shared_template", endpointUrl: "https://mcp.linear.app/sse", secretSlotName: "LINEAR_API_KEY" });
+  const bind = await call("POST /api/org-connectors/bind", "driver", { id: template.body.item.id, personalSecret: "lin_api_alice" });
+  assert.equal(bind.status, 409, "no member sign-in or key reaches an agent yet, so nothing is bound");
+  assert.equal(bind.body.code, "org-connectors-not-in-use");
+  assert.equal(Object.keys(store.byId(template.body.item.id)!.memberBindings).length, 0);
 
-  const proxyDenied = store.buildManagedProxyHeaders(
-    saveB.body.item.id,
-    { admin: false, teams: ["sales"], visibleBoxIds: ["box-bob"] },
-    resolveSecret,
-  );
-  assert.equal(proxyDenied.ok, false);
-  if (!proxyDenied.ok) assert.equal(proxyDenied.reason, "forbidden");
+  assert.equal((await call("POST /api/org-connectors/save", "admin", { name: "Ops", mode: "managed_secret", visibility: { kind: "teams", teams: ["ops"] } })).body.code, "org-connectors-scope-unsupported");
+  assert.equal((await call("POST /api/org-connectors/save", "admin", { name: "Leaky", mode: "managed_secret", endpointUrl: "https://bob:hunter2@mcp.example/sse" })).body.code, "org-connectors-inline-secret");
+  assert.equal((await call("POST /api/org-connectors/save", "admin", { name: "Leaky", mode: "shared_template", command: "npx", args: ["server", "--api-key", "sk-live-0123456789abcdef"] })).body.code, "org-connectors-inline-secret");
+  assert.equal((await call("POST /api/org-connectors/save", "admin", { name: "Leaky", mode: "managed_secret", authHeader: "Bearer sk-live-0123456789abcdef" })).body.code, "org-connectors-auth-header-invalid");
 
-  // 4. Mode C: Shared MCP template with personal key slot
-  const saveC = await call("POST /api/org-connectors/save", "admin", {
-    name: "Linear Template",
-    mode: "shared_template",
-    endpointUrl: "https://mcp.linear.app/sse",
-    secretSlotName: "LINEAR_API_KEY",
-    visibility: { kind: "all_members" },
-  });
-  assert.equal(saveC.status, 200);
-  const bindCMissing = await call("POST /api/org-connectors/bind", "driver", { id: saveC.body.item.id });
-  assert.equal(bindCMissing.status, 400);
-  const bindCOk = await call("POST /api/org-connectors/bind", "driver", {
-    id: saveC.body.item.id,
-    personalSecret: "lin_api_alice_123",
-  });
-  assert.equal(bindCOk.status, 200);
-  assert.equal(bindCOk.body.item.bound, true);
-  assert.equal(JSON.stringify(bindCOk.body).includes("lin_api_alice_123"), false);
+  // A record saved before INV-2810 with credentials in it: members see it cleaned.
+  store.upsert({ name: "Legacy", mode: "shared_template", endpointUrl: "https://bob:hunter2@mcp.example/sse?token=sk-live-0123456789abcdef&team=x", transport: "stdio",
+    command: "npx", args: ["server", "--api-key", "sk-live-0123456789abcdef"], authHeader: "Bearer sk-live-0123456789abcdef", visibility: { kind: "all_members" }, enabled: true });
+  const seen = JSON.stringify((await call("GET /api/org-connectors", "driver")).body);
+  assert.doesNotMatch(seen, /hunter2|sk-live-0123456789abcdef/, "no credential in what a member reads");
+  assert.match(seen, /mcp\.example\/sse/, "the endpoint itself is still shown");
+});
 
-  // 5. Policy floor lock checks
-  assert.deepEqual(isLockedByPolicyFloor({ readOnly: true }, { isWrite: true }), { locked: true, reason: "read_only" });
-  assert.deepEqual(isLockedByPolicyFloor({ readOnly: true }, { isWrite: false }), { locked: false });
-  assert.deepEqual(isLockedByPolicyFloor({ requireWriteApproval: true }, { isWrite: true }), { locked: true, reason: "write_approval" });
-  assert.deepEqual(isLockedByPolicyFloor({ blockedTools: ["drop_table"] }, { isWrite: false, toolName: "drop_table" }), { locked: true, reason: "blocked_tool" });
+const migrate = (store: OrgConnectorStore, vault: Vault, acts: AdminAct[] = []) => migrateOrgConnectorSecrets(store, vault, act => { acts.push(act); }, () => {});
+
+test("INV-2810: at start, every org secret loses `*`; a shared id is kept only by the connection its old description names, the others ask for theirs again", async () => {
+  // As 0.4.24 left it: 飞书 and 钉钉 under the one id their names made, nothing saying whose value it is; "GitHub" and
+  // "github!" likewise, the description naming "github!"; 企微's secret removed when one sharing its id was removed;
+  // and a secret whose connection record is gone.
+  const feishu = { id: "orgc_feishu", name: "飞书", mode: "managed_secret" as const, managedSecretId: "org_managed___secret", updatedAt: "2026-12-01T10:09:00.000Z" };
+  const dingtalk = { id: "orgc_dingtalk", name: "钉钉", mode: "managed_secret" as const, managedSecretId: "org_managed___secret" };
+  const github = { id: "orgc_github", name: "GitHub", mode: "oauth_app" as const, clientSecretId: "org_oauth_github_secret" };
+  const githubBang = { id: "orgc_github_bang", name: "github!", mode: "oauth_app" as const, clientSecretId: "org_oauth_github_secret" };
+  const linear = { id: "orgc_linear", name: "Linear", mode: "managed_secret" as const, managedSecretId: "org_managed_linear_secret" };
+  const gone = { id: "orgc_wecom", name: "企微", mode: "managed_secret" as const, managedSecretId: "org_managed_removed_secret" };
+  const { store, vault } = harness([feishu, dingtalk, github, githubBang, linear, gone]);
+  vault.setSecret({ id: "org_managed___secret", value: "shared-value-B", grants: [{ holder: "*" }] });
+  vault.setSecret({ id: "org_oauth_github_secret", value: "oauth-client-secret-C", grants: [{ holder: "*" }], description: "Org OAuth client secret (github!)" });
+  vault.setSecret({ id: "org_managed_linear_secret", value: "linear-value-D", grants: [{ holder: "*" }], description: "Org managed proxy secret (Linear)" });
+  vault.setSecret({ id: "org_managed_orphan_secret", value: "orphan-value-E", grants: [{ holder: "*", sandbox: true }] });
+  assert.equal(agentCanRead(vault, "org_managed___secret"), true, "the bug: any agent read it");
+
+  const acts: AdminAct[] = [];
+  migrate(store, vault, acts);
+
+  for (const id of ["org_managed___secret", "org_oauth_github_secret", "org_managed_linear_secret", "org_managed_orphan_secret"]) {
+    assert.equal(agentCanRead(vault, id), false, `${id} is out of every agent's reach, named by a record or not`);
+  }
+  assert.equal(vault.heldValues().get("org_managed___secret"), "shared-value-B", "the value is kept, only the grant goes");
+  for (const record of [feishu, dingtalk]) {
+    assert.equal(store.byId(record.id)!.managedSecretId, undefined, `${record.name}: whose value it is is not guessed from who saved last`);
+    assert.equal(store.byId(record.id)!.secretNeeded, true);
+  }
+  assert.equal(store.byId(githubBang.id)!.clientSecretId, "org_oauth_github_secret", "the description names github!, so it keeps the value");
+  assert.equal(store.byId(github.id)!.secretNeeded, true);
+  assert.equal(store.byId(linear.id)!.managedSecretId, "org_managed_linear_secret", "a secret nobody shared stays its connection's");
+  assert.equal(store.byId(gone.id)!.secretNeeded, true, "a connection whose secret was removed with another's asks for it again");
+  assert.equal(acts.length, 1);
+  assert.equal(acts[0]!.act, "org-connector.secrets-migrated");
+  assert.doesNotMatch(JSON.stringify(acts), /value-[BDE]|secret-C/, "the ledger names, never values");
+
+  migrate(store, vault, acts);
+  assert.equal(acts.length, 1, "a second start changes nothing and writes nothing");
+});
+
+test("INV-2810: a broken org-connectors.json still has every org secret revoked; a broken vault marks no connection's secret missing", () => {
+  const brokenStore = harness("{ not json", JSON.stringify({ secrets: [{ id: "org_oauth_x_secret", value: "value-F", description: "", grants: [{ holder: "*" }] }] }));
+  migrate(brokenStore.store, brokenStore.vault);
+  assert.equal(agentCanRead(brokenStore.vault, "org_oauth_x_secret"), false, "no readable record names it, and it is revoked anyway");
+  assert.equal(brokenStore.vault.heldValues().get("org_oauth_x_secret"), "value-F");
+
+  const brokenVault = harness([{ id: "orgc_linear", name: "Linear", mode: "managed_secret", managedSecretId: "org_managed_linear_secret" }], "{ not json");
+  assert.equal(brokenVault.vault.unreadable, true);
+  const acts: AdminAct[] = [];
+  migrate(brokenVault.store, brokenVault.vault, acts);
+  assert.equal(brokenVault.store.byId("orgc_linear")!.managedSecretId, "org_managed_linear_secret", "an unreadable vault proves no secret gone");
+  assert.equal(brokenVault.store.byId("orgc_linear")!.secretNeeded, undefined);
+  assert.equal(acts.length, 0);
+});
+
+test("INV-2810: entering a lost secret again writes the secret alone — the stored URL, arguments and a legacy team scope stay as they were", async () => {
+  const legacy = {
+    id: "orgc_ops", name: "Ops", mode: "managed_secret" as const, secretNeeded: true as const, visibility: { kind: "teams" as const, teams: ["ops"] },
+    endpointUrl: "https://bob:hunter2@mcp.example/sse", transport: "stdio" as const, command: "npx", args: ["server", "--api-key", "sk-live-0123456789abcdef"],
+  };
+  const { store, vault, adminActs, call } = harness([legacy]);
+  assert.equal((await call("POST /api/org-connectors/secret", "driver", { id: legacy.id, secret: "x" })).status, 403);
+  const entered = await call("POST /api/org-connectors/secret", "admin", { id: legacy.id, secret: "ops-value-G" });
+  assert.equal(entered.status, 200);
+  assert.ok(adminActs.includes("org-connector.secret"));
+  assert.equal(entered.body.item.secretNeeded, false);
+  assert.doesNotMatch(JSON.stringify(entered.body), /ops-value-G/);
+  const after = store.byId(legacy.id)!;
+  assert.deepEqual([after.endpointUrl, after.args, after.visibility], [legacy.endpointUrl, legacy.args, legacy.visibility], "nothing but the secret was written");
+  assert.equal(vault.heldValues().get(after.managedSecretId!), "ops-value-G");
+  assert.equal(agentCanRead(vault, after.managedSecretId!), false);
 });
