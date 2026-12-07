@@ -177,6 +177,11 @@ test("a person's word reaches the member on work whose history is full, every ti
   assert.equal(board.get(task.id)!.history.length, 30, "the history is at its cap");
   assert.equal(told.length, 24, "every answer was delivered, also those written after the history filled");
   assert.deepEqual(told.map(text => /answer (\d+)/.exec(text)?.[1]), Array.from({ length: 24 }, (_, round) => String(round)), "each one once, in order");
-  board.update(task.id, { snoozeUntil: null }, "chris", undefined, minute(48));
+  // Two words written in the same instant are two words.
+  board.update(task.id, { status: "blocked", note: "Please tell me: one more" }, "mia", undefined, minute(48));
+  board.update(task.id, { note: "first half" }, "chris", undefined, minute(49));
+  board.update(task.id, { note: "second half" }, "chris", undefined, minute(49));
+  assert.deepEqual(told.splice(24).map(text => /(first|second) half/.exec(text)?.[0]), ["first half", "second half"], "both are told");
+  board.update(task.id, { snoozeUntil: null }, "chris", undefined, minute(50));
   assert.equal(told.length, 24, "a later change that is not a word says nothing again");
 });
