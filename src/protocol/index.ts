@@ -529,8 +529,7 @@ export interface HealthResult {
    */
   contract?: { contract: number; engines: Record<string, string>; builtAt?: string };
   /**
-   * The surface version this box speaks. Absent from any box built before it existed,
-   * which is itself the answer: that box is too old for this host.
+   * The surface version this box speaks. Absent is not a refusal (INV-2834).
    */
   protocol?: number;
   display: string;
@@ -732,6 +731,8 @@ export const BOXD_PORT = 1337;
  * which is a bad way to find out you restarted only half of the system.
  */
 export const BOXD_PROTOCOL = 1;
+/** Oldest announced protocol this host still drives (INV-2834). */
+export const BOXD_PROTOCOL_MIN = 1;
 
 /** Handing a work product to a person, verbatim. Confined to the work directory — see fs-service. */
 export interface DownloadFileRequest {

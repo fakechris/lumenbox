@@ -221,7 +221,7 @@ test("two boxes: files, skills, desktops and memory follow the agent's box; a sc
   }
 });
 
-test("an incompatible attached health observation stays visible while disconnected and is cleared when stale", async () => {
+test("a newer protocol still connects and its identity stays visible until a probe fails", async () => {
   const root = tempDir("agentbox-multibox-health-");
   const previousHome = process.env.AGENTBOX_HOME;
   const previousApiKey = process.env.ANTHROPIC_API_KEY;
@@ -258,25 +258,24 @@ test("an incompatible attached health observation stays visible while disconnect
     process.env.AGENTBOX_BOXD_URL = baseUrl;
     process.env.AGENTBOX_TOKEN = "t";
     const primary = await orchestrator.connectBox();
-    assert.equal(primary.connected, false);
+    assert.equal(primary.connected, true);
     assert.equal(primary.identityChanged, true);
     const primaryStatus = () => orchestrator.boxStatus().find(entry => entry.id === registry.box.id);
     assert.equal(primaryStatus()?.identity?.protocol, BOXD_PROTOCOL + 1);
-    assert.equal(orchestrator.boxClient(registry.box.id), undefined);
+    assert.ok(orchestrator.boxClient(registry.box.id));
 
     const attached = await orchestrator.attachBox(box);
-    assert.equal(attached.connected, false);
-    assert.match(attached.detail, /newer than this host/);
+    assert.equal(attached.connected, true);
+    assert.match(attached.detail, /box ready/);
     const status = () => orchestrator.boxStatus().find(entry => entry.id === box.id);
-    assert.equal(status()?.connected, false);
+    assert.equal(status()?.connected, true);
     assert.equal(status()?.identity?.protocol, BOXD_PROTOCOL + 1);
     assert.deepEqual(status()?.identity?.build, { version: "0.4.18", commit: "abcdef01" });
     assert.ok(status()?.identity?.observedAt);
 
     healthProtocol = BOXD_PROTOCOL + 2;
     healthBuild = { version: "0.4.19", commit: "fedcba98" };
-    const changed = await orchestrator.checkAttachedBoxes();
-    assert.deepEqual(changed.map(change => [change.connected, change.identityOnly]), [[false, true]]);
+    assert.deepEqual(await orchestrator.checkAttachedBoxes(), [], "a newer protocol is not a disconnect");
     assert.equal(status()?.identity?.protocol, healthProtocol);
     assert.deepEqual(status()?.identity?.build, healthBuild);
     assert.deepEqual(await orchestrator.checkAttachedBoxes(), [], "a timestamp-only observation does not refresh again");
@@ -290,18 +289,18 @@ test("an incompatible attached health observation stays visible while disconnect
     assert.equal(status()?.identity, undefined);
 
     const restored = await orchestrator.updateBox(box.id, { endpoint: { baseUrl, tokenFile } });
-    assert.equal(restored.connected, false);
+    assert.equal(restored.connected, true);
     assert.equal(status()?.identity?.protocol, healthProtocol);
     assert.deepEqual(status()?.identity?.build, healthBuild);
 
     healthStatus = 503;
     const stale = await orchestrator.checkAttachedBoxes();
-    assert.deepEqual(stale.map(change => [change.connected, change.identityOnly]), [[false, true]]);
+    assert.equal(stale[0]?.connected, false);
     assert.equal(status()?.identity, undefined);
 
     healthStatus = 200;
     const reobserved = await orchestrator.checkAttachedBoxes();
-    assert.deepEqual(reobserved.map(change => [change.connected, change.identityOnly]), [[false, true]]);
+    assert.equal(reobserved[0]?.connected, true);
     assert.ok(status()?.identity);
 
     healthStatus = 503;

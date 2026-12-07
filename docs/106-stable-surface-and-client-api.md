@@ -49,7 +49,7 @@ else is Internal. That sentence is the rule that stops a promise being made by a
 | S5 | The MCP side door (`/mcp`): its tools, terminal states, idempotency key, capability map | Additions only | Removal after one line of deprecation | `mcp-contract.ts` + snapshot |
 | S6 | Webhook routines (`POST /hooks/<id>`): authentication headers, `?wait`, status codes | Unchanged | Same | Snapshot |
 | S7 | Files a person writes: template format `lumenbox-template/1`, skill frontmatter, rule files | A file that loaded keeps loading and meaning the same | A new template format number; the old one still imports | Format check + snapshot |
-| S8 | App and box image of the same line work together in any combination of `z` | Yes | Upgraded together | `BOXD_PROTOCOL` check (docs/12 R3) |
+| S8 | App and box image of the same line work together in any combination of `z` | Yes | Upgraded together | Protocol window: absent or at least `BOXD_PROTOCOL_MIN` connects; only a lower announced number is refused (docs/12 R3) |
 | S9 | The Kubernetes manifests in `deploy/kubernetes/`: object names, labels, environment | Unchanged | Changes listed with the steps to apply them | Snapshot |
 | **S10** | **The client API, `/api/v1`** (§4) | Additions only | `/api/v1` keeps working for at least one full line after `/api/v2` exists | OpenAPI document + contract tests |
 

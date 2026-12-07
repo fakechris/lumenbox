@@ -6,7 +6,7 @@
 
 import { withBrowserSites } from "./browser-sites-feed.ts";
 import { boxFetch } from "./box-tls.ts"; // over HTTPS the box's certificate is checked or pinned (docs/106 §5 R7)
-import { BOXD_PROTOCOL, type DisplayInfo, type DesktopResources, type TeachQueueList, type TeachClaimResult, type TeachBinding } from "../protocol/index.ts";
+import { BOXD_PROTOCOL_MIN, type DisplayInfo, type DesktopResources, type TeachQueueList, type TeachClaimResult, type TeachBinding } from "../protocol/index.ts";
 import type { BorrowDisplayRequest, BorrowDisplayResult, ReturnDisplayRequest, ReturnDisplayResult } from "../protocol/borrowed-desktop.ts";
 import { isComputerWrite } from "../cua/execution.ts";
 import { parseSensitiveInput, type SensitiveInput } from "../protocol/sensitive-input.ts";
@@ -90,29 +90,20 @@ const DEFAULT_TIMEOUT_MS = 60_000;
 const COMPUTER_TIMEOUT_MS = 180_000;
 
 /**
- * Refuses a box this host cannot correctly drive, and says which half to upgrade.
+ * Refuses a box that announced a protocol this host is too new to drive.
  *
- * On connect rather than on first use, for the same reason unreachability is: a mismatch
- * that surfaces mid-turn as one route behaving oddly is far harder to recognise than a
- * refusal at the door. Boxes and hosts are upgraded independently, and `box down` followed
- * by `box up` restarts the *existing* container — so "I upgraded and restarted" and "the
- * box is still the old one" is the normal way to arrive here, not an exotic one.
+ * A missing protocol still connects, and so does any number at or above
+ * `BOXD_PROTOCOL_MIN`, including a box newer than this host (INV-2834). `canRecreate` is
+ * true only when this host placed the image. A URL, or the person's own machine, is told
+ * the daemon is too old — not to pass `--recreate`, which it cannot do from here.
  */
-export function assertCompatible(health: HealthResult, where: string): void {
+export function assertCompatible(health: HealthResult, where: string, canRecreate = false): void {
   const speaks = health.protocol;
-  if (speaks === BOXD_PROTOCOL) return;
-  const box = `The box at ${where}`;
-  throw new BoxError(
-    speaks === undefined || speaks < BOXD_PROTOCOL
-      ? `${box} is older than this host expects (it speaks ${speaks ?? "no announced"} ` +
-        `version; this host needs ${BOXD_PROTOCOL}). Rebuild the image and recreate the ` +
-        `container: \`npm run build:box\`, rebuild the image, then \`agentbox box up ` +
-        `--recreate\`. Note that \`box down\` and \`box up\` restart the old container ` +
-        `and will not fix this.`
-      : `${box} is newer than this host (it speaks ${speaks}; this host understands ` +
-        `${BOXD_PROTOCOL}). Update this host, or recreate the box from the image this ` +
-        `host was built alongside.`
-  );
+  if (typeof speaks !== "number" || !(speaks < BOXD_PROTOCOL_MIN)) return;
+  const box = `The box at ${where} is older than this host expects (it speaks ${speaks}; this host needs at least ${BOXD_PROTOCOL_MIN}).`;
+  throw new BoxError(canRecreate
+    ? `${box} Rebuild the image and recreate the container: \`npm run build:box\`, rebuild the image, then \`agentbox box up --recreate\`. Note that \`box down\` and \`box up\` restart the old container and will not fix this.`
+    : `${box} The daemon is too old; whoever runs it must upgrade it.`);
 }
 
 export class BoxClient {

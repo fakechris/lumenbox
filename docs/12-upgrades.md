@@ -64,12 +64,21 @@ naming what was built, `fakechris/lumenbox:<package version>` (the tag a release
 the image changes on every edit to a Dockerfile or a bundled daemon, not only when the
 package version does.
 
-**R3 — Refuse to run on a version mismatch.** boxd and the orchestrator are separate
-binaries speaking a private HTTP protocol, and they are upgraded independently. `BOXD_PROTOCOL`
-is compared when the host connects and a mismatch is refused, naming which half is behind.
-Before that existed, `health()` returned a version hardcoded to `"0.1.0"` that nothing
-compared, and a box running behind its host presented as unrelated failures in whichever
-route had moved.
+**R3 — Connect across a protocol window; refuse only an older announced number.** boxd and
+the orchestrator are separate binaries speaking a private HTTP protocol, and they are
+upgraded independently. On connect, a missing `protocol` still connects, and so does any
+announced number at or above `BOXD_PROTOCOL_MIN` (it stays 1), including a box newer than
+this host. Only an explicitly announced number below that minimum is refused. When this
+host placed the image — local Docker, or a pod whose image is on the box record — the
+refusal names `box up --recreate` and says that `box down` then `box up` will not fix it.
+A URL-only attach, or the person's own machine, is told the daemon is too old and whoever
+runs it must upgrade it. Chrome, X11, dws, and a CLI are not connect gates.
+`/etc/lumenbox/contract.json` is not one either: a missing file leaves the connection up.
+An official image (`fakechris/lumenbox:`) or the person's machine still offers every
+Delegate preset. Any other image this host placed, or a URL-only attach that is not the
+person's machine, offers none and logs one line. The protocol and that file stay internal
+(docs/106). Before the window existed, `health()` returned a version hardcoded to
+`"0.1.0"` that nothing compared.
 
 **R4 — An update does not touch the volumes; a backup is on request.** Recreating replaces
 the container and leaves `work` and `.config` where they are, so an update copies nothing by
