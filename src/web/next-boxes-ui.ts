@@ -103,7 +103,12 @@ function renderBoxes(view) {
       row.appendChild(start);
       if (boxes.failed) body.appendChild(el("div", "why", boxes.failed));
     }
-    if (!box.connected && box.kind === "kubernetes" && box.id !== boxes.own) body.appendChild(el("div", "why", podUnreachable(box.detail)));
+    if (!box.connected && typeof networkFailure === "function" && networkFailure(box.detail)) {
+      var unreachable = el("div", "why");
+      unreachable.appendChild(el("span", "mark-off", "⊘"));
+      unreachable.appendChild(el("span", "", t("ui.next.box.network")));
+      body.appendChild(unreachable);
+    } else if (!box.connected && box.kind === "kubernetes" && box.id !== boxes.own) body.appendChild(el("div", "why", podUnreachable(box.detail)));
     if (admin && !box.personal && box.id !== boxes.own && box.kind !== "kubernetes" && !(box.agents > 0)) {
       var remove = el("button", "act", t("ui.next.box.remove"));
       remove.addEventListener("click", function () {
@@ -172,7 +177,15 @@ function computerRow(box, mine, people, locked) {
   body.appendChild(computerText("div", "title", box.name));
   body.appendChild(computerText("div", "why", metadata.join(" · ")));
   if (box.podStatus) body.appendChild(computerText("div", "why", box.podStatus));
-  if (box.error || box.status === "unreachable") body.appendChild(computerText("div", "why", box.error || podUnreachable(box.connectionError)));
+  if (box.error || box.status === "unreachable") {
+    var reach = box.error || box.connectionError;
+    if (typeof networkFailure === "function" && networkFailure(reach)) {
+      var down = el("div", "why");
+      down.appendChild(el("span", "mark-off", "⊘"));
+      down.appendChild(el("span", "", t("ui.next.box.network")));
+      body.appendChild(down);
+    } else body.appendChild(computerText("div", "why", box.error || podUnreachable(box.connectionError)));
+  }
   var asked = box.transferAsked;
   if (asked && !mine) body.appendChild(computerText("div", "why", t("ui.personal.transferWaiting", { owner: box.ownerName, to: asked.toName })));
   if (asked && mine) body.appendChild(computerText("div", "why", t("ui.personal.transferAskedOfYou", { to: asked.toName })));

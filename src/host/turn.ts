@@ -5,7 +5,7 @@ import { closesWithTurn, planHolds } from "./task-attention.ts";
 import { POPPY_TOOLS } from "./poppy-tools.ts";
 import { needsComputer } from "./tool-capabilities.ts"; import { EVAL_WITHHELD_TOOLS, MissingTools } from "./missing-tools.ts";
 import { SIDE_TURN_NOTE, sideTurnBudget } from "../agents/side-work.ts";
-import { MODEL_AUTH_REJECTED, whyWaiting, workHistoryConversation, workRegistry } from "../agents/work-attention.ts";
+import { waitHow, whyWaiting, workHistoryConversation, workRegistry } from "../agents/work-attention.ts";
 import { progressContext as openProgressContext, selectedProgressBinding } from "./progress-admission.ts";
 import { admittedTaskBinding, takenTaskBinding, hasAdmittedTask } from "./execution-binding.ts";
 import { observeExecution, observedReplay } from "./execution-observer.ts";
@@ -63,8 +63,7 @@ import {
   type RoundRecord,
 } from "./progress.ts";
 import {
-  decideRetry, classifyFailure,
-
+  decideRetry, classifyFailure, modelConnectionFailed, turnFailedNote,
 } from "./transient.ts"; import { keyOf as fallbackKey, nextFallback, switchLine, type Runtime as FallbackRuntime } from "./provider-fallback.ts";
 import { cacheMetering, cacheReadShare, type UsageKind, type UsageLog, type UsageRecord } from "./usage.ts"; import type { SpendLimits, SpendVerdict } from "./spend-limits.ts";
 import { chooseRelevant, memoryProjectionManifest, SHARED_CHAR_BUDGET, type MemoryRecall } from "./memory.ts"; import { recallable } from "./memory-scope.ts"; import type { OrgKnowledge } from "./org-knowledge.ts"; import type { MemoryConflicts } from "./memory-conflicts.ts";
@@ -1580,7 +1579,7 @@ async function runContextTurn(agent: AgentRecord, inbound: readonly InboundMessa
   /** The whole turn's spend, for a goal's budget (INV-772). */
   const turnUsage = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 };
   // The first specific failure class this turn saw, kept across retries (INV-1235): filed under what first went wrong, not the last wrapper.
-  let failureSeen: FailureCategory | undefined, modelAuthRejected = false;
+  let failureSeen: FailureCategory | undefined, modelAuthRejected = false, connectionFailed = false;
   const noteFailureClass = (error: unknown): FailureCategory => {
     failureSeen = keepFirstSpecific(failureSeen, classifyFailureOf(error));
     return failureSeen;
@@ -1591,13 +1590,15 @@ async function runContextTurn(agent: AgentRecord, inbound: readonly InboundMessa
     endedHow = how;
     yieldedToPerson = category === SEND_NOW;
     if (work?.owner === agent.id && work.conversation === conversation && bus.workAttention?.valid(work, agent.id)) {
-      // A request the host carried across budgets is over when this turn answers (INV-1823): its own
-      // pursuit, which the loop closes just after, is not something the work still waits on.
+      // A request carried across budgets is over when this turn answers it (INV-1823).
       const answering = goal !== undefined && !quietGoal && how === "done";
       const unfinished = planHolds(bus.workAttention.byId(work.id), goal !== undefined, registry.readDurableState(agent.id, conversation).todos, answering ? undefined : deps.tasks?.get(taskBinding?.taskId ?? work.taskId ?? ""), conversation);
       const unavailable = bus.workAttention.get(work.owner, work.conversation)?.unavailable?.[0];
       const pendingPeers = (deps.policy?.pending().filter(item=>item.returnTo?.work.id===work.id).length??0) + (bus.workAttention.byId(work.id)?.awaiting.length ?? 0) + bus.relatedPending(agent.id, work) + (deps.pendingWork?.open().filter(item => item.workId === workId && item.kind !== "reminder" && item.kind !== "command").length ?? 0);
-      const [reason, wait] = whyWaiting({ lacking: blockedCapability ?? unavailable?.tool, how: modelAuthRejected ? MODEL_AUTH_REJECTED : stoppedBy === "person" ? "done" : how, confirmationPending, pendingPeers: pendingPeers > 0, unfinished: !!unfinished });
+      const asked = waitHow(
+        how, stoppedBy === "person", toolsUsedThisTurn.size, modelAuthRejected, connectionFailed,
+      );
+      const [reason, wait] = whyWaiting({ lacking: blockedCapability ?? unavailable?.tool, how: asked, confirmationPending, pendingPeers: pendingPeers > 0, unfinished: !!unfinished });
       bus.workAttention.settle(work, wait === undefined ? "answered" : "waiting", reason, wait);
       // A request answered in its own turn closes its card (INV-1822): the board's own rule for a turn
       // ending, which the chat door applied and the web door never reached. A turn that put up a card
@@ -2275,18 +2276,20 @@ ${outcome.text}`;
     } // INV-1379
     finish(stoppedBy === undefined ? "done" : "incomplete", stoppedBy);
   } catch (error) {
-    // Said where the person pressed it, as the refused model call says it: the page draws "Stopped · you · when".
-    if (error instanceof TurnAborted && personStopped) {
-      stoppedBy = "person";
-      const at = new Date().toISOString();
-      registry.appendTranscript(agent.id, { role: "assistant", text: STOPPED_REASON, at, turnId, executionId, attempt, textThrough } satisfies TranscriptEntry, conversation);
-    }
-    // An end either way. A turn that failed or was aborted is over, and leaving it open would have
-    // the next startup try to resume something that already reported itself.
-    finish(
-      error instanceof TurnAborted ? "aborted" : "failed",
-      error instanceof TurnAborted ? (personStopped ? "person" : undefined) : noteFailureClass(error)
-    );
+    const at = new Date().toISOString();
+    const person = error instanceof TurnAborted && personStopped;
+    const category = error instanceof TurnAborted ? undefined : noteFailureClass(error);
+    if (person) stoppedBy = "person";
+    try {
+      if (person || category !== undefined) {
+        registry.appendTranscript(agent.id, {
+          role: "assistant", text: person ? STOPPED_REASON : turnFailedNote(error, category),
+          ...(person ? {} : { host: true as const }), at, turnId, executionId, attempt, textThrough,
+        } satisfies TranscriptEntry, conversation);
+      }
+    } catch { /* keep ending the turn */ }
+    connectionFailed = modelConnectionFailed(error);
+    finish(error instanceof TurnAborted ? "aborted" : "failed", person ? "person" : category);
     throw error;
   } finally {
     if (goal !== undefined) {

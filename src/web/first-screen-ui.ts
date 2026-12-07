@@ -60,7 +60,10 @@ function sandboxWhy(box) {
   var starting = box.id === boxes.own && (boxes.starting || boxes.log.length) && box.state !== "ready";
   if (box.state !== "failed" && !starting) return null;
   var why = el("div", "sandbox-why"); why.dataset.state = box.state;
-  if (box.reason) why.appendChild(el("span", "", t("ui.first.why." + box.reason)));
+  if (box.reason === "network") {
+    why.appendChild(el("span", "mark-off", "⊘"));
+    why.appendChild(el("span", "", t("ui.next.box.network")));
+  } else if (box.reason) why.appendChild(el("span", "", t("ui.first.why." + box.reason)));
   if (box.detail) why.appendChild(el("pre", "", box.detail));
   if (starting) { var log = el("pre", "box-log"); log.textContent = boxes.log.slice(-8).join(String.fromCharCode(10)); why.appendChild(log); }
   return why;

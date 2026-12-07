@@ -2507,13 +2507,9 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
     void orchestrator.checkAttachedBoxes().then(transitions => {
       for (const change of transitions) {
         const boxId = registry.boxByName(change.name)?.id ?? "";
-        if (change.identityOnly) {
-          if (boxId) broadcast({ type: "box_status", boxId });
-          continue;
-        }
-        log(change.connected ? `box ${change.name} is back: ${change.detail}` : `box ${change.name} stopped answering: ${change.detail}`);
-        broadcast({ type: "error", boxId, message: change.connected ? `Box ${change.name} is back.` : `Box ${change.name} stopped answering: ${change.detail}` });
-        if (kubernetes && boxId) broadcast({ type: "box_status", boxId });
+        if (!change.identityOnly) log(change.connected ? `box ${change.name} is back: ${change.detail}` : `box ${change.name} stopped answering: ${change.detail}`);
+        // The computer's own state says it is unreachable (INV-2826). A chat error row every transition is the alarm this is not.
+        if (boxId) broadcast({ type: "box_status", boxId });
       }
     }).catch(() => {});
     if (!kubernetes || provisioner.kind === "attached") void keeper.tick().then(state => {

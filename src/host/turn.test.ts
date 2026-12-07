@@ -26,6 +26,7 @@ import { DisplayLease } from "../box/display-lease.ts";
 import {
   classifyOverflow,
   isTruncatedByContext,
+  historyToMessages,
   runTurn,
   storableResult,
   toolsFingerprintOf,
@@ -44,7 +45,8 @@ import { PolicyGate, type PolicyLimits } from "./policy.ts";
 import { UsageLog } from "./usage.ts";
 import type { Tracer } from "./trace.ts";
 import { buildTools, dispatchTool } from "./tools.ts";
-import { replyForMessage } from "./reply.ts";
+import { replyAfter, replyForMessage } from "./reply.ts";
+import { TRANSIENT_POLICY, TURN_FAILED_LEAD } from "./transient.ts";
 
 import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
 
@@ -1622,6 +1624,7 @@ test("a dropped connection mid-turn is retried, and the turn finishes", async ()
     const last = transcript.at(-1);
     assert.ok(last && !("kind" in last));
     assert.match(last.text, /finished anyway/, "the turn reached its own conclusion");
+    assert.equal(transcript.some(entry => !("kind" in entry) && entry.text.includes(TURN_FAILED_LEAD)), false, "a retry that succeeds leaves no failed-turn note");
 
     // Reported, so a watcher knows why there was a pause rather than assuming a hang.
     const retries = events.filter(event => event.type === "retrying");
@@ -1629,6 +1632,45 @@ test("a dropped connection mid-turn is retried, and the turn finishes", async ()
     assert.equal(retries[0]?.kind, "transient");
     // Nothing had been shown, so there is no partial for the watcher to drop.
     assert.equal(retries[0]?.discardPartial, false);
+  } finally {
+    cleanup();
+  }
+});
+
+test("a model connection timeout is retried to the limit, then the conversation records that no reply was written", { timeout: 25_000 }, async () => {
+  const { registry, cleanup } = fixture();
+  try {
+    const ada = registry.create({ name: "Ada" });
+    const bus = new AgentBus(registry, async () => {});
+    let attempts = 0;
+    const client = fakeModel(() => {
+      attempts += 1;
+      throw Object.assign(new Error("Request timed out."), { name: "APIConnectionTimeoutError" });
+    });
+    await assert.rejects(
+      () => runTurn(
+        ada,
+        [{ id: "m-test", fromId: "user", fromName: "user", text: "box在啊", priority: false, receivedAt: "" }],
+        new AbortController().signal,
+        { client, registry, bus, box: undefined, resolution: undefined }
+      ),
+      /Request timed out\./
+    );
+    assert.equal(attempts, TRANSIENT_POLICY.maxAttempts, "the existing transient budget, then stop");
+    const transcript = registry.readTranscript(ada.id) as TranscriptEntry[];
+    const note = transcript.find(entry => !("kind" in entry) && entry.role === "assistant" && entry.text.includes(TURN_FAILED_LEAD));
+    assert.ok(note && !("kind" in note));
+    assert.equal(note.host, true, "a chat channel must not deliver the host's note as the agent");
+    assert.match(note.text, /The model connection failed and no reply was written/);
+    assert.match(note.text, /Request timed out\./);
+    assert.equal(replyForMessage(transcript, "m-test"), "");
+    assert.equal(replyAfter(transcript, 0), "");
+    const again = historyToMessages(transcript);
+    assert.ok(again.some(message => {
+      const content = message.content;
+      const text = typeof content === "string" ? content : content.map(block => ("text" in block ? block.text : "")).join("\n");
+      return text.includes(TURN_FAILED_LEAD);
+    }), "the next turn can see that this round did not finish");
   } finally {
     cleanup();
   }

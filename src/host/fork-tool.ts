@@ -16,6 +16,7 @@ import { type CommitHow, forkTag } from "./pending-work.ts";
 import { holdThroughUrgent } from "./urgent-hold.ts";
 import type { ToolOutcome } from "./tool-outcome.ts";
 import { collectForkConfigurationNotices, FORK_PREFIX, MAX_FORKS, SILENCE_TOOL, type ToolContext } from "./tools.ts";
+import { TURN_FAILED_LEAD } from "./transient.ts";
 import {
   type ForkIsolation,
   type ForkMode,
@@ -145,9 +146,10 @@ const SAID_CHARS = 4000;
  * in rounds that never reached a reply — after an interruption or a failure that is often all there is.
  */
 export function saidSoFar(registry: Pick<ToolContext["registry"], "readTranscript">, agentId: string, conversation: string): string {
-  const entries = registry.readTranscript(agentId, conversation) as { role?: string; kind?: string; text?: string; blocks?: { type?: string; text?: string }[] }[];
+  const entries = registry.readTranscript(agentId, conversation) as { role?: string; kind?: string; text?: string; host?: true; blocks?: { type?: string; text?: string }[] }[];
+  // A host status repeats the error. Quoting it shows the parent that failure twice (INV-2692).
   const said = entries
-    .filter(entry => entry.role === "assistant")
+    .filter(entry => entry.role === "assistant" && entry.host !== true && !entry.text?.startsWith(TURN_FAILED_LEAD))
     .flatMap(entry => (entry.kind === undefined ? [entry.text] : entry.kind === "blocks" ? (entry.blocks ?? []).filter(block => block.type === "text").map(block => block.text) : []))
     .filter((text): text is string => typeof text === "string" && text.trim() !== "")
     .join("\n\n")

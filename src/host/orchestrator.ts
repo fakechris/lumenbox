@@ -309,6 +309,8 @@ export class Orchestrator {
    * an agent reaches exactly one of these, the one its profile names.
    */
   private readonly boxClients = new Map<string, BoxClient>(); private readonly boxConnectionErrors = new Map<string, string>();
+  /** Reasons already written to the log. The visible detail can be set a moment earlier. */
+  private readonly boxConnectionLogged = new Map<string, string>();
   private readonly boxIdentityObservations = new Map<string, NonNullable<BoxClient["identity"]>>();
   private readonly desktopResources = new Map<string, DesktopResources>();
   private readonly resolutions = new Map<string, ResolutionConfig | undefined>();
@@ -1157,7 +1159,7 @@ export class Orchestrator {
     if (this.revokedBoxes.has(entry.id)) return { connected: false, detail: `${entry.name}: revoked; a reconnect is refused` }; // the box watch never redials a revoked box
     const injected = this.options.boxClientFor?.(entry);
     if (injected !== undefined) {
-      this.boxClients.set(entry.id, injected); this.boxConnectionErrors.delete(entry.id); this.boxConnected(entry.id);
+      this.boxClients.set(entry.id, injected); this.boxConnectionErrors.delete(entry.id); this.boxConnectionLogged.delete(entry.id); this.boxConnected(entry.id);
       this.attachedHealthy.add(entry.id);
       this.forgetDesktopsOf(entry.id);
       return { connected: true, detail: `${entry.name}: box attached directly` };
@@ -1168,7 +1170,9 @@ export class Orchestrator {
     const token = tokenOf(entry);
     if (token === undefined) {
       const detail = `${entry.name}: no token readable at ${entry.endpoint.tokenFile}`;
-      this.boxConnectionErrors.set(entry.id, "Box credentials are unavailable."); console.error(`[box] ${detail}`);
+      const message = "Box credentials are unavailable.";
+      if (this.boxConnectionLogged.get(entry.id) !== message) console.error(`[box] ${detail}`);
+      this.boxConnectionLogged.set(entry.id, message); this.boxConnectionErrors.set(entry.id, message);
       return { connected: false, detail };
     }
     const provisioner = new AttachedBoxProvisioner({ baseUrl: entry.endpoint.baseUrl, token });
@@ -1182,14 +1186,17 @@ export class Orchestrator {
       this.forgetDesktopsOf(entry.id);
       const size = health.resolution ? `${health.resolution.display.width}x${health.resolution.display.height}` : "no display";
       const detail = `${entry.name}: box ready (${size}) via ${provisioner.label}`;
-      this.boxConnectionErrors.delete(entry.id); console.error(`[box] ${detail}`);
+      this.boxConnectionErrors.delete(entry.id); this.boxConnectionLogged.delete(entry.id); console.error(`[box] ${detail}`);
       return { connected: true, detail };
     } catch (error) {
       this.boxClients.delete(entry.id);
       this.attachedHealthy.delete(entry.id);
       if (provisioner.observedIdentity !== undefined) this.boxIdentityObservations.set(entry.id, provisioner.observedIdentity);
-      const detail = `${entry.name}: ${error instanceof Error ? error.message : String(error)}`;
-      this.boxConnectionErrors.set(entry.id, error instanceof Error ? error.message : String(error)); console.error(`[box] ${detail}`);
+      const message = error instanceof Error ? error.message : String(error);
+      const detail = `${entry.name}: ${message}`;
+      // The watch dials again every tick. The same reason is one line, not one every 30 seconds (INV-2826).
+      if (this.boxConnectionLogged.get(entry.id) !== message) console.error(`[box] ${detail}`);
+      this.boxConnectionLogged.set(entry.id, message); this.boxConnectionErrors.set(entry.id, message);
       return { connected: false, detail };
     }
   }
@@ -1212,7 +1219,7 @@ export class Orchestrator {
   revokeBox(boxId: string): { agentsLiving: number; wasConnected: boolean } {
     const wasConnected = this.boxClients.has(boxId);
     this.revokedBoxes.add(boxId);
-    this.boxClients.delete(boxId); this.boxConnectionErrors.delete(boxId);
+    this.boxClients.delete(boxId); this.boxConnectionErrors.delete(boxId); this.boxConnectionLogged.delete(boxId);
     this.boxIdentityObservations.delete(boxId);
     this.skillCaches.delete(boxId);
     this.forgetDesktopsOf(boxId);
@@ -1230,7 +1237,7 @@ export class Orchestrator {
 
   detachBox(nameOrId: string): BoxEntry {
     const entry = this.registry.detachBox(nameOrId);
-    this.boxClients.delete(entry.id); this.boxConnectionErrors.delete(entry.id);
+    this.boxClients.delete(entry.id); this.boxConnectionErrors.delete(entry.id); this.boxConnectionLogged.delete(entry.id);
     this.boxIdentityObservations.delete(entry.id);
     this.skillCaches.delete(entry.id);
     this.forgetDesktopsOf(entry.id);
@@ -1268,7 +1275,9 @@ export class Orchestrator {
           this.boxClients.delete(entry.id);
           this.boxIdentityObservations.delete(entry.id);
           this.forgetDesktopsOf(entry.id);
-          const detail = error instanceof Error ? error.message : String(error); this.boxConnectionErrors.set(entry.id, detail);
+          const detail = error instanceof Error ? error.message : String(error);
+          // Shown while the dial below is still going. The dial writes the log; this does not count as logged.
+          this.boxConnectionErrors.set(entry.id, detail);
           if (this.attachedHealthy.delete(entry.id)) transitions.push({ name: entry.name, connected: false, detail });
         }
       }

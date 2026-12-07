@@ -14,7 +14,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "
 import { dirname, join, resolve } from "node:path";
 import { homedir } from "node:os";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { reply } from "./lib/walk-script.mjs";
+import { reply, WORDS } from "./lib/walk-script.mjs";
 
 if (!process.env.AGENTBOX_HOME || process.env.AGENTBOX_HOME === join(homedir(), ".agentbox")) {
   process.stderr.write("conversation-walk-fixture: set AGENTBOX_HOME to a fresh temporary directory; it writes a roster and an agent there.\n");
@@ -22,6 +22,9 @@ if (!process.env.AGENTBOX_HOME || process.env.AGENTBOX_HOME === join(homedir(), 
 }
 const root = resolve(process.env.WALK_ROOT ?? join(dirname(fileURLToPath(import.meta.url)), ".."));
 const lang = process.env.WALK_LANG === "en" ? "en" : "zh";
+// The walk's dropped-connection step retries the real budget. Shorten only this process, before the server (and its policy) is imported.
+process.env.AGENTBOX_TRANSIENT_BASE_MS = "10";
+process.env.AGENTBOX_TRANSIENT_MAX_MS = "20";
 const from = async (path: string) => import(pathToFileURL(join(root, path)).href);
 const { AgentRegistry } = await from("src/agents/registry.ts");
 const { Principals, principalsPath } = await from("src/host/principals.ts");
@@ -170,6 +173,20 @@ function respond(res: ServerResponse, body: { stream?: boolean }, blocks: Block[
     send("message_stop", { type: "message_stop" }); res.end();
   })();
 }
+/** The newest user message only. Tool results are user-role too, and they do not carry the drop phrase. */
+function latestUserText(body: { messages?: { role?: string; content?: unknown }[] }): string {
+  const messages = Array.isArray(body.messages) ? body.messages : [];
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    const message = messages[i];
+    if (message?.role !== "user") continue;
+    const content = message.content;
+    if (typeof content === "string") return content;
+    if (!Array.isArray(content)) return "";
+    return content.map(part => (typeof part === "object" && part !== null && "text" in part && typeof (part as { text?: unknown }).text === "string" ? (part as { text: string }).text : "")).join("\n");
+  }
+  return "";
+}
+
 const model = createServer((req, res) => {
   const chunks: Buffer[] = []; req.on("data", c => { chunks.push(Buffer.isBuffer(c) ? c : Buffer.from(c)); });
   req.on("end", () => {
@@ -217,6 +234,8 @@ const model = createServer((req, res) => {
       return;
     }
     const body = JSON.parse(raw || "{}");
+    // Only the newest user message. The phrase stays in history after the turn, and a later turn must still be answered.
+    if (latestUserText(body).includes(WORDS[lang].modelConnect)) { res.destroy(); return; }
     answer(body).then(blocks => respond(res, body, blocks), error => { res.writeHead(500); res.end(String(error)); });
   });
 });
@@ -224,6 +243,14 @@ await new Promise<void>(r => model.listen(0, "127.0.0.1", r));
 const modelUrl = `http://127.0.0.1:${(model.address() as AddressInfo).port}`;
 process.env.WALK_MODEL_KEY = "not-a-real-key";
 const provider = { ...resolveProviderPreset("anthropic")!, label: "Scripted", model: "walk", keyEnv: "WALK_MODEL_KEY", baseUrl: modelUrl };
+// A failed call reserves this model's whole window. Unpriced, four of those cross the wake's token line and the turn
+// hands back as spend, so the dropped-connection step never reaches the host note. A small rate keeps the four holds
+// under the money line. Successful answers report 10 tokens, so the rest of the walk is unchanged.
+{
+  const configFile = join(agentboxHome(), "config.json");
+  const prior = existsSync(configFile) ? JSON.parse(readFileSync(configFile, "utf8")) as { rates?: Record<string, unknown> } : {};
+  writeFileSync(configFile, JSON.stringify({ ...prior, rates: { ...prior.rates, walk: { inputPerM: 0.1, outputPerM: 0.1 } } }) + "\n");
+}
 
 // The sandbox: every call answers at once, except the report's steps, which take long enough to be seen and stopped. A file put
 // in it is kept, so the agent can read what it was given and the page can show it (INV-2492).

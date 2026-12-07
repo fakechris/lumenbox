@@ -216,6 +216,30 @@ test("INV-2311: state words are four, a failed sandbox always has its reason and
   assert.deepEqual([of({ connected: true }).state, of({}, { starting: true }).state, of({}).state, of({}, { failed: "exit 1" }).state], ["ready", "preparing", "stopped", "failed"]);
   const theirs = firstScreen.sandboxesOf([{ id: "p1", name: "Alice's", personal: true }, { id: "vm", name: "Grok Bot" }], { ...facts, edition: "organisation", admin: false });
   assert.deepEqual(theirs.map(box => [box.name, box.state, box.reason, box.act]), [["Alice's", "failed", "noAnswer", undefined], ["Grok Bot", "stopped", undefined, undefined]]);
+  const unreachable = firstScreen.sandboxesOf([
+    { id: "vm", name: "Grok Bot", connected: false, detail: "health failed: This operation was aborted" },
+    { id: "new", name: "Newer", connected: false, detail: "newer than this host" },
+    { id: "own", name: "Default", connected: false },
+  ], { ...facts, edition: "organisation", own: "own", admin: false });
+  assert.deepEqual(unreachable.map(box => [box.name, box.state, box.reason, box.act]), [
+    ["Grok Bot", "failed", "network", undefined],
+    ["Newer", "stopped", undefined, undefined],
+    ["Default", "stopped", undefined, undefined],
+  ], "a computer that cannot be reached says so; one that is merely stopped, or on another protocol, does not");
+  assert.equal(firstScreen.networkFailure("fetch failed"), true);
+  assert.equal(firstScreen.networkFailure("Box credentials are unavailable."), false);
+  assert.equal(firstScreen.networkFailure(""), false);
+  const drawn = drawFirstScreen({
+    state: { agents: [], box: {} },
+    computers: { boxes: [
+      { id: "own", name: "Default", connected: true },
+      { id: "vm", name: "Grok Bot", kind: "attached", connected: false, detail: "health failed: This operation was aborted" },
+    ], own: "own" },
+    setup: { edition: "organisation" },
+    me: { role: "driver" },
+  });
+  assert.ok(drawn.why.some(line => line.includes("ui.next.box.network") && line.includes("⊘")), drawn.why.join(" || "));
+  assert.ok(!drawn.why.some(line => /health failed|aborted/.test(line)), "the raw health error is not the person's sentence");
   assert.deepEqual(firstScreen.sandboxesOf([{ id: "default", name: "Default", connected: true }, { id: "tc", name: "this-computer", kind: "host", connected: true, members: [] }], facts).map(box => box.name), ["Default"], "a box nobody may use — this computer's native environment — has no heading");
   for (const raw of ["ImagePullBackOff", "0/3 nodes: Insufficient memory", "connect ECONNREFUSED", "exit 137"]) assert.ok(tr(`ui.first.why.${firstScreen.sandboxReasonOf(raw)}`, "en") !== `ui.first.why.${firstScreen.sandboxReasonOf(raw)}`, raw);
   const member = { admin: false, key: true, door: false, quota: false, canCreate: false, readyOnce: false, agent: undefined, opened: false, region: true };
@@ -224,6 +248,41 @@ test("INV-2311: state words are four, a failed sandbox always has its reason and
   assert.deepEqual(firstScreen.gettingStartedOf({ ...member, yours: { id: "default", name: "", yours: true, state: "stopped" } }), [], "a member's stopped sandbox they cannot start is the sidebar's to say");
   assert.deepEqual(firstScreen.gettingStartedOf({ ...member, yours: undefined, quota: true }).map(step => [step.words, step.act]), [["ui.first.sandbox.quota", undefined]]);
   for (const state of ["preparing", "ready", "stopped", "failed"]) for (const locale of ["en", "zh"] as const) assert.notEqual(tr(`ui.first.state.${state}`, locale), `ui.first.state.${state}`);
+});
+
+test("INV-2826: the computer list shows the network sentence and mark, and a protocol mismatch does not", async () => {
+  const { runInNewContext } = await import("node:vm");
+  const { NEXT_BOXES_JS } = await import("./next-boxes-ui.ts");
+  const { FIRST_SCREEN_LOGIC_JS } = await import("./first-screen.ts");
+  type Node = { cls: string; text: string; kids: Node[]; style: Record<string, string>; dataset: Record<string, string>; appendChild(kid: Node): void; addEventListener(): void };
+  const el = (_tag: string, cls = "", value?: unknown): Node => {
+    const node: Node = {
+      cls, text: value === undefined || value === null ? "" : String(value), kids: [], style: {}, dataset: {},
+      appendChild(kid) { node.kids.push(kid); }, addEventListener() {},
+    };
+    return node;
+  };
+  const flat = (node: Node): string[] => [node.text, ...node.kids.flatMap(flat)].filter(Boolean);
+  const rows: Node[] = [];
+  const viewed = runInNewContext(`${FIRST_SCREEN_LOGIC_JS}\n${NEXT_BOXES_JS}\nObject.assign(boxes, input); renderBoxes(view); result = computerRow(looking, true, [], false);`, {
+    input: { list: [
+      { id: "own", name: "Default", kind: "docker", connected: false, agents: 0 },
+      { id: "vm", name: "Grok Bot", kind: "attached", connected: false, agents: 1, detail: "health failed: This operation was aborted" },
+      { id: "new", name: "Newer", kind: "attached", connected: false, agents: 0, detail: "newer than this host" },
+    ], own: "own", state: {} },
+    looking: { id: "vm", name: "Grok Bot", status: "unreachable", error: "fetch failed", createdAt: "2026-12-07T00:00:00.000Z", image: "box", ownerName: "Ada" },
+    view: { appendChild(kid: Node) { rows.push(kid); } },
+    initial: (name: string) => name.slice(0, 1), t: (key: string) => key,
+    canOperateInstallation: () => false, canDriveAgents: () => false, chat: { box: "own" }, $: () => el("div"), el,
+    result: undefined as Node | undefined,
+  }) as Node;
+  const lines = rows.flatMap(flat);
+  assert.ok(lines.includes("⊘") && lines.includes("ui.next.box.network"), lines.join(" | "));
+  assert.equal(lines.filter(line => line === "ui.next.box.network").length, 1, "one computer is unreachable; a stopped docker box and a protocol mismatch are not");
+  assert.ok(!lines.some(line => /health failed|newer than this host|podUnreachable/.test(line)));
+  const looked = flat(viewed);
+  assert.ok(looked.includes("⊘") && looked.includes("ui.next.box.network"), looked.join(" | "));
+  assert.ok(!looked.some(line => /fetch failed/.test(line)));
 });
 
 test("INV-2311: Settings → Organisation is the Admin's on an organisation: the channel app, the public address and activating members, each with its state, moved and not copied", () => {

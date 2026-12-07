@@ -347,6 +347,8 @@ html[data-theme="dark"] .jump-btn[data-fresh="1"] { color: #0f1218; }
 .receipt { align-self: flex-start; max-width: 100%; display: flex; align-items: baseline; gap: 8px; font-size: 13px; color: var(--soft); text-align: left; }
 .receipt .mark { color: var(--ok); flex: none; } .receipt .what { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } .receipt .why { flex: none; font-size: 12px; }
 .receipt .what-said { flex: 1; min-width: 0; white-space: normal; overflow-wrap: anywhere; }
+.status-fail { align-self: flex-start; max-width: 100%; display: flex; flex-direction: column; gap: 4px; }
+.status-fail > .receipt { align-self: stretch; }
 .consent { align-self: flex-start; max-width: 100%; display: flex; flex-direction: column; gap: 4px; } .consent > .why { padding-left: 20px; font-size: 12px; color: var(--soft); } .receipt .mark-off { color: var(--soft); flex: none; }
 .msg-me .quote { display: block; margin: 0 0 4px; padding: 0 0 0 8px; border: 0; border-left: 2px solid currentColor; background: none; color: inherit; opacity: .75; font: inherit; font-size: 12px; text-align: left; cursor: pointer; }
 .reply-to { max-width: 780px; margin: 0 auto 6px; display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--muted); }

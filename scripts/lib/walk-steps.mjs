@@ -198,6 +198,19 @@ export const STEPS = [
     note: c => `ended ${c.endedIn} ms after the press`,
   },
   {
+    name: "a dropped model connection: the conversation says to send it again, with a mark, and the line stays",
+    when: c => !String(c.t("ui.next.chat.ended.connection")).startsWith("«"),
+    act: async c => { await c.send(c.w.modelConnect); await c.idle(); },
+    expect: async (c, seen) => [
+      ...want(has(seen.receipts, c.t("ui.next.chat.ended.connection")), `no connection line: ${JSON.stringify(seen.receipts)}`),
+      ...want(seen.receipts.some(line => line.includes("⊘")), `no connection mark: ${JSON.stringify(seen.receipts)}`),
+      ...want(!seen.bubbles.some(bubble => /This turn did not finish|The model connection failed/.test(bubble.text)), `the host note was drawn as the agent: ${JSON.stringify(seen.bubbles)}`),
+      ...want(!inc(seen.visible, "The model connection failed and no reply was written"), "the stored English note is on the page as prose"),
+    ],
+    needs: 0,
+    reload: "stays",
+  },
+  {
     name: "the agent asks with AskUser: the question is in the thread and Needs you says 1",
     act: async c => {
       c.questionTopic = "inbox-long-topic";

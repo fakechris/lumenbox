@@ -218,12 +218,17 @@ function collect(error: unknown, seen: Set<unknown>, into: Set<FailureKind>): vo
   seen.add(error);
 
   const record = error as {
+    name?: unknown;
     code?: unknown;
     status?: unknown;
     message?: unknown;
     cause?: unknown;
     errors?: unknown;
   };
+
+  // The Anthropic SDK names a timed-out fetch and then drops the cause. The message is
+  // "Request timed out." which the phrase list used to miss, so the turn was not retried at all.
+  if (record.name === "APIConnectionTimeoutError") into.add("transient");
 
   if (typeof record.message === "string") {
     const kind = fromText(record.message);
@@ -254,8 +259,40 @@ function fromText(text: string): FailureKind | undefined {
   if (USAGE_PHRASES.some(phrase => lower.includes(phrase))) return "usage_limit";
   if (PERMANENT_PHRASES.some(phrase => lower.includes(phrase))) return "permanent";
   if (CAPACITY_PHRASES.some(phrase => lower.includes(phrase))) return "capacity";
+  // After the permanent and capacity checks, so "Request timed out. invalid api key" stays
+  // permanent and a rate limit that mentions a timeout stays capacity.
+  if (/\btimed out\b|\btimeout\b/.test(lower)) return "transient";
   if (TRANSIENT_PHRASES.some(phrase => lower.includes(phrase))) return "transient";
   return undefined;
+}
+
+const CONNECTION_TEXT = /\btimed out\b|\btimeout\b|fetch failed|connection error|network error|socket hang up|connection reset|connection closed|econnreset|econnrefused|etimedout/i;
+
+/**
+ * A transient failure of the connection itself, as opposed to a transient HTTP 500.
+ *
+ * The page uses this to choose the "send it again" line. A retry that then succeeds never asks.
+ */
+export function modelConnectionFailed(error: unknown): boolean {
+  if (classifyFailure(error) !== "transient") return false;
+  return connectionSignal(error, new Set());
+}
+
+function connectionSignal(error: unknown, seen: Set<unknown>): boolean {
+  if (typeof error === "string") return CONNECTION_TEXT.test(error);
+  if (error === null || typeof error !== "object") return false;
+  if (seen.has(error)) return false;
+  seen.add(error);
+  if (isFirstTokenStall(error) || (error as { isStreamIdleStall?: unknown }).isStreamIdleStall === true) return true;
+  const record = error as { name?: unknown; code?: unknown; message?: unknown; cause?: unknown; errors?: unknown };
+  if (record.name === "APIConnectionTimeoutError") return true;
+  if (typeof record.code === "string" && TRANSIENT_ERRNO_CODES.has(record.code.toUpperCase())) return true;
+  if (typeof record.message === "string" && CONNECTION_TEXT.test(record.message)) return true;
+  if (connectionSignal(record.cause, seen)) return true;
+  if (Array.isArray(record.errors)) {
+    for (const inner of record.errors) if (connectionSignal(inner, seen)) return true;
+  }
+  return false;
 }
 
 /** How patiently to retry, per kind of failure. */
@@ -289,6 +326,38 @@ export function policyFor(kind: FailureKind): RetryPolicy | undefined {
   if (kind === "capacity") return CAPACITY_POLICY;
   if (kind === "transient") return TRANSIENT_POLICY;
   return undefined;
+}
+
+/** The prefix a failed turn stores (INV-2824). The page redraws it; the next turn still reads this English. */
+export const TURN_FAILED_LEAD = "This turn did not finish.";
+/** The connection sentence stored beside the error. The page shows its own translation of this idea. */
+export const MODEL_CONNECTION_NOTE = "The model connection failed and no reply was written. Send the same message again in a moment.";
+
+function failureChain(error: unknown): string {
+  const lines: string[] = [];
+  const seen = new Set<unknown>();
+  let current: unknown = error;
+  while (current !== undefined && current !== null && !seen.has(current)) {
+    if (typeof current === "string") {
+      if (!lines.includes(current)) lines.push(current);
+      break;
+    }
+    if (typeof current !== "object") break;
+    seen.add(current);
+    const message = (current as { message?: unknown }).message;
+    if (typeof message === "string" && message.trim() !== "" && !lines.includes(message)) lines.push(message);
+    current = (current as { cause?: unknown }).cause;
+  }
+  return lines.join("\n");
+}
+
+/** The host's note for a turn that threw. A connection failure says to send it again; anything else names its category. */
+export function turnFailedNote(error: unknown, category?: string): string {
+  const raw = failureChain(error);
+  if (modelConnectionFailed(error)) return raw === "" ? `${TURN_FAILED_LEAD} ${MODEL_CONNECTION_NOTE}` : `${TURN_FAILED_LEAD} ${MODEL_CONNECTION_NOTE}\n${raw}`;
+  const specific = category !== undefined && category !== "" && category !== "unknown";
+  const lead = specific ? `This turn did not finish (${category}).` : TURN_FAILED_LEAD;
+  return raw === "" ? lead : `${lead}\n${raw}`;
 }
 
 /** How long to wait before a stream that has produced nothing is given up on. */
