@@ -4,7 +4,7 @@ import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { AgentRegistry } from "../agents/registry.ts";
 import { Orchestrator } from "./orchestrator.ts";
-import { answerTyped, personWordLine, personWordsIn, receiptOf, watchPersonWord } from "./person-word.ts";
+import { answerTyped, awaitsPerson, personWordLine, personWordsIn, receiptOf, watchPersonWord } from "./person-word.ts";
 import { GOAL_GATE_ACTOR } from "./goal-mode.ts";
 import { PLAN_ACTOR } from "./task-deps.ts";
 import { lastReport } from "../web/task-board-record.ts";
@@ -161,4 +161,45 @@ test("goal-gate, plan, and outbox bookkeeping notes never impersonate a person's
   assert.deepEqual(told, [], "system-origin notes must never wake the agent via watchPersonWord");
   assert.equal(lastReport(board.get(task.id)!)?.by, "mia", "task board lastReport also ignores system-origin bookkeeping");
   assert.equal(board.get(task.id)!.history.at(-3)?.origin, "system", "level update synthesized note is stamped origin=system");
+});
+
+// INV-2831: a supervisor's flag is the host's line about the work, written under the supervisor's id. That id is no
+// bookkeeper and no agent, so a line without an origin read as the person answering the request the flag was raised for.
+test("a supervisor raising attention on a waiting request is not the person's answer: the member is not woken and the request still waits", () => {
+  const board = new TaskStore(null), told: string[] = [], isAgent = (id: string) => id === "mia";
+  watchPersonWord(board, isAgent, (_task, text) => told.push(text));
+  const task = board.create({ title: "Renew the certificate", requester: "chris", assigneeId: "mia" })!;
+  board.update(task.id, { status: "blocked", note: "Please tell me: which domain to renew" }, "mia");
+  assert.equal(awaitsPerson(board.get(task.id)!, isAgent), true, "the request waits on the person");
+  assert.equal(board.flag(task.id, "supervisor-1", "nobody has looked for an hour"), "raised");
+  assert.deepEqual(told, [], "no person word is delivered to the member");
+  assert.equal(receiptOf(board.get(task.id)!, isAgent), undefined, "the card does not collapse to an answered line");
+  assert.equal(awaitsPerson(board.get(task.id)!, isAgent), true, "and the request still waits on the person");
+  assert.equal(board.get(task.id)!.history.at(-1)?.origin, "system", "the flag's line is the host's bookkeeping");
+  board.update(task.id, { note: "example.org" }, "chris");
+  assert.equal(told.length, 1, "the person's own answer is still delivered");
+  assert.match(told[0]!, /example\.org/);
+});
+
+// INV-2829: the once-per-word key was the answer's index in a history capped at 30 entries — always 29 once the cap was reached.
+test("a person's word reaches the member on work whose history is full, every time and once each", () => {
+  const board = new TaskStore(null), told: string[] = [];
+  watchPersonWord(board, () => false, (_task, text) => told.push(text));
+  watchPersonWord(board, () => false, () => {}); // a second listener: nothing about one watcher depends on being alone
+  const task = board.create({ title: "Long work", requester: "chris", assigneeId: "mia" })!;
+  const start = Date.parse("2026-12-07T09:00:00Z"), minute = (n: number) => new Date(start + n * 60_000);
+  for (let round = 0; round < 24; round++) {
+    board.update(task.id, { status: "blocked", note: `Please tell me: question ${round}` }, "mia", undefined, minute(2 * round));
+    board.update(task.id, { note: `answer ${round}` }, "chris", undefined, minute(2 * round + 1));
+  }
+  assert.equal(board.get(task.id)!.history.length, 30, "the history is at its cap");
+  assert.equal(told.length, 24, "every answer was delivered, also those written after the history filled");
+  assert.deepEqual(told.map(text => /answer (\d+)/.exec(text)?.[1]), Array.from({ length: 24 }, (_, round) => String(round)), "each one once, in order");
+  // Two words written in the same instant are two words.
+  board.update(task.id, { status: "blocked", note: "Please tell me: one more" }, "mia", undefined, minute(48));
+  board.update(task.id, { note: "first half" }, "chris", undefined, minute(49));
+  board.update(task.id, { note: "second half" }, "chris", undefined, minute(49));
+  assert.deepEqual(told.splice(24).map(text => /(first|second) half/.exec(text)?.[0]), ["first half", "second half"], "both are told");
+  board.update(task.id, { snoozeUntil: null }, "chris", undefined, minute(50));
+  assert.equal(told.length, 24, "a later change that is not a word says nothing again");
 });

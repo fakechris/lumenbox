@@ -53,7 +53,7 @@ import { ForkEvents, forkEventsPath } from "./fork-events.ts";
 import { continueForks, failFork, forkRefusal } from "./fork-recovery.ts";
 import { McpFace } from "./mcp-face.ts";
 import { ModelRelay } from "./model-relay.ts";
-import { DelegateSessions } from "./delegate-sessions.ts"; import { enginesCarried } from "./presets.ts";
+import { DelegateSessions } from "./delegate-sessions.ts"; import { enginesOffered } from "./presets.ts";
 import { EXTENSIONS_SERVER, Extensions, extensionsDir } from "./extensions.ts";
 import { Effects } from "./effects.ts"; import { pendingReminders, reminderPrompt } from "./reminders.ts";
 import { Orchestrations } from "./orchestrate.ts"; import { planCards } from "./plan-cards.ts"; import { watchDependencies } from "./task-deps.ts";
@@ -1122,7 +1122,7 @@ export class Orchestrator {
         this.box = client;
         this.boxClients.set(own, client);
         this.resolution = health.resolution;
-        this.resolutions.set(own, health.resolution); this.boxEngines.set(own, enginesCarried(health.contract)); health.work_dir ? this.boxWorkDirs.set(own, health.work_dir) : this.boxWorkDirs.delete(own);
+        this.resolutions.set(own, health.resolution); this.boxEngines.set(own, enginesOffered(health, provisioner)); health.work_dir ? this.boxWorkDirs.set(own, health.work_dir) : this.boxWorkDirs.delete(own);
         this.boxAccess = classifyBox(provisioner.boxName, loadConfig(), this.registry.box.name);
         this.boxAccesses.set(own, this.boxAccess);
         // Connecting again may be a different box — updated, recreated, restarted; nothing it had is guaranteed, and a remembered desktop is the one that never appears.
@@ -1175,13 +1175,13 @@ export class Orchestrator {
       this.boxConnectionLogged.set(entry.id, message); this.boxConnectionErrors.set(entry.id, message);
       return { connected: false, detail };
     }
-    const provisioner = new AttachedBoxProvisioner({ baseUrl: entry.endpoint.baseUrl, token });
+    const provisioner = new AttachedBoxProvisioner({ baseUrl: entry.endpoint.baseUrl, token, canRecreate: entry.image !== undefined && entry.kind !== "host" });
     try {
       const client = await provisioner.connect();
       const health = await client.health();
       this.boxClients.set(entry.id, client); this.boxConnected(entry.id);
       this.attachedHealthy.add(entry.id);
-      this.resolutions.set(entry.id, health.resolution); this.boxEngines.set(entry.id, enginesCarried(health.contract)); health.work_dir ? this.boxWorkDirs.set(entry.id, health.work_dir) : this.boxWorkDirs.delete(entry.id);
+      this.resolutions.set(entry.id, health.resolution); this.boxEngines.set(entry.id, enginesOffered(health, entry)); health.work_dir ? this.boxWorkDirs.set(entry.id, health.work_dir) : this.boxWorkDirs.delete(entry.id);
       this.boxAccesses.set(entry.id, classifyBox(provisioner.boxName, loadConfig(), entry.name));
       this.forgetDesktopsOf(entry.id);
       const size = health.resolution ? `${health.resolution.display.width}x${health.resolution.display.height}` : "no display";

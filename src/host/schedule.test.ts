@@ -1227,3 +1227,110 @@ test("failExplain fires on non-retrying routine failures and holds, but stays qu
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+// ── a one-time routine's run is its run, not a window that was accounted for (INV-2832) ──────────
+/** A scheduler on a clock the test moves, with one routine it may change, a blocker it may lift, and the instants a run started. */
+function onceWorld(schedule: string, path: string | null = null) {
+  const world = {
+    clock: at("2026-12-08T09:00:10Z"), blocked: undefined as RoutineReason | undefined, ran: [] as string[],
+    skill: { slug: "remind", name: "Remind", path: "/p", schedule: scheduleOf(schedule) } as Scheduled,
+    open: () => new Scheduler({ due: async () => [world.skill], defaultAgent: () => "ada", path, now: () => world.clock, busy: () => world.blocked,
+      run: async () => { world.ran.push(world.clock.toISOString()); return { result: "done" as const }; } }),
+    /** Ticks every thirty seconds, as the host does, until the clock reads `until`. */
+    async pass(scheduler: Scheduler, until: string) {
+      while (world.clock < at(until)) { world.clock = new Date(world.clock.getTime() + 30_000); await scheduler.tick(); await new Promise(resolve => setImmediate(resolve)); }
+    },
+  };
+  return world;
+}
+
+test("a one-time routine skipped at its instant runs once what stood in the way is gone, and only once", async () => {
+  const world = onceWorld("@at 2026-12-08T09:00:00Z"), scheduler = world.open();
+  world.blocked = { code: "member_paused", text: "Ada is paused" };
+  await scheduler.tick();
+  assert.deepEqual(world.ran, [], "its agent is paused: not run");
+  assert.equal((await scheduler.status())[0]?.nextRun, world.clock.toISOString(), "and still to come, as the stall's words say");
+  await world.pass(scheduler, "2026-12-08T09:05:10Z");
+  const skipped = scheduler.runs("remind", 50).filter(run => run.outcome === "skipped").length;
+  assert.ok(skipped >= 4 && skipped <= 6, `tried again each minute, not each tick: ${skipped} skips in five minutes`);
+
+  world.blocked = undefined;
+  await world.pass(scheduler, "2026-12-08T09:10:10Z");
+  assert.equal(world.ran.length, 1, "it ran, once");
+  assert.ok(Date.parse(world.ran[0]!) - Date.parse("2026-12-08T09:05:10Z") <= 90_000, "within a minute and a tick of the agent's return");
+  assert.equal((await scheduler.status())[0]?.nextRun, undefined, "and nothing is to come");
+  assert.equal(scheduler.stalls.of("remind"), undefined, "its stall is over");
+});
+
+test("a one-time routine that stays blocked for a day is not run late", async () => {
+  const world = onceWorld("@at 2026-12-08T09:00:00Z"), scheduler = world.open();
+  world.blocked = { code: "member_paused", text: "Ada is paused" };
+  await scheduler.tick();
+  world.blocked = undefined;
+  world.clock = at("2026-12-09T09:00:30Z");
+  await scheduler.tick();
+  assert.deepEqual(world.ran, []);
+  assert.equal((await scheduler.status())[0]?.nextRun, undefined);
+});
+
+test("a one-time routine given a new instant under the same name runs at it", async () => {
+  const world = onceWorld("@at 2026-12-08T09:00:00Z"), scheduler = world.open();
+  await world.pass(scheduler, "2026-12-08T09:02:10Z");
+  assert.equal(world.ran.length, 1);
+  world.skill = { ...world.skill, schedule: scheduleOf("@at 2026-12-09T09:00:00Z") };
+  assert.equal((await scheduler.status())[0]?.nextRun, "2026-12-09T09:00:00.000Z", "the new instant is to come");
+  world.clock = at("2026-12-09T08:59:40Z");
+  await world.pass(scheduler, "2026-12-09T09:02:10Z");
+  assert.deepEqual(world.ran.map(when => when.slice(0, 16)), ["2026-12-08T09:00", "2026-12-09T09:00"], "once at each instant");
+});
+
+test("a one-time routine is the same after a restart: a skip is still owed its run, and a run is not repeated", async () => {
+  const path = join(tempDir("agentbox-once-"), "schedules.jsonl"), world = onceWorld("@at 2026-12-08T09:00:00Z", path);
+  world.blocked = { code: "member_busy", text: "its chat is waiting on an earlier request" };
+  await world.open().tick();
+  assert.deepEqual(world.ran, []);
+
+  world.blocked = undefined;
+  const restarted = world.open();
+  assert.ok((await restarted.status())[0]?.nextRun !== undefined, "read back from the ledger, it is still to come");
+  await world.pass(restarted, "2026-12-08T09:03:10Z");
+  assert.equal(world.ran.length, 1, "the skipped run happens after the restart");
+
+  const again = world.open();
+  assert.equal((await again.status())[0]?.nextRun, undefined, "read back again, it has run");
+  await world.pass(again, "2026-12-08T09:06:10Z");
+  assert.equal(world.ran.length, 1, "and is not run a second time");
+});
+
+test("trying a one-time routine by hand does not take its real run, before a restart or after", async () => {
+  const path = join(tempDir("agentbox-once-"), "schedules.jsonl"), world = onceWorld("@at 2026-12-08T09:00:00Z", path);
+  world.clock = at("2026-12-08T08:00:00Z");
+  const scheduler = world.open();
+  assert.deepEqual(await scheduler.runNow("remind"), { ok: true });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(world.ran.length, 1, "the rehearsal ran");
+  assert.equal((await scheduler.status())[0]?.nextRun, "2026-12-08T09:00:00.000Z", "and the real run is still to come");
+
+  const restarted = world.open();
+  assert.equal((await restarted.status())[0]?.nextRun, "2026-12-08T09:00:00.000Z", "after a restart too");
+  world.clock = at("2026-12-08T08:59:40Z");
+  await world.pass(restarted, "2026-12-08T09:02:10Z");
+  assert.deepEqual(world.ran.map(when => when.slice(0, 16)), ["2026-12-08T08:00", "2026-12-08T09:00"]);
+
+  // By hand after its instant, while its timed run is still owed: the timed run is owed all the same.
+  const late = onceWorld("@at 2026-12-08T09:00:00Z"), second = late.open();
+  late.blocked = { code: "member_paused", text: "Ada is paused" };
+  await second.tick();
+  late.blocked = undefined;
+  assert.deepEqual(await second.runNow("remind"), { ok: true });
+  await late.pass(second, "2026-12-08T09:03:10Z");
+  assert.equal(late.ran.length, 2, "the run by hand and the one-time run");
+});
+
+test("a one-time routine in observe mode is observed once, not at every try", async () => {
+  const world = onceWorld("@at 2026-12-08T09:00:00Z"), scheduler = world.open();
+  world.skill = { ...world.skill, mode: "observe" };
+  await world.pass(scheduler, "2026-12-08T09:05:10Z");
+  assert.equal(scheduler.observedOf("remind", 50).length, 1);
+  assert.deepEqual(world.ran, []);
+});

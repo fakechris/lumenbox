@@ -285,10 +285,7 @@ export class GoalLoop {
     if (blocked !== undefined) { this.hold(task, blocked); return; }
     const seq = ++this.seq;
     const personSeq = this.personSeq.get(this.convKey(key.agentId, key.conversation)) ?? 0;
-    const timer = this.schedule(() => {
-      this.pending.delete(task.id);
-      this.start(key, seq, personSeq);
-    }, CONTINUATION_DELAY_MS);
+    const timer = this.schedule(() => { this.start(key, seq, personSeq); }, CONTINUATION_DELAY_MS);
     this.pending.set(task.id, { seq, personSeq, cancel: timer.cancel });
   }
 
@@ -304,27 +301,44 @@ export class GoalLoop {
     return undefined;
   }
 
+  /**
+   * The arranged continuation's delay is over. It stays the arranged one until its wake is in the
+   * queue (INV-2835): counting it on the board and admitting its wake are board changes like any
+   * other, the board's listeners hear them before the wake is queued, and a `consider` that found
+   * nothing arranged there would arm a second continuation whose presence refuses this one's turn.
+   */
   private start(key: Key, seq: number, personSeq: number): void {
+    let sent = false;
+    try {
+      sent = this.send(key, seq, personSeq);
+    } finally {
+      if (this.pending.get(key.taskId)?.seq === seq) this.pending.delete(key.taskId);
+    }
+    if (sent) void this.deps.bus.wake(key.agentId);
+  }
+
+  /** Decide at the moment of starting whether the continuation goes; count it and queue its wake if so. False when it is held or dropped. */
+  private send(key: Key, seq: number, personSeq: number): boolean {
     const task = this.deps.tasks.get(key.taskId);
     const pursuit = task?.pursuit;
-    if (task === undefined || pursuit === undefined || pursuit.status !== "active") { this.release(key.taskId); return; }
+    if (task === undefined || pursuit === undefined || pursuit.status !== "active") { this.release(key.taskId); return false; }
     // Re-checked at the moment of starting, not only when scheduled: a person may have spoken
     // during the delay (then the sequence moved and this wake is dropped at turnStarting; their
     // turn's end reconsiders the goal), or a turn may have begun.
-    if ((this.personSeq.get(this.convKey(key.agentId, key.conversation)) ?? 0) !== personSeq) return;
+    if ((this.personSeq.get(this.convKey(key.agentId, key.conversation)) ?? 0) !== personSeq) return false;
     const blocked = this.inTheWay(key);
-    if (blocked !== undefined) { this.hold(task, blocked); return; }
+    if (blocked !== undefined) { this.hold(task, blocked); return false; }
     if (this.deps.revalidate?.(task) === false) {
       this.deps.log(`goal ${task.id}: continuation held, the mandate no longer holds; waiting for the person`);
       this.hold(task, ["这件事的授权已经不成立，需要你重新确认"]);
-      return;
+      return false;
     }
     const limit = this.limitReached(pursuit); // recheck durable holds and a person's changed limits at the actual wake
     const gate = this.deps.wakeGate(key.agentId);
     if (!gate.allowed) {
       this.deps.log(`goal ${task.id}: continuation held by the wake gate${gate.reason !== undefined ? ` (${gate.reason})` : ""}`);
       this.hold(task, ["唤醒被拦下了（唤醒过于频繁，或 agent 被停下）"]);
-      return;
+      return false;
     }
     this.release(task.id);
     const marker: GoalMarker = {
@@ -339,7 +353,7 @@ export class GoalLoop {
     this.deps.log(`goal ${task.id}: ${limit === undefined ? `continuation ${nth}` : `finish-only turn (${limit})`} for ${this.deps.agentName(key.agentId) ?? key.agentId} (workId ${pursuit.workId})`);
     const text = limit === undefined ? continuationNotice(task, nth, this.deps.progress?.(task) ?? []) : finishOnlyNotice(task, limit);
     this.deps.bus.sendFromUser(key.agentId, text, { conversation: key.conversation, synthetic: true, steerable: false, lane: "background", goal: marker }); // model-text: goal
-    void this.deps.bus.wake(key.agentId);
+    return true;
   }
 
   // ── The report ───────────────────────────────────────────────────────────────────────
@@ -402,14 +416,15 @@ export class GoalLoop {
         await this.tell(task, stopNotice(this.deps.tasks.get(task.id)!, "error", `最近一次：${report.how}`));
         return;
       }
-      this.deps.tasks.setPursuit(task.id, current => ({ ...current, spent: { ...current.spent, errorStreak: failures, activeMs: current.spent.activeMs + elapsed, cost: Math.max(current.spent.cost, cost) } }), `continuation turn ${report.how}; retry ${failures} of ${MAX_CONTINUATION_RETRIES} after backoff`);
       const delay = RETRY_BACKOFF_MS * 2 ** (failures - 1);
       this.deps.log(`goal ${task.id}: continuation ${report.how}; retrying in ${Math.round(delay / 1000)}s`);
       const key = this.keyOf(task)!;
       const seq = ++this.seq;
       const personSeq = this.personSeq.get(this.convKey(key.agentId, key.conversation)) ?? 0;
-      const timer = this.schedule(() => { this.pending.delete(task.id); this.start(key, seq, personSeq); }, delay);
+      // The retry is arranged before the streak is written, so the board change finds it and arms nothing beside it (INV-2835).
+      const timer = this.schedule(() => { this.start(key, seq, personSeq); }, delay);
       this.pending.set(task.id, { seq, personSeq, cancel: timer.cancel });
+      this.deps.tasks.setPursuit(task.id, current => ({ ...current, spent: { ...current.spent, errorStreak: failures, activeMs: current.spent.activeMs + elapsed, cost: Math.max(current.spent.cost, cost) } }), `continuation turn ${report.how}; retry ${failures} of ${MAX_CONTINUATION_RETRIES} after backoff`);
       return;
     }
 

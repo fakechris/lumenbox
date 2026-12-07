@@ -637,7 +637,7 @@ export async function runEpisode(options: EpisodeOptions): Promise<EpisodeResult
   // A person's word on waiting work reaches its member and starts a turn (INV-1923), wired as the orchestrator wires it.
   if (options.tasks !== undefined) wakeOnPersonWord(options.tasks, bus, id => registry.has(id));
   goalLoop = options.goalLoop?.({ bus, registry, tasks: options.tasks, files });
-  options.tasks?.onChange(task => taskAttentionChanged(bus, task));
+  options.tasks?.onChange(task => { goalLoop?.onTaskChanged(task); taskAttentionChanged(bus, task); });
   // A person's delivered request ends unless their word changes something (INV-1904), wired as the orchestrator wires it, a running check included.
   const board = options.tasks, settleWorld = { isAgent: (id: string) => registry.has(id), checking: () => false, ...(options.resultChecks ? { checks: options.resultChecks } : {}) };
   board?.onChange(task => { if (task.status === "review") setImmediate(() => settleDelivered(board, task.id, { board, ...settleWorld })); });

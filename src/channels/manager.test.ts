@@ -602,6 +602,7 @@ function chatApprovals() {
       const decision = gate.check({ kind: "tool", agentId: "agent-1", agentName: "Ada", tool: "bash", input: { command } });
       return (!decision.allow && decision.approval?.id) as string;
     },
+    waiting: (approvalId: string) => gate.pending().some(item => item.id === approvalId),
     answer: (approvalId: string, reply: "once" | "always" | "session" | "deny", identity: string) => answerFromChat(deps, { approvalId, reply, identity }),
     decided: () => (existsSync(path) ? readFileSync(path, "utf8") : "").trim().split("\n").filter(Boolean)
       .map(line => JSON.parse(line) as { kind: string; by?: string })
@@ -3062,5 +3063,72 @@ test("card interactions continue their recorded task and unavailable cards canno
     assert.deepEqual(opened, []);
     assert.deepEqual(asked, original ? [original] : []);
     manager.stop();
+  }
+});
+
+// INV-2828: the word was matched to "the approval last pushed to this person", wherever they said it, and the slot outlived its approval.
+test("a one-word reply answers only the approval pushed to the chat it is said in, and only while that approval waits", async () => {
+  const adapter = testAdapter();
+  const approvals = chatApprovals();
+  const asked: string[] = [], blockers: string[][] = [];
+  const manager = new ChannelManager({
+    mayDrive: () => true,
+    ask: async (_agent, text, _identity, chatKey) => { asked.push(`${chatKey ?? "direct"}: ${text}`); return "running"; },
+    answerApproval: approvals.answer,
+    approvalWaiting: id => approvals.waiting(id),
+    newContext: input => { blockers.push(input.blockers); return "fresh"; },
+    log: () => {},
+  });
+  manager.register(adapter, true, "test");
+  await started(manager);
+  try {
+    // Asked from chat A; the same person says "ok" to somebody in chat B. That is a message there, not a decision here.
+    manager.remember("agent-1", "telegram", "telegram:7", "chat-a");
+    const first = approvals.ask("deploy to production");
+    manager.notifyApproval("agent-1", first, "Ada", "deploy to production");
+    await adapter.inject({ identity: "telegram:7", senderLabel: "c", text: "ok", chatKey: "chat-b" });
+    await manager.idle();
+    assert.deepEqual(approvals.decided(), [], "a word in another chat decides nothing");
+    assert.deepEqual(asked, ["chat-b: ok"], "and is delivered there as the message it was");
+    await adapter.inject({ identity: "telegram:7", senderLabel: "c", text: "ok", chatKey: "chat-a" });
+    assert.deepEqual(approvals.decided(), ["approval-granted user:p-ada channel:telegram"], "in the chat it was pushed to, the word answers it");
+
+    // Answered somewhere else (the page, a phone). A decision word that follows in that chat is told so, once; after that a word is a message.
+    const second = approvals.ask("delete the staging database");
+    manager.notifyApproval("agent-1", second, "Ada", "delete the staging database");
+    approvals.answer(second, "deny", "feishu:driver");
+    asked.length = 0;
+    await adapter.inject({ identity: "telegram:7", senderLabel: "c", text: "ok", chatKey: "chat-b" });
+    await manager.idle();
+    assert.deepEqual(asked, ["chat-b: ok"], "in another chat the word was never about it");
+    const gone = await adapter.inject({ identity: "telegram:7", senderLabel: "c", text: "ok", chatKey: "chat-a" });
+    assert.match(gone ?? "", /no longer waiting/, "where it was pushed, the person learns it was already answered");
+    await adapter.inject({ identity: "telegram:7", senderLabel: "c", text: "ok", chatKey: "chat-a" });
+    await manager.idle();
+    assert.deepEqual(asked, ["chat-b: ok", "chat-a: ok"], "told once: the next word there reaches the agent as the person's message");
+    assert.equal(approvals.decided().length, 2, "and none of these words decided anything");
+
+    // One that ended, then anything but a decision word: forgotten without a notice, so a word hours later is not about it.
+    const stale = approvals.ask("archive the logs");
+    manager.notifyApproval("agent-1", stale, "Ada", "archive the logs");
+    approvals.answer(stale, "once", "feishu:driver");
+    await adapter.inject({ identity: "telegram:7", senderLabel: "c", text: "what is the status?", chatKey: "chat-a" });
+    const later = await adapter.inject({ identity: "telegram:7", senderLabel: "c", text: "ok", chatKey: "chat-a" });
+    await manager.idle();
+    assert.doesNotMatch(later ?? "", /no longer waiting/, "a word after other talk is not taken as a reply to a consent that is gone");
+
+    // An approval that ended elsewhere does not hold /new back either.
+    const third = approvals.ask("rotate the keys");
+    manager.notifyApproval("agent-1", third, "Ada", "rotate the keys");
+    approvals.answer(third, "once", "feishu:driver");
+    await adapter.inject({ identity: "telegram:7", senderLabel: "c", text: "/new", chatKey: "chat-a" });
+    assert.deepEqual(blockers, [[]], "a new context is not held back by a consent that is already answered");
+    // One that still waits does hold it, as before.
+    const fourth = approvals.ask("send the invoices");
+    manager.notifyApproval("agent-1", fourth, "Ada", "send the invoices");
+    await adapter.inject({ identity: "telegram:7", senderLabel: "c", text: "/new", chatKey: "chat-a" });
+    assert.equal(blockers[1]?.length, 1, "and one still waiting there does");
+  } finally {
+    approvals.cleanup();
   }
 });

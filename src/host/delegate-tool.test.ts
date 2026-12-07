@@ -14,7 +14,8 @@ import type { BoxClient } from "../box/client.ts";
 import type { BoxProvisioner } from "../box/provisioner.ts";
 import { delegateTool } from "./delegate-tool.ts";
 import { Orchestrator } from "./orchestrator.ts";
-import { enginesCarried, PRESETS } from "./presets.ts";
+import { BOX_IMAGE_REPO } from "../box/docker.ts";
+import { enginesCarried, enginesOffered, PRESETS } from "./presets.ts";
 import { fakeModel, type ModelCapture } from "./testing/fake-model.ts";
 import { buildTools } from "./tools.ts";
 
@@ -35,8 +36,7 @@ function reply(content: Anthropic.ContentBlock[], stopReason: Anthropic.Message[
 test("what the image carries is what is offered; an image that says nothing keeps every engine", () => {
   const pinned = { contract: 1, engines: { opencode: "", claude: "", pi: "0.74.0", mcode: "" } };
   assert.deepEqual(enginesCarried(pinned), ["pi"], "a version is carried, an empty string is not");
-  // No contract (an older image, an attached machine, a host box), or one carrying none (an unpinned
-  // build that installs on demand): nothing to narrow by, so the four, exactly as before.
+  // The file parser stays: absent, or a file carrying none, is undefined. Provenance is enginesOffered.
   assert.equal(enginesCarried(undefined), undefined);
   assert.equal(enginesCarried({ contract: 1, engines: { opencode: "", claude: "", pi: "", mcode: "" } }), undefined);
   assert.deepEqual(enumOf(delegateTool(undefined)), ALL);
@@ -46,6 +46,58 @@ test("what the image carries is what is offered; an image that says nothing keep
   assert.deepEqual(enumOf(piOnly), ["pi"]);
   for (const absent of ["opencode", "claude", "mcode"]) assert.doesNotMatch(piOnly.description ?? "", new RegExp(`\\b${absent} \\(`), `${absent} is not described as available`);
   assert.doesNotMatch(piOnly.description ?? "", /mode "session"/, "no engine here has a session form, so none is promised");
+});
+
+test("a missing contract offers every preset only for an official image or the person's machine", () => {
+  const pinned = { contract: 1, engines: { opencode: "", claude: "", pi: "0.74.0", mcode: "" } };
+  const empty = { contract: 1, engines: { opencode: "", claude: "", pi: "", mcode: "" } };
+  const lines: string[] = [];
+  const log = console.error;
+  console.error = (line?: unknown) => { lines.push(String(line)); };
+  try {
+    assert.deepEqual(enginesOffered({ contract: pinned }, { kind: "attached", image: "registry.example/other:1" }), ["pi"], "a file that names pi wins over a foreign image");
+    assert.equal(enginesOffered({ contract: empty }, { kind: "attached" }), undefined, "all-empty versions are install-on-demand, not silence");
+    assert.equal(enginesOffered({}, { kind: "docker", image: `${BOX_IMAGE_REPO}:0.4.13` }), undefined);
+    assert.equal(enginesOffered({}, { kind: "host" }), undefined);
+    assert.equal(enginesOffered({ headless: true }, { kind: "attached" }), undefined);
+    assert.deepEqual(lines, [], "offering every preset does not say the box was silent");
+    assert.deepEqual(enginesOffered({}, { kind: "docker", image: "registry.example/other:1" }), []);
+    assert.deepEqual(enginesOffered({}, { kind: "attached" }), []);
+    assert.deepEqual(lines, ["[box] 这台沙盒没有说明它带着哪些引擎", "[box] 这台沙盒没有说明它带着哪些引擎"]);
+  } finally {
+    console.error = log;
+  }
+});
+
+test("a foreign image with no contract still connects and offers no Delegate preset", async () => {
+  const root = tempDir("agentbox-delegate-unstated-");
+  process.env.AGENTBOX_HOME = root;
+  process.env.ANTHROPIC_API_KEY = "test-key";
+  const lines: string[] = [];
+  const log = console.error;
+  console.error = (line?: unknown) => { lines.push(String(line)); };
+  try {
+    const registry = new AgentRegistry(join(root, "agents"));
+    const ada = registry.create({ name: "Ada" });
+    const box = new Proxy({
+      health: async () => ({ ok: true, version: "test", display: ":1" }),
+      exec: async () => ({ stdout: "", stderr: "", exit_code: 0 }),
+    }, { get: (target, property) => (property in target ? target[property as keyof typeof target] : property === "then" ? undefined : async () => ({})) }) as unknown as BoxClient;
+    const provisioner = { kind: "docker", image: "registry.example/other:1", label: "a fake box", boxName: "agentbox-box", endpoint: async () => undefined, connect: async () => box } as unknown as BoxProvisioner;
+    const capture: ModelCapture = { params: [] };
+    const client = fakeModel(() => reply([{ type: "text", text: "ok", citations: null } as Anthropic.ContentBlock], "end_turn"), { capture });
+    const orchestrator = new Orchestrator({ registry, client, useBox: true, boxProvisioner: provisioner, inbox: null, turns: null, hooks: null, claims: null, tasks: null, scopes: null, mcp: null });
+    assert.equal((await orchestrator.connectBox()).connected, true);
+    await orchestrator.prompt(ada.id, "what can you delegate");
+    const offered = (capture.params[0]?.tools ?? []) as Anthropic.Tool[];
+    assert.deepEqual(enumOf(offered.find(tool => tool.name === "Delegate")), []);
+    assert.ok(lines.includes("[box] 这台沙盒没有说明它带着哪些引擎"));
+  } finally {
+    console.error = log;
+    delete process.env.AGENTBOX_HOME;
+    delete process.env.ANTHROPIC_API_KEY;
+    rmSync(root, { recursive: true, force: true });
+  }
 });
 
 test("a pi-only box: the first request offers Delegate with pi alone, and a delegation to claude is refused naming pi, before the box is touched", async () => {

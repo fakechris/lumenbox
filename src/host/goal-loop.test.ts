@@ -44,6 +44,8 @@ function harness(over: Partial<GoalLoopDeps> = {}) {
     ...over,
   };
   const loop = new GoalLoop(deps);
+  // Wired the way the orchestrator wires it: every write to the board, the loop's own included, comes back as a fact (INV-2835).
+  tasks.onChange(changed => { loop.onTaskChanged(changed); });
   const fire = () => { const due = timers.splice(0).filter(t => !t.cancelled); for (const t of due) t.fn(); return due.length; };
   const task = tasks.create({ title: "quarterly", requester: "principal-user", assigneeId: "nova", conversation: "feishu-private", pursuit: newPursuit({ objective: "quarterly report", workId: "w-1", chatKey: "feishu:private" }) })!;
   return {
@@ -62,6 +64,8 @@ function harness(over: Partial<GoalLoopDeps> = {}) {
 }
 
 const CONV = "feishu-private";
+/** A continuation wake as the bus hands it to the turn. */
+const inbound = (goal: GoalMarker) => ({ id: `g${goal.seq}`, fromId: "user", fromName: "user", text: "", priority: false, receivedAt: "", synthetic: true as const, goal });
 
 test("an idle conversation with an active goal gets one continuation after the delay, and only one", () => {
   const h = harness();
@@ -84,6 +88,33 @@ test("an idle conversation with an active goal gets one continuation after the d
     h.loop.onTurnFinished("nova");
     assert.equal(h.timers.length, 0, "not while the continuation runs");
   } finally { h.cleanup(); }
+});
+
+
+test("what a continuation writes on the board as it starts arranges no second one that would refuse its turn (INV-2835)", () => {
+  const logs: string[] = [];
+  const sent: GoalMarker[] = [];
+  // Admitting a wake is a board write the listeners hear before the wake is in the queue, as on the real bus.
+  let admit = (): void => {};
+  const h = harness({
+    log: line => { logs.push(line); },
+    bus: { isActive: () => false, queuedCount: () => sent.length, sendFromUser: (_agentId, _text, options) => { admit(); sent.push(options.goal!); return 1; }, wake: async () => {} },
+  });
+  admit = () => { h.tasks.setPursuit(h.task.id, current => current, "wake admitted"); };
+  try {
+    h.loop.onTurnFinished("nova");
+    h.fire();
+    assert.equal(sent.length, 1);
+    assert.equal(h.pursuit().spent.continuations, 1);
+    assert.equal(h.armed(), 0, "starting a continuation arms no other");
+    // The bus opens the turn at once, well inside the delay.
+    assert.equal(h.loop.turnStarting("nova", CONV, [inbound(sent[0]!)]), true, logs.join("\n"));
+    assert.equal(h.fire(), 0, "and nothing is left to fire behind it");
+    assert.equal(sent.length, 1);
+    assert.equal(h.pursuit().spent.continuations, 1);
+  } finally {
+    h.cleanup();
+  }
 });
 
 test("busy conversations, queued messages, questions and approvals hold the loop; a paused goal is never woken", async () => {
