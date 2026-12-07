@@ -87,7 +87,7 @@ const RANK: Record<string, number> = { viewer: 0, driver: 1, admin: 2 };
  * The one list of acts that take access away (INV-2337). Everything else grants and fails closed. A role change revokes
  * when the role it ends at is lower than the one it started from.
  */
-export const REVOKING_ACTS: ReadonlySet<string> = new Set(["people.sign-out", "people.sign-in-revoke", "people.remove", "box.revoke", "personal-box.sign-ins-cleared"]);
+export const REVOKING_ACTS: ReadonlySet<string> = new Set(["people.sign-out", "people.sign-in-revoke", "people.remove", "box.revoke", "personal-box.sign-ins-cleared", "org-connector.secrets-migrated"]);
 
 /** Whether an act takes access away, and so takes effect even when its line cannot be written yet. */
 export function revokes(act: Pick<AdminAct, "act" | "before" | "after">): boolean {

@@ -83,12 +83,13 @@ export interface AppConnectorRouteContext {
   locale: string;
   role: "admin" | "driver" | "viewer" | "none";
   principalId?: string;
+  /** The roster's id of who asks (`principals.resolve`); organisation connections key a person by it (INV-2810). */
+  personId?: string;
   principalName?: string;
   isOrganisation: boolean;
   personalBoxId?: string;
   visibleBoxIds: readonly string[];
   ownAgentIds?: readonly string[];
-  teams?: readonly string[];
   body(): Promise<Record<string, unknown>>;
   send(status: number, body: unknown): void;
   refusedAdmin?(): boolean;
@@ -244,8 +245,8 @@ export async function appConnectorRoute(deps: AppConnectorRouteDeps, ctx: AppCon
         },
       },
       {
-        route: ctx.route, role: ctx.role, principalId: ctx.principalId, personalBoxId: ctx.personalBoxId,
-        teams: ctx.teams ?? [], visibleBoxIds: ctx.visibleBoxIds, body: ctx.body, send: ctx.send,
+        route: ctx.route, role: ctx.role, personId: ctx.personId, principalId: ctx.principalId,
+        visibleBoxIds: ctx.visibleBoxIds, body: ctx.body, send: ctx.send,
         refusedAdmin: () => ctx.refusedAdmin?.() ?? false,
         adminActRefused: a => ctx.adminActRefused?.(a) ?? false,
         log: line => ctx.log?.(line),
