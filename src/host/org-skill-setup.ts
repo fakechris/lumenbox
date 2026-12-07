@@ -88,16 +88,23 @@ const OUTSIDE: readonly { pattern: RegExp; why: string }[] = [
  * is read, and the skill's own file when the line runs one.
  */
 export function setupWarnings(files: SkillFiles): string[] {
-  const setup = skillSetupFrom("", parseSkillFile(files[SKILL_FILENAME] ?? "").meta);
-  if ("problem" in setup || setup.setup === undefined) return [];
-  const { install, signIn } = setup.setup;
+  const meta = parseSkillFile(files[SKILL_FILENAME] ?? "").meta;
+  const setup = skillSetupFrom("", meta);
   const read: [string, string][] = [];
-  if (install !== undefined) {
-    read.push(["install:", install.run], ["installed:", install.check]);
-    const script = Object.keys(files).find(path => path !== SKILL_FILENAME && install.run.includes(path));
-    if (script !== undefined) read.push([script, files[script]!]);
+  if (!("problem" in setup) && setup.setup !== undefined) {
+    const { install, signIn } = setup.setup;
+    if (install !== undefined) {
+      read.push(["install:", install.run], ["installed:", install.check]);
+      const script = Object.keys(files).find(path => path !== SKILL_FILENAME && install.run.includes(path));
+      if (script !== undefined) read.push([script, files[script]!]);
+    }
+    if (signIn !== undefined) read.push(["signed_in:", signIn.check]);
   }
-  if (signIn !== undefined) read.push(["signed_in:", signIn.check]);
+  // A listener can declare no install. Its lines are still where a rebuild loses a program.
+  for (const key of ["on_boot", "daemon"]) {
+    const line = meta[key]?.trim();
+    if (line !== undefined && line !== "") read.push([`${key}:`, line]);
+  }
   const warnings: string[] = [];
   for (const [where, text] of read) {
     for (const { pattern, why } of OUTSIDE) {

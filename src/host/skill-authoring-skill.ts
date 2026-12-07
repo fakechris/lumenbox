@@ -50,6 +50,11 @@ export const ROUTINE_GUIDE = [
   "case-insensitively) and optionally `chat: feishu:oc_…` to listen in one chat only. It fires",
   "once per matching message from a person and replies where it was said.",
   "",
+  "A process that has to stay up uses `on_boot:` and `daemon:` on the box's own skill",
+  "(`restart: always` by default). The line names a script in this skill's folder,",
+  "`$LUMENBOX_TOOLS`, `$LUMENBOX_WORK`, or `~/.config`. A bare command is refused:",
+  "a reboot or an image upgrade would drop it.",
+  "",
   "Two things to hold onto when you do. A routine is a *standing* commitment — it costs its run",
   "every time, forever, whether or not anyone reads it — so give it a real reason, and an end",
   "when it has one. And you are spending inside an allowance, not out of nobody's",
@@ -84,12 +89,13 @@ const ROUTINE_CHECK_GUIDE = [
 
 /** What the index says instead of the guide where the skill that carries it is listed. */
 export const ROUTINE_POINTER =
-  "Before you write one, `read_file` the **skill-authoring** skill listed above: its \"Writing a routine\" part has every\n" +
-  "frontmatter key and what it does (`timezone`, `deliver`, `deliver_when`, `mode`, `until` / `max_runs` / `for`, `paused`,\n" +
-  "`trigger` / `match` for a listener, `authored_by` / `because`).";
+  "Before you write one, `read_file` the **skill-authoring** skill listed above. \"Writing a routine\" has the\n" +
+  "schedule, delivery and listener keys. \"If it has to be running\" has `on_boot` and `daemon`: a process still up\n" +
+  "after a reboot or an image upgrade.";
 
 const DESCRIPTION =
-  "Use when you are about to write or rewrite a skill or a routine — a SKILL.md someone will reuse, a schedule, a listener (写个 skill, 把这个做成例程, 保存成技能). " +
+  "Use when you are about to write or rewrite a skill or a routine — a SKILL.md someone will reuse, a schedule, a listener, " +
+  "or a process that has to stay up (写个 skill, 把这个做成例程, 保存成技能, 重启后还要在). " +
   "How to make it get picked up when it should, stay out when it should not, and still work when it runs alone. Not for running an existing skill.";
 
 export const SKILL_AUTHORING_EVALS: readonly SkillEval[] = [
@@ -164,6 +170,23 @@ signed_in: "$LUMENBOX_TOOLS/bin/acme" auth status
 - The checks look at both: \`installed:\` that the program is there, \`signed_in:\` that its saved sign-in still works. Exit 77
   from \`signed_in:\` when signed in to an account without the access the skill needs: that is for an Admin.
 - Not \`command -v acme || <install it>\` in the body: move the install into \`install:\` and the check into \`installed:\`.
+
+## If it has to be running
+
+A schedule does not keep a process up. After a reboot or an image upgrade the process is gone until the next window. A listener that has to be up says so, on the box's own skill:
+
+\`\`\`
+on_boot: sh scripts/on-boot.sh
+daemon: sh scripts/listen.sh
+restart: always
+\`\`\`
+
+- \`on_boot\` runs when the box connects and must finish. A nonzero exit is tried again, so the line has to be safe to run more than once, and the daemon starts only after an exit of 0.
+- \`daemon\` is the process the host keeps running. \`restart: always\` (the default) starts it again when it exits; \`restart: no\` starts it once per connect.
+- The line has to name something the next image still has: a script in this skill's folder (\`scripts/listen.sh\`), a program under \`$LUMENBOX_TOOLS\` or \`$LUMENBOX_WORK\`, or state under \`~/.config\`.
+- A bare \`dws event listen\`, or anything under \`/usr/local/bin\`, is refused: it would be gone after the upgrade.
+- Put the program there with \`install:\`, as above. The host holds \`$LUMENBOX_TOOLS/state/<slug>/daemon.lock\` around the daemon, so the line does not take that lock itself.
+- These keys belong on the box's own skill. An organisation skill publishes the program and the install; it does not declare \`on_boot\` or \`daemon\`.
 
 ## Writing a routine
 

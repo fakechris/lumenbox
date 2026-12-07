@@ -49,7 +49,7 @@
 | `sense-and-propose` | sense-and-propose | Look around on a schedule and put what needs attention on the board as proposals — a todo, a problem, an opportunity, a decision — each with its source and evidence; a person commits what is worth doing. | 按需 | starter |
 | `short-video-script` | short-video-script | Use when someone asks for a short-video or voice-over script (短视频脚本, 口播, 抖音, 视频号, Reels). | 按需 | starter |
 | `site-playbooks` | site-playbooks | Use before shopping, tracking or booking on: Airbnb BestBuy Costco Craigslist DoorDash eBay Etsy Expedia FB-Marketplace FedEx GoogleFlights Instacart LinkedIn Luma OpenTable Realtor Resy Southwest Target United UPS USPS. | 按需 | hub |
-| `skill-authoring` | skill-authoring | Use when you are about to write or rewrite a skill or a routine — a SKILL.md someone will reuse, a schedule, a listener (写个 skill, 把这个做成例程, 保存成技能). | 按需 | starter |
+| `skill-authoring` | skill-authoring | Use when you are about to write or rewrite a skill or a routine — a SKILL.md someone will reuse, a schedule, a listener, or a process that has to stay up (写个 skill, 把这个做成例程, 保存成技能, 重启后还要在). | 按需 | starter |
 | `slack` | slack | Use when someone asks about Slack — catch up on a channel or thread, search, post, reply or react (Slack 频道, 在 Slack 上发, 看看 Slack 里说了什么). | 按需 | starter |
 | `study-a-corpus` | study-a-corpus | Use when you are handed a large body of documents — a dataroom, an archive, a folder of reports (资料库, 一堆文件, 先通读) — and will be asked about it again and again. | 按需 | starter |
 | `tidy-downloads` | tidy-downloads | Use when someone asks to tidy, clean up or organise their Downloads folder (整理下载, Downloads 太乱了). | 按需 | starter |

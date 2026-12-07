@@ -256,8 +256,9 @@ export function startOrgSkills(input: {
 } & ConsentDeps): Pick<OrgSkillRouteDeps, "library" | "sync" | "setup" | "mayConsent" | "boxName" | "boxOwnerName"> & { check: (boxId: string) => Promise<void>; answers: Pick<OrgSkillSetup, "handedOver"> } {
   const library = new OrgSkills(input.home, { mode: input.mode, held: input.held });
   const mayConsent = consentRule(input);
-  const { sync, setup, check } = attachOrgSkills(input.host, library, input.log, { setupLedger: join(input.home, ORG_SKILL_SETUP_LEDGER), mayConsent, nameOf: input.nameOf });
+  const { sync, setup, check, residence } = attachOrgSkills(input.host, library, input.log, { setupLedger: join(input.home, ORG_SKILL_SETUP_LEDGER), mayConsent, nameOf: input.nameOf });
   setInterval(() => { void sync.syncDue(); }, SWEEP_MS).unref();
+  residence.watch();
   void sync.syncDue();
   const boxName = (boxId: string) => input.box(boxId)?.name ?? boxId;
   const boxOwnerName = (boxId: string) => {

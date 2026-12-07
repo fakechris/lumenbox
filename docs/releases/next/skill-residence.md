@@ -1,0 +1,4 @@
+section: Automations
+
+- The starter skill `skill-authoring` teaches `on_boot` and `daemon`. On every turn the skills index names that part and tells the agent to read the skill before writing one. The Skills and Automations pages send a person to the same skill.
+- A box's own skill can keep a process up across a reboot and an image upgrade. `on_boot` runs once each time the box connects and must finish. `daemon` is a process the host keeps running inside the box, and starts again when it exits (`restart: always`, the default; `restart: no` starts it once per connect). The line has to name something the next image still has: a script in the skill's own folder, a program under `$LUMENBOX_TOOLS` or `$LUMENBOX_WORK`, or state under `~/.config`. A bare command, or a program left in `/usr/local/bin`, is refused. An organisation skill publishes the program and its install; each box's own skill says what that box keeps running.

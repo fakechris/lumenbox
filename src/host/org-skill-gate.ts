@@ -21,7 +21,7 @@ import { parseSkillFile, SKILL_FILENAME, type SkillSetup, skillSetupFrom } from 
 
 const VOLUME = new RegExp(`\\$\\{?(${WORK_VARIABLE}|${TOOLS_VARIABLE})(?![A-Za-z0-9_])`);
 /** `~/.config`, the other place a rebuild keeps (docs/12 §1), however the home is spelled. */
-const CONFIG = /(~|\$HOME|\$\{HOME\}|\/home\/box)\/\.config(\/|\b)/;
+const CONFIG = /(~|\$HOME|\$\{HOME\}|\/home\/box)\/\.config(?:\/|(?![\w.-]))/;
 
 function setupOf(files: SkillFiles): SkillSetup | undefined {
   const read = skillSetupFrom("", parseSkillFile(files[SKILL_FILENAME] ?? "").meta);

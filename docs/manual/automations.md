@@ -4,7 +4,7 @@
      status: current
      covers: routine
      audience: user
-     updated: 2026-12-04
+     updated: 2026-12-07
 -->
 # Automations
 
@@ -16,6 +16,12 @@ A **routine** is a skill that runs by itself. Its file says when: `schedule:` fo
 `trigger: webhook` for a URL anything can call, or `trigger: message` for a message that
 matches. `deliver:` names the chat that gets the report. A routine is in one of three modes:
 `off` never runs, `observe` records what it would have done, and `auto` runs.
+
+A schedule does not keep a process running. A listener that has to be up after a reboot or an
+image upgrade is `daemon:` on that sandbox's own skill, not a tighter schedule. `on_boot:` runs
+when the sandbox connects. A nonzero exit is tried again until it finishes, so the line has to
+be safe to run more than once. How to write it is in the starter skill `skill-authoring`
+(Files → `skills/skill-authoring`).
 
 Each routine works in a conversation of its own. Its runs are not in the agent's main conversation
 and not in the chat it reports to: the chat gets the report, and nothing else of a run. Every run
