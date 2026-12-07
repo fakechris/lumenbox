@@ -59,10 +59,12 @@ import type {
 } from "./manager.ts";
 import { acquireConsumerLock } from "./single-consumer.ts";
 import { looksLikeMarkdown } from "./markdown.ts";
+import { GatewayRefused, openStream, streamStatus } from "./dingtalk-stream.ts";
+import { StreamConnection } from "./stream-connection.ts";
+import type { StatusLine } from "./status-line.ts";
 import { roomFactsOf, type RoomFacts } from "./dingtalk-room.ts";
 import { personOfChatKey, writingFirst } from "./person-chat.ts";
 
-const GATEWAY = "https://api.dingtalk.com/v1.0/gateway/connections/open";
 /**
  * The callback topic a bot's messages arrive on, and its REST twin's path.
  *
@@ -466,8 +468,8 @@ export class DingTalkChannel implements ChannelAdapter {
    * DingTalk app gets its own id and therefore its own namespace.
    */
   readonly name: string;
-  private stopped = false;
-  private socket: WebSocket | undefined;
+  /** The stream connection and its retries, from start() on (INV-2833). */
+  private stream: StreamConnection | undefined;
   /** Held while this process is the app's stream consumer. */
   private releaseLock: (() => void) | undefined;
 
@@ -599,7 +601,28 @@ export class DingTalkChannel implements ChannelAdapter {
       id: this.name,
       label: "DingTalk",
     });
-    await this.connect(onMessage);
+    // A first attempt the network drops is retried like any later one; only a gateway
+    // that refuses the app fails the start, so a wrong secret is still shown as the error.
+    this.stream = new StreamConnection({
+      label: `channel ${this.name}`,
+      log: this.log,
+      open: attempt =>
+        openStream({ clientId: this.clientId, clientSecret: this.clientSecret, subscriptions: this.subscriptions() }, attempt, (raw, wire) => {
+          void this.receive(raw, wire, onMessage);
+        }),
+      giveUpAtStart: error => error instanceof GatewayRefused && error.final,
+    });
+    await this.stream.start();
+  }
+
+  /** The stream connection as it stands, so the channel list does not say connected over a retry. */
+  socketStatus(): StatusLine | undefined {
+    return streamStatus(this.stream?.state());
+  }
+
+  /** Closes the socket and opens a new one, saying why. The liveness check's lever. */
+  reconnect(reason: string): void {
+    this.stream?.reconnect(reason);
   }
 
   /** Which topics this installation subscribes — messages, plus card presses if cards are on. */
@@ -608,8 +631,7 @@ export class DingTalkChannel implements ChannelAdapter {
   }
 
   stop(): void {
-    this.stopped = true;
-    this.socket?.close();
+    this.stream?.stop();
     this.releaseLock?.();
   }
 
@@ -766,64 +788,6 @@ export class DingTalkChannel implements ChannelAdapter {
       this.log(`channel ${this.name}: media read failed (${detail})`);
       return {};
     }
-  }
-
-  private async connect(
-    onMessage: (message: InboundMessage) => Promise<string | undefined>
-  ): Promise<void> {
-    const opened = await fetch(GATEWAY, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({
-        clientId: this.clientId,
-        clientSecret: this.clientSecret,
-        subscriptions: this.subscriptions(),
-        ua: "lumenbox",
-      }),
-    });
-    if (!opened.ok) {
-      throw new Error(`dingtalk gateway: ${opened.status} ${(await opened.text()).slice(0, 300)}`);
-    }
-    const { endpoint, ticket } = (await opened.json()) as { endpoint?: string; ticket?: string };
-    if (!endpoint || !ticket) throw new Error("dingtalk gateway: no endpoint in response");
-
-    const socket = new WebSocket(`${endpoint}?ticket=${ticket}`);
-    this.socket = socket;
-
-    socket.addEventListener("message", event => {
-      // The ack echoes the transport id back through the socket. Splitting "reply on
-      // the wire" from "interpret the frame" keeps receive() drivable without one.
-      const wire = {
-        respond: (headers: { messageId: string }, data: string) =>
-          socket.send(
-            JSON.stringify({
-              code: 200,
-              headers: { ...headers, contentType: "application/json" },
-              message: "OK",
-              data,
-            })
-          ),
-      };
-      void this.receive(String(event.data), wire, onMessage);
-    });
-
-    socket.addEventListener("close", () => {
-      if (this.stopped) return;
-      this.log(`channel ${this.name}: connection closed; reconnecting in 5s`);
-      setTimeout(() => {
-        void this.connect(onMessage).catch((error: unknown) => {
-          const detail = error instanceof Error ? error.message : String(error);
-          this.log(`channel ${this.name}: reconnect failed (${detail})`);
-        });
-      }, 5000);
-    });
-
-    await new Promise<void>((resolve, reject) => {
-      socket.addEventListener("open", () => resolve(), { once: true });
-      socket.addEventListener("error", () => reject(new Error("dingtalk: websocket error")), {
-        once: true,
-      });
-    });
   }
 
   /**

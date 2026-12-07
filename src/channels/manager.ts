@@ -31,6 +31,7 @@ import { describePurpose, type OutboundPurpose } from "../host/outbound.ts";
 import type { OutboxSender } from "./outbox-sender.ts"; import { recording, type SentLedger } from "./sent-ledger.ts";
 import { CONNECTED, statusText, type ChannelStatus, type StatusLine } from "./status-line.ts";
 import type { Locale } from "../i18n/locale.ts";
+import { PushedApprovals } from "./pushed-approvals.ts";
 import { claimsReference, contextMode, isContextCommand, isGoalCommand, isPlainRetry, isRecoveryCommand, isRetryCommand, parseAcceptance, parseAddress, parseApprovalReply, parseBind, parseBoardRequest, parseContinuation, parseDesktopRequest, parseDigestRequest, parseHelpRequest, parseMeetingJoinRequest, parseRecoveryCommand, parseRosterRequest, parseSchedulesRequest, parseScopeRequest, parseScreenRequest, parseStopRequest, parseUpgradeApproval, renderHelp, chatCommand } from "./commands.ts";
 export { parseAcceptance, parseAddress, parseApprovalReply, parseBind, parseBoardRequest, parseDesktopRequest, parseDigestRequest, parseMeetingJoinRequest, parseRosterRequest, parseSchedulesRequest, parseScopeRequest, parseScreenRequest, parseStopRequest, parseUpgradeApproval, type ApprovalReply, type DigestRequest, type ScopeRequest } from "./commands.ts";
 import type { ApprovalReply } from "./commands.ts";
@@ -444,6 +445,8 @@ export interface ChannelManagerDeps {
    * there, against the roster.
    */
   answerApproval?: (approvalId: string, reply: ApprovalReply, identity: string) => string | undefined;
+  /** Whether an approval still waits: the gate is the record (INV-2828). */
+  approvalWaiting?: (approvalId: string) => boolean;
   /**
    * Stops the named agent's running turn at its next round boundary. Returns false when
    * there is nobody to stop. The web stop button's semantics, reachable by saying "停".
@@ -735,14 +738,8 @@ export class ChannelManager {
     { adapter: ChannelAdapter; identity: string; chatKey?: string }
   >();
   private readonly questionAskers = new Map<string, { adapter: ChannelAdapter; identity: string; chatKey?: string }>();
-  /**
-   * The approval each channel person can answer right now, keyed by their identity.
-   *
-   * Set when an approval for a turn they drove is pushed to their chat; a one-word
-   * reply from that identity answers it. Cleared once answered, so a stray "ok" later
-   * does not approve something new.
-   */
-  private readonly awaitingApproval = new Map<string, { approvalId: string; description: string }>();
+  /** Where each approval was pushed (pushed-approvals.ts). */
+  private readonly awaitingApproval = new PushedApprovals(id => this.deps.approvalWaiting?.(id) !== false);
   /** The name a person reads for an agent `route` gave as an id: a card and a refusal say the name. */
   private readonly agentNames = new Map<string, string>();
   private label(agent: string): string { return this.agentNames.get(agent) ?? agent; }
@@ -783,9 +780,7 @@ export class ChannelManager {
       if (!this.deps.mayDrive(press.identity)) return undefined;
       const result = this.deps.answerApproval?.(press.approvalId, press.reply, press.identity);
       // However it was answered, nobody's one-word reply should now hit something else.
-      for (const [identity, waiting] of this.awaitingApproval) {
-        if (waiting.approvalId === press.approvalId) this.awaitingApproval.delete(identity);
-      }
+      this.awaitingApproval.delete(press.approvalId);
       return (
         result ??
         CONSENT_GONE
@@ -1018,7 +1013,7 @@ ${input.options.map(option => `· ${option}`).join("\n")}`
   notifyApproval(agentId: string, approvalId: string, agentName: string, description: string, action?: string, agentCase?: string): void { // agentCase (INV-1651): the agent's labelled claim, shown apart from the verbatim action
     const asker = this.lastAsker.get(agentId) ?? this.ownersChat(agentId);
     if (asker === undefined) return;
-    this.awaitingApproval.set(asker.identity, { approvalId, description });
+    this.awaitingApproval.pushed(approvalId, asker.identity, asker.chatKey);
     // Buttons where the wire has them; the word path stays open either way, because a
     // person answering "允许" at a card is right, not wrong.
     if (asker.adapter.postApprovalCard !== undefined) {
@@ -1396,7 +1391,7 @@ ${input.options.map(option => `· ${option}`).join("\n")}`
     // address parsing, so "allow" is never read as a message to an agent named allow.
     if (to.say !== undefined) return to.say;
     message.to = { ...(to.agent !== undefined ? { agent: to.agent.id } : {}), ...(to.fallback !== undefined ? { fallback: to.fallback.id } : {}) };
-    const pending = this.awaitingApproval.get(message.identity);
+    const pending = this.awaitingApproval.awaited(message);
     const control = addressOf(message);
     if (isContextCommand(control.text)) {
       const command = control.text.trim().toLowerCase();
@@ -1406,7 +1401,7 @@ ${input.options.map(option => `· ${option}`).join("\n")}`
       const key = message.threadKey ?? message.chatKey ?? message.identity;
       const busy = this.runningWork.get(key) ?? [];
       const question = [...this.awaitingAnswer.values()].some(item => item.conversationKey === key && item.expiresAt > Date.now());
-      const blocked = pending !== undefined || busy.length > 0 || question || this.pendingDrops.has(key) || [...this.inflightContexts.values()].includes(key);
+      const blocked = pending?.ended === false || busy.length > 0 || question || this.pendingDrops.has(key) || [...this.inflightContexts.values()].includes(key);
       return this.deps.newContext?.({
         agentName: control.agentName ?? to.fallback?.id,
         identity: message.identity,
@@ -1423,7 +1418,7 @@ ${input.options.map(option => `· ${option}`).join("\n")}`
       const key = message.threadKey ?? message.chatKey ?? message.identity;
       const busy = this.runningWork.get(key) ?? [];
       const question = [...this.awaitingAnswer.values()].some(item => item.conversationKey === key && item.expiresAt > Date.now());
-      const blocked = pending !== undefined || busy.length > 0 || question || this.pendingDrops.has(key) || [...this.inflightContexts.values()].includes(key);
+      const blocked = pending?.ended === false || busy.length > 0 || question || this.pendingDrops.has(key) || [...this.inflightContexts.values()].includes(key);
       const result = this.deps.goal.command({
         agentName: control.agentName ?? to.fallback?.id,
         identity: message.identity,
@@ -1460,7 +1455,7 @@ ${input.options.map(option => `· ${option}`).join("\n")}`
       const key = message.threadKey ?? message.chatKey ?? message.identity;
       const busy = this.runningWork.get(key) ?? [];
       const question = [...this.awaitingAnswer.values()].some(item => item.conversationKey === key && item.expiresAt > Date.now());
-      const blocked = pending !== undefined || busy.length > 0 || question || this.pendingDrops.has(key) || [...this.inflightContexts.values()].includes(key);
+      const blocked = pending?.ended === false || busy.length > 0 || question || this.pendingDrops.has(key) || [...this.inflightContexts.values()].includes(key);
       const operationId = message.messageId === undefined ? "" : JSON.stringify([adapter.name, key, message.identity, message.messageId, "recover", taskId]);
       const prepared = this.deps.recover.prepare({
         agentName: control.agentName ?? to.fallback?.id,
@@ -1493,7 +1488,7 @@ ${input.options.map(option => `· ${option}`).join("\n")}`
       const key = message.threadKey ?? message.chatKey ?? message.identity;
       const busy = this.runningWork.get(key) ?? [];
       const question = [...this.awaitingAnswer.values()].some(item => item.conversationKey === key && item.expiresAt > Date.now());
-      const blocked = pending !== undefined || busy.length > 0 || question || this.pendingDrops.has(key) || [...this.inflightContexts.values()].includes(key);
+      const blocked = pending?.ended === false || busy.length > 0 || question || this.pendingDrops.has(key) || [...this.inflightContexts.values()].includes(key);
       const operationId = message.messageId === undefined ? "" : JSON.stringify([adapter.name, key, message.identity, message.messageId, "retry"]);
       const prepared = this.deps.retry.prepare({
         agentName: control.agentName ?? to.fallback?.id,
@@ -1519,9 +1514,10 @@ ${input.options.map(option => `· ${option}`).join("\n")}`
     }
     if (pending !== undefined) {
       const reply = parseApprovalReply(message.text);
+      this.awaitingApproval.forgetEnded(message);
       if (reply !== undefined) {
-        this.awaitingApproval.delete(message.identity);
-        return this.deps.answerApproval?.(pending.approvalId, reply, message.identity) ??
+        this.awaitingApproval.delete(pending.approvalId);
+        return (pending.ended ? undefined : this.deps.answerApproval?.(pending.approvalId, reply, message.identity)) ??
           "That consent is no longer waiting — it may have been answered from the app, or the turn moved on. Send the request again if it still needs doing.";
       }
     }
