@@ -519,23 +519,15 @@ export class Orchestrator {
 
   private allMcpConfigs(log?: (line: string) => void) {
     const base = mcpServersFrom(loadConfig(log));
-    const seen = new Set(base.map(c => c.name));
-    const custom = customConnectorsToMcpConfigs(this.customConnectors.listAll(), this.options.vault)
-      .filter(c => !seen.has(c.name));
-    return [...base, ...custom];
+    return [...base, ...customConnectorsToMcpConfigs(this.customConnectors.listAll(), this.options.vault, new Set(base.map(c => c.name)))];
   }
 
-  /**
-   * Re-reads `mcpServers` from config.json + saved custom MCP connectors and applies the difference (R36, INV-2790).
-   * Only revokes active MCP side-door routes when servers actually started or stopped.
-   */
-  reloadMcp(): { started: string[]; stopped: string[]; kept: string[] } | undefined {
+  /** Re-reads config.json's servers + the custom connectors and applies the difference (R36, INV-2790); revokes only routes naming a stopped server (INV-2806). */
+  reloadMcp() {
     if (!this.mcpFromConfig) return undefined;
     const diff = this.mcp.reload(this.allMcpConfigs(line => console.error(`[config] ${line}`)));
-    if (diff.started.length > 0 || diff.stopped.length > 0) {
-      const revoked = this.mcpFace.revokeAll("MCP servers reloaded");
-      if (revoked > 0) console.error(`[mcp-face] ${revoked} route(s) revoked by the reload`);
-    }
+    const revoked = this.mcpFace.revokeServers(diff.changed, agent => this.registry.boxOf(agent).id, "MCP servers reloaded");
+    if (revoked > 0) console.error(`[mcp-face] ${revoked} route(s) revoked by the reload`);
     return diff;
   }
 
@@ -991,7 +983,7 @@ export class Orchestrator {
           });
     // After the hooks: the face runs them around every delegated call.
     this.mcpFace = new McpFace({ returnFor: (a,c,id) => this.bus.workAttention?.returnTo(a,c,id), isCancelled: id => !!this.bus.workAttention?.cancelled(id),
-      mcp: () => this.mcp,
+      mcp: agent => this.mcp.forBox(this.registry.boxOf(agent).id),
       policy: this.policy,
       ...(this.hooks !== undefined ? { hooks: this.hooks } : {}),
       jobsOf: agentId => this.boxFor(agentId)?.jobs().then(result => result.jobs),

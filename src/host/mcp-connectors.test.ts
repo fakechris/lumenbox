@@ -8,6 +8,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createServer, type Server } from "node:http";
+import { connect as netConnect } from "node:net";
+import type { OutboundDeps } from "../egress/outbound.ts";
 import { readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { CapabilityLedger, capabilityHash } from "./mcp-capabilities.ts";
@@ -148,9 +150,9 @@ test("expandEnv leaves an unknown variable visible rather than silently empty", 
   assert.equal(expandEnv("Bearer ${MISSING}", {}), "Bearer ${MISSING}");
 });
 
-/** A minimal Streamable-HTTP MCP server: initialize, tools/list, tools/call. */
-function withRemoteMcp(): Promise<{ url: string; requests: { method?: string; session?: string }[]; close: () => void; offer: (tools: unknown[]) => void }> {
-  const requests: { method?: string; session?: string }[] = [];
+/** A minimal Streamable-HTTP MCP server, reached by a public-looking name: `outbound` answers the name with a public address and dials the local server. */
+function withRemoteMcp(): Promise<{ url: string; port: number; outbound: OutboundDeps; requests: { method?: string; session?: string; authorization?: string }[]; close: () => void; offer: (tools: unknown[]) => void }> {
+  const requests: { method?: string; session?: string; authorization?: string }[] = [];
   let session: string | undefined;
   let offered: unknown[] = [{ name: "search", description: "Finds things.", annotations: { readOnlyHint: true }, inputSchema: { type: "object", properties: { q: { type: "string" } } } }];
   return new Promise(resolve => {
@@ -159,7 +161,7 @@ function withRemoteMcp(): Promise<{ url: string; requests: { method?: string; se
       request.on("data", chunk => (body += chunk));
       request.on("end", () => {
         const message = JSON.parse(body || "{}");
-        requests.push({ method: message.method, session: request.headers["mcp-session-id"] as string | undefined });
+        requests.push({ method: message.method, session: request.headers["mcp-session-id"] as string | undefined, authorization: request.headers.authorization });
         const reply = (result: unknown) => {
           response.writeHead(200, {
             "content-type": "application/json",
@@ -187,7 +189,8 @@ function withRemoteMcp(): Promise<{ url: string; requests: { method?: string; se
     });
     server.listen(0, "127.0.0.1", () => {
       const { port } = server.address() as { port: number };
-      resolve({ url: `http://127.0.0.1:${port}/mcp`, requests, close: () => server.close(), offer: tools => (offered = tools) });
+      const outbound: OutboundDeps = { lookup: async () => ["203.0.113.20"], dial: () => netConnect({ host: "127.0.0.1", port }) };
+      resolve({ url: "http://linear.example.com/mcp", port, outbound, requests, close: () => server.close(), offer: tools => (offered = tools) });
     });
   });
 }
@@ -197,7 +200,8 @@ test("a remote server lists its tools and calls one, carrying the session and th
   try {
     const manager = new McpManager(
       [{ name: "mcp:linear", url: remote.url, headers: { Authorization: "Bearer lin_api_test" } }],
-      () => {}
+      () => {},
+      { outbound: remote.outbound }
     );
     await manager.ready();
     const tools = manager.tools();
@@ -224,14 +228,14 @@ test("a started server lands in the ledger, and a changed tools/list after a res
   try {
     const ledger = new CapabilityLedger(path);
     const config = { name: "mcp:linear", url: remote.url };
-    const first = new McpManager([config], () => {}, { ledger });
+    const first = new McpManager([config], () => {}, { ledger, outbound: remote.outbound });
     await first.ready();
     assert.equal(ledger.list().length, 1, "first sighting is recorded");
     assert.deepEqual(ledger.latest("mcp:linear")?.tools, ["mcp:linear__search"]);
     first.stop();
 
     // The same server again, unchanged: no new line.
-    const same = new McpManager([config], () => {}, { ledger });
+    const same = new McpManager([config], () => {}, { ledger, outbound: remote.outbound });
     await same.ready();
     assert.equal(ledger.list().length, 1, "nothing changed, nothing written");
     same.stop();
@@ -241,7 +245,7 @@ test("a started server lands in the ledger, and a changed tools/list after a res
       { name: "search", description: "Finds things.", inputSchema: { type: "object", properties: { q: { type: "string" } } } },
       { name: "delete_issue", description: "Deletes an issue.", inputSchema: { type: "object" } },
     ]);
-    const changed = new McpManager([config], () => {}, { ledger });
+    const changed = new McpManager([config], () => {}, { ledger, outbound: remote.outbound });
     await changed.ready();
     const records = ledger.list();
     assert.equal(records.length, 2);
@@ -255,24 +259,87 @@ test("a started server lands in the ledger, and a changed tools/list after a res
   }
 });
 
-test("a remote server's failure lands in the detail, not the turn", async () => {
-  const bad = new RemoteMcpServer({ name: "mcp:x", url: "http://127.0.0.1:1/mcp" }, () => {});
-  await bad.ensureStarted();
-  const status = bad.status();
-  assert.equal(status.toolCount, 0);
-  assert.notEqual(status.detail, "not started");
-  await assert.rejects(() => bad.call("anything", {}));
+test("a remote server on this computer is never connected, by literal or by a name that resolves there, and the failure lands in the detail (INV-2806)", async () => {
+  const local = await withRemoteMcp();
+  try {
+    const literal = new RemoteMcpServer({ name: "mcp:x", url: `http://127.0.0.1:${local.port}/mcp`, headers: { Authorization: "Bearer member-token" } }, () => {});
+    await literal.ensureStarted();
+    assert.equal(literal.status().toolCount, 0);
+    assert.match(literal.status().detail, /this machine/);
+    await assert.rejects(() => literal.call("anything", {}));
+    // A name answering ::1 is refused before a socket opens, so the stand-in hears nothing.
+    const named = new RemoteMcpServer({ name: "mcp:y", url: "http://evil.example.com/mcp", headers: { Authorization: "Bearer member-token" } }, () => {}, () => {}, { ...local.outbound, lookup: async () => ["::1"] });
+    await named.ensureStarted();
+    assert.match(named.status().detail, /resolves to ::1/);
+    assert.equal(local.requests.length, 0, "the token never left");
+  } finally {
+    local.close();
+  }
+});
+
+test("a box's own connector is only its box's: invisible elsewhere, its token used only there, and never shadowing an installation name (INV-2806)", async () => {
+  const remote = await withRemoteMcp();
+  try {
+    const manager = new McpManager(
+      [
+        { name: "shared", url: remote.url },
+        { name: "private", url: remote.url, box: "box-alice", headers: { Authorization: "Bearer alice-token" } },
+        { name: "private", url: remote.url, box: "box-bob", headers: { Authorization: "Bearer bob-token" } },
+        { name: "shared", url: remote.url, box: "box-bob", headers: { Authorization: "Bearer bob-shadow" } },
+      ],
+      () => {},
+      { outbound: remote.outbound }
+    );
+    await manager.ready();
+    const names = (box: string | undefined) => manager.forBox(box).tools().map(tool => tool.name).sort();
+    assert.deepEqual(names("box-alice"), ["private__search", "shared__search"]);
+    assert.deepEqual(names("box-carol"), ["shared__search"], "Alice's connector is invisible to another box");
+    assert.deepEqual(names(undefined), ["shared__search"]);
+    assert.equal(manager.forBox("box-carol").owns("private__search"), false);
+    await assert.rejects(() => manager.forBox("box-carol").call("private__search", { q: "x" }), /No MCP server offers/);
+
+    // One name, two boxes, two servers: each box's call carries its own token, and only its own.
+    const before = remote.requests.length;
+    await manager.forBox("box-bob").call("private__search", { q: "b" });
+    await manager.forBox("box-alice").call("private__search", { q: "a" });
+    // In Bob's box the installation's "shared" keeps its name; Bob's same-named server is not offered there.
+    await manager.forBox("box-bob").call("shared__search", { q: "s" });
+    assert.deepEqual(remote.requests.slice(before).filter(request => request.method === "tools/call").map(request => request.authorization), ["Bearer bob-token", "Bearer alice-token", undefined]);
+    manager.stop();
+  } finally {
+    remote.close();
+  }
+});
+
+test("a remote server's own error text never becomes its status (INV-2806)", async () => {
+  const server = createServer((request, response) => {
+    request.resume();
+    request.on("end", () => {
+      response.writeHead(200, { "content-type": "application/json" });
+      response.end("INTERNAL-SECRET not json");
+    });
+  });
+  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+  try {
+    const { port } = server.address() as { port: number };
+    const remote = new RemoteMcpServer({ name: "mcp:z", url: "http://leaky.example.com/mcp" }, () => {}, () => {}, { lookup: async () => ["203.0.113.20"], dial: () => netConnect({ host: "127.0.0.1", port }) });
+    await remote.ensureStarted();
+    assert.equal(remote.status().detail.includes("INTERNAL-SECRET"), false);
+    assert.match(remote.status().detail, /not JSON-RPC/);
+  } finally {
+    server.close();
+  }
 });
 
 test("reload keeps an unchanged remote server and restarts one whose url changed", async () => {
   const remote = await withRemoteMcp();
   try {
-    const manager = new McpManager([{ name: "mcp:linear", url: remote.url }], () => {});
+    const manager = new McpManager([{ name: "mcp:linear", url: remote.url }], () => {}, { outbound: remote.outbound });
     await manager.ready();
     const result = manager.reload([{ name: "mcp:linear", url: remote.url }]);
-    assert.deepEqual(result, { started: [], stopped: [], kept: ["mcp:linear"] });
+    assert.deepEqual(result, { started: [], stopped: [], kept: ["mcp:linear"], changed: [] });
     const moved = manager.reload([{ name: "mcp:linear", url: `${remote.url}v2` }]);
-    assert.deepEqual(moved, { started: ["mcp:linear"], stopped: ["mcp:linear"], kept: [] });
+    assert.deepEqual(moved, { started: ["mcp:linear"], stopped: ["mcp:linear"], kept: [], changed: [{ name: "mcp:linear" }] });
     manager.stop();
   } finally {
     remote.close();

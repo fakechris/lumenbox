@@ -2028,9 +2028,9 @@ ${outcome.text}`;
     turnId,
   } satisfies TranscriptEntry, conversation);
 
-  // MCP tools narrowed by box bundles + effective allowlist (INV-439, INV-2720).
-  const boxServers = deps.bundles?.forBox(registry.boxOf(agent.id))?.mcpServers;
-  const currentAllowedMcp = () => (deps.templateSetup !== undefined ? [] : (deps.mcp?.toolsFor(boxServers) ?? [])).filter(tool => toolAllowed(effectiveTools, tool.name));
+  // MCP tools of this box (INV-2806) narrowed by bundles + allowlist (INV-439, INV-2720).
+  const boxServers = deps.bundles?.forBox(registry.boxOf(agent.id))?.mcpServers, mcp = deps.mcp?.forBox(registry.boxOf(agent.id).id);
+  const currentAllowedMcp = () => (deps.templateSetup !== undefined ? [] : (mcp?.toolsFor(boxServers) ?? [])).filter(tool => toolAllowed(effectiveTools, tool.name));
   const allowedMcp = currentAllowedMcp();
   // Past a certain number they stop being a list and start being a document every turn pays
   // for; then they go behind the lookup pair (tool-roster.ts), which is also where the less-used
@@ -3289,7 +3289,7 @@ ${outcome.text}`;
           : (needsReview(toolUse.name, toolInput, workDir({ kind: deps.boxKind, workDir: deps.boxWorkDir })) ??
             // A host-level MCP server's tools (INV-439) are reviewed like a host command:
             // they reach the operator's own machine or their own data.
-            (deps.mcp?.isHostTool(toolUse.name) === true ? "calls a host-level MCP server" : undefined) ??
+            (mcp?.isHostTool(toolUse.name) === true ? "calls a host-level MCP server" : undefined) ??
             // On the person's own machine (INV-438) every write is a host action.
             (deps.boxKind === "host" ? hostBoxWrite(toolUse.name, toolInput) : undefined));
       let blocked: Verdict | undefined; let reviewAsks: string | undefined; // a BLOCK the reviewer may not enforce alone goes to a person (INV-1773)
@@ -3392,7 +3392,7 @@ ${outcome.text}`;
             tasks: deps.tasks, taskBinding: callBinding, progressContext, audit, resultChecks: deps.resultChecks, work, historyConversation, side: sideWork, unrequested: unrequestedTurn(inbound, work, personOpened, registry),
             ...(deps.goalGate !== undefined ? { goalGate: deps.goalGate } : {}),
             scopes: deps.scopes,
-            mcp: deps.mcp,
+            mcp,
             ...(isForkConversation(conversation) ? {} : { forwardedRequest: extractForwardedRequest(inbound, history) }),
             ...(activeFork?.mode !== undefined ? { forkMode: activeFork.mode } : {}),
             ...((activeFork?.worktreePath ?? activeFork?.cwd) !== undefined

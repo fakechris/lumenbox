@@ -2036,6 +2036,10 @@ export const STEPS = [
         mcpServers: { walkdemo: { command: "npx", args: ["-y", "@example/walk-mcp"] } },
       }));
       await c.page.locator(".mcp-wizard input[type='checkbox']").last().check();
+      // A command starts on this computer: saving without saying so is refused, and the card never appears (INV-2806).
+      await c.page.locator(".mcp-wizard .act-primary").click();
+      c.mcpSavedUnconfirmed = await c.page.locator(".app-card", { hasText: "walkdemo" }).first().waitFor({ state: "visible", timeout: 2000 }).then(() => true, () => false);
+      await c.page.locator("[data-host-stdio-ack]").check();
       await c.page.locator(".mcp-wizard .act-primary").click();
       const card = c.page.locator(".app-card", { hasText: "walkdemo" }).first();
       c.mcpCardVisible = await card.waitFor({ state: "visible", timeout: 10000 }).then(() => true, () => false);
@@ -2046,6 +2050,7 @@ export const STEPS = [
       await c.open();
     },
     expect: async c => [
+      ...want(!c.mcpSavedUnconfirmed, "a pasted command was saved before the Admin confirmed it starts on this computer"),
       ...want(c.mcpCardVisible, "newly added custom MCP card 'walkdemo' did not appear in Connected apps"),
       ...want(c.mcpCardRemoved, "clicking Disconnect did not remove the custom MCP card"),
     ],

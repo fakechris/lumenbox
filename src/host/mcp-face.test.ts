@@ -38,8 +38,12 @@ test("minting: exact names snapshotted, a fork cannot mint, no address means no 
   assert.match(minted.url, /^http:\/\/host\.docker\.internal:7777\/mcp\/r\/[0-9a-f]{32}$/);
   assert.ok(ROUTE_PATH.test(new URL(minted.url).pathname));
   assert.deepEqual(minted.route.allowed, ["a__x"]);
-  // The snapshot holds when the server list changes underneath; the reload revokes it anyway.
-  assert.equal(face.revokeAll("reloaded"), 1);
+  // A reload revokes only the routes naming a server it stopped (INV-2806): another server, or the same
+  // name in another box, leaves the route alone.
+  const boxOf = (agent: string) => (agent === "a1" ? "box-a" : "box-b");
+  assert.equal(face.revokeServers([{ name: "b" }, { name: "a", box: "box-b" }], boxOf, "reloaded"), 0);
+  assert.equal(face.active().length, 1);
+  assert.equal(face.revokeServers([{ name: "a", box: "box-a" }], boxOf, "reloaded"), 1);
   assert.equal(face.active().length, 0);
 });
 
