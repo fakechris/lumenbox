@@ -2280,12 +2280,14 @@ ${outcome.text}`;
     const person = error instanceof TurnAborted && personStopped;
     const category = error instanceof TurnAborted ? undefined : noteFailureClass(error);
     if (person) stoppedBy = "person";
-    if (person || category !== undefined) {
-      registry.appendTranscript(agent.id, {
-        role: "assistant", text: person ? STOPPED_REASON : turnFailedNote(error, category),
-        ...(person ? {} : { host: true as const }), at, turnId, executionId, attempt, textThrough,
-      } satisfies TranscriptEntry, conversation);
-    }
+    try {
+      if (person || category !== undefined) {
+        registry.appendTranscript(agent.id, {
+          role: "assistant", text: person ? STOPPED_REASON : turnFailedNote(error, category),
+          ...(person ? {} : { host: true as const }), at, turnId, executionId, attempt, textThrough,
+        } satisfies TranscriptEntry, conversation);
+      }
+    } catch { /* keep ending the turn */ }
     connectionFailed = modelConnectionFailed(error);
     finish(error instanceof TurnAborted ? "aborted" : "failed", person ? "person" : category);
     throw error;
