@@ -48,3 +48,9 @@ export const HARNESS_ACTORS: ReadonlySet<string> = new Set([
 ]);
 
 export const isBookkeeper = (by: string): boolean => BOOKKEEPERS.has(by);
+
+export const resolveOrigin = (by: string, assigneeId: string | undefined, isAgent: boolean): TaskChangeOrigin =>
+  isBookkeeper(by) ? "system" : by === assigneeId || isAgent ? "agent" : "person";
+
+export const isChannelFailureBlock = (status: string, last: { by: string; note?: string } | undefined): boolean =>
+  status === "blocked" && last?.by === "channel" && (last.note ?? "").startsWith("failed:");

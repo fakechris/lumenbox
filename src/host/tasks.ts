@@ -25,7 +25,7 @@ import { dirname, join } from "node:path";
 import { agentboxHome, envNumber } from "../config.ts";
 import { deliveredFollowUp, type FollowUp, type HandBackResult, handBack as handBackFollowUp } from "./follow-up.ts";
 import { conversationOfTask, type Pursuit, taskStatusFor } from "./goal-mode.ts";
-import { AGING_ACTOR, GOAL_GATE_ACTOR, HARNESS_ACTORS, isBookkeeper, type TaskChangeOrigin } from "./task-actors.ts";
+import { AGING_ACTOR, GOAL_GATE_ACTOR, HARNESS_ACTORS, isChannelFailureBlock, resolveOrigin, type TaskChangeOrigin } from "./task-actors.ts";
 import { appendLine, appendLineDurably, type LedgerKind } from "./jsonl.ts";
 import { applyFlag, type FlagOutcome, type TaskFlag } from "./task-flag.ts"; import { applyDeliverable, type TaskDeliverable } from "./task-deliverables.ts"; import { applyReply } from "./task-reply.ts";
 import { applyRevalidation, applyWithdrawal, grantMandate, type Mandate, type MandateWorld, type RevalidationResult } from "./mandate.ts";
@@ -450,7 +450,7 @@ export class TaskStore {
   turnFinished(id: string, now: Date = new Date()): { task: Task; coerced?: string } | undefined {
     const task = this.tasks.get(id);
     if (task === undefined) return undefined;
-    if (task.status !== "open" && task.status !== "doing") return { task };
+    if (task.status !== "open" && task.status !== "doing" && !isChannelFailureBlock(task.status, task.history.at(-1))) return { task };
     // A turn ending says nothing about a goal (docs/74 §7 R1): the gate does.
     // Except a request the host carried across turn budgets (INV-1823): answered, it is an ordinary request again.
     const answered = task.pursuit?.completion === "answer" && task.pursuit.status === "complete";
@@ -576,7 +576,7 @@ export class TaskStore {
 
     if (coerced !== undefined) { this.refuseDelivery(task, by, coerced, now); return { task, coerced }; }
 
-    const origin: TaskChangeOrigin = changes.origin ?? (isBookkeeper(by) ? "system" : by === task.assigneeId || this.agents?.has(by) === true ? "agent" : "person");
+    const origin: TaskChangeOrigin = changes.origin ?? resolveOrigin(by, task.assigneeId, this.agents?.has(by) === true);
     const change: TaskChange = {
       ...(changes.delivery ? { delivery: changes.delivery } : {}),
       at,
@@ -949,7 +949,7 @@ export class TaskStore {
     const task = this.tasks.get(id), before = task?.pursuit ?? (task !== undefined && isLive(task.status) ? initial : undefined);
     if (task === undefined || before === undefined) return undefined;
     const pursuit = change(before);
-    const status = taskStatusFor(pursuit);
+    const status = task.status === "blocked" && pursuit.completion === "answer" && pursuit.status === "complete" ? "blocked" : taskStatusFor(pursuit);
     const at = now.toISOString();
     const updated: Task = {
       ...task,

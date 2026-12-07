@@ -417,8 +417,9 @@ export class GoalLoop {
     if (pursuit.completion === "answer" && !budgetSlice) {
       this.deps.tasks.setPursuit(task.id, current => ({ ...current, status: "complete", spent: { ...current.spent, errorStreak: 0, idleStreak: 0, activeMs: current.spent.activeMs + elapsed, cost: Math.max(current.spent.cost, cost) } }), `answered after ${pursuit.spent.continuations} continuation(s)`);
       this.deps.log(`goal ${task.id}: the request was answered after ${pursuit.spent.continuations} continuation(s)`);
-      // Its work is settled unless the turn left something open — a question, a plan, a peer's result.
-      if (this.deps.tasks.get(task.id)?.workRoot?.state.status === "answered") this.deps.tasks.turnFinished(task.id);
+      // Its work is settled unless the turn left something open — a question, a plan, a peer's result, or a blocked wait.
+      const after = this.deps.tasks.get(task.id);
+      if (after?.status !== "blocked" && after?.workRoot?.state.status === "answered") this.deps.tasks.turnFinished(task.id);
       return;
     }
 

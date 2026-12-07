@@ -480,3 +480,22 @@ test("a task starts at the level the rule infers, says why, and a person may set
   assert.equal(moved.levelBy, "p-chris");
   assert.equal(moved.history.at(-1)!.note, "level L1 → L3, set by p-chris");
 });
+
+test("turnFinished clears a stale channel failure-blocked status on subsequent success, while preserving agent-blocked work", () => {
+  const store = new TaskStore(null);
+  const timedOut = store.create({ title: "Setup routines", requester: "chris", assigneeId: "mia" })!;
+  store.update(timedOut.id, { status: "blocked", note: "failed: Request timed out." }, "channel");
+  assert.equal(store.get(timedOut.id)!.status, "blocked");
+  assert.equal(store.turnFinished(timedOut.id)!.task.status, "done", "a subsequent successful turn clears a stale channel timeout block");
+
+  const agentBlocked = store.create({ title: "Need auth", requester: "chris", assigneeId: "mia" })!;
+  store.update(agentBlocked.id, { status: "blocked", note: "请你做：在钉钉里确认授权" }, "mia");
+  assert.equal(store.turnFinished(agentBlocked.id)!.task.status, "blocked", "an agent-chosen blocked state survives turnFinished");
+
+  store.setPursuit(agentBlocked.id, p => ({ ...p, status: "complete" }), "answered after 0 continuation(s)", undefined, undefined, {
+    workId: "w-1", objective: agentBlocked.title, status: "active", completion: "answer", checklist: [],
+    limits: { continuations: 10, activeMs: 3_600_000 },
+    spent: { cost: 0, continuations: 0, activeMs: 0, idleStreak: 0, rejections: 0 }, createdAt: new Date().toISOString(),
+  });
+  assert.equal(store.get(agentBlocked.id)!.status, "blocked", "answer-pursuit completion must not overwrite blocked status");
+});
