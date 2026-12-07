@@ -587,3 +587,33 @@ test("a tasks file over the byte threshold compacts without losing an open task 
     cleanup();
   }
 });
+
+test("a running board compacts when the file grows past the byte threshold (INV-2827)", () => {
+  const { path, store, cleanup } = tempStore();
+  try {
+    const open = store.create({ title: "Keep me", requester: "web" })!;
+    const probe = store.create({ title: "probe", requester: "ada", temporary: true })!;
+    store.update(probe.id, { status: "dropped" }, "ada");
+    const pad = `{"kind":"pad"}\n`;
+    const need = COMPACT_BYTES + 1 - statSync(path).size;
+    appendFileSync(path, pad.repeat(Math.ceil(need / pad.length)));
+    const before = readFileSync(path, "utf8").split("\n").filter(line => line.trim() !== "").length;
+    store.update(open.id, { note: "still here" }, "web");
+    const after = readFileSync(path, "utf8").split("\n").filter(line => line.trim() !== "").length;
+    assert.ok(after < before);
+    assert.doesNotMatch(readFileSync(path, "utf8"), /"kind":"pad"/);
+    assert.equal(store.get(open.id)?.status, "open");
+    assert.equal(store.get(probe.id), undefined);
+    const archive = readFileSync(archivePathFor(path, new Date()), "utf8");
+    assert.match(archive, new RegExp(`"id":"${probe.id}"`));
+    assert.doesNotMatch(archive, new RegExp(`"id":"${open.id}"`));
+    const again = COMPACT_BYTES + 1 - statSync(path).size;
+    assert.ok(again > 0);
+    appendFileSync(path, pad.repeat(Math.ceil(again / pad.length)));
+    store.update(open.id, { note: "once was enough" }, "web");
+    assert.match(readFileSync(path, "utf8"), /"kind":"pad"/);
+    assert.match(store.get(open.id)?.history.at(-1)?.note ?? "", /once was enough/);
+  } finally {
+    cleanup();
+  }
+});

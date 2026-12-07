@@ -223,6 +223,7 @@ type TaskLine = { kind: "task"; task: Task } | { kind: "counter"; value: number 
 export class TaskStore {
   readonly progress = new TaskProgressReceiver({ get: id => this.get(id), save: task => { this.saveTask(task, true); for (const listener of this.listeners) listener(task); } });
   private checkpointBytes = 0;
+  private sizeMark = 0;
   private readonly tasks = new Map<string, Task>();
   private counter = 0;
   private lines = 0;
@@ -875,8 +876,10 @@ export class TaskStore {
     try {
       mkdirSync(dirname(this.path), { recursive: true });
       const bytes = existsSync(this.path) ? statSync(this.path).size : 0;
-      if (bytes > COMPACT_BYTES && bytes <= this.checkpointBytes + 1) this.compact(new Date());
-      else if (bytes > this.checkpointBytes + 4_194_304) {
+      if (bytes > COMPACT_BYTES && bytes > this.sizeMark) {
+        this.compact(new Date());
+        this.sizeMark = this.checkpointBytes + COMPACT_BYTES;
+      } else if (bytes > this.checkpointBytes + 4_194_304) {
         checkpointTasks(this.path, this.counter, this.tasks.values());
         this.checkpointBytes = statSync(this.path).size;
         this.lines = this.tasks.size + 1;
