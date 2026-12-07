@@ -10,10 +10,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { randomUUID } from "node:crypto";
-import { lookup as dnsLookup } from "node:dns/promises";
-import { isIP } from "node:net";
-import { browserDenied } from "../egress/hard-deny.ts";
-import { plainAddress } from "../egress/address.ts";
+import { guardedFetch, OutboundRefused, type OutboundDeps } from "../egress/outbound.ts";
 import { TOOL_BUDGET_WARNING, type McpServerConfig } from "./mcp.ts";
 
 export interface DiscoveredToolSummary {
@@ -286,160 +283,41 @@ export function parseMcpServersJson(raw: string): { ok: true; entries: ParsedMcp
   return { ok: true, entries };
 }
 
-export type HostResolver = (host: string) => Promise<readonly string[]>;
-
-async function defaultResolveHost(host: string): Promise<readonly string[]> {
-  const plain = plainAddress(host);
-  if (isIP(plain) !== 0) return [plain];
-  const answers = await dnsLookup(plain, { all: true, verbatim: true });
-  return answers.map(a => a.address);
+/** Why a probe failed, in words that never carry the remote body (INV-2789). */
+function probeFailure(error: unknown): string {
+  if (error instanceof OutboundRefused) return error.policy ? `Target address is blocked by egress policy: ${error.message}.` : `Connection failed: ${error.message}.`;
+  return "Connection failed.";
 }
 
-/**
- * Validates an MCP probe URL against `src/egress/hard-deny.ts` (`browserDenied`):
- * refuses loopback, link-local/cloud metadata (169.254.169.254), private/RFC1918,
- * carrier, cluster API, and host bridge names — both as literals and after DNS resolution (INV-2789).
- */
-export async function validateMcpProbeTarget(
-  rawUrl: string,
-  resolveHost: HostResolver = defaultResolveHost,
-): Promise<{ ok: true; url: URL } | { ok: false; error: string }> {
-  let parsed: URL;
-  try {
-    parsed = new URL(rawUrl);
-  } catch {
-    return { ok: false, error: "Invalid URL." };
-  }
-  if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
-    return { ok: false, error: "Only http and https URLs are allowed." };
-  }
-  const hostname = parsed.hostname;
-  const plain = plainAddress(hostname);
-  // Check literal host / well-known blocked names before DNS lookup.
-  const preCheck = browserDenied(hostname, isIP(plain) !== 0 ? [plain] : []);
-  if (preCheck !== undefined) {
-    return { ok: false, error: "Target address is blocked by egress policy." };
-  }
-  let addresses: readonly string[];
-  try {
-    addresses = await resolveHost(hostname);
-  } catch {
-    return { ok: false, error: "Could not resolve target hostname." };
-  }
-  if (addresses.length === 0) {
-    return { ok: false, error: "Could not resolve target hostname." };
-  }
-  const denied = browserDenied(hostname, addresses);
-  if (denied !== undefined) {
-    return { ok: false, error: "Target address is blocked by egress policy." };
-  }
-  return { ok: true, url: parsed };
+function failedProbe(error: string): McpProbeResult {
+  return { ok: false, tools: [], overBudget: false, budget: TOOL_BUDGET_WARNING, error };
 }
 
-const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
-const MAX_PROBE_REDIRECTS = 5;
-
-async function fetchValidatedHop(
-  initialUrl: string,
-  init: RequestInit,
-  fetchImpl: typeof fetch,
-  resolveHost: HostResolver,
-): Promise<{ ok: true; response: Response } | { ok: false; error: string }> {
-  let currentUrl = initialUrl;
-  for (let hop = 0; hop <= MAX_PROBE_REDIRECTS; hop++) {
-    const check = await validateMcpProbeTarget(currentUrl, resolveHost);
-    if (!check.ok) return check;
-    const res = await fetchImpl(check.url.toString(), { ...init, redirect: "manual" });
-    if (REDIRECT_STATUSES.has(res.status)) {
-      const loc = res.headers.get("location");
-      if (!loc) return { ok: false, error: `Redirect failed (${res.status}).` };
-      if (hop === MAX_PROBE_REDIRECTS) return { ok: false, error: "Too many redirects." };
-      try {
-        currentUrl = new URL(loc, check.url).toString();
-      } catch {
-        return { ok: false, error: "Invalid redirect target." };
-      }
-      continue;
-    }
-    return { ok: true, response: res };
-  }
-  return { ok: false, error: "Too many redirects." };
-}
+/** Bytes of a probe answer read before it is given up on: a tool list, not a download. */
+const PROBE_MAX_BYTES = 1_000_000;
+const PROBE_TIMEOUT_MS = 8_000;
 
 /**
  * Probes a remote Streamable HTTP MCP server (`initialize` + `tools/list`) with a short timeout.
- * Validates every hop (including redirects) against `src/egress/hard-deny.ts` and never echoes
- * raw remote response bodies on error (INV-2789).
+ * Every request goes through `guardedFetch` (src/egress/outbound.ts, INV-2807): the name is
+ * resolved once and the judged address is the one dialled, every redirect hop is judged again and
+ * loses the token when it leaves the origin, the answer is capped, and no remote body is echoed.
  */
-export async function probeMcpEntry(
-  entry: ParsedMcpEntry,
-  bearerToken?: string,
-  fetchImpl: typeof fetch = fetch,
-  resolveHost: HostResolver = defaultResolveHost,
-): Promise<McpProbeResult> {
-  if (entry.transport === "stdio") {
-    return {
-      ok: true,
-      tools: [],
-      overBudget: false,
-      budget: TOOL_BUDGET_WARNING,
-    };
-  }
-  if (!entry.url) {
-    return { ok: false, tools: [], overBudget: false, budget: TOOL_BUDGET_WARNING, error: "URL is required." };
-  }
-  const headers: Record<string, string> = {
-    "content-type": "application/json",
-    accept: "application/json, text/event-stream",
-  };
-  if (bearerToken && bearerToken.trim()) headers.authorization = `Bearer ${bearerToken.trim()}`;
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 8000);
+export async function probeMcpEntry(entry: ParsedMcpEntry, bearerToken?: string, deps: OutboundDeps = {}): Promise<McpProbeResult> {
+  if (entry.transport === "stdio") return { ok: true, tools: [], overBudget: false, budget: TOOL_BUDGET_WARNING };
+  if (!entry.url) return failedProbe("URL is required.");
+  const headers: Record<string, string> = { "content-type": "application/json", accept: "application/json, text/event-stream" };
+  if (bearerToken?.trim()) headers.authorization = `Bearer ${bearerToken.trim()}`;
+  const post = (body: Record<string, unknown>) =>
+    guardedFetch(entry.url!, { method: "POST", headers, body: JSON.stringify(body), timeoutMs: PROBE_TIMEOUT_MS, maxBytes: PROBE_MAX_BYTES }, deps);
   try {
-    const initHop = await fetchValidatedHop(
-      entry.url,
-      {
-        method: "POST",
-        headers,
-        body: JSON.stringify({
-          jsonrpc: "2.0",
-          id: 1,
-          method: "initialize",
-          params: { protocolVersion: "2024-11-05", capabilities: {}, clientInfo: { name: "lumenbox", version: "1.0.0" } },
-        }),
-        signal: controller.signal,
-      },
-      fetchImpl,
-      resolveHost,
-    );
-    if (!initHop.ok) {
-      return { ok: false, tools: [], overBudget: false, budget: TOOL_BUDGET_WARNING, error: initHop.error };
-    }
-    const initRes = initHop.response;
-    if (!initRes.ok) {
-      return { ok: false, tools: [], overBudget: false, budget: TOOL_BUDGET_WARNING, error: `Handshake failed (HTTP ${initRes.status})` };
-    }
+    const initRes = await post({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2024-11-05", capabilities: {}, clientInfo: { name: "lumenbox", version: "1.0.0" } } });
+    if (initRes.status < 200 || initRes.status > 299) return failedProbe(`Handshake failed (HTTP ${initRes.status})`);
     const sessionId = initRes.headers.get("mcp-session-id");
     if (sessionId) headers["mcp-session-id"] = sessionId;
-    const listHop = await fetchValidatedHop(
-      entry.url,
-      {
-        method: "POST",
-        headers,
-        body: JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/list", params: {} }),
-        signal: controller.signal,
-      },
-      fetchImpl,
-      resolveHost,
-    );
-    if (!listHop.ok) {
-      return { ok: false, tools: [], overBudget: false, budget: TOOL_BUDGET_WARNING, error: listHop.error };
-    }
-    const listRes = listHop.response;
-    if (!listRes.ok) {
-      return { ok: false, tools: [], overBudget: false, budget: TOOL_BUDGET_WARNING, error: `tools/list failed (HTTP ${listRes.status})` };
-    }
-    const text = await listRes.text();
+    const listRes = await post({ jsonrpc: "2.0", id: 2, method: "tools/list", params: {} });
+    if (listRes.status < 200 || listRes.status > 299) return failedProbe(`tools/list failed (HTTP ${listRes.status})`);
+    const text = listRes.text();
     const jsonLine = text.trim().startsWith("data:")
       ? (text.split("\n").find(line => line.startsWith("data:"))?.slice(5).trim() ?? "{}")
       : text;
@@ -447,30 +325,15 @@ export async function probeMcpEntry(
     try {
       payload = JSON.parse(jsonLine) as typeof payload;
     } catch {
-      return { ok: false, tools: [], overBudget: false, budget: TOOL_BUDGET_WARNING, error: "Invalid MCP response." };
+      return failedProbe("Invalid MCP response.");
     }
-    if (payload.error) {
-      return { ok: false, tools: [], overBudget: false, budget: TOOL_BUDGET_WARNING, error: "MCP server returned an error." };
-    }
+    if (payload.error) return failedProbe("MCP server returned an error.");
     const tools: DiscoveredToolSummary[] = (payload.result?.tools ?? [])
       .filter((t): t is { name: string; description?: string } => typeof t?.name === "string" && t.name.length > 0)
       .map(t => ({ name: t.name, ...(typeof t.description === "string" ? { description: t.description.slice(0, 160) } : {}) }));
-    return {
-      ok: true,
-      tools,
-      overBudget: tools.length > TOOL_BUDGET_WARNING,
-      budget: TOOL_BUDGET_WARNING,
-    };
-  } catch {
-    return {
-      ok: false,
-      tools: [],
-      overBudget: false,
-      budget: TOOL_BUDGET_WARNING,
-      error: "Connection failed.",
-    };
-  } finally {
-    clearTimeout(timer);
+    return { ok: true, tools, overBudget: tools.length > TOOL_BUDGET_WARNING, budget: TOOL_BUDGET_WARNING };
+  } catch (error) {
+    return failedProbe(probeFailure(error));
   }
 }
 

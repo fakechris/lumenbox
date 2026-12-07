@@ -3,6 +3,9 @@ import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { createServer, type Server } from "node:http";
+import { connect as netConnect, type AddressInfo } from "node:net";
+import type { DialTarget } from "../egress/outbound.ts";
 import {
   CustomConnectorStore,
   customConnectorsToMcpConfigs,
@@ -48,31 +51,52 @@ test("parseMcpServersJson extracts secrets, validates persistent $LUMENBOX_TOOLS
   if (!badTmp.ok) assert.match(badTmp.error, /\$LUMENBOX_TOOLS/);
 });
 
-test("probeMcpEntry handshakes remote MCP and flags tool budget overflow (INV-2777)", async () => {
-  let step = 0;
-  const fakeFetch = (async () => {
-    step++;
-    if (step === 1) {
-      return new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result: { protocolVersion: "2024-11-05" } }), {
-        status: 200,
-        headers: { "mcp-session-id": "sess-1" },
-      });
-    }
-    const tools = Array.from({ length: 32 }, (_, i) => ({ name: `tool_${i}`, description: `Tool ${i}` }));
-    return new Response(JSON.stringify({ jsonrpc: "2.0", id: 2, result: { tools } }), { status: 200 });
-  }) as unknown as typeof fetch;
+/** A local Streamable HTTP MCP server standing in for a public one; records each request's Authorization. */
+async function mcpUpstream(tools: { name: string }[], errorText?: string): Promise<{ server: Server; port: number; authorizations: (string | undefined)[] }> {
+  const authorizations: (string | undefined)[] = [];
+  const server = createServer((req, res) => {
+    let raw = "";
+    req.on("data", chunk => { raw += chunk; });
+    req.on("end", () => {
+      authorizations.push(req.headers.authorization);
+      const message = JSON.parse(raw || "{}") as { id?: number; method?: string };
+      const reply = message.method === "tools/list" && errorText !== undefined
+        ? { jsonrpc: "2.0", id: message.id, error: { message: errorText } }
+        : { jsonrpc: "2.0", id: message.id, result: message.method === "tools/list" ? { tools } : { protocolVersion: "2024-11-05" } };
+      res.writeHead(200, { "content-type": "application/json", "mcp-session-id": "sess-1" });
+      res.end(JSON.stringify(reply));
+    });
+  });
+  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+  return { server, port: (server.address() as AddressInfo).port, authorizations };
+}
 
-  const result = await probeMcpEntry(
-    { name: "big", transport: "url", url: "https://mcp.example.com/mcp", extractedSecrets: [] },
-    "tok",
-    fakeFetch,
-    async () => ["93.184.216.34"],
-  );
-  assert.equal(result.ok, true);
-  assert.equal(result.tools.length, 32);
-  assert.equal(result.overBudget, true);
-  assert.equal(result.budget, 30);
+/** Dials the local stand-in whatever address was judged, recording that address. */
+function toLocal(port: number, dialled: DialTarget[]) {
+  return (target: DialTarget) => {
+    dialled.push(target);
+    return netConnect({ host: "127.0.0.1", port });
+  };
+}
+
+test("probeMcpEntry handshakes remote MCP and flags tool budget overflow (INV-2777)", async () => {
+  const up = await mcpUpstream(Array.from({ length: 32 }, (_, i) => ({ name: `tool_${i}`, description: `Tool ${i}` })));
+  try {
+    const result = await probeMcpEntry(
+      { name: "big", transport: "url", url: "http://mcp.example.com/mcp", extractedSecrets: [] },
+      "tok",
+      { lookup: async () => ["93.184.216.34"], dial: toLocal(up.port, []) },
+    );
+    assert.equal(result.ok, true);
+    assert.equal(result.tools.length, 32);
+    assert.equal(result.overBudget, true);
+    assert.equal(result.budget, 30);
+    assert.deepEqual(up.authorizations, ["Bearer tok", "Bearer tok"]);
+  } finally {
+    up.server.close();
+  }
 });
+
 
 test("appConnectorRoute enforces driver personal-sandbox isolation, Vault secret storage, policy toggle, and Custom disconnect (INV-2777)", async () => {
   const { dir, cleanup } = makeTempHome();
@@ -172,13 +196,9 @@ test("appConnectorRoute enforces driver personal-sandbox isolation, Vault secret
   }
 });
 
-test("INV-2789: probeMcpEntry blocks loopback, metadata, private IPs, DNS rebinding, redirects to loopback, and never echoes remote body", async () => {
-  let fetchCalled = 0;
-  const neverFetch = (async () => {
-    fetchCalled++;
-    return new Response("internal secret body", { status: 200 });
-  }) as unknown as typeof fetch;
-
+test("INV-2789/INV-2807: the probe dials only judged addresses, survives rebinding, drops the token across origins and never echoes the remote body", async () => {
+  const dialled: DialTarget[] = [];
+  const nowhere = { lookup: async () => ["203.0.113.10"], dial: (target: DialTarget) => { dialled.push(target); throw new Error("dialled"); } };
   for (const url of [
     "http://127.0.0.1:8080/mcp",
     "http://localhost:3000/mcp",
@@ -189,64 +209,75 @@ test("INV-2789: probeMcpEntry blocks loopback, metadata, private IPs, DNS rebind
     "http://192.168.1.10/mcp",
     "http://host.docker.internal:8080/mcp",
   ]) {
-    const res = await probeMcpEntry({ name: "bad", transport: "url", url, extractedSecrets: [] }, undefined, neverFetch);
+    const res = await probeMcpEntry({ name: "bad", transport: "url", url, extractedSecrets: [] }, undefined, nowhere);
     assert.equal(res.ok, false, `expected ${url} to be blocked`);
     assert.match(res.error ?? "", /egress policy/i);
   }
-  assert.equal(fetchCalled, 0, "blocked targets must never trigger fetch");
+  assert.equal(dialled.length, 0, "blocked targets are never dialled");
 
-  // DNS resolving to private/loopback IP is blocked before fetch
-  const rebindRes = await probeMcpEntry(
-    { name: "rebind", transport: "url", url: "https://evil.example.com/mcp", extractedSecrets: [] },
-    undefined,
-    neverFetch,
-    async () => ["127.0.0.1"],
-  );
-  assert.equal(rebindRes.ok, false);
-  assert.equal(fetchCalled, 0);
+  // Rebinding: the first answer is public, every later one loopback. One lookup, and the socket goes where it said.
+  const up = await mcpUpstream([{ name: "search" }]);
+  try {
+    let lookups = 0;
+    const rebind = await probeMcpEntry(
+      { name: "rebind", transport: "url", url: "http://evil.example.com/mcp", extractedSecrets: [] },
+      undefined,
+      { lookup: async () => (lookups++ === 0 ? ["203.0.113.10"] : ["::1"]), dial: toLocal(up.port, dialled) },
+    );
+    assert.equal(rebind.ok, false, "the second request resolves again and meets ::1");
+    assert.match(rebind.error ?? "", /egress policy/);
+    assert.deepEqual(dialled.map(target => target.address), ["203.0.113.10"]);
 
-  // Redirect from public host to loopback is blocked on hop 2
-  let hops = 0;
-  const redirectFetch = (async () => {
-    hops++;
-    return new Response("", { status: 302, headers: { location: "http://127.0.0.1:9000/admin" } });
-  }) as unknown as typeof fetch;
-  const redirRes = await probeMcpEntry(
-    { name: "redir", transport: "url", url: "https://public.example.com/mcp", extractedSecrets: [] },
-    undefined,
-    redirectFetch,
-    async host => (host === "public.example.com" ? ["93.184.216.34"] : ["127.0.0.1"]),
-  );
-  assert.equal(redirRes.ok, false);
-  assert.equal(hops, 1);
-  assert.match(redirRes.error ?? "", /egress policy/i);
+    // A name whose only answer is loopback is refused without a socket.
+    const loop = await probeMcpEntry({ name: "rebind", transport: "url", url: "https://evil.example.com/mcp", extractedSecrets: [] }, undefined, { lookup: async () => ["127.0.0.1"], dial: toLocal(up.port, dialled) });
+    assert.equal(loop.ok, false);
+    assert.equal(dialled.length, 1);
+  } finally {
+    up.server.close();
+  }
 
-  // Remote error text is never echoed back
-  const errFetch = (async () => new Response(JSON.stringify({ jsonrpc: "2.0", id: 2, error: { message: "INTERNAL_SECRET_STACK_TRACE" } }), { status: 200 })) as unknown as typeof fetch;
-  let callNum = 0;
-  const errThenInit = (async (...args: Parameters<typeof fetch>) => {
-    callNum++;
-    if (callNum === 1) return new Response("{}", { status: 200 });
-    return errFetch(...args);
-  }) as unknown as typeof fetch;
-  const errRes = await probeMcpEntry(
-    { name: "err", transport: "url", url: "https://public.example.com/mcp", extractedSecrets: [] },
-    undefined,
-    errThenInit,
-    async () => ["93.184.216.34"],
-  );
-  assert.equal(errRes.ok, false);
-  assert.equal((errRes.error ?? "").includes("INTERNAL_SECRET_STACK_TRACE"), false);
+  // A 307 to another host keeps the request but not the member's token.
+  const second = await mcpUpstream([{ name: "search" }]);
+  const first = createServer((req, res) => {
+    req.resume();
+    res.writeHead(307, { location: "http://second.example.net/mcp" });
+    res.end();
+  });
+  await new Promise<void>(resolve => first.listen(0, "127.0.0.1", resolve));
+  try {
+    const ports: Record<string, number> = { "first.example.com": (first.address() as AddressInfo).port, "second.example.net": second.port };
+    const res = await probeMcpEntry(
+      { name: "redir", transport: "url", url: "http://first.example.com/mcp", extractedSecrets: [] },
+      "member-token",
+      { lookup: async () => ["203.0.113.10"], dial: target => netConnect({ host: "127.0.0.1", port: ports[target.servername!]! }) },
+    );
+    assert.equal(res.ok, true);
+    assert.equal(second.authorizations.length, 2);
+    assert.deepEqual(second.authorizations, [undefined, undefined], "Authorization never reaches the second host");
+  } finally {
+    first.close();
+    second.server.close();
+  }
 
-  // Route enforces allowMemberCustomMcp and personalBoxId on POST /api/apps/mcp/test
+  // Remote error text is never echoed back.
+  const failing = await mcpUpstream([], "INTERNAL_SECRET_STACK_TRACE");
+  try {
+    const errRes = await probeMcpEntry({ name: "err", transport: "url", url: "http://public.example.com/mcp", extractedSecrets: [] }, undefined, { lookup: async () => ["203.0.113.10"], dial: toLocal(failing.port, []) });
+    assert.equal(errRes.ok, false);
+    assert.equal((errRes.error ?? "").includes("INTERNAL_SECRET_STACK_TRACE"), false);
+  } finally {
+    failing.server.close();
+  }
+
+  // The test route asks what the save route asks: the policy, the risk acknowledgement, the caller's own sandbox.
   const { dir, cleanup } = makeTempHome();
   try {
     const store = new CustomConnectorStore(dir);
-    store.setAllowMemberCustomMcp(false);
-    let status = 0;
-    await appConnectorRoute(
-      { store, vault: {}, oauthProviders: () => [], oauthConnected: () => [], mcpStatuses: () => [], probe: async () => ({ ok: true, tools: [], overBudget: false, budget: 30 }) },
-      {
+    let probed = 0;
+    const deps: AppConnectorRouteDeps = { store, vault: {}, oauthProviders: () => [], oauthConnected: () => [], mcpStatuses: () => [], probe: async () => { probed++; return { ok: true, tools: [], overBudget: false, budget: 30 }; } };
+    const test = async (body: Record<string, unknown>) => {
+      let status = 0;
+      await appConnectorRoute(deps, {
         route: "POST /api/apps/mcp/test",
         locale: "en",
         role: "driver",
@@ -254,15 +285,25 @@ test("INV-2789: probeMcpEntry blocks loopback, metadata, private IPs, DNS rebind
         isOrganisation: true,
         personalBoxId: "box-alice",
         visibleBoxIds: ["box-alice"],
-        body: async () => ({ mode: "url", name: "x", url: "https://public.example.com/mcp" }),
+        body: async () => body,
         send: s => { status = s; },
-      },
-    );
-    assert.equal(status, 403);
+      });
+      return status;
+    };
+    const url = { mode: "url", name: "x", url: "https://public.example.com/mcp" };
+    assert.equal(await test(url), 400, "no risk acknowledgement");
+    assert.equal(await test({ ...url, riskAcknowledged: true, boxId: "box-bob" }), 403, "somebody else's sandbox");
+    assert.equal(await test({ ...url, riskAcknowledged: true, scope: "installation" }), 403, "installation scope");
+    assert.equal(probed, 0);
+    assert.equal(await test({ ...url, riskAcknowledged: true }), 200);
+    store.setAllowMemberCustomMcp(false);
+    assert.equal(await test({ ...url, riskAcknowledged: true }), 403, "policy off");
+    assert.equal(probed, 1);
   } finally {
     cleanup();
   }
 });
+
 
 test("INV-2788: vault secret ownership, scoped IDs, URL/args sanitization, /api/apps/custom parity, ledger, and migration", async () => {
   const { dir, cleanup } = makeTempHome();

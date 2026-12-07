@@ -115,10 +115,13 @@ function renderCustomMcpWizard(box, policy) {
   var testBtn = el("button", "act", appsUi.testing ? t("ui.next.apps.testing") : t("ui.next.apps.test"));
   testBtn.disabled = appsUi.testing;
   testBtn.addEventListener("click", function () {
+    if (!canOperateInstallation() && !appsUi.riskAck) { toast(t("ui.next.apps.riskRequired")); return; }
     appsUi.testing = true; appsUi.probe = null; render();
     var payload = appsUi.mode === "url"
       ? { mode: "url", name: appsUi.name, url: appsUi.url, authMode: appsUi.authMode, token: appsUi.token }
       : { mode: "json", json: appsUi.json };
+    payload.riskAcknowledged = appsUi.riskAck;
+    if (!canOperateInstallation() && policy.personalBoxId) { payload.scope = "sandbox"; payload.boxId = policy.personalBoxId; }
     postJson("/api/apps/mcp/test", payload).then(function (got) {
       appsUi.testing = false;
       appsUi.probe = got;

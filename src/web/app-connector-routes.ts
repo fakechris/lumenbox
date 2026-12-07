@@ -332,18 +332,13 @@ export async function appConnectorRoute(deps: AppConnectorRouteDeps, ctx: AppCon
   }
 
   if (ctx.route === "POST /api/apps/mcp/test") {
-    const policy = deps.store.policy();
-    if (!admin) {
-      if (!policy.allowMemberCustomMcp) {
-        ctx.send(403, apiError("apps-member-disabled"));
-        return true;
-      }
-      if (!ctx.personalBoxId) {
-        ctx.send(403, apiError("apps-personal-sandbox-only"));
-        return true;
-      }
-    }
+    // The test sends the same request a save would, so it asks the same questions first (INV-2807).
     const body = await ctx.body();
+    const denied = checkMemberConnectorWrite(ctx, body, deps.store.policy());
+    if (denied) {
+      ctx.send(denied.status, denied.body);
+      return true;
+    }
     const parsed = parseWizardInput(body);
     if (!parsed.ok) {
       ctx.send(400, { ok: false, ...parsed.refusal });
