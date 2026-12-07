@@ -40,6 +40,7 @@ function askedAt(task: Pick<Task, "history" | "assigneeId">): number {
 /** A change read as an answer to a wait, or undefined when it is not one. */
 function answerIn(change: TaskChange, waited: string | undefined, task: Pick<Task, "assigneeId">, isAgent: (id: string) => boolean): ReceiptKind | undefined {
   if (change.closed !== undefined) return change.closed === "lapsed" ? "lapsed" : "closed";
+  if (change.origin !== undefined && change.origin !== "person") return undefined;
   if (change.by === task.assigneeId || BOOKKEEPERS.has(change.by) || isAgent(change.by) || change.putOff) return undefined; // put off: not an answer
   if (change.status === "done") return "accepted";
   if (change.status === "dropped") return "dropped";

@@ -25,7 +25,8 @@ import type { Task } from "./tasks.ts";
 export const BLOCKERS_MAX = 20;
 
 /** The actor that closes an Orchestrate plan's item cards (plan-cards.ts): the plan's result is the wake. */
-export const PLAN_ACTOR = "plan";
+import { PLAN_ACTOR } from "./task-actors.ts";
+export { PLAN_ACTOR };
 
 type Lookup = { get(id: string): Task | undefined };
 type Board = Lookup & { list(): Task[] };

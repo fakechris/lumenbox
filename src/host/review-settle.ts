@@ -18,12 +18,12 @@
  * consent (INV-532); it is the end of asking.
  */
 import { envNumber } from "../config.ts";
-import { GOAL_GATE_ACTOR } from "./goal-mode.ts";
-import { dependencyView, PLAN_ACTOR } from "./task-deps.ts";
+import { BOOKKEEPERS, SETTLE_ACTOR } from "./task-actors.ts";
+import { dependencyView } from "./task-deps.ts";
 import type { Task, TaskChange, TaskStore } from "./tasks.ts";
 
 /** The harness actor that ends a review nobody needs to answer. */
-export const SETTLE_ACTOR = "settle";
+export { BOOKKEEPERS, SETTLE_ACTOR };
 /** A review unanswered this long ends, unless other work waits on it. */
 export const REVIEW_LAPSE_MS = envNumber("AGENTBOX_REVIEW_LAPSE_DAYS", 7) * 86_400_000;
 
@@ -34,12 +34,6 @@ export const REVIEW_LAPSE_MS = envNumber("AGENTBOX_REVIEW_LAPSE_DAYS", 7) * 86_4
  * - `undecided`: a check could not settle work set up to be accepted, and said a person decides. On other work the check's words are worth a look, not a sign-off.
  */
 export type SignOff = "blocks" | "asked" | "undecided";
-
-/** Who writes notes to keep the books, not to say anything about the result. Single source of truth shared by person-word.ts and task-board-record.ts. */
-export const BOOKKEEPERS: ReadonlySet<string> = new Set([
-  "aging", "audit-guard", "review-guard", "restart", "host", "channel", "outbox",
-  PLAN_ACTOR, GOAL_GATE_ACTOR, SETTLE_ACTOR,
-]);
 
 /** The board as the rule reads it: a lookup and the whole list (task-deps.ts owns what waits on what). */
 type Board = { get(id: string): Task | undefined; list(): Task[] };
