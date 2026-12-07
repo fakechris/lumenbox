@@ -12,6 +12,7 @@ import { rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { McpManager, MCP_SEPARATOR } from "./mcp.ts";
+import { customConnectorsToMcpConfigs } from "./custom-connectors.ts";
 
 /** A minimal MCP server: initialize, tools/list, tools/call, and nothing else. */
 const STUB = `
@@ -260,7 +261,7 @@ test("reload keeps an unchanged server, stops a removed one, and starts a new on
       { name: "keep", command: process.execPath, args: [path] },
       { name: "fresh", command: process.execPath, args: [path] },
     ]);
-    assert.deepEqual(applied, { started: ["fresh"], stopped: ["drop"], kept: ["keep"] });
+    assert.deepEqual(applied, { started: ["fresh"], stopped: ["drop"], kept: ["keep"], changed: [{ name: "drop" }] });
     await manager.ready();
     assert.deepEqual(manager.statuses().map(s => [s.name, s.running]), [["keep", true], ["fresh", true]]);
     assert.ok(manager.tools().some(tool => tool.name.startsWith(`fresh${MCP_SEPARATOR}`)), "the new server's tools are in");
@@ -271,7 +272,7 @@ test("reload keeps an unchanged server, stops a removed one, and starts a new on
       { name: "keep", command: process.execPath, args: [path, "--flag"] },
       { name: "fresh", command: process.execPath, args: [path] },
     ]);
-    assert.deepEqual(changed, { started: ["keep"], stopped: ["keep"], kept: ["fresh"] });
+    assert.deepEqual(changed, { started: ["keep"], stopped: ["keep"], kept: ["fresh"], changed: [{ name: "keep" }] });
     assert.match(log.join("\n"), /reloaded: 1 started \(fresh\), 1 stopped \(drop\), 1 kept/);
   } finally {
     manager.stop();
@@ -354,6 +355,32 @@ test("a stdio server gets the minimal environment and its own env block, which m
     assert.equal(await seen("LANG"), "en_US.UTF-8", "the locale is");
     assert.equal(await seen("GRANTED"), "literal", "the env block is the server's");
     assert.equal(await seen("GITHUB_TOKEN"), "ghp-fake-named", "and names a variable of the server's on purpose");
+  } finally {
+    manager.stop();
+    cleanup();
+  }
+});
+
+test("a pasted stdio connector's env and secret args reach the server from the Vault at start, never from the saved record (INV-2806)", async () => {
+  const { path, cleanup } = withStub();
+  const held = new Map([["mcp_org_tool_API_KEY_1", "vault-api-key"], ["mcp_org_tool_ARG_1", "vault-arg"]]);
+  const record = {
+    id: "c1", name: "tool", kind: "mcp" as const, source: "wizard-json" as const, scope: "installation" as const, transport: "stdio" as const,
+    command: process.execPath, args: [path, "--token=${TOOL_ARG_TOKEN}"], env: { API_KEY: "${API_KEY}", MODE: "fast" },
+    secretRefs: { API_KEY: "mcp_org_tool_API_KEY_1", TOOL_ARG_TOKEN: "mcp_org_tool_ARG_1" }, hostStdioConfirmed: true,
+    secretIds: ["mcp_org_tool_API_KEY_1", "mcp_org_tool_ARG_1"], discoveredTools: [], enabled: true, backgroundSync: false, status: "connected" as const, createdAt: "", updatedAt: "",
+  };
+  const [config] = customConnectorsToMcpConfigs([record], { heldValues: () => held });
+  assert.deepEqual(config?.args, [path, "--token=vault-arg"]);
+  assert.equal(JSON.stringify(record).includes("vault-api-key"), false, "the record holds names, not values");
+  const manager = new McpManager([config!]);
+  try {
+    await manager.ready();
+    const seen = async (name: string) => JSON.stringify(await manager.call("tool__echo", { text: `$${name}` })).match(/echo: ([^"\\]*)/)?.[1];
+    assert.equal(await seen("API_KEY"), "vault-api-key");
+    assert.equal(await seen("MODE"), "fast");
+    // Without the Admin's confirmation that it starts on this computer, nothing starts.
+    assert.deepEqual(customConnectorsToMcpConfigs([{ ...record, hostStdioConfirmed: undefined }], { heldValues: () => held }), []);
   } finally {
     manager.stop();
     cleanup();

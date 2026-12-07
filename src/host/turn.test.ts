@@ -3720,7 +3720,7 @@ test("scoped MCP lookup wrappers reach permitted tools and refuse an unlisted ta
     const agent = registry.create({ name: "ConnectorReader", tools: permitted });
     const calls: string[] = [];
     const fakeMcp = {
-      toolsFor: () => [...permitted, "fixture__private"].map(name => ({
+      forBox() { return this; }, toolsFor: () => [...permitted, "fixture__private"].map(name => ({
         name, description: name, inputSchema: { type: "object" },
       })),
       owns: (name: string) => name.startsWith("fixture__"),
@@ -3752,7 +3752,7 @@ test("an allowlist names an MCP service with server__* or every service with mcp
   try {
     const calls: string[] = [];
     const fakeMcp = {
-      toolsFor: () => ["notion__search", "notion__create_page", "slack__post"].map(name => ({
+      forBox() { return this; }, toolsFor: () => ["notion__search", "notion__create_page", "slack__post"].map(name => ({
         name, description: name, inputSchema: { type: "object" },
       })),
       owns: (name: string) => name.includes("__"),

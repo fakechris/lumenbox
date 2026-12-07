@@ -80,7 +80,7 @@ import { type HostOffer, withHostTools } from "./local-tool-defs.ts"; import { i
 import { sniffImage } from "./image-refusal.ts";
 import { hostOf } from "./learnings.ts";
 import { noteSiteLearning, readSiteLearnings, siteLearningsNote } from "./site-learnings.ts";
-import type { McpManager } from "./mcp.ts";
+import type { McpView } from "./mcp.ts";
 import { MCP_FACE_TOKEN_VARIABLE, type McpFace } from "./mcp-face.ts";
 import { dedupe, dedupeKey, describeFrom, memoryRef, validateRecord } from "./memory.ts"; import { recallMatches } from "./memory-relevance.ts"; import { recallable } from "./memory-scope.ts"; import { orgItemId, type OrgKnowledge } from "./org-knowledge.ts"; import { alreadyPending, forTeamTier, pendingNotice, teamReviewOn } from "./team-memory-review.ts";
 import { guardMemoryCandidate } from "./memory-guard.ts";
@@ -232,7 +232,7 @@ export interface ToolContext extends TellContext {
    * The MCP servers whose tools are on offer this turn. Absent means none, which is
    * every installation that has configured none — and every test.
    */
-  mcp?: McpManager;
+  mcp?: McpView;
   /**
    * What each agent last saw each file as, so two of them writing one file is noticed.
    *

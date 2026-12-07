@@ -81,7 +81,8 @@ export interface McpRoute {
 export interface McpFaceDeps {
   isCancelled?: (workId:string) => boolean;
   returnFor?: (agentId:string,conversation:string,workId:string) => import("../agents/work-attention.ts").WorkReturn | undefined;
-  mcp: () => { tools(): McpTool[]; call(name: string, input: unknown): Promise<string> } | undefined;
+  /** The servers the route's agent may reach: its box's view (INV-2806), never another box's connectors. */
+  mcp: (agentId: string) => { tools(): McpTool[]; call(name: string, input: unknown): Promise<string> } | undefined;
   policy?: PolicyGate;
   hooks?: HookRunner;
   /** The box a job runs in, for the lease's liveness check. */
@@ -202,6 +203,22 @@ export class McpFace {
     if (this.routes.delete(key)) this.deps.log?.(`route ${key} revoked: ${why}`);
   }
 
+  /**
+   * The routes that named a tool of a server that was stopped or replaced (INV-2806): a box's own
+   * server only for routes of that box's agents. A save that changed nothing a route holds revokes nothing.
+   */
+  revokeServers(changed: readonly { name: string; box?: string }[], boxOf: (agentId: string) => string, why: string): number {
+    let count = 0;
+    for (const route of [...this.routes.values()]) {
+      const touched = changed.some(server =>
+        (server.box === undefined || server.box === boxOf(route.agentId)) && route.allowed.some(tool => tool.startsWith(`${server.name}${MCP_SEPARATOR}`)));
+      if (!touched) continue;
+      this.revoke(route.key, why);
+      count++;
+    }
+    return count;
+  }
+
   /** Every route, e.g. when the MCP server list changes underneath them (docs/33 §0a). */
   revokeAll(why: string): number {
     const count = this.routes.size;
@@ -272,7 +289,7 @@ export class McpFace {
   }
 
   toolsFor(route: McpRoute): McpServerTool[] {
-    const manager = this.deps.mcp();
+    const manager = this.deps.mcp(route.agentId);
     const live = new Map((manager?.tools() ?? []).map(tool => [tool.name, tool]));
     const permission: McpServerTool[] =
       route.permission === true
@@ -393,7 +410,7 @@ export class McpFace {
         });
         if (hook.blocked) throw new Error(`Blocked by a PreToolUse hook: ${hook.reason ?? "no reason given"}`);
       }
-      const manager = this.deps.mcp();
+      const manager = this.deps.mcp(route.agentId);
       if (manager === undefined) throw new Error("No MCP servers are connected on the host.");
       if (route.workId && this.deps.isCancelled?.(route.workId)) throw new Error("Work cancelled");
       text = await manager.call(name, input);

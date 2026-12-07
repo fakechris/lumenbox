@@ -39,6 +39,7 @@ var appsUi = {
   token: "",
   json: "",
   riskAck: false,
+  hostStdioAck: false,
   testing: false,
   probe: null,
   selectedTools: null,
@@ -110,6 +111,15 @@ function renderCustomMcpWizard(box, policy) {
     jsonArea.addEventListener("input", function () { appsUi.json = jsonArea.value; });
     wiz.appendChild(labelled(t("ui.next.apps.jsonLabel"), jsonArea));
     wiz.appendChild(el("p", "note", t("ui.next.apps.jsonPersistNote")));
+    if (canOperateInstallation()) {
+      // A command starts on this computer; the Admin says so in as many words before it is saved (INV-2806).
+      var hostLabel = el("label", "mcp-check"), hostCb = el("input");
+      hostCb.type = "checkbox"; hostCb.checked = appsUi.hostStdioAck; hostCb.dataset.hostStdioAck = "1";
+      hostCb.addEventListener("change", function () { appsUi.hostStdioAck = hostCb.checked; });
+      hostLabel.appendChild(hostCb);
+      hostLabel.appendChild(el("span", "", t("ui.next.apps.hostStdioConfirm")));
+      wiz.appendChild(hostLabel);
+    }
   }
 
   var testBtn = el("button", "act", appsUi.testing ? t("ui.next.apps.testing") : t("ui.next.apps.test"));
@@ -181,11 +191,12 @@ function renderCustomMcpWizard(box, policy) {
       ? { mode: "url", name: appsUi.name, url: appsUi.url, authMode: appsUi.authMode, token: appsUi.token }
       : { mode: "json", json: appsUi.json };
     body.riskAcknowledged = appsUi.riskAck;
+    if (appsUi.mode === "json" && canOperateInstallation()) body.hostStdioConfirmed = appsUi.hostStdioAck;
     if (!canOperateInstallation() && policy.personalBoxId) { body.scope = "sandbox"; body.boxId = policy.personalBoxId; }
     if (appsUi.probe && appsUi.probe.ok && appsUi.probe.tools) body.discoveredTools = appsUi.probe.tools;
     if (appsUi.selectedTools && appsUi.selectedTools.length) body.allowedTools = appsUi.selectedTools;
     postJson("/api/apps/mcp/save", body).then(function () {
-      appsUi.wizardOpen = false; appsUi.name = ""; appsUi.url = ""; appsUi.token = ""; appsUi.json = ""; appsUi.probe = null; appsUi.selectedTools = null; appsUi.riskAck = false;
+      appsUi.wizardOpen = false; appsUi.name = ""; appsUi.url = ""; appsUi.token = ""; appsUi.json = ""; appsUi.probe = null; appsUi.selectedTools = null; appsUi.riskAck = false; appsUi.hostStdioAck = false;
       toast(t("ui.next.apps.saved"));
       appsUi.data = null;
       loadAppsConnectors();
