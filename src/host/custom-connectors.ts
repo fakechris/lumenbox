@@ -283,9 +283,9 @@ export function parseMcpServersJson(raw: string): { ok: true; entries: ParsedMcp
   return { ok: true, entries };
 }
 
-/** Why a probe failed, in words that never carry the remote body (INV-2789). */
+/** Why a probe failed, in words that never carry the remote body or internal DNS IPs (INV-2789, INV-2807). */
 function probeFailure(error: unknown): string {
-  if (error instanceof OutboundRefused) return error.policy ? `Target address is blocked by egress policy: ${error.message}.` : `Connection failed: ${error.message}.`;
+  if (error instanceof OutboundRefused) return error.policy ? "Target address is blocked by egress policy." : `Connection failed: ${error.message}.`;
   return "Connection failed.";
 }
 
@@ -297,15 +297,24 @@ function failedProbe(error: string): McpProbeResult {
  * Whether an event stream already carries the JSON-RPC answer with this id: a server may leave the
  * stream of a POST open after its reply, and the reply is all a client waits for.
  */
-export function streamAnswered(id: number): (text: string) => boolean {
-  return text => text.split("\n").some(line => {
-    if (!line.startsWith("data:")) return false;
-    try {
-      return (JSON.parse(line.slice(5).trim()) as { id?: unknown }).id === id;
-    } catch {
+export function streamAnswered(id: number): () => (chunk: string) => boolean {
+  return () => {
+    let pending = "";
+    return chunk => {
+      pending += chunk;
+      for (let nl = pending.indexOf("\n"); nl >= 0; nl = pending.indexOf("\n")) {
+        const line = pending.slice(0, nl).trimEnd();
+        pending = pending.slice(nl + 1);
+        if (!line.startsWith("data:")) continue;
+        try {
+          if ((JSON.parse(line.slice(5).trim()) as { id?: unknown }).id === id) return true;
+        } catch {
+          // ignore partial or non-JSON data lines
+        }
+      }
       return false;
-    }
-  });
+    };
+  };
 }
 
 /** Bytes of a probe answer read before it is given up on: a tool list, not a download. */

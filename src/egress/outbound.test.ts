@@ -81,8 +81,10 @@ test("every inside address is refused, as a literal and as any answer of a name,
   for (const name of ["localhost", "api.localhost", "host.docker.internal", "metadata.google.internal", "kubernetes.default.svc"]) {
     await assert.rejects(guardedFetch(`http://${name}/mcp`, { method: "GET", timeoutMs: 1000 }, deps), OutboundRefused, name);
   }
-  // 198.18.0.0/15: a literal names no server; a name's answer there is a fake-IP proxy's and is dialled.
-  await assert.rejects(guardedFetch("http://198.18.0.1/mcp", { method: "GET", timeoutMs: 1000 }, deps), OutboundRefused);
+  // 198.18.0.0/15: a literal (IPv4 or IPv6-embedded) names no server; a name's answer there is a fake-IP proxy's and is dialled.
+  for (const bench of ["198.18.0.1", "[::ffff:198.18.0.1]", "[64:ff9b::198.18.0.1]", "[::ffff:0:198.18.0.1]", "[::198.18.0.1]", "[2002:c612:1::]", "[2001:0:c612:1::]"]) {
+    await assert.rejects(guardedFetch(`http://${bench}/mcp`, { method: "GET", timeoutMs: 1000 }, deps), OutboundRefused, `literal ${bench}`);
+  }
   assert.equal(dialled.length, 0);
   await assert.rejects(guardedFetch("http://fake-ip.example.com/mcp", { method: "GET", timeoutMs: 1000 }, { lookup: async () => ["198.18.0.7"], dial: dialer({}, dialled) }));
   assert.equal(dialled[0]?.address, "198.18.0.7");
@@ -138,7 +140,7 @@ test("a dead first answer falls through to the next judged one, and a stream lef
     const dialled: string[] = [];
     const response = await guardedFetch(
       "http://dual.example.com/mcp",
-      { method: "POST", body: "{}", timeoutMs: 3000, complete: text => text.includes('"id":1') },
+      { method: "POST", body: "{}", timeoutMs: 3000, complete: () => chunk => chunk.includes('"id":1') },
       {
         lookup: async () => ["2001:db8::1", "203.0.113.10"],
         // The first judged address refuses; the second is the stand-in.
@@ -165,5 +167,26 @@ test("the answer is capped, and the refusal does not carry the remote body", asy
     );
   } finally {
     big.server.close();
+  }
+});
+
+test("allowPrivate permits loopback/LAN for trusted operator config while still stripping cross-origin credentials", async () => {
+  const second = await upstream((_, respond) => respond(200, {}, "private-ok"));
+  const first = await upstream((_, respond) => respond(307, { location: `http://127.0.0.1:${second.port}/next` }));
+  try {
+    const res = await guardedFetch(`http://127.0.0.1:${first.port}/mcp`, {
+      method: "POST",
+      headers: { authorization: "Bearer secret-token", "content-type": "application/json" },
+      body: "{}",
+      timeoutMs: 3000,
+      allowPrivate: true,
+    });
+    assert.equal(res.status, 200);
+    assert.equal(res.text(), "private-ok");
+    assert.equal(first.seen[0]!.headers.authorization, "Bearer secret-token");
+    assert.equal(second.seen[0]!.headers.authorization, undefined, "cross-origin redirect still drops credentials even with allowPrivate");
+  } finally {
+    first.server.close();
+    second.server.close();
   }
 });
