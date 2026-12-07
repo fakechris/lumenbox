@@ -11,7 +11,7 @@ import { approvalOf, computerWithVision, desktopGuard, visionActionSchema, visio
 import { deliveryLine } from "../cua/delivery.ts";
 import { formatExec } from "./exec-format.ts";
 import { type TellContext, tellTool, withTellTool } from "./tell.ts"; import { reminderTool, withReminderTool } from "./reminders.ts"; import { searchHistoryTool, withSearchHistoryTool } from "./search-history-tool.ts";
-import { isWaitOnly, onEndSchema, parseOnEnd } from "./job-end.ts"; import { VERIFY_TOOL, verifyTool, withVerifyTool } from "./verification-report.ts"; import { currentTaskOf, levelOfCurrentTask, parseLevel } from "./autonomy-level.ts"; import { splitWhy, WHY_FIELD } from "./consent-case.ts"; import { describeDiscovery, DISCOVERY_FIELDS, parseDiscovery } from "./discovery.ts"; import type { JobWatch } from "./job-watch.ts"; import { deliverFileTool, withDeliverFileTool } from "./deliver-file-tool.ts"; import { promoteTool, withPromoteTool } from "./promote-tool.ts";
+import { isPollingCommand, isWaitOnly, onEndSchema, parseOnEnd } from "./job-end.ts"; import { VERIFY_TOOL, verifyTool, withVerifyTool } from "./verification-report.ts"; import { currentTaskOf, levelOfCurrentTask, parseLevel } from "./autonomy-level.ts"; import { splitWhy, WHY_FIELD } from "./consent-case.ts"; import { describeDiscovery, DISCOVERY_FIELDS, parseDiscovery } from "./discovery.ts"; import type { JobWatch } from "./job-watch.ts"; import { deliverFileTool, withDeliverFileTool } from "./deliver-file-tool.ts"; import { promoteTool, withPromoteTool } from "./promote-tool.ts";
 /**
  * Tool definitions and dispatch.
  *
@@ -933,7 +933,7 @@ export function buildTools(
           "necessarily a failure. Runs through bash, so pipes, redirection and globs work. The session is " +
           "stateful: the working directory and exported variables persist, so `cd` once and an activated " +
           "virtualenv stays active. Edit files in place with `sed -i`, a heredoc or a short script rather " +
-          "than rewriting them with write_file.",
+          "than rewriting them with write_file. To wait for a running job or external result, use `Jobs wait` — never poll with `sleep`.",
         input_schema: {
           type: "object",
           properties: {
@@ -2773,8 +2773,25 @@ export async function dispatchTool(
         return { text: interruptedCommand(context.signal), isError: true, outcome: "failed" };
       }
       // A command that outlived its window runs on as a job; the watch wakes this agent when it ends (INV-1461).
-      const ending = { /* the policy the agent declared, or wake_on_failure; a command that only waits is recorded and the agent pointed at Jobs wait (INV-1613) */ onEnd: isWaitOnly(command) ? "record" as const : parseOnEnd(input.on_end) ?? "wake_on_failure" as const, waitOnly: isWaitOnly(command) };
-      if (result.still_running !== undefined) context.jobWatch?.watch({ agentId: context.agent.id, conversation: context.conversation ?? MAIN_CONVERSATION, ...(context.work ? { work: context.work } : {}), jobId: result.still_running.job_id, command, onEnd: context.work && !ending.waitOnly && parseOnEnd(input.on_end) === undefined ? "wake" : ending.onEnd, ...(input.wake_when !== undefined ? { wakeWhen: String(input.wake_when) } : {}) });
+      const waitOrPoll = isWaitOnly(command) || isPollingCommand(command);
+      const declared = parseOnEnd(input.on_end);
+      const implicitWake = Boolean(context.work && !waitOrPoll && declared === undefined);
+      const ending = {
+        onEnd: waitOrPoll ? "record" as const : declared ?? (implicitWake ? "wake" as const : "wake_on_failure" as const),
+        waitOnly: waitOrPoll,
+      };
+      if (result.still_running !== undefined) {
+        context.jobWatch?.watch({
+          agentId: context.agent.id,
+          conversation: context.conversation ?? MAIN_CONVERSATION,
+          ...(context.work ? { work: context.work } : {}),
+          jobId: result.still_running.job_id,
+          command,
+          onEnd: ending.onEnd,
+          ...(implicitWake ? { implicitWake: true } : {}),
+          ...(input.wake_when !== undefined ? { wakeWhen: String(input.wake_when) } : {}),
+        });
+      }
       const shown = formatExec(result, input.timeout_ms ? Number(input.timeout_ms) : undefined, foregroundMs, ending);
       const said = secrets !== undefined ? `${shown}\n\n${sandboxSecretsNote(secrets.names, stdinName)}` : shown;
       return { text: said + await routinesWritten(), outcome: result.timed_out || result.exit_code !== 0 ? "failed" : "ok" };

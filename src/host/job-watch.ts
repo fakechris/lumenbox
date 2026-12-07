@@ -34,7 +34,9 @@ export const JOB_WAKE = "job-wake";
 /** How long one wait on the box lasts before it is asked again. */
 const POLL_MS = 60_000;
 /** How long an end that wakes is held so others finishing close behind join the same turn. */
-export const MERGE_WINDOW_MS = 20_000;
+export const MERGE_WINDOW_MS = 30_000;
+/** Max consecutive implicit exit-0 wakes per work before downgrading to record (stops self-polling loops). */
+export const IMPLICIT_OK_WAKE_CAP = 3;
 /** Recorded ends kept per conversation; older ones fall off, the log file still has them. */
 const RECORD_CAP = 40;
 
@@ -53,6 +55,8 @@ export interface WatchedJob {
   wakeWhen?: string;
   /** False for a job the agent chose to run in the background: its length is its own business, so the cap does not kill it. */
   capped?: boolean;
+  /** True when `onEnd: "wake"` came from the implicit `context.work` default rather than an explicit `on_end: "wake"`. */
+  implicitWake?: boolean;
 }
 
 export interface JobWatchBox {
@@ -156,6 +160,7 @@ export class JobWatch {
   private readonly settled = new WeakSet<WatchedJob>();
   private readonly released = new WeakSet<WatchedJob>();
   private readonly controllers = new Map<WatchedJob, AbortController>();
+  private readonly implicitOkWakes = new Map<string, number>();
   private stopped = false;
 
   constructor(private readonly deps: JobWatchDeps) {}
@@ -200,6 +205,7 @@ export class JobWatch {
     const job = candidate?.agentId === agentId && candidate.conversation === conversation && sameJobWork(candidate.work, work) ? candidate : undefined;
     if (job && !this.staleNow(job)) {
       this.read.add(job);
+      if (job.work) this.implicitOkWakes.delete(job.work.id);
       await this.settle(job, end, false);
       this.controllers.get(job)?.abort();
       this.release(job);
@@ -332,15 +338,24 @@ export class JobWatch {
     const how = killed ? "killed at the cap" : ended.interrupted === true ? "interrupted" : `exit ${ended.exit_code}`;
     try { this.deps.ended?.(job, end); } catch (error) { this.deps.log(`job watch ${job.jobId}: could not note the end (${error instanceof Error ? error.message : String(error)})`); }
     if (this.read.has(job)) return;
-    if (!wakesFor(policy, job.wakeWhen, end) || this.suppressedWakeConversations.has(`${job.agentId}\u0000${job.conversation}`)) {
+    const failed = killed || ended.interrupted === true || (ended.exit_code !== undefined && ended.exit_code !== 0);
+    if (job.work && failed) this.implicitOkWakes.delete(job.work.id);
+    const workId = job.work?.id;
+    const cappedImplicitWake = Boolean(
+      job.implicitWake && workId && !failed && (this.implicitOkWakes.get(workId) ?? 0) >= IMPLICIT_OK_WAKE_CAP
+    );
+    if (cappedImplicitWake || !wakesFor(policy, job.wakeWhen, end) || this.suppressedWakeConversations.has(`${job.agentId}\u0000${job.conversation}`)) {
       const key = `${job.agentId}/${job.conversation}`;
       const list = this.recorded.get(key) ?? [];
       list.push({ ...(job.work ? {workId: job.work.id, workGeneration: job.work.generation, workEpoch: job.work.epoch} : {}),
         jobId: job.jobId, command: job.command, exit_code: ended.exit_code, interrupted: ended.interrupted, killed, log_path: ended.log_path, at: (this.deps.now ?? Date.now)() });
       this.recorded.set(key, list.slice(-RECORD_CAP));
-      this.deps.log(`job watch ${job.jobId}: ended (${how}); recorded for ${job.agentId}'s next turn (on_end ${policy})`);
+      this.deps.log(`job watch ${job.jobId}: ended (${how}); recorded for ${job.agentId}'s next turn (${cappedImplicitWake ? "auto-wake cap reached" : `on_end ${policy}`})`);
       this.paid(job, "told");
       return;
+    }
+    if (job.implicitWake && workId && !failed) {
+      this.implicitOkWakes.set(workId, (this.implicitOkWakes.get(workId) ?? 0) + 1);
     }
     this.deps.log(`job watch ${job.jobId}: ended (${how}); waking ${job.agentId}`);
     await this.hold(job, jobEndedNote(job, ended, killed));

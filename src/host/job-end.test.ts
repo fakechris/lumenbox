@@ -2,7 +2,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { isWaitOnly, onEndSchema, parseOnEnd, recordedEndsNote, wakesFor } from "./job-end.ts";
+import { isPollingCommand, isWaitOnly, onEndSchema, parseOnEnd, recordedEndsNote, wakesFor } from "./job-end.ts";
 
 test("wake wakes always; wake_on_failure on a bad exit, a kill, an interruption or a named line; record never", () => {
   const ok = { exit_code: 0, tail: "done" };
@@ -49,4 +49,29 @@ test("recorded ends become one host note, a line per job; none means no note", (
     { jobId: "job-2", command: "b", killed: true, log_path: "/j/2.log" },
   ]);
   assert.match(two!, /2 commands you started ended; nothing woke you for them:\n- job-1 \(exit 0\): a — log \/j\/1.log\n- job-2 \(stopped at the cap\): b — log \/j\/2.log/);
+});
+
+test("isPollingCommand catches sleep-prefixed checks and shell sleep loops, leaving real builds alone", () => {
+  for (const command of [
+    "sleep 12; stat /tmp/out",
+    "sleep 25; ls -la /tmp",
+    "sleep 12; cat /home/box/work/.jobs/job-1.log",
+    "sleep 20 && curl -s http://host/api/tasks",
+    "sleep 10\ndate",
+    "for i in 1 2 3; do sleep 10; stat /tmp/out; done",
+    "while [ ! -f /tmp/done ]; do sleep 5; done",
+    "until curl -sf http://localhost:8080; do sleep 3; done",
+  ]) {
+    assert.equal(isPollingCommand(command), true, command);
+  }
+  for (const command of [
+    "compile-package",
+    "npm run build",
+    "cargo test --workspace",
+    "curl -s https://example.com/file.tgz -o /tmp/file.tgz",
+    "sleep 30",
+    "",
+  ]) {
+    assert.equal(isPollingCommand(command), false, JSON.stringify(command));
+  }
 });

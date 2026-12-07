@@ -57,6 +57,22 @@ export function isWaitOnly(command: string): boolean {
   return steps.every(step => /^sleep\s+\d+(\.\d+)?[smhd]?$/.test(step) || /^wait(\s+\S+)?$/.test(step) || /^inotifywait\b/.test(step) || followsOneFile(step));
 }
 
+/**
+ * A shell polling pattern — `sleep 12; stat …`, `sleep 25 && ls …`, or a `for`/`while`/`until`
+ * loop that sleeps between checks. Like `isWaitOnly`, its exit 0 carries no news worth a wake
+ * turn; the agent should use `Jobs wait` instead of polling with `sleep`.
+ */
+export function isPollingCommand(command: string): boolean {
+  const trimmed = command.trim();
+  if (!trimmed) return false;
+  if (/\b(?:for|while|until)\b[\s\S]*\bdo\b[\s\S]*\bsleep\s+\d/.test(trimmed)) return true;
+  const steps = trimmed
+    .split(/\n|;|&&|\|\|/)
+    .map(step => step.trim())
+    .filter(step => step !== "" && step !== "true");
+  return steps.length >= 2 && /^sleep\s+\d+(\.\d+)?[smhd]?$/.test(steps[0]!);
+}
+
 /** `tail -f <file>` in its spellings, an optional `timeout N` in front: flags, at most one count, one path. */
 function followsOneFile(step: string): boolean {
   const words = step.split(/\s+/);

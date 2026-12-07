@@ -518,6 +518,50 @@ test("a foreground command finishing later returns to its waiting user work; an 
   episode.cleanup();
 });
 
+test("a sleep-poll command under active work is recorded instead of waking the agent on exit 0", async () => {
+  const { JobWatch } = await import("./job-watch.ts");
+  const { WorkAttention } = await import("../agents/work-attention.ts");
+  let finishPoll!: () => void;
+  const pollDone = new Promise<void>(resolve => { finishPoll = resolve; });
+  const focus = new WorkAttention();
+  let modelCalls = 0;
+  let wakes = 0;
+  let watchRef!: InstanceType<typeof JobWatch>;
+  const episode = await runEpisode({
+    workAttention: focus,
+    team: [{ name: "Mia" }],
+    says: [],
+    box: { waitForJob: (async () => { await pollDone; return { running: false, exit_code: 0, log_path: "/jobs/poll.log", tail: "size=1024", reason: "exited" }; }) as never },
+    jobWatch: ({ bus, box }) => {
+      box.exec = (async () => ({ stdout: "", stderr: "", exit_code: 0, still_running: { job_id: "poll-job", pid: 456, log_path: "/jobs/poll.log" } })) as never;
+      watchRef = new JobWatch({
+        box: () => box as never,
+        mergeMs: 1,
+        log: () => {},
+        started: job => { if (job.work) focus.hold(job.work, job.jobId); },
+        released: job => { if (job.work) focus.release(job.work, job.jobId); },
+        wake: async (agent, conversation, text, work) => { wakes++; bus.deliverSystem(agent, text, conversation, work); },
+      });
+      return watchRef;
+    },
+    script: () => {
+      if (modelCalls++ === 0) return { call: "bash", input: { command: "sleep 12; stat /tmp/download.tgz" } };
+      return { say: "Checking download." };
+    },
+    drive: async ({ bus, frontId }) => {
+      bus.sendFromUser(frontId, "Check the download.");
+      await bus.wake(frontId);
+      await bus.idle();
+      finishPoll();
+      await new Promise(r => setTimeout(r, 40));
+      await bus.idle();
+      assert.equal(wakes, 0, "sleep-poll exit 0 must not wake the agent into another turn");
+      assert.equal(watchRef.takeRecorded(frontId, "main").map(r => r.jobId).includes("poll-job"), true, "ended poll is recorded for the next turn");
+    },
+  });
+  episode.cleanup();
+});
+
 test("a question awaiting the user's choice retains work without requiring a todo list (INV-1797)", async () => {
   const {WorkAttention} = await import("../agents/work-attention.ts"); const focus = new WorkAttention();
   let modelCalls = 0;
