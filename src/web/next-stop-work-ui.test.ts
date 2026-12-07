@@ -6,6 +6,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import vm from "node:vm";
+import { NEXT_PANEL_JS } from "./next-panel-ui.ts";
 import { NEXT_STOP_WORK_JS } from "./next-stop-work-ui.ts";
 import { tr } from "../i18n/messages.ts";
 import { UI_NEXT_STOP_WORK } from "../i18n/ui-next-stop-work.ts";
@@ -35,7 +36,7 @@ function panel(preview: Record<string, unknown>) {
     settings: { me: { role: "driver", identity: "ding:dee" } }, canOperateInstallation: () => false, canDriveAgents: () => true,
     getJson: () => Promise.resolve(preview), postJson: (path: string, body: unknown) => { posts.push({ path, body: JSON.parse(JSON.stringify(body)) }); return Promise.resolve({}); },
     toast: (text: string) => toasts.push(text), failed: (error: Error) => { throw error; }, loadPanel: () => {}, refreshSoon: () => {}, renderPanel: () => {},
-    updateTask: (change: unknown, said: string) => { dropped.push(change); toasts.push(said); },
+    updateTask: (_id: string, change: unknown, said: string) => { dropped.push(change); toasts.push(said); },
   });
   vm.runInContext(NEXT_STOP_WORK_JS, context);
   const task = { id: "t1", title: "Quarterly report", requester: "ding:dee", assigneeId: "ada" };
@@ -95,4 +96,26 @@ test("the stop is offered to who the server lets stop it: its requester or revie
   assert.equal(at.mayStop({ requester: "ding:ann", reviewerId: "ding:dee" }), true);
   assert.equal(at.mayStop({ requester: "ding:ann" }), false, "another person's work is theirs or an admin's to stop");
   assert.equal(at.mayStop({ requester: "host" }), false);
+});
+
+test("an old record with no root to cancel is dropped as the work the button was pressed on, whatever the panel shows when the preview answers (INV-2840)", async () => {
+  const posts: { path: string; body: unknown }[] = [];
+  let answer: (preview: unknown) => void = () => {};
+  const context = vm.createContext({
+    el: (tag: string, cls?: string, text?: string) => new Node(tag, cls, text ?? ""), t, tCount, agentName: (id: string) => id,
+    settings: { me: { role: "driver", identity: "ding:dee" } }, canOperateInstallation: () => false, canDriveAgents: () => true,
+    getJson: () => new Promise(resolve => { answer = resolve; }),
+    postJson: (path: string, body: unknown) => { posts.push({ path, body: JSON.parse(JSON.stringify(body)) }); return Promise.resolve({}); },
+    toast: () => {}, failed: (error: Error) => { throw error; }, refreshSoon: () => {},
+  });
+  // The panel's own updateTask, not a stand-in: which work the request names is what is asked here.
+  vm.runInContext(`${NEXT_PANEL_JS}\n${NEXT_STOP_WORK_JS}\nloadPanel = function () {};`, context);
+  vm.runInContext('panel.taskId = "t1"', context);
+  const acts = new Node("div", "acts");
+  const menu = vm.runInContext("stopWorkMenu", context)({ id: "t1", title: "Quarterly report", requester: "ding:dee", assigneeId: "ada" }, acts) as Node;
+  menu.button(t("ui.next.stopWork.item")).handlers.get("click")!();
+  vm.runInContext('panel.taskId = "t2"', context); // the person opens another work before the preview answers
+  answer({ participants: ada, resources: [{ kind: "task", id: "t1", agentId: "ada" }] });
+  for (let i = 0; i < 6; i++) await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(posts, [{ path: "/api/tasks/update", body: { id: "t1", status: "dropped" } }]);
 });

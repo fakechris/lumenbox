@@ -15,8 +15,9 @@ function duration(ms) {
 function bytes(size) { return size >= 1048576 ? (size / 1048576).toFixed(1) + " MB" : size >= 1024 ? Math.round(size / 1024) + " KB" : size + " B"; }
 function clock(iso) { var at = new Date(iso || ""); return isNaN(at.getTime()) ? "" : at.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }); }
 
-function updateTask(change, done) {
-  postJson("/api/tasks/update", Object.assign({ id: panel.taskId }, change)).then(function () { toast(done); loadPanel(); refreshSoon(); }, failed);
+/** Changes one piece of work, named by the caller: the work a button was drawn for, not whichever the panel shows when the request goes out (INV-2840). */
+function updateTask(taskId, change, done) {
+  postJson("/api/tasks/update", Object.assign({ id: taskId }, change)).then(function () { toast(done); loadPanel(); refreshSoon(); }, failed);
 }
 
 function modelAuthBlock(task) {
@@ -46,7 +47,7 @@ function needBlock(task) {
     box.appendChild(el("div", "", t("ui.next.panel.proposal", { name: agentName(task.proposedBy || task.requester) })));
     var commit = el("button", "act-primary", t("ui.next.act.commit")), dismiss = el("button", "act", t("ui.next.act.dismiss"));
     commit.addEventListener("click", function () { postJson("/api/tasks/commit", { id: task.id }).then(function () { toast(t("ui.next.done.committed")); loadPanel(); refreshSoon(); }, failed); });
-    dismiss.addEventListener("click", function () { updateTask({ status: "dropped", note: t("ui.next.note.dismissed") }, t("ui.next.done.dismissed")); });
+    dismiss.addEventListener("click", function () { updateTask(task.id, { status: "dropped", note: t("ui.next.note.dismissed") }, t("ui.next.done.dismissed")); });
     acts.appendChild(commit); acts.appendChild(dismiss);
   } else if (stage === "person/review") {
     box.appendChild(el("div", "", task.ask ? task.ask.title : t("ui.next.panel.review")));
@@ -54,13 +55,13 @@ function needBlock(task) {
     signOffLines(task).forEach(function (line) { box.appendChild(line); });
     box.appendChild(el("div", "why", t("ui.next.chat.reviewHint", { name: agentName(task.assigneeId) })));
     var accept = el("button", "act-primary", t("ui.next.act.accept")), changes = el("button", "act", t("ui.next.act.changes"));
-    accept.addEventListener("click", function () { updateTask({ status: "done" }, t("ui.next.done.accepted")); });
+    accept.addEventListener("click", function () { updateTask(task.id, { status: "done" }, t("ui.next.done.accepted")); });
     changes.addEventListener("click", function () {
       var input = el("textarea"), send = el("button", "act-primary", t("ui.next.act.send"));
       input.placeholder = t("ui.next.panel.changesPlaceholder");
       send.addEventListener("click", function () {
         if (!input.value.trim()) return;
-        updateTask({ status: "doing", note: input.value.trim() }, t("ui.next.done.sent", { name: agentName(task.assigneeId) }));
+        updateTask(task.id, { status: "doing", note: input.value.trim() }, t("ui.next.done.sent", { name: agentName(task.assigneeId) }));
       });
       acts.replaceChildren(send); box.insertBefore(input, acts); input.focus();
     });
@@ -208,7 +209,7 @@ function stopBlock(task) {
   if (task.status === "done" || task.status === "dropped") { foot.appendChild(links); return foot; }
   if (task.status !== "review") { // a delivered result is confirmed on its own card
     var done = el("button", "act", t("ui.next.act.markDone"));
-    done.addEventListener("click", function () { updateTask({ status: "done" }, t("ui.next.done.markedDone")); });
+    done.addEventListener("click", function () { updateTask(task.id, { status: "done" }, t("ui.next.done.markedDone")); });
     acts.appendChild(done);
   }
   // Put off: nobody is reminded of it until then. Said back with the day, and undone from the same place. Where the
@@ -216,11 +217,11 @@ function stopBlock(task) {
   var later = Date.parse(task.snoozeUntil || "") > Date.now(), asked = !later && !!nextNeedOf(task);
   var snooze = el("button", "act", later ? t("ui.next.act.unsnooze", { when: new Date(task.snoozeUntil).toLocaleDateString() }) : t("ui.next.act.snooze"));
   snooze.addEventListener("click", function () {
-    if (later) { updateTask({ snoozeUntil: "" }, t("ui.next.done.unsnoozed")); return; }
+    if (later) { updateTask(task.id, { snoozeUntil: "" }, t("ui.next.done.unsnoozed")); return; }
     var pick = el("span", "acts");
     nextLaterTimes(new Date()).forEach(function (time) {
       var day = el("button", "act", t("ui.next.later." + time.key));
-      day.addEventListener("click", function () { updateTask({ snoozeUntil: time.at }, t("ui.next.done.snoozed", { when: new Date(time.at).toLocaleDateString() })); });
+      day.addEventListener("click", function () { updateTask(task.id, { snoozeUntil: time.at }, t("ui.next.done.snoozed", { when: new Date(time.at).toLocaleDateString() })); });
       pick.appendChild(day);
     });
     snooze.replaceWith(pick);

@@ -61,7 +61,7 @@ function adjustBlock(task) {
     var change = {};
     if (level && Number(level.value) !== task.level) change.level = Number(level.value);
     if (waits.value.trim() !== (task.blockedBy || []).join(", ")) change.blockedBy = waits.value;
-    if (Object.keys(change).length) updateTask(change, t("ui.next.settings.saved2"));
+    if (Object.keys(change).length) updateTask(task.id, change, t("ui.next.settings.saved2"));
   });
   body.appendChild(save);
   if (task.status === "done") {
