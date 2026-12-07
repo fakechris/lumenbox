@@ -392,6 +392,7 @@ function restoreEdits(view, kept) {
 }
 
 function render() {
+  if (typeof cancelLivePatch === "function") cancelLivePatch();
   var view = $("view"), drawing = [next.view, settings.pane, next.view === "chat" ? chat.agentId + "/" + chat.conversation : ""].join("|");
   var kept = drawing === next.drawn ? [keepEdits(view), keepEdits($("dock")), keepEdits($("need-focus"))] : null; // cards in the dock or focus dialog hold fields too
   next.drawn = drawing;

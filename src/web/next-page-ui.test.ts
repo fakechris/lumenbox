@@ -4391,3 +4391,123 @@ test("unified chatScroll state machine: ResizeObserver obeys reading mode, scrol
   assert.equal(folds[1]!.dataset.foldKey, "steps:main:t-2");
   assert.notEqual(folds[0]!.dataset.foldKey, folds[1]!.dataset.foldKey);
 });
+
+test("streaming text deltas and tool_start status updates patch live bubble/bar in place with rAF coalescing and zero full render()", () => {
+  let fullRenders = 0;
+  let scrollEnds = 0;
+  let jumpUpdates = 0;
+  let rafSeq = 0;
+  const rafQueue = new Map<number, () => void>();
+
+  type LiveEl = {
+    cls: string;
+    textContent: string;
+    dataset: Record<string, string>;
+    parentNode: LiveEl | null;
+    children: LiveEl[];
+    querySelector: (sel: string) => LiveEl | null;
+    replaceChild: (nextNode: LiveEl, oldNode: LiveEl) => void;
+    insertBefore: (nextNode: LiveEl, ref: LiveEl | null) => void;
+    removeChild: (oldNode: LiveEl) => void;
+  };
+  const makeNode = (cls: string, text = "", dataset: Record<string, string> = {}): LiveEl => {
+    const node: LiveEl = {
+      cls, textContent: text, dataset, parentNode: null, children: [],
+      querySelector(sel: string): LiveEl | null {
+        for (const c of node.children) {
+          if (sel === ".thread" && c.cls === "thread") return c;
+          if (sel === "[data-live-bar]" && c.dataset.liveBar) return c;
+          if (sel === "[data-live-bubble]" && c.dataset.liveBubble) return c;
+          if (sel === ".live-text" && c.cls === "live-text") return c;
+          if (sel === ".msg-me.unread" && c.cls === "msg-me unread") return c;
+          const nested = c.querySelector(sel);
+          if (nested) return nested;
+        }
+        return null;
+      },
+      replaceChild(nextNode: LiveEl, oldNode: LiveEl) {
+        const i = node.children.indexOf(oldNode);
+        if (i >= 0) { oldNode.parentNode = null; nextNode.parentNode = node; node.children[i] = nextNode; }
+      },
+      insertBefore(nextNode: LiveEl, ref: LiveEl | null) {
+        nextNode.parentNode = node;
+        const i = ref ? node.children.indexOf(ref) : -1;
+        if (i >= 0) node.children.splice(i, 0, nextNode); else node.children.push(nextNode);
+      },
+      removeChild(oldNode: LiveEl) {
+        const i = node.children.indexOf(oldNode);
+        if (i >= 0) { oldNode.parentNode = null; node.children.splice(i, 1); }
+      },
+    };
+    return node;
+  };
+
+  const view = makeNode("view");
+  const thread = makeNode("thread");
+  const earlierMsg = makeNode("msg", "Earlier message the user is selecting");
+  const liveBar = makeNode("livebar", "", { liveBar: "1" });
+  const liveText = makeNode("live-text", "Working...");
+  liveBar.insertBefore(liveText, null);
+  thread.insertBefore(earlierMsg, null);
+  thread.insertBefore(liveBar, null);
+  view.insertBefore(thread, null);
+
+  const chatState = { agentId: "ada", conversation: "main", find: "", entries: [] as unknown[], live: { text: "", doing: "" }, liveSurfaces: {}, pendingSendNow: new Map() };
+  const nextState = { view: "chat", atEnd: true, agents: { ada: { id: "ada", name: "Ada" } } };
+  const scrollState = { mode: "follow", anchor: null };
+
+  const ctx = vm.createContext({
+    $: (id: string) => (id === "view" ? view : null),
+    next: nextState,
+    chat: chatState,
+    chatScroll: scrollState,
+    ownTurn: () => true,
+    t: (k: string) => k,
+    stoppingLine: () => "Stopping...",
+    bubble: (e: { text: string }) => makeNode("msg", e.text),
+    scrollToEnd: () => { scrollEnds++; },
+    renderChatJump: () => { jumpUpdates++; },
+    render: () => { fullRenders++; },
+    loadThread: () => {},
+    topicEvent: () => {},
+    noteSent: () => {},
+    chatTarget: () => "ada/main",
+    window: {
+      requestAnimationFrame: (cb: () => void) => { const id = ++rafSeq; rafQueue.set(id, cb); return id; },
+      cancelAnimationFrame: (id: number) => { rafQueue.delete(id); },
+    },
+  });
+  vm.runInContext(
+    [
+      pageFunction("liveBarText", {}).toString(),
+      "var livePatchFrame = 0;",
+      pageFunction("cancelLivePatch", {}).toString(),
+      pageFunction("patchLiveInPlace", {}).toString(),
+      pageFunction("flushLivePatch", {}).toString(),
+      pageFunction("scheduleLivePatch", {}).toString(),
+      pageFunction("applyChatEvent", {}).toString(),
+    ].join("\n"),
+    ctx,
+  );
+  const apply = ctx.applyChatEvent as (ev: Record<string, unknown>) => void;
+
+  // 1. Rapid streaming text deltas coalesce into 1 rAF and patch live bubble in place without full render() or touching earlierMsg
+  apply({ agentId: "ada", conversation: "main", type: "text", delta: "Hello " });
+  apply({ agentId: "ada", conversation: "main", type: "text", delta: "world!" });
+  assert.equal(rafQueue.size, 1, "multiple text deltas in one frame coalesce into a single rAF");
+  assert.equal(fullRenders, 0, "no full render() during streaming text deltas");
+  for (const [, cb] of [...rafQueue.entries()]) { rafQueue.clear(); cb(); }
+  assert.equal(fullRenders, 0, "in-place patch avoids full render()");
+  assert.equal(thread.children[0], earlierMsg, "earlier message DOM node is untouched (preserves user text selection)");
+  assert.equal(thread.querySelector("[data-live-bubble]")?.textContent, "Hello world!");
+  assert.equal(scrollEnds, 1, "follow mode scrolls to end after in-place patch");
+
+  // 2. tool_start with no text to flush updates livebar in place without full render() and respects reading mode
+  chatState.live.text = "";
+  scrollState.mode = "reading";
+  apply({ agentId: "ada", conversation: "main", type: "tool_start", tool: "bash", phrase: { en: "Running bash" } });
+  assert.equal(fullRenders, 0, "livebar-only tool_start patches in place without full render()");
+  assert.equal(liveText.textContent, "Running bash");
+  assert.equal(scrollEnds, 1, "reading mode must not snap to end on livebar patch");
+  assert.equal(jumpUpdates, 1, "reading mode updates jump bar");
+});

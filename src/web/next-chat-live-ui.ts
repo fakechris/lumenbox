@@ -1,0 +1,74 @@
+/**
+ * In-place streaming bubble & livebar patching with requestAnimationFrame coalescing.
+ *
+ * Updates the active assistant bubble (`[data-live-bubble]`) and status bar (`[data-live-bar]`)
+ * directly in place during streaming text deltas and tool status transitions so the rest of the
+ * conversation DOM (user text selection, expanded `<details>` folds, scrollbars) stays untouched.
+ */
+export const NEXT_CHAT_LIVE_JS = String.raw`
+function liveBarText(agent) {
+  var name = agent ? agent.name : "";
+  if (!chat.live) return "";
+  if (chat.live.stopping) return stoppingLine();
+  if (chat.live.interrupting) {
+    return chat.live.doing
+      ? t("ui.next.chat.interruptingStep", { name: name, step: chat.live.doing })
+      : t("ui.next.chat.interrupting");
+  }
+  return ownTurn() ? chat.live.doing || t("ui.next.chat.working", { name: name }) : t("ui.next.chat.busyElsewhere", { name: name });
+}
+
+var livePatchFrame = 0;
+function cancelLivePatch() {
+  if (!livePatchFrame) return;
+  if (typeof window !== "undefined" && typeof window.cancelAnimationFrame === "function") window.cancelAnimationFrame(livePatchFrame);
+  livePatchFrame = 0;
+}
+
+function patchLiveInPlace() {
+  if (next.view !== "chat" || chat.find || !chat.live) return false;
+  var view = typeof $ === "function" ? $("view") : null;
+  if (!view || !view.querySelector) return false;
+  var thread = view.querySelector(".thread");
+  var bar = thread && thread.querySelector ? thread.querySelector("[data-live-bar]") : null;
+  if (!thread || !bar) return false;
+
+  var agent = next.agents[chat.agentId], own = ownTurn();
+  var existing = thread.querySelector("[data-live-bubble]");
+  if (own && chat.live.text) {
+    var nextBubble = bubble({ role: "assistant", text: chat.live.text, messageAt: chat.live.at }, true);
+    if (nextBubble.dataset) nextBubble.dataset.liveBubble = "1";
+    if (existing && existing.parentNode) existing.parentNode.replaceChild(nextBubble, existing);
+    else {
+      var anchor = thread.querySelector(".msg-me.unread") || bar;
+      thread.insertBefore(nextBubble, anchor);
+    }
+  } else if (existing && existing.parentNode) {
+    existing.parentNode.removeChild(existing);
+  }
+
+  var textNode = bar.querySelector ? bar.querySelector(".live-text") : null;
+  if (textNode) textNode.textContent = liveBarText(agent);
+
+  var following = typeof chatScroll !== "undefined" ? chatScroll.mode === "follow" : !!next.atEnd;
+  if (following) {
+    if (typeof scrollToEnd === "function") scrollToEnd(view);
+  } else if (typeof renderChatJump === "function") {
+    renderChatJump(view);
+  }
+  return true;
+}
+
+function flushLivePatch() {
+  livePatchFrame = 0;
+  if (!patchLiveInPlace()) render();
+}
+
+function scheduleLivePatch() {
+  if (typeof window !== "undefined" && typeof window.requestAnimationFrame === "function") {
+    if (!livePatchFrame) livePatchFrame = window.requestAnimationFrame(flushLivePatch);
+    return;
+  }
+  flushLivePatch();
+}
+`;
