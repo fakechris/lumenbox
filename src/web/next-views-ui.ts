@@ -370,11 +370,14 @@ function keepEdits(view) {
   return kept;
 }
 function restoreEdits(view, kept) {
-  if (!view || !kept) return;
-  var focusedFold = null;
+  if (!view || !kept) return false;
+  var focusedFold = null, reopened = false;
   view.querySelectorAll("details > summary").forEach(function (summary) {
     var key = foldKey(summary);
-    if (kept.open.has(key)) summary.parentNode.open = true;
+    if (kept.open.has(key)) {
+      if (!summary.parentNode.open) reopened = true;
+      summary.parentNode.open = true;
+    }
     if (kept.focusedFold === key) focusedFold = summary;
   });
   eachField(view, function (node, key) {
@@ -384,14 +387,29 @@ function restoreEdits(view, kept) {
     node.dataset.edited = "1";
     if (was.focus) { node.focus(); try { node.selectionStart = node.selectionEnd = was.at; } catch (error) {} }
   });
-  if (focusedFold) focusedFold.focus();
+  if (focusedFold) { try { focusedFold.focus({ preventScroll: true }); } catch (error) { focusedFold.focus(); } }
+  return reopened;
 }
 
 function render() {
   var view = $("view"), drawing = [next.view, settings.pane, next.view === "chat" ? chat.agentId + "/" + chat.conversation : ""].join("|");
   var kept = drawing === next.drawn ? [keepEdits(view), keepEdits($("dock")), keepEdits($("need-focus"))] : null; // cards in the dock or focus dialog hold fields too
   next.drawn = drawing;
-  try { renderView(view); } finally { if (kept) { restoreEdits(view, kept[0]); restoreEdits($("dock"), kept[1]); restoreEdits($("need-focus"), kept[2]); } }
+  var wasJump = next.view === "chat" && typeof chat !== "undefined" && !!chat.jump;
+  try { renderView(view); } finally {
+    if (kept) {
+      var reopened = restoreEdits(view, kept[0]);
+      restoreEdits($("dock"), kept[1]);
+      restoreEdits($("need-focus"), kept[2]);
+      // Re-opening <details> folds above the viewport grows scrollHeight after renderThread already scrolled on the collapsed height;
+      // re-apply the chat scroll position synchronously before paint so the viewport never jumps up and oscillates back.
+      if (reopened && next.view === "chat" && typeof chat !== "undefined" && !chat.find && !chat.focus && !chat.anchor) {
+        if (next.atEnd || wasJump) { if (typeof scrollToEnd === "function") scrollToEnd(view); }
+        else view.scrollTop = next.scrollTop;
+        if (typeof renderChatJump === "function") renderChatJump(view);
+      }
+    }
+  }
 }
 
 function renderView(view) {

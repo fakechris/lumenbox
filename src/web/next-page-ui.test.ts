@@ -4236,3 +4236,86 @@ test("NEXT_PAGE includes unified control tokens and custom select chevron primit
     assert.match(html, /\.files \.report \{[^}]*max-height:\s*none/);
   }
 });
+
+test("render() re-applies chat scroll after restoreEdits re-opens <details> folds so the viewport never jumps up and oscillates", () => {
+  type FakeSummary = { textContent: string; parentNode: { open: boolean; dataset: Record<string, string> }; focus: (opts?: { preventScroll?: boolean }) => void };
+  let foldOpen = true;
+  let scrollTop = 0;
+  let focusOpts: { preventScroll?: boolean } | undefined;
+  let jumpRenders = 0;
+
+  const makeSummary = (open: boolean): FakeSummary => ({
+    textContent: "Ran 14 min",
+    parentNode: {
+      get open() { return foldOpen; },
+      set open(v: boolean) { foldOpen = v; },
+      dataset: { foldKey: "message-time:t1" },
+    },
+    focus: opts => { focusOpts = opts; },
+  });
+
+  let currentSummary = makeSummary(true);
+  const view = {
+    clientHeight: 600,
+    get scrollHeight() { return foldOpen ? 2200 : 1600; },
+    get scrollTop() { return scrollTop; },
+    set scrollTop(v: number) {
+      const max = Math.max(0, (foldOpen ? 2200 : 1600) - 600);
+      scrollTop = Math.min(Math.max(0, v), max);
+    },
+    contains: (node: unknown) => node === currentSummary,
+    querySelector: () => null,
+    querySelectorAll: (sel: string) => {
+      if (sel === "input, textarea, select") return [];
+      if (sel === "details[open] > summary") return foldOpen ? [currentSummary] : [];
+      if (sel === "details > summary") return [currentSummary];
+      return [];
+    },
+  };
+
+  const nextState = { view: "chat", drawn: "chat||ada/main", atEnd: true, scrollTop: 0 };
+  const chatState = { agentId: "ada", conversation: "main", jump: false, find: "", focus: "", anchor: null };
+  const scrollToEnd = (v: typeof view) => { v.scrollTop = v.scrollHeight; };
+
+  const doc = { get activeElement() { return currentSummary; } };
+  const foldKey = pageFunction("foldKey", {});
+  const keepEdits = pageFunction("keepEdits", { document: doc, eachField: () => {}, foldKey });
+  const restoreEdits = pageFunction("restoreEdits", { document: doc, eachField: () => {}, foldKey });
+
+  const renderFn = pageFunction("render", {
+    $: (id: string) => (id === "view" ? view : null),
+    next: nextState,
+    settings: { pane: "" },
+    chat: chatState,
+    document: doc,
+    keepEdits,
+    restoreEdits,
+    scrollToEnd,
+    renderChatJump: () => { jumpRenders++; },
+    renderView: (v: typeof view) => {
+      nextState.atEnd = v.scrollHeight - v.scrollTop - v.clientHeight < 80;
+      nextState.scrollTop = v.scrollTop;
+      // Rebuild DOM with <details> initially collapsed, then scroll as renderThread does.
+      foldOpen = false;
+      currentSummary = makeSummary(false);
+      if (nextState.atEnd || chatState.jump) scrollToEnd(v);
+      else v.scrollTop = nextState.scrollTop;
+    },
+  }) as () => void;
+
+  // Case 1: User at bottom with an expanded 600px fold above -> must stay at expanded bottom (1600), not collapsed bottom (1000).
+  foldOpen = true;
+  view.scrollTop = 1600;
+  renderFn();
+  assert.equal(foldOpen, true, "expanded <details> stays open");
+  assert.equal(view.scrollTop, 1600, "at-end redraw must re-scroll to expanded bottom after restoreEdits");
+  assert.equal(focusOpts?.preventScroll, true, "restored fold focus must not hijack scroll");
+  assert.ok(jumpRenders >= 1, "jump bar re-synced after expanded height settled");
+
+  // Case 2: User scrolled up near the bottom (scrollTop = 1200, gap = 400 >= 80) -> collapsed clamp (1000) is undone to 1200.
+  foldOpen = true;
+  view.scrollTop = 1200;
+  renderFn();
+  assert.equal(foldOpen, true);
+  assert.equal(view.scrollTop, 1200, "scrolled-up position must be restored unclamped after <details> re-opens");
+});

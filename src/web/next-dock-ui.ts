@@ -260,6 +260,7 @@ function dockStart() {
  */
 function scrollToEnd(view) {
   var thread = view.querySelector(".thread");
+  if (thread && thread.style) thread.style.paddingBottom = "";
   view.scrollTop = view.scrollHeight;
   if (!thread) return;
   var edge = view.getBoundingClientRect().top, cut = Array.prototype.filter.call(thread.children, function (node) { var box = node.getBoundingClientRect(); return box.top < edge && box.bottom > edge; })[0];
