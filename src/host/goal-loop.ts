@@ -490,6 +490,40 @@ export class GoalLoop {
   }
 }
 
+/**
+ * Runs one turn the bus opened, as goal mode sees it. A continuation that a person's message
+ * overtook, or whose goal stopped meanwhile, is not run (INV-770): the loop reconsiders when the
+ * person's turn ends. One that is let in has its end reported exactly once (INV-2836). The turn
+ * reports it itself when it got far enough to know how it ended, what it cost and what it said.
+ * When it left before that — something threw while it was opening, or it returned early — the end
+ * is reported from here as a failed continuation, under the loop's retry and pause rules, so the
+ * loop never goes on counting a turn as running that no longer exists.
+ */
+export async function runGoalTurn(
+  loop: Pick<GoalLoop, "turnStarting" | "turnEnded"> | undefined,
+  gate: { verifierEnded(report: GoalTurnReport): Promise<void> } | undefined,
+  agentId: string,
+  conversation: string,
+  inbound: readonly InboundMessage[],
+  run: (onGoalTurn: (report: GoalTurnReport) => void) => Promise<void>,
+): Promise<void> {
+  if (loop !== undefined && !loop.turnStarting(agentId, conversation, inbound)) return;
+  const marker = inbound.find(message => message.goal !== undefined)?.goal;
+  let reported = false;
+  const onGoalTurn = (report: GoalTurnReport): void => {
+    if (reported) return;
+    reported = true;
+    if (report.marker.verify !== undefined) void gate?.verifierEnded(report);
+    else void loop?.turnEnded(report);
+  };
+  try {
+    await run(onGoalTurn);
+  } finally {
+    // A verification turn's end is the gate's to judge; only a continuation is closed from here.
+    if (marker !== undefined && marker.verify === undefined) onGoalTurn({ marker, conversation, how: "failed", worked: false });
+  }
+}
+
 /** For the turn: whether a call is work as far as the loop is concerned. */
 export function isWorkingTool(name: string): boolean {
   return !GOAL_BOOKKEEPING_TOOLS.has(name);
