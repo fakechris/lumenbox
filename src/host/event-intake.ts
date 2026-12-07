@@ -36,6 +36,11 @@
  * An event its routine could not take — switched off, held, `mode: off` or observe, its agent paused — is `refused`
  * with why, and starts nothing. An urgent one is said to a person at the first of a cause and counted after that
  * (`undeliverable`; event-undelivered.ts has the rule and the fold). docs/118 is the long form.
+ *
+ * An event that started a run is closed by how that run ended, which the run says as a value (`WorkEnd`): `answered`
+ * when it was done, `failed` with why when it was not (INV-2845). An urgent one whose turn never started, or which made
+ * way for another urgent event, was taken by nobody after its person was told the agent was on it: the person is told
+ * that it was not, and it is counted with the events its routine could not take.
  */
 
 import { randomUUID } from "node:crypto";
@@ -44,14 +49,16 @@ import { dirname } from "node:path";
 import type { Locale } from "../i18n/locale.ts";
 import { tr } from "../i18n/messages.ts";
 import { type Refused, UndeliveredEvents, type Undelivered, undeliveredNote } from "./event-undelivered.ts";
-import type { Urgency } from "./event-urgency.ts";
+import { SUPERSEDED, type Urgency } from "./event-urgency.ts";
 import { readHandoff } from "./fork-handoff.ts";
 import { appendLine, type LedgerKind } from "./jsonl.ts";
 import { forkTag, isForkChild } from "./pending-work.ts";
+import { NOT_STARTED } from "./routine-runs.ts";
 import { isRoutineConversation } from "./routine-session.ts";
 import { wayOut } from "./routine-stall.ts";
 
-export { SUPERSEDED, type Urgency, urgencyOf } from "./event-urgency.ts";
+export { type Urgency, urgencyOf } from "./event-urgency.ts";
+export { SUPERSEDED };
 
 export type EventSource = "channel" | "webhook" | "listener" | "routine";
 
@@ -93,10 +100,27 @@ export interface IntakeEvent extends Omit<EventInput, "refused" | "carried" | "l
   urgency: Urgency;
 }
 
+/**
+ * How the work an event started ended, in the run's own words (schedule.ts `launch`). That path resolves with this
+ * whatever happened and never rejects, so the end is read from the value: a run that failed says `result: "failed"`.
+ */
+export interface WorkEnd { result?: string; code?: string; reason?: string }
+
+/** Reads a run's end off what its promise resolved with. A runner that says nothing ended without failing. */
+function workEnd(value: unknown): WorkEnd {
+  const said = typeof value === "object" && value !== null ? value as Record<string, unknown> : {};
+  const word = (key: string): string | undefined => { const raw = said[key]; return typeof raw === "string" && raw !== "" ? raw : undefined; };
+  const result = word("result"), code = word("code"), reason = word("reason");
+  return { ...(result !== undefined ? { result } : {}), ...(code !== undefined ? { code } : {}), ...(reason !== undefined ? { reason } : {}) };
+}
+
+/** A run that ended without its turn having taken the event: it never started, or it made way for another urgent event. */
+const tookNothing = (code: string | undefined): code is string => code === NOT_STARTED || code === SUPERSEDED;
+
 /** One thing done about an event. `closes`: nothing more is owed for it. */
 export interface EventStep {
   how: Disposition; at: string; detail?: string; forks?: string[]; closes?: true;
-  /** On `refused`: the cause as a machine word, since when it stands if the host knows, and who is behind it. */
+  /** On `refused`: the cause as a machine word, since when it stands if the host knows, and who is behind it. On `failed`: the run's own code, when it gave one. */
   cause?: string; from?: string; by?: string;
 }
 
@@ -184,7 +208,8 @@ export class EventIntake {
 
   /**
    * The one way in. Writes the event down; an urgent one is raised. `work` is the agent's own work on it, when the
-   * source started some — a routine's run — and is what "until the urgent work is over" means.
+   * source started some — a routine's run — and is what "until the urgent work is over" means. It resolves with how
+   * that run ended (`WorkEnd`), and the event is closed by that.
    */
   take(input: EventInput, work?: Promise<unknown>): IntakeEvent {
     const { refused, carried, listed, ...rest } = input;
@@ -196,7 +221,7 @@ export class EventIntake {
         .catch(error => this.deps.log?.(`event ${event.id}: ${error instanceof Error ? error.message : String(error)}`));
     }
     if (carried === true) this.step(event.id, "reported");
-    else if (work !== undefined) void work.then(() => this.step(event.id, "answered"), error => this.step(event.id, "failed", { detail: error instanceof Error ? error.message : String(error) }));
+    else if (work !== undefined) void work.then(workEnd, error => ({ result: "failed", reason: error instanceof Error ? error.message : String(error) })).then(end => this.ended(event, end));
     // What a routine found and reports to no chat is on its own run list, as it was: recorded here, said to nobody.
     else if (event.source !== "channel" && event.urgency !== "urgent") this.step(event.id, "reported", { detail: "on the routine's run list; it reports to no chat" });
     return event;
@@ -279,6 +304,25 @@ export class EventIntake {
     const text = (locale: Locale): string => tr("event.urgent.undelivered", locale, { what, subject: event.subject, way });
     try { deps.needsPerson?.(event, text("en")); if (first) deps.onPage?.(event, text("en")); } catch (error) { deps.log?.(`event ${event.id}: ${error instanceof Error ? error.message : String(error)}`); }
     if (first) void this.say(event, text, about);
+  }
+
+  /**
+   * The run an event started is over (INV-2845): `answered` only when the run does not say it failed, else `failed` with
+   * why and the run's code. A run that failed is the scheduler's to say (schedule.ts). One that took nothing — its turn
+   * never started, or it made way — is said by nobody there, so for an urgent event it is said here, once for a cause as
+   * `undeliverable` does, in place of "is on it" under "Needs you", and counted for the routine's next run.
+   */
+  private ended(event: IntakeEvent, end: WorkEnd): void {
+    if (end.result !== "failed") { this.step(event.id, "answered"); return; }
+    const why = end.code === SUPERSEDED ? "another urgent event took the agent's attention before it was done" : end.reason ?? "its run failed";
+    const unanswered = event.urgency === "urgent" && tookNothing(end.code), key = routineKey(event);
+    const first = unanswered && !this.undelivered.standing(key, end.code!, undefined);
+    this.step(event.id, "failed", { detail: why, ...(end.code !== undefined ? { cause: end.code } : {}) });
+    if (!unanswered) return;
+    const { deps } = this, who = deps.nameOf(event.agentId);
+    const text = (locale: Locale): string => tr("event.urgent.unanswered", locale, { what: event.routine?.name ?? who, agent: who, subject: event.subject, why });
+    try { deps.needsPerson?.(event, text("en")); if (first) deps.onPage?.(event, text("en")); } catch (error) { deps.log?.(`event ${event.id}: ${error instanceof Error ? error.message : String(error)}`); }
+    if (first) void this.say(event, text, `urgent event: ${key}`);
   }
 
   /**
@@ -433,7 +477,8 @@ export class EventIntake {
     if (line.e === "undelivered") { this.undelivered.restore(line.fold); return; }
     const event = applyLine(this.events, line);
     if (event === undefined || line.e !== "step") return;
-    if (line.how === "refused" && line.cause !== undefined && event.urgency === "urgent") {
+    // What its routine could not take, and what a run started for it never took: both are events nobody acted on.
+    if ((line.how === "refused" || (line.how === "failed" && tookNothing(line.cause))) && line.cause !== undefined && event.urgency === "urgent") {
       this.undelivered.note(routineKey(event), { at: line.at, code: line.cause, reason: line.detail ?? "", ...(line.from !== undefined ? { from: line.from } : {}), ...(line.by !== undefined ? { by: line.by } : {}) });
     }
   }
