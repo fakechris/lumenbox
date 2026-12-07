@@ -8,8 +8,9 @@
 
 import { test } from "node:test";
 import { assertCompatible } from "./client.ts";
-import { BOXD_PROTOCOL } from "../protocol/index.ts";
+import { BOXD_PROTOCOL, BOXD_PROTOCOL_MIN } from "../protocol/index.ts";
 import assert from "node:assert/strict";
+import { createServer } from "node:http";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
@@ -100,26 +101,55 @@ test("the Docker provisioner reports no endpoint rather than throwing", async ()
   });
 
   assert.equal(await provisioner.endpoint(), undefined);
+  assert.equal(provisioner.image, "agentbox/box:latest");
 });
 
-test("a box the host cannot correctly drive is refused at the door, not mid-turn", () => {
-  // The message has to say which half is behind, because the two are upgraded
-  // independently and the fix differs — and because `box down` + `box up` restarts the
-  // *existing* container, so "I already restarted it" is the normal way to get here.
-  const older = () => assertCompatible({ protocol: BOXD_PROTOCOL - 1 } as never, "the box");
+test("only an announced protocol below the minimum is refused at the door", () => {
+  // `box down` + `box up` restarts the existing container, so a box this host can
+  // recreate has to say so. A URL cannot recreate anything, and must not suggest it.
+  const older = () => assertCompatible({ protocol: BOXD_PROTOCOL_MIN - 1 } as never, "the box", true);
   assert.throws(older, /older than this host/);
   assert.throws(older, /--recreate/);
-  // Named explicitly, because it is the mistake this check exists to catch.
   assert.throws(older, /box down.*will not fix this/s);
 
-  // A box built before the handshake existed announces nothing, which is its own answer.
-  assert.throws(() => assertCompatible({} as never, "the box"), /older than this host/);
+  const remote = () => assertCompatible({ protocol: 0 } as never, "the box", false);
+  assert.throws(remote, /older than this host/);
+  assert.throws(remote, /whoever runs it must upgrade/);
+  assert.throws(remote, (error: unknown) => {
+    assert.ok(error instanceof Error);
+    assert.doesNotMatch(error.message, /--recreate/);
+    return true;
+  });
 
-  assert.throws(
-    () => assertCompatible({ protocol: BOXD_PROTOCOL + 1 } as never, "the box"),
-    /newer than this host/
-  );
+  // Missing, current, and newer all connect. NaN is not an announced number.
+  for (const health of [{}, { protocol: BOXD_PROTOCOL_MIN }, { protocol: BOXD_PROTOCOL }, { protocol: BOXD_PROTOCOL + 1 }, { protocol: Number.NaN }]) {
+    assert.doesNotThrow(() => assertCompatible(health as never, "the box", true));
+  }
+});
 
-  // The matching case must stay silent, or every connection fails closed.
-  assert.doesNotThrow(() => assertCompatible({ protocol: BOXD_PROTOCOL } as never, "the box"));
+test("a placed pod is told to recreate; a URL is told the daemon is too old", async () => {
+  const server = createServer((_request, response) => {
+    response.setHeader("content-type", "application/json");
+    response.end(JSON.stringify({ ok: true, protocol: 0, version: "old", display: "" }));
+  });
+  await new Promise<void>((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", resolve);
+  });
+  const address = server.address();
+  assert.ok(address && typeof address === "object");
+  const baseUrl = `http://127.0.0.1:${address.port}`;
+  try {
+    await assert.rejects(new AttachedBoxProvisioner({ baseUrl, token: "t", canRecreate: true }).connect(), /--recreate/);
+    const remote = new AttachedBoxProvisioner({ baseUrl, token: "t" });
+    await assert.rejects(remote.connect(), /whoever runs it must upgrade/);
+    await assert.rejects(remote.connect(), (error: unknown) => {
+      assert.ok(error instanceof Error);
+      assert.doesNotMatch(error.message, /--recreate/);
+      return true;
+    });
+    assert.equal(remote.observedIdentity?.protocol, 0);
+  } finally {
+    await new Promise<void>(resolve => server.close(() => resolve()));
+  }
 });

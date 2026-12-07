@@ -179,6 +179,26 @@ test("legacy desktop capability discovery refuses an entire mixed write batch be
   } finally { server.close(); }
 });
 
+test("a newer protocol may write when the desktop contract is present, and a missing contract still refuses the write", async () => {
+  let contract = true, posts = 0;
+  const desktop = { version: 1, snapshot_refs: true, final_observation: true, batch_progress: true };
+  const { server, url } = await serve((path, respond) => {
+    if (path === "/health") respond(200, JSON.stringify({ protocol: BOXD_PROTOCOL + 1, ...(contract ? { desktop_contract: desktop, desktop_driver: { semantic_actions: ["invoke", "set_value"] } } : {}) }));
+    else { posts++; respond(200, JSON.stringify({ success: true, screenshot: "image" })); }
+  });
+  try {
+    const client = new BoxClient({ baseUrl: url, token: "fixture" });
+    await client.computer([{ action: "click", coordinate: [1, 2] }]);
+    assert.equal(posts, 1, "protocol newer than this host is not a connection failure");
+    contract = false;
+    const refused = await failureOf(client.computer([{ action: "click", coordinate: [1, 2] }]));
+    assert.equal(refused.kind, "refused");
+    assert.equal(posts, 1, "a missing desktop contract refuses the write and sends nothing");
+    await client.computer([{ action: "screenshot" }]);
+    assert.equal(posts, 2, "read-only inspection stays available");
+  } finally { server.close(); }
+});
+
 test("desktop preflight rechecks a replaced daemon and rejects missing native capabilities", async () => {
   let current = true, native = true, healthy = true, posts = 0;
   const { server, url } = await serve((path, respond) => {
