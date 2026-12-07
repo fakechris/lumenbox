@@ -141,3 +141,18 @@ test("a host box's open screen is kept in the list, and nowhere else is one read
     f.cleanup();
   }
 });
+
+test("an image this installation placed stays on the box record", () => {
+  const { root, cleanup } = fixture();
+  try {
+    const registry = new AgentRegistry(join(root, "agents"));
+    const placed = { ...attachedBox({ name: "pod", baseUrl: "http://127.0.0.1:9", tokenFile: join(root, "pod.token") }), image: "fakechris/lumenbox:1.2.3" };
+    registry.attachBox(placed);
+    registry.updateBox(placed.id, { members: ["alice"] });
+    const again = new AgentRegistry(join(root, "agents")).listBoxes().find(box => box.name === "pod");
+    assert.equal(again?.image, "fakechris/lumenbox:1.2.3");
+    assert.deepEqual(again?.members, ["alice"]);
+  } finally {
+    cleanup();
+  }
+});

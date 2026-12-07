@@ -40,6 +40,7 @@
  */
 
 import { posix } from "node:path";
+import { BOX_IMAGE_REPO } from "../box/docker.ts";
 import type { HealthResult } from "../protocol/index.ts";
 import type { BoxPaths } from "./box-paths.ts";
 
@@ -543,13 +544,34 @@ export function presetNamed(name: string): Preset | undefined {
  * hands back in `/health` as `contract`. An engine with a version is carried; an empty one is not
  * (a commercial image carries pi alone: Claude Code may not be redistributed).
  *
- * Undefined where that says nothing to narrow by — no contract (an image from before the file, an
- * attached machine, a host box) or one carrying none (an unpinned build whose engines are installed
- * on demand) — and then every preset is offered, as before.
+ * The file parser only. Undefined means the file named nothing to narrow by — it was absent, or
+ * every version was empty (install on demand). What an absent file offers is `enginesOffered`.
  */
 export function enginesCarried(contract: HealthResult["contract"]): readonly string[] | undefined {
   const carried = PRESETS.filter(preset => (contract?.engines?.[preset.name] ?? "") !== "").map(preset => preset.name);
   return carried.length > 0 ? carried : undefined;
+}
+
+const OFFICIAL_IMAGE = `${BOX_IMAGE_REPO}:`;
+const UNSTATED_ENGINES = "这台沙盒没有说明它带着哪些引擎";
+
+/**
+ * Which Delegate presets a connected box may be offered (INV-2834).
+ *
+ * The file wins when it is present, including a file whose versions are all empty: that is
+ * install-on-demand, and every preset is offered. Provenance applies only when the file is
+ * absent. An official image we placed, or the person's own machine, still offers every preset.
+ * Anything else offers none, and says so once. An empty list is not a refused connection.
+ */
+export function enginesOffered(
+  health: { contract?: HealthResult["contract"]; headless?: boolean },
+  placed: { kind?: string; image?: string }
+): readonly string[] | undefined {
+  if (health.contract !== undefined) return enginesCarried(health.contract);
+  if (placed.kind === "host" || health.headless === true) return undefined;
+  if (typeof placed.image === "string" && placed.image.startsWith(OFFICIAL_IMAGE)) return undefined;
+  console.error(`[box] ${UNSTATED_ENGINES}`);
+  return [];
 }
 
 /** The presets a box offers: the ones its image carries, or all of them when that is unknown. */
