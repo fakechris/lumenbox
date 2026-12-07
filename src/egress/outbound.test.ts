@@ -91,7 +91,7 @@ test("every inside address is refused, as a literal and as any answer of a name,
 test("a redirect is judged again, and a hop to another origin carries no credential", async () => {
   const second = await upstream((_, respond) => respond(200, {}, "second"));
   const first = await upstream((_, respond) => {
-    if (first.seen.length === 1) respond(307, { location: "/same" });
+    if (first.seen.length === 1) respond(302, { location: "/same" });
     else if (first.seen.length === 2) respond(307, { location: "http://other.example.net/next" });
     else respond(500, {});
   });
@@ -102,6 +102,7 @@ test("a redirect is judged again, and a hop to another origin carries no credent
     const response = await guardedFetch("http://one.example.com/mcp", { method: "POST", headers: credentials, body: "{}", timeoutMs: 5000 }, deps);
     assert.equal(response.text(), "second");
     assert.equal(first.seen[1]!.headers.authorization, "Bearer member-token", "a same-origin hop keeps the credential");
+    assert.equal(first.seen[1]!.method, "POST", "a same-origin 302 keeps the POST");
     const leaked = second.seen[0]!.headers;
     for (const name of ["authorization", "cookie", "x-api-key", "mcp-session-id"]) assert.equal(leaked[name], undefined, `${name} crossed origins`);
     assert.equal(leaked["content-type"], "application/json");
@@ -122,6 +123,36 @@ test("a redirect is judged again, and a hop to another origin carries no credent
   } finally {
     first.server.close();
     second.server.close();
+  }
+});
+
+test("a dead first answer falls through to the next judged one, and a stream left open ends at the answer it carries", async () => {
+  const server = createServer((req, res) => {
+    req.resume();
+    res.writeHead(200, { "content-type": "text/event-stream" });
+    res.write('data: {"jsonrpc":"2.0","id":1,"result":{}}\n\n'); // and never ended
+  });
+  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+  try {
+    const port = (server.address() as AddressInfo).port;
+    const dialled: string[] = [];
+    const response = await guardedFetch(
+      "http://dual.example.com/mcp",
+      { method: "POST", body: "{}", timeoutMs: 3000, complete: text => text.includes('"id":1') },
+      {
+        lookup: async () => ["2001:db8::1", "203.0.113.10"],
+        // The first judged address refuses; the second is the stand-in.
+        dial: target => {
+          dialled.push(target.address);
+          return netConnect({ host: "127.0.0.1", port: target.address === "203.0.113.10" ? port : 1 });
+        },
+      }
+    );
+    assert.deepEqual(dialled, ["2001:db8::1", "203.0.113.10"]);
+    assert.match(response.text(), /"id":1/);
+  } finally {
+    server.closeAllConnections();
+    server.close();
   }
 });
 

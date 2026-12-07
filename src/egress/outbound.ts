@@ -55,6 +55,8 @@ export interface OutboundRequest {
   timeoutMs: number;
   /** Bytes of body read before the request fails; default 4 MB. */
   maxBytes?: number;
+  /** Whether what has arrived so far is the whole answer: an event stream left open after its reply ends here. */
+  complete?: (text: string) => boolean;
 }
 
 export interface OutboundResponse {
@@ -95,8 +97,44 @@ function benchmarking(address: string): boolean {
   return match !== null && (Number(match[1]) === 18 || Number(match[1]) === 19);
 }
 
-/** Judges a URL's host and opens a socket to the one address that was judged. */
-async function openJudged(target: URL, deps: OutboundDeps): Promise<Duplex> {
+/** Waits for a dialled socket to be usable: connected, and for TLS, past the handshake. */
+function opened(socket: Duplex, tls: boolean, deadline: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const event = tls ? "secureConnect" : "connect";
+    const done = (error?: Error) => {
+      socket.off(event, ok);
+      socket.off("error", done);
+      deadline.removeEventListener("abort", aborted);
+      if (error === undefined) resolve();
+      else {
+        socket.destroy();
+        reject(error);
+      }
+    };
+    const ok = () => done();
+    const aborted = () => done(new Error("timed out"));
+    socket.once(event, ok);
+    socket.once("error", done);
+    deadline.addEventListener("abort", aborted, { once: true });
+  });
+}
+
+/** A promise that loses to the request's deadline: a slow resolver does not outlive the request. */
+function beforeDeadline<T>(work: Promise<T>, deadline: AbortSignal, host: string): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const aborted = () => reject(new OutboundRefused(`${host} did not answer in time`, false));
+    if (deadline.aborted) return aborted();
+    deadline.addEventListener("abort", aborted, { once: true });
+    work.then(resolve, reject).finally(() => deadline.removeEventListener("abort", aborted));
+  });
+}
+
+/**
+ * Judges a URL's host and opens a socket to an address that was judged: every answer is judged
+ * before any is dialled, then they are tried in order, so a dead first answer (a broken IPv6
+ * record) falls through to the next judged one, never to a second lookup.
+ */
+async function openJudged(target: URL, deps: OutboundDeps, deadline: AbortSignal): Promise<Duplex> {
   if (target.protocol !== "http:" && target.protocol !== "https:") throw new OutboundRefused(`${target.protocol} is not http or https`, true);
   const host = plainAddress(target.hostname);
   const literal = isIP(host) !== 0;
@@ -105,9 +143,9 @@ async function openJudged(target: URL, deps: OutboundDeps): Promise<Duplex> {
   if (literal && benchmarking(host)) throw new OutboundRefused(`${host} is a benchmarking address, not a server`, true);
   let addresses: readonly string[];
   try {
-    addresses = literal ? [host] : await (deps.lookup ?? resolveAll)(host);
-  } catch {
-    throw new OutboundRefused(`${target.hostname} does not resolve`, false);
+    addresses = literal ? [host] : await beforeDeadline((deps.lookup ?? resolveAll)(host), deadline, target.host);
+  } catch (error) {
+    throw error instanceof OutboundRefused ? error : new OutboundRefused(`${target.hostname} does not resolve`, false);
   }
   if (addresses.length === 0) throw new OutboundRefused(`${target.hostname} does not resolve`, false);
   for (const address of addresses) {
@@ -115,25 +153,41 @@ async function openJudged(target: URL, deps: OutboundDeps): Promise<Duplex> {
     if (refused !== undefined) throw new OutboundRefused(refused, true);
   }
   const tls = target.protocol === "https:";
-  return (deps.dial ?? defaultDial)({
-    address: plainAddress(addresses[0]!),
-    port: Number(target.port || (tls ? 443 : 80)),
-    tls,
-    ...(literal ? {} : { servername: target.hostname }),
-  });
+  const port = Number(target.port || (tls ? 443 : 80));
+  let last = "nothing to dial";
+  for (const address of addresses) {
+    try {
+      const socket = (deps.dial ?? defaultDial)({ address: plainAddress(address), port, tls, ...(literal ? {} : { servername: target.hostname }) });
+      await opened(socket, tls, deadline);
+      return socket;
+    } catch (error) {
+      if (deadline.aborted) throw new OutboundRefused(`${target.host} did not answer in time`, false);
+      last = error instanceof Error ? error.message : String(error);
+    }
+  }
+  throw new OutboundRefused(`${target.host}: ${last}`, false);
 }
+
 
 function once(target: URL, method: string, request: OutboundRequest, headers: Record<string, string>, body: string | undefined, socket: Duplex, deadline: AbortSignal): Promise<{ response: IncomingMessage; body: Buffer }> {
   const maxBytes = request.maxBytes ?? DEFAULT_MAX_BYTES;
   return new Promise((resolve, reject) => {
-    const call = new ClientRequest({
-      method,
-      // No `host`: the socket is already open to the judged address (the socket layer is where reachability is decided), and the name travels in the Host header.
-      path: `${target.pathname}${target.search}`,
-      headers: { ...headers, host: target.host, "accept-encoding": "identity", ...(body !== undefined ? { "content-length": String(Buffer.byteLength(body)) } : {}) },
-      createConnection: () => socket as never,
-      signal: deadline,
-    });
+    let call: ClientRequest;
+    try {
+      call = new ClientRequest({
+        method,
+        // No `host`: the socket is already open to the judged address (the socket layer is where reachability is decided), and the name travels in the Host header.
+        path: `${target.pathname}${target.search}`,
+        headers: { ...headers, host: target.host, "accept-encoding": "identity", ...(body !== undefined ? { "content-length": String(Buffer.byteLength(body)) } : {}) },
+        createConnection: () => socket as never,
+        signal: deadline,
+      });
+    } catch (error) {
+      // A header Node refuses (a token with a line break in it): the open socket goes with the request.
+      socket.destroy();
+      reject(new OutboundRefused(`the request could not be built: ${error instanceof Error ? error.message : String(error)}`, true));
+      return;
+    }
     let settled = false;
     const fail = (error: OutboundRefused) => {
       if (settled) return;
@@ -144,20 +198,25 @@ function once(target: URL, method: string, request: OutboundRequest, headers: Re
     call.on("error", error => {
       fail(deadline.aborted ? new OutboundRefused(`${target.host} did not answer in time`, false) : new OutboundRefused(`${target.host}: ${error.message}`, false));
     });
+    // Nothing here asked to switch protocols; an answer that does is no answer.
+    call.on("upgrade", () => fail(new OutboundRefused(`${target.host} answered with a protocol upgrade`, false)));
     call.on("response", response => {
       const chunks: Buffer[] = [];
       let size = 0;
-      response.on("data", (chunk: Buffer) => {
-        size += chunk.length;
-        if (size > maxBytes) fail(new OutboundRefused(`${target.host} answered with more than ${maxBytes} bytes`, true));
-        else chunks.push(chunk);
-      });
-      response.on("end", () => {
+      const finish = () => {
         if (settled) return;
         settled = true;
         socket.destroy();
         resolve({ response, body: Buffer.concat(chunks) });
+      };
+      response.on("data", (chunk: Buffer) => {
+        size += chunk.length;
+        if (size > maxBytes) return fail(new OutboundRefused(`${target.host} answered with more than ${maxBytes} bytes`, true));
+        chunks.push(chunk);
+        // A stream that already holds the answer the caller waits for is not waited out to its end.
+        if (request.complete?.(Buffer.concat(chunks).toString("utf8")) === true) finish();
       });
+      response.on("end", finish);
       response.on("error", () => fail(new OutboundRefused(`${target.host} closed the answer early`, false)));
     });
     call.end(body);
@@ -180,7 +239,7 @@ export async function guardedFetch(url: string, request: OutboundRequest, deps: 
   let body = request.body;
   let method: string = request.method;
   for (let hop = 0; ; hop++) {
-    const socket = await openJudged(target, deps);
+    const socket = await openJudged(target, deps, deadline);
     const { response, body: received } = await once(target, method, request, headers, body, socket, deadline);
     const status = response.statusCode ?? 0;
     const location = response.headers.location;
@@ -199,8 +258,10 @@ export async function guardedFetch(url: string, request: OutboundRequest, deps: 
       throw new OutboundRefused("a redirect to something that is not a URL", true);
     }
     if (target.protocol === "https:" && next.protocol !== "https:") throw new OutboundRefused("a redirect from https down to http", true);
-    if (next.origin !== target.origin) headers = Object.fromEntries(Object.entries(headers).filter(([name]) => CARRIED.has(name)));
-    if (status === 303 || ((status === 301 || status === 302) && method === "POST")) {
+    const crossOrigin = next.origin !== target.origin;
+    if (crossOrigin) headers = Object.fromEntries(Object.entries(headers).filter(([name]) => CARRIED.has(name)));
+    // A 301/302 to a canonical path of the same server keeps the POST (an MCP endpoint answers nothing else); elsewhere it becomes a GET, as browsers do.
+    if (status === 303 || ((status === 301 || status === 302) && method === "POST" && crossOrigin)) {
       method = "GET";
       body = undefined;
       delete headers["content-type"];

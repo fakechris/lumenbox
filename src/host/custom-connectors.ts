@@ -293,6 +293,21 @@ function failedProbe(error: string): McpProbeResult {
   return { ok: false, tools: [], overBudget: false, budget: TOOL_BUDGET_WARNING, error };
 }
 
+/**
+ * Whether an event stream already carries the JSON-RPC answer with this id: a server may leave the
+ * stream of a POST open after its reply, and the reply is all a client waits for.
+ */
+export function streamAnswered(id: number): (text: string) => boolean {
+  return text => text.split("\n").some(line => {
+    if (!line.startsWith("data:")) return false;
+    try {
+      return (JSON.parse(line.slice(5).trim()) as { id?: unknown }).id === id;
+    } catch {
+      return false;
+    }
+  });
+}
+
 /** Bytes of a probe answer read before it is given up on: a tool list, not a download. */
 const PROBE_MAX_BYTES = 1_000_000;
 const PROBE_TIMEOUT_MS = 8_000;
@@ -308,14 +323,16 @@ export async function probeMcpEntry(entry: ParsedMcpEntry, bearerToken?: string,
   if (!entry.url) return failedProbe("URL is required.");
   const headers: Record<string, string> = { "content-type": "application/json", accept: "application/json, text/event-stream" };
   if (bearerToken?.trim()) headers.authorization = `Bearer ${bearerToken.trim()}`;
-  const post = (body: Record<string, unknown>) =>
-    guardedFetch(entry.url!, { method: "POST", headers, body: JSON.stringify(body), timeoutMs: PROBE_TIMEOUT_MS, maxBytes: PROBE_MAX_BYTES }, deps);
+  const post = (url: string, body: { id: number } & Record<string, unknown>) =>
+    guardedFetch(url, { method: "POST", headers, body: JSON.stringify(body), timeoutMs: PROBE_TIMEOUT_MS, maxBytes: PROBE_MAX_BYTES, complete: streamAnswered(body.id) }, deps);
   try {
-    const initRes = await post({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2024-11-05", capabilities: {}, clientInfo: { name: "lumenbox", version: "1.0.0" } } });
+    const initRes = await post(entry.url, { jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2024-11-05", capabilities: {}, clientInfo: { name: "lumenbox", version: "1.0.0" } } });
     if (initRes.status < 200 || initRes.status > 299) return failedProbe(`Handshake failed (HTTP ${initRes.status})`);
     const sessionId = initRes.headers.get("mcp-session-id");
     if (sessionId) headers["mcp-session-id"] = sessionId;
-    const listRes = await post({ jsonrpc: "2.0", id: 2, method: "tools/list", params: {} });
+    // The list goes where the handshake ended, which issued the session; a token never follows it to another origin.
+    if (new URL(initRes.url).origin !== new URL(entry.url).origin) delete headers.authorization;
+    const listRes = await post(initRes.url, { jsonrpc: "2.0", id: 2, method: "tools/list", params: {} });
     if (listRes.status < 200 || listRes.status > 299) return failedProbe(`tools/list failed (HTTP ${listRes.status})`);
     const text = listRes.text();
     const jsonLine = text.trim().startsWith("data:")
