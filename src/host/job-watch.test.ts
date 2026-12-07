@@ -257,3 +257,40 @@ test("a recovered watch reports an observation that could not be recorded", asyn
     assert.match(messages[0]!, /fixture ledger unavailable/);
   } finally { watch.stop(); }
 });
+
+test("implicit exit-0 wakes for the same work are capped to stop runaway polling loops while failures still wake", async () => {
+  const { IMPLICIT_OK_WAKE_CAP, MERGE_WINDOW_MS } = await import("./job-watch.ts");
+  assert.equal(MERGE_WINDOW_MS, 30_000);
+  const woken: string[] = [];
+  const work = { id: "work-poll", owner: "a1", conversation: "main", generation: 1, epoch: 1 };
+  const results = new Map<string, { running: boolean; exit_code: number; tail: string }>([
+    ["j1", { running: false, exit_code: 0, tail: "still downloading" }],
+    ["j2", { running: false, exit_code: 0, tail: "still downloading" }],
+    ["j3", { running: false, exit_code: 0, tail: "still downloading" }],
+    ["j4", { running: false, exit_code: 0, tail: "still downloading" }],
+    ["j5", { running: false, exit_code: 1, tail: "download failed" }],
+  ]);
+  const watch = new JobWatch({
+    box: () => ({
+      waitForJob: async ({ job_id }) => ({ log_path: `/jobs/${job_id}.log`, reason: "exited", ...results.get(job_id)! }),
+      killJob: async () => ({}),
+    }),
+    mergeMs: 1,
+    log: () => {},
+    wake: async (_agent, _conv, text) => { woken.push(text); },
+  });
+  try {
+    for (const id of ["j1", "j2", "j3", "j4"]) {
+      watch.watch({ agentId: "a1", conversation: "main", work, jobId: id, command: "timeout 45 curl -s x", onEnd: "wake", implicitWake: true });
+      await new Promise(r => setTimeout(r, 15));
+    }
+    assert.equal(woken.length, IMPLICIT_OK_WAKE_CAP, "4th consecutive implicit exit-0 wake must be downgraded to record");
+    const recorded = watch.takeRecorded("a1", "main", "work-poll");
+    assert.deepEqual(recorded.map(r => r.jobId), ["j4"]);
+
+    // A non-zero failure still wakes even after the exit-0 cap was reached.
+    watch.watch({ agentId: "a1", conversation: "main", work, jobId: "j5", command: "timeout 45 curl -s x", onEnd: "wake", implicitWake: true });
+    await settle(() => woken.length === IMPLICIT_OK_WAKE_CAP + 1);
+    assert.match(woken.at(-1)!, /download failed/);
+  } finally { watch.stop(); }
+});
