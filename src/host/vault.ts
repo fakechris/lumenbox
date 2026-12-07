@@ -185,7 +185,8 @@ export function grantCovers(
 
 export class Vault {
   private secrets: Secret[] = [];
-  private unreadable = false;
+  /** The file was there and could not be read on the last load (INV-2808, INV-2810): migrations must not act on this start. */
+  unreadable = false;
   private retired: RetiredValue[] = [];
   private readonly listeners: (() => void)[] = [];
 

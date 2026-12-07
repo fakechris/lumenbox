@@ -549,6 +549,7 @@ const ADMIN_ROUTES: Record<string, AdminRouteRecord> = {
   // Organisation unified connectors (INV-2781)
   "POST /api/org-connectors/save": { acts: ["org-connector.save"] },
   "POST /api/org-connectors/remove": { acts: ["org-connector.remove"] },
+  "POST /api/org-connectors/secret": { acts: ["org-connector.secret"] },
   "POST /api/org-connectors/bind": { not: "refused: nothing is bound until an organisation connection reaches an agent (INV-2810)" },
   "POST /api/org-connectors/unbind": { not: "a member removes their own personal key saved on an org connector" },
   // Organisation 3-pivot topology (INV-2782)

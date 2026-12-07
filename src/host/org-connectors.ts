@@ -192,43 +192,63 @@ export class OrgConnectorStore {
   }
 }
 
-/** What the migration needs of the vault: the ids and grants it holds, and a write that keeps the value it does not name. */
+/** What the migration needs of the vault: what it holds (no value), whether it could be read, and a write that keeps the value it does not name. */
 export interface OrgSecretVault {
-  list(): readonly { id: string; grants: readonly Grant[] }[];
+  list(): readonly { id: string; description: string; grants: readonly Grant[] }[];
   setSecret(input: { id: string; grants: Grant[] }): void;
+  /** The vault file was there and could not be read (`Vault.unreadable`): it looks empty and is not. */
+  readonly unreadable?: boolean;
+}
+
+/** The vault ids organisation connections use, before INV-2810 and since: reserved, never granted to anyone, never saved by another route. */
+export function isOrgSecretId(id: string): boolean {
+  return /^org_(oauth|managed)_/i.test(id);
 }
 
 const SECRET_FIELDS = ["clientSecretId", "managedSecretId"] as const;
 type SecretUse = { record: OrgConnectorRecord; field: (typeof SECRET_FIELDS)[number] };
 
+/** The connection a secret saved before INV-2810 says it belongs to: its description was `Org … secret (<name>)`. */
+function describedOwner(description: string, uses: readonly SecretUse[]): SecretUse | undefined {
+  const named = /^Org (?:managed proxy|OAuth client) secret \((.*)\)$/.exec(description)?.[1];
+  const owners = named === undefined ? [] : uses.filter(use => use.record.name === named);
+  return owners.length === 1 ? owners[0] : undefined;
+}
+
 /**
  * INV-2810, at every start and a no-op once done. Before it, an organisation secret was stored under an id made from the
  * connection's name with a grant to every agent (`*`). Two things are put right:
  *
- * - every organisation secret loses its grants, so no agent can read it;
+ * - every vault secret under the reserved prefixes (`isOrgSecretId`) loses its grants, whether or not a connection
+ *   still names it, so a lost record or an unreadable org-connectors.json cannot leave one readable;
  * - connections that shared one id (any two names of only Chinese characters did, and "GitHub" and "github!") stop
- *   sharing it. The value under it is whichever connection saved last, so the one saved last (`updatedAt`) keeps it;
- *   each other one, and any whose secret is gone (removing one connection removed the other's), is marked
- *   `secretNeeded` for an admin to enter it again.
+ *   sharing it. Whose value is under it is not guessed: only when the secret's old description names exactly one of
+ *   them does that one keep it. Every other one, and any whose secret is gone (removing one connection removed the
+ *   other's), is marked `secretNeeded` for an admin to enter it again. When the vault could not be read, no record is
+ *   touched on this start: an empty-looking vault proves nothing gone.
  *
  * One `org-connector.secrets-migrated` line in the administration ledger names what changed, written before the change.
  */
 export function migrateOrgConnectorSecrets(store: OrgConnectorStore, vault: OrgSecretVault, record: WriteAdminAct, log: (line: string) => void): void {
-  const held = new Map(vault.list().map(secret => [secret.id, secret]));
-  const users = new Map<string, SecretUse[]>();
-  for (const item of store.listAll()) {
-    for (const field of SECRET_FIELDS) {
-      const id = item[field];
-      if (id) users.set(id, [...(users.get(id) ?? []), { record: item, field }]);
-    }
-  }
+  const secrets = vault.list();
+  const revoke = secrets.filter(secret => isOrgSecretId(secret.id) && secret.grants.length > 0).map(secret => secret.id);
   const reenter: SecretUse[] = [];
-  const revoke: string[] = [];
-  for (const [id, list] of users) {
-    const secret = held.get(id);
-    const latest = [...list].sort((a, b) => b.record.updatedAt.localeCompare(a.record.updatedAt) || b.record.createdAt.localeCompare(a.record.createdAt))[0];
-    reenter.push(...list.filter(use => secret === undefined || use !== latest));
-    if (secret !== undefined && secret.grants.length > 0) revoke.push(id);
+  if (vault.unreadable === true) {
+    log("org-connectors: the vault could not be read; no connection's secret is marked missing on this start");
+  } else {
+    const held = new Map(secrets.map(secret => [secret.id, secret]));
+    const users = new Map<string, SecretUse[]>();
+    for (const item of store.listAll()) {
+      for (const field of SECRET_FIELDS) {
+        const id = item[field];
+        if (id) users.set(id, [...(users.get(id) ?? []), { record: item, field }]);
+      }
+    }
+    for (const [id, uses] of users) {
+      const secret = held.get(id);
+      const keeper = secret === undefined ? undefined : uses.length === 1 ? uses[0] : describedOwner(secret.description, uses);
+      reenter.push(...uses.filter(use => use !== keeper));
+    }
   }
   if (revoke.length === 0 && reenter.length === 0) return;
   try {

@@ -141,6 +141,18 @@ test("securityCenterRoute enforces member isolation, hides plaintext, and suppor
   const overwriteOrg = await call("POST /api/secure-store/save", "driver", { kind: "api", id: "ORG_MASTER_KEY", value: "hijack" });
   assert.equal(overwriteOrg.status, 403);
   assert.equal(overwriteOrg.body.code, "security-secret-denied");
+  // An organisation connection's secret is granted to nobody (INV-2810): not even an Admin re-grants one through these routes.
+  vault.setSecret({ id: "org_managed_abc", value: "org-held", grants: [] });
+  for (const [route, body] of [
+    ["POST /api/secure-store/save", { kind: "api", id: "org_managed_abc", value: "x", scope: "organisation" }],
+    ["POST /api/secure-store/save", { kind: "api", id: "ORG_OAUTH_NEW", value: "x" }],
+    ["POST /api/vault", { id: "org_managed_abc", grants: [{ holder: "*" }] }],
+  ] as const) {
+    const reserved = await call(route, "admin", body);
+    assert.equal(reserved.body.code, "secret-id-reserved", `${route} ${body.id}`);
+  }
+  assert.deepEqual(vault.list().find(s => s.id === "org_managed_abc")?.grants, [], "still granted to nobody");
+  vault.removeSecret("org_managed_abc");
 
   const removeBob = await call("POST /api/secure-store/remove", "driver", { id: "BOB_TOKEN" });
   assert.equal(removeBob.status, 404);

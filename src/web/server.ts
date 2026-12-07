@@ -961,7 +961,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
     return !personalBoxesStopping && person?.id === owner && person.identities.length > 0 && roleAtLeast(person.role, "driver") && directoryQuotaContext(owner).eligible;
   };
   const residentRules = boxRules(registry, () => orchestrator.bus.activeAgentIds()), adminRecord = administrationLedger(agentboxHome(), undefined, log); // INV-2298, INV-2337
-  migrateOrgConnectorSecrets(orgStores.orgConnectors, vault, adminRecord, log); // INV-2810: no agent reads an organisation secret; one id each
+  migrateOrgConnectorSecrets(orgStores.orgConnectors, vault, adminRecord, log);
   const diskWatch = new DiskWatch(agentboxHome(), { statfs: options.diskStatfs, log }).start(); // INV-2338: an Admin is told before the volume fills
   const auditStream = organisationAuditStream(agentboxHome(), registry, () => vault.heldValues()); // the organisation's audit package (INV-2314)
   const auditTimeline = organisationAuditTimeline(agentboxHome(), registry, principals, () => vault.heldValues()); // Settings → Audit's timeline (INV-2315)

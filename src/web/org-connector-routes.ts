@@ -3,6 +3,7 @@
  *   - GET  /api/org-connectors          (admin & driver: the connections the caller may see; no secret, no credential in a URL or argument)
  *   - POST /api/org-connectors/save     (admin only, ledger-recorded)
  *   - POST /api/org-connectors/remove   (admin only, ledger-recorded)
+ *   - POST /api/org-connectors/secret   (admin only, ledger-recorded: enters a connection's secret and nothing else)
  *   - POST /api/org-connectors/bind     (refused: no member sign-in or key is wired to an agent yet, so nothing is "bound")
  *   - POST /api/org-connectors/unbind   (admin & driver: removes a personal key saved before INV-2810)
  *
@@ -227,6 +228,31 @@ export async function orgConnectorRoute(deps: OrgConnectorRouteDeps, ctx: OrgCon
     }
     ctx.log(`org-connectors: removed ${existing.name}`);
     ctx.send(200, { ok: true, removed: id });
+    return true;
+  }
+
+  // The secret alone, for a connection whose secret was lost (`secretNeeded`) or is being replaced: no other field is
+  // read or written, so what the card shows (cleaned URL, arguments, a legacy team scope) is never saved back.
+  if (ctx.route === "POST /api/org-connectors/secret") {
+    if (ctx.refusedAdmin()) return true;
+    const body = await ctx.body();
+    const record = deps.store.byId(String(body.id ?? "").trim());
+    if (!record) {
+      ctx.send(404, apiError("org-connectors-not-found"));
+      return true;
+    }
+    const value = typeof body.secret === "string" ? body.secret.trim() : "";
+    const field = record.mode === "oauth_app" ? "clientSecretId" : record.mode === "managed_secret" ? "managedSecretId" : undefined;
+    if (!value || !field) {
+      ctx.send(400, apiError("value-required"));
+      return true;
+    }
+    if (ctx.adminActRefused({ act: "org-connector.secret", subject: record.name })) return true;
+    const secretId = record[field] || orgSecretId(field === "clientSecretId" ? "oauth" : "managed");
+    deps.vault.setSecret({ id: secretId, value, grants: [], description: `Org ${field === "clientSecretId" ? "OAuth client" : "managed"} secret (${record.name}), host only` });
+    deps.store.patch(record.id, { [field]: secretId, secretNeeded: undefined });
+    ctx.log(`org-connectors: secret entered for ${record.name}`);
+    ctx.send(200, { ok: true, item: viewOf(deps.store.byId(record.id)!, ctx) });
     return true;
   }
 

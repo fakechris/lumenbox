@@ -151,13 +151,8 @@ function orgConnReenter(item) {
   saveKey.addEventListener("click", function () {
     var value = keyIn.value.trim();
     if (!value) return;
-    var payload = {
-      id: item.id, name: item.name, description: item.description, mode: item.mode, provider: item.provider, clientId: item.clientId,
-      scopes: item.scopes, endpointUrl: item.endpointUrl, authHeader: item.authHeader, transport: item.transport, command: item.command,
-      args: item.args, secretSlotName: item.secretSlotName, visibility: item.visibility, enabled: item.enabled,
-    };
-    payload[item.mode === "oauth_app" ? "clientSecret" : "managedSecret"] = value;
-    postJson("/api/org-connectors/save", payload).then(function () { toast(t("ui.next.orgc.saved")); loadOrgConnUi(); }, failed);
+    // The secret alone: the card's cleaned URL and arguments are never saved back over what is stored.
+    postJson("/api/org-connectors/secret", { id: item.id, secret: value }).then(function () { toast(t("ui.next.orgc.saved")); loadOrgConnUi(); }, failed);
   });
   box.appendChild(keyIn);
   box.appendChild(saveKey);

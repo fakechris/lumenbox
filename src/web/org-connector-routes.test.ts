@@ -16,13 +16,18 @@ import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
 
 useTempDirCleanup();
 
-/** `legacy`: an org-connectors.json as an earlier version wrote it, in place before the store reads it. */
-function harness(legacy?: Partial<OrgConnectorRecord>[]) {
+/**
+ * `legacy`: an org-connectors.json as an earlier version wrote it (or raw text, for a broken one), and `vaultText` a
+ * vault.json, each in place before it is read.
+ */
+function harness(legacy?: Partial<OrgConnectorRecord>[] | string, vaultText?: string) {
   const dir = tempDir("inv2810-");
-  if (legacy) {
-    const items = legacy.map(item => ({ visibility: { kind: "all_members" }, enabled: true, memberBindings: {}, ...item }));
+  if (typeof legacy === "string") writeFileSync(orgConnectorsPath(dir), legacy);
+  else if (legacy) {
+    const items = legacy.map(item => ({ visibility: { kind: "all_members" }, enabled: true, memberBindings: {}, createdAt: "2026-12-01T10:00:00.000Z", updatedAt: "2026-12-01T10:00:00.000Z", ...item }));
     writeFileSync(orgConnectorsPath(dir), JSON.stringify({ items }));
   }
+  if (vaultText !== undefined) writeFileSync(join(dir, "vault.json"), vaultText);
   const store = new OrgConnectorStore(dir);
   const vault = new Vault(join(dir, "vault.json"), join(dir, "vault-audit.jsonl"));
   const adminActs: string[] = [];
@@ -113,43 +118,77 @@ test("INV-2810: what is not wired says so — binding is refused, a team scope a
   assert.match(seen, /mcp\.example\/sse/, "the endpoint itself is still shown");
 });
 
-test("INV-2810: at start, connections that shared one secret id keep it for the one saved last, the others ask for theirs again, and `*` is revoked", async () => {
-  // As 0.4.24 left it: 钉钉 saved after 飞书 under the one id both names made, granted to every agent, so the value there
-  // is 钉钉's; GitHub alone; 企微's secret removed when a connection sharing its id was removed.
-  const at = (minute: number) => `2026-12-01T10:0${minute}:00.000Z`;
-  const feishu = { id: "orgc_feishu", name: "飞书", mode: "managed_secret" as const, managedSecretId: "org_managed___secret", createdAt: at(1), updatedAt: at(1) };
-  const dingtalk = { id: "orgc_dingtalk", name: "钉钉", mode: "managed_secret" as const, managedSecretId: "org_managed___secret", createdAt: at(2), updatedAt: at(3) };
-  const github = { id: "orgc_github", name: "GitHub", mode: "oauth_app" as const, clientSecretId: "org_oauth_github_secret", createdAt: at(1), updatedAt: at(1) };
-  const gone = { id: "orgc_wecom", name: "企微", mode: "managed_secret" as const, managedSecretId: "org_managed_removed_secret", createdAt: at(1), updatedAt: at(4) };
-  const { store, vault, call } = harness([feishu, dingtalk, github, gone]);
-  vault.setSecret({ id: "org_managed___secret", value: "dingtalk-secret-B", grants: [{ holder: "*" }] });
-  vault.setSecret({ id: "org_oauth_github_secret", value: "oauth-client-secret-C", grants: [{ holder: "*" }] });
+const migrate = (store: OrgConnectorStore, vault: Vault, acts: AdminAct[] = []) => migrateOrgConnectorSecrets(store, vault, act => { acts.push(act); }, () => {});
+
+test("INV-2810: at start, every org secret loses `*`; a shared id is kept only by the connection its old description names, the others ask for theirs again", async () => {
+  // As 0.4.24 left it: 飞书 and 钉钉 under the one id their names made, nothing saying whose value it is; "GitHub" and
+  // "github!" likewise, the description naming "github!"; 企微's secret removed when one sharing its id was removed;
+  // and a secret whose connection record is gone.
+  const feishu = { id: "orgc_feishu", name: "飞书", mode: "managed_secret" as const, managedSecretId: "org_managed___secret", updatedAt: "2026-12-01T10:09:00.000Z" };
+  const dingtalk = { id: "orgc_dingtalk", name: "钉钉", mode: "managed_secret" as const, managedSecretId: "org_managed___secret" };
+  const github = { id: "orgc_github", name: "GitHub", mode: "oauth_app" as const, clientSecretId: "org_oauth_github_secret" };
+  const githubBang = { id: "orgc_github_bang", name: "github!", mode: "oauth_app" as const, clientSecretId: "org_oauth_github_secret" };
+  const linear = { id: "orgc_linear", name: "Linear", mode: "managed_secret" as const, managedSecretId: "org_managed_linear_secret" };
+  const gone = { id: "orgc_wecom", name: "企微", mode: "managed_secret" as const, managedSecretId: "org_managed_removed_secret" };
+  const { store, vault } = harness([feishu, dingtalk, github, githubBang, linear, gone]);
+  vault.setSecret({ id: "org_managed___secret", value: "shared-value-B", grants: [{ holder: "*" }] });
+  vault.setSecret({ id: "org_oauth_github_secret", value: "oauth-client-secret-C", grants: [{ holder: "*" }], description: "Org OAuth client secret (github!)" });
+  vault.setSecret({ id: "org_managed_linear_secret", value: "linear-value-D", grants: [{ holder: "*" }], description: "Org managed proxy secret (Linear)" });
+  vault.setSecret({ id: "org_managed_orphan_secret", value: "orphan-value-E", grants: [{ holder: "*", sandbox: true }] });
   assert.equal(agentCanRead(vault, "org_managed___secret"), true, "the bug: any agent read it");
 
   const acts: AdminAct[] = [];
-  migrateOrgConnectorSecrets(store, vault, act => { acts.push(act); }, () => {});
+  migrate(store, vault, acts);
 
-  assert.equal(agentCanRead(vault, "org_managed___secret"), false);
-  assert.equal(agentCanRead(vault, "org_oauth_github_secret"), false);
-  assert.equal(vault.heldValues().get("org_managed___secret"), "dingtalk-secret-B", "the value is kept, only the grant goes");
-  assert.equal(store.byId(dingtalk.id)!.managedSecretId, "org_managed___secret", "the connection saved last keeps the value it saved");
-  assert.equal(store.byId(dingtalk.id)!.secretNeeded, undefined);
-  assert.equal(store.byId(feishu.id)!.managedSecretId, undefined, "飞书 no longer points at 钉钉's secret");
-  assert.equal(store.byId(feishu.id)!.secretNeeded, true, "飞书 asks for its secret again");
+  for (const id of ["org_managed___secret", "org_oauth_github_secret", "org_managed_linear_secret", "org_managed_orphan_secret"]) {
+    assert.equal(agentCanRead(vault, id), false, `${id} is out of every agent's reach, named by a record or not`);
+  }
+  assert.equal(vault.heldValues().get("org_managed___secret"), "shared-value-B", "the value is kept, only the grant goes");
+  for (const record of [feishu, dingtalk]) {
+    assert.equal(store.byId(record.id)!.managedSecretId, undefined, `${record.name}: whose value it is is not guessed from who saved last`);
+    assert.equal(store.byId(record.id)!.secretNeeded, true);
+  }
+  assert.equal(store.byId(githubBang.id)!.clientSecretId, "org_oauth_github_secret", "the description names github!, so it keeps the value");
+  assert.equal(store.byId(github.id)!.secretNeeded, true);
+  assert.equal(store.byId(linear.id)!.managedSecretId, "org_managed_linear_secret", "a secret nobody shared stays its connection's");
   assert.equal(store.byId(gone.id)!.secretNeeded, true, "a connection whose secret was removed with another's asks for it again");
-  assert.equal(store.byId(github.id)!.clientSecretId, "org_oauth_github_secret");
   assert.equal(acts.length, 1);
   assert.equal(acts[0]!.act, "org-connector.secrets-migrated");
-  assert.doesNotMatch(JSON.stringify(acts), /secret-[BC]/, "the ledger names, never values");
+  assert.doesNotMatch(JSON.stringify(acts), /value-[BDE]|secret-C/, "the ledger names, never values");
 
-  migrateOrgConnectorSecrets(store, vault, act => { acts.push(act); }, () => {});
+  migrate(store, vault, acts);
   assert.equal(acts.length, 1, "a second start changes nothing and writes nothing");
+});
 
-  // The admin enters 飞书's secret again: it gets an id of its own, and 钉钉's is untouched.
-  const resaved = await call("POST /api/org-connectors/save", "admin", { id: feishu.id, name: "飞书", mode: "managed_secret", managedSecret: "feishu-secret-A" });
-  assert.equal(resaved.body.item.secretNeeded, false);
-  const feishuId = store.byId(feishu.id)!.managedSecretId!;
-  assert.notEqual(feishuId, "org_managed___secret");
-  assert.equal(vault.heldValues().get(feishuId), "feishu-secret-A");
-  assert.equal(vault.heldValues().get("org_managed___secret"), "dingtalk-secret-B");
+test("INV-2810: a broken org-connectors.json still has every org secret revoked; a broken vault marks no connection's secret missing", () => {
+  const brokenStore = harness("{ not json", JSON.stringify({ secrets: [{ id: "org_oauth_x_secret", value: "value-F", description: "", grants: [{ holder: "*" }] }] }));
+  migrate(brokenStore.store, brokenStore.vault);
+  assert.equal(agentCanRead(brokenStore.vault, "org_oauth_x_secret"), false, "no readable record names it, and it is revoked anyway");
+  assert.equal(brokenStore.vault.heldValues().get("org_oauth_x_secret"), "value-F");
+
+  const brokenVault = harness([{ id: "orgc_linear", name: "Linear", mode: "managed_secret", managedSecretId: "org_managed_linear_secret" }], "{ not json");
+  assert.equal(brokenVault.vault.unreadable, true);
+  const acts: AdminAct[] = [];
+  migrate(brokenVault.store, brokenVault.vault, acts);
+  assert.equal(brokenVault.store.byId("orgc_linear")!.managedSecretId, "org_managed_linear_secret", "an unreadable vault proves no secret gone");
+  assert.equal(brokenVault.store.byId("orgc_linear")!.secretNeeded, undefined);
+  assert.equal(acts.length, 0);
+});
+
+test("INV-2810: entering a lost secret again writes the secret alone — the stored URL, arguments and a legacy team scope stay as they were", async () => {
+  const legacy = {
+    id: "orgc_ops", name: "Ops", mode: "managed_secret" as const, secretNeeded: true as const, visibility: { kind: "teams" as const, teams: ["ops"] },
+    endpointUrl: "https://bob:hunter2@mcp.example/sse", transport: "stdio" as const, command: "npx", args: ["server", "--api-key", "sk-live-0123456789abcdef"],
+  };
+  const { store, vault, adminActs, call } = harness([legacy]);
+  assert.equal((await call("POST /api/org-connectors/secret", "driver", { id: legacy.id, secret: "x" })).status, 403);
+  const entered = await call("POST /api/org-connectors/secret", "admin", { id: legacy.id, secret: "ops-value-G" });
+  assert.equal(entered.status, 200);
+  assert.ok(adminActs.includes("org-connector.secret"));
+  assert.equal(entered.body.item.secretNeeded, false);
+  assert.doesNotMatch(JSON.stringify(entered.body), /ops-value-G/);
+  const after = store.byId(legacy.id)!;
+  assert.deepEqual([after.endpointUrl, after.args, after.visibility], [legacy.endpointUrl, legacy.args, legacy.visibility], "nothing but the secret was written");
+  assert.equal(vault.heldValues().get(after.managedSecretId!), "ops-value-G");
+  assert.equal(agentCanRead(vault, after.managedSecretId!), false);
 });
