@@ -151,3 +151,51 @@ test("the agent's last words stay from the turn's end until the record holding t
   f.event(5, { type: "turn_failed" }); await f.rejectRead();
   assert.deepEqual(f.words(), ["A", "P", "Done.", "Partly"], "a read that fails leaves what was said where it was");
 });
+
+test("what the open conversation was sent while another view was shown is read on the way back: the answer is there and the working bar is gone (INV-2841)", async () => {
+  const f = fixture();
+  f.c.next.view = "work";
+  f.event(1, { type: "text", delta: "B", textStart: 0, textEnd: 1 });
+  f.event(2, { type: "turn_finished" });
+  assert.equal(f.reads.length, 0, "nothing is read for a view that is not shown");
+  f.c.enterChat();
+  assert.equal(f.c.next.view, "chat");
+  assert.equal(f.reads.length, 1, "coming back reads the thread once");
+  await f.snapshot(2, [text("A"), text("B", 1)], 1, false);
+  assert.deepEqual(f.words(), ["A", "B"]); assert.equal(f.c.chat.live, null, "the turn ended while away: no working bar, no Stop");
+  f.c.next.view = "work"; f.c.enterChat();
+  assert.equal(f.reads.length, 0, "and that one read settled it");
+});
+
+test("coming back to a conversation nothing happened in asks the server nothing (INV-2841)", () => {
+  const f = fixture();
+  f.c.next.view = "work";
+  f.c.chatEvent({ agentId: "rex", conversation: "main", type: "turn_finished" }, "epoch:1"); // another agent's
+  f.c.enterChat();
+  assert.equal(f.c.next.view, "chat"); assert.equal(f.reads.length, 0);
+});
+
+test("a reset while another view is shown, with the first read still out, does not leave the conversation blank on the way back (INV-2841)", async () => {
+  const f = fixture(); f.c.chat.loadedFor = ""; f.c.chat.entries = [];
+  f.c.loadThread();
+  f.c.next.view = "work";
+  f.c.chatEvent({ type: "reset" }, "new:0");
+  await f.snapshot(1, [text("obsolete")], 0); // the read the reset superseded answers and is not installed
+  assert.equal(f.c.chat.loadedFor, "");
+  f.c.enterChat();
+  assert.equal(f.reads.length, 1, "the thread is read again");
+  await f.snapshot(3, [text("recovered")], 0, false);
+  assert.deepEqual([f.c.chat.loadedFor, f.c.chat.loading, f.words()], ["ada", "", ["recovered"]]);
+});
+
+test("a read that answers after the person left replays nothing into the hidden view, and the thread is read on the way back (INV-2841)", async () => {
+  const f = fixture(); f.c.loadThread();
+  f.event(2, { type: "turn_finished" }); // buffered behind the read
+  f.c.next.view = "work";
+  await f.snapshot(1, [text("A")], 0);
+  assert.equal(f.reads.length, 0);
+  f.c.enterChat();
+  assert.equal(f.reads.length, 1);
+  await f.snapshot(2, [text("A"), text("B", 1)], 1, false);
+  assert.deepEqual(f.words(), ["A", "B"]); assert.equal(f.c.chat.live, null);
+});

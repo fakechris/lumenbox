@@ -933,7 +933,7 @@ function chatStart() {
   input.addEventListener("input", function () { sizeChatComposer(input); renderStopSend(); });
   stopStart();
   // Back is always to the agents: from a conversation, and from the two views that cut across them.
-  $("back").addEventListener("click", function () { next.view = "chat"; delete document.body.dataset.open; render(); });
+  $("back").addEventListener("click", function () { enterChat(); delete document.body.dataset.open; render(); });
   var asked = new URLSearchParams(location.search).get("agent"), thread = new URLSearchParams(location.search).get("conversation");
   if (asked) { chat.agentId = asked; if (thread && thread !== "main") chat.focus = thread; document.body.dataset.open = "1"; }
   else if (!/[?&](view|task|pane|import)=/.test(location.search)) recallPlace();
