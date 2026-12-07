@@ -210,7 +210,7 @@ function focusTopic(view) {
 /** Another of the agent's conversations, asked for from elsewhere on the page: the agent's conversation, with that topic open. */
 function showConversation(agentId, conversation) {
   if (agentId !== chat.agentId) openChat(agentId);
-  next.view = "chat"; closePanel();
+  enterChat(); closePanel();
   if (conversation && conversation !== chat.conversation) chat.focus = conversation; else chat.jump = true;
   render();
 }

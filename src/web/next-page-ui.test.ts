@@ -4511,3 +4511,21 @@ test("streaming text deltas and tool_start status updates patch live bubble/bar 
   assert.equal(scrollEnds, 1, "reading mode must not snap to end on livebar patch");
   assert.equal(jumpUpdates, 1, "reading mode updates jump bar");
 });
+
+test("the chat view is entered in one place, which reads what the open conversation missed while another view was shown (INV-2841)", () => {
+  // What enterChat does is next-chat-sync.test.ts's; here, that no path of the page shows the chat view around it.
+  const script = pageScripts(NEXT_PAGE("en")).sort((a, b) => b.length - a.length)[0]!;
+  const sets = [...script.matchAll(/next\.view\s*=\s*([^=;]+);/g)].map(match => match[1]!.trim());
+  assert.deepEqual(sets.sort(), ['"chat"', "view"], "only enterChat sets it to chat; selectView sets the other views");
+  const calls: string[] = [];
+  const next = { view: "work" }, settings = { pane: "" };
+  const selectView = pageFunction("selectView", { next, settings, settingsPane: () => "", boxById: () => null, workFiles: {}, enterChat: () => { calls.push("enter"); next.view = "chat"; } });
+  selectView("chat");
+  assert.deepEqual([calls, next.view], [["enter"], "chat"], "the navigation, the address and a click on an agent come back through it");
+  selectView("inbox");
+  assert.deepEqual([calls, next.view], [["enter"], "inbox"]);
+  for (const name of ["showConversation", "chatStart", "renderView"]) {
+    const start = script.indexOf(`function ${name}(`);
+    assert.ok(start >= 0 && script.slice(start, script.indexOf("\nfunction ", start + 1)).includes("enterChat()"), `${name} comes back through it`);
+  }
+});

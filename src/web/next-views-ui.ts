@@ -423,7 +423,7 @@ function renderView(view) {
     chatScroll.anchor = next.view === "chat" && chatScroll.mode === "reading" && typeof captureJumpPlace === "function" ? captureJumpPlace(view) : null;
   }
   view.replaceChildren();
-  if (settings.me && ((next.view === "system" && !canOperateInstallation()) || (next.view === "settings" && !canDriveAgents()))) next.view = "chat";
+  if (settings.me && ((next.view === "system" && !canOperateInstallation()) || (next.view === "settings" && !canDriveAgents()))) enterChat();
   document.body.dataset.view = next.view;
   if (typeof syncSideCollapseForContext === "function") syncSideCollapseForContext();
   $("agent-new").hidden = !canDriveAgents() || !boxesKnown().length;
@@ -529,7 +529,8 @@ function readViewAddress() {
 
 function selectView(view, pane) {
   if (view !== "chat" && typeof need !== "undefined") need.focusOpen = false;
-  next.view = view; settings.pane = view === "settings" ? settingsPane(pane) : "";
+  if (view === "chat") enterChat(); else next.view = view;
+  settings.pane = view === "settings" ? settingsPane(pane) : "";
   if (view === "files" && boxById(workFiles.box)) readWorkFiles(workFiles.box, workFiles.dir);
 }
 

@@ -2,12 +2,29 @@
  * States: ready -> reading (buffer events) -> ready (snapshot then uncovered events), or reset -> reading.
  * A request is scoped to an agent AND conversation. The snapshot includes the server's transient
  * live projection as well as its transcript; its cursor covers both, including discarded text.
+ *
+ * While another view is shown, events for the open conversation are not applied: the conversation is marked as
+ * missed, and enterChat(), the one way back into the chat view, reads the thread again (INV-2841).
  */
 export const CHAT_SYNC_JS = String.raw`
 var chatSync = { key: "", generation: 0, phase: "ready", pending: [], cursor: null, live: null, retryTimer: null };
 function chatCursor(value) {
   var match = /^(.*):(\d+)$/.exec(value || "");
   return match ? { epoch: match[1], seq: Number(match[2]) } : null;
+}
+var chatMissed = ""; // the conversation whose events went unapplied while another view was shown
+/** Whether another view is shown, so that an event for the open conversation is not applied; if so, it is read on the way back. */
+function chatMissedAway() {
+  if (next.view === "chat") return false;
+  chatMissed = chatTarget();
+  return true;
+}
+/** Shows the chat view. Every way back into it comes through here, so what the open conversation missed is read; when it missed nothing, nothing is asked. */
+function enterChat() {
+  next.view = "chat";
+  var missed = chatMissed === chatTarget();
+  chatMissed = "";
+  if (missed && chat.agentId) loadThread();
 }
 function chatSyncReset() {
   if (chatSync.timer) clearTimeout(chatSync.timer);
@@ -32,6 +49,7 @@ function chatReadCurrent(read) { return read.key === chatTarget() && read.genera
 function chatApplyEvent(event, cursor) {
   var position = chatCursor(cursor), bound = chatSync.cursor;
   if (position && bound && position.epoch === bound.epoch && position.seq <= bound.seq) return;
+  if (chatMissedAway()) return; // a read that answers while another view is shown replays what it buffered into here
   applyChatEvent(event);
   if (chat.live && event.executionId) chat.live.executionId = event.executionId;
 }
@@ -94,7 +112,7 @@ function chatEvent(event, cursor) {
   if (!event) return;
   if (event.type === "reset") {
     chatSyncReset(); chat.live = null; chat.forks = []; chat.liveSurfaces = {}; chat.pendingSendNow.clear();
-    if (chat.agentId && next.view === "chat") loadThread();
+    if (chat.agentId && !chatMissedAway()) loadThread();
     return;
   }
   chatSendNowEvent(event);
@@ -103,7 +121,7 @@ function chatEvent(event, cursor) {
   if (event.agentId !== chat.agentId) return;
   if (next.view === "chat" && typeof handleForkEvent === "function" && handleForkEvent(event)) return;
   if ((event.conversation || "main") !== chat.conversation) { topicEvent(event); return; }
-  if (next.view !== "chat") return;
+  if (chatMissedAway()) return;
   if (chatSync.key !== chatTarget()) chatSyncReset();
   var position = chatCursor(cursor);
   if (position && chatSync.seen && position.epoch === chatSync.seen.epoch && position.seq <= chatSync.seen.seq) return;
