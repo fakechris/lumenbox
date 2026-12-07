@@ -70,9 +70,11 @@ export class AttachedBoxProvisioner implements BoxProvisioner {
   readonly boxName: string;
   private readonly baseUrl: string;
   private readonly token: string;
+  /** True when this host placed the image and can rebuild it. A URL cannot. */
+  private readonly canRecreate: boolean;
   observedIdentity?: NonNullable<BoxClient["identity"]>;
 
-  constructor(options: { baseUrl: string; token?: string }) {
+  constructor(options: { baseUrl: string; token?: string; canRecreate?: boolean }) {
     this.baseUrl = options.baseUrl.replace(/\/+$/, "");
     // The explicit token, or the environment's — and deliberately *not* a local box's.
     //
@@ -91,6 +93,7 @@ export class AttachedBoxProvisioner implements BoxProvisioner {
       );
     }
     this.token = token;
+    this.canRecreate = options.canRecreate === true;
     this.label = `attached (${this.baseUrl})`;
     // The URL is the only durable name we have for a box we did not start.
     this.boxName = this.baseUrl;
@@ -107,7 +110,7 @@ export class AttachedBoxProvisioner implements BoxProvisioner {
     // failure than a tool call that mysteriously times out mid-turn.
     const health = await client.health();
     try {
-      assertCompatible(health, this.baseUrl);
+      assertCompatible(health, this.baseUrl, this.canRecreate);
     } catch (error) {
       if (client.identity !== undefined) this.observedIdentity = client.identity;
       throw error;
@@ -127,6 +130,11 @@ export class DockerBoxProvisioner implements BoxProvisioner {
     this.manager = new BoxManager(config);
     this.label = `docker (${config.containerName})`;
     this.boxName = config.containerName;
+  }
+
+  /** The image this process placed. Connect reads it here, not from the container. */
+  get image(): string {
+    return this.manager.config.image;
   }
 
   /** The file this box's token lives in, or undefined when the environment supplies it (`AGENTBOX_TOKEN`) and a rotation could not last. */
@@ -153,7 +161,7 @@ export class DockerBoxProvisioner implements BoxProvisioner {
 
   async connect(): Promise<BoxClient> {
     const client = await this.manager.connect();
-    assertCompatible(await client.health(), this.label);
+    assertCompatible(await client.health(), this.label, true);
     // A box that was already running when this app started gets its ceiling here, not at its next restart (INV-1552).
     await ensureCpuLimit(this.manager.config.containerName, chosenBoxCpus(), line => console.error(`[box] ${line}`));
     // Said at every start, confined or not: whether the relay is this box's only way out is a fact a person should not have to probe for (INV-816).
