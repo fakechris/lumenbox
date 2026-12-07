@@ -21,6 +21,7 @@ export function checkpointTasks(path: string, counter: number, tasks: Iterable<T
  * for a request, stay as they were.
  */
 export function closedLongEnough(task: Task, cutoff: number): boolean {
+  if (task.temporary === true && (task.status === "done" || task.status === "dropped")) return true;
   if ((task.status !== "done" && task.status !== "dropped") || !(Date.parse(task.updatedAt) < cutoff)) return false;
   const root = task.workRoot;
   if (root === undefined) return true;

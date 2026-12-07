@@ -1714,6 +1714,7 @@ evidence: {
           reason: { type: "string", description: "For propose_close: why this task should be closed, in one sentence the requester can read. They have " + CLOSE_PROPOSAL_MS / 3_600_000 + " hours to object; their silence closes it, except a goal, which only their word closes." },
           title: { type: "string", description: "For create: one line of what is to be done." },
           description: { type: "string", description: "For create: details a stranger would need." },
+          temporary: { type: "boolean", description: "For create: a probe. It is kept off All work, expires, and its creator can drop it." },
           status: {
             type: "string",
             enum: [...TASK_STATUSES],
@@ -4598,6 +4599,7 @@ export async function dispatchTool(
         let created: Task | undefined; try { created = board.create({ ...(blockedBy !== undefined && blockedBy.length > 0 ? { blockedBy } : {}),
           ...(goalArea !== "" ? { goal: { area: goalArea, ...(typeof input.commitment === "string" ? { commitment: input.commitment } : {}) } } : {}),
           title: String(input.title ?? ""),
+          ...(input.temporary === true ? { temporary: true } : {}),
           ...(typeof input.description === "string" ? { description: input.description } : {}),
           requester: context.agent.id, origin: {kind: propose || discovery ? "internal" : parent?.origin?.kind ?? (context.work?.isolated && context.work.owner === context.agent.id ? "user" : "internal"), ...(propose ? {} : { asked: true as const }), ...(context.work ? {workId:context.work.id} : {}), ...(parent ? {parentId:parent.id} : {})},
           ...(assigneeId !== undefined ? { assigneeId } : {}),

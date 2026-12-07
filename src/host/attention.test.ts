@@ -274,6 +274,7 @@ test("a routine the host paused says what ends it by its cause, and its skipped 
   const root = (id: string, status: "waiting" | "answered", wait?: "interrupted" | "focus") => ({ state: { id, owner: "ada", conversation: "ops", generation: 1, epoch: 0, status, ...(wait ? { wait } : {}), reason: "execution interrupted", messages: [], peers: [], awaiting: [] } });
   const record = (title: string, requester: string, workRoot: ReturnType<typeof root>) => board.create({ title, requester, assigneeId: "ada", conversation: "ops", origin: { kind: requester === "host" ? "internal" : "user" }, workRoot })!;
   const holding = record("Host work: w1", "host", root("w1", "waiting", "interrupted"));
+  board.create({ title: "Probe hold", requester: "ada", assigneeId: "ada", conversation: "ops", temporary: true, origin: { kind: "internal" }, workRoot: root("w9", "waiting", "interrupted") });
   record("Host work: w2", "host", root("w2", "waiting", "focus")); record("Host work: w3", "host", root("w3", "answered")); record("Asked by a person", "chris", root("w5", "waiting", "interrupted"));
   board.update(record("Host work: w4", "host", root("w4", "waiting", "interrupted")).id, { snoozeUntil: "2099-01-01T00:00:00.000Z" }, "host");
   const waits = attentionFor({ principalId: "", identities: [], all: true, tasks: board.list(), questions: [], nameOf: id => (id === "ada" ? "Ada" : id), agentIds: new Set(["ada"]), personIds: new Set(["chris"]) }).mine.filter(item => item.holds !== undefined);

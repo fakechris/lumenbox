@@ -3,6 +3,7 @@ import type { AgentRegistry } from "../agents/registry.ts";
 import type { Task } from "./tasks.ts";
 export interface TaskOrigin { kind: "user" | "internal"; workId?: string; parentId?: string; /** Made in a turn somebody asked for (INV-1844): set by the host, so a later wake for it keeps that standing. */ asked?: true }
 export function taskAudience(task: Task, agentIds: ReadonlySet<string>, people?: ReadonlySet<string>): "user" | "subtask" | "internal" {
+  if (task.temporary) return "internal";
   if (task.origin?.parentId) return "subtask";
   if (task.origin) return task.origin.kind;
   // Old records have no provenance. Known agent requesters are not human requests;
