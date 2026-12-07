@@ -119,6 +119,20 @@ export function plainAddress(ip: string): string {
   return new URL(`http://[${plain}]/`).hostname.slice(1, -1);
 }
 
+function isBenchmarkingIpv4(ip: string): boolean {
+  const [a, b] = ip.split(".").map(Number) as [number, number, number, number];
+  return a === 198 && (b === 18 || b === 19);
+}
+
+/** Whether an IP literal (IPv4 or any IPv6 form carrying IPv4) falls in 198.18.0.0/15 (RFC 2544 benchmarking). */
+export function isBenchmarkingAddress(ip: string): boolean {
+  const plain = bare(ip);
+  const family = isIP(plain);
+  if (family === 4) return isBenchmarkingIpv4(plain);
+  if (family !== 6) return false;
+  return carriedIpv4(ipv6Bytes(plain)).some(isBenchmarkingIpv4);
+}
+
 export function classifyAddress(ip: string): AddressClass {
   return classify(ip).kind;
 }
