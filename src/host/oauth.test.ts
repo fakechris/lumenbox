@@ -99,6 +99,90 @@ test("client credentials mint a tenant token now and re-mint it when it lapses",
   }
 });
 
+/**
+ * A provider that rotates refresh tokens: each one is accepted once, and the reply to it
+ * waits until the test lets it go, so several callers can be out at the same time.
+ */
+function rotatingProvider() {
+  const root = tempDir("agentbox-oauth-");
+  const vault = new Vault(join(root, "vault.json"), join(root, "audit.jsonl"));
+  const clock = { now: 1_800_000_000_000 };
+  const spent = new Set<string>();
+  const refreshes: string[] = [];
+  const provider = { down: false };
+  const waiting: (() => void)[] = [];
+  let mint = 0;
+  const fetchFn: FetchLike = async (_url, init) => {
+    const form = new URLSearchParams(init.body ?? "");
+    if (form.get("grant_type") === "refresh_token") {
+      const token = form.get("refresh_token") ?? "";
+      refreshes.push(token);
+      const down = provider.down;
+      const reused = spent.has(token);
+      if (!down) spent.add(token);
+      await new Promise<void>(resolve => {
+        waiting.push(resolve);
+      });
+      if (down) return { status: 503, text: async () => "" };
+      if (reused) return { status: 400, text: async () => JSON.stringify({ error: "invalid_grant" }) };
+    }
+    mint += 1;
+    return { status: 200, text: async () => JSON.stringify({ access_token: `gh-${mint}`, refresh_token: `r-${mint}`, expires_in: 3600 }) };
+  };
+  const gate = new OAuthGate(vault, fetchFn, () => clock.now);
+  const connect = async () => {
+    const { state } = gate.begin({ provider: "github", clientId: "cid", clientSecret: "csecret", redirectUri: "http://localhost:7777/oauth/callback", grants: [{ holder: "*" }] });
+    await gate.complete(state, "good");
+  };
+  /** Lets every request now waiting at the provider have its reply. */
+  const settle = async () => {
+    await new Promise<void>(resolve => setImmediate(resolve));
+    for (const release of waiting.splice(0)) release();
+  };
+  return { root, vault, gate, clock, refreshes, provider, connect, settle };
+}
+
+test("callers that find the token lapsed together share one refresh (INV-2837)", async () => {
+  const { root, vault, gate, clock, refreshes, connect, settle } = rotatingProvider();
+  try {
+    await connect();
+    clock.now += 3600_000;
+    const callers = Promise.all([
+      gate.bearerFor("oauth:github", { agentId: "a1" }),
+      gate.bearerFor("oauth:github", { agentId: "a2" }),
+      gate.bearerFor("oauth:github", { agentId: "a3" }),
+    ]);
+    await settle();
+    assert.deepEqual(await callers, ["gh-2", "gh-2", "gh-2"], "every caller gets the new token");
+    assert.deepEqual(refreshes, ["r-1"], "the refresh token is spent once");
+    assert.equal(vault.oauthOf("oauth:github")?.refreshToken, "r-2");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("a refresh that failed is not remembered: the next call tries again (INV-2837)", async () => {
+  const { root, vault, gate, clock, refreshes, provider, connect, settle } = rotatingProvider();
+  try {
+    await connect();
+    clock.now += 3600_000;
+    provider.down = true;
+    const callers = Promise.all([gate.bearerFor("oauth:github", { agentId: "a1" }), gate.bearerFor("oauth:github", { agentId: "a2" })]);
+    await settle();
+    assert.deepEqual(await callers, [undefined, undefined]);
+    assert.deepEqual(refreshes, ["r-1"], "the callers shared the one attempt");
+
+    provider.down = false;
+    const later = gate.bearerFor("oauth:github", { agentId: "a1" });
+    await settle();
+    assert.equal(await later, "gh-2");
+    assert.deepEqual(refreshes, ["r-1", "r-1"], "the kept refresh token is tried again");
+    assert.equal(vault.oauthOf("oauth:github")?.refreshToken, "r-2");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("scrubbing removes every copy of a token and nothing else", () => {
   assert.equal(scrubToken('{"auth":"Bearer gh-1","again":"gh-1"}', "gh-1"), '{"auth":"Bearer <redacted>","again":"<redacted>"}');
   assert.equal(scrubToken("plain", ""), "plain");
