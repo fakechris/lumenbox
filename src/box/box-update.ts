@@ -119,6 +119,12 @@ export async function applyUpdate(deps: UpdateDeps, options: UpdateOptions = {})
   } catch (error) {
     const why = error instanceof Error ? error.message : String(error);
     if (error instanceof RecreateRefusedError) return { outcome: "failed", detail: `${why} The existing box was left untouched.` };
+    // Nothing to go back to when it never left: the pull that failed comes before the old
+    // container is removed (INV-2801), so a recreate error usually leaves the working box in place.
+    const after = await deps.state().catch(() => undefined);
+    if (after !== undefined && before.runningId !== undefined && after.runningId === before.runningId) {
+      return { outcome: "failed", detail: `${why} The existing box was left untouched.` };
+    }
     return goBack(deps, before, `the new box could not be created: ${why}`);
   }
   say("checking the box that came back");

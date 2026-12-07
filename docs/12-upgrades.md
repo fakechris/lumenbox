@@ -164,7 +164,9 @@ rather than waiting forever.
 3. **Decide** — the table above.
 4. **Announce** to whoever is connected, with a way to postpone.
 5. **Back up** the volumes. This is the last reversible moment.
-6. **Recreate** against a version tag, not `:latest`.
+6. **Recreate** against a version tag, not `:latest`. The image is fetched *before* the old
+   container is removed, so a pull that fails or stalls leaves the box serving on the version
+   it had (INV-2801).
 7. **Verify** — health, then one real action. A snapshot of a known page is the right one:
    it exercises the display, the browser and the debugging port together, where a health
    check exercises only boxd.

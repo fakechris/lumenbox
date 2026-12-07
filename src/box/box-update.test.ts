@@ -7,15 +7,16 @@ import { RecreateRefusedError } from "./docker.ts";
 
 const OLD: ImageState = { runningRef: "fakechris/lumenbox:0.3.9", runningId: "sha256:old0000000000000", expectedRef: "fakechris/lumenbox:0.3.10", expectedId: "sha256:new", available: true, needsPull: false };
 
-function fake(overrides: Partial<{ state: ImageState; busy: string[][]; verify: (string | Error | undefined)[]; recreateFails: number; recreateError: Error }> = {}) {
+function fake(overrides: Partial<{ state: ImageState | ImageState[]; busy: string[][]; verify: (string | Error | undefined)[]; recreateFails: number; recreateError: Error }> = {}) {
   const recreated: (string | undefined)[] = [];
   const said: string[] = [];
   let backedUp = false;
   const busy = overrides.busy ?? [[]];
   const verify = overrides.verify ?? [undefined];
+  const states = [...(Array.isArray(overrides.state) ? overrides.state : [overrides.state ?? OLD])];
   let failures = overrides.recreateFails ?? 0;
   const deps: UpdateDeps = {
-    state: async () => overrides.state ?? OLD,
+    state: async () => states.length > 1 ? states.shift()! : states[0]!,
     busy: async () => busy.length > 1 ? busy.shift()! : busy[0]!,
     recreate: async image => { recreated.push(image); if (failures-- > 0) throw overrides.recreateError ?? new Error("pull failed"); return { containerName: "agentbox-box", state: "running" } as never; },
     verify: async () => { const v = verify.length > 1 ? verify.shift() : verify[0]; if (v instanceof Error) throw v; return v; },
@@ -69,7 +70,11 @@ test("a box that comes back broken goes back to the image it had, by id; when th
   assert.equal((await applyUpdate(worse.deps)).outcome, "failed");
   const pullFails = fake({ recreateFails: 1 });
   const afterPull = await applyUpdate(pullFails.deps);
-  assert.deepEqual([afterPull.outcome, pullFails.recreated], ["rolled_back", [undefined, "sha256:old0000000000000"]], "a failed recreate also goes back");
+  assert.deepEqual([afterPull.outcome, pullFails.recreated], ["failed", [undefined]], "an image that never arrived leaves the running box alone: nothing to go back to (INV-2801)");
+  assert.match(afterPull.detail, /left untouched/);
+  const lost = fake({ recreateFails: 1, state: [OLD, { ...OLD, runningRef: undefined, runningId: undefined, available: false, needsPull: true }] });
+  const afterLoss = await applyUpdate(lost.deps);
+  assert.deepEqual([afterLoss.outcome, lost.recreated], ["rolled_back", [undefined, "sha256:old0000000000000"]], "a recreate that took the container down still goes back");
   const platformMessage = "Cannot start image image:1: its platform is linux/arm64, but the Docker server platform is linux/amd64.";
   const refused = fake({ recreateFails: 1, recreateError: new RecreateRefusedError(platformMessage) });
   const afterRefusal = await applyUpdate(refused.deps);
