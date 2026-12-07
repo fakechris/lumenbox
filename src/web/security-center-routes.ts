@@ -257,6 +257,8 @@ export async function securityCenterRoute(deps: SecurityCenterDeps, ctx: Securit
       apiKeys: items.filter(item => item.kind === "api"),
       scope: admin ? "admin" : "personal",
       personalBoxId: ctx.personalBoxId ?? "",
+      // The signed-out operator of an organisation has no personal scope; the page defaults to the organisation's (INV-2808).
+      personalScope: !(ctx.isOrganisation && !ctx.principalId),
     });
     return true;
   }

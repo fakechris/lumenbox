@@ -13,9 +13,11 @@
  *   - It runs once, at start, never from a page read. What it moved — secret ids and holders, never a
  *     value — is one line in `vault-migrations.jsonl` beside the vault, and that line is also what says
  *     it ran: a second start reads it and does nothing, so a later own-box grant stays as it was saved.
+ *   - It neither moves nor records anything when the vault file could not be read, and it moves nothing
+ *     when the record cannot be read or written: that is an error for the start to log, not "not run".
  */
 
-import { chmodSync, mkdirSync, readFileSync } from "node:fs";
+import { chmodSync, closeSync, mkdirSync, openSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { appendLineDurably } from "./jsonl.ts";
 import { vaultPath, type Vault } from "./vault.ts";
@@ -61,8 +63,10 @@ function ledgerHas(path: string, name: string): boolean {
   let text: string;
   try {
     text = readFileSync(path, "utf8");
-  } catch {
-    return false;
+  } catch (error) {
+    // No record is "not run"; a record that cannot be read (EACCES, EISDIR, …) is not, and is said so.
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
+    throw error;
   }
   return text.split("\n").some(line => {
     try {
@@ -78,6 +82,14 @@ export function migratePersonalBoxGrants(vault: Vault, input: PersonalBoxGrantsI
   if (!input.personal || input.installationBoxId === "") return { ran: false, moved: [] };
   const ledger = input.ledger ?? vaultMigrationsPath();
   if (ledgerHas(ledger, PERSONAL_BOX_GRANTS)) return { ran: false, moved: [] };
+  if (vault.loadFailed()) {
+    // What is held is not what is stored: nothing is moved and nothing recorded, so the next start that reads the vault runs it.
+    input.log?.(`vault: the vault file could not be read; ${PERSONAL_BOX_GRANTS} not run and not recorded`);
+    return { ran: false, moved: [] };
+  }
+  // The record must be writable before any grant changes: a move nobody can record would run again on every start.
+  mkdirSync(dirname(ledger), { recursive: true });
+  closeSync(openSync(ledger, "a", 0o600));
   const own = `box:${input.installationBoxId}`;
   const keep = new Set(input.connectorSecretIds);
   const moved: GrantMove[] = [];
@@ -87,7 +99,6 @@ export function migratePersonalBoxGrants(vault: Vault, input: PersonalBoxGrantsI
     moved.push({ secretId: secret.id, from: own, to: "*" });
   }
   // Written after the grants: a crash between the two runs it again, and a grant already at `*` is not moved twice.
-  mkdirSync(dirname(ledger), { recursive: true });
   const at = (input.now ?? new Date()).toISOString();
   appendLineDurably(ledger, JSON.stringify({ migration: PERSONAL_BOX_GRANTS, at, installationBoxId: input.installationBoxId, moved }));
   chmodSync(ledger, 0o600);

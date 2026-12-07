@@ -103,7 +103,7 @@ function vaultAddForm(admin) {
     scopeSel = selectOf([
       ["personal", t("ui.next.vault.scopePersonal")],
       ["organisation", t("ui.next.vault.scopeOrg")],
-    ], "personal");
+    ], vaultUi.data && vaultUi.data.personalScope === false ? "organisation" : "personal");
     form.appendChild(labelled(t("ui.next.vault.scopeLabel"), scopeSel));
   }
 

@@ -185,6 +185,7 @@ export function grantCovers(
 
 export class Vault {
   private secrets: Secret[] = [];
+  private unreadable = false;
   private retired: RetiredValue[] = [];
   private readonly listeners: (() => void)[] = [];
 
@@ -203,6 +204,7 @@ export class Vault {
   reload(): void {
     this.secrets = [];
     this.retired = [];
+    this.unreadable = false;
     if (!existsSync(this.path)) return;
     try {
       const parsed = JSON.parse(readFileSync(this.path, "utf8")) as VaultFile;
@@ -232,7 +234,13 @@ export class Vault {
     } catch {
       // A broken file is an empty vault, not a broken server: every resolve then
       // refuses, which is the safe direction for a credential store.
+      this.unreadable = true;
     }
+  }
+
+  /** Whether the last read found a vault file it could not read: what is held is then not what is stored, and no migration may count itself done (INV-2808). */
+  loadFailed(): boolean {
+    return this.unreadable;
   }
 
   /**

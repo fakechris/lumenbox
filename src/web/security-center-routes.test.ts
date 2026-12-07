@@ -282,16 +282,18 @@ test("INV-2808: on an organisation the signed-out operator's page read and start
     vault, neededBy: () => ({}), prefs: new PermissionsPrefsStore(dir), connectors: () => [], browserSites: () => [], browserSessions: () => [],
     revokeBrowserSession: async () => true, standingGrants: () => [], revokeStanding: () => false, routines: () => [],
   };
+  let lastReply: any = null;
   const operator = async (route: string, body: Record<string, unknown> = {}) => {
-    let status = 0;
+    let status = 0, reply: any = null;
     await securityCenterRoute(deps, {
       route, role: "admin", isOrganisation: true, visibleBoxIds: ["team-x", "box-alice"], ownAgentIds: [], seesAgent: () => true,
-      body: async () => body, send: s => { status = s; }, refusedAdmin: () => false, adminActRefused: () => false, log: () => {},
+      body: async () => body, send: (s, b) => { status = s; reply = b; }, refusedAdmin: () => false, adminActRefused: () => false, log: () => {},
     });
-    return status;
+    lastReply = reply; return status;
   };
 
   assert.equal(await operator("GET /api/secure-store"), 200);
+  assert.equal(lastReply.personalScope, false, "the page defaults this caller to the organisation scope");
   // What start does on an organisation: nothing, and no record that it ran.
   const ledger = join(dir, "vault-migrations.jsonl");
   assert.deepEqual(migratePersonalBoxGrants(vault, { personal: false, installationBoxId: "box-main", connectorSecretIds: [], ledger }), { ran: false, moved: [] });

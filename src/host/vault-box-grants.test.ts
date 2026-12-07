@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
@@ -39,4 +39,42 @@ test("a personal installation moves its own box's grants to everyone once at sta
   assert.deepEqual(migratePersonalBoxGrants(vault, { personal: true, installationBoxId: "box-local", connectorSecretIds: connectors, ledger }), { ran: false, moved: [] });
   assert.deepEqual(grantsOf(vault, "LATER_KEY"), [{ holder: "box:box-local" }]);
   assert.equal(readFileSync(ledger, "utf8").trim().split("\n").length, 1);
+});
+
+test("an unreadable vault is neither migrated nor recorded as migrated (INV-2808)", () => {
+  const dir = tempDir("inv2808-broken-");
+  const path = join(dir, "vault.json"), ledger = join(dir, "vault-migrations.jsonl");
+  writeFileSync(path, "{ torn", { mode: 0o600 });
+  const vault = new Vault(path, join(dir, "vault-audit.jsonl"));
+  assert.equal(vault.loadFailed(), true);
+  assert.deepEqual(migratePersonalBoxGrants(vault, { personal: true, installationBoxId: "box-local", connectorSecretIds: [], ledger }), { ran: false, moved: [] });
+  assert.equal(existsSync(ledger), false, "no record, so the start that reads the vault runs it");
+  assert.equal(readFileSync(path, "utf8"), "{ torn", "the file is left as it was");
+
+  writeFileSync(path, JSON.stringify({ secrets: [{ id: "K", value: "v", grants: [{ holder: "box:box-local" }] }] }));
+  vault.reload();
+  assert.equal(vault.loadFailed(), false);
+  assert.equal(migratePersonalBoxGrants(vault, { personal: true, installationBoxId: "box-local", connectorSecretIds: [], ledger }).moved.length, 1);
+});
+
+test("a record that cannot be read or written moves no grant and is an error, not \"not run\" (INV-2808)", () => {
+  const dir = tempDir("inv2808-ledger-");
+  const vault = new Vault(join(dir, "vault.json"), join(dir, "vault-audit.jsonl"));
+  vault.setSecret({ id: "K", value: "v", grants: [{ holder: "box:box-local" }] });
+  const run = (ledger: string) => migratePersonalBoxGrants(vault, { personal: true, installationBoxId: "box-local", connectorSecretIds: [], ledger });
+
+  const directory = join(dir, "is-a-directory");
+  mkdirSync(directory);
+  assert.throws(() => run(directory), /EISDIR/);
+  assert.deepEqual(grantsOf(vault, "K"), [{ holder: "box:box-local" }]);
+
+  if (process.getuid?.() !== 0) { // root reads and writes past file modes
+    const unreadable = join(dir, "unreadable.jsonl");
+    writeFileSync(unreadable, "", { mode: 0o000 });
+    assert.throws(() => run(unreadable), /EACCES/);
+    const readOnly = join(dir, "read-only.jsonl");
+    writeFileSync(readOnly, "", { mode: 0o400 });
+    assert.throws(() => run(readOnly), /EACCES/);
+    assert.deepEqual(grantsOf(vault, "K"), [{ holder: "box:box-local" }], "nothing moved without a record");
+  }
 });
