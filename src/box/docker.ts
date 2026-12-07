@@ -732,7 +732,11 @@ export class BoxManager {
     let state = await this.state();
 
     if (options.recreate && state !== "missing") {
-      const problem = await this.imageExists() ? await inspectImagePlatformProblem(docker, this.config.image) : undefined;
+      // The new image has to be on this machine before the old container goes: a pull that fails
+      // or stalls would otherwise take the box down with it, and only its own rollback — a second
+      // recreate — could bring it back (INV-2801). The pull is the slow part; the box serves meanwhile.
+      await ensureLocalImage(this.config.image, { exists: () => this.imageExists(), pull: () => this.pull(onOutput) }, onOutput);
+      const problem = await inspectImagePlatformProblem(docker, this.config.image);
       if (problem) throw new RecreateRefusedError(problem);
       onOutput?.(`removing existing container ${this.config.containerName}`);
       await this.down({ remove: true });

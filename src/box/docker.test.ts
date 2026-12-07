@@ -44,6 +44,8 @@ test("box up checks the local image before creating any container", async () => 
   const log = join(home, "calls");
   const imageAnswer = join(home, "platform");
   const serverAnswer = join(home, "server");
+  const absent = join(home, "absent");
+  const pullFails = join(home, "pull-fails");
   writeFileSync(join(home, "docker"), `#!${process.execPath}
 const fs = require('node:fs');
 const args = process.argv.slice(2);
@@ -58,6 +60,13 @@ if (args[0] === 'version') {
   const answer = fs.readFileSync(${JSON.stringify(imageAnswer)}, 'utf8');
   if (answer === 'fail') process.exit(1);
   console.log(answer);
+} else if (args[0] === 'image' && args.length === 3) {
+  if (fs.existsSync(${JSON.stringify(absent)})) { console.error('No such image: ' + args[2]); process.exit(1); }
+  console.log('sha256:present');
+} else if (args[0] === 'pull') {
+  if (fs.existsSync(${JSON.stringify(pullFails)})) { console.error('unauthorized: authentication required'); process.exit(1); }
+  fs.rmSync(${JSON.stringify(absent)}, { force: true });
+  console.log('pulled ' + args[1]);
 } else if (args[0] === 'inspect') { console.error('No such object'); process.exit(1); }
 else if (args[0] === 'run') { console.error('reached run'); process.exit(1); }
 else if (args[0] === 'buildx' && args[1] === 'inspect') console.log('Driver: docker-container');
@@ -94,6 +103,26 @@ else if (args[0] === 'buildx' && args[1] === 'build') { console.error('reached p
     assert.equal(removed, false);
     const recreateCalls = readFileSync(log, "utf8").trim().split("\n").map(line => JSON.parse(line) as string[]);
     assert.ok(!recreateCalls.some(args => args[0] === "run" || args[0] === "create"));
+
+    // An image that never arrives must leave the old container serving, not take the box down first (INV-2801).
+    writeFileSync(log, "");
+    writeFileSync(absent, "");
+    writeFileSync(pullFails, "");
+    writeFileSync(imageAnswer, "linux/arm64");
+    writeFileSync(serverAnswer, "linux/arm64");
+    let stateCalls = 0;
+    manager.state = async () => (stateCalls++ === 0 ? "running" : "missing");
+    await assert.rejects(manager.up({ recreate: true }), /Could not pull image:1/);
+    assert.equal(removed, false, "the old container was not removed for an image that never arrived");
+    assert.ok(readFileSync(log, "utf8").includes('["pull","image:1"]'), "the pull was attempted before any removal");
+
+    writeFileSync(log, "");
+    writeFileSync(absent, "");
+    rmSync(pullFails, { force: true });
+    stateCalls = 0;
+    removed = false;
+    await assert.rejects(manager.up({ recreate: true }), /reached run/);
+    assert.equal(removed, true, "with the image on disk, the box is recreated");
     writeFileSync(log, "");
     const output: string[] = [];
     await assert.rejects(manager.push(line => output.push(line)), /failed/);
