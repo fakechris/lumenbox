@@ -84,6 +84,43 @@ test("a plain request that needs 245 tool calls finishes without /goal and witho
   }
 });
 
+test("a continuation whose turn cannot open is tried again by itself, and the request still finishes (INV-2836)", { timeout: 20_000 }, async () => {
+  const dir = tempDir("long-request-opening-");
+  const tasks = new TaskStore(join(dir, "tasks.jsonl"));
+  const told: string[] = [];
+  let writes = 0, refused = 0;
+  const result = await runEpisode({
+    team: [{ name: "Nova", tools: ["write_file"] }], says: [], tasks, goalLoop: loop(told), maxRounds: 400,
+    // The first continuation is let in and then fails before its turn proper begins, as when the box cannot be reached for its skills.
+    turnOpening: async (_agentId, inbound) => {
+      if (inbound.some(message => message.goal !== undefined) && refused < 1) { refused++; throw new Error("box unreachable"); }
+    },
+    script: ({ offered }) => {
+      if (!offered.includes("write_file")) return { say: "**Threads**\n- finish all 90 artifacts\n**State**\n- continue with the remaining artifacts" };
+      if (writes >= 90) return { say: "All 90 artifacts are written." };
+      writes++;
+      return { call: "write_file", input: { path: `/home/box/work/part-${writes}.txt`, content: `artifact ${writes}` } };
+    },
+    drive: async ({ bus, frontId, files }) => {
+      bus.sendFromUser(frontId, "Write all 90 artifacts, one file each.");
+      await bus.wake(frontId);
+      const task = () => tasks.list().find(row => row.title.startsWith("Write all 90"));
+      await settled(() => task()?.status === "done" || task()?.pursuit?.status === "paused", 15_000);
+      assert.equal(refused, 1, "one continuation failed to open");
+      assert.equal(task()!.status, "done", `the next one ran without anybody restarting anything: ${JSON.stringify(task()!.history.map(row => row.note))}`);
+      assert.equal(parts(files), 90);
+      assert.ok(task()!.history.some(row => /continuation turn failed; retry 1 of/.test(row.note ?? "")), "and the failure is on the card as a failed continuation");
+      assert.equal(told.length, 0);
+    },
+  });
+  try {
+    assert.ok(result.score.said.map(row => row.text).some(text => text.includes("All 90 artifacts are written.")));
+  } finally {
+    result.cleanup();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("a request that stops making progress is not continued for ever, and its ceiling is the configured one", { timeout: 20_000 }, async () => {
   const dir = tempDir("long-request-ceiling-");
   const tasks = new TaskStore(join(dir, "tasks.jsonl"));

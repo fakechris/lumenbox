@@ -39,7 +39,7 @@ import { AcpDelegates } from "./acp-delegate.ts";
 import type { HistoryEntry } from "./compaction.ts";
 import { ConversationRollover } from "./conversation-rollover.ts";
 import type { GoalGate } from "./goal-gate.ts";
-import type { GoalLoop, GoalTurnReport } from "./goal-loop.ts";
+import { runGoalTurn, type GoalLoop } from "./goal-loop.ts";
 import type { JobWatch } from "./job-watch.ts";
 import type { McpManager } from "./mcp.ts";
 import { memoryRef } from "./memory.ts";
@@ -545,8 +545,7 @@ export async function runEpisode(options: EpisodeOptions): Promise<EpisodeResult
   let jobWatch: JobWatch | undefined;
   const focus=options.workAttention ?? new WorkAttention(undefined,(id,conversation)=>registry.contextStore(id,conversation).current().epoch,options.tasks?.workRoots);
   if(options.tasks){if(options.evalMode)options.tasks.evalMode=true;focus.attach(options.tasks.workRoots);}
-  const bus: AgentBus = new AgentBus(registry, async (record, inbound, signal, conversation) => {
-    if (goalLoop !== undefined && !goalLoop.turnStarting(record.id, conversation, inbound)) return;
+  const bus: AgentBus = new AgentBus(registry, (record, inbound, signal, conversation) => runGoalTurn(goalLoop, goalGate, record.id, conversation, inbound, async onGoalTurn => {
     await options.turnOpening?.(record.id, inbound);
     if (goalLoop === undefined && goalGate?.verifierMayRun(inbound) === false) return;
     for (const inboundMessage of inbound) {
@@ -610,14 +609,11 @@ export async function runEpisode(options: EpisodeOptions): Promise<EpisodeResult
         observations.push({ at: clock++, agent: input.agentName, kind: "call", name: "ShowUI:delivered", input: { surface: input.surface, messages: compiled.send.length } });
         return { where: "in the app" };
       },
-      onGoalTurn: (report: GoalTurnReport) => {
-        if (report.marker.verify !== undefined) void goalGate?.verifierEnded(report);
-        else void goalLoop?.turnEnded(report);
-      },
+      onGoalTurn,
       continueAcrossBudget: (slice: BudgetSlice) => options.tasks !== undefined && goalLoop !== undefined && continueAcrossBudget(options.tasks, slice, longRequestLimits(options.longWork)),
       ...(goalGate !== undefined ? { goalGate } : {}),
     } as never).catch(error => { if (!(error instanceof TurnAborted)) throw error; }); // an outcome, as the orchestrator has it
-  }, event => {
+  }), event => {
     options.onBusEvent?.(event);
     if (event.type === "turn_finished") goalLoop?.onTurnFinished(event.agentId);
   }, undefined, false, (agentId, message) => admitProgressMessage(options.tasks, agentId, message), focus, options.tasks?.workRoots.admission(focus));

@@ -195,6 +195,60 @@ test("tool set shrinks to messaging-only without a box", () => {
   }
 });
 
+// INV-2836: between being let in and its first round a turn can still fail, and none of that is inside the block
+// whose ending reports a goal turn. The loop must hear of the end anyway, or it counts the turn as running for good.
+test("a continuation turn that fails while it opens — a task binding gone stale, a rollover that cannot open — still ends for the goal loop", async () => {
+  const { registry, cleanup } = fixture();
+  const home = tempDir("agentbox-goal-opening-");
+  try {
+    const { TaskStore } = await import("./tasks.ts");
+    const { newPursuit } = await import("./goal-mode.ts");
+    const { GoalLoop, runGoalTurn, RETRY_BACKOFF_MS } = await import("./goal-loop.ts");
+    const ada = registry.create({ name: "Ada" });
+    const bob = registry.create({ name: "Bob" });
+    const bus = new AgentBus(registry, async () => {});
+    const turns = new TurnLedger(join(home, "turns.jsonl"), () => {});
+    const tasks = new TaskStore(join(home, "tasks.jsonl"));
+    const task = tasks.create({ title: "quarterly", requester: "principal-user", assigneeId: ada.id, conversation: "main", pursuit: newPursuit({ objective: "quarterly report", workId: "w-1", chatKey: "app" }) })!;
+    const arranged: { fn: () => void; ms: number }[] = [];
+    const sent: GoalMarker[] = [];
+    const loop = new GoalLoop({
+      tasks, agentName: () => "Ada", busy: () => [], wakeGate: () => ({ allowed: true }), durableState: () => undefined, notify: async () => {}, log: () => {},
+      bus: { isActive: () => false, queuedCount: () => 0, sendFromUser: (_agentId, _text, options) => { sent.push(options.goal!); return 1; }, wake: async () => {} },
+      schedule: (fn, ms) => { arranged.push({ fn, ms }); return { cancel: () => {} }; },
+    });
+    const { client } = stubClient([message([textBlock("never asked")])], { params: [] });
+    const reports: GoalTurnReport[] = [];
+    /** The next continuation, opened the way the orchestrator opens it; `opening` is what happens while it does. */
+    const open = (opening: { before?: () => void; rollover?: () => Promise<boolean> }) => {
+      arranged.splice(0).at(-1)!.fn();
+      const goal = sent.at(-1)!;
+      const inbound = [{ id: `g-${goal.seq}`, fromId: "user", fromName: "user", text: "<host_notification source=\"goal\">continue</host_notification>", priority: false, receivedAt: "", synthetic: true, goal }];
+      return runGoalTurn({ turnStarting: (...args) => loop.turnStarting(...args), turnEnded: async report => { reports.push(report); await loop.turnEnded(report); } }, undefined, ada.id, "main", inbound, async onGoalTurn => {
+        opening.before?.();
+        await runTurn(ada, inbound, new AbortController().signal, {
+          client, registry, bus, box: undefined, resolution: undefined, turns, tasks, onGoalTurn,
+          ...(opening.rollover !== undefined ? { rollover: { open: opening.rollover } as unknown as NonNullable<Parameters<typeof runTurn>[3]["rollover"]> } : {}),
+        });
+      });
+    };
+
+    loop.rearm();
+    // The store that decides whether the conversation rolls over cannot be read.
+    await assert.rejects(open({ rollover: async () => { throw new Error("rollover state unreadable"); } }), /rollover state unreadable/);
+    assert.deepEqual(reports.map(report => [report.marker.seq, report.how]), [[1, "failed"]], "reported once");
+    assert.equal(tasks.get(task.id)!.pursuit!.spent.errorStreak, 1, "a failed continuation, under the retry rule");
+    assert.deepEqual(arranged.map(timer => timer.ms), [RETRY_BACKOFF_MS], "with a retry arranged: the loop no longer counts the dead turn as running");
+
+    // The card moved to somebody else while the turn was opening: the turn refuses to run under a binding that no longer holds.
+    await assert.rejects(open({ before: () => { tasks.update(task.id, { assigneeId: bob.id }, "principal-user"); } }), /admitted task binding is no longer valid/);
+    assert.deepEqual(reports.map(report => [report.marker.seq, report.how]), [[1, "failed"], [2, "failed"]], "that end is reported too, once");
+  } finally {
+    cleanup();
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
 // INV-767: MiniMax's automatic cache has no breakpoints and treats tools + system + the first
 // message as one unit, so a volatile tier inside the system prompt missed the whole prefix on
 // every turn (33 of 41 first rounds read exactly 128 tokens). Without breakpoints the volatile

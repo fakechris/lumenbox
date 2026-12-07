@@ -39,7 +39,7 @@ import { replyAfter, replyForMessage, silenceAfter, silenceForMessage } from "./
 import { contextTaskBlockers, isContextCommand } from "./context-recovery.ts";
 import { ConversationRollover } from "./conversation-rollover.ts";
 import { isGoalCommand } from "./goal-mode.ts";
-import { GoalLoop } from "./goal-loop.ts";
+import { GoalLoop, runGoalTurn, type GoalTurnReport } from "./goal-loop.ts";
 import { GoalGate } from "./goal-gate.ts";
 import { isRecoveryCommand } from "./task-recovery.ts";
 import { isRetryCommand } from "./retry-recovery.ts";
@@ -1828,7 +1828,7 @@ export class Orchestrator {
     return this.executionCaller.run({
       agentId: agent.id,
       ...(principalId !== undefined ? { caller: { userId: principalId } } : {}),
-    }, () => this.executeContextTurn(agent, inbound, signal, conversation, acknowledge));
+    }, () => runGoalTurn(this.goalLoop, this.goalGate, agent.id, conversation, inbound, onGoalTurn => this.executeContextTurn(agent, inbound, signal, conversation, acknowledge, onGoalTurn)));
   }
 
   private async executeContextTurn(
@@ -1836,12 +1836,10 @@ export class Orchestrator {
     inbound: readonly InboundMessage[],
     signal: AbortSignal,
     conversation: string,
-    acknowledge?: () => void
+    acknowledge: (() => void) | undefined,
+    onGoalTurn: (report: GoalTurnReport) => void
   ): Promise<void> {
     const resumeOf = inbound[0]?.resumeOf;
-    // A continuation that a person's message overtook, or whose goal stopped meanwhile, is
-    // not run (INV-770): the loop reconsiders when the person's turn ends.
-    if (this.goalLoop !== undefined && !this.goalLoop.turnStarting(agent.id, conversation, inbound)) return;
 
     // Reserve identity without starting X/VNC. The first actual GUI operation starts it. A routine's run may have borrowed one (INV-2684).
     const { displayIndex, lent } = turnDesktop(this.display, agent.id, conversation, desktopIndexOn(this.registry.boxOf(agent.id), () => this.registry.displayIndexFor(agent.id)));
@@ -1952,10 +1950,7 @@ export class Orchestrator {
       // Watched on the way past rather than subscribed to elsewhere: a turn that gave up
       // in a loop is the fourth pitfall source, and this is the one place that has the
       // report, the agent and what it was asked to do all in hand.
-      onGoalTurn: report => {
-        if (report.marker.verify !== undefined) void this.goalGate?.verifierEnded(report);
-        else void this.goalLoop?.turnEnded(report);
-      },
+      onGoalTurn,
       continueAcrossBudget: slice => this.tasks !== undefined && this.goalLoop !== undefined && continueAcrossBudget(this.tasks, slice, longRequestLimits(loadConfig().longWork, loadConfig().effort)),
       ...(this.goalGate !== undefined ? { goalGate: this.goalGate } : {}),
       onEvent: event => {
