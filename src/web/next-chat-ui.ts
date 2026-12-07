@@ -1,4 +1,5 @@
 import { CHAT_SYNC_JS } from "./next-chat-sync.ts";
+import { NEXT_CHAT_LIVE_JS } from "./next-chat-live-ui.ts";
 /**
  * The conversation with one agent — the page's main line (INV-1825).
  *
@@ -9,6 +10,7 @@ import { CHAT_SYNC_JS } from "./next-chat-sync.ts";
  */
 export const NEXT_CHAT_JS = `
 ${CHAT_SYNC_JS}
+${NEXT_CHAT_LIVE_JS}
 var chat = { sent: [], agentId: "", conversation: "main", conversations: [], forks: [], plan: null, box: "", entries: [], live: null,
   loading: "", loadedFor: "", request: 0, jump: false, liveSurfaces: {}, expired: {}, find: "", changing: "", tail: 0,
   pendingSendNow: new Map(),
@@ -587,15 +589,17 @@ function renderThread(view) {
   if (chat.live) {
     // Its words and its steps are shown as they come only for what the person asked; other work is one line saying it is busy.
     var own = ownTurn();
-    if (own && chat.live.text) thread.appendChild(bubble({ role: "assistant", text: chat.live.text, messageAt: chat.live.at }, true));
+    if (own && chat.live.text) {
+      var liveBubble = bubble({ role: "assistant", text: chat.live.text, messageAt: chat.live.at }, true);
+      if (liveBubble.dataset) liveBubble.dataset.liveBubble = "1";
+      thread.appendChild(liveBubble);
+    }
     unreadBubbles(thread, agent);
     // Stop is the composer's button (next-stop-ui.ts); this line says what it is doing, and once pressed, what it waits on.
-    var bar = el("div", "livebar"), name = agent ? agent.name : "";
+    var bar = el("div", "livebar");
+    if (bar.dataset) bar.dataset.liveBar = "1";
     bar.appendChild(el("span", "dot"));
-    if (chat.live.stopping) bar.appendChild(el("span", "", stoppingLine()));
-    else if (chat.live.interrupting) bar.appendChild(el("span", "live-text", chat.live.doing
-      ? t("ui.next.chat.interruptingStep", { name: name, step: chat.live.doing }) : t("ui.next.chat.interrupting")));
-    else bar.appendChild(el("span", "live-text", own ? chat.live.doing || t("ui.next.chat.working", { name: name }) : t("ui.next.chat.busyElsewhere", { name: name })));
+    bar.appendChild(el("span", "live-text", liveBarText(agent)));
     thread.appendChild(bar);
   } else unreadBubbles(thread, agent);
   if (agent && typeof inlineApprovalCards === "function") {
@@ -858,13 +862,22 @@ function applyChatEvent(event) {
   if (event.type === "turn_started") { chat.live = { text: "", doing: "" }; render(); if (chat.unread.length) loadThread(); } // a turn opened on what was queued
   else if (event.type === "steered") {
     var pending = chat.pendingSendNow.get(chatTarget());
-    if (chat.live && chat.live.interrupting && (!pending || !Array.isArray(event.messageIds) || event.messageIds.indexOf(pending.messageId) >= 0)) { chat.live.interrupting = false; chat.live.doing = ""; render(); }
+    if (chat.live && chat.live.interrupting && (!pending || !Array.isArray(event.messageIds) || event.messageIds.indexOf(pending.messageId) >= 0)) {
+      chat.live.interrupting = false; chat.live.doing = "";
+      if (!patchLiveInPlace()) render();
+    }
     loadThread();
   }
   else if (event.type === "step_interrupted" && chat.live) {
-    chat.live.interrupting = true; chat.live.text = ""; delete chat.live.at; render();
+    chat.live.interrupting = true; chat.live.text = ""; delete chat.live.at;
+    if (!patchLiveInPlace()) render();
   }
-  else if (event.type === "text" && typeof event.delta === "string") { chat.live = chat.live || { text: "", doing: "" }; if (!chat.live.at && typeof event.at === "string") chat.live.at = event.at; chat.live.text += event.delta; render(); }
+  else if (event.type === "text" && typeof event.delta === "string") {
+    chat.live = chat.live || { text: "", doing: "" };
+    if (!chat.live.at && typeof event.at === "string") chat.live.at = event.at;
+    chat.live.text += event.delta;
+    scheduleLivePatch();
+  }
   // What it said as it set to work stays said: the same line a chat receives while the tools run.
   else if (event.type === "interim" && typeof event.text === "string" && ownTurn()) {
     chat.entries = chat.entries.concat([{ kind: "text", role: "assistant", text: event.text, opening: true, messageAt: event.at }]); if (chat.live) { chat.live.text = ""; delete chat.live.at; } render();
@@ -874,16 +887,22 @@ function applyChatEvent(event) {
   else if (event.type === "tool_start") {
     chat.live = chat.live || { text: "", doing: "" };
     // What it said before the step stays where it was said (INV-2380): the record already holds it there, as it is drawn (INV-2495).
-    if (chat.live.text.trim() && ownTurn()) chat.entries = chat.entries.concat([{ kind: "text", role: "assistant", text: chat.live.text.trim(), aside: true, live: true, messageAt: chat.live.at }]);
-    chat.live.text = ""; delete chat.live.at; chat.live.doing = (event.phrase && (event.phrase["{{@locale}}"] || event.phrase.en)) || event.tool || ""; render();
+    var flushedAside = false;
+    if (chat.live.text.trim() && ownTurn()) {
+      chat.entries = chat.entries.concat([{ kind: "text", role: "assistant", text: chat.live.text.trim(), aside: true, live: true, messageAt: chat.live.at }]);
+      flushedAside = true;
+    }
+    chat.live.text = ""; delete chat.live.at; chat.live.doing = (event.phrase && (event.phrase["{{@locale}}"] || event.phrase.en)) || event.tool || "";
+    if (flushedAside || !patchLiveInPlace()) render();
   }
   else if (event.type === "retrying" && chat.live) {
     if (event.discardPartial) { chat.live.text = ""; delete chat.live.at; }
-    chat.live.doing = t("ui.next.chat.retrying", { n: event.attempt }); render();
+    chat.live.doing = t("ui.next.chat.retrying", { n: event.attempt });
+    if (!patchLiveInPlace()) render();
   }
-  else if (event.type === "compacted" && chat.live) { chat.live.doing = t("ui.next.chat.compacted"); render(); }
-  else if (event.type === "turn_budget_hit" && chat.live) { chat.live.doing = t("ui.next.chat.budget", { n: event.limit }); render(); }
-  else if (event.type === "turn_interrupted" && chat.live && chat.live.stopping) render(); // stopping: the line stays until it has ended
+  else if (event.type === "compacted" && chat.live) { chat.live.doing = t("ui.next.chat.compacted"); if (!patchLiveInPlace()) render(); }
+  else if (event.type === "turn_budget_hit" && chat.live) { chat.live.doing = t("ui.next.chat.budget", { n: event.limit }); if (!patchLiveInPlace()) render(); }
+  else if (event.type === "turn_interrupted" && chat.live && chat.live.stopping) { if (!patchLiveInPlace()) render(); } // stopping: the line stays until it has ended
   else if (event.type === "turn_finished" || event.type === "turn_failed" || event.type === "turn_interrupted") {
     // What it was saying stays where it is until the record holding it is read, which puts the record's copy in its place (INV-2767).
     if (chat.live && chat.live.text.trim() && ownTurn()) chat.entries = chat.entries.concat([{ kind: "text", role: "assistant", text: chat.live.text, messageAt: chat.live.at }]);
