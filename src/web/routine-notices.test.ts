@@ -7,6 +7,7 @@ import assert from "node:assert/strict";
 import type { OutboundPurpose } from "../host/outbound.ts";
 import { PUSHES_PER_DAY, PushBudget } from "../host/push-budget.ts";
 import type { NamedEnd } from "../host/routine-end.ts";
+import type { NamedFailure } from "../host/routine-retry.ts";
 import type { NamedStall } from "../host/routine-stall.ts";
 import { routineNotices, type RoutineNoticeDeps } from "./routine-notices.ts";
 
@@ -18,7 +19,7 @@ const stall = (more: Partial<NamedStall>): NamedStall => ({
 function wired(owner?: string) {
   const pushed: { chatKey: string; text: string; purpose: OutboundPurpose }[] = [], told: { to: string; text: string; why: { about: string; from?: string; exempt?: boolean } }[] = [], logged: string[] = [], shown: string[] = [];
   const pushBudget = new PushBudget();
-  const scheduler: Parameters<typeof routineNotices>[0] = { idleExplain: undefined, stallExplain: undefined, endExplain: undefined };
+  const scheduler: Parameters<typeof routineNotices>[0] = { idleExplain: undefined, stallExplain: undefined, endExplain: undefined, failExplain: undefined };
   const deps = {
     followUps: { compose: () => undefined, reserve: () => {}, release: () => {}, record: () => {} },
     pushBudget,
@@ -33,7 +34,8 @@ function wired(owner?: string) {
   routineNotices(scheduler, deps);
   const explain = async (which: NamedStall) => { scheduler.stallExplain!(which); await new Promise(resolve => setImmediate(resolve)); };
   const ended = async (which: NamedEnd) => { scheduler.endExplain!(which); await new Promise(resolve => setImmediate(resolve)); };
-  return { pushed, told, logged, shown, pushBudget, explain, ended };
+  const failed = async (which: NamedFailure) => { scheduler.failExplain!(which); await new Promise(resolve => setImmediate(resolve)); };
+  return { pushed, told, logged, shown, pushBudget, explain, ended, failed };
 }
 
 test("a stalled routine that reports to a chat tells that chat, in its language, as what needs a person: counted, never held for the digest (INV-2646)", async () => {
@@ -94,4 +96,27 @@ test("the stall of a routine that says its events are urgent is told to its agen
   const noChat = wired("chris");
   await noChat.explain(stall({ urgency: "urgent" }));
   assert.deepEqual(noChat.told.map(row => row.to), ["chris"], "with no chat the person is told once, not twice");
+});
+
+test("a routine run that fails (or gets paused after repeated failures) notifies its chat or owner urgently", async () => {
+  const chat = wired("chris");
+  await chat.failed({ slug: "morning-brief", name: "钉钉晨报", agent: "ada", deliver: "dingtalk:cid_ops", reason: "dws binary missing after rebuild" });
+  assert.equal(chat.pushed.length, 1);
+  assert.deepEqual(chat.pushed[0]!.purpose, { kind: "notice", about: "routine failed: morning-brief", urgent: true, from: "ada" });
+  assert.match(chat.pushed[0]!.text, /例行任务「钉钉晨报」本次运行失败：dws binary missing after rebuild。/);
+  assert.equal(chat.pushBudget.counts("ada").exempt, 1, "counted as exempt so daily budget never silences a failure");
+  assert.match(chat.shown.join(), /^ada: .*钉钉晨报/);
+
+  const held = wired("chris");
+  await held.failed({
+    slug: "morning-brief", name: "Morning brief", agent: "ada", reason: "3 consecutive failures",
+    held: { by: "host", at: "2026-12-07T08:00:00Z", code: "repeated_failure", reason: "3 consecutive failures" },
+  });
+  assert.deepEqual(held.told.map(row => [row.to, row.why]), [["chris", { about: "routine failed: morning-brief", exempt: true, from: "ada" }]]);
+  assert.match(held.told[0]!.text, /Routine Morning brief failed and has been paused: 3 consecutive failures\. Fix the cause, then turn it on again in Automations\./);
+
+  const urgent = wired("chris");
+  await urgent.failed({ slug: "monitor", name: "Monitor", agent: "ada", deliver: "feishu:oc_ops", reason: "timeout", urgency: "urgent" });
+  assert.equal(urgent.pushed.length, 1);
+  assert.deepEqual(urgent.told.map(row => row.to), ["chris"], "urgent routine failure notifies owner in addition to chat");
 });

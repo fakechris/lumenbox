@@ -1187,3 +1187,40 @@ test("an urgent call to a routine that is still running takes its place instead 
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("failExplain fires on non-retrying routine failures and holds, but stays quiet while auto-retrying passing failures", async () => {
+  const dir = tempDir("routine-fail-explain-");
+  try {
+    let result: { result: "failed" | "done"; reason?: string } = { result: "failed", reason: "its turn failed (network)" };
+    const parsed = parseSchedule("@every 1h");
+    if (!("schedule" in parsed)) throw new Error(parsed.problem);
+    const failed: { slug: string; reason: string; held: boolean; deliver?: string }[] = [];
+    const skill = { slug: "morning-brief", name: "Morning brief", path: "/p", schedule: parsed.schedule, deliver: "dingtalk:cid_ops" };
+    const scheduler = new Scheduler({
+      due: async () => [skill], defaultAgent: () => "ada", path: join(dir, "schedules.jsonl"), log: () => {},
+      run: async () => result,
+    });
+    scheduler.setPauseAfter(2);
+    scheduler.failExplain = f => { failed.push({ slug: f.slug, reason: f.reason, held: f.held !== undefined, ...(f.deliver !== undefined ? { deliver: f.deliver } : {}) }); };
+
+    // First passing failure triggers automatic retry -> failExplain must stay quiet.
+    await scheduler.runNow("morning-brief");
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(failed.length, 0, "a passing failure that is about to auto-retry does not alert yet");
+
+    // Non-passing failure -> failExplain fires immediately with deliver target.
+    result = { result: "failed", reason: "its turn failed (tool_error)" };
+    await scheduler.runNow("morning-brief");
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(failed.length, 1);
+    assert.deepEqual(failed[0], { slug: "morning-brief", reason: "its turn failed (tool_error)", held: false, deliver: "dingtalk:cid_ops" });
+
+    // Second consecutive non-passing failure hits pauseAfter=2 -> failExplain fires with held=true.
+    await scheduler.runNow("morning-brief");
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(failed.length, 2);
+    assert.equal(failed[1]?.held, true, "auto-pause after K failures is reported as held");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

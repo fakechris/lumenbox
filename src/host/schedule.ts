@@ -56,8 +56,8 @@ import { notRun, OBSERVING, type Refused, standsDown } from "./event-undelivered
 import { listenerMatches } from "./routine-kinds.ts";
 export { listenerMatches, type Hooked, type Listening, type RoutineMode, type Scheduled } from "./routine-kinds.ts";
 
-import { passingFailure, ROUTINE_RETRIES, routineRetryDelayMs } from "./routine-retry.ts";
-export { passingFailure, ROUTINE_RETRIES, routineRetryDelayMs } from "./routine-retry.ts";
+import { type NamedFailure, passingFailure, ROUTINE_RETRIES, routineRetryDelayMs } from "./routine-retry.ts";
+export { type NamedFailure, passingFailure, ROUTINE_RETRIES, routineRetryDelayMs } from "./routine-retry.ts";
 import { join } from "node:path";
 import { decideRunner } from "./routine-runner.ts";
 import { agentboxHome } from "../config.ts";
@@ -206,8 +206,8 @@ export class Scheduler {
   /** Each routine's own check — what it owes, its failures, whether it was tried — folded from the ledger like the stalls (routine-check.ts, INV-2653). */
   readonly checks = new RoutineChecks(() => ({ run: this.deps.check, due: this.deps.due, runner: skill => this.runnerDecision(skill), pauseAfter: this.holds.pauseAfter, log: this.log,
     key: skill => this.key(skill), record: (key, event, extra) => this.record(key, event, extra), skip: (skill, reason, agent) => this.skip(skill, reason, agent), hold: (skill, reason) => void this.hold(skill, reason) }));
-  /** Tells a person a routine ended, once. Set by whoever owns the doors, like `stallExplain`. */
-  endExplain: ((ended: NamedEnd) => void) | undefined;
+  /** Tells a person a routine ended or failed (after retries) / got held, once. Set by whoever owns the doors, like `stallExplain`. */
+  endExplain: ((ended: NamedEnd) => void) | undefined; failExplain: ((failure: NamedFailure) => void) | undefined;
   /** Where every routine event goes: the one intake (event-intake.ts, INV-2643). Set by whoever owns the doors, like `stallExplain`. */
   intake: ((event: RoutineEvent, work?: Promise<unknown>) => void) | undefined;
   /** Stops the run a routine has in flight, for an urgent event of that routine; it stays cut off until `until` settles. Set with `intake`. */
@@ -495,9 +495,9 @@ export class Scheduler {
           return;
         }
         const hold = this.holds.noteFinished(key, outcome.result, outcome.reason, this.now().toISOString(), true, outcome.code);
-        if (hold !== undefined) {
-          this.record(key, "held", { by: hold.by, code: hold.code, reason: hold.reason });
-          this.log(`${skill.name}: paused — ${hold.reason}`);
+        if (hold !== undefined) { this.record(key, "held", { by: hold.by, code: hold.code, reason: hold.reason }); this.log(`${skill.name}: paused — ${hold.reason}`); }
+        if (outcome.result === "failed" && outcome.code !== NOT_STARTED && outcome.code !== SUPERSEDED) {
+          try { this.failExplain?.({ slug: skill.slug, name: skill.name, agent, reason: hold?.reason ?? outcome.reason ?? "the run failed", ...(started.deliver !== undefined ? { deliver: started.deliver } : {}), ...(skill.boxId !== undefined ? { boxId: skill.boxId } : {}), ...(hold !== undefined ? { held: hold } : {}), ...(skill.urgency !== undefined ? { urgency: skill.urgency } : {}) }); } catch (error) { this.log(`${skill.name}: could not say it failed (${error instanceof Error ? error.message : String(error)})`); }
         }
       })
       .then(() => outcome);
