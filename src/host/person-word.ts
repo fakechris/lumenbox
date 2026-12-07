@@ -142,16 +142,18 @@ export function watchPersonWord(
   isAgent: (id: string) => boolean,
   deliver: (task: Task, text: string, by: string | undefined) => void
 ): void {
-  const told = new Set<string>();
+  // The newest word told per task. A word is known by the change it was read from (who, when), never by where that change
+  // sits in the history: the history is capped, so the last place in it is the same number for every word once it is full (INV-2829).
+  const told = new Map<string, string>();
   store.onChange(task => {
     const found = settlement(task, isAgent);
     // Only the change just made: an answer already on the record when something else moves is not said again.
     if (found === undefined || found.index !== task.history.length - 1 || task.assigneeId === undefined || task.proposedBy !== undefined) return;
     if (found.receipt.what !== "returned" && found.receipt.what !== "answered") return;
     if (found.receipt.heard) return; // typed in the conversation: the member has it as the person's message already (answerTyped)
-    const key = `${task.id}#${found.index}`;
-    if (told.has(key)) return;
-    told.add(key);
+    const change = task.history[found.index]!, word = `${change.at}\u0000${change.by}`;
+    if (told.get(task.id) === word) return;
+    told.set(task.id, word);
     deliver(task, personWordLine(task, found.receipt), found.receipt.text !== undefined ? found.receipt.by : undefined);
   });
 }
