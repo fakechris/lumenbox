@@ -1,4 +1,4 @@
-import { isSideWork, SIDE_LANE, SIDE_RETRIES, sideBatch } from "./side-work.ts";
+import { afterPreemption, isSideWork, SIDE_LANE, SIDE_SPENT_REASON, sideBatch } from "./side-work.ts";
 import { messageWorkId, WorkAttention, personMessage, peerWorkConversation, type WorkStamp } from "./work-attention.ts";
 import type { Lane, SendFromUserOptions } from "./admission-options.ts";
 import type { InboundMessage } from "./admitted-message.ts";
@@ -305,6 +305,16 @@ export class AgentBus {
     return priority
       ? `${promise} Marked priority, so it interrupts their current non-user work and wakes them now.`
       : promise;
+  }
+
+  /** Queues an interrupted side turn's messages again, however the runner ended it — returning or throwing (INV-2830). False when it was not interrupted for the person. */
+  private requeuePreempted(key: string, agent: AgentRecord, inbound: readonly InboundMessage[], acknowledge: () => void, error?: unknown): boolean {
+    if (!this.active.get(key)?.preempted) return false;
+    const { again, spent } = afterPreemption(inbound);
+    this.pending.set(agent.id, [...again.map(message => ({ ...message, admission: this.inbox?.admit(agent.id, message) })), ...this.pending.get(agent.id) ?? []]); // ahead of what arrived meanwhile, in the order sent
+    acknowledge(); // this attempt's admissions are settled: each retry was admitted afresh above
+    if (spent.length > 0) this.notifySenders(agent, spent, error ?? new Error(SIDE_SPENT_REASON)); // only what will not be tried again
+    return true;
   }
 
   /**
@@ -831,7 +841,12 @@ export class AgentBus {
       let inbound: InboundMessage[] = [];
       let executionConversation = conversation;
       let turnId: string | undefined;
-      let started = false, failed = false;
+      let started = false, failed = false, acknowledged = false;
+      const acknowledge = () => {
+        if (acknowledged) return;
+        this.inbox?.start(inbound.map(message => message.admission));
+        acknowledged = true;
+      };
       try {
         // Drain inside the exclusive section, so messages that arrived while we
         // were queued are picked up by this turn instead of spawning another —
@@ -854,28 +869,15 @@ export class AgentBus {
           const side = this.active.get(workerKey(agentId, SIDE_LANE));
           interruptActiveTurn(side, agentId, "user_work", this.onEvent);
         }
-        let acknowledged = false;
-        const acknowledge = () => {
-          if (acknowledged) return;
-          this.inbox?.start(inbound.map(message => message.admission));
-          acknowledged = true;
-        };
         if (!this.deferredStart) acknowledge();
         this.heard?.note(agentId, executionConversation, inbound, id => this.registry.has(id));
         this.onEvent({ type: "turn_started", agentId, conversation: executionConversation, turnId, inboundCount: inbound.length });
         started = true; this.failures.delete(key);
         await this.runTurn(agent, inbound, controller.signal, executionConversation, acknowledge);
-        // A rejected goal wake may return without opening a turn. It is consumed too.
-        acknowledge();
+        // Consumed, as is a rejected goal wake that opened no turn — unless the turn was interrupted for the person and only returned (INV-2830).
+        if (!this.requeuePreempted(key, agent, inbound, acknowledge)) acknowledge();
       } catch (error) {
-        if (this.active.get(key)?.preempted) { // not a failure: the person went first, and this is queued again
-          const again = inbound.filter(message => (message.redriven ?? 0) < SIDE_RETRIES).map(message => ({ ...message, redriven: (message.redriven ?? 0) + 1 }));
-          // Ahead of what arrived meanwhile: the colleague's messages keep the order they were sent in.
-          this.pending.set(agentId, [...again.map(message => ({ ...message, admission: this.inbox?.admit(agentId, message) })), ...this.pending.get(agentId) ?? []]);
-          const spent = inbound.filter(message => (message.redriven ?? 0) >= SIDE_RETRIES);
-          if (spent.length > 0) this.notifySenders(agent, spent, error); // only what will not be tried again
-          return;
-        }
+        if (this.requeuePreempted(key, agent, inbound, acknowledge, error)) return;
         failed = true; this.failures.set(key, error instanceof Error ? error.message : String(error));
         const activeTurn = this.active.get(key);
         options.onFailure?.({ conversation: executionConversation, ...(activeTurn?.turnId ? { turnId: activeTurn.turnId } : {}) });

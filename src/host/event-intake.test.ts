@@ -11,11 +11,11 @@ import { test } from "node:test";
 import { AgentBus } from "../agents/bus.ts";
 import { AgentRegistry } from "../agents/registry.ts";
 import { type IntakeHost, wireEventIntake } from "../web/event-intake-wiring.ts";
-import { EventIntake, type EventIntakeDeps, type ForkSeen, urgencyOf } from "./event-intake.ts";
+import { EventIntake, type EventIntakeDeps, type ForkSeen, SUPERSEDED, urgencyOf } from "./event-intake.ts";
 import { ExceptionLedger } from "./exceptions.ts";
 import { forkTag } from "./pending-work.ts";
 import { PUSHES_PER_DAY, PushBudget } from "./push-budget.ts";
-import type { RoutineReason } from "./routine-runs.ts";
+import { NOT_STARTED, type RoutineReason } from "./routine-runs.ts";
 import { routineConversation } from "./routine-session.ts";
 import { Scheduler } from "./schedule.ts";
 
@@ -197,13 +197,13 @@ test("what a routine could not take is counted across a restart and across the l
  * The scheduler, the intake as the host wires it (web/event-intake-wiring.ts), the push allowance and the exception
  * list, over stand-in doors: what a call to a routine's URL or a matching message comes to when the routine cannot fire.
  */
-function routinesOver(dir: string, routines: { hooked?: Record<string, unknown>[]; listening?: Record<string, unknown>[] }, check: { busy?: () => RoutineReason | undefined; precheck?: () => RoutineReason | undefined } = {}) {
+function routinesOver(dir: string, routines: { hooked?: Record<string, unknown>[]; listening?: Record<string, unknown>[] }, check: { busy?: () => RoutineReason | undefined; precheck?: () => RoutineReason | undefined; end?: () => unknown } = {}) {
   const said: { to: string; text: string; urgent?: boolean }[] = [], prompts: string[] = [];
   const pushBudget = new PushBudget(join(dir, "push-budget.jsonl")), exceptions = new ExceptionLedger(join(dir, "exceptions.jsonl"));
   const scheduler = new Scheduler({
     due: async () => [], hooked: async () => (routines.hooked ?? []) as never, listeners: async () => (routines.listening ?? []) as never,
     defaultAgent: () => "nova", path: join(dir, "schedules.jsonl"), log: () => {},
-    run: async (_agent, prompt) => { prompts.push(prompt); },
+    run: async (_agent, prompt) => { prompts.push(prompt); return check.end?.() as never; },
     busy: () => check.busy?.(), precheck: async () => check.precheck?.(),
   });
   const host = {
@@ -334,6 +334,78 @@ test("a message that matches an urgent listener which cannot fire is on the reco
     assert.deepEqual(world.said.map(row => row.to), [GROUP, GROUP]);
     assert.match(world.said[1]!.text, /It is turned off\. Turn it on in Automations/);
     assert.deepEqual(world.prompts, []);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+// ── 2026-12-07: an event whose run failed, never started or made way was on the record as answered ──
+//
+// The scheduler's one path for a run never rejects: it resolves with how the run ended. The intake read the promise's
+// fate, so every end was "answered" — and an urgent event whose turn never started was dropped with nothing saying so.
+const NEVER_STARTED = { result: "failed", code: NOT_STARTED, reason: "its turn did not start: Nova did not take it up (busy with other work in this chat)" };
+const MADE_WAY = { result: "failed", code: SUPERSEDED, reason: "an urgent event took the agent's attention; it runs again at its next window" };
+
+test("a call's event is closed as its run ended: answered when the run was done, failed with why and the code when it failed, never started, made way or threw (INV-2845)", async () => {
+  const dir = tempDir("agentbox-event-ends-");
+  try {
+    let end: () => unknown = () => undefined;
+    const world = routinesOver(dir, { hooked: [{ slug: "intake", name: "Intake", path: "/p", deliver: GROUP }], listening: [{ slug: "deploys", name: "Deploys", path: "/p", match: "deploy" }] }, { end: () => end() });
+    const ends: [string, () => unknown][] = [
+      ["done", () => ({ result: "done" })], ["its turn failed", () => ({ result: "failed", reason: "its turn failed (tool_error)" })], ["never started", () => NEVER_STARTED],
+      ["made way", () => MADE_WAY], ["threw", () => { throw new Error("no route to the box"); }], ["a runner that says nothing", () => undefined],
+    ];
+    for (const [body, how] of ends) { end = how; assert.deepEqual(await world.scheduler.fireWebhook({ slug: "intake" }, body), { ok: true }); await tick(); }
+    end = () => NEVER_STARTED;
+    assert.deepEqual(await world.scheduler.heard({ text: "deploy failed", chatKey: GROUP, messageId: "m1" }), ["deploys"]);
+    await tick();
+    assert.deepEqual(world.intake.list().map(event => [event.subject, event.steps.at(-1)!.how, event.steps.at(-1)!.detail, event.steps.at(-1)!.cause, event.open]), [
+      ["done", "answered", undefined, undefined, false],
+      ["its turn failed", "failed", "its turn failed (tool_error)", undefined, false],
+      ["never started", "failed", NEVER_STARTED.reason, NOT_STARTED, false],
+      ["made way", "failed", "another urgent event took the agent's attention before it was done", SUPERSEDED, false],
+      ["threw", "failed", "no route to the box", undefined, false],
+      ["a runner that says nothing", "answered", undefined, undefined, false],
+      ["deploy failed", "failed", NEVER_STARTED.reason, NOT_STARTED, false],
+    ]);
+    assert.deepEqual(world.scheduler.runs("intake").map(run => run.outcome).reverse(), ["done", "failed", "failed", "failed", "failed", "done"], "the record of events and the run list say one thing");
+    assert.deepEqual(world.said, [], "a routine that does not call its events urgent: recorded, and the intake tells nobody");
+    assert.equal(world.intake.caughtUp("intake"), "", "and nothing is counted for its next run");
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("an urgent event whose turn never started or made way is not answered: its person is told it was not, once, it is under Needs you in those words, and the routine's next run is told it missed one (INV-2845)", async () => {
+  const dir = tempDir("agentbox-event-unanswered-");
+  try {
+    let end: () => unknown = () => NEVER_STARTED;
+    const world = routinesOver(dir, { hooked: [diskAlert()] }, { end: () => end() });
+    assert.deepEqual(await world.scheduler.fireWebhook({ slug: "disk-alert" }, "db-1 disk at 97%", "monitor"), { ok: true });
+    await tick();
+    const [event] = world.intake.list();
+    assert.deepEqual(event!.steps.map(step => [step.how, step.cause]), [["raised", undefined], ["failed", NOT_STARTED]]);
+    assert.equal(event!.open, false);
+    // Told that Nova is on it as the run started, and that it was not as soon as that is known: the second is the one that is true.
+    assert.deepEqual(world.said.map(row => [row.to, row.urgent]), [[GROUP, true], [GROUP, true]]);
+    assert.match(world.said[0]!.text, /Nova 正在处理/);
+    assert.match(world.said[1]!.text, /^紧急：Disk alert——db-1 disk at 97%。Nova 没有处理这件事：its turn did not start: Nova did not take it up/);
+    assert.deepEqual(world.needsYou().map(entry => entry.subject), ["disk-alert"]);
+    assert.match(world.needsYou()[0]!.reason, /Nova did not get to it: its turn did not start/, "the entry no longer says Nova is on it");
+
+    // The next call's run is told, once, that an urgent event before it was not taken, and why.
+    end = () => MADE_WAY;
+    assert.deepEqual(await world.scheduler.fireWebhook({ slug: "disk-alert" }, "db-1 disk at 98%", "monitor"), { ok: true });
+    await tick();
+    assert.match(world.prompts[1]!, /\[host\] While this routine could not run, 1 urgent event for it arrived, the first at .*: 1 because its turn did not start: Nova did not take it up/);
+    assert.deepEqual(world.intake.list()[1]!.steps.map(step => [step.how, step.cause]), [["raised", undefined], ["failed", SUPERSEDED]]);
+    assert.match(world.said.at(-1)!.text, /db-1 disk at 98%。Nova 没有处理这件事：another urgent event took the agent's attention before it was done/);
+    assert.equal(world.said.length, 4, "each event: on it, then that it was not");
+
+    // A run that started and failed is the routine failing, which the scheduler says by its own path: recorded as failed, and not counted as an event nobody took.
+    end = () => ({ result: "failed", reason: "its turn failed (tool_error)" });
+    assert.deepEqual(await world.scheduler.fireWebhook({ slug: "disk-alert" }, "db-1 disk at 99%", "monitor"), { ok: true });
+    await tick();
+    assert.match(world.prompts[2]!, /1 urgent event for it arrived.*1 because another urgent event took the agent's attention before it was done/);
+    assert.deepEqual(world.intake.list()[2]!.steps.map(step => [step.how, step.detail, step.cause]), [["raised", undefined, undefined], ["failed", "its turn failed (tool_error)", undefined]]);
+    assert.equal(world.said.length, 5, "the intake says nothing more of a run that failed");
+    assert.equal(world.intake.caughtUp("disk-alert"), "");
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
