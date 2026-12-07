@@ -5,7 +5,7 @@ import { closesWithTurn, planHolds } from "./task-attention.ts";
 import { POPPY_TOOLS } from "./poppy-tools.ts";
 import { needsComputer } from "./tool-capabilities.ts"; import { EVAL_WITHHELD_TOOLS, MissingTools } from "./missing-tools.ts";
 import { SIDE_TURN_NOTE, sideTurnBudget } from "../agents/side-work.ts";
-import { MODEL_AUTH_REJECTED, whyWaiting, workHistoryConversation, workRegistry } from "../agents/work-attention.ts";
+import { waitHow, whyWaiting, workHistoryConversation, workRegistry } from "../agents/work-attention.ts";
 import { progressContext as openProgressContext, selectedProgressBinding } from "./progress-admission.ts";
 import { admittedTaskBinding, takenTaskBinding, hasAdmittedTask } from "./execution-binding.ts";
 import { observeExecution, observedReplay } from "./execution-observer.ts";
@@ -1596,7 +1596,8 @@ async function runContextTurn(agent: AgentRecord, inbound: readonly InboundMessa
       const unfinished = planHolds(bus.workAttention.byId(work.id), goal !== undefined, registry.readDurableState(agent.id, conversation).todos, answering ? undefined : deps.tasks?.get(taskBinding?.taskId ?? work.taskId ?? ""), conversation);
       const unavailable = bus.workAttention.get(work.owner, work.conversation)?.unavailable?.[0];
       const pendingPeers = (deps.policy?.pending().filter(item=>item.returnTo?.work.id===work.id).length??0) + (bus.workAttention.byId(work.id)?.awaiting.length ?? 0) + bus.relatedPending(agent.id, work) + (deps.pendingWork?.open().filter(item => item.workId === workId && item.kind !== "reminder" && item.kind !== "command").length ?? 0);
-      const [reason, wait] = whyWaiting({ lacking: blockedCapability ?? unavailable?.tool, how: modelAuthRejected ? MODEL_AUTH_REJECTED : stoppedBy === "person" ? "done" : how, confirmationPending, pendingPeers: pendingPeers > 0, unfinished: !!unfinished });
+      const asked = waitHow(how, stoppedBy === "person", toolsUsedThisTurn.size, modelAuthRejected);
+      const [reason, wait] = whyWaiting({ lacking: blockedCapability ?? unavailable?.tool, how: asked, confirmationPending, pendingPeers: pendingPeers > 0, unfinished: !!unfinished });
       bus.workAttention.settle(work, wait === undefined ? "answered" : "waiting", reason, wait);
       // A request answered in its own turn closes its card (INV-1822): the board's own rule for a turn
       // ending, which the chat door applied and the web door never reached. A turn that put up a card

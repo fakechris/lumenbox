@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { rmSync } from "node:fs";
 import { join } from "node:path";
-import { WorkAttention, workRegistry, workStateConversation } from "./work-attention.ts";
+import { MODEL_AUTH_REJECTED, WorkAttention, waitHow, workRegistry, workStateConversation } from "./work-attention.ts";
 import { AgentRegistry } from "./registry.ts";
 import type { InboundMessage } from "./admitted-message.ts";
 
@@ -164,4 +164,11 @@ test("cancellation is durable, blocks old continuations, and leaves a colleague'
     assert.notEqual(next.id,root.id);assert.equal(focus.valid(next,"Mia"),true);
     assert.equal(focus.cancel(root,"Chris","repeated").at,ended.at,"retries preserve the original cancellation");
   } finally {rmSync(dir,{recursive:true,force:true});}
+});
+
+test("a failure before any tool does not keep the chat, and one that used a tool still does", () => {
+  assert.equal(waitHow("failed", false, 0, false), "done", "nothing ran, so the next message is a new request");
+  assert.equal(waitHow("failed", false, 1, false), "failed");
+  assert.equal(waitHow("aborted", true, 3, false), "done");
+  assert.equal(waitHow("failed", false, 0, true), MODEL_AUTH_REJECTED);
 });
