@@ -4,7 +4,7 @@ import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { AgentRegistry } from "../agents/registry.ts";
 import { Orchestrator } from "./orchestrator.ts";
-import { answerTyped, personWordLine, personWordsIn, receiptOf, watchPersonWord } from "./person-word.ts";
+import { answerTyped, awaitsPerson, personWordLine, personWordsIn, receiptOf, watchPersonWord } from "./person-word.ts";
 import { GOAL_GATE_ACTOR } from "./goal-mode.ts";
 import { PLAN_ACTOR } from "./task-deps.ts";
 import { lastReport } from "../web/task-board-record.ts";
@@ -161,6 +161,24 @@ test("goal-gate, plan, and outbox bookkeeping notes never impersonate a person's
   assert.deepEqual(told, [], "system-origin notes must never wake the agent via watchPersonWord");
   assert.equal(lastReport(board.get(task.id)!)?.by, "mia", "task board lastReport also ignores system-origin bookkeeping");
   assert.equal(board.get(task.id)!.history.at(-3)?.origin, "system", "level update synthesized note is stamped origin=system");
+});
+
+// INV-2831: a supervisor's flag is the host's line about the work, written under the supervisor's id. That id is no
+// bookkeeper and no agent, so a line without an origin read as the person answering the request the flag was raised for.
+test("a supervisor raising attention on a waiting request is not the person's answer: the member is not woken and the request still waits", () => {
+  const board = new TaskStore(null), told: string[] = [], isAgent = (id: string) => id === "mia";
+  watchPersonWord(board, isAgent, (_task, text) => told.push(text));
+  const task = board.create({ title: "Renew the certificate", requester: "chris", assigneeId: "mia" })!;
+  board.update(task.id, { status: "blocked", note: "Please tell me: which domain to renew" }, "mia");
+  assert.equal(awaitsPerson(board.get(task.id)!, isAgent), true, "the request waits on the person");
+  assert.equal(board.flag(task.id, "supervisor-1", "nobody has looked for an hour"), "raised");
+  assert.deepEqual(told, [], "no person word is delivered to the member");
+  assert.equal(receiptOf(board.get(task.id)!, isAgent), undefined, "the card does not collapse to an answered line");
+  assert.equal(awaitsPerson(board.get(task.id)!, isAgent), true, "and the request still waits on the person");
+  assert.equal(board.get(task.id)!.history.at(-1)?.origin, "system", "the flag's line is the host's bookkeeping");
+  board.update(task.id, { note: "example.org" }, "chris");
+  assert.equal(told.length, 1, "the person's own answer is still delivered");
+  assert.match(told[0]!, /example\.org/);
 });
 
 // INV-2829: the once-per-word key was the answer's index in a history capped at 30 entries — always 29 once the cap was reached.
