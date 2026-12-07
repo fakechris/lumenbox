@@ -26,7 +26,7 @@ import { agentboxHome, envNumber } from "../config.ts";
 import { deliveredFollowUp, type FollowUp, type HandBackResult, handBack as handBackFollowUp } from "./follow-up.ts";
 import { conversationOfTask, type Pursuit, taskStatusFor } from "./goal-mode.ts";
 import { AGING_ACTOR, GOAL_GATE_ACTOR, HARNESS_ACTORS, isChannelFailureBlock, resolveOrigin, type TaskChangeOrigin } from "./task-actors.ts";
-import { appendLine, appendLineDurably, type LedgerKind } from "./jsonl.ts";
+import { appendLine, appendLineDurably, type LedgerKind } from "./jsonl.ts"; import { type NewTaskChange, withChange } from "./task-history.ts";
 import { applyFlag, type FlagOutcome, type TaskFlag } from "./task-flag.ts"; import { applyDeliverable, type TaskDeliverable } from "./task-deliverables.ts"; import { applyReply } from "./task-reply.ts";
 import { applyRevalidation, applyWithdrawal, grantMandate, type Mandate, type MandateWorld, type RevalidationResult } from "./mandate.ts";
 import { Receipts } from "./receipts.ts";
@@ -241,8 +241,8 @@ export class TaskStore {
     if (task === undefined) return undefined;
     if (task.proposedBy === undefined) return false;
     const at = now.toISOString();
-    const change: TaskChange = { at, by, note: `committed by ${by}` };
-    const next: Task = { ...task, ...(!this.agents?.has(by) ? {origin:{kind:"user" as const}} : {}), updatedAt: at, history: [...task.history, change].slice(-HISTORY_LIMIT) };
+    const history = withChange(task.history, { at, by, origin: "system", note: `committed by ${by}` }, HISTORY_LIMIT);
+    const next: Task = { ...task, ...(!this.agents?.has(by) ? {origin:{kind:"user" as const}} : {}), updatedAt: at, history };
     delete next.proposedBy;
     this.saveTask(next);
     for (const listener of this.listeners) listener(next);
@@ -396,12 +396,12 @@ export class TaskStore {
       at: now.toISOString(),
       status: "prepared",
     };
-    const change: TaskChange = { at: recovery.at, by, origin: "system", note: `recovery attempt ${recovery.attempt} prepared in context ${epoch}` };
+    const history = withChange(task.history, { at: recovery.at, by, origin: "system", note: `recovery attempt ${recovery.attempt} prepared in context ${epoch}` }, HISTORY_LIMIT);
     const next: Task = {
       ...task,
       recoveries: [...(task.recoveries ?? []), recovery].slice(-20),
       updatedAt: recovery.at,
-      history: [...task.history, change].slice(-HISTORY_LIMIT),
+      history,
     };
     this.saveTask(next);
     for (const listener of this.listeners) listener(next);
@@ -426,7 +426,7 @@ export class TaskStore {
       ...(status === "running" ? { status: "doing" as const } : {}),
       recoveries: task.recoveries!.map(item => item.operationId === operationId ? recovery : item),
       updatedAt: at,
-      history: [...task.history, { at, by, origin: "system" as const, ...(status === "running" ? { status: "doing" as const } : {}), note: `recovery attempt ${current.attempt} ${status}` }].slice(-HISTORY_LIMIT),
+      history: withChange(task.history, { at, by, origin: "system", ...(status === "running" ? { status: "doing" as const } : {}), note: `recovery attempt ${current.attempt} ${status}` }, HISTORY_LIMIT),
     };
     this.saveTask(next);
     for (const listener of this.listeners) listener(next);
@@ -574,7 +574,7 @@ export class TaskStore {
     if (coerced !== undefined) { this.refuseDelivery(task, by, coerced, now); return { task, coerced }; }
 
     const origin: TaskChangeOrigin = changes.origin ?? resolveOrigin(by, task.assigneeId, this.agents?.has(by) === true);
-    const change: TaskChange = {
+    const change: NewTaskChange = {
       ...(changes.delivery ? { delivery: changes.delivery } : {}),
       at,
       by,
@@ -630,7 +630,7 @@ export class TaskStore {
       ...(changes.snoozeUntil !== undefined ? (changes.snoozeUntil === null ? { snoozeUntil: undefined } : dueOf(changes.snoozeUntil) !== undefined ? { snoozeUntil: dueOf(changes.snoozeUntil)! } : {}) : {}),
       ...(changes.signOff !== undefined ? { signOff: changes.signOff ? true as const : undefined } : {}),
       updatedAt: at,
-      history: [...task.history, change].slice(-HISTORY_LIMIT),
+      history: withChange(task.history, change, HISTORY_LIMIT),
     };
     // Movement by anyone but the ageing sweep answers the nudge: the count starts over —
     // and so does the clock (INV-535). Deleting the whole record let a person who typed
@@ -743,7 +743,7 @@ export class TaskStore {
     const nudges = (task.aging?.nudges ?? 0) + 1;
     const next: Task = {
       ...task, aging: { nudges, lastNudgedAt: at, reason },
-      history: [...task.history, { at, by: AGING_ACTOR, origin: "system" as const, note: `nudge ${nudges}/${TASK_NUDGES_BEFORE_ARCHIVE}: ${reason}` }].slice(-HISTORY_LIMIT),
+      history: withChange(task.history, { at, by: AGING_ACTOR, origin: "system", note: `nudge ${nudges}/${TASK_NUDGES_BEFORE_ARCHIVE}: ${reason}` }, HISTORY_LIMIT),
     };
     this.saveTask(next);
     for (const listener of this.listeners) listener(next);
@@ -778,7 +778,7 @@ export class TaskStore {
     const decideBy = new Date(now.getTime() + CLOSE_PROPOSAL_MS).toISOString();
     const next: Task = {
       ...task, closeProposal: { by, at, reason: why, decideBy, saw: fingerprint(task) }, updatedAt: at,
-      history: [...task.history, { at, by, origin: "system" as const, note: `proposed to close: ${why} (closes ${decideBy} unless ${task.requester} objects)` }].slice(-HISTORY_LIMIT),
+      history: withChange(task.history, { at, by, origin: "system", note: `proposed to close: ${why} (closes ${decideBy} unless ${task.requester} objects)` }, HISTORY_LIMIT),
     };
     if (next.aging !== undefined) delete next.aging;
     this.saveTask(next);
@@ -803,7 +803,7 @@ export class TaskStore {
     const at = now.toISOString();
     const next: Task = {
       ...task, updatedAt: at,
-      history: [...task.history, { at, by, origin: "system" as const, note: `objected to closing${note !== undefined && note.trim() !== "" ? `: ${note.trim().slice(0, 300)}` : ""}` }].slice(-HISTORY_LIMIT),
+      history: withChange(task.history, { at, by, origin: "system", note: `objected to closing${note !== undefined && note.trim() !== "" ? `: ${note.trim().slice(0, 300)}` : ""}` }, HISTORY_LIMIT),
     };
     delete next.closeProposal;
     this.saveTask(next);
@@ -825,7 +825,7 @@ export class TaskStore {
         const at = now.toISOString();
         const stale: Task = {
           ...task, updatedAt: at,
-          history: [...task.history, { at, by: AGING_ACTOR, origin: "system" as const, note: `close proposal dropped: ${task.id} changed after ${proposal.by} proposed it` }].slice(-HISTORY_LIMIT),
+          history: withChange(task.history, { at, by: AGING_ACTOR, origin: "system", note: `close proposal dropped: ${task.id} changed after ${proposal.by} proposed it` }, HISTORY_LIMIT),
         };
         delete stale.closeProposal;
         this.saveTask(stale);
@@ -837,7 +837,7 @@ export class TaskStore {
         const at = now.toISOString();
         const kept: Task = {
           ...task, updatedAt: at,
-          history: [...task.history, { at, by: AGING_ACTOR, origin: "system" as const, note: `close proposal by ${proposal.by} expired: a goal closes only on ${task.requester}'s word` }].slice(-HISTORY_LIMIT),
+          history: withChange(task.history, { at, by: AGING_ACTOR, origin: "system", note: `close proposal by ${proposal.by} expired: a goal closes only on ${task.requester}'s word` }, HISTORY_LIMIT),
         };
         delete kept.closeProposal;
         this.saveTask(kept);
@@ -960,7 +960,7 @@ export class TaskStore {
       pursuit,
       status,
       updatedAt: at,
-      history: [...task.history, { at, by, origin: "system" as const, ...(status !== task.status ? { status } : {}), note: note.trim().slice(0, 500) }].slice(-HISTORY_LIMIT),
+      history: withChange(task.history, { at, by, origin: "system", ...(status !== task.status ? { status } : {}), note: note.trim().slice(0, 500) }, HISTORY_LIMIT),
     };
     this.saveTask(updated);
     for (const listener of this.listeners) listener(updated);
