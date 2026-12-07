@@ -38,6 +38,7 @@ import {
 } from "./oauth.ts";
 import { join } from "node:path";
 import { type StoredToken, TokenStore } from "./token-store.ts";
+import { SingleFlight } from "../single-flight.ts";
 import { requestBrowserJoin, type BrowserJoinResult } from "./browser-join.ts";
 import { conversationEndpoint, exchange, type ConversationState, type ConversationTurn } from "./conversations.ts";
 import { destinationsOf, type Destinations } from "./destinations.ts";
@@ -167,7 +168,7 @@ export class PoppyManager {
   /** Persistent token store. Created after init(). */
   private tokenStore: TokenStore | undefined;
   /** Refreshes in flight by token key: two requests needing one refresh share it. */
-  private readonly refreshing = new Map<string, Promise<string | undefined>>();
+  private readonly refreshing = new SingleFlight<string | undefined>();
   /** Active OAuth authorization flows waiting for callback. */
   private readonly pendingAuthFlows = new Map<string, {
     who: string;
@@ -451,11 +452,7 @@ export class PoppyManager {
 
     // One refresh per token at a time. Two requests that both found it stale used to refresh it
     // twice, and the loser — its refresh token already rotated away — deleted the winner's token.
-    const inFlight = this.refreshing.get(key);
-    if (inFlight) return inFlight;
-    const refreshing = this.refresh(key, issuer, stored).finally(() => this.refreshing.delete(key));
-    this.refreshing.set(key, refreshing);
-    return refreshing;
+    return this.refreshing.run(key, () => this.refresh(key, issuer, stored));
   }
 
   private async refresh(key: string, issuer: string, stored: StoredToken): Promise<string | undefined> {

@@ -44,7 +44,8 @@ function world() {
     ran.push(record);
     const held = [...gates.entries()].find(([text]) => record.texts.some(row => row.includes(text)))?.[1];
     if (held) await Promise.race([held.opened, new Promise<void>(resolve => signal.addEventListener("abort", () => resolve()))]);
-    if (signal.aborted) { record.aborted = true; throw new Error("aborted"); }
+    // As the host's runner does: an interrupted turn ends by returning, not by throwing (INV-2830).
+    if (signal.aborted) { record.aborted = true; return; }
     const work = inbound[0]?.work;
     if (work && work.owner === mia.id && inbound.some(message => message.fromId === "user")) focus.settle(work, settleAs, settleAs === "waiting" ? "waiting for confirmation" : undefined, "confirmation");
   }, event => events.push(event), undefined, false, undefined, focus);
@@ -154,5 +155,30 @@ test("an interrupted errand is retried ahead of what its sender wrote meanwhile"
     const both = w.ran.filter(row => !row.aborted).flatMap(row => row.texts).filter(text => /first:|second:/.test(text));
     assert.ok(retried, "the interrupted message ran again");
     assert.ok(both.findIndex(text => text.includes("first:")) < both.findIndex(text => text.includes("second:")), "in the order it was sent");
+  } finally { w.cleanup(); }
+});
+
+test("an errand interrupted more often than it is retried is given up, and only then is its sender told", async () => {
+  const { SIDE_RETRIES } = await import("./side-work.ts");
+  const w = world();
+  try {
+    w.bus.sendFromUser(w.mia.id, "Migrate the billing database");
+    await w.bus.wake(w.mia.id); await w.bus.idle();
+    w.gate("staging build"); // never opened: every attempt is still in flight when the person speaks
+    fromBob(w, "Is the staging build green?");
+    void w.bus.wake(w.mia.id);
+    const told = () => w.ran.filter(row => row.texts.some(text => text.includes("reached a turn that then failed")));
+    for (let round = 0; round <= SIDE_RETRIES; round++) {
+      await new Promise(resolve => setTimeout(resolve, 20));
+      assert.equal(told().length, 0, `nothing is said to the sender before interruption ${round + 1}`);
+      w.bus.sendFromUser(w.mia.id, `Wait, one more thing (${round})`);
+      await w.bus.wake(w.mia.id);
+    }
+    await w.bus.idle();
+    const attempts = w.ran.filter(row => row.texts.some(text => text.includes("staging build")));
+    assert.equal(attempts.length, SIDE_RETRIES + 1, "the first attempt and each retry");
+    assert.ok(attempts.every(row => row.aborted));
+    assert.equal(told().length, 1, "the sender hears once that it was not acted on");
+    assert.match(told()[0]!.texts.join("\n"), /interrupted for a person's work/);
   } finally { w.cleanup(); }
 });

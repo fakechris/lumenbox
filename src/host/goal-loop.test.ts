@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { ModelRetries } from "./model-retries.ts";
 import { TaskStore } from "./tasks.ts";
 import { newPursuit, type GoalMarker } from "./goal-mode.ts";
-import { ANTI_SPIN_LIMIT, CONTINUATION_DELAY_MS, GoalLoop, HELD_NOTICE_MS, HELD_RECHECK_MAX_MS, HELD_RECHECK_MS, MAX_CONTINUATION_RETRIES, RETRY_BACKOFF_MS, STALL_LIMIT, isWorkingTool, type GoalLoopDeps } from "./goal-loop.ts";
+import { ANTI_SPIN_LIMIT, CONTINUATION_DELAY_MS, GoalLoop, runGoalTurn, HELD_NOTICE_MS, HELD_RECHECK_MAX_MS, HELD_RECHECK_MS, MAX_CONTINUATION_RETRIES, RETRY_BACKOFF_MS, STALL_LIMIT, isWorkingTool, type GoalLoopDeps } from "./goal-loop.ts";
 
 import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
 
@@ -44,6 +44,8 @@ function harness(over: Partial<GoalLoopDeps> = {}) {
     ...over,
   };
   const loop = new GoalLoop(deps);
+  // Wired the way the orchestrator wires it: every write to the board, the loop's own included, comes back as a fact (INV-2835).
+  tasks.onChange(changed => { loop.onTaskChanged(changed); });
   const fire = () => { const due = timers.splice(0).filter(t => !t.cancelled); for (const t of due) t.fn(); return due.length; };
   const task = tasks.create({ title: "quarterly", requester: "principal-user", assigneeId: "nova", conversation: "feishu-private", pursuit: newPursuit({ objective: "quarterly report", workId: "w-1", chatKey: "feishu:private" }) })!;
   return {
@@ -62,6 +64,8 @@ function harness(over: Partial<GoalLoopDeps> = {}) {
 }
 
 const CONV = "feishu-private";
+/** A continuation wake as the bus hands it to the turn. */
+const inbound = (goal: GoalMarker) => ({ id: `g${goal.seq}`, fromId: "user", fromName: "user", text: "", priority: false, receivedAt: "", synthetic: true as const, goal });
 
 test("an idle conversation with an active goal gets one continuation after the delay, and only one", () => {
   const h = harness();
@@ -84,6 +88,33 @@ test("an idle conversation with an active goal gets one continuation after the d
     h.loop.onTurnFinished("nova");
     assert.equal(h.timers.length, 0, "not while the continuation runs");
   } finally { h.cleanup(); }
+});
+
+
+test("what a continuation writes on the board as it starts arranges no second one that would refuse its turn (INV-2835)", () => {
+  const logs: string[] = [];
+  const sent: GoalMarker[] = [];
+  // Admitting a wake is a board write the listeners hear before the wake is in the queue, as on the real bus.
+  let admit = (): void => {};
+  const h = harness({
+    log: line => { logs.push(line); },
+    bus: { isActive: () => false, queuedCount: () => sent.length, sendFromUser: (_agentId, _text, options) => { admit(); sent.push(options.goal!); return 1; }, wake: async () => {} },
+  });
+  admit = () => { h.tasks.setPursuit(h.task.id, current => current, "wake admitted"); };
+  try {
+    h.loop.onTurnFinished("nova");
+    h.fire();
+    assert.equal(sent.length, 1);
+    assert.equal(h.pursuit().spent.continuations, 1);
+    assert.equal(h.armed(), 0, "starting a continuation arms no other");
+    // The bus opens the turn at once, well inside the delay.
+    assert.equal(h.loop.turnStarting("nova", CONV, [inbound(sent[0]!)]), true, logs.join("\n"));
+    assert.equal(h.fire(), 0, "and nothing is left to fire behind it");
+    assert.equal(sent.length, 1);
+    assert.equal(h.pursuit().spent.continuations, 1);
+  } finally {
+    h.cleanup();
+  }
 });
 
 test("busy conversations, queued messages, questions and approvals hold the loop; a paused goal is never woken", async () => {
@@ -463,4 +494,42 @@ test("queued and in-flight resumptions cannot mutate a replacement or transferre
       assert.equal(h.pursuit().spent.cost, change === "replace" ? 0 : 18, "charge only the same work, without changing its state");
     } finally { h.cleanup(); }
   }
+});
+
+test("a continuation turn that leaves before it can report is closed as a failed one, exactly once (INV-2836)", async () => {
+  const h = harness();
+  const wakeOf = (goal: GoalMarker) => [{ id: `g${goal.seq}`, fromId: "user", fromName: "user", text: "", priority: false, receivedAt: "", synthetic: true as const, goal }];
+  const landed = () => new Promise(resolve => setImmediate(resolve));
+  try {
+    h.loop.onTurnFinished("nova"); h.fire();
+    // Let in, then the opening threw before the turn proper existed: the skills refresh against a box that is gone.
+    const first = h.wakes.at(-1)!.goal!;
+    await assert.rejects(runGoalTurn(h.loop, undefined, "nova", CONV, wakeOf(first), async () => { throw new Error("box unreachable"); }), /box unreachable/, "the failure still reaches the bus");
+    assert.equal(h.pursuit().spent.errorStreak, 1, "counted as a failed continuation");
+    assert.equal(h.pursuit().status, "active");
+    assert.ok(h.looks().includes(RETRY_BACKOFF_MS), "and retried after the backoff");
+    h.fire();
+    assert.equal(h.wakes.length, 2, "the loop is not left believing the dead turn is running");
+
+    // A turn that reported its own end and then threw is not reported a second time.
+    const second = h.wakes.at(-1)!.goal!;
+    await assert.rejects(runGoalTurn(h.loop, undefined, "nova", CONV, wakeOf(second), async onGoalTurn => { onGoalTurn({ marker: second, how: "failed", worked: false }); throw new Error("model down"); }), /model down/);
+    assert.equal(h.pursuit().spent.errorStreak, 2, "one failure, not two");
+    h.fire();
+    assert.equal(h.wakes.length, 3);
+
+    // An early return is an end too. It is the third failure in a row: the goal pauses and the person is told.
+    await runGoalTurn(h.loop, undefined, "nova", CONV, wakeOf(h.wakes.at(-1)!.goal!), async () => {});
+    await landed();
+    assert.equal(h.pursuit().status, "paused");
+    assert.equal(h.pursuit().pausedReason, "error");
+    assert.equal(h.pursuit().spent.errorStreak, MAX_CONTINUATION_RETRIES + 1);
+    assert.match(h.told[0] ?? "", /连续几次续跑都失败了（最近一次：failed）/);
+
+    // A continuation that is out of date is not run, and so has no end to report.
+    let ran = false;
+    await runGoalTurn(h.loop, undefined, "nova", CONV, wakeOf(first), async () => { ran = true; });
+    assert.equal(ran, false);
+    assert.equal(h.pursuit().spent.errorStreak, MAX_CONTINUATION_RETRIES + 1);
+  } finally { h.cleanup(); }
 });

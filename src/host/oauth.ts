@@ -23,6 +23,7 @@
 import { randomBytes } from "node:crypto";
 import type { Grant, OAuthMeta, Vault } from "./vault.ts";
 import type { Locale } from "../i18n/locale.ts";
+import { SingleFlight } from "./single-flight.ts";
 
 export interface OAuthProvider {
   id: string;
@@ -136,6 +137,8 @@ function parseTokenReply(text: string): Record<string, unknown> {
 
 export class OAuthGate {
   private readonly pending = new Map<string, Pending>();
+  /** The refresh now out for each connection id, shared by every caller that needs it. */
+  private readonly refreshes = new SingleFlight<boolean>();
 
   constructor(
     private readonly vault: Vault,
@@ -269,7 +272,10 @@ export class OAuthGate {
       return undefined;
     }
     if (meta.expiresAt !== undefined && Date.parse(meta.expiresAt) - REFRESH_AHEAD_MS <= this.now()) {
-      const refreshed = await this.refresh(id, meta);
+      // One refresh per connection at a time (INV-2837). A provider that rotates refresh
+      // tokens accepts each once: a second request sent beside the first would spend a token
+      // already replaced and be refused.
+      const refreshed = await this.refreshes.run(id, () => this.refresh(id, meta));
       if (!refreshed) return undefined;
     }
     return this.vault.resolve(id, caller);
