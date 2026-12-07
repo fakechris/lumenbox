@@ -17,6 +17,7 @@
  * source still enabled.
  */
 
+import { withChange } from "./task-history.ts";
 import type { Task } from "./tasks.ts";
 
 export type MandateStrength = "explicit" | "inferred";
@@ -114,7 +115,8 @@ export function applyRevalidation(task: Task, principalId: string, world: Mandat
     ...task,
     mandate: { ...mandate, stale: undefined, ...(world.rulesHash !== undefined ? { rulesHash: world.rulesHash } : {}) },
     updatedAt: at,
-    history: [...task.history, { at, by: principalId, note }],
+    // A mandate renewed is bookkeeping under their name, not their answer to anything the task asks (INV-2831).
+    history: withChange(task.history, { at, by: principalId, origin: "system", note }),
   });
   if (check.ok) {
     if (mandate.stale !== undefined) return { result: { status: "ok" }, task: renewed("re-authorised") };
@@ -127,7 +129,8 @@ export function applyRevalidation(task: Task, principalId: string, world: Mandat
   }
   const result: RevalidationResult = { status: "stale", reasons: check.reasons };
   if (mandate.stale !== undefined && mandate.stale.reasons.join() === check.reasons.join()) return { result };
-  return { result, task: { ...task, mandate: { ...mandate, stale: { at, reasons: check.reasons } }, updatedAt: at, history: [...task.history, { at, by: "host", note: `mandate stale: ${check.reasons.join(", ")}` }] } };
+  const history = withChange(task.history, { at, by: "host", origin: "system", note: `mandate stale: ${check.reasons.join(", ")}` });
+  return { result, task: { ...task, mandate: { ...mandate, stale: { at, reasons: check.reasons } }, updatedAt: at, history } };
 }
 
 /** The task with its mandate withdrawn by a person's stop, or undefined when it already was. */

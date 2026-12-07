@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { redactText } from "./secret-redaction.ts";
 import type { InboundMessage } from "../agents/admitted-message.ts";
 import { personMessage, type WorkAttention } from "../agents/work-attention.ts";
+import { withChange } from "./task-history.ts";
 import type { Task, TaskStatus, TaskStore } from "./tasks.ts";
 import type { CancelledWork, CurrentWork, RootPersistence } from "../agents/work-attention.ts";
 export interface RootRequest {
@@ -125,7 +126,7 @@ export class TaskWorkRoots implements RootPersistence {
   private release(task: Task & { workRoot: TaskWorkRoot }): Task & { workRoot: TaskWorkRoot } {
     const { wait: _wait, ...state } = task.workRoot.state;
     const at = new Date().toISOString();
-    const closed = task.status === "open" || task.status === "doing" ? { status: "done" as const, updatedAt: at, history: [...task.history, { at, by: "host", status: "done" as const, note: STRANDED_PLAN }].slice(-30) } : {};
+    const closed = task.status === "open" || task.status === "doing" ? { status: "done" as const, updatedAt: at, history: withChange(task.history, { at, by: "host", origin: "system", status: "done", note: STRANDED_PLAN }, 30) } : {};
     const released = { ...task, ...closed, workRoot: { ...task.workRoot, state: { ...state, status: "answered" as const, reason: STRANDED_PLAN } } };
     this.write(released);
     return released;
@@ -434,5 +435,5 @@ export function followRoot(task: Task, now: Date = new Date()): Task {
   const status: TaskStatus | undefined = phase === "cancelled" ? "dropped" : task.status === "open" && (phase === "running" || phase === "waiting" || phase === "interrupted") ? "doing" : undefined;
   if (status === undefined) return task;
   const at = now.toISOString();
-  return { ...task, status, updatedAt: at, history: [...task.history, { at, by: "host", status, note: status === "dropped" ? "stopped" : "started" }].slice(-30) };
+  return { ...task, status, updatedAt: at, history: withChange(task.history, { at, by: "host", origin: "system", status, note: status === "dropped" ? "stopped" : "started" }, 30) };
 }

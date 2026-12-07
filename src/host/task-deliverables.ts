@@ -25,7 +25,8 @@ import { createHash } from "node:crypto";
 import { existsSync, linkSync, mkdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { boxPathsNamed } from "./named-files.ts";
-import type { Task, TaskChange } from "./tasks.ts";
+import { type NewTaskChange, withChange } from "./task-history.ts";
+import type { Task } from "./tasks.ts";
 
 export interface TaskDeliverable {
   /** "d1", "d2", … per task: what a person or an agent says, and what the download names. */
@@ -149,10 +150,10 @@ export function applyDeliverable(
   const existing = task.deliverables ?? [];
   const numbers = existing.map(entry => Number(entry.id.slice(1))).filter(Number.isFinite);
   const delivered: TaskDeliverable = { id: `d${Math.max(0, ...numbers) + 1}`, ...item, note: item.note.replace(/\s+/g, " ").trim().slice(0, DELIVERABLE_NOTE_MAX) };
-  const change: TaskChange = { at: item.at, by: item.by, note: `delivered ${delivered.name}${delivered.note !== "" ? ` — ${delivered.note}` : ""}`, ...(item.run !== undefined ? { run: item.run } : {}) };
+  const change: NewTaskChange = { at: item.at, by: item.by, origin: "agent", note: `delivered ${delivered.name}${delivered.note !== "" ? ` — ${delivered.note}` : ""}`, ...(item.run !== undefined ? { run: item.run } : {}) };
   return {
     item: delivered,
-    task: { ...task, deliverables: [...existing, delivered].slice(-DELIVERABLES_PER_TASK), updatedAt: item.at, history: [...task.history, change].slice(-historyLimit) },
+    task: { ...task, deliverables: [...existing, delivered].slice(-DELIVERABLES_PER_TASK), updatedAt: item.at, history: withChange(task.history, change, historyLimit) },
   };
 }
 

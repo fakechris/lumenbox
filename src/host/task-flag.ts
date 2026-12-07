@@ -9,7 +9,8 @@
  * inside the cooldown is the same flag, not a second one.
  */
 
-import type { Task, TaskChange } from "./tasks.ts";
+import { withChange } from "./task-history.ts";
+import type { Task } from "./tasks.ts";
 
 export const FLAG_NOTE_MAX = 280;
 export const FLAG_COOLDOWN_MS = 6 * 60 * 60_000;
@@ -38,6 +39,7 @@ export function applyFlag(task: Task | undefined, by: string, note: string, now:
   const held = currentFlag(task);
   if (held !== undefined && held.note === text && now.getTime() - Date.parse(held.at) < FLAG_COOLDOWN_MS) return { outcome: "already" };
   const at = now.toISOString();
-  const change: TaskChange = { at, by, note: `flagged for a person: ${text}` };
-  return { outcome: "raised", task: { ...task, flag: { by, note: text, at }, updatedAt: at, history: [...task.history, change].slice(-historyLimit) } };
+  // The line is the host's record that somebody outside raised attention, never the person answering the work (INV-2831).
+  const history = withChange(task.history, { at, by, origin: "system", note: `flagged for a person: ${text}` }, historyLimit);
+  return { outcome: "raised", task: { ...task, flag: { by, note: text, at }, updatedAt: at, history } };
 }
