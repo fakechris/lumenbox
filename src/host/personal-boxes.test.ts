@@ -37,6 +37,7 @@ test("personal creation reserves quota before awaiting, deduplicates requests an
     },
     residents: () => 0,
     driver: {
+      image: "fakechris/lumenbox:9.9.9",
       start: async () => {
         starts++;
         await gate;
@@ -55,6 +56,7 @@ test("personal creation reserves quota before awaiting, deduplicates requests an
     assert.equal((await first).id, (await duplicate).id);
     assert.equal(starts, 1);
     assert.equal(entries[0]!.members[0], "alice");
+    assert.equal(entries[0]!.image, "fakechris/lumenbox:9.9.9");
     const reopened = new PersonalBoxes(options);
     assert.equal(reopened.list("alice")[0]!.status, "ready");
     const writer = new DatabaseSync(join(home, "personal-boxes.sqlite"));

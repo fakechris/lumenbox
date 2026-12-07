@@ -162,3 +162,26 @@ test("goal-gate, plan, and outbox bookkeeping notes never impersonate a person's
   assert.equal(lastReport(board.get(task.id)!)?.by, "mia", "task board lastReport also ignores system-origin bookkeeping");
   assert.equal(board.get(task.id)!.history.at(-3)?.origin, "system", "level update synthesized note is stamped origin=system");
 });
+
+// INV-2829: the once-per-word key was the answer's index in a history capped at 30 entries — always 29 once the cap was reached.
+test("a person's word reaches the member on work whose history is full, every time and once each", () => {
+  const board = new TaskStore(null), told: string[] = [];
+  watchPersonWord(board, () => false, (_task, text) => told.push(text));
+  watchPersonWord(board, () => false, () => {}); // a second listener: nothing about one watcher depends on being alone
+  const task = board.create({ title: "Long work", requester: "chris", assigneeId: "mia" })!;
+  const start = Date.parse("2026-12-07T09:00:00Z"), minute = (n: number) => new Date(start + n * 60_000);
+  for (let round = 0; round < 24; round++) {
+    board.update(task.id, { status: "blocked", note: `Please tell me: question ${round}` }, "mia", undefined, minute(2 * round));
+    board.update(task.id, { note: `answer ${round}` }, "chris", undefined, minute(2 * round + 1));
+  }
+  assert.equal(board.get(task.id)!.history.length, 30, "the history is at its cap");
+  assert.equal(told.length, 24, "every answer was delivered, also those written after the history filled");
+  assert.deepEqual(told.map(text => /answer (\d+)/.exec(text)?.[1]), Array.from({ length: 24 }, (_, round) => String(round)), "each one once, in order");
+  // Two words written in the same instant are two words.
+  board.update(task.id, { status: "blocked", note: "Please tell me: one more" }, "mia", undefined, minute(48));
+  board.update(task.id, { note: "first half" }, "chris", undefined, minute(49));
+  board.update(task.id, { note: "second half" }, "chris", undefined, minute(49));
+  assert.deepEqual(told.splice(24).map(text => /(first|second) half/.exec(text)?.[0]), ["first half", "second half"], "both are told");
+  board.update(task.id, { snoozeUntil: null }, "chris", undefined, minute(50));
+  assert.equal(told.length, 24, "a later change that is not a word says nothing again");
+});
