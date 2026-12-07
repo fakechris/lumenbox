@@ -24,6 +24,15 @@ export const SIDE_LANE = "\u0001side";
 /** How often one message is tried again after the person interrupted it, before its sender is told it failed. */
 export const SIDE_RETRIES = 3;
 
+/** What the sender of a message that ran out of retries is told went wrong. */
+export const SIDE_SPENT_REASON = `it was interrupted for a person's work ${SIDE_RETRIES + 1} times`;
+
+/** What becomes of the messages of a side turn interrupted for the person: tried again, counted, or out of retries. */
+export function afterPreemption(inbound: readonly InboundMessage[]): { again: InboundMessage[]; spent: InboundMessage[] } {
+  const again = inbound.filter(message => (message.redriven ?? 0) < SIDE_RETRIES).map(message => ({ ...message, redriven: (message.redriven ?? 0) + 1 }));
+  return { again, spent: inbound.filter(message => (message.redriven ?? 0) >= SIDE_RETRIES) };
+}
+
 /** Model calls one errand without a host-issued work stamp may make: enough to answer a colleague, not to start a project on the person's budget. */
 export const SIDE_CALLS = 12;
 
