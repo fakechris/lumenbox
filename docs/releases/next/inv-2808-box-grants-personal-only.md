@@ -1,0 +1,3 @@
+section: Security
+inv: INV-2808
+- On an organisation installation, opening Settings → Secure Store with the operator token no longer turns every secret granted to one sandbox (`box:<id>`) into one granted to everyone. The move of a signed-out owner's sandbox-granted secrets to all agents now runs only on a personal installation, once at start, for that installation's own sandbox and never for a connector's key, and records what it moved in `vault-migrations.jsonl` beside the vault; reading the page writes nothing. The operator token of an organisation can no longer save a "Personal" credential (which was granted to everyone): the form now defaults to the organisation scope for it, or sign in.

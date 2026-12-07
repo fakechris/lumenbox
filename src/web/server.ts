@@ -330,6 +330,7 @@ import { keptUsage, removeAgent } from "../host/kept-files.ts"; import { keepToC
 import { reachOf, readerOf } from "./reach.ts";
 import { clientTokenRoute } from "./client-token-routes.ts"; // docs/106 §4
 import { Vault, type Grant } from "../host/vault.ts";
+import { connectorSecretIds, migratePersonalBoxGrants } from "../host/vault-box-grants.ts";
 import { setRedactionSource, redactText } from "../host/secret-redaction.ts";
 import { OAuthGate } from "../host/oauth.ts";
 import { MemoryAdmin } from "../host/memory-admin.ts";
@@ -346,7 +347,7 @@ import { type ApprovalAnswerDeps, type ChatAnswerDeps, answerApproval, answerFol
 import type { SecretAnswerDeps, SecretRequest } from "./secret-requests.ts"; import { secretAsker, secretRequestRoute } from "./secret-routes.ts";
 import { appConnectorRoute, createOrgConnectorStores, hasChannelCredentials, isAppConnectorRoute, summarizeChatChannels } from "./app-connector-routes.ts";
 import { buildServerTopologyDeps } from "./topology-routes.ts";
-import { revokeStoredBrowserSession, securityCenterRoute } from "./security-center-routes.ts";
+import { securityCenterDeps, securityCenterRoute } from "./security-center-routes.ts";
 import { buildServerSkillsDeps, catalogPayload, SkillsPrefsStore, skillsHealthRoute } from "./skills-health-routes.ts";
 import { handBackPending } from "./handover-requests.ts";
 import { personActions, personMessage } from "./person-actions.ts";
@@ -1008,6 +1009,11 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
     // After the migration, so legacy grants count as people: the Owner only on an empty roster, then the server's bootstrap code (INV-1685).
     openRoster({ desktop: options.desktop === true, path: principalsPath(), codePath: bootstrap.codePath, bootstrap, reload: () => principals.reload(), log });
     try { adoptOperatorNotes(mergePaths(), log); } catch (error) { log(`upgrade: the signed-out operator's notes were not moved to the Owner (${error instanceof Error ? error.message : String(error)}); tried again at the next start (INV-1705)`); } orchestrator.people.useOperator(operatorKey(principals.installation())); // on a personal installation the signed-out operator is the Owner
+    // Once, at start, and recorded: a personal installation's own-box secret grants move to everyone; an organisation's never do (INV-2808).
+    try {
+      migratePersonalBoxGrants(vault, { personal: principals.installation().mode === "single-machine", installationBoxId: registry.box.id,
+        connectorSecretIds: connectorSecretIds(orchestrator.customConnectors, orgStores.orgConnectors), log });
+    } catch (error) { log(`vault: the personal grant migration did not finish (${error instanceof Error ? error.message : String(error)}); tried again at the next start`); }
   }
 
   // Letting somebody in is one click, not an id copied around. A stranger's message
@@ -4327,21 +4333,11 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
           const vBoxes = registry.listBoxes().filter(b => mayReadBox(b.id));
           const ownBoxId = [...yoursOf(vBoxes, personOf(), principals.installation().mode, registry.box.id)][0];
           if (await securityCenterRoute(
-            {
-              vault,
-              neededBy: () => secretsNeededBy(orchestrator.credentials, registry.list().map(a => a.id), registry.listBoxes().flatMap(b => orchestrator.skillsFor(b.id).current().skills)),
-              prefs: orchestrator.permissionsPrefs,
-              connectors: opts => orchestrator.customConnectors.listVisible(opts),
-              browserSites: () => browserSiteList.list(),
-              browserSessions: () => siteSessions.store.list(),
-              revokeBrowserSession: r => revokeStoredBrowserSession(r, siteSessions.dispatch, (b, d, dom) => siteSessions.store.remove(b, d, dom)),
-              standingGrants: () => orchestrator.policy.standingGrants(),
-              revokeStanding: (fp, by) => orchestrator.policy.revokeStanding(fp, by),
-              routines: async () => (await orchestrator.scheduler.status({ includeListeners: true })).map(e => ({ agentId: e.agent ?? "", name: e.name, triggerType: e.schedule || "listener", enabled: e.paused !== true })),
-            },
+            securityCenterDeps({ vault, orchestrator, sessions: siteSessions, browserSites: () => browserSiteList.list(),
+              neededBy: () => secretsNeededBy(orchestrator.credentials, registry.list().map(a => a.id), registry.listBoxes().flatMap(b => orchestrator.skillsFor(b.id).current().skills)) }),
             {
               route, role: callerRole === "admin" || callerRole === "driver" || callerRole === "viewer" ? callerRole : "none",
-              principalId: caller.userId, personalBoxId: ownBoxId,
+              principalId: caller.userId, isOrganisation: principals.installation().mode === "organisation", personalBoxId: ownBoxId,
               visibleBoxIds: vBoxes.map(b => b.id), ownAgentIds: registry.list().filter(a => ownBoxId && registry.boxOf(a.id).id === ownBoxId).map(a => a.id),
               seesAgent, body: () => readJson(req), send: (s, b) => send(res, s, b),
               refusedAdmin: () => refusedRole("admin"), adminActRefused: a => adminActRefused(a), log,
