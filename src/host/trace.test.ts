@@ -139,6 +139,7 @@ test("the attribute names are semconv 1.37.0's, and provider labels map to its e
     {
       providerName: "gen_ai.provider.name",
       requestModel: "gen_ai.request.model",
+      responseModel: "gen_ai.response.model",
       usageInputTokens: "gen_ai.usage.input_tokens",
       usageOutputTokens: "gen_ai.usage.output_tokens",
       legacySystem: "gen_ai.system",
@@ -150,4 +151,47 @@ test("the attribute names are semconv 1.37.0's, and provider labels map to its e
   assert.equal(genAiProviderName("MiniMax (global)"), "minimax", "a regional suffix is not a different provider");
   assert.equal(genAiProviderName("GLM (global · Z.ai)"), "glm");
   assert.equal(genAiProviderName("SiliconFlow (China)"), "siliconflow");
+});
+
+test("span events and parent span id are sent in OTLP JSON when present", async () => {
+  const fetches: { body: string }[] = [];
+  const tracer = otlpTracer("http://test/otlp", {
+    fetchImpl: async (_url, init) => { fetches.push({ body: String(init?.body) }); return new Response("", { status: 200 }); },
+    flushAt: 1, flushIntervalMs: 999_999,
+  });
+  const parent = tracer.start("parent-span", { x: 1 });
+  const child = tracer.start("child-span", { y: 2 }, { traceId: "a".repeat(32), parentSpanId: parent.spanId });
+  child.addEvent("gen_ai.user.message", { "gen_ai.content": "hello" });
+  child.end();
+  await tracer.flush();
+
+  const payload = JSON.parse(fetches[0]!.body);
+  const span = payload.resourceSpans[0].scopeSpans[0].spans[0];
+  assert.equal(span.parentSpanId, parent.spanId, "child carries parent span id");
+  assert.equal(span.events.length, 1, "one event attached");
+  assert.equal(span.events[0].name, "gen_ai.user.message");
+  const contentAttr = span.events[0].attributes.find((a: { key: string }) => a.key === "gen_ai.content");
+  assert.deepEqual(contentAttr.value, { stringValue: "hello" });
+  parent.end();
+});
+
+test("tracerFromEnv reads feature flags from environment", () => {
+  const tracer = tracerFromEnv({
+    AGENTBOX_TRACE_URL: "http://localhost:4318",
+    AGENTBOX_TRACE_TOOLS: "1",
+    AGENTBOX_TRACE_MESSAGES: "true",
+    AGENTBOX_TRACE_VERSION: "3.0.0",
+  } as unknown as NodeJS.ProcessEnv);
+  assert.ok(tracer, "tracer created with URL set");
+  assert.equal(tracer!.features.tools, true);
+  assert.equal(tracer!.features.messages, true);
+  assert.equal(tracer!.features.agentVersion, "3.0.0");
+
+  const plain = tracerFromEnv({
+    AGENTBOX_TRACE_URL: "http://localhost:4318",
+  } as unknown as NodeJS.ProcessEnv);
+  assert.ok(plain);
+  assert.equal(plain!.features.tools, false, "tools off by default");
+  assert.equal(plain!.features.messages, false, "messages off by default");
+  assert.equal(plain!.features.agentVersion, undefined, "no version by default");
 });
