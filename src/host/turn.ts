@@ -2278,7 +2278,6 @@ ${outcome.text}`;
     const person = error instanceof TurnAborted && personStopped;
     const category = error instanceof TurnAborted ? undefined : noteFailureClass(error);
     if (person) stoppedBy = "person";
-    // A retry that then succeeds never arrives here. Stop stays the stop line; a thrown turn is a host note.
     if (person || category !== undefined) {
       registry.appendTranscript(agent.id, {
         role: "assistant", text: person ? STOPPED_REASON : turnFailedNote(error, category),
