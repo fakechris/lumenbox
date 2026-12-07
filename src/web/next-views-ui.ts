@@ -385,7 +385,7 @@ function restoreEdits(view, kept) {
     if (!was) return;
     if (node.type === "checkbox" || node.type === "radio") node.checked = was.checked; else if (node.type !== "file") node.value = was.value;
     node.dataset.edited = "1";
-    if (was.focus) { node.focus(); try { node.selectionStart = node.selectionEnd = was.at; } catch (error) {} }
+    if (was.focus) { try { node.focus({ preventScroll: true }); } catch (error) { node.focus(); } try { node.selectionStart = node.selectionEnd = was.at; } catch (error) {} }
   });
   if (focusedFold) { try { focusedFold.focus({ preventScroll: true }); } catch (error) { focusedFold.focus(); } }
   return reopened;
@@ -405,7 +405,9 @@ function render() {
       // re-apply the chat scroll position synchronously before paint so the viewport never jumps up and oscillates back.
       if (reopened && next.view === "chat" && typeof chat !== "undefined" && !chat.find && !chat.focus && !chat.anchor) {
         if (next.atEnd || wasJump) { if (typeof scrollToEnd === "function") scrollToEnd(view); }
+        else if (typeof chatScroll !== "undefined" && chatScroll.anchor && typeof restoreJumpPlace === "function") restoreJumpPlace(view, chatScroll.anchor);
         else view.scrollTop = next.scrollTop;
+        if (typeof syncChatScrollMode === "function") syncChatScrollMode(view);
         if (typeof renderChatJump === "function") renderChatJump(view);
       }
     }
@@ -413,7 +415,12 @@ function render() {
 }
 
 function renderView(view) {
-  next.atEnd = view.scrollHeight - view.scrollTop - view.clientHeight < 80; next.scrollTop = view.scrollTop;
+  if (typeof syncChatScrollMode === "function") syncChatScrollMode(view);
+  else next.atEnd = view.scrollHeight - view.scrollTop - view.clientHeight < 80;
+  next.scrollTop = view.scrollTop;
+  if (typeof chatScroll !== "undefined") {
+    chatScroll.anchor = next.view === "chat" && chatScroll.mode === "reading" && typeof captureJumpPlace === "function" ? captureJumpPlace(view) : null;
+  }
   view.replaceChildren();
   if (settings.me && ((next.view === "system" && !canOperateInstallation()) || (next.view === "settings" && !canDriveAgents()))) next.view = "chat";
   document.body.dataset.view = next.view;

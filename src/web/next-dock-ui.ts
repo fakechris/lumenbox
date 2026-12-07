@@ -141,6 +141,19 @@ function placeDock(dock, agent) {
  */
 var chatJump = { saved: null, landed: false, count: -1, unseen: 0 };
 var JUMP_SHOW_GAP = 200;
+/** Single source of truth for chat viewport scroll mode: "follow" (at bottom) vs "reading" (scrolled up). */
+var chatScroll = { mode: "follow", anchor: null };
+
+function chatIsAtEnd(view) {
+  return !view || view.scrollHeight - view.scrollTop - view.clientHeight < 80;
+}
+
+function syncChatScrollMode(view, forceMode) {
+  if (forceMode === "follow" || forceMode === "reading") chatScroll.mode = forceMode;
+  else chatScroll.mode = chatIsAtEnd(view) ? "follow" : "reading";
+  next.atEnd = chatScroll.mode === "follow";
+  if (view && view.style) view.style.overflowAnchor = chatScroll.mode === "follow" ? "none" : "";
+}
 
 function clearChatJump() { chatJump.saved = null; chatJump.landed = false; chatJump.count = -1; chatJump.unseen = 0; }
 
@@ -148,6 +161,7 @@ function jumpAnchorKey(node) {
   var data = node && node.dataset;
   if (!data) return "";
   if (data.entry !== undefined) return "entry:" + data.entry;
+  if (data.foldKey) return "fold:" + data.foldKey;
   if (data.topic) return "topic:" + data.topic;
   if (data.consent) return "consent:" + data.consent;
   if (data.receipt) return "receipt:" + data.receipt;
@@ -231,7 +245,8 @@ function pressChatJump() {
     scrollToEnd(view);
   }
   next.scrollTop = view.scrollTop;
-  next.atEnd = view.scrollHeight - view.scrollTop - view.clientHeight < 80;
+  if (typeof syncChatScrollMode === "function") syncChatScrollMode(view);
+  else next.atEnd = view.scrollHeight - view.scrollTop - view.clientHeight < 80;
   renderChatJump(view);
 }
 
@@ -240,16 +255,27 @@ function pressChatJump() {
  * who was reading the end is kept at the end. A redraw measures that itself (renderView); this is for what changes in between.
  */
 function dockStart() {
-  var view = $("view"), atEnd = true, jump = $("chat-jump");
+  var view = $("view"), jump = $("chat-jump");
   // At the end the browser's scroll anchoring is off (INV-2398): a narrower window reflowed the thread, the browser held an
   // older message in place, its scroll said "not at the end", and the view stopped 100-270 px short. Further up it stays on,
   // so what a person is reading holds still while the window changes.
-  var anchor = function () { view.style.overflowAnchor = atEnd ? "none" : ""; };
+  var syncMode = function (force) {
+    if (typeof syncChatScrollMode === "function") syncChatScrollMode(view, force);
+    else {
+      var isEnd = force === "follow" ? true : force === "reading" ? false : view.scrollHeight - view.scrollTop - view.clientHeight < 80;
+      if (typeof next !== "undefined") next.atEnd = isEnd;
+      if (view && view.style) view.style.overflowAnchor = isEnd ? "none" : "";
+    }
+  };
   var syncJump = function () { if (typeof renderChatJump === "function") renderChatJump(view); };
-  view.addEventListener("scroll", function () { atEnd = view.scrollHeight - view.scrollTop - view.clientHeight < 80; anchor(); syncJump(); });
-  anchor();
+  view.addEventListener("scroll", function () { syncMode(); syncJump(); });
+  syncMode("follow");
   if (jump && jump.addEventListener && typeof pressChatJump === "function") jump.addEventListener("click", pressChatJump);
-  if (window.ResizeObserver) new ResizeObserver(function () { if (atEnd && next.view === "chat") view.scrollTop = view.scrollHeight; syncJump(); }).observe(view);
+  if (window.ResizeObserver) new ResizeObserver(function () {
+    var following = typeof chatScroll !== "undefined" ? chatScroll.mode === "follow" : !!(typeof next !== "undefined" && next.atEnd);
+    if (following && next.view === "chat") view.scrollTop = view.scrollHeight;
+    syncJump();
+  }).observe(view);
   document.addEventListener("keydown", foldDock);
   if (typeof focusStart === "function") focusStart();
 }
@@ -262,10 +288,12 @@ function scrollToEnd(view) {
   var thread = view.querySelector(".thread");
   if (thread && thread.style) thread.style.paddingBottom = "";
   view.scrollTop = view.scrollHeight;
-  if (!thread) return;
-  var edge = view.getBoundingClientRect().top, cut = Array.prototype.filter.call(thread.children, function (node) { var box = node.getBoundingClientRect(); return box.top < edge && box.bottom > edge; })[0];
-  var over = cut ? cut.getBoundingClientRect().bottom - edge : 0;
-  if (over > 0 && over < view.clientHeight / 3) { thread.style.paddingBottom = Math.ceil(over) + "px"; view.scrollTop = view.scrollHeight; }
+  if (thread) {
+    var edge = view.getBoundingClientRect().top, cut = Array.prototype.filter.call(thread.children, function (node) { var box = node.getBoundingClientRect(); return box.top < edge && box.bottom > edge; })[0];
+    var over = cut ? cut.getBoundingClientRect().bottom - edge : 0;
+    if (over > 0 && over < view.clientHeight / 3) { thread.style.paddingBottom = Math.ceil(over) + "px"; view.scrollTop = view.scrollHeight; }
+  }
+  if (typeof syncChatScrollMode === "function") syncChatScrollMode(view, "follow");
 }
 
 /** Who settled something, as a person reads it: the agent by name, the host as itself, a person by the door they spoke through. */

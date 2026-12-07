@@ -66,9 +66,9 @@ function focusAnchor(view) {
   }
   if (typeof target.scrollIntoView === "function") {
     target.scrollIntoView({ block: "center" });
-    next.scrollTop = view.scrollTop; next.atEnd = false; chat.jump = false;
-    // Said as a scroll even where none was needed (it already stood there): else what keeps the end in view (dockStart) still
-    // thinks the end is being read, from before the thread was drawn again, and takes the view away on its next resize.
+    next.scrollTop = view.scrollTop; chat.jump = false;
+    if (typeof syncChatScrollMode === "function") syncChatScrollMode(view, "reading");
+    else next.atEnd = false;
     if (typeof view.dispatchEvent === "function") view.dispatchEvent(new Event("scroll"));
   }
   if (anchor.question) { chat.markQuestion = anchor.question; if (target.classList) target.classList.add("landed"); }
