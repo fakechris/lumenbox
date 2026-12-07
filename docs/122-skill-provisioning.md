@@ -2,7 +2,7 @@
      title: Skill provisioning: installs and state that survive a box rebuild
      family: decision
      status: current
-     updated: 2026-12-05
+     updated: 2026-12-07
 -->
 # Skill provisioning: installs and state that survive a box rebuild
 
@@ -221,7 +221,26 @@ episode is marked told only by a turn a person opened (§4.2).
 5. **Timed runs.** A timed run that finds "not signed in" ends saying so where the person sees it,
    once per episode.
 
-## 8. References
+## 8. A process that has to be up
+
+An install that survives a rebuild is not the same as a process that is running. A listener
+whose schedule is hourly is absent until the next window after a reboot, a recreate, or an image
+upgrade: a missed window is not caught up, and the process is gone with the container.
+
+A box's own skill declares that with `on_boot` and `daemon` ([docs/93](93-skills.md) §2b,
+`src/host/skill-residence.ts`). The survival rule of §4 applies, and here it is a refusal: the
+line must name a script in the skill's directory, a program under `$LUMENBOX_TOOLS` or
+`$LUMENBOX_WORK`, or state under `~/.config`. `SKILL.md` itself is on the work volume, so the
+declaration is still there after the image changes. The host reads it again when the box connects
+and starts the line again. A program left in `/usr/local/bin`, or a bare command the image put on
+`PATH`, is refused because the next image does not have it.
+
+An organisation skill does not declare these lines. It publishes the program and the install.
+Each box's own skill says what that box keeps running. The starter skill `skill-authoring` is
+where an agent or a person reads how to write these lines. The skills index points at it on
+every turn.
+
+## 9. References
 
 - Contract: `src/host/skills.ts` (`skillSetupFrom`), `src/host/org-skill-setup.ts` (`setupLine`,
   `setupWarnings`, `check`, `due`, `noteTurn`), `src/host/org-skill-sync.ts` (`syncDue`,

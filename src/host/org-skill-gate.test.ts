@@ -50,6 +50,14 @@ test("sudo in an install is a warning to the Admin and the member, never a refus
   assert.match(setupWarnings(files).join(" "), /uses sudo/);
 });
 
+test("on_boot and daemon stay on a box's own skill, and a line the next image would lose is refused", () => {
+  assert.match(publishRefusal("t", skill(["daemon: sh scripts/listen.sh"]))?.why ?? "", /every box/);
+  assert.match(publishRefusal("t", skill(["on_boot: sh scripts/on-boot.sh"]))?.why ?? "", /every box/);
+  assert.match(publishRefusal("t", skill(["daemon: dws event listen"]))?.why ?? "", /reboot and an image update keep/);
+  const daemon = skill(['daemon: sudo "$LUMENBOX_TOOLS/bin/dws" event listen']);
+  assert.match(setupWarnings(daemon).join(" "), /daemon: uses sudo/);
+});
+
 test("an offer is held to it as a publish is: refused before anything reaches the server's disk", () => {
   const library = new OrgSkills(tempDir("agentbox-org-skill-gate-"), { mode: () => "organisation" });
   const offered = library.offer("t", skill(["install: npm install -g dws", "installed: command -v dws"]), "p_member", "box:b1/t");

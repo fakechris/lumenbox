@@ -3,7 +3,7 @@
      family: spec
      status: current
      domain: skills
-     updated: 2026-12-05
+     updated: 2026-12-07
 -->
 # Skills: the SKILL.md contract, where skills live, and how a skill becomes a routine
 
@@ -161,6 +161,9 @@ refused, because the description is the only thing read when choosing a skill.
 | `sign_in` | The name of what the person signs in to themselves, e.g. `DingTalk` (§2a). | — | Without `sign_in_start` and `signed_in`. |
 | `sign_in_start` | A shell line that starts the sign-in and prints its link or code for the person (§2a). | — | Without `sign_in`. |
 | `signed_in` | A shell line that exits 0 once the person has signed in (§2a). | — | Without `sign_in`. |
+| `on_boot` | A shell line run once each time the box connects — a reboot, a recreate, an image upgrade (§2b). It must finish. It is not an agent turn. | — | The line names nothing a rebuild keeps (§2b). |
+| `daemon` | A shell line the host keeps running in the box. Started when the box connects, and again when it exits (§2b). | — | The line names nothing a rebuild keeps (§2b). |
+| `restart` | `always` brings the daemon back after it exits. `no` starts it once per connect. | `always` when `daemon` is set. | Any other word, or set without `daemon`. |
 
 Advice that never refuses (`authoringHints`, shown for a skill with `authored_by`): a
 description that says what but not when, and an unattended skill whose body points at "the
@@ -243,6 +246,48 @@ on every kind of box.
   sign-in declares the three sign-in keys; the checks cover both the program and its saved state. The
   skill-authoring starter and a teaching draft say so, and turn a `command -v X || install X` in a body into
   the two keys.
+
+## 2b. A process that has to be up
+
+A schedule fires when a clock says so, and a missed window is not caught up. That is right for a
+morning brief. It is wrong for a listener: the box restarts, the process is gone, and nothing
+starts it until the next window.
+
+A box's own skill says what has to be up. The starter skill `skill-authoring` teaches this
+(`If it has to be running`). On every turn the skills index names that part and tells the agent
+to read the skill before writing one. A box without that skill is told the same rule in the index.
+
+- `on_boot` runs once each time the box connects. A reboot, a recreate, and an image upgrade are
+  each a connect. The line must finish; the host waits 60 seconds. It repairs what the volume
+  holds. It does not start an agent turn.
+- `daemon` is a process the host keeps running inside the box, started on that same connect.
+  `restart: always`, which is the default, starts it again after it exits. `restart: no` starts
+  it once per connect and leaves it.
+- The daemon starts only after `on_boot` has exited 0 for this connect. A failing `on_boot` is
+  tried again after 10 seconds, then 20, then 40, and at most every five minutes, until it exits
+  0. A daemon that fails to start waits the same way. The host looks again about every 30 seconds,
+  and again when the box connects. This is not a catch-up of missed cron windows.
+
+The declaration is in `SKILL.md`, which lives on the work volume, so it is still there after an
+image upgrade. The program has to be too. A line is refused when the skill is read unless it
+names one of these: a script in the skill's own directory (`scripts/listen.sh`, `./listen.sh`,
+`listen.sh`); a program or a path under `$LUMENBOX_TOOLS` or `$LUMENBOX_WORK`; state under
+`~/.config`. A bare `dws event listen`, a path under `/usr/local/bin`, and a sign-in in
+`~/.<name>` are refused, because the next image does not have them. The same places are what an
+install must use (§2a). `sudo`, a system package manager, and a system directory in these lines
+are a warning, the same warning an install gets (`setupWarnings`).
+
+The host starts the line. There is no second init system inside the box
+(`src/host/skill-residence.ts`). It wraps the daemon in `flock` on
+`$LUMENBOX_TOOLS/state/<slug>/daemon.lock`. A process that outlived the daemon inside the box
+still holds the lock, so a second start does not run a second copy. A new container holds
+nothing, so the same line starts again. The job is owned by `host:residence:<slug>`, which is
+not one agent's job slot.
+
+An organisation skill may not declare these keys. Published to everybody, it would start a
+process in every box. Publish the program and its install, and let each box's own skill declare
+`on_boot` and `daemon`. A host box is the person's own computer and is not supervised from here.
+A skill that is paused, or whose `mode` is `off` or `observe`, is not started.
 
 ## 3. Where skills come from
 

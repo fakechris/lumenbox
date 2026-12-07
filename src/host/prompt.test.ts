@@ -810,10 +810,16 @@ test("the skills index is framed as a step before acting, and the turn reminder 
   assert.match(pointed, /a routine is the right tool/);
   assert.ok(index.includes(ROUTINE_GUIDE), "no skill to point at: the guide itself");
   assert.ok(!pointed.includes(ROUTINE_GUIDE) && /read_file` the \*\*skill-authoring\*\* skill/.test(pointed), "the skill is listed: point at it");
+  assert.match(pointed, /If it has to be running/, "the pointer names the part about a process that has to stay up");
+  assert.match(pointed, /on_boot/, "the pointer names on_boot, so the agent does not stop at the schedule keys");
+  assert.match(ROUTINE_GUIDE, /on_boot:/, "a box without the skill still hears the survival rule");
+  assert.match(ROUTINE_GUIDE, /daemon:/);
   assert.ok(Buffer.byteLength(pointed) - Buffer.byteLength(renderSkills([{ ...authoring, slug: "other" }])) < -1000, "which is what the move saves on every turn");
-  for (const key of ["schedule", "timezone", "agent", "deliver", "deliver_when", "mode", "until", "max_runs", "for", "paused", "trigger", "match", "chat", "authored_by", "because"]) {
+  for (const key of ["schedule", "timezone", "agent", "deliver", "deliver_when", "mode", "until", "max_runs", "for", "paused", "trigger", "match", "chat", "authored_by", "because", "on_boot", "daemon", "restart"]) {
     assert.match(SKILL_AUTHORING.content, new RegExp(`\\b${key}:`), `the skill says how to write \`${key}:\``);
   }
+  assert.match(SKILL_AUTHORING.content, /process that has to stay up/);
+  assert.match(SKILL_AUTHORING.content, /重启后还要在/);
   const zh = turnReminderFor("MiniMax-M3", "帮我调研一下固态电池的进展", true)!;
   assert.match(zh, /Skills 清单/);
   assert.doesNotMatch(turnReminderFor("MiniMax-M3", "帮我调研一下固态电池的进展", false)!, /Skills/, "no skills, no line about them");

@@ -19,7 +19,8 @@
  *   skill merely has cut; anything credential-shaped in any file (docs/15: nothing that leaves a
  *   box carries one), or a value the vault holds; `scope: agent`, which names one box's agent;
  *   and a schedule or a trigger — published to everybody it would be a routine started in every
- *   box, and switching one on is each person's act (docs/29); and a check line that looks at
+ *   box, and switching one on is each person's act (docs/29); `on_boot` or `daemon`, which would
+ *   start a process in every box (docs/93 §2b); and a check line that looks at
  *   nothing a rebuild keeps (`unkeptCheck`, org-skill-gate.ts).
  * - **A member offers one of their own** (docs/109 §6, as knowledge is promoted — org-promotion.ts):
  *   `offer` keeps the files under `org-skills/.offers/<id>/` and writes an `offer` line. Held: it
@@ -161,6 +162,9 @@ export function publishRefusal(slug: string, files: SkillFiles, held: ReadonlyMa
   if (parsed.meta.scope?.trim() === "agent") return invalid(`${slug}: it is \`scope: agent\`, which names one agent of one box; an organisation skill is for every box.`);
   if (read.skill.schedule !== undefined || read.skill.listener !== undefined || read.skill.webhook === true) {
     return invalid(`${slug}: it has a schedule or a trigger. Published to everybody it would start a routine in every box; publish the recipe, and let each person turn on a routine of their own.`);
+  }
+  if (read.skill.residence !== undefined) {
+    return invalid(`${slug}: it declares on_boot or daemon. Published to everybody it would start a process in every box; publish the program and its install, and let each box's own skill declare on_boot and daemon.`);
   }
   // The check line itself, for `why`: the words around it are the route's, in the reader's language.
   const unkept = unkeptCheck(files);

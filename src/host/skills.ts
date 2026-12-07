@@ -7,6 +7,7 @@ import { describeSchedule, knownTimezone, parseSchedule, type Schedule } from ".
 import { parseDeliverWhen } from "./routine-resolve.ts";
 import { ROUTINE_GUIDE, ROUTINE_POINTER, ROUTINE_WHEN, SKILL_AUTHORING } from "./skill-authoring-skill.ts";
 import { setupDueLines } from "./skill-setup-due.ts";
+import { residenceFrom, type Residence } from "./skill-residence.ts";
 import { routineCheckFrom } from "./routine-check.ts";
 import { type RoutineEnd, routineEndFrom } from "./routine-end.ts";
 import { declaredTools } from "./side-effects.ts";
@@ -169,6 +170,8 @@ export interface Skill {
   setup?: SkillSetup;
   /** What of that set-up this box still owes and has not been told of yet, as the sentence the index carries; set by the loader for a required organisation skill or the box's own (INV-2746). */
   setupDue?: string;
+  /** A process kept up whenever the box is: `on_boot` once each connect, `daemon` kept running (docs/93 §2b). */
+  residence?: Residence;
 }
 
 /**
@@ -319,10 +322,13 @@ export const SKILL_FRONTMATTER_KEYS: ReadonlySet<string> = new Set([
   "sign_in",
   "sign_in_start",
   "signed_in",
+  "on_boot",
+  "daemon",
+  "restart",
 ]);
 
-/** The frontmatter keys whose value is a shell line (docs/93 §2a). */
-const SHELL_LINE_KEYS: ReadonlySet<string> = new Set(["install", "installed", "sign_in_start", "signed_in"]);
+/** The frontmatter keys whose value is a shell line (docs/93 §2a, §2b). `restart` is a word, not a line. */
+const SHELL_LINE_KEYS: ReadonlySet<string> = new Set(["install", "installed", "sign_in_start", "signed_in", "on_boot", "daemon"]);
 
 export interface ParsedSkill {
   meta: Record<string, string>;
@@ -545,6 +551,8 @@ export function skillFrom(
   if ("problem" in ending) return { problem: ending.problem };
   const checking = routineCheckFrom(slug, parsed.meta, schedule !== undefined);
   if ("problem" in checking) return { problem: checking.problem };
+  const living = residenceFrom(slug, parsed.meta);
+  if ("problem" in living) return { problem: living.problem };
 
   return {
     skill: {
@@ -573,6 +581,7 @@ export function skillFrom(
       ...(allowed !== undefined ? { allowedTools: allowed.tools } : {}),
       ...(skillNeedsFrom(parsed.meta) !== undefined ? { needs: skillNeedsFrom(parsed.meta)! } : {}),
       ...(setup.setup !== undefined ? { setup: setup.setup } : {}),
+      ...(living.residence !== undefined ? { residence: living.residence } : {}),
     },
     ...(note === undefined ? {} : { note }),
   };

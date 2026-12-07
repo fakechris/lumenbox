@@ -4,8 +4,8 @@
      status: current
      covers: skill
      audience: user
-     source-updated: 2026-11-28
-     updated: 2026-11-28
+     source-updated: 2026-12-07
+     updated: 2026-12-07
 -->
 # Skill
 
@@ -32,7 +32,7 @@ LumenBox 还为*其他*编程智能体提供一个 skill：`agentbox skill insta
 
 ### 在聊天里
 
-聊天里没有 skill 命令。直接提出要做的事；智能体会用描述相符的那个 skill。要新建 skill，等智能体做完这件事后，请它把做法写下来。
+聊天里没有 skill 命令。直接提出要做的事；智能体会用描述相符的那个 skill。要新建 skill，等智能体做完这件事后，请它把做法写下来。智能体写 skill 时会先读入门 skill `skill-authoring`（文件 → `skills/skill-authoring`）。重启或镜像升级之后仍要保持运行的进程，也写在那里，用 `on_boot:` 和 `daemon:`。
 
 ### 在命令行里
 

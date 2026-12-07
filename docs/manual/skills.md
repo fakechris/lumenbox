@@ -4,7 +4,7 @@
      status: current
      covers: skill
      audience: user
-     updated: 2026-11-28
+     updated: 2026-12-07
 -->
 # Skills
 
@@ -48,7 +48,9 @@ Code or Codex a skill that drives LumenBox through its MCP endpoint.
 
 There is no skill command in a chat. Ask for the work; the agent uses the skill whose
 description matches. To make a new skill, ask the agent to write one down once it has done the
-work.
+work. The agent reads the starter skill `skill-authoring` first (Files → `skills/skill-authoring`).
+A process that has to stay up after a reboot or an image upgrade is written there, as `on_boot:`
+and `daemon:`.
 
 ### From the command line
 

@@ -3,7 +3,7 @@
      family: spec
      status: current
      domain: storage
-     updated: 2026-12-05
+     updated: 2026-12-07
 -->
 # Data
 
@@ -1414,7 +1414,8 @@ be written here: a description that starts "Use when…" in the words people say
 neighbour it is not; a short body in one of two shapes (tool: purpose, tools, authorisation,
 rules — or workflow: purpose, steps, output contract, rules) with references beside it read on
 demand; and, for a routine, a body that stands alone, because a run gets none of the conversation
-it was written in. `authoringHints` checks the two parts a machine can: a description with no
+it was written in. A process that has to stay up across a reboot or an image upgrade is
+`on_boot` and `daemon` in that same skill; the skills index names that part on every turn. `authoringHints` checks the two parts a machine can: a description with no
 when-wording, and an unattended skill whose body points at "as above" or "刚才". They appear as
 notes on the skills page for skills an agent wrote (`authored_by`), and beside a teaching draft for
 its reviewer — computed on read, so a draft's digest never moves. Advice only: neither ever stops a

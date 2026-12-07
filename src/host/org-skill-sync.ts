@@ -48,6 +48,7 @@ import type { ExecResult } from "../protocol/index.ts";
 import { type BoxPlace, orgSkillsDir, skillsDir, toolsDir, workDir } from "./box-paths.ts";
 import { type DeclaredSetup, OrgSkillSetup, type SetupBox } from "./org-skill-setup.ts";
 import type { OrgSkill, OrgSkills, SkillFiles } from "./org-skills.ts";
+import { type ResidenceBox, SkillResidence } from "./skill-residence.ts";
 import { type OrgSkillRoot, parseSkillFile, type Skill, SKILL_FILENAME, skillSetupFrom } from "./skills.ts";
 
 /** Just enough of the box client to place a directory of skills. */
@@ -394,7 +395,7 @@ function ownDeclared(skills: readonly Skill[]): DeclaredSetup[] {
  */
 export function attachOrgSkills(
   host: OrgSkillsHost, library: OrgSkills, log: (line: string) => void, options: OrgSkillsOptions = {}
-): { sync: OrgSkillSync; setup: OrgSkillSetup; check: (boxId: string) => Promise<void> } {
+): { sync: OrgSkillSync; setup: OrgSkillSetup; check: (boxId: string) => Promise<void>; residence: SkillResidence } {
   const organisation = () => library.mode() !== "single-machine";
   const place = (boxId: string) => {
     const box = host.registry.boxById(boxId);
@@ -438,11 +439,27 @@ export function attachOrgSkills(
   host.orgSkillRoot = boxId => (organisation() && library.list().length > 0
     ? { root: orgSkillsDir(host.registry.boxById(boxId)), required: library.required(), due: skill => setup.due(boxId, skill) }
     : { required: new Set(), due: skill => setup.due(boxId, skill) });
+  // A box's own `on_boot` and `daemon` (docs/93 §2b). The timer is started by the server, not here: a test that attaches must not keep a process alive.
+  const residence = new SkillResidence({
+    client: boxId => residenceBox(host.boxClientById(boxId)),
+    skills: async boxId => (await host.skillsFor(boxId).refresh(true))?.skills ?? [],
+    place,
+    kind: boxId => host.registry.boxById(boxId)?.kind,
+    boxes: () => host.registry.listBoxes().map(box => box.id),
+    log,
+  });
   // An organisation's box is checked when it is synced; a personal installation's when it connects.
-  host.boxConnected = boxId => { void sync.syncDue(); if (!organisation()) void checkBox(boxId); };
+  host.boxConnected = boxId => { void sync.syncDue(); if (!organisation()) void checkBox(boxId); residence.connected(boxId); };
   host.busNoted = event => { if (event.type === "turn_finished") void setup.noteTurn(event); };
   host.turnOpening = (agentId, inbound) => setup.noteInbound(agentId, inbound);
   // A required mark changes what is owed without changing what is placed: the boxes are looked at whole again.
   library.changed = () => { sync.forget(); void sync.syncDue(); };
-  return { sync, setup, check: checkBox };
+  return { sync, setup, check: checkBox, residence };
+}
+
+/** A client that can keep a job. A stub that only runs a check has neither method, and is left alone. */
+function residenceBox(client: (OrgSkillBox & SetupBox) | undefined): ResidenceBox | undefined {
+  const candidate = client as ({ startJob?: unknown; jobs?: unknown } & (OrgSkillBox & SetupBox)) | undefined;
+  if (candidate === undefined || typeof candidate.startJob !== "function" || typeof candidate.jobs !== "function") return undefined;
+  return candidate as ResidenceBox;
 }
