@@ -22,10 +22,10 @@ const skill = (lines: string): ResidenceSkill => {
 };
 
 test("a residence line is kept only when it names the volume, ~/.config, or a script in the skill", () => {
-  for (const line of ['"$LUMENBOX_TOOLS/bin/dws" event listen', "sh scripts/listen.sh", "./listen.sh", "listen.sh", 'test -s "$LUMENBOX_WORK/.dws/token"', "test -s ~/.config/dws/token"]) {
+  for (const line of ['"$LUMENBOX_TOOLS/bin/dws" event listen', "sh scripts/listen.sh", "./listen.sh", "listen.sh", 'test -s "$LUMENBOX_WORK/.dws/token"', "test -s ~/.config/dws/token", "echo ~/.config"]) {
     assert.equal(keptResidenceLine(line), true, line);
   }
-  for (const line of ["dws event listen", "command -v dws", "/usr/local/bin/dws", "test -s ~/.dws/token", "sh ../../bin/dws"]) {
+  for (const line of ["dws event listen", "command -v dws", "/usr/local/bin/dws", "test -s ~/.dws/token", "sh ../../bin/dws", "sh ~/.config-old/listen.sh"]) {
     assert.equal(keptResidenceLine(line), false, line);
   }
 });
@@ -127,9 +127,74 @@ test("a daemon that has exited is started again, unless the lock is still held o
   await residence.reconcile("box");
   const once = world.started.length;
   world.lockHeld = false;
+  world.jobs.forEach(job => { job.running = false; });
   now.at += 30_000;
   await residence.reconcile("box");
   assert.equal(world.started.length, once, "restart: no does not bring an exited daemon back until the next connect");
+  residence.connected("box");
+  await residence.reconcile("box");
+  assert.equal(world.started.length, once + 1, "the next connect may start a restart: no daemon again");
+});
+
+test("a bare script name runs from the skill directory", async () => {
+  const now = { at: 0 };
+  const { world, residence, skills } = fake(now);
+  skills[0] = skill("daemon: listen.sh");
+  residence.connected("box");
+  await residence.reconcile("box");
+  assert.match(world.started[0] ?? "", /sh -c '\.\/listen\.sh'/);
+});
+
+test("a new connect does not keep the previous connect's wait, and an old pass does not start the daemon", async () => {
+  const now = { at: 0 };
+  const { world, residence } = fake(now);
+  world.bootCode = 1;
+  residence.connected("box");
+  await residence.reconcile("box");
+  residence.connected("box");
+  await residence.reconcile("box");
+  assert.equal(world.execs.filter(command => command.includes("scripts/on-boot.sh")).length, 2, "a new connect runs on_boot now");
+
+  let release: () => void = () => {};
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  let inside = () => {};
+  const entered = new Promise<void>(resolve => { inside = resolve; });
+  let boots = 0;
+  const started: string[] = [];
+  const jobs: { running: boolean; owner?: string }[] = [];
+  const client: ResidenceBox = {
+    exec: async command => {
+      if (command.includes("on-boot")) {
+        boots += 1;
+        if (boots === 1) {
+          inside();
+          await gate;
+        }
+      }
+      return { exit_code: 0 };
+    },
+    startJob: async (command, options) => {
+      started.push(command);
+      jobs.push({ running: true, owner: options?.actor });
+      return { job_id: "job-abcdef01" };
+    },
+    jobs: async () => ({ jobs }),
+  };
+  const racing = new SkillResidence({
+    client: () => client,
+    skills: async () => [skill("on_boot: sh scripts/on-boot.sh\ndaemon: sh scripts/listen.sh")],
+    place: () => ({ work: "/home/box/work", tools: "/home/box/work/.lumenbox/tools" }),
+    kind: () => "docker",
+    boxes: () => ["box"],
+    log: () => {},
+  });
+  racing.connected("box");
+  await entered;
+  racing.connected("box");
+  release();
+  await racing.reconcile("box");
+  assert.equal(boots, 2, "the new connect runs its own on_boot");
+  assert.equal(started.length, 1, "the pass from the earlier connect does not start the daemon");
 });
 
 test("on_boot is tried again after it fails, and not before the wait", async () => {

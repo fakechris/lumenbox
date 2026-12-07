@@ -28,8 +28,8 @@
  */
 
 const KEPT_VOLUME = /\$\{?(?:LUMENBOX_WORK|LUMENBOX_TOOLS)(?![A-Za-z0-9_])/;
-/** `~/.config`, the other place a rebuild keeps (docs/12 §1). */
-const KEPT_CONFIG = /(~|\$HOME|\$\{HOME\}|\/home\/box)\/\.config(\/|\b)/;
+/** `~/.config`, the other place a rebuild keeps (docs/12 §1). A hyphen is not a boundary: `~/.config-old` is a different directory. */
+const KEPT_CONFIG = /(~|\$HOME|\$\{HOME\}|\/home\/box)\/\.config(?:\/|(?![\w.-]))/;
 const SLUG = /^[a-z0-9][a-z0-9._-]*$/;
 
 /** How long `on_boot` may take. It repairs an install; it does not stay up. */
@@ -77,9 +77,19 @@ export function residenceFrom(slug: string, meta: Record<string, string>): { res
   return { residence: { ...(onBoot !== undefined ? { onBoot } : {}), ...(daemon !== undefined ? { daemon } : {}), restart: restartText === "no" ? "no" : "always" } };
 }
 
+/**
+ * A bare `listen.sh` names a file in the skill directory, and a shell will not run it: a name
+ * with no slash is looked up on `PATH`. `./listen.sh` is that same file, after the `cd` below.
+ */
+export function residenceLine(line: string): string {
+  const trimmed = line.trim();
+  if (/^[A-Za-z0-9_.-]+\.(?:sh|bash)(?:\s|$)/.test(trimmed)) return `./${trimmed}`;
+  return line;
+}
+
 /** The line as the box runs it: in the skill's directory, with the work and tools directories named and its state directory made. */
 export function residenceCommand(line: string, place: { work: string; tools: string; root: string }, slug: string): string {
-  return `cd '${place.root}/${slug}' && export LUMENBOX_WORK='${place.work}' LUMENBOX_TOOLS='${place.tools}' && mkdir -p "$LUMENBOX_TOOLS/state/${slug}" && ${line}`;
+  return `cd '${place.root}/${slug}' && export LUMENBOX_WORK='${place.work}' LUMENBOX_TOOLS='${place.tools}' && mkdir -p "$LUMENBOX_TOOLS/state/${slug}" && ${residenceLine(line)}`;
 }
 
 /** The daemon line under the skill's lock, so a second start finds the first still holding it. */
@@ -232,7 +242,8 @@ export class SkillResidence {
     if (residence.daemon === undefined) return;
     // The boot line is what puts the program back. Starting the daemon before it exits 0 runs a listener that is not there yet.
     if (residence.onBoot !== undefined && this.booted.get(id) !== generation) return;
-    const key = `daemon:${boxId}/${skill.slug}`;
+    // The wait belongs to this connect. A reboot does not keep the previous connect's backoff.
+    const key = `daemon:${boxId}/${skill.slug}:${generation}`;
     if (jobs.some(job => job.running === true && job.owner === actor)) {
       this.attempts.delete(key);
       return;
@@ -252,8 +263,10 @@ export class SkillResidence {
       this.attempts.delete(key);
       return;
     }
+    // This pass captured an earlier connect. Its on_boot is not the one this connect is waiting on.
+    if (this.generation.get(boxId) !== generation) return;
     try {
-      await client.startJob(residenceCommand(supervisedDaemon(skill.slug, residence.daemon), where, skill.slug), { actor });
+      await client.startJob(residenceCommand(supervisedDaemon(skill.slug, residenceLine(residence.daemon)), where, skill.slug), { actor });
       this.started.set(id, generation);
       this.attempted(key);
       this.deps.log(`residence: ${boxId} ${skill.slug}: daemon started`);
@@ -265,7 +278,7 @@ export class SkillResidence {
 
   private async boot(boxId: string, generation: number, client: ResidenceBox, where: { work: string; tools: string; root: string }, slug: string, line: string, actor: string): Promise<void> {
     const id = `${boxId}/${slug}`;
-    const key = `boot:${id}`;
+    const key = `boot:${id}:${generation}`;
     if (this.booted.get(id) === generation || !this.cooled(key)) return;
     let code: number;
     try {

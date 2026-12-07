@@ -181,7 +181,8 @@ daemon: sh scripts/listen.sh
 restart: always
 \`\`\`
 
-- \`on_boot\` runs once each time the box connects and must finish. \`daemon\` is the process the host keeps running. \`restart: always\` (the default) starts it again when it exits; \`restart: no\` starts it once per connect.
+- \`on_boot\` runs when the box connects and must finish. A nonzero exit is tried again, so the line has to be safe to run more than once, and the daemon starts only after an exit of 0.
+- \`daemon\` is the process the host keeps running. \`restart: always\` (the default) starts it again when it exits; \`restart: no\` starts it once per connect.
 - The line has to name something the next image still has: a script in this skill's folder (\`scripts/listen.sh\`), a program under \`$LUMENBOX_TOOLS\` or \`$LUMENBOX_WORK\`, or state under \`~/.config\`.
 - A bare \`dws event listen\`, or anything under \`/usr/local/bin\`, is refused: it would be gone after the upgrade.
 - Put the program there with \`install:\`, as above. The host holds \`$LUMENBOX_TOOLS/state/<slug>/daemon.lock\` around the daemon, so the line does not take that lock itself.

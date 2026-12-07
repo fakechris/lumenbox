@@ -19,7 +19,8 @@ matches. `deliver:` names the chat that gets the report. A routine is in one of 
 
 A schedule does not keep a process running. A listener that has to be up after a reboot or an
 image upgrade is `daemon:` on that sandbox's own skill, not a tighter schedule. `on_boot:` runs
-once each time the sandbox connects. How to write it is in the starter skill `skill-authoring`
+when the sandbox connects. A nonzero exit is tried again until it finishes, so the line has to
+be safe to run more than once. How to write it is in the starter skill `skill-authoring`
 (Files → `skills/skill-authoring`).
 
 Each routine works in a conversation of its own. Its runs are not in the agent's main conversation
