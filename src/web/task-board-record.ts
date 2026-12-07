@@ -19,7 +19,7 @@ const preview = (text: string | undefined, limit: number) => text === undefined 
  */
 export function lastReport(task: Pick<Task, "history" | "createdAt">, limit = 700): { at: string; by: string; note: string; parts?: DeliveryPart[] } | undefined {
   // The entry written at creation is the board's own line about the card, under the requester's name.
-  const said = task.history.findLast((change, index) => !BOOKKEEPERS.has(change.by) && !(index === 0 && change.at === task.createdAt) && (change.note ?? "").trim() !== "");
+  const said = task.history.findLast((change, index) => change.origin !== "system" && !BOOKKEEPERS.has(change.by) && !(index === 0 && change.at === task.createdAt) && (change.note ?? "").trim() !== "");
   const parts = parseDelivery(said?.note)?.parts.map(part => ({ key: part.key, text: preview(part.text, Math.ceil(limit / 2))! }));
   return said ? { at: said.at, by: said.by, note: preview(splitAsk(said.note).rest, limit)!, ...(parts ? { parts } : {}) } : undefined;
 }

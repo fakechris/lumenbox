@@ -24,7 +24,8 @@ import { existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { agentboxHome, envNumber } from "../config.ts";
 import { deliveredFollowUp, type FollowUp, type HandBackResult, handBack as handBackFollowUp } from "./follow-up.ts";
-import { conversationOfTask, GOAL_GATE_ACTOR, type Pursuit, taskStatusFor } from "./goal-mode.ts";
+import { conversationOfTask, type Pursuit, taskStatusFor } from "./goal-mode.ts";
+import { AGING_ACTOR, GOAL_GATE_ACTOR, HARNESS_ACTORS, isChannelFailureBlock, resolveOrigin, type TaskChangeOrigin } from "./task-actors.ts";
 import { appendLine, appendLineDurably, type LedgerKind } from "./jsonl.ts";
 import { applyFlag, type FlagOutcome, type TaskFlag } from "./task-flag.ts"; import { applyDeliverable, type TaskDeliverable } from "./task-deliverables.ts"; import { applyReply } from "./task-reply.ts";
 import { applyRevalidation, applyWithdrawal, grantMandate, type Mandate, type MandateWorld, type RevalidationResult } from "./mandate.ts";
@@ -32,10 +33,11 @@ import { Receipts } from "./receipts.ts";
 import { deliverTask, type DeliveryAction, type DeliveryOptions, type DeliveryRecord, type DeliveryResult } from "./task-delivery.ts";
 import { clampDescription, dueOf, type TaskContract } from "./task-fields.ts";
 import { describeAge, fingerprint } from "./task-close-words.ts";
-import { refuseUnknownAgents, type TaskAgents } from "./task-agents.ts"; import { notReady, openBlockers, PLAN_ACTOR, refuseBlockers } from "./task-deps.ts"; import { inferLevel, type Level } from "./autonomy-level.ts"; import type { Discovery } from "./discovery.ts";
+import { refuseUnknownAgents, type TaskAgents } from "./task-agents.ts"; import { notReady, openBlockers, refuseBlockers } from "./task-deps.ts"; import { inferLevel, type Level } from "./autonomy-level.ts"; import type { Discovery } from "./discovery.ts";
 
 import { alignTaskProgress, type TaskProgressState, TaskProgressReceiver } from "./task-progress.ts";
-import { checkpointTasks, retireClosed } from "./task-progress-storage.ts"; import { SETTLE_ACTOR } from "./review-settle.ts";
+import { checkpointTasks, retireClosed } from "./task-progress-storage.ts";
+export { AGING_ACTOR, type TaskChangeOrigin } from "./task-actors.ts";
 export { clampContract, clampDescription, DESCRIPTION_LIMIT, dueOf, type TaskContract } from "./task-fields.ts";
 
 /** What each task is now, plus a grace period on closed ones so a person asking about something just finished still gets an answer. */
@@ -69,6 +71,8 @@ export interface TaskChange {
   at: string;
   /** Who moved it: an agent id, a principal id, or "web". */
   by: string;
+  /** Semantic origin: person's own words, agent update, or system bookkeeping. */
+  origin?: TaskChangeOrigin;
   status?: TaskStatus;
   /**
    * The answers a blocked task can be unblocked with, when the note is a question. A
@@ -199,30 +203,12 @@ export type AgingEvent =
   | { kind: "archived"; task: Task; text: string }
   | { kind: "closed"; task: Task; text: string };
 
-export const AGING_ACTOR = "aging";
 /** What ageing may archive for not moving (INV-532): see `age`. */
 export const ageingArchivable = (task: Task, t: number): boolean =>
   task.goal === undefined && (task.status === "open" || task.status === "doing") && task.waitingOn === undefined && (task.due === undefined || Date.parse(task.due) < t);
 
 /** How long a task must have existed before its assignee may put a close clock on it. */
 export const CLOSE_PROPOSAL_MIN_AGE_MS = 24 * 3_600_000;
-
-/**
- * Actors that are the harness rather than a person, moving work on the assignee's behalf.
- *
- * They pass the who-may-accept rule because refusing them would break the ordinary case
- * the board exists to serve: a one-shot ask from a chat, where nobody is watching the
- * board and leaving the row open forever answers "what needs somebody" wrong in the other
- * direction. Enumerated rather than inferred, so adding one is a decision somebody makes
- * on purpose.
- */
-const HARNESS_ACTORS: ReadonlySet<string> = new Set([
-  "channel",
-  "restart",
-  "host",
-  "web",
-  "audit-guard", "review-guard", PLAN_ACTOR, SETTLE_ACTOR, // the K-reviewer record moving a task it settled (INV-1614); an Orchestrate plan closing its item cards (INV-1740)
-]);
 
 /** Kept on each task so a snapshot stays one line, not a graph; a note holds a delivery and a request to the person in full (INV-1923). */
 const HISTORY_LIMIT = 30, NOTE_LIMIT = 1500;
@@ -353,7 +339,7 @@ export class TaskStore {
       ...(input.pursuit !== undefined ? { pursuit: input.pursuit } : {}), ...(input.signOff === true ? { signOff: true as const } : {}),
       level: input.level ?? inferred.level, levelBy: input.level !== undefined ? input.requester : "rule", createdAt: at,
       updatedAt: at,
-      history: [{ at, by: input.requester, status: input.pursuit !== undefined ? taskStatusFor(input.pursuit) : "open", note: `${input.proposedBy !== undefined ? "proposed, awaiting a person's commit" : input.pursuit !== undefined ? "goal set by the person" : "created"} · L${input.level ?? inferred.level}${input.level !== undefined ? " set by the requester" : ` by rule: ${inferred.reasons.join("; ")}`}` }],
+      history: [{ at, by: input.requester, origin: "system", status: input.pursuit !== undefined ? taskStatusFor(input.pursuit) : "open", note: `${input.proposedBy !== undefined ? "proposed, awaiting a person's commit" : input.pursuit !== undefined ? "goal set by the person" : "created"} · L${input.level ?? inferred.level}${input.level !== undefined ? " set by the requester" : ` by rule: ${inferred.reasons.join("; ")}`}` }],
     };
     this.saveTask(task,false,input.durable); for (const listener of this.created) listener(task);
     return this.get(task.id);
@@ -406,7 +392,7 @@ export class TaskStore {
       at: now.toISOString(),
       status: "prepared",
     };
-    const change: TaskChange = { at: recovery.at, by, note: `recovery attempt ${recovery.attempt} prepared in context ${epoch}` };
+    const change: TaskChange = { at: recovery.at, by, origin: "system", note: `recovery attempt ${recovery.attempt} prepared in context ${epoch}` };
     const next: Task = {
       ...task,
       recoveries: [...(task.recoveries ?? []), recovery].slice(-20),
@@ -436,7 +422,7 @@ export class TaskStore {
       ...(status === "running" ? { status: "doing" as const } : {}),
       recoveries: task.recoveries!.map(item => item.operationId === operationId ? recovery : item),
       updatedAt: at,
-      history: [...task.history, { at, by, ...(status === "running" ? { status: "doing" as const } : {}), note: `recovery attempt ${current.attempt} ${status}` }].slice(-HISTORY_LIMIT),
+      history: [...task.history, { at, by, origin: "system" as const, ...(status === "running" ? { status: "doing" as const } : {}), note: `recovery attempt ${current.attempt} ${status}` }].slice(-HISTORY_LIMIT),
     };
     this.saveTask(next);
     for (const listener of this.listeners) listener(next);
@@ -464,7 +450,7 @@ export class TaskStore {
   turnFinished(id: string, now: Date = new Date()): { task: Task; coerced?: string } | undefined {
     const task = this.tasks.get(id);
     if (task === undefined) return undefined;
-    if (task.status !== "open" && task.status !== "doing") return { task };
+    if (task.status !== "open" && task.status !== "doing" && !isChannelFailureBlock(task.status, task.history.at(-1))) return { task };
     // A turn ending says nothing about a goal (docs/74 §7 R1): the gate does.
     // Except a request the host carried across turn budgets (INV-1823): answered, it is an ordinary request again.
     const answered = task.pursuit?.completion === "answer" && task.pursuit.status === "complete";
@@ -501,7 +487,7 @@ export class TaskStore {
       /** What it is waiting for outside this box, or null to say it no longer is. */
       waitingOn?: string | null; blockedBy?: string[]; // what it waits on, the whole set (INV-1740); empty clears it
       /** Leave it alone until this date or instant, or null to look again now. */
-      snoozeUntil?: string | null; closed?: TaskChange["closed"]; decide?: true; signOff?: boolean; heard?: true;
+      snoozeUntil?: string | null; closed?: TaskChange["closed"]; decide?: true; signOff?: boolean; heard?: true; origin?: TaskChangeOrigin;
     },
     by: string,
     run?: string,
@@ -590,10 +576,12 @@ export class TaskStore {
 
     if (coerced !== undefined) { this.refuseDelivery(task, by, coerced, now); return { task, coerced }; }
 
+    const origin: TaskChangeOrigin = changes.origin ?? resolveOrigin(by, task.assigneeId, this.agents?.has(by) === true);
     const change: TaskChange = {
       ...(changes.delivery ? { delivery: changes.delivery } : {}),
       at,
       by,
+      origin,
       ...(status !== undefined ? { status } : {}),
       ...(changes.assigneeId !== undefined && changes.assigneeId !== null
         ? { assigneeId: changes.assigneeId }
@@ -625,6 +613,7 @@ export class TaskStore {
       // work, and the history is where a person looks to see who decided it (INV-532).
       if (changes.level !== undefined) change.note = `level L${task.level ?? "?"} → L${changes.level}, set by ${by}`; else if (changes.snoozeUntil !== undefined && changes.snoozeUntil !== null) change.note = `not now: look again after ${dueOf(changes.snoozeUntil) ?? changes.snoozeUntil}`;
       else if (changes.waitingOn !== undefined && changes.waitingOn !== null && changes.waitingOn.trim() !== "") change.note = `waiting on ${changes.waitingOn.trim().slice(0, 120)}`; else if (changes.blockedBy !== undefined) change.note = changes.blockedBy.length > 0 ? `waits on ${changes.blockedBy.join(", ")}` : "waits on nothing";
+      if (change.note !== undefined && changes.origin === undefined) change.origin = "system";
     }
 
     const updated: Task = {
@@ -751,7 +740,10 @@ export class TaskStore {
     if (task.aging !== undefined && t - Date.parse(task.aging.lastNudgedAt) < TASK_NUDGE_GAP_MS) return undefined;
     const at = now.toISOString();
     const nudges = (task.aging?.nudges ?? 0) + 1;
-    const next: Task = { ...task, aging: { nudges, lastNudgedAt: at, reason }, history: [...task.history, { at, by: AGING_ACTOR, note: `nudge ${nudges}/${TASK_NUDGES_BEFORE_ARCHIVE}: ${reason}` }].slice(-HISTORY_LIMIT) };
+    const next: Task = {
+      ...task, aging: { nudges, lastNudgedAt: at, reason },
+      history: [...task.history, { at, by: AGING_ACTOR, origin: "system" as const, note: `nudge ${nudges}/${TASK_NUDGES_BEFORE_ARCHIVE}: ${reason}` }].slice(-HISTORY_LIMIT),
+    };
     this.saveTask(next);
     for (const listener of this.listeners) listener(next);
     return this.get(id)!;
@@ -783,7 +775,10 @@ export class TaskStore {
     if (why === "") return { refused: "A close proposal needs a reason the requester can read." };
     const at = now.toISOString();
     const decideBy = new Date(now.getTime() + CLOSE_PROPOSAL_MS).toISOString();
-    const next: Task = { ...task, closeProposal: { by, at, reason: why, decideBy, saw: fingerprint(task) }, updatedAt: at, history: [...task.history, { at, by, note: `proposed to close: ${why} (closes ${decideBy} unless ${task.requester} objects)` }].slice(-HISTORY_LIMIT) };
+    const next: Task = {
+      ...task, closeProposal: { by, at, reason: why, decideBy, saw: fingerprint(task) }, updatedAt: at,
+      history: [...task.history, { at, by, origin: "system" as const, note: `proposed to close: ${why} (closes ${decideBy} unless ${task.requester} objects)` }].slice(-HISTORY_LIMIT),
+    };
     if (next.aging !== undefined) delete next.aging;
     this.saveTask(next);
     this.receipts.write({
@@ -805,7 +800,10 @@ export class TaskStore {
     if (task.closeProposal === undefined) return { refused: `${id} has no close proposal to object to.` };
     if (by !== task.requester && !HARNESS_ACTORS.has(by) && by !== task.reviewerId) return { refused: `Only ${task.requester}${task.reviewerId !== undefined ? ` or ${task.reviewerId}` : ""} can object to closing ${id}.` };
     const at = now.toISOString();
-    const next: Task = { ...task, updatedAt: at, history: [...task.history, { at, by, note: `objected to closing${note !== undefined && note.trim() !== "" ? `: ${note.trim().slice(0, 300)}` : ""}` }].slice(-HISTORY_LIMIT) };
+    const next: Task = {
+      ...task, updatedAt: at,
+      history: [...task.history, { at, by, origin: "system" as const, note: `objected to closing${note !== undefined && note.trim() !== "" ? `: ${note.trim().slice(0, 300)}` : ""}` }].slice(-HISTORY_LIMIT),
+    };
     delete next.closeProposal;
     this.saveTask(next);
     for (const listener of this.listeners) listener(next);
@@ -824,7 +822,10 @@ export class TaskStore {
       // reviewer pushing the date to next month still had it closed on the old clock.
       if (proposal.saw !== undefined && proposal.saw !== fingerprint(task)) {
         const at = now.toISOString();
-        const stale: Task = { ...task, updatedAt: at, history: [...task.history, { at, by: AGING_ACTOR, note: `close proposal dropped: ${task.id} changed after ${proposal.by} proposed it` }].slice(-HISTORY_LIMIT) };
+        const stale: Task = {
+          ...task, updatedAt: at,
+          history: [...task.history, { at, by: AGING_ACTOR, origin: "system" as const, note: `close proposal dropped: ${task.id} changed after ${proposal.by} proposed it` }].slice(-HISTORY_LIMIT),
+        };
         delete stale.closeProposal;
         this.saveTask(stale);
         continue;
@@ -833,7 +834,10 @@ export class TaskStore {
       // stays, and the check-ins resume rather than the sweep answering for them.
       if (task.goal !== undefined || task.pursuit !== undefined) {
         const at = now.toISOString();
-        const kept: Task = { ...task, updatedAt: at, history: [...task.history, { at, by: AGING_ACTOR, note: `close proposal by ${proposal.by} expired: a goal closes only on ${task.requester}'s word` }].slice(-HISTORY_LIMIT) };
+        const kept: Task = {
+          ...task, updatedAt: at,
+          history: [...task.history, { at, by: AGING_ACTOR, origin: "system" as const, note: `close proposal by ${proposal.by} expired: a goal closes only on ${task.requester}'s word` }].slice(-HISTORY_LIMIT),
+        };
         delete kept.closeProposal;
         this.saveTask(kept);
         for (const listener of this.listeners) listener(kept);
@@ -945,14 +949,14 @@ export class TaskStore {
     const task = this.tasks.get(id), before = task?.pursuit ?? (task !== undefined && isLive(task.status) ? initial : undefined);
     if (task === undefined || before === undefined) return undefined;
     const pursuit = change(before);
-    const status = taskStatusFor(pursuit);
+    const status = task.status === "blocked" && pursuit.completion === "answer" && pursuit.status === "complete" ? "blocked" : taskStatusFor(pursuit);
     const at = now.toISOString();
     const updated: Task = {
       ...task,
       pursuit,
       status,
       updatedAt: at,
-      history: [...task.history, { at, by, ...(status !== task.status ? { status } : {}), note: note.trim().slice(0, 500) }].slice(-HISTORY_LIMIT),
+      history: [...task.history, { at, by, origin: "system" as const, ...(status !== task.status ? { status } : {}), note: note.trim().slice(0, 500) }].slice(-HISTORY_LIMIT),
     };
     this.saveTask(updated);
     for (const listener of this.listeners) listener(updated);

@@ -48,7 +48,7 @@ export interface RoutineNoticeDeps {
   vault?: { heldValues(): Parameters<typeof outboundRedactor>[0] };
 }
 
-export function routineNotices(scheduler: Pick<Scheduler, "idleExplain" | "stallExplain" | "endExplain" | "failExplain">, deps: RoutineNoticeDeps): void {
+export function routineNotices(scheduler: Pick<Scheduler, "onLifecycle">, deps: RoutineNoticeDeps): void {
   const { followUps, channels, log } = deps;
   /** The agent's own person, or the admins, each in their own language: where a notice goes when its routine reports to no chat. */
   const toPeople = (about: string, exempt: boolean) => async (agentId: string | undefined, text: (locale: Locale) => string) => {
@@ -62,51 +62,58 @@ export function routineNotices(scheduler: Pick<Scheduler, "idleExplain" | "stall
     toPeople: (agentId, text, about) => toPeople(about, true)(agentId, text),
     ...(deps.vault !== undefined ? { redact: text => outboundRedactor(deps.vault!.heldValues())(text) } : {}),
   });
-  // A routine that reached its declared end (INV-2654): the host saying what it did, once, like the pause for nobody writing.
-  scheduler.endExplain = ended => {
-    const about = `routine ended: ${ended.slug}`;
-    void explainEnd({
-      toChat: (chatKey, text, agentId) => channels.tryPushToChat(chatKey, text, { kind: "notice", about, ...(agentId !== undefined ? { from: agentId } : {}) }),
-      toPeople: toPeople(about, false), localeOf: chatKey => resolveLocale({ channelType: chatKey.split(":")[0] }), log,
-    }, ended);
+  const urgentChat = (about: string) => (chatKey: string, text: string, agentId?: string) => {
+    deps.pushBudget.admit({ ...(agentId !== undefined ? { agentId } : {}), chatKey, text, exempt: true });
+    return channels.tryPushToChat(chatKey, text, { kind: "notice", about, urgent: true, ...(agentId !== undefined ? { from: agentId } : {}) });
   };
-  scheduler.idleExplain = (routines, days) => void explainIdlePause({ followUps, push: (chatKey, text) => channels.tryPushToChat(chatKey, text, { kind: "notice", about: "routines paused: nobody is writing" }), log }, routines, days);
-  scheduler.stallExplain = stall => {
-    const about = `routine not running: ${stall.slug}`;
-    void explainStall({
-      toChat: (chatKey, text, agentId) => {
-        deps.pushBudget.admit({ ...(agentId !== undefined ? { agentId } : {}), chatKey, text, exempt: true });
-        return channels.tryPushToChat(chatKey, text, { kind: "notice", about, urgent: true, ...(agentId !== undefined ? { from: agentId } : {}) });
-      },
-      toPeople: toPeople(about, true),
-      // The stall says itself and has its own entry; the intake keeps the record that it was raised.
-      raised: text => {
-        if (stall.agent === undefined) return;
-        const routine = { slug: stall.slug, name: stall.name }, replyTo = stall.deliver !== undefined ? { replyTo: stall.deliver } : {};
-        intake?.take({ source: "routine", agentId: stall.agent, subject: text, conversation: routineConversation(stall.slug), urgency: "urgent", routine, carried: true, listed: true, ...replyTo });
-      },
-      localeOf: chatKey => resolveLocale({ channelType: chatKey.split(":")[0] }),
-      onPage: text => deps.broadcast({ type: "error", message: text(resolveLocale({})), boxId: deps.registry.box.id, ...(stall.agent !== undefined ? { agentId: stall.agent } : {}) }),
-      nameOf: agentId => deps.registry.tryGet(agentId)?.profile.name ?? agentId,
-      log,
-    }, stall);
+  const onPage = (agentId: string | undefined) => (text: (locale: Locale) => string) =>
+    deps.broadcast({ type: "error", message: text(resolveLocale({})), boxId: deps.registry.box.id, ...(agentId !== undefined ? { agentId } : {}) });
+  const raise = (slug: string, name: string, agent: string | undefined, deliver: string | undefined) => (text: string) => {
+    if (agent === undefined) return;
+    intake?.take({
+      source: "routine", agentId: agent, subject: text, conversation: routineConversation(slug),
+      urgency: "urgent", routine: { slug, name }, carried: true, listed: true,
+      ...(deliver !== undefined ? { replyTo: deliver } : {}),
+    });
   };
-  scheduler.failExplain = failure => {
-    const about = `routine failed: ${failure.slug}`;
-    void explainFailure({
-      toChat: (chatKey, text, agentId) => {
-        deps.pushBudget.admit({ ...(agentId !== undefined ? { agentId } : {}), chatKey, text, exempt: true });
-        return channels.tryPushToChat(chatKey, text, { kind: "notice", about, urgent: true, ...(agentId !== undefined ? { from: agentId } : {}) });
-      },
-      toPeople: toPeople(about, true),
-      raised: text => {
-        if (failure.agent === undefined) return;
-        const routine = { slug: failure.slug, name: failure.name }, replyTo = failure.deliver !== undefined ? { replyTo: failure.deliver } : {};
-        intake?.take({ source: "routine", agentId: failure.agent, subject: text, conversation: routineConversation(failure.slug), urgency: "urgent", routine, carried: true, listed: true, ...replyTo });
-      },
-      localeOf: chatKey => resolveLocale({ channelType: chatKey.split(":")[0] }),
-      onPage: text => deps.broadcast({ type: "error", message: text(resolveLocale({})), boxId: deps.registry.box.id, ...(failure.agent !== undefined ? { agentId: failure.agent } : {}) }),
-      log,
-    }, failure);
+  const localeOf = (chatKey: string) => resolveLocale({ channelType: chatKey.split(":")[0] });
+
+  scheduler.onLifecycle = event => {
+    switch (event.kind) {
+      case "ended": {
+        const about = `routine ended: ${event.ended.slug}`;
+        void explainEnd({
+          toChat: (chatKey, text, agentId) => channels.tryPushToChat(chatKey, text, { kind: "notice", about, ...(agentId !== undefined ? { from: agentId } : {}) }),
+          toPeople: toPeople(about, false), localeOf, log,
+        }, event.ended);
+        return;
+      }
+      case "idle":
+        void explainIdlePause({ followUps, push: (chatKey, text) => channels.tryPushToChat(chatKey, text, { kind: "notice", about: "routines paused: nobody is writing" }), log }, event.routines, event.days);
+        return;
+      case "stalled": {
+        const { stall } = event, about = `routine not running: ${stall.slug}`;
+        void explainStall({
+          toChat: urgentChat(about), toPeople: toPeople(about, true),
+          raised: raise(stall.slug, stall.name, stall.agent, stall.deliver),
+          localeOf, onPage: onPage(stall.agent),
+          nameOf: agentId => deps.registry.tryGet(agentId)?.profile.name ?? agentId, log,
+        }, stall);
+        return;
+      }
+      case "failed": {
+        const { failure } = event, about = `routine failed: ${failure.slug}`;
+        void explainFailure({
+          toChat: urgentChat(about), toPeople: toPeople(about, true),
+          raised: raise(failure.slug, failure.name, failure.agent, failure.deliver),
+          localeOf, onPage: onPage(failure.agent), log,
+        }, failure);
+        return;
+      }
+      default: {
+        const _exhaustive: never = event;
+        return _exhaustive;
+      }
+    }
   };
 }

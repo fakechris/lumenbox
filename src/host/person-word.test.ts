@@ -152,9 +152,13 @@ test("goal-gate, plan, and outbox bookkeeping notes never impersonate a person's
     spent: { cost: 0, continuations: 0, activeMs: 0, idleStreak: 0, rejections: 0 }, createdAt: new Date().toISOString(),
   });
   board.setPursuit(task.id, current => ({ ...current, status: "complete" }), "answered after 0 continuation(s)");
+  // Even when a real person's principalId triggers a system note (/goal budget, level change), origin is "system":
+  board.setPursuit(task.id, current => ({ ...current, limits: { ...current.limits, budget: 500_000 } }), "budget set by the person: 500000", "chris");
+  board.update(task.id, { level: 3 }, "chris");
   board.update(task.id, { note: "plan item done: summary" }, PLAN_ACTOR);
   board.update(task.id, { note: "draft delivered" }, "outbox");
-  assert.equal(receiptOf(board.get(task.id)!, isAgent), undefined, "bookkeeper notes must never become a person's receipt");
-  assert.deepEqual(told, [], "bookkeeper notes must never wake the agent via watchPersonWord");
-  assert.equal(lastReport(board.get(task.id)!)?.by, "mia", "task board lastReport also ignores goal-gate/plan/outbox bookkeeping");
+  assert.equal(receiptOf(board.get(task.id)!, isAgent), undefined, "system-origin notes (even with by=person) must never become a person's receipt");
+  assert.deepEqual(told, [], "system-origin notes must never wake the agent via watchPersonWord");
+  assert.equal(lastReport(board.get(task.id)!)?.by, "mia", "task board lastReport also ignores system-origin bookkeeping");
+  assert.equal(board.get(task.id)!.history.at(-3)?.origin, "system", "level update synthesized note is stamped origin=system");
 });

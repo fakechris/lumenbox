@@ -38,6 +38,25 @@ export interface NamedFailure {
   urgency?: Urgency;
 }
 
+export function buildNamedFailure(
+  skill: { slug: string; name: string; boxId?: string; urgency?: Urgency },
+  agent: string,
+  reason: string | undefined,
+  deliver: string | undefined,
+  hold: RoutineHold | undefined
+): NamedFailure {
+  return {
+    slug: skill.slug,
+    name: skill.name,
+    agent,
+    reason: hold?.reason ?? reason ?? "the run failed",
+    ...(deliver !== undefined ? { deliver } : {}),
+    ...(skill.boxId !== undefined ? { boxId: skill.boxId } : {}),
+    ...(hold !== undefined ? { held: hold } : {}),
+    ...(skill.urgency !== undefined ? { urgency: skill.urgency } : {}),
+  };
+}
+
 /**
  * Tells a person when a routine run fails (and is not about to auto-retry) or gets paused by the host after repeated failures.
  * Delivered to the routine's chat (or its agent's owner / admins when it has no chat) as something that needs a person.

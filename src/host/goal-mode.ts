@@ -118,7 +118,7 @@ export function conversationOfTask(task: Pick<Task, "conversation">): string {
 }
 
 /** The actor the board accepts pursuit status moves from: the gate, never an executor. */
-export const GOAL_GATE_ACTOR = "goal-gate";
+export { GOAL_GATE_ACTOR } from "./task-actors.ts";
 
 export const DEFAULT_PURSUIT_LIMITS = { continuations: 30, activeMs: 12 * 3_600_000 } as const;
 
