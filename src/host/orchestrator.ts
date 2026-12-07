@@ -120,6 +120,7 @@ import { evalMode, loadConfig } from "../config.ts"; import { FallbackRuntimes, 
 import { McpManager } from "./mcp.ts";
 import { mcpServersFrom } from "./mcp-connectors.ts";
 import { CapabilityLedger } from "./mcp-capabilities.ts";
+import { outboundRedactor } from "./redact-outbound.ts";
 import { poppyFor } from "./poppy-host.ts"; import { STARTER_TEAM } from "./starter-team.ts";
 import { PolicyGate } from "./policy.ts";
 import { TaskStore, type Task } from "./tasks.ts";
@@ -671,7 +672,7 @@ export class Orchestrator {
     skillsIn: boxId => this.skillsFor(boxId ?? this.registry.box.id).current().skills,
     world: agent => ({
       secrets: this.options.vault?.list() ?? [],
-      servers: this.mcp.statuses().map(status => status.name),
+      servers: this.mcp.statuses().filter(s => s.box === undefined || s.box === agent.boxId).map(s => s.name),
       env: process.env,
       connected: ["browser"],
       bundleGrants: id => { const box = this.registry.boxById(agent.boxId); return box !== undefined && this.bundles.grantsSecret(box, id); },
@@ -837,12 +838,12 @@ export class Orchestrator {
       options.rules ??
       new RuleStore(undefined, change => this.policy.notifyRulesLoaded(change), line => console.error(`[rules] ${line}`));
     this.mcpFromConfig = options.mcp === undefined;
+    const mcpLog = (line: string) => console.error(`[mcp] ${this.options.vault ? outboundRedactor(this.options.vault.heldValues())(line) : line}`);
     this.mcp =
       options.mcp === null || options.mcp === undefined
         ? new McpManager(
             options.mcp === null ? [] : this.allMcpConfigs(),
-            line => console.error(`[mcp] ${line}`),
-            // Capability ledger (INV-813) and confinement (INV-1344).
+            mcpLog,
             options.mcp === null ? undefined : { ledger: new CapabilityLedger(join(agentboxHome(), "mcp-capabilities.jsonl")), ...(options.hostProcess !== undefined ? { host: options.hostProcess } : {}) }
           )
         : options.mcp;
@@ -1840,10 +1841,8 @@ export class Orchestrator {
     // on — a turn that blocks until every configured server has finished booting is a
     // turn whose first token is hostage to the slowest thing an operator installed.
     const isolated = this.registry.contextMode(agent.id, conversation) !== "normal" || inbound.some(message => message.audit);
-    if (!isolated && this.mcp.configured) this.mcp.warm();
-    // Refreshed before the prompt is built, and never allowed to fail the turn — a box with no
-    // skills directory is the normal state of a fresh install.
     const agentBoxId = this.registry.boxOf(agent.id).id;
+    if (!isolated && this.mcp.configured) this.mcp.warm(agentBoxId);
     const skills = isolated ? [] : (await this.skillsFor(agentBoxId).refresh()).skills;
 
     // Agent identity and runtime are separate: an agent may name its own provider or

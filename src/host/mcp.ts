@@ -91,6 +91,10 @@ export interface McpServerConfig {
   box?: string;
   /** Bare tool names offered from this server; absent offers every tool it lists. */
   allowedTools?: string[];
+  /** Set ONLY by mcpServersFrom() for operator-configured config.json entries (allows localhost/LAN/tailnet via guardedFetch). */
+  fromConfig?: boolean;
+  /** When true (custom connectors), `env` values are already resolved from Vault and must NEVER expand against host process.env. */
+  literalEnv?: boolean;
 }
 
 /**
@@ -202,7 +206,8 @@ class McpServer {
     const sandbox = this.host.sandbox;
     if (sandbox === undefined) throw new Error(`${this.config.name} would run bare: no host sandbox is available and its config does not say sandbox: "off"`);
     const egress = await this.host.egress;
-    const cwd = join(tmpdir(), `agentbox-mcp-${this.config.name}`);
+    const safeName = this.config.name.replace(/[^a-zA-Z0-9._-]+/g, "_").replace(/^\.+/, "") || "server";
+    const cwd = join(tmpdir(), `agentbox-mcp-${safeName}`);
     mkdirSync(cwd, { recursive: true });
     const wrapped = sandbox.wrap(bare.command, bare.args, { cwd, allowWrite: this.config.allowWrite ?? [], loopbackPorts: egress === undefined ? [] : [egress.port] });
     this.log(`mcp ${this.config.name}: under ${wrapped.mechanism}; ${wrapped.rules.join("; ")}`);
@@ -249,9 +254,13 @@ class McpServer {
       stdio: ["pipe", "pipe", "pipe"],
       // The leader of a group of its own, so a stop reaches what it started too (process-group.ts).
       detached: process.platform !== "win32",
-      // Built, not inherited (INV-2404): what a program needs to run, the sandbox's variables, then the
-      // person's `env` block, which is how a server gets its credential (the doors fill it from theirs).
-      env: { ...minimalEnv(parent), ...confined.env, ...Object.fromEntries(Object.entries(this.config.env ?? {}).map(([name, value]) => [name, expandEnv(value, parent)])) },
+      // Built, not inherited (INV-2404): minimalEnv, then user env (without host process.env expansion for custom connectors),
+      // then confined.env last so sandbox/proxy variables can never be overridden.
+      env: {
+        ...minimalEnv(parent),
+        ...Object.fromEntries(Object.entries(this.config.env ?? {}).map(([name, value]) => [name, this.config.literalEnv === true ? value : expandEnv(value, parent)])),
+        ...confined.env,
+      },
     });
     this.child = child;
     ownGroup(child);
@@ -556,7 +565,7 @@ export class McpManager implements McpView {
     // Each time a server reports its tools, the ledger hears about it: a line when the set
     // changed from what was last recorded for that name, nothing when it did not (INV-813).
     const onListed = (tools: readonly McpTool[]) => {
-      this.ledger?.record(config.name, tools, pinnedPackage(config.args));
+      this.ledger?.record(label(config), tools, pinnedPackage(config.args));
     };
     return config.url !== undefined ? new RemoteMcpServer(config, this.log, onListed, this.outbound) : new McpServer(config, this.log, onListed, this.host);
   }
@@ -646,8 +655,9 @@ export class McpManager implements McpView {
    * tools are an addition to what an agent can do, and an addition that delays the
    * answer is not obviously an improvement.
    */
-  warm(): void {
-    for (const server of this.servers) void server.ensureStarted();
+  warm(boxId?: string): void {
+    const targets = boxId === undefined ? this.servers : this.visible(boxId);
+    for (const server of targets) void server.ensureStarted();
   }
 
   /**

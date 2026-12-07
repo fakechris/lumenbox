@@ -11,6 +11,7 @@ import {
   type McpProbeResult,
   type ParsedMcpEntry,
   buildScopedConnectorSecretId,
+  isValidConnectorName,
   parseMcpServersJson,
   probeMcpEntry,
   sanitizeUrlSecrets,
@@ -150,6 +151,7 @@ function parseWizardInput(body: Record<string, unknown>): { ok: true; entries: P
   const name = String(body.name ?? "").trim();
   const rawUrl = String(body.url ?? "").trim();
   if (!name) return { ok: false, refusal: apiError("apps-name-required") };
+  if (!isValidConnectorName(name)) return { ok: false, refusal: apiError("apps-name-invalid") };
   if (!rawUrl) return { ok: false, refusal: apiError("apps-url-required") };
   let parsedUrl: URL;
   try {
@@ -301,7 +303,10 @@ export async function appConnectorRoute(deps: AppConnectorRouteDeps, ctx: AppCon
     const runtimeAll = deps.mcpStatuses();
     // A record's server is the one of its own box and name (INV-2806): a same-named server elsewhere is not its status.
     const runtimeByKey = new Map(runtimeAll.map(srv => [`${srv.box ?? ""}\u0000${srv.name}`, srv]));
-    const visible = deps.store.listVisible({ admin, principalId: ctx.principalId, visibleBoxIds: ctx.visibleBoxIds }).map(item => {
+    const visible = deps.store.listVisible({ admin, principalId: ctx.principalId, visibleBoxIds: ctx.visibleBoxIds }).map(raw => {
+      const item = !admin && raw.scope === "installation"
+        ? (() => { const { command: _c, args: _a, env: _e, secretRefs: _r, ...rest } = raw; return { ...rest, secretIds: [] }; })()
+        : raw;
       const live = item.kind === "mcp" ? runtimeByKey.get(`${item.scope === "sandbox" ? (item.boxId ?? "") : ""}\u0000${item.name}`) : undefined;
       if (!live) return item;
       return {
@@ -371,7 +376,8 @@ export async function appConnectorRoute(deps: AppConnectorRouteDeps, ctx: AppCon
       ctx.send(400, { ok: false, ...parsed.refusal });
       return true;
     }
-    const stdio = stdioRefusal(admin, body, parsed.entries, false);
+    const scope: "installation" | "sandbox" = admin && body.scope !== "sandbox" ? "installation" : "sandbox";
+    const stdio = stdioRefusal(admin && scope === "installation", body, parsed.entries, false);
     if (stdio) {
       ctx.send(400, { ok: false, ...stdio });
       return true;
@@ -538,6 +544,10 @@ export async function appConnectorRoute(deps: AppConnectorRouteDeps, ctx: AppCon
     }
     if (!canMutateConnector(ctx, existing)) {
       ctx.send(403, apiError("apps-change-denied"));
+      return true;
+    }
+    if (!admin && body.enabled === true && existing.kind === "mcp" && !deps.store.policy().allowMemberCustomMcp) {
+      ctx.send(403, apiError("apps-member-disabled"));
       return true;
     }
     if (ctx.adminActRefused?.({ act: "apps.toggle", subject: existing.name })) return true;

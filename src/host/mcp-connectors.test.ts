@@ -13,7 +13,7 @@ import type { OutboundDeps } from "../egress/outbound.ts";
 import { readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { CapabilityLedger, capabilityHash } from "./mcp-capabilities.ts";
-import { CONNECTOR_DOORS, connectorSatisfied, doorServers, expandEnv, mergeServers, pinnedPackage } from "./mcp-connectors.ts";
+import { CONNECTOR_DOORS, connectorSatisfied, doorServers, expandEnv, mcpServersFrom, mergeServers, pinnedPackage } from "./mcp-connectors.ts";
 import { McpManager, RemoteMcpServer } from "./mcp.ts";
 
 import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
@@ -341,6 +341,26 @@ test("reload keeps an unchanged remote server and restarts one whose url changed
     const moved = manager.reload([{ name: "mcp:linear", url: `${remote.url}v2` }]);
     assert.deepEqual(moved, { started: ["mcp:linear"], stopped: ["mcp:linear"], kept: [], changed: [{ name: "mcp:linear" }] });
     manager.stop();
+  } finally {
+    remote.close();
+  }
+});
+
+test("config.json remote MCP on 127.0.0.1 connects via guardedFetch while app-added connector on 127.0.0.1 is refused (INV-2806)", async () => {
+  const remote = await withRemoteMcp();
+  try {
+    const localUrl = `http://127.0.0.1:${remote.port}/mcp`;
+    const fromConfig = mcpServersFrom({ mcpServers: { local: { url: localUrl } } }).find(s => s.name === "local")!;
+    assert.equal(fromConfig.fromConfig, true, "config.json entry carries operator trust flag");
+    const trusted = new McpManager([fromConfig]);
+    await trusted.ready();
+    assert.equal(trusted.tools().length, 1, "operator config.json MCP on 127.0.0.1 connects");
+    trusted.stop();
+
+    const untrusted = new McpManager([{ name: "app-local", url: localUrl }]);
+    await untrusted.ready();
+    assert.equal(untrusted.tools().length, 0, "app-added MCP on 127.0.0.1 is refused by egress policy");
+    untrusted.stop();
   } finally {
     remote.close();
   }

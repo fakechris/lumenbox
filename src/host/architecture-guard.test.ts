@@ -540,6 +540,7 @@ const ADMIN_ROUTES: Record<string, AdminRouteRecord> = {
   "POST /api/apps/custom": { acts: ["apps.custom"] },
   "POST /api/apps/toggle": { acts: ["apps.toggle"] },
   "POST /api/apps/remove": { acts: ["apps.remove"] },
+  "POST /api/mcp/reload": { acts: ["mcp.reload"] },
   // Secure Store & Permissions Ledger (INV-2778)
   "POST /api/secure-store/save": { acts: ["secure-store.save"] },
   "POST /api/secure-store/remove": { acts: ["secure-store.remove"] },

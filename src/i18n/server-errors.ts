@@ -409,6 +409,7 @@ export const SERVER_ERRORS = {
   "err.apps-denied": ["你没有权限访问或修改应用连接。", "Permission denied."],
   "err.apps-admin-only": ["只有管理员可以修改组织级自定义 MCP 策略。", "Only an Admin may change organisation custom MCP policy."],
   "err.apps-name-required": ["请填写 MCP 服务器名称。", "Server name is required."],
+  "err.apps-name-invalid": ["MCP 服务器名称不能包含 ..、/、\\ 或 __。", "Server name must not contain .., /, \\, or __."],
   "err.apps-url-required": ["请填写 MCP 服务器地址。", "Server URL is required."],
   "err.apps-url-invalid": ["MCP 服务器地址格式无效。", "Invalid server URL."],
   "err.apps-url-scheme": ["MCP 服务器地址必须使用 http 或 https。", "Server URL must use http or https."],

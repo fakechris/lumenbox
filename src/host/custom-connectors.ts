@@ -187,7 +187,24 @@ export function sanitizeArgsSecrets(args: readonly string[], keyPrefix: string):
   return { sanitizedArgs, extracted };
 }
 
-/** Defense-in-depth redaction for any legacy record before returning it over the API (INV-2788). */
+/** Rejects path traversal segments, slashes, control chars, and MCP tool-name separator `__` (INV-2806). */
+export function isValidConnectorName(name: string): boolean {
+  const trimmed = name.trim();
+  if (trimmed.length === 0 || trimmed.length > 64) return false;
+  if (trimmed.includes("..") || trimmed.includes("/") || trimmed.includes("\\") || trimmed.includes("__")) return false;
+  for (let i = 0; i < trimmed.length; i++) if (trimmed.charCodeAt(i) < 32) return false;
+  return true;
+}
+
+function envValueLooksSecret(key: string, value: string): boolean {
+  const trimmed = value.trim();
+  if (!trimmed || trimmed.startsWith("${")) return false;
+  if (SECRET_KEY_PATTERN.test(key) || INLINE_SECRET_VALUE_RE.test(trimmed)) return true;
+  if (/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\/[^/\s:@]+:[^/\s@]+@/.test(trimmed)) return true;
+  return false;
+}
+
+/** Defense-in-depth redaction for any legacy record before returning it over the API (INV-2788, INV-2806). */
 export function redactConnectorForRead(item: CustomConnectorRecord): CustomConnectorRecord {
   let url = item.url;
   if (url) {
@@ -198,10 +215,14 @@ export function redactConnectorForRead(item: CustomConnectorRecord): CustomConne
     }
   }
   const args = item.args ? sanitizeArgsSecrets(item.args, item.name).sanitizedArgs : undefined;
+  const env = item.env
+    ? Object.fromEntries(Object.entries(item.env).map(([k, v]) => [k, envValueLooksSecret(k, v) ? "[REDACTED]" : v]))
+    : undefined;
   return {
     ...item,
     ...(url !== undefined ? { url } : {}),
     ...(args !== undefined ? { args } : {}),
+    ...(env !== undefined ? { env } : {}),
   };
 }
 
@@ -242,6 +263,9 @@ export function parseMcpServersJson(raw: string): { ok: true; entries: ParsedMcp
   }
   const entries: ParsedMcpEntry[] = [];
   for (const name of names) {
+    if (!isValidConnectorName(name)) {
+      return { ok: false, error: `Server name "${name}" is invalid (must not contain "..", "/", "\\\\", or "__").` };
+    }
     const spec = map[name];
     if (spec === null || typeof spec !== "object" || Array.isArray(spec)) {
       return { ok: false, error: `Server "${name}" must be an object.` };
@@ -285,7 +309,7 @@ export function parseMcpServersJson(raw: string): { ok: true; entries: ParsedMcp
       if (row.env && typeof row.env === "object" && !Array.isArray(row.env)) {
         for (const [ek, ev] of Object.entries(row.env as Record<string, unknown>)) {
           if (typeof ev !== "string") continue;
-          if (ev.trim() && !ev.trim().startsWith("${") && SECRET_KEY_PATTERN.test(ek)) {
+          if (envValueLooksSecret(ek, ev)) {
             const key = ek.trim().toUpperCase().replace(/[^A-Z0-9_]/g, "_");
             extractedSecrets.push({ key, value: ev.trim() });
             env[ek] = `\${${key}}`;
@@ -404,7 +428,7 @@ export function customConnectorsToMcpConfigs(
     if (item.kind !== "mcp" || !item.enabled) continue;
     const name = item.name.trim();
     const box = item.scope === "sandbox" ? item.boxId : undefined;
-    if (!name || (item.scope === "sandbox" && !box)) continue;
+    if (!isValidConnectorName(name) || (item.scope === "sandbox" && !box)) continue;
     const allowed = item.allowedTools !== undefined && item.allowedTools.length > 0 ? { allowedTools: [...item.allowedTools] } : {};
     const refs = item.secretRefs ?? {};
     if (item.transport === "url" && item.url && item.status === "connected") {
@@ -413,7 +437,7 @@ export function customConnectorsToMcpConfigs(
     } else if (item.transport === "stdio" && item.command && item.scope === "installation" && item.hostStdioConfirmed === true) {
       const args = (item.args ?? []).map(arg => fillSecrets(arg, refs, held));
       const env = Object.fromEntries(Object.entries(item.env ?? {}).map(([key, value]) => [key, fillSecrets(value, refs, held)]));
-      installation.push({ name, command: item.command, ...(args.length > 0 ? { args } : {}), ...(Object.keys(env).length > 0 ? { env } : {}), ...allowed });
+      installation.push({ name, command: item.command, literalEnv: true, ...(args.length > 0 ? { args } : {}), ...(Object.keys(env).length > 0 ? { env } : {}), ...allowed });
     }
   }
   const out: McpServerConfig[] = [];
