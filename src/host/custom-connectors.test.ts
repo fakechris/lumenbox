@@ -571,6 +571,40 @@ test("INV-2790: custom MCP connectors project into McpManager configs, verify st
     assert.equal(liveCfg?.box, "box-alice", "a member's connector, and its token, belong to the member's box");
     assert.equal(configs.some(c => c.name === "legacyCli"), false, "member sandbox stdio must not execute on host");
     assert.equal(configs.some(c => c.name === "unconfirmedCli"), false, "host stdio nobody confirmed does not start");
+
+    // 4. Adversarial review regressions (INV-2806): name traversal / separator collision, env secret extraction & redaction, non-admin strip.
+    assert.equal(parseMcpServersJson(JSON.stringify({ mcpServers: { "../escape": { command: "$LUMENBOX_TOOLS/bin/x", args: [] } } })).ok, false, "path traversal in name rejected");
+    assert.equal(parseMcpServersJson(JSON.stringify({ mcpServers: { "linear__sub": { url: "https://example.com/mcp" } } })).ok, false, "__ separator collision rejected");
+    const envParsed = parseMcpServersJson(JSON.stringify({
+      mcpServers: {
+        dbTool: {
+          command: "$LUMENBOX_TOOLS/bin/db",
+          args: [],
+          env: { GITHUB: "ghp_secret1234567890123456789012", DATABASE_URL: "postgres://admin:s3cr3t@db.local/prod", SAFE: "1" },
+        },
+      },
+    }));
+    assert.equal(envParsed.ok, true);
+    if (envParsed.ok) {
+      assert.equal(envParsed.entries[0]!.extractedSecrets.length, 2, "inline token and credential URL extracted from stdio env");
+      assert.equal(envParsed.entries[0]!.env?.GITHUB, "${GITHUB}");
+      assert.equal(envParsed.entries[0]!.env?.DATABASE_URL, "${DATABASE_URL}");
+      assert.equal(envParsed.entries[0]!.env?.SAFE, "1");
+    }
+    store.upsert({
+      name: "adminStdio", kind: "mcp", source: "wizard-json", scope: "installation", transport: "stdio",
+      command: "$LUMENBOX_TOOLS/bin/srv", args: ["--flag"], env: { LEAK: "${ANTHROPIC_API_KEY}", DB: "postgres://u:p@h/d" },
+      hostStdioConfirmed: true, secretIds: ["mcp_global_adminstdio_k"], discoveredTools: [], enabled: true, backgroundSync: false, status: "connected",
+    });
+    const stdioCfg = customConnectorsToMcpConfigs(store.listAll(), { heldValues: () => vaultVals }).find(c => c.name === "adminStdio");
+    assert.equal(stdioCfg?.literalEnv, true, "custom stdio connectors never expand host process.env");
+    assert.equal(stdioCfg?.fromConfig, undefined, "custom connectors never get operator config.json trust");
+    const memberApps = await call("GET /api/apps", {});
+    const seenAdmin = (memberApps.payload.connected as Record<string, unknown>[]).find(item => item.name === "adminStdio");
+    assert.ok(seenAdmin, "member sees that installation connector exists");
+    assert.equal(seenAdmin?.env, undefined, "non-admin member never receives installation stdio env");
+    assert.equal(seenAdmin?.command, undefined, "non-admin member never receives installation stdio command");
+    assert.deepEqual(seenAdmin?.secretIds, [], "non-admin member never receives installation secretIds");
   } finally {
     cleanup();
   }

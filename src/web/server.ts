@@ -4557,9 +4557,8 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
         }
 
         if (route === "POST /api/mcp/reload") {
-          if (refused()) return;
-          // The edges reload; the core does not (R36). An operator edited mcpServers in
-          // config.json and wants it applied without dropping the Feishu socket.
+          if (refusedRole("admin")) return;
+          // Reload mcpServers from config.json without restart (R36).
           const applied = orchestrator.reloadMcp();
           if (applied === undefined) {
             send(res, 409, apiError("mcp-not-from-config"));

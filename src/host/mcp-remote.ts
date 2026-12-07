@@ -22,6 +22,7 @@ export class RemoteMcpServer implements ToolServer {
   private tools: McpTool[] = [];
   private detail = "not started";
   private startPromise: Promise<void> | undefined;
+  private stops = 0;
   private nextId = 1;
 
   constructor(
@@ -46,7 +47,9 @@ export class RemoteMcpServer implements ToolServer {
   /** Starts if needed, and resolves once the tool list is known. Never throws to callers. */
   ensureStarted(): Promise<void> {
     if (this.startPromise !== undefined) return this.startPromise;
-    this.startPromise = this.start().catch(error => {
+    const stops = this.stops;
+    this.startPromise = this.start(stops).catch(error => {
+      if (stops !== this.stops) return;
       this.detail = error instanceof Error ? error.message : String(error);
       this.log(`mcp ${this.config.name}: ${this.detail}`);
       this.startPromise = undefined; // a later turn retries, like a stdio server that was down
@@ -54,25 +57,28 @@ export class RemoteMcpServer implements ToolServer {
     return this.startPromise;
   }
 
-  private async start(): Promise<void> {
+  private async start(stops: number): Promise<void> {
     try {
-      await this.handshake();
+      await this.handshake(stops);
     } catch (error) {
       // What the server said is not repeated: this detail reaches a person's page (INV-2806).
       throw error instanceof RemoteSaid ? new Error("the server refused the handshake") : error;
     }
   }
 
-  private async handshake(): Promise<void> {
+  private async handshake(stops: number): Promise<void> {
     const init = (await this.post(
       { jsonrpc: "2.0", id: this.nextId++, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "agentbox", version: "1" } } },
       START_TIMEOUT_MS
     )) as { result?: unknown };
+    if (stops !== this.stops) return;
     if (init === undefined) throw new Error("the server never answered initialize");
     await this.post({ jsonrpc: "2.0", method: "notifications/initialized" }, START_TIMEOUT_MS);
+    if (stops !== this.stops) return;
     const listed = (await this.post({ jsonrpc: "2.0", id: this.nextId++, method: "tools/list", params: {} }, START_TIMEOUT_MS)) as {
       result?: { tools?: ListedTool[] };
     };
+    if (stops !== this.stops) return;
     this.tools = discoveredTools(this.config.name, listed?.result?.tools ?? []);
     this.detail = `${this.tools.length} tool${this.tools.length === 1 ? "" : "s"} (remote)`;
     this.log(`mcp ${this.config.name}: ${this.detail}`);
@@ -120,6 +126,7 @@ export class RemoteMcpServer implements ToolServer {
       },
       body: JSON.stringify(body),
       timeoutMs,
+      ...(this.config.fromConfig === true ? { allowPrivate: true } : {}),
       ...(id !== undefined ? { complete: streamAnswered(id) } : {}),
     }, this.outbound);
     const session = response.headers.get("mcp-session-id");
@@ -167,12 +174,18 @@ export class RemoteMcpServer implements ToolServer {
   }
 
   stop(): void {
+    this.stops += 1;
     const session = this.session;
     this.session = undefined;
     this.tools = [];
     this.startPromise = undefined;
     if (session === undefined) return;
-    void guardedFetch(this.config.url!, { method: "DELETE", headers: { "mcp-session-id": session, ...this.config.headers }, timeoutMs: 5_000 }, this.outbound).catch(() => {});
+    void guardedFetch(this.config.url!, {
+      method: "DELETE",
+      headers: { "mcp-session-id": session, ...this.config.headers },
+      timeoutMs: 5_000,
+      ...(this.config.fromConfig === true ? { allowPrivate: true } : {}),
+    }, this.outbound).catch(() => {});
   }
 }
 
@@ -180,16 +193,25 @@ export class RemoteMcpServer implements ToolServer {
 class RemoteSaid extends Error {}
 
 /**
- * Whether an event stream already carries the JSON-RPC answer with this id: a server may leave the
- * stream of a POST open after its reply, and the reply is all a client waits for.
+ * Incremental line-buffered SSE matcher factory: parses each newly arrived `data:` line once
+ * (O(N) instead of O(N^2)) and stops the stream as soon as the JSON-RPC reply with `id` lands.
  */
-export function streamAnswered(id: number): (text: string) => boolean {
-  return text => text.split("\n").some(line => {
-    if (!line.startsWith("data:")) return false;
-    try {
-      return (JSON.parse(line.slice(5).trim()) as { id?: unknown }).id === id;
-    } catch {
+export function streamAnswered(id: number): () => (chunk: string) => boolean {
+  return () => {
+    let pending = "";
+    return chunk => {
+      pending += chunk;
+      for (let nl = pending.indexOf("\n"); nl >= 0; nl = pending.indexOf("\n")) {
+        const line = pending.slice(0, nl).trimEnd();
+        pending = pending.slice(nl + 1);
+        if (!line.startsWith("data:")) continue;
+        try {
+          if ((JSON.parse(line.slice(5).trim()) as { id?: unknown }).id === id) return true;
+        } catch {
+          // ignore partial or non-JSON data lines
+        }
+      }
       return false;
-    }
-  });
+    };
+  };
 }

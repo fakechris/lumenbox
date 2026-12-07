@@ -266,6 +266,6 @@ export function mcpServersFrom(config: { mcpServers?: Record<string, ConfiguredS
   // name overrides a door's default, an env credential turns a door on, and either may exist
   // without the other. `connectorVersions` pins a door's package differently from the catalog
   // without replacing its spec (INV-813).
-  const configured = Object.entries(config.mcpServers ?? {}).map(([name, server]) => ({ name, ...server }));
+  const configured = Object.entries(config.mcpServers ?? {}).map(([name, server]) => ({ name, ...server, fromConfig: true as const }));
   return mergeServers(configured, process.env, config.connectorVersions ?? {});
 }
