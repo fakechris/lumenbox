@@ -4319,3 +4319,75 @@ test("render() re-applies chat scroll after restoreEdits re-opens <details> fold
   assert.equal(foldOpen, true);
   assert.equal(view.scrollTop, 1200, "scrolled-up position must be restored unclamped after <details> re-opens");
 });
+
+test("unified chatScroll state machine: ResizeObserver obeys reading mode, scrollToEnd sets follow, and step folds get unique foldKeys", () => {
+  const scrollState = { mode: "follow", anchor: null as unknown };
+  const nextState = { view: "chat", atEnd: true };
+  let resizeCb: (() => void) | null = null;
+  let scrollTop = 400;
+  const view = {
+    scrollHeight: 2000,
+    clientHeight: 600,
+    style: { overflowAnchor: "" },
+    get scrollTop() { return scrollTop; },
+    set scrollTop(v: number) { scrollTop = v; },
+    addEventListener: () => {},
+    querySelector: () => null,
+  };
+  const chatIsAtEnd = pageFunction("chatIsAtEnd", {}) as (v: typeof view) => boolean;
+  const syncChatScrollMode = pageFunction("syncChatScrollMode", { chatScroll: scrollState, chatIsAtEnd, next: nextState }) as (v: typeof view, force?: string) => void;
+  const FakeRO = class { constructor(cb: () => void) { resizeCb = cb; } observe() {} };
+  const dockStart = pageFunction("dockStart", {
+    $: (id: string) => (id === "view" ? view : null),
+    chatScroll: scrollState,
+    syncChatScrollMode,
+    next: nextState,
+    ResizeObserver: FakeRO,
+    window: { ResizeObserver: FakeRO },
+    document: { addEventListener: () => {} },
+    foldDock: () => {},
+  }) as () => void;
+
+  dockStart();
+  assert.equal(scrollState.mode, "follow");
+  // Switch to reading mode (e.g. from focusAnchor or scrolling up): ResizeObserver must NOT snap back to bottom.
+  syncChatScrollMode(view, "reading");
+  assert.equal(scrollState.mode, "reading");
+  assert.equal(nextState.atEnd, false);
+  assert.equal(view.style.overflowAnchor, "");
+  resizeCb!();
+  assert.equal(scrollTop, 400, "ResizeObserver must not hijack scroll when chatScroll.mode === reading");
+
+  // scrollToEnd switches back to follow mode cleanly.
+  const scrollToEnd = pageFunction("scrollToEnd", { syncChatScrollMode }) as (v: typeof view) => void;
+  scrollToEnd(view);
+  assert.equal(scrollState.mode, "follow");
+  assert.equal(nextState.atEnd, true);
+  assert.equal(scrollTop, 2000);
+
+  // Two step folds with identical summary text still get distinct data-fold-key values.
+  const drawn = fakeEl("div");
+  const drawEntries = pageFunction("drawEntries", {
+    chat: { agentId: "ada", conversation: "main" },
+    next: { agents: { ada: { id: "ada", name: "Ada" } } },
+    el: fakeEl,
+    workedFor: () => "2s",
+    tCount: (_k: string, n: number) => `${n} steps`,
+    clip: (s: string) => s,
+    fold: pageFunction("fold", { el: fakeEl, document: { createTextNode: (t: string) => fakeEl("#text", "", t) } }),
+    drawnSaid: (e: { text: string }) => fakeEl("div", "msg", e.text),
+    questionWaits: () => false,
+  }) as (target: Fake, entries: unknown[], between: null, conv: string) => void;
+
+  drawEntries(drawn, [
+    { kind: "tools", turnId: "t-1", at: "2026-12-06T10:00:00Z", tools: [{ name: "bash", detail: "ls" }] },
+    { kind: "text", role: "assistant", text: "first", at: "2026-12-06T10:00:02Z" },
+    { kind: "tools", turnId: "t-2", at: "2026-12-06T10:01:00Z", tools: [{ name: "bash", detail: "pwd" }] },
+    { kind: "text", role: "assistant", text: "second", at: "2026-12-06T10:01:02Z" },
+  ], null, "main");
+  const folds = drawn.kids.filter(k => k.cls === "fold");
+  assert.equal(folds.length, 2);
+  assert.equal(folds[0]!.dataset.foldKey, "steps:main:t-1");
+  assert.equal(folds[1]!.dataset.foldKey, "steps:main:t-2");
+  assert.notEqual(folds[0]!.dataset.foldKey, folds[1]!.dataset.foldKey);
+});

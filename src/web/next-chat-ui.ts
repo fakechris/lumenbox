@@ -374,8 +374,9 @@ function chatSendNowEvent(event) {
     chat.pendingSendNow.delete(key);
   } else if (event.type === "turn_finished" || event.type === "turn_failed" || event.type === "turn_interrupted") chat.pendingSendNow.delete(key);
 }
-function fold(summary, lines) {
+function fold(summary, lines, key) {
   var box = el("details", "fold"), list = el("ul");
+  if (key && box.dataset) box.dataset.foldKey = key;
   box.appendChild(el("summary", "", summary));
   lines.forEach(function (line) {
     var item = el("li", line.bad ? "bad" : line.note ? "step-note" : "");
@@ -457,17 +458,19 @@ function withMembers(messages) {
  * notes are left out. between(entry) gives what goes before an entry in time (the agent's topics, in its own conversation); what it gives is drawn after the steps so far.
  */
 function drawEntries(target, entries, between, conversation) {
-  var steps = [], lastAsk = null, drawn = {}, since = "", lastAt = "";
+  var steps = [], lastAsk = null, drawn = {}, since = "", lastAt = "", stepOrigin = "";
+  var convKey = conversation || (typeof chat !== "undefined" && chat.conversation) || "main";
   function flush(until) {
     if (steps.length === 0) return;
     var toolCount = steps.filter(function (step) { return !step.note; }).length;
     var summary = workedFor(since, until || lastAt) || tCount("ui.next.chat.steps", toolCount || steps.length);
+    var key = "steps:" + convKey + ":" + stepOrigin;
     target.appendChild(fold(summary, steps.map(function (step) {
       return step.note
         ? { head: "", text: clip(step.text, 240), note: true }
         : { head: (step.phrase && step.phrase["{{@locale}}"]) || step.name, text: clip(step.detail, 160), bad: step.isError };
-    })));
-    steps = [];
+    }), key));
+    steps = []; stepOrigin = "";
     since = until || lastAt; // the next run starts where this one ended, not at what was said before it
   }
   entries.forEach(function (entry, index) {
@@ -495,7 +498,9 @@ function drawEntries(target, entries, between, conversation) {
         target.appendChild(feedSurface(tool.surface.surfaceId, tool.surface.title, tool.surface.messages || [], true, conversation));
         drawn[tool.surface.surfaceId] = true;
       });
-      steps = steps.concat((entry.tools || []).filter(function (tool) { return !tool.question && !((tool.surface || tool.delegate) && !tool.isError); }));
+      var added = (entry.tools || []).filter(function (tool) { return !tool.question && !((tool.surface || tool.delegate) && !tool.isError); });
+      if (added.length && !stepOrigin) stepOrigin = entry.turnId || entry.at || String(index);
+      steps = steps.concat(added);
       return;
     }
     if (entry.kind === "text" && entry.role === "user") lastAsk = null; // answered by what was said next
@@ -504,14 +509,20 @@ function drawEntries(target, entries, between, conversation) {
       // standalone opening replies (entry.opening) are messages sent to the person and stay as full bubbles (INV-2794).
       if (entry.live) {
         var note = String(entry.text || "").trim();
-        if (note && !steps.some(function (step) { return step.note && step.text === note; })) steps.push({ note: true, text: note });
+        if (note && !steps.some(function (step) { return step.note && step.text === note; })) {
+          if (!stepOrigin) stepOrigin = entry.turnId || entry.at || String(index);
+          steps.push({ note: true, text: note });
+        }
       }
       return;
     }
     flush(entry.at);
     since = entry.at || ""; // after an untimed entry nothing can be timed: the fold says how many steps instead
     if (entry.kind === "text") target.appendChild(drawnSaid(entry, index)); // next-land-ui.ts
-    else if (entry.kind === "peer") target.appendChild(fold(withMembers(entry.messages || []), (entry.messages || []).map(function (message) { return { head: message.from, text: message.text }; })));
+    else if (entry.kind === "peer") {
+      var peerLines = (entry.messages || []).map(function (message) { return { head: message.from, text: message.text }; });
+      target.appendChild(fold(withMembers(entry.messages || []), peerLines, "peer:" + convKey + ":" + (entry.at || index)));
+    }
     else if (entry.kind === "sent") target.appendChild(sentRow(entry));
     else if (entry.kind === "consent") target.appendChild(consentLine(entry));
     else if (entry.kind === "background") target.appendChild(backgroundRow(entry, conversation));
@@ -600,8 +611,11 @@ function renderThread(view) {
   }
   if (focusAnchor(view)) return; // next-land-ui.ts
   // Follow the newest words only for somebody who was already reading the end (measured before the redraw).
-  if (next.atEnd || chat.jump) scrollToEnd(view); else view.scrollTop = next.scrollTop; // next-dock-ui.ts
-  chat.jump = false;
+  if (next.atEnd || chat.jump) scrollToEnd(view);
+  else if (typeof chatScroll !== "undefined" && chatScroll.anchor && typeof restoreJumpPlace === "function") restoreJumpPlace(view, chatScroll.anchor);
+  else view.scrollTop = next.scrollTop; // next-dock-ui.ts
+  if (chat.loadedFor === chat.agentId) chat.jump = false;
+  if (typeof syncChatScrollMode === "function") syncChatScrollMode(view);
   if (typeof noteChatJumpEntries === "function") noteChatJumpEntries(view); if (typeof renderChatJump === "function") renderChatJump(view);
 }
 
@@ -873,7 +887,7 @@ function applyChatEvent(event) {
   else if (event.type === "turn_finished" || event.type === "turn_failed" || event.type === "turn_interrupted") {
     // What it was saying stays where it is until the record holding it is read, which puts the record's copy in its place (INV-2767).
     if (chat.live && chat.live.text.trim() && ownTurn()) chat.entries = chat.entries.concat([{ kind: "text", role: "assistant", text: chat.live.text, messageAt: chat.live.at }]);
-    chat.live = null; chat.liveSurfaces = {}; loadThread();
+    chat.live = null; chat.liveSurfaces = {}; render(); loadThread();
   }
   else if (event.type === "question_expired") { chat.expired[event.question] = true; render(); }
   else if (event.type === "prompt" || event.type === "reset") loadThread();
