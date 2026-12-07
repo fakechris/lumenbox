@@ -6,11 +6,10 @@ import type { Task } from "../host/tasks.ts";
 import { type DeliveryPart, parseDelivery } from "../host/delivery-report.ts";
 import { askOf, splitAsk } from "../host/person-ask.ts";
 import { receiptOf } from "../host/person-word.ts";
+import { BOOKKEEPERS } from "../host/review-settle.ts";
 import { DOCKER_WORK } from "../host/box-paths.ts";
 import { deliveredWhere } from "../host/delivered-files.ts";
 const preview = (text: string | undefined, limit: number) => text === undefined ? undefined : text.length > limit ? text.slice(0, limit) + "…" : text;
-/** Who writes a note to keep the books rather than to say what was done. */
-const BOOKKEEPERS: ReadonlySet<string> = new Set(["aging", "audit-guard", "review-guard", "restart", "host", "channel"]);
 /**
  * The newest thing somebody said about the work itself: what a person deciding on it needs to read.
  * Written as a delivery (delivery-report.ts), it comes with its parts, read from the whole note before

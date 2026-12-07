@@ -24,6 +24,7 @@ import type { PersonReach } from "../host/reach-person.ts";
 import { outboundRedactor } from "../host/redact-outbound.ts";
 import { explainEnd } from "../host/routine-end.ts";
 import { explainIdlePause } from "../host/routine-idle.ts";
+import { explainFailure } from "../host/routine-retry.ts";
 import { explainStall } from "../host/routine-stall.ts";
 import type { Scheduler } from "../host/schedule.ts";
 import { routineConversation } from "../host/routine-session.ts";
@@ -47,7 +48,7 @@ export interface RoutineNoticeDeps {
   vault?: { heldValues(): Parameters<typeof outboundRedactor>[0] };
 }
 
-export function routineNotices(scheduler: Pick<Scheduler, "idleExplain" | "stallExplain" | "endExplain">, deps: RoutineNoticeDeps): void {
+export function routineNotices(scheduler: Pick<Scheduler, "idleExplain" | "stallExplain" | "endExplain" | "failExplain">, deps: RoutineNoticeDeps): void {
   const { followUps, channels, log } = deps;
   /** The agent's own person, or the admins, each in their own language: where a notice goes when its routine reports to no chat. */
   const toPeople = (about: string, exempt: boolean) => async (agentId: string | undefined, text: (locale: Locale) => string) => {
@@ -89,5 +90,23 @@ export function routineNotices(scheduler: Pick<Scheduler, "idleExplain" | "stall
       nameOf: agentId => deps.registry.tryGet(agentId)?.profile.name ?? agentId,
       log,
     }, stall);
+  };
+  scheduler.failExplain = failure => {
+    const about = `routine failed: ${failure.slug}`;
+    void explainFailure({
+      toChat: (chatKey, text, agentId) => {
+        deps.pushBudget.admit({ ...(agentId !== undefined ? { agentId } : {}), chatKey, text, exempt: true });
+        return channels.tryPushToChat(chatKey, text, { kind: "notice", about, urgent: true, ...(agentId !== undefined ? { from: agentId } : {}) });
+      },
+      toPeople: toPeople(about, true),
+      raised: text => {
+        if (failure.agent === undefined) return;
+        const routine = { slug: failure.slug, name: failure.name }, replyTo = failure.deliver !== undefined ? { replyTo: failure.deliver } : {};
+        intake?.take({ source: "routine", agentId: failure.agent, subject: text, conversation: routineConversation(failure.slug), urgency: "urgent", routine, carried: true, listed: true, ...replyTo });
+      },
+      localeOf: chatKey => resolveLocale({ channelType: chatKey.split(":")[0] }),
+      onPage: text => deps.broadcast({ type: "error", message: text(resolveLocale({})), boxId: deps.registry.box.id, ...(failure.agent !== undefined ? { agentId: failure.agent } : {}) }),
+      log,
+    }, failure);
   };
 }

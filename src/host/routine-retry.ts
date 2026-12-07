@@ -3,7 +3,11 @@
  * how many, how far apart, and which failures earn one.
  */
 
+import type { Locale } from "../i18n/locale.ts";
+import { tr } from "../i18n/messages.ts";
+import type { Urgency } from "./event-urgency.ts";
 import { classifyFailure } from "./failure-taxonomy.ts";
+import type { RoutineHold } from "./routine-runs.ts";
 
 /**
  * A routine run that failed on a passing cause — a rate limit, the network, a timeout — is tried
@@ -20,4 +24,42 @@ export function passingFailure(reason: string | undefined): boolean {
   if (/\((rate_limit|network|timeout)\)/.test(reason)) return true;
   const category = classifyFailure(reason);
   return category === "rate_limit" || category === "network" || category === "timeout";
+}
+
+/** A routine run that started and failed (after any automatic retries were spent), with whether the host paused it. */
+export interface NamedFailure {
+  slug: string;
+  name: string;
+  agent?: string;
+  deliver?: string;
+  boxId?: string;
+  reason: string;
+  held?: RoutineHold;
+  urgency?: Urgency;
+}
+
+/**
+ * Tells a person when a routine run fails (and is not about to auto-retry) or gets paused by the host after repeated failures.
+ * Delivered to the routine's chat (or its agent's owner / admins when it has no chat) as something that needs a person.
+ */
+export async function explainFailure(
+  deps: {
+    toChat: (chatKey: string, text: string, agentId?: string) => Promise<{ delivered: boolean; why?: string }>;
+    toPeople: (agentId: string | undefined, text: (locale: Locale) => string) => Promise<{ delivered: boolean; why?: string }>;
+    raised?: (text: string) => void;
+    localeOf: (chatKey: string) => Locale;
+    onPage?: (text: (locale: Locale) => string) => void;
+    log: (line: string) => void;
+  },
+  failure: NamedFailure
+): Promise<void> {
+  const key = failure.held !== undefined ? "routine.failed.held" : "routine.failed";
+  const text = (locale: Locale): string => tr(key, locale, { routine: failure.name, reason: failure.reason });
+  deps.onPage?.(text);
+  const sent = await (failure.deliver !== undefined ? deps.toChat(failure.deliver, text(deps.localeOf(failure.deliver)), failure.agent) : deps.toPeople(failure.agent, text))
+    .catch((error: unknown) => ({ delivered: false, why: error instanceof Error ? error.message : String(error) }));
+  if (!sent.delivered) deps.log(`${failure.name}: failed (${failure.reason}), and nobody was told (${sent.why ?? "no reason given"})`);
+  if (failure.urgency !== "urgent") return;
+  if (failure.deliver !== undefined) await deps.toPeople(failure.agent, text).catch(() => undefined);
+  deps.raised?.(text("en"));
 }

@@ -5,6 +5,9 @@ import { join } from "node:path";
 import { AgentRegistry } from "../agents/registry.ts";
 import { Orchestrator } from "./orchestrator.ts";
 import { answerTyped, personWordLine, personWordsIn, receiptOf, watchPersonWord } from "./person-word.ts";
+import { GOAL_GATE_ACTOR } from "./goal-mode.ts";
+import { PLAN_ACTOR } from "./task-deps.ts";
+import { lastReport } from "../web/task-board-record.ts";
 import { handedFilesNote } from "../channels/drop-files.ts";
 import { TaskStore } from "./tasks.ts";
 import { fakeModel } from "./testing/fake-model.ts";
@@ -132,4 +135,26 @@ test("a typed message answers the newest request waiting on whoever typed it, of
   typed("and one more thing");
   assert.deepEqual([said(off), said(result)], [undefined, undefined], "one put off is not on show, and a result waiting to be accepted is accepted on its card");
   assert.ok(!told.some(text => /header|go ahead|root|Lumen/.test(text)), "and the member is not told the typed words a second time");
+});
+
+test("goal-gate, plan, and outbox bookkeeping notes never impersonate a person's answer or wake the agent", () => {
+  const board = new TaskStore(null), told: string[] = [];
+  const isAgent = (id: string) => id === "mia";
+  watchPersonWord(board, isAgent, (_task, text) => told.push(text));
+  const task = board.create({ title: "钉钉晨报为什么没跑啊", requester: "chris", assigneeId: "mia", conversation: "main" })!;
+  board.update(task.id, { status: "blocked", note: "请你做：在钉钉里确认授权码 PSRZ-QPLP" }, "mia");
+  // Attach an answer-completion pursuit and finish it via setPursuit (by = GOAL_GATE_ACTOR):
+  // previously "goal-gate" was missing from BOOKKEEPERS, so "answered after 0 continuation(s)" was
+  // rendered as a user bubble and delivered back to the agent as if the user had replied.
+  board.setPursuit(task.id, current => ({ ...current, status: "active" }), "pursuit attached", GOAL_GATE_ACTOR, new Date(), {
+    workId: "w-test", objective: task.title, status: "active", completion: "answer", checklist: [],
+    limits: { continuations: 10, activeMs: 3_600_000, budget: 1_000_000 },
+    spent: { cost: 0, continuations: 0, activeMs: 0, idleStreak: 0, rejections: 0 }, createdAt: new Date().toISOString(),
+  });
+  board.setPursuit(task.id, current => ({ ...current, status: "complete" }), "answered after 0 continuation(s)");
+  board.update(task.id, { note: "plan item done: summary" }, PLAN_ACTOR);
+  board.update(task.id, { note: "draft delivered" }, "outbox");
+  assert.equal(receiptOf(board.get(task.id)!, isAgent), undefined, "bookkeeper notes must never become a person's receipt");
+  assert.deepEqual(told, [], "bookkeeper notes must never wake the agent via watchPersonWord");
+  assert.equal(lastReport(board.get(task.id)!)?.by, "mia", "task board lastReport also ignores goal-gate/plan/outbox bookkeeping");
 });
