@@ -63,7 +63,7 @@ import {
   type RoundRecord,
 } from "./progress.ts";
 import {
-  decideRetry, classifyFailure, turnFailedNote,
+  decideRetry, classifyFailure, modelConnectionFailed, turnFailedNote,
 } from "./transient.ts"; import { keyOf as fallbackKey, nextFallback, switchLine, type Runtime as FallbackRuntime } from "./provider-fallback.ts";
 import { cacheMetering, cacheReadShare, type UsageKind, type UsageLog, type UsageRecord } from "./usage.ts"; import type { SpendLimits, SpendVerdict } from "./spend-limits.ts";
 import { chooseRelevant, memoryProjectionManifest, SHARED_CHAR_BUDGET, type MemoryRecall } from "./memory.ts"; import { recallable } from "./memory-scope.ts"; import type { OrgKnowledge } from "./org-knowledge.ts"; import type { MemoryConflicts } from "./memory-conflicts.ts";
@@ -1579,7 +1579,7 @@ async function runContextTurn(agent: AgentRecord, inbound: readonly InboundMessa
   /** The whole turn's spend, for a goal's budget (INV-772). */
   const turnUsage = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 };
   // The first specific failure class this turn saw, kept across retries (INV-1235): filed under what first went wrong, not the last wrapper.
-  let failureSeen: FailureCategory | undefined, modelAuthRejected = false;
+  let failureSeen: FailureCategory | undefined, modelAuthRejected = false, connectionFailed = false;
   const noteFailureClass = (error: unknown): FailureCategory => {
     failureSeen = keepFirstSpecific(failureSeen, classifyFailureOf(error));
     return failureSeen;
@@ -1590,13 +1590,14 @@ async function runContextTurn(agent: AgentRecord, inbound: readonly InboundMessa
     endedHow = how;
     yieldedToPerson = category === SEND_NOW;
     if (work?.owner === agent.id && work.conversation === conversation && bus.workAttention?.valid(work, agent.id)) {
-      // A request the host carried across budgets is over when this turn answers (INV-1823): its own
-      // pursuit, which the loop closes just after, is not something the work still waits on.
+      // A request carried across budgets is over when this turn answers it (INV-1823).
       const answering = goal !== undefined && !quietGoal && how === "done";
       const unfinished = planHolds(bus.workAttention.byId(work.id), goal !== undefined, registry.readDurableState(agent.id, conversation).todos, answering ? undefined : deps.tasks?.get(taskBinding?.taskId ?? work.taskId ?? ""), conversation);
       const unavailable = bus.workAttention.get(work.owner, work.conversation)?.unavailable?.[0];
       const pendingPeers = (deps.policy?.pending().filter(item=>item.returnTo?.work.id===work.id).length??0) + (bus.workAttention.byId(work.id)?.awaiting.length ?? 0) + bus.relatedPending(agent.id, work) + (deps.pendingWork?.open().filter(item => item.workId === workId && item.kind !== "reminder" && item.kind !== "command").length ?? 0);
-      const asked = waitHow(how, stoppedBy === "person", toolsUsedThisTurn.size, modelAuthRejected);
+      const asked = waitHow(
+        how, stoppedBy === "person", toolsUsedThisTurn.size, modelAuthRejected, connectionFailed,
+      );
       const [reason, wait] = whyWaiting({ lacking: blockedCapability ?? unavailable?.tool, how: asked, confirmationPending, pendingPeers: pendingPeers > 0, unfinished: !!unfinished });
       bus.workAttention.settle(work, wait === undefined ? "answered" : "waiting", reason, wait);
       // A request answered in its own turn closes its card (INV-1822): the board's own rule for a turn
@@ -2285,6 +2286,7 @@ ${outcome.text}`;
         ...(person ? {} : { host: true as const }), at, turnId, executionId, attempt, textThrough,
       } satisfies TranscriptEntry, conversation);
     }
+    connectionFailed = modelConnectionFailed(error);
     finish(error instanceof TurnAborted ? "aborted" : "failed", person ? "person" : category);
     throw error;
   } finally {

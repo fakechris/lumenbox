@@ -166,9 +166,10 @@ test("cancellation is durable, blocks old continuations, and leaves a colleague'
   } finally {rmSync(dir,{recursive:true,force:true});}
 });
 
-test("a failure before any tool does not keep the chat, and one that used a tool still does", () => {
-  assert.equal(waitHow("failed", false, 0, false), "done", "nothing ran, so the next message is a new request");
-  assert.equal(waitHow("failed", false, 1, false), "failed");
-  assert.equal(waitHow("aborted", true, 3, false), "done");
-  assert.equal(waitHow("failed", false, 0, true), MODEL_AUTH_REJECTED);
+test("a connection failure before any tool does not keep the chat, and any other failure still does", () => {
+  assert.equal(waitHow("failed", false, 0, false, true), "done", "the connection dropped before anything ran");
+  assert.equal(waitHow("failed", false, 0, false, false), "failed", "a rejected request still blocks");
+  assert.equal(waitHow("failed", false, 1, false, true), "failed");
+  assert.equal(waitHow("aborted", true, 3, false, false), "done");
+  assert.equal(waitHow("failed", false, 0, true, true), MODEL_AUTH_REJECTED);
 });

@@ -185,12 +185,13 @@ function afterRestart(row: CurrentWork): CurrentWork {
 }
 
 /**
- * What the wait decision hears. A person stopping, and a failure before any tool, are over:
- * nothing was left for a later message to continue. The turn's own record stays whatever it was.
+ * What the wait decision hears. A person stopping, and a connection failure before any tool, are over:
+ * nothing was left for a later message to continue. Any other failure stays a failure. The turn's own
+ * record stays whatever it was.
  */
-export function waitHow(how: string, person: boolean, tools: number, auth: boolean): string {
+export function waitHow(how: string, person: boolean, tools: number, auth: boolean, connection: boolean): string {
   if (auth) return MODEL_AUTH_REJECTED;
-  return person || (how === "failed" && tools === 0) ? "done" : how;
+  return (person || (connection && how === "failed" && tools === 0)) ? "done" : how;
 }
 
 /**
