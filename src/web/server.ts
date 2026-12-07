@@ -1607,7 +1607,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
         : `You're in as ${invite.role}. Just say what you need done; @AgentName first picks who does it.`;
     },
     // A card's button or a one-word reply answers the approval pushed there, on the page's path: the person on the record, the agent told (INV-2342).
-    answerApproval: (approvalId, reply, identity) => answerFromChat(chatApprovals, { approvalId, reply, identity }),
+    answerApproval: (approvalId, reply, identity) => answerFromChat(chatApprovals, { approvalId, reply, identity }), approvalWaiting: id => orchestrator.policy.pending().some(item => item.id === id),
     log: line => log(line),
     ask: async (agentName, text, identity, chatKey, onProgress, threadKey, taskId, onInterim, onText, origin) => {
       // The agent the door was given for this person, asked again here (INV-2221): among the agents they may reach, never a name over the whole installation, never the first agent.
