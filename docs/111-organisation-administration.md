@@ -3,7 +3,7 @@
      family: spec
      status: current
      domain: organisation-administration
-     updated: 2026-12-05
+     updated: 2026-12-06
 -->
 # Administering an organisation: who may do what, what is recorded, and the Admin's console
 
@@ -312,6 +312,12 @@ machine — the export is the way out.
   from its manifest that nothing was removed from the middle of a ledger (§3.1, `audit verify`) —
   as the ledger stood when it was exported; not that the operator never edited it.
 - §2.2's refusals each have a test that an Admin is refused.
+- A secret granted to `box:<id>` keeps that grant: nothing on an organisation turns it into `*`
+  (INV-2808). The one-time move of own-box grants to `*` (`src/host/vault-box-grants.ts`) runs
+  only on a personal installation, at start, for that installation's own box, never for a
+  connector's key, and records what it moved in `vault-migrations.jsonl` beside the vault; a
+  page read writes nothing. The signed-out operator of an organisation has no personal scope in
+  the Secure Store: a "Personal" save from it is refused rather than granted to everyone.
 
 ## 8. Gaps and the order to close them
 

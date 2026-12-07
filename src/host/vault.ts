@@ -160,7 +160,7 @@ export function vaultAuditPath(): string {
 /** Whether a grant covers this caller right now. Exported for the coverage check before a run (credential-coverage.ts), which must agree with `resolve`. */
 export function grantCovers(
   grant: Grant,
-  caller: { agentId: string; principalId?: string; boxId?: string },
+  caller: { agentId: string; principalId?: string },
   now: number,
   where: SecretUse = "host"
 ): boolean {
@@ -177,9 +177,9 @@ export function grantCovers(
   if (caller.principalId !== undefined && grant.holder === `principal:${caller.principalId}`) {
     return true;
   }
-  if (caller.boxId !== undefined && grant.holder === `box:${caller.boxId}`) {
-    return true;
-  }
+  // A `box:<id>` holder is matched by nobody here (INV-2808): it marks the sandbox a connector's key
+  // belongs to, and that connector reads it. A personal installation's own-box grants were moved to `*`
+  // once at start (vault-box-grants.ts); an organisation's stay as they are.
   return false;
 }
 
@@ -297,38 +297,12 @@ export class Vault {
   }
 
   /** Usable login username for a website credential when a live grant covers the caller (INV-2792). */
-  usernameOf(id: string, caller: { agentId: string; principalId?: string; boxId?: string; scopeGrants?: boolean }, now: Date = new Date(), where: SecretUse = "host"): string | undefined {
+  usernameOf(id: string, caller: { agentId: string; principalId?: string; scopeGrants?: boolean }, now: Date = new Date(), where: SecretUse = "host"): string | undefined {
     const secret = this.secrets.find(s => s.id === id);
     if (!secret?.username) return undefined;
     const allowed = (where === "host" && caller.scopeGrants === true)
       || secret.grants.some(grant => grantCovers(grant, caller, now.getTime(), where));
     return allowed ? secret.username : undefined;
-  }
-
-  /**
-   * Migrates legacy `box:<id>` grants on unauthenticated personal installations to `*`
-   * so existing personal secrets become usable by agents (INV-2792).
-   */
-  migratePersonalBoxGrants(boxId?: string): number {
-    let migrated = 0;
-    let changed = false;
-    for (const secret of this.secrets) {
-      let secretChanged = false;
-      const nextGrants = secret.grants.map(g => {
-        if (g.holder.startsWith("box:") && (boxId === undefined || g.holder === `box:${boxId}`)) {
-          secretChanged = true;
-          migrated++;
-          return { ...g, holder: "*" };
-        }
-        return g;
-      });
-      if (secretChanged) {
-        secret.grants = nextGrants;
-        changed = true;
-      }
-    }
-    if (changed) this.persist();
-    return migrated;
   }
 
   /**

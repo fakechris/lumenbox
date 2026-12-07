@@ -18,7 +18,9 @@ import {
   type ApprovalDefaultMode,
   type PermissionsPrefsStore,
 } from "../host/permissions-store.ts";
+import type { Orchestrator } from "../host/orchestrator.ts";
 import { apiError } from "./api-error.ts";
+import type { BrowserSessionsDeps } from "./browser-sessions-routes.ts";
 
 export interface StandingGrantSummary {
   fingerprint: string;
@@ -50,6 +52,8 @@ export interface SecurityCenterContext {
   route: string;
   role: "admin" | "driver" | "viewer" | "none";
   principalId?: string;
+  /** False only on a single-machine installation, where the signed-out operator is its one person. */
+  isOrganisation: boolean;
   personalBoxId?: string;
   visibleBoxIds: readonly string[];
   ownAgentIds: readonly string[];
@@ -59,6 +63,30 @@ export interface SecurityCenterContext {
   refusedAdmin(): boolean;
   adminActRefused(act: { act: string; subject: string; after?: string; to?: string }): boolean;
   log(line: string): void;
+}
+
+/** The routes' dependencies, read off the server's own objects. */
+export function securityCenterDeps(input: {
+  vault: Vault;
+  neededBy(): Record<string, string[]>;
+  orchestrator: Pick<Orchestrator, "permissionsPrefs" | "customConnectors" | "policy" | "scheduler">;
+  browserSites(): string[];
+  sessions: Pick<BrowserSessionsDeps, "store" | "dispatch">;
+}): SecurityCenterDeps {
+  const { orchestrator, sessions } = input;
+  return {
+    vault: input.vault,
+    neededBy: input.neededBy,
+    prefs: orchestrator.permissionsPrefs,
+    connectors: opts => orchestrator.customConnectors.listVisible(opts),
+    browserSites: input.browserSites,
+    browserSessions: () => sessions.store.list(),
+    revokeBrowserSession: r => revokeStoredBrowserSession(r, sessions.dispatch, (b, d, dom) => sessions.store.remove(b, d, dom)),
+    standingGrants: () => orchestrator.policy.standingGrants(),
+    revokeStanding: (fp, by) => orchestrator.policy.revokeStanding(fp, by),
+    routines: async () => (await orchestrator.scheduler.status({ includeListeners: true }))
+      .map(e => ({ agentId: e.agent ?? "", name: e.name, triggerType: e.schedule || "listener", enabled: e.paused !== true })),
+  };
 }
 
 const ACCOUNT_PREFIX = "account:";
@@ -220,7 +248,7 @@ export async function securityCenterRoute(deps: SecurityCenterDeps, ctx: Securit
   const admin = ctx.role === "admin";
 
   if (ctx.route === "GET /api/secure-store") {
-    if (!ctx.principalId) deps.vault.migratePersonalBoxGrants(ctx.personalBoxId);
+    // A read writes nothing: the personal own-box grant migration runs once at start (vault-box-grants.ts, INV-2808).
     const lastUsed = deps.vault.lastUses();
     const visible = deps.vault.list().filter(secret => ownedByCaller(secret, ctx));
     const items = visible.map(secret => toSecureItem(secret, lastUsed, ctx));
@@ -234,7 +262,6 @@ export async function securityCenterRoute(deps: SecurityCenterDeps, ctx: Securit
   }
 
   if (ctx.route === "POST /api/secure-store/save") {
-    if (!ctx.principalId) deps.vault.migratePersonalBoxGrants(ctx.personalBoxId);
     const body = await ctx.body();
     const kind: "website" | "api" = body.kind === "website" ? "website" : "api";
     const domains = kind === "website" ? normalizeDomains(body.domains ?? body.site) : [];
@@ -243,6 +270,11 @@ export async function securityCenterRoute(deps: SecurityCenterDeps, ctx: Securit
     // Never trim secret values: passwords and tokens may legitimately have leading/trailing whitespace (INV-2792).
     const value = typeof body.value === "string" ? body.value : "";
     const scopeChoice = admin && body.scope === "organisation" ? "organisation" : "personal";
+    // The signed-out operator of an organisation is nobody's person: "personal" would mean everyone (INV-2808).
+    if (scopeChoice === "personal" && !ctx.principalId && ctx.isOrganisation) {
+      ctx.send(400, apiError("security-personal-needs-person"));
+      return true;
+    }
     const id = deriveSecretId(kind, String(body.id ?? ""), domains, label, ownerTagFor(ctx, scopeChoice));
 
     if (kind === "website" && domains.length === 0) {
@@ -271,7 +303,7 @@ export async function securityCenterRoute(deps: SecurityCenterDeps, ctx: Securit
     } else if (ctx.principalId) {
       grants = [{ holder: `principal:${ctx.principalId}`, ...sandboxFlag }];
     } else {
-      // Unauthenticated personal installation: single owner, grant `*` so agents can resolve it (INV-2792).
+      // The signed-out operator of a personal installation is its one person: `*` so agents can resolve it (INV-2792).
       grants = [{ holder: "*", ...sandboxFlag }];
     }
 

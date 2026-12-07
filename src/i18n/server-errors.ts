@@ -425,6 +425,7 @@ export const SERVER_ERRORS = {
   "err.security-denied": ["你没有权限访问或修改安全保险箱与权限策略。", "Permission denied."],
   "err.security-site-required": ["请填写至少一个网站域名。", "At least one website domain is required."],
   "err.security-secret-denied": ["你没有权限查看或修改该凭据。", "You do not have permission to change or remove this credential."],
+  "err.security-personal-needs-person": ["组织版中未登录的运维令牌没有个人范围：请登录后保存个人凭据，或选择组织范围。", "The signed-out operator of an organisation has no personal scope: sign in to save a personal credential, or choose the organisation scope."],
   "err.security-secret-not-found": ["未找到该凭据。", "Credential not found."],
   "err.security-mode-invalid": ["默认询问策略只能是 important_only 或 always_ask。", "Default approval mode must be important_only or always_ask."],
   "err.security-sandbox-offline": ["目标沙盒当前离线，未能清除浏览器 Cookie；记录已保留，请在沙盒恢复在线后重试。", "Target sandbox is offline, so browser cookies could not be cleared. Records were kept; retry once the sandbox is online."],

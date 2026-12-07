@@ -4,8 +4,10 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { Vault } from "../host/vault.ts";
+import { migratePersonalBoxGrants } from "../host/vault-box-grants.ts";
 import { maskAccountIdentifier, PermissionsPrefsStore } from "../host/permissions-store.ts";
 import { BrowserSessionStore } from "../host/browser-session-store.ts";
 import { revokeStoredBrowserSession, securityCenterRoute, type SecurityCenterContext, type SecurityCenterDeps } from "./security-center-routes.ts";
@@ -92,6 +94,7 @@ test("securityCenterRoute enforces member isolation, hides plaintext, and suppor
       route,
       role,
       principalId: role === "driver" ? "alice" : "admin-1",
+      isOrganisation: true,
       personalBoxId: role === "driver" ? "box-alice" : "box-main",
       visibleBoxIds: role === "driver" ? ["box-alice"] : ["box-main", "box-alice", "box-bob"],
       ownAgentIds: role === "driver" ? ["agent-alice"] : ["agent-main"],
@@ -182,7 +185,7 @@ test("INV-2792: personal install usability & box: migration, per-owner site isol
   const dir = tempDir("inv2792-");
   const vault = new Vault(join(dir, "vault.json"), join(dir, "vault-audit.jsonl"));
     const prefs = new PermissionsPrefsStore(dir);
-    const call = async (route: string, role: "admin" | "driver", body: Record<string, unknown>, opts: { principalId?: string; personalBoxId?: string } = {}) => {
+    const call = async (route: string, role: "admin" | "driver", body: Record<string, unknown>, opts: { principalId?: string; personalBoxId?: string; isOrganisation?: boolean } = {}) => {
       let status = 0;
       let payload: any = null;
       await securityCenterRoute(
@@ -202,6 +205,7 @@ test("INV-2792: personal install usability & box: migration, per-owner site isol
           route,
           role,
           principalId: opts.principalId,
+          isOrganisation: opts.isOrganisation ?? true,
           personalBoxId: opts.personalBoxId,
           visibleBoxIds: opts.personalBoxId ? [opts.personalBoxId] : [],
           ownAgentIds: ["agent-1"],
@@ -223,7 +227,7 @@ test("INV-2792: personal install usability & box: migration, per-owner site isol
       account: "chris@example.com",
       value: "  leading-and-trailing-pw  ",
       label: "GitHub",
-    }, { principalId: undefined, personalBoxId: "box-local" });
+    }, { principalId: undefined, personalBoxId: "box-local", isOrganisation: false });
     assert.equal(personalSave.status, 200);
     const personalId = personalSave.body.item.id as string;
     assert.equal(vault.covers(personalId, { agentId: "agent-1" }), true, "personal install secret must be covered for agent");
@@ -231,12 +235,11 @@ test("INV-2792: personal install usability & box: migration, per-owner site isol
     assert.equal(vault.usernameOf(personalId, { agentId: "agent-1" }), "chris@example.com", "usable username must be stored");
     assert.equal(JSON.stringify(personalSave.body).includes("chris@example.com"), false, "UI response stays masked");
 
-    // 2. Legacy box:<id> grant on personal install is migrated on GET /api/secure-store
+    // 2. Reading the page writes nothing: a legacy box:<id> grant is moved once at start (INV-2808, vault-box-grants.test.ts)
     vault.setSecret({ id: "legacy_box_secret", value: "old-val", grants: [{ holder: "box:box-local" }] });
-    assert.equal(vault.covers("legacy_box_secret", { agentId: "agent-1" }), false);
-    const getPersonal = await call("GET /api/secure-store", "admin", {}, { principalId: undefined, personalBoxId: "box-local" });
+    const getPersonal = await call("GET /api/secure-store", "admin", {}, { principalId: undefined, personalBoxId: "box-local", isOrganisation: false });
     assert.equal(getPersonal.status, 200);
-    assert.equal(vault.covers("legacy_box_secret", { agentId: "agent-1" }), true, "migrated box: grant must now be covered for agent");
+    assert.deepEqual(vault.list().find(s => s.id === "legacy_box_secret")?.grants, [{ holder: "box:box-local" }]);
 
     // 3. Organisation: Alice, Bob, and Admin each save github.com without overwriting each other
     const aliceSave = await call("POST /api/secure-store/save", "driver", {
@@ -267,6 +270,42 @@ test("INV-2792: personal install usability & box: migration, per-owner site isol
     }, { principalId: "u-admin", personalBoxId: "box-admin" });
     assert.equal(adminOverwriteAlice.status, 403);
     assert.equal(vault.resolve(aliceId, { agentId: "agent-a", principalId: "u-alice" }), "alice-pw");
+});
+
+test("INV-2808: on an organisation the signed-out operator's page read and start leave box: grants alone, and its personal save is refused", async () => {
+  const dir = tempDir("inv2808-");
+  const vault = new Vault(join(dir, "vault.json"), join(dir, "vault-audit.jsonl"));
+  vault.setSecret({ id: "TEAM_X_KEY", value: "team-x-value", grants: [{ holder: "box:team-x" }] });
+  vault.setSecret({ id: "ALICE_KEY", value: "alice-value", grants: [{ holder: "box:box-alice" }] });
+  const before = vault.list().map(s => ({ id: s.id, grants: s.grants }));
+  const deps: SecurityCenterDeps = {
+    vault, neededBy: () => ({}), prefs: new PermissionsPrefsStore(dir), connectors: () => [], browserSites: () => [], browserSessions: () => [],
+    revokeBrowserSession: async () => true, standingGrants: () => [], revokeStanding: () => false, routines: () => [],
+  };
+  const operator = async (route: string, body: Record<string, unknown> = {}) => {
+    let status = 0;
+    await securityCenterRoute(deps, {
+      route, role: "admin", isOrganisation: true, visibleBoxIds: ["team-x", "box-alice"], ownAgentIds: [], seesAgent: () => true,
+      body: async () => body, send: s => { status = s; }, refusedAdmin: () => false, adminActRefused: () => false, log: () => {},
+    });
+    return status;
+  };
+
+  assert.equal(await operator("GET /api/secure-store"), 200);
+  // What start does on an organisation: nothing, and no record that it ran.
+  const ledger = join(dir, "vault-migrations.jsonl");
+  assert.deepEqual(migratePersonalBoxGrants(vault, { personal: false, installationBoxId: "box-main", connectorSecretIds: [], ledger }), { ran: false, moved: [] });
+  assert.deepEqual(vault.list().map(s => ({ id: s.id, grants: s.grants })), before, "box: grants are unchanged");
+  assert.equal(existsSync(ledger), false);
+  for (const id of ["TEAM_X_KEY", "ALICE_KEY"]) {
+    assert.equal(vault.covers(id, { agentId: "agent-unrelated" }), false, `${id} is not anybody's`);
+    assert.equal(vault.covers(id, { agentId: "agent-bob", principalId: "u-bob" }), false, `${id} is not Bob's`);
+  }
+
+  // "Personal" for the signed-out operator of an organisation would be `*`: refused, nothing written.
+  assert.equal(await operator("POST /api/secure-store/save", { kind: "api", label: "Ops", value: "v" }), 400);
+  assert.equal(vault.list().length, 2);
+  assert.equal(await operator("POST /api/secure-store/save", { kind: "api", label: "Ops", value: "v", scope: "organisation" }), 200);
 });
 
 test("INV-2793: offline clear returns 503 & keeps records, members cannot touch shared sandboxes/agents, ledger records each box and actor", async () => {
@@ -326,6 +365,7 @@ test("INV-2793: offline clear returns 503 & keeps records, members cannot touch 
         route,
         role,
         principalId: role === "admin" ? "u-admin" : "u-alice",
+        isOrganisation: true,
         personalBoxId: opts.personalBoxId,
         visibleBoxIds: opts.visibleBoxIds ?? ["box-alice", "box-team"],
         ownAgentIds: opts.ownAgentIds ?? ["agent-alice"],
