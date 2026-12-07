@@ -32,6 +32,8 @@ export interface BoxEntry {
    * finds on its own. The token is read from a file, never stored in this record.
    */
   endpoint?: { baseUrl: string; tokenFile: string };
+  /** Image this installation placed. Absent on a URL-only attach. Connect reads this, not the container. */
+  image?: string;
   /** Where this box's desktops start: :1 on our own image, :10 beside Grok Bot. */
   displayFloor: number;
   /** The directory agents work in there. */
@@ -77,6 +79,7 @@ function readEntries(path: string): BoxEntry[] | undefined {
       ...(entry.endpoint !== undefined && typeof entry.endpoint.baseUrl === "string"
         ? { endpoint: { baseUrl: entry.endpoint.baseUrl, tokenFile: String(entry.endpoint.tokenFile ?? "") } }
         : {}),
+      ...(typeof entry.image === "string" && entry.image !== "" ? { image: entry.image } : {}),
       displayFloor: typeof entry.displayFloor === "number" && entry.displayFloor >= 1 ? Math.floor(entry.displayFloor) : 1,
       workDir: typeof entry.workDir === "string" && entry.workDir !== "" ? entry.workDir : DEFAULT_WORK_DIR,
       members: Array.isArray(entry.members) ? entry.members : "everyone",

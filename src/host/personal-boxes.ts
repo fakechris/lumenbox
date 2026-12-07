@@ -187,6 +187,7 @@ export class PersonalBoxes {
       workDir: DOCKER_WORK,
       createdAt: record.createdAt,
       ...(baseUrl ? { endpoint: { baseUrl, tokenFile: record.tokenFile } } : {}),
+      ...(record.image !== undefined && record.image !== "" ? { image: record.image } : {}),
     };
   }
   /** Includes durable, not-yet-attached reservations so administrator allocations see the same quota. */
