@@ -37,6 +37,7 @@ import { refuseUnknownAgents, type TaskAgents } from "./task-agents.ts"; import 
 
 import { alignTaskProgress, type TaskProgressState, TaskProgressReceiver } from "./task-progress.ts";
 import { checkpointTasks, retireClosed } from "./task-progress-storage.ts";
+import { COMPACT_BYTES, expireTemporaryCards, temporaryFields } from "./task-temporary.ts";
 export { AGING_ACTOR, type TaskChangeOrigin } from "./task-actors.ts";
 export { clampContract, clampDescription, DESCRIPTION_LIMIT, dueOf, type TaskContract } from "./task-fields.ts";
 
@@ -119,6 +120,7 @@ export interface Task {
   status: TaskStatus;
   /** Who asked for it. */
   requester: string;
+  temporary?: true; createdBy?: string;
   /** The immutable admitted-message record containing the original request. */
   sourceMessageId?: string; origin?: import("./task-audience.ts").TaskOrigin;
   assigneeId?: string;
@@ -221,6 +223,7 @@ type TaskLine = { kind: "task"; task: Task } | { kind: "counter"; value: number 
 export class TaskStore {
   readonly progress = new TaskProgressReceiver({ get: id => this.get(id), save: task => { this.saveTask(task, true); for (const listener of this.listeners) listener(task); } });
   private checkpointBytes = 0;
+  private sizeMark = 0;
   private readonly tasks = new Map<string, Task>();
   private counter = 0;
   private lines = 0;
@@ -309,7 +312,7 @@ export class TaskStore {
     pursuit?: Pursuit;
     mandate?: { source?: string; rulesHash?: string }; // What the mandate rests on (INV-1457).
     blockedBy?: string[]; level?: Level; discovery?: Discovery; // blockedBy: what it waits on (INV-1740); level: a person's own setting (INV-1650), else the rule infers one; discovery: from a sensing routine (INV-1652), always a proposal
-    now?: Date; durable?: boolean; workRoot?: TaskWorkRoot; signOff?: boolean;
+    now?: Date; durable?: boolean; workRoot?: TaskWorkRoot; signOff?: boolean; temporary?: boolean;
   }): Task | undefined {
     const title = input.title.replace(/\s+/g, " ").trim().slice(0, 200);
     if (title === "") return undefined;
@@ -337,6 +340,7 @@ export class TaskStore {
         ? { goal: { area: input.goal.area.trim().slice(0, 80), ...(input.goal.commitment?.trim() ? { commitment: input.goal.commitment.trim().slice(0, 500) } : {}) } }
         : {}),
       ...(input.pursuit !== undefined ? { pursuit: input.pursuit } : {}), ...(input.signOff === true ? { signOff: true as const } : {}),
+      ...(temporaryFields({ temporary: input.temporary, requester: input.requester }) ?? {}),
       level: input.level ?? inferred.level, levelBy: input.level !== undefined ? input.requester : "rule", createdAt: at,
       updatedAt: at,
       history: [{ at, by: input.requester, origin: "system", status: input.pursuit !== undefined ? taskStatusFor(input.pursuit) : "open", note: `${input.proposedBy !== undefined ? "proposed, awaiting a person's commit" : input.pursuit !== undefined ? "goal set by the person" : "created"} · L${input.level ?? inferred.level}${input.level !== undefined ? " set by the requester" : ` by rule: ${inferred.reasons.join("; ")}`}` }],
@@ -536,6 +540,7 @@ export class TaskStore {
         `yet. Ask the person to commit it (the board has a Commit button), then take it.`;
     }
     const unready = status === "doing" && task.status !== "doing" && !HARNESS_ACTORS.has(by) ? notReady({ ...task, ...(changes.blockedBy !== undefined ? { blockedBy: changes.blockedBy } : {}) }, this.tasks) : undefined; if (unready !== undefined) { coerced = unready; status = undefined; } // ready means nothing it waits on is open (INV-1740)
+    if (task.temporary && !task.pursuit && task.goal === undefined && (status === "done" || status === "dropped") && by === (task.createdBy ?? task.requester)) status = "dropped";
 
     // Legacy acceptance still obeys the store gate; a refusal does not submit work.
     const belongsToTask = this.mayDeliver(task, by, "accept");
@@ -551,21 +556,13 @@ export class TaskStore {
       coerced = `This task names ${task.reviewerId} as its reviewer, so its assignee cannot mark it done. ` +
         `It has not moved. Use submit to deliver the result for checking; acceptance belongs to the authorized requester or reviewer.`;
     } else if (status === "dropped" && task.proposedBy === undefined && by !== task.requester && by !== task.reviewerId && by !== AGING_ACTOR && !HARNESS_ACTORS.has(by)) { // a proposal is not work yet: anyone may dismiss it (INV-1652)
-      // Dropping is ending the work too, and it was never gated (INV-531). docs/51 says
-      // "an agent does not archive; it proposes and the proposal is answerable" — but the
-      // only checked terminal status was `done`, so any agent could drop any task on the
-      // board, including one it had nothing to do with, with no proposal and no window to
-      // object. The assignee's way to end work it believes is moot is `propose_close`.
+      // Dropping ends the work too (INV-531).
       status = undefined;
       coerced =
         `Only ${task.requester}${task.reviewerId !== undefined ? ` or ${task.reviewerId}` : ""} can drop this task, so it has not moved. ` +
         `If you believe it should close, propose it with a reason — ${task.requester} has ${Math.round(CLOSE_PROPOSAL_MS / 3_600_000)} hours to object and silence closes it.`;
     } else if (status === "done" && !belongsToTask) {
-      // Rule two, new: somebody the task is not about cannot end it. Found by review —
-      // chat acceptance is keyed by *conversation*, so any authorised person in a shared
-      // room could type 可以 and close a colleague's task, and the store allowed it because
-      // it only ever refused the assignee. The task does not move: a status change nobody
-      // authorised is the failure, and nudging it somewhere else would be a second one.
+      // Somebody else cannot accept it.
       status = undefined;
       coerced =
         `Only ${task.requester}${
@@ -654,6 +651,9 @@ export class TaskStore {
     return result;
   }
 
+  expireTemporary(now = new Date()): number { return expireTemporaryCards(this, now); }
+  compactNow(now = new Date()): void { this.compact(now); }
+
   /**
    * The ageing sweep (INV-527): a live task past its due date, or idle for a week, gets
    * its requester nudged — close, downgrade, or continue — at most once per gap; after
@@ -668,6 +668,7 @@ export class TaskStore {
    * prevent. Undeliverable means uncounted; the sweep proposes it again next hour.
    */
   age(now: Date = new Date(), hold?: (task: Task) => boolean): AgingEvent[] {
+    this.expireTemporary(now);
     const events: AgingEvent[] = [];
     const t = now.getTime();
     for (const task of [...this.tasks.values()]) {
@@ -875,7 +876,10 @@ export class TaskStore {
     try {
       mkdirSync(dirname(this.path), { recursive: true });
       const bytes = existsSync(this.path) ? statSync(this.path).size : 0;
-      if (bytes > this.checkpointBytes + 4_194_304) {
+      if (bytes > COMPACT_BYTES && bytes > this.sizeMark) {
+        this.compact(new Date());
+        this.sizeMark = this.checkpointBytes + COMPACT_BYTES;
+      } else if (bytes > this.checkpointBytes + 4_194_304) {
         checkpointTasks(this.path, this.counter, this.tasks.values());
         this.checkpointBytes = statSync(this.path).size;
         this.lines = this.tasks.size + 1;

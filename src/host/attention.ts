@@ -394,8 +394,8 @@ export function attentionFor(input: AttentionInput): Attention {
   for (const task of input.tasks) {
     // A record nobody asked for that waits and holds its conversation (INV-2676): nothing is let in behind it, a routine
     // there is skipped at every window, and no person is its requester — so it is listed for whoever can reach it, to
-    // open and stop. Only that: the host's other records hold nothing and stay off the list. Put off, it is not said again.
-    const nobodys = isLive(task) && input.agentIds !== undefined && taskAudience(task, input.agentIds, input.personIds) !== "user";
+    // open and stop. Only that: the host's other records hold nothing and stay off the list. A temporary card is not listed. Put off, it is not said again.
+    const nobodys = isLive(task) && !task.temporary && input.agentIds !== undefined && taskAudience(task, input.agentIds, input.personIds) !== "user";
     if (nobodys && holdsConversation(task) && !(task.snoozeUntil !== undefined && Date.parse(task.snoozeUntil) > now)) {
       const who = task.assigneeId !== undefined ? input.nameOf(task.assigneeId) : "its agent";
       mine.push({

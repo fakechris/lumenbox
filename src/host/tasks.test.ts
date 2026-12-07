@@ -8,8 +8,11 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { appendFileSync, rmSync } from "node:fs";
+import { appendFileSync, readFileSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
+import { archivePathFor } from "./jsonl.ts";
+import { taskAudience } from "./task-audience.ts";
+import { COMPACT_BYTES, TEMPORARY_TTL_MS } from "./task-temporary.ts";
 import { DESCRIPTION_LIMIT, TaskStore, describeTask } from "./tasks.ts";
 
 import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
@@ -498,4 +501,145 @@ test("turnFinished clears a stale channel failure-blocked status on subsequent s
     spent: { cost: 0, continuations: 0, activeMs: 0, idleStreak: 0, rejections: 0 }, createdAt: new Date().toISOString(),
   });
   assert.equal(store.get(agentBlocked.id)!.status, "blocked", "answer-pursuit completion must not overwrite blocked status");
+});
+
+test("fifty temporary cards leave All work unchanged (INV-2827)", () => {
+  const store = new TaskStore(null);
+  store.create({ title: "Real work", requester: "web" });
+  const ids = Array.from({ length: 50 }, (_, i) => store.create({ title: `probe ${i}`, requester: "ada", temporary: true })!.id);
+  const agents = new Set<string>();
+  const count = (kind: "user" | "internal") => store.list().filter(task => taskAudience(task, agents) === kind).length;
+  assert.equal(count("user"), 1);
+  assert.equal(count("internal"), 50);
+  assert.equal(store.list().length, 51, "an agent listing the board still sees the probes");
+  const titled = store.create({ title: "[临时· not a stored probe", requester: "web" })!;
+  assert.equal(titled.temporary, undefined);
+  assert.equal(taskAudience(titled, agents), "user", "a title is not a probe");
+  for (const id of ids) {
+    const moved = store.update(id, { status: "done" }, "ada")!;
+    assert.equal(moved.coerced, undefined);
+    assert.equal(moved.task.status, "dropped");
+  }
+  assert.equal(count("user"), 2);
+  assert.equal(count("internal"), 50);
+});
+
+test("the creator of a temporary card can close it past a reviewer; a real card cannot (INV-2827)", () => {
+  const store = new TaskStore(null);
+  const probe = store.create({ title: "probe", requester: "ada", assigneeId: "ada", reviewerId: "bob", temporary: true })!;
+  const dropped = store.update(probe.id, { status: "done" }, "ada")!;
+  assert.equal(dropped.coerced, undefined);
+  assert.equal(dropped.task.status, "dropped");
+  assert.equal(dropped.task.createdBy, "ada");
+  const real = store.create({ title: "Ship the release", requester: "ada", assigneeId: "ada", reviewerId: "bob" })!;
+  const refused = store.update(real.id, { status: "done" }, "ada")!;
+  assert.equal(refused.task.status, "open");
+  assert.match(refused.coerced ?? "", /cannot mark it done/);
+  const reviewed = store.create({ title: "checked probe", requester: "ada", assigneeId: "ada", reviewerId: "bob", temporary: true })!;
+  const accepted = store.update(reviewed.id, { status: "done" }, "bob")!;
+  assert.equal(accepted.coerced, undefined);
+  assert.equal(accepted.task.status, "done", "the reviewer still accepts; only the creator drops past the gate");
+});
+
+test("a live temporary card past its hours is dropped and archived (INV-2827)", () => {
+  const { path, store, cleanup } = tempStore();
+  try {
+    const at = new Date("2026-12-07T00:00:00.000Z");
+    const real = store.create({ title: "Real work", requester: "web", now: at })!;
+    for (let i = 0; i < 50; i++) store.create({ title: `probe ${i}`, requester: "ada", temporary: true, now: at });
+    const fresh = store.create({ title: "fresh", requester: "ada", temporary: true, now: new Date(at.getTime() + 60_000) })!;
+    const later = new Date(at.getTime() + TEMPORARY_TTL_MS + 1);
+    assert.equal(store.expireTemporary(later), 50);
+    assert.deepEqual(store.list().map(task => task.id).sort(), [real.id, fresh.id].sort());
+    const archive = readFileSync(archivePathFor(path, later), "utf8");
+    assert.equal([...archive.matchAll(/"temporary":true/g)].length, 50);
+    assert.doesNotMatch(archive, new RegExp(`"id":"${fresh.id}"`));
+    assert.doesNotMatch(archive, new RegExp(`"id":"${real.id}"`));
+  } finally {
+    cleanup();
+  }
+});
+
+test("a tasks file over the byte threshold compacts without losing an open task (INV-2827)", () => {
+  const { path, store, reopen, cleanup } = tempStore();
+  try {
+    const open = store.create({ title: "Keep me", requester: "web" })!;
+    const probe = store.create({ title: "probe", requester: "ada", temporary: true })!;
+    store.update(probe.id, { status: "dropped" }, "ada");
+    const pad = `{"kind":"pad"}\n`;
+    const need = COMPACT_BYTES + 1 - statSync(path).size;
+    appendFileSync(path, pad.repeat(Math.ceil(need / pad.length)));
+    assert.ok(statSync(path).size > COMPACT_BYTES);
+    const before = readFileSync(path, "utf8").split("\n").filter(line => line.trim() !== "").length;
+    const again = reopen();
+    again.update(open.id, { note: "still here" }, "web");
+    const after = readFileSync(path, "utf8").split("\n").filter(line => line.trim() !== "").length;
+    assert.ok(after < before);
+    assert.ok(after < 10, `compacted to ${after} lines`);
+    const kept = again.get(open.id)!;
+    assert.equal(kept.status, "open");
+    assert.match(kept.history.at(-1)?.note ?? "", /still here/);
+    assert.equal(again.get(probe.id), undefined);
+    const archive = readFileSync(archivePathFor(path, new Date()), "utf8");
+    assert.match(archive, new RegExp(`"id":"${probe.id}"`));
+    assert.doesNotMatch(archive, new RegExp(`"id":"${open.id}"`));
+  } finally {
+    cleanup();
+  }
+});
+
+test("a temporary goal stays, and a closed probe keeps a work root (INV-2827)", () => {
+  const { path, store, cleanup } = tempStore();
+  try {
+    const at = new Date("2026-12-07T00:00:00.000Z");
+    const goal = store.create({ title: "Run", requester: "ada", temporary: true, goal: { area: "fitness" }, now: at })!;
+    const probe = store.create({ title: "probe", requester: "ada", temporary: true, now: at })!;
+    const rooted = store.create({
+      title: "Probe hold", requester: "ada", temporary: true,
+      workRoot: { state: { id: "w9", owner: "ada", conversation: "ops", generation: 1, epoch: 0, status: "waiting", wait: "interrupted", reason: "execution interrupted", messages: [], peers: [], awaiting: [] } },
+    })!;
+    store.update(rooted.id, { status: "dropped" }, "ada");
+    assert.equal(store.expireTemporary(new Date(at.getTime() + TEMPORARY_TTL_MS + 1)), 1);
+    assert.equal(store.get(goal.id)?.status, "open");
+    assert.equal(store.get(probe.id), undefined);
+    assert.equal(store.get(rooted.id)?.status, "dropped");
+    const marked = store.update(goal.id, { status: "done" }, "ada");
+    assert.equal(marked?.task.status, "done");
+    const archive = readFileSync(archivePathFor(path, new Date()), "utf8");
+    assert.match(archive, new RegExp(`"id":"${probe.id}"`));
+    assert.doesNotMatch(archive, new RegExp(`"id":"${rooted.id}"`));
+    assert.doesNotMatch(archive, new RegExp(`"id":"${goal.id}"`));
+  } finally {
+    cleanup();
+  }
+});
+
+test("a running board compacts when the file grows past the byte threshold (INV-2827)", () => {
+  const { path, store, cleanup } = tempStore();
+  try {
+    const open = store.create({ title: "Keep me", requester: "web" })!;
+    const probe = store.create({ title: "probe", requester: "ada", temporary: true })!;
+    store.update(probe.id, { status: "dropped" }, "ada");
+    const pad = `{"kind":"pad"}\n`;
+    const need = COMPACT_BYTES + 1 - statSync(path).size;
+    appendFileSync(path, pad.repeat(Math.ceil(need / pad.length)));
+    const before = readFileSync(path, "utf8").split("\n").filter(line => line.trim() !== "").length;
+    store.update(open.id, { note: "still here" }, "web");
+    const after = readFileSync(path, "utf8").split("\n").filter(line => line.trim() !== "").length;
+    assert.ok(after < before);
+    assert.doesNotMatch(readFileSync(path, "utf8"), /"kind":"pad"/);
+    assert.equal(store.get(open.id)?.status, "open");
+    assert.equal(store.get(probe.id), undefined);
+    const archive = readFileSync(archivePathFor(path, new Date()), "utf8");
+    assert.match(archive, new RegExp(`"id":"${probe.id}"`));
+    assert.doesNotMatch(archive, new RegExp(`"id":"${open.id}"`));
+    const again = COMPACT_BYTES + 1 - statSync(path).size;
+    assert.ok(again > 0);
+    appendFileSync(path, pad.repeat(Math.ceil(again / pad.length)));
+    store.update(open.id, { note: "once was enough" }, "web");
+    assert.match(readFileSync(path, "utf8"), /"kind":"pad"/);
+    assert.match(store.get(open.id)?.history.at(-1)?.note ?? "", /once was enough/);
+  } finally {
+    cleanup();
+  }
 });

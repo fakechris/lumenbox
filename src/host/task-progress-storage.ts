@@ -18,10 +18,11 @@ export function checkpointTasks(path: string, counter: number, tasks: Iterable<T
  * always could; a record that carries a work root never did, so a person's every chat message
  * stayed in the file for good (INV-1824). A request that was answered or stopped is over in the same
  * way: its root has nothing left to hold. A goal's record, and any root that is not the host's own
- * for a request, stay as they were.
+ * for a request, stay as they were. A temporary card skips the wait, and still obeys that root rule.
  */
 export function closedLongEnough(task: Task, cutoff: number): boolean {
-  if ((task.status !== "done" && task.status !== "dropped") || !(Date.parse(task.updatedAt) < cutoff)) return false;
+  if (task.status !== "done" && task.status !== "dropped") return false;
+  if (task.temporary !== true && !(Date.parse(task.updatedAt) < cutoff)) return false;
   const root = task.workRoot;
   if (root === undefined) return true;
   return root.automatic === true && task.pursuit === undefined && (root.cancellation !== undefined || root.state.status === "answered" || root.state.status === "cancelled");
