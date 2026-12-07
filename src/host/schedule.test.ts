@@ -1195,6 +1195,7 @@ test("failExplain fires on non-retrying routine failures and holds, but stays qu
     const parsed = parseSchedule("@every 1h");
     if (!("schedule" in parsed)) throw new Error(parsed.problem);
     const failed: { slug: string; reason: string; held: boolean; deliver?: string }[] = [];
+    const lifecycle: string[] = [];
     const skill = { slug: "morning-brief", name: "Morning brief", path: "/p", schedule: parsed.schedule, deliver: "dingtalk:cid_ops" };
     const scheduler = new Scheduler({
       due: async () => [skill], defaultAgent: () => "ada", path: join(dir, "schedules.jsonl"), log: () => {},
@@ -1202,6 +1203,7 @@ test("failExplain fires on non-retrying routine failures and holds, but stays qu
     });
     scheduler.setPauseAfter(2);
     scheduler.failExplain = f => { failed.push({ slug: f.slug, reason: f.reason, held: f.held !== undefined, ...(f.deliver !== undefined ? { deliver: f.deliver } : {}) }); };
+    scheduler.onLifecycle = event => { lifecycle.push(`${event.kind}:${event.kind === "failed" ? `${event.failure.slug}:${event.failure.held !== undefined}` : ""}`); };
 
     // First passing failure triggers automatic retry -> failExplain must stay quiet.
     await scheduler.runNow("morning-brief");
@@ -1220,6 +1222,7 @@ test("failExplain fires on non-retrying routine failures and holds, but stays qu
     await new Promise(resolve => setImmediate(resolve));
     assert.equal(failed.length, 2);
     assert.equal(failed[1]?.held, true, "auto-pause after K failures is reported as held");
+    assert.deepEqual(lifecycle, ["failed:morning-brief:false", "failed:morning-brief:true"], "onLifecycle emits unified failed events");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

@@ -56,8 +56,10 @@ import { notRun, OBSERVING, type Refused, standsDown } from "./event-undelivered
 import { listenerMatches } from "./routine-kinds.ts";
 export { listenerMatches, type Hooked, type Listening, type RoutineMode, type Scheduled } from "./routine-kinds.ts";
 
-import { type NamedFailure, passingFailure, ROUTINE_RETRIES, routineRetryDelayMs } from "./routine-retry.ts";
+import { buildNamedFailure, type NamedFailure, passingFailure, ROUTINE_RETRIES, routineRetryDelayMs } from "./routine-retry.ts";
+import type { RoutineLifecycleEvent, RoutineLifecycleListener } from "./routine-lifecycle.ts";
 export { type NamedFailure, passingFailure, ROUTINE_RETRIES, routineRetryDelayMs } from "./routine-retry.ts";
+export type { RoutineLifecycleEvent, RoutineLifecycleListener } from "./routine-lifecycle.ts";
 import { join } from "node:path";
 import { decideRunner } from "./routine-runner.ts";
 import { agentboxHome } from "../config.ts";
@@ -195,19 +197,19 @@ export class Scheduler {
   private readonly retries = new Map<string, number>();
   /** When each routine was last turned back on: a person doing that by hand is somebody around (INV-741). */
   private readonly resumedAt = new Map<string, Date>();
-  /** Tells the chats of routines paused for nobody writing, once per pause. Set by whoever owns the doors. */
+  /** Routine lifecycle notification hooks (legacy per-kind hooks + unified `onLifecycle`). */
   idleExplain: ((routines: readonly IdledRoutine[], days: number) => void) | undefined;
+  stallExplain: ((stall: NamedStall) => void) | undefined;
+  endExplain: ((ended: NamedEnd) => void) | undefined;
+  failExplain: ((failure: NamedFailure) => void) | undefined;
+  onLifecycle: RoutineLifecycleListener | undefined;
   /** The windows each routine has not run since it last started, folded from the ledger (routine-stall.ts, INV-2646). */
   readonly stalls = new RoutineStalls();
-  /** Tells a person a routine stopped running, once per cause. Set by whoever owns the doors, like `idleExplain`. */
-  stallExplain: ((stall: NamedStall) => void) | undefined;
   /** Each routine's timed runs and whether its end was said, folded from the ledger like the stalls (routine-end.ts, INV-2654). */
   readonly ends = new RoutineEnds();
   /** Each routine's own check — what it owes, its failures, whether it was tried — folded from the ledger like the stalls (routine-check.ts, INV-2653). */
   readonly checks = new RoutineChecks(() => ({ run: this.deps.check, due: this.deps.due, runner: skill => this.runnerDecision(skill), pauseAfter: this.holds.pauseAfter, log: this.log,
     key: skill => this.key(skill), record: (key, event, extra) => this.record(key, event, extra), skip: (skill, reason, agent) => this.skip(skill, reason, agent), hold: (skill, reason) => void this.hold(skill, reason) }));
-  /** Tells a person a routine ended or failed (after retries) / got held, once. Set by whoever owns the doors, like `stallExplain`. */
-  endExplain: ((ended: NamedEnd) => void) | undefined; failExplain: ((failure: NamedFailure) => void) | undefined;
   /** Where every routine event goes: the one intake (event-intake.ts, INV-2643). Set by whoever owns the doors, like `stallExplain`. */
   intake: ((event: RoutineEvent, work?: Promise<unknown>) => void) | undefined;
   /** Stops the run a routine has in flight, for an urgent event of that routine; it stays cut off until `until` settles. Set with `intake`. */
@@ -342,7 +344,7 @@ export class Scheduler {
       ...(skill.urgency !== undefined ? { urgency: skill.urgency } : {}) };
     try {
       this.deps.stalled?.(named, ...(over !== undefined ? [over] : []));
-      if (over === undefined && tellNow(stall)) this.stallExplain?.(named);
+      if (over === undefined && tellNow(stall)) { this.stallExplain?.(named); this.onLifecycle?.({ kind: "stalled", stall: named }); }
     } catch (error) { this.log(`${skill.name}: could not note its skipped windows (${error instanceof Error ? error.message : String(error)})`); }
   }
 
@@ -367,7 +369,9 @@ export class Scheduler {
     this.stalled(skill, undefined, "off");
     this.record(this.key(skill), "ended", { code: end.code, reason: end.reason });
     this.log(endWords(named));
-    try { this.deps.ended?.(named); this.endExplain?.(named); } catch (error) { this.log(`${skill.name}: could not say it ended (${error instanceof Error ? error.message : String(error)})`); }
+    try { this.deps.ended?.(named); this.endExplain?.(named); this.onLifecycle?.({ kind: "ended", ended: named }); } catch (error) {
+      this.log(`${skill.name}: could not say it ended (${error instanceof Error ? error.message : String(error)})`);
+    }
     return true;
   }
 
@@ -497,7 +501,10 @@ export class Scheduler {
         const hold = this.holds.noteFinished(key, outcome.result, outcome.reason, this.now().toISOString(), true, outcome.code);
         if (hold !== undefined) { this.record(key, "held", { by: hold.by, code: hold.code, reason: hold.reason }); this.log(`${skill.name}: paused — ${hold.reason}`); }
         if (outcome.result === "failed" && outcome.code !== NOT_STARTED && outcome.code !== SUPERSEDED) {
-          try { this.failExplain?.({ slug: skill.slug, name: skill.name, agent, reason: hold?.reason ?? outcome.reason ?? "the run failed", ...(started.deliver !== undefined ? { deliver: started.deliver } : {}), ...(skill.boxId !== undefined ? { boxId: skill.boxId } : {}), ...(hold !== undefined ? { held: hold } : {}), ...(skill.urgency !== undefined ? { urgency: skill.urgency } : {}) }); } catch (error) { this.log(`${skill.name}: could not say it failed (${error instanceof Error ? error.message : String(error)})`); }
+          const failure = buildNamedFailure(skill, agent, outcome.reason, started.deliver, hold);
+          try {
+            this.failExplain?.(failure); this.onLifecycle?.({ kind: "failed", failure });
+          } catch (error) { this.log(`${skill.name}: could not say it failed (${error instanceof Error ? error.message : String(error)})`); }
         }
       })
       .then(() => outcome);
@@ -692,7 +699,10 @@ export class Scheduler {
     }
     for (const key of this.stalls.slugs()) if (!scheduled.some(skill => this.key(skill) === key)) { const gone = this.ledger.place(key); this.stalled({ ...gone, name: gone.slug }, undefined, "off"); }
     if (idled.length > 0) {
-      try { this.idleExplain?.(idled, (this.deps.idle?.days ?? idleDays)()); } catch (error) { this.log(`could not say why routines paused (${error instanceof Error ? error.message : String(error)})`); }
+      const days = (this.deps.idle?.days ?? idleDays)();
+      try { this.idleExplain?.(idled, days); this.onLifecycle?.({ kind: "idle", routines: idled, days }); } catch (error) {
+        this.log(`could not say why routines paused (${error instanceof Error ? error.message : String(error)})`);
+      }
     }
   }
 
@@ -958,17 +968,8 @@ export class Scheduler {
     // time's commitments, same reconcile afterwards. Without them "run it now" was a
     // different code path that skipped the very thing a person clicks it to test.
     const opening = this.opening(skill, agent);
-    void this.launch(skill, agent, () => this.deps.run(
-      agent,
-      opening,
-      skill.deliver,
-      skill.slug,
-      skill.allowedTools,
-      skill.deliverWhen,
-      undefined,
-      undefined,
-      skill.urgency
-    ), { ...(skill.deliver !== undefined ? { deliver: skill.deliver } : {}), ...(retry !== undefined ? { retry } : { manual: true }) }).then(end => this.found(skill, agent, end));
+    const start = () => this.deps.run(agent, opening, skill.deliver, skill.slug, skill.allowedTools, skill.deliverWhen, undefined, undefined, skill.urgency);
+    void this.launch(skill, agent, start, { ...(skill.deliver !== undefined ? { deliver: skill.deliver } : {}), ...(retry !== undefined ? { retry } : { manual: true }) }).then(end => this.found(skill, agent, end));
     return { ok: true };
   }
 
@@ -984,15 +985,9 @@ export class Scheduler {
 
   start(): void {
     if (this.timer !== undefined) return;
-    this.timer = setInterval(() => {
-      void this.tick();
-    }, this.tickMs);
-    // Unref'd: a scheduler must not be the reason a process refuses to exit.
-    this.timer.unref?.();
+    this.timer = setInterval(() => { void this.tick(); }, this.tickMs);
+    this.timer.unref?.(); // Unref'd: a scheduler must not be the reason a process refuses to exit.
   }
 
-  stop(): void {
-    if (this.timer !== undefined) clearInterval(this.timer);
-    this.timer = undefined;
-  }
+  stop(): void { if (this.timer !== undefined) clearInterval(this.timer); this.timer = undefined; }
 }

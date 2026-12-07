@@ -19,7 +19,7 @@ const stall = (more: Partial<NamedStall>): NamedStall => ({
 function wired(owner?: string) {
   const pushed: { chatKey: string; text: string; purpose: OutboundPurpose }[] = [], told: { to: string; text: string; why: { about: string; from?: string; exempt?: boolean } }[] = [], logged: string[] = [], shown: string[] = [];
   const pushBudget = new PushBudget();
-  const scheduler: Parameters<typeof routineNotices>[0] = { idleExplain: undefined, stallExplain: undefined, endExplain: undefined, failExplain: undefined };
+  const scheduler: Parameters<typeof routineNotices>[0] = { onLifecycle: undefined };
   const deps = {
     followUps: { compose: () => undefined, reserve: () => {}, release: () => {}, record: () => {} },
     pushBudget,
@@ -32,9 +32,9 @@ function wired(owner?: string) {
     log: (line: string) => { logged.push(line); },
   } as unknown as RoutineNoticeDeps;
   routineNotices(scheduler, deps);
-  const explain = async (which: NamedStall) => { scheduler.stallExplain!(which); await new Promise(resolve => setImmediate(resolve)); };
-  const ended = async (which: NamedEnd) => { scheduler.endExplain!(which); await new Promise(resolve => setImmediate(resolve)); };
-  const failed = async (which: NamedFailure) => { scheduler.failExplain!(which); await new Promise(resolve => setImmediate(resolve)); };
+  const explain = async (which: NamedStall) => { scheduler.onLifecycle!({ kind: "stalled", stall: which }); await new Promise(resolve => setImmediate(resolve)); };
+  const ended = async (which: NamedEnd) => { scheduler.onLifecycle!({ kind: "ended", ended: which }); await new Promise(resolve => setImmediate(resolve)); };
+  const failed = async (which: NamedFailure) => { scheduler.onLifecycle!({ kind: "failed", failure: which }); await new Promise(resolve => setImmediate(resolve)); };
   return { pushed, told, logged, shown, pushBudget, explain, ended, failed };
 }
 
