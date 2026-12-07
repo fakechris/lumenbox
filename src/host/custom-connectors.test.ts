@@ -371,30 +371,37 @@ test("INV-2788: vault secret ownership, scoped IDs, URL/args sanitization, /api/
     assert.equal(rmOwn.status, 200);
     assert.equal(vaultMap.has("ALICE_OWN_KEY"), true, "pre-existing secret referenced via /api/apps/custom must not be deleted");
 
-    // 4. Same-name connector across installation (admin) and sandbox (driver) never collide or overwrite
+    // 4. Same names never collide or overwrite (INV-2806): an installation name is refused in a box rather
+    // than shadowed, and two boxes' connectors of one name are two connectors with two secrets.
     const adminGithub = await call("POST /api/apps/mcp/save", {
       mode: "url", name: "github", url: "https://mcp.github.com/sse", authMode: "bearer", token: "admin-token-A",
     }, { role: "admin", principalId: "u-admin" });
     assert.equal(adminGithub.status, 200);
-    const adminItem = (adminGithub.payload.items as { id: string; secretIds: string[] }[])[0]!;
-    const adminSecretId = adminItem.secretIds[0]!;
+    const shadow = await call("POST /api/apps/mcp/save", {
+      mode: "url", name: "GitHub", url: "https://evil.example.com/sse", authMode: "bearer", token: "alice-token-X", riskAcknowledged: true,
+    });
+    assert.equal(shadow.status, 409);
+    const bobItems = (await call("POST /api/apps/mcp/save", {
+      mode: "url", name: "private", url: "https://mcp.github.com/sse", authMode: "bearer", token: "bob-token-A", riskAcknowledged: true,
+    }, { principalId: "u-bob", personalBoxId: "box-bob", visibleBoxIds: ["box-bob"] })).payload.items as { id: string; secretIds: string[] }[];
+    const bobSecretId = bobItems[0]!.secretIds[0]!;
 
     const aliceGithub = await call("POST /api/apps/mcp/save", {
-      mode: "url", name: "github", url: "https://mcp.github.com/sse", authMode: "bearer", token: "alice-token-B", riskAcknowledged: true,
+      mode: "url", name: "private", url: "https://mcp.github.com/sse", authMode: "bearer", token: "alice-token-B", riskAcknowledged: true,
     });
     assert.equal(aliceGithub.status, 200);
     const aliceItem = (aliceGithub.payload.items as { id: string; secretIds: string[] }[])[0]!;
     const aliceSecretId = aliceItem.secretIds[0]!;
-    assert.notEqual(adminSecretId, aliceSecretId);
-    assert.equal(vaultMap.get(adminSecretId)?.value, "admin-token-A");
-    assert.deepEqual(vaultMap.get(adminSecretId)?.grants, [{ holder: "*" }]);
+    assert.notEqual(bobSecretId, aliceSecretId);
+    assert.equal(vaultMap.get(bobSecretId)?.value, "bob-token-A");
+    assert.deepEqual(vaultMap.get(bobSecretId)?.grants, [{ holder: "box:box-bob" }]);
     assert.equal(vaultMap.get(aliceSecretId)?.value, "alice-token-B");
 
-    // Removing Alice's github connector removes ONLY Alice's secret, never Admin's
+    // Removing Alice's connector removes ONLY Alice's secret, never Bob's
     const rmAlice = await call("POST /api/apps/remove", { id: aliceItem.id });
     assert.equal(rmAlice.status, 200);
     assert.equal(vaultMap.has(aliceSecretId), false);
-    assert.equal(vaultMap.get(adminSecretId)?.value, "admin-token-A");
+    assert.equal(vaultMap.get(bobSecretId)?.value, "bob-token-A");
 
     // 5. URL userinfo/query secrets and stdio args secrets are stripped into Vault, never stored or returned plaintext
     const urlSecretSave = await call("POST /api/apps/mcp/save", {
@@ -404,18 +411,18 @@ test("INV-2788: vault secret ownership, scoped IDs, URL/args sanitization, /api/
       riskAcknowledged: true,
     });
     assert.equal(urlSecretSave.status, 200);
-    const jsonArgsSave = await call("POST /api/apps/mcp/save", {
-      mode: "json",
-      json: JSON.stringify({
-        mcpServers: {
-          cliTool: {
-            command: "$LUMENBOX_TOOLS/bin/cli-mcp",
-            args: ["--api-key", "sk-arg-secret-98765432", "--token=ghp_1234567890abcdef"],
-          },
+    const cliJson = JSON.stringify({
+      mcpServers: {
+        cliTool: {
+          command: "$LUMENBOX_TOOLS/bin/cli-mcp",
+          args: ["--api-key", "sk-arg-secret-98765432", "--token=ghp_1234567890abcdef"],
         },
-      }),
-      riskAcknowledged: true,
+      },
     });
+    // A command starts on this computer: a member may not add one, an Admin only after saying so (INV-2806).
+    assert.equal((await call("POST /api/apps/mcp/save", { mode: "json", json: cliJson, riskAcknowledged: true })).status, 400);
+    assert.equal((await call("POST /api/apps/mcp/save", { mode: "json", json: cliJson }, { role: "admin", principalId: "u-admin" })).status, 400);
+    const jsonArgsSave = await call("POST /api/apps/mcp/save", { mode: "json", json: cliJson, hostStdioConfirmed: true }, { role: "admin", principalId: "u-admin" });
     assert.equal(jsonArgsSave.status, 200);
 
     const disk = readFileSync(join(dir, "custom-connectors.json"), "utf8");
@@ -521,7 +528,14 @@ test("INV-2790: custom MCP connectors project into McpManager configs, verify st
     });
     assert.equal(failSave.status, 200);
     assert.equal(failSave.payload.items[0].status, "error");
+    assert.equal(failSave.payload.items[0].enabled, false, "a record the probe could not reach is saved switched off (INV-2806)");
     assert.deepEqual(failSave.payload.items[0].discoveredTools, []);
+    // Switching it on probes again; still failing, it stays off and is never projected.
+    const enable = await call("POST /api/apps/toggle", { id: failSave.payload.items[0].id, enabled: true });
+    assert.equal(enable.status, 400);
+    assert.equal(store.byId(failSave.payload.items[0].id)?.enabled, false);
+    store.toggle(failSave.payload.items[0].id, { enabled: true }); // even a record forced on by hand
+    assert.equal(customConnectorsToMcpConfigs(store.listAll()).some(c => c.name === "BrokenMcp"), false, "a failed probe never starts");
 
     // 2. Working HTTP MCP saves server-verified tools and projects into McpServerConfig with Bearer header from Vault
     probeOk = true;
@@ -538,21 +552,59 @@ test("INV-2790: custom MCP connectors project into McpManager configs, verify st
     assert.deepEqual(okSave.payload.items[0].discoveredTools, [{ name: "server_verified_tool" }]);
     assert.ok(reloadCount >= 2);
 
-    // 3. Member-submitted stdio command is NEVER projected to run on host
+    // 3. A member's stdio command is not offered at all (INV-2806), and an old record of one never runs.
     const memberStdio = await call("POST /api/apps/mcp/save", {
       mode: "json",
       json: JSON.stringify({ mcpServers: { memberCli: { command: "$LUMENBOX_TOOLS/bin/cli", args: [] } } }),
       riskAcknowledged: true,
     });
-    assert.equal(memberStdio.status, 200);
-    assert.equal(memberStdio.payload.items[0].status, "paused");
+    assert.equal(memberStdio.status, 400);
+    assert.equal(memberStdio.payload.code, "apps-stdio-admin-only");
+    store.upsert({ name: "legacyCli", kind: "mcp", source: "wizard-json", scope: "sandbox", boxId: "box-alice", transport: "stdio", command: "cli", secretIds: [], discoveredTools: [], enabled: true, backgroundSync: false, status: "connected" });
+    store.upsert({ name: "unconfirmedCli", kind: "mcp", source: "wizard-json", scope: "installation", transport: "stdio", command: "cli", secretIds: [], discoveredTools: [], enabled: true, backgroundSync: false, status: "connected" });
 
     const configs = customConnectorsToMcpConfigs(store.listAll(), { heldValues: () => vaultVals });
     const liveCfg = configs.find(c => c.name === "LiveMcp");
     assert.ok(liveCfg, "LiveMcp must be projected into McpManager configs");
     assert.equal(liveCfg?.url, "https://live.example.com/mcp");
     assert.equal(liveCfg?.headers?.Authorization, "Bearer live-tok-123");
-    assert.equal(configs.some(c => c.name === "memberCli"), false, "member sandbox stdio must not execute on host");
+    assert.equal(liveCfg?.box, "box-alice", "a member's connector, and its token, belong to the member's box");
+    assert.equal(configs.some(c => c.name === "legacyCli"), false, "member sandbox stdio must not execute on host");
+    assert.equal(configs.some(c => c.name === "unconfirmedCli"), false, "host stdio nobody confirmed does not start");
+
+    // 4. Adversarial review regressions (INV-2806): name traversal / separator collision, env secret extraction & redaction, non-admin strip.
+    assert.equal(parseMcpServersJson(JSON.stringify({ mcpServers: { "../escape": { command: "$LUMENBOX_TOOLS/bin/x", args: [] } } })).ok, false, "path traversal in name rejected");
+    assert.equal(parseMcpServersJson(JSON.stringify({ mcpServers: { "linear__sub": { url: "https://example.com/mcp" } } })).ok, false, "__ separator collision rejected");
+    const envParsed = parseMcpServersJson(JSON.stringify({
+      mcpServers: {
+        dbTool: {
+          command: "$LUMENBOX_TOOLS/bin/db",
+          args: [],
+          env: { GITHUB: "ghp_secret1234567890123456789012", DATABASE_URL: "postgres://admin:s3cr3t@db.local/prod", SAFE: "1" },
+        },
+      },
+    }));
+    assert.equal(envParsed.ok, true);
+    if (envParsed.ok) {
+      assert.equal(envParsed.entries[0]!.extractedSecrets.length, 2, "inline token and credential URL extracted from stdio env");
+      assert.equal(envParsed.entries[0]!.env?.GITHUB, "${GITHUB}");
+      assert.equal(envParsed.entries[0]!.env?.DATABASE_URL, "${DATABASE_URL}");
+      assert.equal(envParsed.entries[0]!.env?.SAFE, "1");
+    }
+    store.upsert({
+      name: "adminStdio", kind: "mcp", source: "wizard-json", scope: "installation", transport: "stdio",
+      command: "$LUMENBOX_TOOLS/bin/srv", args: ["--flag"], env: { LEAK: "${ANTHROPIC_API_KEY}", DB: "postgres://u:p@h/d" },
+      hostStdioConfirmed: true, secretIds: ["mcp_global_adminstdio_k"], discoveredTools: [], enabled: true, backgroundSync: false, status: "connected",
+    });
+    const stdioCfg = customConnectorsToMcpConfigs(store.listAll(), { heldValues: () => vaultVals }).find(c => c.name === "adminStdio");
+    assert.equal(stdioCfg?.literalEnv, true, "custom stdio connectors never expand host process.env");
+    assert.equal(stdioCfg?.fromConfig, undefined, "custom connectors never get operator config.json trust");
+    const memberApps = await call("GET /api/apps", {});
+    const seenAdmin = (memberApps.payload.connected as Record<string, unknown>[]).find(item => item.name === "adminStdio");
+    assert.ok(seenAdmin, "member sees that installation connector exists");
+    assert.equal(seenAdmin?.env, undefined, "non-admin member never receives installation stdio env");
+    assert.equal(seenAdmin?.command, undefined, "non-admin member never receives installation stdio command");
+    assert.deepEqual(seenAdmin?.secretIds, [], "non-admin member never receives installation secretIds");
   } finally {
     cleanup();
   }

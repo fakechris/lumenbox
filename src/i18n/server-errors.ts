@@ -409,6 +409,7 @@ export const SERVER_ERRORS = {
   "err.apps-denied": ["你没有权限访问或修改应用连接。", "Permission denied."],
   "err.apps-admin-only": ["只有管理员可以修改组织级自定义 MCP 策略。", "Only an Admin may change organisation custom MCP policy."],
   "err.apps-name-required": ["请填写 MCP 服务器名称。", "Server name is required."],
+  "err.apps-name-invalid": ["MCP 服务器名称不能包含 ..、/、\\ 或 __。", "Server name must not contain .., /, \\, or __."],
   "err.apps-url-required": ["请填写 MCP 服务器地址。", "Server URL is required."],
   "err.apps-url-invalid": ["MCP 服务器地址格式无效。", "Invalid server URL."],
   "err.apps-url-scheme": ["MCP 服务器地址必须使用 http 或 https。", "Server URL must use http or https."],
@@ -421,6 +422,11 @@ export const SERVER_ERRORS = {
   "err.apps-change-denied": ["你没有权限修改该应用连接。", "You do not have permission to change this connector."],
   "err.apps-remove-denied": ["你没有权限移除该应用连接。", "You do not have permission to remove this connector."],
   "err.apps-secret-denied": ["你只能引用自己拥有全部授权的密钥。", "You may only reference secrets that belong solely to you."],
+  // ── where a pasted command runs, names across scopes, a server the probe could not reach (INV-2806) ──
+  "err.apps-stdio-admin-only": ["命令型（command）MCP 服务器会在本机上启动，不在任何沙盒里，所以只有管理员可以为整个组织添加。", "Command (stdio) MCP servers start on this computer, not in a sandbox, so only an Admin can add them, for everyone."],
+  "err.apps-host-stdio-confirm": ["请先确认：这条命令会在本机上启动，不在任何沙盒里。", "Confirm first that this command starts on this computer, not in a sandbox."],
+  "err.apps-name-taken": ["已有一个全组织使用的 MCP 服务器叫这个名字，请换一个名字。", "An MCP server everyone uses already has this name. Choose another name."],
+  "err.apps-probe-failed": ["连接测试没有通过，这个 MCP 服务器保持关闭。", "The connection test failed, so this MCP server stays off."],
   // ── secure store & permissions ledger (INV-2778) ─────────────────────────────────────────────
   "err.security-denied": ["你没有权限访问或修改安全保险箱与权限策略。", "Permission denied."],
   "err.security-site-required": ["请填写至少一个网站域名。", "At least one website domain is required."],

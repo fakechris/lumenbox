@@ -32,6 +32,10 @@ import { minimalEnv } from "./minimal-env.ts";
 import type { CapabilityLedger } from "./mcp-capabilities.ts";
 import { expandEnv, pinnedPackage } from "./mcp-connectors.ts";
 import { ownGroup, stopProcessGroup } from "./process-group.ts";
+import type { OutboundDeps } from "../egress/outbound.ts";
+import { RemoteMcpServer } from "./mcp-remote.ts";
+
+export { RemoteMcpServer };
 
 /** A description's first sentence, clamped — enough to choose by, not to call by. */
 function firstSentence(text: string): string {
@@ -80,6 +84,17 @@ export interface McpServerConfig {
    * `false` for one they maintain and trust, a local knowledge base, their own ticket system.
    */
   pollutesMemory?: boolean;
+  /**
+   * The box whose agents alone see this server (INV-2806): a member's connector, with that member's
+   * token. Absent means every box. Never read from config.json; set by the custom connectors' projection.
+   */
+  box?: string;
+  /** Bare tool names offered from this server; absent offers every tool it lists. */
+  allowedTools?: string[];
+  /** Set ONLY by mcpServersFrom() for operator-configured config.json entries (allows localhost/LAN/tailnet via guardedFetch). */
+  fromConfig?: boolean;
+  /** When true (custom connectors), `env` values are already resolved from Vault and must NEVER expand against host process.env. */
+  literalEnv?: boolean;
 }
 
 /**
@@ -105,9 +120,9 @@ export interface McpTool {
   annotations?: Record<string, unknown>;
 }
 
-type ListedTool = { name?: string; description?: string; inputSchema?: Record<string, unknown>; annotations?: Record<string, unknown> };
+export type ListedTool = { name?: string; description?: string; inputSchema?: Record<string, unknown>; annotations?: Record<string, unknown> };
 /** Both transports preserve the same discovery metadata. */
-function discoveredTools(server: string, tools: readonly ListedTool[]): McpTool[] {
+export function discoveredTools(server: string, tools: readonly ListedTool[]): McpTool[] {
   return tools.filter((tool): tool is ListedTool & { name: string } => typeof tool?.name === "string").map(tool => ({
     name: `${server}${MCP_SEPARATOR}${tool.name}`,
     description: tool.description ?? `${tool.name}, from the ${server} server`,
@@ -118,6 +133,8 @@ function discoveredTools(server: string, tools: readonly ListedTool[]): McpTool[
 
 export interface McpServerStatus {
   name: string;
+  /** The box the server belongs to, when it is a box's own (INV-2806). */
+  box?: string;
   running: boolean;
   toolCount: number;
   detail: string;
@@ -144,8 +161,8 @@ interface Pending {
   timer: NodeJS.Timeout;
 }
 
-const CALL_TIMEOUT_MS = 120_000;
-const START_TIMEOUT_MS = 30_000;
+export const CALL_TIMEOUT_MS = 120_000;
+export const START_TIMEOUT_MS = 30_000;
 
 /**
  * One server, its process, and the requests in flight against it.
@@ -189,7 +206,8 @@ class McpServer {
     const sandbox = this.host.sandbox;
     if (sandbox === undefined) throw new Error(`${this.config.name} would run bare: no host sandbox is available and its config does not say sandbox: "off"`);
     const egress = await this.host.egress;
-    const cwd = join(tmpdir(), `agentbox-mcp-${this.config.name}`);
+    const safeName = this.config.name.replace(/[^a-zA-Z0-9._-]+/g, "_").replace(/^\.+/, "") || "server";
+    const cwd = join(tmpdir(), `agentbox-mcp-${safeName}`);
     mkdirSync(cwd, { recursive: true });
     const wrapped = sandbox.wrap(bare.command, bare.args, { cwd, allowWrite: this.config.allowWrite ?? [], loopbackPorts: egress === undefined ? [] : [egress.port] });
     this.log(`mcp ${this.config.name}: under ${wrapped.mechanism}; ${wrapped.rules.join("; ")}`);
@@ -236,9 +254,13 @@ class McpServer {
       stdio: ["pipe", "pipe", "pipe"],
       // The leader of a group of its own, so a stop reaches what it started too (process-group.ts).
       detached: process.platform !== "win32",
-      // Built, not inherited (INV-2404): what a program needs to run, the sandbox's variables, then the
-      // person's `env` block, which is how a server gets its credential (the doors fill it from theirs).
-      env: { ...minimalEnv(parent), ...confined.env, ...Object.fromEntries(Object.entries(this.config.env ?? {}).map(([name, value]) => [name, expandEnv(value, parent)])) },
+      // Built, not inherited (INV-2404): minimalEnv, then user env (without host process.env expansion for custom connectors),
+      // then confined.env last so sandbox/proxy variables can never be overridden.
+      env: {
+        ...minimalEnv(parent),
+        ...Object.fromEntries(Object.entries(this.config.env ?? {}).map(([name, value]) => [name, this.config.literalEnv === true ? value : expandEnv(value, parent)])),
+        ...confined.env,
+      },
     });
     this.child = child;
     ownGroup(child);
@@ -422,159 +444,6 @@ function sameServer(a: McpServerConfig, b: McpServerConfig): boolean {
   );
 }
 
-/**
- * A remote MCP server, spoken to over Streamable HTTP.
- *
- * The hosted servers — Linear's, Notion's — are URLs, not processes: the same JSON-RPC
- * methods the stdio child answers, carried in HTTP POSTs, the session named by a response
- * header instead of a pipe. A reply arrives either as one JSON document or as an
- * `text/event-stream` of `data:` lines; both are the same messages, so both parsers end at
- * `settle`. A server that forgets the session (restart, expiry) gets one re-initialize and
- * then reports the failure like any other.
- */
-export class RemoteMcpServer implements ToolServer {
-  readonly config: McpServerConfig;
-  private session: string | undefined;
-  private tools: McpTool[] = [];
-  private detail = "not started";
-  private startPromise: Promise<void> | undefined;
-  private nextId = 1;
-
-  constructor(
-    options: McpServerConfig,
-    private readonly log: (line: string) => void,
-    private readonly onListed: (tools: readonly McpTool[]) => void = () => {}
-  ) {
-    if (options.url === undefined) throw new Error(`${options.name}: a remote server needs a url`);
-    this.config = options;
-  }
-
-  status(): McpServerStatus {
-    return { name: this.config.name, running: this.startPromise !== undefined, toolCount: this.tools.length, detail: this.detail };
-  }
-
-  listTools(): McpTool[] {
-    return this.tools;
-  }
-
-  /** Starts if needed, and resolves once the tool list is known. Never throws to callers. */
-  ensureStarted(): Promise<void> {
-    if (this.startPromise !== undefined) return this.startPromise;
-    this.startPromise = this.start().catch(error => {
-      this.detail = error instanceof Error ? error.message : String(error);
-      this.log(`mcp ${this.config.name}: ${this.detail}`);
-      this.startPromise = undefined; // a later turn retries, like a stdio server that was down
-    });
-    return this.startPromise;
-  }
-
-  private async start(): Promise<void> {
-    const init = (await this.post(
-      { jsonrpc: "2.0", id: this.nextId++, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "agentbox", version: "1" } } },
-      START_TIMEOUT_MS
-    )) as { result?: unknown };
-    if (init === undefined) throw new Error("the server never answered initialize");
-    await this.post({ jsonrpc: "2.0", method: "notifications/initialized" }, START_TIMEOUT_MS);
-    const listed = (await this.post({ jsonrpc: "2.0", id: this.nextId++, method: "tools/list", params: {} }, START_TIMEOUT_MS)) as {
-      result?: { tools?: ListedTool[] };
-    };
-    this.tools = discoveredTools(this.config.name, listed?.result?.tools ?? []);
-    this.detail = `${this.tools.length} tool${this.tools.length === 1 ? "" : "s"} (remote)`;
-    this.log(`mcp ${this.config.name}: ${this.detail}`);
-    this.onListed(this.tools);
-  }
-
-  /** Calls a tool by its bare (unprefixed) name and returns the result as text. */
-  async call(bareName: string, input: unknown): Promise<string> {
-    await this.ensureStarted();
-    const result = (await this.post(
-      { jsonrpc: "2.0", id: this.nextId++, method: "tools/call", params: { name: bareName, arguments: input ?? {} } },
-      CALL_TIMEOUT_MS
-    )) as { result?: { content?: { type?: string; text?: string }[]; isError?: boolean; structuredContent?: unknown } } | undefined;
-    if (result === undefined) throw new Error(`The ${this.config.name} MCP server is not answering: ${this.detail}`);
-    const content = result.result?.content ?? [];
-    const text = content
-      .map(block =>
-        block.type === "text" && typeof block.text === "string"
-          ? block.text
-          : `(${block.type ?? "content"} omitted — this bridge carries text)`
-      )
-      .join("\n");
-    const body =
-      text !== ""
-        ? text
-        : result.result?.structuredContent !== undefined
-          ? JSON.stringify(result.result.structuredContent)
-          : "(the tool returned nothing)";
-    if (result.result?.isError === true) throw new Error(body);
-    return body;
-  }
-
-  /** One POST; resolves to the response with `id` (a notification resolves to undefined). */
-  private async post(body: Record<string, unknown>, timeoutMs: number): Promise<unknown> {
-    const id = typeof body.id === "number" ? body.id : undefined;
-    const response = await fetch(this.config.url!, {
-      method: "POST",
-      headers: {
-        "content-type": "application/json",
-        accept: "application/json, text/event-stream",
-        ...(this.session !== undefined ? { "mcp-session-id": this.session } : {}),
-        ...this.config.headers,
-      },
-      body: JSON.stringify(body),
-      signal: AbortSignal.timeout(timeoutMs),
-    });
-    const session = response.headers.get("mcp-session-id");
-    if (session !== null && session !== "") this.session = session;
-    if (response.status === 202) return undefined;
-    if (response.status === 404 && this.session !== undefined) {
-      // the session expired server-side: once, drop it and let the caller's retry re-initialize
-      this.session = undefined;
-      this.startPromise = undefined;
-      throw new Error("the server forgot the session; retrying will re-initialize");
-    }
-    if (!response.ok) throw new Error(`HTTP ${response.status} from ${this.config.url}`);
-    const contentType = response.headers.get("content-type") ?? "";
-    const text = await response.text();
-    if (contentType.includes("text/event-stream")) {
-      for (const event of text.split(/\n\n/)) {
-        for (const line of event.split("\n")) {
-          if (!line.startsWith("data:")) continue;
-          const payload = line.slice(5).trim();
-          if (payload === "" || payload === "[DONE]") continue;
-          let message: { id?: number; result?: unknown; error?: { message?: string } };
-          try {
-            message = JSON.parse(payload);
-          } catch {
-            continue;
-          }
-          if (id !== undefined && message.id === id) {
-            if (message.error !== undefined) throw new Error(message.error.message ?? "the server refused");
-            return { result: message.result ?? {} };
-          }
-        }
-      }
-      return undefined; // a stream that answered somebody else's request (or only notifications)
-    }
-    const message = JSON.parse(text) as { id?: number; result?: unknown; error?: { message?: string } };
-    if (id !== undefined && message.id !== id) return undefined;
-    if (message.error !== undefined) throw new Error(message.error.message ?? "the server refused");
-    return { result: message.result ?? {} };
-  }
-
-  stop(): void {
-    const session = this.session;
-    this.session = undefined;
-    this.tools = [];
-    this.startPromise = undefined;
-    if (session === undefined) return;
-    void fetch(this.config.url!, {
-      method: "DELETE",
-      headers: { "mcp-session-id": session, ...this.config.headers },
-      signal: AbortSignal.timeout(5_000),
-    }).catch(() => {});
-  }
-}
 
 /**
  * Every configured MCP server, and the tools they add up to.
@@ -589,7 +458,7 @@ export class RemoteMcpServer implements ToolServer {
  * MCP face as a real server's, and nothing downstream has to know the difference.
  */
 export interface ToolServer {
-  readonly config: { name: string; hostOnlyTools?: string[] };
+  readonly config: { name: string; hostOnlyTools?: string[]; box?: string; allowedTools?: string[] };
   status(): McpServerStatus;
   listTools(): McpTool[];
   ensureStarted(): Promise<void>;
@@ -648,18 +517,46 @@ export class VirtualServer implements ToolServer {
   stop(): void {}
 }
 
-export class McpManager {
+/** One server's identity (INV-2806): its box and its name, so two boxes' servers of one name never meet. */
+function serverKey(config: { name: string; box?: string }): string {
+  return `${config.box ?? ""}\u0000${config.name}`;
+}
+
+/** A server as a log line names it. */
+function label(config: { name: string; box?: string }): string {
+  return config.box === undefined ? config.name : `${config.name} (box ${config.box})`;
+}
+
+/**
+ * What one box's agents may reach of the installation's servers (INV-2806): every server that
+ * belongs to no box, and that box's own. A turn, a tool call and a delegated engine's side door are
+ * handed this view, never the manager, so a member's connector — and the token it carries — is
+ * only ever used for the box it was saved for.
+ */
+export interface McpView {
+  tools(): McpTool[];
+  toolsFor(serverNames: readonly string[] | undefined): McpTool[];
+  describeTools(input?: { server?: string; tool?: string; pattern?: string }, allowed?: readonly string[]): string;
+  owns(name: string): boolean;
+  isHostTool(name: string): boolean;
+  call(name: string, input: unknown): Promise<string>;
+  callDetailed(name: string, input: unknown): Promise<ToolCallResult>;
+}
+
+export class McpManager implements McpView {
   private servers: ToolServer[];
   private readonly ledger: CapabilityLedger | undefined;
   private readonly host: HostProcessDeps | undefined;
+  private readonly outbound: OutboundDeps | undefined;
 
   constructor(
     configs: readonly McpServerConfig[],
     private readonly log: (line: string) => void = () => {},
-    options: { ledger?: CapabilityLedger; host?: HostProcessDeps } = {}
+    options: { ledger?: CapabilityLedger; host?: HostProcessDeps; outbound?: OutboundDeps } = {}
   ) {
     this.ledger = options.ledger;
     this.host = options.host;
+    this.outbound = options.outbound;
     this.servers = configs.map(config => this.create(config));
   }
 
@@ -668,9 +565,9 @@ export class McpManager {
     // Each time a server reports its tools, the ledger hears about it: a line when the set
     // changed from what was last recorded for that name, nothing when it did not (INV-813).
     const onListed = (tools: readonly McpTool[]) => {
-      this.ledger?.record(config.name, tools, pinnedPackage(config.args));
+      this.ledger?.record(label(config), tools, pinnedPackage(config.args));
     };
-    return config.url !== undefined ? new RemoteMcpServer(config, this.log, onListed) : new McpServer(config, this.log, onListed, this.host);
+    return config.url !== undefined ? new RemoteMcpServer(config, this.log, onListed, this.outbound) : new McpServer(config, this.log, onListed, this.host);
   }
 
   /**
@@ -680,12 +577,15 @@ export class McpManager {
    * keeps its process and its tool list, one that changed or vanished is stopped, one that
    * is new is started in the background exactly as at boot. Editing `mcpServers` used to
    * mean restarting the web server and dropping the Feishu socket with it; now it means
-   * this. Returns what it did, by name, for the log and the caller.
+   * this. Returns what it did, by name, for the log and the caller, and which servers were
+   * stopped, so only the side-door routes that named one of them are revoked (INV-2806).
    */
-  reload(configs: readonly McpServerConfig[]): { started: string[]; stopped: string[]; kept: string[] } {
-    const fresh = new Map(configs.map(config => [config.name, config]));
+  reload(configs: readonly McpServerConfig[]): { started: string[]; stopped: string[]; kept: string[]; changed: { name: string; box?: string }[] } {
+    const fresh = new Map(configs.map(config => [serverKey(config), config]));
     const kept: string[] = [];
+    const keptKeys = new Set<string>();
     const stopped: string[] = [];
+    const changed: { name: string; box?: string }[] = [];
     const started: string[] = [];
     const remaining: ToolServer[] = [];
     for (const server of this.servers) {
@@ -694,28 +594,32 @@ export class McpManager {
         remaining.push(server);
         continue;
       }
-      const next = fresh.get(server.config.name);
+      const next = fresh.get(serverKey(server.config));
       if (next !== undefined && sameServer(next, server.config)) {
-        kept.push(server.config.name);
+        kept.push(label(server.config));
+        keptKeys.add(serverKey(server.config));
+        // A new list of offered tools needs no restart: it is read on every listing.
+        server.config.allowedTools = next.allowedTools;
         remaining.push(server);
         continue;
       }
       server.stop();
-      stopped.push(server.config.name);
+      stopped.push(label(server.config));
+      changed.push({ name: server.config.name, ...(server.config.box !== undefined ? { box: server.config.box } : {}) });
     }
-    for (const config of configs) {
-      if (kept.includes(config.name)) continue;
+    for (const config of fresh.values()) {
+      if (keptKeys.has(serverKey(config))) continue;
       const server = this.create(config);
       remaining.push(server);
       void server.ensureStarted();
-      started.push(config.name);
+      started.push(label(config));
     }
     this.servers = remaining;
     this.log(
       `reloaded: ${started.length} started (${started.join(", ") || "-"}), ` +
         `${stopped.length} stopped (${stopped.join(", ") || "-"}), ${kept.length} kept`
     );
-    return { started, stopped, kept };
+    return { started, stopped, kept, changed };
   }
 
   get configured(): boolean {
@@ -751,8 +655,9 @@ export class McpManager {
    * tools are an addition to what an agent can do, and an addition that delays the
    * answer is not obviously an improvement.
    */
-  warm(): void {
-    for (const server of this.servers) void server.ensureStarted();
+  warm(boxId?: string): void {
+    const targets = boxId === undefined ? this.servers : this.visible(boxId);
+    for (const server of targets) void server.ensureStarted();
   }
 
   /**
@@ -761,7 +666,7 @@ export class McpManager {
    * because "ext" colliding with somebody's configured server should be visible, not silent.
    */
   setVirtual(server: VirtualServer): boolean {
-    const at = this.servers.findIndex(entry => entry.config.name === server.config.name);
+    const at = this.servers.findIndex(entry => entry.config.name === server.config.name && entry.config.box === undefined);
     if (at >= 0 && (this.servers[at] instanceof McpServer || this.servers[at] instanceof RemoteMcpServer)) {
       this.log(`a configured MCP server is already named ${server.config.name}; the in-process one is not installed`);
       return false;
@@ -772,24 +677,53 @@ export class McpManager {
   }
 
   /**
+   * The servers one box's agents reach (INV-2806): the installation's, and the box's own. With no
+   * box, only the installation's. Within a box an installation server keeps its name: a box's own
+   * server of the same name is left out there, logged rather than silently shadowing it.
+   */
+  private visible(box: string | undefined): ToolServer[] {
+    const shared = this.servers.filter(server => server.config.box === undefined);
+    if (box === undefined) return shared;
+    const taken = new Set(shared.map(server => server.config.name));
+    return [...shared, ...this.servers.filter(server => server.config.box === box && !taken.has(server.config.name))];
+  }
+
+  /** The view one box's agents are handed (INV-2806); `undefined` is the installation's servers only. */
+  forBox(box: string | undefined): McpView {
+    return {
+      tools: () => this.toolsOf(box),
+      toolsFor: serverNames => this.toolsFor(serverNames, box),
+      describeTools: (input, allowed) => this.describeTools(input, allowed, box),
+      owns: name => this.serverFor(name, box) !== undefined,
+      isHostTool: name => this.isHostTool(name, box),
+      call: async (name, input) => (await this.run(name, input, box, false)).text,
+      callDetailed: (name, input) => this.run(name, input, box, false),
+    };
+  }
+
+  /**
    * Every tool a model may see, from every started server, prefixed by server name. Host-only
    * tools (INV-861) are left out here, so every list built from this one — the prompt, the
    * lookup pair, a box's bundle, the MCP face — leaves them out too.
    */
   tools(): McpTool[] {
-    return this.servers.flatMap(server => server.listTools().filter(tool => !this.isHostOnly(tool.name)));
+    return this.toolsOf(undefined);
+  }
+
+  private toolsOf(box: string | undefined): McpTool[] {
+    return this.visible(box).flatMap(server => offered(server).filter(tool => !this.isHostOnly(tool.name)));
   }
 
   /** Whether a prefixed tool name is one only the harness may call (INV-861). */
   isHostOnly(name: string): boolean {
-    const server = this.serverFor(name);
+    const server = this.serverFor(name, undefined);
     if (server === undefined) return false;
     const bare = name.slice(name.indexOf(MCP_SEPARATOR) + MCP_SEPARATOR.length);
     return server.config.hostOnlyTools?.includes(bare) === true;
   }
 
   statuses(): McpServerStatus[] {
-    return this.servers.map(server => server.status());
+    return this.servers.map(server => ({ ...server.status(), ...(server.config.box !== undefined ? { box: server.config.box } : {}) }));
   }
 
   /** Whether there are too many external tools to put all of them in every prompt. */
@@ -805,9 +739,9 @@ export class McpManager {
    * `pattern` filters by a plain substring over name and description, because a
    * regular expression from a model is a way to get an error instead of an answer.
    */
-  describeTools(input: { server?: string; tool?: string; pattern?: string } = {}, allowed?: readonly string[]): string {
+  describeTools(input: { server?: string; tool?: string; pattern?: string } = {}, allowed?: readonly string[], box?: string): string {
     const allowSet = allowed === undefined ? undefined : new Set(allowed);
-    const all = allowSet === undefined ? this.tools() : this.tools().filter(tool => allowSet.has(tool.name));
+    const all = allowSet === undefined ? this.toolsOf(box) : this.toolsOf(box).filter(tool => allowSet.has(tool.name));
     if (all.length === 0) return "No MCP servers are connected.";
 
     // One named tool: the whole thing, schema included, which is what a caller needs.
@@ -845,23 +779,25 @@ export class McpManager {
       .join("\n\n");
   }
 
-  /** Whether a tool name belongs to one of these servers. */
+  /** Whether a tool name belongs to one of the installation's servers; a box's own are asked through `forBox`. */
   owns(name: string): boolean {
-    return this.serverFor(name) !== undefined;
+    return this.serverFor(name, undefined) !== undefined;
   }
 
   /**
    * Whether a tool's results must keep its exchange out of memory extraction (INV-894): any
    * tool of these servers, unless the operator set `pollutesMemory: false` on its server.
+   * Asked of every server of that name, in any box: when one of them is somebody else's words, so is the name.
    */
   pollutesMemory(name: string): boolean {
-    const server = this.serverFor(name);
-    return server !== undefined && (server.config as { pollutesMemory?: boolean }).pollutesMemory !== false;
+    const at = name.indexOf(MCP_SEPARATOR);
+    if (at <= 0) return false;
+    return this.servers.some(server => server.config.name === name.slice(0, at) && (server.config as { pollutesMemory?: boolean }).pollutesMemory !== false);
   }
 
   /** Whether a tool belongs to a server the operator marked host-level (INV-439). */
-  isHostTool(name: string): boolean {
-    return (this.serverFor(name)?.config as { host?: boolean } | undefined)?.host === true;
+  isHostTool(name: string, box?: string): boolean {
+    return (this.serverFor(name, box)?.config as { host?: boolean } | undefined)?.host === true;
   }
 
   /**
@@ -869,8 +805,8 @@ export class McpManager {
    * servers — then only those servers' tools. A bundle naming nothing narrows nothing,
    * which is the same rule skills follow.
    */
-  toolsFor(serverNames: readonly string[] | undefined): McpTool[] {
-    const all = this.tools();
+  toolsFor(serverNames: readonly string[] | undefined, box?: string): McpTool[] {
+    const all = this.toolsOf(box);
     if (serverNames === undefined || serverNames.length === 0) return all;
     const wanted = new Set(serverNames);
     return all.filter(tool => {
@@ -879,11 +815,11 @@ export class McpManager {
     });
   }
 
-  private serverFor(name: string): ToolServer | undefined {
+  private serverFor(name: string, box: string | undefined): ToolServer | undefined {
     const at = name.indexOf(MCP_SEPARATOR);
     if (at <= 0) return undefined;
     const serverName = name.slice(0, at);
-    return this.servers.find(server => server.config.name === serverName);
+    return this.visible(box).find(server => server.config.name === serverName);
   }
 
   /** Runs a prefixed tool. Throws with a message worth relaying to the model. */
@@ -893,19 +829,21 @@ export class McpManager {
 
   /** Runs a prefixed tool for a model, with the effects its result asks for. Host-only tools are refused. */
   async callDetailed(name: string, input: unknown): Promise<ToolCallResult> {
-    if (this.isHostOnly(name)) throw new Error(`${name} is called by the harness, not by agents.`);
-    return this.run(name, input);
+    return this.run(name, input, undefined, false);
   }
 
   /** Runs a prefixed tool on the harness's behalf — the only way a host-only tool runs (INV-861). */
   async callFromHost(name: string, input: unknown): Promise<ToolCallResult> {
-    return this.run(name, input);
+    return this.run(name, input, undefined, true);
   }
 
-  private async run(name: string, input: unknown): Promise<ToolCallResult> {
-    const server = this.serverFor(name);
+  private async run(name: string, input: unknown, box: string | undefined, fromHost: boolean): Promise<ToolCallResult> {
+    if (!fromHost && this.isHostOnly(name)) throw new Error(`${name} is called by the harness, not by agents.`);
+    const server = this.serverFor(name, box);
     if (server === undefined) throw new Error(`No MCP server offers ${name}.`);
     const bare = name.slice(name.indexOf(MCP_SEPARATOR) + MCP_SEPARATOR.length);
+    const allowed = server.config.allowedTools;
+    if (allowed !== undefined && !allowed.includes(bare)) throw new Error(`${name} is not one of the tools offered from ${server.config.name}.`);
     if (server.callDetailed !== undefined) return server.callDetailed(bare, input);
     return { text: await server.call(bare, input) };
   }
@@ -913,4 +851,12 @@ export class McpManager {
   stop(): void {
     for (const server of this.servers) server.stop();
   }
+}
+
+/** A server's tools, narrowed to the ones its connector offers when it names any. */
+function offered(server: ToolServer): McpTool[] {
+  const allowed = server.config.allowedTools;
+  const tools = server.listTools();
+  if (allowed === undefined) return tools;
+  return tools.filter(tool => allowed.includes(tool.name.slice(tool.name.indexOf(MCP_SEPARATOR) + MCP_SEPARATOR.length)));
 }

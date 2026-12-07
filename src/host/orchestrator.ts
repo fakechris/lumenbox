@@ -120,6 +120,7 @@ import { evalMode, loadConfig } from "../config.ts"; import { FallbackRuntimes, 
 import { McpManager } from "./mcp.ts";
 import { mcpServersFrom } from "./mcp-connectors.ts";
 import { CapabilityLedger } from "./mcp-capabilities.ts";
+import { outboundRedactor } from "./redact-outbound.ts";
 import { poppyFor } from "./poppy-host.ts"; import { STARTER_TEAM } from "./starter-team.ts";
 import { PolicyGate } from "./policy.ts";
 import { TaskStore, type Task } from "./tasks.ts";
@@ -519,23 +520,15 @@ export class Orchestrator {
 
   private allMcpConfigs(log?: (line: string) => void) {
     const base = mcpServersFrom(loadConfig(log));
-    const seen = new Set(base.map(c => c.name));
-    const custom = customConnectorsToMcpConfigs(this.customConnectors.listAll(), this.options.vault)
-      .filter(c => !seen.has(c.name));
-    return [...base, ...custom];
+    return [...base, ...customConnectorsToMcpConfigs(this.customConnectors.listAll(), this.options.vault, new Set(base.map(c => c.name)))];
   }
 
-  /**
-   * Re-reads `mcpServers` from config.json + saved custom MCP connectors and applies the difference (R36, INV-2790).
-   * Only revokes active MCP side-door routes when servers actually started or stopped.
-   */
-  reloadMcp(): { started: string[]; stopped: string[]; kept: string[] } | undefined {
+  /** Re-reads config.json's servers + the custom connectors and applies the difference (R36, INV-2790); revokes only routes naming a stopped server (INV-2806). */
+  reloadMcp() {
     if (!this.mcpFromConfig) return undefined;
     const diff = this.mcp.reload(this.allMcpConfigs(line => console.error(`[config] ${line}`)));
-    if (diff.started.length > 0 || diff.stopped.length > 0) {
-      const revoked = this.mcpFace.revokeAll("MCP servers reloaded");
-      if (revoked > 0) console.error(`[mcp-face] ${revoked} route(s) revoked by the reload`);
-    }
+    const revoked = this.mcpFace.revokeServers(diff.changed, agent => this.registry.boxOf(agent).id, "MCP servers reloaded");
+    if (revoked > 0) console.error(`[mcp-face] ${revoked} route(s) revoked by the reload`);
     return diff;
   }
 
@@ -679,7 +672,7 @@ export class Orchestrator {
     skillsIn: boxId => this.skillsFor(boxId ?? this.registry.box.id).current().skills,
     world: agent => ({
       secrets: this.options.vault?.list() ?? [],
-      servers: this.mcp.statuses().map(status => status.name),
+      servers: this.mcp.statuses().filter(s => s.box === undefined || s.box === agent.boxId).map(s => s.name),
       env: process.env,
       connected: ["browser"],
       bundleGrants: id => { const box = this.registry.boxById(agent.boxId); return box !== undefined && this.bundles.grantsSecret(box, id); },
@@ -845,12 +838,12 @@ export class Orchestrator {
       options.rules ??
       new RuleStore(undefined, change => this.policy.notifyRulesLoaded(change), line => console.error(`[rules] ${line}`));
     this.mcpFromConfig = options.mcp === undefined;
+    const mcpLog = (line: string) => console.error(`[mcp] ${this.options.vault ? outboundRedactor(this.options.vault.heldValues())(line) : line}`);
     this.mcp =
       options.mcp === null || options.mcp === undefined
         ? new McpManager(
             options.mcp === null ? [] : this.allMcpConfigs(),
-            line => console.error(`[mcp] ${line}`),
-            // Capability ledger (INV-813) and confinement (INV-1344).
+            mcpLog,
             options.mcp === null ? undefined : { ledger: new CapabilityLedger(join(agentboxHome(), "mcp-capabilities.jsonl")), ...(options.hostProcess !== undefined ? { host: options.hostProcess } : {}) }
           )
         : options.mcp;
@@ -991,7 +984,7 @@ export class Orchestrator {
           });
     // After the hooks: the face runs them around every delegated call.
     this.mcpFace = new McpFace({ returnFor: (a,c,id) => this.bus.workAttention?.returnTo(a,c,id), isCancelled: id => !!this.bus.workAttention?.cancelled(id),
-      mcp: () => this.mcp,
+      mcp: agent => this.mcp.forBox(this.registry.boxOf(agent).id),
       policy: this.policy,
       ...(this.hooks !== undefined ? { hooks: this.hooks } : {}),
       jobsOf: agentId => this.boxFor(agentId)?.jobs().then(result => result.jobs),
@@ -1848,10 +1841,8 @@ export class Orchestrator {
     // on — a turn that blocks until every configured server has finished booting is a
     // turn whose first token is hostage to the slowest thing an operator installed.
     const isolated = this.registry.contextMode(agent.id, conversation) !== "normal" || inbound.some(message => message.audit);
-    if (!isolated && this.mcp.configured) this.mcp.warm();
-    // Refreshed before the prompt is built, and never allowed to fail the turn — a box with no
-    // skills directory is the normal state of a fresh install.
     const agentBoxId = this.registry.boxOf(agent.id).id;
+    if (!isolated && this.mcp.configured) this.mcp.warm(agentBoxId);
     const skills = isolated ? [] : (await this.skillsFor(agentBoxId).refresh()).skills;
 
     // Agent identity and runtime are separate: an agent may name its own provider or

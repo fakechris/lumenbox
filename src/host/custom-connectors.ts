@@ -12,6 +12,7 @@ import { dirname, join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { guardedFetch, OutboundRefused, type OutboundDeps } from "../egress/outbound.ts";
 import { TOOL_BUDGET_WARNING, type McpServerConfig } from "./mcp.ts";
+import { streamAnswered } from "./mcp-remote.ts";
 
 export interface DiscoveredToolSummary {
   name: string;
@@ -33,6 +34,15 @@ export interface CustomConnectorRecord {
   authMode?: "none" | "bearer" | "oauth";
   command?: string;
   args?: string[];
+  /** A stdio server's variables; a secret one is `${KEY}`, filled from the Vault when it starts (INV-2806). */
+  env?: Record<string, string>;
+  /** Which Vault secret each `${KEY}` in `args` and `env` names. Values never live here. */
+  secretRefs?: Record<string, string>;
+  /**
+   * An Admin confirmed that this stdio command starts on this computer, outside any sandbox
+   * (INV-2806). Without it a stdio record never starts.
+   */
+  hostStdioConfirmed?: boolean;
   /** Persistent sandbox tool directory for stdio commands (`$LUMENBOX_TOOLS/...`, docs/122). */
   persistentPath?: string;
   /** Vault secret IDs linked to this connector (never plaintext values). */
@@ -67,6 +77,8 @@ export interface ParsedMcpEntry {
   authMode?: "none" | "bearer" | "oauth";
   command?: string;
   args?: string[];
+  /** A stdio server's variables, a secret one as `${KEY}` naming an extracted secret. */
+  env?: Record<string, string>;
   persistentPath?: string;
   /** Extracted secret key/value pairs to store in Vault (stripped from config). */
   extractedSecrets: { key: string; value: string }[];
@@ -175,7 +187,24 @@ export function sanitizeArgsSecrets(args: readonly string[], keyPrefix: string):
   return { sanitizedArgs, extracted };
 }
 
-/** Defense-in-depth redaction for any legacy record before returning it over the API (INV-2788). */
+/** Rejects path traversal segments, slashes, control chars, and MCP tool-name separator `__` (INV-2806). */
+export function isValidConnectorName(name: string): boolean {
+  const trimmed = name.trim();
+  if (trimmed.length === 0 || trimmed.length > 64) return false;
+  if (trimmed.includes("..") || trimmed.includes("/") || trimmed.includes("\\") || trimmed.includes("__")) return false;
+  for (let i = 0; i < trimmed.length; i++) if (trimmed.charCodeAt(i) < 32) return false;
+  return true;
+}
+
+function envValueLooksSecret(key: string, value: string): boolean {
+  const trimmed = value.trim();
+  if (!trimmed || trimmed.startsWith("${")) return false;
+  if (SECRET_KEY_PATTERN.test(key) || INLINE_SECRET_VALUE_RE.test(trimmed)) return true;
+  if (/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\/[^/\s:@]+:[^/\s@]+@/.test(trimmed)) return true;
+  return false;
+}
+
+/** Defense-in-depth redaction for any legacy record before returning it over the API (INV-2788, INV-2806). */
 export function redactConnectorForRead(item: CustomConnectorRecord): CustomConnectorRecord {
   let url = item.url;
   if (url) {
@@ -186,10 +215,14 @@ export function redactConnectorForRead(item: CustomConnectorRecord): CustomConne
     }
   }
   const args = item.args ? sanitizeArgsSecrets(item.args, item.name).sanitizedArgs : undefined;
+  const env = item.env
+    ? Object.fromEntries(Object.entries(item.env).map(([k, v]) => [k, envValueLooksSecret(k, v) ? "[REDACTED]" : v]))
+    : undefined;
   return {
     ...item,
     ...(url !== undefined ? { url } : {}),
     ...(args !== undefined ? { args } : {}),
+    ...(env !== undefined ? { env } : {}),
   };
 }
 
@@ -230,6 +263,9 @@ export function parseMcpServersJson(raw: string): { ok: true; entries: ParsedMcp
   }
   const entries: ParsedMcpEntry[] = [];
   for (const name of names) {
+    if (!isValidConnectorName(name)) {
+      return { ok: false, error: `Server name "${name}" is invalid (must not contain "..", "/", "\\\\", or "__").` };
+    }
     const spec = map[name];
     if (spec === null || typeof spec !== "object" || Array.isArray(spec)) {
       return { ok: false, error: `Server "${name}" must be an object.` };
@@ -268,14 +304,19 @@ export function parseMcpServersJson(raw: string): { ok: true; entries: ParsedMcp
       if (!pathCheck.ok) return pathCheck;
       const argsSanitized = sanitizeArgsSecrets(rawArgs, name);
       extractedSecrets.push(...argsSanitized.extracted);
+      // Every variable is kept by name (INV-2806): a secret one as a `${KEY}` the Vault fills at start, the rest as written.
+      const env: Record<string, string> = {};
       if (row.env && typeof row.env === "object" && !Array.isArray(row.env)) {
         for (const [ek, ev] of Object.entries(row.env as Record<string, unknown>)) {
-          if (typeof ev === "string" && ev.trim() && !ev.trim().startsWith("${") && SECRET_KEY_PATTERN.test(ek)) {
-            extractedSecrets.push({ key: ek.trim().toUpperCase().replace(/[^A-Z0-9_]/g, "_"), value: ev.trim() });
-          }
+          if (typeof ev !== "string") continue;
+          if (envValueLooksSecret(ek, ev)) {
+            const key = ek.trim().toUpperCase().replace(/[^A-Z0-9_]/g, "_");
+            extractedSecrets.push({ key, value: ev.trim() });
+            env[ek] = `\${${key}}`;
+          } else env[ek] = ev;
         }
       }
-      entries.push({ name: name.trim(), transport: "stdio", command, args: argsSanitized.sanitizedArgs, persistentPath: pathCheck.persistentPath, extractedSecrets });
+      entries.push({ name: name.trim(), transport: "stdio", command, args: argsSanitized.sanitizedArgs, ...(Object.keys(env).length > 0 ? { env } : {}), persistentPath: pathCheck.persistentPath, extractedSecrets });
     } else {
       return { ok: false, error: `Server "${name}" must specify either "url" or "command".` };
     }
@@ -291,30 +332,6 @@ function probeFailure(error: unknown): string {
 
 function failedProbe(error: string): McpProbeResult {
   return { ok: false, tools: [], overBudget: false, budget: TOOL_BUDGET_WARNING, error };
-}
-
-/**
- * Whether an event stream already carries the JSON-RPC answer with this id: a server may leave the
- * stream of a POST open after its reply, and the reply is all a client waits for.
- */
-export function streamAnswered(id: number): () => (chunk: string) => boolean {
-  return () => {
-    let pending = "";
-    return chunk => {
-      pending += chunk;
-      for (let nl = pending.indexOf("\n"); nl >= 0; nl = pending.indexOf("\n")) {
-        const line = pending.slice(0, nl).trimEnd();
-        pending = pending.slice(nl + 1);
-        if (!line.startsWith("data:")) continue;
-        try {
-          if ((JSON.parse(line.slice(5).trim()) as { id?: unknown }).id === id) return true;
-        } catch {
-          // ignore partial or non-JSON data lines
-        }
-      }
-      return false;
-    };
-  };
 }
 
 /** Bytes of a probe answer read before it is given up on: a tool list, not a download. */
@@ -376,39 +393,66 @@ export function deriveCustomConnectorName(secretId: string, description?: string
   return cleaned || secretId;
 }
 
+/** `${KEY}` filled from the Vault where the record names that secret; anything else is left as written. */
+function fillSecrets(text: string, refs: Readonly<Record<string, string>>, held: ReadonlyMap<string, string> | undefined): string {
+  return text.replace(/\$\{([A-Za-z0-9_]+)\}/g, (whole, key: string) => {
+    const id = refs[key];
+    const value = id === undefined ? undefined : held?.get(id);
+    return value ?? whole;
+  });
+}
+
 /**
- * Projects enabled custom MCP connector records into `McpServerConfig` entries for `McpManager` (INV-2790).
- * - Streamable HTTP (`url`) connectors resolve their Bearer token from Vault.
- * - Stdio commands are ONLY exposed on the host when explicitly saved with `scope === "installation"` (Admin-approved);
- *   member-submitted sandbox stdio commands are never executed on the host.
+ * Projects enabled custom MCP connector records into `McpServerConfig` entries for `McpManager`
+ * (INV-2790, INV-2806). Values are filled in memory here and never written back.
+ * - A `url` connector runs only once its server-side probe passed (`status: "connected"`); its
+ *   Bearer token comes from the Vault, and a sandbox's connector carries `box`, so the manager
+ *   offers it — and sends that token — only for that box. The connection itself goes through
+ *   `guardedFetch` like every remote server (mcp.ts).
+ * - A stdio command runs only at installation scope with an Admin's confirmation that it starts on
+ *   this computer (`hostStdioConfirmed`); its `${KEY}` args and env are filled from the Vault.
+ *   A member's stdio entry is never saved (app-connector-routes.ts), and an old one never starts.
+ * - Names: `taken` (config.json's) wins over an installation connector, and every installation name
+ *   wins over a box's own connector; within a scope one name is one server. Nothing shadows silently:
+ *   a box connector left out is reported on its card (app-connector-routes.ts).
  */
 export function customConnectorsToMcpConfigs(
   records: readonly CustomConnectorRecord[],
   vault?: { heldValues?(): ReadonlyMap<string, string> },
+  taken: ReadonlySet<string> = new Set(),
 ): McpServerConfig[] {
   const held = vault?.heldValues?.();
-  const out: McpServerConfig[] = [];
-  const seen = new Set<string>();
+  const installation: McpServerConfig[] = [];
+  const boxes: McpServerConfig[] = [];
   for (const item of records) {
     if (item.kind !== "mcp" || !item.enabled) continue;
     const name = item.name.trim();
-    if (!name || seen.has(name)) continue;
-    if (item.transport === "url" && item.url) {
+    const box = item.scope === "sandbox" ? item.boxId : undefined;
+    if (!isValidConnectorName(name) || (item.scope === "sandbox" && !box)) continue;
+    const allowed = item.allowedTools !== undefined && item.allowedTools.length > 0 ? { allowedTools: [...item.allowedTools] } : {};
+    const refs = item.secretRefs ?? {};
+    if (item.transport === "url" && item.url && item.status === "connected") {
       const token = item.secretIds.map(id => held?.get(id)).find(v => typeof v === "string" && v.length > 0);
-      out.push({
-        name,
-        url: item.url,
-        ...(token ? { headers: { Authorization: `Bearer ${token}` } } : {}),
-      });
-      seen.add(name);
-    } else if (item.transport === "stdio" && item.command && item.scope === "installation") {
-      out.push({
-        name,
-        command: item.command,
-        ...(item.args && item.args.length > 0 ? { args: [...item.args] } : {}),
-      });
-      seen.add(name);
+      (box === undefined ? installation : boxes).push({ name, url: item.url, ...(box !== undefined ? { box } : {}), ...(token ? { headers: { Authorization: `Bearer ${token}` } } : {}), ...allowed });
+    } else if (item.transport === "stdio" && item.command && item.scope === "installation" && item.hostStdioConfirmed === true) {
+      const args = (item.args ?? []).map(arg => fillSecrets(arg, refs, held));
+      const env = Object.fromEntries(Object.entries(item.env ?? {}).map(([key, value]) => [key, fillSecrets(value, refs, held)]));
+      installation.push({ name, command: item.command, literalEnv: true, ...(args.length > 0 ? { args } : {}), ...(Object.keys(env).length > 0 ? { env } : {}), ...allowed });
     }
+  }
+  const out: McpServerConfig[] = [];
+  const names = new Set(taken);
+  for (const config of installation) {
+    if (names.has(config.name)) continue;
+    names.add(config.name);
+    out.push(config);
+  }
+  const inBox = new Set<string>();
+  for (const config of boxes) {
+    const key = `${config.box}\u0000${config.name}`;
+    if (names.has(config.name) || inBox.has(key)) continue;
+    inBox.add(key);
+    out.push(config);
   }
   return out;
 }
@@ -585,7 +629,8 @@ export class CustomConnectorStore {
     if (!item) return undefined;
     if (typeof patch.enabled === "boolean") {
       item.enabled = patch.enabled;
-      item.status = patch.enabled ? "connected" : "paused";
+      // A remote server is "connected" only by a probe (the toggle route probes before it switches one on, INV-2806).
+      item.status = !patch.enabled ? "paused" : item.kind === "mcp" && item.transport === "url" ? item.status : "connected";
     }
     if (typeof patch.backgroundSync === "boolean") item.backgroundSync = patch.backgroundSync;
     if (Array.isArray(patch.allowedTools)) item.allowedTools = patch.allowedTools;

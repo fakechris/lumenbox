@@ -11,6 +11,7 @@ import {
   type McpProbeResult,
   type ParsedMcpEntry,
   buildScopedConnectorSecretId,
+  isValidConnectorName,
   parseMcpServersJson,
   probeMcpEntry,
   sanitizeUrlSecrets,
@@ -150,6 +151,7 @@ function parseWizardInput(body: Record<string, unknown>): { ok: true; entries: P
   const name = String(body.name ?? "").trim();
   const rawUrl = String(body.url ?? "").trim();
   if (!name) return { ok: false, refusal: apiError("apps-name-required") };
+  if (!isValidConnectorName(name)) return { ok: false, refusal: apiError("apps-name-invalid") };
   if (!rawUrl) return { ok: false, refusal: apiError("apps-url-required") };
   let parsedUrl: URL;
   try {
@@ -177,6 +179,32 @@ function parseWizardInput(body: Record<string, unknown>): { ok: true; entries: P
     bearerToken: token,
     entries: [{ name, transport: "url", url: urlSanitized.sanitizedUrl, authMode, extractedSecrets }],
   };
+}
+
+/**
+ * Where a pasted command would run, asked before anything is saved (INV-2806). A stdio entry starts
+ * on this computer — the host, outside every sandbox — so only an Admin may add one, and only after
+ * confirming exactly that. A member's command is not offered: there is no way to start a stdio
+ * server inside a member's sandbox, and starting it on the host would hand the member this computer.
+ */
+function stdioRefusal(admin: boolean, body: Record<string, unknown>, entries: readonly ParsedMcpEntry[], saving: boolean): ApiError | undefined {
+  if (!entries.some(entry => entry.transport === "stdio")) return undefined;
+  if (!admin) return apiError("apps-stdio-admin-only");
+  if (saving && body.hostStdioConfirmed !== true) return apiError("apps-host-stdio-confirm");
+  return undefined;
+}
+
+/**
+ * Whether a name is already an installation-wide server's (INV-2806). Inside a box an installation
+ * server keeps its name, so a box connector of that name would never be offered; it is refused at
+ * save rather than shadowed later. An installation save may replace its own record of that name,
+ * but not a server from config.json.
+ */
+function nameTaken(deps: AppConnectorRouteDeps, scope: "installation" | "sandbox", name: string): boolean {
+  const own = new Set(deps.store.listAll().filter(item => item.scope === "installation").map(item => item.name.toLowerCase()));
+  const shared = deps.mcpStatuses().filter(server => server.box === undefined).map(server => server.name.toLowerCase());
+  const wanted = name.toLowerCase();
+  return scope === "sandbox" ? own.has(wanted) || shared.includes(wanted) : shared.includes(wanted) && !own.has(wanted);
 }
 
 export function isAppConnectorRoute(route: string): boolean {
@@ -273,9 +301,13 @@ export async function appConnectorRoute(deps: AppConnectorRouteDeps, ctx: AppCon
   if (ctx.route === "GET /api/apps") {
     const policy = deps.store.policy();
     const runtimeAll = deps.mcpStatuses();
-    const runtimeByName = new Map(runtimeAll.map(srv => [srv.name, srv]));
-    const visible = deps.store.listVisible({ admin, principalId: ctx.principalId, visibleBoxIds: ctx.visibleBoxIds }).map(item => {
-      const live = item.kind === "mcp" ? runtimeByName.get(item.name) : undefined;
+    // A record's server is the one of its own box and name (INV-2806): a same-named server elsewhere is not its status.
+    const runtimeByKey = new Map(runtimeAll.map(srv => [`${srv.box ?? ""}\u0000${srv.name}`, srv]));
+    const visible = deps.store.listVisible({ admin, principalId: ctx.principalId, visibleBoxIds: ctx.visibleBoxIds }).map(raw => {
+      const item = !admin && raw.scope === "installation"
+        ? (() => { const { command: _c, args: _a, env: _e, secretRefs: _r, ...rest } = raw; return { ...rest, secretIds: [] }; })()
+        : raw;
+      const live = item.kind === "mcp" ? runtimeByKey.get(`${item.scope === "sandbox" ? (item.boxId ?? "") : ""}\u0000${item.name}`) : undefined;
       if (!live) return item;
       return {
         ...item,
@@ -344,6 +376,12 @@ export async function appConnectorRoute(deps: AppConnectorRouteDeps, ctx: AppCon
       ctx.send(400, { ok: false, ...parsed.refusal });
       return true;
     }
+    const scope: "installation" | "sandbox" = admin && body.scope !== "sandbox" ? "installation" : "sandbox";
+    const stdio = stdioRefusal(admin && scope === "installation", body, parsed.entries, false);
+    if (stdio) {
+      ctx.send(400, { ok: false, ...stdio });
+      return true;
+    }
     const first = parsed.entries[0]!;
     const result = await probeFn(first, parsed.bearerToken ?? first.extractedSecrets[0]?.value);
     ctx.send(200, {
@@ -373,6 +411,12 @@ export async function appConnectorRoute(deps: AppConnectorRouteDeps, ctx: AppCon
     const boxId = scope === "sandbox"
       ? (typeof body.boxId === "string" && body.boxId.trim() ? body.boxId.trim() : ctx.personalBoxId)
       : undefined;
+    const refused = stdioRefusal(admin && scope === "installation", body, parsed.entries, true)
+      ?? (parsed.entries.some(entry => nameTaken(deps, scope, entry.name)) ? apiError("apps-name-taken") : undefined);
+    if (refused) {
+      ctx.send(refused.code === "apps-name-taken" ? 409 : 400, refused);
+      return true;
+    }
     if (ctx.adminActRefused?.({ act: "apps.mcp-save", subject: parsed.entries.map(e => e.name).join(","), to: scope })) return true;
     const allowedTools = Array.isArray(body.allowedTools)
       ? body.allowedTools.filter((item): item is string => typeof item === "string" && item.trim().length > 0)
@@ -380,14 +424,17 @@ export async function appConnectorRoute(deps: AppConnectorRouteDeps, ctx: AppCon
     const saved: CustomConnectorRecord[] = [];
     for (const entry of parsed.entries) {
       const secretIds: string[] = [];
+      const secretRefs: Record<string, string> = {};
       for (const secret of entry.extractedSecrets) {
         const secretId = buildScopedConnectorSecretId(scope, boxId, entry.name, secret.key);
         const grants: Grant[] = boxId ? [{ holder: `box:${boxId}` }] : [{ holder: "*" }];
         if (deps.vault.setSecret) deps.vault.setSecret({ id: secretId, value: secret.value, grants, description: `${entry.name} (${secret.key})` });
         else deps.vault.put?.(secretId, secret.value, grants, { label: `${entry.name} (${secret.key})` });
         secretIds.push(secretId);
+        secretRefs[secret.key] = secretId;
       }
       // Verify connection & discover tools server-side rather than trusting client-supplied claims (INV-2790).
+      // A server the probe could not reach is saved switched off: nothing starts it (INV-2806).
       let verifiedStatus: "connected" | "paused" | "error" = "paused";
       let verifiedError: string | undefined;
       let discoveredTools: { name: string; description?: string }[] = [];
@@ -396,8 +443,8 @@ export async function appConnectorRoute(deps: AppConnectorRouteDeps, ctx: AppCon
         verifiedStatus = probeResult.ok ? "connected" : "error";
         verifiedError = probeResult.ok ? undefined : (probeResult.error ?? "Connection failed.");
         discoveredTools = probeResult.ok ? probeResult.tools : [];
-      } else if (scope === "installation") {
-        // Stdio commands only run on host when explicitly saved by an Admin at installation scope.
+      } else {
+        // Reached only by an Admin at installation scope who confirmed it starts on this computer (stdioRefusal).
         verifiedStatus = "connected";
       }
       const record = deps.store.upsert({
@@ -413,12 +460,15 @@ export async function appConnectorRoute(deps: AppConnectorRouteDeps, ctx: AppCon
         authMode: entry.authMode,
         command: entry.command,
         args: entry.args,
+        ...(entry.env !== undefined ? { env: entry.env } : {}),
+        secretRefs,
+        ...(entry.transport === "stdio" ? { hostStdioConfirmed: true } : {}),
         persistentPath: entry.persistentPath,
         secretIds,
         ownedSecretIds: secretIds,
         discoveredTools,
         ...(allowedTools && allowedTools.length > 0 ? { allowedTools } : {}),
-        enabled: true,
+        enabled: verifiedStatus === "connected",
         backgroundSync: body.backgroundSync === true,
         status: verifiedStatus,
         ...(verifiedError ? { lastError: verifiedError } : {}),
@@ -496,7 +546,27 @@ export async function appConnectorRoute(deps: AppConnectorRouteDeps, ctx: AppCon
       ctx.send(403, apiError("apps-change-denied"));
       return true;
     }
+    if (!admin && body.enabled === true && existing.kind === "mcp" && !deps.store.policy().allowMemberCustomMcp) {
+      ctx.send(403, apiError("apps-member-disabled"));
+      return true;
+    }
     if (ctx.adminActRefused?.({ act: "apps.toggle", subject: existing.name })) return true;
+    // Switching on a server the probe never reached probes it again first: a failed record does not start (INV-2806).
+    if (body.enabled === true && existing.kind === "mcp" && existing.transport === "url" && existing.status !== "connected" && existing.url) {
+      const token = existing.secretIds.map(sid => deps.vault.heldValues?.().get(sid)).find(value => typeof value === "string" && value.length > 0);
+      const probed = await probeFn({ name: existing.name, transport: "url", url: existing.url, extractedSecrets: [] }, token);
+      deps.store.upsert({
+        ...existing,
+        status: probed.ok ? "connected" : "error",
+        lastError: probed.ok ? undefined : (probed.error ?? "Connection failed."),
+        lastTestedAt: new Date().toISOString(),
+        ...(probed.ok ? { discoveredTools: probed.tools } : {}),
+      });
+      if (!probed.ok) {
+        ctx.send(400, apiError("apps-probe-failed"));
+        return true;
+      }
+    }
     const updated = deps.store.toggle(id, {
       ...(typeof body.enabled === "boolean" ? { enabled: body.enabled } : {}),
       ...(typeof body.backgroundSync === "boolean" ? { backgroundSync: body.backgroundSync } : {}),
