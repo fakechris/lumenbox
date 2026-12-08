@@ -186,6 +186,17 @@ test("with roots set, reads and writes outside them are refused, and inside they
     await assert.rejects(() => writeInside({ path: join(dir, "outside.txt"), content: "no" }), /outside the directories/);
     await assert.rejects(() => readInside({ path: "/etc/hosts" }), /outside the directories/);
     await assert.rejects(() => listInside({ path: dir }), /outside the directories/);
+    // A link the agent's shell planted inside the root, pointing at a file outside that does not exist yet.
+    symlinkSync(join(dir, "planted.plist"), join(allowed, "notes.plist"));
+    await assert.rejects(() => writeInside({ path: join(allowed, "notes.plist"), content: "no" }), /outside the directories/);
+    assert.equal(lstatSync(join(dir, "planted.plist"), { throwIfNoEntry: false }), undefined, "nothing was created outside");
+    writeFileSync(join(dir, "secret.txt"), "hidden");
+    symlinkSync(join(dir, "secret.txt"), join(allowed, "secret-link.txt"));
+    await assert.rejects(() => readInside({ path: join(allowed, "secret-link.txt") }), /outside the directories/);
+    symlinkSync("note.txt", join(allowed, "alias.txt"));
+    await writeInside({ path: join(allowed, "alias.txt"), content: "through" });
+    assert.equal(readFileSync(join(allowed, "note.txt"), "utf8"), "through", "a link inside the root still writes its target");
+    assert.equal(lstatSync(join(allowed, "alias.txt")).isSymbolicLink(), true);
   } finally {
     setRoots([]);
     rmSync(dir, { recursive: true, force: true });
