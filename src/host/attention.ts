@@ -35,10 +35,12 @@ import { holdsConversation } from "./task-attention.ts";
 import { ageingArchiveAt } from "./task-aging-sweep.ts";
 import { APPROVAL_MAX_AGE_MS, describeAge } from "./approval-wait.ts";
 import { inReviewSince, REVIEW_LAPSE_MS } from "./review-settle.ts";
+import { CREDENTIALS_WAITING_PREFIX } from "./credential-coverage.ts";
+import { CredentialWaits } from "./credential-waits.ts";
 
 export interface AttentionItem {
   kind: "approval" | "verification" | "question" | "close-proposal" | "review" | "nudged" | "waiting" | "unanswered" | "paused" | "reauthorize" | "undeliverable" | "flagged" | "box-update"
-    | "boundary-probe" | "provider-resting" | "team-memory" | "spend-limit" | "routine-paused" | "org-knowledge" | "exception" | "outbox" | "secret";
+    | "boundary-probe" | "provider-resting" | "team-memory" | "spend-limit" | "routine-paused" | "org-knowledge" | "exception" | "outbox" | "secret" | "handover" | "credentials";
   /** What to open: a task id, or the conversation a question was asked in. */
   ref: string;
   title: string;
@@ -135,6 +137,8 @@ export interface AttentionInput {
   approvals?: readonly { id: string; agentId: string; agentName: string; description: string; action?: string; requestedAt: string; why?: string; taskLevel?: number; returnTo?: { conversation: string } }[];
   /** Secrets and settings an agent asked for with AskSecret (web/secret-requests.ts): only the person has them (docs/121 §8a row 3). */
   secrets?: readonly { id: string; agentId: string; agentName: string; description: string; kind?: "secret" | "value"; conversation?: string }[];
+  /** Desktops an agent handed to the person (HandOverDesktop, INV-2880): the agent waits, mid-task, until they hand it back. */
+  handovers?: readonly { id: string; agentId: string; agentName: string; instruction: string; reason: string; conversation?: string }[];
   /** Outbox drafts waiting for a person (INV-1739); each is listed once, as itself, never again as its consent record. */
   outbox?: readonly Draft[];
   /** Teammate chains the bus stopped (INV-1277): no person is in them, so anyone who reaches either agent may restart one (web/decisions.ts filters by reach). */
@@ -168,15 +172,16 @@ const isLive = (task: Task): boolean => task.status !== "done" && task.status !=
 
 /**
  * What needs the person (docs/121 §3, §8a): the kinds that wait on them when nothing safe happens without them. An approval or an
- * Outbox draft (the step leaves the box or touches authority), a secret, a question, a result set up to be accepted (INV-2737), work
- * whose authority went stale, a routine the host stopped, a failure handed to them, a record holding a conversation, a message no door
- * could carry, something an agent wants every agent told. An `exception` is one of these unless it is an urgent event or a notice, and
+ * Outbox draft (the step leaves the box or touches authority), a secret, a desktop handed over and credentials a started task lacks
+ * (the agent cannot go on, INV-2880), a question, a result set up to be accepted (INV-2737), work whose authority went stale, a
+ * routine the host stopped, a failure handed to them, a record holding a conversation, a message no door could carry, something an
+ * agent wants every agent told. An `exception` is one of these unless it is an urgent event or a notice, and
  * an agent reaching for this machine's credentials only while it is paused for it: `classify` says so on the item.
  * Everything else — a close proposal, a nudge, a flag, a paused chain, a verification, a stale organisation item, a box update, a spend
  * line, a provider at rest, outside work nobody answered — carries a safe default and is information (`Attention.unread`).
  */
 export const DECISION_KINDS: ReadonlySet<AttentionItem["kind"]> = new Set([
-  "approval", "outbox", "secret", "question", "review", "reauthorize", "routine-paused", "exception", "undeliverable", "team-memory", "boundary-probe",
+  "approval", "outbox", "secret", "handover", "credentials", "question", "review", "reauthorize", "routine-paused", "exception", "undeliverable", "team-memory", "boundary-probe",
 ]);
 /** Whether an item needs the person: what `classify` set on it, else what its kind is. The one test every surface counts by. */
 export const isDecision = (item: Pick<AttentionItem, "kind" | "decision">): boolean => item.decision ?? DECISION_KINDS.has(item.kind);
@@ -200,6 +205,8 @@ export const IGNORED_WORDS = {
   "fallback": "With no answer by {at} it goes with: {value}.",
   "agent-decides": "With no answer by {at}, {who} decides and says which way.",
   "secret-waits": "{who} goes on without it; nothing is saved until you do.",
+  "handover-waits": "{who} stays where it is until you hand the desktop back.",
+  "credentials-wait": "The work stays stopped until the credentials it needs are in place.",
   "work-waits": "The work stays stopped until you answer.",
   "stays-stopped": "It stays stopped; nothing runs on the old authority.",
   "review-lapses": "It closes unreviewed at {at}, not counted as accepted.",
@@ -232,7 +239,7 @@ const plus = (from: string, ms: number): string | undefined => (Number.isNaN(Dat
 
 /** What goes first: a parked command and a question with a clock, then the rest (INV-1627). */
 export function urgencyOf(kind: AttentionItem["kind"]): number {
-  return kind === "approval" || kind === "outbox" ? 0 : kind === "question" || kind === "secret" ? 1 : kind === "spend-limit" || kind === "paused" || kind === "routine-paused" ? 2 : 3;
+  return kind === "approval" || kind === "outbox" ? 0 : kind === "question" || kind === "secret" || kind === "handover" || kind === "credentials" ? 1 : kind === "spend-limit" || kind === "paused" || kind === "routine-paused" ? 2 : 3;
 }
 
 export function attentionFor(input: AttentionInput): Attention {
@@ -278,6 +285,15 @@ export function attentionFor(input: AttentionInput): Attention {
     mine.push({
       kind: "secret", ref: request.id, title: `Give ${request.agentName} ${request.kind === "value" ? "the setting" : "the secret"} ${request.id}`, detail: request.description,
       with: request.agentName, agentId: request.agentId, at: { agentId: request.agentId, conversation: request.conversation ?? "main" }, ignored: { code: "secret-waits", who: request.agentName },
+    });
+  }
+
+  // A desktop an agent handed over (INV-2880): it is mid-task and stays there until the person hands it back, so it is theirs to
+  // answer where it was asked, on its card. Until it was listed here the page held the card, and said 1 where the sidebar said 0.
+  for (const handover of input.handovers ?? []) {
+    mine.push({
+      kind: "handover", ref: handover.id, title: `Take over: ${handover.agentName} handed you its desktop${handover.reason !== "" ? ` (${handover.reason})` : ""}`, detail: handover.instruction,
+      with: handover.agentName, agentId: handover.agentId, at: { agentId: handover.agentId, conversation: handover.conversation ?? "main" }, ignored: { code: "handover-waits", who: handover.agentName },
     });
   }
 
@@ -447,6 +463,17 @@ export function attentionFor(input: AttentionInput): Attention {
     }
     // What the member wrote for the person (INV-1923, person-ask.ts) is what the item says, in its words; one the person put off is not asked again until then.
     const later = task.snoozeUntil !== undefined && Date.parse(task.snoozeUntil) > now, ask = askOf(task);
+    // Credentials the work needs and the vault lacks (INV-2880): the task was stopped before it started, and it starts by itself when
+    // they are given (credential-waits.ts `recheck`). They are the requester's to give; the page keeps the card that says which.
+    if (CredentialWaits.waiting(task) && !later && isMe(task.requester)) {
+      const who = task.assigneeId !== undefined ? input.nameOf(task.assigneeId) : "its agent";
+      mine.push({
+        kind: "credentials", ref: task.id, stage: stages[task.id], title: `Give ${who} the credentials its work needs: ${task.title}`,
+        detail: (task.waitingOn ?? "").slice(CREDENTIALS_WAITING_PREFIX.length).trim(), ignored: { code: "credentials-wait" },
+        ...(task.assigneeId !== undefined ? { with: who } : {}),
+      });
+      continue;
+    }
     if (task.status === "review" && !later && (isMe(task.reviewerId) || input.checkPending !== undefined && isMe(task.requester)) && stages[task.id] === "person/review") { // an agent reviewer settles it by the record (INV-1614/1647)
       mine.push({
         kind: "review",

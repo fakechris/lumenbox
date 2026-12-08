@@ -1792,7 +1792,7 @@ test("a draft, a proposal to close, and a nudge are decided on their own inbox r
   const inboxRow = pageFunction("inboxRow", {
     el, t, owedText: pageFunction("owedText", { t, next: { rows: [] } }), initial: () => "A", isTask: () => true, openPanel: () => {}, openChat: () => {}, failed: () => {}, settle: () => {}, inboxPlace: () => null,
     postJson: (path: string, body: unknown) => { posted.push([path, body]); return Promise.resolve({}); },
-    next: { rows: waiting }, nextNeedOf: nextLogic.nextNeedOf,
+    next: { rows: waiting }, nextNeedOf: nextLogic.nextNeedOf, canOperateInstallation: () => true, openSettingsPane: (pane: string) => posted.push(["settings", pane]),
     laterButton: () => el("button", "act", "Remind me later"), refreshSoon: () => {},
     needActs: (box: Fake, row: { id: string }) => box.appendChild(el("button", "act", "needActs " + row.id)), resultActs: (box: Fake, row: { id: string }) => box.appendChild(el("button", "act", "resultActs " + row.id)),
   });
@@ -1802,6 +1802,10 @@ test("a draft, a proposal to close, and a nudge are decided on their own inbox r
   await Promise.resolve();
   assert.deepEqual(JSON.parse(JSON.stringify(posted)), [["/api/outbox/decide", { id: "r1", decision: "approve" }], ["/api/tasks/oppose-close", { id: "r1" }]]);
   assert.equal(buttons("review").length, 0, "a row with nothing to decide on it has no buttons");
+  const fill = buttons("credentials", "t5");
+  assert.deepEqual(fill.map(kid => kid.text), ["ui.next.card.credentialsOpen"], "credentials a task lacks: the way to put them in, when the card's event is gone (INV-2880)");
+  fill[0]!.press!();
+  assert.deepEqual(posted.at(-1), ["settings", "team"]);
   assert.deepEqual([buttons("question", "t5").map(kid => kid.text), buttons("review", "t6").map(kid => kid.text)], [["needActs t5"], ["resultActs t6"]], "what its card asks, answered here");
   for (const id of ["t5", "t7"]) {
     const nudge = buttons("nudged", id);
@@ -3006,10 +3010,13 @@ test("a request the agent wrote is the card: its title, its sentences, and the b
   const talk = { agentId: "mia", conversation: "feishu-1", find: "" }, held = [el("div", "card-need", "consent")];
   const putOff = pageFunction("putOff", {}), world = { ...shared, next: page, chat: talk, nextNeedOf: nextLogic.nextNeedOf, putOff, pendingCards: () => held };
   // What "Needs you" lists for an agent here is on the pill too (INV-2871): whose an item is, and which entry stands for it.
-  const cards = { approvals: [] as Record<string, unknown>[] }, itemRow = pageFunction("itemRow", { ...world, isTask: pageFunction("isTask", {}) });
+  const cards = { approvals: [] as Record<string, unknown>[], handovers: [] as Record<string, unknown>[], credentials: {} as Record<string, Record<string, unknown>> }, itemRow = pageFunction("itemRow", { ...world, isTask: pageFunction("isTask", {}) });
   const itemAgent = pageFunction("itemAgent", { ...world, itemRow }), itemConversation = pageFunction("itemConversation", { ...world, itemRow }), itemEntryId = pageFunction("itemEntryId", {});
   const entryFor = pageFunction("entryFor", { itemEntryId }), approvalCard = (row: { id: string }) => Object.assign(el("div", "card-need", `consent ${row.id}`), { dataset: { held: row.id } });
-  const listedEntries = pageFunction("listedEntries", { ...world, itemAgent, itemConversation, itemEntryId, entryFor, cards, approvalCard });
+  const handoverCard = (row: { id: string }) => el("div", "card-need", `handover ${row.id}`), credentialsCard = (need: { title: string }) => el("div", "card-stuck", `credentials ${need.title}`);
+  const saying = pageFunction("saying", { cardMore: pageFunction("cardMore", { el }), el, ignoredLine: (ignored: { code: string }) => `says ${ignored.code}` });
+  const itemCard = pageFunction("itemCard", { cards, itemEntryId, approvalCard, handoverCard, credentialsCard, saying });
+  const listedEntries = pageFunction("listedEntries", { ...world, itemAgent, itemConversation, itemEntryId, entryFor, itemCard });
   const waitsOnPerson = pageFunction("waitsOnPerson", world), waitsHere = pageFunction("waitsHere", { ...world, waitsOnPerson }), dockEntries = pageFunction("dockEntries", { ...world, waitsHere, listedEntries }), dockShown = pageFunction("dockShown", { ...world, dockEntries });
   const entryCard = pageFunction("entryCard", { ...world, needCard, resultCard: (row: { id: string }) => el("div", "card-plain", row.id), inboxRow: (item: { ref: string }) => el("div", "row", item.ref) });
   const needDock = pageFunction("needDock", { ...world, dockShown, entryCard, $: () => ({ querySelector: () => null }) }) as (agent: unknown) => Fake | null;
@@ -3078,6 +3085,19 @@ test("a request the agent wrote is the card: its title, its sentences, and the b
   page.rows = [];
   assert.deepEqual(entriesFor(consentItem), ["ap1"], "all that waits is a consent: there is a pill, and it is answered on the consent's own card");
   assert.deepEqual(entriesFor({ ...consentItem, ref: "ap2" }), ["need:approval:ap2"], "a consent the gate's list has not shown yet is the inbox's row for it");
+  // A desktop handed over and the credentials a started task lacks are listed too, so the pill says what the sidebar says (INV-2880): the card
+  // the page holds for each is the entry; after a reload the credentials' event is gone, and the item is still there, answered on its row.
+  const atMain = { agentId: "mia", conversation: "main" }, handoverItem = { kind: "handover", ref: "h1", title: "Take over", agentId: "mia", at: atMain, ignored: { code: "handover-waits" } };
+  const credentialsItem = { kind: "credentials", ref: "t4", title: "Give Mia the credentials", agentId: "mia", at: atMain, ignored: { code: "credentials-wait" } };
+  const shapes = () => (dockEntries(page.agents.mia) as { id: string; node?: unknown }[]).map(entry => `${entry.id}:${entry.node ? "card" : "row"}`);
+  cards.handovers = [{ id: "h1", agentId: "mia" }]; cards.credentials = { "task:t4": { agentId: "mia", title: "t4 Export" } };
+  assert.deepEqual(entriesFor(handoverItem, credentialsItem), ["h1", "need:credentials:t4"], "each is one entry of the pill");
+  page.mine = [handoverItem, credentialsItem];
+  assert.deepEqual(shapes(), ["h1:card", "need:credentials:t4:card"], "on the cards the page holds");
+  assert.deepEqual((dockEntries(page.agents.mia) as { node: Fake & { more: Fake } }[]).map(entry => entry.node.more.kids.map(kid => kid.text)), [["says handover-waits"], ["says credentials-wait"]], "each says what silence does, as the inbox's row does");
+  cards.handovers = []; cards.credentials = {};
+  assert.deepEqual(shapes(), ["need:handover:h1:row", "need:credentials:t4:row"], "none held (a reload, a desk that did not answer): still counted, and answered on the inbox's row");
+  assert.deepEqual(entriesFor(handoverItem, { ...credentialsItem, agentId: "rex", at: { agentId: "rex", conversation: "main" } }), ["need:handover:h1"], "another agent's credentials are not this pill's");
   page.mine = [stallItem];
   const lone = needDock(page.agents.mia)!;
   assert.deepEqual([lone.dataset.dock, lone.kids.at(-1)!.cls, lone.kids.at(-1)!.text], ["need:exception:x1", "row", "x1"], "an item with no card of its own is answered on the row the inbox draws for it");
@@ -3156,7 +3176,10 @@ test("an answered consent is one line saying what, for how long, who and when; p
   let snapshot: Snapshot = { policy: { pending: [firstApproval] }, secrets: { requests: [firstSecret] }, handover: { pending: [firstHandover] } };
   const calls: { path: string; resolve: (value: unknown) => void; value: unknown }[] = [];
   const cards = { approvals: [] as unknown[], secrets: [] as unknown[], handovers: [] as unknown[] };
+  // What left "Needs you" in the draw that dropped its card: a consent and a desktop handed back (INV-2749, INV-2880).
+  const left: string[][] = [];
   const loadCards = pageFunction("loadCards", { cards, chat, next: { view: "chat" }, secretListSequence: 0, secretListError: false, cardRefreshInFlight: false, cardRefreshQueued: false,
+    needsAnswered: (ids: string[]) => { if (ids.length) left.push(ids); return ids.length > 0; },
     render: () => {}, loadThread: () => reads.push("thread"), loadThisComputer: () => {}, localAvailable: () => false, JSON, Promise,
     getJson: (path: string) => new Promise(resolve => {
       const value = path === "/api/policy" ? snapshot.policy : path === "/api/secrets/requests" ? snapshot.secrets : snapshot.handover;
@@ -3196,8 +3219,39 @@ test("an answered consent is one line saying what, for how long, who and when; p
   assert.deepEqual(cards.secrets.map(row => (row as typeof nextSecret).group), ["ask-new"]);
   assert.deepEqual(cards.handovers.map(row => (row as typeof nextHandover).id), ["h2"]);
   assert.deepEqual(reads, ["thread"], "a settled approval still rereads its conversation");
+  assert.deepEqual(left, [["a1"], ["h1"]], "the consent and the desktop handed back leave the list in the draw that drops their cards (INV-2880)");
   assert.equal(calls.length, 12, "one coalesced poll runs after the second slow batch");
   await settleBatch(9);
+  // A desk that does not answer leaves the last list as it was, so the answer after it still sees a desktop handed back meanwhile (INV-2880).
+  snapshot = { ...snapshot, handover: {} as { pending: unknown[] } };
+  loadCards(true);
+  await settleBatch(12);
+  assert.deepEqual([cards.handovers.map(row => (row as typeof nextHandover).id), left.length], [["h2"], 2], "kept, and nothing said to have left");
+  snapshot = { ...snapshot, handover: { pending: [] } };
+  loadCards(true);
+  await settleBatch(15);
+  assert.deepEqual([cards.handovers, left.at(-1)], [[], ["h2"]], "handed back since: it leaves the list now");
+});
+
+// INV-2880: the pill and the sidebar read one list, so what takes an item off the card takes it off the list in the same draw.
+test("a desktop handed back and credentials that came in leave \"Needs you\" with their cards, and a wait that comes again is not hidden", () => {
+  const page = { view: "chat", mine: [{ kind: "approval", ref: "ap1" }, { kind: "handover", ref: "h1" }, { kind: "credentials", ref: "t4" }, { kind: "credentials", ref: "t5" }] as { kind: string; ref: string }[] };
+  const refs = () => page.mine.map(item => item.ref);
+  const answeredConsents: Record<string, boolean> = {}, stillWaiting = pageFunction("stillWaiting", { answeredConsents }) as (mine: typeof page.mine) => typeof page.mine;
+  const needsAnswered = pageFunction("needsAnswered", { answeredConsents, next: page, stillWaiting }) as (ids: string[]) => boolean;
+  const needsCovered = pageFunction("needsCovered", { next: page }) as (task: string) => void;
+  assert.equal(needsAnswered(["h1"]), true, "the count changed");
+  assert.deepEqual(refs(), ["ap1", "t4", "t5"], "a desktop handed back is off the list at once");
+  assert.deepEqual(stillWaiting([{ kind: "handover", ref: "h1" }, { kind: "approval", ref: "ap1" }]).map(item => item.ref), ["ap1"], "and a re-read begun before it was handed back cannot put it back: an id is a UUID");
+  const settled: string[] = [], credentials: Record<string, unknown> = { "task:t4": {}, "template:ada": {} };
+  const cardsEvent = pageFunction("cardsEvent", { cards: { credentials }, next: page, render: () => settled.push("render"), loadCards: () => {}, needsCovered }) as (event: unknown) => void;
+  cardsEvent({ type: "credentials_covered", key: "task:t4", agentId: "ada" });
+  assert.deepEqual([refs(), Object.keys(credentials), settled], [["ap1", "t5"], ["template:ada"], ["render"]], "credentials in place: the card and the item go in one draw");
+  cardsEvent({ type: "credentials_covered", key: "template:ada", agentId: "ada" });
+  assert.deepEqual(refs(), ["ap1", "t5"], "a template import's heads-up has no item");
+  assert.deepEqual(stillWaiting([{ kind: "credentials", ref: "t4" }]).map(item => item.ref), ["t4"], "the same task can wait on credentials again: nothing is remembered");
+  cardsEvent({ type: "credentials_needed", key: "task:t4", agentId: "ada", title: "t4 Export", items: [] });
+  assert.deepEqual([Object.keys(credentials), settled.length], [["task:t4"], 3], "the card is held, and drawn, once the event says it");
 });
 
 // INV-2379: words said on a card are the person's bubble, quoting the work; a person's own words are never read as markdown.
@@ -3565,6 +3619,12 @@ test("running composer names queue vs guide keys, tool approvals use a split but
   const inlineApprovalCards = pageFunction("inlineApprovalCards", { cards: cardsState, approvalCard }) as (agent: unknown) => Fake[];
   const pendingCards = pageFunction("pendingCards", { cards: cardsState, secretListError: false, secretAskCards: () => [], handoverCard: () => fakeEl("div"), credentialsCard: () => fakeEl("div") }) as (agent: unknown) => Fake[];
   assert.deepEqual([inlineApprovalCards({ id: "ada", name: "Ada" }).length, pendingCards({ id: "ada", name: "Ada" }).length], [1, 0]);
+  // A handed-over desktop and credentials a task lacks are listed under "Needs you" (INV-2880), so held here they were counted twice; what a template import lacks is no request, and is held only here.
+  Object.assign(cardsState, { handovers: [{ id: "h1", agentId: "ada" }], credentials: { "task:t4": { agentId: "ada", title: "t4 Export" } } });
+  assert.equal(pendingCards({ id: "ada", name: "Ada" }).length, 0, "listed, so the entry is made from the list");
+  Object.assign(cardsState, { handovers: [], credentials: { "task:t4": { agentId: "ada" }, "template:ada": { agentId: "ada" }, "template:rex": { agentId: "rex" } } });
+  assert.equal(pendingCards({ id: "ada", name: "Ada" }).length, 1, "the template import's heads-up, and only for this agent");
+  cardsState.credentials = {};
   // Dismissing split menus clears both cards.splitOpen and localUi.always and hides menus even if splitOpen was already cleared.
   const localUiState = { always: "ap2" };
   menu.hidden = false;

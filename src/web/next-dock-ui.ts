@@ -71,18 +71,43 @@ function dockEntries(agent) {
 
 /**
  * What the list "Needs you" holds for this agent here that no entry above stands for: a consent, a question, a draft, a routine that is
- * not running (INV-2871). The pill counted the work that waits here and the cards held for a secret, so it said 1 under a sidebar that
- * said 2 (the same list, INV-1627), and said nothing when all that waited was a consent. A consent is answered on its own card, the
- * rest on the row the inbox draws for them.
+ * not running (INV-2871), a desktop handed over, credentials the work lacks (INV-2880). The pill counted the work that waits here and
+ * the cards held for a secret, so it said 1 under a sidebar that said 2 (the same list, INV-1627), and said nothing when all that
+ * waited was a consent. A consent, a handed-over desktop and credentials are answered on their own cards, the rest on the row the
+ * inbox draws for them.
  */
 function listedEntries(agent, standing) {
   var out = [];
   next.mine.forEach(function (item) {
     if (itemAgent(item) !== agent.id || itemConversation(item) !== chat.conversation || entryFor(standing.concat(out), item)) return;
-    var consent = item.kind === "approval" ? cards.approvals.filter(function (row) { return row.id === item.ref; })[0] : null;
-    out.push(consent ? { id: consent.id, node: approvalCard(consent, agent) } : { id: itemEntryId(item), item: item });
+    out.push(itemCard(item, agent) || { id: itemEntryId(item), item: item });
   });
   return out;
+}
+
+/**
+ * The card the page holds for an item the list names, as the entry that stands for it; null where it holds none. The list says that
+ * something waits and the page has what it needs to answer it: the gate's request for a consent, the desk's for a handed-over
+ * desktop, and for credentials the coverage the host sent (INV-2880). That one is an event and is gone after a reload; the item is
+ * still there, and is answered on the row the inbox draws for it.
+ */
+function itemCard(item, agent) {
+  if (item.kind === "approval") {
+    var consent = cards.approvals.filter(function (row) { return row.id === item.ref; })[0];
+    return consent ? { id: consent.id, node: approvalCard(consent, agent) } : null;
+  }
+  if (item.kind === "handover") {
+    var handover = cards.handovers.filter(function (row) { return row.id === item.ref; })[0];
+    return handover ? { id: handover.id, node: saying(handoverCard(handover, agent), item) } : null;
+  }
+  var lacking = item.kind === "credentials" ? cards.credentials["task:" + item.ref] : null;
+  return lacking ? { id: itemEntryId(item), node: saying(credentialsCard(lacking, agent), item) } : null;
+}
+
+/** What silence does, on the card as on the inbox's row (docs/121 §4): the page's records of these two do not say it, the list does. Behind "Show more", with the rest the card holds beyond its buttons. */
+function saying(card, item) {
+  if (item.ignored) cardMore(card).appendChild(el("div", "why", ignoredLine(item.ignored)));
+  return card;
 }
 
 /** The card an entry is answered on: the one it holds, else the row the inbox draws for its item, else its work's. */

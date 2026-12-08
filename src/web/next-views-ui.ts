@@ -264,6 +264,12 @@ function inboxRow(item) {
     });
     acts.appendChild(send); acts.appendChild(change); acts.appendChild(refuse);
   }
+  // Credentials a started task lacks are put in Settings → Team, as the card says (INV-2880); this row is all there is after a reload, when the card's event is gone.
+  if (item.kind === "credentials" && canOperateInstallation()) {
+    var fill = el("button", "act-primary", t("ui.next.card.credentialsOpen"));
+    fill.addEventListener("click", function () { openSettingsPane("team"); });
+    acts.appendChild(fill);
+  }
   if (item.kind === "close-proposal") {
     var keep = el("button", "act", t("ui.next.act.keepOpen"));
     keep.addEventListener("click", function () { postJson("/api/tasks/oppose-close", { id: item.ref }).then(function () { settle(node, t("ui.next.done.kept")); }, failed); });
@@ -520,13 +526,20 @@ function refreshSoon() { clearTimeout(refreshTimer); refreshTimer = setTimeout(r
  * answer cannot put it back either.
  */
 var answeredConsents = {};
-function stillWaiting(mine) { return mine.filter(function (item) { return !(item.kind === "approval" && answeredConsents[item.ref]); }); }
-/** True when the count changed. */
+function stillWaiting(mine) { return mine.filter(function (item) { return !((item.kind === "approval" || item.kind === "handover") && answeredConsents[item.ref]); }); }
+/** True when the count changed. A desktop handed back (INV-2880) is the same: its id is a UUID too, and never waits again. */
 function needsAnswered(ids) {
   ids.forEach(function (id) { answeredConsents[id] = true; });
   var before = next.mine.length;
   next.mine = stillWaiting(next.mine);
   return next.mine.length !== before;
+}
+/**
+ * Credentials that came in take their item out of "Needs you" in the draw that drops their card (INV-2880). A task can wait on
+ * credentials again, so nothing is remembered: the re-read the event starts settles it, and the pill and the sidebar read the same list.
+ */
+function needsCovered(task) {
+  next.mine = next.mine.filter(function (item) { return !(item.kind === "credentials" && item.ref === task); });
 }
 
 /** Work put off comes back to "needs you" when its time is up (INV-2398): no event says so, so the page reads again then. */
@@ -634,6 +647,7 @@ function nextStart() {
     var kind = event && event.type;
     if (kind === "template_staged") invalidateAgentTemplate(event.agentId);
     if (["box_status", "task_changed", "approval_pending", "approval_settled", "question", "prompt", "told", "turn_finished", "turn_failed", "reset"].includes(kind)) refreshSoon(); // prompt: a reply may answer what waited (INV-2398)
+    if (kind === "handover_pending" || kind === "credentials_needed" || kind === "credentials_covered") refreshSoon(); // a desktop handed over, work stopped for credentials: both are listed under "Needs you" now (INV-2880)
     if (kind === "error") refreshSoon(); // a host notice may be about something that waits on the person now: a routine that stopped running (INV-2646)
     if (kind === "tool_end" && event.tool === "SetTodos") refreshSoon(); // a member moved through its list: its row's line is what it marked doing
     if (next.view === "files" && (kind === "turn_finished" || kind === "box_status") && workFiles.box === (event.boxId || next.agents[event.agentId]?.boxId)) {
