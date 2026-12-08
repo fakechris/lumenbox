@@ -73,6 +73,40 @@ export const STEPS = [
     needs: 0,
   },
   {
+    name: "a linked sign-in can read the inactivity reminder but is told to switch accounts to act",
+    when: c => c.meta.nudged?.length === 2 && !!c.meta.linkedSignIn,
+    act: async c => {
+      const [task] = c.meta.nudged, linked = await c.page.context().newPage();
+      const hint = c.t("ui.next.inbox.requesterSignIn");
+      const hasControls = async where => (await Promise.all(["ui.next.act.markDone", "ui.next.act.snooze"].map(key =>
+        where.getByRole("button", { name: c.t(key), exact: true }).count()))).some(Boolean);
+      try {
+        await linked.setExtraHTTPHeaders({ "x-agentbox-user": c.meta.linkedSignIn });
+        await linked.goto(c.meta.base + "/?ui=next&lang=" + c.lang + "&agent=" + c.meta.agent);
+        await linked.locator("#needs-meta .side-to-read").click({ timeout: 10000 });
+        const row = linked.locator("#view .row[data-to-read]", { hasText: task.title });
+        await row.waitFor({ timeout: 5000 });
+        c.linkedRow = !(await hasControls(row)) && await row.getByText(hint, { exact: true }).isVisible();
+        await row.locator("button.open").click();
+        await linked.locator(".thread button.pin", { hasText: task.title }).click();
+        const foot = linked.locator("#panel-inner .foot");
+        await foot.waitFor({ timeout: 5000 });
+        c.linkedPanel = !(await hasControls(foot)) && await foot.getByText(hint, { exact: true }).isVisible();
+        c.linkedDoneStatus = await linked.evaluate(async id => (await fetch("/api/tasks/update", {
+          method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ id, status: "done" }),
+        })).status, task.id);
+      } finally {
+        await linked.close();
+      }
+    },
+    expect: async c => [
+      ...want(c.linkedRow, "the linked sign-in's reminder must explain how to act instead of showing reminder buttons"),
+      ...want(c.linkedPanel, "opening the reminder must not put the refused buttons back in its panel"),
+      ...want(c.linkedDoneStatus === 409, "the linked sign-in must still be refused by the existing completion rule"),
+    ],
+    needs: 0,
+  },
+  {
     name: "an inactivity reminder can mark the task done or put it off, and neither reminder returns on reload",
     when: c => c.meta.nudged?.length === 2,
     act: async c => {

@@ -33,7 +33,8 @@ const { agentboxHome } = await from("src/config.ts");
 const { resolveProviderPreset } = await from("src/host/provider.ts");
 let personalRosterFile = "";
 
-new Principals().save([{ id: "chris", name: "Chris", role: "admin", identities: ["web:chris"] }]);
+const linkedSignIn = "web:chris-linked";
+new Principals().save([{ id: "chris", name: "Chris", role: "admin", identities: ["web:chris", linkedSignIn] }]);
 const registry = new AgentRegistry(join(agentboxHome(), "agents"));
 const ada = registry.create({ name: "Ada" });
 // A second sandbox, attached and not running, with its own agent (INV-2420): the new-agent panel opened beside that agent
@@ -367,5 +368,5 @@ personalRosterFile = readFileSync(principalsPath(), "utf8");
 const attach = existsSync(join(root, "src/web/next-attach-ui.ts")); // a file can be given in the conversation (INV-2492)
 const ask = existsSync(join(root, "src/web/next-ask-ui.ts")); // one card for secrets and settings (INV-2496)
 const keptLimit = existsSync(join(root, "src/host/kept-limit.ts")); // the kept files' limit (INV-2769)
-process.stdout.write(JSON.stringify({ base, agent: ada.id, model: modelUrl, folder, lab, attach, ask, keptLimit, hostWork, events, closing, nudged, budgetPrompt, stopPrompt, resumePrompt }) + "\n");
+process.stdout.write(JSON.stringify({ base, agent: ada.id, model: modelUrl, folder, lab, attach, ask, keptLimit, hostWork, events, closing, nudged, linkedSignIn, budgetPrompt, stopPrompt, resumePrompt }) + "\n");
 process.on("SIGTERM", () => { stop(); model.close(); process.exit(); });

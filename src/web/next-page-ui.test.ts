@@ -1788,14 +1788,16 @@ test("a draft, a proposal to close, and a nudge are decided on their own inbox r
   const posted: unknown[] = [];
   // Work that waits on the person is answered on its row, with the buttons its card has (INV-2189): drawn by the same two functions.
   const waiting = [{ id: "t5", status: "blocked", ask: { kind: "do" } }, { id: "t6", status: "review", reading: { phase: "review" } }];
+  const t = (key: string) => key;
   const inboxRow = pageFunction("inboxRow", {
-    el, t: (key: string) => key, owedText: () => "", initial: () => "A", isTask: () => true, openPanel: () => {}, openChat: () => {}, failed: () => {}, settle: () => {}, inboxPlace: () => null,
+    el, t, owedText: pageFunction("owedText", { t, next: { rows: [] } }), initial: () => "A", isTask: () => true, openPanel: () => {}, openChat: () => {}, failed: () => {}, settle: () => {}, inboxPlace: () => null,
     postJson: (path: string, body: unknown) => { posted.push([path, body]); return Promise.resolve({}); },
     next: { rows: waiting }, nextNeedOf: nextLogic.nextNeedOf,
     laterButton: () => el("button", "act", "Remind me later"), refreshSoon: () => {},
     needActs: (box: Fake, row: { id: string }) => box.appendChild(el("button", "act", "needActs " + row.id)), resultActs: (box: Fake, row: { id: string }) => box.appendChild(el("button", "act", "resultActs " + row.id)),
   });
-  const buttons = (kind: string, ref = "r1") => (inboxRow({ kind, ref, title: "x" }) as Fake).kids.slice(1).flatMap(kid => kid.kids).flatMap(kid => (kid.kids.length ? kid.kids : [kid]));
+  const actions = (row: Fake) => row.kids.slice(1).flatMap(kid => kid.kids).flatMap(kid => (kid.kids.length ? kid.kids : [kid]));
+  const buttons = (kind: string, ref = "r1") => actions(inboxRow({ kind, ref, title: "x" }) as Fake);
   buttons("outbox")[0]!.press!(); buttons("close-proposal")[0]!.press!();
   await Promise.resolve();
   assert.deepEqual(JSON.parse(JSON.stringify(posted)), [["/api/outbox/decide", { id: "r1", decision: "approve" }], ["/api/tasks/oppose-close", { id: "r1" }]]);
@@ -1807,6 +1809,9 @@ test("a draft, a proposal to close, and a nudge are decided on their own inbox r
     nudge[0]!.press!();
     assert.deepEqual(JSON.parse(JSON.stringify(posted.at(-1))), ["/api/tasks/update", { id, status: "done" }]);
   }
+  const readOnly = inboxRow({ kind: "nudged", ref: "t5", title: "x", requesterSignInRequired: true }) as Fake;
+  assert.deepEqual(actions(readOnly), [], "a linked sign-in gets no reminder or request actions");
+  assert.ok(readOnly.kids[0]!.kids.some(kid => kid.kids.some(line => line.text === "ui.next.inbox.requesterSignIn")));
   // A row that is not about a piece of work goes where it is dealt with, from its button and from the row itself.
   const opened: string[] = [], routines: { open?: string; runs?: unknown } = {};
   const placed = pageFunction("inboxRow", {
@@ -3313,7 +3318,7 @@ test("the work panel's foot says what a person can decide, as buttons that say w
   const tk = (key: string, values?: Record<string, unknown>) => key + (values ? `(${Object.values(values).join("|")})` : "");
   const roles = { canOperateInstallation: () => admin, canDriveAgents: () => true, settings: { me: { role: "driver", identity: "web:me" } } };
   const stopBlock = pageFunction("stopBlock", {
-    el: fakeEl, t: tk, agentName: () => "Mia", encodeURIComponent, Date, ...roles,
+    el: fakeEl, t: tk, agentName: () => "Mia", encodeURIComponent, Date, ...roles, next: { unread: [{ ref: "t7", requesterSignInRequired: true }] },
     updateTask: (id: string, change: Record<string, unknown>) => changes.push({ id, ...change }), nextLaterTimes: nextLogic.nextLaterTimes, nextNeedOf: nextLogic.nextNeedOf,
     // Stop is in the "…" menu (INV-2741): what the menu says is next-stop-work-ui.test.ts's; here, only whether it is there.
     mayStopWork: pageFunction("mayStopWork", roles), stopWorkMenu: () => fakeEl("span", "split-act", "…"),
@@ -3329,6 +3334,9 @@ test("the work panel's foot says what a person can decide, as buttons that say w
   const review = stopBlock({ id: "t2", status: "review", assigneeId: "mia" }).kids.find(kid => kid.cls === "acts")!;
   assert.ok(!review.kids.some(kid => kid.text === "ui.next.act.markDone"), "a delivered result is confirmed on its own card");
   assert.deepEqual(stopBlock({ id: "t3", status: "done", assigneeId: "mia" }).kids.map(kid => kid.cls), ["foot-links"], "finished work has only its links");
+  const readOnly = stopBlock({ id: "t7", status: "open", assigneeId: "mia" });
+  assert.deepEqual(readOnly.kids.map(kid => kid.cls), ["why", "foot-links"], "the panel keeps the record links, not the reminder actions");
+  assert.equal(readOnly.kids[0]!.text, "ui.next.inbox.requesterSignIn");
   // INV-2679: only an admin can stop a record the host opened for itself; the server refuses anyone else.
   const hostWork = { id: "t5", status: "blocked", assigneeId: "mia", requester: "host", ask: { kind: "do" } };
   const actsOf = (node: Fake) => node.kids.find(kid => kid.cls === "acts")!.kids.map(kid => kid.text);

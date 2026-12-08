@@ -224,6 +224,11 @@ function stopBlock(task) {
   record.href = "/?ui=classic&once=1&agent=" + encodeURIComponent(task.assigneeId || "") + "&task=" + encodeURIComponent(task.id);
   links.appendChild(record);
   if (task.status === "done" || task.status === "dropped") { foot.appendChild(links); return foot; }
+  if (next.unread.some(function (item) { return item.ref === task.id && item.requesterSignInRequired; })) {
+    foot.appendChild(el("div", "why", t("ui.next.inbox.requesterSignIn")));
+    foot.appendChild(links);
+    return foot;
+  }
   if (task.status !== "review") { // a delivered result is confirmed on its own card
     var done = el("button", "act", t("ui.next.act.markDone"));
     done.addEventListener("click", function () { updateTask(task.id, { status: "done" }, t("ui.next.done.markedDone")); });
