@@ -28,6 +28,7 @@
 import type { Locale } from "../i18n/locale.ts";
 import { tr } from "../i18n/messages.ts";
 import type { Urgency } from "./event-urgency.ts";
+import { CHECK_UNTRIED } from "./routine-check.ts";
 import { IDLE_OWNER } from "./routine-idle.ts";
 import type { RunRecord } from "./routine-runs.ts";
 import { nextFire, type Schedule } from "./schedule-time.ts";
@@ -196,6 +197,13 @@ export function wayOut(stall: Pick<StallFacts, "code" | "reason" | "card" | "by"
   if (stall.code === HOST_DOWN) return "The host was not running. Nothing to do: it runs at its next window.";
   return sentence(stall.reason);
 }
+
+/**
+ * Whether what ends the stall is done in Automations, on the routine itself: turning it on, trying its check. The causes whose
+ * way out names it (INV-2871). Its agent's chat is where a person already is, and ends none of them.
+ */
+export const endsInAutomations = (stall: Pick<StallFacts, "code" | "held">): boolean =>
+  stall.held === true || stall.code === IDLE_OWNER || stall.code === ROUTINE_OFF || stall.code === CHECK_UNTRIED;
 
 /** The stall as a list words it — the exception list's line and the item under "Needs you" — so both say one thing. */
 export function stallWords(stall: StallFacts, who: string): { title: string; detail: string } {

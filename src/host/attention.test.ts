@@ -260,6 +260,28 @@ test("one box's paused routine hides its own stall and not another box's of the 
   assert.deepEqual(listed("daily-report@box-b"), ["routine-paused daily-report@box-b", "exception x-a"], "B paused: A's stall is still said");
 });
 
+test("a stalled routine whose way out is in Automations goes there, to the routine; one whose way out is elsewhere names no place (INV-2871)", () => {
+  // Pressed with no place, it opened its agent's chat, which is where a person who pressed it in that chat already was: nothing happened.
+  const stall = (code: string, extra: Record<string, unknown> = {}) => ({ name: "Watch", code, count: 2, since: "2026-12-03T04:00:00.000Z", reason: "why", ...extra });
+  const { mine } = attentionFor({
+    principalId: "", identities: [], all: true, tasks: [], questions: [], nameOf: id => id,
+    routinesStalled: [
+      { id: "x1", subject: "watch", agent: "ada", skip: stall("check_untried") },
+      { id: "x2", subject: "report@box-b", agent: "ada", skip: stall("routine_off") },
+      { id: "x3", subject: "digest", agent: "ada", skip: stall("idle_owner") },
+      { id: "x4", subject: "backup", agent: "ada", skip: stall("anything", { held: true }) },
+      { id: "x5", subject: "queue", agent: "ada", skip: stall("member_paused", { by: "Chris" }) },
+      { id: "x6", subject: "sync", agent: "ada", skip: stall("overlap_in_flight") },
+      { id: "x7", subject: "notes", agent: "ada", skip: stall("mode_off") },
+    ],
+  });
+  const placeOf = (ref: string) => mine.find(item => item.ref === ref)?.place;
+  assert.deepEqual(["x1", "x2", "x3", "x4"].map(placeOf), [
+    { view: "auto", routine: "watch" }, { view: "auto", routine: "report", boxId: "box-b" }, { view: "auto", routine: "digest" }, { view: "auto", routine: "backup" },
+  ], "the check not tried, the routine off, nobody writing, one the host paused: the routine in Automations, in its own box");
+  assert.deepEqual(["x5", "x6", "x7"].map(placeOf), [undefined, undefined, undefined], "an agent to resume, a run to stop, a file to edit: no place of Automations's");
+});
+
 test("a routine the host paused says what ends it by its cause, and its skipped window is not a second item (INV-2646)", () => {
   const held = (code: string, reason: string) => ({ slug: `r-${code}`, name: code, at: "2026-12-03T04:00:00.000Z", by: "host", code, reason, agentId: "ada" });
   const { mine } = attentionFor({

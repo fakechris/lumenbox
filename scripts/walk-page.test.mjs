@@ -7,7 +7,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import vm from "node:vm";
-import { settle } from "./lib/walk-page.mjs";
+import { invariants, settle } from "./lib/walk-page.mjs";
 
 /** A page and a server on one clock that moves only when the walk waits. `at` says what holds from which millisecond on. */
 function timeline(at) {
@@ -58,4 +58,19 @@ test("INV-2765: each half of the wait is needed — the server's word alone, or 
 test("INV-2765: a page that never catches up is a wait that runs out, not one that hangs", async () => {
   const stuck = timeline([[0, { working: true }]]);
   assert.equal(await settle(stuck.page, stuck.quiet, 50, 10), false);
+});
+
+test("INV-2871: the pill is never fewer than what \"Needs you\" lists for the conversation, and is there at all when only a consent waits", () => {
+  // What a quiet conversation with nothing waiting reads as, to which each case adds what it holds.
+  const calm = { visible: "", bubbles: [], produced: [], needsText: "", needPill: "", pillCount: 0, listedHere: 0, dock: null, view: null, dockBar: null, composer: null, height: 900 };
+  const run = seen => invariants({ ...calm, ...seen }, { said: [], lang: "en" });
+  assert.deepEqual(run({}), []);
+  assert.deepEqual(run({ listedHere: 2, pillCount: 2, needPill: "Ada 2 need you" }), []);
+  assert.deepEqual(run({ listedHere: 1, pillCount: 2, needPill: "Ada 2 need you" }), [], "work that waits and the list does not hold is the pill's to count");
+  const fewer = run({ listedHere: 2, pillCount: 1, needPill: "Ada 1 needs you" });
+  assert.equal(fewer.length, 1, JSON.stringify(fewer));
+  assert.match(fewer[0], /the pill says 1 .*"Needs you" lists 2 for this conversation/);
+  const missing = run({ listedHere: 1, pillCount: 0 });
+  assert.equal(missing.length, 1, JSON.stringify(missing));
+  assert.match(missing[0], /the pill says 0 .*"Needs you" lists 1 for this conversation/);
 });

@@ -21,6 +21,12 @@ export interface RoutinePlace { slug: string; boxId?: string }
 /** The key of a routine in the scheduler's state: the one rule for it. */
 export const routineKey = (slug: string, box: string | undefined): string => (box === undefined ? slug : `${slug}@${box}`);
 
+/** The routine a key's text names (INV-2871): a slug never holds an `@`, so what follows the first one is its box. For a key the ledger has not met. */
+export const routineOfKey = (key: string): RoutinePlace => {
+  const at = key.indexOf("@");
+  return at < 0 ? { slug: key } : { slug: key.slice(0, at), boxId: key.slice(at + 1) };
+};
+
 /** The key of a routine in a box, given the installation's own box: no box, or the own box, is the bare slug. */
 export const routineKeyIn = (slug: string, box: string | undefined, home: string | undefined): string =>
   routineKey(slug, box === undefined || home === undefined || box === home ? undefined : box);

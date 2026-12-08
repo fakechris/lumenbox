@@ -205,8 +205,12 @@ function inboxPlace(item) {
   if (card) return { go: function () { openPanel(card); }, label: t("ui.next.inbox.go", { place: card }) };
   // A record nobody asked for that holds a conversation (INV-2676) goes to its own panel, where it is stopped.
   if (item.holds) return { go: function () { openPanel(item.ref); }, label: t("ui.next.inbox.go", { place: item.ref }) };
-  if (item.stall && next.agents[item.agentId]) return { go: function () { openChat(item.agentId); }, label: t("ui.next.inbox.go", { place: agentName(item.agentId) }) };
-  return placeOf(item);
+  // The place the item names comes before its agent's chat (INV-2871): a routine whose check was never tried is dealt with in
+  // Automations, and a press that opened the chat a person is already in showed them nothing.
+  var named = placeOf(item);
+  if (named) return named;
+  if (item.stall && next.agents[item.agentId] && !(next.view === "chat" && chat.agentId === item.agentId)) return { go: function () { openChat(item.agentId); }, label: t("ui.next.inbox.go", { place: agentName(item.agentId) }) };
+  return null;
 }
 
 function settle(node, text) { node.replaceChildren(el("span", "body", text)); node.style.opacity = "0.6"; refreshSoon(); }
