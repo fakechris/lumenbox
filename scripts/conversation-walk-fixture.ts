@@ -116,8 +116,10 @@ const textOf = (content: unknown): string => typeof content === "string" ? conte
 /** How many agent requests each person-side message started; auxiliary asks without the agent tool list are not turns. */
 const turns = new Map<string, number>();
 const goalWrites = new Map<string, number>();
+const resumeDraftWrites = new Map<string, number>();
 const budgetPrompt = lang === "zh" ? "请生成五份草稿" : "Write five drafts";
 const stopPrompt = lang === "zh" ? "请持续写草稿，等我叫停" : "Keep writing drafts until I stop you";
+const resumePrompt = lang === "zh" ? "请在五份草稿上完成交付" : "Finish a delivery from five drafts";
 /** The board as the server has it now: the tasks the person's messages became, with their titles. */
 async function board(): Promise<{ id: string; title: string }[]> {
   const got = await (await fetch(`${base}/api/tasks`, { headers: { authorization: "Bearer walk", "x-agentbox-user": "web:chris" } })).json();
@@ -134,6 +136,22 @@ async function answer(body: { messages: { role: string; content: unknown }[]; to
     break;
   }
   const said = i >= 0 ? textOf(msgs[i]!.content) : "";
+  if (said.includes(resumePrompt) && Array.isArray(body.tools)) {
+    const seq = Number(/continuation (\d+) of at most/.exec(said)?.[1] ?? 0);
+    if (seq === 0) {
+      return [{ type: "tool_use", name: "write_file", id: `resume-draft-${rounds}`, input: { path: `/home/box/work/resume-${rounds}.txt`, content: "original draft" }, wait: 20 }];
+    }
+    if (seq <= 3) return [{ type: "tool_use", name: "SetTodos", id: `resume-todo-${seq}-${rounds}`,
+      input: { todos: [{ text: `Delivery not yet complete (${seq}:${rounds})`, status: "pending" }] }, wait: 20 }];
+    if (rounds === 0) return [{ type: "tool_use", id: "resume-read-draft", name: "read_file", input: { path: "/home/box/work/resume-4.txt" } }];
+    if (rounds === 1) {
+      if (!JSON.stringify(msgs.at(-1)?.content).includes("original draft")) return [{ type: "text", text: "Saved draft missing; delivery could not be completed." }];
+      return [{ type: "tool_use", id: "resume-write-delivery", name: "write_file",
+        input: { path: "/home/box/work/resume-delivery.txt", content: "Final delivery from the original draft" } }];
+    }
+    if (rounds === 2) return [{ type: "tool_use", id: "resume-clear-todos", name: "SetTodos", input: { todos: [] } }];
+    return [{ type: "text", text: lang === "zh" ? "已用保存的草稿完成交付。" : "Delivery complete using the saved drafts." }];
+  }
   const limitCase = [budgetPrompt, stopPrompt].find(phrase => said.includes(phrase) || (said.startsWith("[last round]") && textOf(msgs[i - 1]?.content).includes(phrase)));
   if (limitCase !== undefined) {
     if (said.startsWith("[last round]")) return [{ type: "text", text: lang === "zh" ? "第一批草稿已保存，工作还没完成。" : "The first drafts are saved; the work is incomplete." }];
@@ -210,6 +228,16 @@ const model = createServer((req, res) => {
       writeFileSync(configFile, JSON.stringify({ ...config, turnBudget: { calls: 5 }, longWork: { continuations: 1 } }));
       res.writeHead(200); res.end(); return;
     }
+    if (req.url === "/walk/resume-budget" && req.method === "POST") {
+      const config = JSON.parse(readFileSync(configFile, "utf8"));
+      writeFileSync(configFile, JSON.stringify({ ...config, longWork: { continuations: 8 } }));
+      res.writeHead(200); res.end(); return;
+    }
+    if (req.url === "/walk/resume-writes") {
+      const delivery = Buffer.from(files.get("/home/box/work/resume-delivery.txt") ?? "", "base64").toString("utf8");
+      res.writeHead(200, { "content-type": "application/json" }); res.end(JSON.stringify({ drafts: [...resumeDraftWrites.values()], delivery }));
+      return;
+    }
     if (req.url === "/walk/add-other") {
       try {
         const path = principalsPath(), file = JSON.parse(readFileSync(path, "utf8")) as { installation?: Record<string, unknown> };
@@ -276,7 +304,11 @@ const files = new Map<string, string>();
 const kept: Record<string, unknown> = {
   jobs: async () => ({ jobs: [] }), // nothing runs in the background here: what pausing an agent asks before it stops any (INV-2646)
   uploadFile: async (path: string, base64: string) => { files.set(path, base64); return { path, size: base64.length }; },
-  writeFile: async (path: string, content: string) => { files.set(path, Buffer.from(content).toString("base64")); return { path, size: Buffer.byteLength(content) }; },
+  writeFile: async (path: string, content: string) => {
+    files.set(path, Buffer.from(content).toString("base64"));
+    if (/\/resume-\d+\.txt$/.test(path)) resumeDraftWrites.set(path, (resumeDraftWrites.get(path) ?? 0) + 1);
+    return { path, size: Buffer.byteLength(content) };
+  },
   // In parts, as the page's files go (boxd upload-part.ts): appended in order, named on the last.
   uploadPart: async (part: { path: string; id: string; offset: number; base64?: string; done?: boolean; abort?: boolean }) => {
     const key = `${part.path}.${part.id}.part`, had = Buffer.from(files.get(key) ?? "", "base64");
@@ -298,6 +330,7 @@ const kept: Record<string, unknown> = {
   },
   readFile: async (path: string) => {
     if (path === "/work/annual.txt") await new Promise(resolve => setTimeout(resolve, 4000));
+    if (/\/resume-(?:\d+|delivery)\.txt$/.test(path) && !files.has(path)) throw new Error("file does not exist");
     if (path.endsWith("/SKILL.md") && !files.has(path)) throw new Error("file not found");
     const content = Buffer.from(files.get(path) ?? "", "base64").toString("utf8");
     return { path, content, total_lines: content.split("\n").length, truncated: false };
@@ -329,5 +362,5 @@ personalRosterFile = readFileSync(principalsPath(), "utf8");
 const attach = existsSync(join(root, "src/web/next-attach-ui.ts")); // a file can be given in the conversation (INV-2492)
 const ask = existsSync(join(root, "src/web/next-ask-ui.ts")); // one card for secrets and settings (INV-2496)
 const keptLimit = existsSync(join(root, "src/host/kept-limit.ts")); // the kept files' limit (INV-2769)
-process.stdout.write(JSON.stringify({ base, agent: ada.id, model: modelUrl, folder, lab, attach, ask, keptLimit, hostWork, events, closing, budgetPrompt, stopPrompt }) + "\n");
+process.stdout.write(JSON.stringify({ base, agent: ada.id, model: modelUrl, folder, lab, attach, ask, keptLimit, hostWork, events, closing, budgetPrompt, stopPrompt, resumePrompt }) + "\n");
 process.on("SIGTERM", () => { stop(); model.close(); process.exit(); });

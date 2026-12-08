@@ -1,3 +1,3 @@
 section: Fixed
 inv: INV-2857
-When a goal reaches its turn limit, its conversation says whether the work is waiting, will retry, or has paused and needs you. A goal's own continuation no longer spends the allowance for waking teammates.
+When long-running work pauses, see why in the conversation and, if it can still run, choose Resume task under Work to continue from saved progress. A goal's own continuation no longer spends the allowance for waking teammates.

@@ -390,7 +390,7 @@ export interface GoalCommandDeps {
   contextMode: () => ContextMode;
   /** What else holds the conversation right now; non-empty refuses creation. */
   blockers: () => string[];
-  onResume?: () => void;
+  isStopped?: () => boolean;
   workId?: () => string;
   now?: () => Date;
 }
@@ -443,6 +443,7 @@ export function goalCommand(deps: GoalCommandDeps, input: GoalCommandInput): Goa
   if (command.kind === "resume") {
     if (current === undefined) return { text: "当前会话没有目标可继续。" };
     if (current.assigneeId !== input.agentId || current.requester !== input.requester) return { text: "只有原任务的请求人可以继续这个目标。" };
+    if (deps.isStopped?.() || current.mandate?.withdrawn || current.workRoot?.cancellation) return { text: "此目标已被停止或撤权，不能继续。" };
     if (current.pursuit!.status !== "paused") return { text: `目标 ${current.id} 正在推进（${current.pursuit!.status}），无需 resume。` };
     const pursuit = current.pursuit!;
     if (pursuit.spent.continuations >= pursuit.limits.continuations || pursuit.spent.activeMs >= pursuit.limits.activeMs) {
@@ -459,7 +460,6 @@ export function goalCommand(deps: GoalCommandDeps, input: GoalCommandInput): Goa
       p => ({ ...p, status: "active", pausedReason: undefined, pausedBy: undefined, spent: { ...p.spent, errorStreak: 0, ...(heard ? { rejections: 0 } : {}) } }),
       `resumed by the person (/goal resume) after ${pursuit.pausedReason ?? "pause"}`, input.requester, now
     );
-    deps.onResume?.();
     return { text: `已请求目标 ${current.id} 继续推进。系统会检查权限和限额，从已保存的进度接着做。` };
   }
   if (command.kind === "clear") {
@@ -666,9 +666,10 @@ export function stopNotice(task: Pick<Task, "id" | "pursuit">, reason: PausedRea
       deadline: "the active time limit was reached", budget: "the task budget was reached", spend_limit: "the model spend limit was reached",
       needs_person: "it needs your decision", error: "several attempts failed", repeating: "recent continuations repeated a step that did not work",
     };
-    const next = reason === "continuations" || reason === "deadline"
-      ? "Review what is saved under Work to decide how to handle the rest."
-      : "When ready, reply here with what you want it to continue.";
+    const next = reason === "continuations" || reason === "deadline" || reason === "budget" || reason === "person"
+      ? "This task cannot continue. Review the saved progress under Work."
+      : reason === "needs_person" ? "Answer the pending request in this conversation."
+      : "When ready, open this task under Work and select Resume task.";
     return `Task ${task.id} is paused: ${why[reason]}${detail ? ` (${detail})` : ""}. Progress is saved. It will not retry on its own. ${next}`;
   }
   const why: Record<PausedReason, string> = {
@@ -683,8 +684,11 @@ export function stopNotice(task: Pick<Task, "id" | "pursuit">, reason: PausedRea
     error: "连续几次续跑都失败了",
     repeating: "连续两轮都在重复账本里已经试过的假设，没有新路径",
   };
-  const next = reason === "continuations" || reason === "deadline" ? "可在「工作」里查看已保存的进度，再决定如何安排剩余工作。"
-    : pursuit.completion === "answer" ? "解除限制后，在原会话回复要继续的部分。"
+  const next = pursuit.completion === "answer"
+    ? reason === "continuations" || reason === "deadline" || reason === "budget" || reason === "person" ? "此任务不能继续，请在「工作」里查看已保存的进度。"
+      : reason === "needs_person" ? "请在原会话回答待处理的问题。"
+      : "准备好后，在「工作」里打开该任务并选择「继续任务」。"
+    : reason === "continuations" || reason === "deadline" ? "可在「工作」里查看已保存的进度，再决定如何安排剩余工作。"
     : reason === "budget" ? "如需继续，先用 /goal budget <额度> 调整预算，再用 /goal resume。"
     : reason === "spend_limit" ? "解除限制后，在发起目标的私聊里发送 /goal resume。"
     : "如需从这里继续，在发起目标的私聊里发送 /goal resume。";

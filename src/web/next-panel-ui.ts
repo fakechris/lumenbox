@@ -33,6 +33,23 @@ function modelAuthBlock(task) {
   return box;
 }
 
+function resumeGoalBlock(task) {
+  var reason = goalPauseOf(task), me = (settings.me && settings.me.identity) || "web";
+  if (!reason || task.pursuit?.completion !== "answer" || (task.requester !== me && task.requester !== settings.me?.principalId) || !canDriveAgents() ||
+      task.mandate?.withdrawn || task.workRoot?.cancellation || ["person", "continuations", "deadline", "budget"].includes(reason)) return null;
+  var box = el("div", "needbox"), button = el("button", "act-primary", t("ui.next.act.resumeTask"));
+  var status = el("div", "why", t("ui.next.panel.resumeTask"));
+  status.setAttribute("aria-live", "polite");
+  button.addEventListener("click", function () {
+    button.disabled = true;
+    postJson("/api/tasks/resume-answer", { taskId: task.id }).then(function () {
+      closePanel(); showConversation(task.assigneeId, task.conversation || "main"); refreshSoon();
+    }, function (error) { status.textContent = error.message; button.disabled = false; });
+  });
+  box.appendChild(status); box.appendChild(button);
+  return box;
+}
+
 /** What the person is asked on this work, with the buttons that answer it. */
 function needBlock(task) {
   var stage = task.stage || "", box = el("div", "needbox"), acts = el("div", "acts"), last = (task.history || [])[task.history.length - 1] || {};
@@ -266,7 +283,7 @@ function renderPanel() {
     if (task.description.length > 600) { var fold = el("details", "fold"); fold.appendChild(el("summary", "", t("ui.next.panel.askedFold"))); fold.appendChild(asked); inner.appendChild(fold); }
     else inner.appendChild(asked);
   }
-  [modelAuthBlock(task), needBlock(task), resultBlock(task), progressBlock(task), forksBlock(task), processBlock(task),
+  [modelAuthBlock(task), resumeGoalBlock(task), needBlock(task), resultBlock(task), progressBlock(task), forksBlock(task), processBlock(task),
     dependsBlock(task), stopBlock(task)].forEach(function (block) { if (block) inner.appendChild(block); });
 }
 

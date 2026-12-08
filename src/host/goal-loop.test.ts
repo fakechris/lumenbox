@@ -23,7 +23,7 @@ function harness(over: Partial<GoalLoopDeps> = {}) {
   const tasks = new TaskStore(join(dir, "tasks.jsonl"));
   let nowMs = Date.parse("2026-09-27T09:00:00Z");
   const timers: { fn: () => void; at: number; ms: number; cancelled: boolean }[] = [];
-  const wakes: { agentId: string; text: string; goal?: GoalMarker }[] = [];
+  const wakes: { agentId: string; text: string; goal?: GoalMarker; principalId?: string }[] = [];
   const told: string[] = [];
   const busy: string[] = [];
   let active = false;
@@ -34,7 +34,7 @@ function harness(over: Partial<GoalLoopDeps> = {}) {
     bus: {
       isActive: () => active,
       queuedCount: () => queued,
-      sendFromUser: (agentId, text, options) => { wakes.push({ agentId, text, ...(options.goal !== undefined ? { goal: options.goal } : {}) }); return 1; },
+      sendFromUser: (agentId, text, options) => { wakes.push({ agentId, text, goal: options.goal, principalId: options.principalId }); return 1; },
       wake: async () => {},
     },
     busy: () => busy,
@@ -89,6 +89,47 @@ test("a Goal notice masks a held value in the transcript, live event and externa
 const CONV = "feishu-private";
 /** A continuation wake as the bus hands it to the turn. */
 const inbound = (goal: GoalMarker) => ({ id: `g${goal.seq}`, fromId: "user", fromName: "user", text: "", priority: false, receivedAt: "", synthetic: true as const, goal });
+
+test("only the original authorized requester can resume the same saved answer Goal, within its existing limits", () => {
+  let stopped = false, authorized = true;
+  const h = harness({ isStopped: () => stopped, revalidate: () => authorized });
+  try {
+    const pursuit = newPursuit({ objective: "saved work", workId: "original-work", completion: "answer", limits: { continuations: 5, activeMs: 1000 } });
+    const task = h.tasks.create({ title: "saved work", requester: "principal-user", assigneeId: "nova", conversation: CONV, pursuit: {
+      ...pursuit, status: "paused", pausedReason: "error", spent: { ...pursuit.spent, continuations: 2, cost: 13 },
+    } })!;
+    h.tasks.setPursuit(h.task.id, p => ({ ...p, status: "paused", pausedReason: "person" }), "unrelated task paused");
+    const resume = () => h.loop.resumeAnswerGoal(task.id, task.requester);
+    assert.equal(h.loop.resumeAnswerGoal(task.id, "somebody-else"), "not-for-you");
+    stopped = true;
+    assert.equal(resume(), "stopped");
+    stopped = false;
+    authorized = false;
+    assert.equal(resume(), "not-authorized");
+    authorized = true;
+    h.tasks.setPursuit(task.id, p => ({ ...p, limits: { ...p.limits, continuations: 2 } }), "continuation limit");
+    assert.equal(resume(), "continuations");
+    h.tasks.setPursuit(task.id, p => ({ ...p, limits: { ...p.limits, continuations: 5 }, spent: { ...p.spent, activeMs: 1000 } }), "time limit");
+    assert.equal(resume(), "deadline");
+    h.tasks.setPursuit(task.id, p => ({ ...p, limits: { ...p.limits, budget: 13 }, spent: { ...p.spent, activeMs: 25 } }), "goal budget");
+    assert.equal(resume(), "budget");
+    assert.equal(h.fire(), 0, "none of the refusals arranges a wake");
+    h.tasks.setPursuit(task.id, p => ({ ...p, limits: { ...p.limits, budget: 20 } }), "budget restored");
+    assert.equal(resume(), undefined);
+    h.fire();
+    assert.equal(h.wakes.length, 1);
+    assert.equal(h.wakes[0]!.principalId, task.requester, "the wake runs under the original requester");
+    const marker = h.wakes[0]!.goal!;
+    assert.equal(marker.taskId, task.id);
+    assert.equal(marker.workId, "original-work");
+    assert.equal(h.tasks.get(task.id)?.pursuit?.spent.cost, 13);
+    assert.equal(h.tasks.get(task.id)?.pursuit?.spent.continuations, 3);
+    h.tasks.setPursuit(task.id, p => ({ ...p, status: "paused", pausedReason: "error" }), "paused again");
+    h.tasks.withdraw(task.id, task.requester, "authorization withdrawn");
+    assert.equal(resume(), "stopped");
+    assert.equal(h.fire(), 0, "withdrawn work cannot queue another wake");
+  } finally { h.cleanup(); }
+});
 
 test("an idle conversation with an active goal gets one continuation after the delay, and only one", () => {
   const h = harness();

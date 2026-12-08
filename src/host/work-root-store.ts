@@ -212,7 +212,7 @@ export class TaskWorkRoots implements RootPersistence {
     if (explicit?.principal && explicit.principal !== (message.principalId ?? "web"))
       throw new Error("The work belongs to another principal; admit a separate request");
     const previous = focus.get(agentId, conversation);
-    const continuing =
+    let continuing =
       explicit && focus.valid(explicit, agentId)
         ? explicit
         : !selected &&
@@ -225,6 +225,14 @@ export class TaskWorkRoots implements RootPersistence {
           : undefined;
     if (message.workRelation === "continue" && !continuing)
       throw new Error("There is no live work to continue; select new work explicitly");
+    let task = tasks.find(row => row.id === continuing?.taskId) ?? selected;
+    if (task?.pursuit?.completion === "answer" && task.pursuit.status === "paused" && task.pursuit.pausedReason !== "needs_person") {
+      if (selected || message.work || message.workRelation === "continue" || /^(?:继续|continue)[.!。！]?$/iu.test(message.text.trim()))
+        throw new Error("此任务已暂停。请在「工作」中查看原因及是否可以继续。 / This task is paused. Open it in Work to see why and whether it can resume.");
+      // An unrelated request must not inherit the paused pursuit or spend its allowance.
+      continuing = undefined;
+      task = undefined;
+    }
     const rootId = continuing?.id ?? selected?.workRoot?.state.id ?? selected?.pursuit?.workId ?? message.id;
     if (focus.cancelled(rootId) || selected?.mandate?.withdrawn) throw new Error("This work was cancelled; begin a new request explicitly");
     const state: CurrentWork = continuing
@@ -250,7 +258,6 @@ export class TaskWorkRoots implements RootPersistence {
         };
     if (state.owner !== agentId || state.conversation !== conversation)
       throw new Error("A human request cannot assume another work owner's authority");
-    let task = tasks.find(row => row.id === continuing?.taskId) ?? selected;
     const request: RootRequest = {
       id: message.id,
       hash,

@@ -24,7 +24,8 @@ import { progressScope } from "./task-progress.ts";
  */
 import { accountedGoalCost, ModelRetries } from "./model-retries.ts";
 import { MAIN_CONVERSATION } from "../agents/registry.ts";
-import type { InboundMessage } from "../agents/bus.ts";
+import type { AgentBus, InboundMessage } from "../agents/bus.ts";
+import type { SendFromUserOptions } from "../agents/admission-options.ts";
 import type { Task, TaskStore } from "./tasks.ts";
 import { appendExperiment, continuationNotice, type Experiment, experimentPrompt, finishOnlyNotice, GOAL_BOOKKEEPING_TOOLS, parseExperiment, type GoalMarker, type PausedReason, type Pursuit, stopNotice } from "./goal-mode.ts";
 import { stateHashOf } from "./progress.ts";
@@ -107,11 +108,8 @@ export interface GoalLoopDeps {
   modelRecoveryRoot?: string;
   /** Which agent pursues a task: its assignee. Absent means the loop cannot wake anyone. */
   agentName: (agentId: string) => string | undefined;
-  bus: {
-    isActive(agentId: string, conversation: string): boolean;
-    queuedCount(agentId: string, conversation: string): number;
-    sendFromUser(agentId: string, text: string, options: { conversation: string; steerable: false; lane: "background"; synthetic: true; goal: GoalMarker }): number | undefined;
-    wake(agentId: string): Promise<void>;
+  bus: Pick<AgentBus, "isActive" | "queuedCount" | "wake"> & {
+    sendFromUser(agentId: string, text: string, options: SendFromUserOptions): number | undefined;
   };
   /**
    * Anything else that holds the conversation: an open turn in the ledger, a question, an approval a turn here is parked on.
@@ -260,6 +258,20 @@ export class GoalLoop {
     return tasks.length;
   }
 
+  /** A person's request to resume paused conversation work, without starting a new work or clearing Stop. */
+  resumeAnswerGoal(id: string, requester: string): "not-for-you" | "not-resumable" | "stopped" | "not-authorized" | "continuations" | "deadline" | "budget" | undefined {
+    const task = this.deps.tasks.get(id), pursuit = task?.pursuit;
+    if (task?.requester !== requester) return "not-for-you";
+    if (!task.assigneeId || pursuit?.completion !== "answer") return "not-resumable";
+    if (task.workRoot?.cancellation || task.mandate?.withdrawn || pursuit.pausedReason === "person" || this.deps.isStopped?.(task.assigneeId)) return "stopped";
+    if (pursuit.status !== "paused" || pursuit.pausedReason === "needs_person") return "not-resumable";
+    const limit = this.limitReached(pursuit);
+    if (limit !== undefined) return limit;
+    if (this.deps.revalidate?.(task) === false) return "not-authorized";
+    this.deps.tasks.setPursuit(id, p => ({ ...p, status: "active", pausedReason: undefined, spent: { ...p.spent, errorStreak: 0 } }), "resumed by the original requester", requester);
+    return undefined;
+  }
+
   // ── Scheduling ───────────────────────────────────────────────────────────────────────
 
   private cancelPending(taskId: string): void {
@@ -325,7 +337,7 @@ export class GoalLoop {
     this.pending.set(task.id, { seq, personSeq, cancel: timer.cancel });
   }
 
-  private limitReached(pursuit: Pursuit): PausedReason | undefined {
+  private limitReached(pursuit: Pursuit): "continuations" | "deadline" | "budget" | undefined {
     if (pursuit.spent.continuations >= pursuit.limits.continuations) return "continuations";
     if (pursuit.spent.activeMs >= pursuit.limits.activeMs) return "deadline";
     let held = 0, known = 0;
@@ -395,7 +407,11 @@ export class GoalLoop {
     const nth = pursuit.spent.continuations + 1;
     const text = limit === undefined ? continuationNotice(task, nth, this.deps.progress?.(task) ?? []) : finishOnlyNotice(task, limit);
     try {
-      this.deps.bus.sendFromUser(key.agentId, text, { conversation: key.conversation, synthetic: true, steerable: false, lane: "background", goal: marker }); // model-text: goal
+      const principalId = task.requester === "web" || task.requester === "host" ? undefined : task.requester;
+      this.deps.bus.sendFromUser(key.agentId, text, {
+        conversation: key.conversation, synthetic: true, steerable: false,
+        lane: "background", goal: marker, ...(principalId === undefined ? {} : { principalId }),
+      }); // model-text: goal
     } catch (error) {
       this.deps.log(`goal ${task.id}: could not enqueue the next turn: ${error instanceof Error ? error.message : String(error)}`);
       this.hold(task, ["下一轮未能入队"], `目标 ${task.id} 的下一轮未能入队。进度已保存，系统会重试，不需要重新发任务。`);

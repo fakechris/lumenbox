@@ -5,6 +5,8 @@
  */
 export const UI_NEXT_LINE: Record<string, readonly [string, string]> = {
   "ui.next.chat.ended.budget-check": ["达到单轮上限，进度已保存", "Turn limit reached; progress saved"],
+  "ui.next.act.resumeTask": ["继续任务", "Resume task"],
+  "ui.next.panel.resumeTask": ["从保存的进度继续，不会新建任务。", "Continue from saved progress without starting a new task."],
   "ui.next.state.paused": ["已暂停", "Paused"],
   "ui.next.line.answer": ["等你回答", "Waiting for your answer"],
   "ui.next.line.await.approval": ["等你允许它做一步操作", "Waiting for you to allow a step"],

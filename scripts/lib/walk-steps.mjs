@@ -2189,14 +2189,53 @@ export const STEPS = [
       const row = c.page.locator("#view [data-work]").filter({ hasText: c.meta.stopPrompt });
       await row.getByText(c.t("ui.tf.pause.continuations"), { exact: true }).waitFor({ state: "visible" });
       c.workShowsPaused = await row.getByText(c.t("ui.next.state.paused"), { exact: true }).isVisible();
+      await row.locator("button.open").click();
+      const resumeLabel = c.t("ui.next.act.resumeTask");
+      c.capHasNoResume = await c.page.locator("#panel").getByRole("button", { name: resumeLabel, exact: true }).count() === 0;
+      const cap = ((await c.get("/api/tasks")).tasks ?? []).find(task => task.title === c.meta.stopPrompt);
+      const refusal = await c.api("/api/tasks/resume-answer", { taskId: cap.id }, { "accept-language": c.lang }).catch(error => String(error));
+      c.capRefused = typeof refusal === "string" && refusal.includes(c.t("err.goal-resume-continuations"));
+      await c.page.locator("#panel-close").click();
       await c.open();
     },
     expect: async (c, seen) => [
       ...want(inc(seen.visible, c.budgetAnswer), "the original request did not finish by itself"),
       ...want(c.checkedBeforeSecond, "the first request did not visibly cross its turn limit before answering"),
       ...want(c.workShowsPaused && inc(seen.visible, c.t("ui.tf.pause.continuations")), "Work or the conversation shelf did not show the task paused at its limit"),
+      ...want(c.capHasNoResume && c.capRefused, "the hard continuation limit did not refuse a request to resume"),
       ...want(inc(seen.visible, c.lang === "zh" ? "续跑次数到了上限" : "the continuation limit") && inc(seen.visible, c.noRetry), "the original conversation did not say why the second request paused or that it won't retry"),
       ...want(sq(seen.visible).split(sq(c.partial)).length === 2, "the partial report did not appear exactly once"),
+    ],
+    reload: true,
+  },
+  {
+    name: "Goal continuation: resume the same paused task and finish from saved drafts",
+    act: async c => {
+      await c.open();
+      const configured = await fetch(`${c.meta.model}/walk/resume-budget`, { method: "POST" });
+      if (!configured.ok) throw new Error("could not configure the resumable fixture budget");
+      await c.send(c.meta.resumePrompt);
+      const readTask = async () => ((await c.get("/api/tasks")).tasks ?? []).filter(task => task.title === c.meta.resumePrompt);
+      const pausedFromSpin = await until(c.page, async () => (await readTask())[0]?.pursuit?.pausedReason === "anti_spin", 20000, 150);
+      if (!pausedFromSpin) throw new Error("the request did not reach the resumable anti-spin pause: " + JSON.stringify(await readTask()));
+      const [paused] = await readTask();
+      await c.page.locator('[data-nav="work"]').click();
+      const row = c.page.locator("#view [data-work]").filter({ hasText: c.meta.resumePrompt });
+      await row.locator("button.open").click();
+      c.resumeResult = c.lang === "zh" ? "已用保存的草稿完成交付。" : "Delivery complete using the saved drafts.";
+      const panel = c.page.locator("#panel");
+      await panel.getByText(c.t("ui.next.panel.resumeTask"), { exact: true }).waitFor({ state: "visible" });
+      await panel.getByRole("button", { name: c.t("ui.next.act.resumeTask"), exact: true }).click();
+      await until(c.page, async () => inc((await c.seen()).visible, c.resumeResult) && (await readTask())[0]?.pursuit?.status === "complete", 15000, 100);
+      const tasks = await readTask();
+      c.sameWork = tasks.length === 1 && tasks[0].id === paused.id && tasks[0].pursuit.workId === paused.pursuit.workId
+        && tasks[0].pursuit.spent.continuations === paused.pursuit.spent.continuations + 1;
+      c.savedWrites = await (await fetch(`${c.meta.model}/walk/resume-writes`)).json();
+    },
+    expect: (c, seen) => [
+      ...want(c.sameWork && c.savedWrites.drafts.length === 5 && c.savedWrites.drafts.every(count => count === 1), "resume did not keep the same task, work, budget, and five saved writes"),
+      ...want(c.savedWrites.delivery === "Final delivery from the original draft", "resume did not produce a final artifact from the saved draft"),
+      ...want(inc(seen.visible, c.resumeResult), "delivery from the saved draft was not visible in the original conversation"),
     ],
     reload: true,
   },
