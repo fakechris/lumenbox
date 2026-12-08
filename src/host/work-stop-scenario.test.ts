@@ -35,6 +35,7 @@ test("a driver's Stop on a work whose turn is running interrupts that turn and e
   const { AgentRegistry } = await import("../agents/registry.ts");
   const { TaskStore } = await import("./tasks.ts");
   const { startWebServer } = await import("../web/server.ts");
+  const { conversationIdOf } = await import("../web/client-api/conversations.ts");
   const { makeSession, sessionKey, SESSION_COOKIE } = await import("../web/session.ts");
   mkdirSync(join(home, "agents"), { recursive: true });
   new Principals().save([
@@ -81,6 +82,21 @@ test("a driver's Stop on a work whose turn is running interrupts that turn and e
   const refusal = await followUp.text();
   assert.equal(followUp.status, 409, refusal);
   assert.equal(JSON.parse(refusal).code, "goal-resume-stopped");
+  const tokenResponse = await fetch(`${base}/api/client-tokens`, {
+    method: "POST", headers: { authorization: "Bearer t0k", "content-type": "application/json" },
+    body: JSON.stringify({ label: "test client", principalId: "dee", expiresInDays: 1, scopes: ["chat:write"] }),
+  });
+  const { token } = await tokenResponse.json() as { token?: string };
+  assert.equal(tokenResponse.status, 200);
+  const client = await fetch(`${base}/api/v1/conversations/${conversationIdOf(ada.id, "main")}/messages`, {
+    method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json", "accept-language": "en" },
+    body: JSON.stringify({ clientMessageId: "report-continue-v1", text: "Continue" }),
+  });
+  const rejected = await client.json() as { code: string; error: string; requestId: string };
+  assert.equal(client.status, 409, JSON.stringify(rejected));
+  assert.equal(rejected.code, "goal-resume-stopped");
+  assert.match(rejected.error, /was stopped/);
+  assert.ok(rejected.requestId);
   assert.equal(new TaskStore(join(home, "tasks.jsonl")).list().length, 1, "Continue did not open another task");
   assert.equal(asked.length, 1, "nothing ran again after the stop");
 });

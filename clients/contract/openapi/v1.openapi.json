@@ -9437,12 +9437,15 @@
             }
           },
           "409": {
-            "description": "`api-idempotency-conflict`: This `Idempotency-Key` was used for a different request — another body or another target — within the operation's replay window (its `Idempotency-Key` says how long).\n`console-context-command`: A context command (`/new`, a recovery, a retry, a goal) is not a message: it is given in a connected private chat.\n`model-not-configured`: No model is set up for this agent: an Owner or Admin chooses one on the page.\n`fork-read-only`: A background run's own conversation is read-only: what it finds goes back to the conversation that started it. Write there; stop it with `POST /forks/{id}/cancel`.",
+            "description": "`api-idempotency-conflict`: This `Idempotency-Key` was used for a different request — another body or another target — within the operation's replay window (its `Idempotency-Key` says how long).\n`console-context-command`: A context command (`/new`, a recovery, a retry, a goal) is not a message: it is given in a connected private chat.\n`model-not-configured`: No model is set up for this agent: an Owner or Admin chooses one on the page.\n`fork-read-only`: A background run's own conversation is read-only: what it finds goes back to the conversation that started it. Write there; stop it with `POST /forks/{id}/cancel`.\n`work-continue-paused`: The task is paused; the message started no work. Check Work for the reason and whether it can resume.\n`work-continue-withdrawn`: Authorization was withdrawn; no work continued or started.\n`goal-resume-stopped`: The task or its agent was stopped; no work continued or started.",
             "x-error-codes": [
               "api-idempotency-conflict",
               "console-context-command",
               "model-not-configured",
-              "fork-read-only"
+              "fork-read-only",
+              "work-continue-paused",
+              "work-continue-withdrawn",
+              "goal-resume-stopped"
             ],
             "headers": {
               "X-Request-Id": {
@@ -9897,12 +9900,15 @@
             }
           },
           "409": {
-            "description": "`api-idempotency-conflict`: This `Idempotency-Key` was used for a different request — another body or another target — within the operation's replay window (its `Idempotency-Key` says how long).\n`model-not-configured`: No model is set up for this agent: an Owner or Admin chooses one on the page.\n`surface-work-unavailable`: The card's work has ended or changed, so the press did nothing and made no new work; `error` says why.\n`fork-read-only`: A background run's own conversation is read-only: what it finds goes back to the conversation that started it. Write there; stop it with `POST /forks/{id}/cancel`.",
+            "description": "`api-idempotency-conflict`: This `Idempotency-Key` was used for a different request — another body or another target — within the operation's replay window (its `Idempotency-Key` says how long).\n`model-not-configured`: No model is set up for this agent: an Owner or Admin chooses one on the page.\n`surface-work-unavailable`: The card's work has ended or changed, so the press did nothing and made no new work; `error` says why.\n`fork-read-only`: A background run's own conversation is read-only: what it finds goes back to the conversation that started it. Write there; stop it with `POST /forks/{id}/cancel`.\n`work-continue-paused`: The task is paused; the message started no work. Check Work for the reason and whether it can resume.\n`work-continue-withdrawn`: Authorization was withdrawn; no work continued or started.\n`goal-resume-stopped`: The task or its agent was stopped; no work continued or started.",
             "x-error-codes": [
               "api-idempotency-conflict",
               "model-not-configured",
               "surface-work-unavailable",
-              "fork-read-only"
+              "fork-read-only",
+              "work-continue-paused",
+              "work-continue-withdrawn",
+              "goal-resume-stopped"
             ],
             "headers": {
               "X-Request-Id": {
@@ -12485,6 +12491,9 @@
               "console-context-command",
               "model-not-configured",
               "surface-work-unavailable",
+              "work-continue-paused",
+              "work-continue-withdrawn",
+              "goal-resume-stopped",
               "box-not-running",
               "upload-too-large",
               "upload-type-refused",
