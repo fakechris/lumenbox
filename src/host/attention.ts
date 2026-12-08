@@ -453,24 +453,6 @@ export function attentionFor(input: AttentionInput): Attention {
       });
       continue;
     }
-    // A move resets the count but keeps the record (aging.nudges = 0): that is a task answered since the last nudge,
-    // not one waiting to be asked. Listing it put the same card back on the screen after the answer (INV-2868).
-    if (!later && task.aging !== undefined && task.aging.nudges > 0 && isMe(task.requester)) {
-      const archiveAt = ageingArchiveAt(task, now), archived = archiveAt !== undefined ? ` With no answer it is archived at ${archiveAt}.` : "";
-      mine.push({
-        kind: "nudged",
-        ref: task.id, stage: stages[task.id],
-        title: task.title,
-        detail:
-          task.aging.reason === "overdue"
-            ? `Overdue, and asked about ${task.aging.nudges} time(s): close it, move the date, or say carry on.${archived}`
-            : `Nothing has moved for a week, asked about ${task.aging.nudges} time(s): close it or say carry on.${archived}`,
-        ...(archiveAt !== undefined ? { archiveAt } : {}), ignored: archiveAt !== undefined ? { code: "archived-at", at: archiveAt } : { code: "stays-open" },
-        ...(task.due !== undefined ? { deadline: task.due } : {}),
-        ...(task.assigneeId !== undefined ? { with: input.nameOf(task.assigneeId) } : {}),
-      });
-      continue;
-    }
     // A blocked task whose member wrote a request is that request, also when it offered no answers; the card draws its buttons from what is in the way.
     if (ask !== undefined && later) continue;
     const answered = task.status === "blocked" && receiptOf(task) !== undefined; // the person has said their word: the member's move now (person-word.ts)
@@ -487,6 +469,24 @@ export function attentionFor(input: AttentionInput): Attention {
       const last = task.history.at(-1);
       mine.push({ kind: "question", ref: task.id, stage: stages[task.id], title: `Choose how to go on: ${task.title}`, ignored: { code: "work-waits" },
         detail: `${last?.note ?? "a question is pending"}${last?.options !== undefined && last.options.length > 0 ? ` — ${last.options.join(" / ")}` : ""}`, ...(task.assigneeId !== undefined ? { with: input.nameOf(task.assigneeId), answer: { agentId: task.assigneeId, conversation: task.conversation ?? "main", ...(last?.options?.length ? { options: last.options } : {}) } } : {}) });
+      continue;
+    }
+    // A move resets the count but keeps the record (aging.nudges = 0): that is a task answered since the last nudge,
+    // not one waiting to be asked. Listing it put the same card back on the screen after the answer (INV-2868).
+    if (!later && task.aging !== undefined && task.aging.nudges > 0 && isMe(task.requester)) {
+      const archiveAt = ageingArchiveAt(task, now), archived = archiveAt !== undefined ? ` With no answer it is archived at ${archiveAt}.` : "";
+      mine.push({
+        kind: "nudged",
+        ref: task.id, stage: stages[task.id],
+        title: task.title,
+        detail:
+          task.aging.reason === "overdue"
+            ? `Overdue, and asked about ${task.aging.nudges} time(s): close it, move the date, or say carry on.${archived}`
+            : `Nothing has moved for a week, asked about ${task.aging.nudges} time(s): close it or say carry on.${archived}`,
+        ...(archiveAt !== undefined ? { archiveAt } : {}), ignored: archiveAt !== undefined ? { code: "archived-at", at: archiveAt } : { code: "stays-open" },
+        ...(task.due !== undefined ? { deadline: task.due } : {}),
+        ...(task.assigneeId !== undefined ? { with: input.nameOf(task.assigneeId) } : {}),
+      });
       continue;
     }
     if (isMe(task.requester)) {
