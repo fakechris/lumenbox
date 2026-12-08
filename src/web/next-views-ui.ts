@@ -40,6 +40,7 @@ function owedText(item) {
     return because.length ? because[0].textContent : t("ui.next.chat.review");
   }
   // Said plainly when silence archives it, and when (INV-2680): the chat's nudge says so, and this row is the same ask.
+  if (item.requesterSignInRequired) return t("ui.next.inbox.requesterSignIn");
   if (item.kind === "nudged") return item.archiveAt ? t("ui.next.inbox.nudgedArchive", { when: new Date(item.archiveAt).toLocaleString() }) : t("ui.next.inbox.nudged");
   if (item.stall) return stallWay(item.stall, item.with);
   if (item.holds) return t("ui.next.inbox.holds", { agent: item.with || t("ui.next.stall.itsAgent") });
@@ -264,6 +265,15 @@ function inboxRow(item) {
     keep.addEventListener("click", function () { postJson("/api/tasks/oppose-close", { id: item.ref }).then(function () { settle(node, t("ui.next.done.kept")); }, failed); });
     acts.appendChild(keep);
   }
+  if (item.kind === "nudged" && !item.requesterSignInRequired) {
+    var done = el("button", "act", t("ui.next.act.markDone"));
+    var clearNudge = function () { node.remove(); refreshSoon(); };
+    done.addEventListener("click", function () {
+      postJson("/api/tasks/update", { id: item.ref, status: "done" }).then(clearNudge, failed);
+    });
+    acts.appendChild(done);
+    acts.appendChild(laterButton(item.ref, clearNudge));
+  }
   ((item.answer && item.answer.options) || []).forEach(function (option) {
     var pick = el("button", "act", option);
     pick.addEventListener("click", function () {
@@ -285,7 +295,7 @@ function inboxRow(item) {
   if (item.deadline) node.appendChild(el("span", "when", agoText(item.deadline)));
   // Work that waits on the person is answered on its row with the buttons its card has, and the line saying what each
   // does (INV-2189): it had none here, and its card sat one page of several above a conversation.
-  var work = !acts.childNodes.length && isTask(item.ref) ? next.rows.filter(function (row) { return row.id === item.ref; })[0] : null, family = work ? nextNeedOf(work) : "";
+  var work = !acts.childNodes.length && item.kind !== "nudged" && isTask(item.ref) ? next.rows.filter(function (row) { return row.id === item.ref; })[0] : null, family = work ? nextNeedOf(work) : "";
   var answer = el("div", "decide");
   if (family === "delivery") resultActs(answer, work);
   else if (family) needActs(answer, work);

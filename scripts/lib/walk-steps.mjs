@@ -62,13 +62,89 @@ export const STEPS = [
     },
     expect: async c => {
       const [before, after] = c.t("ui.next.ignored.closes-at", { at: "|" }).split("|");
+      const n = 1 + (c.meta.nudged?.length ?? 0);
       return [
         ...want(c.closeItem?.decision === false && c.closeItem?.ignored?.code === "closes-at" && !c.closeCounted, `the close proposal is not to read with its default: ${JSON.stringify(c.closeItem)}, counted: ${c.closeCounted}`),
-        ...want(inc(c.closeSaid, c.t("ui.next.side.toRead", { n: 1 })), `the sidebar does not say there is one to read: "${c.closeSaid}"`),
+        ...want(inc(c.closeSaid, c.t("ui.next.side.toRead", { n })), `the sidebar does not say there are ${n} to read: "${c.closeSaid}"`),
         ...want(c.closeHeading === 1 && inc(c.closeRow, before) && inc(c.closeRow, after), `the inbox does not list it under "${c.t("ui.next.inbox.toRead")}" saying when it closes: "${c.closeRow}"`),
         ...want(c.closeKeep === 1, `its row has no "${c.t("ui.next.act.keepOpen")}"`),
       ];
     },
+    needs: 0,
+  },
+  {
+    name: "a linked sign-in can read the inactivity reminder but is told to switch accounts to act",
+    when: c => c.meta.nudged?.length === 2 && !!c.meta.linkedSignIn,
+    act: async c => {
+      const [task] = c.meta.nudged, linked = await c.page.context().newPage();
+      const operator = await c.page.context().browser().newContext({ viewport: { width: 1440, height: 900 }, extraHTTPHeaders: { authorization: "Bearer walk" } });
+      const url = c.meta.base + "/?ui=next&lang=" + c.lang + "&agent=" + c.meta.agent;
+      const hint = c.t("ui.next.inbox.requesterSignIn");
+      const hasControls = async where => (await Promise.all(["ui.next.act.markDone", "ui.next.act.snooze"].map(key =>
+        where.getByRole("button", { name: c.t(key), exact: true }).count()))).some(Boolean);
+      try {
+        await linked.setExtraHTTPHeaders({ "x-agentbox-user": c.meta.linkedSignIn });
+        await linked.goto(url);
+        await linked.locator("#needs-meta .side-to-read").click({ timeout: 10000 });
+        const row = linked.locator("#view .row[data-to-read]", { hasText: task.title });
+        await row.waitFor({ timeout: 5000 });
+        c.linkedRow = !(await hasControls(row)) && await row.getByText(hint, { exact: true }).isVisible();
+        await row.locator("button.open").click();
+        await linked.locator(".thread button.pin", { hasText: task.title }).click();
+        const foot = linked.locator("#panel-inner .foot");
+        await foot.waitFor({ timeout: 5000 });
+        c.linkedPanel = !(await hasControls(foot)) && await foot.getByText(hint, { exact: true }).isVisible();
+        await foot.getByRole("button", { name: c.t("ui.next.stopWork.more") }).click({ timeout: 5000 });
+        c.linkedAdminCanStop = await foot.getByRole("menuitem", { name: c.t("ui.next.stopWork.item") }).isVisible();
+        c.linkedDoneStatus = await linked.evaluate(async id => (await fetch("/api/tasks/update", {
+          method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ id, status: "done" }),
+        })).status, task.id);
+        const local = await operator.newPage();
+        await local.goto(url);
+        await local.locator("#needs-meta .side-to-read").click({ timeout: 10000 });
+        const operatorRow = local.locator("#view .row[data-to-read]", { hasText: task.title });
+        await operatorRow.waitFor({ timeout: 5000 });
+        c.operatorCanMarkDone = await operatorRow.getByRole("button", { name: c.t("ui.next.act.markDone"), exact: true }).isVisible();
+      } finally {
+        await linked.close();
+        await operator.close();
+      }
+    },
+    expect: async c => [
+      ...want(c.linkedRow, "the linked sign-in's reminder must explain how to act instead of showing reminder buttons"),
+      ...want(c.linkedPanel, "opening the reminder must not put the refused buttons back in its panel"),
+      ...want(c.linkedAdminCanStop, "the linked admin must keep its separate Stop control"),
+      ...want(c.linkedDoneStatus === 409, "the linked sign-in must still be refused by the existing completion rule"),
+      ...want(c.operatorCanMarkDone, "the installation operator must keep its existing completion control"),
+    ],
+    needs: 0,
+  },
+  {
+    name: "an inactivity reminder can mark the task done or put it off, and neither reminder returns on reload",
+    when: c => c.meta.nudged?.length === 2,
+    act: async c => {
+      const [done, later] = c.meta.nudged;
+      await c.page.locator("#needs-meta .side-to-read").click();
+      const row = task => c.page.locator("#view .row[data-to-read]", { hasText: task.title });
+      const doneRow = row(done), laterRow = row(later);
+      await doneRow.getByRole("button", { name: c.t("ui.next.act.markDone"), exact: true }).click({ timeout: 5000 });
+      c.doneNudgeGone = await doneRow.waitFor({ state: "detached", timeout: 5000 }).then(() => true, () => false);
+      await laterRow.getByRole("button", { name: c.t("ui.next.act.snooze"), exact: true }).click({ timeout: 5000 });
+      await laterRow.getByRole("button", { name: c.t("ui.next.later.tomorrow"), exact: true }).click({ timeout: 5000 });
+      c.laterNudgeGone = await laterRow.waitFor({ state: "detached", timeout: 5000 }).then(() => true, () => false);
+      await c.open();
+    },
+    expect: async c => {
+      const [done, later] = c.meta.nudged;
+      const { tasks } = await c.get("/api/tasks"), { unread } = await c.get("/api/attention");
+      const snoozed = tasks.find(task => task.id === later.id);
+      return [
+        ...want(c.doneNudgeGone && tasks.find(task => task.id === done.id)?.status === "done", "Mark as done did not close the task and remove its row"),
+        ...want(c.laterNudgeGone && snoozed?.status === "open" && Date.parse(snoozed.snoozeUntil) > Date.now(), "Remind me later did not put the open task off"),
+        ...want(!(unread ?? []).some(item => item.ref === done.id || item.ref === later.id), "a settled reminder was listed again"),
+      ];
+    },
+    reload: "after settling both reminders",
     needs: 0,
   },
   {

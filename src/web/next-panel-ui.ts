@@ -224,26 +224,31 @@ function stopBlock(task) {
   record.href = "/?ui=classic&once=1&agent=" + encodeURIComponent(task.assigneeId || "") + "&task=" + encodeURIComponent(task.id);
   links.appendChild(record);
   if (task.status === "done" || task.status === "dropped") { foot.appendChild(links); return foot; }
-  if (task.status !== "review") { // a delivered result is confirmed on its own card
-    var done = el("button", "act", t("ui.next.act.markDone"));
-    done.addEventListener("click", function () { updateTask(task.id, { status: "done" }, t("ui.next.done.markedDone")); });
-    acts.appendChild(done);
-  }
-  // Put off: nobody is reminded of it until then. Said back with the day, and undone from the same place. Where the
-  // request above already offers it, once is enough.
-  var later = Date.parse(task.snoozeUntil || "") > Date.now(), asked = !later && !!nextNeedOf(task);
-  var snooze = el("button", "act", later ? t("ui.next.act.unsnooze", { when: new Date(task.snoozeUntil).toLocaleDateString() }) : t("ui.next.act.snooze"));
-  snooze.addEventListener("click", function () {
-    if (later) { updateTask(task.id, { snoozeUntil: "" }, t("ui.next.done.unsnoozed")); return; }
-    var pick = el("span", "acts");
-    nextLaterTimes(new Date()).forEach(function (time) {
-      var day = el("button", "act", t("ui.next.later." + time.key));
-      day.addEventListener("click", function () { updateTask(task.id, { snoozeUntil: time.at }, t("ui.next.done.snoozed", { when: new Date(time.at).toLocaleDateString() })); });
-      pick.appendChild(day);
+  var needsRequester = next.unread.some(function (item) { return item.ref === task.id && item.requesterSignInRequired; });
+  if (!needsRequester) {
+    if (task.status !== "review") { // a delivered result is confirmed on its own card
+      var done = el("button", "act", t("ui.next.act.markDone"));
+      done.addEventListener("click", function () { updateTask(task.id, { status: "done" }, t("ui.next.done.markedDone")); });
+      acts.appendChild(done);
+    }
+    // Put off: nobody is reminded of it until then. Said back with the day, and undone from the same place. Where the
+    // request above already offers it, once is enough.
+    var later = Date.parse(task.snoozeUntil || "") > Date.now(), asked = !later && !!nextNeedOf(task);
+    var snooze = el("button", "act", later ? t("ui.next.act.unsnooze", { when: new Date(task.snoozeUntil).toLocaleDateString() }) : t("ui.next.act.snooze"));
+    snooze.addEventListener("click", function () {
+      if (later) { updateTask(task.id, { snoozeUntil: "" }, t("ui.next.done.unsnoozed")); return; }
+      var pick = el("span", "acts");
+      nextLaterTimes(new Date()).forEach(function (time) {
+        var day = el("button", "act", t("ui.next.later." + time.key));
+        day.addEventListener("click", function () { updateTask(task.id, { snoozeUntil: time.at }, t("ui.next.done.snoozed", { when: new Date(time.at).toLocaleDateString() })); });
+        pick.appendChild(day);
+      });
+      snooze.replaceWith(pick);
     });
-    snooze.replaceWith(pick);
-  });
-  if (!asked) acts.appendChild(snooze);
+    if (!asked) acts.appendChild(snooze);
+  } else {
+    foot.appendChild(el("div", "why", t("ui.next.inbox.requesterSignIn")));
+  }
   // The host's own record is stopped by an admin and nobody else (the server refuses the rest): say who, not a dead button.
   if (task.requester === "host" && !canOperateInstallation()) {
     [acts, el("div", "why", t("ui.next.panel.stopAdminOnly")), links].forEach(function (part) { foot.appendChild(part); });
@@ -253,7 +258,7 @@ function stopBlock(task) {
   var mayStop = mayStopWork(task);
   if (mayStop) acts.appendChild(stopWorkMenu(task, acts));
   foot.appendChild(acts);
-  foot.appendChild(el("div", "why", t("ui.next.panel.footHint", { name: agentName(task.assigneeId) })));
+  if (!needsRequester) foot.appendChild(el("div", "why", t("ui.next.panel.footHint", { name: agentName(task.assigneeId) })));
   if (!mayStop && canDriveAgents()) foot.appendChild(el("div", "why", t("ui.next.stopWork.notYours")));
   foot.appendChild(links);
   return foot;
