@@ -11,12 +11,12 @@ import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
 useTempDirCleanup();
 
 function world(over: Partial<{ held: boolean; recreating: boolean; startFails: boolean; identityChanged: boolean }> = {}) {
-  let up = true, state = "running", clock = 0;
+  let up = true, state = "running", clock = 0, connects = 0, slow = 0, bootId: string | undefined;
   const said: string[] = [], logs: string[] = [], woken: string[] = [], interrupted: string[][] = [];
   let starts = 0;
   const deps: KeeperDeps = {
-    client: () => ({ health: async () => { if (!up) throw new Error("fetch failed"); return {}; } }) as never,
-    connect: async () => (up ? { connected: true, detail: "box ready" } : { connected: false, detail: "not running", ...(over.identityChanged ? { identityChanged: true } : {}) }),
+    client: () => ({ health: async () => { if (slow > 0) { slow -= 1; throw new Error("health failed: This operation was aborted"); } if (!up) throw new Error("fetch failed"); return { boot_id: bootId }; } }) as never,
+    connect: async () => { connects += 1; return up ? { connected: true, detail: "box ready" } : { connected: false, detail: "not running", ...(over.identityChanged ? { identityChanged: true } : {}) }; },
     container: { name: "agentbox-box", status: async () => ({ state, containerName: "agentbox-box" }) as never, start: async () => { starts += 1; if (over.startFails) throw new Error("engine busy"); up = true; state = "running"; } },
     heldDown: () => (over.held ? { by: "agentbox box down", at: "2026-11-03T12:00:00Z" } : undefined),
     recreating: () => over.recreating === true,
@@ -27,13 +27,15 @@ function world(over: Partial<{ held: boolean; recreating: boolean; startFails: b
     log: line => logs.push(line),
     now: () => clock,
   };
-  return { keeper: new BoxKeeper(deps), stop: () => { up = false; state = "exited"; }, advance: (ms: number) => { clock += ms; }, said, logs, woken, interrupted, starts: () => starts };
+  return { keeper: new BoxKeeper(deps), stop: () => { up = false; state = "exited"; }, advance: (ms: number) => { clock += ms; }, slowFor: (ticks: number) => { slow = ticks; }, boot: (id: string | undefined) => { bootId = id; }, connects: () => connects, said, logs, woken, interrupted, starts: () => starts };
 }
 
 test("a box stopped from outside: admins told once, its turns stopped, the box started, the agents told it is back", async () => {
   const w = world();
   assert.deepEqual(await w.keeper.tick(), { connected: true, detail: "answering" });
   w.stop();
+  await w.keeper.tick();
+  assert.deepEqual([w.starts(), w.interrupted.length], [0, 0], "one check unanswered: nothing yet (INV-2838)");
   const after = await w.keeper.tick();
   assert.equal(after.connected, true, "started and reconnected in the same tick");
   assert.equal(w.starts(), 1);
@@ -44,8 +46,43 @@ test("a box stopped from outside: admins told once, its turns stopped, the box s
   assert.ok(w.logs.some(line => /nobody stopped it on purpose; starting it/.test(line)));
   w.stop(); // stopped again half a minute later: a new outage, not the same one's cooldown
   w.advance(30_000);
+  await w.keeper.tick();
   assert.equal((await w.keeper.tick()).connected, true);
   assert.equal(w.starts(), 2);
+});
+
+test("one health check that times out is not the box going down: nothing is stopped, dialled or announced; a second in a row is (INV-2838)", async () => {
+  const w = world();
+  await w.keeper.tick();
+  w.slowFor(1);
+  assert.equal((await w.keeper.tick()).connected, true, "still believed connected");
+  assert.deepEqual([w.connects(), w.interrupted.length, w.said.length], [0, 0, 0]);
+  assert.deepEqual(await w.keeper.tick(), { connected: true, detail: "answering" });
+  w.slowFor(1); // another single miss later is a first miss again, not the second of a pair
+  await w.keeper.tick();
+  assert.deepEqual([w.connects(), w.interrupted.length, w.said.length], [0, 0, 0]);
+  await w.keeper.tick();
+  w.slowFor(2);
+  await w.keeper.tick();
+  await w.keeper.tick();
+  assert.equal(w.connects(), 1, "two misses in a row: the box is dialled again");
+  assert.deepEqual(w.interrupted, [["bob", "vic"]]);
+  assert.match(w.said[0] ?? "", /stopped answering/);
+});
+
+test("a boxd that restarted between two checks is connected to again, without an outage being announced (INV-2838)", async () => {
+  const w = world();
+  w.boot("boot-a");
+  await w.keeper.tick(); await w.keeper.tick();
+  assert.equal(w.connects(), 0, "the same boxd: nothing to do");
+  w.boot("boot-b");
+  assert.equal((await w.keeper.tick()).connected, true);
+  assert.equal(w.connects(), 1, "the host is told a different boxd answers");
+  await w.keeper.tick();
+  assert.deepEqual([w.connects(), w.interrupted.length, w.said.length], [1, 0, 0], "once, and it was never down");
+  w.boot(undefined); // an older image names none: no boot id is not a different one
+  await w.keeper.tick(); w.boot("boot-c"); await w.keeper.tick();
+  assert.equal(w.connects(), 1);
 });
 
 test("a box a person stopped is left stopped, and said once", async () => {

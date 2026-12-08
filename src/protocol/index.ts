@@ -532,6 +532,8 @@ export interface HealthResult {
    * The surface version this box speaks. Absent is not a refusal (INV-2834).
    */
   protocol?: number;
+  /** Made once as boxd starts (INV-2838). */
+  boot_id?: string;
   display: string;
   /** True on a box with no desktop by design — the person's own machine (INV-438). */
   headless?: boolean;

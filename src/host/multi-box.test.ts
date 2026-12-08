@@ -309,6 +309,9 @@ test("a newer protocol still connects and its identity stays visible until a pro
     assert.equal(primaryFailed.identityChanged, true);
     assert.equal(primaryStatus()?.connected, false);
     assert.equal(primaryStatus()?.identity, undefined);
+    // The own box failing to connect says nothing about an attached one: that is its own check's to find (INV-2838).
+    assert.ok(status()?.identity);
+    assert.equal((await orchestrator.checkAttachedBoxes())[0]?.connected, false);
     assert.equal(status()?.identity, undefined);
 
     healthStatus = 200;
@@ -327,6 +330,67 @@ test("a newer protocol still connects and its identity stays visible until a pro
     else process.env.AGENTBOX_BOXD_URL = previousBoxdUrl;
     if (previousBoxToken === undefined) delete process.env.AGENTBOX_TOKEN;
     else process.env.AGENTBOX_TOKEN = previousBoxToken;
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("an attached box keeps its client and its generation while the own box is away; its generation follows the boxd that answers (INV-2838)", async () => {
+  const root = tempDir("agentbox-multibox-generation-");
+  const saved = { home: process.env.AGENTBOX_HOME, key: process.env.ANTHROPIC_API_KEY, url: process.env.AGENTBOX_BOXD_URL, token: process.env.AGENTBOX_TOKEN };
+  process.env.AGENTBOX_HOME = root;
+  process.env.ANTHROPIC_API_KEY = "test-key";
+  let bootId: string | undefined = "boot-a", dials = 0;
+  const server = createServer((_request, response) => {
+    dials += 1;
+    response.setHeader("content-type", "application/json");
+    response.end(JSON.stringify({ ok: true, protocol: BOXD_PROTOCOL, ...(bootId !== undefined ? { boot_id: bootId } : {}) }));
+  });
+  try {
+    await new Promise<void>((resolve, reject) => { server.once("error", reject); server.listen(0, "127.0.0.1", resolve); });
+    const address = server.address();
+    assert.ok(address && typeof address === "object");
+    const tokenFile = join(root, "box.token");
+    writeFileSync(tokenFile, "t\n");
+    const registry = new AgentRegistry(join(root, "agents"));
+    const box = attachedBox({ name: "remote", baseUrl: `http://127.0.0.1:${address.port}`, tokenFile, displayFloor: 1 });
+    const orchestrator = new Orchestrator({
+      registry, client: fakeModel(() => message([text("unused")])),
+      inbox: null, turns: null, steps: null, pendingWork: null, extensions: null,
+      skillProvenance: null, hooks: null, claims: null, tasks: null, scopes: null, mcp: null,
+    });
+    process.env.AGENTBOX_BOXD_URL = "http://127.0.0.1:1"; // the installation's own box: nothing answers there
+    process.env.AGENTBOX_TOKEN = "t";
+    const generation = () => orchestrator.generations.current(box.id);
+
+    assert.equal((await orchestrator.attachBox(box)).connected, true);
+    const client = orchestrator.boxClientById(box.id), first = generation(), dialled = dials;
+    assert.ok(client);
+    for (let tick = 0; tick < 3; tick++) assert.equal((await orchestrator.connectBox()).connected, false, "the own box is away");
+    assert.equal(orchestrator.boxClientById(box.id), client, "the healthy attached box was not dialled again");
+    assert.deepEqual([generation(), dials], [first, dialled]);
+
+    assert.equal((await orchestrator.reconnectBox(box)).connected, true);
+    assert.notEqual(orchestrator.boxClientById(box.id), client, "a reconnect somebody asked for is a new client");
+    assert.equal(generation(), first, "to the same boxd: the same generation");
+
+    bootId = "boot-b"; // boxd restarted between two checks; the address never stopped answering
+    assert.deepEqual(await orchestrator.checkAttachedBoxes(), []);
+    assert.equal(generation(), first + 1, "another boxd answers: what the old one ran is gone");
+    assert.deepEqual(await orchestrator.checkAttachedBoxes(), []);
+    assert.equal(generation(), first + 1);
+
+    bootId = undefined; // an image from before boot ids: every connect is a new generation, as it was
+    await orchestrator.reconnectBox(box);
+    await orchestrator.reconnectBox(box);
+    assert.equal(generation(), first + 3);
+    await orchestrator.checkAttachedBoxes();
+    assert.equal(generation(), first + 3, "a check that it still answers is not a connect");
+  } finally {
+    if (server.listening) await new Promise<void>(resolve => server.close(() => resolve()));
+    for (const [name, value] of [["AGENTBOX_HOME", saved.home], ["ANTHROPIC_API_KEY", saved.key], ["AGENTBOX_BOXD_URL", saved.url], ["AGENTBOX_TOKEN", saved.token]] as const) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
     rmSync(root, { recursive: true, force: true });
   }
 });
