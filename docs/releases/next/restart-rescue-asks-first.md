@@ -1,0 +1,3 @@
+section: Fixed
+
+After a restart, a chat no longer hears "I lost track of it, ask again" about work that is in fact being picked up. Lumenbox used to put every task that was in progress back on the board at each start and say so in its chat, and then the interrupted work went on and the answer arrived anyway. Now only a task that nothing will finish is put back and its chat told: a task whose interrupted work continues, whose command is still running, or whose reply is still to be sent stays where it is. When a reply that was held over a restart reaches its chat, the task it answers is closed on the board the same way it is when nothing was interrupted.

@@ -216,7 +216,7 @@ import {
 } from "../host/catalog.ts";
 import { connectedFor, type CreatedRow, createdReply, createdRow, shelfLists, templateDocumentOf, templatePreviewOf } from "./template-intake.ts"; import { catalogMembers } from "../host/catalog-install.ts";
 import { templateImportHttpStatus } from "../host/template-import-planner.ts";
-import { rescueMessage, rescueStuck } from "../host/rescue.ts";
+import { rescueAfterRestart, settleAnsweredCard } from "./restart-rescue.ts";
 import { Deliveries, deliveriesPath } from "../host/deliveries.ts";
 import { Ingress, ingressPath } from "../channels/ingress.ts";
 import { Messages, messagesPath } from "../channels/messages.ts";
@@ -1231,7 +1231,10 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
     workingSnapshot: () => new Set((orchestrator.turns?.interrupted() ?? []).map(turn => replyExecutionKey(turn.agentId, turn.conversation))),
     task: id => orchestrator.tasks?.get(id), isWorking: row => orchestrator.hasOpenTurn(row.agentId, row.conversation),
     reply: row => outboundRedactor(vault.heldValues())(row.messageId !== undefined ? orchestrator.replyForMessage(row.agentId, row.messageId, row.conversation) : orchestrator.replySince(row.agentId, row.before, row.conversation)),
-    send: async (row, text) => { const result = await channels.tryPushToChat(row.chatKey, text, { kind: "answer", deliveryId: row.id }); if (!result.delivered) throw new Error(result.why ?? "Reply delivery was not confirmed"); },
+    send: async (row, text) => {
+      const result = await channels.tryPushToChat(row.chatKey, text, { kind: "answer", deliveryId: row.id }); if (!result.delivered) throw new Error(result.why ?? "Reply delivery was not confirmed");
+      settleAnsweredCard(orchestrator.tasks, row, orchestrator.jobWatch.openJobs(row.agentId, row.conversation).length > 0); // the card its request made is settled when the reply lands (INV-2839)
+    },
   });
   const outboxSender = new OutboxSender(outbox, log, undefined, undefined, (event, detail) => noteDelivery(orchestrator.exceptions, event, detail, chatKey => orchestrator.tasks?.list().find(task => task.conversation !== undefined && task.status !== "done" && task.status !== "dropped" && conversations.chatKeyFor(task.conversation) === chatKey)?.id), receipt => orchestrator.governance.revoked(resourceKey("outbox", receipt.id!)) ? {allow:false,terminal:true,reason:"Revoked by operator"} : replyRecovery.authorizeReceipt(receipt)); const sentLedger = new SentLedger(join(agentboxHome(), "sent"), log, undefined, text => outboundRedactor(vault.heldValues())(text)); // each try onto the exception list (INV-1741); a line for everything a door sends (INV-1841)
   const credentialWaits = new CredentialWaits({ tasks: () => orchestrator.tasks, check: (agentId, principalId) => orchestrator.credentials.forAgent(agentId, [], principalId), announce: event => broadcast(taskCredentialEvent(event)), log }); vault.onChange(() => { void credentialWaits.recheck(); }); // a credential that lands releases the work waiting on it (INV-1666)
@@ -2118,37 +2121,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
   const settleOwed = async () => { try { await replyRecovery.sweep(); } catch (error) { log(`reply recovery held: ${error instanceof Error ? error.message : String(error)}`); } };
   const owedSweep = setInterval(() => { if (deliveries.pending().length > 0) void settleOwed(); }, 20_000); // Cheap when the book is clear.
   owedSweep.unref?.();
-  void (async () => {
-    await settleOwed();
-
-    // Whatever is still owed had no answer to recover — the turn never got far enough.
-    // Those are the ones the person has to be told about, because there is nothing to
-    // hand over and re-running may repeat work that already had effects.
-    if (orchestrator.tasks !== undefined) {
-      const rescued = rescueStuck(orchestrator.tasks, new Set());
-      for (const stuck of rescued) {
-        log(`rescued ${stuck.task.id}: ${stuck.task.title}`);
-        const message = rescueMessage(stuck);
-        broadcast({ type: "error", taskId: stuck.task.id, message });
-        // A task carries a *conversation id* — the chatKey with every unsafe character
-        // flattened to `-` — and `pushToChat` finds its adapter by the `feishu:` prefix.
-        // `feishu-oc_…` never matched, so every rescue notice this code exists to send
-        // was routed nowhere, and `.catch(() => {})` swallowed the miss. The directory is
-        // the way back; a thread from before it exists has no route and says so rather
-        // than failing quietly.
-        if (stuck.conversation === undefined) continue;
-        const chatKey = conversations.chatKeyFor(stuck.conversation);
-        if (chatKey === undefined) {
-          log(`rescued ${stuck.task.id} but cannot reach ${stuck.conversation}: no chat recorded`);
-          continue;
-        }
-        void channels.pushToChat(chatKey, message, { kind: "notice", about: `rescued ${stuck.task.id}` }).catch((error: unknown) => {
-          // Not swallowed: this notice exists so an interrupted request is not lost, and losing it silently is the same failure.
-          log(`rescued ${stuck.task.id} but could not tell ${chatKey}: ${error instanceof Error ? error.message : String(error)}`);
-        });
-      }
-    }
-  })();
+  const firstOwedSweep = settleOwed(); // answers already written go first; the rescue of stuck tasks waits for this and for the turn resume below (INV-2839)
 
   // The standing digests: checked a few times an hour, sent once per chat per day; the sent-marker is in memory,
   // so the one failure mode is a duplicate digest after a restart in the same hour — the cheap side of that trade.
@@ -2612,6 +2585,20 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
   const forksBack = orchestrator.resumeForks(); // background forks go on, or end with what they had (INV-2644)
   if (forksBack.continued + forksBack.failed > 0) log(`background forks after restart: ${forksBack.continued} continued, ${forksBack.failed} ended with what they had`);
   const rearmed = orchestrator.rearmGoals();
+  // Last among the recoveries, and it asks the other two: a task with an open turn, queued work or an owed reply is not stuck (INV-2839).
+  void firstOwedSweep.then(() => rescueAfterRestart({
+    tasks: orchestrator.tasks,
+    behind: {
+      openTurns: () => orchestrator.turns?.interrupted({ includeForks: true }) ?? [],
+      working: (agentId, conversation) =>
+        orchestrator.bus.isActive(agentId, conversation) || orchestrator.bus.queuedCount(agentId, conversation) > 0 || orchestrator.jobWatch.openJobs(agentId, conversation).length > 0,
+      owed: () => deliveries.pending(),
+    },
+    chatKeyFor: conversation => conversations.chatKeyFor(conversation),
+    push: (chatKey, message, taskId) => channels.pushToChat(chatKey, message, { kind: "notice", about: `rescued ${taskId}` }),
+    announce: (taskId, message) => broadcast({ type: "error", taskId, message }),
+    log,
+  })).catch((error: unknown) => log(`rescue after restart did not run: ${error instanceof Error ? error.message : String(error)}`));
   if (rearmed > 0) log(`looking again at ${rearmed} goal${rearmed === 1 ? "" : "s"} that ${rearmed === 1 ? "was" : "were"} active before the restart`);
   if (picked.resumed > 0) {
     log(`picking up ${picked.resumed} turn${picked.resumed === 1 ? "" : "s"} interrupted by a restart`);
