@@ -164,7 +164,8 @@ const LINK_TARGET = "../.lumenbox/org-skills";
 export function linkLine(skillsDir: string, slugs: readonly string[]): string {
   const stale = `for l in * .[!.]*; do [ -L "$l" ] || continue; case "$(readlink "$l")" in ${LINK_TARGET}/*) rm -f "$l";; esac; done`;
   const make = slugs.map(slug => `{ [ -e ${quoted(slug)} ] || [ -L ${quoted(slug)} ] || ln -s ${quoted(`${LINK_TARGET}/${slug}`)} ${quoted(slug)}; }`).join("; ");
-  return `cd ${quoted(skillsDir)} 2>/dev/null || exit 0; ${stale}${make === "" ? "" : `; ${make}`}; true`;
+  const enter = make === "" ? `cd ${quoted(skillsDir)} 2>/dev/null || exit 0` : `mkdir -p ${quoted(skillsDir)} && cd ${quoted(skillsDir)} || exit 1`;
+  return `${enter}; ${stale}${make === "" ? "" : `; ${make}`}; true`;
 }
 
 /** Whether `work` finished within `ms`; it is left running either way. */

@@ -2146,6 +2146,32 @@ test("\"/\" opening a message asks for a skill, \"@\" at a word asks for a colle
   assert.deepEqual([f.menu.hidden, (f.posts[0]!.body as { text: string }).text], [true, "/root/aimdr_0.2.0_linux_amd64"]);
 });
 
+test("slash reopens with fresh skills and ignores a response from a previously selected agent", async () => {
+  const input = { value: "/", selectionStart: 1 }, chat = { agentId: "ada" };
+  const menu = { hidden: true, replaceChildren() {}, appendChild() {} };
+  const requests: { path: string; accept(name: string): void; reject(): void }[] = [];
+  const page = vm.createContext({
+    $: (id: string) => id === "composer-menu" ? menu : input, chat, clip: (text: string) => text,
+    el: () => ({ appendChild() {}, addEventListener() {} }),
+    getJson: (path: string) => new Promise((resolve, reject) => requests.push({ path, accept: name => resolve({ skills: [{ name }] }), reject })),
+  });
+  vm.runInContext(NEXT_COMPOSER_JS, page);
+  const render = () => vm.runInContext("renderComposerMenu()", page);
+  const rows = () => vm.runInContext("composer.rows.map(function (row) { return row.name; }).join()", page);
+  const settle = () => new Promise(resolve => setImmediate(resolve));
+  render(); chat.agentId = "bo"; render();
+  assert.deepEqual(requests.map(request => request.path), ["/api/skills?agentId=ada", "/api/skills?agentId=bo"]);
+  requests[1]!.accept("Bo's skill"); await settle();
+  requests[0]!.accept("Ada's private skill"); await settle();
+  assert.equal(rows(), "Bo's skill");
+  input.value = ""; render();
+  input.value = "/"; render();
+  requests[2]!.reject(); await settle();
+  assert.equal(menu.hidden, true);
+  render(); requests[3]!.accept("Newly published"); await settle();
+  assert.equal(rows(), "Newly published", "an empty, old or failed read is not kept for the lifetime of the page");
+});
+
 test("the share of input served from cache is of everything read, and unknown when nothing was", () => {
   const cacheHit = pageFunction("cacheHit", {});
   assert.equal(cacheHit({ inputTokens: 250, cacheReadTokens: 750 }), 75);
