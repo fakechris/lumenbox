@@ -1334,3 +1334,72 @@ test("a one-time routine in observe mode is observed once, not at every try", as
   assert.equal(scheduler.observedOf("remind", 50).length, 1);
   assert.deepEqual(world.ran, []);
 });
+
+// ── a routine's runs, as the running host holds them (routine-runs-live.ts) ──────────────────────
+const turn = () => new Promise(resolve => setImmediate(resolve));
+
+// INV-2844. The tick looked at "is it running", then waited up to thirty seconds for the routine's own check, then
+// started; "Run now" in that wait started a second run, and the first of the two to end cleared the mark for both.
+test("a run by hand while the tick waits for the routine's check is refused, and the routine reads as running until its one run ends", async () => {
+  let clock = at("2026-12-08T09:00:10Z"), answer = (): void => {}, trial = 0;
+  const ends: (() => void)[] = [];
+  const skill = { slug: "watch", name: "Watch", path: "/p", schedule: scheduleOf("@every 1h"), check: "check.sh" };
+  const scheduler = new Scheduler({
+    due: async () => [skill], defaultAgent: () => "ada", path: null, now: () => clock, log: () => {},
+    check: async (_skill, _agent, tried) => {
+      if (tried !== undefined) { trial += 1; return { verdict: trial === 1 ? "changed" : "unchanged" }; }
+      await new Promise<void>(resolve => { answer = resolve; });
+      return { verdict: "changed", said: "new row" };
+    },
+    run: () => new Promise(resolve => { ends.push(() => resolve({ result: "done" })); }),
+  });
+  await scheduler.checks.try("watch");
+
+  const tick = scheduler.tick();
+  await turn();
+  const byHand = await scheduler.runNow("watch");
+  assert.match(!byHand.ok ? byHand.reason : "started a second run", /Watch is already running/, "the window that is being checked has the routine");
+  answer();
+  await tick;
+  await turn();
+  assert.equal(ends.length, 1, "one run, not two");
+  assert.equal((await scheduler.status())[0]?.running, true);
+
+  clock = new Date(clock.getTime() + 61 * 60_000);
+  await scheduler.tick();
+  assert.equal(ends.length, 1, "the next window is skipped behind the run still going, not piled on it");
+  ends[0]!();
+  await turn();
+  assert.equal((await scheduler.status())[0]?.running, false);
+
+  // A window whose check found nothing new gives the routine back: a run by hand is taken straight after.
+  clock = new Date(clock.getTime() + 61 * 60_000);
+  const quiet = scheduler.tick();
+  await turn();
+  answer();
+  await quiet;
+  await turn();
+  assert.equal(ends.length, 2, "the change the cut-short window found is still owed, so this one ran");
+});
+
+test("two webhook calls that pass the check before a run together start one run; the other is told it is already running", async () => {
+  let open = (): void => {}, runs = 0;
+  const gate = new Promise<void>(resolve => { open = resolve; }), ends: (() => void)[] = [];
+  const scheduler = new Scheduler({
+    due: async () => [], hooked: async () => [{ slug: "intake", name: "Intake", path: "/p", webhook: true }], defaultAgent: () => "ada", path: null, log: () => {},
+    precheck: async () => { await gate; return undefined; },
+    run: () => new Promise(resolve => { runs += 1; ends.push(() => resolve({ result: "done" })); }),
+  });
+  const calls = [scheduler.fireWebhook({ slug: "intake" }, "first"), scheduler.fireWebhook({ slug: "intake" }, "second")];
+  await turn();
+  open();
+  const [first, second] = await Promise.all(calls);
+  assert.deepEqual(first, { ok: true });
+  assert.match(!second!.ok ? second!.reason : "started a second run", /Intake is already running/);
+  assert.equal(runs, 1);
+  assert.equal((await scheduler.status())[0]?.running, true);
+  ends[0]!();
+  await turn();
+  assert.equal((await scheduler.status())[0]?.running, false);
+  assert.deepEqual(await scheduler.fireWebhook({ slug: "intake" }, "third"), { ok: true }, "and the routine is free again once that run ends");
+});
