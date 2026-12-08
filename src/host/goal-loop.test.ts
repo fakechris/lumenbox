@@ -2,10 +2,13 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { rmSync } from "node:fs";
 import { join } from "node:path";
+import type { AgentRegistry } from "../agents/registry.ts";
 import { ModelRetries } from "./model-retries.ts";
 import { TaskStore } from "./tasks.ts";
 import { goalCommand, newPursuit, type GoalMarker } from "./goal-mode.ts";
 import { ANTI_SPIN_LIMIT, CONTINUATION_DELAY_MS, GoalLoop, runGoalTurn, HELD_NOTICE_MS, HELD_RECHECK_MAX_MS, HELD_RECHECK_MS, MAX_CONTINUATION_RETRIES, RETRY_BACKOFF_MS, STALL_LIMIT, isWorkingTool, type GoalLoopDeps } from "./goal-loop.ts";
+import { notifyGoal } from "./goal-loop.ts";
+import { Vault } from "./vault.ts";
 
 import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
 
@@ -62,6 +65,26 @@ function harness(over: Partial<GoalLoopDeps> = {}) {
     cleanup: () => rmSync(dir, { recursive: true, force: true }),
   };
 }
+
+test("a Goal notice masks a held value in the transcript, live event and external chat", async () => {
+  const h = harness();
+  try {
+    const secret = "fake-held-value-697903", reports: string[] = [];
+    const dir = tempDir("goal-vault-");
+    const vault = new Vault(join(dir, "vault.json"), join(dir, "audit.jsonl"));
+    vault.setSecret({ id: "TEST_SECRET", value: secret, description: "", grants: [] });
+    const registry = {
+      tryGet: () => ({ id: "nova", profile: { name: "Nova" } }),
+      appendTranscript: (_agent: string, entry: { text: string }) => { reports.push(entry.text); },
+    } as unknown as AgentRegistry;
+    await notifyGoal(h.task, `Partial result: ${secret}`, registry, {
+      vault,
+      onTurnEvent: event => { if (event.type === "told") reports.push(event.text); },
+      deliverToChat: async (_chat, text) => { reports.push(text); },
+    });
+    assert.deepEqual(reports, Array(3).fill("Partial result: [vault:TEST_SECRET]"));
+  } finally { h.cleanup(); }
+});
 
 const CONV = "feishu-private";
 /** A continuation wake as the bus hands it to the turn. */

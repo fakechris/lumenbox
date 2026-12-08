@@ -33,6 +33,9 @@ import { createHash } from "node:crypto";
 import type { AgentRegistry } from "../agents/registry.ts";
 import type { PolicyGate } from "./policy.ts";
 import type { TurnEvent } from "./turn.ts";
+import { hostTokens } from "../config.ts";
+import { outboundRedactor } from "./redact-outbound.ts";
+import type { Vault } from "./vault.ts";
 
 /** Continuations in a row that did no work before the goal pauses (Grok Bot: 3). */
 export const ANTI_SPIN_LIMIT = 3;
@@ -64,6 +67,7 @@ export function goalWakeGate(policy: PolicyGate, agentId: string, name: string, 
 }
 
 export async function notifyGoal(task: Task, text: string, registry: AgentRegistry, options: {
+  vault?: Vault;
   onTurnEvent?: (event: TurnEvent) => void;
   chatKeyFor?: (conversation: string) => string | undefined;
   deliverToChat?: (chat: string, text: string, agentId: string, exempt: boolean) => Promise<unknown>;
@@ -71,6 +75,7 @@ export async function notifyGoal(task: Task, text: string, registry: AgentRegist
   const { assigneeId, conversation } = task;
   const agent = assigneeId === undefined ? undefined : registry.tryGet(assigneeId);
   if (!agent || !conversation) return;
+  text = outboundRedactor([...(options.vault?.heldValues() ?? []), ...hostTokens()])(text);
   const chatKey = task.pursuit?.chatKey ?? options.chatKeyFor?.(conversation);
   // Check cross-box delivery against the previous transcript, not the notice itself.
   const push = chatKey === undefined ? undefined : options.deliverToChat?.(chatKey, text, agent.id, true);
