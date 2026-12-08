@@ -4,6 +4,10 @@
  */
 export const UI_NEXT_IGNORED: Record<string, readonly [string, string]> = {
   "ui.next.ignored.refused-at": ["不处理的话，{at}自动拒绝。", "It is refused automatically at {at}."],
+  "ui.next.ignored.refused-in": ["不处理的话，还有{when}自动拒绝。", "It is refused automatically in {when}."],
+  "ui.next.ignored.refused-near": ["不处理的话，还有{when}（{at}）自动拒绝。", "It is refused automatically in {when} ({at})."],
+  "ui.next.ignored.inMinutes": ["{n}分钟", "{n} min"],
+  "ui.next.ignored.inHours": ["{n}小时", "{n} h"],
   "ui.next.ignored.fallback": ["{at}前没有回答，就按“{value}”办。", "With no answer by {at} it goes with: {value}."],
   "ui.next.ignored.agent-decides": ["{at}前没有回答，{who}会自己决定，并告诉你选了哪个。", "With no answer by {at}, {who} decides and says which way."],
   "ui.next.ignored.secret-waits": ["{who}先不用它继续；你保存之前什么都不会存下。", "{who} goes on without it; nothing is saved until you do."],

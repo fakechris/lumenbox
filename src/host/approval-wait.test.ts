@@ -1,4 +1,4 @@
-/** A pending approval blocks only the conversation whose turn is parked on it, and expires after a day (INV-1622, INV-2686). */
+/** A pending approval blocks only the conversation whose turn is parked on it, and expires after an hour (INV-1622, INV-2686, INV-2869). */
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -27,7 +27,7 @@ test("only an approval a turn in this conversation is parked on holds it; other 
   assert.match(describeHolding(approval({ requestedAt: new Date(T0 - 3 * 86_400_000).toISOString() }), T0), /3 d 前/);
 });
 
-test("an approval expires after a day and for no other reason: one whose turn has ended still waits for the person (INV-2686)", () => {
+test("an approval expires after an hour and for no other reason: one whose turn has ended still waits for the person (INV-2686)", () => {
   const held = approval({});
   const turnEnded = approval({ id: "ap-2", fingerprint: "f2" });
   const old = approval({ id: "ap-3", fingerprint: "f3", requestedAt: new Date(T0 - 25 * 3_600_000).toISOString() });

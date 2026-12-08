@@ -179,16 +179,17 @@ test("a pending approval is mine, first on the strip, with the agent, what it as
   const out = attentionFor({
     principalId: "p-chris", identities: [], tasks: [], nameOf,
     questions: [question({})],
-    approvals: [{ id: "ap-1", agentId: "a2", agentName: "Vic", description: "bash — cd /home/box/work;\n  find . -name '.scratch*' | xargs rm", action: "run a command in the box", requestedAt: "2026-11-04T02:36:16.275Z" }],
+    approvals: [{ id: "ap-1", agentId: "a2", agentName: "Vic", description: "bash — cd /home/box/work;\n  find . -name '.scratch*' | xargs rm", action: "run a command in the box", requestedAt: "2026-09-15T08:36:16.275Z" }],
     now: new Date(T0),
   });
   const approval = out.mine.find(item => item.kind === "approval");
   assert.ok(approval);
   assert.equal(approval.ref, "ap-1");
   assert.equal(approval.title, "Allow or refuse: Vic wants to run a command in the box");
-  // The gate refuses what waited a day (approval-wait.ts): the item says so, and when.
-  assert.deepEqual([approval.deadline, approval.ignored], ["2026-11-05T02:36:16.275Z", { code: "refused-at", at: "2026-11-05T02:36:16.275Z" }]);
-  assert.match(approval.detail, /^bash — cd \/home\/box\/work; find \. -name '\.scratch\*' \| xargs rm · asked 2026-11-04 02:36Z$/);
+  // The gate refuses what waited an hour (approval-wait.ts): the item says so, and when.
+  assert.deepEqual([approval.deadline, approval.ignored], ["2026-09-15T09:36:16.275Z", { code: "refused-at", at: "2026-09-15T09:36:16.275Z" }]);
+  // Asked a day ago or a minute ago, the line says how long in words, not a UTC clock slice (INV-2869).
+  assert.match(approval.detail, /^bash — cd \/home\/box\/work; find \. -name '\.scratch\*' \| xargs rm · asked 24 min ago$/);
   assert.equal(approval.with, "Vic");
   assert.ok(urgencyOf("approval") < urgencyOf("question") && urgencyOf("question") < urgencyOf("spend-limit") && urgencyOf("spend-limit") < urgencyOf("review"));
 });
@@ -380,7 +381,7 @@ test("only what needs the person is under \"Needs you\", each saying what silenc
   assert.ok([...found.mine, ...found.unread].every(item => item.decision === (found.mine.includes(item))), "each item says which it is");
   for (const item of [...found.mine, ...found.unread]) assert.ok(item.ignored !== undefined && ignoredText(item.ignored).trim() !== "", `${source(item)} says what happens if nobody acts`);
   const by = (ref: string) => found.mine.find(item => item.ref === ref)!;
-  assert.deepEqual([by("d-1").deadline, ignoredText(by("d-1").ignored!)], ["2026-09-16T08:00:00.000Z", "It is refused automatically at 2026-09-16 08:00Z."], "a draft is refused with its consent, a day on");
+  assert.deepEqual([by("d-1").deadline, ignoredText(by("d-1").ignored!)], ["2026-09-15T09:00:00.000Z", "It is refused automatically at 2026-09-15 09:00Z."], "a draft is refused with its consent, an hour on");
   assert.equal(ignoredText(by("t-review").ignored!), "It closes unreviewed at 2026-09-21 09:00Z, not counted as accepted.");
   assert.equal(ignoredText(by("feishu-oc_x").ignored!), "With no answer by 2026-09-15 10:00Z it goes with: the work account.");
   // The title is what the person does, not what the item is.
