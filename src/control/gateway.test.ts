@@ -9,6 +9,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createServer, type Server } from "node:http";
+import { connect as netConnect, type Socket } from "node:net";
 import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { generateKeyPairSync, randomBytes } from "node:crypto";
@@ -61,9 +62,19 @@ async function serve(gateway: Gateway): Promise<{ url: string; close: () => void
       res.end();
     });
   });
+  server.on("upgrade", (req, socket, head) => {
+    void gateway.handleUpgrade(req, socket as Socket, head).catch(() => socket.destroy());
+  });
   await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
   const port = (server.address() as { port: number }).port;
   return { url: `http://127.0.0.1:${port}`, close: () => server.close() };
+}
+
+/** A person who is a member of the tenant, as the gateway checks on every request. */
+function memberOf(store: SqliteControlStore, tenantId: string, username: string, role: Parameters<SqliteControlStore["putMembership"]>[2] = "owner"): string {
+  const user = store.upsertUser({ username });
+  store.putMembership(user.id, tenantId, role);
+  return user.id;
 }
 
 function fixture() {
@@ -322,8 +333,8 @@ test("one tenant's session cannot open another tenant's box", async () => {
     });
     const server = await serve(gateway);
     try {
-      const asAcme = `${SESSION_COOKIE}=${signer.issue({ userId: "u-acme", tenantId: acme.id, role: "owner" })}`;
-      const asBeta = `${SESSION_COOKIE}=${signer.issue({ userId: "u-beta", tenantId: beta.id, role: "owner" })}`;
+      const asAcme = `${SESSION_COOKIE}=${signer.issue({ userId: memberOf(store, acme.id, "u-acme"), tenantId: acme.id, role: "owner" })}`;
+      const asBeta = `${SESSION_COOKIE}=${signer.issue({ userId: memberOf(store, beta.id, "u-beta"), tenantId: beta.id, role: "owner" })}`;
 
       const one = await fetch(`${server.url}/api/agents`, { headers: { cookie: asAcme } });
       const two = await fetch(`${server.url}/api/agents`, { headers: { cookie: asBeta } });
@@ -385,7 +396,7 @@ test("a suspended tenant is refused, and a box that is starting says so", async 
     });
     const server = await serve(gateway);
     try {
-      const session = `${SESSION_COOKIE}=${signer.issue({ userId: "u-tenant", tenantId: tenant.id, role: "owner" })}`;
+      const session = `${SESSION_COOKIE}=${signer.issue({ userId: memberOf(store, tenant.id, "u-tenant"), tenantId: tenant.id, role: "owner" })}`;
 
       // Allocation is slow and can fail. The person gets a page that retries, not a hung request.
       const waiting = await fetch(`${server.url}/`, { headers: { cookie: session } });
@@ -466,7 +477,7 @@ test("a box that stops answering is marked unreachable by the request that notic
     const server = await serve(gateway);
     try {
       const response = await fetch(`${server.url}/`, {
-        headers: { cookie: `${SESSION_COOKIE}=${signer.issue({ userId: "u-tenant", tenantId: tenant.id, role: "owner" })}` },
+        headers: { cookie: `${SESSION_COOKIE}=${signer.issue({ userId: memberOf(store, tenant.id, "u-tenant"), tenantId: tenant.id, role: "owner" })}` },
       });
       assert.equal(response.status, 502);
       // A failed proxy is usually the first thing that notices a dead box, so it is what tells the
@@ -600,19 +611,29 @@ test("signing in creates the person, and the first one owns the tenant", async (
   }
 });
 
-test("a suspended person is refused even with a valid cookie", async () => {
+test("a suspended person, a suspended tenant or a removed member is refused on the page and on the desktop socket", async () => {
   const { store, cleanup } = fixture();
-  const box = await fakeBoxUi("t");
+  // The box UI: says which role it was told, and counts every desktop socket the gateway opens to it.
+  let upstreamConnects = 0;
+  const desktop = createServer((req, res) => {
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(JSON.stringify({ saw: { role: req.headers["x-agentbox-role"] ?? null } }));
+  });
+  desktop.on("upgrade", (_req, socket: Socket) => {
+    upstreamConnects += 1;
+    socket.end("HTTP/1.1 101 Switching Protocols\r\n\r\n");
+  });
+  await new Promise<void>(resolve => desktop.listen(0, "127.0.0.1", resolve));
   try {
     const tenant = store.upsertTenant({ name: "acme" });
     const user = store.upsertUser({ username: "alice" });
-    store.putMembership(user.id, tenant.id, "member");
+    store.putMembership(user.id, tenant.id, "owner");
     const signer = new SessionSigner(Buffer.from("h".repeat(32)));
     const gateway = new Gateway({
       store,
       allocator: new StaticAllocator(store, {
         boxdUrl: "http://127.0.0.1:1",
-        uiUrl: box.url,
+        uiUrl: `http://127.0.0.1:${(desktop.address() as { port: number }).port}`,
         tokens: { box: "b", ui: "t" },
       }),
       identity: PasswordListIdentity.parse("alice:secret:acme"),
@@ -621,24 +642,47 @@ test("a suspended person is refused even with a valid cookie", async () => {
     });
     const server = await serve(gateway);
     try {
-      const session = `${SESSION_COOKIE}=${signer.issue({
-        userId: user.id,
-        tenantId: tenant.id,
-        role: "member",
-      })}`;
-      assert.equal((await fetch(`${server.url}/api/state`, { headers: { cookie: session } })).status, 200);
+      const session = `${SESSION_COOKIE}=${signer.issue({ userId: user.id, tenantId: tenant.id, role: "owner" })}`;
+      const page = () => fetch(`${server.url}/api/state`, { headers: { cookie: session } });
+      const upgrade = () => new Promise<string>(resolve => {
+        const { port, hostname, host } = new URL(server.url);
+        const socket = netConnect(Number(port), hostname, () => socket.write(`GET /desktop/1/websockify HTTP/1.1\r\nHost: ${host}\r\nCookie: ${session}\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n`));
+        let head = "";
+        socket.on("data", data => { head += String(data); });
+        socket.once("close", () => resolve(head.split("\r\n")[0] ?? ""));
+        socket.on("error", () => {});
+      });
 
-      // Checked on every request, which is what makes suspending someone take effect now rather
-      // than when their cookie expires — and is why the role can safely travel in the cookie.
-      store.setUserState(user.id, "suspended");
-      const refused = await fetch(`${server.url}/api/state`, { headers: { cookie: session } });
-      assert.equal(refused.status, 403);
-      assert.match(await refused.text(), /suspended/);
+      assert.equal((await page()).status, 200);
+      assert.equal(await upgrade(), "HTTP/1.1 101 Switching Protocols");
+      assert.equal(upstreamConnects, 1);
+
+      // A role lowered in the store is what the box is told, not the cookie's.
+      store.putMembership(user.id, tenant.id, "viewer");
+
+      // Checked on every request and every socket, which is what makes suspending someone, suspending
+      // their tenant or removing them take effect now rather than when their cookie expires.
+      const refusals: [string, () => void, () => void, RegExp][] = [
+        ["suspended person", () => store.setUserState(user.id, "suspended"), () => store.setUserState(user.id, "active"), /suspended/],
+        ["suspended tenant", () => store.setTenantState(tenant.id, "suspended"), () => store.setTenantState(tenant.id, "active"), /suspended/],
+        ["removed member", () => store.removeMembership(user.id, tenant.id), () => store.putMembership(user.id, tenant.id, "viewer"), /no longer a member/],
+      ];
+      for (const [name, revoke, restore, why] of refusals) {
+        revoke();
+        const refused = await page();
+        assert.equal(refused.status, 403, name);
+        assert.match(await refused.text(), why, name);
+        assert.equal(await upgrade(), "HTTP/1.1 403 Forbidden", `${name}: the desktop socket too`);
+        assert.equal(upstreamConnects, 1, `${name}: the box is never reached`);
+        restore();
+      }
+      const body = (await (await page()).json()) as { saw: { role: string } };
+      assert.equal(body.saw.role, "viewer", "the membership's role, not the one the cookie carries");
     } finally {
       server.close();
     }
   } finally {
-    box.close();
+    desktop.close();
     cleanup();
   }
 });
