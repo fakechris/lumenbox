@@ -162,7 +162,17 @@ function needActs(box, row, reply) {
     if (family === "act") {
       var did = el("button", "act-primary", t("ui.next.need.done"));
       did.title = t("ui.next.need.title.done", { name: name });
-      did.addEventListener("click", function () { sayNeed(row, t("ui.next.need.say.done")).catch(failed); });
+      // A card that is here because the work went quiet is about the work itself, not a step of it: "Done" ends the
+      // task. A note alone left it blocked, and the next ageing sweep put the same card back (INV-2868).
+      did.addEventListener("click", function () {
+        if (row.aging !== undefined) {
+          postJson("/api/tasks/update", { id: row.id, status: "done", note: t("ui.next.need.say.done") }).then(function () {
+            toast(t("ui.next.done.sent", { name: name })); render(); if (panel.taskId === row.id) loadPanel(); refreshSoon();
+          }, failed);
+          return;
+        }
+        sayNeed(row, t("ui.next.need.say.done")).catch(failed);
+      });
       acts.appendChild(did);
     } else if (reply) acts.appendChild(replyBelow(row)); // asked for words, you reply, as in any chat: no "Done" (INV-2384)
   } else if (family === "release") {
