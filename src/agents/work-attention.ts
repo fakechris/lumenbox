@@ -483,7 +483,8 @@ export class WorkAttention {
   }
   canResumeIn(agent: string, conversation: string, workId: string | undefined, taskId?: string): boolean {
     const current = this.get(agent, conversation);
-    return !current || current.status === "answered" || current.id === workId || (taskId !== undefined && current.taskId === taskId);
+    return !current || current.status === "answered" || current.status === "cancelled" || current.id === workId ||
+      (taskId !== undefined && current.taskId === taskId);
   }
   eligible(agent: string, conversation: string, message: InboundMessage): boolean {
     if (this.cancelledMessage(message)) return false;

@@ -124,7 +124,7 @@ test("only the original authorized requester can resume the same saved answer Go
     assert.equal(resume(), "other-work");
     assert.equal(h.tasks.get(task.id)?.pursuit?.status, "paused", "a refused resume remains retryable");
     assert.equal(h.fire(), 0, "nothing is queued behind unfinished work");
-    focus.project({ ...newer, status: "answered" });
+    focus.cancel(newer, task.requester, "stopped the newer work");
     assert.equal(resume(), undefined);
     h.fire();
     assert.equal(h.wakes.length, 1);
