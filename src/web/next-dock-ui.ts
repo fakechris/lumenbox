@@ -57,12 +57,39 @@ function waitsHere(row) {
   return waitsOnPerson(row); // next-line-ui.ts: answered is the agent's move now
 }
 
-/** What this agent waits on the person for in this conversation, longest-waiting first: its work, then what it holds for a consent or a secret. */
+/**
+ * What this agent waits on the person for in this conversation, longest-waiting first: its work, what it holds for a secret, then
+ * what "Needs you" lists for it that is neither (INV-2871).
+ */
 function dockEntries(agent) {
   var rows = next.rows.filter(waitsHere).sort(function (a, b) { return String(a.updatedAt).localeCompare(String(b.updatedAt)); });
   // A held card names what it holds (data-held), so its place and its open state survive the others coming and going.
   var held = pendingCards(agent).map(function (node, index) { return { id: (node.dataset && node.dataset.held) || "held-" + index, node: node }; });
-  return rows.map(function (row) { return { id: row.id, row: row }; }).concat(held);
+  var standing = rows.map(function (row) { return { id: row.id, row: row }; }).concat(held);
+  return standing.concat(listedEntries(agent, standing));
+}
+
+/**
+ * What the list "Needs you" holds for this agent here that no entry above stands for: a consent, a question, a draft, a routine that is
+ * not running (INV-2871). The pill counted the work that waits here and the cards held for a secret, so it said 1 under a sidebar that
+ * said 2 (the same list, INV-1627), and said nothing when all that waited was a consent. A consent is answered on its own card, the
+ * rest on the row the inbox draws for them.
+ */
+function listedEntries(agent, standing) {
+  var out = [];
+  next.mine.forEach(function (item) {
+    if (itemAgent(item) !== agent.id || itemConversation(item) !== chat.conversation || entryFor(standing.concat(out), item)) return;
+    var consent = item.kind === "approval" ? cards.approvals.filter(function (row) { return row.id === item.ref; })[0] : null;
+    out.push(consent ? { id: consent.id, node: approvalCard(consent, agent) } : { id: itemEntryId(item), item: item });
+  });
+  return out;
+}
+
+/** The card an entry is answered on: the one it holds, else the row the inbox draws for its item, else its work's. */
+function entryCard(entry) {
+  if (entry.node) return entry.node;
+  if (entry.item) return inboxRow(entry.item);
+  return nextNeedOf(entry.row) === "delivery" ? resultCard(entry.row) : needCard(entry.row);
 }
 
 /** The part of a card that waits behind "Show more" in the entry (INV-2422): made on first use, before the buttons are added. */
@@ -85,7 +112,7 @@ function dockShown(agent) {
 function needDock(agent) {
   var shown = dockShown(agent), total = shown.entries.length;
   if (!shown.entry) return null;
-  var entry = shown.entry, card = entry.node || (nextNeedOf(entry.row) === "delivery" ? resultCard(entry.row) : needCard(entry.row));
+  var entry = shown.entry, card = entryCard(entry);
   var folds = !!(card.more && card.more.childNodes.length), open = folds && need.open === entry.id, dock = el("div", "needdock");
   if (open) dock.dataset.open = "1";
   dock.dataset.dock = entry.id;

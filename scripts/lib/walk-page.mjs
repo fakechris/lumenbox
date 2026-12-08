@@ -69,6 +69,10 @@ export function read(page) {
         };
       }),
       needPill: shown(pill) ? textOf(pill) : "",
+      // What the pill counts, and what the list "Needs you" holds for this agent in this conversation: one list, read twice (INV-2871).
+      pillCount: shown(pill) ? Number(textOf(pill.querySelector(".pill-count")).replace(/\D+/g, "") || 0) : 0,
+      listedHere: typeof next === "object" && typeof chat === "object" && typeof itemAgent === "function" && next.view === "chat" && !!chat.agentId && Array.isArray(next.mine)
+        ? next.mine.filter(item => itemAgent(item) === chat.agentId && itemConversation(item) === chat.conversation).length : 0,
       dock: focusOpen ? { id: focus.dataset.focus || "", text: textOf(focus), all: (focus.textContent || "").replace(/\s+/g, " "), height: focus.getBoundingClientRect().height, open: true }
         : (dock ? { id: dock.dataset.dock, text: textOf(dock), all: (dock.textContent || "").replace(/\s+/g, " "), height: dock.getBoundingClientRect().height, open: dock.hasAttribute("data-open") } : null),
       view: rect("view"), dockBar: rect("dock"), composer: rect("composer-text"), height: innerHeight,
@@ -137,5 +141,8 @@ export function invariants(seen, { said, lang, needs, allowEnglish = [] }) {
     if (seen.view.height < seen.height / 2 - 1) problems.push(`the conversation keeps ${Math.round(seen.view.height)}px, under half the window`);
   }
   if (needs !== undefined && needsCount(seen) !== needs) problems.push(`"Needs you" says ${needsCount(seen)} ("${seen.needsText}"), and ${needs} thing(s) wait`);
+  // The pill is the list "Needs you" holds for this agent in this conversation (INV-2871): it said 1 under a sidebar that said 2, and was
+  // missing altogether when only a consent waited. It may say more (work that waits and the list does not hold); never fewer.
+  if (seen.pillCount < seen.listedHere) problems.push(`the pill says ${seen.pillCount} ("${seen.needPill}"), and "Needs you" lists ${seen.listedHere} for this conversation`);
   return problems;
 }

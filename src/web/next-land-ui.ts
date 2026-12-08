@@ -15,9 +15,40 @@ export const NEXT_LAND_CSS = `
 `;
 
 export const NEXT_LAND_JS = `
+/** Whether pressing an item lands on a message (a question, a turn, a message of the person's), not only on its conversation. */
+function landsOnMessage(item) { return !!(item.at && (item.at.question || item.at.turn || item.at.message)); }
+
 /** The item under "Needs you" that lands on a message for this work, if any: what the pill and its card are about. */
 function landingFor(ref) {
-  return next.mine.filter(function (item) { return item.ref === ref && item.at && (item.at.question || item.at.turn || item.at.message); })[0] || null;
+  return next.mine.filter(function (item) { return item.ref === ref && landsOnMessage(item); })[0] || null;
+}
+
+/**
+ * Whose conversation an item under "Needs you" is in (INV-2871): the agent its work is with, else the one that asked or holds
+ * it, and the topic it was put in. The pill's count and what the sidebar opens read it, so an item is on both or on neither.
+ */
+function itemRow(item) { return isTask(item.ref) ? next.rows.filter(function (row) { return row.id === item.ref; })[0] || null : null; }
+function itemAgent(item) {
+  var row = itemRow(item);
+  return (row && row.assigneeId) || item.agentId || (item.at && item.at.agentId) || (item.answer && item.answer.agentId) || "";
+}
+function itemConversation(item) {
+  var row = itemRow(item);
+  return (row && row.conversation) || (item.at || item.answer || item.holds || {}).conversation || "main";
+}
+
+/** What an item is called as an entry of the pill when nothing else stands for it. */
+function itemEntryId(item) { return "need:" + item.kind + ":" + item.ref + (item.at && item.at.question ? ":" + item.at.question : ""); }
+
+/**
+ * The entry among a pill's that stands for an item: the work it is about, or waits on through a question asked in its
+ * conversation (INV-2750); the card that holds it, a secret's by the requests it asks for; or its own. An item is one entry.
+ */
+function entryFor(entries, item) {
+  return entries.filter(function (entry) {
+    var ids = (entry.node && entry.node.dataset && entry.node.dataset.ids) || "";
+    return entry.id === item.ref || entry.id === itemEntryId(item) || (item.tasks || []).indexOf(entry.id) >= 0 || (ids !== "" && ids.split(",").indexOf(item.ref) >= 0);
+  })[0] || null;
 }
 
 /** Opens an item's conversation on its message; a question no longer waiting still opens its conversation, and says so. */
@@ -45,6 +76,29 @@ function anchorQuery() {
 }
 
 /**
+ * What the bottom of the view keeps clear for the button that floats over it, "latest messages" (next-page-ui.ts \`.jump-btn\`: 8px
+ * up, about 31px tall), at the left of the thread, where the button under a message is. A button under it, not clear of it, is one
+ * a press lands on the wrong button of (INV-2871).
+ */
+var LAND_CLEAR = 56;
+
+/**
+ * A landed message taller than the view cannot be centred and keep the way to its card in sight (INV-2871): its middle was all a
+ * person saw, and the button under it was a screen away. Where the end of it, with the row of buttons after it, fell out of the
+ * view or under the button that floats over it, that end is shown, clear of it: it is where the agent asks, and the rest is a
+ * scroll up.
+ */
+function showEnd(view, target) {
+  var after = target.nextElementSibling, tail = after && after.classList && after.classList.contains("land-acts") ? after : target;
+  if (typeof tail.getBoundingClientRect !== "function" || typeof view.getBoundingClientRect !== "function") return;
+  if (tail.getBoundingClientRect().bottom <= view.getBoundingClientRect().bottom - LAND_CLEAR) return;
+  var kept = tail.style ? tail.style.scrollMarginBottom : "";
+  if (tail.style) tail.style.scrollMarginBottom = LAND_CLEAR + "px";
+  tail.scrollIntoView({ block: "end" });
+  if (tail.style) tail.style.scrollMarginBottom = kept;
+}
+
+/**
  * Brings the landed message into the middle of the view, once. A question that stopped waiting is let go; one not
  * drawn yet (a topic still opening) is tried again on the next draw. A message the read did not hold is let go, and
  * its card opens by itself, so the press is never for nothing.
@@ -66,6 +120,7 @@ function focusAnchor(view) {
   }
   if (typeof target.scrollIntoView === "function") {
     target.scrollIntoView({ block: "center" });
+    showEnd(view, target);
     next.scrollTop = view.scrollTop; chat.jump = false;
     if (typeof syncChatScrollMode === "function") syncChatScrollMode(view, "reading");
     else next.atEnd = false;
@@ -103,9 +158,10 @@ function landedAct() {
   return row;
 }
 
-/** The pill: lands on the message of the item it shows; one about no message (a secret, a consent held here) opens its card. */
+/** The pill: lands on the message of the item it shows; one about no message (a secret, a consent, a routine not running) opens its card. */
 function pressNeedPill(shown) {
-  var row = shown.entry && shown.entry.row, item = row ? landingFor(row.id) : null;
+  var entry = shown.entry, row = entry && entry.row, listed = entry && entry.item;
+  var item = row ? landingFor(row.id) : listed && landsOnMessage(listed) ? listed : null;
   if (item) landOn(item); else openFocusNeed();
 }
 

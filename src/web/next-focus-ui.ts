@@ -109,7 +109,7 @@ function renderFocusNeed(agent) {
     return true;
   }
   var entry = shown.entry;
-  var card = entry.node || (nextNeedOf(entry.row) === "delivery" ? resultCard(entry.row) : needCard(entry.row));
+  var card = entryCard(entry);
   var head = el("div", "need-focus-head"), nav = el("div", "focus-nav"), body = el("div", "need-focus-body");
   head.appendChild(el("span", "focus-title", t("ui.next.need.focusHead", { n: shown.at + 1, m: total })));
   if (total > 1) {
@@ -224,12 +224,12 @@ function renderSideNeeds() {
       btn.appendChild(el("span", "", item.stall ? stallTitle(item.stall) : item.title || owedText(item)));
       btn.addEventListener("click", function () {
         if (goToItem(item)) return; // its message, else the place that resolves it, as its inbox row (next-land-ui.ts)
-        var row = next.rows.filter(function (candidate) { return candidate.id === item.ref; })[0];
-        var targetAgent = (row && row.assigneeId) || (item.answer && item.answer.agentId) || item.agentId;
-        var targetConv = (row && row.conversation) || (item.answer && item.answer.conversation) || "main";
-        if (targetAgent && targetConv !== "main" && typeof showConversation === "function") { showConversation(targetAgent, targetConv); openFocusNeed(row ? row.id : ""); }
-        else if (targetAgent) { openChat(targetAgent); openFocusNeed(row ? row.id : ""); }
-        else navigateView("inbox");
+        // Neither: it is in its agent's conversation, as an entry of the pill (INV-2871); open that entry. Never a press that shows nothing.
+        var targetAgent = itemAgent(item), targetConv = itemConversation(item);
+        if (!targetAgent) { navigateView("inbox"); return; }
+        if (targetConv !== "main" && typeof showConversation === "function") showConversation(targetAgent, targetConv); else openChat(targetAgent);
+        var agent = next.agents[chat.agentId], entry = agent ? entryFor(dockEntries(agent), item) : null;
+        openFocusNeed(entry ? entry.id : "");
       });
       list.appendChild(btn);
     });

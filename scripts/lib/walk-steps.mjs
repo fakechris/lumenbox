@@ -529,6 +529,57 @@ export const STEPS = [
     needs: 0,
   },
   {
+    // INV-2871: a message taller than the window cannot be centred and keep both its ends. The pill brings the end into view: where
+    // the agent asks, and the button that answers it, clear of the "latest messages" button that floats over the bottom left of the view
+    // (a click that Playwright retries until it lands would not see it; the hit test does). Walked with lines after it, so the browser has
+    // room to centre it, as it did.
+    name: "pressing \"1 needs you\" on an asking message taller than the window, older than it, shows its end with the button that answers it",
+    act: async c => {
+      await c.send(c.w.parkLong); await until(c.page, async () => !!(await c.seen()).needPill, 15000); await c.idle();
+      await fetch(`${c.meta.model}/walk/filler?n=450`, { method: "POST" });
+      await c.open();
+      c.tallOutOfWindow = (await c.page.locator(".thread .msg", { hasText: c.s.longEnd }).count()) === 0;
+      await c.page.locator("#need-pill .need-pill").click();
+      c.tallMarked = await until(c.page, async () => (await c.page.locator(".thread .landed", { hasText: c.s.longEnd }).count()) === 1, 10000, 50);
+      await c.page.waitForTimeout(400);
+      c.tall = await c.page.evaluate(() => {
+        const node = document.querySelector(".thread .landed"), view = document.getElementById("view"), open = document.querySelector(".thread .land-open");
+        const a = node?.getBoundingClientRect(), b = view.getBoundingClientRect(), k = open?.getBoundingClientRect();
+        // What a press at the middle of the button would hit: the "latest messages" button floats over the bottom left of the view, where it is.
+        const hit = k ? document.elementFromPoint((k.left + k.right) / 2, (k.top + k.bottom) / 2) : null;
+        return { taller: !!a && a.height > b.height, end: !!a && a.bottom > b.top && a.bottom <= b.bottom + 1, button: !!k && k.top >= b.top - 1 && k.bottom <= b.bottom + 1, clear: !!hit && open.contains(hit), over: hit && !open.contains(hit) ? `${hit.className} ${(hit.textContent || "").trim().slice(0, 30)}` : "", card: !document.getElementById("need-focus").hidden };
+      });
+      await c.page.locator(".thread .land-open").first().click();
+      c.tallCard = await until(c.page, async () => !!(await c.seen()).dock?.open, 5000, 50);
+      await c.page.keyboard.press("Escape");
+      await fetch(`${c.meta.model}/walk/filler-remove`, { method: "POST" });
+      await c.open();
+    },
+    expect: async c => [
+      ...want(c.tallOutOfWindow, "the asking message was still in the loaded window, so the case was not walked"),
+      ...want(c.tallMarked, `the pill did not land on the asking message that ends "${c.s.longEnd}"`),
+      ...want(c.tall?.taller === true, `the asking message is not taller than the window, so the case was not walked: ${JSON.stringify(c.tall)}`),
+      ...want(c.tall?.end === true, `the end of the asking message, where it asks, is not in the window: ${JSON.stringify(c.tall)}`),
+      ...want(c.tall?.button === true, `the button that answers is not in the window: ${JSON.stringify(c.tall)}`),
+      ...want(c.tall?.clear === true, `something is over the button that answers, so a press there is not on it: ${JSON.stringify(c.tall)}`),
+      ...want(c.tall?.card === false, `a card covers the message the pill landed on: ${JSON.stringify(c.tall)}`),
+      ...want(c.tallCard, "the card did not open from beside the landed message"),
+    ],
+    needs: 1,
+  },
+  {
+    name: "the long request is answered on its card: the reply is one bubble, and nothing waits",
+    act: async c => {
+      const times = async () => (await c.seen()).visible.split(c.s.parkDone).length;
+      const before = await times();
+      await c.dockButton(c.t("ui.next.need.reply")); await c.send(c.w.parkLongReply);
+      await until(c.page, async () => (await times()) > before, 15000); await c.idle(); await c.page.waitForTimeout(800);
+    },
+    expect: async (c, seen) => [...want(!seen.needPill, `the answered request still waits: ${JSON.stringify(seen.needPill)}`),
+      ...want(seen.bubbles.filter(b => inc(b.text, c.w.parkLongReply)).length === 1, `the reply is not one bubble: ${JSON.stringify(seen.bubbles.map(b => b.text))}`)],
+    needs: 0,
+  },
+  {
     name: "a \"Please tell me\" request waits, answered by replying below",
     act: async c => { await c.send(c.w.tell); await until(c.page, async () => !!(await c.seen()).needPill, 15000); await c.idle(); await c.openNeed(); },
     expect: async (c, seen) => want(!!seen.dock && inc(seen.dock.text, c.t("ui.next.need.replyBelow")), `the card does not offer "${c.t("ui.next.need.replyBelow")}": ${JSON.stringify(seen.dock?.text)}`),
@@ -554,7 +605,9 @@ export const STEPS = [
       c.exact = await c.page.locator(".thread .card-inline-approval details.exact code").first().innerText().catch(() => "");
     },
     expect: async (c, seen) => [...want(seen.approvals.length > 0 && inc(seen.approvals[0].text, c.t("ui.next.card.consent", { name: "Ada" })), `no "${c.t("ui.next.card.consent", { name: "Ada" })}" card`),
-      ...want(/CreateAgent/.test(c.exact), `the exact text is not there on expand: ${JSON.stringify(c.exact)}`)],
+      ...want(/CreateAgent/.test(c.exact), `the exact text is not there on expand: ${JSON.stringify(c.exact)}`),
+      // INV-2871: Needs you counts the consent, so the pill does; it was not there at all when a consent was all that waited.
+      ...want(seen.pillCount === 1, `a consent waits, and the pill says ${seen.pillCount} ("${seen.needPill}")`)],
     needs: 1,
   },
   {
@@ -1011,6 +1064,8 @@ export const STEPS = [
     expect: async (c, seen) => [
       ...want(seen.approvals.length === 2, `expected 2 inline approvals, saw ${seen.approvals.length}`),
       ...want(has(seen.receipts, c.t("ui.next.receipt.answeredSaid", { text: c.w.two })), `the request that came back was not answered by what was typed: ${JSON.stringify(seen.receipts)}`),
+      // INV-2871: the pill counts what Needs you counts, both consents, not one or none.
+      ...want(seen.pillCount === 2, `two consents wait, and the pill says ${seen.pillCount} ("${seen.needPill}")`),
     ],
     needs: 2,
   },

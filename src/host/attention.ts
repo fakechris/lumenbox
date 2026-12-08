@@ -29,7 +29,8 @@ import { DOCKER_WORK } from "./box-paths.ts"; import { openBlockers } from "./ta
 import type { Draft } from "./outbox-drafts.ts";
 import { askLines, askOf, type PersonAsk } from "./person-ask.ts"; import { receiptOf } from "./person-word.ts";
 import { questionsOn, STAGE_LABEL, stageWorldOf, type TaskStage, taskStage } from "./task-stage.ts";
-import { type StallFacts, stallWords, wayOut } from "./routine-stall.ts";
+import { routineOfKey } from "./routine-ledger.ts";
+import { endsInAutomations, type StallFacts, stallWords, wayOut } from "./routine-stall.ts";
 import { holdsConversation } from "./task-attention.ts";
 import { ageingArchiveAt } from "./task-aging-sweep.ts";
 import { APPROVAL_MAX_AGE_MS, describeAge } from "./approval-wait.ts";
@@ -337,8 +338,12 @@ export function attentionFor(input: AttentionInput): Attention {
   for (const entry of input.routinesStalled ?? []) {
     if (heldKeys.has(entry.subject)) continue;
     const who = entry.agent !== undefined ? input.nameOf(entry.agent) : "its agent";
+    // Where the sentence says it is ended — Automations, on the routine — the item goes there (INV-2871): without a place it opened its
+    // agent's chat, which is where a person who pressed it already was, and nothing happened.
+    const routine = routineOfKey(entry.subject);
     mine.push({ kind: "exception", ref: entry.id, ...stallWords(entry.skip, who), stall: entry.skip, ignored: { code: "routine-skips" },
-      ...(entry.agent !== undefined ? { agentId: entry.agent, with: who } : {}), ...(entry.urgent === true ? { urgent: true as const } : {}) });
+      ...(entry.agent !== undefined ? { agentId: entry.agent, with: who } : {}), ...(entry.urgent === true ? { urgent: true as const } : {}),
+      ...(endsInAutomations(entry.skip) ? { place: { view: "auto" as const, routine: routine.slug, ...(routine.boxId !== undefined ? { boxId: routine.boxId } : {}) } } : {}) });
   }
 
   // An urgent event (INV-2643), and a notice no door could carry (INV-2680): the host's sentence about it, until a person dismisses it.
