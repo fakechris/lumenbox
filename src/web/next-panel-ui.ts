@@ -96,7 +96,7 @@ function needBlock(task) {
 var HOST_NOTES = { aging: 1, "audit-guard": 1, "review-guard": 1, restart: 1, host: 1, channel: 1 };
 function resultBlock(task) {
   // One entry per file, opened in place; an evidence line about one of them is under it, any other is text (INV-2740).
-  var box = section(t("ui.next.panel.result")), shown = deliveredInto(box, task, task.reading && task.reading.evidence), files = shown.files, evidence = shown.evidence;
+  var box = section(t("ui.next.panel.result")), shown = deliveredInto(box, task, task.reading && task.reading.evidence, "panel"), files = shown.files, evidence = shown.evidence;
   // What the agents said about the work, in the order they said it: for work with no file this is the result (INV-2379). A
   // person's words are theirs, in the conversation and on the answered line above, not "asked" here; the request on show
   // above is not said again under it as the note it was written in.
