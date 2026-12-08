@@ -228,6 +228,22 @@ test("waiting is not abandonment: blocked, in review, waiting on somebody, or sn
   }
 });
 
+test("putting off a delivered inactivity nudge brings it back before the task can age out", () => {
+  const store = new TaskStore(join(tempDir("returning-nudge-"), "tasks.jsonl"));
+  const work = store.create({ title: "Idle work", requester: "chris", now: T0 })!;
+  const first = plus(TASK_IDLE_MS), second = plus(TASK_IDLE_MS + TASK_NUDGE_GAP_MS);
+  store.recordNudge(work.id, "idle", first);
+  store.recordNudge(work.id, "idle", second);
+  const wake = plus(TASK_IDLE_MS + 3 * TASK_NUDGE_GAP_MS);
+  store.update(work.id, { snoozeUntil: wake.toISOString() }, "chris", undefined, second);
+  const inbox = (now: Date) => attentionFor({ principalId: "chris", identities: [], tasks: store.list(), questions: [], nameOf: id => id, now }).unread;
+  assert.equal(inbox(new Date(wake.getTime() - 1)).some(item => item.ref === work.id), false);
+  assert.deepEqual(store.age(wake), [], "the sweep gives the returned reminder its answer window");
+  assert.deepEqual(inbox(wake).map(item => [item.kind, item.ref, item.archiveAt]),
+    [["nudged", work.id, new Date(wake.getTime() + TASK_NUDGE_GAP_MS).toISOString()]]);
+  assert.equal(store.age(new Date(wake.getTime() + TASK_NUDGE_GAP_MS)).find(item => item.task.id === work.id)?.kind, "archived");
+});
+
 // INV-768: a goal the person stated (INV-757) is overdue by nature and unanswered for weeks at a
 // time. The sweep read that as abandonment and archived it after two nudges — the opposite of
 // "set up once, then followed". A goal is asked about, less often past the cap, and closed only
