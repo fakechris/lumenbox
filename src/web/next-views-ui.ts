@@ -16,6 +16,18 @@ function isTask(ref) { return /^t\\d+$/.test(ref); }
 
 /** What happens if the person does nothing (docs/121 §4), in the page's words and the person's clock. */
 function ignoredLine(ignored) {
+  // A deadline still ahead is said as time left ("in 59 min"), not as a clock time that reads like the past:
+  // at 00:08 a card due at 23:20 looked already expired (INV-2869).
+  if (ignored.code === "refused-at" && ignored.at) {
+    var left = Date.parse(ignored.at) - Date.now();
+    if (left > 60_000) {
+      var minutes = Math.round(left / 60_000);
+      var when = minutes < 60 ? t("ui.next.ignored.inMinutes", { n: minutes }) : t("ui.next.ignored.inHours", { n: Math.round(minutes / 60) });
+      return minutes < 60
+        ? t("ui.next.ignored.refused-near", { when: when, at: new Date(ignored.at).toLocaleString() })
+        : t("ui.next.ignored.refused-in", { when: when });
+    }
+  }
   var at = ignored.at ? new Date(ignored.at).toLocaleString() : "";
   return t("ui.next.ignored." + ignored.code, { at: at, who: ignored.who || t("ui.next.stall.itsAgent"), value: ignored.value || "" });
 }
