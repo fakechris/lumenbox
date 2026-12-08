@@ -17,6 +17,7 @@
  */
 
 import { createHash } from "node:crypto";
+import { SENDER_ID_PREFIX } from "../channels/dingtalk-sender.ts";
 
 // ── Feishu documents ─────────────────────────────────────────────────────────────────────────
 
@@ -164,7 +165,8 @@ export function dingtalkEventBody(input: { summary: string; description?: string
 }
 
 /**
- * Every id the requester has on a door, newest first. Identities are appended as doors are
+ * Every id the requester has on a door, newest first; on DingTalk only staff ids, since a sender-id
+ * identity names a chat participant, not anyone DingTalk can act for. Identities are appended as doors are
  * linked, so a door that was replaced leaves its old id earlier in the list — and that id
  * belongs to an app that may no longer be the connected one.
  */
@@ -172,7 +174,7 @@ export function doorIdsOf(identities: readonly string[] | undefined, door: "feis
   return (identities ?? [])
     .filter(identity => identity.startsWith(`${door}:`))
     .map(identity => identity.slice(door.length + 1))
-    .filter(id => id !== "")
+    .filter(id => id !== "" && !(door === "dingtalk" && id.startsWith(SENDER_ID_PREFIX)))
     .reverse();
 }
 

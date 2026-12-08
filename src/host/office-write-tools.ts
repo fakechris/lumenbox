@@ -226,8 +226,13 @@ export async function feishuWrite(input: Record<string, unknown>, context: ToolC
 export async function dingtalkWrite(input: Record<string, unknown>, context: ToolContext, auth: ConnectorAuth): Promise<ToolOutcome> {
   const text = (value: unknown): string => (typeof value === "string" ? value.trim() : "");
   const fail = (message: string, unknown?: true) => ({ text: outcomeLine(unknown ? "unknown" : "failed", message), isError: true as const });
-  const operator = text(input.operator_union_id) || doorIdOf(context.callerIdentities, "dingtalk");
-  if (operator === undefined || operator === "") return fail("DingTalk acts for a person by unionId, and whose is not known here — pass operator_union_id");
+  // Only ever the person who asked: the app's token can act for anyone in the company, so an id the
+  // call names is believed only when it is one of the asker's own DingTalk identities.
+  const mine = doorIdsOf(context.callerIdentities, "dingtalk");
+  const named = text(input.operator_union_id);
+  if (mine.length === 0) return fail("DingTalk acts for the person who asked, and they have no linked DingTalk identity here — ask them to link DingTalk; another person's id is not accepted");
+  if (named !== "" && !mine.includes(named)) return fail("operator_union_id is not the DingTalk identity of the person who asked — DingTalk writes act only for them; leave it out");
+  const operator = named !== "" ? named : mine[0]!;
   if (input.action === "doc_create") {
     const name = text(input.name);
     if (name === "") return fail("doc_create needs a name");
