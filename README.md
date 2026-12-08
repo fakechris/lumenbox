@@ -12,6 +12,7 @@
   <a href="https://github.com/fakechris/lumenbox/releases/latest">Download for macOS</a> ·
   <a href="docs/37-onboarding.md">Getting started</a> ·
   <a href="docs/manual/README.md">Manual</a> ·
+  <a href="docs/125-enterprise-user-guide.md">企业 IT 指南</a> ·
   <a href="docs/38-operators-guide.md">Operator's guide</a> ·
   <a href="docs/113-system-overview.md">Architecture</a> ·
   <a href="docs/89-thesis.md">Design</a> (<a href="docs/89-thesis.zh.md">中文</a>)
