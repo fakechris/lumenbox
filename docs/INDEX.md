@@ -81,6 +81,7 @@ this file and the headers disagree. Edit the header, not this table.
 | [108-resource-requirements](108-resource-requirements.md) | Resource requirements and capacity sizing | current | 2026-12-05 |
 | [119-personal-agent-benchmark](119-personal-agent-benchmark.md) | LumenBox on a personal-assistant Harbor benchmark: MCP bridge, L5 eval mode, and 14-task baseline | current | 2026-12-04 |
 | [12-upgrades](12-upgrades.md) | Upgrading somebody's box | current | 2026-11-24 |
+| [124-personal-onboarding](124-personal-onboarding.md) | LumenBox 个人版上手：从安装到第一个文件 | current | 2026-12-08 |
 | [13-design-review](13-design-review.md) | What goes to adversarial review before it is built | current | 2026-08-25 |
 | [17-two-agents](17-two-agents.md) | Two agents on one repository | current | 2026-08-26 |
 | [19-pitfalls](19-pitfalls.md) | Pitfalls: remembering how things went wrong | current | 2026-08-28 |
