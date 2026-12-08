@@ -2900,6 +2900,11 @@ test("a request the agent wrote is the card: its title, its sentences, and the b
   // A press is written on the work it answers: one write, which the host tells the agent (person-word.ts). It need not say what it is about.
   await press(buttons(acting)[0]!);
   assert.deepEqual(sent(), ["/api/tasks/update", { id: "t1", note: "ui.next.need.say.done" }]);
+  // A card that is on the screen because the work went quiet is about the work: "Done" ends it, rather than leaving
+  // a note that kept the task blocked and brought the same card back on the next sweep (INV-2868).
+  const stale = { ...act, aging: { nudges: 1, lastNudgedAt: "2026-11-18T10:00:00.000Z", reason: "idle" } };
+  await press(buttons(needCard(stale))[0]!);
+  assert.deepEqual(sent(), ["/api/tasks/update", { id: "t1", status: "done", note: "ui.next.need.say.done" }], "an ageing nudge's Done closes the work");
   // Answered, and until the agent moves: one line in place of the request and its buttons, which opens the work.
   const settled = el("div"); needInto(settled, { ...act, receipt: { what: "answered", title: act.ask!.title, by: "web", at: "2026-11-19T10:05:00.000Z", text: "I've done it." } }, true);
   // Chris read "✓ Answered: <the question>…": the question led and his words were cut off at the width.

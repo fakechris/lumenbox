@@ -90,12 +90,15 @@ test("the operator's own credential sees everything with a clock on it", () => {
     tasks: [
       task({ id: "t-hers", requester: "p-mia", aging: { nudges: 1, lastNudgedAt: "2026-09-14T09:00:00Z", reason: "idle" } }),
       task({ id: "t-waits", requester: "p-mia", waitingOn: "the supplier", aging: { nudges: 2, lastNudgedAt: "2026-09-14T09:00:00Z", reason: "idle" } }),
+      // A move since the last nudge keeps the record with its count at zero: answered, not waiting to be asked (INV-2868).
+      task({ id: "t-answered", requester: "p-mia", aging: { nudges: 0, lastNudgedAt: "2026-09-14T10:00:00Z", reason: "idle" } }),
     ],
     now: new Date(T0),
   });
   assert.deepEqual([answer.mine.map(item => item.kind), answer.unread.map(item => item.kind)], [["question"], ["nudged", "nudged"]]);
   // Once more to ask, then a gap; waiting on somebody outside, it is never archived, and the row promises nothing (INV-2680).
   assert.deepEqual(answer.unread.map(item => [item.ref, item.archiveAt, item.ignored?.code]), [["t-hers", "2026-09-18T09:00:00.000Z", "archived-at"], ["t-waits", undefined, "stays-open"]]);
+  assert.ok(!answer.unread.some(item => item.ref === "t-answered"), "a task the person moved after the last nudge is not asked about again (INV-2868)");
   assert.doesNotMatch(answer.unread.find(item => item.ref === "t-waits")!.detail, /archived/);
 });
 
