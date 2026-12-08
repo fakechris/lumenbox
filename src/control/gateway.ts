@@ -318,8 +318,11 @@ export class Gateway {
     if (route.kind === "login-submit") return this.handleLogin(req, res);
     if (route.kind === "template-api") return this.handleTemplateApi(req, res, url);
     if (route.kind === "share-page") {
-      const session = this.sessionOf(req);
-      const page = renderSharePage(this.options.store, route.shareId, session === undefined ? undefined : { tenantId: session.tenantId });
+      // A team-only page is for a current member, not for whoever still holds a cookie.
+      const cookieSession = this.sessionOf(req);
+      const admitted = cookieSession === undefined ? undefined : this.admit(cookieSession);
+      const viewer = admitted !== undefined && "session" in admitted ? { tenantId: admitted.session.tenantId } : undefined;
+      const page = renderSharePage(this.options.store, route.shareId, viewer);
       res.writeHead(page.status, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" });
       res.end(page.html);
       return;

@@ -667,8 +667,14 @@ test("a suspended person, a suspended tenant or a removed member is refused on t
         ["suspended tenant", () => store.setTenantState(tenant.id, "suspended"), () => store.setTenantState(tenant.id, "active"), /suspended/],
         ["removed member", () => store.removeMembership(user.id, tenant.id), () => store.putMembership(user.id, tenant.id, "viewer"), /no longer a member/],
       ];
+      const boxId = store.boxForTenant(tenant.id)!.id;
+      const staged = store.stageTemplate({ tenantId: tenant.id, ownerUserId: user.id, ownerName: "alice", boxId, sourceAgentId: "agent-1", name: "Team bot", description: "", visibility: "tenant", document: "{}" });
+      store.activateTemplateVersion(staged.shareId, staged.version, boxId);
+      const sharePage = async () => (await fetch(`${server.url}/t/${staged.shareId}`, { headers: { cookie: session } })).status;
+      assert.equal(await sharePage(), 200);
       for (const [name, revoke, restore, why] of refusals) {
         revoke();
+        assert.equal(await sharePage(), 404, `${name}: a team-only share page too`);
         const refused = await page();
         assert.equal(refused.status, 403, name);
         assert.match(await refused.text(), why, name);
