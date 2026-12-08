@@ -15,7 +15,7 @@
  * - no object says `additionalProperties: false`, so a decoder ignores the fields it does not know.
  */
 
-import { ERRORS, type ApiErrorCode } from "./errors.ts";
+import { CONTINUATION_ERRORS, ERRORS, type ApiErrorCode } from "./errors.ts";
 import { CREDENTIAL_KINDS, DEVICE_SCOPES, SCOPES, SCOPE_NAMES, SERVICE_SCOPES, type ClientTokenKind, type CredentialKind, type Schema, type Scope, flag, known, list, object, ref, request, text, time } from "./schema-types.ts";
 import { DEVICE_PUSH_OPERATIONS, DEVICE_PUSH_SCHEMAS, INBOX_ACTIONS, INBOX_KINDS, NOTIFICATION_OPERATION, NOTIFICATION_SCHEMAS } from "./schema-push.ts";
 
@@ -37,7 +37,7 @@ export { CREDENTIAL_KINDS, DEVICE_SCOPES, SCOPES, SCOPE_NAMES, SERVICE_SCOPES } 
 export type { ClientTokenKind, CredentialKind, Param, Schema, Scope } from "./schema-types.ts";
 
 /** "1.<revision>": raised by every addition (docs/106 §4.1). The surface ratchet refuses an addition that leaves it. */
-export const API_REVISION = 26;
+export const API_REVISION = 27;
 export const API_VERSION = `1.${API_REVISION}`;
 export const API_PREFIX = "/api/v1";
 
@@ -882,8 +882,7 @@ export const OPERATIONS = [
   {
     operationId: "sendMessage", method: "POST", path: "/conversations/{id}/messages", auth: "credential", scope: "chat:write", tier: "stable", response: "MessageSent", requestBody: "SendMessage",
     pathParams: [conversationParam],
-    errors: ["api-not-found", "api-role-needed", "console-context-command", "model-not-configured", "upload-unknown", "fork-read-only",
-      "work-continue-paused", "work-continue-withdrawn", "goal-resume-stopped"],
+    errors: ["api-not-found", "api-role-needed", "console-context-command", "model-not-configured", "upload-unknown", "fork-read-only", ...CONTINUATION_ERRORS],
     summary: "Send the agent a message",
     description: [
       "The person's message, as the page sends one: it reaches the agent through the same path, and a conversation of an outside chat hears it there too.",
@@ -901,7 +900,7 @@ export const OPERATIONS = [
   {
     operationId: "sendCardAction", method: "POST", path: "/conversations/{id}/card-actions", auth: "credential", scope: "chat:write", tier: "stable", response: "MessageSent", requestBody: "CardAction",
     pathParams: [conversationParam], errors: ["api-not-found", "api-role-needed", "model-not-configured", "surface-work-unavailable", "fork-read-only",
-      "work-continue-paused", "work-continue-withdrawn", "goal-resume-stopped"],
+      ...CONTINUATION_ERRORS],
     summary: "Press a card's action",
     description: "Reaches the agent as the page's press does: one line naming the card and the action, which continues the work the card was drawn for, or is refused.",
   },

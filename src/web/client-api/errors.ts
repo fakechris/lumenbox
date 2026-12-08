@@ -67,6 +67,7 @@ export const ERRORS = {
   "skill-placeholders": { status: 409, meaning: "The routine's file still has placeholders nobody filled in, so it is not turned on; `error` names them. Fill them in on the page." },
 } as const satisfies Record<string, { status: number; meaning: string }>;
 export type ApiErrorCode = keyof typeof ERRORS & ErrorCode;
+export const CONTINUATION_ERRORS = ["work-continue-paused", "work-continue-withdrawn", "goal-resume-stopped"] as const satisfies readonly ApiErrorCode[];
 
 /** The codes every operation may answer, by what it needs: what the frame itself refuses with. */
 export function commonErrors(operation: Operation): ApiErrorCode[] {

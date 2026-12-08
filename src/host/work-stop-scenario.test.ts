@@ -88,15 +88,18 @@ test("a driver's Stop on a work whose turn is running interrupts that turn and e
   });
   const { token } = await tokenResponse.json() as { token?: string };
   assert.equal(tokenResponse.status, 200);
-  const client = await fetch(`${base}/api/v1/conversations/${conversationIdOf(ada.id, "main")}/messages`, {
-    method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json", "accept-language": "en" },
-    body: JSON.stringify({ clientMessageId: "report-continue-v1", text: "Continue" }),
-  });
-  const rejected = await client.json() as { code: string; error: string; requestId: string };
-  assert.equal(client.status, 409, JSON.stringify(rejected));
-  assert.equal(rejected.code, "goal-resume-stopped");
-  assert.match(rejected.error, /was stopped/);
-  assert.ok(rejected.requestId);
+  const clientPaths = [`/conversations/${conversationIdOf(ada.id, "main")}/messages`, "/conversations"];
+  for (const [index, path] of clientPaths.entries()) {
+    const client = await fetch(`${base}/api/v1${path}`, {
+      method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json", "accept-language": "en" },
+      body: JSON.stringify({ agentId: path === "/conversations" ? ada.id : undefined, clientMessageId: `report-continue-v1-${index}`, text: "Continue" }),
+    });
+    const rejected = await client.json() as { code: string; error: string; requestId: string };
+    assert.equal(client.status, 409, JSON.stringify(rejected));
+    assert.equal(rejected.code, "goal-resume-stopped");
+    assert.match(rejected.error, /was stopped/);
+    assert.ok(rejected.requestId);
+  }
   assert.equal(new TaskStore(join(home, "tasks.jsonl")).list().length, 1, "Continue did not open another task");
   assert.equal(asked.length, 1, "nothing ran again after the stop");
 });

@@ -5,6 +5,7 @@
  */
 
 import type { Operation } from "./schema.ts";
+import { CONTINUATION_ERRORS } from "./errors.ts";
 import { flag, idParam, known, list, object, ref, request, text, time } from "./schema-types.ts";
 
 /** What a shelf entry makes (template-intake.ts `shelfLists`): one agent from the catalog, a crew of them, or one from a template file. */
@@ -104,7 +105,7 @@ export const START_SCHEMAS = {
 export const START_OPERATIONS = [
   {
     operationId: "startConversation", method: "POST", path: "/conversations", auth: "credential", scope: "chat:write", tier: "stable", response: "ConversationStarted", requestBody: "StartConversation",
-    errors: ["api-not-found", "api-role-needed", "console-context-command", "model-not-configured", "upload-unknown"],
+    errors: ["api-not-found", "api-role-needed", "console-context-command", "model-not-configured", "upload-unknown", ...CONTINUATION_ERRORS],
     summary: "Talk to an agent: the first message, from the app or the share sheet",
     description: [
       "The person's message to the agent's `main` conversation, as the page sends one when a person opens an agent and writes: the same path as",
