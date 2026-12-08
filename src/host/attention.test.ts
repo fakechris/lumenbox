@@ -210,7 +210,7 @@ test("a task an agent reviews is the team's, not mine, even for the operator; ev
   assert.equal(out.stages["t-team"], "review");
   assert.equal(out.stages["t-mine"], "person/review");
   const decides = (kind: string) => isDecision({ kind: kind as never });
-  assert.ok(["approval", "outbox", "secret", "question", "review", "reauthorize", "routine-paused", "undeliverable", "team-memory"].every(decides));
+  assert.ok(["approval", "outbox", "secret", "handover", "credentials", "question", "review", "reauthorize", "routine-paused", "undeliverable", "team-memory"].every(decides));
   assert.ok(!["close-proposal", "nudged", "flagged", "paused", "unanswered", "verification", "org-knowledge", "box-update", "spend-limit", "provider-resting"].some(decides));
   assert.equal(isDecision({ kind: "exception", decision: false }), false, "what the source says of the one item wins over its kind");
 });
@@ -366,8 +366,10 @@ test("only what needs the person is under \"Needs you\", each saying what silenc
     approvals: [{ id: "ap-1", agentId: "a2", agentName: "Vic", description: "curl example.com", requestedAt: "2026-09-15T08:00:00.000Z" }, { id: "ap-9", agentId: "a2", agentName: "Vic", description: "send", requestedAt: "2026-09-15T08:00:00.000Z" }],
     outbox: [{ id: "d-1", agentId: "a2", agentName: "Vic", conversation: "c-3", kind: "email", target: "x@example.com", body: "hi", why: "asked", approvalId: "ap-9", createdAt: "2026-09-15T08:00:00.000Z", status: "waiting" }] as never,
     secrets: [{ id: "GITHUB_TOKEN", agentId: "a2", agentName: "Vic", description: "to push", conversation: "c-4" }],
+    handovers: [{ id: "h-1", agentId: "a2", agentName: "Vic", instruction: "Sign in to the bank", reason: "it needs your login", conversation: "c-5" }],
     tasks: [
       ...board.list(),
+      on({ id: "t-creds", status: "blocked", waitingOn: "credentials: GITHUB_TOKEN (to push; needed by deploy)", history: [{ at: "t", by: "host", status: "blocked", note: "before this can start: GITHUB_TOKEN" }] }),
       on({ id: "t-ask", status: "blocked", history: [{ at: "t", by: "bot", status: "blocked", note: "Please do: sign in\nWhy you: the code goes to your phone" }] }),
       on({ id: "t-options", status: "blocked", history: [{ at: "t", by: "bot", status: "blocked", note: "us or eu?", options: ["us", "eu"] }] }),
       on({ id: "t-review", status: "review", reviewerId: "p-chris", history: [{ at: "2026-09-14T09:00:00.000Z", by: "bot", status: "review" }] }),
@@ -390,10 +392,11 @@ test("only what needs the person is under \"Needs you\", each saying what silenc
     listedItem.teamMemory("a1", "Ada", "x"), listedItem.verification({ id: "v1", agentName: "Ada", taskId: "t1", title: "x" }, { passed: 1, failed: 0, unchecked: 0 }),
     listedItem.orgKnowledge("o1", "x", { kind: "review-due" })]);
   const source = (item: { kind: string; ref: string }) => `${item.kind} ${item.ref}`;
-  // Fifteen of the sixteen sources that stay; the sixteenth, a desktop handover or a credential request, is the conversation's own card.
+  // All sixteen sources that stay are here. A desktop handover and the credentials a stopped task lacks were the conversation's own card, and
+  // so counted on its pill and not under "Needs you" (INV-2880).
   assert.deepEqual(found.mine.map(source).sort(), [
-    "approval ap-1", "boundary-probe a2", "exception t1", "exception x-handed", "exception x-stall", "outbox d-1", "question feishu-oc_x", "question t-ask", "question t-options",
-    "reauthorize t-stale", "review t-review", "routine-paused nightly", "secret GITHUB_TOKEN", "team-memory a1", "undeliverable feishu:oc_9",
+    "approval ap-1", "boundary-probe a2", "credentials t-creds", "exception t1", "exception x-handed", "exception x-stall", "handover h-1", "outbox d-1", "question feishu-oc_x", "question t-ask",
+    "question t-options", "reauthorize t-stale", "review t-review", "routine-paused nightly", "secret GITHUB_TOKEN", "team-memory a1", "undeliverable feishu:oc_9",
   ]);
   // The thirteenth source that leaves, a result nobody set up to accept, ends on delivery and is listed nowhere (INV-2737).
   assert.deepEqual(found.unread.map(source).sort(), [
@@ -406,9 +409,29 @@ test("only what needs the person is under \"Needs you\", each saying what silenc
   assert.deepEqual([by("d-1").deadline, ignoredText(by("d-1").ignored!)], ["2026-09-15T09:00:00.000Z", "It is refused automatically at 2026-09-15 09:00Z."], "a draft is refused with its consent, an hour on");
   assert.equal(ignoredText(by("t-review").ignored!), "It closes unreviewed at 2026-09-21 09:00Z, not counted as accepted.");
   assert.equal(ignoredText(by("feishu-oc_x").ignored!), "With no answer by 2026-09-15 10:00Z it goes with: the work account.");
+  assert.deepEqual([ignoredText(by("h-1").ignored!), ignoredText(by("t-creds").ignored!)], ["Vic stays where it is until you hand the desktop back.", "The work stays stopped until the credentials it needs are in place."]);
+  assert.deepEqual([by("h-1").at, by("h-1").agentId, by("t-creds").agentId, by("t-creds").detail], [{ agentId: "a2", conversation: "c-5" }, "a2", "bot", "GITHUB_TOKEN (to push; needed by deploy)"], "each is the conversation's, with what it waits for said");
   // The title is what the person does, not what the item is.
-  assert.deepEqual(["ap-1", "d-1", "GITHUB_TOKEN", "t-review", "t-stale", "nightly", "x-handed", "feishu:oc_9", "a1", "t1"].map(ref => by(ref).title.split(/[:]/)[0]), [
+  assert.deepEqual(["ap-1", "d-1", "GITHUB_TOKEN", "t-review", "t-stale", "nightly", "x-handed", "feishu:oc_9", "a1", "t1", "h-1", "t-creds"].map(ref => by(ref).title.split(/[:]/)[0]), [
     "Allow or refuse", "Approve or refuse", "Give Vic the secret GITHUB_TOKEN", "Confirm or send back", "Re-authorise or stop t-stale", "Resume the routine Nightly", "Retry or dismiss", "Check the door",
-    "Approve or reject what Ada wants the team to remember", "Stop or keep",
+    "Approve or reject what Ada wants the team to remember", "Stop or keep", "Take over", "Give Ada the credentials its work needs",
   ]);
+});
+
+test("a desktop handed over and credentials a stopped task lacks are the person's; each is listed once, where it was asked (INV-2880)", () => {
+  const handover = { id: "h-1", agentId: "a1", agentName: "Ada", instruction: "Sign in to the bank", reason: "", conversation: "feishu-oc_x" };
+  const lacking = (over: Partial<Task>) => task({ id: "t-creds", status: "blocked", requester: "p-chris", assigneeId: "bot", conversation: "c-1", waitingOn: "credentials: STRIPE_KEY (to charge)", history: [{ at: "t", by: "host", status: "blocked", note: "before this can start: STRIPE_KEY" }], ...over });
+  const read = (principalId: string, over: Partial<Task> = {}, all = false) => attentionFor({
+    principalId, identities: [], nameOf, now: new Date(T0), questions: [], tasks: [lacking(over)], handovers: [handover], all, agentIds: new Set(["a1", "bot"]),
+  });
+  const mine = read("p-chris").mine;
+  assert.deepEqual(mine.map(item => `${item.kind} ${item.ref}`).sort(), ["credentials t-creds", "handover h-1"], "both under \"Needs you\", where the sidebar counts them");
+  assert.deepEqual(mine.every(item => item.decision), true, "decisions, so the count says them");
+  const [creds, taken] = [mine.find(item => item.kind === "credentials")!, mine.find(item => item.kind === "handover")!];
+  assert.deepEqual([taken.title, taken.agentId, taken.at], ["Take over: Ada handed you its desktop", "a1", { agentId: "a1", conversation: "feishu-oc_x" }], "a handover with no reason says none");
+  assert.deepEqual([creds.agentId, creds.at?.conversation, creds.stage, creds.detail], ["bot", "c-1", "person/blocked", "STRIPE_KEY (to charge)"], "the work's own agent and conversation, and what is missing");
+  assert.deepEqual(read("p-mia").mine, read("p-mia").mine.filter(item => item.kind === "handover"), "somebody else's work is not mine; a desktop handed over is whoever is looking's (as a secret is)");
+  assert.deepEqual(read("p-chris", { snoozeUntil: "2026-09-16T09:00:00.000Z" }).mine.map(item => item.kind), ["handover"], "put off, it is not asked again until then");
+  assert.deepEqual(read("p-chris", { waitingOn: "a call from Ada" }).mine.map(item => item.kind), ["handover"], "a task waiting on something else is not waiting on credentials");
+  assert.deepEqual(read("p-mia", {}, true).mine.map(item => item.kind).sort(), ["credentials", "handover"], "the operator's own credential sees all of it");
 });

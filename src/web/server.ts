@@ -3050,7 +3050,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
     routinesHeld: async () => (await orchestrator.scheduler.status()).filter(entry => entry.hold !== undefined).map(entry => ({ slug: entry.slug, name: entry.name, ...entry.hold!, ...(entry.boxId !== undefined ? { boxId: entry.boxId } : {}), ...(entry.agent !== undefined ? { agentId: entry.agent } : {}) })),
     nameOf: decisionNames(id => registry.tryGet(id)?.profile.name, principals), personIds: () => new Set(principals.list().flatMap(person => [person.id, ...person.identities])),
     agentIds: () => new Set(registry.list().map(agent => agent.id)), chatKeyOf: conversation => conversations.chatKeyFor(conversation), active: taskActive, checkPending,
-    workOf: id => workRootOf(registry.tryGet(id) !== undefined ? registry.boxOf(id) : undefined), defaultBoxId: () => registry.box.id, secrets: () => [...pendingSecrets.values()],
+    workOf: id => workRootOf(registry.tryGet(id) !== undefined ? registry.boxOf(id) : undefined), defaultBoxId: () => registry.box.id, secrets: () => [...pendingSecrets.values()], handovers: () => [...pendingHandovers.values()],
     listed: viewer => listedFor({ admin: who => who.all || roleAtLeast(principals.personOf(who.principalId)?.role, "admin"),
       boxUpdate: () => boxUpdate.available(), spendPaused: () => spendLimits.pausedForSpend(), rests: () => providerRests.list(),
       probes: () => probeKeeper?.recent() ?? [], teamMemory: () => pendingReviews(registry.readSharedMemory()), staleOrg: () => orchestrator.orgKnowledge.staleItems(), nameOf: decisionWorld.nameOf, agentName: id => registry.tryGet(id)?.profile.name,

@@ -159,7 +159,9 @@ export async function inboxOf(call: Call): Promise<Built[]> {
       const routine = item.kind === "routine-paused" ? item.ref : undefined;
       built.push({
         ...base, id: itemIdOf(item), ...(routine !== undefined ? { routineId: routine } : {}), actions: work && mayDecide ? [...WORK_ACTIONS[item.kind]!] : ["open-on-page"], stepUpRequired: false,
-        ...(task !== undefined ? { workId: task.id, ...(task.assigneeId !== undefined ? { agentId: task.assigneeId } : {}) } : {}),
+        ...(task !== undefined ? { workId: task.id, ...(task.assigneeId !== undefined ? { agentId: task.assigneeId } : {}) }
+          // A desktop handed over is an agent's, not a task's (INV-2880); the person's own desktop is the page's to open.
+          : item.kind === "handover" && item.agentId !== undefined && sight.agent(item.agentId) ? { agentId: item.agentId } : {}),
         ...(item.kind === "close-proposal" && task?.closeProposal !== undefined
           ? { closeProposal: { by: item.with ?? task.closeProposal.by, reason: task.closeProposal.reason, ...(isAt(task.closeProposal.decideBy) ? { decideBy: apiTime(task.closeProposal.decideBy) } : {}) } }
           : {}),

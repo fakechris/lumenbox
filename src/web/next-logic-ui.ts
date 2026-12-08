@@ -62,7 +62,7 @@ function nextInboxGroupOf(kind: string): string {
   if (kind === "approval" || kind === "outbox" || kind === "close-proposal" || kind === "reauthorize") return "approve";
   if (kind === "question" || kind === "unanswered") return "answer";
   if (kind === "review") return "review";
-  if (kind === "paused" || kind === "undeliverable" || kind === "exception" || kind === "spend-limit" || kind === "provider-resting" || kind === "routine-paused" || kind === "boundary-probe") return "stuck";
+  if (kind === "paused" || kind === "undeliverable" || kind === "exception" || kind === "spend-limit" || kind === "provider-resting" || kind === "routine-paused" || kind === "boundary-probe" || kind === "credentials") return "stuck";
   return "other";
 }
 

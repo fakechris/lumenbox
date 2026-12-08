@@ -11,6 +11,8 @@ export const UI_NEXT_LINE: Record<string, readonly [string, string]> = {
   "ui.next.line.answer": ["等你回答", "Waiting for your answer"],
   "ui.next.line.await.approval": ["等你允许它做一步操作", "Waiting for you to allow a step"],
   "ui.next.line.await.handoff": ["等你把桌面交还给它", "Waiting for you to hand the desktop back"],
+  "ui.next.line.await.handover": ["等你把桌面交还给它", "Waiting for you to hand the desktop back"], // the ledger's own kind for a desktop handed over (INV-2880)
+  "ui.next.line.await.credentials": ["等你补上它需要的凭据", "Waiting for you to give it the credentials it needs"],
   "ui.next.line.await.spend-limit": ["到了花费上限，等你决定", "At its spending limit; waiting for you"],
   "ui.next.line.await.provider-resting": ["模型服务暂时不可用，稍后会接着做", "The model service is resting; it carries on later"],
   "ui.next.line.await.outbox": ["写好了一条要发出的消息，等你确认", "Drafted something to send; waiting for you to confirm"],
