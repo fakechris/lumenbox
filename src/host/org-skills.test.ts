@@ -94,10 +94,9 @@ test("published once: two boxes' agents list it and read it; an update and a wit
     const ada = registry.create({ name: "Ada" });
     const vera = registry.create({ name: "Vera", boxId: annBox.id });
     const dirs = { own: join(home, "box-own"), ann: join(home, "box-ann") };
-    for (const dir of Object.values(dirs)) {
-      mkdirSync(join(dir, "skills", "own-notes"), { recursive: true });
-      writeFileSync(join(dir, "skills", "own-notes", "SKILL.md"), skillText("Own notes", "Use when asked for this box's notes."));
-    }
+    mkdirSync(join(dirs.own, "skills", "own-notes"), { recursive: true });
+    writeFileSync(join(dirs.own, "skills", "own-notes", "SKILL.md"), skillText("Own notes", "Use when asked for this box's notes."));
+    mkdirSync(dirs.ann); // A member's fresh work volume can have no local skills yet.
     const annUp = { up: false };
     const annClient = diskBox(dirs.ann, annUp);
 
@@ -138,6 +137,7 @@ test("published once: two boxes' agents list it and read it; an update and a wit
     await sync.syncDue();
     assert.deepEqual(sync.status().map(status => status.state), ["current", "current"]);
     assert.equal(readFileSync(join(dirs.ann, ".lumenbox", "org-skills", "dingtalk-cli", "scripts", "install.sh"), "utf8"), DWS["scripts/install.sh"]);
+    assert.equal(readlinkSync(join(dirs.ann, "skills", "dingtalk-cli")), "../.lumenbox/org-skills/dingtalk-cli");
 
     // Both boxes' agents are told of it, and can read it.
     for (const agent of [ada, vera]) await orchestrator.prompt(agent.id, "hi");
@@ -145,8 +145,8 @@ test("published once: two boxes' agents list it and read it; an update and a wit
       assert.match(prompt, /\*\*DingTalk CLI\*\* — Use when the person asks for anything in DingTalk/);
       assert.ok(prompt.includes(`\`${ROOT}/dingtalk-cli/SKILL.md\``), "with the path it is read at");
       assert.match(prompt, /are the organisation's: the same in every box and read-only here/);
-      assert.match(prompt, /\*\*Own notes\*\*/, "the box's own skills are listed beside it");
     }
+    assert.match(prompts[0]!, /\*\*Own notes\*\*/, "the box's own skills are listed beside it");
     assert.equal(prompts.length, 2);
     assert.equal(reads.length, 2);
     for (const read of reads) assert.match(read, /install the command-line tool and sign in as them/, "the skill's text reached the agent that read it");
@@ -182,7 +182,7 @@ test("published once: two boxes' agents list it and read it; an update and a wit
     for (const dir of Object.values(dirs)) assert.equal(existsSync(join(dir, ".lumenbox", "org-skills")), false, "the last skill withdrawn takes the directory with it");
     for (const box of [registry.box.id, annBox.id]) {
       const { skills } = await orchestrator.skillsFor(box).refresh(true);
-      assert.deepEqual(skills.map(skill => skill.slug), ["own-notes"]);
+      assert.deepEqual(skills.map(skill => skill.slug), box === annBox.id ? [] : ["own-notes"]);
     }
 
     // The ledger is the audit: who did what, when, in order; and a restart reads the same library.

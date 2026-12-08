@@ -272,7 +272,7 @@ import { providerRests, quotaStatusLine } from "../host/provider-rest.ts";
 import { providerRestRoute, restNotice } from "./provider-rest-routes.ts";
 import { fallbackRoute } from "./provider-fallback-routes.ts";
 import { routineRunsRoute, runLookup } from "./routine-runs-routes.ts"; import { eventLedgerRoute, ledgerAccess } from "./event-ledger-routes.ts";
-import { clientStartAccess } from "./client-start-access.ts"; import { switchFromPage } from "./routine-switch.ts";
+import { clientStartAccess, composerSkills } from "./client-start-access.ts"; import { switchFromPage } from "./routine-switch.ts";
 import { deliverableRoute } from "./deliverable-routes.ts";
 import { taskGateRoute } from "./task-gate-routes.ts";
 import { isForkChild } from "../host/pending-work.ts";
@@ -5179,13 +5179,17 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
           }
           return;
         }
+        if (route === "GET /api/skills" && url.searchParams.has("agentId")) {
+          const answer = await composerSkills(url.searchParams.get("agentId")!, mayReadAgent, startAccess);
+          return send(res, answer.status, answer.body);
+        }
         if (route === "GET /api/skills" || route === "GET /api/skills/health" || route === "POST /api/skills/toggle") {
           const vBoxes = registry.listBoxes().filter(b => mayReadBox(b.id));
           const ownBox = vBoxes.find(b => b.members !== "everyone" && b.members.length === 1 && b.members[0] === caller.userId);
           const scope = { admin: callerRole === "admin", principalId: caller.userId, visibleBoxIds: vBoxes.map(b => b.id), byId: caller.userId ?? orchestrator.people.operator };
           if (await skillsHealthRoute(
             buildServerSkillsDeps(skillsPrefs, orchestrator, oauth, orchestrator.customConnectors, vault, orgSkills, scope),
-            { route, role: callerRole === "admin" || callerRole === "driver" || callerRole === "viewer" ? callerRole : "none", principalId: caller.userId, boxId: ownBox?.id ?? registry.defaultBox().id, body: () => readJson(req), send: (s, b) => send(res, s, b), adminActRefused: a => adminActRefused(a), log },
+            { route, role: callerRole, principalId: caller.userId, boxId: ownBox?.id ?? registry.defaultBox().id, body: () => readJson(req), send: (s, b) => send(res, s, b), adminActRefused: a => adminActRefused(a), log },
           )) return;
         }
 
