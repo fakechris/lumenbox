@@ -57,13 +57,13 @@ import { notRun, OBSERVING, type Refused, standsDown } from "./event-undelivered
 import { listenerMatches } from "./routine-kinds.ts";
 export { listenerMatches, type Hooked, type Listening, type RoutineMode, type Scheduled } from "./routine-kinds.ts";
 
-import { buildNamedFailure, type NamedFailure, passingFailure, ROUTINE_RETRIES, routineRetryDelayMs } from "./routine-retry.ts";
+import type { NamedFailure } from "./routine-retry.ts";
 import type { RoutineLifecycleEvent, RoutineLifecycleListener } from "./routine-lifecycle.ts";
 export { type NamedFailure, passingFailure, ROUTINE_RETRIES, routineRetryDelayMs } from "./routine-retry.ts";
 export type { RoutineLifecycleEvent, RoutineLifecycleListener } from "./routine-lifecycle.ts";
 import { join } from "node:path";
 import { decideRunner } from "./routine-runner.ts";
-import { LiveRuns, type RunToken } from "./routine-runs-live.ts";
+import { closesRetry, LiveRuns, type RunToken } from "./routine-runs-live.ts";
 import { agentboxHome } from "../config.ts";
 export { ONCE_GRACE_MS, describeSchedule, isDue, knownTimezone, nextFire, parseSchedule, wallClock, type Schedule } from "./schedule-time.ts";
 
@@ -186,8 +186,6 @@ export class Scheduler {
   private timer: NodeJS.Timeout | undefined;
   /** Everything below is by routine key (routine-ledger.ts, INV-2756): two boxes' routines of one slug are two routines. */
   private readonly lastRun = new Map<string, Date>();
-  /** The run each routine has going *in this process*, held by that run (routine-runs-live.ts, INV-2844). The whole of the overlap answer. */
-  private readonly live = new LiveRuns();
   private readonly now: () => Date;
   private readonly log: (line: string) => void;
   private readonly ledger: RunLedger;
@@ -195,8 +193,9 @@ export class Scheduler {
   private readonly records: RunRecord[] = [];
   /** Routines the host stopped, and the failure streaks that stop them (INV-1665). */
   readonly holds = new RoutineHolds();
-  /** Automatic retries taken by the run each slug is in (INV-1741); cleared when one does not fail on a passing cause. */
-  private readonly retries = new Map<string, number>();
+  /** The run each routine has going *in this process*, held by that run — the whole of the overlap answer — and the retry it waits for (routine-runs-live.ts, INV-2844, INV-2843). */
+  private readonly live: LiveRuns = new LiveRuns({ holds: this.holds, now: () => this.now(), log: line => this.log(line), record: (key, event, extra) => this.record(key, event, extra),
+    failed: failure => { this.failExplain?.(failure); this.onLifecycle?.({ kind: "failed", failure }); }, retry: (skill, n) => this.runNow(skill.slug, skill.boxId, n) });
   /** When each routine was last turned back on: a person doing that by hand is somebody around (INV-741). */
   private readonly resumedAt = new Map<string, Date>();
   /** Routine lifecycle notification hooks (legacy per-kind hooks + unified `onLifecycle`). */
@@ -279,8 +278,9 @@ export class Scheduler {
   }
 
   private remember(record: RunRecord): void {
-    this.stalls.note(record);
-    this.ends.note(record); this.checks.note(record); this.oneTime.note(record);
+    this.live.note(record);
+    // The line that closes a retry which never started is no run and no window: only the run list and the failure count read it.
+    if (!closesRetry(record)) { this.stalls.note(record); this.ends.note(record); this.checks.note(record); this.oneTime.note(record); }
     this.records.push(record);
     if (this.records.length > 20_000) this.records.splice(0, this.records.length - 10_000);
   }
@@ -480,11 +480,9 @@ export class Scheduler {
       })
       .finally(() => {
         this.live.end(run);
-        const retry = outcome.result === "failed" && passingFailure(outcome.reason) ? (this.retries.get(key) ?? 0) + 1 : 0;
-        const retrying = retry > 0 && retry <= ROUTINE_RETRIES && this.holds.holdOf(key) === undefined;
-        if (retrying) this.retries.set(key, retry); else this.retries.delete(key);
+        const retrying = this.live.retryOwed(key, outcome, started.retry);
         this.record(key, "finished", {
-          ...(retrying ? { retrying: retry } : {}),
+          ...(retrying !== undefined ? { retrying } : {}),
           agent,
           ...(outcome.result !== undefined ? { result: outcome.result } : {}),
           ...(outcome.code !== undefined ? { code: outcome.code } : {}), ...(outcome.reason !== undefined ? { reason: outcome.reason.slice(0, 300) } : {}),
@@ -497,20 +495,8 @@ export class Scheduler {
         if (outcome.code !== NOT_STARTED && outcome.code !== SUPERSEDED) {
           try { this.deps.finished?.(skill, agent, outcome.result, outcome.reason); } catch (error) { this.log(`${skill.name}: could not note the end (${error instanceof Error ? error.message : String(error)})`); }
         }
-        if (retrying) {
-          this.log(`${skill.name}: failed on a passing cause; retry ${retry} of ${ROUTINE_RETRIES} in ${routineRetryDelayMs(retry) / 60_000} min`);
-          const timer = setTimeout(() => { void this.runNow(skill.slug, skill.boxId, retry).then(ran => { if (!ran.ok) { this.retries.delete(key); this.log(`${skill.name}: retry ${retry} did not start — ${ran.reason}`); } }); }, routineRetryDelayMs(retry));
-          timer.unref?.();
-          return;
-        }
-        const hold = this.holds.noteFinished(key, outcome.result, outcome.reason, this.now().toISOString(), true, outcome.code);
-        if (hold !== undefined) { this.record(key, "held", { by: hold.by, code: hold.code, reason: hold.reason }); this.log(`${skill.name}: paused — ${hold.reason}`); }
-        if (outcome.result === "failed" && outcome.code !== NOT_STARTED && outcome.code !== SUPERSEDED) {
-          const failure = buildNamedFailure(skill, agent, outcome.reason, started.deliver, hold);
-          try {
-            this.failExplain?.(failure); this.onLifecycle?.({ kind: "failed", failure });
-          } catch (error) { this.log(`${skill.name}: could not say it failed (${error instanceof Error ? error.message : String(error)})`); }
-        }
+        // A failure that is retried is counted and said when its retry is over, or cannot start (routine-runs-live.ts, INV-2843).
+        if (retrying !== undefined) this.live.retryLater(skill, key); else this.live.settle(skill, key, agent, outcome, started.deliver);
       })
       .then(() => outcome);
   }
@@ -629,6 +615,8 @@ export class Scheduler {
     }
 
     const idled: IdledRoutine[] = [];
+    // A retry that was waiting when the last process stopped (INV-2843): its run is closed as the failure it was.
+    this.live.closeOrphans(key => scheduled.find(skill => this.key(skill) === key) ?? (place => ({ ...place, name: place.slug }))(this.ledger.place(key)));
     // Said, not silent. An hourly job taking seventy minutes meets its own next fire, and piling
     // a second run on top turns a slow problem into an avalanche — but a skip nobody is told
     // about is indistinguishable from a schedule that stopped working.
@@ -956,9 +944,9 @@ export class Scheduler {
     if (held !== undefined) return { ok: false, reason: `${skill.name} is paused (${held.reason}); resume it first.` };
     const going = { ok: false as const, reason: `${skill.name} is already running.` };
     if (this.live.running(key)) return going;
-    // An ended routine is closed to a run by hand too; the host's retry of a run that started before the end is that run still.
-    const ended = retry === undefined ? this.ended(skill) : undefined;
-    if (ended !== undefined) return { ok: false, reason: `${skill.name} has ended: ${ended.reason}. Change the end in its file to run it again.` };
+    // An ended routine is closed to a run by hand too, and to a retry, but for the retry of the run that was its last by count: that is that run still.
+    const ended = this.ended(skill);
+    if (ended !== undefined && (retry === undefined || ended.code !== "max_runs")) return { ok: false, reason: `${skill.name} has ended: ${ended.reason}. Change the end in its file to run it again.` };
     const agent = this.runnerFor(skill);
     if (agent === undefined) return { ok: false, reason: `No agent to run ${skill.name}.` };
     const refused = await this.refusal(skill, agent);

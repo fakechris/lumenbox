@@ -6,7 +6,7 @@
  * Each is cheap to get wrong and expensive to notice, because the symptom is a bill.
  */
 
-import { test } from "node:test";
+import { mock, test } from "node:test";
 import { SUPERSEDED } from "./event-urgency.ts";
 import assert from "node:assert/strict";
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -1402,4 +1402,103 @@ test("two webhook calls that pass the check before a run together start one run;
   await turn();
   assert.equal((await scheduler.status())[0]?.running, false);
   assert.deepEqual(await scheduler.fireWebhook({ slug: "intake" }, "third"), { ok: true }, "and the routine is free again once that run ends");
+});
+
+// INV-2843. The host's retry of a run that failed on a passing cause was a timer nobody held: the failure was not
+// counted or said until "the retry's end", and a retry that could not start, or a host that restarted first, had no end.
+/** A daily routine whose runs fail on the network until told otherwise, with what a person was told and the retry timer under the test's hand. */
+function retryWorld(path: string | null = null) {
+  const world = {
+    clock: at("2026-12-08T09:00:10Z"), outcome: { result: "failed", reason: "its turn failed (network)" } as { result: "failed" | "done"; reason?: string },
+    ran: 0, told: [] as string[], busy: undefined as RoutineReason | undefined,
+    skill: { slug: "brief", name: "Brief", path: "/p", schedule: scheduleOf("0 9 * * *"), timezone: "UTC", deliver: "feishu:oc_x" } as Scheduled,
+    open() {
+      const scheduler = new Scheduler({ due: async () => [world.skill], defaultAgent: () => "ada", path, now: () => world.clock, log: () => {}, busy: () => world.busy,
+        run: async () => { world.ran += 1; return world.outcome; } });
+      scheduler.onLifecycle = event => { world.told.push(event.kind === "failed" ? `failed: ${event.failure.reason} → ${event.failure.deliver}` : event.kind); };
+      return scheduler;
+    },
+    /** The clock and the timers move together. */
+    async wait(ms: number) { world.clock = new Date(world.clock.getTime() + ms); mock.timers.tick(ms); await turn(); await turn(); },
+  };
+  return world;
+}
+
+test("a retry that cannot start ends its run as the failure it was: said once, counted, and no longer retrying on the run list", async () => {
+  mock.timers.enable({ apis: ["setTimeout"] });
+  try {
+    const world = retryWorld(), scheduler = world.open();
+    await scheduler.tick();
+    await turn();
+    assert.deepEqual([world.ran, world.told, scheduler.runs("brief")[0]?.retrying], [1, [], 1], "failed on the network: retry 1 is coming and nobody is told yet");
+
+    world.busy = { code: "member_busy", text: "its chat is waiting on an earlier request" };
+    await world.wait(60_000);
+    assert.equal(world.ran, 1, "the retry did not start");
+    assert.deepEqual(world.told, ["failed: its turn failed (network) → feishu:oc_x"], "so the failure is said, to the routine's chat");
+    assert.equal((await scheduler.status())[0]?.failures, 1, "and is one of the failures in a row that pause it");
+    const [run, ...earlier] = scheduler.runs("brief");
+    assert.deepEqual([run?.outcome, run?.retrying, earlier.length], ["failed", undefined, 0], "one run on the list, failed, with no retry to come");
+    await world.wait(600_000);
+    assert.deepEqual([world.ran, world.told.length], [1, 1], "and that is the end of it");
+  } finally {
+    mock.timers.reset();
+  }
+});
+
+test("a host that restarts while a retry is waiting closes that run as failed at its first tick, once", async () => {
+  mock.timers.enable({ apis: ["setTimeout"] });
+  try {
+    const path = join(tempDir("agentbox-retry-"), "schedules.jsonl"), world = retryWorld(path);
+    await world.open().tick();
+    await turn();
+    assert.deepEqual([world.ran, world.told], [1, []]);
+
+    // Thirty seconds later a new process: the timer went with the old one.
+    mock.timers.reset();
+    mock.timers.enable({ apis: ["setTimeout"] });
+    world.clock = new Date(world.clock.getTime() + 30_000);
+    const restarted = world.open();
+    assert.equal(restarted.runs("brief")[0]?.retrying, 1, "as the ledger left it");
+    await restarted.tick();
+    await turn();
+    assert.deepEqual(world.told, ["failed: its turn failed (network) → feishu:oc_x"]);
+    assert.deepEqual([restarted.runs("brief")[0]?.outcome, restarted.runs("brief")[0]?.retrying, restarted.holds.streakOf("brief")], ["failed", undefined, 1]);
+    assert.equal(world.ran, 1, "the retry is not taken late: the window's run is over");
+
+    const third = world.open();
+    await third.tick();
+    await world.wait(600_000);
+    assert.deepEqual([world.told.length, third.holds.streakOf("brief"), third.runs("brief").length, world.ran], [1, 1, 1, 1], "a second restart reads the same and says nothing more");
+  } finally {
+    mock.timers.reset();
+  }
+});
+
+test("a retry that is waiting does not fire once the routine has run again, or once it has ended", async () => {
+  mock.timers.enable({ apis: ["setTimeout"] });
+  try {
+    const world = retryWorld(), scheduler = world.open();
+    await scheduler.tick();
+    await turn();
+    world.outcome = { result: "done" };
+    assert.deepEqual(await scheduler.runNow("brief"), { ok: true }, "a person presses Run now, and it works");
+    await turn();
+    await world.wait(600_000);
+    assert.equal(world.ran, 2, "the retry of the run that failed does not come on top of it");
+    assert.deepEqual(scheduler.runs("brief").map(run => [run.outcome, run.retry, run.retrying]), [["done", undefined, undefined], ["failed", undefined, undefined]], "and that run no longer reads as retrying");
+    assert.deepEqual(world.told, [], "nothing failed that a person has not already seen put right");
+
+    // Its `until:` passes while a retry waits: the retry is not a run of a routine that is over.
+    const ending = retryWorld(), second = ending.open();
+    ending.skill = { ...ending.skill, end: { until: "2026-12-08T09:00:30Z" } };
+    await second.tick();
+    await turn();
+    assert.equal(ending.ran, 1);
+    await ending.wait(60_000);
+    assert.equal(ending.ran, 1, "no run after the end");
+    assert.deepEqual(ending.told.filter(line => line.startsWith("failed")), ["failed: its turn failed (network) → feishu:oc_x"], "and the failure it stood for is said");
+  } finally {
+    mock.timers.reset();
+  }
 });
