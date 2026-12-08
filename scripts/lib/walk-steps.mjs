@@ -14,6 +14,8 @@ const sq = text => String(text ?? "").replace(/\s+/g, "");
 const inc = (text, words) => sq(text).includes(sq(words));
 const has = (list, words) => list.some(line => inc(line, words));
 const want = (ok, sentence) => (ok ? [] : [sentence]);
+/** The ledger refs of what the fixture made to read: the close proposal and the inactivity reminders (the host adds others). */
+const ownToRead = c => [c.meta.closing.id, ...(c.meta.nudged ?? []).map(task => task.id)];
 /** The order the agent's two streamed lines (A, B) and the person's message (P) stand in on the page; "-" for one not shown. */
 const placed = (c, seen) => {
   const flat = sq(seen.visible), at = words => flat.indexOf(sq(words));
@@ -47,12 +49,18 @@ export const STEPS = [
     name: "a close proposal is to read: Needs you does not count it, and the inbox lists it under For your information, saying when it closes, with Keep it open",
     when: c => c.meta.closing !== undefined,
     act: async c => {
-      const read = await c.get("/api/attention");
-      c.closeItem = (read.unread ?? []).find(item => item.ref === c.meta.closing.id);
+      // The sidebar counts everything the ledger lists to read, and the host adds items of its own while the walk runs (a
+      // box update, on a slow machine before this step), so its number is held to the ledger read just before and just
+      // after it was shown, never to a count written here (INV-2882).
+      const read = await c.get("/api/attention"), unread = read.unread ?? [];
+      c.closeItem = unread.find(item => item.ref === c.meta.closing.id);
       c.closeCounted = (read.mine ?? []).some(item => item.ref === c.meta.closing.id);
+      c.toReadBefore = unread.length;
+      c.toReadOwn = ownToRead(c).filter(ref => unread.some(item => item.ref === ref)).length;
       await c.open();
       const toRead = c.page.locator("#needs-meta .side-to-read");
       c.closeSaid = await toRead.waitFor({ state: "visible", timeout: 10000 }).then(() => toRead.innerText(), () => "");
+      c.toReadAfter = ((await c.get("/api/attention")).unread ?? []).length;
       if (c.closeSaid) await toRead.click();
       const row = c.page.locator("#view .row[data-to-read]", { hasText: c.meta.closing.title }).first();
       c.closeRow = await row.waitFor({ state: "visible", timeout: 10000 }).then(() => row.innerText(), () => "");
@@ -62,10 +70,12 @@ export const STEPS = [
     },
     expect: async c => {
       const [before, after] = c.t("ui.next.ignored.closes-at", { at: "|" }).split("|");
-      const n = 1 + (c.meta.nudged?.length ?? 0);
+      const own = ownToRead(c), said = Number(/\d+/.exec(c.closeSaid)?.[0]);
       return [
         ...want(c.closeItem?.decision === false && c.closeItem?.ignored?.code === "closes-at" && !c.closeCounted, `the close proposal is not to read with its default: ${JSON.stringify(c.closeItem)}, counted: ${c.closeCounted}`),
-        ...want(inc(c.closeSaid, c.t("ui.next.side.toRead", { n })), `the sidebar does not say there are ${n} to read: "${c.closeSaid}"`),
+        ...want(c.toReadOwn === own.length, `the ledger lists ${c.toReadOwn} of this scenario's ${own.length} items (the close proposal and the reminders) to read`),
+        ...want(Number.isInteger(said) && inc(c.closeSaid, c.t("ui.next.side.toRead", { n: said })) && c.toReadBefore <= said && said <= c.toReadAfter,
+          `the sidebar does not say how many the ledger lists to read (${c.toReadBefore} before it was shown, ${c.toReadAfter} after): "${c.closeSaid}"`),
         ...want(c.closeHeading === 1 && inc(c.closeRow, before) && inc(c.closeRow, after), `the inbox does not list it under "${c.t("ui.next.inbox.toRead")}" saying when it closes: "${c.closeRow}"`),
         ...want(c.closeKeep === 1, `its row has no "${c.t("ui.next.act.keepOpen")}"`),
       ];
