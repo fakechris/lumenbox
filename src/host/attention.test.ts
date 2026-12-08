@@ -92,6 +92,8 @@ test("the operator's own credential sees everything with a clock on it", () => {
       task({ id: "t-waits", requester: "p-mia", waitingOn: "the supplier", aging: { nudges: 2, lastNudgedAt: "2026-09-14T09:00:00Z", reason: "idle" } }),
       // A move since the last nudge keeps the record with its count at zero: answered, not waiting to be asked (INV-2868).
       task({ id: "t-answered", requester: "p-mia", aging: { nudges: 0, lastNudgedAt: "2026-09-14T10:00:00Z", reason: "idle" } }),
+      task({ id: "t-snoozed", requester: "p-mia", snoozeUntil: "2026-09-22T09:00:00Z",
+        aging: { nudges: 1, lastNudgedAt: "2026-09-14T09:00:00Z", reason: "idle" } }),
     ],
     now: new Date(T0),
   });

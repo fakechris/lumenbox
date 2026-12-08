@@ -252,6 +252,15 @@ function inboxRow(item) {
     keep.addEventListener("click", function () { postJson("/api/tasks/oppose-close", { id: item.ref }).then(function () { settle(node, t("ui.next.done.kept")); }, failed); });
     acts.appendChild(keep);
   }
+  if (item.kind === "nudged") {
+    var done = el("button", "act", t("ui.next.act.markDone"));
+    var clearNudge = function () { node.remove(); refreshSoon(); };
+    done.addEventListener("click", function () {
+      postJson("/api/tasks/update", { id: item.ref, status: "done" }).then(clearNudge, failed);
+    });
+    acts.appendChild(done);
+    acts.appendChild(laterButton(item.ref, clearNudge));
+  }
   ((item.answer && item.answer.options) || []).forEach(function (option) {
     var pick = el("button", "act", option);
     pick.addEventListener("click", function () {

@@ -1779,10 +1779,10 @@ test("a result waiting for the person says where it came from and what was repor
   for (const key of DELIVERY_SECTIONS.slice(1)) for (const locale of ["zh", "en"] as const) assert.equal(MESSAGES[locale][`ui.next.report.${key}`], deliveryLabel(key, locale), key);
 });
 
-test("a draft waiting to be sent and a proposal to close are decided on their inbox rows", async () => {
-  interface Fake { text: string; kids: Fake[]; childNodes: Fake[]; style: Record<string, string>; dataset: Record<string, string>; press?: () => void; appendChild(kid: Fake): void; addEventListener(name: string, run: () => void): void; replaceChildren(): void; querySelectorAll(): Fake[] }
+test("a draft, a proposal to close, and a nudge are decided on their own inbox rows", async () => {
+  interface Fake { text: string; kids: Fake[]; childNodes: Fake[]; style: Record<string, string>; dataset: Record<string, string>; press?: () => void; appendChild(kid: Fake): void; addEventListener(name: string, run: () => void): void; remove(): void; replaceChildren(): void; querySelectorAll(): Fake[] }
   const el = (_tag: string, _cls = "", text = ""): Fake => {
-    const kids: Fake[] = [], node: Fake = { text, kids, childNodes: kids, style: {}, dataset: {}, appendChild(kid) { node.kids.push(kid); }, addEventListener(_name, run) { node.press = run; }, replaceChildren() {}, querySelectorAll: () => [] };
+    const kids: Fake[] = [], node: Fake = { text, kids, childNodes: kids, style: {}, dataset: {}, appendChild(kid) { node.kids.push(kid); }, addEventListener(_name, run) { node.press = run; }, remove() {}, replaceChildren() {}, querySelectorAll: () => [] };
     return node;
   };
   const posted: unknown[] = [];
@@ -1792,6 +1792,7 @@ test("a draft waiting to be sent and a proposal to close are decided on their in
     el, t: (key: string) => key, owedText: () => "", initial: () => "A", isTask: () => true, openPanel: () => {}, openChat: () => {}, failed: () => {}, settle: () => {}, inboxPlace: () => null,
     postJson: (path: string, body: unknown) => { posted.push([path, body]); return Promise.resolve({}); },
     next: { rows: waiting }, nextNeedOf: nextLogic.nextNeedOf,
+    laterButton: () => el("button", "act", "Remind me later"), refreshSoon: () => {},
     needActs: (box: Fake, row: { id: string }) => box.appendChild(el("button", "act", "needActs " + row.id)), resultActs: (box: Fake, row: { id: string }) => box.appendChild(el("button", "act", "resultActs " + row.id)),
   });
   const buttons = (kind: string, ref = "r1") => (inboxRow({ kind, ref, title: "x" }) as Fake).kids.slice(1).flatMap(kid => kid.kids).flatMap(kid => (kid.kids.length ? kid.kids : [kid]));
@@ -1800,6 +1801,12 @@ test("a draft waiting to be sent and a proposal to close are decided on their in
   assert.deepEqual(JSON.parse(JSON.stringify(posted)), [["/api/outbox/decide", { id: "r1", decision: "approve" }], ["/api/tasks/oppose-close", { id: "r1" }]]);
   assert.equal(buttons("review").length, 0, "a row with nothing to decide on it has no buttons");
   assert.deepEqual([buttons("question", "t5").map(kid => kid.text), buttons("review", "t6").map(kid => kid.text)], [["needActs t5"], ["resultActs t6"]], "what its card asks, answered here");
+  for (const id of ["t5", "t7"]) {
+    const nudge = buttons("nudged", id);
+    assert.deepEqual(nudge.map(kid => kid.text), ["ui.next.act.markDone", "Remind me later"], "a nudge has its own actions, whether or not a task has an ask");
+    nudge[0]!.press!();
+    assert.deepEqual(JSON.parse(JSON.stringify(posted.at(-1))), ["/api/tasks/update", { id, status: "done" }]);
+  }
   // A row that is not about a piece of work goes where it is dealt with, from its button and from the row itself.
   const opened: string[] = [], routines: { open?: string; runs?: unknown } = {};
   const placed = pageFunction("inboxRow", {
@@ -2904,11 +2911,11 @@ test("a request the agent wrote is the card: its title, its sentences, and the b
   // A press is written on the work it answers: one write, which the host tells the agent (person-word.ts). It need not say what it is about.
   await press(buttons(acting)[0]!);
   assert.deepEqual(sent(), ["/api/tasks/update", { id: "t1", note: "ui.next.need.say.done" }]);
-  // A card that is on the screen because the work went quiet is about the work: "Done" ends it, rather than leaving
-  // a note that kept the task blocked and brought the same card back on the next sweep (INV-2868).
-  const stale = { ...act, aging: { nudges: 1, lastNudgedAt: "2026-11-18T10:00:00.000Z", reason: "idle" } };
-  await press(buttons(needCard(stale))[0]!);
-  assert.deepEqual(sent(), ["/api/tasks/update", { id: "t1", status: "done", note: "ui.next.need.say.done" }], "an ageing nudge's Done closes the work");
+  for (const nudges of [0, 1]) {
+    const withNudge = { ...act, aging: { nudges, lastNudgedAt: "2026-11-18T10:00:00.000Z", reason: "idle" } };
+    await press(buttons(needCard(withNudge))[0]!);
+    assert.deepEqual(sent(), ["/api/tasks/update", { id: "t1", note: "ui.next.need.say.done" }], "answering a request never closes the work, even if it has a nudge");
+  }
   // Answered, and until the agent moves: one line in place of the request and its buttons, which opens the work.
   const settled = el("div"); needInto(settled, { ...act, receipt: { what: "answered", title: act.ask!.title, by: "web", at: "2026-11-19T10:05:00.000Z", text: "I've done it." } }, true);
   // Chris read "✓ Answered: <the question>…": the question led and his words were cut off at the width.

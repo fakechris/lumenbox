@@ -62,13 +62,41 @@ export const STEPS = [
     },
     expect: async c => {
       const [before, after] = c.t("ui.next.ignored.closes-at", { at: "|" }).split("|");
+      const n = 1 + (c.meta.nudged?.length ?? 0);
       return [
         ...want(c.closeItem?.decision === false && c.closeItem?.ignored?.code === "closes-at" && !c.closeCounted, `the close proposal is not to read with its default: ${JSON.stringify(c.closeItem)}, counted: ${c.closeCounted}`),
-        ...want(inc(c.closeSaid, c.t("ui.next.side.toRead", { n: 1 })), `the sidebar does not say there is one to read: "${c.closeSaid}"`),
+        ...want(inc(c.closeSaid, c.t("ui.next.side.toRead", { n })), `the sidebar does not say there are ${n} to read: "${c.closeSaid}"`),
         ...want(c.closeHeading === 1 && inc(c.closeRow, before) && inc(c.closeRow, after), `the inbox does not list it under "${c.t("ui.next.inbox.toRead")}" saying when it closes: "${c.closeRow}"`),
         ...want(c.closeKeep === 1, `its row has no "${c.t("ui.next.act.keepOpen")}"`),
       ];
     },
+    needs: 0,
+  },
+  {
+    name: "an inactivity reminder can mark the task done or put it off, and neither reminder returns on reload",
+    when: c => c.meta.nudged?.length === 2,
+    act: async c => {
+      const [done, later] = c.meta.nudged;
+      await c.page.locator("#needs-meta .side-to-read").click();
+      const row = task => c.page.locator("#view .row[data-to-read]", { hasText: task.title });
+      const doneRow = row(done), laterRow = row(later);
+      await doneRow.getByRole("button", { name: c.t("ui.next.act.markDone"), exact: true }).click({ timeout: 5000 });
+      c.doneNudgeGone = await doneRow.waitFor({ state: "detached", timeout: 5000 }).then(() => true, () => false);
+      await laterRow.getByRole("button", { name: c.t("ui.next.act.snooze"), exact: true }).click({ timeout: 5000 });
+      await laterRow.getByRole("button", { name: c.t("ui.next.later.tomorrow"), exact: true }).click({ timeout: 5000 });
+      c.laterNudgeGone = await laterRow.waitFor({ state: "detached", timeout: 5000 }).then(() => true, () => false);
+    },
+    expect: async c => {
+      const [done, later] = c.meta.nudged;
+      const { tasks } = await c.get("/api/tasks"), { unread } = await c.get("/api/attention");
+      const snoozed = tasks.find(task => task.id === later.id);
+      return [
+        ...want(c.doneNudgeGone && tasks.find(task => task.id === done.id)?.status === "done", "Mark as done did not close the task and remove its row"),
+        ...want(c.laterNudgeGone && snoozed?.status === "open" && Date.parse(snoozed.snoozeUntil) > Date.now(), "Remind me later did not put the open task off"),
+        ...want(!(unread ?? []).some(item => item.ref === done.id || item.ref === later.id), "a settled reminder was listed again"),
+      ];
+    },
+    reload: "after settling both reminders",
     needs: 0,
   },
   {

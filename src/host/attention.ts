@@ -455,7 +455,7 @@ export function attentionFor(input: AttentionInput): Attention {
     }
     // A move resets the count but keeps the record (aging.nudges = 0): that is a task answered since the last nudge,
     // not one waiting to be asked. Listing it put the same card back on the screen after the answer (INV-2868).
-    if (task.aging !== undefined && task.aging.nudges > 0 && isMe(task.requester)) {
+    if (!later && task.aging !== undefined && task.aging.nudges > 0 && isMe(task.requester)) {
       const archiveAt = ageingArchiveAt(task, now), archived = archiveAt !== undefined ? ` With no answer it is archived at ${archiveAt}.` : "";
       mine.push({
         kind: "nudged",
