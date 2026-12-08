@@ -108,7 +108,7 @@ import { DesktopOperations } from "./desktop-operations.ts";
 import { ComputerExecutionError, DesktopTargetError, isComputerWrite } from "../cua/execution.ts";
 
 const MAX_BODY_BYTES = 32 * 1024 * 1024;
-const startedAt = Date.now();
+const startedAt = Date.now(), BOOT_ID = crypto.randomUUID(); // one id per boxd process: how the host tells a redial from a new box (INV-2838)
 
 const display = getDisplay();
 const token = process.env.BOXD_TOKEN ?? "";
@@ -222,7 +222,7 @@ async function handleHealth(): Promise<HealthResult> {
     ok: true,
     version: daemonBuild.version, build: daemonBuild,
     ...(imageContract() !== undefined ? { contract: imageContract()! } : {}),
-    protocol: BOXD_PROTOCOL,
+    protocol: BOXD_PROTOCOL, boot_id: BOOT_ID,
     ...(!HEADLESS || nativeScreen !== undefined ? { desktop_driver: nativeScreen?.capabilities ?? X11_DESKTOP_CAPABILITIES, desktop_contract: { version: 1 as const, snapshot_refs: true as const, final_observation: true as const, batch_progress: true as const } } : {}),
     display, work_dir: DOWNLOAD_ROOT,
     ...(HEADLESS ? { headless: true, confinement: confinement?.state() ?? { active: false, reason: "no confinement" } } : {}),

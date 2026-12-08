@@ -6,7 +6,8 @@
  * agents' turns retried against it for forty minutes. Each tick, now:
  *
  *   1. healthy: nothing to do;
- *   2. not answering: reconnect, which also finds a new published port;
+ *   2. not answering, twice in a row: reconnect, which also finds a new published port (one
+ *      unanswered check is a busy box, and is left alone until the next tick, INV-2838);
  *   3. still not: on the first tick of an episode, say so to admins, and stop the turns of the
  *      box's agents — they can only fail against it — remembering whose they were;
  *   4. the container stopped and nobody meant it (no `box down` marker): start it, at most once
@@ -42,6 +43,8 @@ export interface KeeperDeps {
 
 const START_COOLDOWN_MS = 3 * 60_000;
 const MAX_STARTS = 3;
+/** Health checks in a row with no answer before the box is treated as down: two ticks, a minute at the default watch. */
+const MISSES_BEFORE_DOWN = 2;
 const STOPPED: ReadonlySet<string> = new Set(["exited", "created", "dead"]);
 
 export class BoxKeeper {
@@ -51,6 +54,9 @@ export class BoxKeeper {
   private starts = 0;
   private lastStart = Number.NEGATIVE_INFINITY; // never started yet
   private saidHeld = false;
+  private misses = 0;
+  /** The boot id boxd last answered a check with; absent on an older image, and after every connect. */
+  private bootId: string | undefined;
 
   constructor(private readonly deps: KeeperDeps) {}
 
@@ -63,15 +69,31 @@ export class BoxKeeper {
     const client = this.deps.client();
     if (client !== undefined) {
       try {
-        await client.health();
-        if (this.downSince !== undefined) this.back("answering again");
-        this.healthy = true;
-        return { connected: true, detail: "answering" };
+        const health = await client.health();
+        this.misses = 0;
+        const replaced = this.bootId !== undefined && health.boot_id !== undefined && health.boot_id !== this.bootId;
+        this.bootId = health.boot_id;
+        if (!replaced) {
+          if (this.downSince !== undefined) this.back("answering again");
+          this.healthy = true;
+          return { connected: true, detail: "answering" };
+        }
+        // Another boxd answers at the same address: it restarted between two ticks. Connecting again is what tells the host so (INV-2838).
+        this.deps.log("box restarted since the last check; connecting to it again");
       } catch (error) {
-        if (!this.deps.recreating()) this.down(error instanceof Error ? error.message : String(error));
+        const detail = error instanceof Error ? error.message : String(error);
+        this.misses += 1;
+        // One check that got no answer in time is a busy box more often than a stopped one, and acting on it stops every
+        // turn there (INV-2838). It is believed as it was until the next tick; a box already down, or being recreated, is dialled at once.
+        if (this.healthy && this.misses < MISSES_BEFORE_DOWN && !this.deps.recreating()) {
+          this.deps.log(`box did not answer one health check (${detail}); checking again before treating it as down`);
+          return { connected: true, detail: "one health check unanswered" };
+        }
+        if (!this.deps.recreating()) this.down(detail);
       }
     } else if (this.healthy && !this.deps.recreating()) this.down("no client");
 
+    this.bootId = undefined; // what answers after a connect is learned at the next check
     // Re-resolving rather than retrying the address we had: a recreated or restarted box comes back on another port.
     const attempt = await this.deps.connect();
     if (attempt.connected) {
