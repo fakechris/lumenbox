@@ -10,6 +10,7 @@
 
 import { surfacePressText } from "./feishu.ts";
 import { parseActionText } from "../host/show-ui.ts";
+import { WorkContinuationRefused } from "../host/work-root-store.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
@@ -2971,12 +2972,13 @@ test("a person's message in a task's thread runs as a follow-up on that task, no
   const admissions:{id:string;text:string;requestOf?:string}[]=[];
   const askedOf: (string | undefined)[] = [];
   let handed: string | undefined;
+  let paused = false;
   const manager = new ChannelManager({
     mayDrive: () => true, log: () => {},
     defaultAgentFor: () => "Front",
     ask: async (agent, text) => { asked.push(text); askedOf.push(agent); return "ok"; },
     board: {
-      admit:(_taskId,id,text,_identity,requestOf)=>{const previous=admissions.find(row=>row.id===id);assert.ok(!previous || previous.text===text,"one admission id cannot mean two prompts");admissions.push({id,text,requestOf});},
+      admit:(_taskId,id,text,_identity,requestOf)=>{if (paused) throw new WorkContinuationRefused("work-continue-paused");const previous=admissions.find(row=>row.id===id);assert.ok(!previous || previous.text===text,"one admission id cannot mean two prompts");admissions.push({id,text,requestOf});},
       open: input => { opened.push(input.title); return `t${opened.length}`; },
       started: () => {}, closed: () => "done" as const,
       ownerOf: threadKey => (threadKey === "feishu:oc_room:thread1" ? { taskId: "t1", title: "Sum the reports", agent: { id: "worker", name: "Mia" } } : undefined),
@@ -3006,6 +3008,14 @@ test("a person's message in a task's thread runs as a follow-up on that task, no
     await adapter.inject({ ...thread, threadKey: undefined, messageId: "m4", text: "新需求" });
     await manager.idle();
     assert.equal(opened.length, 2, "a room without a thread is not a subscription: a new task as before");
+
+    paused = true;
+    await adapter.inject({ ...thread, messageId: "m5", text: "继续" });
+    await manager.idle();
+    assert.equal(adapter.chatSent.at(-1)?.replyTo, "m5");
+    assert.match(adapter.chatSent.at(-1)?.text ?? "", /This task is paused\. Open it in Work/);
+    assert.equal(asked.length, 4, "refused follow-up did not run");
+    assert.equal(opened.length, 2, "refused follow-up did not become new work");
   } finally { manager.stop(); }
 });
 

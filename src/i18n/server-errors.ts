@@ -25,6 +25,8 @@ export const SERVER_ERRORS = {
   "err.goal-resume-deadline": ["此任务已达总活跃时长上限，不能继续。", "This task has reached its active time limit and cannot resume."],
   "err.goal-resume-budget": ["此任务已达总预算上限，不能继续。", "This task has reached its total budget and cannot resume."],
   "err.goal-resume-other-work": ["当前会话还有另一项未完成的任务。请先处理那项任务，再回来继续。", "Another task in this conversation is unfinished. Resolve that task before resuming this one."],
+  "err.work-continue-paused": ["此任务已暂停。请在「工作」中查看原因及是否可以继续。", "This task is paused. Open it in Work to see why and whether it can resume."],
+  "err.work-continue-withdrawn": ["授权已撤回，不能继续。", "Authorization was withdrawn; this work cannot continue."],
   "err.task-check-unknown": ["工作不存在或你无权查看。", "Work unavailable."],
   "err.task-check-stale": ["工作或证据已经变化，请重新查看后再授权检查。", "The work or evidence changed; read it before authorizing checks."],
   "err.task-check-action": ["请选择授权检查或停止检查。", "Use grant or stop."],

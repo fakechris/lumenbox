@@ -16,6 +16,7 @@ import { isForkChild } from "../host/pending-work.ts";
 import type { PromptOptions } from "../host/prompt-options.ts";
 import { isRetryCommand } from "../host/retry-recovery.ts";
 import { isRecoveryCommand } from "../host/task-recovery.ts";
+import { WorkContinuationRefused } from "../host/work-root-store.ts";
 import type { ErrorCode } from "../i18n/server-errors.ts";
 
 export interface SendMessageDeps {
@@ -134,6 +135,10 @@ export async function sendMessage(deps: SendMessageDeps, input: SendMessage): Pr
           if (said !== "") deps.pushToChat(chatKey, said, "console reply");
         } catch (error) { deps.log(`console reply to ${chatKey} not sent: ${error instanceof Error ? error.message : String(error)}`); }
       }, (error: unknown) => {
+        if (!admitted && error instanceof WorkContinuationRefused) {
+          resolve({ refused: error.code, status: 409 });
+          return;
+        }
         const message = error instanceof Error ? error.message : String(error);
         deps.log(`turn failed: ${message}`);
         deps.failed(agentId, message);

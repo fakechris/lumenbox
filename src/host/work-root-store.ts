@@ -6,6 +6,13 @@ import { personMessage, type WorkAttention } from "../agents/work-attention.ts";
 import { withChange } from "./task-history.ts";
 import type { Task, TaskStatus, TaskStore } from "./tasks.ts";
 import type { CancelledWork, CurrentWork, RootPersistence } from "../agents/work-attention.ts";
+import { SERVER_ERRORS } from "../i18n/server-errors.ts";
+
+export class WorkContinuationRefused extends Error {
+  constructor(readonly code: "work-continue-paused" | "work-continue-withdrawn" | "goal-resume-stopped") {
+    super(SERVER_ERRORS[`err.${code}`].join(" / "));
+  }
+}
 export interface RootRequest {
   id: string;
   hash: string;
@@ -212,6 +219,15 @@ export class TaskWorkRoots implements RootPersistence {
     if (explicit?.principal && explicit.principal !== (message.principalId ?? "web"))
       throw new Error("The work belongs to another principal; admit a separate request");
     const previous = focus.get(agentId, conversation);
+    const asksToContinue = message.workRelation === "continue" || (
+      message.workRelation !== "new" && /^(?:继续|continue)[.!。！]?$/iu.test(message.text.trim())
+    );
+    if (asksToContinue && !explicit && previous && (previous.principal ?? "web") === (message.principalId ?? "web")) {
+      if (previous.status === "cancelled" || focus.cancelled(previous.id))
+        throw new WorkContinuationRefused("goal-resume-stopped");
+      if (tasks.find(row => row.id === previous.taskId)?.mandate?.withdrawn)
+        throw new WorkContinuationRefused("work-continue-withdrawn");
+    }
     let continuing =
       explicit && focus.valid(explicit, agentId)
         ? explicit
@@ -227,8 +243,8 @@ export class TaskWorkRoots implements RootPersistence {
       throw new Error("There is no live work to continue; select new work explicitly");
     let task = tasks.find(row => row.id === continuing?.taskId) ?? selected;
     if (task?.pursuit?.completion === "answer" && task.pursuit.status === "paused" && task.pursuit.pausedReason !== "needs_person") {
-      if (selected || message.work || message.workRelation === "continue" || /^(?:继续|continue)[.!。！]?$/iu.test(message.text.trim()))
-        throw new Error("此任务已暂停。请在「工作」中查看原因及是否可以继续。 / This task is paused. Open it in Work to see why and whether it can resume.");
+      if (selected || message.work || asksToContinue)
+        throw new WorkContinuationRefused("work-continue-paused");
       // An unrelated request must not inherit the paused pursuit or spend its allowance.
       continuing = undefined;
       task = undefined;

@@ -75,5 +75,12 @@ test("a driver's Stop on a work whose turn is running interrupts that turn and e
   const after = new TaskStore(join(home, "tasks.jsonl")).get(task.id)!;
   assert.equal(after.status, "dropped");
   assert.ok(after.workRoot?.cancellation, "the work is cancelled, not only the card");
+  const followUp = await fetch(`${base}/api/prompt`, {
+    method: "POST", headers: dee, body: JSON.stringify({ agent: ada.id, text: "Continue", messageId: "report-continue" }),
+  });
+  const refusal = await followUp.text();
+  assert.equal(followUp.status, 409, refusal);
+  assert.equal(JSON.parse(refusal).code, "goal-resume-stopped");
+  assert.equal(new TaskStore(join(home, "tasks.jsonl")).list().length, 1, "Continue did not open another task");
   assert.equal(asked.length, 1, "nothing ran again after the stop");
 });
