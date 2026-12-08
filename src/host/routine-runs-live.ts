@@ -1,0 +1,197 @@
+/**
+ * A routine's runs as the host that is running them holds them: which one is going, which retry is
+ * waiting, and when a window of the routine was last accounted for.
+ *
+ * These were three loose facts in the scheduler — a set of names, a counter beside a timer nobody
+ * held, a date written from eight places — and each came apart where two things happened at once or
+ * the host restarted:
+ *
+ *   - **One run at a time, held by the run** (INV-2844). `begin` tests and sets in one step and hands
+ *     back a token; only the run holding it lets go. The scheduler takes it before anything it has to
+ *     wait for on the way to a start, so "Run now" during a routine's own check is refused as already
+ *     running, and a run that ends cannot clear the mark of another.
+ *   - **A retry is a state with an owner** (INV-2843). A run that failed on a passing cause writes
+ *     `finished {retrying: n}` and its failure is neither counted nor said until the retry is over.
+ *     That line is the retry: folded here, live and at start, into what is waiting, with its timer.
+ *     The next `started` line of the routine ends the wait, whoever started it — so the timer of a run
+ *     somebody already ran again by hand does not fire. A retry that cannot start (the routine was
+ *     paused, held or ended, its chat is busy, the host restarted before it was due) is closed: one
+ *     more `finished` line naming the retry, and the failure counted and said as any other.
+ *   - **One rule for the last window** (INV-2846). `accountsWindow` says which ledger lines account
+ *     for a window; the same fold answers live and after a restart, so a run by hand moves a schedule's
+ *     phase in neither and a skipped or observed window is not due again in either.
+ *
+ * And the gap between two ticks is measured instead of assumed: a host that was asleep through a
+ * window is, to its routines, a host that was not running (`gap`).
+ */
+
+import { SUPERSEDED, type Urgency } from "./event-urgency.ts";
+import { buildNamedFailure, type NamedFailure, passingFailure, ROUTINE_RETRIES, routineRetryDelayMs } from "./routine-retry.ts";
+import { NOT_STARTED, type RoutineHolds, type RunRecord } from "./routine-runs.ts";
+import { HOST_DOWN } from "./routine-stall.ts";
+import type { RunResult } from "./run-result.ts";
+
+type Routine = { slug: string; name: string; boxId?: string; urgency?: Urgency };
+type Outcome = { result?: RunResult | undefined; reason?: string | undefined; code?: string | undefined };
+type Started = { ok: true } | { ok: false; reason: string };
+
+/** One run's hold on its routine. Only the run that was given it releases it. */
+export interface RunToken { readonly key: string }
+
+/** A retry that is waiting: which, when, and the failure it stands for until it is over. */
+interface Retry {
+  n: number;
+  dueAt: number;
+  agent: string;
+  reason?: string;
+  code?: string;
+  deliver?: string;
+  /** The routine as this process read it, and the timer: absent on a retry read back from the ledger. */
+  skill?: Routine;
+  timer?: NodeJS.Timeout;
+}
+
+/**
+ * Whether a ledger line accounts for a window of its routine: a timed run that started, or a window
+ * that was skipped, observed, or answered by the routine's own check. A run by hand is a rehearsal and
+ * the host's retry is the same run again, so neither does; nor does the line for windows that passed
+ * while the host was not running, which is a count and leaves the newest window to run now.
+ */
+export function accountsWindow(record: RunRecord): boolean {
+  if (record.event === "started") return record.manual !== true && record.retry === undefined;
+  if (record.event === "skipped") return record.manual !== true && record.code !== HOST_DOWN;
+  return record.event === "observed" || record.event === "unchanged";
+}
+
+/** A `finished` line that closes a retry which never started, rather than ending a run. */
+export const closesRetry = (record: RunRecord): boolean => record.event === "finished" && record.retry !== undefined;
+
+/** What the scheduler lends: its ledger, its holds, how a failure is said, and how a retry is started. */
+export interface LiveDoors {
+  holds: RoutineHolds;
+  now: () => Date;
+  log: (line: string) => void;
+  record: (key: string, event: "finished" | "held", extra: Omit<RunRecord, "slug" | "at" | "event">) => void;
+  failed: (failure: NamedFailure) => void;
+  retry: (skill: Routine, n: number) => Promise<Started>;
+}
+
+export class LiveRuns {
+  private readonly going = new Map<string, RunToken>();
+  private readonly retries = new Map<string, Retry>();
+  private readonly accounted = new Map<string, Date>();
+  /** The `started` line of each run with no end yet. After the replay at start, those are the runs a restart cut. */
+  private readonly open = new Map<string, RunRecord>();
+  private tickedAt: Date | undefined;
+
+  constructor(private readonly doors: LiveDoors) {}
+
+  /** One ledger line, keyed: replayed at start and live after, by the same rule. */
+  note(record: RunRecord): void {
+    const key = record.slug;
+    if (accountsWindow(record)) this.accounted.set(key, new Date(record.at));
+    if (record.event !== "started" && record.event !== "finished") return;
+    const started = this.open.get(key);
+    this.forget(key);
+    if (record.event === "started") { this.open.set(key, record); return; }
+    this.open.delete(key);
+    if (record.retrying === undefined) return;
+    this.retries.set(key, {
+      n: record.retrying, dueAt: Date.parse(record.at) + routineRetryDelayMs(record.retrying), agent: record.agent ?? started?.agent ?? "",
+      ...(record.reason !== undefined ? { reason: record.reason } : {}), ...(record.code !== undefined ? { code: record.code } : {}),
+      ...(started?.deliver !== undefined ? { deliver: started.deliver } : {}),
+    });
+  }
+
+  private forget(key: string): void {
+    const timer = this.retries.get(key)?.timer;
+    if (timer !== undefined) clearTimeout(timer);
+    this.retries.delete(key);
+  }
+
+  /** The routines whose last run has a start and no end. */
+  unfinished(): string[] { return [...this.open.keys()]; }
+
+  /** When a window of the routine was last accounted for. */
+  lastRun(key: string): Date | undefined { return this.accounted.get(key); }
+
+  /** A window is being taken now; the line that says how it went is written once the routine's own check has answered. */
+  taking(key: string, at: Date): void { this.accounted.set(key, at); }
+
+  /** Takes the routine for one run, or undefined when a run of it is going. Nothing may be awaited between this and the start it is for. */
+  begin(key: string): RunToken | undefined {
+    if (this.going.has(key)) return undefined;
+    const run: RunToken = { key };
+    this.going.set(key, run);
+    return run;
+  }
+
+  end(run: RunToken): void {
+    if (this.going.get(run.key) === run) this.going.delete(run.key);
+  }
+
+  running(key: string): boolean { return this.going.has(key); }
+
+  /**
+   * The moment the scheduler looks at what is due. Returns the gap when it has not looked for more than two ticks — the
+   * host just started, was asleep, or was stuck — with when it last did, so the windows that passed are written down.
+   */
+  gap(now: Date, tickMs: number): { since: Date | undefined } | undefined {
+    const since = this.tickedAt;
+    this.tickedAt = now;
+    return since === undefined || now.getTime() - since.getTime() > 2 * tickMs ? { since } : undefined;
+  }
+
+  /** Which retry a run that ended this way is owed, when it is: `taken` is the retry that run itself was. */
+  retryOwed(key: string, outcome: Outcome, taken: number | undefined): number | undefined {
+    if (outcome.result !== "failed" || !passingFailure(outcome.reason)) return undefined;
+    const n = (taken ?? 0) + 1;
+    return n <= ROUTINE_RETRIES && this.doors.holds.holdOf(key) === undefined ? n : undefined;
+  }
+
+  /** Sets the timer of the retry the run's `finished` line just declared. */
+  retryLater(skill: Routine, key: string): void {
+    const retry = this.retries.get(key);
+    if (retry === undefined) return;
+    retry.skill = skill;
+    this.doors.log(`${skill.name}: failed on a passing cause; retry ${retry.n} of ${ROUTINE_RETRIES} in ${routineRetryDelayMs(retry.n) / 60_000} min`);
+    retry.timer = setTimeout(() => {
+      delete retry.timer;
+      const refused = (error: unknown): Started => ({ ok: false, reason: error instanceof Error ? error.message : String(error) });
+      // Still this retry when the answer comes: a run that started meanwhile ended the wait, and so did a pause that closed it.
+      void this.doors.retry(skill, retry.n).catch(refused).then(ran => { if (!ran.ok && this.retries.get(key) === retry) this.close(key, ran.reason); });
+    }, routineRetryDelayMs(retry.n));
+    retry.timer.unref?.();
+  }
+
+  /**
+   * The retry a routine is waiting for will not start: its failure is closed on the ledger and counted and said like any
+   * other. Nothing when no retry is waiting. `routine` names a retry read back from the ledger, which has no routine of its own.
+   */
+  close(key: string, why: string, routine?: Routine): void {
+    const retry = this.retries.get(key), skill = retry?.skill ?? routine;
+    if (retry === undefined || skill === undefined) return;
+    this.forget(key);
+    this.doors.log(`${skill.name}: retry ${retry.n} did not start — ${why}`);
+    const outcome = { result: "failed" as const, ...(retry.reason !== undefined ? { reason: retry.reason } : {}), ...(retry.code !== undefined ? { code: retry.code } : {}) };
+    this.doors.record(key, "finished", { retry: retry.n, agent: retry.agent, ...outcome });
+    this.settle(skill, key, retry.agent, outcome, retry.deliver);
+  }
+
+  /** Closes every retry the ledger says was waiting when the last process stopped: the host restarted before it was due. */
+  closeOrphans(routineOf: (key: string) => Routine): void {
+    for (const [key, retry] of [...this.retries]) if (retry.skill === undefined) this.close(key, "the host restarted before it was due", routineOf(key));
+  }
+
+  /** A run is over and no retry follows: its failure is one of K, the hold it caused is written down, and a person is told. */
+  settle(skill: Routine, key: string, agent: string, outcome: Outcome, deliver: string | undefined): void {
+    const { holds, log } = this.doors;
+    const hold = holds.noteFinished(key, outcome.result, outcome.reason, this.doors.now().toISOString(), true, outcome.code);
+    if (hold !== undefined) { this.doors.record(key, "held", { by: hold.by, code: hold.code, reason: hold.reason }); log(`${skill.name}: paused — ${hold.reason}`); }
+    // A turn that never started is not the routine failing: no message, as it is no pause either.
+    if (outcome.result !== "failed" || outcome.code === NOT_STARTED || outcome.code === SUPERSEDED) return;
+    try { this.doors.failed(buildNamedFailure(skill, agent, outcome.reason, deliver, hold)); } catch (error) {
+      log(`${skill.name}: could not say it failed (${error instanceof Error ? error.message : String(error)})`);
+    }
+  }
+}

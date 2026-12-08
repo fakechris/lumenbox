@@ -7699,7 +7699,8 @@ test("a routine behind a paused agent, then behind a waiting card, is one entry 
           busy: (_skill, agent) => routineBlocked(bus, registry.resolve(agent).id, "main", nameOf(agent), id => tasks.get(id)?.title),
           stalled: (stall, over) => noteRoutineStall(ledger, stall, nameOf, over),
           path: null,
-        });
+          // This episode moves its own clock, hours at a step, and is not about a host that slept: a tick interval of a day keeps those steps from reading as one (INV-2846).
+        }, 86_400_000);
         scheduler.stallExplain = stall => {
           telling = explainStall({ toChat: async () => ({ delivered: false, why: "this routine reports to no chat" }), toPeople: async (_agent, text) => { told.push({ zh: text("zh"), en: text("en") }); return { delivered: true }; },
             localeOf: () => "en", nameOf, log: () => {} }, stall);

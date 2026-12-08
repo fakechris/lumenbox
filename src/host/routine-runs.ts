@@ -50,11 +50,14 @@ export interface RunRecord {
   agent?: string;
   /** Where the run reports, on `started`: the chat a person opens to see what it said. */
   deliver?: string;
-  /** On `started`: fired by a person's "run now" rather than its window. */
+  /** On `started`: fired by a person's "run now" rather than its window. On `skipped`: that run by hand was refused, which takes no window. */
   manual?: boolean;
-  /** On `started`: the host's automatic retry n of a run that failed on a passing cause (INV-1741). */
+  /**
+   * On `started`: the host's automatic retry n of a run that failed on a passing cause (INV-1741). On a `finished` with no
+   * run of its own: retry n never started, and this closes the run that was waiting for it as failed (routine-runs-live.ts, INV-2843).
+   */
   retry?: number;
-  /** On a failed `finished`: retry n is coming, so this failure is not counted in the streak yet. */
+  /** On a failed `finished`: retry n is coming, so this failure is not counted in the streak yet — not until that retry ends or is closed. */
   retrying?: number;
   /** Tokens billed to that agent between start and finish, on `finished`. */
   tokens?: number;
@@ -141,8 +144,13 @@ export const NOT_STARTED = "turn_not_started";
 export function runsOf(records: readonly RunRecord[], slug: string, options: { limit?: number; running?: boolean } = {}): RoutineRun[] {
   const runs: RoutineRun[] = [];
   let open: RoutineRun | undefined;
+  /** The run whose end said a retry was coming. It reads as retrying until that retry starts; not once another run took its place, or the retry was closed. */
+  let waiting: RoutineRun | undefined;
   for (const record of records) {
     if (record.slug !== slug) continue;
+    if (waiting !== undefined && ((record.event === "started" && record.retry === undefined) || (record.event === "finished" && record.retry !== undefined))) delete waiting.retrying;
+    if (record.event === "started" || record.event === "finished") waiting = undefined;
+    if (record.event === "finished" && record.retry !== undefined) continue;
     if (record.event === "started") {
       if (open !== undefined) open.outcome = "interrupted";
       open = { at: record.at, outcome: "running", ...pick(record, ["agent", "deliver", "manual", "retry", "conversation", "check", "checkSaid"]) };
@@ -152,6 +160,7 @@ export function runsOf(records: readonly RunRecord[], slug: string, options: { l
       // A finish that says nothing about its result came from a runner that did not say; it ended, which is done.
       run.outcome = record.result ?? "done";
       Object.assign(run, pick(record, ["agent", "ms", "tokens", "code", "reason", "retrying", "said"]));
+      if (record.retrying !== undefined) waiting = run;
       open = undefined;
     } else if (record.event === "skipped") {
       runs.push({ at: record.at, outcome: "skipped", ...pick(record, ["agent"]), code: record.code ?? "overlap_in_flight", reason: record.reason ?? "the previous run had not finished" });

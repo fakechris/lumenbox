@@ -6,7 +6,7 @@
  * Each is cheap to get wrong and expensive to notice, because the symptom is a bill.
  */
 
-import { test } from "node:test";
+import { mock, test } from "node:test";
 import { SUPERSEDED } from "./event-urgency.ts";
 import assert from "node:assert/strict";
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -919,7 +919,8 @@ test("nobody writing pauses a due routine across a restart; turning it on by han
         defaultAgent: () => "agent-ada",
         writerOf: () => ({ agentId: "agent-ada", agentName: "Ada" }),
         idle: { lastPersonAt: () => lastPerson, days: () => 7 },
-        stalled: (stall, over) => { if (over === undefined) listed.push(`${stall.slug}: ${stall.code}${stall.held === true ? ", held" : ""}`); },
+        // The days this test jumps between two ticks are, to the host, days it was asleep (INV-2846): written down, and another test's subject.
+        stalled: (stall, over) => { if (over === undefined && stall.code !== "host_down") listed.push(`${stall.slug}: ${stall.code}${stall.held === true ? ", held" : ""}`); },
         now: () => clock,
         path,
       });
@@ -936,7 +937,7 @@ test("nobody writing pauses a due routine across a restart; turning it on by han
     assert.deepEqual(listed, ["brief: idle_owner, held", "heartbeat:ada: idle_owner, held"], "the window each did not run is on the exception list as a hold, and that one message is the only one (INV-2646)");
     assert.deepEqual(scheduler.held().map(entry => [entry.slug, entry.hold.code, entry.hold.by]), [["brief", "idle_owner", "host"], ["heartbeat:ada", "idle_owner", "host"]]);
     assert.match(scheduler.held()[0]!.hold.reason, /no message from a person for 8 days/);
-    assert.deepEqual(scheduler.runs("brief").map(run => [run.outcome, run.code ?? null]), [["skipped", "idle_owner"], ["done", null]], "the window that did not run is on the run list with why");
+    assert.deepEqual(scheduler.runs("brief").filter(run => run.code !== "host_down").map(run => [run.outcome, run.code ?? null]), [["skipped", "idle_owner"], ["done", null]], "the window that did not run is on the run list with why");
     assert.match((await scheduler.runNow("brief") as { reason: string }).reason, /is paused \(no message from a person/);
 
     // A restart reads the hold back: the next window neither runs nor explains a second time.
@@ -1333,4 +1334,251 @@ test("a one-time routine in observe mode is observed once, not at every try", as
   await world.pass(scheduler, "2026-12-08T09:05:10Z");
   assert.equal(scheduler.observedOf("remind", 50).length, 1);
   assert.deepEqual(world.ran, []);
+});
+
+// ── a routine's runs, as the running host holds them (routine-runs-live.ts) ──────────────────────
+const turn = () => new Promise(resolve => setImmediate(resolve));
+
+// INV-2844. The tick looked at "is it running", then waited up to thirty seconds for the routine's own check, then
+// started; "Run now" in that wait started a second run, and the first of the two to end cleared the mark for both.
+test("a run by hand while the tick waits for the routine's check is refused, and the routine reads as running until its one run ends", async () => {
+  let clock = at("2026-12-08T09:00:10Z"), answer = (): void => {}, trial = 0;
+  const ends: (() => void)[] = [];
+  const skill = { slug: "watch", name: "Watch", path: "/p", schedule: scheduleOf("@every 1h"), check: "check.sh" };
+  const scheduler = new Scheduler({
+    due: async () => [skill], defaultAgent: () => "ada", path: null, now: () => clock, log: () => {},
+    check: async (_skill, _agent, tried) => {
+      if (tried !== undefined) { trial += 1; return { verdict: trial === 1 ? "changed" : "unchanged" }; }
+      await new Promise<void>(resolve => { answer = resolve; });
+      return { verdict: "changed", said: "new row" };
+    },
+    run: () => new Promise(resolve => { ends.push(() => resolve({ result: "done" })); }),
+  });
+  await scheduler.checks.try("watch");
+
+  const tick = scheduler.tick();
+  await turn();
+  const byHand = await scheduler.runNow("watch");
+  assert.match(!byHand.ok ? byHand.reason : "started a second run", /Watch is already running/, "the window that is being checked has the routine");
+  answer();
+  await tick;
+  await turn();
+  assert.equal(ends.length, 1, "one run, not two");
+  assert.equal((await scheduler.status())[0]?.running, true);
+
+  clock = new Date(clock.getTime() + 61 * 60_000);
+  await scheduler.tick();
+  assert.equal(ends.length, 1, "the next window is skipped behind the run still going, not piled on it");
+  ends[0]!();
+  await turn();
+  assert.equal((await scheduler.status())[0]?.running, false);
+
+  // A window whose check found nothing new gives the routine back: a run by hand is taken straight after.
+  clock = new Date(clock.getTime() + 61 * 60_000);
+  const quiet = scheduler.tick();
+  await turn();
+  answer();
+  await quiet;
+  await turn();
+  assert.equal(ends.length, 2, "the change the cut-short window found is still owed, so this one ran");
+});
+
+test("two webhook calls that pass the check before a run together start one run; the other is told it is already running", async () => {
+  let open = (): void => {}, runs = 0;
+  const gate = new Promise<void>(resolve => { open = resolve; }), ends: (() => void)[] = [];
+  const scheduler = new Scheduler({
+    due: async () => [], hooked: async () => [{ slug: "intake", name: "Intake", path: "/p", webhook: true }], defaultAgent: () => "ada", path: null, log: () => {},
+    precheck: async () => { await gate; return undefined; },
+    run: () => new Promise(resolve => { runs += 1; ends.push(() => resolve({ result: "done" })); }),
+  });
+  const calls = [scheduler.fireWebhook({ slug: "intake" }, "first"), scheduler.fireWebhook({ slug: "intake" }, "second")];
+  await turn();
+  open();
+  const [first, second] = await Promise.all(calls);
+  assert.deepEqual(first, { ok: true });
+  assert.match(!second!.ok ? second!.reason : "started a second run", /Intake is already running/);
+  assert.equal(runs, 1);
+  assert.equal((await scheduler.status())[0]?.running, true);
+  ends[0]!();
+  await turn();
+  assert.equal((await scheduler.status())[0]?.running, false);
+  assert.deepEqual(await scheduler.fireWebhook({ slug: "intake" }, "third"), { ok: true }, "and the routine is free again once that run ends");
+});
+
+// INV-2843. The host's retry of a run that failed on a passing cause was a timer nobody held: the failure was not
+// counted or said until "the retry's end", and a retry that could not start, or a host that restarted first, had no end.
+/** A daily routine whose runs fail on the network until told otherwise, with what a person was told and the retry timer under the test's hand. */
+function retryWorld(path: string | null = null) {
+  const world = {
+    clock: at("2026-12-08T09:00:10Z"), outcome: { result: "failed", reason: "its turn failed (network)" } as { result: "failed" | "done"; reason?: string },
+    ran: 0, told: [] as string[], busy: undefined as RoutineReason | undefined,
+    skill: { slug: "brief", name: "Brief", path: "/p", schedule: scheduleOf("0 9 * * *"), timezone: "UTC", deliver: "feishu:oc_x" } as Scheduled,
+    open() {
+      const scheduler = new Scheduler({ due: async () => [world.skill], defaultAgent: () => "ada", path, now: () => world.clock, log: () => {}, busy: () => world.busy,
+        run: async () => { world.ran += 1; return world.outcome; } });
+      scheduler.onLifecycle = event => { world.told.push(event.kind === "failed" ? `failed: ${event.failure.reason} → ${event.failure.deliver}` : event.kind); };
+      return scheduler;
+    },
+    /** The clock and the timers move together. */
+    async wait(ms: number) { world.clock = new Date(world.clock.getTime() + ms); mock.timers.tick(ms); await turn(); await turn(); },
+  };
+  return world;
+}
+
+test("a retry that cannot start ends its run as the failure it was: said once, counted, and no longer retrying on the run list", async () => {
+  mock.timers.enable({ apis: ["setTimeout"] });
+  try {
+    const world = retryWorld(), scheduler = world.open();
+    await scheduler.tick();
+    await turn();
+    assert.deepEqual([world.ran, world.told, scheduler.runs("brief")[0]?.retrying], [1, [], 1], "failed on the network: retry 1 is coming and nobody is told yet");
+
+    world.busy = { code: "member_busy", text: "its chat is waiting on an earlier request" };
+    await world.wait(60_000);
+    assert.equal(world.ran, 1, "the retry did not start");
+    assert.deepEqual(world.told, ["failed: its turn failed (network) → feishu:oc_x"], "so the failure is said, to the routine's chat");
+    assert.equal((await scheduler.status())[0]?.failures, 1, "and is one of the failures in a row that pause it");
+    const [run, ...earlier] = scheduler.runs("brief");
+    assert.deepEqual([run?.outcome, run?.retrying, earlier.length], ["failed", undefined, 0], "one run on the list, failed, with no retry to come");
+    await world.wait(600_000);
+    assert.deepEqual([world.ran, world.told.length], [1, 1], "and that is the end of it");
+  } finally {
+    mock.timers.reset();
+  }
+});
+
+test("a host that restarts while a retry is waiting closes that run as failed at its first tick, once", async () => {
+  mock.timers.enable({ apis: ["setTimeout"] });
+  try {
+    const path = join(tempDir("agentbox-retry-"), "schedules.jsonl"), world = retryWorld(path);
+    await world.open().tick();
+    await turn();
+    assert.deepEqual([world.ran, world.told], [1, []]);
+
+    // Thirty seconds later a new process: the timer went with the old one.
+    mock.timers.reset();
+    mock.timers.enable({ apis: ["setTimeout"] });
+    world.clock = new Date(world.clock.getTime() + 30_000);
+    const restarted = world.open();
+    assert.equal(restarted.runs("brief")[0]?.retrying, 1, "as the ledger left it");
+    await restarted.tick();
+    await turn();
+    assert.deepEqual(world.told, ["failed: its turn failed (network) → feishu:oc_x"]);
+    assert.deepEqual([restarted.runs("brief")[0]?.outcome, restarted.runs("brief")[0]?.retrying, restarted.holds.streakOf("brief")], ["failed", undefined, 1]);
+    assert.equal(world.ran, 1, "the retry is not taken late: the window's run is over");
+
+    const third = world.open();
+    await third.tick();
+    await world.wait(600_000);
+    assert.deepEqual([world.told.length, third.holds.streakOf("brief"), third.runs("brief").length, world.ran], [1, 1, 1, 1], "a second restart reads the same and says nothing more");
+  } finally {
+    mock.timers.reset();
+  }
+});
+
+test("a retry that is waiting does not fire once the routine has run again, or once it has ended", async () => {
+  mock.timers.enable({ apis: ["setTimeout"] });
+  try {
+    const world = retryWorld(), scheduler = world.open();
+    await scheduler.tick();
+    await turn();
+    world.outcome = { result: "done" };
+    assert.deepEqual(await scheduler.runNow("brief"), { ok: true }, "a person presses Run now, and it works");
+    await turn();
+    await world.wait(600_000);
+    assert.equal(world.ran, 2, "the retry of the run that failed does not come on top of it");
+    assert.deepEqual(scheduler.runs("brief").map(run => [run.outcome, run.retry, run.retrying]), [["done", undefined, undefined], ["failed", undefined, undefined]], "and that run no longer reads as retrying");
+    assert.deepEqual(world.told, [], "nothing failed that a person has not already seen put right");
+
+    // Its `until:` passes while a retry waits: the retry is not a run of a routine that is over.
+    const ending = retryWorld(), second = ending.open();
+    ending.skill = { ...ending.skill, end: { until: "2026-12-08T09:00:30Z" } };
+    await second.tick();
+    await turn();
+    assert.equal(ending.ran, 1);
+    await ending.wait(60_000);
+    assert.equal(ending.ran, 1, "no run after the end");
+    assert.deepEqual(ending.told.filter(line => line.startsWith("failed")), ["failed: its turn failed (network) → feishu:oc_x"], "and the failure it stood for is said");
+  } finally {
+    mock.timers.reset();
+  }
+});
+
+// INV-2846. "When was a window last accounted for" was written live by one set of rules and read back by another, and
+// the windows a suspended process slept through were looked for once, at the first tick after a start.
+test("a window that passed while the host was asleep is written down and counted, as one that passed while it was not running", async () => {
+  let clock = at("2026-12-07T09:00:10Z"), runs = 0;
+  const skill = { slug: "daily", name: "Daily", path: "/p", schedule: scheduleOf("0 9 * * *"), timezone: "UTC" };
+  const scheduler = new Scheduler({ due: async () => [skill], defaultAgent: () => "ada", path: null, now: () => clock, log: () => {}, run: async () => { runs += 1; return { result: "done" }; } });
+  const tickAt = async (iso: string) => { clock = at(iso); await scheduler.tick(); await turn(); };
+  await tickAt("2026-12-07T09:00:10Z");
+  for (let second = 0; second <= 60; second += 30) await tickAt(new Date(Date.parse("2026-12-08T08:58:40Z") + second * 1000).toISOString());
+  assert.deepEqual([runs, scheduler.stalls.of("daily")], [1, undefined], "yesterday's run, and ticks up to 08:59:40 with nothing to say");
+
+  // The lid closes; the next tick is at 09:20.
+  await tickAt("2026-12-08T09:20:00Z");
+  assert.equal(runs, 1, "nothing is replayed");
+  const [newest] = scheduler.runs("daily");
+  assert.deepEqual([newest?.outcome, newest?.code], ["skipped", "host_down"]);
+  assert.match(newest?.reason ?? "", /1 window passed since 2026-12-08 09:00Z and was not run/);
+  assert.equal(scheduler.stalls.of("daily")?.count, 1, "and it is the routine's stall, which its next run is told");
+  await tickAt("2026-12-08T09:20:30Z");
+  assert.equal(scheduler.runs("daily").filter(run => run.code === "host_down").length, 1, "once for the gap");
+});
+
+test("a run by hand and a retry leave a schedule's phase alone after a restart, as they do before it", async () => {
+  mock.timers.enable({ apis: ["setTimeout"] });
+  try {
+    const path = join(tempDir("agentbox-phase-"), "schedules.jsonl");
+    let clock = at("2026-12-08T06:30:00Z"), outcome: { result: "done" | "failed"; reason?: string } = { result: "failed", reason: "its turn failed (network)" };
+    const skill = { slug: "daily", name: "Daily", path: "/p", schedule: scheduleOf("@every 24h") };
+    const open = () => new Scheduler({ due: async () => [skill], defaultAgent: () => "ada", path, now: () => clock, log: () => {}, run: async () => outcome });
+    const scheduler = open();
+    await scheduler.tick();
+    await turn();
+    // Its retry a minute later works, and at 10:00 somebody tries it by hand.
+    outcome = { result: "done" };
+    clock = at("2026-12-08T06:31:00Z");
+    mock.timers.tick(60_000);
+    await turn(); await turn();
+    clock = at("2026-12-08T10:00:00Z");
+    assert.deepEqual(await scheduler.runNow("daily"), { ok: true });
+    await turn();
+    assert.deepEqual(scheduler.runs("daily").map(run => [run.outcome, run.retry, run.manual]), [["done", undefined, true], ["done", 1, undefined], ["failed", undefined, undefined]]);
+    const before = (await scheduler.status())[0];
+    assert.deepEqual([before?.lastRun, before?.nextRun], ["2026-12-08T06:30:00.000Z", "2026-12-09T06:30:00.000Z"]);
+    const after = (await open().status())[0];
+    assert.deepEqual([after?.lastRun, after?.nextRun], [before?.lastRun, before?.nextRun], "read back from the ledger, the same");
+  } finally {
+    mock.timers.reset();
+  }
+});
+
+test("a window that was observed or skipped is not due again after a restart, as it is not before one", async () => {
+  const path = join(tempDir("agentbox-observed-"), "schedules.jsonl");
+  let clock = at("2026-12-08T09:00:00Z"), busy: RoutineReason | undefined;
+  const routines: Scheduled[] = [
+    { slug: "look", name: "Look", path: "/p", schedule: scheduleOf("@every 1h"), mode: "observe" },
+    { slug: "work", name: "Work", path: "/p", schedule: scheduleOf("@every 1h") },
+  ];
+  let runs = 0;
+  const open = () => new Scheduler({ due: async () => routines, defaultAgent: () => "ada", path, now: () => clock, log: () => {}, busy: skill => (skill.slug === "work" ? busy : undefined), run: async () => { runs += 1; return { result: "done" }; } });
+  const first = open();
+  await first.tick();
+  await turn();
+  clock = at("2026-12-08T10:00:00Z");
+  busy = { code: "member_busy", text: "its chat is waiting on an earlier request" };
+  await first.tick();
+  await turn();
+  const lines = (scheduler: Scheduler) => [scheduler.observedOf(first.keyOf(routines[0]!), 50).length, scheduler.runs("work", 50).filter(run => run.outcome === "skipped").length, runs];
+  assert.deepEqual(lines(first), [2, 1, 1]);
+
+  clock = at("2026-12-08T10:10:00Z");
+  await first.tick();
+  assert.deepEqual(lines(first), [2, 1, 1], "ten minutes on, nothing is due in the process that saw those windows");
+  const restarted = open();
+  await restarted.tick();
+  await turn();
+  assert.deepEqual(lines(restarted), [2, 1, 1], "nor in the one that read them back");
+  assert.equal((await restarted.status())[0]?.lastRun, "2026-12-08T10:00:00.000Z");
 });
