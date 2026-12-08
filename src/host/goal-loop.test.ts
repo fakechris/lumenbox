@@ -388,7 +388,12 @@ test("at the continuation limit the last turn is finish-only, its report reaches
     // Active-time limit works the same way.
     h.tasks.setPursuit(h.task.id, p => ({ ...p, status: "active", pausedReason: undefined, limits: { continuations: 30, activeMs: 1_000 }, spent: { ...p.spent, activeMs: 1_000 } }), "resumed with time spent");
     h.loop.onTurnFinished("nova"); h.fire();
-    assert.equal(h.wakes.at(-1)?.goal?.reason, "deadline");
+    const final = h.wakes.at(-1)!.goal!;
+    assert.equal(final.reason, "deadline");
+    assert.equal(h.loop.turnStarting("nova", CONV, [inbound(final)]), true);
+    await h.loop.turnEnded({ marker: final, how: "incomplete", stopReason: "spend_limit", worked: false });
+    assert.equal(h.pursuit().pausedReason, "deadline", "a spend refusal cannot replace the actual hard stop");
+    assert.doesNotMatch(h.told.at(-1) ?? "", /\/goal resume/);
   } finally { h.cleanup(); }
 });
 

@@ -1760,7 +1760,7 @@ async function runContextTurn(agent: AgentRecord, inbound: readonly InboundMessa
   // summariser for several seconds, and a stop pressed during that wait was cleared by this line
   // moments later: one flag meant both "stop the turn that was running" and "stop the turn that is
   // starting", and clearing the first threw away the second. The Stop button did nothing, silently.
-  deps.policy?.resume(agent.id);
+  if (!goal) deps.policy?.resume(agent.id);
 
   if (!audit && await deps.rollover?.open({ registry: deps.registry, view: registry, agentId: agent.id, conversation, history: historyConversation, signal, principal: inbound[0]?.principalId }))
     pendingSummaries.delete(`${agent.id}/${historyConversation}`); // prepared against the old summary
@@ -2383,7 +2383,6 @@ ${outcome.text}`;
       emit({ type: "text", agentId: agent.id, agentName: agent.profile.name, delta: report });
       emit({ type: "turn_budget_hit", agentId: agent.id, calls: budget.callsUsed, limit: budget.limits.calls });
       stoppedBy = spendHit !== undefined ? "spend_limit" : goalCap ? "goal_budget" : "turn_budget";
-      if (spendHit !== undefined) lastFinalText = report;
       if (spendHit?.kind === "hit_day") await spendHit.enforce();
       return;
     }
@@ -2439,7 +2438,6 @@ ${outcome.text}`;
     });
     if (permitted !== undefined && !permitted.allow) {
       stoppedBy = deps.policy?.isStopped(agent.id) ? "person" : "spend_limit";
-      lastFinalText = permitted.reason;
       registry.appendTranscript(agent.id, {
         role: "assistant",
         text: permitted.reason,

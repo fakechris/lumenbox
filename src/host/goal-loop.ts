@@ -446,7 +446,7 @@ export class GoalLoop {
     if (report.stopReason === "person") { this.pauseForStop(task, elapsed, cost); return; }
 
     if (marker.finishOnly === true || report.stopReason === "spend_limit") {
-      const reason = report.stopReason === "spend_limit" ? "spend_limit" : marker.reason ?? "continuations";
+      const reason = marker.finishOnly ? marker.reason ?? "continuations" : "spend_limit";
       this.deps.tasks.setPursuit(task.id, current => ({ ...current, status: "paused", pausedReason: reason, spent: { ...current.spent, activeMs: current.spent.activeMs + elapsed, cost: Math.max(current.spent.cost, cost) } }), `paused: ${reason}`);
       this.deps.log(`goal ${task.id}: paused (${reason}) after ${pursuit.spent.continuations} continuations`);
       await this.tell(task, `${report.finalText?.trim() ? `${report.finalText.trim()}\n\n` : ""}${stopNotice(this.deps.tasks.get(task.id)!, reason)}`);
