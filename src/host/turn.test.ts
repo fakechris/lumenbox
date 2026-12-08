@@ -3836,7 +3836,7 @@ test("a turn traces each LLM call: one span, the turn's trace id, token usage on
     assert.equal(span!.attrs["gen_ai.provider.name"], "anthropic", "semconv 1.37.0's name and enumeration value (INV-815)");
     assert.equal(span!.attrs["gen_ai.system"], "Anthropic", "the deprecated name rides along until 0.5.0");
     assert.equal(span!.attrs["gen_ai.operation.name"], "chat", "agento11y: operation name on every span");
-    assert.equal(span!.attrs["gen_ai.conversation.id"], span!.attrs["agentbox.conversation"], "agento11y: conversation id matches");
+    assert.equal(span!.attrs["gen_ai.conversation.id"], span!.attrs["agentbox.turn_id"], "agento11y: conversation scoped to the turn, not the long-lived thread");
     assert.equal(span!.attrs["gen_ai.agent.name"], "Ada", "agento11y: agent identity");
     assert.equal(span!.attrs["gen_ai.usage.input_tokens"], 10);
     assert.equal(span!.attrs["gen_ai.usage.output_tokens"], 5);
