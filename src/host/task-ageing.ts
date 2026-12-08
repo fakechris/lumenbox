@@ -1,4 +1,5 @@
 import { envNumber } from "../config.ts";
+import { AGING_ACTOR } from "./task-actors.ts";
 import { dueOf } from "./task-fields.ts";
 import type { Task } from "./tasks.ts";
 
@@ -21,7 +22,10 @@ export function ageingClockAt(task: Task): number {
 }
 
 export function idleAfterSnooze(task: Task): boolean {
-  return task.snoozeUntil !== undefined && task.aging?.reason === "idle" && task.aging.nudges > 0;
+  if (task.snoozeUntil === undefined || task.aging?.reason !== "idle" || task.aging.nudges === 0) return false;
+  // A snooze is a recent edit, not new work. Any later work edit gets a fresh idle window.
+  const lastEdit = task.history.findLast(change => change.by !== AGING_ACTOR);
+  return lastEdit?.at === task.updatedAt && lastEdit.putOff === true;
 }
 
 export const ageingArchivable = (task: Task, t: number): boolean =>
