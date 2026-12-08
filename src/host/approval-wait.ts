@@ -8,7 +8,7 @@
  * yes or no would land in a conversation that moved. So that is the only one that blocks a
  * context switch, a goal's start or a goal's continuation (`approvalsHolding`).
  *
- * The rest wait for the person, for a day at most. A turn that asks does not block: it says it
+ * The rest wait for the person, for an hour at most. A turn that asks does not block: it says it
  * asked and ends (turn.ts `finish`), and the answer reaches the agent later as a line from the
  * host (web/approval-answer.ts) — so "no open turn waits on it" is the ordinary state of a card
  * on the screen, not a sign that nobody wants the answer. The sweep used to expire on that sign,
@@ -21,8 +21,25 @@
 import type { InterruptedTurn, OpenStep } from "./resume.ts";
 import type { PendingApproval } from "./policy.ts";
 
-/** How long a pending approval may wait for a person before it expires. */
-export const APPROVAL_MAX_AGE_MS = 24 * 60 * 60_000;
+/**
+ * How long a pending approval may wait for a person before it expires.
+ *
+ * An hour, not a day (INV-2869): a command consent is answered while the ask is still in mind. A day
+ * meant the agent's work waited a whole day for it, or a command was approved long after anyone
+ * remembered what it was for.
+ */
+export const APPROVAL_MAX_AGE_MS = 60 * 60_000;
+
+/** An age in the steps every line here reads it in: minutes under an hour, hours under two days, then days. */
+function ageSteps(minutes: number): string {
+  return minutes < 60 ? `${minutes} min` : minutes < 48 * 60 ? `${Math.round(minutes / 60)} h` : `${Math.round(minutes / 1440)} d`;
+}
+
+/** How old something is, as a person reads it: "just now", "48 min ago", "2 h ago", "3 d ago". */
+export function describeAge(iso: string, now: number): string {
+  const minutes = Math.max(0, Math.round((now - Date.parse(iso)) / 60_000));
+  return minutes < 1 ? "just now" : `${ageSteps(minutes)} ago`;
+}
 
 /** The ledgers' reads this module needs: the turns still open (forks included), and the steps each is parked on. */
 export interface OpenTurns {
@@ -57,7 +74,7 @@ export function approvalsHolding(turns: OpenTurns | undefined, agentId: string, 
 /** One line a person can act on: which approval, how old, what it asked. */
 export function describeHolding(approval: PendingApproval, now: number): string {
   const minutes = Math.max(0, Math.round((now - Date.parse(approval.requestedAt)) / 60_000));
-  const age = minutes < 60 ? `${minutes} min` : minutes < 48 * 60 ? `${Math.round(minutes / 60)} h` : `${Math.round(minutes / 1440)} d`;
+  const age = ageSteps(minutes);
   return `审批 ${approval.id.slice(0, 8)} 仍在等人（${age} 前：${approval.description.replace(/\s+/g, " ").slice(0, 80)}）— 在"需要你"里批准或拒绝`;
 }
 

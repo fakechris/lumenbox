@@ -32,7 +32,7 @@ import { questionsOn, STAGE_LABEL, stageWorldOf, type TaskStage, taskStage } fro
 import { type StallFacts, stallWords, wayOut } from "./routine-stall.ts";
 import { holdsConversation } from "./task-attention.ts";
 import { ageingArchiveAt } from "./task-aging-sweep.ts";
-import { APPROVAL_MAX_AGE_MS } from "./approval-wait.ts";
+import { APPROVAL_MAX_AGE_MS, describeAge } from "./approval-wait.ts";
 import { inReviewSince, REVIEW_LAPSE_MS } from "./review-settle.ts";
 
 export interface AttentionItem {
@@ -266,7 +266,7 @@ export function attentionFor(input: AttentionInput): Attention {
       ref: approval.id,
       title: `Allow or refuse: ${approval.agentName || input.nameOf(approval.agentId)} ${approval.action !== undefined ? `wants to ${approval.action}` : "needs your consent"}`, // the ledger replays one without its agent's name
       ...(refusedAt !== undefined ? { deadline: refusedAt, ignored: { code: "refused-at" as const, at: refusedAt } } : {}),
-      detail: `${approval.description.replace(/\s+/g, " ").slice(0, 160)} · asked ${approval.requestedAt.slice(0, 16).replace("T", " ")}Z${approval.taskLevel !== undefined ? ` · task L${approval.taskLevel}` : ""}${agentCaseText(approval.agentName || input.nameOf(approval.agentId), approval.why) !== undefined ? ` · ${agentCaseText(approval.agentName || input.nameOf(approval.agentId), approval.why)}` : ""}`, // the background and the agent's claim (INV-1651)
+      detail: `${approval.description.replace(/\s+/g, " ").slice(0, 160)} · asked ${describeAge(approval.requestedAt, now)}${approval.taskLevel !== undefined ? ` · task L${approval.taskLevel}` : ""}${agentCaseText(approval.agentName || input.nameOf(approval.agentId), approval.why) !== undefined ? ` · ${agentCaseText(approval.agentName || input.nameOf(approval.agentId), approval.why)}` : ""}`, // the background and the agent's claim (INV-1651)
       with: approval.agentName || input.nameOf(approval.agentId), agentId: approval.agentId,
       at: { agentId: approval.agentId, conversation: approval.returnTo?.conversation ?? "main" },
     });
