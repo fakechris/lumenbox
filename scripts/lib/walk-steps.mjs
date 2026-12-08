@@ -85,6 +85,7 @@ export const STEPS = [
       await laterRow.getByRole("button", { name: c.t("ui.next.act.snooze"), exact: true }).click({ timeout: 5000 });
       await laterRow.getByRole("button", { name: c.t("ui.next.later.tomorrow"), exact: true }).click({ timeout: 5000 });
       c.laterNudgeGone = await laterRow.waitFor({ state: "detached", timeout: 5000 }).then(() => true, () => false);
+      await c.open();
     },
     expect: async c => {
       const [done, later] = c.meta.nudged;
