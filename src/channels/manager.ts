@@ -1658,11 +1658,7 @@ ${input.options.map(option => `· ${option}`).join("\n")}`
       if (owner.agent !== undefined) this.agentNames.set(owner.agent.id, owner.agent.name);
       const followUp = this.runTask(adapter, message, agentName ?? owner.agent?.id ?? to.fallback?.id, followUpPrompt({ id: owner.taskId, title: owner.title }, text), undefined, { existingTaskId: owner.taskId, cardTitle: `跟进：${owner.title}` })
         .then(() => { const why = this.deps.board?.handedBack?.(owner.taskId); if (why !== undefined) { this.deps.log(`channel ${adapter.name}: ${owner.taskId} handed the follow-up back (${why}); routing it as new work`); return this.runTask(adapter, {...message,id:`reroute:${message.id}`,requestOf:message.id}, agentName ?? to.fallback?.id, text, undefined, { cardTitle: firstLine(text) }); } return undefined; })
-        .catch(async error => {
-          if (error instanceof WorkContinuationRefused)
-            await this.deliver(adapter, conversationKey, message.identity, error.message, message.messageId ? { replyTo: message.messageId } : undefined).catch(() => {});
-          else this.deps.log(`channel ${adapter.name}: follow-up failed (${error instanceof Error ? error.message : String(error)})`);
-        })
+        .catch(error => this.requestFailed(adapter, message, conversationKey, error))
         .finally(() => { this.inflight.delete(followUp); this.inflightContexts.delete(followUp); });
       this.inflight.add(followUp); this.inflightContexts.set(followUp, conversationKey);
       return undefined;
@@ -1714,10 +1710,7 @@ ${input.options.map(option => `· ${option}`).join("\n")}`
             await this.runTask(adapter, message, addressed, textForTurn, files, { questionId: answering?.id, onSucceeded: () => { succeeded = true; } });
           })();
 
-    // The work runs behind this return; the decisions above stay synchronous.
-    const task = work.catch(error => {
-      this.deps.log(`channel ${adapter.name}: request failed (${error instanceof Error ? error.message : String(error)})`);
-    }).finally(() => {
+    const task = work.catch(error => this.requestFailed(adapter, message, conversationKey, error)).finally(() => {
       this.inflight.delete(task);
       this.inflightContexts.delete(task);
       // A candidate, not an authorisation (INV-1190).
@@ -1730,6 +1723,12 @@ ${input.options.map(option => `· ${option}`).join("\n")}`
     this.inflight.add(task);
     this.inflightContexts.set(task, conversationKey);
     return undefined;
+  }
+
+  private async requestFailed(adapter: ChannelAdapter, message: InboundMessage, chatKey: string, error: unknown): Promise<void> {
+    if (error instanceof WorkContinuationRefused)
+      await this.deliver(adapter, chatKey, message.identity, error.message, message.messageId ? { replyTo: message.messageId } : undefined).catch(() => {});
+    else this.deps.log(`channel ${adapter.name}: request failed (${error instanceof Error ? error.message : String(error)})`);
   }
 
   /** Closes a finished turn's task — unless a command it started still runs (INV-1461): then it stays doing until that job's wake finishes it. */

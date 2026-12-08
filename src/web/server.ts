@@ -925,6 +925,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
   // The screens already open, asked again whenever the roster or a sign-in generation changes (INV-2071).
   const openDesktops = new OpenDesktops();
   const principals = new Principals(undefined, { incarnationOf, warn: line => log(`principals: ${line}`), changed: () => openDesktops.recheck() });
+  if (orchestrator.tasks) orchestrator.tasks.workRoots.principalOf = id => principals.personOf(id)?.id ?? id;
   const retiredSignIn = (person: Principal, identity: string): boolean => {
     const expiresAt = principals.browserSignInExpiresAt(person.id, identity);
     if (expiresAt !== undefined) return expiresAt <= Date.now();
@@ -1817,7 +1818,8 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
       return "stopped";
     },
     board: {
-      admit:(taskId,messageId,text,identity,requestOf)=>{const task=orchestrator.tasks?.get(taskId);if(!task?.assigneeId)throw new Error("No agent admitted to this request");const prepared=orchestrator.tasks!.workRoots.prepare(task.assigneeId,{id:messageId,requestOf,text,fromId:"user",fromName:identity,principalId:principals.resolve(identity).id,conversation:task.conversation,steerable:false,taskBinding:{taskId,role:"executor"},priority:false,receivedAt:new Date().toISOString()},orchestrator.bus.workAttention!);if(prepared.message.work)orchestrator.bus.workAttention!.settle(prepared.message.work,"waiting","Awaiting channel dispatch","execution");},
+      admit: (taskId, id, text, identity, requestOf) => orchestrator.tasks!.workRoots.prepareChannelTask(
+        taskId, id, text, identity, principals.resolve(identity).id, requestOf, orchestrator.bus.workAttention!),
       open: input => {
         const tasks = orchestrator.tasks;
         if (tasks === undefined) return undefined;
@@ -1835,14 +1837,16 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
               candidate.id !== assigneeId &&
               /review/i.test(candidate.profile.title ?? "")
           )?.id;
+        const conversation = conversationIdFor(input.threadKey ?? input.chatKey), requester = principals.resolve(input.identity).id;
+        if (assigneeId) tasks.workRoots.checkIncomingContinuation(input.description ?? "", assigneeId, conversation, requester, orchestrator.bus.workAttention!);
         const task = tasks.create({
           durable:true, title: input.title,
           ...(input.description !== undefined ? { description: input.description } : {}),
           ...(input.sourceMessageId !== undefined ? { sourceMessageId: input.sourceMessageId } : {}),
-          requester: principals.resolve(input.identity).id, origin: {kind:"user"},
+          requester, origin: {kind:"user"},
           ...(assigneeId !== undefined ? { assigneeId } : {}),
           ...(reviewerId !== undefined ? { reviewerId } : {}),
-          conversation: conversationIdFor(input.threadKey ?? input.chatKey),
+          conversation,
           ...(orchestrator.policy.rulesHash() !== undefined ? { mandate: { rulesHash: orchestrator.policy.rulesHash()! } } : {}),
         });
         return task?.id;
