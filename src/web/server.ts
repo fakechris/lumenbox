@@ -98,7 +98,7 @@ import { describeProvider, providerForChoice, providerNames, resolveProvider, te
 import { modelConfigured } from "../host/model-readiness.ts";
 import { modelReady, modelReadinessRoute } from "./model-readiness.ts";
 import { modelPresets, modelSettingsEnv, modelTestError, searchSettingsEnv, userAgentSettings } from "./model-settings.ts";
-import { boxSettingsChange } from "./box-settings.ts";
+import { boxSettingsChange } from "./box-settings.ts"; import { exitOnPurpose, noteCleanExit } from "./clean-exit.ts";
 import { configuredProviders, SEARCH_PROVIDERS } from "../host/web.ts";
 import type { TurnEvent } from "../host/turn.ts";
 import { LOGIN_PAGE, pageChoice, localeOf, localizeScript, requestLocaleOf } from "./page-locale.ts";
@@ -5517,7 +5517,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
           if (refusedRole("admin")) return; // the installation's, not a driver's (INV-2083)
           log("restart requested from the UI");
           send(res, 202, { restarting: true });
-          setTimeout(() => process.exit(RESTART_EXIT_CODE), 300);
+          setTimeout(() => exitOnPurpose(orchestrator, log, RESTART_EXIT_CODE), 300); // with the clean-shutdown record a Ctrl-C leaves (INV-2842)
           return;
         }
 
@@ -6709,10 +6709,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
   // restarts in one minute spent a healthy turn's whole resume budget and it was
   // given up on. Synchronous appends, so it is safe this close to exit; `once`, so
   // an embedded second server does not stamp the same turns twice.
-  const markCleanExit = () => {
-    const marked = orchestrator.noteCleanShutdown();
-    if (marked > 0) log(`shutting down with ${marked} turn(s) open; marked for a free resume`);
-  };
+  const markCleanExit = () => noteCleanExit(orchestrator, log);
   process.once("SIGINT", markCleanExit);
   process.once("SIGTERM", markCleanExit);
 

@@ -366,7 +366,7 @@ export class Orchestrator {
   /** The organisation's knowledge, L1 (INV-1726): replayed now, read by member turns, never written on a personal installation. The server replaces `mode` with the desktop-aware reading. */
   readonly orgKnowledge = new OrgKnowledge(join(agentboxHome(), ORG_KNOWLEDGE_FILE), { mode: () => boxRegistrationModeAt(principalsPath(), false), boxes: () => this.registry }); readonly conflicts = new MemoryConflicts(join(agentboxHome(), MEMORY_CONFLICTS_FILE)); readonly outboxDrafts = new OutboxDrafts(join(agentboxHome(), OUTBOX_FILE)); // pairs that disagree across layers (INV-1732); what waits for the person before it goes out (INV-1739)
   renderPerson(principalId: string | undefined): string | undefined { return this.people.render(principalId ?? this.people.operator, principalId === undefined ? "the operator" : (this.personName?.(principalId) ?? "the person")); }
-  readonly generations = new BoxGenerations(line => console.error(`[box] ${line}`)); // which incarnation of each box a slow callback belongs to (INV-1476); bumped on every (re)connect
+  readonly generations = new BoxGenerations(line => console.error(`[box] ${line}`)); // which incarnation of each box a slow callback belongs to (INV-1476); a new one when a different boxd answers (INV-2838)
   readonly agentFacts = new AgentFacts(new ConversationState(join(agentboxHome(), "conversation-state.jsonl")), { working: id => this.bus.isActive(id), now: id => memberNow(this.registry, this.bus, id) }); // the four facts a sidebar row is drawn from (INV-1625); what waits is the person's own list, read per request (INV-2350)
   readonly exceptions = new ExceptionLedger(join(agentboxHome(), "exceptions.jsonl"), { taskOf: (agentId, conversation) => this.bus.workAttention?.get(agentId,conversation)?.taskId }); readonly jobWatch = createJobWatch(this, this.boxClient.bind(this),
     () => this.closed);
@@ -1113,7 +1113,7 @@ export class Orchestrator {
       if (this.options.boxClient !== undefined) {
         this.box = this.options.boxClient;
         this.boxClients.set(own, this.box);
-        this.forgetDesktopsOf(own);
+        this.forgetDesktopsOf(own, this.box);
         result = { connected: true, detail: "box attached directly" };
       } else {
         provisioner = this.options.boxProvisioner ?? resolveBoxProvisioner();
@@ -1126,7 +1126,7 @@ export class Orchestrator {
         this.boxAccess = classifyBox(provisioner.boxName, loadConfig(), this.registry.box.name);
         this.boxAccesses.set(own, this.boxAccess);
         // Connecting again may be a different box — updated, recreated, restarted; nothing it had is guaranteed, and a remembered desktop is the one that never appears.
-        this.forgetDesktopsOf(own);
+        this.forgetDesktopsOf(own, client);
         const size = health.resolution
           ? `${health.resolution.display.width}x${health.resolution.display.height}`
           : "no display";
@@ -1136,18 +1136,18 @@ export class Orchestrator {
       if (previous !== undefined && this.box === previous) {
         this.box = undefined;
         this.boxClients.delete(own);
-        this.forgetDesktopsOf(own);
+        this.forgetDesktopsOf(own, "lost");
       }
       if (provisioner instanceof AttachedBoxProvisioner && provisioner.observedIdentity !== undefined) this.boxIdentityObservations.set(own, provisioner.observedIdentity);
       result = { connected: false, detail: error instanceof Error ? error.message : String(error) };
     }
     let identityChanged = !sameBoxIdentity(previousIdentity, this.boxClients.get(own)?.identity ?? this.boxIdentityObservations.get(own));
     for (const entry of this.registry.listBoxes()) {
-      if (entry.id === own) continue;
-      const attachedIdentity = this.boxClients.get(entry.id)?.identity ?? this.boxIdentityObservations.get(entry.id);
-      const wasConnected = this.boxClients.has(entry.id);
+      // A connected attached box is left to `checkAttachedBoxes`: dialling it again here replaced its client every tick the own box was away (INV-2838).
+      if (entry.id === own || this.boxClients.has(entry.id)) continue;
+      const attachedIdentity = this.boxIdentityObservations.get(entry.id);
       const attempt = await this.connectAttached(entry);
-      if (!wasConnected && !attempt.connected && !sameBoxIdentity(attachedIdentity, this.boxIdentityObservations.get(entry.id))) identityChanged = true;
+      if (!attempt.connected && !sameBoxIdentity(attachedIdentity, this.boxIdentityObservations.get(entry.id))) identityChanged = true;
     }
     void this.memoryMirror.syncAll(); this.boxConnected(own);
     return identityChanged ? { ...result, identityChanged: true } : result;
@@ -1161,7 +1161,7 @@ export class Orchestrator {
     if (injected !== undefined) {
       this.boxClients.set(entry.id, injected); this.boxConnectionErrors.delete(entry.id); this.boxConnectionLogged.delete(entry.id); this.boxConnected(entry.id);
       this.attachedHealthy.add(entry.id);
-      this.forgetDesktopsOf(entry.id);
+      this.forgetDesktopsOf(entry.id, injected);
       return { connected: true, detail: `${entry.name}: box attached directly` };
     }
     if (entry.kind === "docker" || entry.endpoint === undefined) { // an attached box or a native environment (`host`) is reached at its endpoint (INV-1697)
@@ -1183,7 +1183,7 @@ export class Orchestrator {
       this.attachedHealthy.add(entry.id);
       this.resolutions.set(entry.id, health.resolution); this.boxEngines.set(entry.id, enginesOffered(health, entry)); health.work_dir ? this.boxWorkDirs.set(entry.id, health.work_dir) : this.boxWorkDirs.delete(entry.id);
       this.boxAccesses.set(entry.id, classifyBox(provisioner.boxName, loadConfig(), entry.name));
-      this.forgetDesktopsOf(entry.id);
+      this.forgetDesktopsOf(entry.id, client);
       const size = health.resolution ? `${health.resolution.display.width}x${health.resolution.display.height}` : "no display";
       const detail = `${entry.name}: box ready (${size}) via ${provisioner.label}`;
       this.boxConnectionErrors.delete(entry.id); this.boxConnectionLogged.delete(entry.id); console.error(`[box] ${detail}`);
@@ -1222,7 +1222,7 @@ export class Orchestrator {
     this.boxClients.delete(boxId); this.boxConnectionErrors.delete(boxId); this.boxConnectionLogged.delete(boxId);
     this.boxIdentityObservations.delete(boxId);
     this.skillCaches.delete(boxId);
-    this.forgetDesktopsOf(boxId);
+    this.forgetDesktopsOf(boxId, "removed");
     return { agentsLiving: this.registry.agentsIn(boxId).length, wasConnected };
   }
 
@@ -1240,7 +1240,7 @@ export class Orchestrator {
     this.boxClients.delete(entry.id); this.boxConnectionErrors.delete(entry.id); this.boxConnectionLogged.delete(entry.id);
     this.boxIdentityObservations.delete(entry.id);
     this.skillCaches.delete(entry.id);
-    this.forgetDesktopsOf(entry.id);
+    this.forgetDesktopsOf(entry.id, "removed");
     return entry;
   }
 
@@ -1268,13 +1268,14 @@ export class Orchestrator {
       if (client !== undefined) {
         try {
           const health = await client.health();
+          if (health.boot_id !== undefined) this.generations.observe(entry.id, client); // boxd restarted between two checks
           if (health.desktop_resources) this.desktopResources.set(entry.id, health.desktop_resources);
           this.attachedHealthy.add(entry.id);
           continue;
         } catch (error) {
           this.boxClients.delete(entry.id);
           this.boxIdentityObservations.delete(entry.id);
-          this.forgetDesktopsOf(entry.id);
+          this.forgetDesktopsOf(entry.id, "lost");
           const detail = error instanceof Error ? error.message : String(error);
           // Shown while the dial below is still going. The dial writes the log; this does not count as logged.
           this.boxConnectionErrors.set(entry.id, detail);
@@ -1304,8 +1305,8 @@ export class Orchestrator {
     }));
   }
 
-  private forgetDesktopsOf(boxId: string): void {
-    this.generations.bump(boxId, "connected");
+  private forgetDesktopsOf(boxId: string, now: Pick<BoxClient, "bootId"> | "lost" | "removed"): void {
+    this.generations.observe(boxId, now);
     void this.borrowed.sweep(boxId); // desktops a run lent before this host stopped (INV-2684)
     this.desktopResources.delete(boxId);
     for (const key of this.startingDisplays.keys()) {

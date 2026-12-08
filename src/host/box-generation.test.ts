@@ -39,3 +39,32 @@ test("a job that ends after its box was reconnected does not wake the agent; one
   for (const deadline = Date.now() + 2_000; woken.length === 0 && Date.now() < deadline; ) await new Promise(resolve => setTimeout(resolve, 5));
   assert.equal(woken.length, 1, "the same generation: woken as before");
 });
+
+test("the generation follows the boxd that answers, not how often the host dials it (INV-2838)", () => {
+  const lines: string[] = [];
+  const generations = new BoxGenerations(line => lines.push(line));
+  assert.equal(generations.observe("b1", { bootId: "boot-a" }), 1, "a first connection sets it");
+  const stamp = generations.stamp("b1");
+  assert.equal(generations.observe("b1", { bootId: "boot-a" }), 1, "dialled again, the same boxd answered");
+  assert.equal(generations.observe("b1", "lost"), 1, "it stopped answering: which boxd comes back is not known yet");
+  assert.equal(generations.observe("b1", { bootId: "boot-a" }), 1, "the same boxd came back");
+  assert.equal(generations.stale(stamp, "job wake"), false);
+  assert.equal(generations.observe("b1", "lost"), 1);
+  assert.equal(generations.observe("b1", { bootId: "boot-b" }), 2, "boxd restarted or the container was recreated");
+  assert.equal(generations.stale(stamp, "job wake"), true);
+  assert.equal(generations.observe("b1", "removed"), 3, "revoked or detached: cut off on purpose, whatever boxd it was");
+  assert.equal(generations.observe("b1", { bootId: "boot-b" }), 4, "attached again after being removed");
+  assert.equal(lines.filter(line => /generation \d/.test(line) && !line.startsWith("stale-")).length, 4, "one line per change, none for a redial");
+});
+
+test("a boxd that names no boot id is an older image: every connect and every loss is a new generation, as before (INV-2838)", () => {
+  const generations = new BoxGenerations();
+  assert.equal(generations.observe("old", {}), 1);
+  assert.equal(generations.observe("old", {}), 2, "nothing says it is the same boxd");
+  assert.equal(generations.observe("old", "lost"), 3);
+  assert.equal(generations.observe("old", {}), 4);
+  assert.equal(generations.observe("old", { bootId: "boot-a" }), 5, "the image was rebuilt: a different boxd, now named");
+  assert.equal(generations.observe("old", { bootId: "boot-a" }), 5);
+  assert.equal(generations.observe("old", {}), 6, "an older boxd answered at the same address");
+  assert.equal(generations.observe("old", "lost"), 7, "and it is treated as one from here");
+});
