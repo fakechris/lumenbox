@@ -4,6 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { JOB_WATCH_CAP_MS, JobWatch, jobEndedNote, mergedEndsNote, stopAndConfirmJob, type JobWatchBox } from "./job-watch.ts";
 
+import { BoxGenerations } from "./box-generation.ts";
 import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
 
 useTempDirCleanup();
@@ -293,4 +294,27 @@ test("implicit exit-0 wakes for the same work are capped to stop runaway polling
     await settle(() => woken.length === IMPLICIT_OK_WAKE_CAP + 1);
     assert.match(woken.at(-1)!, /download failed/);
   } finally { watch.stop(); }
+});
+
+test("a job that ends after the host reconnected to the same boxd still wakes its work; one whose boxd was replaced does not (INV-2838)", async () => {
+  for (const [after, wakes] of [["boot-a", 1], ["boot-b", 0]] as const) {
+    const generations = new BoxGenerations();
+    generations.observe("box", { bootId: "boot-a" });
+    let end: (() => void) | undefined;
+    const ended = new Promise<void>(resolve => { end = resolve; });
+    const box: JobWatchBox = {
+      async waitForJob(request) { await ended; return { running: false, exit_code: 2, log_path: `/jobs/${request.job_id}.log`, tail: "failed", reason: "exited" }; },
+      async killJob() {},
+    };
+    const woken: string[] = [], logs: string[] = [];
+    const watch = new JobWatch({ box: () => box, wake: async (_agent, _conversation, text) => { woken.push(text); }, log: line => logs.push(line), pollMs: 5, mergeMs: 5, generation: () => generations.current("box") });
+    watch.watch({ agentId: "a1", conversation: "main", jobId: "job-slow", command: "npm test" });
+    // One health check timed out while the job ran: the host dropped its client and dialled the box again.
+    generations.observe("box", "lost");
+    generations.observe("box", { bootId: after });
+    end!();
+    await settle(() => woken.length >= 1 || logs.some(line => line.startsWith("stale-generation")));
+    assert.equal(woken.length, wakes, `the boxd that answered the redial was ${after}`);
+    assert.equal(logs.filter(line => line.startsWith("stale-generation")).length, 1 - wakes);
+  }
 });

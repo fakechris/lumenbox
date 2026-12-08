@@ -238,7 +238,7 @@ A box is reconnected when it was updated, recreated, restarted, or newly attache
 box included — and the orchestrator already forgets its desktops at that moment. What it could
 not forget was work in flight against the old incarnation: a job watch about to wake an agent
 with "your command ended", a routine run about to deliver its result. Each box now has a
-generation (`src/host/box-generation.ts`), bumped on every (re)connect; a job watch stamps it
+generation (`src/host/box-generation.ts`), which moves when a different boxd answers — `/health` carries a boot id made as boxd starts, and a redial of the same boxd is not a new generation; a boxd from an older image names none, and for it every (re)connect still is one (INV-2838); a job watch stamps it
 when it begins and a routine run when it starts, and asks before acting. A stamp from an earlier
 generation is dropped with one log line, `stale-generation: … dropped`, and nothing else
 happens. `GET /api/boxes` carries each box's `generation` and its `lastStaleDrop`. Desktop and

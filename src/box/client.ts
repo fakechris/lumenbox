@@ -229,6 +229,8 @@ export class BoxClient {
   }
 
   identity?: { build?: HealthResult["build"]; protocol?: number; observedAt: string };
+  /** Which boxd process last answered `health` (INV-2838); absent until it has, and on an image that does not say. */
+  bootId?: string;
 
   async health(timeoutMs = 5000): Promise<HealthResult> {
     const controller = new AbortController();
@@ -242,6 +244,7 @@ export class BoxClient {
       }
       const health = (await response.json()) as HealthResult;
       this.identity = { build: health.build, protocol: health.protocol, observedAt: new Date().toISOString() };
+      this.bootId = health.boot_id;
       return health;
     } catch (error) {
       this.identity = undefined;
