@@ -3334,14 +3334,17 @@ test("the work panel's foot says what a person can decide, as buttons that say w
   const review = stopBlock({ id: "t2", status: "review", assigneeId: "mia" }).kids.find(kid => kid.cls === "acts")!;
   assert.ok(!review.kids.some(kid => kid.text === "ui.next.act.markDone"), "a delivered result is confirmed on its own card");
   assert.deepEqual(stopBlock({ id: "t3", status: "done", assigneeId: "mia" }).kids.map(kid => kid.cls), ["foot-links"], "finished work has only its links");
-  const readOnly = stopBlock({ id: "t7", status: "open", assigneeId: "mia" });
-  assert.deepEqual(readOnly.kids.map(kid => kid.cls), ["why", "foot-links"], "the panel keeps the record links, not the reminder actions");
-  assert.equal(readOnly.kids[0]!.text, "ui.next.inbox.requesterSignIn");
+  const linked = { id: "t7", status: "open", assigneeId: "mia", requester: "web:other" };
+  const linkedAdmin = stopBlock(linked);
+  assert.equal(linkedAdmin.kids[0]!.text, "ui.next.inbox.requesterSignIn");
+  assert.equal(linkedAdmin.kids.at(-1)!.cls, "foot-links");
   // INV-2679: only an admin can stop a record the host opened for itself; the server refuses anyone else.
   const hostWork = { id: "t5", status: "blocked", assigneeId: "mia", requester: "host", ask: { kind: "do" } };
   const actsOf = (node: Fake) => node.kids.find(kid => kid.cls === "acts")!.kids.map(kid => kid.text);
+  assert.deepEqual(actsOf(linkedAdmin), ["…"], "the linked admin keeps Stop, but not the reminder actions");
   assert.ok(actsOf(stopBlock(hostWork)).includes("…"), "an admin is offered the stop");
   admin = false;
+  assert.deepEqual(actsOf(stopBlock(linked)), [], "a linked non-admin cannot Stop another actor's task");
   const member = stopBlock(hostWork);
   assert.ok(!actsOf(member).includes("…"), "a person who is not an admin is not offered a stop the server refuses");
   assert.ok(member.kids.some(kid => kid.text === "ui.next.panel.stopAdminOnly"), "and is told who can stop it");

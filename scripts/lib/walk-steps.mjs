@@ -94,6 +94,8 @@ export const STEPS = [
         const foot = linked.locator("#panel-inner .foot");
         await foot.waitFor({ timeout: 5000 });
         c.linkedPanel = !(await hasControls(foot)) && await foot.getByText(hint, { exact: true }).isVisible();
+        await foot.getByRole("button", { name: c.t("ui.next.stopWork.more") }).click({ timeout: 5000 });
+        c.linkedAdminCanStop = await foot.getByRole("menuitem", { name: c.t("ui.next.stopWork.item") }).isVisible();
         c.linkedDoneStatus = await linked.evaluate(async id => (await fetch("/api/tasks/update", {
           method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ id, status: "done" }),
         })).status, task.id);
@@ -111,6 +113,7 @@ export const STEPS = [
     expect: async c => [
       ...want(c.linkedRow, "the linked sign-in's reminder must explain how to act instead of showing reminder buttons"),
       ...want(c.linkedPanel, "opening the reminder must not put the refused buttons back in its panel"),
+      ...want(c.linkedAdminCanStop, "the linked admin must keep its separate Stop control"),
       ...want(c.linkedDoneStatus === 409, "the linked sign-in must still be refused by the existing completion rule"),
       ...want(c.operatorCanMarkDone, "the installation operator must keep its existing completion control"),
     ],

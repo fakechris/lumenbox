@@ -5,5 +5,5 @@
 export const UI_NEXT_AGEING: Record<string, readonly [string, string]> = {
   "ui.next.inbox.nudged": ["这件事一周没有动静了：让它继续，还是结束它？", "Nothing has moved on this for a week: carry on, or close it?"],
   "ui.next.inbox.nudgedArchive": ["这件事没有动静了：让它继续，还是结束它？没有回答的话，它会在{when}被归档。", "Nothing has moved on this: carry on, or close it? With no answer it is archived on {when}."],
-  "ui.next.inbox.requesterSignIn": ["请切换到发起这项任务时使用的账号，再处理这条提醒。", "Switch to the account you used to request this task to act on this reminder."],
+  "ui.next.inbox.requesterSignIn": ["要标记完成或稍后提醒，请切换到发起任务时使用的账号。", "To mark this task done or be reminded later, switch to the account you used to request it."],
 };
