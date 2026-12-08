@@ -324,6 +324,10 @@ test("one word per row: whose move it is decides the word (docs/99 §4)", () => 
   assert.equal(word("waiting", "failed"), "stuck");
   assert.equal(word("waiting", "execution", "doing"), "running", "between two slices of its own it is still being worked on");
   assert.equal(word("waiting", "dependency"), "waiting");
+  const paused = { ...row("needs", "plan"), reading: { phase: "needs", pausedReason: "continuations" }, history: [{ options: ["continue"] }] };
+  assert.equal(nextLogic.nextStateOf(paused).key, "paused", "a reached limit takes precedence over an unfinished plan");
+  assert.equal(nextLogic.nextGroupOf("paused", true), "others", "a limit reached is not a question to answer");
+  assert.equal(nextLogic.nextNeedOf(paused), undefined);
   assert.equal(word("ended"), "done");
   assert.equal(word("dropped"), "stopped");
 });
@@ -3194,7 +3198,7 @@ test("a row's one line: what the member asks of the person, else what it says it
   const t = (key: string, values?: Record<string, unknown>) => key + (values ? `(${Object.values(values).join("|")})` : "");
   const { MESSAGES } = await import("../i18n/messages.ts");
   const MSG = MESSAGES.en, page: { rows: Record<string, unknown>[]; mine: unknown[]; agents: Record<string, unknown> } = { rows: [], mine: [], agents: {} };
-  const base = { t, MSG, next: page, putOff: pageFunction("putOff", {}), nextNeedOf: nextLogic.nextNeedOf, nextStateOf: nextLogic.nextStateOf, NOW_FRESH_MS: 15 * 60_000, owedText: () => "" };
+  const base = { t, MSG, next: page, putOff: pageFunction("putOff", {}), nextNeedOf: nextLogic.nextNeedOf, nextStateOf: nextLogic.nextStateOf, goalPauseOf: pageFunction("goalPauseOf", {}), NOW_FRESH_MS: 15 * 60_000, owedText: () => "" };
   const waitsOnPerson = pageFunction("waitsOnPerson", base), askLine = pageFunction("askLine", base), nowLine = pageFunction("nowLine", base);
   const memberLine = pageFunction("memberLine", { ...base, waitsOnPerson, askLine, nowLine, roleOf: pageFunction("roleOf", base) }), reasonOf = pageFunction("reasonOf", { ...base, nowOnRow: pageFunction("nowOnRow", { ...base, nowLine }) });
   const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString(), said = "Matching the October statement against the ledger";

@@ -4,6 +4,8 @@
  * account in `ui.wr.*`.
  */
 export const UI_NEXT_LINE: Record<string, readonly [string, string]> = {
+  "ui.next.chat.ended.budget-check": ["达到单轮上限，进度已保存", "Turn limit reached; progress saved"],
+  "ui.next.state.paused": ["已暂停", "Paused"],
   "ui.next.line.answer": ["等你回答", "Waiting for your answer"],
   "ui.next.line.await.approval": ["等你允许它做一步操作", "Waiting for you to allow a step"],
   "ui.next.line.await.handoff": ["等你把桌面交还给它", "Waiting for you to hand the desktop back"],

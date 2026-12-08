@@ -2183,10 +2183,18 @@ export const STEPS = [
       c.checkedBeforeSecond = inc((await c.seen()).visible, c.t("ui.next.chat.ended.budget-check"));
       await c.send(c.meta.stopPrompt);
       await until(c.page, async () => inc((await c.seen()).visible, c.noRetry), 20000, 100);
+      const shelf = c.page.locator(".thread .pin").filter({ hasText: c.meta.stopPrompt });
+      await shelf.getByText(c.t("ui.tf.pause.continuations"), { exact: true }).waitFor({ state: "visible" });
+      await c.page.locator('[data-nav="work"]').click();
+      const row = c.page.locator("#view [data-work]").filter({ hasText: c.meta.stopPrompt });
+      await row.getByText(c.t("ui.tf.pause.continuations"), { exact: true }).waitFor({ state: "visible" });
+      c.workShowsPaused = await row.getByText(c.t("ui.next.state.paused"), { exact: true }).isVisible();
+      await c.open();
     },
     expect: async (c, seen) => [
       ...want(inc(seen.visible, c.budgetAnswer), "the original request did not finish by itself"),
       ...want(c.checkedBeforeSecond, "the first request did not visibly cross its turn limit before answering"),
+      ...want(c.workShowsPaused && inc(seen.visible, c.t("ui.tf.pause.continuations")), "Work or the conversation shelf did not show the task paused at its limit"),
       ...want(inc(seen.visible, c.lang === "zh" ? "续跑次数到了上限" : "the continuation limit") && inc(seen.visible, c.noRetry), "the original conversation did not say why the second request paused or that it won't retry"),
       ...want(sq(seen.visible).split(sq(c.partial)).length === 2, "the partial report did not appear exactly once"),
     ],
