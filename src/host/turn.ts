@@ -2539,8 +2539,11 @@ ${outcome.text}`;
         [GENAI_SEMCONV.attributes.legacySystem]: provider.label,
         [GENAI_SEMCONV.attributes.requestModel]: provider.model,
         // agento11y required: operation, conversation and agent identity.
+        // turnId (not the long-lived thread `conversation`) maps to what agento11y shows
+        // as one conversation: a single user request → agent response cycle with its
+        // LLM rounds and tool calls. The persistent thread stays on agentbox.conversation.
         "gen_ai.operation.name": "chat",
-        "gen_ai.conversation.id": conversation,
+        "gen_ai.conversation.id": turnId,
         "gen_ai.agent.name": agent.profile.name,
         ...(deps.tracer?.features.agentVersion ? { "gen_ai.agent.version": deps.tracer.features.agentVersion } : {}),
         "agentbox.agent_id": agent.id,
@@ -3377,7 +3380,7 @@ ${outcome.text}`;
           ? deps.tracer.start(`execute_tool ${toolUse.name}`, {
               "gen_ai.operation.name": "execute_tool",
               "gen_ai.tool.name": toolUse.name,
-              "gen_ai.conversation.id": conversation,
+              "gen_ai.conversation.id": turnId,
               "gen_ai.agent.name": agent.profile.name,
               ...(deps.tracer.features.agentVersion ? { "gen_ai.agent.version": deps.tracer.features.agentVersion } : {}),
             }, { traceId: turnId, parentSpanId: span.spanId })
