@@ -660,8 +660,11 @@ export const STEPS = [
       c.panelText = await c.page.locator("#panel-inner").innerText();
       await c.page.locator("#panel-inner .delivered button.file").first().click();
       const shown = c.page.locator("#panel-inner .delivered .preview");
-      await until(c.page, async () => inc(await shown.first().innerText().catch(() => ""), c.s.notesV2), 10000);
-      c.notesPreview = await shown.first().innerText();
+      await shown.first().waitFor({ state: "visible", timeout: 5000 });
+      await c.page.evaluate(() => render()); // a chat redraw must leave the open work-panel preview where it was pressed
+      const previewText = () => shown.evaluateAll(nodes => nodes[0]?.innerText ?? "");
+      await until(c.page, async () => inc(await previewText(), c.s.notesV2), 10000);
+      c.notesPreview = await previewText();
       await c.page.locator("#panel-close").click();
     },
     expect: async c => [...want(c.notesEntries === 1, `${c.notesEntries} entries on the panel for the notes delivered twice, not 1`),
