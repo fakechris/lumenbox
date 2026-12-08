@@ -108,7 +108,7 @@ export interface GoalLoopDeps {
   modelRecoveryRoot?: string;
   /** Which agent pursues a task: its assignee. Absent means the loop cannot wake anyone. */
   agentName: (agentId: string) => string | undefined;
-  bus: Pick<AgentBus, "isActive" | "queuedCount" | "wake"> & {
+  bus: Pick<AgentBus, "isActive" | "queuedCount" | "wake"> & Partial<Pick<AgentBus, "workAttention">> & {
     sendFromUser(agentId: string, text: string, options: SendFromUserOptions): number | undefined;
   };
   /**
@@ -259,15 +259,17 @@ export class GoalLoop {
   }
 
   /** A person's request to resume paused conversation work, without starting a new work or clearing Stop. */
-  resumeAnswerGoal(id: string, requester: string): "not-for-you" | "not-resumable" | "stopped" | "not-authorized" | "continuations" | "deadline" | "budget" | undefined {
+  resumeAnswerGoal(id: string, requester: string): "not-for-you" | "not-resumable" | "stopped" | "not-authorized" | "continuations" | "deadline" | "budget" | "other-work" | undefined {
     const task = this.deps.tasks.get(id), pursuit = task?.pursuit;
     if (task?.requester !== requester) return "not-for-you";
-    if (!task.assigneeId || pursuit?.completion !== "answer") return "not-resumable";
-    if (task.workRoot?.cancellation || task.mandate?.withdrawn || pursuit.pausedReason === "person" || this.deps.isStopped?.(task.assigneeId)) return "stopped";
+    const key = this.keyOf(task);
+    if (!key || pursuit?.completion !== "answer") return "not-resumable";
+    if (task.workRoot?.cancellation || task.mandate?.withdrawn || pursuit.pausedReason === "person" || this.deps.isStopped?.(key.agentId)) return "stopped";
     if (pursuit.status !== "paused" || pursuit.pausedReason === "needs_person") return "not-resumable";
     const limit = this.limitReached(pursuit);
     if (limit !== undefined) return limit;
     if (this.deps.revalidate?.(task) === false) return "not-authorized";
+    if (!this.canResumeIn(key, pursuit)) return "other-work";
     this.deps.tasks.setPursuit(id, p => ({ ...p, status: "active", pausedReason: undefined, spent: { ...p.spent, errorStreak: 0 } }), "resumed by the original requester", requester);
     return undefined;
   }
@@ -316,8 +318,13 @@ export class GoalLoop {
     this.held.set(task.id, { since, checks, told: told || notice !== undefined, announced, cancel: timer.cancel });
   }
 
+  private canResumeIn(key: Key, pursuit: Pursuit): boolean {
+    return this.deps.bus.workAttention?.canResumeIn(key.agentId, key.conversation, pursuit.workId, key.taskId) !== false;
+  }
+
   /** What stands in the way of a continuation right now: undefined when nothing does, empty when only the conversation's own turn or queue. */
-  private inTheWay(key: Key): string[] | undefined {
+  private inTheWay(key: Key, pursuit: Pursuit): string[] | undefined {
+    if (!this.canResumeIn(key, pursuit)) return ["当前会话有另一项未完成的任务 / another task in this conversation is unfinished"];
     if (this.deps.bus.isActive(key.agentId, key.conversation) || this.deps.bus.queuedCount(key.agentId, key.conversation) > 0) return [];
     const reasons = this.deps.busy(key.agentId, key.conversation);
     return reasons.length > 0 ? reasons : undefined;
@@ -329,7 +336,7 @@ export class GoalLoop {
     const pursuit = task.pursuit;
     if (key === undefined || pursuit === undefined || pursuit.status !== "active") { this.release(task.id); return; }
     if (this.pending.has(task.id) || this.running.has(task.id)) return;
-    const blocked = this.inTheWay(key);
+    const blocked = this.inTheWay(key, pursuit);
     if (blocked !== undefined) { this.hold(task, blocked); return; }
     const seq = ++this.seq;
     const personSeq = this.personSeq.get(this.convKey(key.agentId, key.conversation)) ?? 0;
@@ -374,7 +381,7 @@ export class GoalLoop {
     // during the delay (then the sequence moved and this wake is dropped at turnStarting; their
     // turn's end reconsiders the goal), or a turn may have begun.
     if ((this.personSeq.get(this.convKey(key.agentId, key.conversation)) ?? 0) !== personSeq) return false;
-    const blocked = this.inTheWay(key);
+    const blocked = this.inTheWay(key, pursuit);
     if (blocked !== undefined) { this.hold(task, blocked); return false; }
     if (this.deps.revalidate?.(task) === false) {
       this.deps.log(`goal ${task.id}: continuation held, the mandate no longer holds; waiting for the person`);

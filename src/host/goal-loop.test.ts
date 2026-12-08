@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { rmSync } from "node:fs";
 import { join } from "node:path";
 import type { AgentRegistry } from "../agents/registry.ts";
+import { WorkAttention, type CurrentWork } from "../agents/work-attention.ts";
 import { ModelRetries } from "./model-retries.ts";
 import { TaskStore } from "./tasks.ts";
 import { goalCommand, newPursuit, type GoalMarker } from "./goal-mode.ts";
@@ -18,7 +19,7 @@ useTempDirCleanup();
  * A harness around the loop: a fake bus that records wakes, a clock that only moves when the
  * test moves it, timers that fire when the test says so, and a chat that keeps what it was told.
  */
-function harness(over: Partial<GoalLoopDeps> = {}) {
+function harness(over: Partial<GoalLoopDeps> = {}, workAttention?: WorkAttention) {
   const dir = tempDir("agentbox-goal-loop-");
   const tasks = new TaskStore(join(dir, "tasks.jsonl"));
   let nowMs = Date.parse("2026-09-27T09:00:00Z");
@@ -36,6 +37,7 @@ function harness(over: Partial<GoalLoopDeps> = {}) {
       queuedCount: () => queued,
       sendFromUser: (agentId, text, options) => { wakes.push({ agentId, text, goal: options.goal, principalId: options.principalId }); return 1; },
       wake: async () => {},
+      ...(workAttention === undefined ? {} : { workAttention }),
     },
     busy: () => busy,
     wakeGate: () => ({ allowed: true }),
@@ -92,7 +94,8 @@ const inbound = (goal: GoalMarker) => ({ id: `g${goal.seq}`, fromId: "user", fro
 
 test("only the original authorized requester can resume the same saved answer Goal, within its existing limits", () => {
   let stopped = false, authorized = true;
-  const h = harness({ isStopped: () => stopped, revalidate: () => authorized });
+  const focus = new WorkAttention();
+  const h = harness({ isStopped: () => stopped, revalidate: () => authorized }, focus);
   try {
     const pursuit = newPursuit({ objective: "saved work", workId: "original-work", completion: "answer", limits: { continuations: 5, activeMs: 1000 } });
     const task = h.tasks.create({ title: "saved work", requester: "principal-user", assigneeId: "nova", conversation: CONV, pursuit: {
@@ -115,6 +118,13 @@ test("only the original authorized requester can resume the same saved answer Go
     assert.equal(resume(), "budget");
     assert.equal(h.fire(), 0, "none of the refusals arranges a wake");
     h.tasks.setPursuit(task.id, p => ({ ...p, limits: { ...p.limits, budget: 20 } }), "budget restored");
+    const newer: CurrentWork = { id: "newer-work", taskId: "other", owner: "nova", conversation: CONV,
+      generation: 1, epoch: 0, status: "waiting", messages: [], awaiting: [], peers: [] };
+    focus.project(newer);
+    assert.equal(resume(), "other-work");
+    assert.equal(h.tasks.get(task.id)?.pursuit?.status, "paused", "a refused resume remains retryable");
+    assert.equal(h.fire(), 0, "nothing is queued behind unfinished work");
+    focus.project({ ...newer, status: "answered" });
     assert.equal(resume(), undefined);
     h.fire();
     assert.equal(h.wakes.length, 1);

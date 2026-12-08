@@ -481,6 +481,10 @@ export class WorkAttention {
         : work.messages.includes(message.id))
     );
   }
+  canResumeIn(agent: string, conversation: string, workId: string | undefined, taskId?: string): boolean {
+    const current = this.get(agent, conversation);
+    return !current || current.status === "answered" || current.id === workId || (taskId !== undefined && current.taskId === taskId);
+  }
   eligible(agent: string, conversation: string, message: InboundMessage): boolean {
     if (this.cancelledMessage(message)) return false;
     if (personMessage(message)) return this.admittedPerson(agent, conversation, message);
@@ -491,14 +495,9 @@ export class WorkAttention {
         (!this.valid(message.work, message.fromId) && message.fromId !== "system" && !(message.fromId === "user" && message.synthetic)))
     )
       return false;
-    const current = this.get(agent, conversation);
     if (message.goal || message.resumeOf)
-      return (
-        !current ||
-        current.status === "answered" ||
-        current.id === (message.goal?.workId ?? message.resumeOf?.workId) ||
-        (!!message.goal && current.taskId !== undefined && current.taskId === message.goal.taskId)
-      );
+      return this.canResumeIn(agent, conversation, message.goal?.workId ?? message.resumeOf?.workId, message.goal?.taskId);
+    const current = this.get(agent, conversation);
     if (!current || current.status === "answered" || current.status === "cancelled") return true;
     return (
       !!message.work &&
