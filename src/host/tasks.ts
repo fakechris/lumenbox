@@ -38,7 +38,7 @@ import { refuseUnknownAgents, type TaskAgents } from "./task-agents.ts"; import 
 import { alignTaskProgress, type TaskProgressState, TaskProgressReceiver } from "./task-progress.ts";
 import { checkpointTasks, retireClosed } from "./task-progress-storage.ts";
 import { COMPACT_BYTES, expireTemporaryCards, temporaryFields } from "./task-temporary.ts";
-import { ageingArchivable, ageingClockAt, GOAL_QUIET_FACTOR, snoozesNudge, TASK_IDLE_MS, TASK_NUDGE_GAP_MS, TASK_NUDGES_BEFORE_ARCHIVE } from "./task-ageing.ts";
+import { ageingArchivable, ageingClockAt, GOAL_QUIET_FACTOR, idleAfterSnooze, snoozesNudge, TASK_IDLE_MS, TASK_NUDGE_GAP_MS, TASK_NUDGES_BEFORE_ARCHIVE } from "./task-ageing.ts";
 export { GOAL_QUIET_FACTOR, TASK_IDLE_MS, TASK_NUDGE_GAP_MS, TASK_NUDGES_BEFORE_ARCHIVE } from "./task-ageing.ts";
 export { AGING_ACTOR, type TaskChangeOrigin } from "./task-actors.ts";
 export { clampContract, clampDescription, DESCRIPTION_LIMIT, dueOf, type TaskContract } from "./task-fields.ts";
@@ -617,7 +617,7 @@ export class TaskStore {
       ...(changes.waitingOn !== undefined ? (changes.waitingOn === null || changes.waitingOn.trim() === "" ? { waitingOn: undefined } : { waitingOn: changes.waitingOn.replace(/\s+/g, " ").trim().slice(0, 120) }) : {}), ...(changes.blockedBy !== undefined ? { blockedBy: changes.blockedBy.length > 0 ? [...changes.blockedBy] : undefined } : {}),
       ...(changes.snoozeUntil !== undefined ? (changes.snoozeUntil === null ? { snoozeUntil: undefined } : dueOf(changes.snoozeUntil) !== undefined ? { snoozeUntil: dueOf(changes.snoozeUntil)! } : {}) : {}),
       ...(changes.signOff !== undefined ? { signOff: changes.signOff ? true as const : undefined } : {}),
-      updatedAt: postponed ? task.updatedAt : at,
+      updatedAt: at,
       history: withChange(task.history, change, HISTORY_LIMIT),
     };
     // Movement by anyone but the ageing sweep answers the nudge: the count starts over —
@@ -669,7 +669,8 @@ export class TaskStore {
       // nudging in parallel asks the same question twice in two voices (INV-532).
       if (task.closeProposal !== undefined) continue;
       const overdue = task.due !== undefined && Date.parse(task.due) < t;
-      const idle = t - Date.parse(task.updatedAt) >= TASK_IDLE_MS;
+      const idleMs = t - Date.parse(task.updatedAt), postponed = idleAfterSnooze(task);
+      const idle = idleMs >= TASK_IDLE_MS || postponed;
       if (!overdue && !idle) continue;
       const since = t - ageingClockAt(task);
       // A goal past the cap is asked about less often, not never (INV-768).
@@ -704,7 +705,7 @@ export class TaskStore {
       }
       const waiting = task.waitingOn !== undefined ? ` (waiting on ${task.waitingOn})` : task.status === "blocked" || task.status === "review" ? ` (${task.status})` : "";
       const text =
-        `${task.id} "${task.title}"${waiting} is ${reason === "overdue" ? `overdue (due ${task.due})` : `idle: nothing has moved for ${Math.round((t - Date.parse(task.updatedAt)) / 86_400_000)} days`}` +
+        `${task.id} "${task.title}"${waiting} is ${reason === "overdue" ? `overdue (due ${task.due})` : postponed ? "still idle after being put off" : `idle: nothing has moved for ${Math.round(idleMs / 86_400_000)} days`}` +
         (task.goal !== undefined
           ? ` — check-in ${nudges}. How is it going? A goal stays open until you say it is done or let it go; say when to look again and it goes quiet until then.`
           : ` — nudge ${nudges} of ${TASK_NUDGES_BEFORE_ARCHIVE}. ${NUDGE_OPTIONS.join(" / ")}? Move it on the board or answer here; ` +

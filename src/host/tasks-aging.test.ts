@@ -236,6 +236,7 @@ test("putting off a delivered inactivity nudge brings it back before the task ca
   store.recordNudge(work.id, "idle", second);
   const wake = plus(TASK_IDLE_MS + 3 * TASK_NUDGE_GAP_MS);
   store.update(work.id, { snoozeUntil: wake.toISOString() }, "chris", undefined, second);
+  assert.equal(store.get(work.id)?.updatedAt, second.toISOString(), "the snooze is a recent edit without resetting inactivity");
   const inbox = (now: Date) => attentionFor({ principalId: "chris", identities: [], tasks: store.list(), questions: [], nameOf: id => id, now }).unread;
   assert.equal(inbox(new Date(wake.getTime() - 1)).some(item => item.ref === work.id), false);
   assert.deepEqual(store.age(wake), [], "the sweep gives the returned reminder its answer window");

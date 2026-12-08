@@ -20,6 +20,10 @@ export function ageingClockAt(task: Task): number {
   return task.aging.nudges > 0 && task.snoozeUntil ? Math.max(last, Date.parse(task.snoozeUntil)) : last;
 }
 
+export function idleAfterSnooze(task: Task): boolean {
+  return task.snoozeUntil !== undefined && task.aging?.reason === "idle" && task.aging.nudges > 0;
+}
+
 export const ageingArchivable = (task: Task, t: number): boolean =>
   task.goal === undefined && (task.status === "open" || task.status === "doing") &&
   task.waitingOn === undefined && (task.due === undefined || Date.parse(task.due) < t);
