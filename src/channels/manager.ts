@@ -1601,9 +1601,7 @@ ${input.options.map(option => `· ${option}`).join("\n")}`
     // A wordless drop is a delivery; a file with an instruction starts work.
     if (message.files !== undefined && message.files.length > 0 && parseContinuation(parseAddress(message.text).text) === undefined) {
       if (control.agentName === undefined && to.fallback === undefined && this.deps.route !== undefined) return to.none?.(); // nobody here to hand a file to (INV-2221)
-      const drop = this.runDrop(adapter, message).catch(error => {
-        this.deps.log(`channel ${adapter.name}: file request failed (${error instanceof Error ? error.message : String(error)})`);
-      }).finally(() => {
+      const drop = this.runDrop(adapter, message).catch(error => this.requestFailed(adapter, message, error)).finally(() => {
         this.inflight.delete(drop);
         this.inflightContexts.delete(drop);
       });
@@ -1658,7 +1656,7 @@ ${input.options.map(option => `· ${option}`).join("\n")}`
       if (owner.agent !== undefined) this.agentNames.set(owner.agent.id, owner.agent.name);
       const followUp = this.runTask(adapter, message, agentName ?? owner.agent?.id ?? to.fallback?.id, followUpPrompt({ id: owner.taskId, title: owner.title }, text), undefined, { existingTaskId: owner.taskId, cardTitle: `跟进：${owner.title}` })
         .then(() => { const why = this.deps.board?.handedBack?.(owner.taskId); if (why !== undefined) { this.deps.log(`channel ${adapter.name}: ${owner.taskId} handed the follow-up back (${why}); routing it as new work`); return this.runTask(adapter, {...message,id:`reroute:${message.id}`,requestOf:message.id}, agentName ?? to.fallback?.id, text, undefined, { cardTitle: firstLine(text) }); } return undefined; })
-        .catch(error => this.requestFailed(adapter, message, conversationKey, error))
+        .catch(error => this.requestFailed(adapter, message, error))
         .finally(() => { this.inflight.delete(followUp); this.inflightContexts.delete(followUp); });
       this.inflight.add(followUp); this.inflightContexts.set(followUp, conversationKey);
       return undefined;
@@ -1710,7 +1708,7 @@ ${input.options.map(option => `· ${option}`).join("\n")}`
             await this.runTask(adapter, message, addressed, textForTurn, files, { questionId: answering?.id, onSucceeded: () => { succeeded = true; } });
           })();
 
-    const task = work.catch(error => this.requestFailed(adapter, message, conversationKey, error)).finally(() => {
+    const task = work.catch(error => this.requestFailed(adapter, message, error)).finally(() => {
       this.inflight.delete(task);
       this.inflightContexts.delete(task);
       // A candidate, not an authorisation (INV-1190).
@@ -1725,7 +1723,8 @@ ${input.options.map(option => `· ${option}`).join("\n")}`
     return undefined;
   }
 
-  private async requestFailed(adapter: ChannelAdapter, message: InboundMessage, chatKey: string, error: unknown): Promise<void> {
+  private async requestFailed(adapter: ChannelAdapter, message: InboundMessage, error: unknown): Promise<void> {
+    const chatKey = message.threadKey ?? message.chatKey ?? message.identity;
     if (error instanceof WorkContinuationRefused)
       await this.deliver(adapter, chatKey, message.identity, error.message, message.messageId ? { replyTo: message.messageId } : undefined).catch(() => {});
     else this.deps.log(`channel ${adapter.name}: request failed (${error instanceof Error ? error.message : String(error)})`);

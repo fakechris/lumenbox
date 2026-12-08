@@ -2977,6 +2977,7 @@ test("a person's message in a task's thread runs as a follow-up on that task, no
   const manager = new ChannelManager({
     mayDrive: () => true, log: () => {},
     defaultAgentFor: () => "Front",
+    receiveFiles: async (_chatKey, files) => files.map(file => `inbox/${file.name}`),
     ask: async (agent, text) => { asked.push(text); askedOf.push(agent); return "ok"; },
     board: {
       admit:(_taskId,id,text,_identity,requestOf)=>{if (paused) throw new WorkContinuationRefused("work-continue-paused");const previous=admissions.find(row=>row.id===id);assert.ok(!previous || previous.text===text,"one admission id cannot mean two prompts");admissions.push({id,text,requestOf});},
@@ -3019,11 +3020,16 @@ test("a person's message in a task's thread runs as a follow-up on that task, no
     assert.equal(opened.length, 2, "refused follow-up did not become new work");
 
     stopped = true;
-    await adapter.inject({ identity: "ding:chris", chatKey: "ding:room", senderLabel: "chris", messageId: "m6", text: "Continue" });
-    await manager.idle();
-    assert.equal(adapter.chatSent.at(-1)?.replyTo, "m6");
-    assert.match(adapter.chatSent.at(-1)?.text ?? "", /Authorization was withdrawn/);
+    for (const [messageId, files] of [["m6", undefined], ["m7", [{ name: "more.txt", base64: "eA==" }]]] as const) {
+      await adapter.inject({
+        identity: "ding:chris", chatKey: "ding:room", senderLabel: "chris", messageId, text: "Continue", ...(files ? { files: [...files] } : {}),
+      });
+      await manager.idle();
+      assert.equal(adapter.chatSent.at(-1)?.replyTo, messageId);
+      assert.match(adapter.chatSent.at(-1)?.text ?? "", /Authorization was withdrawn/);
+    }
     assert.equal(opened.length, 2, "a refused continuation in a room did not open a task");
+    assert.equal(asked.length, 4, "no refused continuation ran");
   } finally { manager.stop(); }
 });
 
