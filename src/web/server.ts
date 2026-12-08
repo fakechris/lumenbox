@@ -5820,7 +5820,12 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
         if (route === "GET /api/attention") {
           const me = caller.userId === undefined ? undefined : principals.resolve(caller.userId), board = orchestrator.tasks;
           const answer = await decisionsFor(decisionWorld, viewerOf(me, readable)); // one projection with /api/v1/inbox (decisions.ts): what needs the person, and what is only to read (INV-2738)
-          const shown = (item: AttentionItem) => { const task = board?.get(item.ref); return { ...item, ...(task && mayReadTask(task) ? { reading: readingFor(task) } : {}), level: task?.level, ...(item.kind === "nudged" && task?.requester !== (caller.userId ?? "web") ? { requesterSignInRequired: true } : {}) }; };
+          const shown = (item: AttentionItem) => {
+            const task = board?.get(item.ref);
+            const needsRequester = task && item.kind === "nudged" && !board?.mayDeliver(task, caller.userId ?? "web", "accept");
+            return { ...item, ...(task && mayReadTask(task) ? { reading: readingFor(task) } : {}), level: task?.level,
+              ...(needsRequester ? { requesterSignInRequired: true } : {}) };
+          };
           const first = (a: AttentionItem, b: AttentionItem) => Number(b.urgent === true) - Number(a.urgent === true) || urgencyOf(a.kind) - urgencyOf(b.kind);
           send(res, 200, { ...answer, mine: [...answer.mine].sort(first).map(shown), unread: [...answer.unread].sort(first).map(shown), who: me?.name ?? "this installation" });
           return;

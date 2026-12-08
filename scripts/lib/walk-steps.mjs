@@ -77,12 +77,14 @@ export const STEPS = [
     when: c => c.meta.nudged?.length === 2 && !!c.meta.linkedSignIn,
     act: async c => {
       const [task] = c.meta.nudged, linked = await c.page.context().newPage();
+      const operator = await c.page.context().browser().newContext({ viewport: { width: 1440, height: 900 }, extraHTTPHeaders: { authorization: "Bearer walk" } });
+      const url = c.meta.base + "/?ui=next&lang=" + c.lang + "&agent=" + c.meta.agent;
       const hint = c.t("ui.next.inbox.requesterSignIn");
       const hasControls = async where => (await Promise.all(["ui.next.act.markDone", "ui.next.act.snooze"].map(key =>
         where.getByRole("button", { name: c.t(key), exact: true }).count()))).some(Boolean);
       try {
         await linked.setExtraHTTPHeaders({ "x-agentbox-user": c.meta.linkedSignIn });
-        await linked.goto(c.meta.base + "/?ui=next&lang=" + c.lang + "&agent=" + c.meta.agent);
+        await linked.goto(url);
         await linked.locator("#needs-meta .side-to-read").click({ timeout: 10000 });
         const row = linked.locator("#view .row[data-to-read]", { hasText: task.title });
         await row.waitFor({ timeout: 5000 });
@@ -95,14 +97,22 @@ export const STEPS = [
         c.linkedDoneStatus = await linked.evaluate(async id => (await fetch("/api/tasks/update", {
           method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ id, status: "done" }),
         })).status, task.id);
+        const local = await operator.newPage();
+        await local.goto(url);
+        await local.locator("#needs-meta .side-to-read").click({ timeout: 10000 });
+        const operatorRow = local.locator("#view .row[data-to-read]", { hasText: task.title });
+        await operatorRow.waitFor({ timeout: 5000 });
+        c.operatorCanMarkDone = await operatorRow.getByRole("button", { name: c.t("ui.next.act.markDone"), exact: true }).isVisible();
       } finally {
         await linked.close();
+        await operator.close();
       }
     },
     expect: async c => [
       ...want(c.linkedRow, "the linked sign-in's reminder must explain how to act instead of showing reminder buttons"),
       ...want(c.linkedPanel, "opening the reminder must not put the refused buttons back in its panel"),
       ...want(c.linkedDoneStatus === 409, "the linked sign-in must still be refused by the existing completion rule"),
+      ...want(c.operatorCanMarkDone, "the installation operator must keep its existing completion control"),
     ],
     needs: 0,
   },
