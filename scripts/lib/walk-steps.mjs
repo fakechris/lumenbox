@@ -2171,6 +2171,7 @@ export const STEPS = [
   },
   {
     name: "Goal continuation: the budget handoff finishes one request and shows why the other paused",
+    budgetFixture: true,
     act: async c => {
       await c.open();
       const short = await fetch(`${c.meta.model}/walk/short-budget`, { method: "POST" });
@@ -2179,10 +2180,12 @@ export const STEPS = [
       c.budgetAnswer = c.lang === "zh" ? "五份草稿已完成。" : "All five drafts are complete.";
       c.noRetry = c.lang === "zh" ? "不会自动重试" : "It will not retry on its own";
       c.partial = c.lang === "zh" ? "第一批草稿已保存，工作还没完成。" : "The first drafts are saved; the work is incomplete.";
-      await until(c.page, async () => inc((await c.seen()).visible, c.budgetAnswer), 20000, 100);
+      if (!await until(c.page, async () => inc((await c.seen()).visible, c.budgetAnswer), 20000, 100))
+        throw new Error("the original request did not finish by itself");
       c.checkedBeforeSecond = inc((await c.seen()).visible, c.t("ui.next.chat.ended.budget-check"));
       await c.send(c.meta.stopPrompt);
-      await until(c.page, async () => inc((await c.seen()).visible, c.noRetry), 20000, 100);
+      if (!await until(c.page, async () => inc((await c.seen()).visible, c.noRetry), 20000, 100))
+        throw new Error("the original conversation did not say that the capped task would not retry");
       const shelf = c.page.locator(".thread .pin").filter({ hasText: c.meta.stopPrompt });
       await shelf.getByText(c.t("ui.tf.pause.continuations"), { exact: true }).waitFor({ state: "visible" });
       await c.page.locator('[data-nav="work"]').click();
@@ -2210,6 +2213,7 @@ export const STEPS = [
   },
   {
     name: "Goal continuation: resume the same paused task and finish from saved drafts",
+    budgetFixture: true,
     act: async c => {
       await c.open();
       const configured = await fetch(`${c.meta.model}/walk/resume-budget`, { method: "POST" });
