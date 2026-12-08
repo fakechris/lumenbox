@@ -106,7 +106,6 @@ export async function sendMessage(deps: SendMessageDeps, input: SendMessage): Pr
   // A thread from before the directory existed is addressable again on its next inbound message; said, because a
   // message that quietly goes nowhere is the failure this codebase keeps finding.
   if (conversation !== MAIN_CONVERSATION && chatKey === undefined) deps.log(`console message to ${conversation} stays on the web: no chat recorded for it`);
-  if (chatKey !== undefined) deps.pushToChat(chatKey, `〔控制台〕${text}`, "console");
   const before = deps.transcriptLength(agentId, conversation);
   const work = surfaceWork !== undefined
     ? { ...(surfaceWork.work ? { work: surfaceWork.work, workRelation: "continue" as const } : {}), taskBinding: surfaceWork.taskBinding, steerable: false }
@@ -115,6 +114,7 @@ export async function sendMessage(deps: SendMessageDeps, input: SendMessage): Pr
     let admitted = false;
     const onAdmitted = (at?: string) => {
       admitted = true;
+      if (chatKey !== undefined) deps.pushToChat(chatKey, `〔控制台〕${text}`, "console");
       deps.admitted({
         agentId, messageId: input.messageId, text, conversation,
         ...(input.userId !== undefined ? { userId: input.userId } : {}),
