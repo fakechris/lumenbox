@@ -919,7 +919,8 @@ test("nobody writing pauses a due routine across a restart; turning it on by han
         defaultAgent: () => "agent-ada",
         writerOf: () => ({ agentId: "agent-ada", agentName: "Ada" }),
         idle: { lastPersonAt: () => lastPerson, days: () => 7 },
-        stalled: (stall, over) => { if (over === undefined) listed.push(`${stall.slug}: ${stall.code}${stall.held === true ? ", held" : ""}`); },
+        // The days this test jumps between two ticks are, to the host, days it was asleep (INV-2846): written down, and another test's subject.
+        stalled: (stall, over) => { if (over === undefined && stall.code !== "host_down") listed.push(`${stall.slug}: ${stall.code}${stall.held === true ? ", held" : ""}`); },
         now: () => clock,
         path,
       });
@@ -936,7 +937,7 @@ test("nobody writing pauses a due routine across a restart; turning it on by han
     assert.deepEqual(listed, ["brief: idle_owner, held", "heartbeat:ada: idle_owner, held"], "the window each did not run is on the exception list as a hold, and that one message is the only one (INV-2646)");
     assert.deepEqual(scheduler.held().map(entry => [entry.slug, entry.hold.code, entry.hold.by]), [["brief", "idle_owner", "host"], ["heartbeat:ada", "idle_owner", "host"]]);
     assert.match(scheduler.held()[0]!.hold.reason, /no message from a person for 8 days/);
-    assert.deepEqual(scheduler.runs("brief").map(run => [run.outcome, run.code ?? null]), [["skipped", "idle_owner"], ["done", null]], "the window that did not run is on the run list with why");
+    assert.deepEqual(scheduler.runs("brief").filter(run => run.code !== "host_down").map(run => [run.outcome, run.code ?? null]), [["skipped", "idle_owner"], ["done", null]], "the window that did not run is on the run list with why");
     assert.match((await scheduler.runNow("brief") as { reason: string }).reason, /is paused \(no message from a person/);
 
     // A restart reads the hold back: the next window neither runs nor explains a second time.
@@ -1501,4 +1502,83 @@ test("a retry that is waiting does not fire once the routine has run again, or o
   } finally {
     mock.timers.reset();
   }
+});
+
+// INV-2846. "When was a window last accounted for" was written live by one set of rules and read back by another, and
+// the windows a suspended process slept through were looked for once, at the first tick after a start.
+test("a window that passed while the host was asleep is written down and counted, as one that passed while it was not running", async () => {
+  let clock = at("2026-12-07T09:00:10Z"), runs = 0;
+  const skill = { slug: "daily", name: "Daily", path: "/p", schedule: scheduleOf("0 9 * * *"), timezone: "UTC" };
+  const scheduler = new Scheduler({ due: async () => [skill], defaultAgent: () => "ada", path: null, now: () => clock, log: () => {}, run: async () => { runs += 1; return { result: "done" }; } });
+  const tickAt = async (iso: string) => { clock = at(iso); await scheduler.tick(); await turn(); };
+  await tickAt("2026-12-07T09:00:10Z");
+  for (let second = 0; second <= 60; second += 30) await tickAt(new Date(Date.parse("2026-12-08T08:58:40Z") + second * 1000).toISOString());
+  assert.deepEqual([runs, scheduler.stalls.of("daily")], [1, undefined], "yesterday's run, and ticks up to 08:59:40 with nothing to say");
+
+  // The lid closes; the next tick is at 09:20.
+  await tickAt("2026-12-08T09:20:00Z");
+  assert.equal(runs, 1, "nothing is replayed");
+  const [newest] = scheduler.runs("daily");
+  assert.deepEqual([newest?.outcome, newest?.code], ["skipped", "host_down"]);
+  assert.match(newest?.reason ?? "", /1 window passed since 2026-12-08 09:00Z and was not run/);
+  assert.equal(scheduler.stalls.of("daily")?.count, 1, "and it is the routine's stall, which its next run is told");
+  await tickAt("2026-12-08T09:20:30Z");
+  assert.equal(scheduler.runs("daily").filter(run => run.code === "host_down").length, 1, "once for the gap");
+});
+
+test("a run by hand and a retry leave a schedule's phase alone after a restart, as they do before it", async () => {
+  mock.timers.enable({ apis: ["setTimeout"] });
+  try {
+    const path = join(tempDir("agentbox-phase-"), "schedules.jsonl");
+    let clock = at("2026-12-08T06:30:00Z"), outcome: { result: "done" | "failed"; reason?: string } = { result: "failed", reason: "its turn failed (network)" };
+    const skill = { slug: "daily", name: "Daily", path: "/p", schedule: scheduleOf("@every 24h") };
+    const open = () => new Scheduler({ due: async () => [skill], defaultAgent: () => "ada", path, now: () => clock, log: () => {}, run: async () => outcome });
+    const scheduler = open();
+    await scheduler.tick();
+    await turn();
+    // Its retry a minute later works, and at 10:00 somebody tries it by hand.
+    outcome = { result: "done" };
+    clock = at("2026-12-08T06:31:00Z");
+    mock.timers.tick(60_000);
+    await turn(); await turn();
+    clock = at("2026-12-08T10:00:00Z");
+    assert.deepEqual(await scheduler.runNow("daily"), { ok: true });
+    await turn();
+    assert.deepEqual(scheduler.runs("daily").map(run => [run.outcome, run.retry, run.manual]), [["done", undefined, true], ["done", 1, undefined], ["failed", undefined, undefined]]);
+    const before = (await scheduler.status())[0];
+    assert.deepEqual([before?.lastRun, before?.nextRun], ["2026-12-08T06:30:00.000Z", "2026-12-09T06:30:00.000Z"]);
+    const after = (await open().status())[0];
+    assert.deepEqual([after?.lastRun, after?.nextRun], [before?.lastRun, before?.nextRun], "read back from the ledger, the same");
+  } finally {
+    mock.timers.reset();
+  }
+});
+
+test("a window that was observed or skipped is not due again after a restart, as it is not before one", async () => {
+  const path = join(tempDir("agentbox-observed-"), "schedules.jsonl");
+  let clock = at("2026-12-08T09:00:00Z"), busy: RoutineReason | undefined;
+  const routines: Scheduled[] = [
+    { slug: "look", name: "Look", path: "/p", schedule: scheduleOf("@every 1h"), mode: "observe" },
+    { slug: "work", name: "Work", path: "/p", schedule: scheduleOf("@every 1h") },
+  ];
+  let runs = 0;
+  const open = () => new Scheduler({ due: async () => routines, defaultAgent: () => "ada", path, now: () => clock, log: () => {}, busy: skill => (skill.slug === "work" ? busy : undefined), run: async () => { runs += 1; return { result: "done" }; } });
+  const first = open();
+  await first.tick();
+  await turn();
+  clock = at("2026-12-08T10:00:00Z");
+  busy = { code: "member_busy", text: "its chat is waiting on an earlier request" };
+  await first.tick();
+  await turn();
+  const lines = (scheduler: Scheduler) => [scheduler.observedOf(first.keyOf(routines[0]!), 50).length, scheduler.runs("work", 50).filter(run => run.outcome === "skipped").length, runs];
+  assert.deepEqual(lines(first), [2, 1, 1]);
+
+  clock = at("2026-12-08T10:10:00Z");
+  await first.tick();
+  assert.deepEqual(lines(first), [2, 1, 1], "ten minutes on, nothing is due in the process that saw those windows");
+  const restarted = open();
+  await restarted.tick();
+  await turn();
+  assert.deepEqual(lines(restarted), [2, 1, 1], "nor in the one that read them back");
+  assert.equal((await restarted.status())[0]?.lastRun, "2026-12-08T10:00:00.000Z");
 });

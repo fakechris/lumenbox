@@ -50,7 +50,7 @@ export interface RunRecord {
   agent?: string;
   /** Where the run reports, on `started`: the chat a person opens to see what it said. */
   deliver?: string;
-  /** On `started`: fired by a person's "run now" rather than its window. */
+  /** On `started`: fired by a person's "run now" rather than its window. On `skipped`: that run by hand was refused, which takes no window. */
   manual?: boolean;
   /**
    * On `started`: the host's automatic retry n of a run that failed on a passing cause (INV-1741). On a `finished` with no

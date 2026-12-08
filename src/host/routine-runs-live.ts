@@ -1,9 +1,10 @@
 /**
- * A routine's runs as the host that is running them holds them: which one is going, and which retry
- * is waiting.
+ * A routine's runs as the host that is running them holds them: which one is going, which retry is
+ * waiting, and when a window of the routine was last accounted for.
  *
- * These were loose facts in the scheduler — a set of names, a counter beside a timer nobody held — and
- * each came apart where two things happened at once or the host restarted:
+ * These were three loose facts in the scheduler — a set of names, a counter beside a timer nobody
+ * held, a date written from eight places — and each came apart where two things happened at once or
+ * the host restarted:
  *
  *   - **One run at a time, held by the run** (INV-2844). `begin` tests and sets in one step and hands
  *     back a token; only the run holding it lets go. The scheduler takes it before anything it has to
@@ -16,11 +17,18 @@
  *     somebody already ran again by hand does not fire. A retry that cannot start (the routine was
  *     paused, held or ended, its chat is busy, the host restarted before it was due) is closed: one
  *     more `finished` line naming the retry, and the failure counted and said as any other.
+ *   - **One rule for the last window** (INV-2846). `accountsWindow` says which ledger lines account
+ *     for a window; the same fold answers live and after a restart, so a run by hand moves a schedule's
+ *     phase in neither and a skipped or observed window is not due again in either.
+ *
+ * And the gap between two ticks is measured instead of assumed: a host that was asleep through a
+ * window is, to its routines, a host that was not running (`gap`).
  */
 
 import { SUPERSEDED, type Urgency } from "./event-urgency.ts";
 import { buildNamedFailure, type NamedFailure, passingFailure, ROUTINE_RETRIES, routineRetryDelayMs } from "./routine-retry.ts";
 import { NOT_STARTED, type RoutineHolds, type RunRecord } from "./routine-runs.ts";
+import { HOST_DOWN } from "./routine-stall.ts";
 import type { RunResult } from "./run-result.ts";
 
 type Routine = { slug: string; name: string; boxId?: string; urgency?: Urgency };
@@ -43,6 +51,18 @@ interface Retry {
   timer?: NodeJS.Timeout;
 }
 
+/**
+ * Whether a ledger line accounts for a window of its routine: a timed run that started, or a window
+ * that was skipped, observed, or answered by the routine's own check. A run by hand is a rehearsal and
+ * the host's retry is the same run again, so neither does; nor does the line for windows that passed
+ * while the host was not running, which is a count and leaves the newest window to run now.
+ */
+export function accountsWindow(record: RunRecord): boolean {
+  if (record.event === "started") return record.manual !== true && record.retry === undefined;
+  if (record.event === "skipped") return record.manual !== true && record.code !== HOST_DOWN;
+  return record.event === "observed" || record.event === "unchanged";
+}
+
 /** A `finished` line that closes a retry which never started, rather than ending a run. */
 export const closesRetry = (record: RunRecord): boolean => record.event === "finished" && record.retry !== undefined;
 
@@ -59,14 +79,17 @@ export interface LiveDoors {
 export class LiveRuns {
   private readonly going = new Map<string, RunToken>();
   private readonly retries = new Map<string, Retry>();
+  private readonly accounted = new Map<string, Date>();
   /** The `started` line of each run with no end yet. After the replay at start, those are the runs a restart cut. */
   private readonly open = new Map<string, RunRecord>();
+  private tickedAt: Date | undefined;
 
   constructor(private readonly doors: LiveDoors) {}
 
   /** One ledger line, keyed: replayed at start and live after, by the same rule. */
   note(record: RunRecord): void {
     const key = record.slug;
+    if (accountsWindow(record)) this.accounted.set(key, new Date(record.at));
     if (record.event !== "started" && record.event !== "finished") return;
     const started = this.open.get(key);
     this.forget(key);
@@ -89,6 +112,12 @@ export class LiveRuns {
   /** The routines whose last run has a start and no end. */
   unfinished(): string[] { return [...this.open.keys()]; }
 
+  /** When a window of the routine was last accounted for. */
+  lastRun(key: string): Date | undefined { return this.accounted.get(key); }
+
+  /** A window is being taken now; the line that says how it went is written once the routine's own check has answered. */
+  taking(key: string, at: Date): void { this.accounted.set(key, at); }
+
   /** Takes the routine for one run, or undefined when a run of it is going. Nothing may be awaited between this and the start it is for. */
   begin(key: string): RunToken | undefined {
     if (this.going.has(key)) return undefined;
@@ -102,6 +131,16 @@ export class LiveRuns {
   }
 
   running(key: string): boolean { return this.going.has(key); }
+
+  /**
+   * The moment the scheduler looks at what is due. Returns the gap when it has not looked for more than two ticks — the
+   * host just started, was asleep, or was stuck — with when it last did, so the windows that passed are written down.
+   */
+  gap(now: Date, tickMs: number): { since: Date | undefined } | undefined {
+    const since = this.tickedAt;
+    this.tickedAt = now;
+    return since === undefined || now.getTime() - since.getTime() > 2 * tickMs ? { since } : undefined;
+  }
 
   /** Which retry a run that ended this way is owed, when it is: `taken` is the retry that run itself was. */
   retryOwed(key: string, outcome: Outcome, taken: number | undefined): number | undefined {

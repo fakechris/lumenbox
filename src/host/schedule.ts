@@ -78,19 +78,6 @@ export function scheduleLogPath(): string {
   return process.env.AGENTBOX_SCHEDULE_LOG ?? join(agentboxHome(), "schedules.jsonl");
 }
 
-/**
- * What the ledger knows about a schedule, after reading it back.
- *
- * `interrupted` is the state that only exists across a restart: a run that started and has no
- * matching end. It is deliberately not the same as "running" — the process that owned it is gone,
- * so treating it as running would block that schedule forever, and treating it as never having
- * happened would fire the same window twice.
- */
-interface RunState {
-  lastRun: Date | undefined;
-  interrupted: boolean;
-}
-
 export interface SchedulerDeps {
   allowed?: (skill: { slug: string; boxId?: string }) => boolean;
   /** The installation's own box: its routines keep their bare slug as their key, on disk and in memory (routine-ledger.ts, INV-2756). */
@@ -185,7 +172,6 @@ export interface SchedulerDeps {
 export class Scheduler {
   private timer: NodeJS.Timeout | undefined;
   /** Everything below is by routine key (routine-ledger.ts, INV-2756): two boxes' routines of one slug are two routines. */
-  private readonly lastRun = new Map<string, Date>();
   private readonly now: () => Date;
   private readonly log: (line: string) => void;
   private readonly ledger: RunLedger;
@@ -193,7 +179,10 @@ export class Scheduler {
   private readonly records: RunRecord[] = [];
   /** Routines the host stopped, and the failure streaks that stop them (INV-1665). */
   readonly holds = new RoutineHolds();
-  /** The run each routine has going *in this process*, held by that run — the whole of the overlap answer — and the retry it waits for (routine-runs-live.ts, INV-2844, INV-2843). */
+  /**
+   * The run each routine has going *in this process*, held by that run — the whole of the overlap answer — the retry it waits
+   * for, and when a window of it was last accounted for, folded from the ledger (routine-runs-live.ts, INV-2844, INV-2843, INV-2846).
+   */
   private readonly live: LiveRuns = new LiveRuns({ holds: this.holds, now: () => this.now(), log: line => this.log(line), record: (key, event, extra) => this.record(key, event, extra),
     failed: failure => { this.failExplain?.(failure); this.onLifecycle?.({ kind: "failed", failure }); }, retry: (skill, n) => this.runNow(skill.slug, skill.boxId, n) });
   /** When each routine was last turned back on: a person doing that by hand is somebody around (INV-741). */
@@ -219,8 +208,6 @@ export class Scheduler {
   makeWay: ((agent: string, slug: string, until: Promise<unknown>) => void) | undefined;
   /** What a routine's run is told of the urgent events it could not take, as it starts and once (event-undelivered.ts, INV-2694). Set with `intake`. */
   missed: ((slug: string) => string) | undefined;
-  /** Whether the windows the host was down for have been written down: once, at the first tick. */
-  private caughtUp = false;
   /** Routines whose stall was closed because they were switched off or removed, so that is noted once. */
   private readonly shelved = new Set<string>();
 
@@ -241,40 +228,23 @@ export class Scheduler {
    * already fired in the current minute fired again, and every `@every` schedule became immediately
    * due — so a box that restarts often runs its automations far more than they say. An unattended
    * automation firing twice is not a cosmetic problem, it is a duplicate side effect nobody watched.
+   * Which lines account for a window is one rule, the same here as while running (`accountsWindow`, INV-2846).
    */
   private loadHistory(): void {
-    const states = new Map<string, RunState>();
     try {
       for (const record of this.ledger.read()) {
-        const at = new Date(record.at);
         this.remember(record);
         this.holds.replay(record);
-        if (record.event === "resumed") this.resumedAt.set(record.slug, at);
-        if (record.event === "held" || record.event === "resumed" || record.event === "pause-after" || record.event === "ended" || record.event === "created" || record.event === "tried") continue;
-        const state = states.get(record.slug) ?? { lastRun: undefined, interrupted: false };
-        if (record.event === "started") {
-          state.lastRun = at;
-          state.interrupted = true;
-        } else {
-          if (state.lastRun === undefined) state.lastRun = at;
-          state.interrupted = false;
-        }
-        states.set(record.slug, state);
+        if (record.event === "resumed") this.resumedAt.set(record.slug, new Date(record.at));
       }
     } catch (error) {
       this.log(`could not read the run history: ${error instanceof Error ? error.message : String(error)}`);
       return;
     }
-
-    for (const [slug, state] of states) {
-      if (state.lastRun !== undefined) this.lastRun.set(slug, state.lastRun);
-      if (state.interrupted) {
-        // Said, because it is the one thing a person cannot work out from the outcome: the run did
-        // not fail and did not finish. It is not marked running — the process that owned it is gone
-        // — and it is not replayed, because the window it belonged to has passed.
-        this.log(`${slug}: a previous run was interrupted by a restart; not resumed, not repeated`);
-      }
-    }
+    // A run that started and has no end. Said, because it is the one thing a person cannot work out from the
+    // outcome: the run did not fail and did not finish. It is not marked running — the process that owned it is
+    // gone — and it is not replayed, because the window it belonged to has passed.
+    for (const slug of this.live.unfinished()) this.log(`${slug}: a previous run was interrupted by a restart; not resumed, not repeated`);
   }
 
   private remember(record: RunRecord): void {
@@ -304,7 +274,6 @@ export class Scheduler {
    * so a person reading the record sees each window the routine would have taken.
    */
   private observe(skill: { slug: string; name: string; boxId?: string }, agent: string, would: string): void {
-    this.lastRun.set(this.key(skill), this.now());
     this.record(this.key(skill), "observed", { agent, would });
     this.deps.observed?.(skill.slug, would);
     this.log(`${skill.name}: observed, not run — ${would}`);
@@ -324,12 +293,14 @@ export class Scheduler {
   /**
    * A window that came round and did not run, written down with why (INV-1665). The overlap rule
    * is one reason; a check before the run (INV-1666's credentials) is another through the same door.
+   * `agent`: whose chat the reason is about, so the run list shows it only to whoever may read that agent.
+   * `manual`: a run by hand was refused, which takes no window.
    */
-  /** `agent`: whose chat the reason is about, so the run list shows it only to whoever may read that agent. */
-  skip(skill: { slug: string; name: string; boxId?: string }, reason: RoutineReason, agent?: string): void {
+  skip(skill: { slug: string; name: string; boxId?: string }, reason: RoutineReason, agent?: string, manual?: boolean): void {
     this.log(`${skill.name}: skipped, ${reason.text}`);
     const { card, by, windows, since } = reason;
-    this.record(this.key(skill), "skipped", { ...(agent !== undefined ? { agent } : {}), code: reason.code, reason: reason.text, ...(by !== undefined ? { by } : {}), ...(windows !== undefined ? { windows, since } : {}),
+    this.record(this.key(skill), "skipped", { ...(agent !== undefined ? { agent } : {}), ...(manual === true ? { manual } : {}), code: reason.code, reason: reason.text,
+      ...(by !== undefined ? { by } : {}), ...(windows !== undefined ? { windows, since } : {}),
       ...(card !== undefined ? { card: card.id, ...(card.title !== undefined ? { cardTitle: card.title } : {}) } : {}) });
   }
 
@@ -397,7 +368,7 @@ export class Scheduler {
    * here is held as well — a missing credential stays missing until a person acts, and a skip every
    * window until then would be the same line on the run list forty times.
    */
-  private async refusal(skill: { slug: string; name: string; boxId?: string }, agent: string): Promise<Refused | undefined> {
+  private async refusal(skill: { slug: string; name: string; boxId?: string }, agent: string, manual?: boolean): Promise<Refused | undefined> {
     if (this.deps.precheck === undefined) return undefined;
     let reason: RoutineReason | undefined;
     try {
@@ -409,7 +380,7 @@ export class Scheduler {
       return undefined;
     }
     if (reason === undefined) return undefined;
-    this.skip(skill, reason);
+    this.skip(skill, reason, undefined, manual);
     if (this.holds.holdOf(this.key(skill)) === undefined) this.hold(skill, reason);
     return standsDown({}, this.holds.holdOf(this.key(skill))) ?? reason;
   }
@@ -620,8 +591,10 @@ export class Scheduler {
     // Said, not silent. An hourly job taking seventy minutes meets its own next fire, and piling
     // a second run on top turns a slow problem into an avalanche — but a skip nobody is told
     // about is indistinguishable from a schedule that stopped working.
-    const overlapped = (skill: Scheduled): void => { this.lastRun.set(this.key(skill), this.now()); this.skip(skill, { code: "overlap_in_flight", text: "the previous run has not finished" }); this.stalled(skill, this.runnerDecision(skill).agent); };
-    if (!this.caughtUp) { this.caughtUp = true; const alive = this.stalls.aliveAt; for (const skill of scheduled) this.catchUp(skill, alive); }
+    const overlapped = (skill: Scheduled): void => { this.skip(skill, { code: "overlap_in_flight", text: "the previous run has not finished" }); this.stalled(skill, this.runnerDecision(skill).agent); };
+    // The windows that passed while nothing was looking (INV-2846): the host was not running, or was asleep or stuck for more than two ticks.
+    const gap = this.live.gap(this.now(), this.tickMs), alive = gap?.since ?? this.stalls.aliveAt;
+    if (gap !== undefined) for (const skill of scheduled) this.catchUp(skill, alive);
     for (const skill of scheduled) {
       // Held because nobody was writing, and somebody is again: the host lifts its own hold. A person's pause is not this.
       const key = this.key(skill);
@@ -633,7 +606,7 @@ export class Scheduler {
       // log with the fact every thirty seconds.
       if (skill.paused === true || skill.mode === "off") this.stalled(skill, undefined, "off");
       if (this.deps.allowed?.(skill) === false || skill.paused === true || skill.mode === "off" || this.holds.holdOf(key) !== undefined || this.over(skill)) continue;
-      if (!this.oneTime.due(key, skill.schedule, this.now(), this.lastRun.get(key), skill.timezone)) continue;
+      if (!this.oneTime.due(key, skill.schedule, this.now(), this.live.lastRun(key), skill.timezone)) continue;
 
       if (this.live.running(key)) { overlapped(skill); continue; }
 
@@ -643,22 +616,16 @@ export class Scheduler {
       const away = this.nobodyAround(skill);
       if (away !== undefined) {
         // Not run, and held until somebody writes: said once to its chat, below, and never per window.
-        this.lastRun.set(key, this.now());
         this.skip(skill, away);
         this.hold(skill, away);
         this.stalled(skill, agent);
         if (skill.deliver !== undefined) idled.push({ slug: skill.slug, name: skill.name, deliver: skill.deliver });
         continue;
       }
-      if (await this.refusal(skill, agent) !== undefined) {
-        this.lastRun.set(key, this.now());
-        this.stalled(skill, agent);
-        continue;
-      }
+      if (await this.refusal(skill, agent) !== undefined) { this.stalled(skill, agent); continue; }
       const busy = this.deps.busy?.(skill, agent);
       if (busy !== undefined) {
         // On the run list and not held: the next window runs once the chat is free.
-        this.lastRun.set(key, this.now());
         this.skip(skill, busy, agent);
         this.stalled(skill, agent);
         continue;
@@ -667,8 +634,8 @@ export class Scheduler {
       // The routine is taken before its check is waited for (INV-2844): a run by hand meanwhile is refused as already running.
       const run = this.live.begin(key);
       if (run === undefined) { overlapped(skill); continue; }
-      // Marked before starting, so a slow first tick cannot be overtaken by the next one.
-      this.lastRun.set(key, this.now());
+      // Marked before starting, so a slow first tick cannot be overtaken by the next one; the line its check leads to is what stays.
+      this.live.taking(key, this.now());
       // Its own check first (INV-2653): nothing new is its own line on the run list and no turn; a check that fails runs the turn and says so.
       const check = await this.checks.before(skill, agent, this.stalls.of(key)).catch((error: unknown) => { this.live.end(run); throw error; });
       if (check.stop !== undefined) { this.live.end(run); this.stalled(skill, agent, check.stop[0], check.stop[1]); continue; }
@@ -742,7 +709,7 @@ export class Scheduler {
     }[]
   > {
     const skills = await this.deps.due().catch(() => []), k = (skill: { slug: string; boxId?: string }) => this.key(skill);
-    const last = (skill: Scheduled) => this.oneTime.last(k(skill), skill.schedule, this.lastRun.get(k(skill)));
+    const last = (skill: Scheduled) => this.oneTime.last(k(skill), skill.schedule, this.live.lastRun(k(skill)));
     const scheduled = skills.map(skill => ({
       slug: skill.slug,
       name: skill.name,
@@ -754,7 +721,7 @@ export class Scheduler {
       deliverWhen: skill.deliverWhen,
       authoredBy: skill.authoredBy,
       because: skill.because,
-      lastRun: this.lastRun.get(k(skill))?.toISOString(),
+      lastRun: this.live.lastRun(k(skill))?.toISOString(),
       nextRun: skill.paused === true || this.holds.holdOf(k(skill)) !== undefined || this.ended(skill) !== undefined ? undefined : nextFire(skill.schedule, this.now(), last(skill), skill.timezone)?.toISOString(),
       running: this.live.running(k(skill)),
       paused: skill.paused === true || this.holds.holdOf(k(skill)) !== undefined,
@@ -789,7 +756,7 @@ export class Scheduler {
           deliverWhen: hook?.deliverWhen,
           authoredBy: hook?.authoredBy,
           because: hook?.because,
-          lastRun: this.lastRun.get(k(skill))?.toISOString(),
+          lastRun: this.live.lastRun(k(skill))?.toISOString(),
           nextRun: undefined,
           running: this.live.running(k(skill)),
           paused: skill.paused === true || this.holds.holdOf(k(skill)) !== undefined,
@@ -881,7 +848,6 @@ export class Scheduler {
     // Taken here, with nothing awaited before the start: a second call that passed the checks above meanwhile is refused.
     const taken = this.live.begin(key);
     if (taken === undefined) return going;
-    this.lastRun.set(key, this.now());
     this.log(`${skill.name}: fired by webhook`);
     const prompt = webhookPrompt({
       skillName: skill.name,
@@ -949,7 +915,7 @@ export class Scheduler {
     if (ended !== undefined && (retry === undefined || ended.code !== "max_runs")) return { ok: false, reason: `${skill.name} has ended: ${ended.reason}. Change the end in its file to run it again.` };
     const agent = this.runnerFor(skill);
     if (agent === undefined) return { ok: false, reason: `No agent to run ${skill.name}.` };
-    const refused = await this.refusal(skill, agent);
+    const refused = await this.refusal(skill, agent, retry === undefined);
     if (this.deps.allowed?.(skill) === false) return { ok: false, reason: "This automation entry was disabled by the operator." };
     if (refused !== undefined) return { ok: false, reason: `${skill.name} did not run and is paused: ${refused.text}` };
     const busy = this.deps.busy?.(skill, agent);
