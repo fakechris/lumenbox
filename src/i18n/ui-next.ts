@@ -150,6 +150,7 @@ export const UI_NEXT: Record<string, readonly [string, string]> = {
   "ui.next.chat.backgroundMore": ["更早的{n}条没有列出", "{n} earlier entries are not listed"],
   "ui.next.chat.ended.stopped": ["已停止", "Stopped"],
   "ui.next.chat.ended.budget": ["到了单轮上限，停在这里", "Reached the limit for one turn and stopped here"],
+  "ui.next.chat.ended.budget-check": ["到了单轮上限，正在检查能否继续", "Reached the turn limit; checking whether it can continue"],
   "ui.next.chat.yours": ["你提过的 · {n}", "What you asked · {n}"],
   "ui.next.chat.busyElsewhere": ["{name}正在忙别的事", "{name} is busy with other work"],
   "ui.next.chat.review": ["做完了，等你看", "Finished, waiting for you to look"],

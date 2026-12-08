@@ -69,8 +69,8 @@ export const LEDGER_KIND: LedgerKind = "record";
 export type PolicyRequest =
   /** About to call the model. Asked once per round. */
   | { kind: "model-call"; agentId: string; agentName: string; round: number; principalId?: string }
-  /** About to wake a teammate. Asked before the message is delivered. */
-  | { kind: "wake"; agentId: string; agentName: string; targetId: string; targetName: string }
+  /** Before delivering a wake. Only the host marks a bounded Goal continuation. */
+  | { kind: "wake"; agentId: string; agentName: string; targetId: string; targetName: string; goal?: true }
   /** About to run a tool. Asked with the tool's real input, before anything happens. */
   | {
       kind: "tool";
@@ -451,7 +451,7 @@ export class PolicyGate {
 
     if (request.kind === "model-call")
       return { decision: this.decideSpend(request.principalId, request.agentId) };
-    if (request.kind === "wake") return { decision: this.decideWake(request.agentId) };
+    if (request.kind === "wake") return { decision: request.goal && request.targetId === request.agentId ? { allow: true } : this.decideWake(request.agentId) };
     return this.decideTool(request);
   }
 
@@ -525,8 +525,6 @@ export class PolicyGate {
       recent.push(this.now().getTime());
       return { allow: true };
     }
-    // The failure this prevents: two agents that wake each other, each turn generating the next.
-    // Nothing else in the system stops that, and it spends money at the speed of the API.
     return {
       allow: false,
       reason: `You have woken teammates ${recent.length} times in ${this.limits.wakeWindowMinutes} minutes, which is the limit. ` +

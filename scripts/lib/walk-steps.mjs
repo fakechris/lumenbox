@@ -2169,4 +2169,27 @@ export const STEPS = [
     ],
     needs: 0,
   },
+  {
+    name: "Goal continuation: the budget handoff finishes one request and shows why the other paused",
+    act: async c => {
+      await c.open();
+      const short = await fetch(`${c.meta.model}/walk/short-budget`, { method: "POST" });
+      if (!short.ok) throw new Error("could not configure the fixture's tiny turn and total budgets");
+      await c.send(c.meta.budgetPrompt);
+      c.budgetAnswer = c.lang === "zh" ? "五份草稿已完成。" : "All five drafts are complete.";
+      c.noRetry = c.lang === "zh" ? "不会自动重试" : "It will not retry on its own";
+      c.partial = c.lang === "zh" ? "第一批草稿已保存，工作还没完成。" : "The first drafts are saved; the work is incomplete.";
+      await until(c.page, async () => inc((await c.seen()).visible, c.budgetAnswer), 20000, 100);
+      c.checkedBeforeSecond = inc((await c.seen()).visible, c.t("ui.next.chat.ended.budget-check"));
+      await c.send(c.meta.stopPrompt);
+      await until(c.page, async () => inc((await c.seen()).visible, c.noRetry), 20000, 100);
+    },
+    expect: async (c, seen) => [
+      ...want(inc(seen.visible, c.budgetAnswer), "the original request did not finish by itself"),
+      ...want(c.checkedBeforeSecond, "the first request did not visibly cross its turn limit before answering"),
+      ...want(inc(seen.visible, c.lang === "zh" ? "续跑次数到了上限" : "the continuation limit") && inc(seen.visible, c.noRetry), "the original conversation did not say why the second request paused or that it won't retry"),
+      ...want(sq(seen.visible).split(sq(c.partial)).length === 2, "the partial report did not appear exactly once"),
+    ],
+    reload: true,
+  },
 ];

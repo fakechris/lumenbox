@@ -1446,8 +1446,9 @@ test("a goal's explicit per-wake spend limit is not resumed as a normal call-bud
       const task = tasks.create({ title: "bounded spend", requester: "person", assigneeId: frontId, conversation: "main", pursuit: newPursuit({ objective: "write until complete within the explicit spend limit", workId: "spend-goal" }) })!;
       goalLoop!.rearm();
       await settled(() => tasks.get(task.id)?.pursuit?.status === "paused", 10_000);
-      assert.equal(tasks.get(task.id)!.pursuit!.pausedReason, "error", "an explicit spend hand-back must retain its bounded stop behavior");
-      assert.equal(writes, 9, "three bounded attempts, not thirty normal continuations");
+      assert.equal(tasks.get(task.id)!.pursuit!.pausedReason, "spend_limit", "a spend cap is a hard stop, not an execution error");
+      assert.equal(writes, 3, "the spend cap must not buy another wake");
+      assert.match(told[0]!, /模型费用或用量到了上限.*不会自动重试/);
     },
   });
   result.cleanup(); rmSync(dir, { recursive: true, force: true });

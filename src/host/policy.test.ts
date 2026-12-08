@@ -267,11 +267,17 @@ test("wakes are rate limited, which is what stops two agents looping", () => {
       targetName: "Bob",
     };
     for (let at = 0; at < 3; at++) {
+      assert.equal(gate.check({ ...wake, targetId: wake.agentId, targetName: wake.agentName, goal: true }).allow, true);
       assert.equal(gate.check(wake).allow, true, `wake ${at} is within the limit`);
     }
     const refused = gate.check(wake);
     assert.equal(refused.allow, false);
     assert.ok(!refused.allow && /loop that/.test(refused.reason), "the reason names the failure");
+    const goal = { ...wake, targetId: wake.agentId, targetName: wake.agentName, goal: true } as const;
+    assert.equal(gate.check(goal).allow, true, "a bounded Goal can still finish after the teammate limit");
+    assert.equal(gate.check({ ...wake, goal: true }).allow, false, "the Goal marker cannot exempt a peer wake");
+    gate.stop(wake.agentId);
+    assert.equal(gate.check(goal).allow, false, "a person's Stop still applies");
 
     // Per agent: Bob replying to Ada is not Ada's quota.
     assert.equal(

@@ -115,6 +115,9 @@ const textOf = (content: unknown): string => typeof content === "string" ? conte
   : Array.isArray(content) ? content.map(b => (b as Block).type === "text" ? String((b as Block).text) : "").join("") : "";
 /** How many agent requests each person-side message started; auxiliary asks without the agent tool list are not turns. */
 const turns = new Map<string, number>();
+const goalWrites = new Map<string, number>();
+const budgetPrompt = lang === "zh" ? "请生成五份草稿" : "Write five drafts";
+const stopPrompt = lang === "zh" ? "请持续写草稿，等我叫停" : "Keep writing drafts until I stop you";
 /** The board as the server has it now: the tasks the person's messages became, with their titles. */
 async function board(): Promise<{ id: string; title: string }[]> {
   const got = await (await fetch(`${base}/api/tasks`, { headers: { authorization: "Bearer walk", "x-agentbox-user": "web:chris" } })).json();
@@ -131,6 +134,16 @@ async function answer(body: { messages: { role: string; content: unknown }[]; to
     break;
   }
   const said = i >= 0 ? textOf(msgs[i]!.content) : "";
+  const limitCase = [budgetPrompt, stopPrompt].find(phrase => said.includes(phrase) || (said.startsWith("[last round]") && textOf(msgs[i - 1]?.content).includes(phrase)));
+  if (limitCase !== undefined) {
+    if (said.startsWith("[last round]")) return [{ type: "text", text: lang === "zh" ? "第一批草稿已保存，工作还没完成。" : "The first drafts are saved; the work is incomplete." }];
+    if (Array.isArray(body.tools)) {
+      const writes = goalWrites.get(limitCase) ?? 0;
+      if (limitCase === budgetPrompt && writes >= 5) return [{ type: "text", text: lang === "zh" ? "五份草稿已完成。" : "All five drafts are complete." }];
+      goalWrites.set(limitCase, writes + 1);
+      return [{ type: "tool_use", name: "write_file", id: `walk-draft-${writes}`, input: { path: `/home/box/work/${limitCase === budgetPrompt ? "goal" : "cap"}-${writes}.txt`, content: "draft" }, wait: 20 }];
+    }
+  }
   if (rounds === 0 && Array.isArray(body.tools)) turns.set(said, (turns.get(said) ?? 0) + 1);
   const tasks = await board();
   const taskOf = (words: string) => tasks.find(task => task.title.startsWith(words.slice(0, 8)))?.id;
@@ -192,6 +205,11 @@ const model = createServer((req, res) => {
   req.on("end", () => {
     const raw = Buffer.concat(chunks).toString("utf8");
     if (req.url?.startsWith("/walk/turns")) { res.writeHead(200, { "content-type": "application/json" }); res.end(JSON.stringify([...turns])); return; }
+    if (req.url === "/walk/short-budget" && req.method === "POST") {
+      const config = JSON.parse(readFileSync(configFile, "utf8"));
+      writeFileSync(configFile, JSON.stringify({ ...config, turnBudget: { calls: 5 }, longWork: { continuations: 1 } }));
+      res.writeHead(200); res.end(); return;
+    }
     if (req.url === "/walk/add-other") {
       try {
         const path = principalsPath(), file = JSON.parse(readFileSync(path, "utf8")) as { installation?: Record<string, unknown> };
@@ -246,8 +264,8 @@ const provider = { ...resolveProviderPreset("anthropic")!, label: "Scripted", mo
 // A failed call reserves this model's whole window. Unpriced, four of those cross the wake's token line and the turn
 // hands back as spend, so the dropped-connection step never reaches the host note. A small rate keeps the four holds
 // under the money line. Successful answers report 10 tokens, so the rest of the walk is unchanged.
+const configFile = join(agentboxHome(), "config.json");
 {
-  const configFile = join(agentboxHome(), "config.json");
   const prior = existsSync(configFile) ? JSON.parse(readFileSync(configFile, "utf8")) as { rates?: Record<string, unknown> } : {};
   writeFileSync(configFile, JSON.stringify({ ...prior, rates: { ...prior.rates, walk: { inputPerM: 0.1, outputPerM: 0.1 } } }) + "\n");
 }
@@ -311,5 +329,5 @@ personalRosterFile = readFileSync(principalsPath(), "utf8");
 const attach = existsSync(join(root, "src/web/next-attach-ui.ts")); // a file can be given in the conversation (INV-2492)
 const ask = existsSync(join(root, "src/web/next-ask-ui.ts")); // one card for secrets and settings (INV-2496)
 const keptLimit = existsSync(join(root, "src/host/kept-limit.ts")); // the kept files' limit (INV-2769)
-process.stdout.write(JSON.stringify({ base, agent: ada.id, model: modelUrl, folder, lab, attach, ask, keptLimit, hostWork, events, closing }) + "\n");
+process.stdout.write(JSON.stringify({ base, agent: ada.id, model: modelUrl, folder, lab, attach, ask, keptLimit, hostWork, events, closing, budgetPrompt, stopPrompt }) + "\n");
 process.on("SIGTERM", () => { stop(); model.close(); process.exit(); });
