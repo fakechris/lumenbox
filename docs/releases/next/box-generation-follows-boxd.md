@@ -1,4 +1,0 @@
-section: Fixed
-inv: INV-2838
-
-A box that was slow to answer one health check is no longer treated as having gone away. Before, a single unanswered check stopped every turn on the box and reconnected to it, and a background command or routine that finished afterwards was silently dropped: the agent was never told its command ended, and the routine's result never reached its chat. The box is now treated as down after two checks in a row go unanswered, and reconnecting to the same running box no longer discards what was in flight there. Attached boxes are also no longer reconnected every half minute while this computer's own box is stopped. Telling a reconnect from a restarted box needs a box image built from this version; with an older image the previous behaviour applies until the box is updated.
