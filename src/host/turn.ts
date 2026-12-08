@@ -1499,7 +1499,7 @@ async function runContextTurn(agent: AgentRecord, inbound: readonly InboundMessa
   // Background goals stay quiet; requests carried across budgets still answer the person (INV-1823).
   /** A colleague's errand taken beside the person's waiting work: it sees none of that work and may be interrupted for it. */
   const sideWork = inbound.some(message => message.side === true);
-  const quietGoal = goal !== undefined && deps.tasks?.get(goal.taskId)?.pursuit?.completion !== "answer";
+  const quietGoal = goal !== undefined && (goal.finishOnly || deps.tasks?.get(goal.taskId)?.pursuit?.completion !== "answer");
   let taskBinding = admittedTaskBinding({ agentId: agent.id, conversation, inbound, tasks: deps.tasks, goal, resume: deps.resumeOf });
   const workId = deps.resumeOf?.workId ?? goal?.workId ?? work?.id ?? (taskBinding?.role === "executor" ? taskBinding.progressAdmission?.rootWorkId : undefined) ?? randomUUID();
   const executionId = randomUUID(), attempt = deps.resumeOf?.attempt ?? 1;
@@ -1760,7 +1760,7 @@ async function runContextTurn(agent: AgentRecord, inbound: readonly InboundMessa
   // summariser for several seconds, and a stop pressed during that wait was cleared by this line
   // moments later: one flag meant both "stop the turn that was running" and "stop the turn that is
   // starting", and clearing the first threw away the second. The Stop button did nothing, silently.
-  deps.policy?.resume(agent.id);
+  if (!goal) deps.policy?.resume(agent.id);
 
   if (!audit && await deps.rollover?.open({ registry: deps.registry, view: registry, agentId: agent.id, conversation, history: historyConversation, signal, principal: inbound[0]?.principalId }))
     pendingSummaries.delete(`${agent.id}/${historyConversation}`); // prepared against the old summary
@@ -2369,21 +2369,21 @@ ${outcome.text}`;
     // The turn's own budget (INV-1354): at the ceiling the work goes back to the person as an
     // outcome, said in the conversation and as an event — not thrown, not a 401st call.
     const pursuitBudget = goal === undefined ? undefined : deps.tasks?.get(goal.taskId)?.pursuit;
-    if (!goal?.finishOnly && pursuitBudget?.limits.budget !== undefined && Math.max(recoveries.hasCostLedger ? recoveries.knownCost : pursuitBudget.spent.cost + weightedCost(turnUsage, provider.tokenWeights ?? DEFAULT_TOKEN_WEIGHTS) + asideCost, pursuitBudget.spent.cost) + recoveries.heldCost >= pursuitBudget.limits.budget) spendHit ??= { kind: "hit_wake", report: "The Goal budget, including durable reservations for unreported failed requests, is reached. Progress is saved; the goal must stop here." };
+    const goalCap = !goal?.finishOnly && pursuitBudget?.limits.budget !== undefined && Math.max(recoveries.hasCostLedger ? recoveries.knownCost : pursuitBudget.spent.cost + weightedCost(turnUsage, provider.tokenWeights ?? DEFAULT_TOKEN_WEIGHTS) + asideCost, pursuitBudget.spent.cost) + recoveries.heldCost >= pursuitBudget.limits.budget;
     const spend = budget.call();
     if (spend === "warn") budgetWarningDue = true;
-    if (spend === "hit" || spendHit !== undefined) { // or the agent's spend line (INV-1615): the same hand-back
-      // A person's own request that did real work is continued by the host (INV-1823), and says so.
+    if (spend === "hit" || spendHit !== undefined || goalCap) {
       const continued = goal !== undefined || (spendHit === undefined && work !== undefined && deps.continueAcrossBudget?.({
         taskId: taskBinding?.taskId ?? work.taskId, workId, agentId: agent.id, conversation,
         worked: [...toolsUsedThisTurn].some(isWorkingTool),
       }) === true);
-      const report = withCheckpoints(spendHit?.report ?? budgetReport(budget, callsThisTurn, chinese, continued), registry.readDurableState(agent.id, conversation));
+      const note = spendHit?.report ?? (goalCap ? "The Goal budget has been reached. Progress is saved; only a final progress report can still run." : budgetReport(budget, callsThisTurn, chinese, continued));
+      const report = withCheckpoints(note, registry.readDurableState(agent.id, conversation));
       registry.appendTranscript(agent.id, { role: "assistant", text: report, at: new Date().toISOString(), turnId, executionId, attempt, textThrough } satisfies TranscriptEntry, conversation);
       emit({ type: "text", agentId: agent.id, agentName: agent.profile.name, delta: report });
       emit({ type: "turn_budget_hit", agentId: agent.id, calls: budget.callsUsed, limit: budget.limits.calls });
-      stoppedBy = spendHit === undefined ? "turn_budget" : "spend_limit";
-      if (spendHit?.kind === "hit_day") await spendHit.enforce(); /* the daily line: paused once the hand-back is on the record (INV-1615) */ console.error(`[turn] ${agent.profile.name}: ${spendHit !== undefined ? `spend line (${spendHit.kind})` : `turn budget hit (${budget.callsUsed} model calls)`}; handed back`);
+      stoppedBy = spendHit !== undefined ? "spend_limit" : goalCap ? "goal_budget" : "turn_budget";
+      if (spendHit?.kind === "hit_day") await spendHit.enforce();
       return;
     }
 
@@ -2437,6 +2437,7 @@ ${outcome.text}`;
       ...(deps.caller?.userId !== undefined ? { principalId: deps.caller.userId } : {}),
     });
     if (permitted !== undefined && !permitted.allow) {
+      stoppedBy = deps.policy?.isStopped(agent.id) ? "person" : "spend_limit";
       registry.appendTranscript(agent.id, {
         role: "assistant",
         text: permitted.reason,

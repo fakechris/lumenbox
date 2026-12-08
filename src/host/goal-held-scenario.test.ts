@@ -20,7 +20,7 @@ import { conversationIdFor } from "../agents/registry.ts";
 import { ChannelManager, type InboundMessage as ChannelMessage } from "../channels/manager.ts";
 import { replyForMessage } from "./reply.ts";
 import { approvalsHolding, openTurnsOf } from "./approval-wait.ts";
-import { GoalLoop } from "./goal-loop.ts";
+import { GoalLoop, goalWakeGate } from "./goal-loop.ts";
 import { goalCommand } from "./goal-mode.ts";
 import { PolicyGate } from "./policy.ts";
 import { StepLedger, TurnLedger } from "./resume.ts";
@@ -39,13 +39,12 @@ async function settled(predicate: () => boolean, what: string, ms = 5_000): Prom
   }
 }
 
-test("a goal keeps moving while another conversation's approval waits, and a continuation the wake gate refused starts by itself once the gate opens", async () => {
+test("a goal keeps moving while another conversation's approval waits and the teammate wake window is full", async () => {
   const dir = tempDir("agentbox-goal-held-scenario-");
   const tasks = new TaskStore(join(dir, "tasks.jsonl"));
   const turns = new TurnLedger(join(dir, "turns.jsonl"));
   const steps = new StepLedger(join(dir, "steps.jsonl"));
-  let clock = Date.parse("2026-12-03T09:00:00Z");
-  // One wake per ten minutes: the second continuation is refused until the test moves the clock.
+  const clock = Date.parse("2026-12-03T09:00:00Z");
   const policy = new PolicyGate({
     path: join(dir, "policy.jsonl"), now: () => new Date(clock),
     limits: { budgetWindowHours: 24, wakesPerWindow: 1, wakeWindowMinutes: 10, approvalRequiredTools: [], approvalRequiredCommands: [], tierGate: "off" },
@@ -60,7 +59,7 @@ test("a goal keeps moving while another conversation's approval waits, and a con
       bus,
       // The host's rule (orchestrator.ts): only an approval a turn in this conversation is parked on holds it.
       busy: (agentId, conversation) => approvalsHolding(openTurnsOf(turns, steps), agentId, conversation, policy.pending()).map(() => "an approval"),
-      wakeGate: agentId => { const decision = policy.check({ kind: "wake", agentId, agentName: "Nova", targetId: agentId, targetName: "Nova" }); return decision.allow ? { allowed: true } : { allowed: false, reason: decision.reason }; },
+      wakeGate: agentId => goalWakeGate(policy, agentId, "Nova", false),
       durableState: (agentId, conversation) => registry.readDurableState(agentId, conversation),
       notify: async (_task, text) => { told.push(text); },
       log: () => {},
@@ -71,6 +70,7 @@ test("a goal keeps moving while another conversation's approval waits, and a con
     script: ({ messages }) => {
       const all = JSON.stringify(messages);
       const latest = JSON.stringify(messages.at(-1)?.content ?? "");
+      if (/Goal t\d+ is pausing: the continuation limit is reached/.test(all) && /\[last round\]/.test(latest)) return { say: "草稿已写两段，结论还未完成。" };
       if (/Continue working toward goal t\d+/.test(latest)) { continuations++; return { call: "write_file", input: { path: `/home/box/work/q3-${continuations}.md`, content: `part ${continuations}` } }; }
       if (/Continue working toward goal t\d+/.test(all)) return { say: "写了一段。" };
       if (/清理临时目录/.test(all)) return /"name":"bash"/.test(all) ? { say: "等你批准。" } : { call: "bash", input: { command: "rm -rf /home/box/work/tmp" } };
@@ -98,23 +98,19 @@ test("a goal keeps moving while another conversation's approval waits, and a con
       manager.start(); await new Promise(resolve => setImmediate(resolve));
       try {
         await receive({ identity: "feishu:user", chatKey: key, privateChat: true, senderLabel: "user", text: "/goal 写一份 Q3 草稿", messageId: "held-1" });
-        await manager.idle();
         // The request in the main conversation is on the board too; the goal is the task with a pursuit.
         const goal = () => tasks.list().find(task => task.pursuit !== undefined)!;
-        const spent = () => goal().pursuit!.spent.continuations;
+        tasks.setPursuit(goal().id, p => ({ ...p, limits: { ...p.limits, continuations: 2 } }), "two productive slices are allowed");
+        const peer = { kind: "wake", agentId: frontId, agentName: "Nova", targetId: "peer", targetName: "Peer" } as const;
+        assert.equal(policy.check(peer).allow, true);
+        assert.equal(policy.check(peer).allow, false, "the next peer wake is already refused");
 
-        await settled(() => spent() >= 1, "the goal's first continuation, with the other conversation's approval still unanswered");
+        await settled(() => told.length > 0, "the goal's final report, without the teammate window clearing");
+        assert.equal(continuations, 2);
+        assert.equal(goal().pursuit!.pausedReason, "continuations");
+        assert.match(told[0]!, /^草稿已写两段，结论还未完成。[\s\S]*不会自动重试/);
+        assert.equal(policy.check(peer).allow, false, "the final report did not reset the peer limit");
         assert.equal(policy.pending().length, 1, "nobody answered the approval: it did not have to clear for the goal to move");
-
-        // The second continuation is refused by the wake gate. It is held, not dropped: the goal stays active and nothing runs.
-        await bus.idle(); await new Promise(resolve => setTimeout(resolve, 150)); await bus.idle();
-        assert.equal(spent(), 1, "the gate refused the second continuation");
-        assert.equal(goal().pursuit!.status, "active");
-
-        // The window rolls. No turn ends, the board does not change, the host does not restart — the loop looks again by itself.
-        clock += 11 * 60_000;
-        await settled(() => spent() >= 2, "the held continuation starting once the gate opened");
-        assert.deepEqual(told, [], "a wait that cleared inside the limit is not worth a message");
       } finally {
         for (const task of tasks.list()) if (task.pursuit !== undefined) tasks.setPursuit(task.id, p => ({ ...p, status: "paused", pausedReason: "person" }), "the episode is over");
         await bus.idle();

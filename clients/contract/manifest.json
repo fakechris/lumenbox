@@ -1,14 +1,14 @@
 {
   "name": "lumenbox-contract",
-  "version": "1.26.25",
-  "api": "1.26",
+  "version": "1.27.26",
+  "api": "1.27",
   "about": "What the LumenBox server promises a client, for lumenbox-ios and lumenbox-android to vendor at a version. Built by scripts/contract-package.mjs; every example fits openapi/v1.openapi.json and every vector replays there.",
   "files": [
     {
       "path": "openapi/v1.openapi.json",
       "role": "openapi",
-      "sha256": "9d1a02fd7d2bcb58d36ec2ad6afa7c944a6ee6e7750da6176faf0b66b259e368",
-      "bytes": 604692
+      "sha256": "f44db8de5b28df563ee23825a9491e3a6bfc8557e4b3ac4814241459e4bfd824",
+      "bytes": 606065
     },
     {
       "path": "examples/responses/allowInboxItems.json",
@@ -1419,6 +1419,16 @@
       "bytes": 197
     },
     {
+      "path": "examples/errors/goal-resume-stopped.json",
+      "role": "error",
+      "code": "goal-resume-stopped",
+      "status": 409,
+      "schema": "Error",
+      "source": "the error table (not provoked from outside)",
+      "sha256": "f303953a499bc300d8707ea4e95200638f92da36c245eb936ee6a0e999074e17",
+      "bytes": 167
+    },
+    {
       "path": "examples/errors/inbox-answer-invalid.json",
       "role": "error",
       "code": "inbox-answer-invalid",
@@ -1547,6 +1557,26 @@
       "source": "contract test",
       "sha256": "5a3af31c7a593e2d24f8be3315d9d20c2a78f998bce056aa6526a40e9d506330",
       "bytes": 181
+    },
+    {
+      "path": "examples/errors/work-continue-paused.json",
+      "role": "error",
+      "code": "work-continue-paused",
+      "status": 409,
+      "schema": "Error",
+      "source": "the error table (not provoked from outside)",
+      "sha256": "e09908a0156d6a08a2cd564e62820af8aa13a80e5a3fe2c450d67ee5ba6e607f",
+      "bytes": 181
+    },
+    {
+      "path": "examples/errors/work-continue-withdrawn.json",
+      "role": "error",
+      "code": "work-continue-withdrawn",
+      "status": 409,
+      "schema": "Error",
+      "source": "the error table (not provoked from outside)",
+      "sha256": "cb8a965220f55255cd2610f5f8d4fdb4d48c55af8a13d892a3a75fcdea1db4a3",
+      "bytes": 165
     },
     {
       "path": "examples/forward-compat/error.json",

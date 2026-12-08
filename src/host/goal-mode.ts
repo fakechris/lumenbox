@@ -18,6 +18,7 @@ import type { ContextMode } from "../agents/context-epoch.ts";
 import { randomUUID } from "node:crypto";
 import { MAIN_CONVERSATION } from "../agents/registry.ts";
 import { accountForVerifier, accountLines, decisionsVerdictOf } from "./claim-account.ts";
+import { readsAsChinese } from "./guards.ts";
 
 export type PursuitStatus = "active" | "verifying" | "paused" | "complete" | "cleared";
 
@@ -28,6 +29,7 @@ export type PausedReason =
   | "continuations"
   | "deadline"
   | "budget"
+  | "spend_limit"
   | "needs_person"
   | "error"
   /** Two continuations in a row judged to be trying a hypothesis the ledger already holds (INV-1475). */
@@ -388,6 +390,7 @@ export interface GoalCommandDeps {
   contextMode: () => ContextMode;
   /** What else holds the conversation right now; non-empty refuses creation. */
   blockers: () => string[];
+  isStopped?: () => boolean;
   workId?: () => string;
   now?: () => Date;
 }
@@ -439,17 +442,25 @@ export function goalCommand(deps: GoalCommandDeps, input: GoalCommandInput): Goa
   }
   if (command.kind === "resume") {
     if (current === undefined) return { text: "当前会话没有目标可继续。" };
+    if (current.assigneeId !== input.agentId || current.requester !== input.requester) return { text: "只有原任务的请求人可以继续这个目标。" };
+    if (deps.isStopped?.() || current.mandate?.withdrawn || current.workRoot?.cancellation) return { text: "此目标已被停止或撤权，不能继续。" };
     if (current.pursuit!.status !== "paused") return { text: `目标 ${current.id} 正在推进（${current.pursuit!.status}），无需 resume。` };
     const pursuit = current.pursuit!;
+    if (pursuit.spent.continuations >= pursuit.limits.continuations || pursuit.spent.activeMs >= pursuit.limits.activeMs) {
+      return { text: `目标 ${current.id} 的总续跑额度已用尽，不会继续。请查看已保存的进度，明确剩余范围后再安排。` };
+    }
+    if (pursuit.limits.budget !== undefined && pursuit.spent.cost >= pursuit.limits.budget) {
+      return { text: `目标 ${current.id} 的总预算已用尽。若要从原进度继续，先用 /goal budget <额度> 调整预算，再用 /goal resume。` };
+    }
     // Their resume after the verifier's disagreement was put to them starts the count again: "in a row"
     // means since the person last looked. Kept, every later rejection paused the goal at once (INV-2656).
     const heard = pursuit.pausedReason === "needs_person";
     deps.tasks.setPursuit(
       current.id,
-      p => ({ ...p, status: "active", pausedReason: undefined, pausedBy: undefined, ...(heard ? { spent: { ...p.spent, rejections: 0 } } : {}) }),
+      p => ({ ...p, status: "active", pausedReason: undefined, pausedBy: undefined, spent: { ...p.spent, errorStreak: 0, ...(heard ? { rejections: 0 } : {}) } }),
       `resumed by the person (/goal resume) after ${pursuit.pausedReason ?? "pause"}`, input.requester, now
     );
-    return { text: `目标 ${current.id} 继续推进。` };
+    return { text: `已请求目标 ${current.id} 继续推进。系统会检查权限和限额，从已保存的进度接着做。` };
   }
   if (command.kind === "clear") {
     if (current === undefined) return { text: "当前会话没有目标可清除。" };
@@ -648,6 +659,19 @@ export function finishOnlyNotice(task: Pick<Task, "id" | "pursuit">, reason: Pau
 /** What the person is told when a goal stops on its own. */
 export function stopNotice(task: Pick<Task, "id" | "pursuit">, reason: PausedReason, detail?: string): string {
   const pursuit = task.pursuit!;
+  if (pursuit.completion === "answer" && !readsAsChinese(pursuit.objective)) {
+    const why: Record<PausedReason, string> = {
+      person: "you stopped it", anti_spin: "three continuations did no work", stalled: "recent continuations made no progress",
+      continuations: `the continuation limit (${pursuit.limits.continuations}) was reached`,
+      deadline: "the active time limit was reached", budget: "the task budget was reached", spend_limit: "the model spend limit was reached",
+      needs_person: "it needs your decision", error: "several attempts failed", repeating: "recent continuations repeated a step that did not work",
+    };
+    const next = reason === "continuations" || reason === "deadline" || reason === "budget" || reason === "person"
+      ? "This task cannot continue. Review the saved progress under Work."
+      : reason === "needs_person" ? "Answer the pending request in this conversation."
+      : "When ready, open this task under Work and select Resume task.";
+    return `Task ${task.id} is paused: ${why[reason]}${detail ? ` (${detail})` : ""}. Progress is saved. It will not retry on its own. ${next}`;
+  }
   const why: Record<PausedReason, string> = {
     person: "你暂停了它",
     anti_spin: "连续 3 次续跑没有做任何实际工作",
@@ -655,11 +679,20 @@ export function stopNotice(task: Pick<Task, "id" | "pursuit">, reason: PausedRea
     continuations: `续跑次数到了上限（${pursuit.limits.continuations}）`,
     deadline: `活跃时长到了上限（${Math.round(pursuit.limits.activeMs / 3_600_000)} 小时）`,
     budget: "预算到了上限",
+    spend_limit: "模型费用或用量到了上限",
     needs_person: "需要你来决定",
     error: "连续几次续跑都失败了",
     repeating: "连续两轮都在重复账本里已经试过的假设，没有新路径",
   };
-  return `目标 ${task.id} 已暂停：${why[reason]}${detail !== undefined ? `（${detail}）` : ""}。进度和清单留在板上；/goal 查看，/goal resume 继续，/goal clear 放弃。`;
+  const next = pursuit.completion === "answer"
+    ? reason === "continuations" || reason === "deadline" || reason === "budget" || reason === "person" ? "此任务不能继续，请在「工作」里查看已保存的进度。"
+      : reason === "needs_person" ? "请在原会话回答待处理的问题。"
+      : "准备好后，在「工作」里打开该任务并选择「继续任务」。"
+    : reason === "continuations" || reason === "deadline" ? "可在「工作」里查看已保存的进度，再决定如何安排剩余工作。"
+    : reason === "budget" ? "如需继续，先用 /goal budget <额度> 调整预算，再用 /goal resume。"
+    : reason === "spend_limit" ? "解除限制后，在发起目标的私聊里发送 /goal resume。"
+    : "如需从这里继续，在发起目标的私聊里发送 /goal resume。";
+  return `目标 ${task.id} 已暂停：${why[reason]}${detail !== undefined ? `（${detail}）` : ""}。进度和清单已保存，不会自动重试。${next}`;
 }
 
 /** Tools a verifier may hold: it reads and it runs what the person confirmed, nothing else. */
