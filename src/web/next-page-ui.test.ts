@@ -2799,6 +2799,8 @@ test("a role change sends the whole roster with one role changed; a limit left e
 test("an image is said to be current, ready, to be downloaded, or not this version's; a quota is a whole number from 0 to 99 or nothing", () => {
   const imageWord = pageFunction("imageWord", {}), quotaValue = pageFunction("quotaValue", {});
   assert.deepEqual([null, { runningId: "a", expectedId: "a", available: true }, { runningId: "a", expectedId: "b", available: true }, { runningId: "a", expectedId: "b", available: false, needsPull: true }, { runningId: "a", available: false }].map(state => imageWord(state)), ["unknown", "current", "ready", "pull", "behind"]);
+  // A box that runs, an update that is available, and an image that has to be downloaded first (not here, or made for another platform): "to be downloaded", not "ready" (INV-2896).
+  assert.deepEqual([{ runningId: "a", expectedId: "b", available: true, needsPull: true }, { runningId: "a", available: true, needsPull: true }, { runningId: "a", expectedId: "b", available: true, needsPull: false }].map(state => imageWord(state)), ["pull", "pull", "ready"]);
   const plain = (value: unknown) => JSON.parse(JSON.stringify(value));
   assert.deepEqual(["", "3", "99", "100", "1.5", "-1", "two"].map(text => plain(quotaValue(text))), [{ ok: true, value: null }, { ok: true, value: 3 }, { ok: true, value: 99 }, { ok: false }, { ok: false }, { ok: false }, { ok: false }]);
 });
