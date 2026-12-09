@@ -12,10 +12,12 @@
  * so copying them every time only costs time and disk.
  */
 
+import type { DockerRunner } from "./box-network.ts";
 import type { BoxStatus } from "./docker.ts";
 import { join } from "node:path";
 import { agentboxHome } from "../config.ts";
 import { BoxManager, docker, RecreateRefusedError } from "./docker.ts";
+import { inspectImagePlatformProblem } from "./image-platform.ts";
 
 export interface ImageState {
   /** The image reference the box was created from, e.g. fakechris/lumenbox:0.3.7; absent with no box. */
@@ -26,23 +28,29 @@ export interface ImageState {
   expectedId?: string;
   /** The box runs something other than what this app expects: a different tag, or the same tag rebuilt. */
   available: boolean;
-  /** The expected image is not on this machine yet; the update pulls it first. */
+  /**
+   * The expected image cannot be started from this machine as it is, so the update pulls it first:
+   * it is not here yet, or it is here under that name but made for another platform than this
+   * Docker server runs — which a release run on this machine leaves behind (INV-2896).
+   */
   needsPull: boolean;
 }
 
-export async function imageState(manager: BoxManager): Promise<ImageState> {
+export async function imageState(manager: BoxManager, run: DockerRunner = docker): Promise<ImageState> {
   const expectedRef = manager.config.image;
-  const running = await docker(["inspect", "--format", "{{.Config.Image}}|{{.Image}}", manager.config.containerName], 20_000).catch(() => undefined);
-  const expectedId = await docker(["image", "inspect", "--format", "{{.Id}}", expectedRef], 20_000).catch(() => undefined);
-  if (running === undefined) return { expectedRef, ...(expectedId !== undefined ? { expectedId } : {}), available: false, needsPull: expectedId === undefined };
+  const running = await run(["inspect", "--format", "{{.Config.Image}}|{{.Image}}", manager.config.containerName], 20_000).catch(() => undefined);
+  const expectedId = await run(["image", "inspect", "--format", "{{.Id}}", expectedRef], 20_000).catch(() => undefined);
+  // The tag being here is not enough: an image for another platform cannot start, and is no more "ready" than a missing one.
+  const needsPull = expectedId === undefined || await inspectImagePlatformProblem(run, expectedRef) !== undefined;
+  if (running === undefined) return { expectedRef, ...(expectedId !== undefined ? { expectedId } : {}), available: false, needsPull };
   const [recorded = "", runningId = ""] = running.split("|");
   // A box that went back is recorded by image id; name it by a tag of that image when it has one.
-  const tags = recorded.startsWith("sha256:") ? await docker(["image", "inspect", "--format", "{{join .RepoTags \",\"}}", runningId], 20_000).catch(() => "") : "";
+  const tags = recorded.startsWith("sha256:") ? await run(["image", "inspect", "--format", "{{join .RepoTags \",\"}}", runningId], 20_000).catch(() => "") : "";
   const runningRef = tags.split(",").find(tag => tag !== "") ?? recorded;
   // The id decides when the expected image is here: the same tag rebuilt is an update, and a box
   // recorded by id that runs the expected image is not.
   const available = expectedId !== undefined ? runningId !== expectedId : runningRef !== expectedRef;
-  return { runningRef, runningId, expectedRef, ...(expectedId !== undefined ? { expectedId } : {}), available, needsPull: expectedId === undefined };
+  return { runningRef, runningId, expectedRef, ...(expectedId !== undefined ? { expectedId } : {}), available, needsPull };
 }
 
 export type UpdateOutcome = "current" | "waiting" | "updated" | "rolled_back" | "failed";

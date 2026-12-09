@@ -33,6 +33,9 @@ test("platform diagnostics name both platforms and a native install path", () =>
   for (const detail of ["image:1", "linux/arm64", "linux/amd64", "npm run build:image", "Go toolchain", "agentbox box up --recreate", "release image"]) {
     assert.ok(problem.includes(detail), `missing ${detail}: ${problem}`);
   }
+  // The registry usually has the right one: the first thing to try is a pull for the server's platform (INV-2896).
+  assert.ok(problem.includes("docker pull --platform linux/amd64 image:1"), `missing the pull for the server's platform: ${problem}`);
+  assert.ok(problem.indexOf("docker pull --platform") < problem.indexOf("npm run build:image"), "the pull comes before the checkout build");
   assert.equal(imagePlatformProblem("image:1", "linux/arm64", "linux/arm64"), undefined);
   assert.equal(imagePlatformProblem("image:1", "", "linux/amd64"), undefined);
   assert.equal(imagePlatformProblem("image:1", "linux/arm64", "  "), undefined);
@@ -46,6 +49,7 @@ test("box up checks the local image before creating any container", async () => 
   const serverAnswer = join(home, "server");
   const absent = join(home, "absent");
   const pullFails = join(home, "pull-fails");
+  const pullFixes = join(home, "pull-fixes"); // a pull that brings the image for the server's platform
   writeFileSync(join(home, "docker"), `#!${process.execPath}
 const fs = require('node:fs');
 const args = process.argv.slice(2);
@@ -66,7 +70,8 @@ if (args[0] === 'version') {
 } else if (args[0] === 'pull') {
   if (fs.existsSync(${JSON.stringify(pullFails)})) { console.error('unauthorized: authentication required'); process.exit(1); }
   fs.rmSync(${JSON.stringify(absent)}, { force: true });
-  console.log('pulled ' + args[1]);
+  if (fs.existsSync(${JSON.stringify(pullFixes)})) fs.writeFileSync(${JSON.stringify(imageAnswer)}, fs.readFileSync(${JSON.stringify(serverAnswer)}, 'utf8'));
+  console.log('pulled ' + args[args.length - 1]);
 } else if (args[0] === 'inspect') { console.error('No such object'); process.exit(1); }
 else if (args[0] === 'run') { console.error('reached run'); process.exit(1); }
 else if (args[0] === 'buildx' && args[1] === 'inspect') console.log('Driver: docker-container');
@@ -114,7 +119,7 @@ else if (args[0] === 'buildx' && args[1] === 'build') { console.error('reached p
     manager.state = async () => (stateCalls++ === 0 ? "running" : "missing");
     await assert.rejects(manager.up({ recreate: true }), /Could not pull image:1/);
     assert.equal(removed, false, "the old container was not removed for an image that never arrived");
-    assert.ok(readFileSync(log, "utf8").includes('["pull","image:1"]'), "the pull was attempted before any removal");
+    assert.ok(readFileSync(log, "utf8").includes('["pull","--platform","linux/arm64","image:1"]'), "the pull, for the server's platform, was attempted before any removal");
 
     writeFileSync(log, "");
     writeFileSync(absent, "");
@@ -123,6 +128,41 @@ else if (args[0] === 'buildx' && args[1] === 'build') { console.error('reached p
     removed = false;
     await assert.rejects(manager.up({ recreate: true }), /reached run/);
     assert.equal(removed, true, "with the image on disk, the box is recreated");
+
+    // On disk under the right name but made for another platform — a release run on this machine leaves
+    // one behind — it is pulled for the server's platform first, and the old box goes only after (INV-2896).
+    rmSync(absent, { force: true });
+    writeFileSync(imageAnswer, "linux/amd64");
+    writeFileSync(serverAnswer, "linux/arm64");
+    writeFileSync(pullFixes, "");
+    writeFileSync(log, "");
+    stateCalls = 0;
+    removed = false;
+    let pulledBeforeRemoval = false;
+    manager.down = async () => { removed = true; pulledBeforeRemoval = readFileSync(log, "utf8").includes('"pull"'); };
+    await assert.rejects(manager.up({ recreate: true }), /reached run/);
+    assert.ok(readFileSync(log, "utf8").includes('["pull","--platform","linux/arm64","image:1"]'), "an image of the wrong platform is pulled for the server's");
+    assert.deepEqual([removed, pulledBeforeRemoval], [true, true], "the old box goes only after the right image has arrived");
+
+    writeFileSync(imageAnswer, "linux/amd64");
+    writeFileSync(log, "");
+    manager.state = async () => "missing";
+    await assert.rejects(manager.up(), /reached run/);
+    assert.ok(readFileSync(log, "utf8").includes('["pull","--platform","linux/arm64","image:1"]'), "a new box is not started on an image of the wrong platform either");
+
+    // A pull that fails leaves the old box serving and every local image where it is, and says both things.
+    rmSync(pullFixes, { force: true });
+    writeFileSync(pullFails, "");
+    writeFileSync(imageAnswer, "linux/amd64");
+    writeFileSync(log, "");
+    stateCalls = 0;
+    manager.state = async () => (stateCalls++ === 0 ? "running" : "missing");
+    removed = false;
+    await assert.rejects(manager.up({ recreate: true }), /platform is linux\/amd64.*server platform is linux\/arm64.*Pulling it again for this platform failed: docker pull failed/);
+    assert.equal(removed, false, "the old box was not removed for a pull that failed");
+    const failedPull = readFileSync(log, "utf8").trim().split("\n").map(line => JSON.parse(line) as string[]);
+    assert.ok(!failedPull.some(args => ["run", "create", "rmi"].includes(args[0]!) || (args[0] === "image" && args[1] === "rm")), "no container created, no local image removed");
+    rmSync(pullFails, { force: true });
     writeFileSync(log, "");
     const output: string[] = [];
     await assert.rejects(manager.push(line => output.push(line)), /failed/);
@@ -202,6 +242,57 @@ test("a missing image is pulled, and a failed pull says how to build it", async 
       return true;
     },
   );
+});
+
+test("an image that is here but made for another platform is pulled again for this one, and kept until that works (INV-2896)", async () => {
+  const lines: string[] = [];
+  let pulls = 0;
+  const probe = (mismatch: string | undefined, pull: () => Promise<void> = async () => { pulls++; }) => ({ exists: async () => true, mismatch: async () => mismatch, pull });
+
+  await ensureLocalImage("fakechris/lumenbox:0.4.28", probe(undefined), line => lines.push(line));
+  assert.deepEqual([pulls, lines], [0, []], "the right platform is used as it is");
+
+  await ensureLocalImage("fakechris/lumenbox:0.4.28", { exists: async () => true, pull: async () => { pulls++; } }, line => lines.push(line));
+  assert.equal(pulls, 0, "a probe that says nothing about the platform changes nothing");
+
+  await ensureLocalImage("fakechris/lumenbox:0.4.28", probe("Cannot start image: its platform is linux/amd64, but the Docker server platform is linux/arm64."), line => lines.push(line));
+  assert.equal(pulls, 1, "the wrong platform is pulled again");
+  assert.match(lines[0] ?? "", /is on this machine, but made for another platform.*pulling the one for this platform/);
+  assert.ok(!/750MB/.test(lines[0] ?? ""), "it is not announced as a first download");
+
+  let asked = false;
+  await ensureLocalImage("fakechris/lumenbox:0.4.28", { exists: async () => false, mismatch: async () => { asked = true; return "unreachable"; }, pull: async () => { pulls++; } });
+  assert.deepEqual([asked, pulls], [false, 2], "an image that is not here has no platform to ask about");
+
+  // A pull that fails says the platform problem and why the pull failed; the registry's
+  // answer is not turned into "no such image" for an image that is on disk.
+  const problem = "Cannot start image fakechris/lumenbox:0.4.28: its platform is linux/amd64, but the Docker server platform is linux/arm64.";
+  await assert.rejects(
+    () => ensureLocalImage("fakechris/lumenbox:0.4.28", probe(problem, async () => { throw new Error("Client.Timeout during request"); })),
+    (error: unknown) => {
+      assert.ok(error instanceof DockerError);
+      assert.ok(error.message.startsWith(problem), error.message);
+      assert.match(error.message, /Pulling it again for this platform failed: Client\.Timeout during request/);
+      assert.ok(!/registry did not answer/.test(error.message));
+      return true;
+    },
+  );
+});
+
+test("a registry that has the tag but not this platform is not reported as a missing tag or a silent network (INV-2896)", async () => {
+  for (const detail of ["no matching manifest for linux/arm64/v8 in the manifest list entries", "image with reference fakechris/lumenbox:0.4.28 was found but does not provide the specified platform (linux/arm64)"]) {
+    await assert.rejects(
+      () => ensureLocalImage("fakechris/lumenbox:0.4.28", { exists: async () => false, pull: async () => { throw new Error(detail); } }),
+      (error: unknown) => {
+        assert.ok(error instanceof DockerError);
+        assert.match(error.message, /the registry has this tag, but no image for this Docker server's platform/);
+        assert.match(error.message, /agentbox box build/);
+        assert.ok(error.message.includes(detail), "the registry's own words stay");
+        assert.ok(!/registry did not answer|no such image or tag/.test(error.message), error.message);
+        return true;
+      },
+    );
+  }
 });
 
 test("a pull failure says whether the registry answered or never answered (INV-856)", async () => {
