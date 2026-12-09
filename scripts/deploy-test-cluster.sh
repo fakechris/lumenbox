@@ -242,6 +242,12 @@ fi
 box_pod() { remote "$KUBECTL -n $NAMESPACE get pods -l app.kubernetes.io/managed-by=agentbox -o jsonpath='{.items[0].metadata.name}'" | tr -d '\r'; }
 box_pod_exists() { [ -n "$(box_pod)" ]; }
 
+# What the sandbox page reads: the personal-box record, not the pod. A rebuild that left the old
+# image there made an upgraded installation look un-upgraded (INV-2903).
+box_record_image() {
+  remote "$KUBECTL -n $NAMESPACE exec deploy/$DEPLOYMENT -- node -e 'const{DatabaseSync}=require(\"node:sqlite\");const d=new DatabaseSync(\"/state/personal-boxes/personal-boxes.sqlite\",{readOnly:true});const r=d.prepare(\"SELECT data FROM boxes LIMIT 1\").get();process.stdout.write(r?JSON.parse(r.data).image||\"\":\"\")' 2>/dev/null" | tr -d '\r'
+}
+
 recreate_box() { # recreate_box <version>
   local want="$1" pod
   pod="$(box_pod)"
@@ -265,7 +271,9 @@ recreate_box() { # recreate_box <version>
   local got
   got="$(remote "$KUBECTL -n $NAMESPACE exec $pod -- node -e 'const p=require(\"/opt/hostd/package.json\");process.stdout.write(p.version)'" | tr -d '\r')"
   [ "$got" = "$want" ] || { log "the box reports '$got', expected '$want'"; return 1; }
-  log "box is $want ($pod)"
+  local recorded; recorded="$(box_record_image)"
+  [ "$recorded" = "$REPO:$want" ] || { log "the box record says '$recorded', expected '$REPO:$want'"; return 1; }
+  log "box is $want ($pod), and the record says so"
 }
 
 step "recreate the box on $VERSION"

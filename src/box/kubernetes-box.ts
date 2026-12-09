@@ -155,7 +155,10 @@ export class KubernetesBoxDriver implements PersonalBoxDriver {
     } catch (error) {
       return { state: "failed", drifted, reason: error instanceof BoxStartError ? error.reason : "RestartFailed" };
     }
-    return { state: "restarted", drifted: false, endpoint: found.boxdUrl };
+    // The record the page reads must say which image the box is actually on: a rebuild that leaves
+    // the old image there made an upgraded installation look un-upgraded until a second restart
+    // (INV-2903), and reported the upgrade itself as drift on the next recovery.
+    return { state: "restarted", drifted: false, endpoint: found.boxdUrl, image: placement.spec.image };
   }
 }
 
