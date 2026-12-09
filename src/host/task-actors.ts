@@ -60,10 +60,11 @@ export const isBookkeeper = (by: string): boolean => BOOKKEEPERS.has(by);
  * confirm button — yet none of its requester, assignee or reviewer is a person, so a gate that reads only
  * those three refuses whoever the card was put to, every time. Nobody else is its owner to be protected
  * from a colleague closing it (the reason a task of a person's own answers to that person alone), so the
- * people who can read it answer for it. An agent, and the host's own bookkeeping, still may not.
+ * people who can read it answer for it. An agent, and the host's own bookkeeping, still may not. Which
+ * people can read it is the box's word, not the board's, so a door that takes a person's id asks the box too.
  */
 export function peopleAnswerFor(task: Pick<Task, "requester" | "reviewerId">, by: string, agents: TaskAgents | undefined): boolean {
-  return agents !== undefined && task.reviewerId === undefined && agents.has(task.requester) && !agents.has(by) && !isBookkeeper(by);
+  return agents !== undefined && task.reviewerId === undefined && agents.has(task.requester) && !agents.has(by) && !isBookkeeper(by) && !HARNESS_ACTORS.has(by);
 }
 
 /**
