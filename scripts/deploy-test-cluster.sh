@@ -19,7 +19,7 @@
 # Configuration is environment (or ~/.config/lumenbox/test-cluster.env, sourced when present).
 # Nothing here is committed: the host, the namespace and the paths belong to an installation.
 #
-#   LUMENBOX_TEST_HOST          ssh target, e.g. root@203.0.113.10      (required)
+#   LUMENBOX_TEST_HOST          ssh target, e.g. operator@test-cluster (required)
 #   LUMENBOX_TEST_NAMESPACE     default agentbox
 #   LUMENBOX_TEST_DEPLOYMENT    default agentbox-organisation
 #   LUMENBOX_TEST_MANIFEST      default /opt/lumenbox/manifests/organisation.yaml
