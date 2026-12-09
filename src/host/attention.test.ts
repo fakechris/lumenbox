@@ -4,7 +4,10 @@
  * separately, what I am waiting on. Somebody else's items are not mine.
  */
 
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { test } from "node:test";
+import { fileURLToPath } from "node:url";
 import assert from "node:assert/strict";
 import { TaskStore } from "./tasks.ts";
 import { attentionFor } from "./attention.ts";
@@ -416,6 +419,71 @@ test("only what needs the person is under \"Needs you\", each saying what silenc
     "Allow or refuse", "Approve or refuse", "Give Vic the secret GITHUB_TOKEN", "Confirm or send back", "Re-authorise or stop t-stale", "Resume the routine Nightly", "Retry or dismiss", "Check the door",
     "Approve or reject what Ada wants the team to remember", "Stop or keep", "Take over", "Give Ada the credentials its work needs",
   ]);
+  // INV-2883: a title the host composed carries what it was composed from, so the page can word it; its English is those facts in words.
+  const { titleText } = await import("./attention.ts");
+  const everyItem = [...found.mine, ...found.unread];
+  for (const item of everyItem) if (item.titleParts !== undefined) assert.equal(titleText(item.titleParts), item.title, `${source(item)}: the English title is its parts in words`);
+  assert.deepEqual(everyItem.filter(item => item.titleParts === undefined).map(source).sort(), [
+    "close-proposal t-close", "exception x-notice", "exception x-stall", "exception x-urgent", "flagged t-flagged", "nudged t-nudged", "question feishu-oc_x", "question t-ask",
+  ], "only a title that is somebody's own words has no parts: a task's, an agent's question, a member's request, the host's sentence about an event, a stalled routine's (its own `stall`)");
+});
+
+test("every composed title has its words in both languages, and each fact it carries is the page's to put in (INV-2883)", async () => {
+  const { TITLE_WORDS, titleText, attentionFor, listedItem } = await import("./attention.ts");
+  const { UI_NEXT_TITLE } = await import("../i18n/ui-next-title.ts");
+  const { DRAFT_KINDS } = await import("./outbox-drafts.ts");
+  const { EXCEPTION_KINDS } = await import("./exceptions.ts");
+  const blanks = (words: string) => new Set([...words.matchAll(/\{(\w+)\}/g)].map(hit => hit[1]));
+  const chinese = /[㐀-鿿]/;
+  // The page's English is the host's, so a client and the page say one sentence; two words of the host's are the glossary's deprecated synonyms
+  // (docs/glossary.md), which the page does not write: a "door" is a channel and a "box" a sandbox.
+  const glossary: Record<string, string> = { "door": "Check the channel: {where}: {what} not delivered", "box-update": "The sandbox can be updated" };
+  const sample = { who: "W", to: "T", kind: "K", what: "X", where: "P", name: "N", id: "I", reason: "R", title: "L" };
+  const fill = (words: string, vars: Record<string, unknown>) => words.replace(/\{(\w+)\}/g, (whole, name: string) => String(vars[name] ?? whole));
+  for (const [code, english] of Object.entries(TITLE_WORDS)) {
+    const [zh, en] = UI_NEXT_TITLE[`ui.next.title.${code}`] ?? ["", ""];
+    assert.ok(chinese.test(zh), `${code} has Chinese words`);
+    assert.ok([...blanks(zh)].every(name => blanks(english).has(name)), `${code}: the Chinese leaves no blank the facts do not fill`);
+    if (english.includes("{s}")) {
+      // A count's plural is English's: the host puts "s" on it, the page has a key for one of it and one for the rest.
+      for (const n of [1, 3]) {
+        const parts = { code: code as keyof typeof TITLE_WORDS, ...sample, n }, pair = UI_NEXT_TITLE[`ui.next.title.${code}${n === 1 ? "One" : ""}`];
+        assert.equal(fill(pair?.[1] ?? "", parts), titleText(parts), `${code} with ${n}: the page's English is the API's`);
+        assert.ok(chinese.test(pair?.[0] ?? ""), `${code} with ${n} has Chinese words`);
+      }
+    } else assert.equal(en, glossary[code] ?? english, `${code}: the page's English is the API's`);
+  }
+  // A closed kind a blank names is worded in both languages, its English the word the host says (a failure of a "box" is the sandbox's, in the glossary's word).
+  for (const kind of [...DRAFT_KINDS, ...EXCEPTION_KINDS, "reopened", "dropped", "superseded", "canceled"]) {
+    const [zh, en] = UI_NEXT_TITLE[`ui.next.title.kind.${kind}`] ?? ["", ""];
+    assert.deepEqual([chinese.test(zh), en], [true, kind === "box" ? "sandbox" : kind], kind);
+  }
+  assert.equal(titleText({ code: "retry", kind: "job", n: 1, what: "s" }), "Retry or dismiss: job failed 1 time: s");
+  assert.equal(titleText({ code: "retry", kind: "job", n: 3, what: "{who} $&" }), "Retry or dismiss: job failed 3 times: {who} $&", "the record's own words go in as written");
+
+  // The sources the world above does not produce.
+  const asked = "2026-09-15T08:00:00.000Z";
+  const read = attentionFor({
+    principalId: "p-chris", identities: [], nameOf, now: new Date(T0), questions: [], tasks: [], all: true,
+    approvals: [
+      { id: "ap-a", agentId: "a1", agentName: "Ada", description: "ls", action: "run a command in the box", phrase: { en: "Run a command: ls", zh: "运行命令：ls" }, requestedAt: asked },
+      { id: "ap-b", agentId: "a1", agentName: "", description: "x", requestedAt: asked },
+    ],
+    secrets: [{ id: "MODE", agentId: "a1", agentName: "Ada", description: "which mode", kind: "value" }],
+    exceptionsHanded: [{ id: "x-1", kind: "job", subject: "nightly", reason: "429", attempt: 1, task: "t-9" }],
+    unanswered: [{ work: "t-77", agent: "Ada", detail: "d" }],
+  });
+  const parts = (ref: string) => [...read.mine, ...read.unread].find(item => item.ref === ref)?.titleParts; // "nobody answered" is for information: it is listed to read
+  assert.deepEqual(parts("ap-a"), { code: "approval", who: "Ada", what: "run a command in the box", phrase: { en: "Run a command: ls", zh: "运行命令：ls" } }, "a consent says what it asks in the host's own phrase too");
+  assert.deepEqual(parts("ap-b"), { code: "approval-consent", who: nameOf("a1") }, "one the ledger replays without its agent's name and without an action: the registry's name for it");
+  assert.deepEqual(parts("MODE"), { code: "setting", who: "Ada", id: "MODE" });
+  assert.deepEqual(parts("x-1"), { code: "retry-task", kind: "job", n: 1, what: "nightly", id: "t-9" });
+  assert.deepEqual(parts("t-77"), { code: "unanswered", id: "t-77" });
+  assert.equal(read.mine.find(item => item.ref === "x-1")?.title, "Retry or dismiss: t-9: job failed 1 time: nightly");
+  assert.deepEqual([listedItem.teamMemory("a1", undefined, "x"), listedItem.teamMemory("a1", "Ada", "x")].map(item => [item.title, item.titleParts?.code]),
+    [["Approve or reject what an agent wants the team to remember", "team-memory-agent"], ["Approve or reject what Ada wants the team to remember", "team-memory"]]);
+  const stale = listedItem.orgKnowledge("o1", "x", { kind: "evidence", ref: "inv:INV-11", change: "canceled" });
+  assert.deepEqual([stale.title, stale.titleParts], ["An organisation item you own is stale: inv:INV-11 was canceled (o1)", { code: "org-stale", what: "inv:INV-11", kind: "canceled", id: "o1" }]);
 });
 
 test("a desktop handed over and credentials a stopped task lacks are the person's; each is listed once, where it was asked (INV-2880)", () => {
@@ -434,4 +502,23 @@ test("a desktop handed over and credentials a stopped task lacks are the person'
   assert.deepEqual(read("p-chris", { snoozeUntil: "2026-09-16T09:00:00.000Z" }).mine.map(item => item.kind), ["handover"], "put off, it is not asked again until then");
   assert.deepEqual(read("p-chris", { waitingOn: "a call from Ada" }).mine.map(item => item.kind), ["handover"], "a task waiting on something else is not waiting on credentials");
   assert.deepEqual(read("p-mia", {}, true).mine.map(item => item.kind).sort(), ["credentials", "handover"], "the operator's own credential sees all of it");
+});
+
+test("a producer that puts a consent to the person with an action says it in both languages too (INV-2883)", () => {
+  // The Needs you title and the consent card word an approval with its phrase in the reader's language; without one they show the English
+  // action. A producer added later with an action and no phrase would put English into a Chinese sentence, so each one is held to it here.
+  const src = fileURLToPath(new URL("../", import.meta.url));
+  const bare: string[] = [];
+  for (const file of readdirSync(src, { recursive: true, encoding: "utf8" })) {
+    if (!file.endsWith(".ts") || file.endsWith(".test.ts")) continue;
+    const text = readFileSync(join(src, file), "utf8");
+    for (const hit of text.matchAll(/requestConfirmation\(\{/g)) {
+      let depth = 0, end = hit.index + hit[0].length - 1;
+      for (; end < text.length; end++) { if (text[end] === "{") depth++; else if (text[end] === "}" && --depth === 0) break; }
+      const call = text.slice(hit.index, end + 1);
+      if (/\baction:/.test(call) && !/\bphrase:/.test(call)) bare.push(file);
+    }
+  }
+  // The Outbox tool's approval always has its draft (the ledger lists the draft, with its own kind and target words, never the approval).
+  assert.deepEqual(bare, ["host/outbox-tool.ts"], "a requestConfirmation with an action also carries a { en, zh } phrase");
 });

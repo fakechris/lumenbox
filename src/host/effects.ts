@@ -24,6 +24,7 @@
  * the inbox — because every piece of it already existed.
  */
 
+import type { Phrase } from "./activity-phrase.ts";
 import type { McpManager, ToolEffect } from "./mcp.ts";
 import { MCP_SEPARATOR } from "./mcp.ts";
 import type { OpenFork, PendingWork } from "./pending-work.ts";
@@ -72,7 +73,7 @@ export interface EffectsDeps {
   isCancelled?: (workId: string) => boolean;
   pendingWork: PendingWork;
   policy: {
-    requestConfirmation(input: { returnTo?: import("../agents/work-attention.ts").WorkReturn; agentId: string; agentName: string; description: string; action?: string }): PendingApproval;
+    requestConfirmation(input: { returnTo?: import("../agents/work-attention.ts").WorkReturn; agentId: string; agentName: string; description: string; action?: string; phrase?: Phrase }): PendingApproval;
     pending(): PendingApproval[];
   };
   mcp: () => McpManager | undefined;
@@ -142,6 +143,7 @@ export class Effects {
             agentName: input.agentName, ...(input.workId ? {returnTo:this.deps.returnFor?.(input.agentId,input.conversation,input.workId)} : {}),
             description: effect.reason,
             action: `continue ${input.tool} once you answer`,
+            phrase: { en: `continue ${input.tool} once you answer`, zh: `继续 ${input.tool}（你回答之后）` }, // what the card and the Needs you title say in each language (INV-2883)
           });
           this.deps.pendingWork.prepare({
             agentId: input.agentId,

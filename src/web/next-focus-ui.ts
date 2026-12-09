@@ -221,7 +221,7 @@ function renderSideNeeds() {
     next.mine.slice(0, 3).forEach(function (item) {
       var btn = el("button", "side-need-item");
       btn.type = "button";
-      btn.appendChild(el("span", "", item.stall ? stallTitle(item.stall) : item.title || owedText(item)));
+      btn.appendChild(el("span", "", itemTitle(item) || owedText(item)));
       btn.addEventListener("click", function () {
         if (goToItem(item)) return; // its message, else the place that resolves it, as its inbox row (next-land-ui.ts)
         // Neither: it is in its agent's conversation, as an entry of the pill (INV-2871); open that entry. Never a press that shows nothing.

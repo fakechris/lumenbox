@@ -73,6 +73,10 @@ export function read(page) {
       pillCount: shown(pill) ? Number(textOf(pill.querySelector(".pill-count")).replace(/\D+/g, "") || 0) : 0,
       listedHere: typeof next === "object" && typeof chat === "object" && typeof itemAgent === "function" && next.view === "chat" && !!chat.agentId && Array.isArray(next.mine)
         ? next.mine.filter(item => itemAgent(item) === chat.agentId && itemConversation(item) === chat.conversation).length : 0,
+      // Every item the ledger holds, as the page words its title (INV-2883) and, for one the host composed, the English it gave: the title the
+      // sidebar, the pill and the inbox draw is the first, and the second is what none of them may show on the Chinese page.
+      itemTitles: typeof next === "object" && Array.isArray(next.mine) && typeof itemTitle === "function"
+        ? next.mine.concat(next.unread || []).map(item => ({ said: String(itemTitle(item) || ""), english: item.titleParts || item.stall ? String(item.title || "") : "" })) : [],
       dock: focusOpen ? { id: focus.dataset.focus || "", text: textOf(focus), all: (focus.textContent || "").replace(/\s+/g, " "), height: focus.getBoundingClientRect().height, open: true }
         : (dock ? { id: dock.dataset.dock, text: textOf(dock), all: (dock.textContent || "").replace(/\s+/g, " "), height: dock.getBoundingClientRect().height, open: dock.hasAttribute("data-open") } : null),
       view: rect("view"), dockBar: rect("dock"), composer: rect("composer-text"), height: innerHeight,
@@ -132,6 +136,17 @@ export function invariants(seen, { said, lang, needs, allowEnglish = [] }) {
       for (const allowed of allowEnglish) rest = rest.split(allowed).join(" ");
       const hit = ENGLISH.exec(rest);
       if (hit) problems.push(`an English sentence on the Chinese page: "${hit[0]}" in "${text.slice(0, 120)}"`);
+    }
+  }
+  // A title the host composed is the page's words in its language (INV-2883): the host's English went to the Chinese sidebar, pill and inbox as it
+  // was. A title that is somebody's own words (a task's, an agent's question) has no English the host gave, and may start with anything. What
+  // tells the page's wording from the host's English is the Chinese in it, not how it starts: a title may open with an agent's name or a task
+  // id ("Ada ↔ Grok：来回 3 轮后暂停", "L4：没有人回答"), which are Latin letters in a Chinese sentence.
+  if (lang === "zh") {
+    for (const { said, english } of seen.itemTitles ?? []) {
+      if (english === "") continue;
+      if (!/[\u3400-\u9fff]/.test(said) || said === english) problems.push(`an item's title is not worded in Chinese: "${said.slice(0, 80)}"`);
+      if (seen.visible.includes(english)) problems.push(`the Chinese page shows the host's English title: "${english.slice(0, 80)}"`);
     }
   }
   if (seen.dockBar && seen.view && seen.composer) {
