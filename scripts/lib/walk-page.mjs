@@ -139,11 +139,13 @@ export function invariants(seen, { said, lang, needs, allowEnglish = [] }) {
     }
   }
   // A title the host composed is the page's words in its language (INV-2883): the host's English went to the Chinese sidebar, pill and inbox as it
-  // was. A title that is somebody's own words (a task's, an agent's question) has no English the host gave, and may start with anything.
+  // was. A title that is somebody's own words (a task's, an agent's question) has no English the host gave, and may start with anything. What
+  // tells the page's wording from the host's English is the Chinese in it, not how it starts: a title may open with an agent's name or a task
+  // id ("Ada ↔ Grok：来回 3 轮后暂停", "L4：没有人回答"), which are Latin letters in a Chinese sentence.
   if (lang === "zh") {
     for (const { said, english } of seen.itemTitles ?? []) {
       if (english === "") continue;
-      if (/^[A-Za-z]/.test(said)) problems.push(`an item's title is not worded in Chinese: "${said.slice(0, 80)}"`);
+      if (!/[\u3400-\u9fff]/.test(said) || said === english) problems.push(`an item's title is not worded in Chinese: "${said.slice(0, 80)}"`);
       if (seen.visible.includes(english)) problems.push(`the Chinese page shows the host's English title: "${english.slice(0, 80)}"`);
     }
   }

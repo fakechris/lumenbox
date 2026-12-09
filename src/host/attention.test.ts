@@ -4,7 +4,10 @@
  * separately, what I am waiting on. Somebody else's items are not mine.
  */
 
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { test } from "node:test";
+import { fileURLToPath } from "node:url";
 import assert from "node:assert/strict";
 import { TaskStore } from "./tasks.ts";
 import { attentionFor } from "./attention.ts";
@@ -499,4 +502,23 @@ test("a desktop handed over and credentials a stopped task lacks are the person'
   assert.deepEqual(read("p-chris", { snoozeUntil: "2026-09-16T09:00:00.000Z" }).mine.map(item => item.kind), ["handover"], "put off, it is not asked again until then");
   assert.deepEqual(read("p-chris", { waitingOn: "a call from Ada" }).mine.map(item => item.kind), ["handover"], "a task waiting on something else is not waiting on credentials");
   assert.deepEqual(read("p-mia", {}, true).mine.map(item => item.kind).sort(), ["credentials", "handover"], "the operator's own credential sees all of it");
+});
+
+test("a producer that puts a consent to the person with an action says it in both languages too (INV-2883)", () => {
+  // The Needs you title and the consent card word an approval with its phrase in the reader's language; without one they show the English
+  // action. A producer added later with an action and no phrase would put English into a Chinese sentence, so each one is held to it here.
+  const src = fileURLToPath(new URL("../", import.meta.url));
+  const bare: string[] = [];
+  for (const file of readdirSync(src, { recursive: true, encoding: "utf8" })) {
+    if (!file.endsWith(".ts") || file.endsWith(".test.ts")) continue;
+    const text = readFileSync(join(src, file), "utf8");
+    for (const hit of text.matchAll(/requestConfirmation\(\{/g)) {
+      let depth = 0, end = hit.index + hit[0].length - 1;
+      for (; end < text.length; end++) { if (text[end] === "{") depth++; else if (text[end] === "}" && --depth === 0) break; }
+      const call = text.slice(hit.index, end + 1);
+      if (/\baction:/.test(call) && !/\bphrase:/.test(call)) bare.push(file);
+    }
+  }
+  // The Outbox tool's approval always has its draft (the ledger lists the draft, with its own kind and target words, never the approval).
+  assert.deepEqual(bare, ["host/outbox-tool.ts"], "a requestConfirmation with an action also carries a { en, zh } phrase");
 });

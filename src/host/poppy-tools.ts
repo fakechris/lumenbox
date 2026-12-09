@@ -16,6 +16,7 @@
  */
 
 import type Anthropic from "@anthropic-ai/sdk";
+import type { Phrase } from "./activity-phrase.ts";
 import { poppyBrowserJoinUrl } from "./poppy-browser.ts";
 import { PoppyRefused } from "./poppy/http.ts";
 import type { PoppyManager } from "./poppy/manager.ts";
@@ -96,7 +97,7 @@ export interface PoppyToolContext {
    * Puts a Company's operation to the person as a consent card. Absent means there is nobody to
    * ask here, and the operation is not approved.
    */
-  requestConfirmation?: (input: { agentId: string; agentName: string; description: string; action?: string }) => { id: string };
+  requestConfirmation?: (input: { agentId: string; agentName: string; description: string; action?: string; phrase?: Phrase }) => { id: string };
   agentName?: string;
   log?: (line: string) => void;
   /** How long to wait for a conversation's reply. Tests shorten it. */
@@ -210,7 +211,9 @@ function askAbout(op: Operation, domain: string, via: Parameters<PoppyManager["a
   }
   // The gate folds cards with the same words into one approval: the description names the Company,
   // the operation and its revision, so two requests never share one answer.
-  const approval = ctx.requestConfirmation({ agentId: ctx.who, agentName: ctx.agentName ?? "Poppy", description: terms, action: `approve ${domain}'s operation ${op.operation_id}` });
+  // The action stays English for the API; the phrase is what the card and the Needs you title say in each language (INV-2883).
+  const action = `approve ${domain}'s operation ${op.operation_id}`;
+  const approval = ctx.requestConfirmation({ agentId: ctx.who, agentName: ctx.agentName ?? "Poppy", description: terms, action, phrase: { en: action, zh: `批准 ${domain} 的操作 ${op.operation_id}` } });
   // Under the sign-in the request went with, and able to put the next revision to the person the same way.
   const reask = (next: Operation) => askAbout(next, domain, via, signIn, ctx);
   ctx.manager.awaitDecision(approval.id, { who: ctx.who, domain, operation: op, via, agentId: ctx.who, conversation: ctx.conversation, reask }, signIn);
@@ -236,7 +239,7 @@ export interface PoppyCallContext {
   poppyManager?: PoppyManager;
   agent: { id: string; profile: { name: string } };
   conversation?: string;
-  policy?: { requestConfirmation(input: { agentId: string; agentName: string; description: string; action?: string }): { id: string } };
+  policy?: { requestConfirmation(input: { agentId: string; agentName: string; description: string; action?: string; phrase?: Phrase }): { id: string } };
 }
 
 /** One Poppy tool call, refused plainly when Poppy is off on this host. */

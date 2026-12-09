@@ -82,6 +82,13 @@ test("INV-2883: on the Chinese page the title of an item the host composed is th
   assert.deepEqual(run({ itemTitles: [consent], visible: "需要你 · 1 允许或拒绝：Ada 想要运行命令：ls" }), []);
   // A title that is somebody's own words has no English of the host's and may start with a letter.
   assert.deepEqual(run({ itemTitles: [{ said: "Generate the report again", english: "" }], visible: "Generate the report again" }), []);
+  // A title the page worded may open with an agent's name or a task id: Latin letters at the front of a Chinese sentence are not English.
+  const named = [
+    { said: "Ada 已暂停：今天的花费上限到了", english: "Ada is paused: its daily spend line was reached" },
+    { said: "Ada ↔ Grok：来回 3 轮后暂停，期间没有人参与", english: "Ada ↔ Grok: paused after 3 turns with no person" },
+    { said: "L4：没有人回答", english: "L4: nobody answered" },
+  ];
+  assert.deepEqual(run({ itemTitles: named, visible: named.map(item => item.said).join(" ") }), []);
   // The page did not word it: the title it draws starts with the English, and the sidebar shows it as it came.
   const unworded = run({ itemTitles: [{ said: consent.english, english: consent.english }], visible: `需要你 · 1 ${consent.english}` });
   assert.equal(unworded.length, 2, JSON.stringify(unworded));

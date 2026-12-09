@@ -4686,6 +4686,10 @@ test("the page words a title the host composed in its own language; a title that
   const consent = { title: "Allow or refuse: Ada wants to run a command in the box", titleParts: { code: "approval", who: "Ada", what: "run a command in the box", phrase: { en: "Run a command: ls", zh: "运行命令：ls" } } };
   assert.equal(zh(consent), "允许或拒绝：Ada 想要运行命令：ls", "a consent says what it asks in the host's own phrase, as its card does");
   assert.equal(en(consent), consent.title, "English is the host's, unchanged");
+  // An approval recorded without a sentence of its own (one asked before the producer had one) shows the action as the host wrote it, as its card does.
+  const bare = { title: "Allow or refuse: Poppy wants to approve shop.example's operation exc_1", titleParts: { code: "approval", who: "Poppy", what: "approve shop.example's operation exc_1" } };
+  assert.equal(zh(bare), "允许或拒绝：Poppy 想要 approve shop.example's operation exc_1");
+  assert.equal(zh({ ...bare, titleParts: { ...bare.titleParts, phrase: { en: "approve shop.example's operation exc_1", zh: "批准 shop.example 的操作 exc_1" } } }), "允许或拒绝：Poppy 想要批准 shop.example 的操作 exc_1", "the producer's own phrase words it");
   const draft = { title: "Approve or refuse: Ada's email to bob@x.com", titleParts: { code: "outbox", who: "Ada", kind: "email", where: "bob@x.com" } };
   assert.equal(zh(draft), "批准或拒绝：Ada 的邮件，发给 bob@x.com", "a draft's kind is worded, the target is as it is");
   assert.equal(en(draft), draft.title);
