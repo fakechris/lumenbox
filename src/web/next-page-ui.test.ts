@@ -2828,7 +2828,7 @@ test("an agent's topics stay its own: a refresh keeps the older ones, a stale re
   const row = (id: string, at: string, extra: Record<string, unknown> = {}) => ({ id, lastAt: at, firstLine: `asked in ${id}`, ...extra });
   const chat = { agentId: "bob", conversation: "main", conversations: [] as { id: string }[], conversationsTotal: 0, topicsFor: "bob", topics: {} as Record<string, { entries?: unknown[] }>,
     topicExtra: [], topicAsked: 0, olderPending: false, focus: "", entries: [] as unknown[] };
-  const globals = { chat, next: { view: "chat", agents: {} }, getJson, encodeURIComponent, render: () => {}, topicsOf: () => {}, topicsSeen: () => {}, postJson: () => Promise.resolve({}), refreshSoon: () => {}, failed: () => {},
+  const globals = { chat, conversationAsked: 0, next: { view: "chat", agents: {} }, getJson, encodeURIComponent, render: () => {}, topicsOf: () => {}, topicsSeen: () => {}, postJson: () => Promise.resolve({}), refreshSoon: () => {}, failed: () => {},
     anchorQuery: pageFunction("anchorQuery", { chat, encodeURIComponent }) };
 
   const load = pageFunction("loadConversations", globals);
@@ -2853,6 +2853,17 @@ test("an agent's topics stay its own: a refresh keeps the older ones, a stale re
   pending.shift()!.reject(new Error("offline")); await settle();
   assert.equal(chat.focus, "", "a topic asked for by a link that cannot be read is not asked for again on its own");
   assert.equal(chat.topics.t7, undefined);
+
+  const received = row("dingtalk-room-2909", "07:50:18", { lastReply: { text: "received", at: "07:50:18" }, unread: 2 });
+  const answered = row("dingtalk-room-2909", "07:52:29", { lastReply: { text: "final reply", at: "07:52:29" }, unread: 0 });
+  chat.conversations = [received];
+  load("bob", 0); // the prompt starts one read
+  load("bob", 0); // turn_finished starts another before the first has answered
+  const [promptRead, terminalRead] = [pending.shift()!, pending.shift()!];
+  terminalRead.resolve({ conversations: [answered], total: 1 }); await settle();
+  assert.deepEqual(chat.conversations[0], answered);
+  promptRead.resolve({ conversations: [received], total: 1 }); await settle();
+  assert.deepEqual(chat.conversations[0], answered, "an older first-page response cannot restore the initial reply or its unread state (INV-2909)");
 
   const doorOf = pageFunction("doorOf", {}), marked = pageFunction("marked", {});
   const entries = pageFunction("conversationEntries", { chat, doorOf, marked, topicTime: pageFunction("topicTime", { String }) });
