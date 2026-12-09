@@ -74,3 +74,22 @@ test("INV-2871: the pill is never fewer than what \"Needs you\" lists for the co
   assert.equal(missing.length, 1, JSON.stringify(missing));
   assert.match(missing[0], /the pill says 0 .*"Needs you" lists 1 for this conversation/);
 });
+
+test("INV-2883: on the Chinese page the title of an item the host composed is the page's words, and the host's English is shown nowhere", () => {
+  const calm = { visible: "", bubbles: [], produced: [], needsText: "", needPill: "", pillCount: 0, listedHere: 0, dock: null, view: null, dockBar: null, composer: null, height: 900, itemTitles: [] };
+  const run = (seen, lang = "zh") => invariants({ ...calm, ...seen }, { said: [], lang });
+  const consent = { said: "允许或拒绝：Ada 想要运行命令：ls", english: "Allow or refuse: Ada wants to run a command in the box" };
+  assert.deepEqual(run({ itemTitles: [consent], visible: "需要你 · 1 允许或拒绝：Ada 想要运行命令：ls" }), []);
+  // A title that is somebody's own words has no English of the host's and may start with a letter.
+  assert.deepEqual(run({ itemTitles: [{ said: "Generate the report again", english: "" }], visible: "Generate the report again" }), []);
+  // The page did not word it: the title it draws starts with the English, and the sidebar shows it as it came.
+  const unworded = run({ itemTitles: [{ said: consent.english, english: consent.english }], visible: `需要你 · 1 ${consent.english}` });
+  assert.equal(unworded.length, 2, JSON.stringify(unworded));
+  assert.match(unworded[0], /an item's title is not worded in Chinese: "Allow or refuse/);
+  assert.match(unworded[1], /the Chinese page shows the host's English title: "Allow or refuse/);
+  // Another surface drawing the server's title raw is caught though the page's own wording is right.
+  const leaked = run({ itemTitles: [consent], visible: `需要你 · 1 ${consent.english}` });
+  assert.equal(leaked.length, 1, JSON.stringify(leaked));
+  assert.match(leaked[0], /the Chinese page shows the host's English title/);
+  assert.deepEqual(run({ itemTitles: [{ said: consent.english, english: consent.english }], visible: consent.english }, "en"), [], "the English page is the host's English");
+});

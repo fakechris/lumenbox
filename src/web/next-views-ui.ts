@@ -54,6 +54,26 @@ function owedText(item) {
  * the way and what ends it. The server's sentence says the same in English; this is the one a person reads here.
  */
 function stallTitle(stall) { return t("ui.next.stall.title", { name: stall.name, n: stall.count, since: agoText(stall.since) }); }
+
+/**
+ * An item's title in the page's own words (INV-2883). The host composes most of them (host/attention.ts, said) and cannot know
+ * the language, so it gives the code and the facts (titleParts) and the words are ui.next.title.CODE, as a routine's stall
+ * is above. A closed kind a blank names (a draft's, a failure's) is worded too; in Chinese a consent says what it asks in the host's
+ * own phrase, as its card does. An item whose title is somebody's own words (a task, a question) has no parts and shows as it is.
+ */
+function titleVars(parts) {
+  var vars = {}, name;
+  for (name in parts) vars[name] = parts[name];
+  if (parts.kind !== undefined && MSG["ui.next.title.kind." + parts.kind] !== undefined) vars.kind = t("ui.next.title.kind." + parts.kind);
+  if (parts.phrase && "{{@locale}}" !== "en" && parts.phrase["{{@locale}}"]) vars.what = parts.phrase["{{@locale}}"];
+  return vars;
+}
+function itemTitle(item) {
+  if (item.stall) return stallTitle(item.stall);
+  var parts = item.titleParts, key = parts ? "ui.next.title." + parts.code : "";
+  if (parts && parts.n === 1 && MSG[key + "One"] !== undefined) key += "One"; // one of it, said the way the language says one
+  return parts && MSG[key] !== undefined ? t(key, titleVars(parts)) : item.title;
+}
 function stallWay(stall, who) {
   var known = ["member_paused", "member_busy", "overlap_in_flight", "host_down", "idle_owner"].indexOf(stall.code) >= 0;
   var card = stall.card ? stall.card.id + (stall.card.title ? " “" + stall.card.title + "”" : "") : t("ui.next.stall.earlier");
@@ -72,7 +92,7 @@ function heldLines() {
   return next.mine.filter(function (item) { return item.holds && item.agentId === chat.agentId; }).map(function (item) {
     var pin = el("button", "pin"), body = el("span", "body");
     pin.dataset.holds = item.ref;
-    body.appendChild(el("div", "title", item.title));
+    body.appendChild(el("div", "title", itemTitle(item)));
     body.appendChild(el("div", "why", owedText(item)));
     pin.appendChild(chip({ tone: "need", key: "waiting" })); pin.appendChild(body);
     pin.addEventListener("click", function () { openPanel(item.ref); });
@@ -218,10 +238,10 @@ function settle(node, text) { node.replaceChildren(el("span", "body", text)); no
 function inboxRow(item) {
   var node = el("div", "row"), open = el("button", "open"), body = el("span", "body"), acts = el("span", "acts"), under = el("div", "under");
   if (item.kind === "question" && item.answer && item.answer.questionId) node.dataset.questionId = item.answer.questionId;
-  body.appendChild(el("div", "title", item.stall ? stallTitle(item.stall) : item.title));
+  body.appendChild(el("div", "title", itemTitle(item)));
   body.appendChild(el("div", "why", owedText(item)));
   if (item.ignored) body.appendChild(el("div", "ignored", ignoredLine(item.ignored))); // what silence does: every item says it (docs/121 §4)
-  open.appendChild(el("span", "who", initial(item.with || item.title)));
+  open.appendChild(el("span", "who", initial(item.with || itemTitle(item))));
   open.appendChild(body);
   // A row about a message lands on it (INV-2739); one with a place goes there and nowhere else (a routine's slug can look
   // like a work id); else it opens the work when it is about work, or the conversation with the agent that asked.

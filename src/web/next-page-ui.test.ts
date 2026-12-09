@@ -1043,8 +1043,8 @@ test("the box is the conversation unless Reply was pressed on the card; a refuse
 });
 
 /** One function out of the page's own script, run with the globals it reads. */
-function pageFunction(name: string, globals: Record<string, unknown>): (...args: unknown[]) => unknown {
-  const script = pageScripts(NEXT_PAGE("en")).sort((a, b) => b.length - a.length)[0]!;
+function pageFunction(name: string, globals: Record<string, unknown>, locale: "zh" | "en" = "en"): (...args: unknown[]) => unknown {
+  const script = pageScripts(NEXT_PAGE(locale)).sort((a, b) => b.length - a.length)[0]!;
   const start = script.indexOf(`function ${name}(`);
   assert.ok(start >= 0, `the page has ${name}`);
   let depth = 0, end = start;
@@ -1053,6 +1053,13 @@ function pageFunction(name: string, globals: Record<string, unknown>): (...args:
     if (script[i] === "}" && --depth === 0) { end = i + 1; break; }
   }
   return vm.runInNewContext(`(${script.slice(start, end)})`, globals) as (...args: unknown[]) => unknown;
+}
+
+/** The page's own `itemTitle` (INV-2883), worded from the real messages of `locale`; `stallTitle` is what a stalled routine's title is. */
+function titleOf(locale: "zh" | "en" = "en", stallTitle: (stall: unknown) => string = () => "a routine is not running"): (item: unknown) => string {
+  const words = MESSAGES[locale], fill = pageFunction("fillWords", {}, locale) as (text: string, vars?: Record<string, unknown>) => string;
+  const t = (key: string, vars?: Record<string, unknown>) => fill(words[key] ?? key, vars);
+  return pageFunction("itemTitle", { stallTitle, MSG: words, t, titleVars: pageFunction("titleVars", { MSG: words, t }, locale) }, locale) as (item: unknown) => string;
 }
 
 test("staging refreshes an open same-agent template panel without switching details", async () => {
@@ -1790,7 +1797,7 @@ test("a draft, a proposal to close, and a nudge are decided on their own inbox r
   const waiting = [{ id: "t5", status: "blocked", ask: { kind: "do" } }, { id: "t6", status: "review", reading: { phase: "review" } }];
   const t = (key: string) => key;
   const inboxRow = pageFunction("inboxRow", {
-    el, t, owedText: pageFunction("owedText", { t, next: { rows: [] } }), initial: () => "A", isTask: () => true, openPanel: () => {}, openChat: () => {}, failed: () => {}, settle: () => {}, inboxPlace: () => null,
+    el, t, itemTitle: titleOf(), owedText: pageFunction("owedText", { t, next: { rows: [] } }), initial: () => "A", isTask: () => true, openPanel: () => {}, openChat: () => {}, failed: () => {}, settle: () => {}, inboxPlace: () => null,
     postJson: (path: string, body: unknown) => { posted.push([path, body]); return Promise.resolve({}); },
     next: { rows: waiting }, nextNeedOf: nextLogic.nextNeedOf, canOperateInstallation: () => true, openSettingsPane: (pane: string) => posted.push(["settings", pane]),
     laterButton: () => el("button", "act", "Remind me later"), refreshSoon: () => {},
@@ -1819,7 +1826,7 @@ test("a draft, a proposal to close, and a nudge are decided on their own inbox r
   // A row that is not about a piece of work goes where it is dealt with, from its button and from the row itself.
   const opened: string[] = [], routines: { open?: string; runs?: unknown } = {};
   const placed = pageFunction("inboxRow", {
-    el, t: (key: string, values?: Record<string, unknown>) => key + (values ? `(${Object.values(values).join("|")})` : ""), owedText: () => "", initial: () => "A", isTask: (ref: string) => /^t\d+$/.test(ref), openPanel: (id: string) => opened.push("panel " + id), failed: () => {}, settle: () => {}, postJson: () => Promise.resolve({}),
+    el, t: (key: string, values?: Record<string, unknown>) => key + (values ? `(${Object.values(values).join("|")})` : ""), itemTitle: titleOf(), owedText: () => "", initial: () => "A", isTask: (ref: string) => /^t\d+$/.test(ref), openPanel: (id: string) => opened.push("panel " + id), failed: () => {}, settle: () => {}, postJson: () => Promise.resolve({}),
     inboxPlace: pageFunction("inboxPlace", {
       next: { agents: { mia: {} } }, agentName: () => "Mia", t: (key: string, values?: Record<string, unknown>) => key + (values ? `(${Object.values(values).join("|")})` : ""),
       // The place is the item's own (host/attention.ts, INV-2739); the page only goes there.
@@ -1851,7 +1858,7 @@ test("a draft, a proposal to close, and a nudge are decided on their own inbox r
   for (const code of ["member_paused", "member_busy", "overlap_in_flight", "host_down", "idle_owner", "held", "other", "title", "by", "earlier", "itsAgent"])
     assert.ok(UI_NEXT_STALL[`ui.next.stall.${code}`]?.every(words => words.trim() !== ""), `both languages have ui.next.stall.${code}`);
   const stalled = pageFunction("inboxRow", {
-    el, t: said, initial: () => "A", isTask: (ref: string) => /^t\d+$/.test(ref), failed: () => {}, settle: () => {}, postJson: () => Promise.resolve({}), next: { rows: [] }, stallTitle, owedText: (item: { stall: unknown; with?: string }) => stallWay(item.stall, item.with),
+    el, t: said, initial: () => "A", isTask: (ref: string) => /^t\d+$/.test(ref), failed: () => {}, settle: () => {}, postJson: () => Promise.resolve({}), next: { rows: [] }, stallTitle, itemTitle: titleOf("en", stallTitle), owedText: (item: { stall: unknown; with?: string }) => stallWay(item.stall, item.with),
     inboxPlace: pageFunction("inboxPlace", { placeOf: () => null, next: { agents: { mia: {} } }, agentName: () => "Mia", t: said, isTask: (ref: string) => /^t\d+$/.test(ref),
       openPanel: (id: string) => opened.push("panel " + id), openChat: (id: string) => opened.push("chat " + id) }),
   }) as (item: unknown) => Fake;
@@ -1874,7 +1881,7 @@ test("a draft, a proposal to close, and a nudge are decided on their own inbox r
 
   const questionRoute: string[] = [];
   const questionRow = pageFunction("inboxRow", {
-    el, t: (key: string) => key, owedText: () => "", initial: () => "A", isTask: () => true, openPanel: () => questionRoute.push("task"), openChat: () => {},
+    el, t: (key: string) => key, itemTitle: titleOf(), owedText: () => "", initial: () => "A", isTask: () => true, openPanel: () => questionRoute.push("task"), openChat: () => {},
     failed: () => {}, settle: () => {}, postJson: () => Promise.resolve({}), inboxPlace: () => ({ go: () => questionRoute.push("place"), label: "other place" }),
     landOn: (question: { at: { question: string } }) => questionRoute.push("question " + question.at.question),
     questionAnswerForm: () => el("div"), next: { rows: [] }, nextNeedOf: () => null, needActs: () => {}, resultActs: () => {},
@@ -3825,7 +3832,7 @@ test("top floating pill opens centered focus decision popover, inline checkpoint
   // Where an item is, and which entry of its agent's pill stands for it (INV-2871): what the sidebar opens when it has no message and no place.
   const itemRow = pageFunction("itemRow", { next: side, isTask: pageFunction("isTask", {}) }), itemEntryId = pageFunction("itemEntryId", {});
   const sideWorld = {
-    el: fakeEl, t, putOff: (row: { snoozeUntil?: string }) => !!row.snoozeUntil, owedText: () => "", stallTitle: () => "Routine Watch is not running",
+    el: fakeEl, t, putOff: (row: { snoozeUntil?: string }) => !!row.snoozeUntil, owedText: () => "", itemTitle: titleOf("en", () => "Routine Watch is not running"),
     $: (id: string) => ({ "needs-box": sideBox, needs: sideNeeds, "needs-list": sideList, "needs-meta": sideMeta }[id] ?? null),
     next: side, chat: { agentId: "ada", conversation: "main" },
     itemAgent: pageFunction("itemAgent", { next: side, itemRow }), itemConversation: pageFunction("itemConversation", { itemRow }), entryFor: pageFunction("entryFor", { itemEntryId }),
@@ -3857,7 +3864,7 @@ test("top floating pill opens centered focus decision popover, inline checkpoint
   renderSideNeeds();
   // The same jump as the inbox and the pill (INV-2739): its message when it has one, else the place that resolves it.
   const sideNext = { mine: [{ ref: "t1", title: "a", at: { agentId: "ada", conversation: "main", turn: "x" } }, { ref: "r", title: "b", place: { view: "auto" } }], rows: [] };
-  (pageFunction("renderSideNeeds", { el: fakeEl, t, putOff: () => false, owedText: () => "", next: sideNext, goToItem,
+  (pageFunction("renderSideNeeds", { el: fakeEl, t, putOff: () => false, owedText: () => "", itemTitle: titleOf(), next: sideNext, goToItem,
     $: (id: string) => ({ "needs-box": sideBox, needs: sideNeeds, "needs-list": sideList, "needs-meta": sideMeta }[id] ?? null) }) as () => void)();
   jumped.length = 0;
   for (const kid of sideList.kids) kid.press!();
@@ -4672,4 +4679,35 @@ test("the chat view is entered in one place, which reads what the open conversat
     const start = script.indexOf(`function ${name}(`);
     assert.ok(start >= 0 && script.slice(start, script.indexOf("\nfunction ", start + 1)).includes("enterChat()"), `${name} comes back through it`);
   }
+});
+
+test("the page words a title the host composed in its own language; a title that is somebody's own words shows as it is (INV-2883)", () => {
+  const zh = titleOf("zh"), en = titleOf("en");
+  const consent = { title: "Allow or refuse: Ada wants to run a command in the box", titleParts: { code: "approval", who: "Ada", what: "run a command in the box", phrase: { en: "Run a command: ls", zh: "运行命令：ls" } } };
+  assert.equal(zh(consent), "允许或拒绝：Ada 想要运行命令：ls", "a consent says what it asks in the host's own phrase, as its card does");
+  assert.equal(en(consent), consent.title, "English is the host's, unchanged");
+  const draft = { title: "Approve or refuse: Ada's email to bob@x.com", titleParts: { code: "outbox", who: "Ada", kind: "email", where: "bob@x.com" } };
+  assert.equal(zh(draft), "批准或拒绝：Ada 的邮件，发给 bob@x.com", "a draft's kind is worded, the target is as it is");
+  assert.equal(en(draft), draft.title);
+  // A count's plural is English's alone.
+  const failed = (n: number) => ({ title: "", titleParts: { code: "retry", kind: "routine", n, what: "nightly" } });
+  assert.deepEqual([zh(failed(3)), en(failed(3)), en(failed(1))], ["重试或忽略：例行任务失败了 3 次：nightly", "Retry or dismiss: routine failed 3 times: nightly", "Retry or dismiss: routine failed 1 time: nightly"]);
+  // The words the host gives are what is shown, whatever they hold: a task titled "{who}" is not filled in.
+  assert.equal(zh({ title: "", titleParts: { code: "stop-or-keep", title: "{who} 清理 $&" } }), "停掉或留着：{who} 清理 $&");
+  // What is nobody's but the person's own, or a code a newer host sent that this page lacks, is shown as it came; a stalled routine's has its own.
+  assert.equal(zh({ title: "登录供应商后台，下载十月发票" }), "登录供应商后台，下载十月发票");
+  assert.equal(zh({ title: "Disk at 97%", titleParts: { code: "from-a-newer-host" } }), "Disk at 97%");
+  assert.equal(titleOf("zh", () => "例行任务没有在运行")({ title: "Routine Watch is not running", titleParts: { code: "box-update" }, stall: { name: "Watch" } }), "例行任务没有在运行");
+
+  // A row draws it: the zh sentence, not the server's English, in the inbox row, the held line and the sidebar list.
+  type Fake = { text: string; kids: Fake[]; childNodes: Fake[]; appendChild(kid: Fake): void; addEventListener(): void };
+  const el = (_tag: string, _cls = "", text = ""): Fake => { const kids: Fake[] = [], node: Fake = { text, kids, childNodes: kids, appendChild(kid) { kids.push(kid); }, addEventListener() {} }; return node; };
+  const row = pageFunction("inboxRow", {
+    el, t: (key: string) => key, itemTitle: zh, owedText: () => "", initial: (text: string) => text.slice(0, 1), isTask: () => false, failed: () => {}, settle: () => {}, postJson: () => Promise.resolve({}),
+    inboxPlace: () => null, next: { rows: [] }, nextNeedOf: () => null, needActs: () => {}, resultActs: () => {},
+  }) as (item: unknown) => Fake;
+  const drawn = row({ kind: "secret", ref: "MODE", with: "Ada", title: "Give Ada the setting MODE", titleParts: { code: "setting", who: "Ada", id: "MODE" } });
+  assert.equal(drawn.kids[0]!.kids[1]!.kids[0]!.text, "给 Ada 填写设置项 MODE", "the row's title");
+  assert.equal(drawn.kids[0]!.kids[0]!.text, "A", "its initial is the agent's");
+  assert.equal(row({ kind: "exception", ref: "x", title: "Disk at 97%" }).kids[0]!.kids[0]!.text, "D", "with no agent, the first letter of the title it shows");
 });
