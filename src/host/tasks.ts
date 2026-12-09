@@ -25,7 +25,7 @@ import { dirname, join } from "node:path";
 import { agentboxHome, envNumber } from "../config.ts";
 import { deliveredFollowUp, type FollowUp, type HandBackResult, handBack as handBackFollowUp } from "./follow-up.ts";
 import { conversationOfTask, type Pursuit, taskStatusFor } from "./goal-mode.ts";
-import { AGING_ACTOR, GOAL_GATE_ACTOR, HARNESS_ACTORS, isChannelFailureBlock, resolveOrigin, type TaskChangeOrigin } from "./task-actors.ts";
+import { AGING_ACTOR, GOAL_GATE_ACTOR, HARNESS_ACTORS, isChannelFailureBlock, mayDeliverOn, resolveOrigin, type TaskChangeOrigin } from "./task-actors.ts";
 import { appendLine, appendLineDurably, type LedgerKind } from "./jsonl.ts"; import { type NewTaskChange, withChange } from "./task-history.ts";
 import { applyFlag, type FlagOutcome, type TaskFlag } from "./task-flag.ts"; import { applyDeliverable, type TaskDeliverable } from "./task-deliverables.ts"; import { applyReply } from "./task-reply.ts";
 import { applyRevalidation, applyWithdrawal, grantMandate, type Mandate, type MandateWorld, type RevalidationResult } from "./mandate.ts";
@@ -457,7 +457,7 @@ export class TaskStore {
     return this.update(id, { status: "done", closed: "delivery" }, by, undefined, now);
   }
 
-  mayDeliver(task: Task, by: string, action: DeliveryAction): boolean { return !(action === "accept" && task.reviewerId !== undefined && task.reviewerId !== by && by === task.assigneeId) && ([task.requester, task.assigneeId, task.reviewerId].includes(by) || HARNESS_ACTORS.has(by)); }
+  mayDeliver(task: Task, by: string, action: DeliveryAction): boolean { return mayDeliverOn(task, by, action, this.agents); }
   deliveryCommand(id: string, action: DeliveryAction, by: string, options?: DeliveryOptions, run?: string, now?: Date): DeliveryResult | undefined { return deliverTask(this, id, action, by, options, run, now); }
   refuseDelivery(task: Task, by: string, reason: string, now = new Date()): void { this.receipts.write({ at: now.toISOString(), by, subject: `task:${task.id}`, decision: "delivery refused", because: reason }); }
 

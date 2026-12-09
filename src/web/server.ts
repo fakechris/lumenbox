@@ -10,7 +10,7 @@ import { evidenceDigest } from "../host/review-dispatch.ts";
 import { resultCheckRoute } from "./result-check-routes.ts";
 import { verificationRoute } from "./verification-routes.ts";
 import { reportsDir, VerificationReports } from "../host/verification-report.ts";
-import { taskDeliveryRoute } from "./task-delivery-routes.ts";
+import { taskDeliveryRoute, updateRefusal } from "./task-delivery-routes.ts";
 import { owedToChat } from "../host/delivery-report.ts";
 import { askOf } from "../host/person-ask.ts";
 import { receiptOf } from "../host/person-word.ts";
@@ -287,7 +287,7 @@ import { guestAnswerReview } from "../host/answer-review.ts";
 import { guestRoute } from "./guest-routes.ts";
 import { boxRegisterRoute } from "./box-register-routes.ts"; import { serverThisComputer } from "./this-computer-routes.ts"; import { xwatchdogEventsRoute } from "./xwatchdog-route.ts";
 import { nodeMembersRefusal, nodeOfBox, nodeRoute } from "./node-routes.ts";
-import { blockerProblem, dependencyView, notReady, parseBlockers } from "../host/task-deps.ts";
+import { dependencyView, notReady, parseBlockers } from "../host/task-deps.ts";
 import { DiskWatch, type Statfs } from "../host/disk-watch.ts";
 import { BootstrapAdmins } from "../host/bootstrap.ts";
 import { ADMINISTRATION_LEDGER, adminActor, administrationLedger, auditLedgerAt, auditStatus, recorded, type AdminAct } from "../host/admin-ledger.ts";
@@ -4228,8 +4228,9 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
           const handed = body.attachments === undefined ? undefined : promptWithFiles(v1.files.uploads, { ...body, text: body.note }, board.get(String(body.id ?? ""))?.assigneeId ?? "", personOf()); // a reply with files (INV-2492)
           if (handed === "upload-unknown" || handed === "attachments-too-many") { send(res, 400, apiError(handed)); return; } else if (handed !== undefined) body.note = handed;
           const status = String(body.status ?? "");
-          const blockedBy = parseBlockers(body.blockedBy); const blockerRefusal = blockedBy === undefined ? undefined : blockerProblem(board, String(body.id ?? ""), blockedBy); // what it waits on, set by a person (INV-1740)
-          if (blockerRefusal !== undefined) { send(res, 400, apiError(blockerRefusal.code, blockerRefusal.vars)); return; }
+          const blockedBy = parseBlockers(body.blockedBy); // what it waits on, set by a person (INV-1740)
+          const refusal = updateRefusal(board, String(body.id ?? ""), status, blockedBy, caller.userId ?? "web", mayReadAgent); // and who may close it (INV-2906)
+          if (refusal !== undefined) { send(res, refusal.status, refusal.body); return; }
           const updated = board.update(
             String(body.id ?? ""),
             {

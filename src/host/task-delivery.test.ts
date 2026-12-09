@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { TaskStore } from "./tasks.ts";
 import { evidenceDigest } from "./review-dispatch.ts";
 import { requestsResultCheck } from "./task-delivery.ts";
-import { taskDeliveryRoute } from "../web/task-delivery-routes.ts";
+import { taskDeliveryRoute, updateRefusal } from "../web/task-delivery-routes.ts";
 import { deliveryTool } from "./task-delivery-tools.ts";
 
 import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
@@ -77,6 +77,22 @@ test("Web and model adapters enforce the same refusal and explicit submission wh
   } finally { f.cleanup(); }
 });
 
+
+test("the update route lets only people who reach the agent close what an agent made and nobody checks (INV-2906)", () => {
+  const board = new TaskStore(null); board.agents = { has: id => id === "ada" || id === "bob" };
+  const made = board.create({ title: "Backfill the push log", requester: "ada", assigneeId: "ada", origin: { kind: "user", asked: true } })!;
+  board.update(made.id, { status: "review" }, "ada");
+  const own = board.create({ title: "My own errand", requester: "feishu:chris", assigneeId: "bob" })!;
+  const inBox = (...ids: string[]) => (agent: string) => ids.includes(agent);
+
+  assert.equal(updateRefusal(board, made.id, "done", undefined, "feishu:dana", inBox())!.status, 404, "a person outside the agent's box is told there is no such task");
+  assert.equal(updateRefusal(board, made.id, "done", undefined, "feishu:dana", inBox("bob"))!.status, 404, "reaching some other agent is not reaching this one");
+  assert.equal(updateRefusal(board, made.id, "done", undefined, "feishu:chris", inBox("ada")), undefined, "a member of the box answers");
+  assert.equal(updateRefusal(board, made.id, "done", undefined, "web", inBox()), undefined, "the operator is harness, not a person asked about the box");
+  assert.equal(updateRefusal(board, made.id, "doing", undefined, "feishu:dana", inBox()), undefined, "only closing asks the box");
+  assert.equal(updateRefusal(board, own.id, "done", undefined, "feishu:dana", inBox()), undefined, "a person's own task is the store's to refuse, not the box's");
+  assert.equal(updateRefusal(board, made.id, "doing", ["nope"], "feishu:chris", inBox("ada"))!.status, 400, "blockers are still checked first");
+});
 
 test("cancelled roots refuse explicit and legacy completion without disturbing another task", () => {
   const board = new TaskStore(null);
