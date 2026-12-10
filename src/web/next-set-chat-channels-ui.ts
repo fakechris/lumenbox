@@ -28,7 +28,7 @@ function chatChannelsShown() {
 }
 
 // quiet is the timed refresh: it redraws only when something changed, and never under an open
-// wizard, because a redraw rebuilds the inputs a person may be typing in. A refresh that fails
+// setup form, because a redraw rebuilds the inputs a person may be typing in. A refresh that fails
 // keeps what was last read.
 function loadChatChannelsSummary(quiet) {
   if (chatChanUi.loading) return;
@@ -40,7 +40,7 @@ function loadChatChannelsSummary(quiet) {
     if (chatChanUi.summary === null) chatChanUi.summary = { channels: [], isOrganisation: isOrganisation() };
   }).then(function () {
     chatChanUi.loading = false;
-    var redraw = quiet ? !chatChanUi.wizardType && JSON.stringify(chatChanUi.summary) !== before : true;
+    var redraw = quiet ? !chatChanUi.wizardType && !doors.adding && JSON.stringify(chatChanUi.summary) !== before : true;
     if (redraw && next.view === "settings" && settings.pane === "doors") render();
     else watchChatChannels();
   });

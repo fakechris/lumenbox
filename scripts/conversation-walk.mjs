@@ -53,8 +53,8 @@ async function messages() {
 const fill = (text, vars = {}) => String(text).replace(/\{(\w+)\}/g, (whole, key) => (key in vars ? String(vars[key]) : whole));
 const ALLOW_ENGLISH = ["Ada", "OpsOne", "OpsTwo", "OpsThree", "OpsFour", "Lumen", "agent", "templates/ops.md", "inbox/", "python", "walk-mac", "LumenBox", "WALK-42", "walk-notes.txt", "notes.md", "aimdr", "AIMDR_BASE_URL", "AIMDR_COPILOT_API_KEY", "copilot"];
 
-async function walk(lang, browser, words, steps) {
-  const started = Date.now(), fixture = await startFixture({ root, lang, fixture: join(here, "conversation-walk-fixture.ts") });
+async function walk(lang, browser, words, steps, env) {
+  const started = Date.now(), fixture = await startFixture({ root, lang, fixture: join(here, "conversation-walk-fixture.ts"), env });
   const headers = { authorization: "Bearer walk", "x-agentbox-user": "web:chris" };
   const failures = [];
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, extraHTTPHeaders: headers });
@@ -166,12 +166,13 @@ const knownSeen = [];
 try {
   console.log(`conversation walk: ${root}`);
   const steps = STEPS.filter(step => !only || only.test(step.name));
-  // Budget scenarios start with no unfinished work to inherit and change the installation's budget.
-  for (const group of [steps.filter(step => !step.budgetFixture), steps.filter(step => step.budgetFixture)]) {
+  // Budget and reply recovery scenarios each need their own installation state.
+  for (const [group, env] of [[steps.filter(step => !step.budgetFixture && !step.replyFixture)],
+    [steps.filter(step => step.budgetFixture)], [steps.filter(step => step.replyFixture), { WALK_REPLY_FIXTURE: "1" }]]) {
     if (group.length === 0) continue;
     // The two languages at once, each on its own server and home. --serial walks one after the other.
-    if (process.argv.includes("--serial")) for (const lang of langs) failed += (await walk(lang, browser, words, group)).length;
-    else failed += (await Promise.all(langs.map(lang => walk(lang, browser, words, group)))).reduce((n, list) => n + list.length, 0);
+    if (process.argv.includes("--serial")) for (const lang of langs) failed += (await walk(lang, browser, words, group, env)).length;
+    else failed += (await Promise.all(langs.map(lang => walk(lang, browser, words, group, env)))).reduce((n, list) => n + list.length, 0);
   }
 } finally { await browser.close(); }
 for (const line of knownSeen) console.log(`known defect, not a failure of this walk: ${line}`);

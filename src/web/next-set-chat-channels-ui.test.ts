@@ -7,19 +7,21 @@ import { test } from "node:test";
 import vm from "node:vm";
 import { MESSAGES } from "../i18n/messages.ts";
 import { NEXT_SET_CHAT_CHANNELS_JS } from "./next-set-chat-channels-ui.ts";
+import { NEXT_SET_DOORS_JS } from "./next-set-doors-ui.ts";
 
-interface Fake { tag: string; cls: string; text: string; kids: Fake[]; dataset: Record<string, string>; appendChild(child: Fake): void; addEventListener(): void; setAttribute(): void }
+interface Fake { tag: string; cls: string; text: string; kids: Fake[]; dataset: Record<string, string>; classList: { add(cls: string): void }; appendChild(child: Fake): void; addEventListener(): void; setAttribute(): void }
 const node = (tag: string, cls = "", text = ""): Fake => ({
   tag, cls, text, kids: [], dataset: {},
+  classList: { add() {} },
   appendChild(child) { this.kids.push(child); }, addEventListener() {}, setAttribute() {},
 });
 const all = (root: Fake): Fake[] => [root, ...root.kids.flatMap(all)];
 const settle = () => new Promise(resolve => setImmediate(resolve));
 
-type Channel = { id: string; type: string; name: string; running: boolean; credentialsSet: boolean; connection?: string };
+type Channel = { id: string; type: string; name: string; running: boolean; credentialsSet: boolean; connection?: string; detail?: string };
 
 /** The channels pane over a summary route that answers with `served.channels`, and a clock the test turns by hand. */
-function page(organisation: boolean, first: Channel[]) {
+function page(organisation: boolean, first: Channel[], adminRows = false) {
   const served = { channels: first, asked: 0 };
   const timers: (() => void)[] = [];
   let view = node("main");
@@ -30,15 +32,20 @@ function page(organisation: boolean, first: Channel[]) {
     selectOf: () => node("select"), labelled: (_label: string, input: Fake) => input, toast() {}, failed() {}, postJson: () => Promise.resolve({}),
     getJson: () => { served.asked += 1; return Promise.resolve({ channels: served.channels, isOrganisation: organisation }); },
     setTimeout: (run: () => void) => timers.push(run), clearTimeout() {},
-    render: () => { drawn += 1; view = node("main"); vm.runInContext("renderChatChannelsWorkspace(view)", Object.assign(context, { view })); },
+    render: () => {
+      drawn += 1; view = node("main");
+      vm.runInContext(`renderChatChannelsWorkspace(view);${adminRows ? "view.appendChild(channelsBlock(chatChanUi.summary?.channels));" : ""}`, Object.assign(context, { view }));
+    },
   });
-  vm.runInContext(NEXT_SET_CHAT_CHANNELS_JS, context);
+  vm.runInContext(NEXT_SET_DOORS_JS + NEXT_SET_CHAT_CHANNELS_JS, context);
+  context.doors.data = { records: first, channels: first };
   vm.runInContext('doorsTab = "chat"; render();', context);
   return {
     served, context,
     drawn: () => drawn,
     /** Each card's name and what its chip says. */
     chips: () => Object.fromEntries(all(view).filter(n => n.cls === "chat-card").map(card => [all(card).find(n => n.cls === "chat-card-name")!.text, all(card).find(n => n.cls === "chip")!.text])),
+    detail: (id: string) => all(view).find(n => n.tag === "b" && n.text === id) && all(view).find(n => n.cls === "why" && n.text.startsWith(id + " · "))?.text,
     /** Lets every pending timer fire once, then the request it made answer. */
     async tick() { for (const run of timers.splice(0)) run(); await settle(); },
   };
@@ -121,4 +128,24 @@ test("the chip follows the door while the page is open: lost shows reconnecting,
 test("reconnecting is worded in both languages (INV-2856)", () => {
   assert.equal(MESSAGES.zh["ui.next.chatChannels.reconnecting"], "正在重连");
   assert.equal(MESSAGES.en["ui.next.chatChannels.reconnecting"], "Reconnecting");
+});
+
+test("DingTalk's Admin row and overview follow the same live snapshot without leaving Settings", async () => {
+  const shown = page(true, [ding({ connection: "connected", detail: "socket ready" })], true);
+  await settle();
+  assert.deepEqual([shown.chips().dingtalk, shown.detail("dingtalk")], ["ui.next.chatChannels.orgReady", "dingtalk · ui.next.doors.on · socket ready"]);
+  shown.served.channels = [ding({ connection: "reconnecting", detail: "socket lost" })];
+  await shown.tick();
+  assert.deepEqual([shown.chips().dingtalk, shown.detail("dingtalk")], ["ui.next.chatChannels.reconnecting", "dingtalk · ui.next.chatChannels.reconnecting · socket lost"]);
+  shown.served.channels = [ding({ connection: "connected", detail: "socket ready again" })];
+  await shown.tick();
+  assert.deepEqual([shown.chips().dingtalk, shown.detail("dingtalk")], ["ui.next.chatChannels.orgReady", "dingtalk · ui.next.doors.on · socket ready again"]);
+
+  vm.runInContext("doors.adding = true", shown.context);
+  const before = shown.drawn();
+  shown.served.channels = [ding({ running: false, connection: "stopped" })];
+  await shown.tick();
+  assert.equal(shown.drawn(), before, "polling does not wipe an open Admin credential form");
+  vm.runInContext("doors.adding = false; render()", shown.context);
+  assert.deepEqual([shown.chips().dingtalk, shown.detail("dingtalk")], ["ui.next.doors.off", "dingtalk · ui.next.doors.off"]);
 });

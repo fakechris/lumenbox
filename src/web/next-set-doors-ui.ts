@@ -19,7 +19,7 @@ export const NEXT_SET_DOORS_CSS = `
 
 export const NEXT_SET_DOORS_JS = `
 ${CHANNEL_SETUP_JS}
-var doors = { data: null, connectors: null, error: "", adding: false, editing: null, note: "" };
+var doors = { data: null, connectors: null, error: "", adding: false, editing: null, note: "", adminOpen: true };
 
 function loadDoors() {
   getJson("/api/channels").then(function (got) { doors.data = got; doors.error = ""; }, function (error) { doors.data = {}; doors.error = error.message; })
@@ -55,9 +55,9 @@ function publicUrlBlock(data) {
   return wrap;
 }
 
-function channelsBlock() {
-  var data = doors.data, box = el("section", "setting"), running = {};
-  (data.channels || []).forEach(function (channel) { running[channel.name] = channel; });
+function channelsBlock(channels) {
+  var data = doors.data, box = el("section", "setting");
+  var live = new Map((channels || []).map(function (channel) { return [channel.id, channel]; }));
   box.appendChild(el("h2", "group", t("ui.next.doors.channels")));
   if (data.bootstrapPending) {
     var setup = el("a", "act-primary", t("ui.channels.bootstrap-pending"));
@@ -74,9 +74,9 @@ function channelsBlock() {
     postJson("/api/channels/records", Object.assign({ id: record.id, type: record.type }, extra)).then(function (got) { doors.note = doorSaved(got); loadDoors(); }, failed);
   };
   (data.records || []).forEach(function (record) {
-    var state = running[record.id] || running[record.name] || {}, line = el("div", "fact"), text = el("span", ""), acts = el("span", "acts");
+    var state = live.get(record.id) || {}, line = el("div", "fact"), text = el("span", ""), acts = el("span", "acts");
     line.classList.add("channel-row");
-    var status = state.running ? t("ui.next.doors.on") : record.credentialsSet ? t("ui.next.doors.off") : t("ui.next.doors.noCredentials");
+    var status = t(state.connection === "connected" ? "ui.next.doors.on" : state.connection === "reconnecting" ? "ui.next.chatChannels.reconnecting" : record.credentialsSet ? "ui.next.doors.off" : "ui.next.doors.noCredentials");
     var detail = record.credentialsSet ? state.detail : t(record.type === "telegram" ? "ui.channels.telegram-setup" : "ui.channels.add-credentials");
     text.appendChild(el("b", "", record.name || record.id)); text.appendChild(el("div", "why", record.type + " · " + status + (detail ? " · " + detail : "")));
     var who = selectOf([["", t("ui.next.config.default")]].concat((data.agents || []).map(function (agent) { return [agent.id, agent.name]; })), record.defaultAgent || "");
@@ -221,10 +221,11 @@ function renderDoorsPane(view) {
   if (doors.data === null) { loadDoors(); return; }
   if (doors.error) { view.appendChild(el("p", "why", doors.error)); return; }
   var adv = el("details", "fold");
-  adv.open = true;
+  adv.open = doors.adminOpen;
+  adv.addEventListener("toggle", function () { doors.adminOpen = adv.open; });
   adv.appendChild(el("summary", "", t("ui.next.chatChannels.adminManage")));
   var body = el("div", "fold-body");
-  [knocksBlock(), joinRequestsBlock(true), channelsBlock()].forEach(function (block) { if (block) body.appendChild(block); });
+  [knocksBlock(), joinRequestsBlock(true), channelsBlock(chatChanUi.summary?.channels)].forEach(function (block) { if (block) body.appendChild(block); });
   adv.appendChild(body);
   view.appendChild(adv);
 }
