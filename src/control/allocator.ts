@@ -18,6 +18,7 @@
  */
 
 import { randomBytes, randomUUID } from "node:crypto";
+import { SerialByKey } from "../host/serial-by-key.ts";
 import type { BoxRow, BoxState, ControlStore } from "./store.ts";
 
 export type AllocatorKind = "static" | "compose" | "kubernetes";
@@ -166,7 +167,29 @@ export abstract class StoreBackedAllocator implements BoxAllocator {
     return { ...handle, boxdUrl: found.boxdUrl, uiUrl: found.uiUrl };
   }
 
-  async allocate(tenantId: string, spec: BoxSpec): Promise<BoxHandle> {
+  /** The changes under way, by tenant: the next for a tenant waits for the one before it. */
+  private readonly changes = new SerialByKey();
+
+  /**
+   * What changes a tenant's box — an allocation, a restart, a stop, a removal, a rotation of its
+   * tokens — runs behind the one before it for that tenant (INV-2848).
+   *
+   * Two allocations for one tenant at once both mint tokens and both create the box, and a box's
+   * name comes from its tenant: the second create replaces the first's container, or its Secret
+   * lands after the first's pod started, while the store keeps the first's tokens. The store and the
+   * running box then disagree until somebody destroys it. One at a time, the second finds the first's
+   * box and returns it. (Between processes the store's unique index still decides; this keeps one
+   * process honest with itself.) A change that fails does not hold up the next.
+   */
+  protected oneAtATime<T>(tenantId: string, work: () => Promise<T>): Promise<T> {
+    return this.changes.run(tenantId, work);
+  }
+
+  allocate(tenantId: string, spec: BoxSpec): Promise<BoxHandle> {
+    return this.oneAtATime(tenantId, () => this.allocateNow(tenantId, spec));
+  }
+
+  private async allocateNow(tenantId: string, spec: BoxSpec): Promise<BoxHandle> {
     const tenant = this.store.getTenant(tenantId);
     if (tenant === undefined) throw new Error(`no such tenant: ${tenantId}`);
     // A suspended tenant is refused here rather than at the gateway, so every path that can
@@ -267,28 +290,32 @@ export abstract class StoreBackedAllocator implements BoxAllocator {
     return this.toHandle(row);
   }
 
-  async stop(handle: BoxHandle): Promise<void> {
-    await this.stopExternal(handle);
-    this.store.setBoxState(handle.id, "stopped");
-    this.store.audit({
-      tenantId: handle.tenantId,
-      actor: `${this.kind}-allocator`,
-      action: "stop",
-      target: handle.externalId,
+  stop(handle: BoxHandle): Promise<void> {
+    return this.oneAtATime(handle.tenantId, async () => {
+      await this.stopExternal(handle);
+      this.store.setBoxState(handle.id, "stopped");
+      this.store.audit({
+        tenantId: handle.tenantId,
+        actor: `${this.kind}-allocator`,
+        action: "stop",
+        target: handle.externalId,
+      });
     });
   }
 
-  async destroy(handle: BoxHandle): Promise<void> {
-    await this.destroyExternal(handle);
-    // `gone` rather than deleted: the row is how anyone learns later that this tenant had a box
-    // and that someone took it away. The unique index only counts live boxes, so the slot frees.
-    this.store.setBoxState(handle.id, "gone");
-    this.store.audit({
-      tenantId: handle.tenantId,
-      actor: `${this.kind}-allocator`,
-      action: "destroy",
-      target: handle.externalId,
-      detail: { volumesRemoved: true },
+  destroy(handle: BoxHandle): Promise<void> {
+    return this.oneAtATime(handle.tenantId, async () => {
+      await this.destroyExternal(handle);
+      // `gone` rather than deleted: the row is how anyone learns later that this tenant had a box
+      // and that someone took it away. The unique index only counts live boxes, so the slot frees.
+      this.store.setBoxState(handle.id, "gone");
+      this.store.audit({
+        tenantId: handle.tenantId,
+        actor: `${this.kind}-allocator`,
+        action: "destroy",
+        target: handle.externalId,
+        detail: { volumesRemoved: true },
+      });
     });
   }
 

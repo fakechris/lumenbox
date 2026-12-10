@@ -324,7 +324,11 @@ export class ComposeAllocator extends StoreBackedAllocator {
    * recover a process — the box supervises its own components and gives up loudly when it cannot
    * (see `component-health.ts`), so a container restart here means the container itself is wrong.
    */
-  async restart(handle: BoxHandle): Promise<void> {
+  restart(handle: BoxHandle): Promise<void> {
+    return this.oneAtATime(handle.tenantId, () => this.restartNow(handle));
+  }
+
+  private async restartNow(handle: BoxHandle): Promise<void> {
     const manager = this.managerFor(
       handle.externalId,
       { image: this.defaultImage },

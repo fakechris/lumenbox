@@ -4,10 +4,10 @@
  * The box accepts tokens in two steps (src/boxd/token-store.ts), and the host does its half in the
  * order that leaves no moment at which the token it holds is one the box refuses:
  *
- * 1. a new token is minted and written beside the old file as `<file>.next`;
+ * 1. a new token is minted and written beside the old file as `<file>.next.<id>`, a name of this rotation's own;
  * 2. the box is asked, with the current token, to accept it too (`/token/rotate`) — from here on
  *    both work, across a restart of either side;
- * 3. `<file>.next` is renamed over the token file (one atomic step) and the live client switches;
+ * 3. that file is renamed over the token file (one atomic step) and the live client switches;
  * 4. the box is asked, with the new token, to make it the token (`/token/confirm`): the old one
  *    then works for `TOKEN_OVERLAP_SECONDS` more and stops.
  *
@@ -16,12 +16,19 @@
  * not hold yet; and by then the box accepts both, so a pod restarted before the copy is written
  * still takes the new token from its config volume.
  *
+ * One rotation per token file runs at a time (INV-2848). Two asked for at once used to share
+ * `<file>.next`: the first back renamed the second's token over the file and switched the client to
+ * its own, so the file and the connection disagreed and the box refused the connection. The second
+ * now starts when the first has finished, with the token the first left.
+ *
  * A failure before step 2 changes nothing. A failure after it leaves the box accepting both until
  * the next rotation confirms one, which the answer says. A box whose daemon predates rotation answers
  * step 2 with 404, and is told to be re-created from the current image.
  */
 import { randomBytes } from "node:crypto";
 import { chmodSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { SerialByKey } from "../host/serial-by-key.ts";
 import { BoxError } from "./client.ts";
 
 /** How long a rotated-out token keeps working: requests already on their way, and processes still holding the old file. */
@@ -49,11 +56,18 @@ export interface RotationResult {
  * `alsoUse` is told the new token once it is saved: every other holder of a live connection
  * (the provisioner that hands out the own box's address). Never logs or returns the token.
  */
-export async function rotateBoxToken(input: {
-  box: RotatableBox; tokenFile: string; label: string; alsoUse?: (next: string) => void; afterSave?: () => Promise<void>; overlapSeconds?: number;
-}): Promise<RotationResult> {
+export function rotateBoxToken(input: RotationInput): Promise<RotationResult> {
+  return rotations.run(resolve(input.tokenFile), () => rotateNow(input));
+}
+
+type RotationInput = { box: RotatableBox; tokenFile: string; label: string; alsoUse?: (next: string) => void; afterSave?: () => Promise<void>; overlapSeconds?: number };
+
+/** The rotations under way, by token file: the next for a file waits for the one before it. */
+const rotations = new SerialByKey();
+
+async function rotateNow(input: RotationInput): Promise<RotationResult> {
   const next = randomBytes(32).toString("hex");
-  const pending = `${input.tokenFile}.next`;
+  const pending = `${input.tokenFile}.next.${randomBytes(6).toString("hex")}`;
   writeFileSync(pending, `${next}\n`, { mode: 0o600 });
   try {
     await input.box.rotateToken(next);
