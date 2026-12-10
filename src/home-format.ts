@@ -101,7 +101,7 @@ export const HOME_REFUSED_EXIT = 78;
 
 /**
  * Which commands open the installation's home, and so pass through `openHome` first. Every command
- * `src/cli.ts` dispatches is in one of the two lists (home-format.test.ts holds the dispatch to them),
+ * `src/cli.ts` dispatches is in one of the two lists (home-format-cli.test.ts holds the dispatch to them),
  * so a new command is a decision, and a word that is no command at all makes no home.
  */
 export const HOME_COMMANDS: ReadonlySet<string> = new Set([
