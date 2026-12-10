@@ -146,7 +146,7 @@ export class GoalGate {
 
     const verifyConversation = `${verifierConversation(task.id, claimNo)}-${randomUUID()}`;
     const seq = ++this.seq;
-    this.deps.tasks.setPursuit(
+    const claimed = this.deps.tasks.setPursuit(
       task.id,
       current => ({
         ...current,
@@ -156,6 +156,8 @@ export class GoalGate {
       }),
       `claim ${claimNo}: completion claimed; verifying in ${verifyConversation}`
     );
+    // The checks above waited on the box. A goal the person paused or cleared meanwhile is theirs: the board refuses the write, nothing is claimed, no verifier starts (INV-2851).
+    if (claimed === undefined) return { accepted: false, text: `Goal ${taskId} is no longer active; nothing was claimed.` };
     this.deps.log(`goal ${task.id}: claim ${claimNo} accepted; verifier starts in ${verifyConversation}`);
     this.startVerifier(this.deps.tasks.get(task.id)!, agentId, seq);
     return { accepted: true, text: `Claim recorded. A verifier is checking every item against the current state; do not modify the workspace until it answers. Stopping now is fine — the verdict reaches the person, not you.` };
