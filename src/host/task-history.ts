@@ -30,6 +30,12 @@ function newId(history: readonly TaskChange[]): string {
   }
 }
 
+/** Which line is the task's newest, by id (a line from before ids by when it was written): for telling whether a line was the one just written. */
+export function newestLine(task: { history: readonly TaskChange[] }): string | undefined {
+  const last = task.history.at(-1);
+  return last === undefined ? undefined : last.id ?? `at:${last.at}`;
+}
+
 /** The history with one more line, keeping the newest `limit` when one is given. The line gets its id here unless it came with one. */
 export function withChange(history: readonly TaskChange[], change: NewTaskChange, limit?: number): TaskChange[] {
   const next = [...history, change.id === undefined ? { ...change, id: newId(history) } : change];

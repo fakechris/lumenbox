@@ -1900,11 +1900,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
           const settled = orchestrator.tasks?.turnFinished(taskId);
           return settled?.task.status === "review" ? "review" : "done";
         }
-        orchestrator.tasks?.update(
-          taskId,
-          { status: "blocked", note: `failed: ${note ?? "unknown"}` },
-          "channel"
-        );
+        orchestrator.tasks?.turnFailed(taskId, note);
         return "failed";
       },
     },
@@ -3042,7 +3038,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
   // What waits on a person, and how each is answered: one home for the page and /api/v1 (decisions.ts, approval-answer.ts, secret-requests.ts).
   const decisionWorld: DecisionWorld = {
     tasks: () => orchestrator.tasks?.list() ?? [], questions: () => questions.list(), approvals: () => orchestrator.policy.pending(), drafts: () => orchestrator.outboxDrafts.waiting(),
-    paused: () => orchestrator.bus.pausedChains(), exceptions: () => orchestrator.exceptions.list(), undeliverable: () => outbox.problems(), unsentReplies: id => replyViews.listFor(id), unanswered: () => involuteUnanswered,
+    paused: () => orchestrator.bus.pausedChains(), exceptions: () => orchestrator.exceptions.list(), undeliverable: () => outbox.problems(), unsentReplies: replyViews.listFor, unanswered: () => involuteUnanswered,
     routinesHeld: async () => (await orchestrator.scheduler.status()).filter(entry => entry.hold !== undefined).map(entry => ({ slug: entry.slug, name: entry.name, ...entry.hold!, ...(entry.boxId !== undefined ? { boxId: entry.boxId } : {}), ...(entry.agent !== undefined ? { agentId: entry.agent } : {}) })),
     nameOf: decisionNames(id => registry.tryGet(id)?.profile.name, principals), personIds: () => new Set(principals.list().flatMap(person => [person.id, ...person.identities])),
     agentIds: () => new Set(registry.list().map(agent => agent.id)), chatKeyOf: conversation => conversations.chatKeyFor(conversation), active: taskActive, checkPending,
@@ -4209,7 +4205,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
 
         const delivered = await taskDeliveryRoute(route, { board: orchestrator.tasks, refused: () => refused(), readJson: () => readJson(req), mayRead: mayReadTask, by: caller.userId ?? "web", view: taskView }); if (delivered) { if (delivered.status) send(res, delivered.status, delivered.body); return; }
         const checkResponse = await resultCheckRoute(route, url, { checks: orchestrator.resultChecks, tasks: orchestrator.tasks, refused: write => refusedRole(write ? "admin" : "viewer"), mayRead: mayReadTask, readJson: () => readJson(req), by: caller.userId ?? "web" }); if (checkResponse) { if (checkResponse.status) send(res, checkResponse.status, checkResponse.body); return; }
-        const recoveredReply = await deliveryRecoveryRoute(route, url, { recovery: replyRecovery, refused: () => refused(), standing: id => replyViews.standing(id, caller.userId), readJson: () => readJson(req), mayRead: row => mayReadAgent(row.agentId) && (!row.taskId || !orchestrator.tasks?.get(row.taskId) || mayReadTask(orchestrator.tasks.get(row.taskId)!)), by: caller.userId ?? "web", record: adminAct }); if (recoveredReply) { if (recoveredReply.status) send(res, recoveredReply.status, recoveredReply.body); return; }
+        const recoveredReply = await deliveryRecoveryRoute(route, url, { recovery: replyRecovery, refused, standing: id => replyViews.standing(id, caller.userId, callerRole), readJson: () => readJson(req), mayRead: row => mayReadAgent(row.agentId) && (!row.taskId || !orchestrator.tasks?.get(row.taskId) || mayReadTask(orchestrator.tasks.get(row.taskId)!)), by: caller.userId ?? "web", record: adminAct }); if (recoveredReply) { if (recoveredReply.status) send(res, recoveredReply.status, recoveredReply.body); return; }
         if (route === "POST /api/tasks/update") {
           if (refused()) return;
           const board = orchestrator.tasks;
@@ -4339,7 +4335,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
               oauthProviders: l => oauth.providers(l === "zh" ? "zh" : "en"), oauthConnected: () => oauth.connected(),
               oauthBegin: i => oauth.begin(i), oauthConnect: i => oauth.connect(i), redirectUri: () => oauthCallbackUrl(req),
               mcpStatuses: () => orchestrator.mcp.statuses(), reloadMcp: () => { orchestrator.reloadMcp(); },
-              chatChannels: () => summarizeChatChannels(channels.list("en"), channelRecords, r => hasChannelCredentials(r, channelEnvBase(r.id), loadConfig().env, process.env)),
+              chatChannels: detail => summarizeChatChannels(channels.list(localeOf(req, url)), channelRecords, r => hasChannelCredentials(r, channelEnvBase(r.id), loadConfig().env, process.env), detail),
               topology: buildServerTopologyDeps(principals, registry, mayReadBox, kubernetes),
             },
             {
@@ -5618,7 +5614,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
           const midnight = new Date();
           midnight.setHours(0, 0, 0, 0);
           const me = caller.userId === undefined ? undefined : principals.resolve(caller.userId); // whom the rows' waits are for, decided as GET /api/attention decides it
-          const waits = await agentWaits(decisionWorld, viewerOf(me, readable)); // INV-2350
+          const waits = await agentWaits(decisionWorld, viewerOf(me, readable, callerRole)); // INV-2350
           send(res, 200, {
             provider: callerRole === "admin" ? describeProvider(orchestrator.provider) : undefined,
             build, protocols: { box: BOXD_PROTOCOL },
@@ -5707,7 +5703,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
           }
           // Which thread — the team room by default, or one outside chat.
           const conversation = url.searchParams.get("conversation") ?? MAIN_CONVERSATION;
-          const shown = replyViews.marked(displayOf(id, conversation), id, conversation, caller.userId), owner = callerRole === "viewer" ? undefined : { id: caller.userId };
+          const shown = replyViews.marked(displayOf(id, conversation), id, conversation, caller.userId, callerRole), owner = callerRole === "viewer" ? undefined : { id: caller.userId };
           const forks = url.searchParams.get("sync") === "1"
             ? forksForConversation(orchestrator.pendingWork, conversationLive, orchestrator.bus, id, conversation, forkUsageRecords)
             : undefined;
@@ -5817,7 +5813,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
         }
         if (route === "GET /api/attention") {
           const me = caller.userId === undefined ? undefined : principals.resolve(caller.userId), board = orchestrator.tasks;
-          const answer = await decisionsFor(decisionWorld, viewerOf(me, readable)); // one projection with /api/v1/inbox (decisions.ts): what needs the person, and what is only to read (INV-2738)
+          const answer = await decisionsFor(decisionWorld, viewerOf(me, readable, callerRole));
           const shown = (item: AttentionItem) => {
             const task = board?.get(item.ref);
             const needsRequester = task && item.kind === "nudged" && !board?.mayDeliver(task, caller.userId ?? "web", "accept");

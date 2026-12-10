@@ -51,21 +51,23 @@ export function hasChannelCredentials(
 }
 
 /** One chat channel as the settings page reads it: no secret, and the connection its chip shows. */
-export interface ChatChannelSummary { id: string; type: string; name: string; running: boolean; connection: Connection; credentialsSet: boolean }
+export interface ChatChannelSummary { id: string; type: string; name: string; running: boolean; connection: Connection; credentialsSet: boolean; detail?: string }
 
 export function summarizeChatChannels(
-  liveList: readonly { name: string; running: boolean; connection?: Connection }[],
+  liveList: readonly { name: string; running: boolean; connection?: Connection; detail?: string }[],
   records: readonly { id: string; type: string; name?: string; credentialsSet?: boolean }[],
   hasCredentials?: (record: { id: string; type: string; name?: string }) => boolean,
+  includeDetail = false,
 ): ChatChannelSummary[] {
   const live = new Map(liveList.map(c => [c.name, c]));
   return records.map(r => {
-    const byId = live.get(r.id), door = byId?.running === true || r.name === undefined ? byId : live.get(r.name);
+    const door = live.get(r.id);
     const on = door?.running === true;
     const creds = hasCredentials ? hasCredentials(r) : (r.credentialsSet === true || on);
     // The door's own account of its connection (INV-2856); a door that gives none is connected when it runs.
     const connection = !on ? "stopped" : door.connection ?? "connected";
-    return { id: r.id, type: r.type, name: r.name || r.id, running: on, connection, credentialsSet: creds };
+    return { id: r.id, type: r.type, name: r.name || r.id, running: on, connection, credentialsSet: creds,
+      ...(includeDetail && door?.detail !== undefined ? { detail: door.detail } : {}) };
   });
 }
 
@@ -80,7 +82,7 @@ export interface AppConnectorRouteDeps {
   mcpStatuses(): McpServerStatus[];
   reloadMcp?(): void;
   probe?: (entry: ParsedMcpEntry, bearerToken?: string) => Promise<McpProbeResult>;
-  chatChannels?(): ChatChannelSummary[];
+  chatChannels?(includeDetail: boolean): ChatChannelSummary[];
   orgConnectors?: OrgConnectorStore;
   orgCatalog?: OrgSharedCatalogStore;
   topology?: TopologyRouteDeps;
@@ -293,7 +295,7 @@ export async function appConnectorRoute(deps: AppConnectorRouteDeps, ctx: AppCon
       ctx.send(403, apiError("apps-denied"));
       return true;
     }
-    ctx.send(200, { channels: deps.chatChannels?.() ?? [], isOrganisation: ctx.isOrganisation });
+    ctx.send(200, { channels: deps.chatChannels?.(ctx.role === "admin") ?? [], isOrganisation: ctx.isOrganisation });
     return true;
   }
   if (!ctx.route.includes("/api/apps")) return false;

@@ -20,7 +20,8 @@
 import { envNumber } from "../config.ts";
 import { BOOKKEEPERS, SETTLE_ACTOR } from "./task-actors.ts";
 import { dependencyView } from "./task-deps.ts";
-import type { Task, TaskChange, TaskStore } from "./tasks.ts";
+import { reviewOf } from "./task-meaning.ts";
+import type { Task, TaskStore } from "./tasks.ts";
 
 /** The harness actor that ends a review nobody needs to answer. */
 export { BOOKKEEPERS, SETTLE_ACTOR };
@@ -39,19 +40,6 @@ export type SignOff = "blocks" | "asked" | "undecided";
 type Board = { get(id: string): Task | undefined; list(): Task[] };
 const blocksAny = (task: Task, board: Board): boolean => (dependencyView(task, board).blocks ?? []).length > 0;
 
-/** Where the newest move into review is in the history: a review change whose last status before it was not review. -1 when none is remembered. */
-function deliveredAt(history: readonly TaskChange[]): number {
-  let at = -1, before: string | undefined;
-  history.forEach((change, index) => { if (change.status === undefined) return; if (change.status === "review" && before !== "review") at = index; before = change.status; });
-  return at;
-}
-
-/** What happened since the result was last delivered: the changes after the newest move into review. */
-function sinceDelivery(history: readonly TaskChange[]): TaskChange[] {
-  const at = deliveredAt(history);
-  return at < 0 ? [] : history.slice(at + 1);
-}
-
 /** What the page shows beside a result: why it waits for the person, only while it does. */
 export function signOffView(task: Task, board: Board, isAgent: (id: string) => boolean, checks?: ChecksRecord): SignOff[] { return task.status === "review" ? signOffReasons(task, board, isAgent, checks) : []; }
 
@@ -61,10 +49,10 @@ export function signOffReasons(task: Task, board: Board, isAgent: (id: string) =
   if (blocksAny(task, board)) reasons.push("blocks");
   if (task.signOff === true || task.contract?.acceptance !== undefined || task.reviewerId !== undefined && !isAgent(task.reviewerId)) reasons.push("asked");
   if (reasons.length === 0) return reasons; // not set up to be accepted: delivery ends it
-  const since = sinceDelivery(task.history);
   // A check said a person decides, or ran on this evidence and never moved it: exhausted, interrupted, cut short — no verdict either way.
-  const verdict = since.some(change => change.by === "review-guard" && change.status !== undefined);
-  if (since.some(change => change.decide === true) || task.history.at(-1)?.decide === true || checks?.checked(task) === true && !verdict) reasons.push("undecided");
+  // What was said of the result since it was delivered is kept on the task (`inReview`, task-meaning.ts), not read back from its lines.
+  const review = reviewOf(task, isAgent);
+  if (review?.decide === true || checks?.checked(task) === true && review?.verdict !== true) reasons.push("undecided");
   return reasons;
 }
 
@@ -89,9 +77,7 @@ export interface ChecksRecord { running(task: Task): boolean; checked(task: Task
  */
 function answeredElsewhere(task: Task, world: SettleWorld): boolean {
   if (!world.isAgent(task.requester)) return false;
-  const personWrote = (change: TaskChange): boolean =>
-    change.note !== undefined && (change.origin ?? (BOOKKEEPERS.has(change.by) || world.isAgent(change.by) ? "system" : "person")) === "person";
-  return task.reviewerId !== undefined || world.checks?.authorized?.(task) === true || sinceDelivery(task.history).some(personWrote);
+  return task.reviewerId !== undefined || world.checks?.authorized?.(task) === true || reviewOf(task, world.isAgent)?.personWrote === true;
 }
 
 /** Work this rule never ends: a goal closes by the person's word (INV-768), a proposal is not work yet. */
@@ -103,7 +89,8 @@ function outOfScope(task: Task, world: SettleWorld): boolean {
 /** A named agent reviewer that has not yet spoken on this delivery: its verdict comes before anything ends the work. */
 function reviewerToCome(task: Task, isAgent: (id: string) => boolean): boolean {
   const reviewer = task.reviewerId;
-  return reviewer !== undefined && isAgent(reviewer) && !sinceDelivery(task.history).some(change => change.by === reviewer || change.by === "review-guard" && change.status !== undefined);
+  const review = reviewOf(task, isAgent);
+  return reviewer !== undefined && isAgent(reviewer) && review?.spoke?.includes(reviewer) !== true && review?.verdict !== true;
 }
 
 /** Handed back unfinished and never submitted: not a delivery. Today that asks the person what next (task-delivery.ts); a review left by an older hand-back waits, and lapses. */
@@ -115,10 +102,9 @@ export function deliveredClose(task: Task, world: SettleWorld): string | undefin
   return "ended on delivery: nothing waits on it and nobody asked to see it first. Not accepted by a person — if it is wrong, say so and it reopens.";
 }
 
-/** When the result went into review, as far as the bounded history remembers. */
-export function inReviewSince(task: Pick<Task, "history" | "createdAt">): number {
-  const at = deliveredAt(task.history);
-  return Date.parse(at >= 0 ? task.history[at]!.at : task.history[0]?.at ?? task.createdAt); // trimmed past it: the oldest change remembered
+/** When the result went into review. */
+export function inReviewSince(task: Pick<Task, "history" | "createdAt" | "kept" | "inReview" | "assigneeId">): number {
+  return Date.parse(reviewOf(task)?.at ?? task.createdAt);
 }
 
 /** The note that ends a review nobody answered in time, or undefined while it should still ask. */

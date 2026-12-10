@@ -25,7 +25,8 @@ import { dirname, join } from "node:path";
 import { agentboxHome, envNumber } from "../config.ts";
 import { deliveredFollowUp, type FollowUp, type HandBackResult, handBack as handBackFollowUp } from "./follow-up.ts";
 import { conversationOfTask, type Pursuit, taskStatusFor } from "./goal-mode.ts";
-import { AGING_ACTOR, GOAL_GATE_ACTOR, isChannelFailureBlock, mayDeliverOn, type TaskChangeOrigin } from "./task-actors.ts";
+import { AGING_ACTOR, GOAL_GATE_ACTOR, mayDeliverOn, type TaskChangeOrigin } from "./task-actors.ts";
+import { blockedFor, type TaskMeaning } from "./task-meaning.ts";
 import { HISTORY_LIMIT, type Refusal, type TaskMove, type TaskUpdate, transition } from "./task-transition.ts";
 import { appendLine, appendLineDurably, type LedgerKind } from "./jsonl.ts"; import { withChange } from "./task-history.ts";
 import { applyFlag, type FlagOutcome, type TaskFlag } from "./task-flag.ts"; import { applyDeliverable, type TaskDeliverable } from "./task-deliverables.ts"; import { applyReply } from "./task-reply.ts";
@@ -116,7 +117,7 @@ export interface TaskChange {
   evidence?: string[];
 }
 
-export interface Task {
+export interface Task extends TaskMeaning {
   delivery?: DeliveryRecord;
   progress?: TaskProgressState; workRoot?: TaskWorkRoot;
   id: string;
@@ -227,8 +228,7 @@ export class TaskStore {
     const history = withChange(task.history, { at, by, origin: "system", note: `committed by ${by}` }, HISTORY_LIMIT);
     const next: Task = { ...task, ...(!this.agents?.has(by) ? {origin:{kind:"user" as const}} : {}), updatedAt: at, history };
     delete next.proposedBy;
-    this.saveTask(next);
-    this.told.tell(next);
+    this.record(next);
     return true;
   }
 
@@ -247,6 +247,17 @@ export class TaskStore {
     if ("refused" in next) return next;
     this.saveTask(next.task); this.told.tell(this.get(id)!);
     return next;
+  }
+  /** A line or a record added beside the status comes through the same function, so what its line means is kept too (INV-2851). */
+  private record(next: Task, tell = true): void {
+    const kept = transition(this.tasks.get(next.id)!, { door: "record", next }, "host", new Date(next.updatedAt), { agents: this.agents });
+    const task = "refused" in kept ? next : kept.task;
+    this.saveTask(task);
+    if (tell) this.told.tell(task);
+  }
+  /** A turn that failed leaves its task blocked for that reason, which the next turn's end may close (`turnFinished`). */
+  turnFailed(id: string, note: string | undefined, now: Date = new Date()): void {
+    this.update(id, { status: "blocked", blockedFor: "channel-failure", note: `failed: ${note ?? "unknown"}` }, "channel", undefined, now);
   }
   onWorkChange(listener: (task: Task) => void): void { this.told.work.on(listener); }
   onChange(listener: (task: Task) => void): () => void { return this.told.changed.on(listener); }
@@ -323,7 +334,7 @@ export class TaskStore {
       ...(input.description !== undefined && input.description.trim() !== ""
         ? { description: clampDescription(input.description) }
         : {}),
-      status: input.pursuit !== undefined ? taskStatusFor(input.pursuit) : "open",
+      status: input.pursuit !== undefined ? taskStatusFor(input.pursuit) : "open", kept: 1,
       requester: input.requester, ...(input.workRoot?{workRoot:{...input.workRoot,state:{...input.workRoot.state,taskId:`t${this.counter}`}}}:{}),
       ...(input.sourceMessageId !== undefined ? { sourceMessageId: input.sourceMessageId } : {}), ...(input.origin ? {origin: structuredClone(input.origin)} : {}),
       ...(input.assigneeId !== undefined ? { assigneeId: input.assigneeId } : {}),
@@ -351,7 +362,7 @@ export class TaskStore {
     const task = this.tasks.get(id);
     if (task === undefined) return { status: "unknown" };
     const { result, task: updated } = applyRevalidation(task, principalId, world, now);
-    if (updated !== undefined) { this.saveTask(updated); }
+    if (updated !== undefined) this.record(updated, false);
     return result;
   }
 
@@ -397,8 +408,7 @@ export class TaskStore {
       updatedAt: recovery.at,
       history,
     };
-    this.saveTask(next);
-    this.told.tell(next);
+    this.record(next);
     return recovery;
   }
 
@@ -430,7 +440,7 @@ export class TaskStore {
   turnFinished(id: string, now: Date = new Date()): { task: Task; coerced?: string } | undefined {
     const task = this.tasks.get(id);
     if (task === undefined) return undefined;
-    if (task.status !== "open" && task.status !== "doing" && !isChannelFailureBlock(task.status, task.history.at(-1))) return { task };
+    if (task.status !== "open" && task.status !== "doing" && blockedFor(task) !== "channel-failure") return { task };
     // A turn ending says nothing about a goal (docs/74 §7 R1): the gate does.
     // Except a request the host carried across turn budgets (INV-1823): answered, it is an ordinary request again.
     const answered = task.pursuit?.completion === "answer" && task.pursuit.status === "complete";
@@ -668,9 +678,9 @@ export class TaskStore {
   /** A supervisor raises attention on a task (INV-1509): a line, an item for a person, nothing about the work. */
   flag(id: string, by: string, note: string, now: Date = new Date()): FlagOutcome {
     const result = applyFlag(this.tasks.get(id), by, note, now, HISTORY_LIMIT);
-    if (result.task !== undefined) { this.saveTask(result.task); this.told.tell(result.task); }
+    if (result.task !== undefined) this.record(result.task);
     return result.outcome;
-  } /** Records a deliverable whose snapshot is already written (INV-1663); undefined for an unknown task. */ deliver(id: string, item: Omit<TaskDeliverable, "id">): TaskDeliverable | undefined { const result = applyDeliverable(this.tasks.get(id), item, HISTORY_LIMIT); if (result !== undefined) { this.saveTask(result.task); this.told.tell(result.task); } return result?.item; } /** Records an agent's final reply on a task (INV-1676); false for an unknown task or an empty reply. */ recordReply(id: string, by: string, text: string, now: Date = new Date()): boolean { const task = applyReply(this.tasks.get(id), by, text, now, HISTORY_LIMIT); if (task === undefined) return false; this.saveTask(task); this.told.tell(task); return true; }
+  } /** Records a deliverable whose snapshot is already written (INV-1663); undefined for an unknown task. */ deliver(id: string, item: Omit<TaskDeliverable, "id">): TaskDeliverable | undefined { const result = applyDeliverable(this.tasks.get(id), item, HISTORY_LIMIT); if (result !== undefined) this.record(result.task); return result?.item; } /** Records an agent's final reply on a task (INV-1676); false for an unknown task or an empty reply. */ recordReply(id: string, by: string, text: string, now: Date = new Date()): boolean { const task = applyReply(this.tasks.get(id), by, text, now, HISTORY_LIMIT); if (task === undefined) return false; this.record(task); return true; }
 
   /** Change a pursuit: the board status follows it (docs/74 §7 R7), recorded under the gate's name — the one path a pursuit moves through. */
   setPursuit(

@@ -25,7 +25,8 @@ import { writeSnapshot } from "../snapshot-file.ts";
 import type { WorkAttention } from "../agents/work-attention.ts";
 import type { PendingWork } from "./pending-work.ts";
 import { awaitsPerson, workOf } from "./person-word.ts";
-import { AGING_ACTOR, type Task, type TaskStore } from "./tasks.ts";
+import { actedSince } from "./task-meaning.ts";
+import type { Task, TaskStore } from "./tasks.ts";
 
 type Dated = Task;
 
@@ -39,7 +40,7 @@ const ASSIGNEE_MOVES = new Set(["open", "doing", "blocked"]);
  * them, and waking the agent then had it ask the same thing a second time (the page walk's "Remind me later" step
  * caught it, once the minute's tick fell after the snooze).
  */
-export function dateWakesAssignee(task: Pick<Task, "status" | "assigneeId" | "waitingOn" | "history" | "title">, isAgent: (id: string) => boolean = () => false): boolean {
+export function dateWakesAssignee(task: Pick<Task, "status" | "assigneeId" | "waitingOn" | "history" | "title" | "kept" | "wait">, isAgent: (id: string) => boolean = () => false): boolean {
   if (task.assigneeId === undefined || !ASSIGNEE_MOVES.has(task.status)) return false;
   return task.waitingOn !== undefined || !awaitsPerson(task, isAgent);
 }
@@ -168,8 +169,9 @@ export function sweepTaskWakes(deps: TaskWakeDeps, now: Date = new Date()): numb
     if (deps.marks.get(task.id) === date) continue;
     // Somebody has moved the task since the date came — a person answered the request it was, the agent itself worked on
     // it: whoever that was has seen it, and the agent already had its turn or is about to. The date is spent, not owed.
-    const moved = task.history.findLast(change => change.by !== AGING_ACTOR);
-    if (moved !== undefined && Date.parse(moved.at) > Date.parse((which === "snooze" ? task.snoozeUntil : task.due)!)) {
+    // "Somebody" is the agent or a person (`actedAt`, task-meaning.ts): the host's own lines — a blocker closing, a mandate check, a
+    // supervisor's flag — are nobody looking, and one landing after the date no longer spends the wake (INV-2851).
+    if (actedSince(task, (which === "snooze" ? task.snoozeUntil : task.due)!)) {
       deps.marks.set(task.id, date, known);
       continue;
     }
