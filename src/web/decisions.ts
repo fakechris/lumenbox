@@ -69,13 +69,13 @@ export interface Viewer {
   principalId: string;
   identities: readonly string[];
   all: boolean;
-  replyRole?: Role | undefined;
+  role?: Role | undefined;
   sees: { agent(agentId: string): boolean; box(boxId: string): boolean; task(task: Task): boolean };
 }
 
 /** The viewer a page request is for: the signed-in person and their reach, or — nobody signed in — the operator, who sees all. */
-export function viewerOf(person: { id: string; identities: readonly string[] } | undefined, reach: Reach, replyRole?: Role): Viewer {
-  return { principalId: person?.id ?? "", identities: person?.identities ?? [], all: person === undefined, replyRole, sees: { agent: reach.agent, box: reach.box, task: reach.task } };
+export function viewerOf(person: { id: string; identities: readonly string[] } | undefined, reach: Reach, role?: Role): Viewer {
+  return { principalId: person?.id ?? "", identities: person?.identities ?? [], all: person === undefined, role, sees: { agent: reach.agent, box: reach.box, task: reach.task } };
 }
 
 /**
@@ -119,7 +119,7 @@ export async function decisionsFor(world: DecisionWorld, viewer: Viewer, now?: D
     outbox: world.drafts().filter(draft => agentOk(draft.agentId)),
     undeliverable: world.undeliverable(),
     // The person a reply answers is shown their own; an Admin, within the boxes they reach (INV-2849).
-    unsentReplies: (world.unsentReplies?.(viewer.principalId, viewer.replyRole) ?? []).filter(reply => reply.standing === "owner" || agentOk(reply.agentId)),
+    unsentReplies: (world.unsentReplies?.(viewer.principalId, viewer.role) ?? []).filter(reply => reply.standing === "owner" || agentOk(reply.agentId)),
     exceptionsHanded: world.exceptions().filter(entry => entry.handedAt !== undefined && entry.skip === undefined && entry.urgent !== true && entry.notice !== true && entry.resolvedAt === undefined && agentOk(entry.agent)),
     // A notice no chat door could carry (INV-2680): it waits on a person from the moment it is left, until dismissed.
     notices: world.exceptions().filter(entry => entry.notice === true && entry.resolvedAt === undefined && agentOk(entry.agent)),
@@ -137,5 +137,6 @@ export async function decisionsFor(world: DecisionWorld, viewer: Viewer, now?: D
     ...(all ? { all: true } : {}), ...(now !== undefined ? { now } : {}),
   });
   fileItems(found, world.listed?.(viewer) ?? []);
+  if (!all && viewer.role === "viewer") found.mine = [];
   return found;
 }

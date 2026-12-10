@@ -43,6 +43,7 @@ export const STEPS = [
       await c.open();
       c.viewerAskedToSettle = await pending();
       c.viewerSidebarWait = await sidebarWait();
+      c.viewerNeedsBadge = await c.page.locator("#needs, #agents .chip-need").evaluateAll(nodes => nodes.some(node => node.getClientRects().length > 0));
       c.viewerFailurePin = await pinCopy(unsentReply.failedWork);
       c.viewerQuestionPin = await pinCopy(unsentReply.question.title);
       await c.addOtherPerson();
@@ -65,6 +66,7 @@ export const STEPS = [
     },
     expect: async c => [
       ...want(!c.viewerAskedToSettle, "a read-only owner is asked to settle a reply"),
+      ...want(!c.viewerSidebarWait && !c.viewerNeedsBadge, "a read-only owner received an actionable inbox or sidebar badge"),
       ...want(c.viewerSidebarWait !== "undeliverable" && c.driverSidebarWait === "undeliverable",
         "the sidebar must count the pending reply only for the writable owner"),
       ...[["read-only failed reply", c.viewerFailurePin], ["read-only question", c.viewerQuestionPin],

@@ -38,7 +38,8 @@ function nowLine(agent) {
 
 /** A member row's line: what it asks of the person, else what it says it is doing, else what it is. */
 function memberLine(agent) {
-  var owed = next.rows.filter(function (row) { return row.assigneeId === agent.id && waitsOnPerson(row); })
+  var work = owedWork(next.mine);
+  var owed = next.rows.filter(function (row) { return row.assigneeId === agent.id && waitsOnPerson(row) && work.some(function (item) { return item.ref === row.id; }); })
     .sort(function (a, b) { return String(a.updatedAt).localeCompare(String(b.updatedAt)); })[0];
   if (owed) return askLine(owed);
   var awaiting = agent.facts && agent.facts.awaiting;

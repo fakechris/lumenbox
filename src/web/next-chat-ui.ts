@@ -569,7 +569,7 @@ function renderThread(view) {
   var asking = mine.filter(function (row) { return row.status === "blocked" && nextNeedOf(row) && !putOff(row) && (row.conversation || "main") === chat.conversation; });
   // Waiting items show via the top floating pill + centered focus popover (next-focus-ui.ts, INV-2546).
   var settled = receiptsAmong(); placeDock(agent ? needDock(agent) : null, agent);
-  var owed = new Set(canDriveAgents() ? owedWork(next.mine).map(function (item) { return item.ref; }) : []);
+  var owed = new Set(owedWork(next.mine).map(function (item) { return item.ref; }));
   mine.filter(function (row) { return nextGroupOf(nextStateOf(row).key) !== "done" && delivered.indexOf(row) < 0 && asking.indexOf(row) < 0; }).forEach(function (row) {
     var pin = el("button", "pin"), body = el("span", "body"), notMine = !owed.has(row.id);
     var reason = notMine && nextStateOf(row).key === "answer" ? t("ui.next.line.waiting-for-response") : reasonOf(row, notMine);

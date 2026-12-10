@@ -221,6 +221,7 @@ function showConversation(agentId, conversation) {
 function topicEvent(event) {
   var id = event.conversation;
   if (!id) return;
+  if (event.type === "reply_mark") { if (chat.topics[id]) openTopic(id, true); return; }
   if (event.type === "turn_started") { chat.topicLive[id] = true; render(); return; }
   if (event.type !== "prompt" && event.type !== "turn_finished" && event.type !== "turn_failed" && event.type !== "turn_interrupted") return;
   if (event.type !== "prompt") delete chat.topicLive[id];
