@@ -110,7 +110,8 @@ test("a continuation whose turn cannot open is tried again by itself, and the re
       assert.equal(task()!.status, "done", `the next one ran without anybody restarting anything: ${JSON.stringify(task()!.history.map(row => row.note))}`);
       assert.equal(parts(files), 90);
       assert.ok(task()!.history.some(row => /continuation turn failed; retry 1 of/.test(row.note ?? "")), "and the failure is on the card as a failed continuation");
-      assert.equal(told.length, 0);
+      assert.equal(told.length, 1);
+      assert.match(told[0]!, /30 秒后重试/);
     },
   });
   try {

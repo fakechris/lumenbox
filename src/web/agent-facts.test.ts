@@ -63,10 +63,11 @@ test("waiting on the person is their own list: an outbox draft, stale authority 
   const { facts, state } = harness();
   const drafts: Draft[] = [], tasks: Task[] = [], held: { slug: string; name: string; at: string; by: string; code: string; reason: string; agentId?: string }[] = [];
   const questions: WatchedQuestion[] = [], approvals: PendingApproval[] = [], stalled: ExceptionEntry[] = [];
+  const handovers: { id: string; agentId: string; agentName: string; instruction: string; reason: string; conversation?: string }[] = [];
   const dir = tempDir("agentbox-agent-facts-");
   const roster = new Principals(join(dir, "principals.json"));
   roster.save([{ id: "ann", name: "Ann", role: "driver", identities: ["feishu:ou_ann"] }, { id: "bea", name: "Bea", role: "driver", identities: [] }]);
-  const world = { tasks: () => tasks, questions: () => questions, approvals: () => approvals, drafts: () => drafts, paused: () => [], exceptions: () => stalled, routinesHeld: async () => held,
+  const world = { tasks: () => tasks, questions: () => questions, approvals: () => approvals, drafts: () => drafts, paused: () => [], exceptions: () => stalled, routinesHeld: async () => held, handovers: () => handovers,
     undeliverable: () => [], unanswered: () => [], nameOf: decisionNames(() => undefined, roster), personIds: () => new Set(["ann", "bea"]), agentIds: () => new Set(["ada", "vic"]),
     chatKeyOf: () => undefined, active: () => false, checkPending: () => false, workOf: () => "/work", defaultBoxId: () => "default" } as unknown as DecisionWorld;
   const sees = { agent: () => true, box: () => true, task: () => true };
@@ -105,6 +106,18 @@ test("waiting on the person is their own list: an outbox draft, stale authority 
   waits = await agree(bea);
   assert.equal(facts.forAgent("ada", waits).awaiting?.kind, "routine-paused", "a routine the host held waits until somebody resumes it");
   held.length = 0;
+
+  // A desktop an agent handed over, and the credentials a task was stopped for, wait on the row as in the inbox and the pill (INV-2880): they were the
+  // conversation's own card, so the row and the sidebar said nothing while the pill said 1.
+  handovers.push({ id: "h1", agentId: "ada", agentName: "Ada", instruction: "Sign in to the bank", reason: "it needs your login", conversation: "main" });
+  assert.equal(facts.forAgent("ada", await agree(bea)).awaiting?.kind, "handover", "a desktop handed over waits on whoever reaches the agent, as a secret does");
+  handovers.length = 0;
+  tasks.push({ title: "Charge the card", status: "blocked", requester: "ann", assigneeId: "vic", createdAt: "2026-11-28T00:00:00.000Z", updatedAt: "2026-11-29T00:00:00.000Z", id: "t1", waitingOn: "credentials: STRIPE_KEY (to charge)",
+    history: [{ at: "2026-11-29T00:00:00.000Z", by: "host", status: "blocked", note: "before this can start: STRIPE_KEY" }] } as Task);
+  waits = await agree(ann);
+  assert.equal(facts.forAgent("vic", waits).awaiting?.kind, "credentials", "work stopped for credentials waits on the person whose work it is");
+  assert.equal(facts.forAgent("vic", await agree(bea)).awaiting, undefined, "and not on Bea, who only shares the sandbox");
+  tasks.length = 0;
 
   // A routine whose windows keep being skipped is one decision, in the inbox and on its agent's row, with nobody handing it over (INV-2646).
   const skipped = (code: string): ExceptionEntry => ({ id: `x-${code}`, kind: "routine", subject: `watch-${code}`, agent: "ada", reason: "", attempt: 4, firstAt: "2026-12-03T04:00:00.000Z", at: "2026-12-03T04:30:00.000Z",

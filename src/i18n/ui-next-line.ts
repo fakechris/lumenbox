@@ -4,9 +4,15 @@
  * account in `ui.wr.*`.
  */
 export const UI_NEXT_LINE: Record<string, readonly [string, string]> = {
+  "ui.next.chat.ended.budget-check": ["达到单轮上限，进度已保存", "Turn limit reached; progress saved"],
+  "ui.next.act.resumeTask": ["继续任务", "Resume task"],
+  "ui.next.panel.resumeTask": ["从保存的进度继续，不会新建任务。", "Continue from saved progress without starting a new task."],
+  "ui.next.state.paused": ["已暂停", "Paused"],
   "ui.next.line.answer": ["等你回答", "Waiting for your answer"],
   "ui.next.line.await.approval": ["等你允许它做一步操作", "Waiting for you to allow a step"],
   "ui.next.line.await.handoff": ["等你把桌面交还给它", "Waiting for you to hand the desktop back"],
+  "ui.next.line.await.handover": ["等你把桌面交还给它", "Waiting for you to hand the desktop back"], // the ledger's own kind for a desktop handed over (INV-2880)
+  "ui.next.line.await.credentials": ["等你补上它需要的凭据", "Waiting for you to give it the credentials it needs"],
   "ui.next.line.await.spend-limit": ["到了花费上限，等你决定", "At its spending limit; waiting for you"],
   "ui.next.line.await.provider-resting": ["模型服务暂时不可用，稍后会接着做", "The model service is resting; it carries on later"],
   "ui.next.line.await.outbox": ["写好了一条要发出的消息，等你确认", "Drafted something to send; waiting for you to confirm"],
@@ -32,7 +38,7 @@ export const UI_NEXT_LINE: Record<string, readonly [string, string]> = {
   "ui.next.line.blocker.confirmation": ["等你确认", "Waiting for you to confirm"],
   "ui.next.line.blocker.dependency": ["等另一件工作的结果", "Waiting on another piece of work"],
   "ui.next.line.blocker.plan": ["计划里还有步骤没做完", "Steps of its plan are still left"],
-  "ui.next.line.blocker.execution": ["这一轮没做完，会接着做", "Not finished this round; it carries on"],
+  "ui.next.line.blocker.execution": ["这一轮未完成", "This turn did not finish the work"],
   "ui.next.line.blocker.empty_output": ["本轮已结束。请再问一次。", "This turn ended. Ask again."],
   "ui.next.line.blocker.failed": ["出错停下了，打开看是哪一步", "Stopped on an error; open it to see where"],
   "ui.next.line.blocker.model_auth_rejected": ["模型供应商拒绝了凭据", "The model provider rejected the credentials"],

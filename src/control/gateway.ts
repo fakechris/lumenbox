@@ -115,12 +115,11 @@ export interface Session {
 /**
  * Signs and checks a session, so no session table is needed and no cookie is believed.
  *
- * The role travels in the cookie rather than being looked up per request. That is a deliberate
- * trade: it costs a store read per request to look up, and it means a role change takes effect on
- * the next sign-in rather than immediately. Chosen because the alternative — trusting a cookie for
- * *identity* and the store for *privilege* — invites the bug where one is checked and the other is
- * not. Revocation that has to be immediate is suspending the tenant or the user, which is checked
- * on every request anyway.
+ * The cookie names who signed in; it is not the last word on what they may still do. Every request
+ * and every desktop socket checks the store too (`Gateway.admit`): the tenant and the person are
+ * active, the membership still exists, and the role the box is told is the membership's current
+ * one. So suspending a tenant or a person, removing a member or lowering a role takes effect now,
+ * not when the cookie expires.
  */
 export class SessionSigner {
   constructor(private readonly secret: Buffer) {}
@@ -280,6 +279,23 @@ export class Gateway {
     this.log = options.log ?? (() => {});
   }
 
+  /**
+   * Whether a signed session still stands, checked on every request and every desktop socket, not
+   * just at sign-in: the tenant and the person are active and the person is still a member. This is
+   * what makes suspending a tenant or a person, or removing a member, take effect now rather than
+   * when the cookie expires. The role returned is the membership's current one, not the cookie's.
+   */
+  private admit(session: Session): { session: Session } | { refusal: string } {
+    const tenant = this.options.store.getTenant(session.tenantId);
+    if (tenant === undefined) return { refusal: "This account no longer exists.\n" };
+    if (tenant.state !== "active") return { refusal: `This account is ${tenant.state}.\n` };
+    const user = this.options.store.getUser(session.userId);
+    if (user === undefined || user.state !== "active") return { refusal: "This user is suspended.\n" };
+    const membership = this.options.store.membership(session.userId, session.tenantId);
+    if (membership === undefined) return { refusal: "You are no longer a member of this account.\n" };
+    return { session: { ...session, role: membership.role } };
+  }
+
   /** Who this request is, from its signed cookie. */
   sessionOf(req: IncomingMessage): Session | undefined {
     const cookies = parseCookies(req.headers.cookie);
@@ -302,8 +318,11 @@ export class Gateway {
     if (route.kind === "login-submit") return this.handleLogin(req, res);
     if (route.kind === "template-api") return this.handleTemplateApi(req, res, url);
     if (route.kind === "share-page") {
-      const session = this.sessionOf(req);
-      const page = renderSharePage(this.options.store, route.shareId, session === undefined ? undefined : { tenantId: session.tenantId });
+      // A team-only page is for a current member, not for whoever still holds a cookie.
+      const cookieSession = this.sessionOf(req);
+      const admitted = cookieSession === undefined ? undefined : this.admit(cookieSession);
+      const viewer = admitted !== undefined && "session" in admitted ? { tenantId: admitted.session.tenantId } : undefined;
+      const page = renderSharePage(this.options.store, route.shareId, viewer);
       res.writeHead(page.status, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" });
       res.end(page.html);
       return;
@@ -317,8 +336,8 @@ export class Gateway {
       return;
     }
 
-    const session = this.sessionOf(req);
-    if (session === undefined) {
+    const cookieSession = this.sessionOf(req);
+    if (cookieSession === undefined) {
       // A page navigation gets the login form; anything else gets a status, because redirecting an
       // API call or an image to HTML produces a confusing parse error instead of a clear 401.
       if ((req.headers.accept ?? "").includes("text/html")) {
@@ -331,25 +350,13 @@ export class Gateway {
       return;
     }
 
-    // Checked on every request, not just at sign-in: this is what makes suspending a tenant or a
-    // person take effect now rather than when their cookie expires, and it is why the role can
-    // safely travel in the cookie.
-    const tenant = this.options.store.getTenant(session.tenantId);
-    if (tenant === undefined || tenant.state !== "active") {
+    const admitted = this.admit(cookieSession);
+    if ("refusal" in admitted) {
       res.writeHead(403, { "content-type": "text/plain" });
-      res.end(
-        tenant === undefined
-          ? "This account no longer exists.\n"
-          : `This account is ${tenant.state}.\n`
-      );
+      res.end(admitted.refusal);
       return;
     }
-    const user = this.options.store.getUser(session.userId);
-    if (user !== undefined && user.state !== "active") {
-      res.writeHead(403, { "content-type": "text/plain" });
-      res.end("This user is suspended.\n");
-      return;
-    }
+    const session = admitted.session;
 
     if (route.kind === "admin") {
       const admin = adminRouteOf(req.method ?? "GET", url.pathname);
@@ -601,11 +608,17 @@ export class Gateway {
       socket.end("HTTP/1.1 403 Forbidden\r\n\r\n");
       return;
     }
-    const session = this.sessionOf(req);
-    if (session === undefined) {
+    const cookieSession = this.sessionOf(req);
+    if (cookieSession === undefined) {
       socket.end("HTTP/1.1 401 Unauthorized\r\n\r\n");
       return;
     }
+    const admitted = this.admit(cookieSession);
+    if ("refusal" in admitted) {
+      socket.end("HTTP/1.1 403 Forbidden\r\n\r\n");
+      return;
+    }
+    const session = admitted.session;
     const box = await this.options.allocator.find(session.tenantId);
     if (box === undefined || box.state !== "ready") {
       socket.end("HTTP/1.1 503 Service Unavailable\r\n\r\n");

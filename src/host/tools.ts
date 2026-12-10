@@ -813,8 +813,8 @@ export function buildTools(
       description:
         "Put work into DingTalk (钉钉) through the connected app. Actions: doc_create (name — creates an empty document " +
         "in your My Documents space and returns its link; writing the body is not supported yet, so say so), " +
-        "calendar_event (summary, start, end, timezone; on your calendar). DingTalk acts for a person by their unionId: " +
-        "yours is used when known, otherwise pass operator_union_id. attendees invites other people — shown first, may need approval.",
+        "calendar_event (summary, start, end, timezone; on your calendar). It acts only for the person who asked, by their " +
+        "linked DingTalk id; operator_union_id, if given, must be theirs. attendees invites other people — shown first, may need approval.",
       input_schema: {
         type: "object",
         properties: {

@@ -16,6 +16,18 @@ function isTask(ref) { return /^t\\d+$/.test(ref); }
 
 /** What happens if the person does nothing (docs/121 §4), in the page's words and the person's clock. */
 function ignoredLine(ignored) {
+  // A deadline still ahead is said as time left ("in 59 min"), not as a clock time that reads like the past:
+  // at 00:08 a card due at 23:20 looked already expired (INV-2869).
+  if (ignored.code === "refused-at" && ignored.at) {
+    var left = Date.parse(ignored.at) - Date.now();
+    if (left > 60_000) {
+      var minutes = Math.round(left / 60_000);
+      var when = minutes < 60 ? t("ui.next.ignored.inMinutes", { n: minutes }) : t("ui.next.ignored.inHours", { n: Math.round(minutes / 60) });
+      return minutes < 60
+        ? t("ui.next.ignored.refused-near", { when: when, at: new Date(ignored.at).toLocaleString() })
+        : t("ui.next.ignored.refused-in", { when: when });
+    }
+  }
   var at = ignored.at ? new Date(ignored.at).toLocaleString() : "";
   return t("ui.next.ignored." + ignored.code, { at: at, who: ignored.who || t("ui.next.stall.itsAgent"), value: ignored.value || "" });
 }
@@ -28,6 +40,7 @@ function owedText(item) {
     return because.length ? because[0].textContent : t("ui.next.chat.review");
   }
   // Said plainly when silence archives it, and when (INV-2680): the chat's nudge says so, and this row is the same ask.
+  if (item.requesterSignInRequired) return t("ui.next.inbox.requesterSignIn");
   if (item.kind === "nudged") return item.archiveAt ? t("ui.next.inbox.nudgedArchive", { when: new Date(item.archiveAt).toLocaleString() }) : t("ui.next.inbox.nudged");
   if (item.stall) return stallWay(item.stall, item.with);
   if (item.holds) return t("ui.next.inbox.holds", { agent: item.with || t("ui.next.stall.itsAgent") });
@@ -41,6 +54,26 @@ function owedText(item) {
  * the way and what ends it. The server's sentence says the same in English; this is the one a person reads here.
  */
 function stallTitle(stall) { return t("ui.next.stall.title", { name: stall.name, n: stall.count, since: agoText(stall.since) }); }
+
+/**
+ * An item's title in the page's own words (INV-2883). The host composes most of them (host/attention.ts, said) and cannot know
+ * the language, so it gives the code and the facts (titleParts) and the words are ui.next.title.CODE, as a routine's stall
+ * is above. A closed kind a blank names (a draft's, a failure's) is worded too; in Chinese a consent says what it asks in the host's
+ * own phrase, as its card does. An item whose title is somebody's own words (a task, a question) has no parts and shows as it is.
+ */
+function titleVars(parts) {
+  var vars = {}, name;
+  for (name in parts) vars[name] = parts[name];
+  if (parts.kind !== undefined && MSG["ui.next.title.kind." + parts.kind] !== undefined) vars.kind = t("ui.next.title.kind." + parts.kind);
+  if (parts.phrase && "{{@locale}}" !== "en" && parts.phrase["{{@locale}}"]) vars.what = parts.phrase["{{@locale}}"];
+  return vars;
+}
+function itemTitle(item) {
+  if (item.stall) return stallTitle(item.stall);
+  var parts = item.titleParts, key = parts ? "ui.next.title." + parts.code : "";
+  if (parts && parts.n === 1 && MSG[key + "One"] !== undefined) key += "One"; // one of it, said the way the language says one
+  return parts && MSG[key] !== undefined ? t(key, titleVars(parts)) : item.title;
+}
 function stallWay(stall, who) {
   var known = ["member_paused", "member_busy", "overlap_in_flight", "host_down", "idle_owner"].indexOf(stall.code) >= 0;
   var card = stall.card ? stall.card.id + (stall.card.title ? " “" + stall.card.title + "”" : "") : t("ui.next.stall.earlier");
@@ -59,7 +92,7 @@ function heldLines() {
   return next.mine.filter(function (item) { return item.holds && item.agentId === chat.agentId; }).map(function (item) {
     var pin = el("button", "pin"), body = el("span", "body");
     pin.dataset.holds = item.ref;
-    body.appendChild(el("div", "title", item.title));
+    body.appendChild(el("div", "title", itemTitle(item)));
     body.appendChild(el("div", "why", owedText(item)));
     pin.appendChild(chip({ tone: "need", key: "waiting" })); pin.appendChild(body);
     pin.addEventListener("click", function () { openPanel(item.ref); });
@@ -192,8 +225,12 @@ function inboxPlace(item) {
   if (card) return { go: function () { openPanel(card); }, label: t("ui.next.inbox.go", { place: card }) };
   // A record nobody asked for that holds a conversation (INV-2676) goes to its own panel, where it is stopped.
   if (item.holds) return { go: function () { openPanel(item.ref); }, label: t("ui.next.inbox.go", { place: item.ref }) };
-  if (item.stall && next.agents[item.agentId]) return { go: function () { openChat(item.agentId); }, label: t("ui.next.inbox.go", { place: agentName(item.agentId) }) };
-  return placeOf(item);
+  // The place the item names comes before its agent's chat (INV-2871): a routine whose check was never tried is dealt with in
+  // Automations, and a press that opened the chat a person is already in showed them nothing.
+  var named = placeOf(item);
+  if (named) return named;
+  if (item.stall && next.agents[item.agentId] && !(next.view === "chat" && chat.agentId === item.agentId)) return { go: function () { openChat(item.agentId); }, label: t("ui.next.inbox.go", { place: agentName(item.agentId) }) };
+  return null;
 }
 
 function settle(node, text) { node.replaceChildren(el("span", "body", text)); node.style.opacity = "0.6"; refreshSoon(); }
@@ -201,10 +238,10 @@ function settle(node, text) { node.replaceChildren(el("span", "body", text)); no
 function inboxRow(item) {
   var node = el("div", "row"), open = el("button", "open"), body = el("span", "body"), acts = el("span", "acts"), under = el("div", "under");
   if (item.kind === "question" && item.answer && item.answer.questionId) node.dataset.questionId = item.answer.questionId;
-  body.appendChild(el("div", "title", item.stall ? stallTitle(item.stall) : item.title));
+  body.appendChild(el("div", "title", itemTitle(item)));
   body.appendChild(el("div", "why", owedText(item)));
   if (item.ignored) body.appendChild(el("div", "ignored", ignoredLine(item.ignored))); // what silence does: every item says it (docs/121 §4)
-  open.appendChild(el("span", "who", initial(item.with || item.title)));
+  open.appendChild(el("span", "who", initial(item.with || itemTitle(item))));
   open.appendChild(body);
   // A row about a message lands on it (INV-2739); one with a place goes there and nowhere else (a routine's slug can look
   // like a work id); else it opens the work when it is about work, or the conversation with the agent that asked.
@@ -247,10 +284,25 @@ function inboxRow(item) {
     });
     acts.appendChild(send); acts.appendChild(change); acts.appendChild(refuse);
   }
+  // Credentials a started task lacks are put in Settings → Team, as the card says (INV-2880); this row is all there is after a reload, when the card's event is gone.
+  if (item.kind === "credentials" && canOperateInstallation()) {
+    var fill = el("button", "act-primary", t("ui.next.card.credentialsOpen"));
+    fill.addEventListener("click", function () { openSettingsPane("team"); });
+    acts.appendChild(fill);
+  }
   if (item.kind === "close-proposal") {
     var keep = el("button", "act", t("ui.next.act.keepOpen"));
     keep.addEventListener("click", function () { postJson("/api/tasks/oppose-close", { id: item.ref }).then(function () { settle(node, t("ui.next.done.kept")); }, failed); });
     acts.appendChild(keep);
+  }
+  if (item.kind === "nudged" && !item.requesterSignInRequired) {
+    var done = el("button", "act", t("ui.next.act.markDone"));
+    var clearNudge = function () { node.remove(); refreshSoon(); };
+    done.addEventListener("click", function () {
+      postJson("/api/tasks/update", { id: item.ref, status: "done" }).then(clearNudge, failed);
+    });
+    acts.appendChild(done);
+    acts.appendChild(laterButton(item.ref, clearNudge));
   }
   ((item.answer && item.answer.options) || []).forEach(function (option) {
     var pick = el("button", "act", option);
@@ -273,7 +325,7 @@ function inboxRow(item) {
   if (item.deadline) node.appendChild(el("span", "when", agoText(item.deadline)));
   // Work that waits on the person is answered on its row with the buttons its card has, and the line saying what each
   // does (INV-2189): it had none here, and its card sat one page of several above a conversation.
-  var work = !acts.childNodes.length && isTask(item.ref) ? next.rows.filter(function (row) { return row.id === item.ref; })[0] : null, family = work ? nextNeedOf(work) : "";
+  var work = !acts.childNodes.length && item.kind !== "nudged" && isTask(item.ref) ? next.rows.filter(function (row) { return row.id === item.ref; })[0] : null, family = work ? nextNeedOf(work) : "";
   var answer = el("div", "decide");
   if (family === "delivery") resultActs(answer, work);
   else if (family) needActs(answer, work);
@@ -494,13 +546,20 @@ function refreshSoon() { clearTimeout(refreshTimer); refreshTimer = setTimeout(r
  * answer cannot put it back either.
  */
 var answeredConsents = {};
-function stillWaiting(mine) { return mine.filter(function (item) { return !(item.kind === "approval" && answeredConsents[item.ref]); }); }
-/** True when the count changed. */
+function stillWaiting(mine) { return mine.filter(function (item) { return !((item.kind === "approval" || item.kind === "handover") && answeredConsents[item.ref]); }); }
+/** True when the count changed. A desktop handed back (INV-2880) is the same: its id is a UUID too, and never waits again. */
 function needsAnswered(ids) {
   ids.forEach(function (id) { answeredConsents[id] = true; });
   var before = next.mine.length;
   next.mine = stillWaiting(next.mine);
   return next.mine.length !== before;
+}
+/**
+ * Credentials that came in take their item out of "Needs you" in the draw that drops their card (INV-2880). A task can wait on
+ * credentials again, so nothing is remembered: the re-read the event starts settles it, and the pill and the sidebar read the same list.
+ */
+function needsCovered(task) {
+  next.mine = next.mine.filter(function (item) { return !(item.kind === "credentials" && item.ref === task); });
 }
 
 /** Work put off comes back to "needs you" when its time is up (INV-2398): no event says so, so the page reads again then. */
@@ -608,6 +667,7 @@ function nextStart() {
     var kind = event && event.type;
     if (kind === "template_staged") invalidateAgentTemplate(event.agentId);
     if (["box_status", "task_changed", "approval_pending", "approval_settled", "question", "prompt", "told", "turn_finished", "turn_failed", "reset"].includes(kind)) refreshSoon(); // prompt: a reply may answer what waited (INV-2398)
+    if (kind === "handover_pending" || kind === "credentials_needed" || kind === "credentials_covered") refreshSoon(); // a desktop handed over, work stopped for credentials: both are listed under "Needs you" now (INV-2880)
     if (kind === "error") refreshSoon(); // a host notice may be about something that waits on the person now: a routine that stopped running (INV-2646)
     if (kind === "tool_end" && event.tool === "SetTodos") refreshSoon(); // a member moved through its list: its row's line is what it marked doing
     if (next.view === "files" && (kind === "turn_finished" || kind === "box_status") && workFiles.box === (event.boxId || next.agents[event.agentId]?.boxId)) {

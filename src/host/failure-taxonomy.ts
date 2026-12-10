@@ -55,6 +55,16 @@ const BY_ERROR_TYPE: Readonly<Record<string, FailureCategory>> = {
   api_error: "network",
 };
 
+/**
+ * The error type the provider named: the Anthropic SDK's APIError carries the provider's body in `error`,
+ * `{type:"error", error:{type, message}}`. `undefined` when there is no such body. transient.ts reads it
+ * too, through here, so what kind of thing went wrong and whether to retry are never answered from two readings of it.
+ */
+export function providerErrorType(record: { error?: unknown }): string | undefined {
+  const body = record.error as { type?: unknown; error?: { type?: unknown } } | undefined;
+  return typeof body?.error?.type === "string" ? body.error.type : typeof body?.type === "string" && body.type !== "error" ? body.type : undefined;
+}
+
 /** Node's errno codes for a connection that never got an answer. */
 const NETWORK_CODES = new Set(["ECONNRESET", "ECONNREFUSED", "ENOTFOUND", "EAI_AGAIN", "EPIPE", "ECONNABORTED", "EHOSTUNREACH", "ENETUNREACH"]);
 const TIMEOUT_CODES = new Set(["ETIMEDOUT", "UND_ERR_CONNECT_TIMEOUT", "UND_ERR_HEADERS_TIMEOUT", "UND_ERR_BODY_TIMEOUT"]);
@@ -73,10 +83,7 @@ function fromFields(error: unknown, seen: Set<unknown>): FailureCategory | undef
   seen.add(error);
   const record = error as { status?: unknown; code?: unknown; error?: unknown; message?: unknown; cause?: unknown };
 
-  // The Anthropic SDK's APIError: `error` is the provider's body, `{type:"error", error:{type, message}}`.
-  const body = record.error as { type?: unknown; error?: { type?: unknown } } | undefined;
-  const errorType =
-    typeof body?.error?.type === "string" ? body.error.type : typeof body?.type === "string" && body.type !== "error" ? body.type : undefined;
+  const errorType = providerErrorType(record);
   const status = typeof record.status === "number" ? record.status : undefined;
   const message = typeof record.message === "string" ? record.message : "";
 

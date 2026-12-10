@@ -10,9 +10,16 @@ import { skillsDir } from "../host/box-paths.ts";
 import { type BundleStore, narrowSkills } from "../host/bundles.ts";
 import type { Scheduler } from "../host/schedule.ts";
 import { type SkillCache, visibleTo } from "../host/skills.ts";
+import { apiError } from "./api-error.ts";
 import type { StartAccess } from "./client-api/start.ts";
 import { type RoutineSwitchDeps, switchRoutine } from "./routine-switch.ts";
 import { shelfLists } from "./template-intake.ts";
+
+export async function composerSkills(agentId: string, mayRead: (id: string) => boolean, start: StartAccess) {
+  if (!mayRead(agentId)) return { status: 404, body: apiError("api-not-found") };
+  const skills = await start.skillsOf(agentId);
+  return { status: 200, body: { skills: skills.map(({ slug, name, description }) => ({ slug, name, description })) } };
+}
 
 export function clientStartAccess(
   orchestrator: { boxClientById(boxId: string): BoxClient | undefined; scheduler: Pick<Scheduler, "resume" | "keyOf">; skillsFor(boxId: string): Pick<SkillCache, "refresh">; bundles: Pick<BundleStore, "forBox"> },

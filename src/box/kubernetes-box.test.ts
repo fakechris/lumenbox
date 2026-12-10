@@ -163,8 +163,29 @@ test("after a server restart a lost pod is recreated on its volumes with its tok
     assert.ok(lines.some(line => line.includes(a.name) && line.includes("restarted")));
     const after = (owner: string) => restarted.list(owner)[0]!;
     assert.equal(after("alice").status, "ready");
+    assert.equal(after("alice").image, "fakechris/lumenbox:0.3.28", "the record says the image the box was rebuilt with (INV-2903)");
     assert.equal(after("bob").status, "failed");
     assert.equal(after("bob").stateReason, "Gone");
+  } finally {
+    cleanup();
+  }
+});
+
+test("an upgrade recovers the box on the new image and the record follows it, so the page does not keep saying the old one (INV-2903)", async () => {
+  const { fake, kube, open, cleanup } = fixture(undefined, "fakechris/lumenbox:0.3.28");
+  try {
+    const oldImage = "fakechris/lumenbox:0.3.28", newImage = "fakechris/lumenbox:0.4.28";
+    const before = await open().create("alice", "r1");
+    assert.equal(before.image, oldImage);
+    fake.pods.delete(before.name); // the upgrade took the pod with it
+    const upgraded = new KubernetesBoxDriver({ boxes: kube, image: newImage, decision: staticDecision({ memory: "2Gi", storage: "1Gi" }) });
+    const recovered = open(upgraded);
+    await recovered.recover(() => {});
+    const after = recovered.list("alice")[0]!;
+    assert.equal(after.status, "ready");
+    assert.equal(after.image, newImage, "the record follows the rebuild, not the image it was created with");
+    const container = (fake.pods.get(before.name)!.spec.containers as Record<string, unknown>[])[0]!;
+    assert.equal(container.image, newImage);
   } finally {
     cleanup();
   }

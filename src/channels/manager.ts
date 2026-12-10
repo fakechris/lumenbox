@@ -26,6 +26,7 @@
 
 import { mandateNote, reauthorisationNeeded } from "./mandate-text.ts";
 import { followUpPrompt } from "../host/follow-up.ts";
+import { WorkContinuationRefused } from "../host/work-root-store.ts";
 import { type Drop, type DropDeps, dropsFor, handedFilesNote } from "./drop-files.ts";
 import { describePurpose, type OutboundPurpose } from "../host/outbound.ts";
 import type { OutboxSender } from "./outbox-sender.ts"; import { recording, type SentLedger } from "./sent-ledger.ts";
@@ -1593,15 +1594,10 @@ ${input.options.map(option => `· ${option}`).join("\n")}`
       return "当前是隔离上下文，首版只接受文字；附件没有写入或交给模型。请先单独发送 /new 退出隔离模式。";
     }
 
-    // A dropped file with nothing said is a delivery; with an instruction in the same
-    // message it is work starting. The first version treated every message carrying files
-    // as a delivery and ignored its text — the person had just said what they wanted, and
-    // was told to say what they wanted. Walkthrough step zero, broken at the first second.
+    // A wordless drop is a delivery; a file with an instruction starts work.
     if (message.files !== undefined && message.files.length > 0 && parseContinuation(parseAddress(message.text).text) === undefined) {
       if (control.agentName === undefined && to.fallback === undefined && this.deps.route !== undefined) return to.none?.(); // nobody here to hand a file to (INV-2221)
-      const drop = this.runDrop(adapter, message).catch(error => {
-        this.deps.log(`channel ${adapter.name}: file request failed (${error instanceof Error ? error.message : String(error)})`);
-      }).finally(() => {
+      const drop = this.runDrop(adapter, message).catch(error => this.requestFailed(adapter, message, error)).finally(() => {
         this.inflight.delete(drop);
         this.inflightContexts.delete(drop);
       });
@@ -1647,8 +1643,7 @@ ${input.options.map(option => `· ${option}`).join("\n")}`
     } else if (claimsReference(text)) {
       return "请使用 /answer 问题编号 答案，或 /continue 任务编号 追加内容。";
     }
-    // A person's message in a task's own thread is that task's agent's to decide first (INV-1462): a follow-up turn
-    // on the task, never a new one — unless the agent hands it back, when it is routed as the new work it is.
+    // A thread reply belongs to its task unless the agent hands it back (INV-1462).
     const owner = message.threadKey !== undefined && answering === undefined && addition === undefined && !parseStopRequest(text) && !parseAcceptance(text)
       ? this.deps.board?.ownerOf?.(message.threadKey, message.messageId ?? message.id ?? "") : undefined;
     if (owner !== undefined) {
@@ -1657,7 +1652,7 @@ ${input.options.map(option => `· ${option}`).join("\n")}`
       if (owner.agent !== undefined) this.agentNames.set(owner.agent.id, owner.agent.name);
       const followUp = this.runTask(adapter, message, agentName ?? owner.agent?.id ?? to.fallback?.id, followUpPrompt({ id: owner.taskId, title: owner.title }, text), undefined, { existingTaskId: owner.taskId, cardTitle: `跟进：${owner.title}` })
         .then(() => { const why = this.deps.board?.handedBack?.(owner.taskId); if (why !== undefined) { this.deps.log(`channel ${adapter.name}: ${owner.taskId} handed the follow-up back (${why}); routing it as new work`); return this.runTask(adapter, {...message,id:`reroute:${message.id}`,requestOf:message.id}, agentName ?? to.fallback?.id, text, undefined, { cardTitle: firstLine(text) }); } return undefined; })
-        .catch(error => { this.deps.log(`channel ${adapter.name}: follow-up failed (${error instanceof Error ? error.message : String(error)})`); })
+        .catch(error => this.requestFailed(adapter, message, error))
         .finally(() => { this.inflight.delete(followUp); this.inflightContexts.delete(followUp); });
       this.inflight.add(followUp); this.inflightContexts.set(followUp, conversationKey);
       return undefined;
@@ -1709,10 +1704,7 @@ ${input.options.map(option => `· ${option}`).join("\n")}`
             await this.runTask(adapter, message, addressed, textForTurn, files, { questionId: answering?.id, onSucceeded: () => { succeeded = true; } });
           })();
 
-    // The work runs behind this return; the decisions above stay synchronous.
-    const task = work.catch(error => {
-      this.deps.log(`channel ${adapter.name}: request failed (${error instanceof Error ? error.message : String(error)})`);
-    }).finally(() => {
+    const task = work.catch(error => this.requestFailed(adapter, message, error)).finally(() => {
       this.inflight.delete(task);
       this.inflightContexts.delete(task);
       // A candidate, not an authorisation (INV-1190).
@@ -1725,6 +1717,13 @@ ${input.options.map(option => `· ${option}`).join("\n")}`
     this.inflight.add(task);
     this.inflightContexts.set(task, conversationKey);
     return undefined;
+  }
+
+  private async requestFailed(adapter: ChannelAdapter, message: InboundMessage, error: unknown): Promise<void> {
+    const chatKey = message.threadKey ?? message.chatKey ?? message.identity;
+    if (error instanceof WorkContinuationRefused)
+      await this.deliver(adapter, chatKey, message.identity, error.message, message.messageId ? { replyTo: message.messageId } : undefined).catch(() => {});
+    else this.deps.log(`channel ${adapter.name}: request failed (${error instanceof Error ? error.message : String(error)})`);
   }
 
   /** Closes a finished turn's task — unless a command it started still runs (INV-1461): then it stays doing until that job's wake finishes it. */

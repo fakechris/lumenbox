@@ -25,7 +25,7 @@ import { dirname, join } from "node:path";
 import { agentboxHome, envNumber } from "../config.ts";
 import { deliveredFollowUp, type FollowUp, type HandBackResult, handBack as handBackFollowUp } from "./follow-up.ts";
 import { conversationOfTask, type Pursuit, taskStatusFor } from "./goal-mode.ts";
-import { AGING_ACTOR, GOAL_GATE_ACTOR, HARNESS_ACTORS, isChannelFailureBlock, resolveOrigin, type TaskChangeOrigin } from "./task-actors.ts";
+import { AGING_ACTOR, GOAL_GATE_ACTOR, HARNESS_ACTORS, isChannelFailureBlock, mayDeliverOn, resolveOrigin, type TaskChangeOrigin } from "./task-actors.ts";
 import { appendLine, appendLineDurably, type LedgerKind } from "./jsonl.ts"; import { type NewTaskChange, withChange } from "./task-history.ts";
 import { applyFlag, type FlagOutcome, type TaskFlag } from "./task-flag.ts"; import { applyDeliverable, type TaskDeliverable } from "./task-deliverables.ts"; import { applyReply } from "./task-reply.ts";
 import { applyRevalidation, applyWithdrawal, grantMandate, type Mandate, type MandateWorld, type RevalidationResult } from "./mandate.ts";
@@ -38,6 +38,8 @@ import { refuseUnknownAgents, type TaskAgents } from "./task-agents.ts"; import 
 import { alignTaskProgress, type TaskProgressState, TaskProgressReceiver } from "./task-progress.ts";
 import { checkpointTasks, retireClosed } from "./task-progress-storage.ts";
 import { COMPACT_BYTES, expireTemporaryCards, temporaryFields } from "./task-temporary.ts";
+import { ageingArchivable, ageingClockAt, GOAL_QUIET_FACTOR, idleAfterSnooze, snoozesNudge, TASK_IDLE_MS, TASK_NUDGE_GAP_MS, TASK_NUDGES_BEFORE_ARCHIVE } from "./task-ageing.ts";
+export { GOAL_QUIET_FACTOR, TASK_IDLE_MS, TASK_NUDGE_GAP_MS, TASK_NUDGES_BEFORE_ARCHIVE } from "./task-ageing.ts";
 export { AGING_ACTOR, type TaskChangeOrigin } from "./task-actors.ts";
 export { clampContract, clampDescription, DESCRIPTION_LIMIT, dueOf, type TaskContract } from "./task-fields.ts";
 
@@ -183,18 +185,6 @@ export interface TaskRecovery {
   status: "prepared" | "running" | "completed" | "failed";
 }
 
-/** Idle this long with no movement, a live task is nudged. */
-export const TASK_IDLE_MS = envNumber("AGENTBOX_TASKS_IDLE_DAYS", 7) * 24 * 3_600_000;
-/** Between nudges, and after the second, before archiving. */
-export const TASK_NUDGE_GAP_MS = envNumber("AGENTBOX_TASKS_NUDGE_HOURS", 48) * 3_600_000;
-export const TASK_NUDGES_BEFORE_ARCHIVE = 2;
-/**
- * A goal the person stated (INV-757) is never archived for silence (INV-768): past the cap it
- * keeps being asked about, this many gaps apart instead of one. A long-term goal is overdue
- * by nature and unanswered for weeks at a time; reading that as abandonment is the opposite
- * of "set up once, then followed".
- */
-export const GOAL_QUIET_FACTOR = envNumber("AGENTBOX_TASKS_GOAL_QUIET_FACTOR", 4);
 /** How long a requester has to object to an assignee's close proposal. */
 export const CLOSE_PROPOSAL_MS = envNumber("AGENTBOX_TASKS_CLOSE_PROPOSAL_HOURS", 48) * 3_600_000;
 /** What a nudge offers; the answers are ordinary board moves or a reply in the thread. */
@@ -205,9 +195,6 @@ export type AgingEvent =
   | { kind: "archived"; task: Task; text: string }
   | { kind: "closed"; task: Task; text: string };
 
-/** What ageing may archive for not moving (INV-532): see `age`. */
-export const ageingArchivable = (task: Task, t: number): boolean =>
-  task.goal === undefined && (task.status === "open" || task.status === "doing") && task.waitingOn === undefined && (task.due === undefined || Date.parse(task.due) < t);
 
 /** How long a task must have existed before its assignee may put a close clock on it. */
 export const CLOSE_PROPOSAL_MIN_AGE_MS = 24 * 3_600_000;
@@ -470,7 +457,7 @@ export class TaskStore {
     return this.update(id, { status: "done", closed: "delivery" }, by, undefined, now);
   }
 
-  mayDeliver(task: Task, by: string, action: DeliveryAction): boolean { return !(action === "accept" && task.reviewerId !== undefined && task.reviewerId !== by && by === task.assigneeId) && ([task.requester, task.assigneeId, task.reviewerId].includes(by) || HARNESS_ACTORS.has(by)); }
+  mayDeliver(task: Task, by: string, action: DeliveryAction): boolean { return mayDeliverOn(task, by, action, this.agents); }
   deliveryCommand(id: string, action: DeliveryAction, by: string, options?: DeliveryOptions, run?: string, now?: Date): DeliveryResult | undefined { return deliverTask(this, id, action, by, options, run, now); }
   refuseDelivery(task: Task, by: string, reason: string, now = new Date()): void { this.receipts.write({ at: now.toISOString(), by, subject: `task:${task.id}`, decision: "delivery refused", because: reason }); }
 
@@ -613,6 +600,7 @@ export class TaskStore {
       if (change.note !== undefined && changes.origin === undefined) change.origin = "system";
     }
 
+    const postponed = snoozesNudge(task, changes);
     const updated: Task = {
       ...task,
       ...(changes.delivery ? { delivery: changes.delivery } : {}),
@@ -636,7 +624,7 @@ export class TaskStore {
     // and so does the clock (INV-535). Deleting the whole record let a person who typed
     // "continue" on an overdue card be nudged again an hour later, because the card was
     // still overdue and nothing remembered that they had just answered.
-    if (by !== AGING_ACTOR && updated.aging !== undefined) updated.aging = { nudges: 0, lastNudgedAt: at, reason: updated.aging.reason };
+    if (by !== AGING_ACTOR && updated.aging !== undefined && !postponed) updated.aging = { nudges: 0, lastNudgedAt: at, reason: updated.aging.reason };
     // Any move by the requester while a close is proposed is their answer to it.
     if (updated.closeProposal !== undefined && by === task.requester) delete updated.closeProposal;
     // The requester clearing a goal is the goal ending; the pursuit record says so too.
@@ -681,9 +669,10 @@ export class TaskStore {
       // nudging in parallel asks the same question twice in two voices (INV-532).
       if (task.closeProposal !== undefined) continue;
       const overdue = task.due !== undefined && Date.parse(task.due) < t;
-      const idle = t - Date.parse(task.updatedAt) >= TASK_IDLE_MS;
+      const idleMs = t - Date.parse(task.updatedAt), postponed = idleAfterSnooze(task);
+      const idle = idleMs >= TASK_IDLE_MS || postponed;
       if (!overdue && !idle) continue;
-      const since = task.aging === undefined ? Infinity : t - Date.parse(task.aging.lastNudgedAt);
+      const since = t - ageingClockAt(task);
       // A goal past the cap is asked about less often, not never (INV-768).
       const quiet = task.goal !== undefined && (task.aging?.nudges ?? 0) >= TASK_NUDGES_BEFORE_ARCHIVE;
       if (since < TASK_NUDGE_GAP_MS * (quiet ? GOAL_QUIET_FACTOR : 1) || hold?.(task) === true) continue; // hold: the caller's, e.g. its agent is paused
@@ -716,7 +705,7 @@ export class TaskStore {
       }
       const waiting = task.waitingOn !== undefined ? ` (waiting on ${task.waitingOn})` : task.status === "blocked" || task.status === "review" ? ` (${task.status})` : "";
       const text =
-        `${task.id} "${task.title}"${waiting} is ${reason === "overdue" ? `overdue (due ${task.due})` : `idle: nothing has moved for ${Math.round((t - Date.parse(task.updatedAt)) / 86_400_000)} days`}` +
+        `${task.id} "${task.title}"${waiting} is ${reason === "overdue" ? `overdue (due ${task.due})` : postponed ? "still idle after being put off" : `idle: nothing has moved for ${Math.round(idleMs / 86_400_000)} days`}` +
         (task.goal !== undefined
           ? ` — check-in ${nudges}. How is it going? A goal stays open until you say it is done or let it go; say when to look again and it goes quiet until then.`
           : ` — nudge ${nudges} of ${TASK_NUDGES_BEFORE_ARCHIVE}. ${NUDGE_OPTIONS.join(" / ")}? Move it on the board or answer here; ` +

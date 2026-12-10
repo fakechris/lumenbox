@@ -126,6 +126,26 @@ test("server errors retry and other client errors do not", () => {
   assert.equal(classifyFailure(Object.assign(new Error("x"), { status: 503 })), "capacity");
   assert.equal(classifyFailure(Object.assign(new Error("x"), { status: 404 })), "permanent");
   assert.equal(classifyFailure(Object.assign(new Error("x"), { status: 422 })), "permanent");
+
+  // An error the provider reports inside a stream that answered 200 has no status, only the body: the type it
+  // names is the status it would have had (2026-12-08, "Upstream stream ended without a terminal response event").
+  const inStream = (type: string, message: string, extra: object = {}) => {
+    const body = { type: "error", error: { type, message } };
+    return Object.assign(new Error(JSON.stringify(body)), { error: body }, extra);
+  };
+  assert.equal(classifyFailure(inStream("api_error", "Upstream stream ended without a terminal response event")), "transient");
+  assert.equal(classifyFailure(inStream("timeout_error", "The upstream gave up")), "transient");
+  assert.equal(decideRetry({ error: inStream("api_error", "Upstream stream ended"), attempt: 1, aborted: false, outputProduced: true }).retry, true);
+  // Wrapped, as a relay or a retry layer wraps it.
+  assert.equal(classifyFailure(new Error("wrapper", { cause: inStream("api_error", "Upstream stream ended") })), "transient");
+  // It stands for a 500, so it ranks as one: what is more specific still wins, and a request that was wrong still is.
+  assert.equal(classifyFailure(inStream("api_error", "invalid api key")), "permanent");
+  assert.equal(classifyFailure(inStream("api_error", "Your credit balance is too low")), "usage_limit");
+  assert.equal(classifyFailure(inStream("api_error", "The service is overloaded")), "capacity");
+  assert.equal(classifyFailure(inStream("api_error", "bad gateway", { status: 400 })), "permanent");
+  // Other types read as before, and a body that names no type decides nothing.
+  assert.equal(classifyFailure(inStream("invalid_request_error", "model: unknown model")), "permanent");
+  assert.equal(classifyFailure(Object.assign(new Error("something nobody has seen before"), { error: { type: "error" } })), "unknown");
 });
 
 test("an unrecognised failure is not retried", () => {

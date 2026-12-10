@@ -13,6 +13,38 @@ import { server } from "./testing/contract-world.test.ts";
 
 type Routine = { id: string; name: string; enabled: boolean; agentId?: string; kind: string; schedule: string; hold?: unknown };
 
+test("a published organisation skill reaches the same authorized Agent in Web and v1 with localized use text", async t => {
+  const box = await server(t);
+  const dee = (await box.mint({ principalId: "dee", label: "phone", scopes: ["agents:read"] })).token;
+  const headers = { cookie: box.session("ding:dee-staff") };
+  const web = (agent: string) => fetch(`${box.base}/api/skills?agentId=${agent}`, { headers });
+  const phone = (agent: string) => box.call(box.op("listSkills"), { token: dee, query: `?agentId=${agent}`, headers: { "accept-language": "zh-CN" } });
+  const skill = { slug: "readonly-check", name: "Read-only check", description: "Shows the onboarding marker." };
+  const published = await fetch(`${box.base}/api/org-skills/publish`, { method: "POST", headers: box.operator, body: JSON.stringify({ slug: skill.slug, files: {
+    "SKILL.md": `---\nname: ${skill.name}\ndescription: ${skill.description}\n---\nShow the onboarding marker.`,
+  } }) });
+  assert.equal(published.status, 200);
+  const sync = await fetch(`${box.base}/api/org-skills/sync`, { method: "POST", headers: box.operator, body: "{}" });
+  assert.equal(sync.status, 200);
+  const stored = [...box.sandbox.files.keys()].find(path => path.endsWith(`/.lumenbox/org-skills/${skill.slug}/SKILL.md`))!;
+  assert.ok(stored, "the library placed the skill in the sandbox");
+  box.sandbox.files.set(stored.replace(`/.lumenbox/org-skills/${skill.slug}/`, "/skills/quiet-only/"), "---\nname: Quiet only\ndescription: Private notes.\nscope: agent\nowner: Quiet\n---\nRead only when invited.");
+
+  const desktop = await web(box.ids.writer);
+  assert.equal(desktop.status, 200);
+  const rows = (await desktop.json() as { skills: { slug: string }[] }).skills;
+  assert.deepEqual(rows.find(item => item.slug === skill.slug), skill);
+  const mobile = await phone(box.ids.writer);
+  assert.equal(mobile.status, 200);
+  const items = (await mobile.json() as { items: { slug: string }[] }).items;
+  assert.deepEqual(items.find(item => item.slug === skill.slug), { ...skill, useText: "使用 Read-only check 技能。" });
+  assert.ok(![...rows, ...items].some(item => item.slug === "quiet-only"), "the selected agent cannot see another agent's own skill");
+  const denied = await web(box.ids.patBot);
+  assert.equal(denied.status, 403, "the page's box gate denies another person's box");
+  assert.equal("skills" in await denied.json(), false);
+  assert.equal((await phone(box.ids.patBot)).status, 404, "nor from v1");
+});
+
 test("a first message from the share sheet reaches the agent's own conversation once, the shared material labelled and the person's words last", async t => {
   const box = await server(t);
   const dee = (await box.mint({ principalId: "dee", label: "phone", scopes: SCOPE_NAMES })).token;

@@ -13,10 +13,12 @@ Each word for a thing you meet here (sandbox, agent, channel, team, task) means 
 has a page for each thing you meet afterwards — what it is, and how to use it from the app, a
 chat and the command line.
 
+For the personal edition, see the [step-by-step Chinese walkthrough](124-personal-onboarding.md).
+
 ## What you need
 
-- **A Mac** for the app, Apple Silicon or Intel. Windows and Linux builds exist in
-  the tooling but have not been produced or tested yet — say so if you want one.
+- **An Apple Silicon Mac** for the app. Current releases do not ship Intel Mac, Windows,
+  or Linux desktop installers.
 - **A model key.** Any of the built-in providers (Anthropic, MiniMax, DeepSeek, Kimi, GLM,
   OpenAI, OpenRouter, SiliconFlow, and the OpenAI-compatible endpoints). One key is enough; the Settings page lists them.
 - **A sandbox** — one Linux computer the agents work in, with a desktop, a browser and a shell.

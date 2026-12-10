@@ -2,6 +2,10 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { promptAdmission, sendMessage, type SendMessageDeps } from "./send-message.ts";
 import { questionAnswerOf } from "./question-inbox.ts";
+import { WorkContinuationRefused } from "../host/work-root-store.ts";
+import { sendThrough } from "./client-api/chat.ts";
+import { Refused, type Call } from "./client-api/frame.ts";
+import { ERRORS } from "./client-api/errors.ts";
 
 function fixture(answer: "question-not-waiting" | "question-not-for-you" | undefined) {
   const acceptedAt = "2026-12-03T10:00:00.000Z";
@@ -46,6 +50,31 @@ test("an admitted prompt keeps its message identity and host time in the live ev
   prompt.onAdmitted("2026-12-03T10:00:00.000Z");
   assert.equal(prompt.messageId, "m1");
   assert.deepEqual(events, [{ type: "prompt", agentId: "ada", messageId: "m1", text: "hello", userId: "chris", conversation: "topic", at: "2026-12-03T10:00:00.000Z" }]);
+});
+
+test("a refused continuation stays off the linked chat and the client receives a known conflict", async () => {
+  const state = fixture(undefined);
+  const echoed: string[] = [];
+  const admit = state.deps.turn;
+  state.deps.chatKeyFor = () => "ding:thread";
+  state.deps.pushToChat = (_key, text) => echoed.push(text);
+  const call = {
+    locale: "en", caller: { person: { id: "chris" } },
+    deps: { chat: { send: (input) => sendMessage(state.deps, input) } },
+  } as Call;
+  const found = { id: "topic", agent: { id: "ada" }, conversation: "topic" };
+  for (const code of ["work-continue-paused", "work-continue-withdrawn", "goal-resume-stopped"] as const) {
+    state.deps.turn = async () => { throw new WorkContinuationRefused(code); };
+    await assert.rejects(sendThrough(call, found, "Continue", code), (error: unknown) =>
+      error instanceof Refused && error.code === code && ERRORS[error.code].status === 409);
+  }
+  assert.deepEqual(echoed, []);
+  assert.deepEqual(state.events, []);
+  state.deps.turn = admit;
+  assert.equal("admitted" in await sendMessage(state.deps, {
+    agentId: "ada", conversation: "topic", messageId: "m2", text: "New request", userId: "chris",
+  }), true);
+  assert.deepEqual(echoed, ["〔控制台〕New request"]);
 });
 
 test("question-answer checks honor principal aliases and reject expired or cross-person items", () => {

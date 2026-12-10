@@ -4,9 +4,15 @@
  */
 export const UI_NEXT_IGNORED: Record<string, readonly [string, string]> = {
   "ui.next.ignored.refused-at": ["不处理的话，{at}自动拒绝。", "It is refused automatically at {at}."],
+  "ui.next.ignored.refused-in": ["不处理的话，还有{when}自动拒绝。", "It is refused automatically in {when}."],
+  "ui.next.ignored.refused-near": ["不处理的话，还有{when}（{at}）自动拒绝。", "It is refused automatically in {when} ({at})."],
+  "ui.next.ignored.inMinutes": ["{n}分钟", "{n} min"],
+  "ui.next.ignored.inHours": ["{n}小时", "{n} h"],
   "ui.next.ignored.fallback": ["{at}前没有回答，就按“{value}”办。", "With no answer by {at} it goes with: {value}."],
   "ui.next.ignored.agent-decides": ["{at}前没有回答，{who}会自己决定，并告诉你选了哪个。", "With no answer by {at}, {who} decides and says which way."],
   "ui.next.ignored.secret-waits": ["{who}先不用它继续；你保存之前什么都不会存下。", "{who} goes on without it; nothing is saved until you do."],
+  "ui.next.ignored.handover-waits": ["在你交还桌面之前，{who}停在原处。", "{who} stays where it is until you hand the desktop back."],
+  "ui.next.ignored.credentials-wait": ["它需要的凭据补上之前，这件事一直停着。", "The work stays stopped until the credentials it needs are in place."],
   "ui.next.ignored.work-waits": ["你回答之前，这件事一直停着。", "The work stays stopped until you answer."],
   "ui.next.ignored.stays-stopped": ["它一直停着；不会凭旧的授权继续。", "It stays stopped; nothing runs on the old authority."],
   "ui.next.ignored.review-lapses": ["{at}未经验收自动结束，不算你验收过。", "It closes unreviewed at {at}, not counted as accepted."],

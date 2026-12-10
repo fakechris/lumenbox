@@ -85,6 +85,7 @@ export const UI_TASK_FOCUS: Record<string, readonly [string, string]> = {
   "ui.tf.pause.continuations": ["已达续跑次数上限", "Continuation limit reached"],
   "ui.tf.pause.deadline": ["已达截止时间", "Deadline reached"],
   "ui.tf.pause.budget": ["已达预算上限", "Budget limit reached"],
+  "ui.tf.pause.spend_limit": ["已达模型用量上限", "Model spend limit reached"],
   "ui.tf.pause.needs_person": ["等待人的决定", "Waiting for a person"],
   "ui.tf.pause.error": ["执行出错", "Execution error"],
   "ui.tf.pause.repeating": ["重复尝试同一方案", "Repeating the same approach"],

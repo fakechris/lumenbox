@@ -61,6 +61,9 @@ export const PROVED_ELSEWHERE: Partial<Record<ApiErrorCode, string>> = {
   "api-internal": "frame.test.ts: a handler that throws answers 500 with the request id, and the log has the stack",
   "model-not-configured": "conversations.test.ts: a message to an agent whose model has no credential here is refused before it is taken",
   "box-not-running": "chat.test.ts: an upload to a conversation whose sandbox is not running",
+  "work-continue-paused": "send-message.test.ts: paused continuation refusal passes through the send path",
+  "work-continue-withdrawn": "send-message.test.ts: withdrawn continuation refusal passes through the send path",
+  "goal-resume-stopped": "work-stop-scenario.test.ts: continuing stopped work returns a conflict to the client",
   "deliverable-missing": "results.test.ts: a deliverable whose kept copy no longer matches its digest",
   "attachment-missing": "attachments.test.ts: a sent file whose kept copy is lost, asked for by its id and by the link given before",};
 

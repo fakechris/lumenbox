@@ -14,6 +14,8 @@ const sq = text => String(text ?? "").replace(/\s+/g, "");
 const inc = (text, words) => sq(text).includes(sq(words));
 const has = (list, words) => list.some(line => inc(line, words));
 const want = (ok, sentence) => (ok ? [] : [sentence]);
+/** The ledger refs of what the fixture made to read: the close proposal and the inactivity reminders (the host adds others). */
+const ownToRead = c => [c.meta.closing.id, ...(c.meta.nudged ?? []).map(task => task.id)];
 /** The order the agent's two streamed lines (A, B) and the person's message (P) stand in on the page; "-" for one not shown. */
 const placed = (c, seen) => {
   const flat = sq(seen.visible), at = words => flat.indexOf(sq(words));
@@ -47,12 +49,18 @@ export const STEPS = [
     name: "a close proposal is to read: Needs you does not count it, and the inbox lists it under For your information, saying when it closes, with Keep it open",
     when: c => c.meta.closing !== undefined,
     act: async c => {
-      const read = await c.get("/api/attention");
-      c.closeItem = (read.unread ?? []).find(item => item.ref === c.meta.closing.id);
+      // The sidebar counts everything the ledger lists to read, and the host adds items of its own while the walk runs (a
+      // box update, on a slow machine before this step), so its number is held to the ledger read just before and just
+      // after it was shown, never to a count written here (INV-2882).
+      const read = await c.get("/api/attention"), unread = read.unread ?? [];
+      c.closeItem = unread.find(item => item.ref === c.meta.closing.id);
       c.closeCounted = (read.mine ?? []).some(item => item.ref === c.meta.closing.id);
+      c.toReadBefore = unread.length;
+      c.toReadOwn = ownToRead(c).filter(ref => unread.some(item => item.ref === ref)).length;
       await c.open();
       const toRead = c.page.locator("#needs-meta .side-to-read");
       c.closeSaid = await toRead.waitFor({ state: "visible", timeout: 10000 }).then(() => toRead.innerText(), () => "");
+      c.toReadAfter = ((await c.get("/api/attention")).unread ?? []).length;
       if (c.closeSaid) await toRead.click();
       const row = c.page.locator("#view .row[data-to-read]", { hasText: c.meta.closing.title }).first();
       c.closeRow = await row.waitFor({ state: "visible", timeout: 10000 }).then(() => row.innerText(), () => "");
@@ -62,13 +70,91 @@ export const STEPS = [
     },
     expect: async c => {
       const [before, after] = c.t("ui.next.ignored.closes-at", { at: "|" }).split("|");
+      const own = ownToRead(c), said = Number(/\d+/.exec(c.closeSaid)?.[0]);
       return [
         ...want(c.closeItem?.decision === false && c.closeItem?.ignored?.code === "closes-at" && !c.closeCounted, `the close proposal is not to read with its default: ${JSON.stringify(c.closeItem)}, counted: ${c.closeCounted}`),
-        ...want(inc(c.closeSaid, c.t("ui.next.side.toRead", { n: 1 })), `the sidebar does not say there is one to read: "${c.closeSaid}"`),
+        ...want(c.toReadOwn === own.length, `the ledger lists ${c.toReadOwn} of this scenario's ${own.length} items (the close proposal and the reminders) to read`),
+        ...want(Number.isInteger(said) && inc(c.closeSaid, c.t("ui.next.side.toRead", { n: said })) && c.toReadBefore <= said && said <= c.toReadAfter,
+          `the sidebar does not say how many the ledger lists to read (${c.toReadBefore} before it was shown, ${c.toReadAfter} after): "${c.closeSaid}"`),
         ...want(c.closeHeading === 1 && inc(c.closeRow, before) && inc(c.closeRow, after), `the inbox does not list it under "${c.t("ui.next.inbox.toRead")}" saying when it closes: "${c.closeRow}"`),
         ...want(c.closeKeep === 1, `its row has no "${c.t("ui.next.act.keepOpen")}"`),
       ];
     },
+    needs: 0,
+  },
+  {
+    name: "a linked sign-in can read the inactivity reminder but is told to switch accounts to act",
+    when: c => c.meta.nudged?.length === 2 && !!c.meta.linkedSignIn,
+    act: async c => {
+      const [task] = c.meta.nudged, linked = await c.page.context().newPage();
+      const operator = await c.page.context().browser().newContext({ viewport: { width: 1440, height: 900 }, extraHTTPHeaders: { authorization: "Bearer walk" } });
+      const url = c.meta.base + "/?ui=next&lang=" + c.lang + "&agent=" + c.meta.agent;
+      const hint = c.t("ui.next.inbox.requesterSignIn");
+      const hasControls = async where => (await Promise.all(["ui.next.act.markDone", "ui.next.act.snooze"].map(key =>
+        where.getByRole("button", { name: c.t(key), exact: true }).count()))).some(Boolean);
+      try {
+        await linked.setExtraHTTPHeaders({ "x-agentbox-user": c.meta.linkedSignIn });
+        await linked.goto(url);
+        await linked.locator("#needs-meta .side-to-read").click({ timeout: 10000 });
+        const row = linked.locator("#view .row[data-to-read]", { hasText: task.title });
+        await row.waitFor({ timeout: 5000 });
+        c.linkedRow = !(await hasControls(row)) && await row.getByText(hint, { exact: true }).isVisible();
+        await row.locator("button.open").click();
+        await linked.locator(".thread button.pin", { hasText: task.title }).click();
+        const foot = linked.locator("#panel-inner .foot");
+        await foot.waitFor({ timeout: 5000 });
+        c.linkedPanel = !(await hasControls(foot)) && await foot.getByText(hint, { exact: true }).isVisible();
+        await foot.getByRole("button", { name: c.t("ui.next.stopWork.more") }).click({ timeout: 5000 });
+        c.linkedAdminCanStop = await foot.getByRole("menuitem", { name: c.t("ui.next.stopWork.item") }).isVisible();
+        c.linkedDoneStatus = await linked.evaluate(async id => (await fetch("/api/tasks/update", {
+          method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ id, status: "done" }),
+        })).status, task.id);
+        const local = await operator.newPage();
+        await local.goto(url);
+        await local.locator("#needs-meta .side-to-read").click({ timeout: 10000 });
+        const operatorRow = local.locator("#view .row[data-to-read]", { hasText: task.title });
+        await operatorRow.waitFor({ timeout: 5000 });
+        c.operatorCanMarkDone = await operatorRow.getByRole("button", { name: c.t("ui.next.act.markDone"), exact: true }).isVisible();
+      } finally {
+        await linked.close();
+        await operator.close();
+      }
+    },
+    expect: async c => [
+      ...want(c.linkedRow, "the linked sign-in's reminder must explain how to act instead of showing reminder buttons"),
+      ...want(c.linkedPanel, "opening the reminder must not put the refused buttons back in its panel"),
+      ...want(c.linkedAdminCanStop, "the linked admin must keep its separate Stop control"),
+      ...want(c.linkedDoneStatus === 409, "the linked sign-in must still be refused by the existing completion rule"),
+      ...want(c.operatorCanMarkDone, "the installation operator must keep its existing completion control"),
+    ],
+    needs: 0,
+  },
+  {
+    name: "an inactivity reminder can mark the task done or put it off, and neither reminder returns on reload",
+    when: c => c.meta.nudged?.length === 2,
+    act: async c => {
+      const [done, later] = c.meta.nudged;
+      await c.page.locator("#needs-meta .side-to-read").click();
+      const row = task => c.page.locator("#view .row[data-to-read]", { hasText: task.title });
+      const doneRow = row(done), laterRow = row(later);
+      await doneRow.getByRole("button", { name: c.t("ui.next.act.markDone"), exact: true }).click({ timeout: 5000 });
+      c.doneNudgeGone = await doneRow.waitFor({ state: "detached", timeout: 5000 }).then(() => true, () => false);
+      await laterRow.getByRole("button", { name: c.t("ui.next.act.snooze"), exact: true }).click({ timeout: 5000 });
+      await laterRow.getByRole("button", { name: c.t("ui.next.later.tomorrow"), exact: true }).click({ timeout: 5000 });
+      c.laterNudgeGone = await laterRow.waitFor({ state: "detached", timeout: 5000 }).then(() => true, () => false);
+      await c.open();
+    },
+    expect: async c => {
+      const [done, later] = c.meta.nudged;
+      const { tasks } = await c.get("/api/tasks"), { unread } = await c.get("/api/attention");
+      const snoozed = tasks.find(task => task.id === later.id);
+      return [
+        ...want(c.doneNudgeGone && tasks.find(task => task.id === done.id)?.status === "done", "Mark as done did not close the task and remove its row"),
+        ...want(c.laterNudgeGone && snoozed?.status === "open" && Date.parse(snoozed.snoozeUntil) > Date.now(), "Remind me later did not put the open task off"),
+        ...want(!(unread ?? []).some(item => item.ref === done.id || item.ref === later.id), "a settled reminder was listed again"),
+      ];
+    },
+    reload: "after settling both reminders",
     needs: 0,
   },
   {
@@ -453,6 +539,57 @@ export const STEPS = [
     needs: 0,
   },
   {
+    // INV-2871: a message taller than the window cannot be centred and keep both its ends. The pill brings the end into view: where
+    // the agent asks, and the button that answers it, clear of the "latest messages" button that floats over the bottom left of the view
+    // (a click that Playwright retries until it lands would not see it; the hit test does). Walked with lines after it, so the browser has
+    // room to centre it, as it did.
+    name: "pressing \"1 needs you\" on an asking message taller than the window, older than it, shows its end with the button that answers it",
+    act: async c => {
+      await c.send(c.w.parkLong); await until(c.page, async () => !!(await c.seen()).needPill, 15000); await c.idle();
+      await fetch(`${c.meta.model}/walk/filler?n=450`, { method: "POST" });
+      await c.open();
+      c.tallOutOfWindow = (await c.page.locator(".thread .msg", { hasText: c.s.longEnd }).count()) === 0;
+      await c.page.locator("#need-pill .need-pill").click();
+      c.tallMarked = await until(c.page, async () => (await c.page.locator(".thread .landed", { hasText: c.s.longEnd }).count()) === 1, 10000, 50);
+      await c.page.waitForTimeout(400);
+      c.tall = await c.page.evaluate(() => {
+        const node = document.querySelector(".thread .landed"), view = document.getElementById("view"), open = document.querySelector(".thread .land-open");
+        const a = node?.getBoundingClientRect(), b = view.getBoundingClientRect(), k = open?.getBoundingClientRect();
+        // What a press at the middle of the button would hit: the "latest messages" button floats over the bottom left of the view, where it is.
+        const hit = k ? document.elementFromPoint((k.left + k.right) / 2, (k.top + k.bottom) / 2) : null;
+        return { taller: !!a && a.height > b.height, end: !!a && a.bottom > b.top && a.bottom <= b.bottom + 1, button: !!k && k.top >= b.top - 1 && k.bottom <= b.bottom + 1, clear: !!hit && open.contains(hit), over: hit && !open.contains(hit) ? `${hit.className} ${(hit.textContent || "").trim().slice(0, 30)}` : "", card: !document.getElementById("need-focus").hidden };
+      });
+      await c.page.locator(".thread .land-open").first().click();
+      c.tallCard = await until(c.page, async () => !!(await c.seen()).dock?.open, 5000, 50);
+      await c.page.keyboard.press("Escape");
+      await fetch(`${c.meta.model}/walk/filler-remove`, { method: "POST" });
+      await c.open();
+    },
+    expect: async c => [
+      ...want(c.tallOutOfWindow, "the asking message was still in the loaded window, so the case was not walked"),
+      ...want(c.tallMarked, `the pill did not land on the asking message that ends "${c.s.longEnd}"`),
+      ...want(c.tall?.taller === true, `the asking message is not taller than the window, so the case was not walked: ${JSON.stringify(c.tall)}`),
+      ...want(c.tall?.end === true, `the end of the asking message, where it asks, is not in the window: ${JSON.stringify(c.tall)}`),
+      ...want(c.tall?.button === true, `the button that answers is not in the window: ${JSON.stringify(c.tall)}`),
+      ...want(c.tall?.clear === true, `something is over the button that answers, so a press there is not on it: ${JSON.stringify(c.tall)}`),
+      ...want(c.tall?.card === false, `a card covers the message the pill landed on: ${JSON.stringify(c.tall)}`),
+      ...want(c.tallCard, "the card did not open from beside the landed message"),
+    ],
+    needs: 1,
+  },
+  {
+    name: "the long request is answered on its card: the reply is one bubble, and nothing waits",
+    act: async c => {
+      const times = async () => (await c.seen()).visible.split(c.s.parkDone).length;
+      const before = await times();
+      await c.dockButton(c.t("ui.next.need.reply")); await c.send(c.w.parkLongReply);
+      await until(c.page, async () => (await times()) > before, 15000); await c.idle(); await c.page.waitForTimeout(800);
+    },
+    expect: async (c, seen) => [...want(!seen.needPill, `the answered request still waits: ${JSON.stringify(seen.needPill)}`),
+      ...want(seen.bubbles.filter(b => inc(b.text, c.w.parkLongReply)).length === 1, `the reply is not one bubble: ${JSON.stringify(seen.bubbles.map(b => b.text))}`)],
+    needs: 0,
+  },
+  {
     name: "a \"Please tell me\" request waits, answered by replying below",
     act: async c => { await c.send(c.w.tell); await until(c.page, async () => !!(await c.seen()).needPill, 15000); await c.idle(); await c.openNeed(); },
     expect: async (c, seen) => want(!!seen.dock && inc(seen.dock.text, c.t("ui.next.need.replyBelow")), `the card does not offer "${c.t("ui.next.need.replyBelow")}": ${JSON.stringify(seen.dock?.text)}`),
@@ -478,7 +615,9 @@ export const STEPS = [
       c.exact = await c.page.locator(".thread .card-inline-approval details.exact code").first().innerText().catch(() => "");
     },
     expect: async (c, seen) => [...want(seen.approvals.length > 0 && inc(seen.approvals[0].text, c.t("ui.next.card.consent", { name: "Ada" })), `no "${c.t("ui.next.card.consent", { name: "Ada" })}" card`),
-      ...want(/CreateAgent/.test(c.exact), `the exact text is not there on expand: ${JSON.stringify(c.exact)}`)],
+      ...want(/CreateAgent/.test(c.exact), `the exact text is not there on expand: ${JSON.stringify(c.exact)}`),
+      // INV-2871: Needs you counts the consent, so the pill does; it was not there at all when a consent was all that waited.
+      ...want(seen.pillCount === 1, `a consent waits, and the pill says ${seen.pillCount} ("${seen.needPill}")`)],
     needs: 1,
   },
   {
@@ -584,8 +723,11 @@ export const STEPS = [
       c.panelText = await c.page.locator("#panel-inner").innerText();
       await c.page.locator("#panel-inner .delivered button.file").first().click();
       const shown = c.page.locator("#panel-inner .delivered .preview");
-      await until(c.page, async () => inc(await shown.first().innerText().catch(() => ""), c.s.notesV2), 10000);
-      c.notesPreview = await shown.first().innerText();
+      await shown.first().waitFor({ state: "visible", timeout: 5000 });
+      await c.page.evaluate(() => render()); // a chat redraw must leave the open work-panel preview where it was pressed
+      const previewText = () => shown.evaluateAll(nodes => nodes[0]?.innerText ?? "");
+      await until(c.page, async () => inc(await previewText(), c.s.notesV2), 10000);
+      c.notesPreview = await previewText();
       await c.page.locator("#panel-close").click();
     },
     expect: async c => [...want(c.notesEntries === 1, `${c.notesEntries} entries on the panel for the notes delivered twice, not 1`),
@@ -932,6 +1074,8 @@ export const STEPS = [
     expect: async (c, seen) => [
       ...want(seen.approvals.length === 2, `expected 2 inline approvals, saw ${seen.approvals.length}`),
       ...want(has(seen.receipts, c.t("ui.next.receipt.answeredSaid", { text: c.w.two })), `the request that came back was not answered by what was typed: ${JSON.stringify(seen.receipts)}`),
+      // INV-2871: the pill counts what Needs you counts, both consents, not one or none.
+      ...want(seen.pillCount === 2, `two consents wait, and the pill says ${seen.pillCount} ("${seen.needPill}")`),
     ],
     needs: 2,
   },
@@ -2168,5 +2312,79 @@ export const STEPS = [
       ...want(c.composerSlash === "/", `clicking Use a skill in '+' menu did not insert '/': ${JSON.stringify(c.composerSlash)}`),
     ],
     needs: 0,
+  },
+  {
+    name: "Goal continuation: the budget handoff finishes one request and shows why the other paused",
+    budgetFixture: true,
+    act: async c => {
+      await c.open();
+      const short = await fetch(`${c.meta.model}/walk/short-budget`, { method: "POST" });
+      if (!short.ok) throw new Error("could not configure the fixture's tiny turn and total budgets");
+      await c.send(c.meta.budgetPrompt);
+      c.budgetAnswer = c.lang === "zh" ? "五份草稿已完成。" : "All five drafts are complete.";
+      c.noRetry = c.lang === "zh" ? "不会自动重试" : "It will not retry on its own";
+      c.partial = c.lang === "zh" ? "第一批草稿已保存，工作还没完成。" : "The first drafts are saved; the work is incomplete.";
+      if (!await until(c.page, async () => inc((await c.seen()).visible, c.budgetAnswer), 20000, 100))
+        throw new Error("the original request did not finish by itself");
+      c.checkedBeforeSecond = inc((await c.seen()).visible, c.t("ui.next.chat.ended.budget-check"));
+      await c.send(c.meta.stopPrompt);
+      if (!await until(c.page, async () => inc((await c.seen()).visible, c.noRetry), 20000, 100))
+        throw new Error("the original conversation did not say that the capped task would not retry");
+      const shelf = c.page.locator(".thread .pin").filter({ hasText: c.meta.stopPrompt });
+      await shelf.getByText(c.t("ui.tf.pause.continuations"), { exact: true }).waitFor({ state: "visible" });
+      await c.page.locator('[data-nav="work"]').click();
+      const row = c.page.locator("#view [data-work]").filter({ hasText: c.meta.stopPrompt });
+      await row.getByText(c.t("ui.tf.pause.continuations"), { exact: true }).waitFor({ state: "visible" });
+      c.workShowsPaused = await row.getByText(c.t("ui.next.state.paused"), { exact: true }).isVisible();
+      await row.locator("button.open").click();
+      const resumeLabel = c.t("ui.next.act.resumeTask");
+      c.capHasNoResume = await c.page.locator("#panel").getByRole("button", { name: resumeLabel, exact: true }).count() === 0;
+      const cap = ((await c.get("/api/tasks")).tasks ?? []).find(task => task.title === c.meta.stopPrompt);
+      const refusal = await c.api("/api/tasks/resume-answer", { taskId: cap.id }, { "accept-language": c.lang }).catch(error => String(error));
+      c.capRefused = typeof refusal === "string" && refusal.includes(c.t("err.goal-resume-continuations"));
+      await c.page.locator("#panel-close").click();
+      await c.open();
+    },
+    expect: async (c, seen) => [
+      ...want(inc(seen.visible, c.budgetAnswer), "the original request did not finish by itself"),
+      ...want(c.checkedBeforeSecond, "the first request did not visibly cross its turn limit before answering"),
+      ...want(c.workShowsPaused && inc(seen.visible, c.t("ui.tf.pause.continuations")), "Work or the conversation shelf did not show the task paused at its limit"),
+      ...want(c.capHasNoResume && c.capRefused, "the hard continuation limit did not refuse a request to resume"),
+      ...want(inc(seen.visible, c.lang === "zh" ? "续跑次数到了上限" : "the continuation limit") && inc(seen.visible, c.noRetry), "the original conversation did not say why the second request paused or that it won't retry"),
+      ...want(sq(seen.visible).split(sq(c.partial)).length === 2, "the partial report did not appear exactly once"),
+    ],
+    reload: true,
+  },
+  {
+    name: "Goal continuation: resume the same paused task and finish from saved drafts",
+    budgetFixture: true,
+    act: async c => {
+      await c.open();
+      const configured = await fetch(`${c.meta.model}/walk/resume-budget`, { method: "POST" });
+      if (!configured.ok) throw new Error("could not configure the resumable fixture budget");
+      await c.send(c.meta.resumePrompt);
+      const readTask = async () => ((await c.get("/api/tasks")).tasks ?? []).filter(task => task.title === c.meta.resumePrompt);
+      const pausedFromSpin = await until(c.page, async () => (await readTask())[0]?.pursuit?.pausedReason === "anti_spin", 20000, 150);
+      if (!pausedFromSpin) throw new Error("the request did not reach the resumable anti-spin pause: " + JSON.stringify(await readTask()));
+      const [paused] = await readTask();
+      await c.page.locator('[data-nav="work"]').click();
+      const row = c.page.locator("#view [data-work]").filter({ hasText: c.meta.resumePrompt });
+      await row.locator("button.open").click();
+      c.resumeResult = c.lang === "zh" ? "已用保存的草稿完成交付。" : "Delivery complete using the saved drafts.";
+      const panel = c.page.locator("#panel");
+      await panel.getByText(c.t("ui.next.panel.resumeTask"), { exact: true }).waitFor({ state: "visible" });
+      await panel.getByRole("button", { name: c.t("ui.next.act.resumeTask"), exact: true }).click();
+      await until(c.page, async () => inc((await c.seen()).visible, c.resumeResult) && (await readTask())[0]?.pursuit?.status === "complete", 15000, 100);
+      const tasks = await readTask();
+      c.sameWork = tasks.length === 1 && tasks[0].id === paused.id && tasks[0].pursuit.workId === paused.pursuit.workId
+        && tasks[0].pursuit.spent.continuations === paused.pursuit.spent.continuations + 1;
+      c.savedWrites = await (await fetch(`${c.meta.model}/walk/resume-writes`)).json();
+    },
+    expect: (c, seen) => [
+      ...want(c.sameWork && c.savedWrites.drafts.length === 5 && c.savedWrites.drafts.every(count => count === 1), "resume did not keep the same task, work, budget, and five saved writes"),
+      ...want(c.savedWrites.delivery === "Final delivery from the original draft", "resume did not produce a final artifact from the saved draft"),
+      ...want(inc(seen.visible, c.resumeResult), "delivery from the saved draft was not visible in the original conversation"),
+    ],
+    reload: true,
   },
 ];

@@ -4,7 +4,10 @@
  * separately, what I am waiting on. Somebody else's items are not mine.
  */
 
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { test } from "node:test";
+import { fileURLToPath } from "node:url";
 import assert from "node:assert/strict";
 import { TaskStore } from "./tasks.ts";
 import { attentionFor } from "./attention.ts";
@@ -90,12 +93,17 @@ test("the operator's own credential sees everything with a clock on it", () => {
     tasks: [
       task({ id: "t-hers", requester: "p-mia", aging: { nudges: 1, lastNudgedAt: "2026-09-14T09:00:00Z", reason: "idle" } }),
       task({ id: "t-waits", requester: "p-mia", waitingOn: "the supplier", aging: { nudges: 2, lastNudgedAt: "2026-09-14T09:00:00Z", reason: "idle" } }),
+      // A move since the last nudge keeps the record with its count at zero: answered, not waiting to be asked (INV-2868).
+      task({ id: "t-answered", requester: "p-mia", aging: { nudges: 0, lastNudgedAt: "2026-09-14T10:00:00Z", reason: "idle" } }),
+      task({ id: "t-snoozed", requester: "p-mia", snoozeUntil: "2026-09-22T09:00:00Z",
+        aging: { nudges: 1, lastNudgedAt: "2026-09-14T09:00:00Z", reason: "idle" } }),
     ],
     now: new Date(T0),
   });
   assert.deepEqual([answer.mine.map(item => item.kind), answer.unread.map(item => item.kind)], [["question"], ["nudged", "nudged"]]);
   // Once more to ask, then a gap; waiting on somebody outside, it is never archived, and the row promises nothing (INV-2680).
   assert.deepEqual(answer.unread.map(item => [item.ref, item.archiveAt, item.ignored?.code]), [["t-hers", "2026-09-18T09:00:00.000Z", "archived-at"], ["t-waits", undefined, "stays-open"]]);
+  assert.ok(!answer.unread.some(item => item.ref === "t-answered"), "a task the person moved after the last nudge is not asked about again (INV-2868)");
   assert.doesNotMatch(answer.unread.find(item => item.ref === "t-waits")!.detail, /archived/);
 });
 
@@ -154,10 +162,16 @@ test("every live task has a stage by the table, a blocked task with options is a
   // INV-1923: a blocked task whose agent wrote what it needs of the person is listed as that request, in its words —
   // also when it offered no answers to choose from, which before was nobody's to act on. Put off, it is not asked again until then.
   const wrote = task({ id: "t6", status: "blocked", assigneeId: "bot", history: [{ at: "t", by: "bot", status: "blocked", note: "请你做：登录供应商后台\n为什么是你：验证码只发到你的手机\n我同时在做：九月的对账" }] });
+  const pendingApproval = task({ id: "t8", status: "blocked", assigneeId: "bot",
+    history: [{ at: "t", by: "bot", status: "blocked", note: "Please approve: Send the invoice" }],
+    aging: { nudges: 1, lastNudgedAt: new Date(T0).toISOString(), reason: "idle" },
+  });
   const parked = task({ id: "t7", status: "blocked", assigneeId: "bot", history: [{ at: "t", by: "channel", status: "blocked", note: "the turn failed" }] });
-  const asked = attentionFor({ principalId: "p-chris", identities: [], tasks: [wrote, parked], questions: [], nameOf, now: new Date(T0) });
+  const asked = attentionFor({ principalId: "p-chris", identities: [], tasks: [wrote, parked, pendingApproval], questions: [], nameOf, now: new Date(T0) });
   const item = asked.mine.find(row => row.ref === "t6");
   assert.deepEqual([item?.kind, item?.title, item?.detail, item?.ask?.kind, item?.with], ["question", "登录供应商后台", "验证码只发到你的手机。我同时在做：九月的对账。", "act", "Ada"]);
+  assert.deepEqual(asked.mine.filter(row => row.ref === pendingApproval.id).map(row => [row.kind, row.ask?.kind]), [["question", "approve"]]);
+  assert.ok(!asked.unread.some(row => row.ref === pendingApproval.id), "the pending approval takes precedence over the generic reminder");
   assert.ok(!asked.mine.some(row => row.ref === "t7") && asked.theirs.some(row => row.ref === "t7"), "work parked by a failure is still not a request");
   const later = attentionFor({ principalId: "p-chris", identities: [], tasks: [{ ...wrote, snoozeUntil: new Date(T0 + 3_600_000).toISOString() }], questions: [], nameOf, now: new Date(T0) });
   assert.equal(later.mine.length, 0);
@@ -168,16 +182,17 @@ test("a pending approval is mine, first on the strip, with the agent, what it as
   const out = attentionFor({
     principalId: "p-chris", identities: [], tasks: [], nameOf,
     questions: [question({})],
-    approvals: [{ id: "ap-1", agentId: "a2", agentName: "Vic", description: "bash — cd /home/box/work;\n  find . -name '.scratch*' | xargs rm", action: "run a command in the box", requestedAt: "2026-11-04T02:36:16.275Z" }],
+    approvals: [{ id: "ap-1", agentId: "a2", agentName: "Vic", description: "bash — cd /home/box/work;\n  find . -name '.scratch*' | xargs rm", action: "run a command in the box", requestedAt: "2026-09-15T08:36:16.275Z" }],
     now: new Date(T0),
   });
   const approval = out.mine.find(item => item.kind === "approval");
   assert.ok(approval);
   assert.equal(approval.ref, "ap-1");
   assert.equal(approval.title, "Allow or refuse: Vic wants to run a command in the box");
-  // The gate refuses what waited a day (approval-wait.ts): the item says so, and when.
-  assert.deepEqual([approval.deadline, approval.ignored], ["2026-11-05T02:36:16.275Z", { code: "refused-at", at: "2026-11-05T02:36:16.275Z" }]);
-  assert.match(approval.detail, /^bash — cd \/home\/box\/work; find \. -name '\.scratch\*' \| xargs rm · asked 2026-11-04 02:36Z$/);
+  // The gate refuses what waited an hour (approval-wait.ts): the item says so, and when.
+  assert.deepEqual([approval.deadline, approval.ignored], ["2026-09-15T09:36:16.275Z", { code: "refused-at", at: "2026-09-15T09:36:16.275Z" }]);
+  // Asked a day ago or a minute ago, the line says how long in words, not a UTC clock slice (INV-2869).
+  assert.match(approval.detail, /^bash — cd \/home\/box\/work; find \. -name '\.scratch\*' \| xargs rm · asked 24 min ago$/);
   assert.equal(approval.with, "Vic");
   assert.ok(urgencyOf("approval") < urgencyOf("question") && urgencyOf("question") < urgencyOf("spend-limit") && urgencyOf("spend-limit") < urgencyOf("review"));
 });
@@ -198,7 +213,7 @@ test("a task an agent reviews is the team's, not mine, even for the operator; ev
   assert.equal(out.stages["t-team"], "review");
   assert.equal(out.stages["t-mine"], "person/review");
   const decides = (kind: string) => isDecision({ kind: kind as never });
-  assert.ok(["approval", "outbox", "secret", "question", "review", "reauthorize", "routine-paused", "undeliverable", "team-memory"].every(decides));
+  assert.ok(["approval", "outbox", "secret", "handover", "credentials", "question", "review", "reauthorize", "routine-paused", "undeliverable", "team-memory"].every(decides));
   assert.ok(!["close-proposal", "nudged", "flagged", "paused", "unanswered", "verification", "org-knowledge", "box-update", "spend-limit", "provider-resting"].some(decides));
   assert.equal(isDecision({ kind: "exception", decision: false }), false, "what the source says of the one item wins over its kind");
 });
@@ -246,6 +261,28 @@ test("one box's paused routine hides its own stall and not another box's of the 
   }).mine.map(item => `${item.kind} ${item.ref}`);
   assert.deepEqual(listed("daily-report"), ["routine-paused daily-report", "exception x-b"], "A paused: its stall is its pause's item, and B's stall is still said");
   assert.deepEqual(listed("daily-report@box-b"), ["routine-paused daily-report@box-b", "exception x-a"], "B paused: A's stall is still said");
+});
+
+test("a stalled routine whose way out is in Automations goes there, to the routine; one whose way out is elsewhere names no place (INV-2871)", () => {
+  // Pressed with no place, it opened its agent's chat, which is where a person who pressed it in that chat already was: nothing happened.
+  const stall = (code: string, extra: Record<string, unknown> = {}) => ({ name: "Watch", code, count: 2, since: "2026-12-03T04:00:00.000Z", reason: "why", ...extra });
+  const { mine } = attentionFor({
+    principalId: "", identities: [], all: true, tasks: [], questions: [], nameOf: id => id,
+    routinesStalled: [
+      { id: "x1", subject: "watch", agent: "ada", skip: stall("check_untried") },
+      { id: "x2", subject: "report@box-b", agent: "ada", skip: stall("routine_off") },
+      { id: "x3", subject: "digest", agent: "ada", skip: stall("idle_owner") },
+      { id: "x4", subject: "backup", agent: "ada", skip: stall("anything", { held: true }) },
+      { id: "x5", subject: "queue", agent: "ada", skip: stall("member_paused", { by: "Chris" }) },
+      { id: "x6", subject: "sync", agent: "ada", skip: stall("overlap_in_flight") },
+      { id: "x7", subject: "notes", agent: "ada", skip: stall("mode_off") },
+    ],
+  });
+  const placeOf = (ref: string) => mine.find(item => item.ref === ref)?.place;
+  assert.deepEqual(["x1", "x2", "x3", "x4"].map(placeOf), [
+    { view: "auto", routine: "watch" }, { view: "auto", routine: "report", boxId: "box-b" }, { view: "auto", routine: "digest" }, { view: "auto", routine: "backup" },
+  ], "the check not tried, the routine off, nobody writing, one the host paused: the routine in Automations, in its own box");
+  assert.deepEqual(["x5", "x6", "x7"].map(placeOf), [undefined, undefined, undefined], "an agent to resume, a run to stop, a file to edit: no place of Automations's");
 });
 
 test("a routine the host paused says what ends it by its cause, and its skipped window is not a second item (INV-2646)", () => {
@@ -332,8 +369,10 @@ test("only what needs the person is under \"Needs you\", each saying what silenc
     approvals: [{ id: "ap-1", agentId: "a2", agentName: "Vic", description: "curl example.com", requestedAt: "2026-09-15T08:00:00.000Z" }, { id: "ap-9", agentId: "a2", agentName: "Vic", description: "send", requestedAt: "2026-09-15T08:00:00.000Z" }],
     outbox: [{ id: "d-1", agentId: "a2", agentName: "Vic", conversation: "c-3", kind: "email", target: "x@example.com", body: "hi", why: "asked", approvalId: "ap-9", createdAt: "2026-09-15T08:00:00.000Z", status: "waiting" }] as never,
     secrets: [{ id: "GITHUB_TOKEN", agentId: "a2", agentName: "Vic", description: "to push", conversation: "c-4" }],
+    handovers: [{ id: "h-1", agentId: "a2", agentName: "Vic", instruction: "Sign in to the bank", reason: "it needs your login", conversation: "c-5" }],
     tasks: [
       ...board.list(),
+      on({ id: "t-creds", status: "blocked", waitingOn: "credentials: GITHUB_TOKEN (to push; needed by deploy)", history: [{ at: "t", by: "host", status: "blocked", note: "before this can start: GITHUB_TOKEN" }] }),
       on({ id: "t-ask", status: "blocked", history: [{ at: "t", by: "bot", status: "blocked", note: "Please do: sign in\nWhy you: the code goes to your phone" }] }),
       on({ id: "t-options", status: "blocked", history: [{ at: "t", by: "bot", status: "blocked", note: "us or eu?", options: ["us", "eu"] }] }),
       on({ id: "t-review", status: "review", reviewerId: "p-chris", history: [{ at: "2026-09-14T09:00:00.000Z", by: "bot", status: "review" }] }),
@@ -356,10 +395,11 @@ test("only what needs the person is under \"Needs you\", each saying what silenc
     listedItem.teamMemory("a1", "Ada", "x"), listedItem.verification({ id: "v1", agentName: "Ada", taskId: "t1", title: "x" }, { passed: 1, failed: 0, unchecked: 0 }),
     listedItem.orgKnowledge("o1", "x", { kind: "review-due" })]);
   const source = (item: { kind: string; ref: string }) => `${item.kind} ${item.ref}`;
-  // Fifteen of the sixteen sources that stay; the sixteenth, a desktop handover or a credential request, is the conversation's own card.
+  // All sixteen sources that stay are here. A desktop handover and the credentials a stopped task lacks were the conversation's own card, and
+  // so counted on its pill and not under "Needs you" (INV-2880).
   assert.deepEqual(found.mine.map(source).sort(), [
-    "approval ap-1", "boundary-probe a2", "exception t1", "exception x-handed", "exception x-stall", "outbox d-1", "question feishu-oc_x", "question t-ask", "question t-options",
-    "reauthorize t-stale", "review t-review", "routine-paused nightly", "secret GITHUB_TOKEN", "team-memory a1", "undeliverable feishu:oc_9",
+    "approval ap-1", "boundary-probe a2", "credentials t-creds", "exception t1", "exception x-handed", "exception x-stall", "handover h-1", "outbox d-1", "question feishu-oc_x", "question t-ask",
+    "question t-options", "reauthorize t-stale", "review t-review", "routine-paused nightly", "secret GITHUB_TOKEN", "team-memory a1", "undeliverable feishu:oc_9",
   ]);
   // The thirteenth source that leaves, a result nobody set up to accept, ends on delivery and is listed nowhere (INV-2737).
   assert.deepEqual(found.unread.map(source).sort(), [
@@ -369,12 +409,116 @@ test("only what needs the person is under \"Needs you\", each saying what silenc
   assert.ok([...found.mine, ...found.unread].every(item => item.decision === (found.mine.includes(item))), "each item says which it is");
   for (const item of [...found.mine, ...found.unread]) assert.ok(item.ignored !== undefined && ignoredText(item.ignored).trim() !== "", `${source(item)} says what happens if nobody acts`);
   const by = (ref: string) => found.mine.find(item => item.ref === ref)!;
-  assert.deepEqual([by("d-1").deadline, ignoredText(by("d-1").ignored!)], ["2026-09-16T08:00:00.000Z", "It is refused automatically at 2026-09-16 08:00Z."], "a draft is refused with its consent, a day on");
+  assert.deepEqual([by("d-1").deadline, ignoredText(by("d-1").ignored!)], ["2026-09-15T09:00:00.000Z", "It is refused automatically at 2026-09-15 09:00Z."], "a draft is refused with its consent, an hour on");
   assert.equal(ignoredText(by("t-review").ignored!), "It closes unreviewed at 2026-09-21 09:00Z, not counted as accepted.");
   assert.equal(ignoredText(by("feishu-oc_x").ignored!), "With no answer by 2026-09-15 10:00Z it goes with: the work account.");
+  assert.deepEqual([ignoredText(by("h-1").ignored!), ignoredText(by("t-creds").ignored!)], ["Vic stays where it is until you hand the desktop back.", "The work stays stopped until the credentials it needs are in place."]);
+  assert.deepEqual([by("h-1").at, by("h-1").agentId, by("t-creds").agentId, by("t-creds").detail], [{ agentId: "a2", conversation: "c-5" }, "a2", "bot", "GITHUB_TOKEN (to push; needed by deploy)"], "each is the conversation's, with what it waits for said");
   // The title is what the person does, not what the item is.
-  assert.deepEqual(["ap-1", "d-1", "GITHUB_TOKEN", "t-review", "t-stale", "nightly", "x-handed", "feishu:oc_9", "a1", "t1"].map(ref => by(ref).title.split(/[:]/)[0]), [
+  assert.deepEqual(["ap-1", "d-1", "GITHUB_TOKEN", "t-review", "t-stale", "nightly", "x-handed", "feishu:oc_9", "a1", "t1", "h-1", "t-creds"].map(ref => by(ref).title.split(/[:]/)[0]), [
     "Allow or refuse", "Approve or refuse", "Give Vic the secret GITHUB_TOKEN", "Confirm or send back", "Re-authorise or stop t-stale", "Resume the routine Nightly", "Retry or dismiss", "Check the door",
-    "Approve or reject what Ada wants the team to remember", "Stop or keep",
+    "Approve or reject what Ada wants the team to remember", "Stop or keep", "Take over", "Give Ada the credentials its work needs",
   ]);
+  // INV-2883: a title the host composed carries what it was composed from, so the page can word it; its English is those facts in words.
+  const { titleText } = await import("./attention.ts");
+  const everyItem = [...found.mine, ...found.unread];
+  for (const item of everyItem) if (item.titleParts !== undefined) assert.equal(titleText(item.titleParts), item.title, `${source(item)}: the English title is its parts in words`);
+  assert.deepEqual(everyItem.filter(item => item.titleParts === undefined).map(source).sort(), [
+    "close-proposal t-close", "exception x-notice", "exception x-stall", "exception x-urgent", "flagged t-flagged", "nudged t-nudged", "question feishu-oc_x", "question t-ask",
+  ], "only a title that is somebody's own words has no parts: a task's, an agent's question, a member's request, the host's sentence about an event, a stalled routine's (its own `stall`)");
+});
+
+test("every composed title has its words in both languages, and each fact it carries is the page's to put in (INV-2883)", async () => {
+  const { TITLE_WORDS, titleText, attentionFor, listedItem } = await import("./attention.ts");
+  const { UI_NEXT_TITLE } = await import("../i18n/ui-next-title.ts");
+  const { DRAFT_KINDS } = await import("./outbox-drafts.ts");
+  const { EXCEPTION_KINDS } = await import("./exceptions.ts");
+  const blanks = (words: string) => new Set([...words.matchAll(/\{(\w+)\}/g)].map(hit => hit[1]));
+  const chinese = /[㐀-鿿]/;
+  // The page's English is the host's, so a client and the page say one sentence; two words of the host's are the glossary's deprecated synonyms
+  // (docs/glossary.md), which the page does not write: a "door" is a channel and a "box" a sandbox.
+  const glossary: Record<string, string> = { "door": "Check the channel: {where}: {what} not delivered", "box-update": "The sandbox can be updated" };
+  const sample = { who: "W", to: "T", kind: "K", what: "X", where: "P", name: "N", id: "I", reason: "R", title: "L" };
+  const fill = (words: string, vars: Record<string, unknown>) => words.replace(/\{(\w+)\}/g, (whole, name: string) => String(vars[name] ?? whole));
+  for (const [code, english] of Object.entries(TITLE_WORDS)) {
+    const [zh, en] = UI_NEXT_TITLE[`ui.next.title.${code}`] ?? ["", ""];
+    assert.ok(chinese.test(zh), `${code} has Chinese words`);
+    assert.ok([...blanks(zh)].every(name => blanks(english).has(name)), `${code}: the Chinese leaves no blank the facts do not fill`);
+    if (english.includes("{s}")) {
+      // A count's plural is English's: the host puts "s" on it, the page has a key for one of it and one for the rest.
+      for (const n of [1, 3]) {
+        const parts = { code: code as keyof typeof TITLE_WORDS, ...sample, n }, pair = UI_NEXT_TITLE[`ui.next.title.${code}${n === 1 ? "One" : ""}`];
+        assert.equal(fill(pair?.[1] ?? "", parts), titleText(parts), `${code} with ${n}: the page's English is the API's`);
+        assert.ok(chinese.test(pair?.[0] ?? ""), `${code} with ${n} has Chinese words`);
+      }
+    } else assert.equal(en, glossary[code] ?? english, `${code}: the page's English is the API's`);
+  }
+  // A closed kind a blank names is worded in both languages, its English the word the host says (a failure of a "box" is the sandbox's, in the glossary's word).
+  for (const kind of [...DRAFT_KINDS, ...EXCEPTION_KINDS, "reopened", "dropped", "superseded", "canceled"]) {
+    const [zh, en] = UI_NEXT_TITLE[`ui.next.title.kind.${kind}`] ?? ["", ""];
+    assert.deepEqual([chinese.test(zh), en], [true, kind === "box" ? "sandbox" : kind], kind);
+  }
+  assert.equal(titleText({ code: "retry", kind: "job", n: 1, what: "s" }), "Retry or dismiss: job failed 1 time: s");
+  assert.equal(titleText({ code: "retry", kind: "job", n: 3, what: "{who} $&" }), "Retry or dismiss: job failed 3 times: {who} $&", "the record's own words go in as written");
+
+  // The sources the world above does not produce.
+  const asked = "2026-09-15T08:00:00.000Z";
+  const read = attentionFor({
+    principalId: "p-chris", identities: [], nameOf, now: new Date(T0), questions: [], tasks: [], all: true,
+    approvals: [
+      { id: "ap-a", agentId: "a1", agentName: "Ada", description: "ls", action: "run a command in the box", phrase: { en: "Run a command: ls", zh: "运行命令：ls" }, requestedAt: asked },
+      { id: "ap-b", agentId: "a1", agentName: "", description: "x", requestedAt: asked },
+    ],
+    secrets: [{ id: "MODE", agentId: "a1", agentName: "Ada", description: "which mode", kind: "value" }],
+    exceptionsHanded: [{ id: "x-1", kind: "job", subject: "nightly", reason: "429", attempt: 1, task: "t-9" }],
+    unanswered: [{ work: "t-77", agent: "Ada", detail: "d" }],
+  });
+  const parts = (ref: string) => [...read.mine, ...read.unread].find(item => item.ref === ref)?.titleParts; // "nobody answered" is for information: it is listed to read
+  assert.deepEqual(parts("ap-a"), { code: "approval", who: "Ada", what: "run a command in the box", phrase: { en: "Run a command: ls", zh: "运行命令：ls" } }, "a consent says what it asks in the host's own phrase too");
+  assert.deepEqual(parts("ap-b"), { code: "approval-consent", who: nameOf("a1") }, "one the ledger replays without its agent's name and without an action: the registry's name for it");
+  assert.deepEqual(parts("MODE"), { code: "setting", who: "Ada", id: "MODE" });
+  assert.deepEqual(parts("x-1"), { code: "retry-task", kind: "job", n: 1, what: "nightly", id: "t-9" });
+  assert.deepEqual(parts("t-77"), { code: "unanswered", id: "t-77" });
+  assert.equal(read.mine.find(item => item.ref === "x-1")?.title, "Retry or dismiss: t-9: job failed 1 time: nightly");
+  assert.deepEqual([listedItem.teamMemory("a1", undefined, "x"), listedItem.teamMemory("a1", "Ada", "x")].map(item => [item.title, item.titleParts?.code]),
+    [["Approve or reject what an agent wants the team to remember", "team-memory-agent"], ["Approve or reject what Ada wants the team to remember", "team-memory"]]);
+  const stale = listedItem.orgKnowledge("o1", "x", { kind: "evidence", ref: "inv:INV-11", change: "canceled" });
+  assert.deepEqual([stale.title, stale.titleParts], ["An organisation item you own is stale: inv:INV-11 was canceled (o1)", { code: "org-stale", what: "inv:INV-11", kind: "canceled", id: "o1" }]);
+});
+
+test("a desktop handed over and credentials a stopped task lacks are the person's; each is listed once, where it was asked (INV-2880)", () => {
+  const handover = { id: "h-1", agentId: "a1", agentName: "Ada", instruction: "Sign in to the bank", reason: "", conversation: "feishu-oc_x" };
+  const lacking = (over: Partial<Task>) => task({ id: "t-creds", status: "blocked", requester: "p-chris", assigneeId: "bot", conversation: "c-1", waitingOn: "credentials: STRIPE_KEY (to charge)", history: [{ at: "t", by: "host", status: "blocked", note: "before this can start: STRIPE_KEY" }], ...over });
+  const read = (principalId: string, over: Partial<Task> = {}, all = false) => attentionFor({
+    principalId, identities: [], nameOf, now: new Date(T0), questions: [], tasks: [lacking(over)], handovers: [handover], all, agentIds: new Set(["a1", "bot"]),
+  });
+  const mine = read("p-chris").mine;
+  assert.deepEqual(mine.map(item => `${item.kind} ${item.ref}`).sort(), ["credentials t-creds", "handover h-1"], "both under \"Needs you\", where the sidebar counts them");
+  assert.deepEqual(mine.every(item => item.decision), true, "decisions, so the count says them");
+  const [creds, taken] = [mine.find(item => item.kind === "credentials")!, mine.find(item => item.kind === "handover")!];
+  assert.deepEqual([taken.title, taken.agentId, taken.at], ["Take over: Ada handed you its desktop", "a1", { agentId: "a1", conversation: "feishu-oc_x" }], "a handover with no reason says none");
+  assert.deepEqual([creds.agentId, creds.at?.conversation, creds.stage, creds.detail], ["bot", "c-1", "person/blocked", "STRIPE_KEY (to charge)"], "the work's own agent and conversation, and what is missing");
+  assert.deepEqual(read("p-mia").mine, read("p-mia").mine.filter(item => item.kind === "handover"), "somebody else's work is not mine; a desktop handed over is whoever is looking's (as a secret is)");
+  assert.deepEqual(read("p-chris", { snoozeUntil: "2026-09-16T09:00:00.000Z" }).mine.map(item => item.kind), ["handover"], "put off, it is not asked again until then");
+  assert.deepEqual(read("p-chris", { waitingOn: "a call from Ada" }).mine.map(item => item.kind), ["handover"], "a task waiting on something else is not waiting on credentials");
+  assert.deepEqual(read("p-mia", {}, true).mine.map(item => item.kind).sort(), ["credentials", "handover"], "the operator's own credential sees all of it");
+});
+
+test("a producer that puts a consent to the person with an action says it in both languages too (INV-2883)", () => {
+  // The Needs you title and the consent card word an approval with its phrase in the reader's language; without one they show the English
+  // action. A producer added later with an action and no phrase would put English into a Chinese sentence, so each one is held to it here.
+  const src = fileURLToPath(new URL("../", import.meta.url));
+  const bare: string[] = [];
+  for (const file of readdirSync(src, { recursive: true, encoding: "utf8" })) {
+    if (!file.endsWith(".ts") || file.endsWith(".test.ts")) continue;
+    const text = readFileSync(join(src, file), "utf8");
+    for (const hit of text.matchAll(/requestConfirmation\(\{/g)) {
+      let depth = 0, end = hit.index + hit[0].length - 1;
+      for (; end < text.length; end++) { if (text[end] === "{") depth++; else if (text[end] === "}" && --depth === 0) break; }
+      const call = text.slice(hit.index, end + 1);
+      if (/\baction:/.test(call) && !/\bphrase:/.test(call)) bare.push(file);
+    }
+  }
+  // The Outbox tool's approval always has its draft (the ledger lists the draft, with its own kind and target words, never the approval).
+  assert.deepEqual(bare, ["host/outbox-tool.ts"], "a requestConfirmation with an action also carries a { en, zh } phrase");
 });

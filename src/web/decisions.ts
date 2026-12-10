@@ -46,6 +46,8 @@ export interface DecisionWorld {
   defaultBoxId(): string;
   /** Secrets and settings agents asked for and nobody has answered (secret-requests.ts). */
   secrets?(): readonly { id: string; agentId: string; agentName: string; description: string; kind?: "secret" | "value"; conversation?: string }[];
+  /** Desktops agents handed to a person and nobody has taken back (INV-2880). */
+  handovers?(): readonly { id: string; agentId: string; agentName: string; instruction: string; reason: string; conversation?: string }[];
   /** What the server lists for this viewer from its own ledgers (listed-items.ts): filed by attention.ts like every other item. */
   listed?(viewer: Viewer): readonly AttentionItem[];
 }
@@ -108,6 +110,7 @@ export async function decisionsFor(world: DecisionWorld, viewer: Viewer): Promis
     agentIds: world.agentIds(),
     approvals: world.approvals().filter(item => agentOk(item.agentId)),
     secrets: (world.secrets?.() ?? []).filter(request => agentOk(request.agentId)),
+    handovers: (world.handovers?.() ?? []).filter(handover => agentOk(handover.agentId)),
     outbox: world.drafts().filter(draft => agentOk(draft.agentId)),
     undeliverable: world.undeliverable(),
     exceptionsHanded: world.exceptions().filter(entry => entry.handedAt !== undefined && entry.skip === undefined && entry.urgent !== true && entry.notice !== true && entry.resolvedAt === undefined && agentOk(entry.agent)),

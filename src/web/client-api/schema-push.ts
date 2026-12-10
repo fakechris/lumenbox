@@ -11,13 +11,14 @@ import { flag, known, list, object, ref, request, text, time, type Schema } from
 import { GATEWAY_REFUSALS, PUSH_OUTCOMES } from "./push-log.ts";
 
 /**
- * What waits on a person (`InboxItem.kind`): the page's own kinds (host/attention.ts), and a secret an agent asked for.
+ * What waits on a person (`InboxItem.kind`): the page's own kinds (host/attention.ts), and a secret an agent asked for. Since 1.28
+ * a desktop an agent handed over (`handover`) and credentials a started task lacks (`credentials`), both done on the page.
  * Open: a newer server adds kinds, and a client shows an unknown one by its words and offers the page.
  */
 export const INBOX_KINDS = [
   "approval", "outbox", "question", "secret", "close-proposal", "review", "reauthorize", "flagged", "nudged",
   "paused", "routine-paused", "exception", "undeliverable", "unanswered", "verification", "org-knowledge",
-  "team-memory", "boundary-probe", "box-update", "spend-limit", "provider-resting",
+  "team-memory", "boundary-probe", "box-update", "spend-limit", "provider-resting", "handover", "credentials",
 ] as const;
 /** What a client may do about an item here; anything else is done on the page (`open-on-page`). */
 export const INBOX_ACTIONS = ["allow", "deny", "approve", "edit", "reject", "answer", "save", "dismiss", "done", "keep-open", "put-off", "stop", "resume", "open-on-page"] as const;

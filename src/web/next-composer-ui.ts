@@ -5,7 +5,7 @@
  * with no second "/" (INV-2490): "/root/aimdr_0.2.0" is a path, and a path is a message.
  */
 export const NEXT_COMPOSER_JS = `
-var composer = { skills: null, rows: [], at: 0, kind: "" };
+var composer = { skillLoad: null, rows: [], at: 0, kind: "" };
 var modelReadiness = { agent: "", configured: null, request: 0, notice: null };
 
 function refreshModelReadiness(agent) {
@@ -84,24 +84,33 @@ function composerRows(asked) {
     return agentsHere().filter(function (agent) { return agent.id !== chat.agentId && agent.name.toLowerCase().indexOf(asked.query) >= 0; }).slice(0, 8)
       .map(function (agent) { return { name: agent.name, note: roleOf(agent) }; });
   }
-  return (composer.skills || []).filter(function (skill) { return skill.name.toLowerCase().indexOf(asked.query) >= 0 || String(skill.slug || "").indexOf(asked.query) >= 0; }).slice(0, 8)
+  var load = composer.skillLoad, skills = load && load.agent === chat.agentId ? load.skills : [];
+  return skills.filter(function (skill) { return skill.name.toLowerCase().indexOf(asked.query) >= 0 || String(skill.slug || "").indexOf(asked.query) >= 0; }).slice(0, 8)
     .map(function (skill) { return { name: skill.name, note: skill.description || "" }; });
 }
 
 function composerChoose(row) {
   var input = $("composer-text"), next2 = composerPick(input.value, input.selectionStart, composer.kind, row.name, t("ui.next.composer.useSkill", { name: row.name }));
   input.value = next2.value; input.selectionStart = input.selectionEnd = next2.caret;
-  $("composer-menu").hidden = true; composer.rows = [];
+  resetComposerMenu();
   input.focus();
+}
+
+function resetComposerMenu() {
+  composer.skillLoad = null; composer.rows = []; $("composer-menu").hidden = true;
 }
 
 function renderComposerMenu() {
   var input = $("composer-text"), menu = $("composer-menu"), asked = composerQuery(input.value, input.selectionStart);
-  if (!asked) { menu.hidden = true; composer.rows = []; return; }
-  // Skills are read the first time one is asked for, and the menu is drawn again when they arrive.
-  if (asked.kind === "skill" && composer.skills === null) {
-    composer.skills = [];
-    getJson("/api/skills").then(function (got) { composer.skills = got.skills || []; renderComposerMenu(); }, function () {});
+  if (!asked) { resetComposerMenu(); return; }
+  if (asked.kind !== "skill") composer.skillLoad = null;
+  var agent = chat.agentId;
+  if (asked.kind === "skill" && agent && (!composer.skillLoad || composer.skillLoad.agent !== agent)) {
+    var load = composer.skillLoad = { agent: agent, skills: [] };
+    getJson("/api/skills?agentId=" + encodeURIComponent(agent)).then(function (got) {
+      if (composer.skillLoad !== load || chat.agentId !== agent) return;
+      load.skills = got.skills || []; renderComposerMenu();
+    }, function () { if (composer.skillLoad === load) composer.skillLoad = null; });
   }
   composer.kind = asked.kind; composer.rows = composerRows(asked);
   if (composer.at >= composer.rows.length) composer.at = 0;
@@ -121,7 +130,7 @@ function renderComposerMenu() {
 function composerStart() {
   var input = $("composer-text");
   input.addEventListener("input", renderComposerMenu);
-  input.addEventListener("blur", function () { $("composer-menu").hidden = true; });
+  input.addEventListener("blur", resetComposerMenu);
   // Before the composer's own Enter: with the menu open, Enter chooses instead of sending. Esc is composerEscape's.
   input.addEventListener("keydown", function (event) {
     if (chatImeActive(event) || $("composer-menu").hidden || composer.rows.length === 0) return;

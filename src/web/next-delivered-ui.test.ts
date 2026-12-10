@@ -16,7 +16,7 @@ interface Node {
 const el = (tag: string, cls = "", text?: unknown): Node => {
   const node: Node = {
     tag, cls, text: text === undefined ? "" : String(text), kids: [], attrs: {}, dataset: {},
-    appendChild(kid) { kid.parent = node; node.kids.push(kid); return kid; },
+    appendChild(kid) { kid.remove(); kid.parent = node; node.kids.push(kid); return kid; },
     insertBefore(kid, before) { kid.parent = node; node.kids.splice(Math.max(0, node.kids.indexOf(before)), 0, kid); return kid; },
     remove() { if (node.parent) node.parent.kids = node.parent.kids.filter(kid => kid !== node); },
     setAttribute(name, value) { node.attrs[name] = value; }, getAttribute(name) { return node.attrs[name] ?? null; },
@@ -28,12 +28,13 @@ const all = (node: Node): Node[] => [node, ...node.kids.flatMap(all)];
 const words = (node: Node): string => all(node).map(kid => kid.text || kid.textContent || "").join(" ");
 const t = (key: string, values?: { n?: number }) => key + (values?.n !== undefined ? `(${values.n})` : "");
 
-const DRAWN = ["deliveredWhere", "deliveredFiles", "deliverableAddress", "deliverablePreview", "toggleDelivered", "deliveredWhen", "deliveredEntry", "deliveredInto", "openDeliveredPath", "resultBlock", "section"];
+const DRAWN = ["deliveredWhere", "deliveredFiles", "deliverableAddress", "deliverablePreview", "toggleDelivered", "deliveredWhen",
+  "deliveredEntry", "deliveredInto", "fileRow", "embedInto", "openDeliveredPath", "resultBlock", "section"];
 
 function page(rows: unknown[] = []) {
   const fetched: string[] = [], opened: string[] = [];
   const globals: Record<string, unknown> = {
-    el, t, need: { previews: {} }, next: { rows }, DELIVERED_WORK: "/home/box/work", HOST_NOTES: {},
+    el, t, need: { previews: {} }, deliveredPreviews: { panel: {}, review: {} }, next: { rows }, DELIVERED_WORK: "/home/box/work", HOST_NOTES: {},
     PREVIEW_KIND: { md: "text", png: "image" }, bytes: (size: number) => `${size} B`, rich: (text: string, cls: string) => el("div", cls, text),
     failed: (error: unknown) => { throw error; }, agentName: (id: string) => id, agoText: () => "now", reportBlock: () => el("div"), REPORT_ORDER: [],
     document: { createElement: (tag: string) => el(tag) }, openPanel: (id: string) => opened.push(id),
@@ -74,6 +75,16 @@ test("the panel's Result lists a file delivered twice once, with two versions, a
   assert.equal(open.attrs["aria-expanded"], "true");
   assert.deepEqual(fetched, ["/api/tasks/deliverable?task=t7&id=d2&inline=1"], "the newest kept copy, shown in place");
   assert.ok(all(entry).some(node => node.cls === "report" && node.text === "# Release notes 0.4.18"));
+  const card = el("div");
+  drawn.embedInto!(card, task);
+  assert.ok(all(card).some(node => node.cls === "chip-file"), "the redrawn card has the same delivery");
+  assert.ok(all(entry).some(node => node.cls === "preview"), "redrawing the card does not take the open preview out of the panel");
+  assert.equal(all(card).find(node => node.cls === "chip-file")?.attrs["aria-expanded"], "false");
+  const review = el("section");
+  drawn.deliveredInto!(review, task, [], "review");
+  all(review).find(node => node.tag === "button" && node.cls === "file")!.press!();
+  assert.equal(all(review).filter(node => node.cls === "preview").length, 1);
+  assert.equal(all(entry).filter(node => node.cls === "preview").length, 1, "review opens its own preview");
   const first = all(entry).filter(node => node.cls === "version")[1]!;
   first.press!();
   await new Promise(resolve => setImmediate(resolve));
@@ -90,10 +101,11 @@ test("a kind the page cannot show still opens in place, saying so, with its down
 
 test("a path in the conversation that was delivered opens the newest kept copy on its work's panel; one nobody delivered does not", () => {
   const rows = [{ id: "t7", assigneeId: "ada", deliverables: task.deliverables.map(({ path: _path, ...rest }) => rest) }];
-  const { drawn, globals, opened } = page(rows);
+  const { drawn, opened } = page(rows);
   assert.equal(drawn.openDeliveredPath!("/home/box/work/notes.md", "ada", "box-1"), true);
   assert.deepEqual(opened, ["t7"]);
-  assert.ok((globals.need as { previews: Record<string, unknown> }).previews["t7/d2"], "the newest version, opened when the panel draws it");
+  const panel = drawn.resultBlock!(task) as Node;
+  assert.equal(all(panel).find(node => node.cls === "preview")?.kids[0]?.href, "/api/tasks/deliverable?task=t7&id=d2", "the newest version, opened when the panel draws it");
   assert.equal(drawn.openDeliveredPath!("/home/box/work/draft.md", "ada", "box-1"), false, "not delivered: the box's file, as before");
   assert.equal(drawn.openDeliveredPath!("/home/box/work/notes.md", "bob", "box-1"), false, "another agent's path is its own box's file");
 });
