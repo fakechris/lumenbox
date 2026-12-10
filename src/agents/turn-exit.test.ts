@@ -58,7 +58,7 @@ test("each exit ends its turn once: the outcome, a free conversation, a fate for
     { name: "failed after its ledger had the messages", say: "fail late", script: async ({ acknowledge }) => { acknowledge(); throw new Error("the model gave up"); },
       how: "failed", fates: ["consumed"], rejects: /the model gave up/, after: ["turn_finished"] },
     { name: "failed before it took custody", say: "fail early", script: async () => { throw new Error("the task binding is gone"); },
-      how: "failed", fates: ["dropped"], rejects: /the task binding is gone/, after: ["turn_finished"] },
+      how: "failed", fates: ["kept"], rejects: /the task binding is gone/, after: ["turn_finished"] },
     { name: "handed back at a budget", say: "spend it all", script: async ({ acknowledge }) => { acknowledge(); return { how: "budget", which: "turn_budget" }; }, how: "budget", fates: ["consumed"], after: ["turn_finished"] },
     { name: "stopped itself going in circles", say: "go round", script: async ({ acknowledge }) => { acknowledge(); return { how: "budget", which: "rounds" }; }, how: "budget", fates: ["consumed"], after: ["turn_finished"] },
     { name: "the goal's own budget", say: "goal cap", script: async ({ acknowledge }) => { acknowledge(); return { how: "budget", which: "goal_budget" }; }, how: "budget", fates: ["consumed"], after: ["turn_finished"] },
@@ -87,24 +87,56 @@ test("each exit ends its turn once: the outcome, a free conversation, a fate for
       assert.deepEqual(finished, { type: "turn_finished", agentId: w.mia.id, conversation: "main", turnId: end.turnId, ...(exit.how === "failed" ? { outcome: "failed" } : {}) }, `${exit.name}: turn_finished as it always was`);
       assert.deepEqual([end.conversation, end.queueConversation], ["main", "main"]);
       // The inbox agrees: nothing this turn took is still admitted, so a restart replays none of it.
-      assert.deepEqual(new Inbox<InboundMessage>(w.path).pending(), [], `${exit.name}: nothing left admitted`);
+      // Except the one kept for recovery, which says so on its row.
+      assert.equal(new Inbox<InboundMessage>(w.path).pending().length, exit.fates[0] === "kept" ? 1 : 0, `${exit.name}: nothing left admitted without a fate`);
       if (exit.how === "not_started") assert.equal(w.records().at(-1)?.why, end.outcome.how === "not_started" ? end.outcome.code : "", "dropped under the refusal's own code");
     } finally { w.cleanup(); }
   }
 });
 
-test("a turn that failed before it took its messages leaves them dropped with the reason, not admitted for ever (01-F4)", async () => {
+test("a turn that fails before it takes its messages keeps them for recovery, counted across restarts; the third failure drops them and tells the sender once (01-F4)", async () => {
   const w = world();
   try {
-    w.scripts.set("fail early", async () => { throw new Error("the task binding is gone"); });
-    w.bus.sendFromUser(w.mia.id, "fail early");
-    await assert.rejects(w.bus.runExclusive(w.mia.id, { userDriven: true }), /the task binding is gone/);
-    assert.deepEqual(w.ended()[0]!.messages.map(message => message.fate), [{ fate: "dropped", why: "turn-failed-before-start" }]);
-    assert.deepEqual(w.records().map(record => [record.event, record.why]), [["admitted", undefined], ["dropped", "turn-failed-before-start"]]);
-    assert.equal(w.bus.hasQueuedText(w.mia.id, "main", "fail early"), false, "it no longer reads as queued");
-    // The next process replays nothing: the failure was told once, and is not run again days later.
-    const next = new AgentBus(w.registry, async () => {}, () => {}, new Inbox<InboundMessage>(w.path), true);
-    assert.equal(next.recover(), 0);
+    const failing: TurnRunner = async (_agent, inbound) => { if (inbound.some(message => message.text.includes("fail early"))) throw new Error("the turn ledger cannot be written"); };
+    const told = (bus: AgentBus) => bus.pendingCount(w.bob.id) + new Inbox<InboundMessage>(w.path).pending().filter(item => item.agentId === w.bob.id).length;
+    const attempts = () => w.records().filter(record => record.event === "attempted").length;
+    w.scripts.set("fail early", async () => { throw new Error("the turn ledger cannot be written"); });
+    w.bus.send({ fromId: w.bob.id, toId: w.mia.id, text: "fail early" });
+    await w.bus.idle().catch(() => {});
+    // First failure: failed while opening, kept, counted; the sender is told nothing yet, because it will be tried again.
+    const first = w.ended()[0]!;
+    assert.deepEqual(first.outcome, { how: "failed", class: "thrown", error: "the turn ledger cannot be written", phase: "opening" });
+    assert.deepEqual(first.messages.map(message => message.fate), [{ fate: "kept", attempt: 1, why: "thrown" }]);
+    assert.deepEqual(new Inbox<InboundMessage>(w.path).pending().map(item => item.message.text), ["fail early"], "still admitted: the next start recovers it");
+    assert.equal(w.events.some(event => event.type === "message_sent" && event.fromId === "system"), false);
+    assert.equal(w.bus.pendingCount(w.bob.id), 0, "no notice to the sender before the bound");
+
+    // Two restarts. The count is on the inbox row, so the second process knows the first one's try.
+    const ends: TurnEnded[] = [];
+    const restart = async () => {
+      const bus: AgentBus = new AgentBus(w.registry, (agent, inbound, ...rest) => agent.id === w.bob.id ? new Promise<void>(() => {}) : failing(agent, inbound, ...rest),
+        event => { if (event.type === "turn_ended") ends.push(event); }, new Inbox<InboundMessage>(w.path), true);
+      const restored = bus.recover();
+      await new Promise(resolve => setTimeout(resolve, 30));
+      return { bus, restored };
+    };
+    const second = await restart();
+    assert.equal(second.restored, 1);
+    assert.deepEqual(ends.at(-1)!.messages.map(message => message.fate), [{ fate: "kept", attempt: 2, why: "thrown" }]);
+    assert.equal(attempts(), 2);
+    assert.equal(told(second.bus), 0, "and still no notice: not once per replay");
+
+    const third = await restart();
+    assert.equal(third.restored, 1);
+    const last = ends.at(-1)!.messages[0]!.fate;
+    assert.ok(last.fate === "dropped" && /never-started: a turn failed to begin on it 3 times/.test(last.why), JSON.stringify(last));
+    assert.deepEqual(new Inbox<InboundMessage>(w.path).pending().filter(item => item.agentId === w.mia.id), [], "bounded: not admitted for ever");
+    const notes = new Inbox<InboundMessage>(w.path).pending().filter(item => item.agentId === w.bob.id).map(item => item.message.text);
+    assert.equal(notes.length, 1, "the sender is told once");
+    assert.match(notes[0]!, /the turn ledger cannot be written — it never started, after 3 tries, and was given up/);
+    await restart();
+    assert.equal(attempts(), 3, "nothing of it is replayed again");
+    assert.equal(new Inbox<InboundMessage>(w.path).pending().filter(item => item.agentId === w.bob.id).length, 1, "and the sender is not told a second time");
   } finally { w.cleanup(); }
 });
 
@@ -117,7 +149,7 @@ test("a failed turn nobody awaits is told as turn_failed after its end; one some
     assert.deepEqual(typesOf(w.events), ["turn_started", "turn_ended", "turn_finished", "turn_failed"]);
     const end = w.ended()[0]!, told = w.events.at(-1)!;
     assert.deepEqual(told, { type: "turn_failed", agentId: w.mia.id, conversation: "main", turnId: end.turnId, error: "the model gave up", waiting: 0 });
-    assert.deepEqual(end.outcome, { how: "failed", class: "thrown", error: "the model gave up" });
+    assert.deepEqual(end.outcome, { how: "failed", class: "thrown", error: "the model gave up", phase: "running" });
   } finally { w.cleanup(); }
 });
 

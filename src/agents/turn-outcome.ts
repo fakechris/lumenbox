@@ -34,7 +34,7 @@ export type TurnOutcome =
   /** It ran to its own end. `as` is how the turn itself closed. */
   | { how: "completed"; as: "done" | "silent" | "waiting_confirmation" | "empty_output" | "tool_unavailable" }
   /** Something threw and no retry saved it. `class` is the failure's category; `error` its message. */
-  | { how: "failed"; class: string; error: string }
+  | { how: "failed"; class: string; error: string; phase?: FailedIn }
   /** Cut short and not tried again. `reason` is the word the interrupter gave, when it gave one. */
   | { how: "interrupted"; by: InterruptedBy; reason?: string }
   /** A colleague's errand that gave way to the person's work: its messages are queued again. */
@@ -43,6 +43,12 @@ export type TurnOutcome =
   | NotStarted
   /** It stopped itself at a limit and handed the work back. `rounds` is the loop guard: going in circles. */
   | { how: "budget"; which: "turn_budget" | "goal_budget" | "spend_limit" | "rounds" };
+
+/** Where a failed turn had got to: `opening`, before its own record had its messages, so nothing was said or done with them; `running`, after. Set by the bus, which holds the messages. */
+export type FailedIn = "opening" | "running";
+
+/** How many times a turn may fail to begin on one message before the message is dropped and its sender told (INV-2850): the number of retries a side errand has. */
+export const BEGIN_ATTEMPTS = 3;
 
 export interface NotStarted { how: "not_started"; code: NotStartedCode; reason: string }
 
@@ -113,6 +119,8 @@ export type MessageFate =
   | { fate: "consumed" }
   /** Queued again under a new admission, for another try. */
   | { fate: "requeued"; as: number | undefined }
+  /** Kept for recovery: the turn failed before it took the message, so it stays admitted and the next start tries again. `attempt` is which failed try this was. */
+  | { fate: "kept"; attempt: number; why: string }
   /** It will not run, and why. */
   | { fate: "dropped"; why: string }
   /** Still admitted: its fate could not be written, so the next start replays it. */

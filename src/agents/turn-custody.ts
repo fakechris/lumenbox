@@ -46,6 +46,26 @@ export class TurnCustody {
     }
   }
 
+  /**
+   * The turn failed before it took its messages. Each one without a fate is kept for recovery, with the try
+   * counted on its inbox row; one that has now failed to begin `bound` times is dropped instead, and returned
+   * so its sender can be told, once, that it never started.
+   */
+  keep(failureClass: string, bound: number): InboundMessage[] {
+    const spent: InboundMessage[] = [];
+    for (const message of this.inbound) {
+      if (this.fates.has(message.id)) continue;
+      const attempt = this.inbox?.attempt(message.admission, failureClass) ?? 1;
+      if (attempt >= bound) {
+        const why = `never-started: a turn failed to begin on it ${attempt} times (${failureClass})`;
+        this.inbox?.drop(message.admission, why);
+        this.fates.set(message.id, { fate: "dropped", why });
+        spent.push(message);
+      } else if (attempt > 0) this.fates.set(message.id, { fate: "kept", attempt, why: failureClass });
+    }
+    return spent;
+  }
+
   /** Each message's fate, in the order the turn was given them. Read once the turn is closed: a message without one is still admitted, because writing its fate failed. */
   settled(): SettledMessage[] {
     return this.inbound.map(message => ({ id: message.id, fate: this.fates.get(message.id) ?? { fate: "left", why: "its fate could not be recorded" } }));

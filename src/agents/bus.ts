@@ -1,7 +1,7 @@
 import { afterPreemption, isSideWork, SIDE_LANE, SIDE_SPENT_REASON, sideBatch } from "./side-work.ts";
 import { TurnCustody } from "./turn-custody.ts";
 import { TurnExits, unfinishedNote, type StartedTurn } from "./turn-exit.ts";
-import { causeOf, COMPLETED, failed, unhandled, type Delivery, type InterruptedBy, type TurnOutcome } from "./turn-outcome.ts";
+import { BEGIN_ATTEMPTS, causeOf, COMPLETED, failed, unhandled, type Delivery, type InterruptedBy, type TurnOutcome } from "./turn-outcome.ts";
 import { messageWorkId, WorkAttention, personMessage, peerWorkConversation, type WorkStamp } from "./work-attention.ts";
 import type { Lane, SendFromUserOptions } from "./admission-options.ts";
 import type { InboundMessage } from "./admitted-message.ts";
@@ -341,12 +341,13 @@ export class AgentBus {
         if (spent.length > 0) this.notifySenders(agent, spent, SIDE_SPENT_REASON);
         return;
       }
-      case "failed":
-        // The senders are told. Their acknowledgement said the message would be delivered, and it was: into a turn
-        // that then failed, which they would otherwise wait on forever. What the turn never took is dropped, said so.
-        custody.drop("turn-failed-before-start");
-        this.notifySenders(agent, inbound, outcome.error);
+      case "failed": {
+        // Failed while opening: nothing was done with the messages, so they are kept for the next start, counted; one that
+        // failed to begin too often is dropped and its sender told once. Failed later: the senders are told, or they wait for ever.
+        const told = outcome.phase === "opening" ? custody.keep(outcome.class, BEGIN_ATTEMPTS) : inbound;
+        if (told.length > 0) this.notifySenders(agent, told, outcome.phase === "opening" ? `${outcome.error} — it never started, after ${BEGIN_ATTEMPTS} tries, and was given up` : outcome.error);
         return;
+      }
       default:
         unhandled(outcome);
     }
@@ -874,9 +875,8 @@ export class AgentBus {
     const conversation = options.conversation ?? MAIN_CONVERSATION;
     const key = workerKey(agentId, conversation);
 
-    // Every caller chains onto the current tail *for this conversation*, so turns for
-    // one agent-and-conversation run in arrival order and exactly one is ever in
-    // flight — while a different conversation of the same agent runs concurrently.
+    // Every caller chains onto the current tail *for this conversation*: turns for one agent-and-conversation run in
+    // arrival order, exactly one in flight, while a different conversation of the same agent runs concurrently.
     const previous = this.chains.get(key) ?? Promise.resolve();
 
     const run = (async () => {
@@ -888,16 +888,17 @@ export class AgentBus {
       const turn: OpeningTurn = { inbound: [] };
       // How it ended is the value the runner returned; a throw from anywhere in the turn, its opening included, is a failure (INV-2850).
       let outcome = await this.runOne(agent, key, conversation, active, turn).catch(failed);
-      // Closing, in this order: each message the turn took gets its fate; the conversation is free; then the one
-      // terminal event — after the active flag is cleared (INV-770), because the goal loop reads it as "free".
-      // A fate that cannot be written fails the turn: its messages are left admitted for the next start.
+      const cause = outcome.how === "failed" ? causeOf(outcome) : undefined;
+      if (outcome.how === "failed") outcome = { ...outcome, phase: turn.custody?.consumed === false ? "opening" : "running" };
+      // Closing, in order: each message gets its fate; the conversation is free; then the one terminal event, after the
+      // active flag is cleared (INV-770). A fate that cannot be written fails the turn: its messages stay admitted.
       try { if (turn.custody !== undefined) this.settle(agent, turn.inbound, turn.custody, outcome); } catch (error) { outcome = failed(error); }
       if (this.active.get(key) === active) this.active.delete(key);
       if (outcome.how === "failed") this.failures.set(key, outcome.error);
       if (turn.started !== undefined) this.exits.ended(turn.started, outcome, turn.custody!.settled(), options.unattended ? this.queuedCount(agentId, conversation) : undefined);
       if (outcome.how !== "failed") return;
       if (turn.started !== undefined && options.unattended) options.unattended.told = true;
-      throw causeOf(outcome);
+      throw cause ?? causeOf(outcome);
     })();
 
     // The stored tail must never reject, or an unrelated later turn would
