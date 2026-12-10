@@ -70,19 +70,34 @@ export function signOffReasons(task: Task, board: Board, isAgent: (id: string) =
 
 export interface SettleWorld {
   board: Board;
-  /** Whether an id is an agent: an agent's own request is settled by the check record (review-dispatch.ts), not here. */
+  /** Whether an id is an agent: what an agent asked for can be answered for elsewhere (`answeredElsewhere`). */
   isAgent: (id: string) => boolean;
   /** A check of this result is about to run (its listener has it): it speaks first. */
   checking: (task: Task) => boolean;
   /** The result checks: one running speaks first; one that ran on this evidence and moved nothing gave no verdict. */
   checks?: ChecksRecord;
 }
-/** What the rule reads of the result checks (result-check-policy.ts). */
-export interface ChecksRecord { running(task: Task): boolean; checked(task: Task): boolean }
+/** What the rule reads of the result checks (result-check-policy.ts). `authorized`: a person allowed a check for this goal, so one can run. */
+export interface ChecksRecord { running(task: Task): boolean; checked(task: Task): boolean; authorized?(task: Task): boolean }
+
+/**
+ * Work an agent asked for that something other than this rule answers for (INV-2941): a reviewer is named on it, a
+ * person authorized a check for its goal (the check record settles it, review-dispatch.ts), or a person has written on
+ * the result since it was delivered, which makes it theirs to close. Everything else an agent asked for, of itself or
+ * of a teammate, ends as a person's request does. It used to be left out whole, and with no check authorized nothing
+ * ever settled it: no check would run, nobody was named, and it asked whoever opened the page to confirm it, for ever.
+ */
+function answeredElsewhere(task: Task, world: SettleWorld): boolean {
+  if (!world.isAgent(task.requester)) return false;
+  const personWrote = (change: TaskChange): boolean =>
+    change.note !== undefined && (change.origin ?? (BOOKKEEPERS.has(change.by) || world.isAgent(change.by) ? "system" : "person")) === "person";
+  return task.reviewerId !== undefined || world.checks?.authorized?.(task) === true || sinceDelivery(task.history).some(personWrote);
+}
 
 /** Work this rule never ends: a goal closes by the person's word (INV-768), a proposal is not work yet. */
 function outOfScope(task: Task, world: SettleWorld): boolean {
-  return task.status !== "review" || task.pursuit !== undefined || task.goal !== undefined || task.proposedBy !== undefined || world.isAgent(task.requester) || world.checking(task) || world.checks?.running(task) === true;
+  if (task.status !== "review" || task.pursuit !== undefined || task.goal !== undefined || task.proposedBy !== undefined) return true;
+  return answeredElsewhere(task, world) || world.checking(task) || world.checks?.running(task) === true;
 }
 
 /** A named agent reviewer that has not yet spoken on this delivery: its verdict comes before anything ends the work. */

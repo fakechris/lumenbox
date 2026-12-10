@@ -6,6 +6,8 @@ import { join } from "node:path";
 import { ResultChecks, checkGoal, type ResultCheckPolicy } from "./result-check-policy.ts";
 import { runResultCheck } from "./result-check-runner.ts";
 import { evidenceDigest, VerificationLedger } from "./review-dispatch.ts";
+import { settleDelivered } from "./review-settle.ts";
+import { taskStage } from "./task-stage.ts";
 import { TaskStore } from "./tasks.ts";
 import type { ProviderProfile } from "./provider.ts";
 import { auditToolAllowed } from "./audit-context.ts";
@@ -117,5 +119,45 @@ test("check-policy API requires operator access and a current goal version; corr
     assert.equal(warned.length, 1);
     writeFileSync(f.path, `${JSON.stringify({ schema: "result-check/v1", account: { key: "k", plans: [], policy: MODEL_CHECK, rounds: -1, dispatches: 0, calls: 0, reservedCost: 0 } })}\n`);
     assert.throws(() => new ResultChecks(f.path), /Invalid cumulative check budget/);
+  } finally { f.cleanup(); }
+});
+
+test("with no check authorized, a person is told the result awaits them only where one is asked; an agent's own task ends on delivery (INV-2941)", async () => {
+  const f = fixture(), agents = new Set(["worker", "reviewer"]), isAgent = (id: string) => agents.has(id);
+  try {
+    const deps = { checks: f.checks, verifications: new VerificationLedger(), tasks: f.tasks, candidates: () => [...agents], nameOf: (id: string) => id, isAgent, read: async () => Buffer.from(""), ask: async () => "", log: () => {} };
+    const world = { board: f.tasks, isAgent, checking: () => false, checks: f.checks };
+    const notes = (id: string) => f.tasks.get(id)!.history.map(change => change.note ?? "").join("\n");
+    /** One delivery as the host handles it: the check listener speaks, then the settle rule. */
+    const deliver = async (input: { requester: string; signOff?: true }) => {
+      const made = f.tasks.create({ title: "Sweep the alert rules", assigneeId: "worker", ...input })!;
+      f.tasks.update(made.id, { status: "doing" }, "worker");
+      const task = f.tasks.deliveryCommand(made.id, "submit", "worker", { evidence: ["42 rules read"] })!.task;
+      await runResultCheck(task, deps);
+      settleDelivered(f.tasks, task.id, world);
+      return f.tasks.get(task.id)!;
+    };
+    // The task of the report: an agent made it for itself, set nothing up, and no check was authorized for it.
+    const own = await deliver({ requester: "worker" });
+    assert.equal(own.status, "done");
+    assert.equal(own.history.at(-1)!.closed, "delivery", "ended, not accepted");
+    assert.doesNotMatch(notes(own.id), /awaits your inspection/, "nobody is told to inspect what nobody is asked to accept");
+    assert.equal(taskStage(own, { undelivered: false, questionPending: false, active: false }), "ended", "nothing for a person to confirm");
+    // A person's plain request ends the same way, without the sentence.
+    const plain = await deliver({ requester: "person" });
+    assert.equal(plain.status, "done");
+    assert.doesNotMatch(notes(plain.id), /awaits your inspection/);
+    // Set up to be accepted: it waits, and says so.
+    const asked = await deliver({ requester: "worker", signOff: true });
+    assert.equal(asked.status, "review");
+    assert.match(notes(asked.id), /No automatic check was authorized for this goal; the result awaits your inspection\./);
+    assert.equal(taskStage(asked, { undelivered: false, questionPending: false, active: false }), "person/review");
+    // A check the person authorized for an agent's task: its record settles it, as before.
+    const made = f.tasks.create({ title: "Install the skill", requester: "worker", assigneeId: "worker" })!;
+    f.checks.grant(made, MODEL_CHECK, "person");
+    const checked = f.tasks.deliveryCommand(made.id, "submit", "worker", { evidence: ["installed"] })!.task;
+    assert.equal(f.checks.authorized(checked), true);
+    settleDelivered(f.tasks, checked.id, world);
+    assert.equal(f.tasks.get(checked.id)!.status, "review");
   } finally { f.cleanup(); }
 });

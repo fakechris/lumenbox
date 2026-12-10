@@ -256,7 +256,8 @@ function resultActs(box, row, card) {
     return;
   }
   changes.addEventListener("click", function () { chat.changing = row.id; render(); var field = document.querySelector("[data-result='" + row.id + "'] textarea"); if (field) field.focus(); });
-  acts.appendChild(accept); acts.appendChild(changes); if (!card) acts.appendChild(open);
+  if (row.mayAccept !== false) acts.appendChild(accept); // only for whom the press would be taken (INV-2941)
+  acts.appendChild(changes); if (!card) acts.appendChild(open);
   acts.appendChild(laterButton(row.id, refreshSoon)); box.appendChild(acts);
 }
 `;

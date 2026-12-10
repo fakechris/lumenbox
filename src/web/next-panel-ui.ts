@@ -82,7 +82,8 @@ function needBlock(task) {
       });
       acts.replaceChildren(send); box.insertBefore(input, acts); input.focus();
     });
-    acts.appendChild(accept); acts.appendChild(changes);
+    if (task.mayAccept !== false) acts.appendChild(accept); // only for whom the press would be taken (INV-2941)
+    acts.appendChild(changes);
   } else if (nextNeedOf(task)) {
     // The agent's request and its buttons, drawn by the same code as the card in the conversation (next-need-ui.ts).
     if (task.ask) box.appendChild(el("b", "", task.ask.title));
