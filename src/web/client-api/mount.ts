@@ -45,7 +45,7 @@ import { CHANGES_LEDGER, ChangeLedger, RETAIN_DAYS } from "./change-ledger.ts";
 import { type ReceiptAccess, answeredOf, receiptChanges } from "./receipts.ts";
 import { consentRecordAt } from "../../host/consent-record.ts";
 import { whoAnswered } from "../consent-in-thread.ts";
-import { type ClientApiDeps, type ClientWorld, clientApi } from "./frame.ts";
+import { type ClientApiDeps, type ClientPerson, type ClientWorld, clientApi } from "./frame.ts";
 import { type BoxSources, heldBoxes } from "./boxes.ts";
 import { pushDispatch, wakeDevices } from "./push.ts";
 import { PushLog } from "./push-log.ts";
@@ -244,9 +244,9 @@ export function mountClientApi(server: {
     askedWords: locale => tr("device.asked-to-join", locale),
   };
   const { decisions } = server;
-  const inboxOf = async (person: { id: string }) => {
-    const reach = world.reachOf({ id: person.id, name: "", role: "viewer" }), roster = principals.byId(person.id);
-    const viewer = viewerOf({ id: person.id, identities: roster?.identities ?? [] }, reach);
+  const inboxOf = async (person: ClientPerson) => {
+    const reach = world.reachOf(person), roster = principals.byId(person.id);
+    const viewer = viewerOf({ id: person.id, identities: roster?.identities ?? [] }, reach, person.role);
     const found = await decisionsFor(decisions.world, viewer);
     return {
       items: [...found.mine, ...found.unread], approvals: decisions.world.approvals(), drafts: decisions.world.drafts(), tasks: decisions.world.tasks(),

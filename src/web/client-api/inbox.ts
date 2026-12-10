@@ -223,6 +223,7 @@ export function stepUp(call: Call, itemId: string, decision: string, detail: str
 const now = () => apiTime(new Date().toISOString());
 
 export async function decideApproval(call: Call) {
+  if (call.caller!.person.role === "viewer") return refuse("api-role-needed");
   const id = String(call.params.id);
   const item = (await inboxOf(call)).find(entry => entry.hidden.approvalId === id);
   if (item === undefined) return refuse("api-not-found");
@@ -278,12 +279,12 @@ export async function allowInboxItems(call: Call) {
 export async function answerInboxItem(call: Call) {
   const id = String(call.params.id);
   const { person } = call.caller!;
+  if (person.role === "viewer") return refuse("api-role-needed");
   const item = (await inboxOf(call)).find(entry => entry.id === id);
   if (item === undefined) return refuse("api-not-found");
   const body = call.body as { action: string; text?: string; body?: string; reason?: string; value?: string };
-  // The role first: a viewer answers nothing for an agent, and only an Admin saves a secret.
   const answersHere = item.kind === "question" || item.kind === "paused" || item.kind === "outbox" || item.kind === "secret";
-  if (answersHere && (person.role === "viewer" || (item.kind === "secret" && person.role !== "admin"))) return refuse("api-role-needed");
+  if (item.kind === "secret" && person.role !== "admin") return refuse("api-role-needed");
   // Approvals and work have their own operations; anything else is answered on the page.
   if (!answersHere || !item.actions.includes(body.action)) return refuse("inbox-answer-invalid", { why: answersHere ? `it takes ${item.actions.join(", ")}` : "it is answered elsewhere" });
   const decisions = call.deps.decisions, by = person.id;
