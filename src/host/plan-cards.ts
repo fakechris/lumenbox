@@ -20,7 +20,7 @@ import type { TaskStore } from "./tasks.ts";
 
 export function planCards(tasks: TaskStore): PlanBoard {
   return {
-    open({ agentId, parent, plan,taskId }) {
+    open({ agentId, parent, plan,taskId, recorded }) {
       const task = currentTaskOf({ agent: { id: agentId }, conversation: parent, tasks, ...(taskId?{taskBinding:{taskId}}:{}) });
       if (task === undefined) return [];
       const titles = plan.items.length <= ORCHESTRATE_CONFIRM_AT
@@ -31,6 +31,8 @@ export function planCards(tasks: TaskStore): PlanBoard {
         .filter((id): id is string => id !== undefined);
       // Doing from the start: the plan is working them, and an open card on the agent's plate reads as work to take.
       for (const id of cards) tasks.update(id, { status: "doing", note: `run by the plan "${plan.brief}"` }, PLAN_ACTOR);
+      // On the plan's record before the task waits on them (INV-2851): a task never waits on a card no plan knows.
+      if (cards.length > 0) recorded?.(cards);
       if (cards.length > 0) tasks.update(task.id, { blockedBy: [...new Set([...(task.blockedBy ?? []), ...cards])] }, agentId);
       return cards;
     },

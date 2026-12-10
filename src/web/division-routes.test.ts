@@ -234,6 +234,7 @@ test("a lost attached-Box job watch cannot authorize fork worktree cleanup", asy
       box: agentId => { assert.equal(agentId, agent.id); return box; },
       wake: async () => {},
       log: () => {},
+      lostAfterMs: 0, // the watch is given up at once: a box that fails is otherwise asked again for ten minutes first (INV-2851)
     });
     jobWatch.watch({ agentId: agent.id, conversation: child, jobId: "job-lost", command: "sleep 60" });
     const watchDeadline = Date.now() + 5_000;

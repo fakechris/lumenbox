@@ -24,6 +24,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "
 import { dirname, join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { agentboxHome } from "../config.ts";
+import { Notifier } from "./notifier.ts";
 import { appendLine, appendLineDurably } from "./jsonl.ts";
 import { judgeDelegate } from "./engine-report.ts";
 import type { ForkEvents } from "./fork-events.ts";
@@ -88,7 +89,9 @@ interface CommittedRecord extends CommitNote { event: "committed"; id: string; h
 interface DroppedRecord { event: "dropped"; id: string; why: DropWhy; at: string }
 /** `detached`: its join ended without it, so it reports by message from here. `resumed`: a restart picked it up. */
 interface MarkRecord { event: "detached" | "resumed"; id: string; at: string }
-type Record_ = PreparedRecord | AdmittedRecord | CommittedRecord | DroppedRecord | MarkRecord;
+/** More of what an open record needs, learnt after it was prepared: merged into its `data` (INV-2851). */
+interface NotedRecord { event: "noted"; id: string; data: Record<string, unknown>; at: string }
+type Record_ = PreparedRecord | AdmittedRecord | CommittedRecord | DroppedRecord | MarkRecord | NotedRecord;
 
 /** A fork or a delegated job that was prepared and neither committed nor dropped. */
 export interface OpenFork {
@@ -210,6 +213,26 @@ export class PendingWork {
     return id;
   }
 
+  /**
+   * Writes down more of what an open record needs, after it was prepared: a plan's cards, made once the plan itself is
+   * on the ledger (INV-2851). Durable before returning, or it throws.
+   */
+  noted(id: string, data: Record<string, unknown>, now = new Date()): void {
+    if (this.path === undefined) return;
+    appendLineDurably(this.path, JSON.stringify({ event: "noted", id, data, at: now.toISOString() } satisfies NotedRecord));
+    this.lines += 1;
+  }
+
+  private readonly settled = new Notifier<OpenFork>(error => this.onWarn(`pending-work: a listener failed after a record was settled (${error instanceof Error ? error.message : String(error)})`));
+  /**
+   * Calls `listener` with each record as it is settled, committed or dropped (INV-2851): whoever keeps a piece of work
+   * waiting on what the ledger owes looks again when one of its records ends. Told after the record is written.
+   */
+  onSettled(listener: (item: OpenFork) => void): void { this.settled.on(listener); }
+  private settling(ids: readonly string[]): OpenFork[] {
+    return this.settled.size === 0 ? [] : this.open().filter(item => ids.includes(item.id));
+  }
+
   /** The child's message reached the durable inbox under this sequence. */
   admitted(id: string, inboxSeq: number | undefined, now = new Date()): void {
     this.append({ event: "admitted", id, ...(inboxSeq !== undefined ? { inboxSeq } : {}), at: now.toISOString() });
@@ -234,6 +257,7 @@ export class PendingWork {
 
   /** The findings are durably with the parent: in its transcript, or admitted to its inbox. */
   commit(entries: readonly ({ id: string; how: CommitHow } & CommitNote)[], now = new Date()): void {
+    const ending = this.settling(entries.map(entry => entry.id));
     for (const entry of entries) {
       this.append({
         event: "committed",
@@ -247,12 +271,15 @@ export class PendingWork {
       this.forks?.settled(entry.id, "merged", entry.how, now);
     }
     this.maybeCompact();
+    for (const item of ending) this.settled.notify(item);
   }
 
   dropped(id: string, why: DropWhy, now = new Date()): void {
+    const ending = this.settling([id]);
     this.append({ event: "dropped", id, why, at: now.toISOString() });
     this.forks?.settled(id, "dropped", why, now);
     this.maybeCompact();
+    for (const item of ending) this.settled.notify(item);
   }
 
   /**
@@ -306,6 +333,9 @@ export class PendingWork {
           fork.admitted = true;
           if (record.inboxSeq !== undefined) fork.inboxSeq = record.inboxSeq;
         }
+      } else if (record.event === "noted") {
+        const fork = open.get(record.id);
+        if (fork !== undefined) fork.data = { ...fork.data, ...record.data };
       } else if (record.event === "detached" || record.event === "resumed") {
         const fork = open.get(record.id);
         if (fork !== undefined && record.event === "detached") fork.background = true;

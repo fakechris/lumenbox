@@ -1,0 +1,121 @@
+/**
+ * What a piece of work that waits is still owed, in one place (INV-2851).
+ *
+ * A turn that ends with something still to come — a job running on, a fork not yet back, a consent asked for, a
+ * teammate's answer — leaves its work "waiting for related work", and the conversation is held for it: nothing that
+ * is not part of that work starts there. The wait ends when what was owed arrives and starts a turn. Some things
+ * end without arriving: a job's end that goes on the record instead of waking (the fourth quiet success in a row, a
+ * success under "wake only on failure"), a job whose box was replaced, a wake nobody may hear any more. Each of
+ * those settled its own record and left the work waiting on nothing, for as long as nobody wrote in the
+ * conversation again.
+ *
+ * So what a work is owed is counted by one function (`owedTo`), read by the turn that decides to wait and by
+ * whoever looks again later. When a record on the pending-work ledger is settled, or a hold on the work is let go,
+ * the work is looked at again (`reconsider`): still waiting for related work, with nothing owed, nothing queued for
+ * it and no turn running, it is over, and it ends the way a turn with nothing pending ends it. And because a path
+ * that forgets to ask is exactly what this is for, a sweep (`WaitingSweep`) finds any work left in that state and
+ * ends it, on its second look so that something on its way has time to land.
+ */
+import type { CurrentWork, WorkStamp } from "../agents/work-attention.ts";
+import type { OpenFork } from "./pending-work.ts";
+import { closesWithTurn } from "./task-attention.ts";
+import type { Task } from "./tasks.ts";
+
+/** What is still to come for a work: each line is one thing, named so a log says what it waits on. */
+export interface Owed { approvals: number; awaiting: string[]; queued: number; ledger: string[] }
+
+export interface OwedWorld {
+  /** The consents waiting on a person, each with the work it returns to. */
+  approvals(): readonly { returnTo?: { work: { id: string } } }[];
+  /** Messages queued for the owner that are part of this work. */
+  queued(agentId: string, work: WorkStamp): number;
+  /** The open records of the pending-work ledger. */
+  ledger(): readonly Pick<OpenFork, "id" | "kind" | "workId">[];
+}
+
+/** Ledger kinds that are not something a work waits for: a reminder is due by the clock, and a command's record is about its effect. */
+const NOT_AWAITED = new Set(["reminder", "command"]);
+
+/** Everything `work` is still owed. `ledgerWorkId` is the id its ledger records carry, when that is not the root's own (a turn resumed under another). */
+export function owedTo(world: OwedWorld, work: Pick<CurrentWork, "id" | "owner" | "conversation" | "generation" | "epoch" | "awaiting">, ledgerWorkId: string = work.id): Owed {
+  return {
+    approvals: world.approvals().filter(item => item.returnTo?.work.id === work.id).length,
+    awaiting: [...work.awaiting],
+    queued: world.queued(work.owner, work),
+    ledger: world.ledger().filter(item => item.workId === ledgerWorkId && !NOT_AWAITED.has(item.kind)).map(item => `${item.kind}:${item.id}`),
+  };
+}
+
+export const owedCount = (owed: Owed): number => owed.approvals + owed.awaiting.length + owed.queued + owed.ledger.length;
+
+export interface WaitingWorld extends OwedWorld {
+  attention: {
+    all(): CurrentWork[];
+    byId(id: string): CurrentWork | undefined;
+    get(agent: string, conversation: string): CurrentWork | undefined;
+    settle(stamp: WorkStamp, status: CurrentWork["status"], reason?: string): void;
+  };
+  /** Whether a turn holds the owner's conversation now. */
+  active(agentId: string, conversation: string): boolean;
+  tasks?: { get(id: string): Task | undefined; update(id: string, changes: { note: string }, by: string, run?: string, now?: Date): unknown; turnFinished(id: string, now?: Date): unknown };
+  /** Lets what the conversation held behind this work start. */
+  wake(agentId: string): void;
+  log(line: string): void;
+}
+
+/** Said of a work that ended because what it waited for ended without a message. */
+export const NOTHING_OWED = "what it waited for ended without a message";
+
+export type Reconsidered = "ended" | "owed" | "running" | "not-waiting";
+
+/** Whether `work` waits for related work it is no longer owed anything of; `owed` and `running` say why not. */
+function stranded(world: WaitingWorld, work: CurrentWork | undefined): Reconsidered {
+  if (work === undefined || work.status !== "waiting" || work.wait !== "dependency" || world.attention.get(work.owner, work.conversation)?.id !== work.id) return "not-waiting";
+  if (world.active(work.owner, work.conversation)) return "running";
+  return owedCount(owedTo(world, work)) > 0 ? "owed" : "ended";
+}
+
+/**
+ * Looks again at a work that waits for related work. Owed nothing, with no turn running, it ends as a turn with
+ * nothing pending ends it: answered, its card told why and closed by the board's own rule for a turn that ended, and
+ * what the conversation held behind it let through.
+ */
+export function reconsider(world: WaitingWorld, workId: string, now: Date = new Date()): Reconsidered {
+  const work = world.attention.byId(workId), state = stranded(world, work);
+  if (state !== "ended" || work === undefined) return state;
+  world.attention.settle(work, "answered", NOTHING_OWED);
+  // The card says why, where a person reads what became of the request: on its history and so in the feed.
+  const card = work.taskId === undefined ? undefined : world.tasks?.get(work.taskId);
+  if (card !== undefined && card.status !== "done" && card.status !== "dropped") world.tasks!.update(card.id, { note: `ended: ${NOTHING_OWED}` }, "host", undefined, now);
+  if (closesWithTurn(card)) world.tasks!.turnFinished(card!.id, now);
+  world.log(`work ${work.id} of ${work.owner} in ${work.conversation} waited for related work and is owed nothing: ended`);
+  world.wake(work.owner);
+  return "ended";
+}
+
+/** How long a work must have been seen waiting on nothing before the sweep ends it. */
+export const STRANDED_GRACE_MS = 60_000;
+
+/**
+ * The sweep for "waiting with nothing owed". A work it finds in that state is remembered; found so again at least
+ * `graceMs` later, it is ended. Anything else forgets it. The first look never ends anything: a consent just
+ * answered or a result just read may be a tick away from the message that carries it on.
+ */
+export class WaitingSweep {
+  private readonly seen = new Map<string, number>();
+  constructor(private readonly world: WaitingWorld, private readonly graceMs: number = STRANDED_GRACE_MS) {}
+
+  /** One pass; returns the ids of the works it ended. */
+  pass(now: Date = new Date()): string[] {
+    const ended: string[] = [], waiting = new Set<string>();
+    for (const work of this.world.attention.all()) {
+      if (stranded(this.world, work) !== "ended") continue;
+      waiting.add(work.id);
+      const since = this.seen.get(work.id);
+      if (since === undefined) { this.seen.set(work.id, now.getTime()); continue; }
+      if (now.getTime() - since >= this.graceMs && reconsider(this.world, work.id, now) === "ended") ended.push(work.id);
+    }
+    for (const id of [...this.seen.keys()]) if (!waiting.has(id) || ended.includes(id)) this.seen.delete(id);
+    return ended;
+  }
+}
