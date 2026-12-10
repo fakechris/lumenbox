@@ -21,9 +21,9 @@ import { Principals } from "./host/principals.ts";
 import { at, FIXTURE, formatOf, oldHome, scratch } from "./testing/home-format-kit.ts";
 import { useTempDirCleanup } from "./testing/temp-dir.ts";
 
-// The tests that start the command line or another LumenBox process are in home-format-cli.test.ts
-// and home-format-processes.test.ts: each start costs seconds, and together they ran this file past
-// the suite's per-file limit (INV-2932).
+// The tests that start the command line or another LumenBox process are in home-format-cli.test.ts,
+// home-format-starts.test.ts and home-format-unwritable-and-desktop.test.ts: each start costs
+// seconds, and together they ran this file past the suite's per-file limit (INV-2932).
 useTempDirCleanup();
 
 const CURRENT = HOME_MIGRATIONS.length;

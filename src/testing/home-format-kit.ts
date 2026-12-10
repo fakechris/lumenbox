@@ -2,7 +2,7 @@
  * What the home-format tests share: the 0.4.9 home kept as files, scratch homes, and the command
  * line run as a person runs it.
  *
- * The tests live in three files because of what they cost, not what they test (INV-2932). The
+ * The tests live in four files because of what they cost, not what they test (INV-2932). The
  * ones that only call `openHome` take milliseconds; each one that starts the real command line
  * pays its whole start-up, a few seconds on CI, and a test file as a whole has the suite's
  * 30-second limit. Kept in one file, the slow half pushed the fast half past that limit.

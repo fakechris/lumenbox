@@ -1,7 +1,7 @@
 /**
- * Which commands make a home (docs/05 §2.0, docs/106 §6). Apart from home-format.test.ts and
- * home-format-processes.test.ts because its test starts the real command line seven times, a few
- * seconds each on CI, and a file has the suite's 30-second limit (INV-2932).
+ * Which commands make a home (docs/05 §2.0, docs/106 §6). Apart from home-format.test.ts because
+ * its test starts the real command line seven times, a few seconds each on CI, and a file has the
+ * suite's 30-second limit (INV-2932).
  */
 import assert from "node:assert/strict";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
