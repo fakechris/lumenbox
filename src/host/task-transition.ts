@@ -34,6 +34,7 @@ import { notReady } from "./task-deps.ts";
 import { clampDescription, dueOf } from "./task-fields.ts";
 import { type NewTaskChange, withChange } from "./task-history.ts";
 import type { Level } from "./autonomy-level.ts";
+import { type BlockedFor, keepMeaning } from "./task-meaning.ts";
 import type { Task, TaskChange, TaskRecovery, TaskStatus } from "./tasks.ts";
 
 /** Kept on each task so a snapshot stays one line, not a graph; a note holds a delivery and a request to the person in full (INV-1923). */
@@ -71,6 +72,8 @@ export interface TaskUpdate {
   signOff?: boolean;
   heard?: true;
   origin?: TaskChangeOrigin;
+  /** With `status: "blocked"`: the reason, when the host itself acts on it (task-meaning.ts). Never read back out of the note. */
+  blockedFor?: BlockedFor;
 }
 
 /** What is asked of a task: one shape per door. */
@@ -89,7 +92,9 @@ export type TaskMove =
   | { door: "propose-close"; reason: string }
   | { door: "oppose-close"; note?: string }
   /** A close proposal's window passed: the task changed since, it is a goal, or nobody objected. */
-  | { door: "close-lapsed" };
+  | { door: "close-lapsed" }
+  /** A writer that only adds a line or a record (a flag, a reply, a deliverable, a mandate check) hands over the task it made. */
+  | { door: "record"; next: Task };
 
 export type Door = TaskMove["door"];
 
@@ -500,9 +505,26 @@ function closeLapsed(task: Task, now: Date, world: TransitionWorld): Transition 
 
 // ── the one function ───────────────────────────────────────────────────────────────────────────────────────────────
 
-/** The next task for a move, or why it was not made. Pure: it saves nothing and tells nobody. */
+/**
+ * The next task for a move, or why it was not made. Pure: it saves nothing and tells nobody. Whatever the door, the
+ * fields that say what the task's lines meant are brought up to the lines this move added (task-meaning.ts).
+ */
 export function transition(task: Task, move: TaskMove, by: string, now: Date, world: TransitionWorld = {}): Transition {
+  const moved = through(task, move, by, now, world);
+  if ("refused" in moved) return moved;
+  const blocked = move.door === "update" && moved.task.status === "blocked" && move.changes.status === "blocked" ? move.changes.blockedFor : undefined;
+  return { ...moved, task: keepMeaning(task, moved.task, id => world.agents?.has(id) === true, blocked) };
+}
+
+/** A line or a record added beside the status: the status and the goal are as they were, or it is refused. */
+function record(task: Task, next: Task): Transition {
+  if (next.status !== task.status || next.pursuit?.status !== task.pursuit?.status) return refuse("record-moves-nothing", `${task.id}: a line or a record does not move the status.`);
+  return { task: next };
+}
+
+function through(task: Task, move: TaskMove, by: string, now: Date, world: TransitionWorld): Transition {
   switch (move.door) {
+    case "record": return record(task, move.next);
     case "update": return update(task, move.changes, by, move.run, now, world);
     case "pursuit": return pursue(task, move, by, now, world);
     case "recovery": return recover(task, move, by, now);
@@ -537,7 +559,7 @@ export interface DoorRules {
   undecided?: string[];
 }
 
-const KEPT: Record<Dimension, DimensionRule> = Object.fromEntries(DIMENSIONS.map(name => [name, "kept"])) as Record<Dimension, DimensionRule>;
+const KEPT: Record<Dimension, DimensionRule> = { ...(Object.fromEntries(DIMENSIONS.map(name => [name, "kept"])) as Record<Dimension, DimensionRule>), flag: "kept; marked moved once the status moves" };
 
 export const DOORS: Record<Door, DoorRules> = {
   update: {
@@ -611,6 +633,12 @@ export const DOORS: Record<Door, DoorRules> = {
     gates: "the requester, the reviewer or the harness",
     does: { ...KEPT, closeProposal: "cleared" },
   },
+  record: {
+    writers: `TaskStore: ${["commit", "revalidate", "prepareRecovery", "flag", "deliver", "recordReply"].join(", ")}`,
+    reads: "status, pursuit",
+    gates: "the status and the goal's status must be as they were",
+    does: { ...KEPT, recoveries: "an attempt added by prepareRecovery", flag: "raised by flag", mandate: "marked stale or renewed by revalidate" },
+  },
   "close-lapsed": {
     writers: "TaskStore.settleCloseProposals",
     reads: "status, closeProposal, goal, pursuit, and what the proposal saw",
@@ -623,8 +651,24 @@ export const DOORS: Record<Door, DoorRules> = {
   },
 };
 
-/** Board methods that add a line or a record and leave the status and what rides with it alone (a flag raises itself); they do not come through `transition`. */
-export const NOTE_ONLY_WRITERS = ["commit", "revalidate (mandate stale or renewed)", "followUpDelivered", "handBack", "prepareRecovery (adds an attempt)", "flag (raises one)", "deliver", "recordReply"] as const;
+/** Board methods that add a line or a record and leave the status alone: they come through the `record` door, so their lines are read for meaning like any other. */
+export const NOTE_ONLY_WRITERS = ["commit", "revalidate (mandate stale or renewed)", "prepareRecovery (adds an attempt)", "flag (raises one)", "deliver", "recordReply"] as const;
+
+/** The fields that say what a task's lines meant (task-meaning.ts): kept by `transition` for every door, each with the one legacy fallback an old record is read by. */
+export const FIELDS: readonly { field: string; written: string; ends: string; legacy: string }[] = [
+  {
+    field: "wait", written: "the assignee moves the task to blocked or review: which line asked, whom it waits on, its note and options",
+    ends: "replaced by the next ask; dropped when the task is handed to another assignee", legacy: "legacyWait",
+  },
+  { field: "wait.answer", written: "a later line read as an answer (accepted, returned, answered, dropped, closed, lapsed): by whom, which line, typed or pressed", ends: "the newest answer wins", legacy: "legacyWait" },
+  { field: "wait.left", written: "the status moves after the ask", ends: "with the wait", legacy: "legacyWait" },
+  { field: "choice", written: "a move to blocked that offers options, by whoever made it", ends: "the status moves, or a person answers", legacy: "legacyChoice" },
+  { field: "blockedFor", written: "a move to blocked that names its reason (channel-failure, credentials)", ends: "the status next moves", legacy: "legacyBlockedFor" },
+  { field: "flag.moved", written: "the status moves after the flag was raised", ends: "a new flag", legacy: "legacyFlagMoved" },
+  { field: "actedAt", written: "any line that is the agent's or a person's, not the host's bookkeeping", ends: "never", legacy: "legacyActedAt" },
+  { field: "putOffAt", written: "a person puts the task off (snoozeUntil)", ends: "read as past once actedAt is later", legacy: "legacyPutOff" },
+  { field: "inReview", written: "the status moves into review; then decide, a check's verdict, a person's words and who wrote, from the lines after", ends: "replaced by the next delivery", legacy: "legacyReview" },
+];
 
 /** The rules as a person reads them: what the pull request shows, printed from what the code runs. */
 export function transitionTable(): string {
@@ -641,6 +685,7 @@ export function transitionTable(): string {
     lines.push(`| ${status} | ${start.to === status ? "stays" : start.to}${start.undecided ? " (undecided)" : ""} | ${roots.join(" | ")} |`);
   }
   const undecided = Object.entries(DOORS).flatMap(([door, rules]) => (rules.undecided ?? []).map(text => `- ${door}: ${text}`));
-  lines.push("", "As today, undecided:", ...undecided, "", `Outside transition (a line or a record, no status): ${NOTE_ONLY_WRITERS.join("; ")}.`);
+  lines.push("", "| Field | Written when | Ends | Legacy fallback (task-legacy.ts) |", "|---|---|---|---|", ...FIELDS.map(row => `| ${row.field} | ${row.written} | ${row.ends} | ${row.legacy} |`));
+  lines.push("", "As today, undecided:", ...undecided, "", `Through the record door (a line or a record, no status): ${NOTE_ONLY_WRITERS.join("; ")}.`);
   return lines.join("\n");
 }

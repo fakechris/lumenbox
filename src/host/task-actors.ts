@@ -79,6 +79,3 @@ export function mayDeliverOn(task: Pick<Task, "requester" | "assigneeId" | "revi
 
 export const resolveOrigin = (by: string, assigneeId: string | undefined, isAgent: boolean): TaskChangeOrigin =>
   isBookkeeper(by) ? "system" : by === assigneeId || isAgent ? "agent" : "person";
-
-export const isChannelFailureBlock = (status: string, last: { by: string; note?: string } | undefined): boolean =>
-  status === "blocked" && last?.by === "channel" && (last.note ?? "").startsWith("failed:");

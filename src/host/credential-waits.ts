@@ -27,6 +27,7 @@ import {
 } from "./credential-coverage.ts";
 import type { RoutineReason } from "./routine-runs.ts";
 import type { Skill } from "./skills.ts";
+import { blockedFor } from "./task-meaning.ts";
 import type { Task, TaskStore } from "./tasks.ts";
 
 export interface CredentialChecksDeps {
@@ -104,7 +105,7 @@ export class CredentialWaits {
     const checked = this.deps.check(task.assigneeId, task.requester);
     if (checked === undefined || checked.coverage.ok) return undefined;
     const line = missingLine(checked.coverage);
-    this.deps.tasks()?.update(taskId, { status: "blocked", waitingOn: `${CREDENTIALS_WAITING_PREFIX} ${line}`.slice(0, 500), note: `before this can start: ${line}`.slice(0, 500) }, by);
+    this.deps.tasks()?.update(taskId, { status: "blocked", blockedFor: "credentials", waitingOn: `${CREDENTIALS_WAITING_PREFIX} ${line}`.slice(0, 500), note: `before this can start: ${line}`.slice(0, 500) }, by);
     if (start !== undefined) this.starts.set(taskId, start);
     this.deps.announce?.({ kind: "needed", taskId, title: task.title, agentId: checked.agent.id, agentName: checked.agent.name, coverage: checked.coverage });
     return { coverage: checked.coverage, agentName: checked.agent.name };
@@ -118,7 +119,7 @@ export class CredentialWaits {
 
   /** Whether this task is waiting on this check, by the board row alone (so a restart still finds it). */
   static waiting(task: Task): boolean {
-    return task.status === "blocked" && (task.waitingOn ?? "").startsWith(CREDENTIALS_WAITING_PREFIX);
+    return blockedFor(task) === "credentials"; // the reason the block was given, not how `waitingOn` happens to begin (INV-2851)
   }
 
   /**

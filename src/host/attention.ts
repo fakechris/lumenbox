@@ -23,7 +23,7 @@ import { taskAudience } from "./task-audience.ts";
 import type { Task } from "./tasks.ts";
 import { questionFor, type WatchedQuestion } from "./question-expiry.ts"; import { agentCaseText, questionLeanText } from "./consent-case.ts";
 import { describeStale } from "./mandate.ts";
-import { currentFlag } from "./task-flag.ts";
+import { currentFlag } from "./task-flag.ts"; import { choiceOf } from "./task-meaning.ts";
 import { claimedButNotDelivered } from "./task-deliverables.ts";
 import { DOCKER_WORK } from "./box-paths.ts"; import { openBlockers } from "./task-deps.ts";
 import type { Draft } from "./outbox-drafts.ts";
@@ -593,13 +593,12 @@ export function attentionFor(input: AttentionInput): Attention {
       continue;
     }
     // The work waits on whoever its open question was put to: a question somebody else in the sandbox was asked is not mine to answer (INV-2329).
-    const open = questionsOn(task, input.questions), asksMe = task.status === "blocked" && (task.history.at(-1)?.options?.length ?? 0) > 0;
+    const open = questionsOn(task, input.questions), asked = choiceOf(task), asksMe = asked !== undefined;
     const askedElsewhere = !asksMe && open.length > 0 && open.every(question => { const to = questionFor(question); return to !== undefined && !isMe(to); });
     if (!answered && !askedElsewhere && stages[task.id] === "person/answer" && task.mandate?.stale === undefined && isMe(task.requester)) {
       if (!asksMe && open.length > 0) continue; // the question it waits on is listed above as itself: one thing to answer, counted once
-      const last = task.history.at(-1);
       mine.push({ kind: "question", ref: task.id, stage: stages[task.id], ...said("choose", { title: task.title }), ignored: { code: "work-waits" },
-        detail: `${last?.note ?? "a question is pending"}${last?.options !== undefined && last.options.length > 0 ? ` — ${last.options.join(" / ")}` : ""}`, ...(task.assigneeId !== undefined ? { with: input.nameOf(task.assigneeId), answer: { agentId: task.assigneeId, conversation: task.conversation ?? "main", ...(last?.options?.length ? { options: last.options } : {}) } } : {}) });
+        detail: `${asked?.note ?? "a question is pending"}${asked?.options !== undefined ? ` — ${asked.options.join(" / ")}` : ""}`, ...(task.assigneeId !== undefined ? { with: input.nameOf(task.assigneeId), answer: { agentId: task.assigneeId, conversation: task.conversation ?? "main", ...(asked?.options !== undefined ? { options: asked.options } : {}) } } : {}) });
       continue;
     }
     // A move resets the count but keeps the record (aging.nudges = 0): that is a task answered since the last nudge,
