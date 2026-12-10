@@ -113,12 +113,13 @@ export interface BubbleMark { id: string; where: string; state: ReplyMark["state
 export function replyViewsOf(deps: ReplyViewsDeps) {
   const world: ReplyOwnerWorld = { task: id => deps.tasks()?.get(id), isAgent: id => deps.registry.has(id), personOf: id => deps.principals.personOf(id) };
   /** Nobody signed in is the installation's own credential: its sole Admin, as elsewhere on the page. */
-  const viewerOf = (principalId: string | undefined) => {
-    if (!principalId) return { id: soleAdmin(deps.principals.list()), admin: true };
+  const viewerOf = (principalId: string | undefined, adminAllowed: boolean) => {
+    if (!principalId) return { id: soleAdmin(deps.principals.list()), admin: adminAllowed };
     const person = deps.principals.personOf(principalId);
-    return { id: person?.id, admin: person?.role === "admin" };
+    return { id: person?.id, admin: adminAllowed && person?.role === "admin" };
   };
-  const standingOf = (reply: { taskId?: string | undefined; identity?: string | undefined }, principalId: string | undefined) => standingOn(reply, viewerOf(principalId), world);
+  const standingOf = (reply: { taskId?: string | undefined; identity?: string | undefined }, principalId: string | undefined, adminAllowed = true) =>
+    standingOn(reply, viewerOf(principalId, adminAllowed), world);
   return {
     ownerOf: (reply: { taskId?: string | undefined; identity?: string | undefined }) => replyOwner(reply, world),
     /** What "Needs you" lists for this person. */
@@ -129,22 +130,24 @@ export function replyViewsOf(deps: ReplyViewsDeps) {
       });
     },
     /** Where this person stands on one owed reply, for the routes. */
-    standing(replyId: string, principalId: string | undefined): ReplyStanding {
+    standing(replyId: string, principalId: string | undefined, adminAllowed: boolean): ReplyStanding {
       const asked = deps.recovery.asked(replyId);
-      return asked === undefined ? "none" : standingOf(asked, principalId);
+      return asked === undefined ? "none" : standingOf(asked, principalId, adminAllowed);
     },
     /**
      * Marks a conversation's entries: the last thing the agent said in the turn a message opened carries what became of its
      * reply. Found by the message the reply answers and the turn it ran in, never by where it stands or what it says.
      */
-    marked<E extends { kind?: string; role?: string; turnId?: string; causedBy?: readonly string[] }>(entries: readonly E[], agentId: string, conversation: string, principalId: string | undefined): (E & { undelivered?: BubbleMark })[] {
+    marked<E extends { kind?: string; role?: string; turnId?: string; causedBy?: readonly string[] }>(
+      entries: readonly E[], agentId: string, conversation: string, principalId: string | undefined, adminAllowed: boolean,
+    ): (E & { undelivered?: BubbleMark })[] {
       const marks = deps.recovery.marks(agentId, conversation).filter(mark => mark.messageId !== undefined);
       if (marks.length === 0) return [...entries];
       const at = new Map<number, BubbleMark>();
       for (const mark of marks) {
         const turns = new Set(entries.filter(entry => entry.role === "user" && entry.turnId !== undefined && entry.causedBy?.includes(mark.messageId!)).map(entry => entry.turnId));
         const last = entries.findLastIndex(entry => entry.kind === "text" && entry.role === "assistant" && entry.turnId !== undefined && turns.has(entry.turnId));
-        if (last >= 0) at.set(last, { id: mark.id, where: mark.chatKey, state: mark.state, at: mark.at, error: mark.reason, may: mayActOn(standingOf(mark, principalId)) });
+        if (last >= 0) at.set(last, { id: mark.id, where: mark.chatKey, state: mark.state, at: mark.at, error: mark.reason, may: mayActOn(standingOf(mark, principalId, adminAllowed)) });
       }
       return entries.map((entry, index) => (at.has(index) ? { ...entry, undelivered: at.get(index)! } : entry));
     },

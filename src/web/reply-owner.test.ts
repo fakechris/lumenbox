@@ -45,10 +45,10 @@ function world(asker = "feishu:ou_dee") {
   const views = replyViewsOf({ recovery, principals, registry: { has: id => id === "agent" }, tasks: () => tasks });
   const acts: AdminAct[] = [];
   /** The recovery routes, as one signed-in person calls them. */
-  const route = async (who: string, method: "GET" | "POST", action?: "send" | "discard", list = false) => {
+  const route = async (who: string, method: "GET" | "POST", action?: "send" | "discard", list = false, adminAllowed = true) => {
     const token = recovery.preview("owed")?.token ?? "";
     const answer = await deliveryRecoveryRoute(`${method} /api/deliveries/recovery`, new URL(`http://localhost/api/deliveries/recovery${list ? "" : "?id=owed"}`), {
-      recovery, refused: () => false, readJson: async () => ({ id: "owed", token, action }), mayRead: () => true, standing: id => views.standing(id, who), by: `user:${who}`, record: act => { acts.push(act); },
+      recovery, refused: () => false, readJson: async () => ({ id: "owed", token, action }), mayRead: () => true, standing: id => views.standing(id, who, adminAllowed), by: `user:${who}`, record: act => { acts.push(act); },
     });
     return answer as { status: number; body: { reply?: RecoveryView & { standing: string }; replies?: (RecoveryView & { standing: string })[]; code?: string } };
   };
@@ -79,12 +79,12 @@ test("the member it answers, who is no Admin, has it under Needs you, reads it, 
   assert.deepEqual([item?.ref, item?.for, item?.reply?.standing, item?.ignored?.code], ["reply:owed", "dee", "owner", "reply-waits"]);
   const read = await w.route("web:dee", "GET");
   assert.deepEqual([read.status, read.body.reply?.content, read.body.reply?.standing], [200, "The answer, in full", "owner"]);
-  assert.equal((await w.route("dee", "POST", "send")).status, 200);
+  assert.equal((await w.route("web:dee", "POST", "send")).status, 200);
   assert.deepEqual(w.sent, ["The answer, in full"]);
   assert.deepEqual(w.acts, [], "nothing is written to the Admins' ledger for somebody settling their own reply");
   assert.equal(w.recovery.preview("owed")?.phase, "sent");
   assert.deepEqual(await w.needsYou("dee"), []);
-  assert.deepEqual(w.views.marked([{ kind: "text", role: "user", turnId: "t1", causedBy: ["m-1"] }, { kind: "text", role: "assistant", turnId: "t1" }], "agent", "main", "dee")[1]?.undelivered?.state, "sent", "and its bubble says it was sent again");
+  assert.deepEqual(w.views.marked([{ kind: "text", role: "user", turnId: "t1", causedBy: ["m-1"] }, { kind: "text", role: "assistant", turnId: "t1" }], "agent", "main", "dee", false)[1]?.undelivered?.state, "sent", "and its bubble says it was sent again");
 });
 
 test("the member it answers may discard it instead", async () => {
@@ -128,6 +128,7 @@ test("a reply that answers nobody the roster can name falls to an Admin, who act
   assert.match(item!.detail, /It answers nobody the roster can name, so it is an Admin's to settle\.$/);
   assert.deepEqual(await w.needsYou("dee"), [], "and it is no other member's");
   assert.equal((await w.route("dee", "GET")).status, 404);
+  assert.equal((await w.route("web:chris", "POST", "discard", false, false)).status, 404, "a linked sign-in with a lower gateway role cannot act as Admin");
   assert.equal((await w.route("chris", "GET")).body.reply?.content, "The answer, in full");
   assert.equal((await w.route("chris", "POST", "send")).status, 200);
   assert.deepEqual(w.acts.map(act => [act.act, act.subject]), [["delivery.send", "agent"]], "an Admin deciding what a stranger is told is an administration act, written first");
@@ -146,17 +147,17 @@ test("the bubble's mark is found by the message the reply answers and the turn i
     { kind: "text", role: "user", turnId: "t2", causedBy: ["m-2"], text: "a later question" },
     { kind: "text", role: "assistant", turnId: "t2", text: "The answer, in full" },
   ];
-  const marked = w.views.marked(thread, "agent", "main", "web:dee");
+  const marked = w.views.marked(thread, "agent", "main", "web:dee", false);
   assert.deepEqual(marked.map(entry => entry.undelivered?.id), [undefined, undefined, undefined, undefined, undefined, "owed", undefined, undefined], "the last thing said in that turn — not the same words said in another");
   assert.deepEqual(marked[5]!.undelivered, { id: "owed", where: "feishu:oc_room", state: "unknown", at: NOW.toISOString(), error: "The send was not confirmed: the door answered 502", may: true });
-  assert.deepEqual(["web:eve", "web:chris"].map(who => w.views.marked(thread, "agent", "main", who)[5]!.undelivered?.may), [false, false], "another reader of the thread, an Admin included, sees the mark and nothing to press");
-  assert.deepEqual(w.views.marked(thread, "agent", "another-topic", "dee").map(entry => entry.undelivered), thread.map(() => undefined));
+  assert.deepEqual(["web:eve", "web:chris"].map(who => w.views.marked(thread, "agent", "main", who, true)[5]!.undelivered?.may), [false, false], "another reader of the thread, an Admin included, sees the mark and nothing to press");
+  assert.deepEqual(w.views.marked(thread, "agent", "another-topic", "dee", false).map(entry => entry.undelivered), thread.map(() => undefined));
 });
 
 test("with nobody signed in, the installation's own credential is its sole Admin: the owner when it is theirs", () => {
   const w = world("telegram:chris");
-  assert.equal(w.views.standing("owed", undefined), "owner");
-  assert.equal(world().views.standing("owed", undefined), "operational");
+  assert.equal(w.views.standing("owed", undefined, true), "owner");
+  assert.equal(world().views.standing("owed", undefined, true), "operational");
 });
 
 test("what a reply's bubble says is announced when it changes, once each: not confirmed, then sent again or given up", async () => {
