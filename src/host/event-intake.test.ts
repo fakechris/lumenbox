@@ -61,6 +61,8 @@ function intakeOver(path?: string, world: World = { active: new Set(), personTur
 }
 
 const tick = () => new Promise(resolve => setImmediate(resolve));
+/** What a run that started is told of the events before it: read, then given up as that run's turn starts. */
+const caughtUp = (intake: EventIntake, slug: string): string => { const missed = intake.missed(slug); missed.taken(); return missed.note; };
 
 test("an urgency is one of two words, however it was typed, and anything else is not one", () => {
   assert.deepEqual(["urgent", " Urgent ", "normal", "NORMAL"].map(urgencyOf), ["urgent", "urgent", "normal", "normal"]);
@@ -153,13 +155,25 @@ test("an urgent event the agent could not take cuts nothing off; the person is t
   await tick();
   assert.deepEqual(intake.get(ordinary.id)!.steps.map(step => [step.how, step.detail]), [["refused", "the routine is turned off"]]);
   assert.equal(world.people.length + world.chat.length, 3, "nobody is told anything more");
-  assert.equal(intake.caughtUp("deploys"), "", "and its next run is told nothing: only urgent events are counted");
+  assert.equal(caughtUp(intake, "deploys"), "", "and its next run is told nothing: only urgent events are counted");
 
   // The routine's next run is told what it missed, once, and the count starts from nothing.
-  const note = intake.caughtUp("disk-alert");
+  const note = caughtUp(intake, "disk-alert");
   assert.match(note, /^\n\n\[host\] While this routine could not run, 6 urgent events for it arrived, the first at \d{4}-\d\d-\d\d \d\d:\d\dZ: 5 because you were paused by LumenBox \(spend limit\); 1 because 3 runs in a row failed: no route to db-1\./);
   assert.match(note, /none is replayed now/);
-  assert.equal(intake.caughtUp("disk-alert"), "", "a run that follows a run is told nothing");
+  assert.equal(caughtUp(intake, "disk-alert"), "", "a run that follows a run is told nothing");
+
+  // Read as a run is prepared, given up when its turn starts (INV-2855): a run that never starts gives up nothing, and
+  // what arrives after a run read is not cleared by that run, which was never told of it.
+  for (const n of [1, 2]) intake.take({ ...alert, subject: `db-2 disk at 9${n}%`, refused: paused });
+  assert.match(intake.missed("disk-alert").note, /2 urgent events/, "a run whose turn never started read them");
+  const read = intake.missed("disk-alert");
+  assert.match(read.note, /2 urgent events/, "and they are all there for the next");
+  intake.take({ ...alert, subject: "db-2 disk at 93%", refused: paused });
+  read.taken();
+  read.taken();
+  assert.match(intake.missed("disk-alert").note, /1 urgent event for it arrived, the first at .*: 1 because you were paused/, "the one that came while that run was going is the next run's");
+  await tick();
   intake.take({ ...alert, subject: "db-1 is full again", refused: paused });
   await tick();
   assert.equal(world.people.length, 4, "after a run, the first event it cannot take is said again");
@@ -188,8 +202,13 @@ test("what a routine could not take is counted across a restart and across the l
     third.intake.take({ ...alert, subject: "alert 1800", refused: off });
     await tick();
     assert.deepEqual(third.world.chat, []);
-    assert.match(third.intake.caughtUp("disk-alert"), /1801 urgent events for it arrived.*1801 because this routine was turned off/);
-    assert.equal(intakeOver(path).intake.caughtUp("disk-alert"), "", "and once its run was told, a fourth process starts from nothing");
+    const read = third.intake.missed("disk-alert");
+    assert.match(read.note, /1801 urgent events for it arrived.*1801 because this routine was turned off/);
+    assert.match(intakeOver(path).intake.missed("disk-alert").note, /1801 urgent events/, "a process that stopped before that run's turn started kept the count (INV-2855)");
+    third.intake.take({ ...alert, subject: "alert 1801", refused: off });
+    read.taken();
+    assert.match(caughtUp(intakeOver(path).intake, "disk-alert"), /1 urgent event for it arrived/, "the one that came after the run read is the next run's, in a fourth process too");
+    assert.equal(caughtUp(intakeOver(path).intake, "disk-alert"), "", "and once its run was told, a fifth process starts from nothing");
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
@@ -368,7 +387,7 @@ test("a call's event is closed as its run ended: answered when the run was done,
     ]);
     assert.deepEqual(world.scheduler.runs("intake").map(run => run.outcome).reverse(), ["done", "failed", "failed", "failed", "failed", "done"], "the record of events and the run list say one thing");
     assert.deepEqual(world.said, [], "a routine that does not call its events urgent: recorded, and the intake tells nobody");
-    assert.equal(world.intake.caughtUp("intake"), "", "and nothing is counted for its next run");
+    assert.equal(caughtUp(world.intake, "intake"), "", "and nothing is counted for its next run");
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
@@ -402,10 +421,10 @@ test("an urgent event whose turn never started or made way is not answered: its 
     end = () => ({ result: "failed", reason: "its turn failed (tool_error)" });
     assert.deepEqual(await world.scheduler.fireWebhook({ slug: "disk-alert" }, "db-1 disk at 99%", "monitor"), { ok: true });
     await tick();
-    assert.match(world.prompts[2]!, /1 urgent event for it arrived.*1 because another urgent event took the agent's attention before it was done/);
+    assert.match(world.prompts[2]!, /2 urgent events for it arrived.*1 because its turn did not start.*1 because another urgent event took the agent's attention before it was done/, "the run that made way was told of the first and did not take it: this one is told of both (INV-2855)");
     assert.deepEqual(world.intake.list()[2]!.steps.map(step => [step.how, step.detail, step.cause]), [["raised", undefined, undefined], ["failed", "its turn failed (tool_error)", undefined]]);
     assert.equal(world.said.length, 5, "the intake says nothing more of a run that failed");
-    assert.equal(world.intake.caughtUp("disk-alert"), "");
+    assert.equal(caughtUp(world.intake, "disk-alert"), "");
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
