@@ -1,5 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { settleReviews, REVIEW_LAPSE_MS, settleDelivered, signOffReasons, signOffView, SETTLE_ACTOR, deliveredClose, type SettleWorld } from "./review-settle.ts";
 import { TaskStore, type Task } from "./tasks.ts";
 
@@ -108,8 +111,68 @@ test("delivery does not end what is not a person's plain request, or what a chec
   const board = new TaskStore(null);
   const piece = board.create({ title: "a piece for a teammate", requester: "ada", assigneeId: "bob" })!;
   board.deliveryCommand(piece.id, "submit", "bob", { evidence: ["done"] });
-  settleDelivered(board, piece.id, { board, isAgent: (id: string) => agents.has(id), checking: () => false });
+  const authorized = { running: () => false, checked: () => false, authorized: () => true };
+  settleDelivered(board, piece.id, { board, isAgent: (id: string) => agents.has(id), checking: () => false, checks: authorized });
   assert.equal(board.get(piece.id)!.status, "review", "an agent's own request is settled by the check record");
+});
+
+/** A task an agent made, delivered by `assignee`: for itself when the two are the same agent. */
+function agentMade(assignee = "bob", extra: { signOff?: true; reviewerId?: string } = {}, dir: string | null = null) {
+  const board = new TaskStore(dir);
+  const task = board.create({ title: "sweep the alert rules", requester: "bob", assigneeId: assignee, ...extra })!;
+  board.update(task.id, { status: "doing" }, assignee);
+  board.deliveryCommand(task.id, "submit", assignee, { evidence: ["42 rules read, 3 retired"] });
+  const world = (checks?: SettleWorld["checks"]): SettleWorld => ({ board, isAgent, checking: () => false, ...(checks ? { checks } : {}) });
+  return { board, id: task.id, world };
+}
+const manual = { running: () => false, checked: () => false, authorized: () => false };
+
+test("a task an agent made, with nothing set up for acceptance and no check to come, ends on delivery (INV-2941)", () => {
+  // For itself: nobody is named to accept it and no check will ever speak, so asking a person would ask for ever.
+  const own = agentMade();
+  assert.equal(own.board.get(own.id)!.status, "review");
+  settleDelivered(own.board, own.id, own.world(manual));
+  const ended = own.board.get(own.id)!, last = ended.history.at(-1)!;
+  assert.deepEqual([ended.status, last.by, last.closed, last.origin], ["done", SETTLE_ACTOR, "delivery", "system"]);
+  assert.match(last.note ?? "", /Not accepted by a person/);
+  // For a teammate, the same.
+  const piece = agentMade("ada");
+  settleDelivered(piece.board, piece.id, piece.world());
+  assert.equal(piece.board.get(piece.id)!.status, "done");
+
+  // What still waits: work set up to be accepted, a check the person authorized, a named reviewer, a person's remark.
+  const asked = agentMade("bob", { signOff: true });
+  settleDelivered(asked.board, asked.id, asked.world(manual));
+  assert.equal(asked.board.get(asked.id)!.status, "review", "set up to be accepted");
+  const checked = agentMade();
+  settleDelivered(checked.board, checked.id, checked.world({ ...manual, authorized: () => true }));
+  assert.equal(checked.board.get(checked.id)!.status, "review", "an authorized check's record settles it");
+  const named = agentMade("bob", { reviewerId: "ada" });
+  named.board.update(named.id, { status: "review", note: "verified complete by Ada" }, "review-guard");
+  settleDelivered(named.board, named.id, named.world(manual));
+  assert.equal(named.board.get(named.id)!.status, "review", "a named reviewer's task stays as it was");
+  const remarked = agentMade();
+  remarked.board.update(remarked.id, { note: "let me read this before it closes" }, "feishu:ou_chris");
+  assert.deepEqual(settleReviews(remarked.board, remarked.world(manual), new Date(Date.now() + 30 * DAY)), [], "a person wrote on it: theirs to close");
+});
+
+test("a result of this shape left waiting by an older version is ended once at start, and only once (INV-2941)", () => {
+  const home = mkdtempSync(join(tmpdir(), "settle-stuck-")), dir = join(home, "tasks.jsonl");
+  try {
+    const before = agentMade("bob", {}, dir); // delivered and never settled: the rule of the day left it in review, told to wait
+    before.board.update(before.id, { note: "No automatic check was authorized for this goal; the result awaits your inspection." }, "review-guard");
+    const kept = before.board.create({ title: "rotate the key", requester: "bob", assigneeId: "bob", signOff: true })!;
+    before.board.deliveryCommand(kept.id, "submit", "bob", { evidence: ["rotated"] });
+    const restarted = new TaskStore(dir), world: SettleWorld = { board: restarted, isAgent, checking: () => false, checks: manual };
+    assert.equal(restarted.get(before.id)!.status, "review");
+    const ended = settleReviews(restarted, world, new Date());
+    assert.equal(ended.length, 1);
+    assert.match(ended[0]!, /sweep the alert rules.*ended on delivery/);
+    assert.equal(restarted.get(kept.id)!.status, "review", "work set up to be accepted keeps waiting");
+    const again = new TaskStore(dir);
+    assert.deepEqual(settleReviews(again, { ...world, board: again }, new Date()), [], "a second start finds nothing to end");
+    assert.equal(again.get(before.id)!.history.filter(change => change.closed === "delivery").length, 1);
+  } finally { rmSync(home, { recursive: true, force: true }); }
 });
 
 test("a review nobody answered for a week ends unreviewed, unless work waits on it", () => {

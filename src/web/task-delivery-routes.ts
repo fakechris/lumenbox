@@ -4,6 +4,7 @@ import type { Task, TaskStore } from "../host/tasks.ts";
 import { isDeliveryAction } from "../host/task-delivery.ts";
 import { peopleAnswerFor } from "../host/task-actors.ts";
 import { blockerProblem } from "../host/task-deps.ts";
+import { signOffView, type ChecksRecord } from "../host/review-settle.ts";
 
 export async function taskDeliveryRoute(route: string, deps: { board?: TaskStore; refused: () => boolean; readJson: () => Promise<Record<string, unknown>>; mayRead: (task: Task) => boolean; by: string; view: (task: Task) => unknown }) {
   if (route !== "POST /api/tasks/delivery") return undefined;
@@ -25,10 +26,18 @@ export async function taskDeliveryRoute(route: string, deps: { board?: TaskStore
 }
 
 /**
+ * Whether a person who may close an agent's task only because nobody is named to check it (`peopleAnswerFor`, INV-2906)
+ * reaches the agent that made it and the one it is given to: the board says whose word counts, the box says who may be
+ * heard at all.
+ */
+function reaches(board: TaskStore, task: Task, by: string, mayReadAgent: (agentId: string) => boolean): boolean {
+  return !peopleAnswerFor(task, by, board.agents) || [task.requester, task.assigneeId].every(agent => agent === undefined || mayReadAgent(agent));
+}
+
+/**
  * What stops `POST /api/tasks/update` before it changes anything, if anything does: blockers a person sets must
- * name real tasks and make no cycle (INV-1740), and a person who may close an agent's task only because nobody is
- * named to check it (`peopleAnswerFor`, INV-2906) must reach the agent that made it and the one it is given to —
- * the board says whose word counts, the box says who may be heard at all. Out of reach reads as no such task.
+ * name real tasks and make no cycle (INV-1740), and a person closing an agent's task must reach its agents (`reaches`).
+ * Out of reach reads as no such task.
  */
 export function updateRefusal(
   board: TaskStore, id: string, status: string, blockedBy: string[] | undefined, by: string, mayReadAgent: (agentId: string) => boolean,
@@ -36,7 +45,20 @@ export function updateRefusal(
   const problem = blockedBy === undefined ? undefined : blockerProblem(board, id, blockedBy);
   if (problem !== undefined) return { status: 400, body: apiError(problem.code, problem.vars) };
   const task = board.get(id);
-  if (status !== "done" || task === undefined || !peopleAnswerFor(task, by, board.agents)) return undefined;
-  const reached = [task.requester, task.assigneeId].every(agent => agent === undefined || mayReadAgent(agent));
-  return reached ? undefined : { status: 404, body: apiError("task-unknown", { task: id }) };
+  if (status !== "done" || task === undefined || reaches(board, task, by, mayReadAgent)) return undefined;
+  return { status: 404, body: apiError("task-unknown", { task: id }) };
+}
+
+/**
+ * What the page reads of a delivered result (INV-2941): why it waits for a person (`signOffBecause`), and whether this
+ * person's Confirm would be taken (`mayAccept`). The second is asked of the gate the press itself goes through — the
+ * board's `mayDeliver` and the reach above — so the button is drawn exactly for those whose press ends the work, and a
+ * colleague looking at somebody else's result is not handed a button that answers "only … can accept this task".
+ */
+export function resultView(task: Task, by: string, world: { board: TaskStore; isAgent: (id: string) => boolean; checks?: ChecksRecord; mayReadAgent: (agentId: string) => boolean }) {
+  const { board } = world;
+  return {
+    signOffBecause: signOffView(task, board, world.isAgent, world.checks),
+    mayAccept: task.status === "review" && board.mayDeliver(task, by, "accept") && reaches(board, task, by, world.mayReadAgent),
+  };
 }

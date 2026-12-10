@@ -125,7 +125,10 @@ generalised, not replaced. The focus popover (`src/web/next-focus-ui.ts:58-134`)
 It is **never** offered for an answered question, a routine's report, a reply into a chat, or a
 request that was admitted automatically from a message and carries none of the above. For those the
 result ends on delivery (`closed: "delivery"`, never counted as accepted, docs/99 §4.1), whether the
-agent ended its turn or called `submit`. Today's other reasons change kind:
+agent ended its turn or called `submit`. A task an agent made, for itself or a teammate, follows the
+same rule (INV-2941): with none of the above it ends on delivery, unless a reviewer is named on it, a
+check was authorized for its goal, or a person has written on the result since. The button itself is
+drawn for a person only when the gate that takes the press (`mayDeliverOn`) would take theirs. Today's other reasons change kind:
 
 | Reason today | Becomes |
 |---|---|

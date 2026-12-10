@@ -1764,6 +1764,9 @@ test("a result waiting for the person says where it came from and what was repor
   assert.deepEqual(seen(asked).find(kid => kid.cls === "yours")!.kids.map(kid => kid.text), ["ui.next.ask.unverified", "The live account."]);
   assert.ok(!seen(asked).some(kid => kid.cls === "parts"), "no labelled breakdown on the card: that is in the work's panel");
   assert.deepEqual(asked.kids.at(-1)!.kids.map(kid => kid.text), ["ui.next.act.accept", "ui.next.act.changes", "ui.next.act.snooze"]);
+  // INV-2941: somebody whose Confirm the board would refuse is not handed the button; sending back and putting off stay.
+  const others = resultCard({ ...row, ask: wrote, mayAccept: false }) as Fake;
+  assert.deepEqual(others.kids.at(-1)!.kids.map(kid => kid.text), ["ui.next.act.changes", "ui.next.act.snooze"]);
   // INV-1922: a result written as a delivery is drawn by its parts. The card shows the short form; what was not
   // verified is on it without a click, and a delivery that never said is told apart from one that said "none".
   const { lastReport } = await import("./task-board-record.ts");

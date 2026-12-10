@@ -4,6 +4,7 @@ import { evidenceDigest, pickReviewers, reviewRound, REVIEW_ACTOR, type Verifica
 import { auditConversation, type AuditContext } from "./audit-context.ts";
 import { buildAuditPrompt } from "./audit.ts";
 import type { ResultChecks } from "./result-check-policy.ts";
+import { signOffReasons } from "./review-settle.ts";
 import type { Task, TaskStore } from "./tasks.ts";
 
 interface Dependencies {
@@ -17,7 +18,10 @@ interface Dependencies {
 export async function runResultCheck(task: Task, deps: Dependencies): Promise<void> {
   const policy = deps.checks.snapshot(task).policy;
   const reviewers = policy.mode === "model" ? pickReviewers(task, deps.candidates(), policy.reviewers) : [];
-  const { plan, reason, decide } = deps.checks.begin(task, reviewers);
+  const { plan, reason, decide, manual } = deps.checks.begin(task, reviewers);
+  // No check was authorized, so none will speak. The words that ask a person to look are written only where one is asked:
+  // work set up to be accepted (review-settle.ts). Anything else ends on delivery, and is told nothing here (INV-2941).
+  if (manual && signOffReasons(task, deps.tasks, deps.isAgent, deps.checks).length === 0) return;
   if (!plan) { deps.tasks.update(task.id, { note: reason ?? "Check held for inspection.", ...(decide ? { decide } : {}) }, REVIEW_ACTOR); return; }
   let stopReason = "Check finished; business acceptance remains separate.";
   try {

@@ -197,10 +197,13 @@ export class ResultChecks {
   /** Whether any check ran on this task's current evidence, finished or not (INV-1904). */
   checked(task: Task): boolean { return this.snapshot(task).plans.some(plan => plan.taskId === task.id && plan.digest === evidenceDigest(task)); }
   running(task: Task): boolean { return this.snapshot(task).plans.some(plan => plan.taskId === task.id && plan.digest === evidenceDigest(task) && this.active(task, plan.id)); }
-  begin(task: Task, reviewers: string[]): { plan?: CheckPlan; reason?: string; decide?: true } { // decide: an authorized check cannot run, so a person decides (INV-1904)
-    const account = this.accounts.get(keyOf(task));
-    if (!account || account.goal !== checkGoal(task) || account.policy.mode === "manual")
-      return { reason: "No automatic check was authorized for this goal; the result awaits your inspection." };
+  /** Whether a person authorized a check for this task's goal: without that none runs, and nothing waits for one (INV-2941). */
+  authorized(task: Task): boolean { return this.snapshot(task).policy.mode !== "manual"; }
+  // decide: an authorized check cannot run, so a person decides (INV-1904). manual: none was authorized, so none will.
+  begin(task: Task, reviewers: string[]): { plan?: CheckPlan; reason?: string; decide?: true; manual?: true } {
+    if (!this.authorized(task))
+      return { reason: "No automatic check was authorized for this goal; the result awaits your inspection.", manual: true };
+    const account = this.accounts.get(keyOf(task))!;
     if (
       task.workRoot?.cancellation ||
       task.workRoot?.state.status === "cancelled" ||
