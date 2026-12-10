@@ -56,7 +56,7 @@ test("an event emitted from inside the listener is told after the one under way"
       order.push(`in ${event.type}`);
       if (event.type === "turn_started" && !probed) {
         probed = true;
-        bus.interruptAgents([vic.id], "stopped");
+        bus.reportProbe(vic.id, { kind: "credentials", detail: "said from inside a listener" });
       }
       order.push(`out ${event.type}`);
     });
@@ -65,7 +65,7 @@ test("an event emitted from inside the listener is told after the one under way"
     await bus.idle();
     const start = order.indexOf("in turn_started");
     assert.equal(order[start + 1], "out turn_started", order.join(", "));
-    assert.equal(order[start + 2], "in turn_interrupted", order.join(", "));
+    assert.equal(order[start + 2], "in boundary_probe", order.join(", "));
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

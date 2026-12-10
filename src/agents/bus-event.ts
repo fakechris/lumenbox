@@ -45,7 +45,7 @@ export type BusEvent =
        */
       waiting: number;
     }
-  /** Somebody asked a running turn to end: told once per turn, when first asked (active-turn.ts). Not its end; `turn_ended` is. */
+  /** A turn ended because somebody asked it to: made from `turn_ended` (turn-exit.ts), told once, straight after it, with the word the interrupter gave. */
   | { type: "turn_interrupted"; agentId: string; conversation?: string; turnId?: string; reason: string }
   | { type: "step_interrupted"; agentId: string; conversation: string; reason: typeof SEND_NOW }
   | { type: "boundary_probe"; agentId: string; kind: string; detail: string }
