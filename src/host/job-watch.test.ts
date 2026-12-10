@@ -44,6 +44,7 @@ test("a lost job watch uses its owning Box and leaves exit unconfirmed", async (
     box: agentId => { owners.push(agentId); return agentId === "attached-agent" ? box : undefined; },
     wake: async () => {},
     log: () => {},
+    lostAfterMs: 0, // given up at once: a box that fails is otherwise asked again for ten minutes first (INV-2851)
   });
   watch.watch({ agentId: "attached-agent", conversation: "fork/attached", jobId: "job-attached", command: "sleep 60" });
   await settle(() => watch.openJobs("attached-agent", "fork/attached").length === 0);
@@ -167,9 +168,9 @@ test("the wake a job's end owes is written down as the watch begins and outlives
     const owed = () => new PendingWork(path).open().filter(row => row.kind === "job-wake").map(row => String(row.data?.jobId));
     const woken: string[] = [];
     /** One host process: its own watch and its own handle on the ledger file. */
-    const host = (box: JobWatchBox | undefined) => {
+    const host = (box: JobWatchBox | undefined, lostAfterMs = 0) => { // 0: a box that cannot answer is given up at once; by default it is asked again for ten minutes (INV-2851)
       const ledger = new PendingWork(path);
-      return new JobWatch({ box: () => box, ledger: () => ledger, wake: async (_a, conversation, text) => { woken.push(`${conversation}: ${text}`); }, log: () => {}, pollMs: 5, mergeMs: 5 });
+      return new JobWatch({ box: () => box, ledger: () => ledger, wake: async (_a, conversation, text) => { woken.push(`${conversation}: ${text}`); }, log: () => {}, pollMs: 5, mergeMs: 5, lostAfterMs });
     };
 
     // The first process starts watching a build and dies before it ends.
@@ -210,9 +211,11 @@ test("the wake a job's end owes is written down as the watch begins and outlives
     // A box that is not connected yet: the wake stays owed for the next start.
     const third = host(stillRunning);
     third.watch({ agentId: "a1", conversation: "main", jobId: "job-later", command: "npm test", onEnd: "wake" });
-    assert.equal(host(undefined).recover(), 1);
+    const waiting = host(undefined, 60_000);
+    assert.equal(waiting.recover(), 1);
     await settle();
     assert.deepEqual(owed(), ["job-later"]);
+    waiting.stop(); third.stop();
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

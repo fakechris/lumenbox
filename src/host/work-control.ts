@@ -74,7 +74,7 @@ export class WorkControl {
       for (const run of host.bus.workExecutions(trusted.id))
         resources.push({ kind: "turn", id: JSON.stringify([run.agentId, run.conversation]), agentId: run.agentId });
       for (const row of host.bus.workQueue(trusted.id)) resources.push({ kind: "message", id: row.id, agentId: row.agentId });
-      for (const job of host.jobWatch.workJobs(trusted.id)) resources.push({ kind: "job", id: job.jobId, agentId: job.agentId });
+      for (const job of host.jobWatch.watchedJobs(trusted.id)) resources.push({ kind: "job", id: job.jobId, agentId: job.agentId });
       for (const row of host.pendingWork?.open().filter(item => item.workId === trusted.id) ?? []) {
         resources.push({ kind: row.kind, id: row.id, agentId: row.agentId });
         if (Array.isArray(row.data?.cards))

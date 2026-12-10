@@ -4,6 +4,9 @@ import { noteJobEnd } from "./exceptions.ts";
 import { JobWatch, type JobWatchDeps } from "./job-watch.ts";
 import type { PendingWork } from "./pending-work.ts";
 import type { AgentRegistry } from "../agents/registry.ts";
+import type { Task } from "./tasks.ts";
+import type { WorkStamp } from "../agents/work-attention.ts";
+import { reconsider, STRANDED_GRACE_MS, WaitingSweep, type WaitingWorld } from "./work-owed.ts";
 
 interface WatchHost {
   bus: AgentBus;
@@ -11,13 +14,88 @@ interface WatchHost {
   pendingWork?: PendingWork;
   generations: { current(id: string): number };
   registry: Pick<AgentRegistry, "boxOf" | "withContext">;
+  policy?: { pending(): readonly { returnTo?: { work: { id: string } } }[] };
+  tasks?: WaitingWorld["tasks"];
+}
+
+/** The host as the owed-work rule reads it (work-owed.ts); undefined while the host keeps no work roots. */
+export function waitingWorldOf(host: WatchHost): WaitingWorld | undefined {
+  const attention = host.bus.workAttention;
+  if (attention === undefined) return undefined;
+  return {
+    attention,
+    approvals: () => host.policy?.pending() ?? [],
+    queued: (agentId, work) => host.bus.relatedPending(agentId, work),
+    ledger: () => host.pendingWork?.open() ?? [],
+    active: (agentId, conversation) => host.bus.isActive(agentId, conversation),
+    ...(host.tasks !== undefined ? { tasks: host.tasks } : {}),
+    wake: agentId => { void host.bus.wake(agentId); },
+    log: line => console.error(`[work] ${line}`),
+  };
+}
+
+/** Said of a work whose job runs on a computer that cannot be asked about it: the reading a person gets is the one for a missing tool or computer. */
+export const COMPUTER_OUT_OF_REACH = "required tool unavailable: Bash";
+
+/** How the minute's look is started: given what to run, it runs it every minute with the time. A test hands in its own and calls it. */
+export type MinuteTick = (run: (now: Date) => void) => void;
+const everyMinute = (closed: () => boolean): MinuteTick => run => {
+  const timer = setInterval(() => { if (closed()) clearInterval(timer); else run(new Date()); }, 60_000);
+  timer.unref?.();
+};
+
+/**
+ * Looks again at a work whenever something it was owed ends (INV-2851): a ledger record of it settled, a hold on it let
+ * go. At once, with no pause: `reconsider` ends nothing that has a turn running, a message queued for it, a record
+ * open, a hold or a consent, and every path that settles a record does so after the message it sends was queued or
+ * its turn began (the job watch pays after its wake's turn; a fork commits once its note was admitted; a plan commits
+ * after its summary was delivered). A path that settles first would leave the work owed nothing for an instant with
+ * its message a step behind; nothing here does, and the sweep's rule of ending only on a second look is what stands
+ * behind that. Once a minute every work is looked at, for the path that forgot to say.
+ */
+function watchOwed(host: WatchHost, rewatch: () => void, tick: MinuteTick): (workId: string | undefined) => void {
+  const hooked = new WeakSet<PendingWork>();
+  const again = (workId: string | undefined): void => {
+    const ledger = host.pendingWork;
+    if (ledger !== undefined && !hooked.has(ledger)) { hooked.add(ledger); ledger.onSettled(item => again(item.workId)); }
+    const world = workId === undefined ? undefined : waitingWorldOf(host);
+    if (world !== undefined) reconsider(world, workId!);
+  };
+  let sweep: WaitingSweep | undefined;
+  tick(now => {
+    again(undefined);
+    const world = waitingWorldOf(host);
+    if (world === undefined) return;
+    // A wake still written down as owed whose job nobody is watching any more is watched again, as at a start.
+    try { rewatch(); sweep ??= new WaitingSweep(world, STRANDED_GRACE_MS); sweep.pass(now); }
+    catch (error) { console.error(`[work] the sweep for work waiting on nothing failed (${error instanceof Error ? error.message : String(error)})`); }
+  });
+  return again;
+}
+
+/**
+ * What a person reads of a work while the computer its job runs on cannot be asked about it (INV-2851). The job is
+ * not counted as running (`JobWatch.workJobs`), and the work says what a missing tool or computer says: it lacks its
+ * computer, and goes on when that is back. A turn still running takes the same reading when it ends, from the root's
+ * own note of what is unavailable. When the box answers again the work waits for related work as before.
+ */
+function readReach(host: WatchHost, job: { work?: WorkStamp; agentId: string }, reachable: boolean): void {
+  const attention = host.bus.workAttention, stamp = job.work, root = stamp === undefined ? undefined : attention?.byId(stamp.id);
+  if (attention === undefined || stamp === undefined || root === undefined) return;
+  attention.capability(stamp, job.agentId, "Bash", reachable);
+  if (root.status !== "waiting") return;
+  if (!reachable && root.wait === "dependency") attention.settle(stamp, "waiting", COMPUTER_OUT_OF_REACH, "capability");
+  else if (reachable && root.wait === "capability" && root.reason === COMPUTER_OUT_OF_REACH) attention.settle(stamp, "waiting", "waiting for related work", "dependency");
 }
 
 export function createJobWatch(host: WatchHost, box: JobWatchDeps["box"],
-  closed: () => boolean): JobWatch {
-  return new JobWatch({
+  closed: () => boolean, tick: MinuteTick = everyMinute(closed), timing: Pick<JobWatchDeps, "retryMs" | "pollMs" | "mergeMs" | "lostAfterMs"> = {}): JobWatch {
+  const again = watchOwed(host, () => { watch.recover(); }, tick);
+  const watch: JobWatch = new JobWatch({
+    ...timing,
+    reach: (job, reachable) => readReach(host, job, reachable),
     box,
-    ledger: () => host.pendingWork,
+    ledger: () => { again(undefined); return host.pendingWork; }, // the ledger is opened after the watch is built: its settled records are heard from its first use
     generation: id => host.generations.current(host.registry.boxOf(id).id),
     log: line => console.error(`[jobs] ${line}`),
     observed: (job, end) => {
@@ -27,7 +105,7 @@ export function createJobWatch(host: WatchHost, box: JobWatchDeps["box"],
     },
     isCancelled: id => !!host.bus.workAttention?.cancelled(id),
     started: job => { if (job.work) host.bus.workAttention?.hold(job.work, job.jobId); },
-    released: job => { if (job.work) host.bus.workAttention?.release(job.work, job.jobId); },
+    released: job => { if (job.work) { host.bus.workAttention?.release(job.work, job.jobId); again(job.work.id); } },
     ended: (job, end) => noteJobEnd(host.exceptions, job, end),
     withdraw: (agent, conversation, id, work) => host.bus.withdrawJobReceipt(agent, conversation, id, work),
     wake: async (agent, conversation, text, work, receipts) => {
@@ -39,4 +117,5 @@ export function createJobWatch(host: WatchHost, box: JobWatchDeps["box"],
       });
     },
   });
+  return watch;
 }

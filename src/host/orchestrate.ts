@@ -147,7 +147,8 @@ export interface OrchestrationDeps {
 /** What the board does with a plan; absent, a plan leaves no cards. */
 export interface PlanBoard {
   /** Cards for a plan just submitted, in item order — or one card for the whole plan — or none when no task is in hand. */
-  open(input: { taskId?:string; agentId: string; parent: string; plan: OrchestrationPlan }): string[];
+  /** `recorded` is called with the cards once they exist and before the task is made to wait on them: the plan's record takes them there. */
+  open(input: { taskId?:string; agentId: string; parent: string; plan: OrchestrationPlan; recorded?: (cards: string[]) => void }): string[];
   /** Closes a card with what its item (or, for a whole-plan card, the plan) came to. */
   settle(cardId: string, status: ItemStatus, text: string): void;
 }
@@ -242,15 +243,28 @@ export class Orchestrations {
           phrase: { en: "start a fan-out of sub-agents", zh: "派出一组子任务并行处理" }, // what the card and the Needs you title say in each language (INV-2883)
         })
       : undefined;
-    const cards = this.deps.board?.open({ taskId:input.taskId, agentId: input.agentId, parent: input.parent, plan: input.plan }) ?? [];
+    // The ledger first (INV-2851): durable, or it throws with nothing on the board. Cards opened before it were left
+    // with no plan behind them when this write failed or the process ended between the two, and the task that waited
+    // on them waited until the ageing sweep archived them. Then the cards, written on the plan's record before the
+    // task is made to wait on them (plan-cards.ts), so a start finds every card a task waits on.
     const id = this.deps.pendingWork.prepare({
       agentId: input.agentId,
       kind: "orchestrate", workId: input.workId,
       parent: input.parent,
       child: `plan:${hash}`,
       brief: input.plan.brief,
-      data: { plan: input.plan, hash, ...(approval !== undefined ? { approvalId: approval.id } : {}), ...(cards.length > 0 ? { cards } : {}) },
+      data: { plan: input.plan, hash, ...(approval !== undefined ? { approvalId: approval.id } : {}) },
     });
+    let cards: string[] = [];
+    try {
+      const recorded = (made: string[]): void => { cards = made; this.deps.pendingWork.noted(id, { cards: made }); };
+      cards = this.deps.board?.open({ taskId:input.taskId, agentId: input.agentId, parent: input.parent, plan: input.plan, recorded }) ?? [];
+    } catch (error) {
+      // The cards could not be opened or written down: nothing runs, the cards made so far close, and the plan's record with them.
+      for (const card of cards) this.deps.board?.settle(card, "failed", "the plan could not be recorded; nothing ran");
+      this.deps.pendingWork.dropped(id, "unrecorded");
+      throw error;
+    }
     if (approval !== undefined) {
       return {
         approval: { id: approval.id },
