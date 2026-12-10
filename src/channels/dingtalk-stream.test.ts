@@ -94,22 +94,23 @@ test("a reconnect that fails at the gateway is tried again until the network is 
   net.gateway = gatewayUp;
   await advance(20_000);
   assert.equal(net.sockets.length, 2, "the network is back and a new socket was opened");
-  assert.deepEqual(adapter.socketStatus(), { key: "channel.status.socket-connecting", vars: { minutes: 0 } });
+  assert.deepEqual(adapter.socketStatus(), { key: "channel.status.socket-connecting", vars: { minutes: 0 }, connection: "reconnecting" });
   net.sockets[1]!.open();
   await advance(0);
-  assert.deepEqual(adapter.socketStatus(), { key: "channel.status.socket-ready", vars: { minutes: 0 } });
+  assert.deepEqual(adapter.socketStatus(), { key: "channel.status.socket-ready", vars: { minutes: 0 }, connection: "connected" });
 });
 
 test("Settings is told the socket is lost, and why, while it is being retried", async t => {
   const { adapter, net, advance, connected } = streamHarness(t);
   const first = await connected();
-  assert.deepEqual(adapter.socketStatus(), { key: "channel.status.socket-ready", vars: { minutes: 0 } });
+  assert.deepEqual(adapter.socketStatus(), { key: "channel.status.socket-ready", vars: { minutes: 0 }, connection: "connected" });
   net.gateway = async () => new Response("busy", { status: 503 });
   first.close();
   await advance(5_000);
   await advance(60_000);
-  const line = adapter.socketStatus() as { key: string; vars: { minutes: number; why: string } };
+  const line = adapter.socketStatus() as unknown as { key: string; vars: { minutes: number; why: string } };
   assert.equal(line.key, "channel.status.socket-lost-why");
+  assert.equal(adapter.socketStatus()?.connection, "reconnecting", "a lost stream being retried is not connected (INV-2856)");
   assert.equal(line.vars.minutes, 1, "counted from when the socket was lost, not from the last attempt");
   assert.match(line.vars.why, /dingtalk gateway: 503 busy/);
 });
