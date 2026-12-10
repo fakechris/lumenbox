@@ -22,6 +22,7 @@ export const UI_NEXT_IGNORED: Record<string, readonly [string, string]> = {
   "ui.next.ignored.failure-stays": ["它一直是失败状态；不会自动重试。", "It stays failed; nothing retries it."],
   "ui.next.ignored.held": ["这个对话一直被占着，那里的例行任务继续被跳过。", "The conversation stays held and its routines keep being skipped."],
   "ui.next.ignored.undelivered": ["这条消息一直待发。", "The message stays pending."],
+  "ui.next.ignored.reply-waits": ["它不会自己重发：请重新发送，或放弃这条回复。", "It is not sent again by itself: send it again or discard it."],
   "ui.next.ignored.agent-paused": ["{who}一直暂停。", "{who} stays paused."],
   "ui.next.ignored.not-remembered": ["你批准之前，不会记下来。", "Nothing is remembered until you approve it."],
   "ui.next.ignored.closes-at": ["不管它的话，{at}关闭。", "It closes at {at}."],

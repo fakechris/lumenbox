@@ -22,6 +22,7 @@ export const UI_NEXT_TITLE: Record<string, readonly [string, string]> = {
   "ui.next.title.retry-task": ["重试或忽略：{id}的{kind}失败了{n}次：{what}", "Retry or dismiss: {id}: {kind} failed {n} times: {what}"],
   "ui.next.title.retry-taskOne": ["重试或忽略：{id}的{kind}失败了{n}次：{what}", "Retry or dismiss: {id}: {kind} failed {n} time: {what}"],
   "ui.next.title.door": ["检查聊天渠道：{where}：{what}没有送达", "Check the channel: {where}: {what} not delivered"],
+  "ui.next.title.reply-unsent": ["没有送达：{who}给 {where} 的回复", "Not delivered: {who}'s reply to {where}"],
   "ui.next.title.unanswered": ["{id}：没有人回答", "{id}: nobody answered"],
   "ui.next.title.reauthorize": ["重新授权或停止{id}：{title}", "Re-authorise or stop {id}: {title}"],
   "ui.next.title.review": ["确认或退回：{title}", "Confirm or send back: {title}"],

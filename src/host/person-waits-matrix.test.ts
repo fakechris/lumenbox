@@ -25,8 +25,13 @@ import { QuestionWatch } from "./question-expiry.ts";
 useTempDirCleanup();
 
 const WORK = { id: "w-1" } as never;
-/** The run's own time: "Needs you" drops a question whose clock has run out by the real clock, so a fixed date would turn the rows false a few minutes after it. */
-const T0 = Date.now();
+/**
+ * The one clock of this file. Every read that depends on time is given it — the watch's list, "Needs you", the inbox — so
+ * no row depends on when the test runs. (It used to read "Needs you" by the real clock against this fixed date, and the
+ * question rows failed nine minutes after it.)
+ */
+const T0 = Date.parse("2026-12-10T09:00:00Z");
+const AT = new Date(T0);
 
 /** One host's tables over one home directory; `open` again over the same directory is a restart. */
 function open(root: string) {
@@ -48,13 +53,13 @@ function open(root: string) {
     secrets: () => secrets.list(), handovers: () => handovers.list(),
   };
   const viewer = { principalId: "p-chris", identities: [], sees: { box: () => true, agent: () => true, task: () => true }, all: true };
-  const needsYou = async () => (await decisionsFor(records, viewer)).mine.map(itemIdOf).sort();
+  const needsYou = async () => (await decisionsFor(records, viewer, AT)).mine.map(itemIdOf).sort();
   const inbox = async () => {
     const call = {
       caller: { person: { id: "p-chris", name: "Chris", role: "admin" }, credential: { kind: "personal" } }, params: {},
       deps: {
         world: { reachOf: () => viewer.sees, tasks: () => [] },
-        decisions: { inbox: async () => { const found = await decisionsFor(records, viewer); return { items: [...found.mine, ...found.unread], approvals: policy.pending(), drafts: [], tasks: [], secrets: secrets.list() }; } },
+        decisions: { inbox: async () => { const found = await decisionsFor(records, viewer, AT); return { items: [...found.mine, ...found.unread], approvals: policy.pending(), drafts: [], tasks: [], secrets: secrets.list() }; } },
       },
     };
     return (await inboxItems(call as never)).map(item => item.id).sort();

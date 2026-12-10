@@ -102,7 +102,10 @@ test("a lost send is unknown after restart, never automatically repeated or call
     const restarted = new DeliveryRecovery(f.deps), view = restarted.preview("owed")!;
     assert.equal(view.phase, "unknown");
     await restarted.sweep(); assert.equal(f.sent.length, 0);
-    const discarded = restarted.discard("owed", view.token, "operator");
+    // The sweep wrote the cut-off send down as unknown, once (INV-2849), so the reply is listed and its person told: a preview from before that is stale.
+    assert.throws(() => restarted.discard("owed", view.token, "operator"), /preview it again/);
+    await restarted.sweep();
+    const discarded = restarted.discard("owed", restarted.preview("owed")!.token, "operator");
     assert.equal(discarded.externalEffectUnconfirmed, true);
     finish(); await sending;
     assert.equal(restarted.preview("owed")!.phase, "discarded");

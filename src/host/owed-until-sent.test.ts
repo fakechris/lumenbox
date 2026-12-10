@@ -12,8 +12,12 @@ import { test } from "node:test";
 import { OutboxSender } from "../channels/outbox-sender.ts";
 import { replied } from "../channels/reply-outcome.ts";
 import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+import { inboxItems } from "../web/client-api/inbox.ts";
+import { type DecisionWorld, decisionsFor } from "../web/decisions.ts";
+import { owedReplyBlockers, tellOfUnsent, unsentNotice, unsentRecipients } from "../web/unsent-replies.ts";
+import { ignoredText } from "./attention.ts";
 import { Deliveries, type Delivery } from "./deliveries.ts";
-import { DeliveryRecovery } from "./delivery-recovery.ts";
+import { DeliveryRecovery, type UnsentReply } from "./delivery-recovery.ts";
 import { describePurpose } from "./outbound.ts";
 import { Outbox, OUTBOX_MAX_ATTEMPTS, outboundId } from "./outbox.ts";
 import { carryDraft, unsendDraft } from "./outbox-carry.ts";
@@ -32,16 +36,29 @@ function replyWorld() {
   const dir = tempDir("agentbox-owed-reply-");
   const tasks = new TaskStore(null);
   const task = tasks.create({ title: "Explain the speech models", requester: "person", assigneeId: "agent", sourceMessageId: "source", workRoot: { state: { id: "work", owner: "agent", conversation: "main", generation: 1, epoch: 0, status: "answered", messages: ["source"], peers: [], awaiting: [] } } as never })!;
-  const recovered: string[] = [];
+  const recovered: string[] = [], notices: UnsentReply[] = [];
   const open = () => {
     const deliveries = new Deliveries(join(dir, "deliveries.jsonl")), outbox = new Outbox(join(dir, "outbox.jsonl"));
-    const recovery = new DeliveryRecovery({ deliveries, outbox, decisionsPath: join(dir, "decisions.jsonl"), task: () => task, reply: () => "The answer", isWorking: () => false, now: () => NOW, send: async (_row, text) => { recovered.push(text); } });
-    return { deliveries, recovery };
+    const recovery = new DeliveryRecovery({ deliveries, outbox, decisionsPath: join(dir, "decisions.jsonl"), task: () => task, reply: () => "The answer", isWorking: () => false, now: () => NOW, send: async (_row, text) => { recovered.push(text); }, onUnsent: reply => notices.push(reply) });
+    // "Needs you" as the page reads it, and the client API's inbox over the same projection.
+    const records: DecisionWorld = {
+      tasks: () => [], questions: () => [], approvals: () => [], drafts: () => [], paused: () => [], exceptions: () => [], routinesHeld: async () => [],
+      undeliverable: () => [], unanswered: () => [], nameOf: id => (id === "agent" ? "Ada" : id), personIds: () => new Set(), agentIds: () => new Set(["agent"]), chatKeyOf: () => undefined,
+      active: () => false, checkPending: () => false, workOf: () => "/home/box/work", defaultBoxId: () => "box", unsentReplies: () => recovery.unsent(),
+    };
+    const viewer = { principalId: "p-chris", identities: [], sees: { box: () => true, agent: () => true, task: () => true }, all: true };
+    const needsYou = async () => (await decisionsFor(records, viewer, NOW)).mine;
+    const inbox = async () => {
+      const call = { caller: { person: { id: "p-chris", name: "Chris", role: "admin" }, credential: { kind: "personal" } }, params: {},
+        deps: { world: { reachOf: () => viewer.sees, tasks: () => [] }, decisions: { inbox: async () => { const found = await decisionsFor(records, viewer, NOW); return { items: [...found.mine, ...found.unread], approvals: [], drafts: [], tasks: [], secrets: [] }; } } } };
+      return inboxItems(call as never);
+    };
+    return { deliveries, recovery, needsYou, inbox };
   };
   const first = open();
   const delivery: Delivery = { id: "owed", recoveryVersion: 1, messageId: "source", kind: "request", agentId: "agent", conversation: "main", chatKey: "feishu:room", at: NOW.toISOString(), taskId: task.id, before: 0 };
   first.deliveries.open(delivery);
-  return { ...first, recovered, again: open };
+  return { ...first, recovered, notices, again: open };
 }
 
 test("a reply is closed in the owed ledger only after the channel's send: owed while it goes, closed when it went", async () => {
@@ -92,6 +109,82 @@ test("the channel says what came of its send by the message that asked: sent onc
   replied(deps, { id: "m2" }, new Error("vendor 502"));
   replied(deps, {});
   assert.deepEqual(said, [["m1", undefined], ["m2", "vendor 502"]]);
+});
+
+test("a reply that did not go out is the person's to see: listed under Needs you and in the inbox, told once, gone when sent", async () => {
+  const w = replyWorld();
+  w.recovery.claimOriginal("owed");
+  assert.deepEqual(await w.needsYou(), [], "a reply on its way is nobody's problem yet");
+  w.recovery.settleOriginal("owed", { sent: false, reason: "the door answered 502" });
+
+  const [item] = await w.needsYou();
+  assert.deepEqual([item?.kind, item?.ref, item?.title, item?.decision], ["undeliverable", "reply:owed", "Not delivered: Ada's reply to feishu:room", true]);
+  assert.deepEqual(item?.at, { agentId: "agent", conversation: "main" }, "it is listed in the conversation it answers");
+  assert.deepEqual(item?.reply, { id: "owed", at: NOW.toISOString(), fate: "unknown", where: "feishu:room", error: "The send was not confirmed: the door answered 502" });
+  assert.equal(item!.detail, "It may or may not have arrived (just now). The send was not confirmed: the door answered 502");
+  assert.equal(ignoredText(item!.ignored!), "It is not sent again by itself: send it again or discard it.");
+  assert.deepEqual((await w.inbox()).map(entry => [entry.id, entry.kind, entry.decision, entry.title]), [["undeliverable:reply:owed", "undeliverable", true, "Not delivered: Ada's reply to feishu:room"]], "the phone's inbox lists the same item");
+  assert.deepEqual(w.notices.map(reply => [reply.id, reply.chatKey, reply.fateKnown]), [["owed", "feishu:room", false]], "told when it happened");
+
+  await w.recovery.sweep();
+  await w.again().recovery.sweep();
+  assert.equal(w.notices.length, 1, "one notice per failed reply: not at every sweep, and not again after a restart");
+  assert.equal((await w.again().needsYou()).length, 1, "and it is still listed after a restart, from the ledger");
+
+  const view = w.recovery.preview("owed")!;
+  assert.equal(view.content, "The answer", "the reply's words are readable from it");
+  await w.recovery.send("owed", view.token, "user:chris");
+  assert.deepEqual(await w.needsYou(), []);
+  assert.deepEqual(await w.inbox(), []);
+});
+
+test("a send cut off by a restart is listed and told once after it, as one whose fate is unknown; discarding it clears it", async () => {
+  const w = replyWorld();
+  w.recovery.claimOriginal("owed");
+  const after = w.again();
+  assert.equal(w.notices.length, 0);
+  await after.recovery.sweep();
+  await after.recovery.sweep();
+  assert.deepEqual(w.notices.map(reply => [reply.id, reply.fateKnown, reply.reason]), [["owed", false, "The host stopped while this reply was being sent; it may or may not have arrived."]]);
+  assert.deepEqual((await after.needsYou()).map(item => [item.ref, item.reply?.fate]), [["reply:owed", "unknown"]]);
+  after.recovery.discard("owed", after.recovery.preview("owed")!.token, "user:chris");
+  assert.deepEqual(await after.needsYou(), []);
+  assert.deepEqual(await after.inbox(), []);
+  assert.equal(w.notices.length, 1);
+});
+
+test("the notice goes to the page and to every other door: never only into the chat that failed", () => {
+  const reply: UnsentReply = { id: "owed-1234567890", agentId: "agent", conversation: "main", chatKey: "feishu:oc_room", identity: "feishu:ou_dee", at: NOW.toISOString(), reason: "The send was not confirmed: vendor 502", fateKnown: false };
+  const people = [
+    { role: "driver", identities: ["feishu:ou_dee", "ding:dee", "web:dee"] },
+    { role: "admin", identities: ["feishu:ou_chris", "telegram:chris"] },
+    { role: "viewer", identities: ["ding:someone"] },
+  ];
+  assert.deepEqual(unsentRecipients(reply, people), [{ adapter: "ding", identity: "ding:dee" }, { adapter: "telegram", identity: "telegram:chris" }], "the asker's other door and the Admin's, not Feishu");
+  assert.deepEqual(unsentRecipients(reply, [{ role: "admin", identities: ["feishu:ou_chris"] }]), [], "with Feishu the only door, the page and the phone are the notice");
+
+  const feed: string[] = [], pushed: [string, string, string][] = [];
+  tellOfUnsent({ registry: { tryGet: () => ({ profile: { name: "Ada" } }) }, principals: { list: () => people }, broadcast: event => feed.push(event.message), log: () => {},
+    channels: () => ({ push: async (adapter, identity, text) => { pushed.push([adapter, identity, text]); } }) })(reply);
+  assert.equal(feed.length, 1);
+  assert.match(feed[0]!, /Ada.*feishu:oc_room/);
+  assert.deepEqual(pushed.map(([adapter, identity]) => [adapter, identity]), [["ding", "ding:dee"], ["telegram", "telegram:chris"]]);
+  assert.equal(unsentNotice(reply, "Ada", "en"), "Ada's reply to feishu:oc_room was not confirmed delivered (2026-12-10 12:00Z): it may or may not have arrived. The send was not confirmed: vendor 502 It is not sent again by itself: send it again or discard it under Needs you in the app.");
+  assert.match(unsentNotice({ ...reply, fateKnown: true }, "Ada", "zh"), /^Ada 给 feishu:oc_room 的回复没有确认送达（2026-12-10 12:00Z）：没有发出。/);
+});
+
+test("a conversation held by an owed reply is told so in words, naming the reply, in the asker's language", () => {
+  const owed = [{ id: "owed-1234567890", agentId: "agent", conversation: "main" }, { id: "going-123456789", agentId: "agent", conversation: "main" }, { id: "other", agentId: "agent", conversation: "topic" }];
+  const unsent: UnsentReply[] = [{ id: "owed-1234567890", agentId: "agent", conversation: "main", chatKey: "feishu:oc_room", at: NOW.toISOString(), reason: "x", fateKnown: false }];
+  assert.deepEqual(owedReplyBlockers(owed, unsent, "agent", "main", "telegram:chris"), [
+    "a reply did not reach the chat (owed-123: it may or may not have arrived) — send it again or discard it under Needs you in the app first",
+    "reply going-12 is still being sent and is not confirmed delivered yet",
+  ]);
+  assert.deepEqual(owedReplyBlockers(owed, unsent, "agent", "main", "feishu:ou_chris"), [
+    "有一条回复没有送达聊天（owed-123：不确定对方是否收到）——请先在应用的“需要你”里重新发送或放弃它",
+    "回复 going-12 还在发送，尚未确认送达",
+  ]);
+  assert.deepEqual(owedReplyBlockers(owed, unsent, "agent", "elsewhere", "feishu:ou_chris"), []);
 });
 
 // ── an approved Outbox draft ────────────────────────────────────────────────────────────

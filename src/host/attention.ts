@@ -37,6 +37,7 @@ import { APPROVAL_MAX_AGE_MS, describeAge } from "./approval-wait.ts";
 import { inReviewSince, REVIEW_LAPSE_MS } from "./review-settle.ts";
 import { CREDENTIALS_WAITING_PREFIX } from "./credential-coverage.ts";
 import { CredentialWaits } from "./credential-waits.ts";
+import type { UnsentReply } from "./delivery-recovery.ts";
 import type { Phrase } from "./activity-phrase.ts";
 
 export interface AttentionItem {
@@ -50,6 +51,11 @@ export interface AttentionItem {
   titleParts?: TitleParts;
   /** One line a person can act on without opening anything. */
   detail: string;
+  /**
+   * For a reply to a chat whose send was not confirmed (INV-2849): the owed reply's id, which sending it again or discarding it
+   * names; when; and whether it is known not to have gone (`not-sent`) or may have arrived (`unknown`). `error`: the host's sentence.
+   */
+  reply?: { id: string; at: string; fate: "not-sent" | "unknown"; where: string; error: string };
   /**
    * Whether it needs the person (docs/121 §3): silence is not safe — the work cannot go on without them, or what happens next leaves
    * the box, cannot be undone, costs money or changes a permission. Set here, at the source, for every item (`classify`); one that is
@@ -164,6 +170,8 @@ export interface AttentionInput {
    */
   /** Messages the host could not get into a chat after its retries (INV-1460): everyone's, since no person is in them yet. */
   undeliverable?: readonly { id: string; chatKey: string; purpose: string; attempts: number; lastError?: string }[];
+  /** Replies to a chat whose send was not confirmed and that are still owed (delivery-recovery.ts `unsent`, INV-2849). */
+  unsentReplies?: readonly UnsentReply[];
   /** The chat a task's conversation delivers to, so an undeliverable message is matched to its task (INV-1464). */
   chatKeyOf?: (conversation: string) => string | undefined;
   /** Whether something of this task runs right now: the assignee's turn in its conversation, or a command it let go of. */
@@ -220,6 +228,7 @@ export const IGNORED_WORDS = {
   "failure-stays": "It stays failed; nothing retries it.",
   "held": "The conversation stays held and its routines keep being skipped.",
   "undelivered": "The message stays pending.",
+  "reply-waits": "It is not sent again by itself: send it again or discard it.",
   "agent-paused": "{who} stays paused.",
   "not-remembered": "Nothing is remembered until you approve it.",
   "closes-at": "It closes at {at}.",
@@ -262,6 +271,7 @@ export const TITLE_WORDS = {
   "retry": "Retry or dismiss: {kind} failed {n} time{s}: {what}",
   "retry-task": "Retry or dismiss: {id}: {kind} failed {n} time{s}: {what}",
   "door": "Check the door: {where}: {what} not delivered",
+  "reply-unsent": "Not delivered: {who}'s reply to {where}",
   "unanswered": "{id}: nobody answered",
   "reauthorize": "Re-authorise or stop {id}: {title}",
   "review": "Confirm or send back: {title}",
@@ -458,6 +468,18 @@ export function attentionFor(input: AttentionInput): Attention {
       ...said("door", { where: receipt.chatKey, what: receipt.purpose }), ignored: { code: "undelivered" },
       detail: `${receipt.attempts} attempts${receipt.lastError !== undefined ? `; last: ${receipt.lastError}` : ""}; check the door, or the message stays pending`,
       place: { view: "settings", pane: "doors" },
+    });
+  }
+
+  // A reply that did not go out, or may not have (INV-2849): the person in the chat is still waiting for it, and nothing sends it
+  // again by itself. It is listed in the conversation it answers, with what is known of the send, until it is sent or discarded.
+  for (const reply of input.unsentReplies ?? []) {
+    const who = input.nameOf(reply.agentId), fate = reply.fateKnown ? "It was not sent" : "It may or may not have arrived";
+    mine.push({
+      kind: "undeliverable", ref: `reply:${reply.id}`, ...said("reply-unsent", { who, where: reply.chatKey }), ignored: { code: "reply-waits" },
+      detail: `${fate} (${describeAge(reply.at, now)}). ${reply.reason}`,
+      with: who, agentId: reply.agentId, at: { agentId: reply.agentId, conversation: reply.conversation },
+      reply: { id: reply.id, at: reply.at, fate: reply.fateKnown ? "not-sent" : "unknown", where: reply.chatKey, error: reply.reason },
     });
   }
 
