@@ -250,6 +250,13 @@ function unsentReplyActs(item, node, acts, under) {
   if (reply.error) under.appendChild(el("div", "why", reply.error));
   if (reply.standing === "operational") return;
   if (reply.standing === "unowned") under.appendChild(el("div", "why", t("ui.next.reply.unowned")));
+  // Where the reply's own bubble is on screen — this conversation's thread — the two acts are there and nowhere else: this row is
+  // the pointer to it (a press lands on it). Anywhere else, the row is the only place to act, and keeps them.
+  var here = next.view === "chat" && chat.agentId === item.agentId && chat.conversation === ((item.at && item.at.conversation) || "main");
+  if (here && (chat.entries || []).some(function (entry) { return entry.undelivered && entry.undelivered.id === reply.id; })) {
+    under.appendChild(el("div", "why", t("ui.next.reply.onBubble")));
+    return;
+  }
   var act = function (action, done) { return function () { settleReply(reply.id, action).then(function () { settle(node, done); }, failed); }; };
   var show = el("button", "act", t("ui.next.reply.show")), send = el("button", "act-primary", t("ui.next.reply.send")), discard = el("button", "act", t("ui.next.reply.discard"));
   show.addEventListener("click", function () { readReply(reply.id).then(function (row) { show.disabled = true; under.appendChild(el("div", "said", row.content)); }, failed); });
@@ -710,7 +717,7 @@ function nextStart() {
     var kind = event && event.type;
     if (kind === "template_staged") invalidateAgentTemplate(event.agentId);
     // prompt: a reply may answer what waited (INV-2398); wait_settled: a secret request, a handover or a question ended (INV-2849).
-    var changes = ["box_status", "task_changed", "approval_pending", "approval_settled", "wait_settled", "secret_requested", "question", "prompt", "told", "turn_finished", "turn_failed", "reset"];
+    var changes = ["box_status", "task_changed", "approval_pending", "approval_settled", "wait_settled", "reply_mark", "secret_requested", "question", "prompt", "told", "turn_finished", "turn_failed", "reset"];
     if (changes.includes(kind)) refreshSoon();
     if (kind === "handover_pending" || kind === "credentials_needed" || kind === "credentials_covered") refreshSoon(); // a desktop handed over, work stopped for credentials: both are listed under "Needs you" now (INV-2880)
     if (kind === "error") refreshSoon(); // a host notice may be about something that waits on the person now: a routine that stopped running (INV-2646)

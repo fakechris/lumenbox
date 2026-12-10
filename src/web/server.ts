@@ -14,7 +14,7 @@ import { taskDeliveryRoute, updateRefusal } from "./task-delivery-routes.ts";
 import { owedToChat } from "../host/delivery-report.ts";
 import { askOf } from "../host/person-ask.ts";
 import { receiptOf } from "../host/person-word.ts";
-import { DeliveryRecovery, replyExecutionKey } from "../host/delivery-recovery.ts";
+import { DeliveryRecovery, type ReplyMarkEvent, replyExecutionKey } from "../host/delivery-recovery.ts";
 import { deliveryRecoveryRoute } from "./delivery-recovery-routes.ts";
 import { taskAudience } from "../host/task-audience.ts";
 import {workControlFor, workControlRoute} from "./work-control-routes.ts";
@@ -450,7 +450,7 @@ type OutboundEvent =
   | { type: "error"; message: string; agentId?: string; boxId?: string; taskId?: string }
   /** An agent asked the person something; the page shows a card with the answers as buttons. */
   | { type: "question"; agentId: string; agentName: string; question: string; options?: string[]; fallback?: string; conversation?: string }
-  | QuestionExpiredEvent | WaitSettledEvent
+  | QuestionExpiredEvent | WaitSettledEvent | ReplyMarkEvent
   /** An agent drew or updated a card (docs/79); `messages` are the A2UI messages the page's processor takes. */
   | { type: "surface"; agentId: string; agentName: string; surfaceId: string; title?: string; messages: A2uiMessage[]; conversation?: string }
   | { type: "task_execution"; taskId: string; revision: string }
@@ -1220,7 +1220,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
     deliveries, outbox, revoked: id => !!orchestrator.governance.revoked(resourceKey("reply", id)), decisionsPath: join(agentboxHome(), "delivery-dispositions.jsonl"),
     workingSnapshot: () => new Set((orchestrator.turns?.interrupted() ?? []).map(turn => replyExecutionKey(turn.agentId, turn.conversation))),
     task: id => orchestrator.tasks?.get(id), isWorking: row => orchestrator.hasOpenTurn(row.agentId, row.conversation),
-    onUnsent: tellOfUnsent({ registry, principals, broadcast, channels: () => channels, log, ownerOf: reply => replyViews.ownerOf(reply) }),
+    onMark: broadcast, onUnsent: tellOfUnsent({ registry, principals, broadcast, channels: () => channels, log, ownerOf: reply => replyViews.ownerOf(reply) }),
     reply: row => outboundRedactor(vault.heldValues())(row.messageId !== undefined ? orchestrator.replyForMessage(row.agentId, row.messageId, row.conversation) : orchestrator.replySince(row.agentId, row.before, row.conversation)),
     send: async (row, text) => {
       const result = await channels.tryPushToChat(row.chatKey, text, { kind: "answer", deliveryId: row.id }); if (!result.delivered) throw new Error(result.why ?? "Reply delivery was not confirmed");

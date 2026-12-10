@@ -120,7 +120,7 @@ test("a reply that did not go out is the person's to see: listed under Needs you
 
   const [item] = await w.needsYou();
   assert.deepEqual([item?.kind, item?.ref, item?.title, item?.decision], ["undeliverable", "reply:owed", "Not delivered: Ada's reply to feishu:room", true]);
-  assert.deepEqual(item?.at, { agentId: "agent", conversation: "main" }, "it is listed in the conversation it answers");
+  assert.deepEqual(item?.at, { agentId: "agent", conversation: "main", message: "source" }, "it is listed in the conversation it answers, at the message it answers");
   assert.deepEqual(item?.reply, { id: "owed", at: NOW.toISOString(), fate: "unknown", where: "feishu:room", error: "The send was not confirmed: the door answered 502", standing: "owner" });
   assert.equal(item!.detail, "It may or may not have arrived (just now). The send was not confirmed: the door answered 502");
   assert.equal(ignoredText(item!.ignored!), "It is not sent again by itself: send it again or discard it.");

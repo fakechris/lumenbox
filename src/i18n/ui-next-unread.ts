@@ -19,6 +19,7 @@ export const UI_NEXT_UNREAD: Record<string, readonly [string, string]> = {
   "ui.next.reply.discard": ["放弃", "Discard"],
   "ui.next.reply.sent": ["已重新发送", "Sent again"],
   "ui.next.reply.discarded": ["已放弃，不再发送", "Discarded; it will not be sent"],
+  "ui.next.reply.onBubble": ["在上面那条回复上重新发送或放弃；点这里跳到它。", "Send it again or discard it on the reply itself, above; press here to go to it."],
   "ui.next.reply.unowned": ["这条回复回答的人不在成员名单里，所以由管理员处理。", "It answers nobody on the roster, so it is an Admin's to settle."],
   "ui.next.reply.mark.unknown": ["没有确认送达{where}：对方可能收到了，也可能没有（{when}）", "Not confirmed delivered to {where}: it may or may not have arrived ({when})"],
   "ui.next.reply.mark.not-sent": ["没有送达{where}（{when}）", "Not delivered to {where} ({when})"],

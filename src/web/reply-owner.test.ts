@@ -35,7 +35,9 @@ function world(asker = "feishu:ou_dee") {
   const task = tasks.create({ title: "Explain the speech models", requester, assigneeId: "agent", sourceMessageId: "m-1", workRoot: { state: { id: "work", owner: "agent", conversation: "main", generation: 1, epoch: 0, status: "answered", messages: ["m-1"], peers: [], awaiting: [] } } as never })!;
   const deliveries = new Deliveries(join(dir, "deliveries.jsonl")), outbox = new Outbox(join(dir, "outbox.jsonl"));
   const sent: string[] = [];
-  const recovery = new DeliveryRecovery({ deliveries, outbox, decisionsPath: join(dir, "decisions.jsonl"), task: () => tasks.get(task.id), reply: () => "The answer, in full", isWorking: () => false, now: () => NOW, send: async (_row, text) => { sent.push(text); } });
+  const marks: string[] = [];
+  const recovery = new DeliveryRecovery({ deliveries, outbox, decisionsPath: join(dir, "decisions.jsonl"), task: () => tasks.get(task.id), reply: () => "The answer, in full", isWorking: () => false, now: () => NOW, send: async (_row, text) => { sent.push(text); },
+    onMark: event => marks.push(`${event.type}:${event.id}:${event.agentId}/${event.conversation}:${event.state}`) });
   const delivery: Delivery = { id: "owed", recoveryVersion: 1, messageId: "m-1", kind: "request", agentId: "agent", conversation: "main", chatKey: "feishu:oc_room", identity: asker, at: NOW.toISOString(), taskId: task.id, before: 0 };
   deliveries.open(delivery);
   recovery.claimOriginal("owed");
@@ -56,7 +58,7 @@ function world(asker = "feishu:ou_dee") {
     active: () => false, checkPending: () => false, workOf: () => "/home/box/work", defaultBoxId: () => "box", unsentReplies: id => views.listFor(id),
   };
   const needsYou = async (who: string) => (await decisionsFor(records, { principalId: who, identities: [], sees: { box: () => true, agent: () => true, task: () => true }, all: false }, NOW)).mine;
-  return { recovery, deliveries, views, acts, sent, route, needsYou, task };
+  return { recovery, deliveries, views, acts, sent, marks, route, needsYou, task };
 }
 
 test("the rule: a reply is the person's its work waits on, else the roster person who asked; an Admin gets no reach into it by role", () => {
@@ -153,4 +155,20 @@ test("with nobody signed in, the installation's own credential is its sole Admin
   const w = world("telegram:chris");
   assert.equal(w.views.standing("owed", undefined), "owner");
   assert.equal(world().views.standing("owed", undefined), "operational");
+});
+
+test("what a reply's bubble says is announced when it changes, once each: not confirmed, then sent again or given up", async () => {
+  const resent = world();
+  assert.deepEqual(resent.marks, ["reply_mark:owed:agent/main:unknown"], "at the failure");
+  await resent.recovery.sweep();
+  assert.equal(resent.marks.length, 1, "a sweep that finds it written says nothing more");
+  await resent.route("dee", "POST", "send");
+  assert.deepEqual(resent.marks.slice(1), ["reply_mark:owed:agent/main:sent"]);
+  assert.equal(resent.views.listFor("dee")[0], undefined);
+
+  const given = world();
+  await given.route("dee", "POST", "discard");
+  assert.deepEqual(given.marks, ["reply_mark:owed:agent/main:unknown", "reply_mark:owed:agent/main:discarded"]);
+  const [item] = await world().needsYou("dee");
+  assert.deepEqual(item?.at, { agentId: "agent", conversation: "main", message: "m-1" }, "and a press on its item lands on the message it answers");
 });

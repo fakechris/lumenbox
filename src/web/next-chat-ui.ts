@@ -921,7 +921,9 @@ function applyChatEvent(event) {
     chat.live = null; chat.liveSurfaces = {}; render(); loadThread();
   }
   else if (event.type === "question_expired") { chat.expired[expiredKey(event)] = true; render(); }
-  else if (event.type === "prompt" || event.type === "reset") loadThread();
+  // What a reply's bubble says changed — it did not reach its chat, or was sent again or given up (INV-2849): the thread is read again,
+  // through the same sync as every other read, so the mark comes with the entry it is on and cannot run ahead of a snapshot.
+  else if (event.type === "prompt" || event.type === "reset" || event.type === "reply_mark") loadThread();
 }
 
 var chatComposing = false, chatCompositionEndedAt = -Infinity;

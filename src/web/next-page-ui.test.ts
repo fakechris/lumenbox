@@ -4766,10 +4766,12 @@ test("a reply that did not reach its chat: its row is settled by the person it a
   const postJson = (path: string, body: unknown) => { calls.push(["POST", path, body]); return Promise.resolve({}); };
   const readReply = pageFunction("readReply", { getJson, encodeURIComponent });
   const settleReply = pageFunction("settleReply", { readReply, postJson });
-  const draw = (standing: string) => {
+  // `shown`: what the page is showing — the "Needs you" list, or a conversation's thread with these entries.
+  const draw = (standing: string, shown: { view: string; conversation?: string; entries?: unknown[] } = { view: "mine" }) => {
     const node = fakeEl("div"), acts = fakeEl("span"), under = fakeEl("div");
-    const unsentReplyActs = pageFunction("unsentReplyActs", { el: fakeEl, t, agoText: () => "3 min ago", failed: (error: unknown) => { throw error; }, readReply, settleReply, settle: (_node: unknown, text: string) => { settled.push(text); } });
-    unsentReplyActs({ kind: "undeliverable", ref: "reply:owed", reply: { ...reply, standing } }, node, acts, under);
+    const unsentReplyActs = pageFunction("unsentReplyActs", { el: fakeEl, t, agoText: () => "3 min ago", failed: (error: unknown) => { throw error; }, readReply, settleReply, settle: (_node: unknown, text: string) => { settled.push(text); },
+      next: { view: shown.view }, chat: { agentId: "ada", conversation: shown.conversation ?? "main", entries: shown.entries ?? [] } });
+    unsentReplyActs({ kind: "undeliverable", ref: "reply:owed", agentId: "ada", at: { agentId: "ada", conversation: "main", message: "m-1" }, reply: { ...reply, standing } }, node, acts, under);
     return { acts, under };
   };
   const tick = () => new Promise(resolve => setImmediate(resolve));
@@ -4781,6 +4783,16 @@ test("a reply that did not reach its chat: its row is settled by the person it a
   const fallen = draw("unowned");
   assert.equal(fallen.under.kids.at(-1)!.text, "ui.next.reply.unowned", "one that is nobody's says why it fell to an Admin");
   assert.deepEqual(fallen.acts.kids.map(kid => kid.text), ["ui.next.reply.show", "ui.next.reply.send", "ui.next.reply.discard"]);
+
+  // No duplicate controls: with the reply's bubble on screen in this conversation, the strip's row points to it and the acts are on the bubble alone.
+  const marked = [{ kind: "text", role: "assistant", undelivered: { id: "owed" } }];
+  const pointer = draw("owner", { view: "chat", entries: marked });
+  assert.deepEqual(pointer.acts.kids, [], "the two acts are on the bubble, not here as well");
+  assert.equal(pointer.under.kids.at(-1)!.text, "ui.next.reply.onBubble");
+  // Nobody is left without a way to act: where no bubble is shown, the row keeps the acts.
+  for (const elsewhere of [{ view: "chat", entries: [] }, { view: "chat", conversation: "another-topic", entries: marked }, { view: "mine", entries: marked }]) {
+    assert.equal(draw("owner", elsewhere).acts.kids.length, 3, `${elsewhere.view} ${elsewhere.conversation ?? "main"}: the bubble is not on screen`);
+  }
 
   const owner = draw("owner");
   assert.deepEqual(owner.acts.kids.map(kid => kid.text), ["ui.next.reply.show", "ui.next.reply.send", "ui.next.reply.discard"]);
@@ -4850,3 +4862,29 @@ for (const locale of ["en", "zh"] as const) {
     assert.equal(dropped.kids[0]!.text, locale === "zh" ? "没有送达 feishu:oc_room；已放弃，不再发送（3 分钟前）" : "It did not reach feishu:oc_room; given up, not sent (3 min ago)");
   });
 }
+
+for (const [what, state] of [["a failure", "unknown"], ["a resend", "sent"], ["a discard", "discarded"]] as const) {
+  test(`${what} while the conversation is on screen: the bubble's mark changes at once, by reading the thread through the chat's own sync (INV-2849)`, () => {
+    let reads = 0, topics = 0;
+    const world = (view: string, conversation = "main") => {
+      const chat = { agentId: "ada", conversation, live: null, unread: [], entries: [], expired: {}, pendingSendNow: new Map() };
+      return pageFunction("applyChatEvent", { chat, next: { view }, loadThread: () => { reads += 1; }, topicEvent: () => { topics += 1; }, render: () => {}, noteSent: () => {}, chatTarget: () => "ada/main", expiredKey: () => "" });
+    };
+    const event = { type: "reply_mark", id: "owed", agentId: "ada", conversation: "main", state };
+    world("chat")(event);
+    assert.equal(reads, 1, "the host's own event for it, not whatever happens next");
+    world("chat")({ ...event, agentId: "vic" });
+    world("mine")(event);
+    assert.equal(reads, 1, "another agent's is not this thread's; with another view shown it is read on the way back (enterChat)");
+    world("chat", "another-topic")(event);
+    assert.deepEqual([reads, topics], [1, 1], "another conversation's goes to its topic, as every event does");
+  });
+}
+
+test("a press on the row lands on the message the reply answers, where its bubble is (INV-2849)", () => {
+  const chat: Record<string, unknown> = { agentId: "", conversation: "main" };
+  const opened: string[] = [];
+  const landOn = pageFunction("landOn", { chat, need: {}, questionWaits: () => true, isTask: () => false, openChat: (id: string) => { opened.push(id); }, render: () => {}, showConversation: () => {}, failed: () => {}, refreshSoon: () => {}, t: (key: string) => key });
+  landOn({ kind: "undeliverable", ref: "reply:owed", at: { agentId: "ada", conversation: "main", message: "m-1" } });
+  assert.deepEqual(JSON.parse(JSON.stringify([opened, chat.anchor])), [["ada"], { message: "m-1" }], "the conversation opens anchored on that message, by its id");
+});

@@ -68,6 +68,9 @@ export interface UnsentReply {
   fateKnown: boolean;
 }
 
+/** What a reply's bubble now says, by the reply's id and the conversation it is in: what a page showing that conversation re-reads on. */
+export interface ReplyMarkEvent { type: "reply_mark"; id: string; agentId: string; conversation: string; state: ReplyMark["state"] }
+
 /** A reply's state for its bubble: not confirmed sent (`unknown`, `not-sent`), or settled since (`sent` again, `discarded`) at `at` by `settledBy`. */
 export interface ReplyMark extends UnsentReply {
   state: "unknown" | "not-sent" | "sent" | "discarded";
@@ -85,6 +88,8 @@ interface Dependencies {
   revoked?: (id: string) => boolean;
   /** Told once, when a reply is first written down as not confirmed sent: the moment a person is told (INV-2849). */
   onUnsent?: (reply: UnsentReply) => void;
+  /** Told each time what a reply's bubble says changes: not confirmed, then sent again or given up. The page reads its thread again on it. */
+  onMark?: (event: ReplyMarkEvent) => void;
   now?: () => Date;
   workingSnapshot?: () => ReadonlySet<string>;
 }
@@ -207,6 +212,14 @@ export class DeliveryRecovery {
         ...(extras.reason ? { reason: redactText(extras.reason) } : {}),
       } satisfies Decision),
     );
+    // After the line is on disk: a page that reads its thread on this finds the mark already there.
+    const state = phase === "unknown" ? (extras.externalEffectUnconfirmed === true ? "unknown" : "not-sent") : extras.afterUnconfirmed === true && (phase === "sent" || phase === "discarded") ? phase : undefined;
+    if (state === undefined) return;
+    try {
+      this.deps.onMark?.({ type: "reply_mark", id: delivery.id, agentId: delivery.agentId, conversation: delivery.conversation, state });
+    } catch (error) {
+      console.error(`[delivery] the mark of ${delivery.id} was not announced: ${error instanceof Error ? error.message : String(error)}`);
+    }
   }
   /** Writes a reply down as not confirmed sent, and says so once: the one place a reply becomes a person's to look at. */
   private unconfirmed(delivery: Delivery, title: string, by: string, reason: string): void {

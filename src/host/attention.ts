@@ -484,7 +484,9 @@ export function attentionFor(input: AttentionInput): Attention {
     mine.push({
       kind: "undeliverable", ref: `reply:${reply.id}`, ...said("reply-unsent", { who, where: reply.chatKey }), ignored: { code: standing === "operational" ? "reply-channel" : "reply-waits" },
       detail: `${fate} (${describeAge(reply.at, now)}). ${reply.reason}${standing === "unowned" ? " It answers nobody the roster can name, so it is an Admin's to settle." : ""}`,
-      with: who, agentId: reply.agentId, at: { agentId: reply.agentId, conversation: reply.conversation }, ...(standing === "owner" && reply.ownerId !== undefined ? { for: reply.ownerId } : {}),
+      with: who, agentId: reply.agentId, ...(standing === "owner" && reply.ownerId !== undefined ? { for: reply.ownerId } : {}),
+      // A press lands on the message it answers, with the reply and its mark under it (INV-2739).
+      at: { agentId: reply.agentId, conversation: reply.conversation, ...(reply.messageId !== undefined ? { message: reply.messageId } : {}) },
       reply: { id: reply.id, at: reply.at, fate: reply.fateKnown ? "not-sent" : "unknown", where: reply.chatKey, error: reply.reason, standing },
     });
   }
