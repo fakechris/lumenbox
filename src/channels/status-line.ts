@@ -19,7 +19,7 @@ export type StatusLine = { key: string; vars?: Record<string, string | number> }
 export type Connection = "connected" | "reconnecting" | "stopped";
 
 /** What a door with a long-lived connection says of it: the words, and which live state they describe. */
-export type SocketLine = StatusLine & { connection: Exclude<Connection, "stopped"> };
+export type SocketLine = { key: string; vars?: Record<string, string | number>; connection: Exclude<Connection, "stopped"> };
 
 export interface ChannelStatus {
   name: string;
