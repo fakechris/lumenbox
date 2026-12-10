@@ -3841,16 +3841,19 @@ test("top floating pill opens centered focus decision popover, inline checkpoint
 
   // 4. Expired ask card offers one-click Retry.
   const retried: unknown[] = [];
-  const expiredMap: Record<string, boolean> = { "Connect your Mac?": true };
+  // "Expired" is remembered by the question's id (INV-2849); by its words only when nothing names it.
+  const expiredKey = pageFunction("expiredKey", {}) as (asked: { questionId?: string; question: string }) => string;
+  assert.deepEqual([expiredKey({ questionId: "q7", question: "Connect your Mac?" }), expiredKey({ question: "Connect your Mac?" })], ["id:q7", "words:Connect your Mac?"]);
+  const expiredMap: Record<string, boolean> = { "words:Connect your Mac?": true, "id:q7": true };
   const expiredAskCard = pageFunction("expiredAskCard", {
-    el: fakeEl, t, clip: (s: string) => s, chat: { agentId: "ada", conversation: "main", expired: expiredMap },
+    el: fakeEl, t, clip: (s: string) => s, chat: { agentId: "ada", conversation: "main", expired: expiredMap }, expiredKey,
     postJson: (p: string, b: unknown) => { retried.push([p, b]); return Promise.resolve({}); }, loadThread: () => {}, failed: () => {},
   }) as (tool: unknown, agent: unknown) => Fake;
   const expCard = expiredAskCard({ question: { question: "Connect your Mac?" } }, { id: "ada", name: "Ada" });
   const retryBtn = expCard.kids[2]!.kids[0]!;
   assert.equal(retryBtn.text, "ui.next.act.retry");
   retryBtn.press!();
-  assert.equal(expiredMap["Connect your Mac?"], undefined);
+  assert.deepEqual(expiredMap, { "id:q7": true }, "the retry clears that question, and not another asked in the same words");
   assert.equal(JSON.stringify(retried), JSON.stringify([["/api/prompt", { agent: "ada", conversation: "main", text: "ui.next.need.retryPrompt(Connect your Mac?)" }]]));
 
   // 5. Sidebar inline pending drawer + Snoozed / Resolved today counts.

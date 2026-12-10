@@ -115,7 +115,7 @@ import { classifyBox, type BoxClass } from "../box/access.ts";
 import type { ResolutionConfig, DesktopResources } from "../protocol/index.ts";
 import { stopAgent } from "./stop.ts";
 import type { ApprovalEnding } from "./approval-ending.ts";
-import { parkedNext, settleHarnessWaits } from "./approval-parties.ts";
+import { HeldAnswers, parkedNext, settleHarnessWaits, withdrawParkedOf } from "./approval-parties.ts";
 import { runTurn, TurnAborted, type TurnDeps, type TurnEvent } from "./turn.ts";
 import { readHandoff, type ToolContext } from "./tools.ts";
 import { createJobWatch } from "./job-watch-host.ts"; import { ConversationState } from "./conversation-state.ts"; import { AgentFacts } from "../web/agent-facts.ts"; import { memberNow } from "../web/member-now.ts";
@@ -863,8 +863,8 @@ export class Orchestrator {
       // A parked turn continues from the waiting step and settles it itself, reading the
       // ledger as it wakes; any other step waiting on this answer closes here (INV-798).
       if (this.parked.has(approval.id)) this.continueParked(approval.id, ending);
-      else this.steps?.settleApproval(approval.id);
-      // A confirmation the harness itself continues (INV-861): a plan's, a pause's, an Outbox draft's, a Company's operation.
+      else if (!this.heldAnswers.keep(approval.id)) this.steps?.settleApproval(approval.id);
+      // A confirmation the harness itself continues (INV-861, approval-parties.ts).
       if (approval.harnessResumes === true) settleHarnessWaits({ poppy: this.poppy?.poppyManager, orchestrations: this.orchestrations, outboxDrafts: this.outboxDrafts, effects: this.effects, tell: (agentId, conversation, text) => this.bus.deliverSystem(agentId, text, conversation) }, approval.id, ending);
     });
     this.networkEvents =
@@ -2070,6 +2070,9 @@ export class Orchestrator {
           parked += 1;
           continue;
         }
+        // Answered before it was put back (`HeldAnswers`).
+        const held = this.heldAnswers.answerFor(steps.open, id => this.policy.settlements.endingOf(id));
+        if (held !== undefined) { this.parked.set(held.approvalId, turn); this.continueParked(held.approvalId, held.ending); resumed += 1; continue; }
         if (this.continueTurn(turn)) resumed += 1; else abandoned += 1;
         continue;
       }
@@ -2098,11 +2101,14 @@ export class Orchestrator {
       resumed += 1;
     }
 
+    if (only === undefined) for (const id of this.heldAnswers.release()) this.steps?.settleApproval(id);
     return { resumed, abandoned, ...(parked > 0 ? { parked } : {}) };
   }
 
+  /** Held from a start until `resumeInterrupted` has restored the turns. */
+  readonly heldAnswers = new HeldAnswers();
   /** Picks a parked turn back up once the person has answered the approval it waited on. */
-  approvalIsParked(id: string): boolean { return this.parked.has(id); }
+  approvalIsParked(id: string): boolean { return this.parked.has(id) || this.heldAnswers.waitedBy(openTurnsOf(this.turns, this.steps), id); }
   private continueParked(approvalId: string, ending: ApprovalEnding): void {
     const turn = this.parked.get(approvalId);
     if (turn === undefined) return;
@@ -2333,8 +2339,7 @@ export class Orchestrator {
 
   /** A person's Stop, from any door: refused from here on, and ended now (stop.ts, INV-2421). */
   stopAgent(agentId: string, by = "user", sendNow?: Parameters<typeof stopAgent>[4]): boolean {
-    // A turn parked on an approval is stopped with the rest: its approval is withdrawn, which ends it (INV-2849).
-    if (sendNow === undefined) for (const [id, turn] of [...this.parked]) if (turn.agentId === agentId) this.policy.end(id, { how: "withdrawn", why: "turn-stopped", by });
+    if (sendNow === undefined) withdrawParkedOf(this.parked, this.policy, agentId, by);
     return stopAgent(this.policy, this.bus, agentId, by, sendNow);
   }
 

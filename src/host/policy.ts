@@ -47,6 +47,7 @@ import { describeTaint, noteAllowedCall, type Taint, taintOf, TurnTaint } from "
 import { approvalReason, type Card, cardOf, describeRequest, fingerprintOf, tooLargeToApprove } from "./policy-describe.ts";import { consentPhrases, type Phrase } from "./activity-phrase.ts";
 import { describeLocalRule, type LocalAsk, type LocalRule, localRuleCovers, localRuleFingerprint, localRuleOf } from "./local-consent.ts";
 import { isHostCommand } from "./local-tool-names.ts";
+import { OnceGrants } from "./once-grants.ts";
 import { type ApprovalEnding, ApprovalSettlements, type ApprovalWait, endedRow, type Unallowed } from "./approval-ending.ts";
 
 /** What a stopped turn says in the agent's place (INV-2421): the page draws it as "Stopped · you · when" (transcript.ts). */
@@ -336,8 +337,8 @@ export class PolicyGate {
 
   /** Agents whose current turn a person has asked to stop. */
   private readonly stopped = new Set<string>();
-  /** Approvals granted and not yet consumed, by fingerprint. */
-  private readonly granted = new Map<string, PendingApproval>();
+  /** Allowed once and not yet used (once-grants.ts). */
+  private readonly granted = new OnceGrants(() => this.now().getTime());
   /** Process-local, bounded and short lived; never reconstructed from approval-used rows. */
   private readonly turnInputs = new Map<string, { nonce: string; expires: number; id?: string; fingerprint?: string }>();
   /** Approvals asked for and not yet answered, by fingerprint. */
@@ -687,8 +688,8 @@ export class PolicyGate {
     }
 
     // Granted earlier and not yet used. Consumed here, so the same grant cannot cover a second run.
-    // A caller that waited on it passes on its own wait (approval-ending.ts `redeem`).
-    const waited = request.waited && this.settlements.redeem(request.waited, fingerprint), grant = this.granted.get(fingerprint);
+    // A caller that waited on it passes on its own wait (approval-ending.ts).
+    const waited = request.waited && this.settlements.redeem(request.waited, fingerprint), grant = this.granted.get(fingerprint, request.agentId);
     if (waited !== undefined || grant !== undefined) {
       if (grant !== undefined && (waited === undefined || waited === grant.id)) this.granted.delete(fingerprint);
       return { decision: { allow: true }, inputGrant, consequence: { at: this.now().toISOString(), kind: "approval-used", id: waited ?? grant!.id } };
@@ -1042,7 +1043,7 @@ export class PolicyGate {
           const approval = byId.get(event.id);
           if (approval === undefined) break;
           this.awaiting.delete(approval.fingerprint);
-          this.granted.set(approval.fingerprint, approval);
+          this.granted.set(approval.fingerprint, approval, Date.parse(event.at));
           break;
         }
         case "approval-granted-session": {

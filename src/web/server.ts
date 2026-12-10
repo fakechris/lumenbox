@@ -345,13 +345,15 @@ import { OpenDesktops } from "./open-desktops.ts";
 import { type DecisionWorld, decisionNames, decisionsFor, viewerOf } from "./decisions.ts";
 import { type ApprovalAnswerDeps, type ChatAnswerDeps, answerApproval, answerFolderRequest, answerFromChat } from "./approval-answer.ts";
 import { type ApprovalSettledEvent, broadcastSettlements } from "./approval-broadcast.ts";
-import type { SecretAnswerDeps, SecretRequest } from "./secret-requests.ts"; import { secretAsker, secretRequestRoute } from "./secret-routes.ts";
+import type { SecretAnswerDeps, SecretRequest } from "./secret-requests.ts"; import { type SecretRequestedEvent, secretAsker, secretRequestRoute } from "./secret-routes.ts";
 import { appConnectorRoute, createOrgConnectorStores, hasChannelCredentials, isAppConnectorRoute, summarizeChatChannels } from "./app-connector-routes.ts";
 import { migrateOrgConnectorSecrets } from "../host/org-connectors.ts";
 import { buildServerTopologyDeps } from "./topology-routes.ts";
 import { securityCenterDeps, securityCenterRoute } from "./security-center-routes.ts";
 import { buildServerSkillsDeps, catalogPayload, SkillsPrefsStore, skillsHealthRoute } from "./skills-health-routes.ts";
-import { handBackPending } from "./handover-requests.ts";
+import { type Handover, type HandoverPendingEvent, handBack, handOverFor } from "./handover-requests.ts";
+import { type QuestionExpiredEvent, type WaitSettledEvent, agentRemoved, broadcastWaits, questionExpired } from "./wait-events.ts";
+import { PersonWaits } from "../host/person-waits.ts";
 import { personActions, personMessage } from "./person-actions.ts";
 import { deviceRoute } from "./device-routes.ts"; // a person's phones (INV-2214)
 import { pairingRelay, phoneRelayFor, phoneRelayRoute } from "./phone-relay.ts";
@@ -374,7 +376,7 @@ import { policyFor } from "./policy-scope.ts";
 import { type AttentionItem, nudgeListed, urgencyOf } from "../host/attention.ts"; import { listedFor } from "./listed-items.ts";
 import { docsReaderAt, involuteStateReader, PACKAGE_DOCS_DIR, watchOrgEvidence } from "../host/org-knowledge-staleness.ts";
 import { parseLevel } from "../host/autonomy-level.ts";
-import { sweepApprovals, withdrawApprovalsOf } from "../host/approval-owners.ts";
+import { sweepApprovals } from "../host/approval-owners.ts";
 import { approvedCallNotice } from "../host/approval-notice.ts";
 import {workRootSummary} from "../host/work-root-store.ts";
 import { stageWorldOf, taskStage } from "../host/task-stage.ts";
@@ -445,7 +447,7 @@ type OutboundEvent =
   | { type: "error"; message: string; agentId?: string; boxId?: string; taskId?: string }
   /** An agent asked the person something; the page shows a card with the answers as buttons. */
   | { type: "question"; agentId: string; agentName: string; question: string; options?: string[]; fallback?: string; conversation?: string }
-  | { type: "question_expired"; agentId: string; agentName: string; question: string; verdict: "default" | "skipped" }
+  | QuestionExpiredEvent | WaitSettledEvent
   /** An agent drew or updated a card (docs/79); `messages` are the A2UI messages the page's processor takes. */
   | { type: "surface"; agentId: string; agentName: string; surfaceId: string; title?: string; messages: A2uiMessage[]; conversation?: string }
   | { type: "task_execution"; taskId: string; revision: string }
@@ -462,10 +464,10 @@ type OutboundEvent =
   /** An approval was answered, here or in a chat; the card in the thread settles. */
   | ApprovalSettledEvent
   /** An agent asked the person for a secret by name; the page shows a card. */
-  | { type: "secret_requested"; agentId: string; agentName: string; id: string; group: string; description: string }
+  | SecretRequestedEvent
   | CredentialEvent // a start that waits on a credential, and its release (INV-1666)
   /** An agent handed its desktop to the person; the page shows the instruction and a hand-back. */
-  | { type: "handover_pending"; id: string; agentId: string; agentName: string; instruction: string; reason: string }
+  | HandoverPendingEvent
   /** An imported bot's setup turn ended; `summary` says what landed (docs/29 §5.4). */
   | { type: "template_import"; agentId: string; agentName: string; summary: string; complete: boolean } | { type: "activation_progress" } // INV-2220: re-read the boxes' progress
   /** A bot staged a version of its template; the chat shows a card with what it carries. */
@@ -736,10 +738,9 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
   // Per-chat listeners let several channel task cards observe independent turns.
   const channelTurnListeners = new Set<(event: TurnEvent) => void>();
   const idempotency = new IdempotencyStore();
-  /** Secrets agents asked the person for, by id; names and descriptions only. */
-  const pendingSecrets = new Map<string, SecretRequest>();
-  /** Desktops handed to the person, by agent. */
-  const pendingHandovers = new Map<string, { id: string; agentId: string; agentName: string; instruction: string; reason: string; work?: import("../agents/work-attention.ts").WorkStamp; conversation?: string; at: string; desktopPath?: string }>();
+  // What agents asked a person for and still wait on, each by its own id, on disk (person-waits.ts): names and descriptions only.
+  const pendingSecrets = new PersonWaits<SecretRequest>(join(agentboxHome(), "secret-requests.jsonl"), log);
+  const pendingHandovers = new PersonWaits<Handover>(join(agentboxHome(), "handovers.jsonl"), log);
 
   let probeKeeper: ProbeKeeper | undefined; // set once the pauses exist; a probe before that is only broadcast (INV-1553)
   const orchestrator = new Orchestrator({ local: lateReach(() => thisComputer.reach),
@@ -758,24 +759,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
     // for it is the one who can say what they meant. It reaches their chat and the
     // page; the reply is an ordinary message, so nothing here has to hold a turn open.
     askSecret: secretAsker({ pending: pendingSecrets, broadcast, toChat: input => chats?.showSurface(input), publicUrl: () => configuredPublicUrl(), log }), // one card; the chat is told where (secret-routes.ts)
-    handOver: input => {
-      const index = registry.tryGet(input.agentId)?.profile.displayIndex;
-      const id = randomUUID();
-      // The desktop is on the agent's box, own or attached — the plain /desktop/<index> form
-      // named the own box's display of that number, which is somebody else's screen.
-      const boxEntry = index === undefined ? undefined : registry.boxOf(input.agentId);
-      const prefix = boxEntry === undefined || boxEntry.id === registry.box.id ? `desktop/${index}` : `desktop/b/${boxEntry.id}/${index}`;
-      pendingHandovers.set(input.agentId, {
-        ...input,
-        id,
-        at: new Date().toISOString(),
-        ...(index !== undefined
-          ? { desktopPath: `/${prefix}/vnc.html?autoconnect=1&resize=scale&path=${prefix}/websockify` }
-          : {}),
-      });
-      broadcast({ type: "handover_pending", id, agentId: input.agentId, agentName: input.agentName, instruction: input.instruction, reason: input.reason });
-      return "in the app";
-    },
+    handOver: handOverFor({ waits: pendingHandovers, registry, broadcast }),
     // Validated cards retain their original work and full redraw messages.
     showUI: async input => {
       const conversation = input.conversation ?? "main";
@@ -1251,7 +1235,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
     writesFirst: door => ["dingtalk", "feishu"].includes(channelRecords.find(record => record.id === door)?.type ?? "") && chats?.adapterFor(`${door}:`) !== undefined });
   let chatDesk: ReturnType<typeof admission> | undefined; // set once the admission below exists; until then a stranger knocks as before
   const doorLocale = (door: string) => resolveLocale({ channelType: channelRecords.find(record => record.id === door)?.type });
-  const agentGone = (id: string, by = "host") => { withdrawApprovalsOf(orchestrator.policy, id, by); }; // an approval ends with its agent (INV-2849)
+  const agentGone = (id: string, by = "host") => agentRemoved({ policy: orchestrator.policy, questions, secrets: pendingSecrets, handovers: pendingHandovers }, id, by); // what waits on a person ends with its agent (INV-2849)
   const approvalAnswers: ApprovalAnswerDeps = { policy: orchestrator.policy, parked: id => orchestrator.approvalIsParked(id), deliverSystem: (...args) => { orchestrator.bus.deliverSystem(...args); } };
   const chatApprovals: ChatAnswerDeps = { ...approvalAnswers, mayDrive: identity => roleAtLeast(principals.roleOf(identity), "driver"), personOf: identity => principals.personOf(identity),
     mayAnswer: (agentId, personId) => roleAtLeast(principals.byId(personId)?.role ?? "viewer", "driver") && (principals.byId(personId)?.role === "admin" || mayEnterBox(registry.boxOf(agentId), personId)) };
@@ -1616,6 +1600,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
     },
     // A card's button or a one-word reply answers the approval pushed there, on the page's path: the person on the record, the agent told (INV-2342).
     answerApproval: (approvalId, reply, identity) => answerFromChat(chatApprovals, { approvalId, reply, identity }), approvalWaiting: id => orchestrator.policy.pending().some(item => item.id === id),
+    chatQuestions: new PersonWaits(join(agentboxHome(), "chat-questions.jsonl"), log), questionWaiting: id => questions.waits(id), // a chat's questions outlive a restart (INV-2849)
     log: line => log(line),
     ask: async (agentName, text, identity, chatKey, onProgress, threadKey, taskId, onInterim, onText, origin) => {
       // The agent the door was given for this person, asked again here (INV-2221): among the agents they may reach, never a name over the whole installation, never the first agent.
@@ -2120,6 +2105,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
       }
     }
   chats = channels; routineNotices(orchestrator.scheduler, { followUps, pushBudget, channels, reach, principals, registry, localeOfPerson, broadcast, log, orchestrator, vault }); orchestrator.outboxDrafts.connect({ chatFor: draft => chatTarget(draft, { canSend: key => channels.adapterFor(key)?.sendToChat !== undefined, chatOf: conversation => conversations.chatKeyFor(conversation) }), deliver: (draft, chatKey) => channels.tryPushToChat(chatKey, draft.body, { kind: "draft", id: draft.id }).then(result => ({ delivered: result.delivered, ...(result.why !== undefined ? { detail: result.why } : {}) })), tell: (agentId, conversation, text, work) => { orchestrator.bus.deliverSystem(agentId, text, conversation,work?.id); }, note: (taskId, text) => { orchestrator.tasks?.update(taskId, { note: text }, "outbox"); }, log }); // an answered Outbox draft is carried, noted and told (INV-1739)
+  orchestrator.heldAnswers.hold(); // an approval answered in a chat before the parked turns are restored is kept for them (INV-2849)
   channels.start();
   // What was still on its way when the process last stopped goes again (INV-1460).
   void outboxSender.resume(chatKey => { const door = channels.adapterFor(chatKey); return door?.sendToChat === undefined ? undefined : { sendToChat: (key, text) => door.sendToChat!(key, text) }; })
@@ -2211,7 +2197,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
       // Said whatever the budget is: the host reporting what it did on somebody's behalf (docs/51); still counted.
       if (askedIn !== undefined) void chats?.pushToChat(askedIn, expiry.toChat, { kind: "notice", about: `question ${question.id} expired` }).then(() => followUps.record(askedIn)).catch((error: unknown) => log(`question: could not tell ${askedIn} (${error instanceof Error ? error.message : String(error)})`));
       else if (question.conversation !== "main") log(`question: expired in ${question.conversation} but no chat is recorded for it; the ledger has it`);
-      broadcast({ type: "question_expired", agentId: question.agentId, agentName: question.agentName, question: question.question, verdict: expiry.verdict });
+      broadcast(questionExpired(expiry));
       // What the host did on a person's behalf, recorded where it can be asked about
       // later (INV-551): the default it took, or that it decided without one.
       orchestrator.receipts.write({
@@ -2453,6 +2439,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
   upgradeTimer.unref?.();
 
   broadcastSettlements(orchestrator.policy, broadcast); // every ending, however it came about (INV-2849)
+  broadcastWaits({ secrets: pendingSecrets, handovers: pendingHandovers, questions }, broadcast);
   orchestrator.policy.onApprovalRequested = approval => {
     announceApproval(approval);
     // Whoever asked from a phone is the person who can unblock this — and can now do
@@ -3053,7 +3040,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
     routinesHeld: async () => (await orchestrator.scheduler.status()).filter(entry => entry.hold !== undefined).map(entry => ({ slug: entry.slug, name: entry.name, ...entry.hold!, ...(entry.boxId !== undefined ? { boxId: entry.boxId } : {}), ...(entry.agent !== undefined ? { agentId: entry.agent } : {}) })),
     nameOf: decisionNames(id => registry.tryGet(id)?.profile.name, principals), personIds: () => new Set(principals.list().flatMap(person => [person.id, ...person.identities])),
     agentIds: () => new Set(registry.list().map(agent => agent.id)), chatKeyOf: conversation => conversations.chatKeyFor(conversation), active: taskActive, checkPending,
-    workOf: id => workRootOf(registry.tryGet(id) !== undefined ? registry.boxOf(id) : undefined), defaultBoxId: () => registry.box.id, secrets: () => [...pendingSecrets.values()], handovers: () => [...pendingHandovers.values()],
+    workOf: id => workRootOf(registry.tryGet(id) !== undefined ? registry.boxOf(id) : undefined), defaultBoxId: () => registry.box.id, secrets: () => pendingSecrets.list(), handovers: () => pendingHandovers.list(),
     listed: viewer => listedFor({ admin: who => who.all || roleAtLeast(principals.personOf(who.principalId)?.role, "admin"),
       boxUpdate: () => boxUpdate.available(), spendPaused: () => spendLimits.pausedForSpend(), rests: () => providerRests.list(),
       probes: () => probeKeeper?.recent() ?? [], teamMemory: () => pendingReviews(registry.readSharedMemory()), staleOrg: () => orchestrator.orgKnowledge.staleItems(), nameOf: decisionWorld.nameOf, agentName: id => registry.tryGet(id)?.profile.name,
@@ -4179,18 +4166,14 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
 
         // Desktops handed to the person (HandOverDesktop), and the hand-back.
         if (route === "GET /api/handover") {
-          send(res, 200, { pending: [...pendingHandovers.values()].filter(entry => mayReadAgent(entry.agentId)) });
+          send(res, 200, { pending: pendingHandovers.list().filter(entry => mayReadAgent(entry.agentId)) });
           return;
         }
         if (route === "POST /api/handover/back") {
           if (refused()) return;
           const body = await readJson(req);
           const agentId = String(body.agent ?? "");
-          const outcome = handBackPending(pendingHandovers, agentId, body.id, handover => orchestrator.bus.deliverSystem(
-            agentId,
-            `[The person handed the desktop back to you. Continue your task — start by taking a screenshot, because the screen changed while you were not there${typeof body.note === "string" && body.note.trim() !== "" ? `. They said: ${body.note.trim().slice(0, 300)}` : ""}.]`,
-            handover.conversation ?? MAIN_CONVERSATION, handover.work
-          ));
+          const outcome = handBack(pendingHandovers, { agentId, handoverId: body.id, by: deciderOf(caller), note: body.note }, (...args) => { orchestrator.bus.deliverSystem(...args); });
           if (outcome === "missing") {
             send(res, 404, apiError("desktop-not-handed-over"));
             return;

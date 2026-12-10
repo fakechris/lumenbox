@@ -11,7 +11,7 @@
  */
 
 import type { PausedChain } from "../agents/bus.ts";
-import { type Attention, type AttentionItem, attentionFor, fileItems } from "../host/attention.ts";
+import { type Attention, type AttentionItem, type SecretAsked, attentionFor, fileItems } from "../host/attention.ts";
 import type { ExceptionEntry } from "../host/exceptions.ts";
 import { HOST_DOWN } from "../host/routine-stall.ts";
 import { routineKeyIn } from "../host/routine-ledger.ts";
@@ -45,7 +45,7 @@ export interface DecisionWorld {
   /** The installation's own box, where a routine with no box runs. */
   defaultBoxId(): string;
   /** Secrets and settings agents asked for and nobody has answered (secret-requests.ts). */
-  secrets?(): readonly { id: string; agentId: string; agentName: string; description: string; kind?: "secret" | "value"; conversation?: string }[];
+  secrets?(): readonly SecretAsked[];
   /** Desktops agents handed to a person and nobody has taken back (INV-2880). */
   handovers?(): readonly { id: string; agentId: string; agentName: string; instruction: string; reason: string; conversation?: string }[];
   /** What the server lists for this viewer from its own ledgers (listed-items.ts): filed by attention.ts like every other item. */

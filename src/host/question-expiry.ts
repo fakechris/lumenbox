@@ -19,11 +19,22 @@
  * Pending questions outlive the process: a restart used to lose the question, its
  * default and its clock, which is the same silence the watch exists to end. The ledger
  * is the record, replayed on start.
+ *
+ * Every question ends once, through `settle` (INV-2849): the ledger gets its verdict and
+ * `endings` tells whoever listens how it ended — answered, expired, or withdrawn with the
+ * work or the agent it belonged to — by the question's id and conversation. The page and
+ * a chat's table of asked questions follow that, instead of each working it out.
  */
 
 import { mkdirSync, readFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { appendLine } from "./jsonl.ts";
+import { Notifier } from "./notifier.ts";
+import type { Withdrawal } from "./approval-ending.ts";
+import type { WaitEnding } from "./person-waits.ts";
+
+/** A question ended. The ending's words are a wait's (person-waits.ts): a second question in its place is its asker taking it back. */
+export interface QuestionEnded { question: WatchedQuestion; ending: WaitEnding }
 
 export interface WatchedQuestion {
   /** Short and unique: what the ledger, the card and a late answer all name. */
@@ -110,6 +121,8 @@ export class QuestionWatch {
   /** Questions the person answered, by id, until the next sweep settles them. */
   private readonly answered = new Set<string>();
   private counter = 0;
+  /** Every question's ending, told once each. A listener's failure reaches nobody else. */
+  readonly endings = new Notifier<QuestionEnded>(error => this.onLine?.(`a listener failed: ${error instanceof Error ? error.message : String(error)}`));
 
   /**
    * `path` is the ledger: every ask and every settlement, appended, replayed on start.
@@ -157,7 +170,7 @@ export class QuestionWatch {
     const superseded = this.pending.get(key);
     if (superseded !== undefined) {
       this.pending.delete(key);
-      this.append({ kind: "settled", id: superseded.id, at: new Date(now).toISOString(), verdict: "superseded" });
+      this.settle(superseded, { how: "withdrawn", why: "asker-withdrew", by: `agent:${input.agentId}`, reason: "asked again" }, now, { verdict: "superseded" });
     }
     const watched: WatchedQuestion = {
       id: this.nextId(now), ...(input.work ? {work:input.work} : {}),
@@ -196,11 +209,31 @@ export class QuestionWatch {
   list(now = Date.now()): WatchedQuestion[] {
     return [...this.pending.values()].filter(question => question.expiresAt > now && !this.answered.has(question.id)).map(question => ({ ...question }));
   }
+  /** Whether this question still waits for an answer: what a chat asks before taking a card's press as one. */
+  waits(id: string, now = Date.now()): boolean {
+    return [...this.pending.values()].some(question => question.id === id && question.expiresAt > now && !this.answered.has(id));
+  }
   cancelWork(workId: string): void {
-    for (const [key, question] of this.pending) if (question.work?.id === workId) {
-      this.append({ kind: "settled", id: question.id, at: new Date().toISOString(), verdict: "superseded", reason: "work cancelled" });
-      this.pending.delete(key); this.answered.delete(question.id);
+    this.withdraw(question => question.work?.id === workId, "work-cancelled", "work-control", "work cancelled");
+  }
+  /** The agent was removed: its questions are nobody's to answer (INV-2849). They used to be settled as answered. */
+  agentRemoved(agentId: string, by: string): void {
+    this.withdraw(question => question.agentId === agentId, "agent-removed", by);
+  }
+  private withdraw(owned: (question: WatchedQuestion) => boolean, why: Withdrawal, by: string, reason?: string): void {
+    for (const [key, question] of this.pending) {
+      if (!owned(question)) continue;
+      this.pending.delete(key);
+      const already = this.answered.delete(question.id);
+      // One the person had answered ended then; this only clears it.
+      if (!already) this.settle(question, { how: "withdrawn", why, by, ...(reason !== undefined ? { reason } : {}) }, Date.now(), { verdict: "withdrawn" });
     }
+  }
+
+  /** The one exit: the verdict goes on the ledger, and the ending is told. */
+  private settle(question: WatchedQuestion, ending: WaitEnding, now: number, line: Record<string, unknown>): void {
+    this.append({ kind: "settled", id: question.id, at: new Date(now).toISOString(), ...line, ...(ending.how === "withdrawn" ? { why: ending.why, ...(ending.reason !== undefined ? { reason: ending.reason } : {}) } : {}) });
+    this.endings.notify({ question: { ...question }, ending });
   }
 
   /**
@@ -215,8 +248,8 @@ export class QuestionWatch {
       if (this.answered.has(question.id)) continue;
       // Persist acceptance now: a restart before the periodic sweep must not apply the
       // fallback after the person's answer was already admitted.
-      this.append({ kind: "settled", id: question.id, at: new Date(now).toISOString(), verdict: "answered" });
       this.answered.add(question.id);
+      this.settle(question, { how: "answered", by: identity ?? UNSIGNED }, now, { verdict: "answered" });
       hit.push({ ...question });
     }
     return hit;
@@ -232,8 +265,8 @@ export class QuestionWatch {
     for (const question of this.pending.values()) {
       if (question.agentId !== agentId || question.conversation !== conversation || question.asker !== undefined || this.answered.has(question.id)) continue;
       if (question.expiresAt <= now || !spokeSince(said, question, resolve, operator)) continue;
-      this.append({ kind: "settled", id: question.id, at: new Date(now).toISOString(), verdict: "answered" });
       this.answered.add(question.id);
+      this.settle(question, { how: "answered", by: by ?? UNSIGNED }, now, { verdict: "answered" });
     }
   }
 
@@ -251,8 +284,9 @@ export class QuestionWatch {
       const replied = question.asker !== undefined ? this.answered.has(question.id) : this.answered.has(question.id) || answeredSince(question);
       if (replied) {
         this.pending.delete(key);
-        this.answered.delete(question.id);
-        this.append({ kind: "settled", id: question.id, at: new Date(now).toISOString(), verdict: "answered" });
+        // Told when the answer was taken (noteReply, noteSaid); here only when the transcript is what says so.
+        if (this.answered.delete(question.id)) this.append({ kind: "settled", id: question.id, at: new Date(now).toISOString(), verdict: "answered" });
+        else this.settle(question, { how: "answered", by: question.forPerson ?? UNSIGNED }, now, { verdict: "answered" });
         out.push({ question, verdict: "answered" });
         continue;
       }
@@ -260,7 +294,7 @@ export class QuestionWatch {
       this.pending.delete(key);
       const waited = describeWait(question.expiresAt - question.askedAt);
       const verdict = question.fallback !== undefined ? "default" : "skipped";
-      this.append({ kind: "settled", id: question.id, at: new Date(now).toISOString(), verdict, agentId: question.agentId, conversation: question.conversation, question: question.question, ...(question.fallback !== undefined ? { fallback: question.fallback } : {}) });
+      this.settle(question, { how: "expired", by: "host" }, now, { verdict, agentId: question.agentId, conversation: question.conversation, question: question.question, ...(question.fallback !== undefined ? { fallback: question.fallback } : {}) });
       if (question.fallback !== undefined) {
         out.push({
           question,

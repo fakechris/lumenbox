@@ -265,7 +265,8 @@ function feedSurface(id, title, messages, whole, conversation) {
 
 function cardsEvent(event) {
   var kind = event.type;
-  if (kind === "approval_pending" || kind === "approval_settled" || kind === "secret_requested" || kind === "handover_pending") loadCards(true);
+  // wait_settled: a secret request or a handover ended, whichever way (INV-2849).
+  if (kind === "approval_pending" || kind === "approval_settled" || kind === "secret_requested" || kind === "handover_pending" || kind === "wait_settled") loadCards(true);
   else if (kind === "credentials_needed") { cards.credentials[event.key] = event; if (next.view === "chat") render(); }
   else if (kind === "credentials_covered") {
     delete cards.credentials[event.key];

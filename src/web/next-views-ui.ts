@@ -666,7 +666,9 @@ function nextStart() {
     var event; try { event = JSON.parse(message.data); } catch (error) { return; }
     var kind = event && event.type;
     if (kind === "template_staged") invalidateAgentTemplate(event.agentId);
-    if (["box_status", "task_changed", "approval_pending", "approval_settled", "question", "prompt", "told", "turn_finished", "turn_failed", "reset"].includes(kind)) refreshSoon(); // prompt: a reply may answer what waited (INV-2398)
+    // prompt: a reply may answer what waited (INV-2398); wait_settled: a secret request, a handover or a question ended (INV-2849).
+    var changes = ["box_status", "task_changed", "approval_pending", "approval_settled", "wait_settled", "secret_requested", "question", "prompt", "told", "turn_finished", "turn_failed", "reset"];
+    if (changes.includes(kind)) refreshSoon();
     if (kind === "handover_pending" || kind === "credentials_needed" || kind === "credentials_covered") refreshSoon(); // a desktop handed over, work stopped for credentials: both are listed under "Needs you" now (INV-2880)
     if (kind === "error") refreshSoon(); // a host notice may be about something that waits on the person now: a routine that stopped running (INV-2646)
     if (kind === "tool_end" && event.tool === "SetTodos") refreshSoon(); // a member moved through its list: its row's line is what it marked doing

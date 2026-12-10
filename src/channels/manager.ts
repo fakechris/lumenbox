@@ -32,6 +32,8 @@ import { describePurpose, type OutboundPurpose } from "../host/outbound.ts";
 import type { OutboxSender } from "./outbox-sender.ts"; import { recording, type SentLedger } from "./sent-ledger.ts";
 import { CONNECTED, listed, type ChannelStatus, type SocketLine, type StatusLine } from "./status-line.ts";
 import type { Locale } from "../i18n/locale.ts";
+import { type AskedInChat, AskedQuestions } from "./asked-questions.ts";
+import { PersonWaits } from "../host/person-waits.ts";
 import { PushedApprovals } from "./pushed-approvals.ts";
 import { claimsReference, contextMode, isContextCommand, isGoalCommand, isPlainRetry, isRecoveryCommand, isRetryCommand, parseAcceptance, parseAddress, parseApprovalReply, parseBind, parseBoardRequest, parseContinuation, parseDesktopRequest, parseDigestRequest, parseHelpRequest, parseMeetingJoinRequest, parseRecoveryCommand, parseRosterRequest, parseSchedulesRequest, parseScopeRequest, parseScreenRequest, parseStopRequest, parseUpgradeApproval, renderHelp, chatCommand } from "./commands.ts";
 export { parseAcceptance, parseAddress, parseApprovalReply, parseBind, parseBoardRequest, parseDesktopRequest, parseDigestRequest, parseMeetingJoinRequest, parseRosterRequest, parseSchedulesRequest, parseScopeRequest, parseScreenRequest, parseStopRequest, parseUpgradeApproval, type ApprovalReply, type DigestRequest, type ScopeRequest } from "./commands.ts";
@@ -448,6 +450,8 @@ export interface ChannelManagerDeps {
   answerApproval?: (approvalId: string, reply: ApprovalReply, identity: string) => string | undefined;
   /** Whether an approval still waits: the gate is the record (INV-2828). */
   approvalWaiting?: (approvalId: string) => boolean;
+  /** The questions asked in chats, kept across a restart, and whether the host still has one waiting (asked-questions.ts). */
+  chatQuestions?: PersonWaits<AskedInChat>; questionWaiting?: (questionId: string) => boolean;
   /**
    * Stops the named agent's running turn at its next round boundary. Returns false when
    * there is nobody to stop. The web stop button's semantics, reachable by saying "停".
@@ -918,11 +922,8 @@ export class ChannelManager {
     if (asker === undefined) return undefined;
     const questionId = input.questionId ?? randomUUID();
     const conversationKey = asker.chatKey ?? asker.identity;
-    for (const [id, pending] of this.awaitingAnswer) {
-      if (pending.expiresAt <= Date.now() || (pending.agentId === input.agentId && pending.conversationKey === conversationKey)) this.awaitingAnswer.delete(id);
-    }
-    this.awaitingAnswer.set(questionId, {
-      agentId: input.agentId, agentName: input.agentName, identity: asker.identity,
+    this.awaitingAnswer.asked({
+      questionId, agentId: input.agentId, agentName: input.agentName, identity: asker.identity,
       adapterName: asker.adapter.name, conversationKey, question: input.question,
       expiresAt: input.expiresAt ?? Date.now() + QUESTION_STALE_MS,
     });
@@ -1397,7 +1398,7 @@ ${input.options.map(option => `· ${option}`).join("\n")}`
       if (message.files?.length) return "请单独发送 /new；附件未作为新任务消费。";
       const key = message.threadKey ?? message.chatKey ?? message.identity;
       const busy = this.runningWork.get(key) ?? [];
-      const question = [...this.awaitingAnswer.values()].some(item => item.conversationKey === key && item.expiresAt > Date.now());
+      const question = this.awaitingAnswer.waitingIn(key);
       const blocked = pending?.ended === false || busy.length > 0 || question || this.pendingDrops.has(key) || [...this.inflightContexts.values()].includes(key);
       return this.deps.newContext?.({
         agentName: control.agentName ?? to.fallback?.id,
@@ -1414,7 +1415,7 @@ ${input.options.map(option => `· ${option}`).join("\n")}`
       if (this.deps.goal === undefined) return "此入口尚未接入目标模式；本次没有创建目标。";
       const key = message.threadKey ?? message.chatKey ?? message.identity;
       const busy = this.runningWork.get(key) ?? [];
-      const question = [...this.awaitingAnswer.values()].some(item => item.conversationKey === key && item.expiresAt > Date.now());
+      const question = this.awaitingAnswer.waitingIn(key);
       const blocked = pending?.ended === false || busy.length > 0 || question || this.pendingDrops.has(key) || [...this.inflightContexts.values()].includes(key);
       const result = this.deps.goal.command({
         agentName: control.agentName ?? to.fallback?.id,
@@ -1451,7 +1452,7 @@ ${input.options.map(option => `· ${option}`).join("\n")}`
       if (mandate?.status === "withdrawn" || mandate?.status === "stale") return reauthorisationNeeded(taskId, mandate);
       const key = message.threadKey ?? message.chatKey ?? message.identity;
       const busy = this.runningWork.get(key) ?? [];
-      const question = [...this.awaitingAnswer.values()].some(item => item.conversationKey === key && item.expiresAt > Date.now());
+      const question = this.awaitingAnswer.waitingIn(key);
       const blocked = pending?.ended === false || busy.length > 0 || question || this.pendingDrops.has(key) || [...this.inflightContexts.values()].includes(key);
       const operationId = message.messageId === undefined ? "" : JSON.stringify([adapter.name, key, message.identity, message.messageId, "recover", taskId]);
       const prepared = this.deps.recover.prepare({
@@ -1484,7 +1485,7 @@ ${input.options.map(option => `· ${option}`).join("\n")}`
       if (this.deps.retry === undefined) return "此入口尚未接入安全重答；本次没有修改上下文。";
       const key = message.threadKey ?? message.chatKey ?? message.identity;
       const busy = this.runningWork.get(key) ?? [];
-      const question = [...this.awaitingAnswer.values()].some(item => item.conversationKey === key && item.expiresAt > Date.now());
+      const question = this.awaitingAnswer.waitingIn(key);
       const blocked = pending?.ended === false || busy.length > 0 || question || this.pendingDrops.has(key) || [...this.inflightContexts.values()].includes(key);
       const operationId = message.messageId === undefined ? "" : JSON.stringify([adapter.name, key, message.identity, message.messageId, "retry"]);
       const prepared = this.deps.retry.prepare({
@@ -1618,14 +1619,14 @@ ${input.options.map(option => `· ${option}`).join("\n")}`
     let answering: { agentName: string; question: string; text: string; id: string } | undefined;
     let addition: { agentName: string | undefined; text: string } | undefined;
     if (questionId !== undefined) {
-      const question = this.awaitingAnswer.get(questionId);
-      if (question === undefined || question.expiresAt <= Date.now() ||
+      const question = this.awaitingAnswer.live(questionId);
+      if (question === undefined ||
           question.identity !== message.identity || question.adapterName !== adapter.name ||
           (question.conversationKey !== conversationKey && !(message.privateChat === true && question.conversationKey === personChatKey(message.identity))) ||
           (agentName !== undefined && agentName !== question.agentName && agentName !== question.agentId)) {
         return "这个问题已失效，或不属于你、当前会话和指定的 agent。请重新发起请求。";
       }
-      this.awaitingAnswer.delete(questionId);
+      this.awaitingAnswer.answered(questionId, message.identity);
       this.agentNames.set(question.agentId, question.agentName);
       answering = { agentName: question.agentId, question: question.question, text: reference?.kind === "answer" ? reference.text : text, id: questionId };
     } else if (reference?.kind === "continue") {
@@ -1775,7 +1776,7 @@ ${input.options.map(option => `· ${option}`).join("\n")}`
   private readonly lastTask = new Map<string, string>();
 
   /** Explicit question bindings. Ordinary messages neither consume nor answer them. */
-  private readonly awaitingAnswer = new Map<string, { agentId: string; agentName: string; identity: string; adapterName: string; conversationKey: string; question: string; expiresAt: number }>();
+  private readonly awaitingAnswer = new AskedQuestions(() => this.deps.chatQuestions ?? new PersonWaits<AskedInChat>(null), id => this.deps.questionWaiting?.(id) !== false);
 
   /** How long a wordless drop waits for its instruction. */
   private static readonly DROP_WINDOW_MS = 10 * 60 * 1000;

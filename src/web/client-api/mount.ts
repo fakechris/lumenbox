@@ -250,7 +250,7 @@ export function mountClientApi(server: {
     const found = await decisionsFor(decisions.world, viewer);
     return {
       items: [...found.mine, ...found.unread], approvals: decisions.world.approvals(), drafts: decisions.world.drafts(), tasks: decisions.world.tasks(),
-      secrets: [...decisions.secrets.pending.values()].filter(request => reach.agent(request.agentId)), paused: decisions.world.paused(),
+      secrets: decisions.secrets.pending.list().filter(request => reach.agent(request.agentId)), paused: decisions.world.paused(),
     };
   };
   // What became of what waited: the gate's record of consents, read by the conversation's lines too, and the board (receipts.ts).
@@ -265,7 +265,7 @@ export function mountClientApi(server: {
   const noteInbox = (): Promise<void> => (noting ??= (async () => {
     const everyone = { principalId: "", identities: [], all: true, sees: { agent: () => true, box: () => true, task: () => true } };
     const all = await decisionsFor(decisions.world, everyone);
-    const found = { items: [...all.mine, ...all.unread], approvals: decisions.world.approvals(), drafts: decisions.world.drafts(), tasks: decisions.world.tasks(), secrets: [...decisions.secrets.pending.values()] };
+    const found = { items: [...all.mine, ...all.unread], approvals: decisions.world.approvals(), drafts: decisions.world.drafts(), tasks: decisions.world.tasks(), secrets: decisions.secrets.pending.list() };
     for (const line of inboxChanges(changes.lastOf("inbox"), inboxRouting(found))) changes.append(line);
     // And what was answered: a record per receipt not yet told of, oldest first (receipts.ts). One the ledger has let go of is not told again.
     const answered = answeredOf(decisions.world.tasks(), receipts.consents(), id => registry.has(id));
@@ -280,7 +280,7 @@ export function mountClientApi(server: {
     answerDraft: (id, answer, by, decider) => answerDraft(decisions.drafts, id, answer, by, decider),
     say: (person, agentId, conversation, text, questionId) => decisions.say(person.id, agentId, conversation, text, questionId),
     saveSecret: (id, value, by, forAgent) => answerSecret(decisions.secrets, id, value, by, forAgent),
-    dismissSecret: (id, by) => dismissSecret(decisions.secrets, id, by),
+    dismissSecret: (id, by, forAgent) => dismissSecret(decisions.secrets, id, by, { agentId: forAgent }),
     work: (person, taskId, decision, until, note) => decisions.work(person.id, taskId, decision, until, note),
     stepUpKeyOf: id => devices.stepUpKeyOf(id),
     noteInbox,
