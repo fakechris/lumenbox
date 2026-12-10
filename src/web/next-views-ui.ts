@@ -246,12 +246,12 @@ function unsentReplyActs(item, node, acts, under) {
   if (!canOperateInstallation()) { under.appendChild(el("div", "why", t("ui.next.reply.adminOnly"))); return; }
   var read = function () { return getJson(path + "?id=" + encodeURIComponent(reply.id)).then(function (got) { return got.reply; }); };
   var act = function (action, done) {
-    return function () { read().then(function (row) { return postJson(path, { id: reply.id, token: row.token, action: action }); }).then(function () { settle(node, t(done)); }, failed); };
+    return function () { read().then(function (row) { return postJson(path, { id: reply.id, token: row.token, action: action }); }).then(function () { settle(node, done); }, failed); };
   };
   var show = el("button", "act", t("ui.next.reply.show")), send = el("button", "act-primary", t("ui.next.reply.send")), discard = el("button", "act", t("ui.next.reply.discard"));
   show.addEventListener("click", function () { read().then(function (row) { show.disabled = true; under.appendChild(el("div", "said", row.content)); }, failed); });
-  send.addEventListener("click", act("send", "ui.next.reply.sent"));
-  discard.addEventListener("click", act("discard", "ui.next.reply.discarded"));
+  send.addEventListener("click", act("send", t("ui.next.reply.sent")));
+  discard.addEventListener("click", act("discard", t("ui.next.reply.discarded")));
   acts.appendChild(show); acts.appendChild(send); acts.appendChild(discard);
 }
 
