@@ -93,6 +93,8 @@ export interface JobWatchDeps {
   observed?: (job:WatchedJob,end:JobEnd) => void;
   isCancelled?: (workId: string) => boolean;
   started?: (job: WatchedJob) => void; released?: (job: WatchedJob) => void;
+  /** The box stopped answering about the job, or no box is connected (`false`); it answers again (`true`). What a person reads of the work follows it (INV-2851). */
+  reach?: (job: WatchedJob, reachable: boolean) => void;
   /** The box the job runs on; undefined when none is connected, which ends the watch. */
   box: (agentId?: string) => JobWatchBox | undefined;
   /** Tells the agent, in its conversation, as a host message. */
@@ -219,7 +221,7 @@ export class JobWatch {
       // It used to be told only for a watch taken up after a restart; any other watch ended here in silence, its wake owed until the next start.
       if (job.work && this.deps.isCancelled?.(job.work.id)) { this.paid(watched, "gone"); return; }
       if (recovered || this.owes(watched)) await this.deps.wake(job.agentId, job.conversation, lostJobNote(watched, detail, recovered), job.work).then(() => this.paid(watched, "told"), () => undefined);
-    }).finally(() => { this.open.delete(job.jobId); this.release(watched); });
+    }).finally(() => { this.open.delete(job.jobId); this.reached(watched); this.release(watched); });
   }
 
   private release(job: WatchedJob): void {
@@ -328,7 +330,12 @@ export class JobWatch {
   }
   /** Ends a job nobody waits on: a command a person stopped before it became one (INV-2421). On the box itself, as the cap's kill is: its work is already settled. */
   async kill(jobId: string, agentId?: string): Promise<void> { await this.deps.box(agentId ?? this.open.get(jobId)?.agentId)?.killJob(jobId); }
-  workJobs(workId: string): WatchedJob[] { return [...this.open.values()].filter(job => job.work?.id === workId); }
+  /** The jobs of a work that are running as far as anybody can tell: one whose box cannot be asked is not counted as running (INV-2851). */
+  workJobs(workId: string): WatchedJob[] { return this.watchedJobs(workId).filter(job => !this.out.has(job)); }
+  /** Every job of a work still watched, reachable or not: what a stop must stop. */
+  watchedJobs(workId: string): WatchedJob[] { return [...this.open.values()].filter(job => job.work?.id === workId); }
+  /** The jobs whose box cannot be asked about them now. */
+  unreachableJobs(): WatchedJob[] { return [...this.open.values()].filter(job => this.out.has(job)); }
   async stopWorkJob(jobId: string, workId: string): Promise<StopResource> {
     const job = this.open.get(jobId), resource: StopResource = {kind:"job",id:jobId,state:"unconfirmed"};
     if (!job || job.work?.id !== workId) return {...resource, detail:"Job is no longer watched; its external state needs verification"};
@@ -425,10 +432,17 @@ export class JobWatch {
 
   private readonly unreachableSince = new WeakMap<WatchedJob, number>();
   private readonly boxless = new WeakSet<WatchedJob>();
+  private readonly out = new WeakSet<WatchedJob>();
+  /** The box answers about the job again, or the watch is over: it is no longer out of reach. */
+  private reached(job: WatchedJob): void {
+    if (!this.out.delete(job)) return;
+    try { this.deps.reach?.(job, true); } catch (error) { this.deps.log(`job watch ${job.jobId}: ${error instanceof Error ? error.message : String(error)}`); }
+  }
 
   /** The box could not be asked about the job. True after a pause when it should be asked again; false once it has been out of reach too long. */
   private async unreachable(job: WatchedJob, detail: string, limit: number = this.deps.lostAfterMs ?? JOB_LOST_AFTER_MS): Promise<boolean> {
     const now = (this.deps.now ?? Date.now)(), since = this.unreachableSince.get(job) ?? now;
+    if (!this.out.has(job)) { this.out.add(job); try { this.deps.reach?.(job, false); } catch (error) { this.deps.log(`job watch ${job.jobId}: ${error instanceof Error ? error.message : String(error)}`); } }
     // Said at the first failure, not when it is given up: whoever must not rely on this job's exit (a fork's cleanup) reads it now.
     if (!this.unreachableSince.has(job) && !this.boxless.has(job)) this.noteUnconfirmedStop(job.agentId, job.conversation, `job ${job.jobId} watch could not verify exit: ${detail}`);
     this.unreachableSince.set(job, since);
@@ -487,6 +501,7 @@ export class JobWatch {
         this.controllers.delete(job);
       }
       this.unreachableSince.delete(job);
+      this.reached(job);
       if (this.stopped || this.settled.has(job)) return;
       if (waited.running) continue;
       if (waited.interrupted === true || waited.reason !== "exited") {

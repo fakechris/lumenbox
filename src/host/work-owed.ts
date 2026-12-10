@@ -57,7 +57,7 @@ export interface WaitingWorld extends OwedWorld {
   };
   /** Whether a turn holds the owner's conversation now. */
   active(agentId: string, conversation: string): boolean;
-  tasks?: { get(id: string): Task | undefined; turnFinished(id: string, now?: Date): unknown };
+  tasks?: { get(id: string): Task | undefined; update(id: string, changes: { note: string }, by: string, run?: string, now?: Date): unknown; turnFinished(id: string, now?: Date): unknown };
   /** Lets what the conversation held behind this work start. */
   wake(agentId: string): void;
   log(line: string): void;
@@ -77,14 +77,16 @@ function stranded(world: WaitingWorld, work: CurrentWork | undefined): Reconside
 
 /**
  * Looks again at a work that waits for related work. Owed nothing, with no turn running, it ends as a turn with
- * nothing pending ends it: answered, its card closed by the board's own rule for a turn that ended, and what the
- * conversation held behind it let through.
+ * nothing pending ends it: answered, its card told why and closed by the board's own rule for a turn that ended, and
+ * what the conversation held behind it let through.
  */
 export function reconsider(world: WaitingWorld, workId: string, now: Date = new Date()): Reconsidered {
   const work = world.attention.byId(workId), state = stranded(world, work);
   if (state !== "ended" || work === undefined) return state;
   world.attention.settle(work, "answered", NOTHING_OWED);
+  // The card says why, where a person reads what became of the request: on its history and so in the feed.
   const card = work.taskId === undefined ? undefined : world.tasks?.get(work.taskId);
+  if (card !== undefined && card.status !== "done" && card.status !== "dropped") world.tasks!.update(card.id, { note: `ended: ${NOTHING_OWED}` }, "host", undefined, now);
   if (closesWithTurn(card)) world.tasks!.turnFinished(card!.id, now);
   world.log(`work ${work.id} of ${work.owner} in ${work.conversation} waited for related work and is owed nothing: ended`);
   world.wake(work.owner);
