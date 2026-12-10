@@ -59,6 +59,8 @@ export interface RunRecord {
    * run of its own: retry n never started, and this closes the run that was waiting for it as failed (routine-runs-live.ts, INV-2843).
    */
   retry?: number;
+  /** Beside `retry`: the id of the run that failed and is being tried again, or closed (INV-2850). Absent when that run's lines carry no id. */
+  retryOf?: string;
   /** On a failed `finished`: retry n is coming, so this failure is not counted in the streak yet — not until that retry ends or is closed. */
   retrying?: number;
   /** Tokens billed to that agent between start and finish, on `finished`. */
@@ -142,6 +144,8 @@ export const NOT_STARTED = "turn_not_started";
 export const tookNothing = (code: string | undefined): code is string => code === NOT_STARTED || code === SUPERSEDED;
 /** A run the host's restart cut (INV-2850): ended as failed and said to a person, but not the routine failing, so it never counts toward a pause. */
 export const INTERRUPTED = "interrupted";
+/** What is said of such a run, on its own record and on the record of the event that set it off. */
+export const CUT_BY_RESTART = "the host restarted while it was running; it was not resumed and its window is not run again";
 
 /**
  * Folds one routine's ledger lines into runs, newest first. A `started` with no `finished` after

@@ -53,7 +53,7 @@ import { SUPERSEDED, type Urgency } from "./event-urgency.ts";
 import { readHandoff } from "./fork-handoff.ts";
 import { appendLine, type LedgerKind } from "./jsonl.ts";
 import { forkTag, isForkChild } from "./pending-work.ts";
-import { tookNothing } from "./routine-runs.ts";
+import { CUT_BY_RESTART, INTERRUPTED, tookNothing } from "./routine-runs.ts";
 import { isRoutineConversation } from "./routine-session.ts";
 import { wayOut } from "./routine-stall.ts";
 
@@ -274,7 +274,8 @@ export class EventIntake {
    */
   async recover(): Promise<void> {
     for (const event of [...this.events.values()].filter(row => row.open)) {
-      if (event.source !== "channel") { this.step(event.id, "failed", { detail: "the host restarted before it was over" }); continue; }
+      // Its run was cut by the restart: the same ending the run has on its own record (INV-2850). The scheduler says it, once, as that run's failure.
+      if (event.source !== "channel") { this.step(event.id, "failed", { detail: CUT_BY_RESTART, cause: INTERRUPTED }); continue; }
       if (event.steps.every(step => step.how !== "accepted")) {
         this.judge(event);
         if (Object.values(event.forks).every(state => state === "settled")) { this.step(event.id, "answered", { detail: "its turn ended with a restart" }); continue; }
