@@ -18,6 +18,7 @@
 
 import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { appendLine, type LedgerKind } from "../../host/jsonl.ts";
+import { Notifier } from "../../host/notifier.ts";
 
 export const LEDGER_KIND: LedgerKind = "feed";
 export const CHANGES_LEDGER = "changes.jsonl";
@@ -59,7 +60,7 @@ export type ChangeInput = Omit<ChangeLine, "seq" | "at">;
 export class ChangeLedger {
   private lines: ChangeLine[] = [];
   private head = 0;
-  private readonly listeners: ((line: ChangeLine) => void)[] = [];
+  private appended = this.listeners();
   private readonly closers: (() => void)[] = [];
 
   /** `path` undefined: memory only. */
@@ -92,9 +93,7 @@ export class ChangeLedger {
       try { appendLine(this.path, JSON.stringify(line)); } catch (error) { this.warn(`changes: could not record ${line.type} ${line.id}: ${error instanceof Error ? error.message : String(error)}`); }
     }
     if (this.lines.length > RETAIN_LINES * 1.25) this.compact();
-    for (const listener of this.listeners) {
-      try { listener(line); } catch (error) { this.warn(`changes: a listener failed: ${error instanceof Error ? error.message : String(error)}`); }
-    }
+    this.appended.notify(line);
     return line;
   }
 
@@ -113,8 +112,11 @@ export class ChangeLedger {
   }
 
   onAppend(listener: (line: ChangeLine) => void): () => void {
-    this.listeners.push(listener);
-    return () => { const at = this.listeners.indexOf(listener); if (at >= 0) this.listeners.splice(at, 1); };
+    return this.appended.on(listener);
+  }
+
+  private listeners(): Notifier<ChangeLine> {
+    return new Notifier<ChangeLine>(error => this.warn(`changes: a listener failed: ${error instanceof Error ? error.message : String(error)}`));
   }
 
   /** Told once when the server stops, so a stream reading the ledger ends with it. */
@@ -125,7 +127,7 @@ export class ChangeLedger {
 
   close(): void {
     for (const closer of this.closers.splice(0)) { try { closer(); } catch { /* a stream already gone */ } }
-    this.listeners.length = 0;
+    this.appended = this.listeners();
   }
 
   /** Lets the old fall off the back: older than the window, or past the line limit; the newest line always stays, so the sequence survives. */

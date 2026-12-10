@@ -33,6 +33,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "
 import type { GoalMarker } from "./goal-mode.ts";
 import type { AgentVersion } from "./agent-version.ts";
 import { appendLine, archiveSettled, archivePaths, type LedgerKind } from "./jsonl.ts";
+import { Notifier } from "./notifier.ts";
 import { redactDeep } from "./secret-redaction.ts";
 import { dirname, join } from "node:path";
 import { agentboxHome, envNumber } from "../config.ts";
@@ -248,7 +249,8 @@ export class TurnLedger {
   private readonly path: string | undefined;
   private lines = 0;
   private readonly executionArchives: ExecutionArchives;
-  private readonly executionListeners = new Set<(record: ExecutionStepRecord | ExecutionSelectionRecord | ExecutionMaintenanceRecord, revision: string) => void>();
+  private readonly executionTold = new Notifier<[ExecutionStepRecord | ExecutionSelectionRecord | ExecutionMaintenanceRecord, string]>(
+    error => this.onWarn(`turns: an execution listener failed (${error instanceof Error ? error.message : String(error)})`));
   private readonly pendingExecution = new Map<string, Map<string, ExecutionStepRecord | ExecutionSelectionRecord | ExecutionMaintenanceRecord>>();
 
   /**
@@ -338,7 +340,7 @@ export class TurnLedger {
 
   observeMaintenance(record: ExecutionMaintenanceRecord): void { this.append(record); this.executionChanged(record); }
   onExecution(listener: (record: ExecutionStepRecord | ExecutionSelectionRecord | ExecutionMaintenanceRecord, revision: string) => void): () => void {
-    this.executionListeners.add(listener); return () => this.executionListeners.delete(listener);
+    return this.executionTold.on(([record, revision]) => listener(record, revision));
   }
   private executionChanged(record: ExecutionStepRecord | ExecutionSelectionRecord | ExecutionMaintenanceRecord): void {
     if (record.taskBinding) {
@@ -346,7 +348,7 @@ export class TurnLedger {
       tasks.set(record.taskBinding.taskId, record); this.pendingExecution.set(record.id, tasks);
     }
     const revision = randomUUID(); // change identity, distinct from the persisted source record id
-    for (const listener of this.executionListeners) { try { listener(record, revision); } catch { /* notification never redoes an effect */ } }
+    this.executionTold.notify([record, revision]); // a listener that fails is warned about: notification never redoes an effect
   }
 
   /** Re-publish invalidation after transcript results land, including recovery appends. No second result record. */

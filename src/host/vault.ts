@@ -27,6 +27,7 @@
 import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { agentboxHome } from "../config.ts";
+import { Notifier } from "./notifier.ts";
 
 /**
  * Who may use a secret.
@@ -188,11 +189,12 @@ export class Vault {
   /** The file was there and could not be read on the last load (INV-2808, INV-2810): migrations must not act on this start. */
   unreadable = false;
   private retired: RetiredValue[] = [];
-  private readonly listeners: (() => void)[] = [];
+  /** A listener's failure is its own: it is logged, and the write has happened and stays happened. */
+  private readonly changed = new Notifier<void>(error => console.error(`[vault] a change listener failed: ${error instanceof Error ? error.message : String(error)}`));
 
   /** Called after every write (INV-1666): a credential that lands may let waiting work start. */
   onChange(listener: () => void): void {
-    this.listeners.push(listener);
+    this.changed.on(listener);
   }
 
   constructor(
@@ -461,13 +463,7 @@ export class Vault {
     });
     renameSync(temp, this.path);
     chmodSync(this.path, 0o600);
-    for (const listener of this.listeners) {
-      try {
-        listener();
-      } catch {
-        // A listener's failure is its own; the write has happened and stays happened.
-      }
-    }
+    this.changed.notify();
   }
 
   private audit(entry: Record<string, unknown>): void {

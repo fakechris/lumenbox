@@ -1,7 +1,6 @@
 /** A check spends authority granted for one user goal, never authority inferred from a card move. */
 import { createHash, randomUUID } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
-import { appendLineDurably, type LedgerKind } from "./jsonl.ts";
+import { appendLineDurably, readRecords, type LedgerKind } from "./jsonl.ts";
 import { evidenceDigest } from "./review-dispatch.ts";
 import type { Task } from "./tasks.ts";
 import type { ProviderProfile } from "./provider.ts";
@@ -128,11 +127,11 @@ export class ResultChecks {
     private readonly path?: string,
     private readonly now = () => Date.now(),
     private readonly rates: () => Rates = configuredRates,
+    onWarn: (message: string) => void = message => console.error(message),
   ) {
-    if (path && existsSync(path))
-      for (const line of readFileSync(path, "utf8").split("\n")) {
-        if (!line.trim()) continue;
-        const row = JSON.parse(line) as { schema: string; account: CheckAccount };
+    // A line that does not parse is skipped with a warning, as in every other ledger; a line that parses and is not a valid account still refuses (INV-2848).
+    if (path)
+      for (const row of readRecords<{ schema: string; account: CheckAccount }>(path, (line, detail) => onWarn(`result-checks: line ${line} of ${path} is unreadable and was skipped (${detail})`))) {
         if (row.schema !== "result-check/v1" || !row.account?.key || !Array.isArray(row.account.plans))
           throw new Error("Invalid result-check authority; restore its ledger before running checks.");
         parseCheckPolicy(row.account.policy);

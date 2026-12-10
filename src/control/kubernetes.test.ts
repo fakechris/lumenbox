@@ -784,3 +784,31 @@ test("an account holder rotates the tenant box's tokens: the store, the Secret a
     cleanup();
   }
 });
+
+// INV-2848: a restart ran outside the per-tenant queue, with the tokens of the handle its caller held. Beside a
+// rotation it wrote the old tokens back into the Secret and re-created the pod from them, while the rotation went on
+// to give the store the new ones: the store and the pod disagreed until somebody restarted again.
+test("a restart asked for beside a token rotation waits for it and starts the pod from the tokens the store holds", async () => {
+  const { store, allocator, fake, cleanup } = fixture();
+  const decode = (value: string | undefined) => Buffer.from(value ?? "", "base64").toString("utf8");
+  try {
+    const acme = store.upsertTenant({ name: "acme" });
+    const handle = await allocator.allocate(acme.id, { image: "agentbox/box:test" });
+    const startedWith: string[] = [];
+    const applyPod = fake.api.applyPod.bind(fake.api);
+    fake.api.applyPod = async pod => {
+      startedWith.push(decode(fake.secrets.get(`${handle.externalId}-tokens`)!.data.BOXD_TOKEN));
+      await applyPod(pod);
+    };
+    // The restart is asked for a moment into the rotation, by somebody still holding the handle from before it.
+    await Promise.all([allocator.rotateTokens(handle, 60), new Promise(resolve => setTimeout(resolve, 2)).then(() => allocator.restart(handle))]);
+    const held = store.readToken(handle.id, "box")!;
+    assert.notEqual(held, handle.tokens.box, "the rotation went through");
+    assert.equal(startedWith.length, 2, "the pod was started once by each");
+    assert.equal(startedWith.at(-1), held, "the pod that is running was started with the token the store holds");
+    assert.equal(decode(fake.secrets.get(`${handle.externalId}-tokens`)!.data.BOXD_TOKEN), held);
+    assert.equal(store.getBox(handle.id)!.state, "ready");
+  } finally {
+    cleanup();
+  }
+});

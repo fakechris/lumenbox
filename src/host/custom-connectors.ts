@@ -7,7 +7,8 @@
  * store them in the Vault and pass only Vault secret IDs here.
  */
 
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync } from "node:fs";
+import { readJsonObject, setAside, writeSnapshot } from "../snapshot-file.ts";
 import { dirname, join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { guardedFetch, OutboundRefused, type OutboundDeps } from "../egress/outbound.ts";
@@ -467,25 +468,26 @@ export class CustomConnectorStore {
     this.data = this.load();
   }
 
+  /** A file that is there and cannot be read starts the store empty, and is kept aside by the first save instead of being written over (INV-2848). */
+  private unreadable = false;
+
   private load(): CustomConnectorsFile {
-    if (!existsSync(this.filePath)) {
-      return { version: 1, policy: { allowMemberCustomMcp: true }, items: [] };
-    }
-    try {
-      const parsed = JSON.parse(readFileSync(this.filePath, "utf8")) as Partial<CustomConnectorsFile>;
-      return {
-        version: 1,
-        policy: { allowMemberCustomMcp: parsed.policy?.allowMemberCustomMcp !== false },
-        items: Array.isArray(parsed.items) ? parsed.items : [],
-      };
-    } catch {
-      return { version: 1, policy: { allowMemberCustomMcp: true }, items: [] };
-    }
+    const stored = readJsonObject(this.filePath);
+    this.unreadable = stored === "unreadable";
+    if (typeof stored === "string") return { version: 1, policy: { allowMemberCustomMcp: true }, items: [] };
+    const parsed = stored as Partial<CustomConnectorsFile>;
+    return {
+      version: 1,
+      policy: { allowMemberCustomMcp: parsed.policy?.allowMemberCustomMcp !== false },
+      items: Array.isArray(parsed.items) ? parsed.items : [],
+    };
   }
 
   private save(): void {
     mkdirSync(dirname(this.filePath), { recursive: true });
-    writeFileSync(this.filePath, `${JSON.stringify(this.data, null, 2)}\n`, { encoding: "utf8", mode: 0o600 });
+    if (this.unreadable) setAside(this.filePath, message => console.error(`connectors: ${message}`));
+    this.unreadable = false;
+    writeSnapshot(this.filePath, `${JSON.stringify(this.data, null, 2)}\n`, 0o600);
   }
 
   policy(): { allowMemberCustomMcp: boolean } {

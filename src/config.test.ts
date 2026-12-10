@@ -8,7 +8,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { writeFileSync, existsSync, readFileSync } from "node:fs";
+import { writeFileSync, existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { statSync } from "node:fs";
 import {
@@ -69,6 +69,26 @@ test("broken JSON falls back to the defaults and says so", () => {
   assert.deepEqual(loadConfig(line => warnings.push(line)), DEFAULT_CONFIG);
   assert.equal(warnings.length, 1);
   assert.match(warnings[0]!, /not valid JSON/);
+});
+
+// INV-2848: a save used to start from the defaults and write over a file it could not parse, so a config.json cut
+// short by a crash lost its provider keys for good at the first setting changed afterwards.
+test("a save never writes over a config it could not read: the unreadable file is kept beside the new one, and said", t => {
+  const damaged = '{"provider": "minimax", "env": {"MINIMAX_API_KEY": "sk-still-here"';
+  withHome(damaged);
+  const said: string[] = [];
+  t.mock.method(console, "error", (line: unknown) => { said.push(String(line)); });
+  saveConfig({ model: "m-new" });
+  const home = process.env.AGENTBOX_HOME!;
+  const kept = readdirSync(home).filter(name => name.startsWith("config.json.unreadable-"));
+  assert.equal(kept.length, 1, readdirSync(home).join(", "));
+  assert.equal(readFileSync(join(home, kept[0]!), "utf8"), damaged, "byte for byte what was there");
+  assert.equal(loadConfig().model, "m-new", "the save itself went through, from the defaults");
+  assert.equal(said.length, 1);
+  assert.match(said[0]!, /^config: .*config\.json could not be read and was not overwritten: it is kept as .*config\.json\.unreadable-/);
+  saveConfig({ model: "m-newer" });
+  assert.equal(readdirSync(home).filter(name => name.startsWith("config.json.unreadable-")).length, 1, "a readable file is saved over as before");
+  assert.deepEqual(readdirSync(home).filter(name => name.endsWith(".tmp")), [], "no half file is left beside it");
 });
 
 test("a value of the wrong type falls back and says so", () => {

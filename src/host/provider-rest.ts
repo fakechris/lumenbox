@@ -23,6 +23,7 @@ import type Anthropic from "@anthropic-ai/sdk";
 import { quotaHoldError, quotaStatusLine } from "./quota-window.ts";
 import { classifyFailure } from "./transient.ts";
 import { vendorCodeOf } from "./disposition.ts";
+import { Notifier } from "./notifier.ts";
 
 export { quotaStatusLine };
 
@@ -138,7 +139,8 @@ interface Entry {
 
 export class ProviderRests {
   private readonly entries = new Map<string, Entry>();
-  private readonly listeners = new Set<(event: RestEvent) => void>();
+  /** A listener's failure is its own: it is logged and the others still hear the event. */
+  private readonly events = new Notifier<RestEvent>(error => console.error(`[provider] a rest listener failed: ${error instanceof Error ? error.message : String(error)}`));
   private readonly now: () => number;
   private readonly steps: readonly number[];
 
@@ -148,8 +150,7 @@ export class ProviderRests {
   }
 
   on(listener: (event: RestEvent) => void): () => void {
-    this.listeners.add(listener);
-    return () => this.listeners.delete(listener);
+    return this.events.on(listener);
   }
 
   list(): RestState[] {
@@ -209,9 +210,7 @@ export class ProviderRests {
   }
 
   private emit(event: RestEvent): void {
-    for (const listener of this.listeners) {
-      try { listener(event); } catch { /* a listener's failure is its own */ }
-    }
+    this.events.notify(event);
   }
 }
 

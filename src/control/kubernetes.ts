@@ -109,15 +109,6 @@ export class KubernetesAllocator extends StoreBackedAllocator {
   private readonly policy: AllocationPolicy;
   /** How long a restart may take before it is a failure; a rotated-out token outlives it by the overlap. */
   private readonly startTimeoutMs: number;
-  /**
-   * One allocation per tenant at a time, in-process: a promise chain the next allocate for the
-   * same tenant waits behind. The store's unique index already makes a lost race safe *between
-   * processes*, but within this process two concurrent allocates both pass the `find` check and
-   * both mint tokens — and the loser's Secret would land after the winner's pod started, leaving
-   * the store's token and the running pod's environment permanently mismatched. The gateway's
-   * meta-refresh retries every five seconds, so the race is not hypothetical.
-   */
-  private readonly allocations = new Map<string, Promise<unknown>>();
 
   constructor(
     store: ControlStore,
@@ -226,32 +217,6 @@ export class KubernetesAllocator extends StoreBackedAllocator {
   }
 
   /**
-   * `allocate`, serialized per tenant.
-   *
-   * Two concurrent allocates for one tenant both mint tokens, and without this chain the loser's
-   * Secret lands after the winner's pod started — the store's token and the running pod's
-   * environment disagreeing forever. (Between processes the store's unique index still decides;
-   * this only keeps this process honest with itself.) A rejected run must not block the next one,
-   * hence the caught gate. The map entry is dropped when it is still ours, so the map does not
-   * grow a dead promise per tenant.
-   */
-  override async allocate(tenantId: string, spec: BoxSpec): Promise<BoxHandle> {
-    return this.oneAtATime(tenantId, () => super.allocate(tenantId, spec));
-  }
-
-  /** What changes a tenant's box — an allocation, a rotation of its tokens — runs behind the one before it for that tenant. */
-  private async oneAtATime<T>(tenantId: string, work: () => Promise<T>): Promise<T> {
-    const gate = (this.allocations.get(tenantId) ?? Promise.resolve()).catch(() => {});
-    const run = gate.then(work);
-    this.allocations.set(tenantId, run);
-    try {
-      return await run;
-    } finally {
-      if (this.allocations.get(tenantId) === run) this.allocations.delete(tenantId);
-    }
-  }
-
-  /**
    * `find`, plus a guard against the one configuration drift only this allocator can have: the
    * namespace is encoded in every box's stored address (`http://<name>.<ns>.svc`), so a control
    * plane restarted with a different `AGENTBOX_K8S_NAMESPACE` would locate nothing of its own
@@ -289,14 +254,21 @@ export class KubernetesAllocator extends StoreBackedAllocator {
    * pod must come back as the box it was. The original spec.env is not stored (same limitation as
    * compose's restart); what the box needs to authenticate is all in the Secret.
    */
-  async restart(handle: BoxHandle): Promise<void> {
+  restart(handle: BoxHandle): Promise<void> {
+    // Behind any other change to this tenant's box (INV-2848): a restart beside a rotation re-created the pod
+    // from the tokens being replaced, and two restarts at once had the second wait for a pod the first had re-created.
+    return this.oneAtATime(handle.tenantId, () => this.restartNow(handle));
+  }
+
+  private async restartNow(handle: BoxHandle): Promise<void> {
     const row = this.store.getBox(handle.id);
     const tenant = this.store.getTenant(handle.tenantId);
     if (row === undefined || tenant === undefined) {
       throw new KubernetesError(`cannot restart ${handle.externalId}: the store has lost its row`);
     }
     this.store.setBoxState(handle.id, "starting");
-    const placement = await this.placementFor(handle.tenantId, handle.externalId, { image: row.image }, handle.tokens);
+    // From the tokens the store holds now that it is this restart's turn: the caller's handle may be from before a rotation.
+    const placement = await this.placementFor(handle.tenantId, handle.externalId, { image: row.image }, this.toHandle(row).tokens);
     try {
       await this.boxes.restart(placement);
     } catch (error) {

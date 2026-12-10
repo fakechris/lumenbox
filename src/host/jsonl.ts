@@ -25,6 +25,32 @@ import {
   writeSync,
 } from "node:fs";
 
+/**
+ * The records of a ledger, one per line that parses (INV-2848). A line that does not — torn by a stop
+ * in the middle of an append, or damaged since — is skipped and reported to `onBadLine` with its
+ * number, and the records around it are still read: one bad line costs that record, not the ledger.
+ * A missing file has no records. What a record must contain is the caller's to check.
+ */
+export function readRecords<T>(path: string, onBadLine: (lineNumber: number, detail: string) => void): T[] {
+  let text: string;
+  try {
+    text = readFileSync(path, "utf8");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+    throw error;
+  }
+  const records: T[] = [];
+  text.split("\n").forEach((line, index) => {
+    if (!line.trim()) return;
+    try {
+      records.push(JSON.parse(line) as T);
+    } catch (error) {
+      onBadLine(index + 1, error instanceof Error ? error.message : String(error));
+    }
+  });
+  return records;
+}
+
 /** Whether the file's last byte is a newline. A missing or empty file counts as "yes" — nothing to tear. */
 function endsWithNewline(path: string): boolean {
   let size: number;
@@ -65,7 +91,9 @@ export function appendLineDurably(path: string, record: string): void {
   const prefix = endsWithNewline(path) ? "" : "\n";
   const fd = openSync(path, "a");
   try {
-    writeSync(fd, `${prefix}${record}\n`, null, "utf8");
+    // One call may take fewer bytes than it was given (a nearly full disk); the rest is written until none is left.
+    const bytes = Buffer.from(`${prefix}${record}\n`, "utf8");
+    for (let done = 0; done < bytes.length; ) done += writeSync(fd, bytes, done, bytes.length - done);
     fsyncSync(fd);
   } finally {
     closeSync(fd);

@@ -21,6 +21,7 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { appendLine, type LedgerKind } from "./jsonl.ts";
+import { Notifier } from "./notifier.ts";
 import { pendingWorkPath } from "./pending-work.ts";
 import type { ForkMode } from "./worktree-isolation.ts";
 
@@ -164,7 +165,7 @@ export class ForkEvents {
   private readonly path: string | undefined;
   private readonly forks = new Map<string, ForkChild>();
   private readonly byChild = new Map<string, string>();
-  private readonly listeners = new Set<(event: ForkEvent, fork: ForkChild) => void>();
+  private readonly told = new Notifier<[ForkEvent, ForkChild]>(error => this.onWarn(`fork-events: a listener threw (${error instanceof Error ? error.message : String(error)})`));
   private lines = 0;
 
   constructor(path: string | null = forkEventsPath(), private readonly onWarn: (message: string) => void = () => {}) {
@@ -183,8 +184,7 @@ export class ForkEvents {
 
   /** Called for every event that lands on a known fork, after it is applied. */
   onEvent(listener: (event: ForkEvent, fork: ForkChild) => void): () => void {
-    this.listeners.add(listener);
-    return () => this.listeners.delete(listener);
+    return this.told.on(([event, fork]) => listener(event, fork));
   }
 
   spawned(
@@ -403,9 +403,7 @@ export class ForkEvents {
         this.onWarn(`fork-events: cannot write ${this.path} (${error instanceof Error ? error.message : String(error)})`);
       }
     }
-    for (const listener of this.listeners) {
-      try { listener(event, fork); } catch (error) { this.onWarn(`fork-events: a listener threw (${error instanceof Error ? error.message : String(error)})`); }
-    }
+    this.told.notify([event, fork]);
   }
 
   /** Keeps the newest forks whole: a fork's later steps without its `spawned` would be unreadable. */
