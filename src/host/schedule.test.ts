@@ -999,6 +999,34 @@ test("a waiting webhook whose turn never started is told it did not run, and thr
   }
 });
 
+test("what a run is told of the urgent events before it is given up only by a run whose turn started: not by one that never started or made way (INV-2855)", async () => {
+  const dir = tempDir("routine-missed-taken-");
+  try {
+    const hook = { slug: "disk-alert", name: "Disk alert", path: "/p", webhook: true, urgency: "urgent" as const };
+    let end: unknown = { result: "failed", code: NOT_STARTED, reason: "its turn did not start: Ada is paused" };
+    const prompts: string[] = [], read: string[] = [], taken: string[] = [];
+    const scheduler = new Scheduler({
+      due: async () => [], hooked: async () => [hook], defaultAgent: () => "ada", path: join(dir, "schedules.jsonl"), log: () => {},
+      run: async (_agent, prompt) => { prompts.push(prompt); return end as never; },
+    });
+    scheduler.missed = slug => { read.push(slug); return { note: `\n\n[host] ${read.length} missed`, taken: () => { taken.push(slug); } }; };
+    const call = async () => { assert.deepEqual(await scheduler.fireWebhook({ slug: "disk-alert" }, "db-1 disk at 97%"), { ok: true }); await new Promise(resolve => setImmediate(resolve)); };
+    await call();
+    end = { result: "failed", code: SUPERSEDED, reason: "an urgent event took the agent's attention" };
+    await call();
+    assert.deepEqual([read, taken, prompts.length], [["disk-alert", "disk-alert"], [], 2], "each run's prompt read the count, and neither gave it up");
+    end = { result: "failed", reason: "its turn failed (tool_error)" };
+    await call();
+    assert.match(prompts[2]!, /\[host\] 3 missed/);
+    assert.deepEqual(taken, ["disk-alert"], "a turn that started and failed had read it");
+    end = undefined;
+    await call();
+    assert.deepEqual(taken, ["disk-alert", "disk-alert"], "and so had one that was done");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 // 2026-12-03: an agent paused at its spend line had 32 windows of two routines skipped in four hours, then every
 // window skipped all afternoon behind a card nobody could answer. Each skip was a line in the ledger; nobody was told.
 test("the windows a routine did not run are one stall: counted across a restart, told once per cause, ended by a run that is told what it missed (INV-2646)", async () => {

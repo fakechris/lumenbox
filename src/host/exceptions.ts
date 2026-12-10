@@ -90,6 +90,8 @@ export interface Failure {
   /** An urgent event (INV-2643): an entry of its own, which only a person closes; on a stall, the routine's own urgency. */
   urgent?: true;
   notice?: true;
+  /** What the open entry already counted, in new words (INV-2855): an urgent event first listed as being worked on, then as not taken. It rewords the entry and counts nothing. */
+  again?: true;
 }
 
 type Line =
@@ -221,7 +223,7 @@ export class ExceptionLedger {
       const open = current.get(line.key);
       if (line.e === "failed") {
         if (open !== undefined && open.resolvedAt === undefined) {
-          Object.assign(open, { attempt: open.attempt + 1, at: line.at, reason: line.reason, ...(line.task !== undefined ? { task: line.task } : {}) });
+          Object.assign(open, { attempt: open.attempt + (line.again === true ? 0 : 1), at: line.at, reason: line.reason, ...(line.task !== undefined ? { task: line.task } : {}) });
           if (line.skip !== undefined) Object.assign(open, { attempt: line.skip.count, skip: line.skip });
           if (line.urgent === true) open.urgent = true; else delete open.urgent;
           continue;
@@ -442,10 +444,11 @@ export function groupExceptions(entries: readonly ExceptionEntry[], titleOf: (ta
 /**
  * An urgent event (event-intake.ts, INV-2643): one entry for the routine it came for, carrying the latest one's words and
  * how many there were, open until a person dismisses it. A stall of an urgent routine is the stall's own entry instead.
+ * `again`: the event the entry already counted, in the words that are true of it now.
  */
-export function noteUrgentEvent(ledger: ExceptionLedger, event: { agentId: string; source: string; routine?: { slug: string } }, text: string): void {
+export function noteUrgentEvent(ledger: ExceptionLedger, event: { agentId: string; source: string; routine?: { slug: string } }, text: string, again?: true): void {
   try {
-    ledger.failed({ kind: "routine", subject: event.routine?.slug ?? event.source, agent: event.agentId, reason: text, urgent: true });
+    ledger.failed({ kind: "routine", subject: event.routine?.slug ?? event.source, agent: event.agentId, reason: text, urgent: true, ...(again === true ? { again } : {}) });
   } catch (failure) {
     console.error(`[exceptions] ${failure instanceof Error ? failure.message : String(failure)}`); // bookkeeping never stops an event
   }
