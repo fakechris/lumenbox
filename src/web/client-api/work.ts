@@ -12,7 +12,7 @@ import { workWait } from "../../host/work-reading.ts";
 import { receiptOf } from "../../host/person-word.ts";
 import { tr } from "../../i18n/messages.ts";
 import { type BoardItem, boardOrder, isTaskRef } from "../board-order.ts";
-import { owedWork } from "../decisions.ts";
+import { actionableFor, owedWork } from "../decisions.ts";
 import { lastReport } from "../task-board-record.ts";
 import type { Call } from "./frame.ts";
 import { refuse } from "./frame.ts";
@@ -38,10 +38,11 @@ interface Reading {
 function readingOf(call: Call): Reading {
   const sight = sightOf(call);
   const visible = call.deps.world.tasks().filter(sight.task);
-  const found = call.deps.world.attention(call.caller!.person, visible), theirs = found.theirs;
+  const { person } = call.caller!;
+  const found = call.deps.world.attention(person, visible), theirs = found.theirs;
   const names = new Map(call.deps.world.agents().map(agent => [agent.id, agent.name]));
   // What waits on the person, read as the page's "Waiting on you" reads it (decisions.ts `owedWork`, INV-2750, INV-2773).
-  const mine = owedWork(found.mine);
+  const mine = actionableFor(owedWork(found.mine), person.role);
   const owed = new Map(mine.filter(item => isTaskRef(item.ref)).map(item => [item.ref, item]));
   // What `conversationFor` would open: the agent's, readable as conversation text with `chat:read`, and still there.
   const mayRead = sight.text && call.caller!.credential.scopes.includes("chat:read");

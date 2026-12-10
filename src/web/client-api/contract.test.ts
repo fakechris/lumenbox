@@ -731,4 +731,11 @@ test("the page and /api/v1 say the same of where each piece of work stands, for 
   const dee = (await box.mint({ principalId: "dee", label: "stages", scopes: SCOPE_NAMES })).token;
   const stages = ((await (await box.call(box.op("listWork"), { token: dee })).json()) as { items: Standing[] }).items.map(item => [item.id, item.stage]).sort();
   assert.deepEqual(stages, [[box.ids.t1, "person/answer"], [box.ids.t2, "person/blocked"], [box.ids.t4, "working/queued"]].sort());
+  new box.Principals().save(box.roster.map(person => person.id === "dee" ? { ...person, role: "viewer" } : person));
+  const downgraded = await (await fetch(`${box.base}/api/attention`, { headers: { cookie: box.session("ding:dee-staff") } })).json() as { mine: AttentionItem[] };
+  assert.deepEqual(downgraded.mine, [], "the same question no longer asks a read-only requester to act");
+  const owedToViewer = await (await box.call(box.op("listWork"), { token: dee, query: "?waitsOnMe=true" })).json() as { items: Standing[] };
+  assert.deepEqual(owedToViewer.items, []);
+  const viewerWork = (await (await box.call(box.op("listWork"), { token: dee })).json() as { items: Standing[] }).items.find(item => item.id === box.ids.t1);
+  assert.deepEqual([viewerWork?.stage, viewerWork?.waitsOnMe, viewerWork?.waitKind], ["person/answer", false, undefined], "the underlying wait is still readable");
 });

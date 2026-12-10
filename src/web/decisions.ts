@@ -97,6 +97,11 @@ export function owedWork<T extends { ref: string; tasks?: readonly string[] }>(m
   return [...mine, ...mine.flatMap(item => (item.tasks ?? []).filter(ref => !own.has(ref)).map(ref => ({ ...item, ref })))];
 }
 
+/** A readable wait does not ask a viewer to act. */
+export function actionableFor<T>(mine: T[], role?: Role): T[] {
+  return role === "viewer" ? [] : mine;
+}
+
 /** `now`: the moment the list is read at; the clock's, unless a caller that must not depend on it (a test) says. */
 export async function decisionsFor(world: DecisionWorld, viewer: Viewer, now?: Date): Promise<Attention> {
   const { sees, all } = viewer;
@@ -137,6 +142,6 @@ export async function decisionsFor(world: DecisionWorld, viewer: Viewer, now?: D
     ...(all ? { all: true } : {}), ...(now !== undefined ? { now } : {}),
   });
   fileItems(found, world.listed?.(viewer) ?? []);
-  if (!all && viewer.role === "viewer") found.mine = [];
+  if (!all) found.mine = actionableFor(found.mine, viewer.role);
   return found;
 }
