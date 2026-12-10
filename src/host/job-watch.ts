@@ -37,6 +37,11 @@ const POLL_MS = 60_000;
 export const MERGE_WINDOW_MS = 30_000;
 /** Max consecutive implicit exit-0 wakes per work before downgrading to record (stops self-polling loops). */
 export const IMPLICIT_OK_WAKE_CAP = 3;
+/** How long a box that cannot be asked about a job is asked again before the job's end is given up as unknown, and how often (INV-2851). */
+export const JOB_LOST_AFTER_MS = 10 * 60_000;
+/** How long a job is kept watched with no box connected at all before the same is done. */
+export const JOB_BOXLESS_AFTER_MS = 24 * 3_600_000;
+const RETRY_MS = 15_000;
 /** Recorded ends kept per conversation; older ones fall off, the log file still has them. */
 const RECORD_CAP = 40;
 
@@ -104,6 +109,10 @@ export interface JobWatchDeps {
   capMs?: number;
   pollMs?: number;
   mergeMs?: number;
+  /** How long a box may fail to answer about a job (`lostAfterMs`), or no box be connected (`boxlessAfterMs`), before the job's end is given up as unknown (INV-2851); asked again every `retryMs` meanwhile. */
+  lostAfterMs?: number;
+  retryMs?: number;
+  boxlessAfterMs?: number;
 }
 
 /** An end the agent was not woken for, kept for its next turn. */
@@ -141,9 +150,9 @@ export function jobEndedNote(job: WatchedJob, ended: Ended, killed: boolean): st
 }
 
 /** The message for a job the last process was watching, when the box can no longer say what became of it. */
-export function lostJobNote(job: WatchedJob, detail: string): string {
+export function lostJobNote(job: WatchedJob, detail: string, restarted = true): string {
   return (
-    `[A command you started earlier was being watched when the host restarted, and its end could not be read: ${job.jobId}]\n` +
+    `[A command you started earlier ${restarted ? "was being watched when the host restarted, and its end could not be read" : "could no longer be followed: the computer it runs on stopped answering about it"}: ${job.jobId}]\n` +
     `Command: ${job.command.slice(0, 200)}\n` +
     `Why: ${detail.slice(0, 200)}\n\n` +
     `Whether it finished is not known. Check what it was meant to produce before relying on it; tell the person if this changes an outcome they need. Otherwise call NothingToSay when available.`
@@ -161,6 +170,7 @@ export class JobWatch {
   private readonly released = new WeakSet<WatchedJob>();
   private readonly controllers = new Map<WatchedJob, AbortController>();
   private readonly implicitOkWakes = new Map<string, number>();
+  private readonly pauses = new Set<{ timer: ReturnType<typeof setTimeout>; resume: () => void }>();
   private stopped = false;
 
   constructor(private readonly deps: JobWatchDeps) {}
@@ -173,7 +183,24 @@ export class JobWatch {
     this.controllers.clear();
     for (const entry of this.held.values()) { clearTimeout(entry.timer); entry.resolve(); }
     this.held.clear();
+    for (const pause of this.pauses) { clearTimeout(pause.timer); pause.resume(); }
+    this.pauses.clear();
     this.open.clear();
+  }
+
+  /** Waits before asking the box again; a stop ends the wait at once. */
+  private pause(ms: number): Promise<void> {
+    return new Promise(resume => {
+      const entry = { timer: setTimeout(() => { this.pauses.delete(entry); resume(); }, ms), resume };
+      entry.timer.unref?.();
+      this.pauses.add(entry);
+    });
+  }
+
+  /** Whether a wake for this job's end is still written down as owed. */
+  private owes(job: WatchedJob): boolean {
+    try { return (this.deps.ledger?.()?.open() ?? []).some(row => row.kind === JOB_WAKE && row.data?.jobId === job.jobId && row.agentId === job.agentId); }
+    catch { return false; }
   }
 
   /** Starts watching; a job already watched is left alone. `recovered` is a watch taken up again after a restart, from its ledger record. */
@@ -186,10 +213,12 @@ export class JobWatch {
     void this.follow(watched).catch(async error => {
       if (this.stopped || this.settled.has(watched)) return;
       const detail = error instanceof Error ? error.message : String(error);
-      this.noteUnconfirmedStop(job.agentId, job.conversation, `job ${job.jobId} watch could not verify exit: ${detail}`);
+      if (!this.unreachableSince.has(watched)) this.noteUnconfirmedStop(job.agentId, job.conversation, `job ${job.jobId} watch could not verify exit: ${detail}`);
       this.deps.log(`job watch ${job.jobId}: ${detail}`);
-      // The box cannot say what became of a job the last process was watching: the wake is still owed, as the fact that nobody knows.
-      if (recovered) await this.deps.wake(job.agentId, job.conversation, lostJobNote(watched, detail), job.work).then(() => this.paid(watched, "told"), () => undefined);
+      // The box cannot say what became of the job: a wake that was promised is still owed, as the fact that nobody knows (INV-2851).
+      // It used to be told only for a watch taken up after a restart; any other watch ended here in silence, its wake owed until the next start.
+      if (job.work && this.deps.isCancelled?.(job.work.id)) { this.paid(watched, "gone"); return; }
+      if (recovered || this.owes(watched)) await this.deps.wake(job.agentId, job.conversation, lostJobNote(watched, detail, recovered), job.work).then(() => this.paid(watched, "told"), () => undefined);
     }).finally(() => { this.open.delete(job.jobId); this.release(watched); });
   }
 
@@ -394,17 +423,42 @@ export class JobWatch {
     return done;
   }
 
+  private readonly unreachableSince = new WeakMap<WatchedJob, number>();
+  private readonly boxless = new WeakSet<WatchedJob>();
+
+  /** The box could not be asked about the job. True after a pause when it should be asked again; false once it has been out of reach too long. */
+  private async unreachable(job: WatchedJob, detail: string, limit: number = this.deps.lostAfterMs ?? JOB_LOST_AFTER_MS): Promise<boolean> {
+    const now = (this.deps.now ?? Date.now)(), since = this.unreachableSince.get(job) ?? now;
+    // Said at the first failure, not when it is given up: whoever must not rely on this job's exit (a fork's cleanup) reads it now.
+    if (!this.unreachableSince.has(job) && !this.boxless.has(job)) this.noteUnconfirmedStop(job.agentId, job.conversation, `job ${job.jobId} watch could not verify exit: ${detail}`);
+    this.unreachableSince.set(job, since);
+    if (now - since >= limit) return false;
+    if (since === now) this.deps.log(`job watch ${job.jobId}: ${detail}; asking again`);
+    await this.pause(this.deps.retryMs ?? RETRY_MS);
+    return !this.stopped && !this.settled.has(job);
+  }
+
   private async follow(job: WatchedJob): Promise<void> {
     const cap = this.deps.capMs ?? JOB_WATCH_CAP_MS;
     const now = this.deps.now ?? Date.now;
     for (;;) {
       if (this.stopped || this.settled.has(job)) return;
-      if (job.work && this.deps.isCancelled?.(job.work.id)) { await this.stopWorkJob(job.jobId, job.work.id); return; }
+      // Its work was cancelled: the job is stopped and nobody is owed its end, so the wake written down for it is settled too.
+      // Left open, every start watched the job again, sent another kill, and the work kept counting as waiting on it (INV-2851).
+      if (job.work && this.deps.isCancelled?.(job.work.id)) { await this.stopWorkJob(job.jobId, job.work.id).catch(() => undefined); this.paid(job, "gone"); return; }
       const box = this.deps.box(job.agentId);
       if (box === undefined) {
-        this.noteUnconfirmedStop(job.agentId, job.conversation, `job ${job.jobId} Box unavailable; exit unconfirmed`);
-        this.deps.log(`job watch ${job.jobId}: no box; the agent can ask Jobs about it`);
-        return;
+        // No box now is a wait, not an end (INV-2851): a tunnel that dropped or a computer that is off comes back, and the job is
+        // on the box's own list. The watch used to end here, and the wake it owed waited for the host's next start. A day
+        // with no box is given up like a box that does not answer: the wake is told as the fact that nobody knows.
+        if (!this.boxless.has(job)) {
+          this.boxless.add(job);
+          this.noteUnconfirmedStop(job.agentId, job.conversation, `job ${job.jobId} Box unavailable; exit unconfirmed`);
+          this.deps.log(`job watch ${job.jobId}: no box; asked again when one is connected, and the agent can ask Jobs about it`);
+        }
+        if (await this.unreachable(job, "no box is connected", this.deps.boxlessAfterMs ?? JOB_BOXLESS_AFTER_MS)) continue;
+        if (this.stopped || this.settled.has(job)) return;
+        throw new Error("no box was connected for a day");
       }
       const elapsed = now() - job.startedAt;
       if (job.capped !== false && elapsed >= cap) {
@@ -424,9 +478,15 @@ export class JobWatch {
       let waited: Awaited<ReturnType<JobWatchBox["waitForJob"]>>;
       try {
         waited = await box.waitForJob({ job_id: job.jobId, timeout_ms: job.capped === false ? (this.deps.pollMs ?? POLL_MS) : Math.min(this.deps.pollMs ?? POLL_MS, cap - elapsed) }, controller.signal);
+      } catch (error) {
+        // One wait that failed (a tunnel hiccup, the box daemon restarting) is asked again, not the end of the watch.
+        if (this.stopped || this.settled.has(job)) return;
+        if (await this.unreachable(job, error instanceof Error ? error.message : String(error))) continue;
+        throw error;
       } finally {
         this.controllers.delete(job);
       }
+      this.unreachableSince.delete(job);
       if (this.stopped || this.settled.has(job)) return;
       if (waited.running) continue;
       if (waited.interrupted === true || waited.reason !== "exited") {
