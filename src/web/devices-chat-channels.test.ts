@@ -47,7 +47,7 @@ test("GET /api/chat-channels/summary exposes non-secret channel status to driver
   const store = new CustomConnectorStore(tempDir("inv2779-"));
   const rawRecords = [
     { id: "feishu-corp", type: "feishu", name: "Corp Feishu", appSecret: "super-secret-value" },
-    { id: "ding-paused", type: "dingtalk", name: "Paused DingTalk", clientSecret: "another-secret" },
+    { id: "ding-paused", type: "dingtalk", name: "feishu-corp", clientSecret: "another-secret" },
   ];
   const deps = {
     store,

@@ -61,7 +61,7 @@ export function summarizeChatChannels(
 ): ChatChannelSummary[] {
   const live = new Map(liveList.map(c => [c.name, c]));
   return records.map(r => {
-    const byId = live.get(r.id), door = byId?.running || r.name === undefined ? byId : live.get(r.name) ?? byId;
+    const door = live.get(r.id);
     const on = door?.running === true;
     const creds = hasCredentials ? hasCredentials(r) : (r.credentialsSet === true || on);
     // The door's own account of its connection (INV-2856); a door that gives none is connected when it runs.
