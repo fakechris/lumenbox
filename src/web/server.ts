@@ -3041,7 +3041,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
   // What waits on a person, and how each is answered: one home for the page and /api/v1 (decisions.ts, approval-answer.ts, secret-requests.ts).
   const decisionWorld: DecisionWorld = {
     tasks: () => orchestrator.tasks?.list() ?? [], questions: () => questions.list(), approvals: () => orchestrator.policy.pending(), drafts: () => orchestrator.outboxDrafts.waiting(),
-    paused: () => orchestrator.bus.pausedChains(), exceptions: () => orchestrator.exceptions.list(), undeliverable: () => outbox.problems(), unsentReplies: id => replyViews.listFor(id), unanswered: () => involuteUnanswered,
+    paused: () => orchestrator.bus.pausedChains(), exceptions: () => orchestrator.exceptions.list(), undeliverable: () => outbox.problems(), unsentReplies: replyViews.listFor, unanswered: () => involuteUnanswered,
     routinesHeld: async () => (await orchestrator.scheduler.status()).filter(entry => entry.hold !== undefined).map(entry => ({ slug: entry.slug, name: entry.name, ...entry.hold!, ...(entry.boxId !== undefined ? { boxId: entry.boxId } : {}), ...(entry.agent !== undefined ? { agentId: entry.agent } : {}) })),
     nameOf: decisionNames(id => registry.tryGet(id)?.profile.name, principals), personIds: () => new Set(principals.list().flatMap(person => [person.id, ...person.identities])),
     agentIds: () => new Set(registry.list().map(agent => agent.id)), chatKeyOf: conversation => conversations.chatKeyFor(conversation), active: taskActive, checkPending,
@@ -5816,7 +5816,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
         }
         if (route === "GET /api/attention") {
           const me = caller.userId === undefined ? undefined : principals.resolve(caller.userId), board = orchestrator.tasks;
-          const answer = await decisionsFor(decisionWorld, viewerOf(me, readable)); // one projection with /api/v1/inbox (decisions.ts): what needs the person, and what is only to read (INV-2738)
+          const answer = await decisionsFor(decisionWorld, viewerOf(me, readable, callerRole === "admin"));
           const shown = (item: AttentionItem) => {
             const task = board?.get(item.ref);
             const needsRequester = task && item.kind === "nudged" && !board?.mayDeliver(task, caller.userId ?? "web", "accept");

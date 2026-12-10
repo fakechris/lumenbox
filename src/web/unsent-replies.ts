@@ -123,9 +123,9 @@ export function replyViewsOf(deps: ReplyViewsDeps) {
   return {
     ownerOf: (reply: { taskId?: string | undefined; identity?: string | undefined }) => replyOwner(reply, world),
     /** What "Needs you" lists for this person. */
-    listFor(principalId: string | undefined) {
+    listFor(principalId: string | undefined, adminAllowed = true) {
       return deps.recovery.unsent().flatMap(reply => {
-        const standing = standingOf(reply, principalId), ownerId = replyOwner(reply, world)?.id;
+        const standing = standingOf(reply, principalId, adminAllowed), ownerId = replyOwner(reply, world)?.id;
         return standing === "none" ? [] : [{ ...reply, standing, ...(ownerId !== undefined ? { ownerId } : {}) }];
       });
     },

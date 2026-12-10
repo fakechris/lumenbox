@@ -55,9 +55,9 @@ function world(asker = "feishu:ou_dee") {
   const records: DecisionWorld = {
     tasks: () => [], questions: () => [], approvals: () => [], drafts: () => [], paused: () => [], exceptions: () => [], routinesHeld: async () => [],
     undeliverable: () => [], unanswered: () => [], nameOf: id => (id === "agent" ? "Ada" : id), personIds: () => new Set(ROSTER.map(person => person.id)), agentIds: () => new Set(["agent"]), chatKeyOf: () => undefined,
-    active: () => false, checkPending: () => false, workOf: () => "/home/box/work", defaultBoxId: () => "box", unsentReplies: id => views.listFor(id),
+    active: () => false, checkPending: () => false, workOf: () => "/home/box/work", defaultBoxId: () => "box", unsentReplies: views.listFor,
   };
-  const needsYou = async (who: string) => (await decisionsFor(records, { principalId: who, identities: [], sees: { box: () => true, agent: () => true, task: () => true }, all: false }, NOW)).mine;
+  const needsYou = async (who: string, replyAdminAllowed = true) => (await decisionsFor(records, { principalId: who, identities: [], sees: { box: () => true, agent: () => true, task: () => true }, all: false, replyAdminAllowed }, NOW)).mine;
   return { recovery, deliveries, views, acts, sent, marks, route, needsYou, task };
 }
 
@@ -110,6 +110,7 @@ test("an Admin who is not that person sees that the channel failed, and is refus
   assert.deepEqual([item?.ref, item?.title, item?.for, item?.reply?.standing, item?.ignored?.code], ["reply:owed", "Not delivered: Ada's reply to feishu:oc_room", undefined, "operational", "reply-channel"]);
   assert.match(item!.detail, /The send was not confirmed: the door answered 502$/, "which reply, when, and the channel's error");
   assert.equal(JSON.stringify(item).includes("The answer, in full"), false);
+  assert.deepEqual(await w.needsYou("web:chris", false), [], "a gateway member session cannot see the Admin recovery summary");
   const read = await w.route("web:chris", "GET");
   assert.deepEqual([read.status, read.body.reply?.content, read.body.reply?.token, read.body.reply?.canSend, read.body.reply?.canDiscard, read.body.reply?.standing], [200, "", "", false, false, "operational"]);
   assert.deepEqual((await w.route("chris", "GET", undefined, true)).body.replies?.map(row => [row.id, row.content, row.token]), [["owed", "", ""]]);
