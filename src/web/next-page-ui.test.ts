@@ -4757,3 +4757,39 @@ test("the page words a title the host composed in its own language; a title that
   assert.equal(drawn.kids[0]!.kids[0]!.text, "A", "its initial is the agent's");
   assert.equal(row({ kind: "exception", ref: "x", title: "Disk at 97%" }).kids[0]!.kids[0]!.text, "D", "with no agent, the first letter of the title it shows");
 });
+
+test("a reply that did not reach its chat says so on its row, shows its words, and an Admin sends it again or discards it (INV-2849)", async () => {
+  const t = (key: string, values?: Record<string, unknown>) => key + (values ? `(${Object.values(values).join("|")})` : "");
+  const item = { kind: "undeliverable", ref: "reply:owed", reply: { id: "owed", at: "2026-12-10T12:00:00.000Z", fate: "unknown", where: "feishu:room", error: "The send was not confirmed: vendor 502" } };
+  const calls: unknown[] = [], settled: string[] = [];
+  const draw = (admin: boolean) => {
+    const node = fakeEl("div"), acts = fakeEl("span"), under = fakeEl("div");
+    const unsentReplyActs = pageFunction("unsentReplyActs", {
+      el: fakeEl, t, agoText: () => "3 min ago", canOperateInstallation: () => admin, encodeURIComponent, failed: (error: unknown) => { throw error; },
+      getJson: (path: string) => { calls.push(["GET", path]); return Promise.resolve({ reply: { token: "tok-1", content: "The answer" } }); },
+      postJson: (path: string, body: unknown) => { calls.push(["POST", path, body]); return Promise.resolve({}); },
+      settle: (_node: unknown, text: string) => { settled.push(text); },
+    });
+    unsentReplyActs(item, node, acts, under);
+    return { acts, under };
+  };
+
+  const viewer = draw(false);
+  assert.deepEqual(viewer.under.kids.map(kid => kid.text), ["ui.next.reply.fate.unknown(3 min ago)", "The send was not confirmed: vendor 502", "ui.next.reply.adminOnly"], "anyone who sees it is told what happened; only an Admin acts");
+  assert.deepEqual(viewer.acts.kids, []);
+
+  const admin = draw(true);
+  assert.deepEqual(admin.acts.kids.map(kid => kid.text), ["ui.next.reply.show", "ui.next.reply.send", "ui.next.reply.discard"]);
+  admin.acts.kids[0]!.press!();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(admin.under.kids.at(-1)!.text, "The answer", "the reply's own words");
+  admin.acts.kids[1]!.press!();
+  await new Promise(resolve => setImmediate(resolve));
+  draw(true).acts.kids[2]!.press!();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(calls.filter(call => (call as unknown[])[0] === "POST"), [
+    ["POST", "/api/deliveries/recovery", { id: "owed", token: "tok-1", action: "send" }],
+    ["POST", "/api/deliveries/recovery", { id: "owed", token: "tok-1", action: "discard" }],
+  ], "each act reads the reply first and names it by the token it was given");
+  assert.deepEqual(settled, ["ui.next.reply.sent", "ui.next.reply.discarded"]);
+});

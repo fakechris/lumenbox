@@ -249,7 +249,7 @@ function unsentReplyActs(item, node, acts, under) {
     return function () { read().then(function (row) { return postJson(path, { id: reply.id, token: row.token, action: action }); }).then(function () { settle(node, t(done)); }, failed); };
   };
   var show = el("button", "act", t("ui.next.reply.show")), send = el("button", "act-primary", t("ui.next.reply.send")), discard = el("button", "act", t("ui.next.reply.discard"));
-  show.addEventListener("click", function () { read().then(function (row) { show.remove(); under.appendChild(el("div", "said", row.content)); }, failed); });
+  show.addEventListener("click", function () { read().then(function (row) { show.disabled = true; under.appendChild(el("div", "said", row.content)); }, failed); });
   send.addEventListener("click", act("send", "ui.next.reply.sent"));
   discard.addEventListener("click", act("discard", "ui.next.reply.discarded"));
   acts.appendChild(show); acts.appendChild(send); acts.appendChild(discard);
