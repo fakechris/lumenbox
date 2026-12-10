@@ -13,6 +13,7 @@ import { AgentRegistry } from "../agents/registry.ts";
 import { activityOfInbound, ConversationState, rowMarker } from "./conversation-state.ts";
 
 import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+import { TestBus } from "../agents/testing/bus.ts";
 
 useTempDirCleanup();
 
@@ -24,7 +25,7 @@ test("A messages the person → unread 1; A waits on an approval → blocked wit
     const bob = registry.create({ name: "Bob" });
     const state = new ConversationState(join(root, "conversation-state.jsonl"));
     const turns: string[] = [];
-    const bus = new AgentBus(registry, async (agent, inbound, _signal, conversation) => {
+    const bus = new TestBus(registry, async (agent, inbound, _signal, conversation) => {
       for (const message of inbound) {
         turns.push(`${agent.profile.name} <- ${message.fromName}`);
         state.note({ kind: activityOfInbound(message), agentId: agent.id, conversation });

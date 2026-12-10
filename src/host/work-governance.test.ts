@@ -372,7 +372,7 @@ test("a crash after journal commit but before writing pause files restores the r
     let calls = 0;
     const host = new Orchestrator({ registry,useBox:false,inbox:null,mcp:null,hooks:null,tasks:null,extensions:null,pendingWork:new PendingWork(null),client:fakeModel(()=>{calls++;throw Error("Paused members must not invoke a model");}) });
     assert.equal(readPause(registry.dirFor(agent.id))?.by,"operator");
-    host.bus.sendFromUser(agent.id,"New request remains held");await host.bus.wake(agent.id);assert.equal(calls,0);assert.equal(host.bus.queuedCount(agent.id),1);
+    host.bus.sendFromUser(agent.id,"New request remains held");await host.bus.wake(agent.id);assert.equal(calls,0);assert.equal(host.bus.queuedCount(agent.id, "main"),1);
     const current = new GovernanceLedger(f.path); assert.equal(current.pendingPause(agent.id),undefined,"the real pause file now owns the hold"); assert.equal(current.pendingOperations().length,1,"cleanup still requires an operator-visible confirmation");
   } finally { if(previous===undefined)delete process.env.AGENTBOX_HOME;else process.env.AGENTBOX_HOME=previous;f.cleanup(); }
 });

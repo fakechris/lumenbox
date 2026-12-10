@@ -15,6 +15,7 @@ import { AgentBus, type InboundMessage } from "./bus.ts";
 import { Inbox } from "./inbox.ts";
 
 import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+import { TestBus } from "./testing/bus.ts";
 
 useTempDirCleanup();
 
@@ -128,7 +129,7 @@ test("failed peer admission can retry identical text after storage recovers", as
     const b = registry.create({ name: "B" });
     mkdirSync(path);
     const delivered: string[] = [];
-    const bus = new AgentBus(registry, async (_agent, messages) => { delivered.push(...messages.map(m => m.text)); },
+    const bus = new TestBus(registry, async (_agent, messages) => { delivered.push(...messages.map(m => m.text)); },
       () => {}, new Inbox<InboundMessage>(path));
     const message = { fromId: a.id, toId: b.id, text: "check the report" };
     assert.throws(() => bus.send(message), /Cannot persist inbox admission/);
@@ -158,7 +159,7 @@ test("a message accepted before a restart is run after it, once", async () => {
     const ada = registry.create({ name: "Ada" });
 
     // The process that accepted the work and died before running it. Nothing consumes the queue.
-    const accepting = new AgentBus(
+    const accepting = new TestBus(
       registry,
       async () => {},
       () => {},
@@ -168,7 +169,7 @@ test("a message accepted before a restart is run after it, once", async () => {
 
     // Its replacement.
     const seen: string[] = [];
-    const successor = new AgentBus(
+    const successor = new TestBus(
       registry,
       async (_agent, inbound) => {
         for (const item of inbound) seen.push(item.text);
@@ -181,7 +182,7 @@ test("a message accepted before a restart is run after it, once", async () => {
     assert.deepEqual(seen, ["write the report"]);
 
     // And a third process does not run it again: the successor marked it started before running it.
-    const third = new AgentBus(
+    const third = new TestBus(
       registry,
       async () => {
         throw new Error("nothing should be left to run");
@@ -205,7 +206,7 @@ test("work for an agent that no longer exists is not resurrected", async () => {
     const inbox = new Inbox<InboundMessage>(path);
     inbox.admit("agent-that-was-deleted", message("do the thing"));
 
-    const bus = new AgentBus(registry, async () => {}, () => {}, new Inbox<InboundMessage>(path));
+    const bus = new TestBus(registry, async () => {}, () => {}, new Inbox<InboundMessage>(path));
     assert.equal(bus.recover(), 0, "queuing for a missing agent would throw on every wake");
     // The record is still on disk rather than quietly rewritten — nothing here deletes evidence.
     assert.ok(readFileSync(path, "utf8").includes("agent-that-was-deleted"));

@@ -53,6 +53,7 @@ import { replyAfter, replyForMessage } from "./reply.ts";
 import { TRANSIENT_POLICY, TURN_FAILED_LEAD } from "./transient.ts";
 
 import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+import { TestBus } from "../agents/testing/bus.ts";
 
 useTempDirCleanup();
 
@@ -210,7 +211,7 @@ test("a continuation turn that fails while it opens — a task binding gone stal
     const { GoalLoop, runGoalTurn, RETRY_BACKOFF_MS } = await import("./goal-loop.ts");
     const ada = registry.create({ name: "Ada" });
     const bob = registry.create({ name: "Bob" });
-    const bus = new AgentBus(registry, async () => {});
+    const bus = new TestBus(registry, async () => {});
     const turns = new TurnLedger(join(home, "turns.jsonl"), () => {});
     const tasks = new TaskStore(join(home, "tasks.jsonl"));
     const task = tasks.create({ title: "quarterly", requester: "principal-user", assigneeId: ada.id, conversation: "main", pursuit: newPursuit({ objective: "quarterly report", workId: "w-1", chatKey: "app" }) })!;
@@ -265,7 +266,7 @@ test("a goal continuation turn: the pursuit's workId, a host inbound entry, unde
   const home = tempDir("agentbox-goal-turn-");
   try {
     const ada = registry.create({ name: "Ada" });
-    const bus = new AgentBus(registry, async () => {});
+    const bus = new TestBus(registry, async () => {});
     const turns = new TurnLedger(join(home, "turns.jsonl"), () => {});
     const capture: Capture = { params: [] };
     const { client } = stubClient([
@@ -328,7 +329,7 @@ test("without breakpoints the volatile tier rides the newest message and the sys
   const { registry, cleanup } = fixture();
   try {
     const ada = registry.create({ name: "Ada" });
-    const bus = new AgentBus(registry, async () => {});
+    const bus = new TestBus(registry, async () => {});
     const capture: Capture = { params: [] };
     const { client } = stubClient([message([textBlock("one")]), message([textBlock("two")])], capture);
     const provider = {
@@ -371,7 +372,7 @@ test("the computer section says of the screen and the web what the conversation'
   const { registry, cleanup } = fixture();
   try {
     const ada = registry.create({ name: "Ada" });
-    const bus = new AgentBus(registry, async () => {});
+    const bus = new TestBus(registry, async () => {});
     const { box } = stubBox();
     const sent = async (deps: { conversation?: string; displayIndex?: number; provider?: Record<string, unknown> }, toolScope?: string[]) => {
       const capture: Capture = { params: [] };
@@ -418,7 +419,7 @@ test("a turn caches the system prompt and sends the tool set", async () => {
   const { registry, cleanup } = fixture();
   try {
     const ada = registry.create({ name: "Ada" });
-    const bus = new AgentBus(registry, async () => {});
+    const bus = new TestBus(registry, async () => {});
     const capture: Capture = { params: [] };
     const { client } = stubClient([message([textBlock("done")])], capture);
 
@@ -458,7 +459,7 @@ test("a computer tool_use reaches the box and returns a screenshot image block",
   const { registry, cleanup } = fixture();
   try {
     const ada = registry.create({ name: "Ada" });
-    const bus = new AgentBus(registry, async () => {});
+    const bus = new TestBus(registry, async () => {});
     const { box, calls } = stubBox();
     const capture: Capture = { params: [] };
 
@@ -518,7 +519,7 @@ test("SendToAgent from a turn actually wakes the other agent", async () => {
     const bob = registry.create({ name: "Bob" });
 
     const woken: string[] = [];
-    const bus = new AgentBus(registry, async (agent, inbound) => {
+    const bus = new TestBus(registry, async (agent, inbound) => {
       woken.push(`${agent.profile.name}:${inbound.map(m => m.text).join("|")}`);
     });
 
@@ -560,7 +561,7 @@ test("a tool that throws is reported to the model, not the caller", async () => 
   const { registry, cleanup } = fixture();
   try {
     const ada = registry.create({ name: "Ada" });
-    const bus = new AgentBus(registry, async () => {});
+    const bus = new TestBus(registry, async () => {});
     const capture: Capture = { params: [] };
 
     // No box, so the computer tool is unavailable and dispatch throws.
@@ -593,7 +594,7 @@ test("an already-aborted signal stops the turn before calling the model", async 
   const { registry, cleanup } = fixture();
   try {
     const ada = registry.create({ name: "Ada" });
-    const bus = new AgentBus(registry, async () => {});
+    const bus = new TestBus(registry, async () => {});
     const capture: Capture = { params: [] };
     const { client } = stubClient([message([textBlock("never sent")])], capture);
 
@@ -619,7 +620,7 @@ test("the turn records both sides in the transcript", async () => {
   const { registry, cleanup } = fixture();
   try {
     const ada = registry.create({ name: "Ada" });
-    const bus = new AgentBus(registry, async () => {});
+    const bus = new TestBus(registry, async () => {});
     const capture: Capture = { params: [] };
     const { client } = stubClient([message([textBlock("Hello back.")])], capture);
 
@@ -648,7 +649,7 @@ test("Recall reads both tiers, so a team-scoped write is findable without naming
   const { registry, cleanup } = fixture();
   try {
     const ada = registry.create({ name: "Ada" });
-    const bus = new AgentBus(registry, async () => {});
+    const bus = new TestBus(registry, async () => {});
     const { box } = stubBox();
     registry.appendSharedMemory(ada.id, [
       { at: "2026-09-01T00:14:00.000Z", kind: "fact", text: "全部服务迁到了 Alwyzon,不是 Hetzner" } as never,
@@ -677,7 +678,7 @@ test("a second agent is refused the display while another holds it", async () =>
   try {
     const ada = registry.create({ name: "Ada" });
     const bob = registry.create({ name: "Bob" });
-    const bus = new AgentBus(registry, async () => {});
+    const bus = new TestBus(registry, async () => {});
     const { box, calls } = stubBox();
     const display = new DisplayLease();
 
@@ -704,7 +705,7 @@ test("a turn releases the display even when it throws", async () => {
   const { registry, cleanup } = fixture();
   try {
     const ada = registry.create({ name: "Ada" });
-    const bus = new AgentBus(registry, async () => {});
+    const bus = new TestBus(registry, async () => {});
     const { box } = stubBox();
     const display = new DisplayLease();
     const capture: Capture = { params: [] };
@@ -747,7 +748,7 @@ test("the transcript records what tools a turn actually ran", async () => {
   const { registry, cleanup } = fixture();
   try {
     const ada = registry.create({ name: "Ada" });
-    const bus = new AgentBus(registry, async () => {});
+    const bus = new TestBus(registry, async () => {});
     const { box } = stubBox();
     const capture: Capture = { params: [] };
 
@@ -811,7 +812,7 @@ test("a failed tool is recorded as an error, not as work done", async () => {
   const { registry, cleanup } = fixture();
   try {
     const ada = registry.create({ name: "Ada" });
-    const bus = new AgentBus(registry, async () => {});
+    const bus = new TestBus(registry, async () => {});
     const capture: Capture = { params: [] };
 
     // No box, so the computer tool is unavailable and dispatch reports an error.
@@ -850,7 +851,7 @@ test("a peer wake is presented differently from a user message", async () => {
   try {
     const ada = registry.create({ name: "Ada" });
     const bob = registry.create({ name: "Bob" });
-    const bus = new AgentBus(registry, async () => {});
+    const bus = new TestBus(registry, async () => {});
     const capture: Capture = { params: [] };
     const { client } = stubClient([message([textBlock("ok")])], capture);
 
@@ -942,7 +943,7 @@ test("an oversized history is summarised before the request, and the summary per
     DEFAULT_POLICY.triggerTokens = 5_000;
     DEFAULT_POLICY.keepTailTokens = 2_000;
 
-    const bus = new AgentBus(registry, async () => {});
+    const bus = new TestBus(registry, async () => {});
     const capture: Capture = { params: [] };
     const summaryCalls: Anthropic.MessageCreateParams[] = [];
     const client = stubClientWithSummariser(
@@ -1028,7 +1029,7 @@ test("a turn still runs when the summariser fails", async () => {
     DEFAULT_POLICY.triggerTokens = 5_000;
     DEFAULT_POLICY.keepTailTokens = 2_000;
 
-    const bus = new AgentBus(registry, async () => {});
+    const bus = new TestBus(registry, async () => {});
     const capture: Capture = { params: [] };
     const client = stubClientWithSummariser([message([textBlock("done")])], capture, () => {
       throw new Error("overloaded");
@@ -1115,7 +1116,7 @@ test("a turn that overflows mid-way sheds screenshots and finishes", async () =>
   const previousTrigger = DEFAULT_POLICY.triggerTokens;
   try {
     const ada = registry.create({ name: "Ada" });
-    const bus = new AgentBus(registry, async () => {});
+    const bus = new TestBus(registry, async () => {});
     const { box } = stubBox();
     const capture: Capture = { params: [] };
 
@@ -1209,7 +1210,7 @@ test("a turn that overflows mid-way on context window sheds tool results and fin
   const previousTrigger = DEFAULT_POLICY.triggerTokens;
   try {
     const ada = registry.create({ name: "Ada" });
-    const bus = new AgentBus(registry, async () => {});
+    const bus = new TestBus(registry, async () => {});
     const { box } = stubBox();
     const capture: Capture = { params: [] };
 
@@ -1306,7 +1307,7 @@ test("a request that cannot be made to fit fails with a usable message", async (
   const previousTrigger = DEFAULT_POLICY.triggerTokens;
   try {
     const ada = registry.create({ name: "Ada" });
-    const bus = new AgentBus(registry, async () => {});
+    const bus = new TestBus(registry, async () => {});
     const capture: Capture = { params: [] };
     DEFAULT_POLICY.triggerTokens = 10_000_000;
 
@@ -1340,7 +1341,7 @@ test("a summary is prepared in the background and adopted without a wait", async
   const previousKeep = DEFAULT_POLICY.keepTailTokens;
   try {
     const ada = registry.create({ name: "Ada" });
-    const bus = new AgentBus(registry, async () => {});
+    const bus = new TestBus(registry, async () => {});
 
     const entries = bulkyHistory(12, 400);
     for (const entry of entries) {
@@ -1448,7 +1449,7 @@ test("a stop ends a running turn at the next round, and says so in the transcrip
   const policy = policyFixture();
   try {
     const ada = registry.create({ name: "Ada" });
-    const bus = new AgentBus(registry, async () => {});
+    const bus = new TestBus(registry, async () => {});
     const { box } = stubBox();
     const capture: Capture = { params: [] };
 
@@ -1492,7 +1493,7 @@ test("the next turn is not refused by the previous turn's stop", async () => {
   const policy = policyFixture();
   try {
     const ada = registry.create({ name: "Ada" });
-    const bus = new AgentBus(registry, async () => {});
+    const bus = new TestBus(registry, async () => {});
     const capture: Capture = { params: [] };
     const { client } = stubClient([message([textBlock("done")])], capture);
     const deps = {
@@ -1526,7 +1527,7 @@ test("an exhausted budget refuses the turn before it spends anything", async () 
   const policy = policyFixture({ budgetTokens: 100 }, 5_000);
   try {
     const ada = registry.create({ name: "Ada" });
-    const bus = new AgentBus(registry, async () => {});
+    const bus = new TestBus(registry, async () => {});
     const capture: Capture = { params: [] };
     const { client } = stubClient([message([textBlock("should not be reached")])], capture);
 
@@ -1554,7 +1555,7 @@ test("a gated tool call comes back as a tool error, not as a crash", async () =>
   const policy = policyFixture({ approvalRequiredCommands: ["rm "] });
   try {
     const ada = registry.create({ name: "Ada" });
-    const bus = new AgentBus(registry, async () => {});
+    const bus = new TestBus(registry, async () => {});
     const { box, calls } = stubBox();
     const capture: Capture = { params: [] };
     const { client } = stubClient(
@@ -1605,7 +1606,7 @@ test("the wake limit stops two agents from waking each other forever", async () 
   try {
     const ada = registry.create({ name: "Ada" });
     const bob = registry.create({ name: "Bob" });
-    const bus = new AgentBus(registry, async () => {});
+    const bus = new TestBus(registry, async () => {});
     const capture: Capture = { params: [] };
     const { client } = stubClient(
       [
@@ -1643,7 +1644,7 @@ test("a dropped connection mid-turn is retried, and the turn finishes", async ()
   const { registry, cleanup } = fixture();
   try {
     const ada = registry.create({ name: "Ada" });
-    const bus = new AgentBus(registry, async () => {});
+    const bus = new TestBus(registry, async () => {});
     const capture: Capture = { params: [] };
 
     // Two rounds fail with a wrapped ECONNRESET — the shape a real dropped connection has — then the
@@ -1699,7 +1700,7 @@ test("a model connection timeout is retried to the limit, then the conversation 
   const { registry, cleanup } = fixture();
   try {
     const ada = registry.create({ name: "Ada" });
-    const bus = new AgentBus(registry, async () => {});
+    const bus = new TestBus(registry, async () => {});
     let attempts = 0;
     const client = fakeModel(() => {
       attempts += 1;
@@ -1775,7 +1776,7 @@ test("an overloaded provider is retried by the host alone: requests equal the ho
       registry.create({ name: "Ada" }),
       [{ id: "m", fromId: "user", fromName: "user", text: "work", priority: false, receivedAt: "" }],
       new AbortController().signal,
-      { client, registry, bus: new AgentBus(registry, async () => {}), box: undefined, resolution: undefined, onEvent: event => events.push(event as { type: string; kind?: string }) }
+      { client, registry, bus: new TestBus(registry, async () => {}), box: undefined, resolution: undefined, onEvent: event => events.push(event as { type: string; kind?: string }) }
     );
     assert.equal(requests, CAPACITY_POLICY.maxAttempts, "one request per host attempt, not the host's attempts times the SDK's");
     const retries = events.filter(event => event.type === "retrying");
@@ -1831,7 +1832,7 @@ test("an error the provider reports inside a stream that already answered 200 is
       ada,
       [{ id: "m", fromId: "user", fromName: "user", text: "work", priority: false, receivedAt: "" }],
       new AbortController().signal,
-      { client, registry, bus: new AgentBus(registry, async () => {}), box: undefined, resolution: undefined, onEvent: event => events.push(event as { type: string }) }
+      { client, registry, bus: new TestBus(registry, async () => {}), box: undefined, resolution: undefined, onEvent: event => events.push(event as { type: string }) }
     );
     assert.equal(requests, 2, "the broken stream, then one retry that finished");
     const retries = events.filter(event => event.type === "retrying");
@@ -1854,7 +1855,7 @@ test("a rejected request is not retried, and the error is not hidden behind dela
   const { registry, cleanup } = fixture();
   try {
     const ada = registry.create({ name: "Ada" });
-    const bus = new AgentBus(registry, async () => {});
+    const bus = new TestBus(registry, async () => {});
     const capture: Capture = { params: [] };
 
     let attempts = 0;
@@ -1890,7 +1891,7 @@ test("a plan and todo list survive a compaction that replaces the conversation",
   const previousKeep = DEFAULT_POLICY.keepTailTokens;
   try {
     const ada = registry.create({ name: "Ada" });
-    const bus = new AgentBus(registry, async () => {});
+    const bus = new TestBus(registry, async () => {});
 
     // The agent has written a plan and a list, and then done enough work to force a summary.
     registry.writePlan(ada.id, "Ship the parser. Ruled out regexes: nested quotes.");
@@ -1942,7 +1943,7 @@ test("SetPlan and SetTodos round-trip through the tools", async () => {
   const { registry, cleanup } = fixture();
   try {
     const ada = registry.create({ name: "Ada" });
-    const bus = new AgentBus(registry, async () => {});
+    const bus = new TestBus(registry, async () => {});
     const capture: Capture = { params: [] };
     const { client } = stubClient(
       [
@@ -1993,7 +1994,7 @@ test("read_file on an image hands the model the image itself", async () => {
   const { registry, cleanup } = fixture();
   try {
     const ada = registry.create({ name: "Ada" });
-    const bus = new AgentBus(registry, async () => {});
+    const bus = new TestBus(registry, async () => {});
     const { box, calls } = stubBox();
     const capture: Capture = { params: [] };
     const { client } = stubClient(
@@ -2035,7 +2036,7 @@ test("text followed only by bookkeeping calls is the answer, filed — it lands 
   const { registry, cleanup } = fixture();
   try {
     const ada = registry.create({ name: "Ada" });
-    const bus = new AgentBus(registry, async () => {});
+    const bus = new TestBus(registry, async () => {});
     const capture: Capture = { params: [] };
     const analysis =
       "16GB 内存的结论:7B 量化模型可以流畅跑,13B 勉强可用,70B 完全放不下。" +
@@ -2089,7 +2090,7 @@ test("the filed-answer rule leaves asides and provisional narration alone", asyn
   const { registry, cleanup } = fixture();
   try {
     const ada = registry.create({ name: "Ada" });
-    const bus = new AgentBus(registry, async () => {});
+    const bus = new TestBus(registry, async () => {});
     const { box } = stubBox();
     const capture: Capture = { params: [] };
     const { client } = stubClient(
@@ -2134,7 +2135,7 @@ test("a looping agent is stopped early, with the repeated call named", async () 
   const { registry, cleanup } = fixture();
   try {
     const ada = registry.create({ name: "Ada" });
-    const bus = new AgentBus(registry, async () => {});
+    const bus = new TestBus(registry, async () => {});
     const { box } = stubBox();
     const capture: Capture = { params: [] };
 
@@ -2173,7 +2174,7 @@ test("a turn that is still working continues instead of being abandoned", async 
     // A tiny budget, so the limit is reached in a test rather than in four hundred rounds. Read at
     // module load, so this test drives the loop directly rather than through runTurn.
     const ada = registry.create({ name: "Ada" });
-    const bus = new AgentBus(registry, async () => {});
+    const bus = new TestBus(registry, async () => {});
     const { box } = stubBox();
     const capture: Capture = { params: [] };
 
@@ -2224,7 +2225,7 @@ test("a turn that ends with nothing to say says that, rather than ending silentl
   const { registry, cleanup } = fixture();
   try {
     const ada = registry.create({ name: "Ada" });
-    const bus = new AgentBus(registry, async () => {});
+    const bus = new TestBus(registry, async () => {});
     const capture: Capture = { params: [] };
 
     // A final message with no text: thinking blocks only, an empty content array, a model that
@@ -2278,7 +2279,7 @@ test("NothingToSay ends a turn nobody is waiting on: reason recorded, nothing de
   const { registry, cleanup } = fixture();
   try {
     const ada = registry.create({ name: "Ada" });
-    const bus = new AgentBus(registry, async () => {});
+    const bus = new TestBus(registry, async () => {});
     const capture: Capture = { params: [] };
     // One reply only: the call must end the turn, or the stub runs dry and the test fails there.
     const { client } = stubClient(
@@ -2320,7 +2321,7 @@ test("NothingToSay is withheld from a turn a person opened, and refused if calle
   const { registry, cleanup } = fixture();
   try {
     const ada = registry.create({ name: "Ada" });
-    const bus = new AgentBus(registry, async () => {});
+    const bus = new TestBus(registry, async () => {});
     const capture: Capture = { params: [] };
     // The model calls it regardless (a forged or remembered call); the second reply answers the refusal.
     const { client } = stubClient(
@@ -2354,7 +2355,7 @@ test("NothingToSay is offered on a room message that addressed nobody, and on a 
   try {
     const ada = registry.create({ name: "Ada" });
     const bob = registry.create({ name: "Bob" });
-    const bus = new AgentBus(registry, async () => {});
+    const bus = new TestBus(registry, async () => {});
     for (const inbound of [
       { id: "m-room", fromId: "user", fromName: "user", text: "morning all", priority: false, receivedAt: "", addressed: false as const },
       { id: "m-peer", fromId: bob.id, fromName: "Bob", text: "fyi: done", priority: false, receivedAt: "" },
@@ -2378,7 +2379,7 @@ test("a round that streams only tool calls is not mistaken for a stalled one", a
   const { registry, cleanup } = fixture();
   try {
     const ada = registry.create({ name: "Ada" });
-    const bus = new AgentBus(registry, async () => {});
+    const bus = new TestBus(registry, async () => {});
     const capture: Capture = { params: [] };
 
     const toolRound = message([toolUseBlock("RememberFact", { text: "x" }, "t1")], "tool_use");
@@ -2429,7 +2430,7 @@ test("a stop pressed while the history is being compacted is not cleared by the 
     // The tail has to be small too, or the whole window counts as tail and no cut is named.
     DEFAULT_POLICY.keepTailTokens = 20;
     const ada = registry.create({ name: "Ada" });
-    const bus = new AgentBus(registry, async () => {});
+    const bus = new TestBus(registry, async () => {});
     for (const entry of bulkyHistory(12, 400)) registry.appendTranscript(ada.id, entry as never);
 
     const capture: Capture = { params: [] };
@@ -2498,7 +2499,7 @@ test("a continuation reassembles its request instead of growing the old one", as
     // Two rounds per pass, so the limit is reached quickly and a continuation happens.
     process.env.AGENTBOX_MAX_ROUNDS = "2";
     const ada = registry.create({ name: "Ada" });
-    const bus = new AgentBus(registry, async () => {});
+    const bus = new TestBus(registry, async () => {});
     const { box } = stubBox();
     const capture: Capture = { params: [] };
 
@@ -2544,7 +2545,7 @@ test("a turn killed mid-flight leaves a record that it was interrupted", async (
   const dir = tempDir("agentbox-turns-");
   try {
     const ada = registry.create({ name: "Ada" });
-    const bus = new AgentBus(registry, async () => {});
+    const bus = new TestBus(registry, async () => {});
     const ledger = new TurnLedger(join(dir, "turns.jsonl"));
     const capture: Capture = { params: [] };
 
@@ -2576,7 +2577,7 @@ test("a turn that finishes leaves nothing to resume", async () => {
   const dir = tempDir("agentbox-turns-");
   try {
     const ada = registry.create({ name: "Ada" });
-    const bus = new AgentBus(registry, async () => {});
+    const bus = new TestBus(registry, async () => {});
     const ledger = new TurnLedger(join(dir, "turns.jsonl"));
     const capture: Capture = { params: [] };
     const { client } = stubClient([message([textBlock("done")])], capture);
@@ -2602,7 +2603,7 @@ test("a turn that throws is closed too, not left looking interrupted", async () 
   const dir = tempDir("agentbox-turns-");
   try {
     const ada = registry.create({ name: "Ada" });
-    const bus = new AgentBus(registry, async () => {});
+    const bus = new TestBus(registry, async () => {});
     const ledger = new TurnLedger(join(dir, "turns.jsonl"));
     const exploding = fakeModel(() => {
       throw new Error("400 model does not exist");
@@ -2633,7 +2634,7 @@ test("the call that was in flight survives into the resumed turn, marked unknown
   const { registry, cleanup } = fixture();
   try {
     const ada = registry.create({ name: "Ada" });
-    const bus = new AgentBus(registry, async () => {});
+    const bus = new TestBus(registry, async () => {});
     const capture: Capture = { params: [] };
     const { client } = stubClient([message([textBlock("checked, it had gone through")])], capture);
 
@@ -2685,7 +2686,7 @@ test("a context-squeezed response is discarded, billed, and the round retried", 
   const usagePath = join(tempDir("agentbox-truncusage-"), "usage.jsonl");
   try {
     const ada = registry.create({ name: "Ada" });
-    const bus = new AgentBus(registry, async () => {});
+    const bus = new TestBus(registry, async () => {});
     const { box } = stubBox();
     const capture: Capture = { params: [] };
     DEFAULT_POLICY.triggerTokens = 10_000_000; // keep proactive compaction out of the way
@@ -2769,7 +2770,7 @@ test("a user message during a running turn steers the next round instead of wait
     const { client } = stubClient(replies, capture);
 
     // The bus is real; the box's exec is the mid-turn moment the user types.
-    const bus = new AgentBus(registry, async () => {});
+    const bus = new TestBus(registry, async () => {});
     const box = {
       exec: async () => {
         bus.sendFromUser(ada.id, "actually, also change the title");
@@ -2811,7 +2812,7 @@ test("a resumed turn re-runs the safe half of an interrupted batch and leaves th
   const { registry, cleanup } = fixture();
   try {
     const ada = registry.create({ name: "Ada" });
-    const bus = new AgentBus(registry, async () => {});
+    const bus = new TestBus(registry, async () => {});
     const capture: Capture = { params: [] };
 
     // What a crash leaves behind: an assistant entry calling read_file and bash,
@@ -2880,7 +2881,7 @@ test("an ordinary (non-resumed) turn never replays a trailing batch", async () =
   const { registry, cleanup } = fixture();
   try {
     const ada = registry.create({ name: "Ada" });
-    const bus = new AgentBus(registry, async () => {});
+    const bus = new TestBus(registry, async () => {});
     const capture: Capture = { params: [] };
     let reads = 0;
 
@@ -2923,7 +2924,7 @@ test("the transcript records when a tool batch started and when its results were
   const { registry, cleanup } = fixture();
   try {
     const ada = registry.create({ name: "Ada" });
-    const bus = new AgentBus(registry, async () => {});
+    const bus = new TestBus(registry, async () => {});
     // When the tool itself ran, by the same clock the transcript stamps with (INV-745): the
     // stamps must bracket it, which needs no guess at how long a timer really took.
     const ran: { start?: number; end?: number } = {};
@@ -2997,7 +2998,7 @@ test("a resumed turn's usage rows carry the work id of the turn it picked up", a
   const root = tempDir("agentbox-workid-");
   try {
     const ada = registry.create({ name: "Ada" });
-    const bus = new AgentBus(registry, async () => {});
+    const bus = new TestBus(registry, async () => {});
     const turns = new TurnLedger(join(root, "turns.jsonl"));
     const usage = new UsageLog(join(root, "usage.jsonl"));
     const { client } = stubClient([message([textBlock("done")])], { params: [] });
@@ -3040,7 +3041,7 @@ test("a turn that is not a resumption starts its own work", async () => {
   const root = tempDir("agentbox-workid2-");
   try {
     const ada = registry.create({ name: "Ada" });
-    const bus = new AgentBus(registry, async () => {});
+    const bus = new TestBus(registry, async () => {});
     const usage = new UsageLog(join(root, "usage.jsonl"));
     const { client } = stubClient([message([textBlock("done")])], { params: [] });
     for (const text of ["first thing", "unrelated second thing"]) {
@@ -3081,7 +3082,7 @@ test("a continuation keeps the memory selection made for the request", async () 
         text: `FACT-${index + 1} ${"detail ".repeat(60)}`,
       }))
     );
-    const bus = new AgentBus(registry, async () => {});
+    const bus = new TestBus(registry, async () => {});
     const { box } = stubBox();
     const capture: Capture = { params: [] };
     const client = fakeModel(
@@ -3133,7 +3134,7 @@ test("auto-review in shadow mode records a verdict and changes nothing; enforce 
   const policy = policyFixture();
   try {
     const ada = registry.create({ name: "Ada" });
-    const bus = new AgentBus(registry, async () => {});
+    const bus = new TestBus(registry, async () => {});
     const { box, calls } = stubBox();
     const reviewed: { tool: string; trusted: readonly string[]; untrusted: readonly string[] }[] = [];
     const reviewer = (mode: "shadow" | "enforce", handBack = false) => ({
@@ -3210,7 +3211,7 @@ test("hooks in Claude Code's dialect: PreToolUse blocks a call, Stop sends the m
   const { registry, cleanup } = fixture();
   try {
     const ada = registry.create({ name: "Ada" });
-    const bus = new AgentBus(registry, async () => {});
+    const bus = new TestBus(registry, async () => {});
     const { box, calls } = stubBox();
     const hooks = new HookRunner({
       path: null,
@@ -3271,7 +3272,7 @@ test("steering is left queued while the model is finishing: a Stop hook's send-b
   const { registry, cleanup } = fixture();
   try {
     const ada = registry.create({ name: "Ada" });
-    const bus = new AgentBus(registry, async () => {});
+    const bus = new TestBus(registry, async () => {});
     const { box } = stubBox();
     const hooks = new HookRunner({
       path: null,
@@ -3327,7 +3328,7 @@ test("reads asked for together run together; a shell call between them runs alon
   const { registry, cleanup } = fixture();
   try {
     const ada = registry.create({ name: "Ada" });
-    const bus = new AgentBus(registry, async () => {});
+    const bus = new TestBus(registry, async () => {});
     // Order, not wall-clock time (INV-745): a timer may fire a millisecond before Date.now() says
     // it should, so "20ms later" flaked on CI. Each call logs when it starts and when it ends.
     const timeline: string[] = [];
@@ -3391,7 +3392,7 @@ test("the opening line beside the first tool calls is handed to the chat once, a
   const { registry, cleanup } = fixture();
   try {
     const ada = registry.create({ name: "Ada" });
-    const bus = new AgentBus(registry, async () => {});
+    const bus = new TestBus(registry, async () => {});
     const { box } = stubBox();
     const events: { type: string; text?: string }[] = [];
     const client = fakeModel(({ index }) =>
@@ -3424,7 +3425,7 @@ test("a hidden wake gets no interim line: nobody is waiting on a scheduled run (
   try {
     const ada = registry.create({ name: "Ada" });
     const bob = registry.create({ name: "Bob" });
-    const bus = new AgentBus(registry, async () => {});
+    const bus = new TestBus(registry, async () => {});
     const { box } = stubBox();
     const events: { type: string }[] = [];
     const client = fakeModel(({ index }) =>
@@ -3460,7 +3461,7 @@ test("a verdict from memory on a turn with no tool call is sent back once with a
   const { registry, cleanup } = fixture();
   try {
     const ada = registry.create({ name: "Ada" });
-    const bus = new AgentBus(registry, async () => {});
+    const bus = new TestBus(registry, async () => {});
     const { box } = stubBox();
     const capture: Capture = { params: [] };
     const client = fakeModel(
@@ -3503,7 +3504,7 @@ test("a ruling after a tool ran is the model's to make; the guards are bounded a
   const previous = process.env.AGENTBOX_GUARDS;
   try {
     const ada = registry.create({ name: "Ada" });
-    const bus = new AgentBus(registry, async () => {});
+    const bus = new TestBus(registry, async () => {});
     const { box } = stubBox();
     // After a search, "does not exist" is a finding, not a guess.
     const capture: Capture = { params: [] };
@@ -3559,7 +3560,7 @@ test("acknowledged, ran tools, ended silent: one closing nudge, then the result 
   const { registry, cleanup } = fixture();
   try {
     const ada = registry.create({ name: "Ada" });
-    const bus = new AgentBus(registry, async () => {});
+    const bus = new TestBus(registry, async () => {});
     const { box } = stubBox();
     const capture: Capture = { params: [] };
     const client = fakeModel(
@@ -3610,7 +3611,7 @@ test("acknowledged, ran tools, ended silent: one closing nudge, then the result 
     const notices: string[] = [];
     await runTurn(ada, [{ ...request, work }], new AbortController().signal, {
       client: silent.client, registry, box, resolution: undefined, provider: MINIMAX_PROFILE, askSecret: () => "in the app",
-      bus: new AgentBus(registry, async () => {}, undefined, undefined, false, undefined, focus),
+      bus: new TestBus(registry, async () => {}, undefined, undefined, false, undefined, focus),
       onEvent: event => { if (event.type === "text") notices.push(event.delta); },
     });
     assert.equal(silent.capture.params.length, 3, "only one attempt to explain the app request");
@@ -3630,7 +3631,7 @@ test("the engine commits a fork only after the results entry is on disk (docs/32
     const ledger = new PendingWork(ledgerPath);
     const ada = registry.create({ name: "Ada" });
     // A bus whose child turns say one line each, so the join has findings to return.
-    const bus = new AgentBus(registry, async (record, inbound, _signal, conversation) => {
+    const bus = new TestBus(registry, async (record, inbound, _signal, conversation) => {
       registry.appendTranscript(record.id, { role: "assistant", text: `read ${inbound.map(m => m.text).join(" ")}`, at: new Date().toISOString() }, conversation);
     });
     const { box } = stubBox();
@@ -3693,7 +3694,7 @@ test("prose written on a teammate-woken turn is delivered to that teammate", asy
     const ada = registry.create({ name: "Ada" });
     const bob = registry.create({ name: "Bob" });
     const woken: { name: string; text: string; relayed: boolean | undefined }[] = [];
-    const bus = new AgentBus(registry, async (agent, inbound) => {
+    const bus = new TestBus(registry, async (agent, inbound) => {
       for (const m of inbound) woken.push({ name: agent.profile.name, text: m.text, relayed: m.relayed });
     });
     const { client } = stubClient([message([textBlock("Three questions: what, where, when?")])], { params: [] });
@@ -3714,7 +3715,7 @@ test("a relayed reply is not relayed back, and a turn that already messaged the 
     const ada = registry.create({ name: "Ada" });
     const bob = registry.create({ name: "Bob" });
     const woken: string[] = [];
-    const bus = new AgentBus(registry, async (agent, inbound) => {
+    const bus = new TestBus(registry, async (agent, inbound) => {
       for (const m of inbound) woken.push(`${agent.profile.name}:${m.text}`);
     });
 
@@ -3761,7 +3762,7 @@ test("assigning a task tells the assignee, and creating an agent greets it", asy
     const boss = registry.create({ name: "Boss" });
     const egg = registry.create({ name: "Egg" });
     const woken: string[] = [];
-    const bus = new AgentBus(registry, async (agent, inbound) => {
+    const bus = new TestBus(registry, async (agent, inbound) => {
       for (const m of inbound) woken.push(`${agent.profile.name}<-${m.fromName}:${m.text.slice(0, 40)}`);
     });
     const { TaskStore } = await import("./tasks.ts");
@@ -3799,7 +3800,7 @@ test("a turn opened by a teammate is offered no tool that reaches the person", a
   try {
     const ada = registry.create({ name: "Ada" });
     const bob = registry.create({ name: "Bob" });
-    const bus = new AgentBus(registry, async () => {});
+    const bus = new TestBus(registry, async () => {});
     const capture: Capture = { params: [] };
     const { client } = stubClient([message([textBlock("noted")])], capture);
     await runTurn(ada, [peerMessage(bob, "what colour?", true)], new AbortController().signal, {
@@ -3836,7 +3837,7 @@ test("a background fork returns at once and its findings arrive in the parent as
       }
       return message([textBlock("On it.")]);
     });
-    const bus = new AgentBus(registry, async (agent, inbound, signal, conversation) => {
+    const bus = new TestBus(registry, async (agent, inbound, signal, conversation) => {
       for (const m of inbound) woken.push(`${conversation}:${m.fromId}:${m.text.slice(0, 40)}`);
       await runTurn(agent, inbound, signal, { client, registry, bus, box: undefined, resolution: undefined, conversation });
     });
@@ -3865,7 +3866,7 @@ test("a model cannot execute a tool omitted by its profile, while a default agen
         message([textBlock("Finished.")]),
       ], capture);
       await runTurn(agent, [{ id: "permission-check", fromId: "user", fromName: "user", text: "look", priority: false, receivedAt: "" }],
-        new AbortController().signal, { client, registry, bus: new AgentBus(registry, async () => {}), box, resolution: undefined });
+        new AbortController().signal, { client, registry, bus: new TestBus(registry, async () => {}), box, resolution: undefined });
       if (agent.id === restricted.id) {
         assert.equal(calls.length, 0);
         assert.match(JSON.stringify(capture.params[1]?.messages), /unavailable in the current execution context/);
@@ -3900,7 +3901,7 @@ test("scoped MCP lookup wrappers reach permitted tools and refuse an unlisted ta
     await runTurn(agent,
       [{ id: "connector-check", fromId: "user", fromName: "user", text: "use the assigned connector", priority: false, receivedAt: "" }],
       new AbortController().signal, {
-        client, registry, bus: new AgentBus(registry, async () => {}), box: undefined, resolution: undefined,
+        client, registry, bus: new TestBus(registry, async () => {}), box: undefined, resolution: undefined,
         mcp: fakeMcp as unknown as NonNullable<Parameters<typeof runTurn>[3]["mcp"]>,
       });
     assert.deepEqual(capture.params[0]?.tools?.map(tool => "name" in tool ? tool.name : undefined), ["FindMcpTool", "UseMcpTool"]);
@@ -3928,7 +3929,7 @@ test("an allowlist names an MCP service with server__* or every service with mcp
       await runTurn(registry.create({ name: `A${registry.list().length}`, tools }),
         [{ id: "m", fromId: "user", fromName: "user", text: "go", priority: false, receivedAt: "" }],
         new AbortController().signal, {
-          client, registry, bus: new AgentBus(registry, async () => {}), box: undefined, resolution: undefined,
+          client, registry, bus: new TestBus(registry, async () => {}), box: undefined, resolution: undefined,
           mcp: fakeMcp as unknown as NonNullable<Parameters<typeof runTurn>[3]["mcp"]>,
         });
       return { names: (capture.params[0]?.tools ?? []).map(tool => ("name" in tool ? tool.name : "")), capture };
@@ -3957,7 +3958,7 @@ test("a turn traces each LLM call: one span, the turn's trace id, token usage on
   const { registry, cleanup } = fixture();
   try {
     const ada = registry.create({ name: "Ada" });
-    const bus = new AgentBus(registry, async () => {});
+    const bus = new TestBus(registry, async () => {});
     const capture: Capture = { params: [] };
     const { client } = stubClient([message([textBlock("done")])], capture);
 
@@ -4013,7 +4014,7 @@ test("a failed LLM call still ends its span, marked with the error", async () =>
   const { registry, cleanup } = fixture();
   try {
     const ada = registry.create({ name: "Ada" });
-    const bus = new AgentBus(registry, async () => {});
+    const bus = new TestBus(registry, async () => {});
     // An unrecognised failure is not retried (decideRetry), so this is exactly one span.
     const client = {
       messages: {
@@ -4053,7 +4054,7 @@ test("AGENTBOX_TRACE_MESSAGES=1 adds user/assistant message events on the span",
   const { registry, cleanup } = fixture();
   try {
     const ada = registry.create({ name: "Ada" });
-    const bus = new AgentBus(registry, async () => {});
+    const bus = new TestBus(registry, async () => {});
     const capture: Capture = { params: [] };
     const { client } = stubClient([message([textBlock("Hello from Ada!")])], capture);
 
@@ -4092,7 +4093,7 @@ test("AGENTBOX_TRACE_VERSION writes gen_ai.agent.version on every span", async (
   const { registry, cleanup } = fixture();
   try {
     const ada = registry.create({ name: "Ada" });
-    const bus = new AgentBus(registry, async () => {});
+    const bus = new TestBus(registry, async () => {});
     const capture: Capture = { params: [] };
     const { client } = stubClient([message([textBlock("ok")])], capture);
 
@@ -4126,7 +4127,7 @@ test("a tool call whose connections the relay refused gets one line saying so on
   const { registry, cleanup } = fixture();
   try {
     const ada = registry.create({ name: "Ada" });
-    const bus = new AgentBus(registry, async () => {});
+    const bus = new TestBus(registry, async () => {});
     const { box, calls } = stubBox();
     const capture: Capture = { params: [] };
     const { client } = stubClient(
@@ -4189,7 +4190,7 @@ test("a tool set change moves the tools fingerprint, leaves stable alone, and th
   const dir = tempDir("agentbox-cache-");
   try {
     let ada = registry.create({ name: "Ada" });
-    const bus = new AgentBus(registry, async () => {});
+    const bus = new TestBus(registry, async () => {});
     const ledger = new TurnLedger(join(dir, "turns.jsonl"));
     const turn = async (text: string) => {
       const { client } = stubClient([message([textBlock("ok")])], { params: [] });
@@ -4237,7 +4238,7 @@ test("the round span carries the three digests and which segments changed (INV-7
   const dir = tempDir("agentbox-cache-");
   try {
     const ada = registry.create({ name: "Ada" });
-    const bus = new AgentBus(registry, async () => {});
+    const bus = new TestBus(registry, async () => {});
     const ledger = new TurnLedger(join(dir, "turns.jsonl"));
     const spans: Record<string, unknown>[] = [];
     const tracer: Tracer = {
@@ -4289,7 +4290,7 @@ async function turnWithEffects(conversation: string | undefined) {
     ], capture);
     await runTurn(ada, [{ id: "m-fx", fromId: "user", fromName: "user", text: "publish it", priority: false, receivedAt: "" }],
       new AbortController().signal, {
-        client, registry, bus: new AgentBus(registry, async () => {}), box: undefined, resolution: undefined,
+        client, registry, bus: new TestBus(registry, async () => {}), box: undefined, resolution: undefined,
         policy: policy.gate, mcp, effects,
         ...(conversation !== undefined ? { conversation } : {}),
       });
@@ -4322,7 +4323,7 @@ test("a request the provider refuses for an image it cannot read is retried with
   const { registry, cleanup } = fixture();
   try {
     const ada = registry.create({ name: "Ada", description: "test" });
-    const bus = new AgentBus(registry, async () => {});
+    const bus = new TestBus(registry, async () => {});
     const { box } = stubBox();
     const capture: Capture = { params: [] };
     const replies = [
@@ -4355,7 +4356,7 @@ test("read_file attaches an image only when the bytes are one: a text file calle
   const { registry, cleanup } = fixture();
   try {
     const ada = registry.create({ name: "Ada", description: "test" });
-    const bus = new AgentBus(registry, async () => {});
+    const bus = new TestBus(registry, async () => {});
     const { box, calls } = stubBox();
     (box as unknown as { downloadFile: (path: string) => Promise<unknown> }).downloadFile = async (path: string) => {
       calls.push({ kind: "download", detail: path });
@@ -4385,7 +4386,7 @@ test("a 15K analysis filed before a bookkeeping call is the channel's reply, not
   const { registry, cleanup } = fixture();
   try {
     const ada = registry.create({ name: "Ada" });
-    const bus = new AgentBus(registry, async () => {});
+    const bus = new TestBus(registry, async () => {});
     const capture: Capture = { params: [] };
     const analysis = "两篇多智能体论文的对照分析。".repeat(1100); // ≈15K characters, ≈45KB UTF-8
     assert.ok(analysis.length >= 15_000);
@@ -4421,7 +4422,7 @@ test("an identical read remains a current observation past the repeats budget", 
   const { registry, cleanup } = fixture();
   try {
     const ada = registry.create({ name: "Ada" });
-    const bus = new AgentBus(registry, async () => {});
+    const bus = new TestBus(registry, async () => {});
     const { box, calls } = stubBox();
     (box as unknown as { readFile: (path: string) => Promise<unknown> }).readFile = async (path: string) => {
       calls.push({ kind: "read", detail: path });
@@ -4453,7 +4454,7 @@ test("at the call budget the turn hands the work back as a reply and an event; a
   const { registry, cleanup } = fixture();
   try {
     const ada = registry.create({ name: "Ada" });
-    const bus = new AgentBus(registry, async () => {});
+    const bus = new TestBus(registry, async () => {});
     const { box } = stubBox();
     const capture: Capture = { params: [] };
     // A model that never stops: a different file every round, so the loop detector stays quiet.
@@ -4487,7 +4488,7 @@ test("a vault value a host command printed is scrubbed from the text and interim
   const { registry, cleanup } = fixture();
   try {
     const ada = registry.create({ name: "Ada" });
-    const bus = new AgentBus(registry, async () => {});
+    const bus = new TestBus(registry, async () => {});
     const secret = "hunter2-very-secret-value-9";
     const capture: Capture = { params: [] };
     const { client } = stubClient(
@@ -4523,7 +4524,7 @@ test("a host without Poppy offers no Poppy tool, resident or behind the lookup p
   const { registry, cleanup } = fixture();
   try {
     const ada = registry.create({ name: "Ada" });
-    const bus = new AgentBus(registry, async () => {});
+    const bus = new TestBus(registry, async () => {});
     const person = { id: "m-u", fromId: "user", fromName: "user", text: "hi", priority: false, receivedAt: "" };
     const off: Capture = { params: [] };
     await runTurn(ada, [person], new AbortController().signal, { client: stubClient([message([textBlock("ok")])], off).client, registry, bus, box: undefined, resolution: undefined });
@@ -4542,7 +4543,7 @@ test("every way the turn loop ends is returned as an outcome, never inferred fro
   const policy = policyFixture({ budgetTokens: 100 }, 5_000), stopping = policyFixture();
   try {
     const ada = registry.create({ name: "Ada" });
-    const bus = new AgentBus(registry, async () => {});
+    const bus = new TestBus(registry, async () => {});
     const { box } = stubBox();
     const say = (text: string) => stubClient([message([textBlock(text)])], { params: [] }).client;
     const exploding = { messages: { stream: () => ({ on() {}, async finalMessage(): Promise<never> { throw new Error("boom: provider exploded"); } }) } } as unknown as Anthropic;
@@ -4592,6 +4593,26 @@ test("every way the turn loop ends is returned as an outcome, never inferred fro
     assert.deepEqual(await runGoalTurn({ admits: () => undefined, turnEnded: async () => {} }, undefined, ada.id, "main", ask(), () => ends(open(), {})), { how: "completed", as: "done" });
   } finally {
     policy.cleanup(); stopping.cleanup();
+    cleanup();
+  }
+});
+
+test("the turn loop runs under the turn id and execution id its opener named: one id on the events and in the turn ledger (INV-2850)", async () => {
+  const { registry, cleanup } = fixture();
+  const dir = tempDir("agentbox-turn-ids-");
+  try {
+    const ada = registry.create({ name: "Ada" });
+    const bus = new TestBus(registry, async () => {});
+    const { client } = stubClient([message([textBlock("done")])], { params: [] });
+    const turns = new TurnLedger(join(dir, "turns.jsonl"), () => {});
+    const seen: { turnId?: string; executionId?: string }[] = [];
+    await runTurn(ada, [{ id: "m-ids", fromId: "user", fromName: "user", text: "hi", priority: false, receivedAt: "" }], new AbortController().signal,
+      { client, registry, bus, box: undefined, resolution: undefined, turns, turnId: "turn-the-bus-named", executionId: "exec-the-bus-named", onEvent: event => seen.push(event) });
+    assert.ok(seen.length > 0);
+    assert.deepEqual([...new Set(seen.map(event => `${event.turnId}/${event.executionId}`))], ["turn-the-bus-named/exec-the-bus-named"]);
+    assert.deepEqual([...turns.turnsOf("m-ids").ids], ["turn-the-bus-named"], "the ledger's turn for this message is that one");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
     cleanup();
   }
 });

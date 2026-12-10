@@ -21,6 +21,7 @@ import { keepToolResult } from "./results.ts";
 import { storableResult } from "./turn.ts";
 
 import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+import { TestBus } from "../agents/testing/bus.ts";
 
 useTempDirCleanup();
 
@@ -33,7 +34,7 @@ function fixture() {
     ({
       agent,
       registry,
-      bus: new AgentBus(registry, async () => {}),
+      bus: new TestBus(registry, async () => {}),
       box: undefined,
       fetchedHome: root,
       conversation,

@@ -161,7 +161,7 @@ test("capturing an admitted message time does not skip interruption of eligible 
     assert.match(admittedAt ?? "", /^\d{4}-\d\d-\d\dT.*Z$/);
     await person;
   } finally {
-    if (orchestrator && agentId && orchestrator.bus.isActive(agentId)) orchestrator.stopAgent(agentId, "test");
+    if (orchestrator && agentId && orchestrator.bus.isActive(agentId, "main")) orchestrator.stopAgent(agentId, "test");
     await Promise.allSettled([background, person].filter((promise): promise is Promise<void> => promise !== undefined));
     if (previousHome === undefined) delete process.env.AGENTBOX_HOME;
     else process.env.AGENTBOX_HOME = previousHome;

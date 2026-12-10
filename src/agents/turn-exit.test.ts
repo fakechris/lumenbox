@@ -11,11 +11,12 @@ import { AgentBus, type BusEvent, type TurnRunner } from "./bus.ts";
 import type { InboundMessage } from "./admitted-message.ts";
 import { Inbox } from "./inbox.ts";
 import { AgentRegistry } from "./registry.ts";
-import { stepInterrupt } from "./step-interrupt.ts";
-import { TurnExits, type TurnEnded } from "./turn-exit.ts";
+import { stepInterrupt, TurnInterrupt } from "./step-interrupt.ts";
+import { TurnExits, type StartedTurn, type TurnEnded } from "./turn-exit.ts";
 import { interrupted, notStarted, type MessageFate, type TurnOutcome } from "./turn-outcome.ts";
 import { WorkAttention } from "./work-attention.ts";
 import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+import { TestBus, type StandIn } from "./testing/bus.ts";
 
 useTempDirCleanup();
 
@@ -31,15 +32,15 @@ function world() {
   /** Whether the conversation was already free each time a turn's end was told. */
   const freeAtEnd: boolean[] = [];
   const scripts = new Map<string, Script>();
-  const runner: TurnRunner = async (_agent, inbound, signal, _conversation, acknowledge) => {
+  const runner: StandIn = async (_agent, inbound, signal, _conversation, acknowledge) => {
     const script = [...scripts.entries()].find(([text]) => inbound.some(message => message.text.includes(text)))?.[1];
     if (script === undefined) { acknowledge(); return; }
     return script({ inbound, signal, acknowledge });
   };
   // The runner takes custody itself (deferred start), as the host's does once its turn ledger has the turn.
-  const bus: AgentBus = new AgentBus(registry, runner, event => {
+  const bus: AgentBus = new TestBus(registry, runner, event => {
     events.push(event);
-    if (event.type === "turn_ended") freeAtEnd.push(!bus.isActive(event.agentId, event.queueConversation));
+    if (event.type === "turn_ended") freeAtEnd.push(!bus.isActive(event.agentId, event.queueConversation) && !bus.isActive(event.agentId, event.conversation) && bus.flight.size === 0);
   }, inbox, true);
   const ended = () => events.filter((event): event is TurnEnded => event.type === "turn_ended");
   const records = () => readFileSync(path, "utf8").split("\n").filter(Boolean).map(line => JSON.parse(line) as { seq: number; event: string; why?: string; as?: number });
@@ -81,6 +82,7 @@ test("each exit ends its turn once: the outcome, a free conversation, a fate for
       assert.deepEqual(fatesOf(end), exit.fates, `${exit.name}: what became of its message`);
       assert.deepEqual(w.freeAtEnd, [true], `${exit.name}: the conversation was free when its end was told`);
       assert.equal(w.bus.isActive(w.mia.id, "main"), false);
+      assert.deepEqual([w.bus.flight.size, w.bus.anyTurnOf(w.mia.id)], [0, false], `${exit.name}: the in-flight set is empty after it`);
       assert.deepEqual(typesOf(w.events), ["turn_started", "turn_ended", ...exit.after], `${exit.name}: the older events follow, made from the one`);
       const started = w.events.find(event => event.type === "turn_started"), finished = w.events.find(event => event.type === "turn_finished");
       assert.ok(started?.type === "turn_started" && started.executionId !== undefined && started.executionId === end.executionId && started.turnId === end.turnId, "one turn id and one execution id from start to end");
@@ -97,7 +99,7 @@ test("each exit ends its turn once: the outcome, a free conversation, a fate for
 test("a turn that fails before it takes its messages keeps them for recovery, counted across restarts; the third failure drops them and tells the sender once (01-F4)", async () => {
   const w = world();
   try {
-    const failing: TurnRunner = async (_agent, inbound) => { if (inbound.some(message => message.text.includes("fail early"))) throw new Error("the turn ledger cannot be written"); };
+    const failing: StandIn = async (_agent, inbound) => { if (inbound.some(message => message.text.includes("fail early"))) throw new Error("the turn ledger cannot be written"); };
     const told = (bus: AgentBus) => bus.pendingCount(w.bob.id) + new Inbox<InboundMessage>(w.path).pending().filter(item => item.agentId === w.bob.id).length;
     const attempts = () => w.records().filter(record => record.event === "attempted").length;
     w.scripts.set("fail early", async () => { throw new Error("the turn ledger cannot be written"); });
@@ -114,7 +116,7 @@ test("a turn that fails before it takes its messages keeps them for recovery, co
     // Two restarts. The count is on the inbox row, so the second process knows the first one's try.
     const ends: TurnEnded[] = [];
     const restart = async () => {
-      const bus: AgentBus = new AgentBus(w.registry, (agent, inbound, ...rest) => agent.id === w.bob.id ? new Promise<void>(() => {}) : failing(agent, inbound, ...rest),
+      const bus: AgentBus = new TestBus(w.registry, (agent, inbound, ...rest) => agent.id === w.bob.id ? new Promise<void>(() => {}) : failing(agent, inbound, ...rest),
         event => { if (event.type === "turn_ended") ends.push(event); }, new Inbox<InboundMessage>(w.path), true);
       const restored = bus.recover();
       await new Promise(resolve => setTimeout(resolve, 30));
@@ -206,7 +208,7 @@ test("a listener that throws at a turn's start or end changes neither the outcom
     const registry = new AgentRegistry(join(dir, "agents"));
     const mia = registry.create({ name: "Mia" });
     const seen: BusEvent[] = [];
-    const bus = new AgentBus(registry, async () => {}, event => { seen.push(event); if (event.type === "turn_started" || event.type === "turn_ended") throw new Error("a listener broke"); });
+    const bus = new TestBus(registry, async () => {}, event => { seen.push(event); if (event.type === "turn_started" || event.type === "turn_ended") throw new Error("a listener broke"); });
     bus.sendFromUser(mia.id, "hello");
     await bus.runExclusive(mia.id, { userDriven: true });
     const ends = seen.filter((event): event is TurnEnded => event.type === "turn_ended");
@@ -225,7 +227,7 @@ test("a process that ends mid-turn tells no ending: what the turn had not taken 
       await new Promise(resolve => setImmediate(resolve));
       assert.deepEqual(typesOf(w.events), ["turn_started"], "the process is gone before any ending");
       const replayed: string[] = [];
-      const next = new AgentBus(w.registry, async (_agent, inbound) => { replayed.push(...inbound.map(message => message.text)); }, () => {}, new Inbox<InboundMessage>(w.path), true);
+      const next = new TestBus(w.registry, async (_agent, inbound) => { replayed.push(...inbound.map(message => message.text)); }, () => {}, new Inbox<InboundMessage>(w.path), true);
       assert.equal(next.recover(), taken ? 0 : 1);
       await next.idle();
       assert.deepEqual(replayed, taken ? [] : ["still running"]);
@@ -236,7 +238,7 @@ test("a process that ends mid-turn tells no ending: what the turn had not taken 
 test("a second ending for one turn, or an ending for a turn that never started, is thrown and not sent", () => {
   const sent: BusEvent[] = [];
   const exits = new TurnExits(event => sent.push(event));
-  const turn = { agentId: "a", conversation: "main", queueConversation: "main", turnId: "t1", executionId: "e1", inboundCount: 1 };
+  const turn: StartedTurn = { agentId: "a", conversation: "main", queueConversation: "main", turnId: "t1", executionId: "e1", inboundCount: 1, startedAt: "2026-12-10T00:00:00.000Z", for: "person", controller: new TurnInterrupt(), userDriven: true };
   exits.started(turn);
   exits.ended(turn, { how: "completed", as: "done" }, []);
   assert.throws(() => exits.ended(turn, { how: "completed", as: "done" }, []), /ended twice, or never started/);
@@ -250,7 +252,7 @@ test("a system note dropped as superseded is said to be, and is handed no sequen
     const registry = new AgentRegistry(join(dir, "agents"));
     const mia = registry.create({ name: "Mia" });
     const path = join(dir, "inbox.jsonl");
-    const bus = new AgentBus(registry, async () => {}, () => {}, new Inbox<InboundMessage>(path), false, undefined, new WorkAttention());
+    const bus = new TestBus(registry, async () => {}, () => {}, new Inbox<InboundMessage>(path), false, undefined, new WorkAttention());
     assert.deepEqual(bus.deliverSystem(mia.id, "a fork's late result", "main", "work-that-is-not-current"), { how: "superseded" });
     const records = readFileSync(path, "utf8").split("\n").filter(Boolean).map(line => JSON.parse(line) as { event: string; why?: string });
     assert.deepEqual(records.map(record => [record.event, record.why]), [["admitted", undefined], ["dropped", "superseded"]], "kept on the record, and dropped under its reason");

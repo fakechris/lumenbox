@@ -26,6 +26,7 @@ import {
 } from "./worktree-isolation.ts";
 
 import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+import { TestBus } from "../agents/testing/bus.ts";
 
 useTempDirCleanup();
 
@@ -288,7 +289,7 @@ test("a kept worktree nobody came back for: an empty one is removed and its fork
     const forks = new ForkEvents(join(root, "fork-events.jsonl"));
     pendingWork.forks = forks;
     const told: string[] = [];
-    const bus = new AgentBus(registry, async (_id, inbound) => { told.push(...inbound.map(message => message.text)); });
+    const bus = new TestBus(registry, async (_id, inbound) => { told.push(...inbound.map(message => message.text)); });
     const context = { agent, bus, pendingWork, box: adapter as unknown as BoxClient };
 
     const longAgo = new Date(Date.now() - KEPT_WORKTREE_MS - 60_000);
@@ -367,7 +368,7 @@ test("blocked and partial forks resume across processes in the same cwd and pres
         }],
         usage: { input_tokens: 120, output_tokens: 30 },
       }));
-      const bus = new AgentBus(registry, async (id, inbound, signal, conversation) => {
+      const bus = new TestBus(registry, async (id, inbound, signal, conversation) => {
         if (conversation === "main") {
           parentWakes.push(inbound.map(message => message.text).join("\n"));
           return;
@@ -419,7 +420,7 @@ test("blocked and partial forks resume across processes in the same cwd and pres
         'import { join } from "node:path";',
         'import { execFile } from "node:child_process";',
         'import { promisify } from "node:util";',
-        'import { AgentBus } from "./src/agents/bus.ts";',
+        'import { TestBus } from "./src/agents/testing/bus.ts";',
         'import { AgentRegistry } from "./src/agents/registry.ts";',
         'import { ForkEvents } from "./src/host/fork-events.ts";',
         'import { PendingWork } from "./src/host/pending-work.ts";',
@@ -480,7 +481,7 @@ test("blocked and partial forks resume across processes in the same cwd and pres
         '  if (hasMarker) sawMarker = true;',
         '  return { async *[Symbol.asyncIterator]() {}, finalMessage: async () => response, on() { return this; } };',
         '} } };',
-        'const bus = new AgentBus(registry, async (id, inbound, signal, conversation) => {',
+        'const bus = new TestBus(registry, async (id, inbound, signal, conversation) => {',
         '  if (conversation === "main") return;',
         '  turnConversation = conversation;',
         '  await runTurn(id, inbound, signal, { client, provider, registry, bus, box, boxWorkDir: root, pendingWork, usage, resolution: undefined, conversation });',
@@ -681,7 +682,7 @@ test("blocked fork wakes parent with self-decision guidance and resumes the same
     });
 
     const parentWakes: string[] = [];
-    const bus = new AgentBus(registry, async (id, inbound, signal, conversation) => {
+    const bus = new TestBus(registry, async (id, inbound, signal, conversation) => {
       if (conversation === "main") {
         parentWakes.push(inbound.map(m => m.text).join("\n"));
         return;
@@ -835,7 +836,7 @@ test("explore fork withholds bash and refuses its use without shell side effects
       };
     });
 
-    const bus = new AgentBus(registry, async (id, inbound, signal, conversation) => {
+    const bus = new TestBus(registry, async (id, inbound, signal, conversation) => {
       await runTurn(id, inbound, signal, {
         client: fakeClient,
         provider,

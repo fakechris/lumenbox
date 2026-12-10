@@ -1,5 +1,6 @@
 /** A turn takes at most so many messages and so much text; the rest waits its turn, in order (INV-1572). */
 
+import { TestBus } from "./testing/bus.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { rmSync } from "node:fs";
@@ -37,7 +38,7 @@ test("scenario: 1,000 queued notices drain eight at a time, in order, none lost;
       if (turns.length === 3) bus.sendFromUser(bob.id, "Chris: stop and summarise"); // arrives mid-backlog
       await tick();
     };
-    bus = new AgentBus(registry, runner as never);
+    bus = new TestBus(registry, runner as never);
     for (let i = 0; i < 1000; i++) bus.deliverSystem(bob.id, `notice ${String(i).padStart(4, "0")}`);
     for (let i = 0; i < 2000 && bus.pendingCount(bob.id) > 0; i++) await tick();
     await bus.wake(bob.id);

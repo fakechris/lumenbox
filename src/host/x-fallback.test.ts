@@ -18,6 +18,7 @@ import { parseKeptPointer, readFrontmatter } from "./fetched.ts";
 import { fetchXPost, XResolversUnavailable } from "./x-post.ts";
 
 import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+import { TestBus } from "../agents/testing/bus.ts";
 
 useTempDirCleanup();
 
@@ -40,7 +41,7 @@ function fixture(webFetch?: ToolContext["webFetch"], xFetch: ToolContext["xFetch
   const context = {
     agent,
     registry,
-    bus: new AgentBus(registry, async () => {}),
+    bus: new TestBus(registry, async () => {}),
     box: undefined,
     fetchedHome: root,
     xFetch,

@@ -17,6 +17,7 @@ import { buildTools, dispatchTool } from "../host/tools.ts";
 import { AGENT_MESSAGE_MAX_LENGTH, AgentBus, type BusEvent, type InboundMessage } from "./bus.ts";
 
 import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+import { TestBus } from "./testing/bus.ts";
 
 useTempDirCleanup();
 
@@ -155,7 +156,7 @@ test("send returns an acknowledgement and queues for the recipient", async () =>
   const { registry, cleanup } = tempRegistry();
   try {
     const seen: InboundMessage[][] = [];
-    const bus = new AgentBus(registry, async (_agent, inbound) => {
+    const bus = new TestBus(registry, async (_agent, inbound) => {
       seen.push([...inbound]);
     });
 
@@ -180,7 +181,7 @@ test("send returns an acknowledgement and queues for the recipient", async () =>
 test("send refuses self-messaging and unknown targets without throwing", () => {
   const { registry, cleanup } = tempRegistry();
   try {
-    const bus = new AgentBus(registry, async () => {});
+    const bus = new TestBus(registry, async () => {});
     const ada = registry.create({ name: "Ada" });
 
     // These return text for the model rather than throwing: a bad tool call
@@ -203,7 +204,7 @@ test("a burst of messages collapses into one turn", async () => {
   const { registry, cleanup } = tempRegistry();
   try {
     const turns: number[] = [];
-    const bus = new AgentBus(registry, async (_agent, inbound) => {
+    const bus = new TestBus(registry, async (_agent, inbound) => {
       turns.push(inbound.length);
     });
 
@@ -230,7 +231,7 @@ test("turns for one agent are serialized, never concurrent", async () => {
     let inFlight = 0;
     let maxInFlight = 0;
 
-    const bus = new AgentBus(registry, async () => {
+    const bus = new TestBus(registry, async () => {
       inFlight++;
       maxInFlight = Math.max(maxInFlight, inFlight);
       await new Promise(resolve => setTimeout(resolve, 20));
@@ -263,7 +264,7 @@ test("priority message interrupts a background turn", async () => {
     let bobAborted = false;
     let bobTurns = 0;
 
-    const bus = new AgentBus(registry, async (agent, _inbound, signal) => {
+    const bus = new TestBus(registry, async (agent, _inbound, signal) => {
       if (agent.id !== bob.id) return;
       bobTurns++;
       if (bobTurns === 1) {
@@ -299,7 +300,7 @@ test("priority message does not interrupt the user's own turn", async () => {
 
     let adaAborted = false;
 
-    const bus = new AgentBus(registry, async (agent, _inbound, signal) => {
+    const bus = new TestBus(registry, async (agent, _inbound, signal) => {
       if (agent.id !== ada.id) return;
       for (let i = 0; i < 20; i++) {
         if (signal.aborted) {
@@ -335,7 +336,7 @@ test("a failing turn does not poison later turns for the same agent", async () =
     const ada = registry.create({ name: "Ada" });
     let calls = 0;
 
-    const bus = new AgentBus(registry, async () => {
+    const bus = new TestBus(registry, async () => {
       calls++;
       if (calls === 1) throw new Error("first turn explodes");
     });
@@ -366,7 +367,7 @@ test("a message that arrived during a failed turn is kept, not discarded", async
     const events: BusEvent[] = [];
     let failing = true;
 
-    const bus = new AgentBus(
+    const bus = new TestBus(
       registry,
       async (_agent, inbound) => {
         if (failing) {
@@ -404,7 +405,7 @@ test("agents can hand work back and forth without deadlocking", async () => {
     const exchanges: string[] = [];
 
     // Bob replies once, then stays silent — the discipline the prompt asks for.
-    const bus = new AgentBus(registry, async (agent, inbound) => {
+    const bus = new TestBus(registry, async (agent, inbound) => {
       for (const message of inbound) {
         exchanges.push(`${message.fromName}->${agent.profile.name}: ${message.text}`);
       }
@@ -556,7 +557,7 @@ test("a message too long to deliver says it was cut", async () => {
   try {
     const ada = registry.create({ name: "Ada" });
     const seen: string[] = [];
-    const bus = new AgentBus(registry, async (_agent, inbound) => {
+    const bus = new TestBus(registry, async (_agent, inbound) => {
       for (const item of inbound) seen.push(item.text);
     });
 
@@ -588,7 +589,7 @@ test("an acknowledgement says what it promises, and what it does not", () => {
   try {
     const ada = registry.create({ name: "Ada" });
     const rex = registry.create({ name: "Rex" });
-    const bus = new AgentBus(registry, async () => {});
+    const bus = new TestBus(registry, async () => {});
 
     const ack = bus.send({ fromId: ada.id, toId: rex.id, text: "look at the logs" });
     assert.match(ack, /Recorded and queued for Rex/);
@@ -611,7 +612,7 @@ test("a sender is told when the turn its message reached failed", async () => {
     const rex = registry.create({ name: "Rex" });
     const seen: { agent: string; text: string }[] = [];
 
-    const bus = new AgentBus(registry, async (agent, inbound) => {
+    const bus = new TestBus(registry, async (agent, inbound) => {
       for (const message of inbound) seen.push({ agent: agent.profile.name, text: message.text });
       if (agent.id === rex.id) throw new Error("the provider was down");
     });
@@ -645,7 +646,7 @@ test("a failure notice cannot cause another one", async () => {
     const rex = registry.create({ name: "Rex" });
     let adaTurns = 0;
 
-    const bus = new AgentBus(registry, async agent => {
+    const bus = new TestBus(registry, async agent => {
       if (agent.id === rex.id) throw new Error("rex is broken");
       adaTurns += 1;
       throw new Error("ada is broken too");
@@ -711,7 +712,7 @@ test("a restricted agent cannot create an unrestricted one", async () => {
   const { registry, cleanup } = tempRegistry();
   try {
     const vera = registry.create({ name: "Vera", tools: ["SendToAgent", "CreateAgent", "read_file"] });
-    const bus = new AgentBus(registry, async () => {});
+    const bus = new TestBus(registry, async () => {});
     const result = await dispatchTool(
       "CreateAgent",
       { name: "Helper", description: "writes things" },
@@ -736,7 +737,7 @@ test("two chats to one agent are separate transcripts and separate turns", async
     const ada = registry.create({ name: "Ada" });
     // Each turn records which conversation it saw, and appends to that conversation.
     const seen: { conversation: string; texts: string[] }[] = [];
-    const bus = new AgentBus(registry, async (agent, inbound, _signal, conversation) => {
+    const bus = new TestBus(registry, async (agent, inbound, _signal, conversation) => {
       seen.push({ conversation, texts: inbound.map(m => m.text) });
       registry.appendTranscript(agent.id, { role: "user", text: inbound[0]!.text }, conversation);
       registry.appendTranscript(agent.id, { role: "assistant", text: `re: ${inbound[0]!.text}` }, conversation);
@@ -798,7 +799,7 @@ test("two conversations of one agent run concurrently, not one after the other",
     let inFlight = 0;
     let maxInFlight = 0;
     const order: string[] = [];
-    const bus = new AgentBus(registry, async (_agent, _inbound, _signal, conversation) => {
+    const bus = new TestBus(registry, async (_agent, _inbound, _signal, conversation) => {
       inFlight += 1;
       maxInFlight = Math.max(maxInFlight, inFlight);
       order.push(`${conversation}:start`);
@@ -823,7 +824,7 @@ test("two conversations of one agent run concurrently, not one after the other",
     const peerGate = new Promise<void>(resolve => { releasePeer = resolve; });
     const failureObserved = new Promise<void>(resolve => { observeFailure = resolve; });
     const peerStarted = new Promise<void>(resolve => { observePeerStart = resolve; });
-    const failingBus = new AgentBus(registry, async (_agent, _inbound, _signal, conversation) => {
+    const failingBus = new TestBus(registry, async (_agent, _inbound, _signal, conversation) => {
       if (conversation === "main") throw new Error("main turn failed");
       await peerGate;
     }, event => {
@@ -868,7 +869,7 @@ test("the same conversation is still serialized: one writer at a time", async ()
     const ada = registry.create({ name: "Ada" });
     let inFlight = 0;
     let maxInFlight = 0;
-    const bus = new AgentBus(registry, async () => {
+    const bus = new TestBus(registry, async () => {
       inFlight += 1;
       maxInFlight = Math.max(maxInFlight, inFlight);
       await new Promise(r => setTimeout(r, 20));
@@ -975,7 +976,7 @@ test("the same message to the same teammate within minutes is refused as a repea
     const ada = registry.create({ name: "Ada" });
     const bob = registry.create({ name: "Bob" });
     const { AgentBus } = await import("./bus.ts");
-    const bus = new AgentBus(registry, async () => {});
+    const bus = new TestBus(registry, async () => {});
     const first = bus.send({ fromId: ada.id, toId: bob.id, text: "status?" });
     assert.match(first, /Recorded and queued/);
     const second = bus.send({ fromId: ada.id, toId: bob.id, text: "status?" });

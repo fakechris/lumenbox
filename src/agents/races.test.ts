@@ -24,6 +24,7 @@ import { AgentRegistry } from "./registry.ts";
 import { AgentBus, type BusEvent, type InboundMessage } from "./bus.ts";
 
 import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+import { TestBus } from "./testing/bus.ts";
 
 useTempDirCleanup();
 
@@ -79,7 +80,7 @@ test("R1a: a message landing before the drain is consumed by that turn", async (
   try {
     const ada = registry.create({ name: "Ada" });
     const { turns, runner } = gatedRunner();
-    const bus = new AgentBus(registry, runner);
+    const bus = new TestBus(registry, runner);
 
     bus.sendFromUser(ada.id, "first");
     bus.sendFromUser(ada.id, "second"); // lands before any turn starts: same drain
@@ -101,7 +102,7 @@ test("R1b: a message landing after the drain gets its own follow-up turn, exactl
   try {
     const ada = registry.create({ name: "Ada" });
     const { turns, runner } = gatedRunner();
-    const bus = new AgentBus(registry, runner);
+    const bus = new TestBus(registry, runner);
 
     bus.sendFromUser(ada.id, "first");
     const done = bus.wake(ada.id);
@@ -136,7 +137,7 @@ test("R2a: priority lands mid-turn — the background turn is aborted and the me
     const seen: { texts: string[]; aborted: boolean }[] = [];
     const releases: (() => void)[] = [];
     const events: BusEvent[] = [];
-    const bus = new AgentBus(
+    const bus = new TestBus(
       registry,
       async (_agent, inbound, signal) => {
         const record = { texts: inbound.map(m => m.text), aborted: false };
@@ -185,7 +186,7 @@ test("R2b: priority lands after the turn finished — no abort, consumed by the 
     const bob = registry.create({ name: "Bob" });
     const seen: string[][] = [];
     let interrupted = 0;
-    const bus = new AgentBus(
+    const bus = new TestBus(
       registry,
       async (_agent, inbound) => {
         seen.push(inbound.map(m => m.text));
@@ -222,7 +223,7 @@ test("R3: removal before the turn starts fails the turn and leaves no zombie dir
     const dir = registry.dirFor(ada.id);
     const events: BusEvent[] = [];
     const { runner } = gatedRunner();
-    const bus = new AgentBus(registry, runner, event => events.push(event));
+    const bus = new TestBus(registry, runner, event => events.push(event));
 
     bus.sendFromUser(ada.id, "work that will never start");
     registry.remove(ada.id, { archive: false }); // lands before any wake
@@ -251,7 +252,7 @@ test("R4: a peer message during the recipient's turn arrives on the next turn, e
     const ada = registry.create({ name: "Ada" });
     const bob = registry.create({ name: "Bob" });
     const { turns, runner } = gatedRunner();
-    const bus = new AgentBus(registry, runner);
+    const bus = new TestBus(registry, runner);
 
     bus.sendFromUser(ada.id, "long task");
     const done = bus.wake(ada.id);
@@ -284,7 +285,7 @@ test("R5: interleaved arrivals never cross lanes, whatever the order", async () 
   try {
     const ada = registry.create({ name: "Ada" });
     const { turns, runner } = gatedRunner();
-    const bus = new AgentBus(registry, runner);
+    const bus = new TestBus(registry, runner);
 
     bus.sendFromUser(ada.id, "room-1");
     bus.sendFromUser(ada.id, "tg-1", { conversation: "telegram-9" });
@@ -323,7 +324,7 @@ test("R6a: a running turn steers; the queued follow-up drains empty and runs not
   try {
     const ada = registry.create({ name: "Ada" });
     const { turns, runner } = gatedRunner();
-    const bus = new AgentBus(registry, runner);
+    const bus = new TestBus(registry, runner);
 
     bus.sendFromUser(ada.id, "long task");
     const done = bus.wake(ada.id);
@@ -333,7 +334,7 @@ test("R6a: a running turn steers; the queued follow-up drains empty and runs not
     const followUp = bus.runExclusive(ada.id, { userDriven: true }); // what prompt() does
 
     // The running turn takes it, as runTurn would at a round boundary.
-    const steered = bus.takeSteering(ada.id);
+    const steered = bus.takeSteering(ada.id, "main");
     assert.deepEqual(steered.map(m => m.text), ["actually, also do X"]);
 
     turns[0]!.release();
@@ -352,7 +353,7 @@ test("R6b: the turn finishes first; the message runs as an ordinary next turn", 
   try {
     const ada = registry.create({ name: "Ada" });
     const { turns, runner } = gatedRunner();
-    const bus = new AgentBus(registry, runner);
+    const bus = new TestBus(registry, runner);
 
     bus.sendFromUser(ada.id, "quick task");
     const done = bus.wake(ada.id);
@@ -378,13 +379,13 @@ test("R6c: steering never takes a peer message or a kickoff flagged steerable:fa
     const ada = registry.create({ name: "Ada" });
     const bob = registry.create({ name: "Bob" });
     const { runner } = gatedRunner();
-    const bus = new AgentBus(registry, runner);
+    const bus = new TestBus(registry, runner);
 
     bus.send({ fromId: bob.id, toId: ada.id, text: "peer note" });
     bus.sendFromUser(ada.id, "scheduled kickoff", { steerable: false });
     bus.sendFromUser(ada.id, "steer me", { conversation: "telegram-1" });
 
-    assert.deepEqual(bus.takeSteering(ada.id), [], "main: the peer note and the kickoff stay queued");
+    assert.deepEqual(bus.takeSteering(ada.id, "main"), [], "main: the peer note and the kickoff stay queued");
     assert.deepEqual(
       bus.takeSteering(ada.id, "telegram-1").map(m => m.text),
       ["steer me"],
@@ -406,7 +407,7 @@ test("queuedCount and isActive answer per conversation, while turns run", async 
   try {
     const ada = registry.create({ name: "Ada" });
     const { turns, runner } = gatedRunner();
-    const bus = new AgentBus(registry, runner);
+    const bus = new TestBus(registry, runner);
 
     assert.equal(bus.isActive(ada.id, "chat-1"), false);
     assert.equal(bus.queuedCount(ada.id, "chat-1"), 0);
@@ -448,7 +449,7 @@ test("a turn takes one lane at a time, highest first, and never mixes them", asy
   try {
     const ada = registry.create({ name: "Ada" });
     const { runner } = gatedRunner();
-    const bus = new AgentBus(registry, runner);
+    const bus = new TestBus(registry, runner);
 
     // Queued in the wrong order on purpose: background first, then a teammate, then
     // the person — arrival order must not decide this.
@@ -457,13 +458,13 @@ test("a turn takes one lane at a time, highest first, and never mixes them", asy
     bus.sendFromUser(ada.id, "what is the status?");
 
     assert.deepEqual(
-      bus.drain(ada.id).map(m => m.text),
+      bus.drain(ada.id, "main").map(m => m.text),
       ["what is the status?"],
       "the person goes first, alone — not batched with the digest"
     );
-    assert.deepEqual(bus.drain(ada.id).map(m => m.text), ["peer note"], "then the teammate");
-    assert.deepEqual(bus.drain(ada.id).map(m => m.text), ["nightly digest"], "then the schedule");
-    assert.deepEqual(bus.drain(ada.id), []);
+    assert.deepEqual(bus.drain(ada.id, "main").map(m => m.text), ["peer note"], "then the teammate");
+    assert.deepEqual(bus.drain(ada.id, "main").map(m => m.text), ["nightly digest"], "then the schedule");
+    assert.deepEqual(bus.drain(ada.id, "main"), []);
   } finally {
     cleanup();
   }
@@ -509,7 +510,7 @@ test("kickoffs queued together each get a turn of their own; chat messages still
   try {
     const ada = registry.create({ name: "Ada" });
     const { turns, runner } = gatedRunner();
-    const bus = new AgentBus(registry, runner);
+    const bus = new TestBus(registry, runner);
 
     bus.sendFromUser(ada.id, "link one", { steerable: false });
     bus.sendFromUser(ada.id, "link two", { steerable: false });
@@ -544,7 +545,7 @@ test("the agents with a turn in flight are named whole: worker keys split on NUL
   try {
     const ada = registry.create({ name: "Ada" });
     const { turns, runner } = gatedRunner();
-    const bus = new AgentBus(registry, runner);
+    const bus = new TestBus(registry, runner);
     bus.sendFromUser(ada.id, "work");
     const done = bus.wake(ada.id);
     await until(() => turns.length === 1, "the turn started");
@@ -567,7 +568,7 @@ test("interruptAgents stops a real turn in flight for the named agents only, and
     const runner = async (agent: { id: string }, _inbound: readonly InboundMessage[], signal: AbortSignal) => {
       await new Promise<void>(resolve => { if (signal.aborted) resolve(); signal.addEventListener("abort", () => { aborted.push(agent.id); resolve(); }); setTimeout(resolve, 2000); });
     };
-    const bus = new AgentBus(registry, runner as never, event => events.push(event));
+    const bus = new TestBus(registry, runner as never, event => events.push(event));
     bus.sendFromUser(ada.id, "work"); bus.sendFromUser(bob.id, "work");
     const done = Promise.all([bus.wake(ada.id), bus.wake(bob.id)]);
     await until(() => bus.activeAgentIds().length === 2, "both turns started");

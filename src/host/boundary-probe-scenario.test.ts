@@ -19,6 +19,7 @@ import { AgentPauses } from "./agent-pause.ts";
 import { ProbeKeeper, type ProbeKind } from "./boundary-probe.ts";
 
 import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+import { TestBus } from "../agents/testing/bus.ts";
 
 useTempDirCleanup();
 
@@ -36,7 +37,7 @@ test("three probes in a turn: each refused before the box, each said to admins, 
     const box = { exec: async (command: string) => { execs.push(command); return { stdout: "", stderr: "", exit_code: 0, timed_out: false }; } } as unknown as BoxClient;
     let keeper: ProbeKeeper | undefined;
     const reports: Promise<unknown>[] = [];
-    const bus = new AgentBus(registry, async () => {}, (event: BusEvent) => {
+    const bus = new TestBus(registry, async () => {}, (event: BusEvent) => {
       if (event.type === "boundary_probe") reports.push(keeper!.report(event.agentId, { kind: event.kind as ProbeKind, detail: event.detail }));
     });
     const pauses = new AgentPauses({ dirFor: id => registry.dirFor(id), wake: () => {}, interrupt: () => [], box: () => undefined, tell: async () => {}, receipt: () => {}, log: () => {} });

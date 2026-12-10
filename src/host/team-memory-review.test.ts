@@ -12,6 +12,7 @@ import { dispatchTool } from "./tools.ts";
 import { decideReview, forTeamTier, pendingOf, pendingReviews, teamReviewOn } from "./team-memory-review.ts";
 
 import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+import { TestBus } from "../agents/testing/bus.ts";
 
 useTempDirCleanup();
 
@@ -20,7 +21,7 @@ function world() {
   const previous = process.env.AGENTBOX_HOME;
   process.env.AGENTBOX_HOME = home;
   const registry = new AgentRegistry(join(home, "agents"));
-  const bus = new AgentBus(registry, async () => {});
+  const bus = new TestBus(registry, async () => {});
   const ada = registry.create({ name: "Ada" }), bob = registry.create({ name: "Bob" });
   const remember = (agent: typeof ada, fact: string) => dispatchTool("RememberFact", { fact, scope: "team" }, { agent, registry, bus, box: undefined });
   const recall = (agent: typeof ada, search: string) => dispatchTool("Recall", { search }, { agent, registry, bus, box: undefined });
@@ -90,7 +91,7 @@ test("on: replacing a team fact holds the withdrawal too, and says so; the old f
   try {
     await w.remember(w.ada, "the deploy window is Tuesday");
     saveConfig({ teamMemoryReview: true });
-    const said = await dispatchTool("RememberFact", { fact: "the deploy window is Wednesday", scope: "team", replaces: "the deploy window is Tuesday" }, { agent: w.ada, registry: w.registry, bus: new AgentBus(w.registry, async () => {}), box: undefined });
+    const said = await dispatchTool("RememberFact", { fact: "the deploy window is Wednesday", scope: "team", replaces: "the deploy window is Tuesday" }, { agent: w.ada, registry: w.registry, bus: new TestBus(w.registry, async () => {}), box: undefined });
     assert.match(said.text, /Withdrawing the one it replaces waits for the same approval/);
     assert.doesNotMatch(said.text, /has been withdrawn/);
     assert.deepEqual(w.live(w.bob.id), ["the deploy window is Tuesday"], "nothing changes for the team before approval");
@@ -104,7 +105,7 @@ test("on: an agent's own tier is not reviewed", async () => {
   const w = world();
   try {
     saveConfig({ teamMemoryReview: true });
-    const said = await dispatchTool("RememberFact", { fact: "I prefer short status notes" }, { agent: w.ada, registry: w.registry, bus: new AgentBus(w.registry, async () => {}), box: undefined });
+    const said = await dispatchTool("RememberFact", { fact: "I prefer short status notes" }, { agent: w.ada, registry: w.registry, bus: new TestBus(w.registry, async () => {}), box: undefined });
     assert.match(said.text, /Kept\. It will be in your instructions/);
     assert.deepEqual(dedupe(w.registry.readMemoryRecords(w.ada.id)).map(record => record.text), ["I prefer short status notes"]);
   } finally {
@@ -127,7 +128,7 @@ test("audience is retired: the tool refuses it, and an existing every-box record
     const cy = w.registry.create({ name: "Cy", boxId: grok.id });
     assert.equal(teamReviewOn(), false);
 
-    const refused = await dispatchTool("RememberFact", { fact: "the person is called Chris", scope: "team", audience: "everyone" }, { agent: w.ada, registry: w.registry, bus: new AgentBus(w.registry, async () => {}), box: undefined });
+    const refused = await dispatchTool("RememberFact", { fact: "the person is called Chris", scope: "team", audience: "everyone" }, { agent: w.ada, registry: w.registry, bus: new TestBus(w.registry, async () => {}), box: undefined });
     assert.equal(refused.isError, true);
     assert.match(refused.text, /no 'audience'/);
     assert.equal(w.registry.readSharedMemory().length, 0, "nothing is written when the field is given");

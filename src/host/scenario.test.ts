@@ -406,7 +406,7 @@ test("user installation resumes to a verified artifact after failure; a hundred 
       assert.equal(registry.readDurableState(frontId, workStateConversation(work, "main")).todos?.[0]?.status, "done");
       assert.equal(tasks.list().filter(task=>!task.workRoot?.automatic).length, 0, "neither recovery nor queued peers create audit probes");
       assert.deepEqual([...handledPeers].sort((a, b) => a - b), Array.from({ length: 100 }, (_, i) => i), "every held message is eventually delivered, not silently dropped");
-      assert.equal(bus.heldCount(frontId), 0);
+      assert.equal(bus.heldCount(frontId, "main"), 0);
     },
   });
   episode.cleanup();
@@ -511,7 +511,7 @@ test("a foreground command finishing later returns to its waiting user work; an 
       bus.sendFromUser(frontId,"Build the package."); await bus.wake(frontId); await bus.idle();
       assert.equal(focus.get(frontId,"main")!.status,"waiting");
       bus.send({fromId:registry.resolve("Zed").id,toId:frontId,text:"Unrelated old audit",priority:true});
-      await bus.idle(); assert.equal(bus.heldCount(frontId),0); assert.equal(focus.get(frontId,"main")!.status,"waiting","answering a colleague left the person's work where it was");
+      await bus.idle(); assert.equal(bus.heldCount(frontId, "main"),0); assert.equal(focus.get(frontId,"main")!.status,"waiting","answering a colleague left the person's work where it was");
       finishJob(); await settled(()=>received); await bus.idle();
       assert.equal(focus.get(frontId,"main")!.status,"answered");
     },
@@ -580,7 +580,7 @@ test("a question awaiting the user's choice retains work without requiring a tod
       assert.equal(modelCalls,2,"the open question needs no closing nudge");
       assert.doesNotMatch(notices.join(" "), /model returned no text/);
       bus.send({fromId:registry.resolve("Zed").id,toId:frontId,text:"Unrelated audit",priority:true});await bus.idle();
-      assert.equal(bus.heldCount(frontId),0); assert.equal(focus.get(frontId,"main")!.status,"waiting","the question is still the person's to answer");
+      assert.equal(bus.heldCount(frontId, "main"),0); assert.equal(focus.get(frontId,"main")!.status,"waiting","the question is still the person's to answer");
     }});
   try {assert.equal(episode.score.questions,1);} finally {episode.cleanup();}
 });

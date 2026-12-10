@@ -19,6 +19,7 @@ import { parseReadOutcome } from "./read-outcome.ts";
 import { WebError } from "./web.ts";
 
 import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+import { TestBus } from "../agents/testing/bus.ts";
 
 useTempDirCleanup();
 
@@ -29,7 +30,7 @@ function fixture(extra: Partial<ToolContext> = {}) {
   const context = {
     agent,
     registry,
-    bus: new AgentBus(registry, async () => {}),
+    bus: new TestBus(registry, async () => {}),
     box: undefined,
     fetchedHome: root,
     ...extra,

@@ -61,7 +61,7 @@ test("two restarts from the app in a row still resume the interrupted turn", () 
     running = start();
     assert.deepEqual(running.resumeInterrupted(), { resumed: 1, abandoned: 0 }, `restart ${pressed + 1} resumes the turn`);
     // The resumed turn is running again when the next restart is pressed.
-    const queued = running.bus.drain(ada.id)[0]?.resumeOf;
+    const queued = running.bus.drain(ada.id, "main")[0]?.resumeOf;
     assert.ok(queued, "the resumption is queued");
     new TurnLedger(ledgerPath).begin({ id: `t1-r${pressed}`, agentId: ada.id, about: "a long piece of work", resumeOf: queued.id, attempt: queued.attempt });
   }
@@ -78,7 +78,7 @@ test("the same restarts without the record are counted as crashes and give the t
 
   const first = start();
   assert.equal(first.resumeInterrupted().resumed, 1);
-  const queued = first.bus.drain(ada.id)[0]!.resumeOf!;
+  const queued = first.bus.drain(ada.id, "main")[0]!.resumeOf!;
   assert.equal(queued.attempt, 2);
   new TurnLedger(ledgerPath).begin({ id: "t1-r0", agentId: ada.id, about: "a long piece of work", resumeOf: queued.id, attempt: queued.attempt });
   assert.deepEqual(start().resumeInterrupted(), { resumed: 0, abandoned: 1 });

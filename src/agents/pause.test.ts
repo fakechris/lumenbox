@@ -1,5 +1,6 @@
 /** A paused agent stays paused (INV-1554): on the real bus, across a restart, and until a person resumes it. */
 
+import { TestBus } from "./testing/bus.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { rmSync, writeFileSync } from "node:fs";
@@ -22,7 +23,7 @@ test("resumed: the note comes with what people sent, teammates follow, and a cha
     const registry = new AgentRegistry(root);
     const bob = registry.create({ name: "Bob" }), ada = registry.create({ name: "Ada" });
     const turns: { conversation: string; texts: string[] }[] = [];
-    const bus = new AgentBus(registry, (async (_agent: unknown, inbound: readonly InboundMessage[], _signal: AbortSignal, conversation: string) => { turns.push({ conversation, texts: inbound.map(m => m.text) }); }) as never);
+    const bus = new TestBus(registry, (async (_agent: unknown, inbound: readonly InboundMessage[], _signal: AbortSignal, conversation: string) => { turns.push({ conversation, texts: inbound.map(m => m.text) }); }) as never);
     const pauses = new AgentPauses({ dirFor: id => registry.dirFor(id), interrupt: () => [], box: () => undefined, receipt: () => {}, log: () => {},
       tell: async (id, text) => { bus.sendFromUser(id, text, { lane: "user" }); }, wake: id => { void bus.wake(id); } });
     await pauses.pause(bob.id, "Chris", "looking into it");
@@ -50,7 +51,7 @@ function world(): { registry: AgentRegistry; turns: Turn[]; bus: () => AgentBus;
   const registry = new AgentRegistry(root);
   const turns: Turn[] = [];
   const runner = async (agent: { id: string }, inbound: readonly InboundMessage[]) => { turns.push({ agent: agent.id, texts: inbound.map(m => m.text) }); };
-  return { registry, turns, bus: () => new AgentBus(registry, runner as never), cleanup: () => rmSync(root, { recursive: true, force: true }) };
+  return { registry, turns, bus: () => new TestBus(registry, runner as never), cleanup: () => rmSync(root, { recursive: true, force: true }) };
 }
 
 test("while paused, nothing starts a turn — a person, a teammate, a wake — and every message waits", async () => {

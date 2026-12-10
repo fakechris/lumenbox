@@ -78,7 +78,7 @@ async function busyElsewhere(respond: (text: string) => Anthropic.Message | Prom
 }
 
 /** Everybody quiet is still false, so a wait on everybody would not have come back yet. */
-const stillBusy = (orch: Orchestrator, agentId: string) => assert.equal(orch.bus.isActive(agentId), true, "the long turn is still in flight");
+const stillBusy = (orch: Orchestrator, agentId: string) => assert.equal(orch.bus.isActive(agentId, "main"), true, "the long turn is still in flight");
 
 test("a routine's report reaches its chat when its own turn ends, while the member's main conversation is still mid-turn", async () => {
   const world = await busyElsewhere(() => says("The March export landed at 08:40."));
@@ -157,7 +157,7 @@ test("an installation that never goes quiet does not fail the answer: a paused c
       return orch.replyForMessage(ada.id, messageId, conversation);
     })();
     assert.equal(await within(answered, "the answer waited on a paused colleague"), "It is in the ops folder.");
-    assert.equal(orch.bus.queuedCount(lin.id), 1, "the colleague's message is still waiting");
+    assert.equal(orch.bus.queuedCount(lin.id, "main"), 1, "the colleague's message is still waiting");
   } finally {
     clearPause(registry.dirFor(lin.id));
     await orch.bus.wake(lin.id);

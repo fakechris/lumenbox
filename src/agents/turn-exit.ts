@@ -12,20 +12,12 @@
  * is thrown, not sent.
  */
 import type { BusEvent } from "./bus-event.ts";
+import { InFlight, type InFlightTurn } from "./in-flight.ts";
 import type { SettledMessage } from "./turn-custody.ts";
 import type { TurnOutcome } from "./turn-outcome.ts";
 
-/** A turn the bus has started: who runs it, where it writes, which queue it was taken from, and its two ids. */
-export interface StartedTurn {
-  agentId: string;
-  /** The conversation the turn runs and writes in. */
-  conversation: string;
-  /** The queue it was taken from and serialised on: the same, except for a colleague's errand run beside a person's work. */
-  queueConversation: string;
-  turnId: string;
-  executionId: string;
-  inboundCount: number;
-}
+/** A turn the bus has started: the in-flight entry itself. */
+export type StartedTurn = InFlightTurn;
 
 export type TurnEnded = Extract<BusEvent, { type: "turn_ended" }>;
 
@@ -40,16 +32,19 @@ export function legacyEvents(ended: TurnEnded, waiting?: number): BusEvent[] {
 export class TurnExits {
   private readonly open = new Set<string>();
 
-  constructor(private readonly emit: (event: BusEvent) => void) {}
+  /** `flight` is the set of turns in flight: written here, at a turn's start and at its one exit, and nowhere else. */
+  constructor(private readonly emit: (event: BusEvent) => void, private readonly flight: InFlight = new InFlight()) {}
 
   started(turn: StartedTurn): void {
     this.open.add(turn.turnId);
+    this.flight.start(turn);
     const { agentId, conversation, turnId, executionId, inboundCount } = turn;
     this.emit({ type: "turn_started", agentId, conversation, turnId, executionId, inboundCount });
   }
 
   ended(turn: StartedTurn, outcome: TurnOutcome, messages: SettledMessage[], waiting?: number): void {
     if (!this.open.delete(turn.turnId)) throw new Error(`turn ${turn.turnId} was ended twice, or never started`);
+    this.flight.end(turn); // out of the set before its end is told (INV-770): a listener reads "ended" as "this conversation is free"
     const { agentId, conversation, queueConversation, turnId, executionId } = turn;
     const ended: TurnEnded = { type: "turn_ended", agentId, conversation, queueConversation, turnId, executionId, outcome, messages };
     this.emit(ended);

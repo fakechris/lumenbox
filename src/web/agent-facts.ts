@@ -111,8 +111,8 @@ function readOnce(world: DecisionWorld): DecisionWorld {
 export class AgentFacts {
   /** Conversations the agent has spoken in since its turn began, so a streamed reply counts once. */
   private readonly spoke = new Set<string>();
-  /** The step each agent's running turn is on, until the turn ends. */
-  private readonly doing = new Map<string, { conversation: string; phrase: Phrase }>();
+  /** The step each running turn is on, by agent and conversation, until that turn ends; the newest last (INV-2850). */
+  private readonly doing = new Map<string, { agentId: string; conversation: string; phrase: Phrase }>();
 
   /** The installation's one Admin, whom the operator's credential stands for (INV-1681); wired by the client API, which knows the roster. */
   soleAdmin?: () => string | undefined;
@@ -139,19 +139,27 @@ export class AgentFacts {
     return this.state.viewed(agentId, conversation, undefined, this.readerOf(principalId));
   }
 
-  /** A turn's events: the first prose of a turn in a conversation is the agent speaking; the turn's end resets. */
+  /**
+   * A turn's events: the first prose of a turn in a conversation is the agent speaking; the turn's end resets that
+   * conversation and no other (INV-2850). Turns of one agent run side by side, so the end of a fork's or a chat thread's
+   * turn used to clear what the main turn had said and was doing, and a streamed reply was counted unread again. A
+   * request to interrupt is not an end: only `turn_ended` is.
+   */
   noteTurnEvent(event: { type: string; agentId?: string; conversation?: string; tool?: string; input?: unknown }): void {
     if (event.agentId === undefined) return;
     const conversation = event.conversation ?? "main";
     const key = `${event.agentId}\u0000${conversation}`;
-    if (event.type === "tool_start" && event.tool !== undefined) this.doing.set(event.agentId, { conversation, phrase: activityPhrases(event.tool, event.input) });
+    if (event.type === "tool_start" && event.tool !== undefined) {
+      this.doing.delete(key);
+      this.doing.set(key, { agentId: event.agentId, conversation, phrase: activityPhrases(event.tool, event.input) });
+    }
     else if (event.type === "text") {
       if (this.spoke.has(key) || isHiddenConversation(conversation)) return;
       this.spoke.add(key);
       this.state.note({ kind: "agentSaid", agentId: event.agentId, conversation });
-    } else if (event.type === "turn_finished" || event.type === "turn_failed" || event.type === "turn_interrupted") {
-      for (const had of [...this.spoke]) if (had.startsWith(`${event.agentId}\u0000`)) this.spoke.delete(had);
-      this.doing.delete(event.agentId);
+    } else if (event.type === "turn_ended") {
+      this.spoke.delete(key);
+      this.doing.delete(key);
     }
   }
 
@@ -175,7 +183,8 @@ export class AgentFacts {
     const unreadCount = own.reduce((sum, facts) => sum + facts.unreadCount, 0);
     const awaiting = waits?.awaiting.get(agentId), waitingOn = awaiting === undefined ? waits?.waitingOn.get(agentId) : undefined;
     const marker = awaiting !== undefined ? "blocked" : rowMarker({ unreadCount }, this.deps.working(agentId));
-    const now = this.deps.now?.(agentId), doing = this.deps.working(agentId) ? this.doing.get(agentId) : undefined; // read only where a turn is running, so an idle agent has none
+    const now = this.deps.now?.(agentId), step = this.deps.working(agentId) ? [...this.doing.values()].filter(at => at.agentId === agentId).at(-1) : undefined, // read only where a turn is running, so an idle agent has none
+      doing = step === undefined ? undefined : { conversation: step.conversation, phrase: step.phrase };
     return {
       ...(now !== undefined ? { now } : {}), ...(doing !== undefined ? { doing } : {}),
       ...(latest(f => f.lastActivityAt) !== undefined ? { lastActivityAt: latest(f => f.lastActivityAt) } : {}),

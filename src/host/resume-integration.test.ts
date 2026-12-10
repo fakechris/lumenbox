@@ -62,7 +62,7 @@ test("an interrupted turn comes back as a turn, carrying what it may not assume"
     // It is queued as work for that agent, and the text is the resumption note rather than a copy
     // of the original request — re-sending the request would be asking for the whole thing again.
     assert.equal(orch.bus.pendingCount(ada.id), 1);
-    const queued = orch.bus.drain(ada.id);
+    const queued = orch.bus.drain(ada.id, "main");
     assert.match(queued[0]?.text ?? "", /\[resumed\]/);
     assert.match(queued[0]?.text ?? "", /deploy the release/);
     assert.match(queued[0]?.text ?? "", /may well have succeeded/);
@@ -729,7 +729,7 @@ test("a turn the step ledger never saw keeps the resume-prompt path", async () =
 
     const orch = await f.restart(() => say("ok"));
     assert.deepEqual(orch.resumeInterrupted(), { resumed: 1, abandoned: 0 });
-    assert.match(orch.bus.drain(ada.id)[0]?.text ?? "", /\[resumed\]/);
+    assert.match(orch.bus.drain(ada.id, "main")[0]?.text ?? "", /\[resumed\]/);
   } finally {
     f.cleanup();
   }

@@ -7,6 +7,7 @@ import { AgentRegistry } from "./registry.ts";
 import type { InboundMessage } from "./admitted-message.ts";
 
 import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+import { TestBus } from "./testing/bus.ts";
 
 useTempDirCleanup();
 
@@ -90,7 +91,7 @@ test("informational messages do not acquire dependencies, and mutual waits are r
   try {
     const registry=new AgentRegistry(dir), mia=registry.create({name:"Mia"}), zed=registry.create({name:"Zed"}), focus=new WorkAttention();
     const miaWork=focus.begin(mia.id,"main",[user("mia-work")])!, zedWork=focus.begin(zed.id,"main",[user("zed-work")])!;
-    const bus=new AgentBus(registry,async()=>{},()=>{},undefined,false,undefined,focus);
+    const bus=new TestBus(registry,async()=>{},()=>{},undefined,false,undefined,focus);
     assert.match(bus.send({fromId:mia.id,toId:zed.id,text:"Need a result",work:miaWork}),/Held/);
     assert.match(bus.send({fromId:zed.id,toId:mia.id,text:"Need your result first",work:zedWork}),/deadlock/);
     assert.equal(focus.get(zed.id,"main")!.awaiting.length,0);
@@ -106,9 +107,9 @@ test("a no-reply final result retains lineage and releases its sender's dependen
   try {
     const registry=new AgentRegistry(dir), mia=registry.create({name:"Mia"}), zed=registry.create({name:"Zed"}), focus=new WorkAttention();
     const root=focus.begin(mia.id,"main",[user("install")])!, child=focus.link(root,mia.id,zed.id)!;focus.settle(root,"waiting");
-    let consumed=0;const bus=new AgentBus(registry,async()=>{consumed++;},()=>{},undefined,false,undefined,focus);
+    let consumed=0;const bus=new TestBus(registry,async()=>{consumed++;},()=>{},undefined,false,undefined,focus);
     bus.send({fromId:zed.id,toId:mia.id,text:"Verified final result; no acknowledgement needed",work:child,expectResult:false});await bus.idle();
-    assert.equal(consumed,1);assert.equal(bus.heldCount(mia.id),0);assert.equal(focus.get(mia.id,"main")!.awaiting.length,0);
+    assert.equal(consumed,1);assert.equal(bus.heldCount(mia.id, "main"),0);assert.equal(focus.get(mia.id,"main")!.awaiting.length,0);
   } finally {rmSync(dir,{recursive:true,force:true});}
 });
 

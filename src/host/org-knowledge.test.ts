@@ -24,6 +24,7 @@ import { dispatchTool } from "./tools.ts";
 import { runTurn } from "./turn.ts";
 
 import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+import { TestBus } from "../agents/testing/bus.ts";
 
 useTempDirCleanup();
 
@@ -121,7 +122,7 @@ test("only admitted, recall-surfaced, verified and current items are recalled; t
     assert.match(ledger.forRecall(ada.id, undefined, orgItemId(sales)).cited!, /No organisation item/, "an id is no way around admission");
 
     // The same reach through the turn and the tool: the prompt section and Recall.
-    const bus = new AgentBus(registry, async () => {});
+    const bus = new TestBus(registry, async () => {});
     const recall = await dispatchTool("Recall", { search: "refunds" }, { agent: ada, registry, bus, box: undefined as never, orgKnowledge: ledger });
     assert.match(recall.text, /\[organisation org:[0-9a-f]{12}\] \(2026-11-01\) refunds are approved by finance/);
     assert.doesNotMatch(recall.text, /playbook|pending|CFO|hearsay/);
@@ -196,7 +197,7 @@ test("the correction verbs (INV-1730): unverify by any reader, retract and super
     const refunds = ledger.append(item("refunds are approved by finance within two days"));
     const train = ledger.append(item("the release train leaves on Thursdays"));
     const region = ledger.append(item("customer data stays in the EU region"));
-    const bus = new AgentBus(registry, async () => {});
+    const bus = new TestBus(registry, async () => {});
     const asked: Record<string, unknown>[] = [];
     const policy = { check: (request: Record<string, unknown>) => { asked.push(request); return { allow: true }; } } as never;
     const tool = (input: Record<string, unknown>, userId: string | undefined, withPolicy = true) =>

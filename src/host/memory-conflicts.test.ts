@@ -27,6 +27,7 @@ import { fakeModel } from "./testing/fake-model.ts";
 import { runTurn } from "./turn.ts";
 
 import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+import { TestBus } from "../agents/testing/bus.ts";
 
 useTempDirCleanup();
 
@@ -113,7 +114,7 @@ test("maintenance names a disagreement across layers; the turn shows it as one d
       systems.push((params.system as Anthropic.TextBlockParam[]).map(block => block.text).join("\n"));
       return { id: "m", type: "message", role: "assistant", model: "fake", content: [{ type: "text", text: "ok", citations: null }], stop_reason: "end_turn", stop_sequence: null, usage: { input_tokens: 1, output_tokens: 1, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 } } as unknown as Anthropic.Message;
     });
-    const bus = new AgentBus(registry, async () => {});
+    const bus = new TestBus(registry, async () => {});
     const turn = (agent: typeof ada) => runTurn(agent, [{ id: `m-${agent.id}`, fromId: "user", fromName: "user", text: "when does the release train leave?", priority: false, receivedAt: "" }], new AbortController().signal, { client, registry, bus, box: undefined, resolution: undefined, orgKnowledge: org, conflicts });
     await turn(ada);
     const section = systems[0]!.slice(systems[0]!.indexOf("## These disagree"));

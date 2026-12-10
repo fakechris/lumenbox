@@ -26,7 +26,7 @@
 
 import { mandateNote, reauthorisationNeeded } from "./mandate-text.ts";
 import { followUpPrompt } from "../host/follow-up.ts";
-import { notStartedOf } from "../agents/turn-outcome.ts";
+import type { NotStarted } from "../agents/turn-outcome.ts";
 import { type Drop, type DropDeps, dropsFor, handedFilesNote } from "./drop-files.ts";
 import { describePurpose, type OutboundPurpose } from "../host/outbound.ts";
 import type { OutboxSender } from "./outbox-sender.ts"; import { recording, type SentLedger } from "./sent-ledger.ts";
@@ -45,7 +45,7 @@ import type { Messages } from "./messages.ts";
 import { randomUUID } from "node:crypto";
 import { channelHealth, type ChannelHealth } from "./liveness.ts";
 import { boxPathsNamed, undelivered } from "../host/named-files.ts"; import { DOCKER_WORK } from "../host/box-paths.ts";
-import { checkDeliverable, isBroken } from "../host/deliverables.ts";
+import { heldBack } from "./held-back.ts";
 import { boardText, type BoardView } from "./board-view.ts";
 import type { A2uiMessage } from "../host/show-ui-catalog.ts";
 import { type SurfaceCardState, surfaceCard, surfaceText } from "./surface-card.ts";
@@ -579,7 +579,7 @@ export interface ChannelManagerDeps extends ReplyOutcomeDeps {
    * loses failed work answers "what needs somebody" wrong.
    */
   board?: {
-    admit?: (taskId:string,messageId:string,text:string,identity:string,requestOf?:string)=>void;
+    admit?: (taskId:string,messageId:string,text:string,identity:string,requestOf?:string)=>NotStarted|void;
     open: (input: {
       title: string;
       /**
@@ -595,7 +595,7 @@ export interface ChannelManagerDeps extends ReplyOutcomeDeps {
       chatKey: string;
       /** Which conversation the work happens in, when that is not the chat itself. */
       threadKey?: string;
-    }) => string | undefined;
+    }) => string | NotStarted | undefined;
     /** The board's facts for one chat: what "看板" answers. Absent means the verb is inert. */
     show?: (chatKey: string) => BoardView;
     /** What runs by itself: the answer to "定时". Absent means the verb is inert. */
@@ -754,7 +754,7 @@ export class ChannelManager {
    * for them — a shutdown that drops a task mid-push loses a result somebody was told
    * would arrive — and so a test can await the work `handle` deliberately does not.
    */
-  private readonly inflight = new Set<Promise<void>>();
+  private readonly inflight = new Set<Promise<unknown>>();
 
   constructor(private readonly deps: ChannelManagerDeps) {}
 
@@ -1653,7 +1653,8 @@ ${input.options.map(option => `· ${option}`).join("\n")}`
       if (mandate?.status === "stale") return reauthorisationNeeded(owner.taskId, mandate);
       if (owner.agent !== undefined) this.agentNames.set(owner.agent.id, owner.agent.name);
       const followUp = this.runTask(adapter, message, agentName ?? owner.agent?.id ?? to.fallback?.id, followUpPrompt({ id: owner.taskId, title: owner.title }, text), undefined, { existingTaskId: owner.taskId, cardTitle: `跟进：${owner.title}` })
-        .then(() => { const why = this.deps.board?.handedBack?.(owner.taskId); if (why !== undefined) { this.deps.log(`channel ${adapter.name}: ${owner.taskId} handed the follow-up back (${why}); routing it as new work`); return this.runTask(adapter, {...message,id:`reroute:${message.id}`,requestOf:message.id}, agentName ?? to.fallback?.id, text, undefined, { cardTitle: firstLine(text) }); } return undefined; })
+        .then(refused => {
+          const why = refused ? undefined : this.deps.board?.handedBack?.(owner.taskId); if (why !== undefined) { this.deps.log(`channel ${adapter.name}: ${owner.taskId} handed the follow-up back (${why}); routing it as new work`); return this.runTask(adapter, {...message,id:`reroute:${message.id}`,requestOf:message.id}, agentName ?? to.fallback?.id, text, undefined, { cardTitle: firstLine(text) }); } return undefined; })
         .catch(error => this.requestFailed(adapter, message, error))
         .finally(() => { this.inflight.delete(followUp); this.inflightContexts.delete(followUp); });
       this.inflight.add(followUp); this.inflightContexts.set(followUp, conversationKey);
@@ -1721,12 +1722,15 @@ ${input.options.map(option => `· ${option}`).join("\n")}`
     return undefined;
   }
 
-  private async requestFailed(adapter: ChannelAdapter, message: InboundMessage, error: unknown): Promise<void> {
+  private requestFailed(adapter: ChannelAdapter, message: InboundMessage, error: unknown): void {
+    this.deps.log(`channel ${adapter.name}: request failed (${error instanceof Error ? error.message : String(error)})`);
+  }
+
+  /** The board refused the request before any turn: the chat is told why, from the outcome it returned (INV-2850). */
+  private async refused(adapter: ChannelAdapter, message: InboundMessage, refusal: NotStarted): Promise<NotStarted> {
     const chatKey = message.threadKey ?? message.chatKey ?? message.identity;
-    const refusal = notStartedOf(error); // refused before any turn: the chat is told why, read from the outcome (INV-2850)
-    if (refusal)
-      await this.deliver(adapter, chatKey, message.identity, refusal.reason, message.messageId ? { replyTo: message.messageId } : undefined).catch(() => {});
-    else this.deps.log(`channel ${adapter.name}: request failed (${error instanceof Error ? error.message : String(error)})`);
+    await this.deliver(adapter, chatKey, message.identity, refusal.reason, message.messageId ? { replyTo: message.messageId } : undefined).catch(() => {});
+    return refusal;
   }
 
   /** Closes a finished turn's task — unless a command it started still runs (INV-1461): then it stays doing until that job's wake finishes it. */
@@ -1999,7 +2003,7 @@ ${input.options.map(option => `· ${option}`).join("\n")}`
     text: string,
     droppedFiles?: readonly string[],
     options?: { questionId?: string; existingTaskId?: string; cardTitle?: string; recoveryOperationId?: string; skipTask?: boolean; onSucceeded?: () => void }
-  ): Promise<void> {
+  ): Promise<NotStarted | void> {
     agentName ??= message.to?.fallback; // named nobody: whoever answers this person here (INV-2221)
     if (message.interaction && !message.questionId && !options?.skipTask) { const taskId = this.deps.interactionTask?.({ ...message, text: parseAddress(message.text).text }, agentName); if (!taskId || options?.existingTaskId && options.existingTaskId !== taskId) throw new Error("This card's original work is unavailable; the press did not create a new task."); options = { ...options, existingTaskId: taskId }; }
     const chatKey = message.chatKey ?? message.identity;
@@ -2024,7 +2028,7 @@ ${input.options.map(option => `· ${option}`).join("\n")}`
       void adapter.noteStatus?.(message.messageId, status).catch(() => {});
     };
     const ahead = this.deps.ahead?.(agentName, runningKey) ?? 0;
-    const taskId = options?.skipTask === true ? undefined : options?.existingTaskId ?? this.deps.board?.open({
+    const opened = options?.skipTask === true ? undefined : options?.existingTaskId ?? this.deps.board?.open({
       title: firstLine(text),
       // The person's whole message rides on the task, so a later title rewrite never
       // costs the board what was actually said.
@@ -2041,7 +2045,9 @@ ${input.options.map(option => `· ${option}`).join("\n")}`
       // a task with the wrong conversation looks exactly like a task with a quiet one.
       threadKey: message.threadKey ?? chatKey,
     });
-    if(taskId && message.id)this.deps.board?.admit?.(taskId,message.id,prompt,message.identity,message.requestOf);
+    if (typeof opened === "object") return this.refused(adapter, message, opened);
+    const taskId = opened, unadmitted = taskId && message.id ? this.deps.board?.admit?.(taskId,message.id,prompt,message.identity,message.requestOf) : undefined;
+    if (unadmitted) return this.refused(adapter, message, unadmitted);
     this.runningWork.set(runningKey, [...(this.runningWork.get(runningKey) ?? []), runningEntry]);
     mark("working");
     if (taskId !== undefined) {
@@ -2190,7 +2196,8 @@ ${input.options.map(option => `· ${option}`).join("\n")}`
         if (options.recoveryOperationId !== undefined) this.deps.recover?.started(options.existingTaskId, options.recoveryOperationId);
         this.deps.board?.started(options.existingTaskId);
       }
-      const waiting = taskId !== undefined && options?.existingTaskId === undefined ? this.deps.credentials?.gate(taskId, () => this.runTask(adapter, message, agentName, text, handedFiles, { ...options, existingTaskId: taskId })) : undefined; if (waiting !== undefined) { clearTimeout(ackTimer); await deliver(waiting); return; }
+      const waiting = taskId !== undefined && options?.existingTaskId === undefined ? this.deps.credentials?.gate(taskId,
+        async () => { await this.runTask(adapter, message, agentName, text, handedFiles, { ...options, existingTaskId: taskId }); }) : undefined; if (waiting !== undefined) { clearTimeout(ackTimer); await deliver(waiting); return; }
       // The opening line is streamed once.
       let interim: string | undefined;
       let interimDelivery: Promise<void> | undefined;
@@ -2311,20 +2318,6 @@ ${input.options.map(option => `· ${option}`).join("\n")}`
       else this.runningWork.set(runningKey, remaining);
     }
   }
-}
-
-/**
- * Why a file must not go out, as "name — reason", or undefined when it may.
- *
- * Only what cannot be opened is held. A placeholder or a ragged CSV is the agent's to judge
- * and was put to it before the turn ended; holding those here would stop a template somebody
- * asked for.
- */
-function heldBack(file: { name: string; base64: string }): string | undefined {
-  const problems = checkDeliverable(file.name, Buffer.from(file.base64, "base64"));
-  if (!isBroken(problems)) return undefined;
-  const reasons = problems.filter(problem => problem.severity === "broken").map(problem => problem.detail);
-  return `${file.name} — ${reasons.join("; ")}`;
 }
 
 /**

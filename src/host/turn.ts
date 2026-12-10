@@ -509,7 +509,7 @@ export interface TurnDeps {
   /** Transfer inbox custody only after the turn recovery record is persisted. */
   onReady?: () => void;
   /** How the turn closed, said once (turn-run.ts, INV-2850); and the execution id its opener already named. */
-  onEnd?: (end: TurnEnd) => void; executionId?: string;
+  onEnd?: (end: TurnEnd) => void; executionId?: string; turnId?: string;
   /** That person's name, for an operator rule written about them by name (INV-156). */
   callerName?: string;
   /** Every door identity the person driving this turn speaks from (INV-754). */
@@ -1482,7 +1482,7 @@ async function runContextTurn(agent: AgentRecord, inbound: readonly InboundMessa
   // Or, for a turn continued in place (INV-774), the id it already has: the resumed
   // rounds belong to the turn that began them, not to a second attempt beside it.
   const continuing = deps.resumeOf?.continues === true;
-  const turnId = continuing ? deps.resumeOf!.id : randomUUID();
+  const turnId = continuing ? deps.resumeOf!.id : deps.turnId ?? randomUUID();
   let textAt: string | undefined;
   const say = (text: string, kind: "reply" | "opening", at = textAt ?? new Date().toISOString()) =>
     bus.heard?.said(agent.id, conversation, turnId, text, kind, work?.id, undefined, undefined, at);

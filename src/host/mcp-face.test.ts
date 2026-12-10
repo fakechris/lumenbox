@@ -9,6 +9,7 @@ import { handleMcpRequest } from "../web/mcp-server.ts";
 import { PRESETS, presetNamed } from "./presets.ts";
 
 import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+import { TestBus } from "../agents/testing/bus.ts";
 
 useTempDirCleanup();
 
@@ -240,7 +241,7 @@ test("Delegate with tools: the file is written before the job starts, the token 
   try {
     const registry = new AgentRegistry(root);
     const agent = registry.create({ name: "Ada" });
-    const bus = new AgentBus(registry, async () => {});
+    const bus = new TestBus(registry, async () => {});
     const face = new McpFace({ mcp: () => fakeManager(["a__x"]), jobsOf: () => undefined, auditPath: null });
     face.baseUrl = "http://host.docker.internal:7777";
     const writes: { path: string; content: string }[] = [];
@@ -304,7 +305,7 @@ test("Delegate records the job before the box hears of it, under an id the host 
   try {
     const registry = new AgentRegistry(root);
     const agent = registry.create({ name: "Ada" });
-    const bus = new AgentBus(registry, async () => {});
+    const bus = new TestBus(registry, async () => {});
     const ledger = new PendingWork(join(root, "pending-work.jsonl"));
     const order: string[] = [];
     let started: { command: string; jobId?: string } | undefined;

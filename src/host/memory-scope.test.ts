@@ -23,6 +23,7 @@ import { dispatchTool } from "./tools.ts";
 import { runTurn } from "./turn.ts";
 
 import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+import { TestBus } from "../agents/testing/bus.ts";
 
 useTempDirCleanup();
 
@@ -116,7 +117,7 @@ test("a cite-only item is never recalled, by the prompt or by Recall, and is rea
   const { registry, cleanup } = fixture();
   try {
     const ada = registry.create({ name: "Ada" });
-    const bus = new AgentBus(registry, async () => {});
+    const bus = new TestBus(registry, async () => {});
     const citeOnly = fact("the Thursday release quokka list lives in doc 98", { surface: "cite-only" });
     registry.appendSharedMemory(ada.id, [fact("the Thursday release goes out at noon"), citeOnly, fact("an odd surface on Thursday release", { surface: "pinned" as never })]);
     registry.appendMemoryRecords(ada.id, [fact("my own Thursday release note", { surface: "cite-only" })]);

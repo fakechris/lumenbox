@@ -15,6 +15,7 @@ import { clearPause, writePause } from "./pause.ts";
 import { notReadYet } from "./not-read-yet.ts";
 
 import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+import { TestBus } from "./testing/bus.ts";
 
 useTempDirCleanup();
 
@@ -25,7 +26,7 @@ function world() {
   const registry = new AgentRegistry(root), ada = registry.create({ name: "Ada" });
   const gates: (() => void)[] = [], events: BusEvent[] = [];
   const runner = async (_agent: unknown, _inbound: readonly InboundMessage[]) => { await new Promise<void>(resolve => gates.push(resolve)); };
-  const busOn = (inbox?: Inbox<InboundMessage>) => new AgentBus(registry, runner, event => events.push(event), inbox);
+  const busOn = (inbox?: Inbox<InboundMessage>) => new TestBus(registry, runner, event => events.push(event), inbox);
   const unread = (bus: AgentBus, conversation = "main") => notReadYet(bus.snapshot().queued, ada.id, conversation).map(row => row.text);
   return { root, registry, ada, gates, events, busOn, unread, cleanup: () => rmSync(root, { recursive: true, force: true }) };
 }
@@ -44,7 +45,7 @@ test("a message sent while a turn runs is unread until the turn takes it as stee
     assert.equal(pending.messageId, "m-x", "by the id the transcript's causedBy will name");
     assert.equal(pending.at, queuedAt, "the UI's admission event and unread queue share one host timestamp");
     assert.deepEqual(w.unread(bus, "telegram-1"), [], "and only in its own conversation");
-    bus.takeSteering(w.ada.id);
+    bus.takeSteering(w.ada.id, "main");
     assert.deepEqual(w.unread(bus), []);
     const steered = w.events.find(event => event.type === "steered");
     assert.deepEqual(steered && steered.type === "steered" ? steered.messageIds.length : 0, 2, "the page hears that it was taken in");
