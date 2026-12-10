@@ -29,7 +29,7 @@ import { AGING_ACTOR, GOAL_GATE_ACTOR, HARNESS_ACTORS, isChannelFailureBlock, re
 import { appendLine, appendLineDurably, type LedgerKind } from "./jsonl.ts"; import { type NewTaskChange, withChange } from "./task-history.ts";
 import { applyFlag, type FlagOutcome, type TaskFlag } from "./task-flag.ts"; import { applyDeliverable, type TaskDeliverable } from "./task-deliverables.ts"; import { applyReply } from "./task-reply.ts";
 import { applyRevalidation, applyWithdrawal, grantMandate, type Mandate, type MandateWorld, type RevalidationResult } from "./mandate.ts";
-import { Receipts } from "./receipts.ts";
+import { Receipts } from "./receipts.ts"; import { TaskListeners } from "./task-listeners.ts";
 import { deliverTask, type DeliveryAction, type DeliveryOptions, type DeliveryRecord, type DeliveryResult } from "./task-delivery.ts";
 import { clampDescription, dueOf, type TaskContract } from "./task-fields.ts";
 import { describeAge, fingerprint } from "./task-close-words.ts";
@@ -221,7 +221,7 @@ const RETAIN_CLOSED_MS = envNumber("AGENTBOX_TASKS_RETAIN_DAYS", 30) * 24 * 3_60
 type TaskLine = { kind: "task"; task: Task } | { kind: "counter"; value: number };
 
 export class TaskStore {
-  readonly progress = new TaskProgressReceiver({ get: id => this.get(id), save: task => { this.saveTask(task, true); for (const listener of this.listeners) listener(task); } });
+  readonly progress = new TaskProgressReceiver({ get: id => this.get(id), save: task => { this.saveTask(task, true); this.told.changed.notify(task); } });
   private checkpointBytes = 0;
   private sizeMark = 0;
   private readonly tasks = new Map<string, Task>();
@@ -229,7 +229,7 @@ export class TaskStore {
   private lines = 0;
   /** Who may be named assignee or reviewer, set by the orchestrator; unset takes any id (INV-1542). */
   agents: TaskAgents | undefined;
-  private readonly listeners: ((task: Task) => void)[] = []; private readonly created: ((task: Task) => void)[] = [];
+  private readonly told = new TaskListeners(message => this.onWarn(message)); // told after the save, each listener on its own (INV-2848)
   evalMode = false;
 
   /**
@@ -245,15 +245,14 @@ export class TaskStore {
     const next: Task = { ...task, ...(!this.agents?.has(by) ? {origin:{kind:"user" as const}} : {}), updatedAt: at, history };
     delete next.proposedBy;
     this.saveTask(next);
-    for (const listener of this.listeners) listener(next);
+    this.told.changed.notify(next);
     return true;
   }
 
-  readonly workRoots = new TaskWorkRoots(() => this.list(), input => this.create(input), task => {this.saveTask(task,false,true);for(const listener of this.workListeners){try{listener(task);}catch{this.onWarn("tasks: a work observer failed after commit");}}},id=>this.get(id));
-  private readonly workListeners: ((task:Task)=>void)[]=[];
-  onWorkChange(listener:(task:Task)=>void):void {this.workListeners.push(listener);}
-
-  onChange(listener: (task: Task) => void): () => void { this.listeners.push(listener); return () => { const index = this.listeners.indexOf(listener); if (index >= 0) this.listeners.splice(index, 1); }; } onCreate(listener: (task: Task) => void): void { this.created.push(listener); }
+  readonly workRoots = new TaskWorkRoots(() => this.list(), input => this.create(input), task => { this.saveTask(task, false, true); this.told.work.notify(task); }, id => this.get(id));
+  onWorkChange(listener: (task: Task) => void): void { this.told.work.on(listener); }
+  onChange(listener: (task: Task) => void): () => void { return this.told.changed.on(listener); }
+  onCreate(listener: (task: Task) => void): void { this.told.created.on(listener); }
 
   constructor(
     readonly path: string | null = tasksPath(),
@@ -345,7 +344,7 @@ export class TaskStore {
       updatedAt: at,
       history: [{ at, by: input.requester, origin: "system", status: input.pursuit !== undefined ? taskStatusFor(input.pursuit) : "open", note: `${input.proposedBy !== undefined ? "proposed, awaiting a person's commit" : input.pursuit !== undefined ? "goal set by the person" : "created"} · L${input.level ?? inferred.level}${input.level !== undefined ? " set by the requester" : ` by rule: ${inferred.reasons.join("; ")}`}` }],
     };
-    this.saveTask(task,false,input.durable); for (const listener of this.created) listener(task);
+    this.saveTask(task,false,input.durable); this.told.created.notify(task);
     return this.get(task.id);
   }
 
@@ -404,7 +403,7 @@ export class TaskStore {
       history,
     };
     this.saveTask(next);
-    for (const listener of this.listeners) listener(next);
+    this.told.changed.notify(next);
     return recovery;
   }
 
@@ -429,7 +428,7 @@ export class TaskStore {
       history: withChange(task.history, { at, by, origin: "system", ...(status === "running" ? { status: "doing" as const } : {}), note: `recovery attempt ${current.attempt} ${status}` }, HISTORY_LIMIT),
     };
     this.saveTask(next);
-    for (const listener of this.listeners) listener(next);
+    this.told.changed.notify(next);
     return recovery;
   }
 
@@ -647,7 +646,7 @@ export class TaskStore {
     this.saveTask(updated);
     if (this.lines > COMPACT_AT) this.compact(now);
     const result = { task: this.get(id)!, ...(coerced !== undefined ? { coerced } : {}) };
-    for (const listener of this.listeners) listener(result.task);
+    this.told.changed.notify(result.task);
     return result;
   }
 
@@ -746,7 +745,7 @@ export class TaskStore {
       history: withChange(task.history, { at, by: AGING_ACTOR, origin: "system", note: `nudge ${nudges}/${TASK_NUDGES_BEFORE_ARCHIVE}: ${reason}` }, HISTORY_LIMIT),
     };
     this.saveTask(next);
-    for (const listener of this.listeners) listener(next);
+    this.told.changed.notify(next);
     return this.get(id)!;
   }
 
@@ -790,7 +789,7 @@ export class TaskStore {
       because: why,
       evidence: [`decideBy:${decideBy}`, `requester:${task.requester}`],
     });
-    for (const listener of this.listeners) listener(next);
+    this.told.changed.notify(next);
     return { task: this.get(id)! };
   }
 
@@ -807,7 +806,7 @@ export class TaskStore {
     };
     delete next.closeProposal;
     this.saveTask(next);
-    for (const listener of this.listeners) listener(next);
+    this.told.changed.notify(next);
     return { task: this.get(id)! };
   }
 
@@ -841,7 +840,7 @@ export class TaskStore {
         };
         delete kept.closeProposal;
         this.saveTask(kept);
-        for (const listener of this.listeners) listener(kept);
+        this.told.changed.notify(kept);
         continue;
       }
       const moved = this.update(task.id, { status: "dropped", note: `closed as ${proposal.by} proposed (${proposal.reason}); ${task.requester} did not object by ${proposal.decideBy}` }, AGING_ACTOR, undefined, now);
@@ -937,9 +936,9 @@ export class TaskStore {
   /** A supervisor raises attention on a task (INV-1509): a line, an item for a person, nothing about the work. */
   flag(id: string, by: string, note: string, now: Date = new Date()): FlagOutcome {
     const result = applyFlag(this.tasks.get(id), by, note, now, HISTORY_LIMIT);
-    if (result.task !== undefined) { this.saveTask(result.task); for (const listener of this.listeners) listener(result.task); }
+    if (result.task !== undefined) { this.saveTask(result.task); this.told.changed.notify(result.task); }
     return result.outcome;
-  } /** Records a deliverable whose snapshot is already written (INV-1663); undefined for an unknown task. */ deliver(id: string, item: Omit<TaskDeliverable, "id">): TaskDeliverable | undefined { const result = applyDeliverable(this.tasks.get(id), item, HISTORY_LIMIT); if (result !== undefined) { this.saveTask(result.task); for (const listener of this.listeners) listener(result.task); } return result?.item; } /** Records an agent's final reply on a task (INV-1676); false for an unknown task or an empty reply. */ recordReply(id: string, by: string, text: string, now: Date = new Date()): boolean { const task = applyReply(this.tasks.get(id), by, text, now, HISTORY_LIMIT); if (task === undefined) return false; this.saveTask(task); for (const listener of this.listeners) listener(task); return true; }
+  } /** Records a deliverable whose snapshot is already written (INV-1663); undefined for an unknown task. */ deliver(id: string, item: Omit<TaskDeliverable, "id">): TaskDeliverable | undefined { const result = applyDeliverable(this.tasks.get(id), item, HISTORY_LIMIT); if (result !== undefined) { this.saveTask(result.task); this.told.changed.notify(result.task); } return result?.item; } /** Records an agent's final reply on a task (INV-1676); false for an unknown task or an empty reply. */ recordReply(id: string, by: string, text: string, now: Date = new Date()): boolean { const task = applyReply(this.tasks.get(id), by, text, now, HISTORY_LIMIT); if (task === undefined) return false; this.saveTask(task); this.told.changed.notify(task); return true; }
 
   /** Change a pursuit: the board status follows it (docs/74 §7 R7), recorded under the gate's name — the one path a pursuit moves through. */
   setPursuit(
@@ -963,7 +962,7 @@ export class TaskStore {
       history: withChange(task.history, { at, by, origin: "system", ...(status !== task.status ? { status } : {}), note: note.trim().slice(0, 500) }, HISTORY_LIMIT),
     };
     this.saveTask(updated);
-    for (const listener of this.listeners) listener(updated);
+    this.told.changed.notify(updated);
     return { task: this.get(id)! };
   }
 
