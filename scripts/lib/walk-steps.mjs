@@ -30,7 +30,14 @@ export const STEPS = [
     when: c => !!c.meta.unsentReply,
     act: async c => {
       const { linkedSignIn, unsentReply } = c.meta;
-      const pending = async () => ((await c.get("/api/attention")).mine ?? []).some(item => item.reply && inc(item.title, unsentReply.chatKey));
+      const pending = async () => {
+        const attention = await c.page.evaluate(async () => {
+          const response = await fetch("/api/attention");
+          if (!response.ok) throw new Error("attention: " + response.status);
+          return response.json();
+        });
+        return (attention.mine ?? []).some(item => item.reply && inc(item.title, unsentReply.chatKey));
+      };
       await c.page.setExtraHTTPHeaders({ "x-agentbox-user": linkedSignIn, "x-agentbox-role": "viewer" });
       await c.open();
       c.viewerAskedToSettle = await pending();
