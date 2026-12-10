@@ -409,6 +409,32 @@ test("an urgent event whose turn never started or made way is not answered: its 
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
+// ── 2026-12-07: the count of what a routine could not take was cleared as a run was prepared, not once one had started ──
+//
+// Three alerts in a row whose turn never started: each run's prompt cleared the count before its turn was refused, so each
+// alert was the first of its cause again — said to the person every time — and the run that did start was told of one.
+test("urgent events in a row whose turn never started are one thing: the person is told at the first that it was not taken, each is counted once under Needs you, and the first run that starts is told of all of them, once (INV-2855)", async () => {
+  const dir = tempDir("agentbox-event-unstarted-row-");
+  try {
+    let end: () => unknown = () => NEVER_STARTED;
+    const world = routinesOver(dir, { hooked: [diskAlert()] }, { end: () => end() });
+    const call = async (body: string) => { assert.deepEqual(await world.scheduler.fireWebhook({ slug: "disk-alert" }, body, "monitor"), { ok: true }); await tick(); };
+    for (const n of [97, 98, 99]) await call(`db-1 disk at ${n}%`);
+    const notTaken = world.said.filter(row => row.text.includes("没有处理这件事"));
+    assert.deepEqual(notTaken.map(row => /db-1 disk at \d+%/.exec(row.text)?.[0]), ["db-1 disk at 97%"], "said at the first, and the two after it are counted");
+    assert.deepEqual(world.needsYou().map(entry => [entry.subject, entry.attempt]), [["disk-alert", 3]], "three events are three, not each once as raised and once as not taken");
+    assert.match(world.needsYou()[0]!.reason, /db-1 disk at 99%\. Nova did not get to it/, "and the one entry has the latest");
+
+    // The turn starts at last: that run is told of all three, and only then are they counted from nothing.
+    end = () => ({ result: "done" });
+    await call("db-1 disk at 61%");
+    assert.match(world.prompts[3]!, /\[host\] While this routine could not run, 3 urgent events for it arrived, the first at .*: 3 because its turn did not start: Nova did not take it up/);
+    await call("db-1 disk at 60%");
+    assert.doesNotMatch(world.prompts[4]!, /While this routine could not run/, "a run that follows a run that started is told nothing");
+    assert.deepEqual(world.needsYou().map(entry => entry.attempt), [5], "one more for each event that was taken");
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
 test("an urgent event that starts work is said to its chat before that work ends, and background work makes way until it does", async () => {
   const { intake, world } = intakeOver();
   world.active = new Set([routineConversation("queue-check"), "feishu-oc_finance"]);

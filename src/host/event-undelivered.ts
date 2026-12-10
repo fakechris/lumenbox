@@ -17,7 +17,10 @@
  *   - the caller is told its call was recorded and nothing ran (`notRun`);
  *   - nothing is replayed when the cause clears. An alert acted on hours late can be wrong, and no schedule says which
  *     event would still be worth acting on — the trade the scheduler makes for missed windows (schedule.ts);
- *   - the routine's next run is told how many it missed and why (`undeliveredNote`), once, in the host's words.
+ *   - the routine's next run is told how many it missed and why (`undeliveredNote`), once, in the host's words. The count
+ *     is read as a run is prepared and given up only once that run's turn has started (`read`, `Reading`; INV-2855): a
+ *     run that never started leaves it whole, so the events after it are still the same run of them — counted, and said
+ *     to nobody again — and the run that does start is told of every one.
  *
  * A routine that is off or in observe mode stays that way: its urgent event is recorded and said, and nothing runs.
  * An event of a routine that does not call itself urgent is recorded and said to nobody.
@@ -73,9 +76,26 @@ export interface Undelivered {
 /** One refused event as the fold reads it off the ledger. */
 export interface RefusedStep { at: string; code: string; reason: string; from?: string; by?: string }
 
+/** What one run being prepared read of a routine's undelivered events: what it is told, and the ones that arrived after it read. */
+export interface Reading { readonly key: string; readonly told: Undelivered; later?: Undelivered }
+
+/** What a run being prepared is told of them, and how it says its turn started: until `taken`, nothing is counted from nothing. */
+export interface MissedEvents { note: string; taken: () => void }
+
+/** One more event onto a fold of them. */
+function fold(was: Undelivered | undefined, key: string, step: RefusedStep): Undelivered {
+  return {
+    key, since: was?.since ?? step.at, at: step.at, count: (was?.count ?? 0) + 1, code: step.code, ...(step.from !== undefined ? { from: step.from } : {}),
+    streak: was !== undefined && was.code === step.code && was.from === step.from ? was.streak + 1 : 1,
+    causes: { ...was?.causes, [step.code]: { count: (was?.causes[step.code]?.count ?? 0) + 1, reason: step.reason, ...(step.by !== undefined ? { by: step.by } : {}) } },
+  };
+}
+
 /** Every routine's undelivered urgent events, folded from the event ledger's lines — replayed at start and live after, by the same rule. */
 export class UndeliveredEvents {
   private readonly open = new Map<string, Undelivered>();
+  /** The latest reading of each routine's events that no run has yet said it took. Of this process only: a restart leaves the count whole. */
+  private readonly readings = new Map<string, Reading>();
 
   /** Whether this cause is the one already standing for the routine — the one a person was told of. */
   standing(key: string, code: string, from: string | undefined): boolean {
@@ -84,22 +104,32 @@ export class UndeliveredEvents {
   }
 
   note(key: string, step: RefusedStep): Undelivered {
-    const was = this.open.get(key);
-    const fold: Undelivered = {
-      key, since: was?.since ?? step.at, at: step.at, count: (was?.count ?? 0) + 1, code: step.code, ...(step.from !== undefined ? { from: step.from } : {}),
-      streak: this.standing(key, step.code, step.from) ? was!.streak + 1 : 1,
-      causes: { ...was?.causes, [step.code]: { count: (was?.causes[step.code]?.count ?? 0) + 1, reason: step.reason, ...(step.by !== undefined ? { by: step.by } : {}) } },
-    };
-    this.open.set(key, fold);
-    return fold;
+    const now = fold(this.open.get(key), key, step), reading = this.readings.get(key);
+    this.open.set(key, now);
+    if (reading !== undefined) reading.later = fold(reading.later, key, step);
+    return now;
   }
 
-  of(key: string): Undelivered | undefined { return this.open.get(key); }
+  /** What a run being prepared is told. Nothing changes: the count stands until that run says its turn started (`taken`). */
+  read(key: string): Reading | undefined {
+    const told = this.open.get(key);
+    if (told === undefined) { this.readings.delete(key); return undefined; }
+    const reading: Reading = { key, told };
+    this.readings.set(key, reading);
+    return reading;
+  }
+
+  /** Whether this reading is still the routine's latest: a run that read before another did has nothing of its own to give up. */
+  taken(reading: Reading): boolean { return this.readings.get(reading.key) === reading; }
+
   all(): Undelivered[] { return [...this.open.values()]; }
   /** A fold as a compacted ledger kept it. */
   restore(fold: Undelivered): void { this.open.set(fold.key, fold); }
-  /** Its routine ran, and was told. */
-  end(key: string): void { this.open.delete(key); }
+  /** Its routine ran, and was told: what is left is what arrived after that run read, when anything did. */
+  end(key: string, left?: Undelivered): void {
+    this.readings.delete(key);
+    if (left !== undefined) this.open.set(key, left); else this.open.delete(key);
+  }
 }
 
 /**
