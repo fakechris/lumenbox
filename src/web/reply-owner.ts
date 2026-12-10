@@ -1,0 +1,50 @@
+/**
+ * Whose a reply is, and what somebody else may do with it (INV-2849).
+ *
+ * The rule, in two sentences. A reply belongs to the person it answers — the one its work waits on (person-word.ts
+ * `waitsOn`: the work's principal, else whoever asked for the task), else the roster person who holds the chat identity
+ * that asked — and only that person reads its words, sends it again or discards it. An Admin who is not that person is
+ * told the operational fact alone (which agent's reply to which chat did not go out, when, and the channel's error), because
+ * a broken channel is theirs to fix, and acts on the reply itself only when it belongs to nobody the roster can name.
+ *
+ * It is the rule a request that waits on a person already follows, applied to the reply; an Admin's role adds no reach into
+ * another person's words.
+ */
+
+import { waitsOn } from "../host/person-word.ts";
+import type { Task } from "../host/tasks.ts";
+
+/** What of the roster and the board the rule reads. */
+export interface ReplyOwnerWorld {
+  task(id: string): Task | undefined;
+  isAgent(id: string): boolean;
+  /** The roster person an id is: their own id, or a chat identity they hold. Undefined for somebody the roster cannot name. */
+  personOf(id: string): { id: string; name?: string } | undefined;
+}
+
+/** The roster person a reply belongs to; undefined when it is nobody's the roster can name. */
+export function replyOwner(reply: { taskId?: string | undefined; identity?: string | undefined }, world: ReplyOwnerWorld): { id: string; name?: string } | undefined {
+  const task = reply.taskId === undefined ? undefined : world.task(reply.taskId);
+  const waited = task === undefined ? undefined : waitsOn(task, world.isAgent);
+  return (waited === undefined ? undefined : world.personOf(waited)) ?? (reply.identity === undefined ? undefined : world.personOf(reply.identity));
+}
+
+/**
+ * Where somebody stands on a reply:
+ *   - `owner`: it is theirs — its words, and both acts;
+ *   - `unowned`: an Admin, and it is nobody's the roster can name — theirs to act on, and the row says why it fell to them;
+ *   - `operational`: an Admin, and it is somebody else's — the fact that it did not go out, nothing more;
+ *   - `none`: anybody else.
+ */
+export type ReplyStanding = "owner" | "unowned" | "operational" | "none";
+
+/** `viewer.id` undefined: nobody signed in whom the roster knows. */
+export function standingOn(reply: { taskId?: string | undefined; identity?: string | undefined }, viewer: { id: string | undefined; admin: boolean }, world: ReplyOwnerWorld): ReplyStanding {
+  const owner = replyOwner(reply, world);
+  if (owner !== undefined && owner.id === viewer.id) return "owner";
+  if (!viewer.admin) return "none";
+  return owner === undefined ? "unowned" : "operational";
+}
+
+/** May read the reply's words and send or discard it. */
+export const mayActOn = (standing: ReplyStanding): boolean => standing === "owner" || standing === "unowned";

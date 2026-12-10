@@ -14,7 +14,7 @@ import { taskDeliveryRoute, updateRefusal } from "./task-delivery-routes.ts";
 import { owedToChat } from "../host/delivery-report.ts";
 import { askOf } from "../host/person-ask.ts";
 import { receiptOf } from "../host/person-word.ts";
-import { DeliveryRecovery, replyExecutionKey } from "../host/delivery-recovery.ts";
+import { DeliveryRecovery, type ReplyMarkEvent, replyExecutionKey } from "../host/delivery-recovery.ts";
 import { deliveryRecoveryRoute } from "./delivery-recovery-routes.ts";
 import { taskAudience } from "../host/task-audience.ts";
 import {workControlFor, workControlRoute} from "./work-control-routes.ts";
@@ -355,7 +355,8 @@ import { type Handover, type HandoverPendingEvent, handBack, handOverFor } from 
 import { type QuestionExpiredEvent, type WaitSettledEvent, agentRemoved, broadcastWaits, questionExpired } from "./wait-events.ts";
 import { PersonWaits } from "../host/person-waits.ts";
 import { carryDraft, unsendDraft } from "../host/outbox-carry.ts";
-import { owedBlockersOf, tellOfUnsent } from "./unsent-replies.ts";
+import { owedBlockersOf, replyViewsOf, tellOfUnsent } from "./unsent-replies.ts";
+import { replyClaimsOf } from "./reply-claims.ts";
 import { personActions, personMessage } from "./person-actions.ts";
 import { deviceRoute } from "./device-routes.ts"; // a person's phones (INV-2214)
 import { pairingRelay, phoneRelayFor, phoneRelayRoute } from "./phone-relay.ts";
@@ -449,7 +450,7 @@ type OutboundEvent =
   | { type: "error"; message: string; agentId?: string; boxId?: string; taskId?: string }
   /** An agent asked the person something; the page shows a card with the answers as buttons. */
   | { type: "question"; agentId: string; agentName: string; question: string; options?: string[]; fallback?: string; conversation?: string }
-  | QuestionExpiredEvent | WaitSettledEvent
+  | QuestionExpiredEvent | WaitSettledEvent | ReplyMarkEvent
   /** An agent drew or updated a card (docs/79); `messages` are the A2UI messages the page's processor takes. */
   | { type: "surface"; agentId: string; agentName: string; surfaceId: string; title?: string; messages: A2uiMessage[]; conversation?: string }
   | { type: "task_execution"; taskId: string; revision: string }
@@ -1213,20 +1214,21 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
     log,
   });
 
-  const acked = new Set<string>(), replyClaims = new Map<string, string>(); // replyClaims: the reply a channel is sending now, by the message that asked
+  const acked = new Set<string>();
   const outbox = new Outbox(join(agentboxHome(), "outbox.jsonl"));
   const replyRecovery: DeliveryRecovery = new DeliveryRecovery({
     deliveries, outbox, revoked: id => !!orchestrator.governance.revoked(resourceKey("reply", id)), decisionsPath: join(agentboxHome(), "delivery-dispositions.jsonl"),
     workingSnapshot: () => new Set((orchestrator.turns?.interrupted() ?? []).map(turn => replyExecutionKey(turn.agentId, turn.conversation))),
     task: id => orchestrator.tasks?.get(id), isWorking: row => orchestrator.hasOpenTurn(row.agentId, row.conversation),
-    onUnsent: tellOfUnsent({ registry, principals, broadcast, channels: () => channels, log }),
+    onMark: broadcast, onUnsent: tellOfUnsent({ registry, principals, broadcast, channels: () => channels, log, ownerOf: reply => replyViews.ownerOf(reply) }),
     reply: row => outboundRedactor(vault.heldValues())(row.messageId !== undefined ? orchestrator.replyForMessage(row.agentId, row.messageId, row.conversation) : orchestrator.replySince(row.agentId, row.before, row.conversation)),
     send: async (row, text) => {
       const result = await channels.tryPushToChat(row.chatKey, text, { kind: "answer", deliveryId: row.id }); if (!result.delivered) throw new Error(result.why ?? "Reply delivery was not confirmed");
       settleAnsweredCard(orchestrator.tasks, row, orchestrator.jobWatch.openJobs(row.agentId, row.conversation).length > 0); // the card its request made is settled when the reply lands (INV-2839)
     },
   });
-  const owedBlockers = owedBlockersOf(deliveries, replyRecovery);
+  const owedBlockers = owedBlockersOf(deliveries, replyRecovery), replyClaims = replyClaimsOf(replyRecovery, deliveries);
+  const replyViews = replyViewsOf({ recovery: replyRecovery, principals, registry, tasks: () => orchestrator.tasks }); // whose a reply that did not go out is (reply-owner.ts)
   const outboxSender = new OutboxSender(outbox, log, undefined, undefined, (event, detail) => noteDelivery(orchestrator.exceptions, event, detail, chatKey => orchestrator.tasks?.list().find(task => task.conversation !== undefined && task.status !== "done" && task.status !== "dropped" && conversations.chatKeyFor(task.conversation) === chatKey)?.id), receipt => orchestrator.governance.revoked(resourceKey("outbox", receipt.id!)) ? {allow:false,terminal:true,reason:"Revoked by operator"} : replyRecovery.authorizeReceipt(receipt)); const sentLedger = new SentLedger(join(agentboxHome(), "sent"), log, undefined, text => outboundRedactor(vault.heldValues())(text)); // each try onto the exception list (INV-1741); a line for everything a door sends (INV-1841)
   const credentialWaits = new CredentialWaits({ tasks: () => orchestrator.tasks, check: (agentId, principalId) => orchestrator.credentials.forAgent(agentId, [], principalId), announce: event => broadcast(taskCredentialEvent(event)), log }); vault.onChange(() => { void credentialWaits.recheck(); }); // a credential that lands releases the work waiting on it (INV-1666)
   const guestDesk = new GuestDesk({ settings: join(agentboxHome(), "guests.jsonl"), turns: join(agentboxHome(), "guest-turns.jsonl"), reviews: join(agentboxHome(), "guest-reviews.jsonl") }); // who answers guests, what is public to them, their turns and the reviews of their answers (INV-1708, INV-1713, docs/97)
@@ -1604,7 +1606,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
     },
     // A card's button or a one-word reply answers the approval pushed there, on the page's path: the person on the record, the agent told (INV-2342).
     answerApproval: (approvalId, reply, identity) => answerFromChat(chatApprovals, { approvalId, reply, identity }), approvalWaiting: id => orchestrator.policy.pending().some(item => item.id === id),
-    replyOutcome: (messageId, failure) => { const owed = replyClaims.get(messageId); if (owed !== undefined) { replyClaims.delete(messageId); replyRecovery.settleOriginal(owed, failure === undefined ? { sent: true } : { sent: false, reason: failure }); } },
+    replyOutcome: replyClaims.outcome,
     chatQuestions: new PersonWaits(join(agentboxHome(), "chat-questions.jsonl"), log), questionWaiting: id => questions.waits(id), // a chat's questions outlive a restart (INV-2849)
     log: line => log(line),
     ask: async (agentName, text, identity, chatKey, onProgress, threadKey, taskId, onInterim, onText, origin) => {
@@ -1768,10 +1770,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
       const reply = outboundRedactor(vault.heldValues())(origin?.messageId !== undefined // held values scrubbed on the way out (INV-1360)
         ? orchestrator.replyForMessage(agent.id, origin.messageId, conversation)
         : orchestrator.replySince(agent.id, before, conversation));
-      // Owed until the channel says it went (INV-2849): claimed as a recovery send is, and settled by `replyOutcome`.
-      // With no message to settle it by, or nothing to send, it is closed here as before.
-      if (origin?.messageId === undefined || reply.trim() === "" || !replyRecovery.claimOriginal(owed)) deliveries.close(owed);
-      else replyClaims.set(origin.messageId, owed);
+      replyClaims.claim(owed, origin?.messageId, reply); // owed until the channel says it went (INV-2849)
       // A turn that chose silence (NothingToSay, INV-775) is told apart from one that ended
       // with nothing to show: the manager substitutes its empty-reply note for the latter
       // and must post nothing for the former (INV-801).
@@ -3043,7 +3042,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
   // What waits on a person, and how each is answered: one home for the page and /api/v1 (decisions.ts, approval-answer.ts, secret-requests.ts).
   const decisionWorld: DecisionWorld = {
     tasks: () => orchestrator.tasks?.list() ?? [], questions: () => questions.list(), approvals: () => orchestrator.policy.pending(), drafts: () => orchestrator.outboxDrafts.waiting(),
-    paused: () => orchestrator.bus.pausedChains(), exceptions: () => orchestrator.exceptions.list(), undeliverable: () => outbox.problems(), unsentReplies: () => replyRecovery.unsent(), unanswered: () => involuteUnanswered,
+    paused: () => orchestrator.bus.pausedChains(), exceptions: () => orchestrator.exceptions.list(), undeliverable: () => outbox.problems(), unsentReplies: id => replyViews.listFor(id), unanswered: () => involuteUnanswered,
     routinesHeld: async () => (await orchestrator.scheduler.status()).filter(entry => entry.hold !== undefined).map(entry => ({ slug: entry.slug, name: entry.name, ...entry.hold!, ...(entry.boxId !== undefined ? { boxId: entry.boxId } : {}), ...(entry.agent !== undefined ? { agentId: entry.agent } : {}) })),
     nameOf: decisionNames(id => registry.tryGet(id)?.profile.name, principals), personIds: () => new Set(principals.list().flatMap(person => [person.id, ...person.identities])),
     agentIds: () => new Set(registry.list().map(agent => agent.id)), chatKeyOf: conversation => conversations.chatKeyFor(conversation), active: taskActive, checkPending,
@@ -4209,7 +4208,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
 
         const delivered = await taskDeliveryRoute(route, { board: orchestrator.tasks, refused: () => refused(), readJson: () => readJson(req), mayRead: mayReadTask, by: caller.userId ?? "web", view: taskView }); if (delivered) { if (delivered.status) send(res, delivered.status, delivered.body); return; }
         const checkResponse = await resultCheckRoute(route, url, { checks: orchestrator.resultChecks, tasks: orchestrator.tasks, refused: write => refusedRole(write ? "admin" : "viewer"), mayRead: mayReadTask, readJson: () => readJson(req), by: caller.userId ?? "web" }); if (checkResponse) { if (checkResponse.status) send(res, checkResponse.status, checkResponse.body); return; }
-        const recoveredReply = await deliveryRecoveryRoute(route, url, { recovery: replyRecovery, refused: () => refusedRole("admin"), readJson: () => readJson(req), mayRead: row => mayReadAgent(row.agentId) && (!row.taskId || !orchestrator.tasks?.get(row.taskId) || mayReadTask(orchestrator.tasks.get(row.taskId)!)), by: caller.userId ?? "web", record: adminAct }); if (recoveredReply) { if (recoveredReply.status) send(res, recoveredReply.status, recoveredReply.body); return; }
+        const recoveredReply = await deliveryRecoveryRoute(route, url, { recovery: replyRecovery, refused: () => refused(), standing: id => replyViews.standing(id, caller.userId), readJson: () => readJson(req), mayRead: row => mayReadAgent(row.agentId) && (!row.taskId || !orchestrator.tasks?.get(row.taskId) || mayReadTask(orchestrator.tasks.get(row.taskId)!)), by: caller.userId ?? "web", record: adminAct }); if (recoveredReply) { if (recoveredReply.status) send(res, recoveredReply.status, recoveredReply.body); return; }
         if (route === "POST /api/tasks/update") {
           if (refused()) return;
           const board = orchestrator.tasks;
@@ -5707,7 +5706,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
           }
           // Which thread — the team room by default, or one outside chat.
           const conversation = url.searchParams.get("conversation") ?? MAIN_CONVERSATION;
-          const shown = displayOf(id, conversation), owner = callerRole === "viewer" ? undefined : { id: caller.userId };
+          const shown = replyViews.marked(displayOf(id, conversation), id, conversation, caller.userId), owner = callerRole === "viewer" ? undefined : { id: caller.userId };
           const forks = url.searchParams.get("sync") === "1"
             ? forksForConversation(orchestrator.pendingWork, conversationLive, orchestrator.bus, id, conversation, forkUsageRecords)
             : undefined;

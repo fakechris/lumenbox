@@ -168,7 +168,7 @@ export const workOf = (task: Task): string | undefined => task.workRoot?.state.i
  * Whom a request waits on (INV-2329/2340, as for a question): the person whose work it is, else the person who asked for the
  * task; undefined when an agent asked for it, which makes it nobody's in particular.
  */
-const waitsOn = (task: Task, isAgent: (id: string) => boolean): string | undefined =>
+export const waitsOn = (task: Task, isAgent: (id: string) => boolean): string | undefined =>
   task.workRoot?.state.principal ?? (isAgent(task.requester) ? undefined : task.requester);
 
 /**

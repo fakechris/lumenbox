@@ -55,7 +55,7 @@ export interface AttentionItem {
    * For a reply to a chat whose send was not confirmed (INV-2849): the owed reply's id, which sending it again or discarding it
    * names; when; and whether it is known not to have gone (`not-sent`) or may have arrived (`unknown`). `error`: the host's sentence.
    */
-  reply?: { id: string; at: string; fate: "not-sent" | "unknown"; where: string; error: string };
+  reply?: { id: string; at: string; fate: "not-sent" | "unknown"; where: string; error: string; standing: UnsentStanding };
   /**
    * Whether it needs the person (docs/121 §3): silence is not safe — the work cannot go on without them, or what happens next leaves
    * the box, cannot be undone, costs money or changes a permission. Set here, at the source, for every item (`classify`); one that is
@@ -171,7 +171,7 @@ export interface AttentionInput {
   /** Messages the host could not get into a chat after its retries (INV-1460): everyone's, since no person is in them yet. */
   undeliverable?: readonly { id: string; chatKey: string; purpose: string; attempts: number; lastError?: string }[];
   /** Replies to a chat whose send was not confirmed and that are still owed (delivery-recovery.ts `unsent`, INV-2849). */
-  unsentReplies?: readonly UnsentReply[];
+  unsentReplies?: readonly (UnsentReply & { standing?: UnsentStanding; ownerId?: string })[];
   /** The chat a task's conversation delivers to, so an undeliverable message is matched to its task (INV-1464). */
   chatKeyOf?: (conversation: string) => string | undefined;
   /** Whether something of this task runs right now: the assignee's turn in its conversation, or a command it let go of. */
@@ -229,6 +229,7 @@ export const IGNORED_WORDS = {
   "held": "The conversation stays held and its routines keep being skipped.",
   "undelivered": "The message stays pending.",
   "reply-waits": "It is not sent again by itself: send it again or discard it.",
+  "reply-channel": "The person it answers sends it again or discards it; the channel is yours to check.",
   "agent-paused": "{who} stays paused.",
   "not-remembered": "Nothing is remembered until you approve it.",
   "closes-at": "It closes at {at}.",
@@ -317,6 +318,9 @@ export function urgencyOf(kind: AttentionItem["kind"]): number {
  */
 export interface SecretAsked { id: string; listedAs?: string; agentId: string; agentName: string; description: string; kind?: "secret" | "value"; conversation?: string }
 export const secretRefOf = (request: SecretAsked): string => request.listedAs ?? request.id;
+
+/** Where the viewer stands on a reply that did not go out (web/reply-owner.ts `ReplyStanding`, without "none": such a viewer is not shown it). */
+export type UnsentStanding = "owner" | "unowned" | "operational";
 
 export function attentionFor(input: AttentionInput): Attention {
   const now = (input.now ?? new Date()).getTime();
@@ -474,12 +478,16 @@ export function attentionFor(input: AttentionInput): Attention {
   // A reply that did not go out, or may not have (INV-2849): the person in the chat is still waiting for it, and nothing sends it
   // again by itself. It is listed in the conversation it answers, with what is known of the send, until it is sent or discarded.
   for (const reply of input.unsentReplies ?? []) {
-    const who = input.nameOf(reply.agentId), fate = reply.fateKnown ? "It was not sent" : "It may or may not have arrived";
+    // Whose it is decides what the row is (web/reply-owner.ts): the person it answers settles it; an Admin who is not that person
+    // is shown that the channel failed; one that is nobody's the roster can name falls to an Admin, and says so.
+    const who = input.nameOf(reply.agentId), fate = reply.fateKnown ? "It was not sent" : "It may or may not have arrived", standing = reply.standing ?? "owner";
     mine.push({
-      kind: "undeliverable", ref: `reply:${reply.id}`, ...said("reply-unsent", { who, where: reply.chatKey }), ignored: { code: "reply-waits" },
-      detail: `${fate} (${describeAge(reply.at, now)}). ${reply.reason}`,
-      with: who, agentId: reply.agentId, at: { agentId: reply.agentId, conversation: reply.conversation },
-      reply: { id: reply.id, at: reply.at, fate: reply.fateKnown ? "not-sent" : "unknown", where: reply.chatKey, error: reply.reason },
+      kind: "undeliverable", ref: `reply:${reply.id}`, ...said("reply-unsent", { who, where: reply.chatKey }), ignored: { code: standing === "operational" ? "reply-channel" : "reply-waits" },
+      detail: `${fate} (${describeAge(reply.at, now)}). ${reply.reason}${standing === "unowned" ? " It answers nobody the roster can name, so it is an Admin's to settle." : ""}`,
+      with: who, agentId: reply.agentId, ...(standing === "owner" && reply.ownerId !== undefined ? { for: reply.ownerId } : {}),
+      // A press lands on the message it answers, with the reply and its mark under it (INV-2739).
+      at: { agentId: reply.agentId, conversation: reply.conversation, ...(reply.messageId !== undefined ? { message: reply.messageId } : {}) },
+      reply: { id: reply.id, at: reply.at, fate: reply.fateKnown ? "not-sent" : "unknown", where: reply.chatKey, error: reply.reason, standing },
     });
   }
 

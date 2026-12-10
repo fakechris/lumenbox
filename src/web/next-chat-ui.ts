@@ -316,6 +316,8 @@ function bubble(entry, bare) {
   if (at) node.appendChild(at);
   if (!bare) node.appendChild(messageTools(entry));
   if (entry.lost) node.appendChild(el("div", "why", t("ui.next.chat.notDelivered", { name: (next.agents[chat.agentId] || {}).name || "" })));
+  // A reply that did not reach its chat says so on itself (INV-2849): the server marks the entry by the reply's own id (next-views-ui.ts).
+  if (entry.undelivered && typeof undeliveredMark === "function") { node.dataset.undelivered = entry.undelivered.id; node.appendChild(undeliveredMark(entry.undelivered)); }
   return node;
 }
 
@@ -919,7 +921,9 @@ function applyChatEvent(event) {
     chat.live = null; chat.liveSurfaces = {}; render(); loadThread();
   }
   else if (event.type === "question_expired") { chat.expired[expiredKey(event)] = true; render(); }
-  else if (event.type === "prompt" || event.type === "reset") loadThread();
+  // What a reply's bubble says changed — it did not reach its chat, or was sent again or given up (INV-2849): the thread is read again,
+  // through the same sync as every other read, so the mark comes with the entry it is on and cannot run ahead of a snapshot.
+  else if (event.type === "prompt" || event.type === "reset" || event.type === "reply_mark") loadThread();
 }
 
 var chatComposing = false, chatCompositionEndedAt = -Infinity;
