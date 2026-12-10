@@ -39,6 +39,7 @@ import type {
 } from "./manager.ts";
 import { createHash } from "node:crypto";
 import { acquireConsumerLock } from "./single-consumer.ts";
+import { socketLine, type SocketLine } from "./status-line.ts";
 import { BOARD_EMPTY, boardHeadline, type BoardView } from "./board-view.ts";
 import { looksLikeMarkdown as sharedLooksLikeMarkdown } from "./markdown.ts";
 const looksLikeMarkdown = sharedLooksLikeMarkdown;
@@ -1008,12 +1009,8 @@ export class FeishuChannel implements ChannelAdapter {
   private lostTimer: NodeJS.Timeout | undefined;
 
   /** The socket's state as a status line, for the channel list; undefined before start(). */
-  socketStatus(): import("./status-line.ts").StatusLine | undefined {
-    if (this.socket === undefined) return undefined;
-    const minutes = Math.round((Date.now() - this.socket.since) / 60_000);
-    if (this.socket.state === "ready") return { key: "channel.status.socket-ready", vars: { minutes } };
-    if (this.socket.state === "connecting") return { key: "channel.status.socket-connecting", vars: { minutes } };
-    return this.socket.why !== undefined ? { key: "channel.status.socket-lost-why", vars: { minutes, why: this.socket.why } } : { key: "channel.status.socket-lost", vars: { minutes } };
+  socketStatus(): SocketLine | undefined {
+    return this.socket === undefined ? undefined : socketLine(this.socket.state, this.socket.since, this.socket.why);
   }
 
   /** The socket's state, for tests and the watchdog. */

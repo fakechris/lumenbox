@@ -29,7 +29,7 @@ import { followUpPrompt } from "../host/follow-up.ts";
 import { type Drop, type DropDeps, dropsFor, handedFilesNote } from "./drop-files.ts";
 import { describePurpose, type OutboundPurpose } from "../host/outbound.ts";
 import type { OutboxSender } from "./outbox-sender.ts"; import { recording, type SentLedger } from "./sent-ledger.ts";
-import { CONNECTED, statusText, type ChannelStatus, type StatusLine } from "./status-line.ts";
+import { CONNECTED, listed, type ChannelStatus, type SocketLine, type StatusLine } from "./status-line.ts";
 import type { Locale } from "../i18n/locale.ts";
 import { PushedApprovals } from "./pushed-approvals.ts";
 import { claimsReference, contextMode, isContextCommand, isGoalCommand, isPlainRetry, isRecoveryCommand, isRetryCommand, parseAcceptance, parseAddress, parseApprovalReply, parseBind, parseBoardRequest, parseContinuation, parseDesktopRequest, parseDigestRequest, parseHelpRequest, parseMeetingJoinRequest, parseRecoveryCommand, parseRosterRequest, parseSchedulesRequest, parseScopeRequest, parseScreenRequest, parseStopRequest, parseUpgradeApproval, renderHelp, chatCommand } from "./commands.ts";
@@ -211,7 +211,7 @@ export interface ChannelAdapter {
    * at start and never revised (2026-09-13: eighteen hours of "connected" over a dead
    * socket). Absent on an adapter without a long-lived socket.
    */
-  socketStatus?(): StatusLine | undefined;
+  socketStatus?(): SocketLine | undefined;
   /** Closes the inbound socket and builds a new one, saying why. The liveness check's lever. */
   reconnect?(reason: string): void;
   /**
@@ -726,7 +726,7 @@ export function knockRefusal(identity: string): string {
 
 export class ChannelManager {
   private readonly adapters: ChannelAdapter[] = [];
-  private readonly statuses = new Map<string, Omit<ChannelStatus, "detail"> & { line: StatusLine | string }>(); // worded when listed (INV-1702)
+  private readonly statuses = new Map<string, Omit<ChannelStatus, "detail" | "connection"> & { line: StatusLine | string }>(); // worded when listed (INV-1702)
   /**
    * Where each agent's last channel instruction came from, for routing notices back.
    * `chatKey` carries the thread when the instruction arrived in one, so a question or
@@ -860,11 +860,7 @@ export class ChannelManager {
   }
 
   list(locale: Locale = "en"): ChannelStatus[] {
-    return [...this.statuses.values()].map(({ line, ...status }) => {
-      const adapter = this.adapters.find(candidate => candidate.name === status.name);
-      const socket = status.running ? adapter?.socketStatus?.() : undefined;
-      return { ...status, detail: statusText(socket ?? line, locale) };
-    });
+    return [...this.statuses.values()].map(({ line, ...status }) => listed(status, line, this.adapters.find(a => a.name === status.name)?.socketStatus?.(), locale));
   }
 
   /** Rebuilds one door's socket, when the door can. False when it cannot or is unknown. */

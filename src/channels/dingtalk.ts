@@ -61,7 +61,7 @@ import { acquireConsumerLock } from "./single-consumer.ts";
 import { looksLikeMarkdown } from "./markdown.ts";
 import { GatewayRefused, openStream, streamStatus } from "./dingtalk-stream.ts";
 import { StreamConnection } from "./stream-connection.ts";
-import type { StatusLine } from "./status-line.ts";
+import type { SocketLine } from "./status-line.ts";
 import { roomFactsOf, type RoomFacts } from "./dingtalk-room.ts";
 import { personOfChatKey, writingFirst } from "./person-chat.ts";
 
@@ -616,7 +616,7 @@ export class DingTalkChannel implements ChannelAdapter {
   }
 
   /** The stream connection as it stands, so the channel list does not say connected over a retry. */
-  socketStatus(): StatusLine | undefined {
+  socketStatus(): SocketLine | undefined {
     return streamStatus(this.stream?.state());
   }
 
