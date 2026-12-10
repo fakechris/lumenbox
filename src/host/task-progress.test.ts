@@ -67,7 +67,7 @@ test("old revisions, late files, paused work and closed physical grants cannot o
   assert.equal(tasks.progress.file(JSON.stringify(next), { agentId: "other", conversation: "chat" }), false);
   assert.equal(tasks.progress.file('{"current":70,"total":70}', { agentId: "a", boxId: "box", conversation: "chat" }), false, "legacy files have no execution authority");
   tasks.setPursuit(task.id, p => ({ ...p, status: "paused", pausedReason: "person" }), "pause");
-  tasks.setPursuit(task.id, p => ({ ...p, status: "active", pausedReason: undefined }), "resume");
+  tasks.setPursuit(task.id, p => ({ ...p, status: "active", pausedReason: undefined }), "resume", task.requester); // their pause is theirs to end (INV-2851)
   assert.equal(tasks.progress.file(JSON.stringify(next), { agentId: "a", boxId: "box", conversation: "chat" }), false);
   assert.throws(() => tasks.progress.receive(context, next, "tool:late"), /no longer current/);
   const fresh = open(), final = report(tasks, fresh, [{ id: "y", state: "succeeded", version: "v1" }]);
@@ -136,7 +136,7 @@ test("progress commits fail before acknowledgement and compaction bounds repeate
 test("queued callbacks inherit the captured epoch; a later resume cannot upgrade their authority", () => {
   const { tasks, task } = setup(), snapshot = tasks.get(task.id)!;
   tasks.setPursuit(task.id, p => ({ ...p, status: "paused", pausedReason: "person" }), "pause");
-  tasks.setPursuit(task.id, p => ({ ...p, status: "active", pausedReason: undefined }), "resume");
+  tasks.setPursuit(task.id, p => ({ ...p, status: "active", pausedReason: undefined }), "resume", task.requester); // their pause is theirs to end (INV-2851)
   const message = { id: "old-callback", fromId: "user", fromName: "host", text: "continue", priority: false, receivedAt: new Date().toISOString(), conversation: "chat", goal: { taskId: task.id, workId: "work", seq: 1, personSeq: 0, progressScope: progressScope(snapshot) } } as InboundMessage;
   const admitted = admitProgressMessage(tasks, "a", message);
   assert.equal(admitted.taskBinding?.progressAdmission, undefined, "the delayed callback is not restamped with the current epoch");
