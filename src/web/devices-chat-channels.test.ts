@@ -30,10 +30,13 @@ test("summarizeChatChannels separates credentialsSet from running and strips sec
     r => r.id === "feishu-live" || r.id === "dingtalk-stopped",
   );
   assert.deepEqual(summarized, [
-    { id: "feishu-live", type: "feishu", name: "Corp Feishu", running: true, credentialsSet: true },
-    { id: "dingtalk-stopped", type: "dingtalk", name: "Corp DingTalk", running: false, credentialsSet: true },
-    { id: "feishu-empty", type: "feishu", name: "Unconfigured Feishu", running: false, credentialsSet: false },
+    { id: "feishu-live", type: "feishu", name: "Corp Feishu", running: true, connection: "connected", credentialsSet: true },
+    { id: "dingtalk-stopped", type: "dingtalk", name: "Corp DingTalk", running: false, connection: "stopped", credentialsSet: true },
+    { id: "feishu-empty", type: "feishu", name: "Unconfigured Feishu", running: false, connection: "stopped", credentialsSet: false },
   ]);
+  // A started door's own account of its connection goes to the page as it is (INV-2856).
+  const retried = summarizeChatChannels([{ name: "dingtalk-stopped", running: true, connection: "reconnecting" }], recordsWithSecrets, () => true);
+  assert.deepEqual(retried.map(c => c.connection), ["stopped", "reconnecting", "stopped"]);
   const serialized = JSON.stringify(summarized);
   assert.equal(serialized.includes("sec_feishu_must_not_leak"), false);
   assert.equal(serialized.includes("sec_ding_must_not_leak"), false);

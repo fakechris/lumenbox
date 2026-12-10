@@ -73,7 +73,7 @@ export function wireEventIntake(host: IntakeHost, doors: IntakeDoors): EventInta
       return doors.channels.tryPushToChat(chatKey, words, { kind: "notice", about: how.about, urgent: true, from: how.agentId });
     },
     toPeople: (agentId, text, about) => doors.toPeople(agentId, locale => redact(text(locale)), about),
-    needsPerson: (event, text) => noteUrgentEvent(host.exceptions, event, redact(text)),
+    needsPerson: (event, text, again) => noteUrgentEvent(host.exceptions, event, redact(text), again),
     onPage: (event, text) => doors.broadcast({ type: "error", message: redact(text), boxId: host.registry.box.id, agentId: event.agentId }),
     localeOf: chatKey => resolveLocale({ channelType: chatKey.split(":")[0] }),
     nameOf: agentId => host.registry.tryGet(agentId)?.profile.name ?? agentId,
@@ -87,7 +87,7 @@ export function wireEventIntake(host: IntakeHost, doors: IntakeDoors): EventInta
       ...(event.refused !== undefined ? { refused: event.refused } : {}), ...(event.carried === true ? { carried: true as const } : {}),
     }, work);
   };
-  host.scheduler.missed = slug => intake.caughtUp(slug);
+  host.scheduler.missed = slug => intake.missed(slug);
   host.scheduler.makeWay = (agent, slug, until) => { host.bus.supersede(host.registry.resolve(agent).id, conversation => conversation === routineConversation(slug), until); };
   host.pendingWork?.forks?.onEvent((event, fork) => intake.forkEvent(event, fork));
   host.eventIntake = intake;

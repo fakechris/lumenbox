@@ -137,6 +137,7 @@ export const UI_NEXT_WORKSPACE: Record<string, readonly [zh: string, en: string]
   "ui.next.chatChannels.defaultAgentUnset": ["未设置", "Not set"],
   "ui.next.chatChannels.defaultAgentSaved": ["默认应答智能体已更新", "Default answering agent updated"],
   "ui.next.chatChannels.configuredStopped": ["已配置（未运行）", "Configured (stopped)"],
+"ui.next.chatChannels.reconnecting": ["正在重连", "Reconnecting"],
   "ui.next.chatChannels.brand.feishu": ["飞书", "Feishu"],
   "ui.next.chatChannels.brand.dingtalk": ["钉钉", "DingTalk"],
   "ui.next.chatChannels.brand.wecom": ["企业微信", "WeCom"],

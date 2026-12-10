@@ -6,7 +6,7 @@
  * decided by the owner in stream-connection.ts (INV-2833).
  */
 
-import type { StatusLine } from "./status-line.ts";
+import { socketLine, type SocketLine } from "./status-line.ts";
 import type { StreamAttempt, StreamState } from "./stream-connection.ts";
 
 const GATEWAY = "https://api.dingtalk.com/v1.0/gateway/connections/open";
@@ -97,10 +97,8 @@ export async function openStream(
  * The connection as a status line for the channel list, in the words the other socket
  * door uses. Undefined when there is no connection to describe.
  */
-export function streamStatus(state: StreamState | undefined, now = Date.now()): StatusLine | undefined {
+export function streamStatus(state: StreamState | undefined, now = Date.now()): SocketLine | undefined {
   if (state === undefined || state.phase === "stopped") return undefined;
-  const minutes = Math.round((now - state.since) / 60_000);
-  if (state.phase === "open") return { key: "channel.status.socket-ready", vars: { minutes } };
-  if (state.phase === "connecting") return { key: "channel.status.socket-connecting", vars: { minutes } };
-  return { key: "channel.status.socket-lost-why", vars: { minutes, why: state.why } };
+  if (state.phase === "waiting") return socketLine("lost", state.since, state.why, now);
+  return socketLine(state.phase === "open" ? "ready" : "connecting", state.since, undefined, now);
 }
