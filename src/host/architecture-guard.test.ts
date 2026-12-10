@@ -750,3 +750,26 @@ test("the image work directory (/home/box/work) is defined in box-paths.ts and n
     .map(file => file.path);
   assert.deepEqual(offenders, [], "use DOCKER_WORK or workDir(box) from src/host/box-paths.ts instead of hardcoding /home/box/work");
 });
+
+test("listeners are told through a Notifier, not a loop written beside the save (INV-2848)", () => {
+  // A hand-written loop over a listener array lets one listener's throw hide the change from the listeners after it
+  // and fail the writer, and hands an older value after a newer one when a listener writes from inside its call.
+  // notifier.ts is that loop written once. The loops below predate it, each with its own try/catch or its reason;
+  // a file's number is how many it still has, so the list can only get shorter.
+  const bare = /for\s*\(\s*const\s+listener\s+of\s+this\./g;
+  assert.equal("for (const listener of this.listeners) listener(next);".match(bare)?.length, 1, "the pattern catches a bare loop");
+  assert.equal("for(const listener of this.workListeners){try{listener(task);}catch{}}".match(bare)?.length, 1, "and one that has its own try");
+  assert.equal("this.changed.notify(next);".match(bare), null);
+  const held = new Map([
+    ["agents/bus.ts", 1], // steering wake-ups keyed by conversation: a set per key, not one list; moves with the remaining loops
+    ["host/fork-events.ts", 1], // isolates and warns, but tells after an append that may have failed
+    ["host/provider-rest.ts", 1], // isolates each listener, silently; nothing is logged
+    ["host/resume.ts", 1], // isolates each listener, silently; its listeners take two arguments
+    ["host/vault.ts", 1], // isolates each listener, silently, after the rename; has no unsubscribe
+  ]);
+  const found = new Map(sources()
+    .filter(file => file.path.startsWith("host/") || file.path.startsWith("agents/"))
+    .map(file => [file.path, withoutComments(file.text).match(bare)?.length ?? 0] as const)
+    .filter(([, count]) => count > 0));
+  assert.deepEqual([...found].sort(), [...held].sort(), "tell listeners with a Notifier (src/host/notifier.ts); when a held loop is migrated, take its file off this list");
+});
