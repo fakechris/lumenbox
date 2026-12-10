@@ -184,7 +184,8 @@ export class Scheduler {
    * for, and when a window of it was last accounted for, folded from the ledger (routine-runs-live.ts, INV-2844, INV-2843, INV-2846).
    */
   private readonly live: LiveRuns = new LiveRuns({ holds: this.holds, now: () => this.now(), log: line => this.log(line), record: (key, event, extra) => this.record(key, event, extra),
-    failed: failure => { this.failExplain?.(failure); this.onLifecycle?.({ kind: "failed", failure }); }, retry: (skill, n) => this.runNow(skill.slug, skill.boxId, n) });
+    failed: failure => { this.failExplain?.(failure); this.onLifecycle?.({ kind: "failed", failure }); }, retry: (skill, n) => this.runNow(skill.slug, skill.boxId, n),
+    noted: (skill, agent, outcome) => this.deps.finished?.(skill, agent, outcome.result, outcome.reason) });
   /** When each routine was last turned back on: a person doing that by hand is somebody around (INV-741). */
   private readonly resumedAt = new Map<string, Date>();
   /** Routine lifecycle notification hooks (legacy per-kind hooks + unified `onLifecycle`). */
@@ -439,7 +440,7 @@ export class Scheduler {
     const startedAt = this.now();
     let outcome: Partial<RunEnd> = {};
     const ended = this.stalls.of(key);
-    this.record(key, "started", { agent, conversation: routineConversation(skill.slug), ...started });
+    this.record(key, "started", { run: run.id, agent, conversation: routineConversation(skill.slug), ...started });
     this.stalled({ ...skill, ...started }, agent, "started", ended);
     return start()
       .then(result => { if (result) outcome = result; })
@@ -450,10 +451,10 @@ export class Scheduler {
         outcome = { result: "failed", reason };
       })
       .finally(() => {
-        this.live.end(run, outcome);
+        if (!this.live.end(run, outcome)) return; // one ending for a run (INV-2850)
         const retrying = this.live.retryOwed(key, outcome, started.retry);
         this.record(key, "finished", {
-          ...(retrying !== undefined ? { retrying } : {}),
+          run: run.id, ...(retrying !== undefined ? { retrying } : {}),
           agent,
           ...(outcome.result !== undefined ? { result: outcome.result } : {}),
           ...(outcome.code !== undefined ? { code: outcome.code } : {}), ...(outcome.reason !== undefined ? { reason: outcome.reason.slice(0, 300) } : {}),
@@ -550,7 +551,7 @@ export class Scheduler {
       const busy = this.deps.busy?.({ ...skill, deliver }, agent);
       if (busy !== undefined) { this.skip(skill, busy, agent); this.undelivered(heard, busy); continue; }
       // Taken here, with nothing awaited before the start: a second message that passed the checks above meanwhile finds it taken.
-      const run = this.live.begin(this.key(skill));
+      const run = this.live.begin(this.key(skill), "event");
       if (run === undefined) { this.skip(skill, overlap); continue; }
       this.log(`${skill.name}: fired by a message in ${deliver}`);
       fired.push(skill.slug);
@@ -587,7 +588,10 @@ export class Scheduler {
 
     const idled: IdledRoutine[] = [];
     // A retry that was waiting when the last process stopped (INV-2843): its run is closed as the failure it was.
-    this.live.closeOrphans(key => scheduled.find(skill => this.key(skill) === key) ?? (place => ({ ...place, name: place.slug }))(this.ledger.place(key)));
+    const routineOf = (key: string) => scheduled.find(skill => this.key(skill) === key) ?? (place => ({ ...place, name: place.slug }))(this.ledger.place(key));
+    this.live.closeOrphans(routineOf);
+    // And a run that had started and not ended (INV-2850): ended as cut by the restart, once, on the record and to a person.
+    this.live.closeCut(routineOf);
     // Said, not silent. An hourly job taking seventy minutes meets its own next fire, and piling
     // a second run on top turns a slow problem into an avalanche — but a skip nobody is told
     // about is indistinguishable from a schedule that stopped working.
@@ -846,7 +850,7 @@ export class Scheduler {
     const busy = this.deps.busy?.(skill, agent);
     if (busy !== undefined) return this.undelivered(called, busy);
     // Taken here, with nothing awaited before the start: a second call that passed the checks above meanwhile is refused.
-    const taken = this.live.begin(key);
+    const taken = this.live.begin(key, "event");
     if (taken === undefined) return going;
     this.log(`${skill.name}: fired by webhook`);
     const prompt = webhookPrompt({
@@ -921,7 +925,7 @@ export class Scheduler {
     const busy = this.deps.busy?.(skill, agent);
     if (busy !== undefined) return { ok: false, reason: `${skill.name} did not run: ${busy.text}` };
     // Taken here, with nothing awaited before the start: a window that was waiting for its check has it, or this run does.
-    const run = this.live.begin(key);
+    const run = this.live.begin(key, retry === undefined ? "manual" : "retry");
     if (run === undefined) return going;
     this.log(`${skill.name}: firing now, ${retry !== undefined ? `retry ${retry}` : "by hand"}`);
     // By hand is still this routine running (INV-534): same slug, same opening with last

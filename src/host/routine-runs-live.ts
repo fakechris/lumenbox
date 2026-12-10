@@ -28,7 +28,8 @@
 import type { MissedEvents } from "./event-undelivered.ts";
 import type { Urgency } from "./event-urgency.ts";
 import { buildNamedFailure, type NamedFailure, passingFailure, ROUTINE_RETRIES, routineRetryDelayMs } from "./routine-retry.ts";
-import { type RoutineHolds, type RunRecord, tookNothing } from "./routine-runs.ts";
+import { randomUUID } from "node:crypto";
+import { INTERRUPTED, type RoutineHolds, type RunRecord, tookNothing } from "./routine-runs.ts";
 import { HOST_DOWN } from "./routine-stall.ts";
 import type { RunResult } from "./run-result.ts";
 
@@ -37,10 +38,24 @@ type Outcome = { result?: RunResult | undefined; reason?: string | undefined; co
 type Started = { ok: true } | { ok: false; reason: string };
 
 /**
- * One run's hold on its routine. Only the run that was given it releases it. `missed`: the urgent events its routine could
- * not take, as this run's prompt was told of them — given up when the run ends having started, and by no other run.
+ * One run of a routine, as an object with one ending (INV-2850): its own id, the routine it holds, what set it off, and
+ * where it has got to. It is made by `begin` and ended by `end`, once: a second ending is ignored, so two paths that both
+ * see a run over cannot both count it. `missed`: the urgent events its routine could not take, as this run's prompt was
+ * told of them — given up when the run ends having started, and by no other run.
  */
-export interface RunToken { readonly key: string; missed?: MissedEvents }
+export interface Run {
+  readonly id: string;
+  readonly key: string;
+  readonly trigger: RunTrigger;
+  state: "taken" | "ended";
+  /** How it ended, once it has: absent for a run that was taken and given back without starting. */
+  outcome?: Outcome;
+  missed?: MissedEvents;
+}
+/** What set a run off: its schedule's window, a person's "run now", an event that called it (a webhook, a message), or the host's own retry of a failed run. */
+export type RunTrigger = "window" | "manual" | "event" | "retry";
+/** The run's hold on its routine, by its older name. */
+export type RunToken = Run;
 
 /** A retry that is waiting: which, when, and the failure it stands for until it is over. */
 interface Retry {
@@ -78,6 +93,8 @@ export interface LiveDoors {
   record: (key: string, event: "finished" | "held", extra: Omit<RunRecord, "slug" | "at" | "event">) => void;
   failed: (failure: NamedFailure) => void;
   retry: (skill: Routine, n: number) => Promise<Started>;
+  /** The exception list's line for a run that ended: the scheduler's `finished`. */
+  noted?: (skill: Routine, agent: string, outcome: Outcome) => void;
 }
 
 export class LiveRuns {
@@ -123,9 +140,9 @@ export class LiveRuns {
   taking(key: string, at: Date): void { this.accounted.set(key, at); }
 
   /** Takes the routine for one run, or undefined when a run of it is going. Nothing may be awaited between this and the start it is for. */
-  begin(key: string): RunToken | undefined {
+  begin(key: string, trigger: RunTrigger = "window"): Run | undefined {
     if (this.going.has(key)) return undefined;
-    const run: RunToken = { key };
+    const run: Run = { id: randomUUID(), key, trigger, state: "taken" };
     this.going.set(key, run);
     return run;
   }
@@ -135,9 +152,31 @@ export class LiveRuns {
    * what its prompt said of the events before it, and they are counted from nothing (INV-2855). A run that was not
    * started, whose turn never started, or which made way leaves that count whole for the run that does start.
    */
-  end(run: RunToken, outcome?: Outcome): void {
+  end(run: Run, outcome?: Outcome): boolean {
+    if (run.state === "ended") return false; // one ending: whoever comes second changes nothing
+    run.state = "ended";
+    if (outcome !== undefined) run.outcome = outcome;
     if (this.going.get(run.key) === run) this.going.delete(run.key);
     if (outcome !== undefined && !tookNothing(outcome.code)) run.missed?.taken();
+    return true;
+  }
+
+  /**
+   * Ends every run the ledger says had started and not ended when the last process stopped (INV-2850). Such a run used
+   * to be a line on stderr and nothing else: no ending on the record, nothing on the exception list, nobody told that
+   * today's report was not coming. It is now one `finished` line, failed as interrupted, noted and said like any other
+   * failure — but not counted toward a pause, because the routine did not fail. Written once: the next start finds it ended.
+   */
+  closeCut(routineOf: (key: string) => Routine): void {
+    for (const [key, started] of [...this.open]) {
+      if (this.going.has(key)) continue; // this process's own run
+      const skill = routineOf(key), agent = started.agent ?? "";
+      const outcome = { result: "failed" as const, code: INTERRUPTED, reason: "the host restarted while it was running; it was not resumed and its window is not run again" };
+      this.doors.record(key, "finished", { agent, ...outcome });
+      try { this.doors.noted?.(skill, agent, outcome); this.doors.failed(buildNamedFailure(skill, agent, outcome.reason, started.deliver, undefined)); } catch (error) {
+        this.doors.log(`${skill.name}: could not say its run was cut by a restart (${error instanceof Error ? error.message : String(error)})`);
+      }
+    }
   }
 
   /** What this run's prompt says of the urgent events its routine could not take: read for this run, and kept with it until it ends. */

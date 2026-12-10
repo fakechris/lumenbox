@@ -3,6 +3,7 @@
  * conversation free when it is told, and a fate for every message the turn had taken. The events older readers
  * know follow it unchanged. How the turn loop itself reaches each outcome is `host/turn.test.ts`.
  */
+import { madeWay } from "../host/routine-run.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, rmSync } from "node:fs";
@@ -260,4 +261,30 @@ test("a system note dropped as superseded is said to be, and is handed no sequen
     const queued = bus.deliverSystem(mia.id, "a note with no work behind it");
     assert.ok(queued.how === "queued" && typeof queued.seq === "number");
   } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("a run asks whether its own turn was cut off, not whether its conversation is marked: a later run there that nothing interrupted is kept (05-F8)", async () => {
+  const w = world();
+  try {
+    const conversation = "routine/queue-check";
+    w.scripts.set("first run", async ({ signal, acknowledge }) => { acknowledge(); await aborted(signal); return interrupted(stepInterrupt(signal).request); });
+    w.bus.sendFromUser(w.mia.id, "first run", { conversation, messageId: "run-1", synthetic: true, steerable: false });
+    const first = w.bus.runExclusive(w.mia.id, { conversation });
+    await new Promise(resolve => setImmediate(resolve));
+    // An urgent event takes the agent's attention; its own work lasts a long time.
+    let over = () => {};
+    const urgent = new Promise<void>(resolve => { over = resolve; });
+    assert.deepEqual(w.bus.supersede(w.mia.id, () => true, urgent), [conversation]);
+    await first;
+    assert.equal(madeWay(w.bus.outcomeOf("run-1"), w.bus.cutOffUntil(w.mia.id, conversation) !== undefined), true, "the run that was cut made way");
+
+    // The routine's next window, while the urgent work is still going: nothing interrupts this turn.
+    w.bus.sendFromUser(w.mia.id, "second run", { conversation, messageId: "run-2", synthetic: true, steerable: false });
+    await w.bus.runExclusive(w.mia.id, { conversation });
+    assert.ok(w.bus.cutOffUntil(w.mia.id, conversation) !== undefined, "the conversation's mark still stands");
+    assert.deepEqual(w.bus.outcomeOf("run-2"), { how: "completed", as: "done" });
+    assert.equal(madeWay(w.bus.outcomeOf("run-2"), true), false, "and the run that finished is not thrown away as having made way");
+    assert.equal(madeWay(undefined, true), true, "only where no ending is known is the mark read");
+    over(); await urgent;
+  } finally { w.cleanup(); }
 });

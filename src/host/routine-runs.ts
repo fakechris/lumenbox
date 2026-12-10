@@ -46,6 +46,8 @@ export interface RunRecord {
   event: "started" | "finished" | "skipped" | "observed" | "held" | "resumed" | "pause-after" | "ended" | "created" | "unchanged" | "tried";
   /** On `observed`: what would have run, in one line (INV-1458). */
   would?: string;
+  /** On `started` and `finished`: the run's own id (routine-runs-live.ts, INV-2850), so the two lines of one run name each other. Absent on older lines. */
+  run?: string;
   /** Which agent ran it. On `started` and `finished`. */
   agent?: string;
   /** Where the run reports, on `started`: the chat a person opens to see what it said. */
@@ -138,6 +140,8 @@ export const DEFAULT_PAUSE_AFTER = 3;
 export const NOT_STARTED = "turn_not_started";
 /** A run whose turn took nothing up: it never started, or it made way for an urgent event before it was done. Neither is the routine failing. */
 export const tookNothing = (code: string | undefined): code is string => code === NOT_STARTED || code === SUPERSEDED;
+/** A run the host's restart cut (INV-2850): ended as failed and said to a person, but not the routine failing, so it never counts toward a pause. */
+export const INTERRUPTED = "interrupted";
 
 /**
  * Folds one routine's ledger lines into runs, newest first. A `started` with no `finished` after
@@ -213,7 +217,7 @@ export class RoutineHolds {
    * routine is not already held — the caller writes it down and says it.
    */
   noteFinished(slug: string, result: RunResult | undefined, reason: string | undefined, at: string, live = true, code?: string): RoutineHold | undefined {
-    if (tookNothing(code)) return undefined;
+    if (tookNothing(code) || code === INTERRUPTED) return undefined;
     if (result !== "failed") {
       this.streaks.delete(slug);
       return undefined;

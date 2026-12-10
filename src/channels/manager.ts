@@ -329,7 +329,8 @@ export type { ChannelStatus } from "./status-line.ts";
  * empty reply is a turn that ended with nothing to show — which the manager reports with
  * `EMPTY_REPLY_NOTE` — while silence is a turn that must post nothing at all (INV-801).
  */
-export type AskReply = string | { silent: { reason: string } };
+/** `refused`: no turn ran, and the chat is told why (INV-2850). */
+export type AskReply = string | { silent: { reason: string } } | { refused: NotStarted };
 
 export interface ChannelManagerDeps extends ReplyOutcomeDeps {
   newContext?: (input: { agentName: string | undefined; identity: string; conversationKey: string; operationId: string; privateChat: boolean; blockers: string[]; mode: "normal" | "clean" }) => string;
@@ -2232,6 +2233,11 @@ ${input.options.map(option => `· ${option}`).join("\n")}`
           : undefined
       );
       clearTimeout(ackTimer);
+      if (typeof asked !== "string" && "refused" in asked) {
+        finishCard("failed"); mark("failed");
+        if (taskId !== undefined) this.deps.board?.closed(taskId, "failed", asked.refused.reason);
+        return await this.refused(adapter, message, asked.refused);
+      }
       if (typeof asked !== "string") {
         // Deliberate silence (INV-775): the room hears nothing — not the reply, not a trailer. Files in the outbox
         // still go (an act, not a sentence). The task settles as done: it completed with nothing to say (INV-801).

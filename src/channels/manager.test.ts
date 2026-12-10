@@ -3158,3 +3158,26 @@ test("a one-word reply answers only the approval pushed to the chat it is said i
     approvals.cleanup();
   }
 });
+
+test("a request the work's own state refuses inside the bus reaches its chat as that refusal, with the reason, and not as a task that failed (INV-2850)", async () => {
+  const adapter = cardAdapter();
+  const logs: string[] = [], closed: string[] = [];
+  const manager = new ChannelManager({
+    mayDrive: () => true, log: line => logs.push(line),
+    defaultAgentFor: () => "Front",
+    // The board let it in; the bus's own admission refused it, and the door says so as a value.
+    ask: async () => ({ refused: continuationRefused("work-continue-paused") }),
+    board: { open: () => "t1", started: () => {}, closed: (taskId, status, detail) => { closed.push(`${taskId}: ${status} — ${detail}`); return "failed" as const; } },
+  });
+  manager.register(adapter, true, "test");
+  await started(manager);
+  try {
+    await adapter.inject({ identity: "ding:chris", chatKey: "ding:room", senderLabel: "chris", messageId: "m1", text: "Continue" });
+    await manager.idle();
+    const told = adapter.chatSent.filter(sent => /This task is paused\. Open it in Work/.test(sent.text));
+    assert.equal(told.length, 1, `the chat is told the specific reason, once: ${JSON.stringify(adapter.chatSent)}`);
+    assert.equal(told[0]!.replyTo, "m1", "under the message that asked");
+    assert.equal(logs.some(line => /task failed/.test(line)), false, "it is not logged or said as a failed task");
+    assert.match(closed[0] ?? "", /^t1: failed — .*This task is paused/, "and the card it had opened is closed with that reason");
+  } finally { manager.stop(); }
+});
