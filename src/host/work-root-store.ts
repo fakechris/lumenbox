@@ -7,12 +7,13 @@ import { transition } from "./task-transition.ts";
 import type { Task, TaskStore } from "./tasks.ts";
 import type { CancelledWork, CurrentWork, RootPersistence } from "../agents/work-attention.ts";
 import { SERVER_ERRORS } from "../i18n/server-errors.ts";
-import { notStarted, TurnNotStarted, type ContinuationRefusal } from "../agents/turn-outcome.ts";
+import { notStarted, type ContinuationRefusal, type NotStarted } from "../agents/turn-outcome.ts";
 
-/** A continuation this work's state refuses, as the not-started outcome it is (INV-2850): the code is read from the outcome, by whoever asked. */
-export function continuationRefused(code: ContinuationRefusal): TurnNotStarted {
-  return new TurnNotStarted(notStarted(code, SERVER_ERRORS[`err.${code}`].join(" / ")));
+/** A continuation this work's state refuses, as the not-started outcome it is (INV-2850): returned to whoever asked, who reads its code. */
+export function continuationRefused(code: ContinuationRefusal): NotStarted {
+  return notStarted(code, SERVER_ERRORS[`err.${code}`].join(" / "));
 }
+export type PreparedMessage = { message: InboundMessage; duplicate?: boolean; admission?: number };
 const isBareContinue = (text: string): boolean => /^(?:继续|continue)[.!。！]?$/iu.test(text.trim());
 export interface RootRequest {
   id: string;
@@ -63,7 +64,7 @@ export class TaskWorkRoots implements RootPersistence {
   ) {}
   admission(focus: WorkAttention) {
     return {
-      prepare: (agent: string, message: InboundMessage) => (personMessage(message) ? this.prepare(agent, message, focus) : { message }),
+      prepare: (agent: string, message: InboundMessage): PreparedMessage | NotStarted => (personMessage(message) ? this.prepare(agent, message, focus) : { message }),
       committed: (message: InboundMessage, seq: number | undefined) => {
         if (personMessage(message)) this.committed(message, seq);
       },
@@ -176,35 +177,38 @@ export class TaskWorkRoots implements RootPersistence {
     }
   }
   /** A door that prepares its card first must reject bare continuations before opening a new task. */
-  checkIncomingContinuation(text: string, agentId: string, conversation: string, principal: string, focus: WorkAttention): void {
-    if (isBareContinue(text)) this.checkPreviousContinuation(focus.get(agentId, conversation), principal, focus);
+  checkIncomingContinuation(text: string, agentId: string, conversation: string, principal: string, focus: WorkAttention): NotStarted | undefined {
+    return isBareContinue(text) ? this.checkPreviousContinuation(focus.get(agentId, conversation), principal, focus) : undefined;
   }
 
-  private checkPreviousContinuation(previous: CurrentWork | undefined, principal: string, focus: WorkAttention): void {
-    if (!previous || this.principalOf(previous.principal ?? "web") !== this.principalOf(principal)) return;
+  private checkPreviousContinuation(previous: CurrentWork | undefined, principal: string, focus: WorkAttention): NotStarted | undefined {
+    if (!previous || this.principalOf(previous.principal ?? "web") !== this.principalOf(principal)) return undefined;
     if (previous.status === "cancelled" || focus.cancelled(previous.id))
-      throw continuationRefused("goal-resume-stopped");
+      return continuationRefused("goal-resume-stopped");
     const task = previous.taskId === undefined ? undefined : this.get(previous.taskId);
-    if (task?.mandate?.withdrawn) throw continuationRefused("work-continue-withdrawn");
+    if (task?.mandate?.withdrawn) return continuationRefused("work-continue-withdrawn");
     if (task?.pursuit?.completion === "answer" && task.pursuit.status === "paused" && task.pursuit.pausedReason !== "needs_person")
-      throw continuationRefused("work-continue-paused");
+      return continuationRefused("work-continue-paused");
+    return undefined;
   }
 
-  prepareChannelTask(taskId: string, id: string, text: string, identity: string, principalId: string, requestOf: string | undefined, focus: WorkAttention): void {
+  prepareChannelTask(taskId: string, id: string, text: string, identity: string, principalId: string, requestOf: string | undefined, focus: WorkAttention): NotStarted | undefined {
     const task = this.get(taskId);
     if (!task?.assigneeId) throw new Error("No agent admitted to this request");
-    const { message } = this.prepare(task.assigneeId, {
+    const prepared = this.prepare(task.assigneeId, {
       id, requestOf, text, fromId: "user", fromName: identity, principalId, conversation: task.conversation, steerable: false,
       taskBinding: { taskId, role: "executor" }, priority: false, receivedAt: new Date().toISOString(),
     }, focus);
-    if (message.work) focus.settle(message.work, "waiting", "Awaiting channel dispatch", "execution");
+    if ("how" in prepared) return prepared;
+    if (prepared.message.work) focus.settle(prepared.message.work, "waiting", "Awaiting channel dispatch", "execution");
+    return undefined;
   }
 
   prepare(
     agentId: string,
     message: InboundMessage,
     focus: WorkAttention,
-  ): { message: InboundMessage; duplicate?: boolean; admission?: number } {
+  ): PreparedMessage | NotStarted {
     const conversation = message.conversation ?? "main",
       tasks = this.tasks();
     const hash = createHash("sha256")
@@ -248,7 +252,8 @@ export class TaskWorkRoots implements RootPersistence {
       throw new Error("The work belongs to another principal; admit a separate request");
     const previous = focus.get(agentId, conversation);
     const asksToContinue = message.workRelation === "continue" || (message.workRelation !== "new" && isBareContinue(message.text));
-    if (asksToContinue && !explicit) this.checkPreviousContinuation(previous, message.principalId ?? "web", focus);
+    const refused = asksToContinue && !explicit ? this.checkPreviousContinuation(previous, message.principalId ?? "web", focus) : undefined;
+    if (refused) return refused;
     let continuing =
       explicit && focus.valid(explicit, agentId)
         ? explicit
@@ -265,7 +270,7 @@ export class TaskWorkRoots implements RootPersistence {
     let task = tasks.find(row => row.id === continuing?.taskId) ?? selected;
     if (task?.pursuit?.completion === "answer" && task.pursuit.status === "paused" && task.pursuit.pausedReason !== "needs_person") {
       if (selected || message.work || asksToContinue)
-        throw continuationRefused("work-continue-paused");
+        return continuationRefused("work-continue-paused");
       // An unrelated request must not inherit the paused pursuit or spend its allowance.
       continuing = undefined;
       task = undefined;

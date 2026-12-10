@@ -19,6 +19,7 @@ import { SEND_NOW } from "../agents/step-interrupt.ts";
 import { extractForwardedRequest } from "./fork-handoff.ts";
 
 import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+import { TestBus } from "../agents/testing/bus.ts";
 
 useTempDirCleanup();
 
@@ -43,7 +44,7 @@ function harness() {
   let slowFinished = false;
   const finished: string[] = [];
 
-  const bus = new AgentBus(
+  const bus = new TestBus(
     registry,
     async (record, inbound: readonly InboundMessage[], _signal, conversation) => {
       concurrent += 1;
@@ -347,7 +348,7 @@ test("a fork's handoff line is read, not guessed: status reaches the parent, a m
   try {
     const registry = new AgentRegistry(root);
     const agent = registry.create({ name: "Ada" });
-    const bus = new AgentBus(registry, async (record, inbound: readonly InboundMessage[], _signal, conversation) => {
+    const bus = new TestBus(registry, async (record, inbound: readonly InboundMessage[], _signal, conversation) => {
       const brief = inbound.map(message => message.text).join(" ");
       const line = brief.includes("BLOCK")
         ? `${HANDOFF_PREFIX}{"status":"blocked","reason":"needs a person"}`
@@ -446,7 +447,7 @@ test("parent can steer a running background fork idempotently and cancel it to a
     const agent = registry.create({ name: "Ada" });
     const ledger = new PendingWork(join(root, "pending-work.jsonl"));
     ledger.forks = new ForkEvents(join(root, "fork-events.jsonl"));
-    const bus = new AgentBus(registry, async (record, inbound, signal, conversation) => {
+    const bus = new TestBus(registry, async (record, inbound, signal, conversation) => {
       const text = inbound.map(m => m.text).join(" ");
       if (text.includes("SLOW_STEER")) {
         startedSlow = true;
@@ -524,7 +525,7 @@ test("parent can steer a running background fork idempotently and cancel it to a
     const targetChild = ledger.forks!.get(cancelId)!.child;
     let cancellingTarget = false;
     const isActive = bus.isActive.bind(bus);
-    bus.isActive = ((id: string, conversation?: string) => {
+    bus.isActive = ((id: string, conversation: string) => {
       if (cancellingTarget && id === agent.id && conversation === targetChild) stopOrder.push("idle-check");
       return isActive(id, conversation);
     }) as typeof bus.isActive;
@@ -570,7 +571,7 @@ test("a steer that lands while a fork's report is being handed over is not lost:
   ledger.forks = forks;
   /** What the parent conversation was handed, oldest first. */
   const parentNotes: string[] = [];
-  const bus = new AgentBus(registry, async (record, inbound: readonly InboundMessage[], _signal, conversation) => {
+  const bus = new TestBus(registry, async (record, inbound: readonly InboundMessage[], _signal, conversation) => {
     const text = inbound.map(message => message.text).join(" ");
     if (!conversation.startsWith(FORK_PREFIX)) { parentNotes.push(text); return; }
     const reply = text.includes("Now take blue")
@@ -613,7 +614,7 @@ test("a foreground job adopted after cancellation is stopped and its exit is con
   try {
     const registry = new AgentRegistry(root);
     const agent = registry.create({ name: "Ada" });
-    const bus = new AgentBus(registry, async () => {});
+    const bus = new TestBus(registry, async () => {});
     let stopped = false;
     let waits = 0;
     const box = {
@@ -651,7 +652,7 @@ test("fork tool call hitting PolicyGate bubbles approval to parent Needs you, wa
     const { ForkEvents } = await import("./fork-events.ts");
     const registry = new AgentRegistry(root);
     const agent = registry.create({ name: "Ada" });
-    const bus = new AgentBus(registry, async () => {});
+    const bus = new TestBus(registry, async () => {});
     const ledger = new PendingWork(join(root, "pending-work.jsonl"));
     ledger.forks = new ForkEvents(join(root, "fork-events.jsonl"));
     const forkId = ledger.prepare({ agentId: agent.id, parent: "main", child: "fork/main-c-1", brief: "Run deploy check" });

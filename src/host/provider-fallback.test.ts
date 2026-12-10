@@ -14,6 +14,7 @@ import { FallbackRuntimes, fallbackNames, nextFallback, switchLine, type Runtime
 import { resolveProvider, resolveProviderPreset, type ProviderProfile } from "./provider.ts";
 
 import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+import { TestBus } from "../agents/testing/bus.ts";
 
 useTempDirCleanup();
 
@@ -44,7 +45,7 @@ test("scenario: the plan runs out mid-work; the round finishes on the fallback, 
     const fallbacks: Runtime[] = [{ client: fakeModel(() => { backupCalls++; return reply("Done on the backup."); }), provider: backup }];
     const registry = new AgentRegistry(join(root, "agents"));
     const ada = registry.create({ name: "Ada" });
-    const bus = new AgentBus(registry, async () => {});
+    const bus = new TestBus(registry, async () => {});
     const rows: { provider: string; model: string; outputTokens: number }[] = [];
     const usage = { record: (row: { provider: string; model: string; outputTokens: number }) => rows.push(row), notePromptCache: () => undefined, noteAnomaly: () => {} } as never;
     const events: TurnEvent[] = [];
@@ -89,7 +90,7 @@ test("each provider is tried at most once a turn; with every one out of usage th
     const second: ProviderProfile = { ...backup, label: "Second", model: "second-model" };
     const registry = new AgentRegistry(join(root, "agents"));
     const vic = registry.create({ name: "Vic" });
-    const deps = { client: out(), provider: primary, fallbacks: [{ client: out(), provider: backup }, { client: out(), provider: second }, { client: out(), provider: backup }], registry, bus: new AgentBus(registry, async () => {}), box: undefined, resolution: undefined };
+    const deps = { client: out(), provider: primary, fallbacks: [{ client: out(), provider: backup }, { client: out(), provider: second }, { client: out(), provider: backup }], registry, bus: new TestBus(registry, async () => {}), box: undefined, resolution: undefined };
     await assert.rejects(runTurn(vic, ask("anything"), new AbortController().signal, deps as never), /用量上限/);
     assert.equal(calls, 3, "MiniMax, Backup and Second once each; Backup listed twice is still tried once");
   } finally {

@@ -149,7 +149,7 @@ function toolFixture() {
   const context: ToolContext = {
     agent,
     registry,
-    bus: new AgentBus(registry, async () => {}),
+    bus: new TestBus(registry, async () => {}),
     box: undefined,
   };
   return {
@@ -421,6 +421,7 @@ test("a read that fails is not treated as the file being absent", async () => {
 import { checkpointSummary, validateCheckpoint, withCheckpoint, MAX_CHECKPOINTS, MAX_CHECKPOINT_CHARS } from "./durable.ts";
 
 import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+import { TestBus } from "../agents/testing/bus.ts";
 
 useTempDirCleanup();
 

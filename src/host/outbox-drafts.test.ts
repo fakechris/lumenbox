@@ -14,6 +14,7 @@ import { TaskStore } from "./tasks.ts";
 import { dispatchTool } from "./tools.ts";
 
 import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+import { TestBus } from "../agents/testing/bus.ts";
 
 useTempDirCleanup();
 
@@ -175,7 +176,7 @@ test("the Outbox tool drafts against the task in hand and asks the person on a c
   const home = tempDir("agentbox-outbox-tool-");
   try {
     const registry = new AgentRegistry(join(home, "agents"));
-    const bus = new AgentBus(registry, async () => {});
+    const bus = new TestBus(registry, async () => {});
     const ada = registry.create({ name: "Ada" });
     const tasks = new TaskStore(join(home, "tasks.jsonl"));
     const task = tasks.create({ title: "Tell the team the new release date", requester: "chris", assigneeId: ada.id, level: 4 })!;

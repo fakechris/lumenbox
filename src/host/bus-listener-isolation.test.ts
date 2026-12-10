@@ -12,6 +12,7 @@ import { AgentBus, type BusEvent } from "../agents/bus.ts";
 import { AgentRegistry } from "../agents/registry.ts";
 
 import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+import { TestBus } from "../agents/testing/bus.ts";
 
 useTempDirCleanup();
 
@@ -24,7 +25,7 @@ test("a listener that throws on a turn's start and end fails no turn: the turn r
     const vic = registry.create({ name: "Vic" });
     const turns: string[] = [];
     const heard: BusEvent["type"][] = [];
-    const bus = new AgentBus(registry, async (_agent, inbound) => { turns.push(inbound.map(message => message.text).join("|")); }, event => {
+    const bus = new TestBus(registry, async (_agent, inbound) => { turns.push(inbound.map(message => message.text).join("|")); }, event => {
       heard.push(event.type);
       if (event.type === "turn_started" || event.type === "turn_finished") throw new Error(`listener broke on ${event.type}`);
     });
@@ -51,7 +52,7 @@ test("an event emitted from inside the listener is told after the one under way"
     const vic = registry.create({ name: "Vic" });
     const order: string[] = [];
     let probed = false;
-    const bus: AgentBus = new AgentBus(registry, async () => {}, event => {
+    const bus: AgentBus = new TestBus(registry, async () => {}, event => {
       order.push(`in ${event.type}`);
       if (event.type === "turn_started" && !probed) {
         probed = true;

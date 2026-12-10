@@ -1828,7 +1828,8 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
               /review/i.test(candidate.profile.title ?? "")
           )?.id;
         const conversation = conversationIdFor(input.threadKey ?? input.chatKey), requester = principals.resolve(input.identity).id;
-        if (assigneeId) tasks.workRoots.checkIncomingContinuation(input.description ?? "", assigneeId, conversation, requester, orchestrator.bus.workAttention!);
+        const refused = assigneeId && tasks.workRoots.checkIncomingContinuation(input.description ?? "", assigneeId, conversation, requester, orchestrator.bus.workAttention!);
+        if (refused) return refused;
         const task = tasks.create({
           durable:true, title: input.title,
           ...(input.description !== undefined ? { description: input.description } : {}),
@@ -3073,7 +3074,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
   const installationId = installationIdentity({ home: agentboxHome(), mode: () => principals.installation().mode, ownBoxId: registry.box.id, publicUrl: () => configuredPublicUrl() }); // INV-2751
   const v1 = mountClientApi({ tokens: mcpTokens, start: startAccess, principals, homeOf: id => chatRoute.homeOf(id), version: build.version, buildCommit: build.commit, signIns: () => signIns, attemptFrom, home: agentboxHome(), log, // /api/v1
     installation: installationId, boxes: { connected: () => new Set(orchestrator.boxStatus().filter(box => box.connected).map(box => box.id)), personal: id => personalBoxes.list(id) }, // the boxes a person holds (INV-2752)
-    registry, tasks: () => orchestrator.tasks?.list() ?? [], working: id => orchestrator.bus.isActive(id), unavailable: unavailableHere, taskActive, checkPending, stageWorld: sideDoorStage,
+    registry, tasks: () => orchestrator.tasks?.list() ?? [], working: id => orchestrator.bus.anyTurnOf(id), unavailable: unavailableHere, taskActive, checkPending, stageWorld: sideDoorStage,
     onTask: listener => { orchestrator.tasks?.onChange(listener); orchestrator.tasks?.onCreate(listener); }, // the change ledger hears the board (change-ledger.ts)
     recordToken, recordMint, doors: () => webSignInDoors(channelRecords, channelCredentialsSet, configuredPublicUrl()), publicUrl: () => configuredPublicUrl(), // devices (INV-2214)
     desktops: { recheck: () => { openDesktops.recheck(); phoneRelay?.recheck(); } }, // and a removed phone's relay sessions (INV-2327)
@@ -5680,7 +5681,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
                   `&path=${desktopPrefix}/websockify`,
                 // Mid-turn right now, so a page opened after the turn began shows the agent is
                 // on it — the live event is the only other way to learn this, and it is past.
-                running: orchestrator.bus.isActive(record.id), facts: orchestrator.agentFacts.forAgent(record.id, waits), // the four facts the row is drawn from (INV-1625)
+                running: orchestrator.bus.anyTurnOf(record.id), facts: orchestrator.agentFacts.forAgent(record.id, waits), // the four facts the row is drawn from (INV-1625)
               };
             }),
           });
@@ -5711,7 +5712,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
             ? forksForConversation(orchestrator.pendingWork, conversationLive, orchestrator.bus, id, conversation, forkUsageRecords)
             : undefined;
           send(res, 200, threadSnapshot(url.searchParams, threadAnswer(shown, url.searchParams, asked => withSent(asked, sentLedger.in(conversation), consentLines(id, conversation, shown, caller.userId)),
-            () => unreadIn(orchestrator.bus, id, conversation, owner)), events.cursor, conversationLive.snapshot(id, conversation, shown, orchestrator.bus.isActive(id, conversation)), forks));
+            () => unreadIn(orchestrator.bus, id, conversation, owner)), events.cursor, conversationLive.snapshot(id, conversation, shown, orchestrator.bus.runningIn(id, conversation)), forks));
           return;
         }
 

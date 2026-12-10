@@ -19,6 +19,7 @@ import { SkillProvenance } from "./skill-provenance.ts";
 import { fakeModel } from "./testing/fake-model.ts";
 
 import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+import { TestBus } from "../agents/testing/bus.ts";
 
 useTempDirCleanup();
 
@@ -417,7 +418,7 @@ test("SendToAgent and Tasks resolve a name among teammates before anyone else", 
     const { AgentBus } = await import("../agents/bus.ts");
     const { TaskStore } = await import("./tasks.ts");
     const woken: string[] = [];
-    const bus = new AgentBus(registry, async (agent, inbound) => {
+    const bus = new TestBus(registry, async (agent, inbound) => {
       for (const m of inbound) woken.push(`${agent.id}:${m.text.slice(0, 12)}`);
     });
     const tasks = new TaskStore(join(root, "tasks.jsonl"));

@@ -20,6 +20,7 @@ import { startWebServer } from "./server.ts";
 import { handleForkCancelRoute } from "./fork-routes.ts";
 
 import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+import { TestBus } from "../agents/testing/bus.ts";
 
 useTempDirCleanup();
 
@@ -110,7 +111,7 @@ test("fork cancel route waits for its child turn to stop before recording cancel
     const ledger = new PendingWork(join(root, "pending-work.jsonl"));
     ledger.forks = new ForkEvents(join(root, "fork-events.jsonl"));
     ledger.forks.spawned({ id: "pw-cancel-route", agentId: agent.id, parent: "main", child, brief: "safe stop" });
-    const bus = new AgentBus(registry, async (_record, _inbound, signal) => {
+    const bus = new TestBus(registry, async (_record, _inbound, signal) => {
       await new Promise<void>(resolve => {
         if (signal.aborted) resolve();
         else signal.addEventListener("abort", () => resolve(), { once: true });
@@ -165,7 +166,7 @@ test("an empty JobWatch after restart is not proof of exit; durable worktree is 
       worktreeRepoRoot: root,
       worktreeBaseRef: "main",
     });
-    const bus = new AgentBus(registry, async () => {});
+    const bus = new TestBus(registry, async () => {});
     let boxCalls = 0;
     const box = {
       exec: async () => { boxCalls += 1; return { stdout: "", stderr: "", exit_code: 0 }; },
@@ -216,7 +217,7 @@ test("a lost attached-Box job watch cannot authorize fork worktree cleanup", asy
     const ledger = new PendingWork(join(root, "pending-work.jsonl"));
     ledger.forks = new ForkEvents(join(root, "fork-events.jsonl"));
     ledger.forks.spawned({ id: "pw-lost-watch", agentId: agent.id, parent: "main", child, brief: "retain on unknown job", worktreePath });
-    const bus = new AgentBus(registry, async (_record, _inbound, signal) => {
+    const bus = new TestBus(registry, async (_record, _inbound, signal) => {
       await new Promise<void>(resolve => signal.aborted ? resolve() : signal.addEventListener("abort", () => resolve(), { once: true }));
     });
     bus.sendFromUser(agent.id, "work", { conversation: child });

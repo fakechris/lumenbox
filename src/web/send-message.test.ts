@@ -68,7 +68,7 @@ test("a refused continuation stays off the linked chat and the client receives a
   // is answered 409 under its own name. The outcome is the one the work's own state makes for that code.
   assert.deepEqual([...CONTINUATION_REFUSALS], ["work-continue-paused", "work-continue-withdrawn", "goal-resume-stopped"]);
   for (const code of CONTINUATION_REFUSALS) {
-    state.deps.turn = async () => continuationRefused(code).outcome;
+    state.deps.turn = async () => continuationRefused(code);
     assert.deepEqual(await sendMessage(state.deps, { agentId: "ada", conversation: "topic", messageId: `m-${code}`, text: "Continue", userId: "chris" }), { refused: code, status: 409 });
     await assert.rejects(sendThrough(call, found, "Continue", code), (error: unknown) =>
       error instanceof Refused && error.code === code && ERRORS[error.code].status === 409);

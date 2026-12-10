@@ -117,7 +117,7 @@ import { stopAgent } from "./stop.ts";
 import type { ApprovalEnding } from "./approval-ending.ts";
 import { HeldAnswers, parkedNext, settleHarnessWaits, withdrawParkedOf } from "./approval-parties.ts";
 import { runTurn, type TurnDeps, type TurnEvent } from "./turn.ts"; import { runForOutcome } from "./turn-run.ts"; import { told } from "./system-delivery.ts";
-import { refusalIn, type NotStarted, type TurnOutcome } from "../agents/turn-outcome.ts";
+import { orThrow, type NotStarted, type TurnOutcome } from "../agents/turn-outcome.ts";
 import { readHandoff, type ToolContext } from "./tools.ts";
 import { createJobWatch } from "./job-watch-host.ts"; import { ConversationState } from "./conversation-state.ts"; import { AgentFacts } from "../web/agent-facts.ts"; import { memberNow } from "../web/member-now.ts";
 import { evalMode, loadConfig } from "../config.ts"; import { FallbackRuntimes, fallbackNames } from "./provider-fallback.ts"; import { setRejectionNote } from "./provider-rest.ts";
@@ -365,7 +365,7 @@ export class Orchestrator {
   readonly orgKnowledge = new OrgKnowledge(join(agentboxHome(), ORG_KNOWLEDGE_FILE), { mode: () => boxRegistrationModeAt(principalsPath(), false), boxes: () => this.registry }); readonly conflicts = new MemoryConflicts(join(agentboxHome(), MEMORY_CONFLICTS_FILE)); readonly outboxDrafts = new OutboxDrafts(join(agentboxHome(), OUTBOX_FILE)); // pairs that disagree across layers (INV-1732); what waits for the person before it goes out (INV-1739)
   renderPerson(principalId: string | undefined): string | undefined { return this.people.render(principalId ?? this.people.operator, principalId === undefined ? "the operator" : (this.personName?.(principalId) ?? "the person")); }
   readonly generations = new BoxGenerations(line => console.error(`[box] ${line}`)); // which incarnation of each box a slow callback belongs to (INV-1476); a new one when a different boxd answers (INV-2838)
-  readonly agentFacts = new AgentFacts(new ConversationState(join(agentboxHome(), "conversation-state.jsonl")), { working: id => this.bus.isActive(id), now: id => memberNow(this.registry, this.bus, id) }); // the four facts a sidebar row is drawn from (INV-1625); what waits is the person's own list, read per request (INV-2350)
+  readonly agentFacts = new AgentFacts(new ConversationState(join(agentboxHome(), "conversation-state.jsonl")), { working: id => this.bus.anyTurnOf(id), now: id => memberNow(this.registry, this.bus, id) }); // the four facts a sidebar row is drawn from (INV-1625); what waits is the person's own list, read per request (INV-2350)
   readonly exceptions = new ExceptionLedger(join(agentboxHome(), "exceptions.jsonl"), { taskOf: (agentId, conversation) => this.bus.workAttention?.get(agentId,conversation)?.taskId }); readonly jobWatch = createJobWatch(this, this.boxClient.bind(this),
     () => this.closed);
   /**
@@ -945,8 +945,7 @@ export class Orchestrator {
             pendingWork: this.pendingWork,
             policy: this.policy,
             mcp: () => this.mcp,
-            deliver: (agentId, text, conversation, workId) =>
-              told(this.bus.deliverSystem(agentId, text, conversation, workId), agentId),
+            deliver: this.tell,
             log: line => console.error(`[effects] ${line}`), report: due => this.scheduler.once({ agent: due.agentId, prompt: reminderPrompt(due), deliver: due.chat, identity: `reminder:${due.id}`, origin: "host:reminder" }),
           });
     if (this.extensions !== undefined) {
@@ -970,8 +969,7 @@ export class Orchestrator {
                 .join("\n\n");
             },
             readHandoff, ...(this.tasks !== undefined ? { board: planCards(this.tasks) } : {}), // a plan from a turn working a task: its items are cards that task waits on (INV-1740)
-            deliver: (agentId, text, conversation, workId) =>
-              told(this.bus.deliverSystem(agentId, text, conversation, workId), agentId),
+            deliver: this.tell,
             resultsDir: () => process.env.AGENTBOX_ORCHESTRATIONS ?? join(agentboxHome(), "orchestrations"),
             log: line => console.error(`[orchestrate] ${line}`),
           });
@@ -1807,14 +1805,14 @@ export class Orchestrator {
     inbound: readonly InboundMessage[],
     signal: AbortSignal,
     conversation: string,
-    acknowledge: () => void, { executionId }: { executionId: string }
+    acknowledge: () => void, { turnId, executionId }: Pick<TurnDeps, "turnId" | "executionId">
   ): Promise<TurnOutcome> {
     const principalId = inbound[0]?.principalId; await this.turnOpening(agent.id, inbound).catch(() => undefined);
     return this.executionCaller.run({
       agentId: agent.id,
       ...(principalId !== undefined ? { caller: { userId: principalId } } : {}),
     }, () => runGoalTurn(this.goalLoop, this.goalGate, agent.id, conversation, inbound, onGoalTurn => runForOutcome(signal,
-      onEnd => this.executeContextTurn(agent, inbound, signal, conversation, { onReady: acknowledge, onGoalTurn, onEnd, executionId }),
+      onEnd => this.executeContextTurn(agent, inbound, signal, conversation, { onReady: acknowledge, onGoalTurn, onEnd, turnId, executionId }),
       error => noteTurnEnd(this.exceptions, agent.id, conversation, inbound, error))));
   }
 
@@ -1823,7 +1821,7 @@ export class Orchestrator {
     inbound: readonly InboundMessage[],
     signal: AbortSignal,
     conversation: string,
-    ends: Pick<TurnDeps, "onReady" | "onGoalTurn" | "onEnd" | "executionId">
+    ends: Pick<TurnDeps, "onReady" | "onGoalTurn" | "onEnd" | "turnId" | "executionId">
   ): Promise<void> {
     const resumeOf = inbound[0]?.resumeOf;
 
@@ -2339,21 +2337,24 @@ export class Orchestrator {
     return stopAgent(this.policy, this.bus, agentId, by, sendNow);
   }
 
-  /** `prompt`, with a refusal at admission returned as its not-started outcome (INV-2850). */
-  submit(...message: Parameters<Orchestrator["prompt"]>): Promise<NotStarted | undefined> { return this.prompt(...message).then(() => undefined, refusalIn); }
+  private readonly tell = (agentId: string, text: string, conversation: string, workId?: string) => told(this.bus.deliverSystem(agentId, text, conversation, workId), agentId);
 
-  async prompt(
+  /** `submit`, with a refusal thrown. */
+  prompt(...message: Parameters<Orchestrator["submit"]>): Promise<void> { return this.submit(...message).then(orThrow); }
+
+  /** Resolves with the refusal when the work's state gave one (INV-2850). */
+  async submit(
     agentIdOrName: string,
     text: string,
     caller?: { userId?: string },
     options: import("./prompt-options.ts").PromptOptions = {}
-  ): Promise<void> {
+  ): Promise<NotStarted | undefined> {
     if (isContextCommand(text) || isRecoveryCommand(text) || isRetryCommand(text) || isGoalCommand(text)) throw new Error("上下文控制命令只能通过已接入的独立私聊入口执行；不会让模型模拟切换或恢复。");
     const agent = this.registry.resolve(agentIdOrName);
     const conversation = options.conversation ?? MAIN_CONVERSATION;
     return this.registry.withContext(agent.id, conversation, async () => {
     let receivedAt: string | undefined;
-    this.bus.sendFromUser(agent.id, text, {
+    const refused = this.bus.admitFromUser(agent.id, text, {
       conversation, ...(options.workRelation?{workRelation:options.workRelation}:{}), ...(options.work ? { work: options.work } : {}), ...(options.audit !== undefined ? { audit: options.audit } : {}),
       ...(options.taskBinding !== undefined ? { taskBinding: options.taskBinding } : {}),
       ...(caller?.userId !== undefined ? { principalId: caller.userId } : {}),
@@ -2368,6 +2369,7 @@ export class Orchestrator {
       ...(options.addressed === false ? { addressed: false } : {}),
       ...(options.toolScope !== undefined ? { toolScope: options.toolScope } : {}),
     });
+    if (typeof refused === "object") return refused;
     options.onAdmitted?.(receivedAt);
     const before = this.registry.readTranscript(agent.id, conversation).length; this.agentFacts.noteInbound(agent.id, conversation, { fromId: "user", ...(options.synthetic === true ? { synthetic: true } : {}), ...(options.origin !== undefined ? { origin: options.origin } : {}), ...(options.messageId !== undefined ? { messageId: options.messageId } : {}) }); // what reached the agent, for its row (INV-1625)
     await this.bus.runExclusive(agent.id, { userDriven: true, conversation });
@@ -2405,6 +2407,7 @@ export class Orchestrator {
           // Already logged inside; a second report here would be noise on a path nobody is watching.
         });
     }
+    return undefined;
     });
   }
 
@@ -2569,8 +2572,7 @@ export class Orchestrator {
         (this.registry.readTranscript(agentId, conversation) as { role?: string; kind?: string; text?: string }[])
           .filter(entry => entry.role === "assistant" && entry.kind === undefined && typeof entry.text === "string")
           .at(-1)?.text,
-      deliver: (agentId, text, conversation, workId) =>
-        told(this.bus.deliverSystem(agentId, text, conversation, workId), agentId),
+      deliver: this.tell,
       noteQueued: (agentId, conversation, tag) => this.bus.hasQueuedText(agentId, conversation, tag),
       agentExists: agentId => this.registry.tryGet(agentId) !== undefined,
       // An engine's report is read the same way after a restart as during a run (INV-908).

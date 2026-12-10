@@ -20,6 +20,7 @@ import { routineConversation } from "./routine-session.ts";
 import { Scheduler } from "./schedule.ts";
 
 import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+import { TestBus } from "../agents/testing/bus.ts";
 
 useTempDirCleanup();
 
@@ -93,7 +94,7 @@ test("the bus stops only what was selected, and never a turn a person opened wha
   try {
     const registry = new AgentRegistry(root), nova = registry.create({ name: "Nova" });
     const aborted: string[] = [], started = new Set<string>();
-    const bus = new AgentBus(registry, async (_agent, _inbound, signal, conversation) => {
+    const bus = new TestBus(registry, async (_agent, _inbound, signal, conversation) => {
       started.add(conversation);
       for (let i = 0; i < 200 && !signal.aborted; i++) await new Promise(resolve => setTimeout(resolve, 5));
       if (signal.aborted) aborted.push(conversation);

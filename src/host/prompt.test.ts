@@ -31,6 +31,7 @@ import {
 import { buildTools } from "./tools.ts";
 
 import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+import { TestBus } from "../agents/testing/bus.ts";
 
 useTempDirCleanup();
 
@@ -235,7 +236,7 @@ test("deliverSystem notices carry host provenance rather than teammate authority
   const registry = new AgentRegistry(home);
   const agent = registry.create({ name: "Ada", boxId: registry.box.id });
   const wakes: string[] = [];
-  const bus = new AgentBus(registry, async (_agent, inbound) => { wakes.push(buildWakePrompt(inbound)); });
+  const bus = new TestBus(registry, async (_agent, inbound) => { wakes.push(buildWakePrompt(inbound)); });
   try {
     for (const text of ["The person allowed it once: bash", "Rex's turn failed", "Fork completed", ""]) {
       bus.deliverSystem(agent.id, text);

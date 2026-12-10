@@ -21,6 +21,7 @@ import type { Task } from "./tasks.ts";
 import { dispatchTool } from "./tools.ts";
 
 import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+import { TestBus } from "../agents/testing/bus.ts";
 
 useTempDirCleanup();
 
@@ -34,7 +35,7 @@ function fixture(mode: InstallationMode = "organisation") {
   registry.attachBox({ id: "box-sales", name: "sales", kind: "attached", displayFloor: 10, workDir: "/home/box/work", members: ["p-ann"], createdAt: NOW.toISOString() } as never);
   const state = { mode };
   const ledger = new OrgKnowledge(join(root, "org-knowledge.jsonl"), { mode: () => state.mode, boxes: () => registry, now: () => NOW });
-  const bus = new AgentBus(registry, async () => {});
+  const bus = new TestBus(registry, async () => {});
   return {
     root, registry, ledger, state, bus,
     cleanup: () => { if (previous === undefined) delete process.env.AGENTBOX_HOME; else process.env.AGENTBOX_HOME = previous; rmSync(root, { recursive: true, force: true }); },

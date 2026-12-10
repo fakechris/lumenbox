@@ -17,6 +17,7 @@ import { AgentRegistry } from "../agents/registry.ts";
 import { runTurn } from "./turn.ts";
 
 import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+import { TestBus } from "../agents/testing/bus.ts";
 
 useTempDirCleanup();
 
@@ -34,7 +35,7 @@ test("a message is identified, and both ends are told the same id", () => {
     const ada = registry.create({ name: "Ada" });
     const rex = registry.create({ name: "Rex" });
     let delivered: readonly { id: string; text: string }[] = [];
-    const bus = new AgentBus(registry, async (_agent, inbound) => {
+    const bus = new TestBus(registry, async (_agent, inbound) => {
       delivered = inbound.map(message => ({ id: message.id, text: message.text }));
     });
 
@@ -59,7 +60,7 @@ test("every message has an id, including the user's", () => {
   try {
     const ada = registry.create({ name: "Ada" });
     const seen: string[] = [];
-    const bus = new AgentBus(registry, async (_agent, inbound) => {
+    const bus = new TestBus(registry, async (_agent, inbound) => {
       for (const message of inbound) seen.push(message.id);
     });
 
@@ -82,7 +83,7 @@ test("a turn records the messages that caused it", async () => {
   const { registry, cleanup } = fixture();
   try {
     const ada = registry.create({ name: "Ada" });
-    const bus = new AgentBus(registry, async () => {});
+    const bus = new TestBus(registry, async () => {});
     const capture: { params: unknown[] } = { params: [] };
     const client = {
       messages: {
@@ -140,7 +141,7 @@ test("a message that already has an id — one minted at the door — keeps it t
   try {
     const ada = registry.create({ name: "Ada" });
     const seen: string[] = [];
-    const bus = new AgentBus(registry, async (_agent, inbound) => {
+    const bus = new TestBus(registry, async (_agent, inbound) => {
       for (const message of inbound) seen.push(message.id);
     });
     bus.sendFromUser(ada.id, "from the door", { messageId: "11111111-2222-4333-8444-555555555555" });

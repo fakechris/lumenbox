@@ -18,6 +18,7 @@ import { fakeModelReplying } from "./testing/fake-model.ts";
 import { runTurn } from "./turn.ts";
 
 import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+import { TestBus } from "../agents/testing/bus.ts";
 
 useTempDirCleanup();
 
@@ -42,7 +43,7 @@ test("a tool result that prints the host UI token reaches the model and the reco
       reply([{ type: "text", text: "Read it.", citations: null }], "end_turn"),
     ], { capture, streamText: true });
     const events: unknown[] = [];
-    await runTurn(ada, [{ id: "m1", fromId: "user", fromName: "user", text: "read the board", priority: false, receivedAt: "" }], new AbortController().signal, { client, registry, bus: new AgentBus(registry, async () => {}), box, resolution: undefined, onEvent: event => events.push(event) });
+    await runTurn(ada, [{ id: "m1", fromId: "user", fromName: "user", text: "read the board", priority: false, receivedAt: "" }], new AbortController().signal, { client, registry, bus: new TestBus(registry, async () => {}), box, resolution: undefined, onEvent: event => events.push(event) });
     assert.ok(!JSON.stringify(events).includes(TOKEN), "nor the stream: the tool's summary line printed it first");
 
     const sentAfterTool = JSON.stringify(capture.params[1]);

@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { spawn } from "node:child_process";
 import type Anthropic from "@anthropic-ai/sdk";
 import { AgentBus } from "../agents/bus.ts";
+import { TestBus } from "../agents/testing/bus.ts";
 import { AgentRegistry } from "../agents/registry.ts";
 import { AttachedBoxProvisioner } from "../box/provisioner.ts";
 import { BoxClient } from "../box/client.ts";
@@ -109,7 +110,7 @@ test("INV-2720: McpManager.waitReady waits for delayed stdio MCP server and mid-
   t.after(() => lateMgr.stop());
   const registry = new AgentRegistry(join(dir, "agents"));
   const agent = registry.create({ name: "Ada", description: "tester" });
-  const bus = new AgentBus(registry, async () => {});
+  const bus = new TestBus(registry, async () => {});
 
   // Kick off MCP startup asynchronously, then immediately enter runTurn while lateMgr.tools() is still []
   lateMgr.warm();

@@ -46,7 +46,7 @@ test("a turn's prose counts once per conversation until the turn ends; the perso
   // INV-2398: the step it is on, as the working line says it, for a page opened mid-turn; gone with the turn.
   facts.noteTurnEvent({ type: "tool_start", agentId: "vic", tool: "bash", input: { command: "python report.py" } });
   assert.deepEqual(facts.forAgent("vic").doing, { conversation: "main", phrase: { en: "running a command (python)", zh: "运行命令(python)" } });
-  facts.noteTurnEvent({ type: "turn_finished", agentId: "vic" });
+  facts.noteTurnEvent({ type: "turn_ended", agentId: "vic", conversation: "main" }); // the turn in main ended: the one terminal event (INV-2850)
   assert.equal(facts.forAgent("vic").doing, undefined);
   working.delete("vic");
   facts.noteTurnEvent({ type: "text", agentId: "vic", conversation: "main" });
@@ -173,7 +173,7 @@ test("the page's writes: viewed clears, unread restores, each for the person loo
   assert.equal(rowFor("").unreadCount, 0);
   assert.equal(rowFor("pat").unreadCount, 0, "the operator and the one Admin are one reader");
   assert.equal(rowFor("dee").unreadCount, 1, "another member's look clears nothing of Dee's");
-  facts.noteTurnEvent({ type: "turn_finished", agentId: "vic" });
+  facts.noteTurnEvent({ type: "turn_ended", agentId: "vic", conversation: "main" }); // the turn in main ended: the one terminal event (INV-2850)
   facts.noteTurnEvent({ type: "text", agentId: "vic", conversation: "main" });
   assert.deepEqual([rowFor("pat").unreadCount, rowFor("dee").unreadCount], [1, 2], "what arrives after counts for every reader");
   await call("POST /api/agents/viewed", { id: "vic" }, "dee");
@@ -182,4 +182,23 @@ test("the page's writes: viewed clears, unread restores, each for the person loo
   assert.equal((again!.body as { unreadCount: number }).unreadCount, 1);
   assert.equal(rowFor("").marker, "unread");
   assert.equal(rowFor("dee").marker, undefined, "and marking unread is the marker's own too");
+});
+
+test("one conversation's turn ending clears neither another conversation's reply nor what the agent is doing there (01-F2)", () => {
+  const { facts, working } = harness();
+  working.add("vic");
+  // A turn in main is streaming its reply and running a command; a chat thread's turn of the same agent starts and ends beside it.
+  facts.noteTurnEvent({ type: "text", agentId: "vic", conversation: "main" });
+  facts.noteTurnEvent({ type: "tool_start", agentId: "vic", conversation: "main", tool: "bash", input: { command: "python report.py" } });
+  facts.noteTurnEvent({ type: "tool_start", agentId: "vic", conversation: "chat/room", tool: "bash", input: { command: "ls" } });
+  assert.equal(facts.forAgent("vic").doing?.conversation, "chat/room", "the row says the newest step");
+  // A request to interrupt, and the older events made from the ending, are not endings.
+  for (const type of ["turn_interrupted", "turn_finished", "turn_failed"]) facts.noteTurnEvent({ type, agentId: "vic", conversation: "chat/room" });
+  assert.equal(facts.forAgent("vic").doing?.conversation, "chat/room");
+  facts.noteTurnEvent({ type: "turn_ended", agentId: "vic", conversation: "chat/room" });
+  assert.deepEqual(facts.forAgent("vic").doing, { conversation: "main", phrase: { en: "running a command (python)", zh: "运行命令(python)" } }, "main's step is still what it is doing");
+  facts.noteTurnEvent({ type: "text", agentId: "vic", conversation: "main" });
+  assert.equal(facts.forAgent("vic").unreadCount, 1, "the reply still streaming in main is counted once, not again");
+  facts.noteTurnEvent({ type: "turn_ended", agentId: "vic", conversation: "main" });
+  assert.equal(facts.forAgent("vic").doing, undefined);
 });

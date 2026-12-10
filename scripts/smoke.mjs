@@ -887,7 +887,7 @@ await check("write, read, and list round-trip", async () => {
 
 await check("a second agent is refused the display", async () => {
   const registry = new AgentRegistry();
-  const bus = new AgentBus(registry, async () => {});
+  const bus = new AgentBus(registry, async () => ({ how: "completed", as: "done" }));
   const display = new DisplayLease();
 
   const first = registry.create({ name: "SmokeHolder" });

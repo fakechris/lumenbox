@@ -7,6 +7,7 @@ import { WorkAttention, workStateConversation } from "../agents/work-attention.t
 import { conversationProgress } from "./work-attention.ts";
 
 import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+import { TestBus } from "../agents/testing/bus.ts";
 
 useTempDirCleanup();
 
@@ -15,7 +16,7 @@ test("the progress read model shows the foreground plan, preserves legacy record
   try {
     const registry = new AgentRegistry(dir); const agent = registry.create({ name: "Mia" });
     const attention = new WorkAttention(undefined, (id, conversation) => registry.contextVersion(id, conversation));
-    const bus = new AgentBus(registry, async () => {}, () => {}, undefined, false, undefined, attention);
+    const bus = new TestBus(registry, async () => {}, () => {}, undefined, false, undefined, attention);
     registry.writeTodos(agent.id, [{ text: "Old audit", status: "doing" }]);
     const work = attention.begin(agent.id, "main", [{ id: "request", fromId: "user", fromName: "Chris", text: "Install", priority: false, receivedAt: new Date().toISOString() }])!;
     registry.writeTodos(agent.id, [{ text: "Install", status: "blocked" }], workStateConversation(work, "main"));

@@ -11,6 +11,7 @@ import { AgentRegistry } from "./registry.ts";
 import { AgentBus, type BusEvent, teammateHopBudget } from "./bus.ts";
 
 import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+import { TestBus } from "./testing/bus.ts";
 
 useTempDirCleanup();
 
@@ -24,7 +25,7 @@ test("past the budget the bus refuses, records the pair, and a person-opened sen
     const ada = registry.create({ name: "Ada" });
     const bob = registry.create({ name: "Bob" });
     const events: BusEvent[] = [];
-    const bus = new AgentBus(registry, async () => {}, event => events.push(event));
+    const bus = new TestBus(registry, async () => {}, event => events.push(event));
     // Within the budget: sent, and the hop count rides the message.
     assert.match(bus.send({ fromId: ada.id, toId: bob.id, text: "one", hops: 3 }), /^Sent|^Delivered|Bob/);
     assert.equal(bus.pausedChains().length, 0);

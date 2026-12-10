@@ -12,6 +12,7 @@ import { currentTaskOf } from "./autonomy-level.ts";
 import { admittedTaskBinding } from "./execution-binding.ts";
 
 import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+import { TestBus } from "../agents/testing/bus.ts";
 
 useTempDirCleanup();
 
@@ -37,7 +38,7 @@ function fixture() {
 			messages: readonly InboundMessage[],
 		) => Promise<void> = async () => {},
 	) =>
-		new AgentBus(
+		new TestBus(
 			registry,
 			async (_a, m) => run(m),
 			() => {},
@@ -234,8 +235,13 @@ test("a bare continue after mandate withdrawal cannot silently become a new task
 		bus.sendFromUser(f.agent.id, "Install the skill", { messageId: "install", principalId: "p" });
 		const task = f.tasks.list()[0]!;
 		f.tasks.withdraw(task.id, "p", "Mandate withdrawn");
-		assert.throws(() => f.tasks.workRoots.checkIncomingContinuation("Continue", f.agent.id, "main", "p", f.focus), /authorization was withdrawn/i);
-		assert.doesNotThrow(() => f.tasks.workRoots.checkIncomingContinuation("Continue", f.agent.id, "main", "other", f.focus));
+		// The refusal is the not-started outcome the door returns (INV-2850): its code is what a client is answered with.
+		const refused = f.tasks.workRoots.checkIncomingContinuation("Continue", f.agent.id, "main", "p", f.focus);
+		assert.deepEqual([refused?.how, refused?.code], ["not_started", "work-continue-withdrawn"]);
+		assert.match(refused?.reason ?? "", /authorization was withdrawn/i);
+		assert.equal(f.tasks.workRoots.checkIncomingContinuation("Continue", f.agent.id, "main", "other", f.focus), undefined);
+		const atTheBus = bus.admitFromUser(f.agent.id, "继续", { principalId: "p" });
+		assert.ok(typeof atTheBus === "object" && atTheBus.code === "work-continue-withdrawn", "and the bus returns the same refusal, queuing nothing");
 		assert.throws(() => bus.sendFromUser(f.agent.id, "继续", { principalId: "p" }), /authorization was withdrawn/i);
 		assert.equal(f.tasks.list().length, 1);
 		bus.sendFromUser(f.agent.id, "Summarize a different document", { messageId: "other", principalId: "p", workRelation: "new" });

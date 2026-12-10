@@ -84,28 +84,9 @@ export function interrupted(request: { by: InterruptedBy | "user_work"; reason: 
   return request.by === "user_work" ? { how: "preempted", for: "user_work" } : { how: "interrupted", by: request.by, reason: request.reason };
 }
 
-/**
- * A refusal on its way through a call chain that is still shaped as a rejection: `Orchestrator.prompt`
- * for the callers that only await it, and a chat door's request. It carries the outcome and nothing
- * else; a reader takes the outcome back with `notStartedOf` and reads the code from that.
- */
-export class TurnNotStarted extends Error {
-  constructor(readonly outcome: NotStarted) {
-    super(outcome.reason);
-    this.name = "TurnNotStarted";
-  }
-}
-
-/** The outcome a rejection carries, when it is a turn that was refused before it started. */
-export function notStartedOf(error: unknown): NotStarted | undefined {
-  return error instanceof TurnNotStarted ? error.outcome : undefined;
-}
-
-/** For a caller that reads a refusal as a value: the outcome a rejection carried, or the rejection thrown again. */
-export function refusalIn(error: unknown): NotStarted {
-  const outcome = notStartedOf(error);
-  if (outcome === undefined) throw error;
-  return outcome;
+/** For a caller that only awaits a turn and reads nothing from its refusal: thrown, as an error with the reason. */
+export function orThrow(refused: NotStarted | undefined): void {
+  if (refused !== undefined) throw new Error(refused.reason);
 }
 
 /** Whether a refusal is one of the three a client is answered 409 for. */
