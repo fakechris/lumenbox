@@ -33,6 +33,9 @@ export function legacyEvents(ended: TurnEnded, waiting?: number): BusEvent[] {
   return events;
 }
 
+/** How many messages' endings are remembered: recent ones, for whoever sent a message and asks how its turn went. */
+const KEEP_ENDINGS = 500;
+
 /**
  * The word `turn_interrupted` carries for an ending that was an interruption: the one the interrupter gave, as it
  * always was. A Send now is not one: it was and is told as `step_interrupted`, when it is pressed.
@@ -45,6 +48,12 @@ function interruptedFor(outcome: TurnOutcome): string | undefined {
 
 export class TurnExits {
   private readonly open = new Set<string>();
+  private readonly endings = new Map<string, TurnOutcome>();
+
+  /** How the turn that took this message ended, when one did in this process and recently: the newest, when it was taken more than once. */
+  outcomeOf(messageId: string): TurnOutcome | undefined {
+    return this.endings.get(messageId);
+  }
 
   /** `flight` is the set of turns in flight: written here, at a turn's start and at its one exit, and nowhere else. */
   constructor(private readonly emit: (event: BusEvent) => void, private readonly flight: InFlight = new InFlight()) {}
@@ -60,6 +69,11 @@ export class TurnExits {
     if (!this.open.delete(turn.turnId)) throw new Error(`turn ${turn.turnId} was ended twice, or never started`);
     this.flight.end(turn); // out of the set before its end is told (INV-770): a listener reads "ended" as "this conversation is free"
     const { agentId, conversation, queueConversation, turnId, executionId } = turn;
+    for (const message of messages) {
+      this.endings.delete(message.id);
+      this.endings.set(message.id, outcome);
+      if (this.endings.size > KEEP_ENDINGS) this.endings.delete(this.endings.keys().next().value!);
+    }
     const ended: TurnEnded = { type: "turn_ended", agentId, conversation, queueConversation, turnId, executionId, outcome, messages };
     this.emit(ended);
     for (const event of legacyEvents(ended, waiting)) this.emit(event);

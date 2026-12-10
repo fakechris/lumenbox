@@ -739,6 +739,8 @@ export class AgentBus {
   }
   /** What a conversation an urgent event cut off waits on before it goes on; undefined when none did. */
   cutOffUntil(agentId: string, conversation: string): Promise<unknown> | undefined { return this.cutOff.get(workerKey(agentId, conversation)); }
+  /** How the turn that took this message ended (turn-exit.ts): what "was my run cut off" is asked of, not the conversation's mark (INV-2850). */
+  outcomeOf(messageId: string): TurnOutcome | undefined { return this.exits.outcomeOf(messageId); }
   /** The conversations where a person's own turn is in flight: what an urgent event leaves alone. */
   personTurnsOf(agentId: string): string[] { return this.activeConversationsOf(agentId).filter(conversation => this.active.get(workerKey(agentId, conversation))?.userDriven === true); }
 

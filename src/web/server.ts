@@ -1749,13 +1749,14 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
         // was taken by that turn at its next round boundary, the queued `runExclusive`
         // drained nothing (races R6a), and the card that said "排队中" flipped to done
         // showing somebody else's answer. Even explicit channel additions use this path.
-        await orchestrator.prompt(agent.id, text, { userId: principal }, {
+        const refused = await orchestrator.submit(agent.id, text, { userId: principal }, {
           conversation,
           ...(taskId !== undefined ? { taskBinding: { taskId, role: "executor" as const } } : {}),
           steerable: false,
           ...prompt,
           ...(origin?.addressed === false ? { addressed: false } : {}),
         });
+        if (refused) return { refused }; // the work's state refused it: the chat is told why (INV-2850)
         await orchestrator.settleIn(agent.id, conversation);
       } finally {
         clearInterval(progressPoll); stopProgress?.();

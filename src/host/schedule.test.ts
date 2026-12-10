@@ -1652,3 +1652,45 @@ test("a window that was observed or skipped is not due again after a restart, as
   assert.deepEqual(lines(restarted), [2, 1, 1], "nor in the one that read them back");
   assert.equal((await restarted.status())[0]?.lastRun, "2026-12-08T10:00:00.000Z");
 });
+
+test("a run cut by a restart gets one ending: on the record, on the exception list and said to a person, once, and not counted as the routine failing (INV-2850)", async () => {
+  const dir = tempDir("agentbox-sched-");
+  const path = join(dir, "schedules.jsonl");
+  try {
+    const skill: Scheduled = { slug: "morning-brief", name: "Morning brief", path: "/p", schedule: scheduleOf("@every 30m") };
+    let clock = at("2026-08-20T09:00:00");
+    const dying = new Scheduler({ due: async () => [skill], run: () => new Promise<void>(() => {}), defaultAgent: () => "agent-ada", now: () => clock, path });
+    await dying.tick();
+    const lines = () => readFileSync(path, "utf8").split("\n").filter(Boolean).map(line => JSON.parse(line) as { event: string; run?: string; result?: string; code?: string; reason?: string });
+    const startedRun = lines().find(line => line.event === "started")?.run;
+    assert.ok(typeof startedRun === "string" && startedRun !== "", "a run has an id of its own, written on its start");
+
+    const restart = () => {
+      const noted: string[] = [], said: string[] = [];
+      const next = new Scheduler({
+        due: async () => [skill], run: async () => {}, defaultAgent: () => "agent-ada", now: () => clock, path,
+        finished: (routine, _agent, result, reason) => noted.push(`${routine.slug}: ${result} — ${reason}`),
+      });
+      next.onLifecycle = event => { if (event.kind === "failed") said.push(event.failure.slug); };
+      return { next, noted, said };
+    };
+    clock = at("2026-08-20T09:05:00");
+    const second = restart();
+    await second.next.tick();
+    const ending = lines().filter(line => line.event === "finished");
+    assert.deepEqual(ending.map(line => [line.result, line.code]), [["failed", "interrupted"]], "the run has an ending on the record");
+    assert.match(ending[0]!.reason ?? "", /the host restarted while it was running/);
+    assert.deepEqual(second.noted.length, 1, "and one on the exception list");
+    assert.deepEqual(second.said, ["morning-brief"], "and a person is told today's run is not coming");
+    assert.equal(lines().some(line => line.event === "held"), false, "a restart is not the routine failing: nothing is paused for it");
+
+    // A further restart finds the run ended: nothing is written or said a second time.
+    clock = at("2026-08-20T09:10:00");
+    const third = restart();
+    await third.next.tick();
+    assert.equal(lines().filter(line => line.event === "finished").length, 1);
+    assert.deepEqual([third.noted, third.said], [[], []]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
