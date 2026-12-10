@@ -47,7 +47,7 @@ test("GET /api/chat-channels/summary exposes non-secret channel status to driver
   const store = new CustomConnectorStore(tempDir("inv2779-"));
   const rawRecords = [
     { id: "feishu-corp", type: "feishu", name: "Corp Feishu", appSecret: "super-secret-value" },
-    { id: "ding-paused", type: "dingtalk", name: "Paused DingTalk", clientSecret: "another-secret" },
+    { id: "ding-paused", type: "dingtalk", name: "feishu-corp", clientSecret: "another-secret" },
   ];
   const deps = {
     store,
@@ -55,10 +55,11 @@ test("GET /api/chat-channels/summary exposes non-secret channel status to driver
     oauthProviders: () => [],
     oauthConnected: () => [],
     mcpStatuses: () => [],
-    chatChannels: () => summarizeChatChannels(
-      [{ name: "feishu-corp", running: true }],
+    chatChannels: (includeDetail: boolean) => summarizeChatChannels(
+      [{ name: "feishu-corp", running: true, detail: "socket ready" }, { name: "ding-paused", running: false, detail: "not configured to start" }],
       rawRecords,
       () => true,
+      includeDetail,
     ),
   };
 
@@ -90,8 +91,13 @@ test("GET /api/chat-channels/summary exposes non-secret channel status to driver
   assert.equal(driver.body.channels[0].credentialsSet, true);
   assert.equal(driver.body.channels[1].running, false);
   assert.equal(driver.body.channels[1].credentialsSet, true);
+  assert.ok(driver.body.channels.every((channel: object) => !("detail" in channel)), "runtime detail stays admin-only");
   assert.equal(JSON.stringify(driver.body).includes("super-secret-value"), false);
   assert.equal(JSON.stringify(driver.body).includes("another-secret"), false);
+  const admin = await call("admin");
+  assert.equal(admin.status, 200);
+  assert.deepEqual(admin.body.channels.map((channel: { detail: string }) => channel.detail), ["socket ready", "not configured to start"]);
+  assert.doesNotMatch(JSON.stringify(admin.body), /super-secret-value|another-secret/);
 });
 
 test("INV-2797 UI truthfulness: no fake localStorage browser-bridge policy, real sandbox state, no nonexistent channels", () => {
