@@ -18,6 +18,7 @@ import { observeExecution, observedReplay } from "./execution-observer.ts";
  */
 
 import type { TurnEvent } from "./turn-events.ts";
+import type { TurnEnd } from "./turn-run.ts";
 export type { TurnEvent } from "./turn-events.ts";
 import { actsOnTheBox, needsFreshObservation } from "./tool-freshness.ts";
 import { reserveFailedModelSpend } from "./failed-model-spend.ts";
@@ -507,6 +508,8 @@ export interface TurnDeps {
   caller?: { userId?: string };
   /** Transfer inbox custody only after the turn recovery record is persisted. */
   onReady?: () => void;
+  /** How the turn closed, said once (turn-run.ts, INV-2850); and the execution id its opener already named. */
+  onEnd?: (end: TurnEnd) => void; executionId?: string;
   /** That person's name, for an operator rule written about them by name (INV-156). */
   callerName?: string;
   /** Every door identity the person driving this turn speaks from (INV-754). */
@@ -1502,7 +1505,7 @@ async function runContextTurn(agent: AgentRecord, inbound: readonly InboundMessa
   const quietGoal = goal !== undefined && (goal.finishOnly || deps.tasks?.get(goal.taskId)?.pursuit?.completion !== "answer");
   let taskBinding = admittedTaskBinding({ agentId: agent.id, conversation, inbound, tasks: deps.tasks, goal, resume: deps.resumeOf });
   const workId = deps.resumeOf?.workId ?? goal?.workId ?? work?.id ?? (taskBinding?.role === "executor" ? taskBinding.progressAdmission?.rootWorkId : undefined) ?? randomUUID();
-  const executionId = randomUUID(), attempt = deps.resumeOf?.attempt ?? 1;
+  const executionId = deps.executionId ?? randomUUID(), attempt = deps.resumeOf?.attempt ?? 1;
   // A person's Stop aborts the signal right after it sets the flag (orchestrator.stopAgent): noted at that instant,
   // because a stop pressed while the turn was opening is cleared from the flag by resume() below (INV-2421).
   let personStopped = false;
@@ -1609,6 +1612,7 @@ async function runContextTurn(agent: AgentRecord, inbound: readonly InboundMessa
     deps.tasks?.progress.close(progressContext);
     deps.turns?.end(turnId, how, new Date(), category, keptThisTurn);
     deps.steps?.closed(turnId); registry.configVersions.release(turnId); // the version it held (INV-1669)
+    deps.onEnd?.({ how, category });
   };
 
   // The standing files (INV-777): mirrored to the box first, so what the agent can edit is what it

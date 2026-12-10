@@ -65,6 +65,9 @@ interface StartRecord {
 interface DropRecord {
   seq: number;
   event: "dropped";
+  /** Why it will not run, when whoever dropped it said (INV-2850). `requeued`: admitted again under `as`. */
+  why?: string;
+  as?: number;
 }
 
 type InboxRecord<T> = AdmitRecord<T> | StartRecord | DropRecord;
@@ -153,9 +156,9 @@ export class Inbox<T> {
    * pending counts against `outstanding` — a started or unknown one is ignored, so a sweep
    * cannot make unrelated pending work look absent and trigger a compaction that deletes it.
    */
-  drop(seq: number | undefined): boolean {
+  drop(seq: number | undefined, why?: string, again?: number): boolean {
     if (seq === undefined || !this.pendingSeqs.has(seq)) return false;
-    if (!this.append({ seq, event: "dropped" })) return false;
+    if (!this.append({ seq, event: "dropped", ...(why !== undefined ? { why } : {}), ...(again !== undefined ? { as: again } : {}) })) return false;
     this.pendingSeqs.delete(seq);
     this.outstanding = Math.max(0, this.outstanding - 1);
     return true;

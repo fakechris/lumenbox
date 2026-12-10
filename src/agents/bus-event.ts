@@ -1,4 +1,6 @@
 import type { SEND_NOW } from "./step-interrupt.ts";
+import type { SettledMessage } from "./turn-custody.ts";
+import type { TurnOutcome } from "./turn-outcome.ts";
 
 /** A chain the bus stopped: who was about to message whom, how deep, and when. */
 export interface PausedChain {
@@ -20,7 +22,13 @@ export type BusEvent =
       priority: boolean;
       text: string;
     }
-  | { type: "turn_started"; agentId: string; conversation: string; turnId: string; inboundCount: number }
+  | { type: "turn_started"; agentId: string; conversation: string; turnId: string; executionId?: string; inboundCount: number }
+  /**
+   * A started turn ended: once per turn, from one place (turn-exit.ts, INV-2850). `conversation` is where it ran and
+   * `queueConversation` the queue it was taken from; `outcome` is how it ended and `messages` what became of each
+   * message it had taken. `turn_finished` and `turn_failed` below are made from this event and follow it.
+   */
+  | { type: "turn_ended"; agentId: string; conversation: string; queueConversation: string; turnId: string; executionId?: string; outcome: TurnOutcome; messages: SettledMessage[] }
   | { type: "turn_finished"; agentId: string; conversation?: string; turnId?: string; outcome?: "failed" }
   | { type: "steered"; agentId: string; conversation: string; messageIds: string[] }
   | {
@@ -37,6 +45,7 @@ export type BusEvent =
        */
       waiting: number;
     }
+  /** Somebody asked a running turn to end: told once per turn, when first asked (active-turn.ts). Not its end; `turn_ended` is. */
   | { type: "turn_interrupted"; agentId: string; conversation?: string; turnId?: string; reason: string }
   | { type: "step_interrupted"; agentId: string; conversation: string; reason: typeof SEND_NOW }
   | { type: "boundary_probe"; agentId: string; kind: string; detail: string }

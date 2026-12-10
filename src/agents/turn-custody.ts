@@ -1,0 +1,53 @@
+/**
+ * The messages one turn took, and what becomes of each (INV-2850).
+ *
+ * A message used to be "queued" while it was in the bus's map, "admitted" while the inbox had no
+ * later line for it, and "a turn's" once a turn ledger named it. A turn that failed before its
+ * ledger took the messages left them in none of the three: off the queue, never started, never
+ * dropped, replayed on every restart. Here the turn holds its messages from the drain to its end,
+ * and closing it gives every one a fate the inbox records: consumed, queued again, or dropped
+ * with the reason. No exit leaves one without.
+ */
+import type { InboundMessage } from "./admitted-message.ts";
+import type { Inbox } from "./inbox.ts";
+import type { MessageFate } from "./turn-outcome.ts";
+
+export interface SettledMessage { id: string; fate: MessageFate }
+
+export class TurnCustody {
+  private readonly fates = new Map<string, MessageFate>();
+
+  constructor(private readonly inbox: Inbox<InboundMessage> | undefined, private readonly inbound: readonly InboundMessage[]) {}
+
+  /** Whether the turn has taken its messages as its own: its ledger names them, or it started on them at once. */
+  get consumed(): boolean {
+    return this.inbound.length > 0 && this.inbound.every(message => this.fates.get(message.id)?.fate === "consumed");
+  }
+
+  /** The turn's record has the messages: they are the turn's from here, and a restart does not replay them. */
+  consume(): void {
+    const mine = this.inbound.filter(message => !this.fates.has(message.id));
+    this.inbox?.start(mine.map(message => message.admission));
+    for (const message of mine) this.fates.set(message.id, { fate: "consumed" });
+  }
+
+  /** One message is queued again under a new admission: this attempt's admission is closed, naming the new one, if the turn had not taken it yet. */
+  requeue(id: string, again: number | undefined): void {
+    this.inbox?.drop(this.inbound.find(message => message.id === id)?.admission, "requeued", again);
+    this.fates.set(id, { fate: "requeued", as: again });
+  }
+
+  /** Every message without a fate yet will not run, and this is why. */
+  drop(why: string): void {
+    for (const message of this.inbound) {
+      if (this.fates.has(message.id)) continue;
+      this.inbox?.drop(message.admission, why);
+      this.fates.set(message.id, { fate: "dropped", why });
+    }
+  }
+
+  /** Each message's fate, in the order the turn was given them. Read once the turn is closed: a message without one is still admitted, because writing its fate failed. */
+  settled(): SettledMessage[] {
+    return this.inbound.map(message => ({ id: message.id, fate: this.fates.get(message.id) ?? { fate: "left", why: "its fate could not be recorded" } }));
+  }
+}

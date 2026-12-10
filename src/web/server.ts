@@ -3064,7 +3064,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
   const sendDeps: SendMessageDeps = { has: id => registry.has(id), modelReady: id => modelReady(registry, orchestrator.provider, id), log, // a person's message (send-message.ts)
     settleIn: (id, conversation) => orchestrator.settleIn(id, conversation),
     surfaceWork: input => surfaceActionWork({ ...input, surfaces, focus: orchestrator.bus.workAttention, tasks: orchestrator.tasks }), chatKeyFor: id => conversations.chatKeyFor(id),
-    pushToChat: (chatKey, text, about) => { void channels.pushToChat(chatKey, text, { kind: "notice", about }); }, turn: (...args) => orchestrator.prompt(...args),
+    pushToChat: (chatKey, text, about) => { void channels.pushToChat(chatKey, text, { kind: "notice", about }); }, turn: (...args) => orchestrator.submit(...args),
     transcriptLength: (id, conversation) => registry.readTranscript(id, conversation).length, replySince: (id, from, conversation) => orchestrator.replySince(id, from, conversation),
     ...questionSendCallbacks(questions, principals, () => soleAdmin(principals.list()),
       event => broadcast({ type: "prompt", ...withHandedFiles(event) })),

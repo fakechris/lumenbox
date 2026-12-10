@@ -2,7 +2,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { promptAdmission, sendMessage, type SendMessageDeps } from "./send-message.ts";
 import { questionAnswerOf } from "./question-inbox.ts";
-import { WorkContinuationRefused } from "../host/work-root-store.ts";
+import { continuationRefused } from "../host/work-root-store.ts";
+import { CONTINUATION_REFUSALS, notStarted } from "../agents/turn-outcome.ts";
 import { sendThrough } from "./client-api/chat.ts";
 import { Refused, type Call } from "./client-api/frame.ts";
 import { ERRORS } from "./client-api/errors.ts";
@@ -63,11 +64,18 @@ test("a refused continuation stays off the linked chat and the client receives a
     deps: { chat: { send: (input) => sendMessage(state.deps, input) } },
   } as Call;
   const found = { id: "topic", agent: { id: "ada" }, conversation: "topic" };
-  for (const code of ["work-continue-paused", "work-continue-withdrawn", "goal-resume-stopped"] as const) {
-    state.deps.turn = async () => { throw new WorkContinuationRefused(code); };
+  // The contract (client API 1.27, INV-2850): each of the three codes, read from the not-started outcome the turn resolved with,
+  // is answered 409 under its own name. The outcome is the one the work's own state makes for that code.
+  assert.deepEqual([...CONTINUATION_REFUSALS], ["work-continue-paused", "work-continue-withdrawn", "goal-resume-stopped"]);
+  for (const code of CONTINUATION_REFUSALS) {
+    state.deps.turn = async () => continuationRefused(code).outcome;
+    assert.deepEqual(await sendMessage(state.deps, { agentId: "ada", conversation: "topic", messageId: `m-${code}`, text: "Continue", userId: "chris" }), { refused: code, status: 409 });
     await assert.rejects(sendThrough(call, found, "Continue", code), (error: unknown) =>
       error instanceof Refused && error.code === code && ERRORS[error.code].status === 409);
   }
+  // Nothing ran for another reason: not one of the three, so not a 409 under a code the client does not know.
+  state.deps.turn = async () => notStarted("goal-stopped", "a person pressed Stop");
+  assert.deepEqual(await sendMessage(state.deps, { agentId: "ada", conversation: "topic", messageId: "m-other", text: "Continue", userId: "chris" }), { failed: "a person pressed Stop" });
   assert.deepEqual(echoed, []);
   assert.deepEqual(state.events, []);
   state.deps.turn = admit;

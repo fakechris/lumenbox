@@ -1,4 +1,9 @@
+import type { InterruptedBy } from "./turn-outcome.ts";
+
 export const SEND_NOW = "send_now";
+
+/** Who asked a running turn to end, and the word they gave. `user_work`: a person's work is moving and this errand gives way. */
+export interface InterruptRequest { by: InterruptedBy | "user_work"; reason: string }
 const PRIORITY_MESSAGE = "priority_message";
 
 export class TurnInterrupt {
@@ -6,6 +11,8 @@ export class TurnInterrupt {
   private step = new AbortController();
   readonly signal = this.lifetime.signal;
   pending: "steer" | "yield" | undefined;
+  /** The first request to end this turn: what its outcome is read from (INV-2850). */
+  request: InterruptRequest | undefined;
 
   constructor() {
     turns.set(this.signal, this);
@@ -40,6 +47,7 @@ export function stepInterrupt(turn: AbortSignal) {
   return {
     get pending() { return active?.pending; },
     get stepSignal() { return active?.stepSignal ?? turn; },
+    get request() { return active?.request; },
     clear() { active?.clear(); },
   };
 }
