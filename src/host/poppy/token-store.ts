@@ -12,7 +12,8 @@
  */
 
 import { randomUUID } from "node:crypto";
-import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
+import { existsSync, readFileSync, mkdirSync } from "node:fs";
+import { setAside, writeSnapshot } from "../../snapshot-file.ts";
 import { join, dirname } from "node:path";
 import type { TokenSet } from "./oauth.ts";
 
@@ -54,14 +55,18 @@ export class TokenStore {
       // An entry from before the key existed was keyed by issuer alone; it is not used.
       this.tokens = new Map(data.filter(t => typeof t.key === "string").map(t => [t.key, t]));
     } catch {
-      // File doesn't exist or is corrupt; start fresh.
+      // There is no file, or it cannot be read: start with no tokens. One that is there is kept aside by the first save, not written over (INV-2848).
+      this.unreadable = existsSync(this.path);
     }
   }
+  private unreadable = false;
 
   private save(): void {
     const dir = dirname(this.path);
     mkdirSync(dir, { recursive: true });
-    writeFileSync(this.path, JSON.stringify([...this.tokens.values()], null, 2), { mode: 0o600 });
+    if (this.unreadable) setAside(this.path, message => console.error(`poppy: ${message}`));
+    this.unreadable = false;
+    writeSnapshot(this.path, JSON.stringify([...this.tokens.values()], null, 2), 0o600);
   }
 
   /**

@@ -20,7 +20,8 @@
  * not wake everybody again; moving the date arms it again.
  */
 
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
+import { writeSnapshot } from "../snapshot-file.ts";
 import type { WorkAttention } from "../agents/work-attention.ts";
 import type { PendingWork } from "./pending-work.ts";
 import { awaitsPerson, workOf } from "./person-word.ts";
@@ -130,7 +131,7 @@ export class TaskWakeMarks {
     const next = Object.fromEntries(Object.entries(this.read()).filter(([id]) => known.has(id)));
     next[taskId] = date;
     this.marks = next;
-    if (this.path !== undefined) writeFileSync(this.path, JSON.stringify(next));
+    if (this.path !== undefined) writeSnapshot(this.path, JSON.stringify(next));
   }
 }
 

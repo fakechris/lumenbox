@@ -15,11 +15,12 @@
  * written by a later version still loads.
  */
 
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { MINIMAX_CN_KEY, migrateMinimaxGlobalKey } from "./config-migrations.ts";
 import { readInvolute } from "./config-involute.ts";
+import { readJsonObject, setAside, writeSnapshot } from "./snapshot-file.ts";
 
 export interface AgentboxConfig {
   /**
@@ -826,18 +827,11 @@ export function saveConfig(
   }
 ): string {
   const path = configPath();
-  let raw: Record<string, unknown> = { ...DEFAULT_CONFIG };
-  if (existsSync(path)) {
-    try {
-      const parsed = JSON.parse(readFileSync(path, "utf8"));
-      if (parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)) {
-        raw = parsed as Record<string, unknown>;
-      }
-    } catch {
-      // Unreadable is treated as absent: the save was asked for, and keeping a broken
-      // file instead would fail every future load too.
-    }
-  }
+  // A file that cannot be read is never saved over (INV-2848): it may hold keys a person can still recover, so it is
+  // kept beside the new one under another name, and the save starts from the defaults as it would with no file.
+  const stored = readJsonObject(path);
+  if (stored === "unreadable") setAside(path, message => console.error(`config: ${message}`));
+  const raw: Record<string, unknown> = typeof stored === "string" ? { ...DEFAULT_CONFIG } : stored;
 
   for (const key of ["provider", "model", "baseUrl", "boxImage", "boxCpus", "boxRegion", "boxTimezone"] as const) {
     const value = changes[key];
@@ -918,10 +912,7 @@ export function saveConfig(
   }
 
   mkdirSync(dirname(path), { recursive: true });
-  writeFileSync(path, `${JSON.stringify(raw, null, 2)}\n`, { encoding: "utf8", mode: 0o600 });
-  // The mode argument only applies when the file is created; an existing 0644 file
-  // would keep its bits, and this save may be the one that first puts a key in it.
-  chmodSync(path, 0o600);
+  writeSnapshot(path, `${JSON.stringify(raw, null, 2)}\n`, 0o600); // 0600 even over an existing 0644 file: this save may be the one that first puts a key in it
   return path;
 }
 
@@ -936,7 +927,7 @@ export function ensureConfigFile(): string {
   if (existsSync(path)) return path;
 
   mkdirSync(dirname(path), { recursive: true });
-  writeFileSync(path, `${JSON.stringify(DEFAULT_CONFIG, null, 2)}\n`, "utf8");
+  writeSnapshot(path, `${JSON.stringify(DEFAULT_CONFIG, null, 2)}\n`);
   return path;
 }
 

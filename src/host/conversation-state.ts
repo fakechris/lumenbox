@@ -32,7 +32,8 @@
  * that arrived since. Activity is the conversation's, and counts for every reader.
  */
 
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
+import { writeSnapshot } from "../snapshot-file.ts";
 import { appendLine, type LedgerKind } from "./jsonl.ts";
 
 /** A state ledger: the file is a log of changes, rewritten as one line per conversation when it grows. */
@@ -192,7 +193,7 @@ export class ConversationState {
   private compact(): void {
     if (this.path === undefined) return;
     const lines = [...this.facts.values()].map(facts => JSON.stringify({ kind: "state", facts } satisfies Line));
-    writeFileSync(this.path, lines.length > 0 ? `${lines.join("\n")}\n` : "");
+    writeSnapshot(this.path, lines.length > 0 ? `${lines.join("\n")}\n` : ""); // whole or not at all: a stop here used to lose every unread count (INV-2848)
     this.lines = lines.length;
   }
 

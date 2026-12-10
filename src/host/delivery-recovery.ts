@@ -1,11 +1,10 @@
 /** Recovery of a reply is a transport decision, never acceptance of the underlying work. */
 import { createHash, createHmac, randomBytes } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
 import type { Delivery, Deliveries } from "./deliveries.ts";
 import type { Task } from "./tasks.ts";
 import { outboundId, type Outbox, type Receipt } from "./outbox.ts";
 import { answerDeliveryId, describePurpose } from "./outbound.ts";
-import { appendLineDurably, type LedgerKind } from "./jsonl.ts";
+import { appendLineDurably, readRecords, type LedgerKind } from "./jsonl.ts";
 import { redactText } from "./secret-redaction.ts";
 export const LEDGER_KIND: LedgerKind = "record";
 const STALE_MS = 7 * 24 * 3_600_000;
@@ -64,6 +63,7 @@ export const replyExecutionKey = (agentId: string, conversation = "main"): strin
 export class DeliveryRecovery {
   private readonly signingKey = randomBytes(32);
   private readonly busy = new Set<string>();
+  private readonly unreadable = new Set<number>(); // lines of the decisions ledger already reported as skipped
   private readonly original = new Set<string>();
   private readonly now: () => Date;
   constructor(private readonly deps: Dependencies) {
@@ -135,10 +135,13 @@ export class DeliveryRecovery {
 
   private decisions(): Map<string, Decision> {
     const rows = new Map<string, Decision>();
-    if (!existsSync(this.deps.decisionsPath)) return rows;
-    for (const line of readFileSync(this.deps.decisionsPath, "utf8").split("\n")) {
-      if (!line.trim()) continue;
-      const row = JSON.parse(line) as Decision;
+    // A line that does not parse is skipped and said once; a line that parses and is not a valid decision still holds recovery (INV-2848).
+    const skipped = (line: number, detail: string): void => {
+      if (this.unreadable.has(line)) return;
+      this.unreadable.add(line);
+      console.error(`[delivery] line ${line} of ${this.deps.decisionsPath} is unreadable and was skipped (${detail})`);
+    };
+    for (const row of readRecords<Decision>(this.deps.decisionsPath, skipped)) {
       if (
         row.schema !== "delivery-disposition/v1" ||
         !row.id ||

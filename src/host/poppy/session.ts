@@ -8,7 +8,8 @@
  *   - Session JWTs (fresh for every request)
  */
 
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { setAside, writeSnapshot } from "../../snapshot-file.ts";
 import { dirname } from "node:path";
 import type { AgentIdentity } from "./identity.ts";
 import type { PoppyCompany } from "./discovery.ts";
@@ -53,13 +54,15 @@ export interface UserIdStore {
  */
 export class FileUserIdStore implements UserIdStore {
   private readonly ids: Map<string, string>;
+  private unreadable = false;
 
   constructor(private readonly path: string) {
     let saved: Record<string, string> = {};
     try {
       saved = JSON.parse(readFileSync(path, "utf8")) as Record<string, string>;
     } catch {
-      // Not there yet, or unreadable: start empty rather than refuse to talk to anyone.
+      // Not there yet, or unreadable: start empty rather than refuse to talk to anyone. An unreadable one is kept aside by the first save (INV-2848).
+      this.unreadable = existsSync(path);
     }
     this.ids = new Map(Object.entries(saved).filter(([, id]) => typeof id === "string"));
   }
@@ -71,7 +74,9 @@ export class FileUserIdStore implements UserIdStore {
   set(key: string, userId: string): void {
     this.ids.set(key, userId);
     mkdirSync(dirname(this.path), { recursive: true });
-    writeFileSync(this.path, JSON.stringify(Object.fromEntries(this.ids), null, 2), { mode: 0o600 });
+    if (this.unreadable) setAside(this.path, message => console.error(`poppy: ${message}`));
+    this.unreadable = false;
+    writeSnapshot(this.path, JSON.stringify(Object.fromEntries(this.ids), null, 2), 0o600);
   }
 }
 
