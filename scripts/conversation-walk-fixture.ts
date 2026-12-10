@@ -37,6 +37,22 @@ const linkedSignIn = "web:chris-linked";
 new Principals().save([{ id: "chris", name: "Chris", role: "admin", identities: ["web:chris", linkedSignIn] }]);
 const registry = new AgentRegistry(join(agentboxHome(), "agents"));
 const ada = registry.create({ name: "Ada" });
+let unsentReply: { chatKey: string } | undefined;
+if (process.env.WALK_REPLY_FIXTURE === "1" && existsSync(join(root, "src/web/unsent-replies.ts"))) {
+  const { Deliveries, deliveriesPath } = await from("src/host/deliveries.ts");
+  const { DeliveryRecovery } = await from("src/host/delivery-recovery.ts");
+  const { Outbox } = await from("src/host/outbox.ts");
+  const home = agentboxHome(), deliveries = new Deliveries(deliveriesPath(home));
+  const chatKey = "feishu:oc_walk_unsent", id = "walk-unsent-reply";
+  const recovery = new DeliveryRecovery({
+    deliveries, outbox: new Outbox(join(home, "outbox.jsonl")), decisionsPath: join(home, "delivery-dispositions.jsonl"),
+    task: () => undefined, isWorking: () => false, reply: () => "", send: async () => { throw new Error("This reply must not be sent"); },
+  });
+  deliveries.open({ id, recoveryVersion: 1, kind: "request", agentId: ada.id, conversation: "walk-unsent", chatKey, identity: "web:chris", at: new Date().toISOString(), before: 0 });
+  recovery.claimOriginal(id);
+  recovery.settleOriginal(id, { sent: false, reason: "Walk fixture: original send failed" });
+  unsentReply = { chatKey };
+}
 // A second sandbox, attached and not running, with its own agent (INV-2420): the new-agent panel opened beside that agent
 // must still make the new one in the person's own sandbox. Skipped where the tree cannot attach one this way.
 let lab = "";
@@ -368,5 +384,5 @@ personalRosterFile = readFileSync(principalsPath(), "utf8");
 const attach = existsSync(join(root, "src/web/next-attach-ui.ts")); // a file can be given in the conversation (INV-2492)
 const ask = existsSync(join(root, "src/web/next-ask-ui.ts")); // one card for secrets and settings (INV-2496)
 const keptLimit = existsSync(join(root, "src/host/kept-limit.ts")); // the kept files' limit (INV-2769)
-process.stdout.write(JSON.stringify({ base, agent: ada.id, model: modelUrl, folder, lab, attach, ask, keptLimit, hostWork, events, closing, nudged, linkedSignIn, budgetPrompt, stopPrompt, resumePrompt }) + "\n");
+process.stdout.write(JSON.stringify({ base, agent: ada.id, model: modelUrl, folder, lab, attach, ask, keptLimit, hostWork, events, closing, nudged, linkedSignIn, unsentReply, budgetPrompt, stopPrompt, resumePrompt }) + "\n");
 process.on("SIGTERM", () => { stop(); model.close(); process.exit(); });

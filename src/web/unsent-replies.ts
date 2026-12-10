@@ -11,7 +11,7 @@
 
 import type { Delivery } from "../host/deliveries.ts";
 import type { DeliveryRecovery, ReplyMark, UnsentReply } from "../host/delivery-recovery.ts";
-import { soleAdmin } from "../host/principals.ts";
+import { type Role, soleAdmin } from "../host/principals.ts";
 import type { Task } from "../host/tasks.ts";
 import { mayActOn, replyOwner, type ReplyOwnerWorld, type ReplyStanding, standingOn } from "./reply-owner.ts";
 import { type Locale, resolveLocale } from "../i18n/locale.ts";
@@ -98,7 +98,7 @@ export function owedReplyBlockers(owed: readonly Pick<Delivery, "id" | "agentId"
 /** What the reply views read of the host. */
 export interface ReplyViewsDeps {
   recovery: Pick<DeliveryRecovery, "unsent" | "marks" | "asked">;
-  principals: { list(): People; byId(id: string): { id: string; name?: string; role: string } | undefined; personOf(identity: string): { id: string; name?: string } | undefined };
+  principals: { list(): People; personOf(identity: string): { id: string; name?: string; role: string } | undefined };
   registry: { has(agentId: string): boolean };
   tasks(): { get(id: string): Task | undefined } | undefined;
 }
@@ -111,39 +111,43 @@ export interface BubbleMark { id: string; where: string; state: ReplyMark["state
  * list under "Needs you", to the routes that read and settle it, and to the mark on its bubble.
  */
 export function replyViewsOf(deps: ReplyViewsDeps) {
-  const world: ReplyOwnerWorld = { task: id => deps.tasks()?.get(id), isAgent: id => deps.registry.has(id), personOf: id => deps.principals.byId(id) ?? deps.principals.personOf(id) };
+  const world: ReplyOwnerWorld = { task: id => deps.tasks()?.get(id), isAgent: id => deps.registry.has(id), personOf: id => deps.principals.personOf(id) };
   /** Nobody signed in is the installation's own credential: its sole Admin, as elsewhere on the page. */
-  const viewerOf = (principalId: string | undefined) => {
-    const id = principalId === undefined || principalId === "" ? soleAdmin(deps.principals.list()) : principalId;
-    return { id, admin: principalId === undefined || principalId === "" || (id !== undefined && deps.principals.byId(id)?.role === "admin") };
+  const viewerOf = (principalId: string | undefined, adminAllowed: boolean) => {
+    if (!principalId) return { id: soleAdmin(deps.principals.list()), admin: adminAllowed };
+    const person = deps.principals.personOf(principalId);
+    return { id: person?.id, admin: adminAllowed && person?.role === "admin" };
   };
-  const standingOf = (reply: { taskId?: string | undefined; identity?: string | undefined }, principalId: string | undefined) => standingOn(reply, viewerOf(principalId), world);
+  const standingOf = (reply: { taskId?: string | undefined; identity?: string | undefined }, principalId: string | undefined, role?: Role): ReplyStanding =>
+    role === "viewer" ? "none" : standingOn(reply, viewerOf(principalId, role === undefined || role === "admin"), world);
   return {
     ownerOf: (reply: { taskId?: string | undefined; identity?: string | undefined }) => replyOwner(reply, world),
     /** What "Needs you" lists for this person. */
-    listFor(principalId: string | undefined) {
+    listFor(principalId: string | undefined, role?: Role) {
       return deps.recovery.unsent().flatMap(reply => {
-        const standing = standingOf(reply, principalId), ownerId = replyOwner(reply, world)?.id;
+        const standing = standingOf(reply, principalId, role), ownerId = replyOwner(reply, world)?.id;
         return standing === "none" ? [] : [{ ...reply, standing, ...(ownerId !== undefined ? { ownerId } : {}) }];
       });
     },
     /** Where this person stands on one owed reply, for the routes. */
-    standing(replyId: string, principalId: string | undefined): ReplyStanding {
+    standing(replyId: string, principalId: string | undefined, role: Role): ReplyStanding {
       const asked = deps.recovery.asked(replyId);
-      return asked === undefined ? "none" : standingOf(asked, principalId);
+      return asked === undefined ? "none" : standingOf(asked, principalId, role);
     },
     /**
      * Marks a conversation's entries: the last thing the agent said in the turn a message opened carries what became of its
      * reply. Found by the message the reply answers and the turn it ran in, never by where it stands or what it says.
      */
-    marked<E extends { kind?: string; role?: string; turnId?: string; causedBy?: readonly string[] }>(entries: readonly E[], agentId: string, conversation: string, principalId: string | undefined): (E & { undelivered?: BubbleMark })[] {
+    marked<E extends { kind?: string; role?: string; turnId?: string; causedBy?: readonly string[] }>(
+      entries: readonly E[], agentId: string, conversation: string, principalId: string | undefined, role: Role,
+    ): (E & { undelivered?: BubbleMark })[] {
       const marks = deps.recovery.marks(agentId, conversation).filter(mark => mark.messageId !== undefined);
       if (marks.length === 0) return [...entries];
       const at = new Map<number, BubbleMark>();
       for (const mark of marks) {
         const turns = new Set(entries.filter(entry => entry.role === "user" && entry.turnId !== undefined && entry.causedBy?.includes(mark.messageId!)).map(entry => entry.turnId));
         const last = entries.findLastIndex(entry => entry.kind === "text" && entry.role === "assistant" && entry.turnId !== undefined && turns.has(entry.turnId));
-        if (last >= 0) at.set(last, { id: mark.id, where: mark.chatKey, state: mark.state, at: mark.at, error: mark.reason, may: mayActOn(standingOf(mark, principalId)) });
+        if (last >= 0) at.set(last, { id: mark.id, where: mark.chatKey, state: mark.state, at: mark.at, error: mark.reason, may: mayActOn(standingOf(mark, principalId, role)) });
       }
       return entries.map((entry, index) => (at.has(index) ? { ...entry, undelivered: at.get(index)! } : entry));
     },

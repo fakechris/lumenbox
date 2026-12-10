@@ -10,6 +10,7 @@ import type { AdminAct } from "../host/admin-ledger.ts";
 import { Deliveries, type Delivery } from "../host/deliveries.ts";
 import { DeliveryRecovery, type RecoveryView } from "../host/delivery-recovery.ts";
 import { Outbox } from "../host/outbox.ts";
+import type { Role } from "../host/principals.ts";
 import { TaskStore } from "../host/tasks.ts";
 import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
 import { type DecisionWorld, decisionsFor } from "./decisions.ts";
@@ -21,11 +22,11 @@ useTempDirCleanup();
 
 const NOW = new Date("2026-12-10T12:00:00Z");
 const ROSTER = [
-  { id: "dee", name: "Dee", role: "driver", identities: ["feishu:ou_dee", "ding:dee"] },
-  { id: "eve", name: "Eve", role: "driver", identities: ["feishu:ou_eve"] },
-  { id: "chris", name: "Chris", role: "admin", identities: ["telegram:chris"] },
+  { id: "dee", name: "Dee", role: "driver", identities: ["feishu:ou_dee", "web:dee"] },
+  { id: "eve", name: "Eve", role: "driver", identities: ["feishu:ou_eve", "web:eve"] },
+  { id: "chris", name: "Chris", role: "admin", identities: ["telegram:chris", "web:chris"] },
 ];
-const principals = { list: () => ROSTER, byId: (id: string) => ROSTER.find(person => person.id === id), personOf: (identity: string) => ROSTER.find(person => person.identities.includes(identity)) };
+const principals = { list: () => ROSTER, personOf: (id: string) => ROSTER.find(person => person.id === id || person.identities.includes(id)) };
 
 /** One reply owed to a chat whose send was not confirmed. `asker`: the chat identity that asked; the task it opened waits on whoever that is. */
 function world(asker = "feishu:ou_dee") {
@@ -45,25 +46,25 @@ function world(asker = "feishu:ou_dee") {
   const views = replyViewsOf({ recovery, principals, registry: { has: id => id === "agent" }, tasks: () => tasks });
   const acts: AdminAct[] = [];
   /** The recovery routes, as one signed-in person calls them. */
-  const route = async (who: string, method: "GET" | "POST", action?: "send" | "discard", list = false) => {
+  const route = async (who: string, method: "GET" | "POST", action?: "send" | "discard", list = false, role: Role = principals.personOf(who)?.role === "admin" ? "admin" : "driver") => {
     const token = recovery.preview("owed")?.token ?? "";
     const answer = await deliveryRecoveryRoute(`${method} /api/deliveries/recovery`, new URL(`http://localhost/api/deliveries/recovery${list ? "" : "?id=owed"}`), {
-      recovery, refused: () => false, readJson: async () => ({ id: "owed", token, action }), mayRead: () => true, standing: id => views.standing(id, who), by: `user:${who}`, record: act => { acts.push(act); },
+      recovery, refused: () => false, readJson: async () => ({ id: "owed", token, action }), mayRead: () => true, standing: id => views.standing(id, who, role), by: `user:${who}`, record: act => { acts.push(act); },
     });
     return answer as { status: number; body: { reply?: RecoveryView & { standing: string }; replies?: (RecoveryView & { standing: string })[]; code?: string } };
   };
   const records: DecisionWorld = {
     tasks: () => [], questions: () => [], approvals: () => [], drafts: () => [], paused: () => [], exceptions: () => [], routinesHeld: async () => [],
     undeliverable: () => [], unanswered: () => [], nameOf: id => (id === "agent" ? "Ada" : id), personIds: () => new Set(ROSTER.map(person => person.id)), agentIds: () => new Set(["agent"]), chatKeyOf: () => undefined,
-    active: () => false, checkPending: () => false, workOf: () => "/home/box/work", defaultBoxId: () => "box", unsentReplies: id => views.listFor(id),
+    active: () => false, checkPending: () => false, workOf: () => "/home/box/work", defaultBoxId: () => "box", unsentReplies: views.listFor,
   };
-  const needsYou = async (who: string) => (await decisionsFor(records, { principalId: who, identities: [], sees: { box: () => true, agent: () => true, task: () => true }, all: false }, NOW)).mine;
+  const needsYou = async (who: string, replyRole?: Role) => (await decisionsFor(records, { principalId: who, identities: [], sees: { box: () => true, agent: () => true, task: () => true }, all: false, replyRole }, NOW)).mine;
   return { recovery, deliveries, views, acts, sent, marks, route, needsYou, task };
 }
 
 test("the rule: a reply is the person's its work waits on, else the roster person who asked; an Admin gets no reach into it by role", () => {
   const w = world();
-  const rosterWorld = { task: () => w.task, isAgent: (id: string) => id === "agent", personOf: (id: string) => principals.byId(id) ?? principals.personOf(id) };
+  const rosterWorld = { task: () => w.task, isAgent: (id: string) => id === "agent", personOf: principals.personOf };
   assert.equal(replyOwner({ taskId: w.task.id, identity: "feishu:ou_eve" }, rosterWorld)?.id, "dee", "the work's person, before the chat identity");
   assert.equal(replyOwner({ identity: "feishu:ou_eve" }, { ...rosterWorld, task: () => undefined })?.id, "eve", "with no work on record, whoever holds the identity that asked");
   assert.equal(replyOwner({ identity: "feishu:ou_stranger" }, { ...rosterWorld, task: () => undefined }), undefined, "an identity nobody on the roster holds is nobody's");
@@ -77,19 +78,19 @@ test("the member it answers, who is no Admin, has it under Needs you, reads it, 
   const w = world();
   const [item] = await w.needsYou("dee");
   assert.deepEqual([item?.ref, item?.for, item?.reply?.standing, item?.ignored?.code], ["reply:owed", "dee", "owner", "reply-waits"]);
-  const read = await w.route("dee", "GET");
+  const read = await w.route("web:dee", "GET");
   assert.deepEqual([read.status, read.body.reply?.content, read.body.reply?.standing], [200, "The answer, in full", "owner"]);
-  assert.equal((await w.route("dee", "POST", "send")).status, 200);
+  assert.equal((await w.route("web:dee", "POST", "send")).status, 200);
   assert.deepEqual(w.sent, ["The answer, in full"]);
   assert.deepEqual(w.acts, [], "nothing is written to the Admins' ledger for somebody settling their own reply");
   assert.equal(w.recovery.preview("owed")?.phase, "sent");
   assert.deepEqual(await w.needsYou("dee"), []);
-  assert.deepEqual(w.views.marked([{ kind: "text", role: "user", turnId: "t1", causedBy: ["m-1"] }, { kind: "text", role: "assistant", turnId: "t1" }], "agent", "main", "dee")[1]?.undelivered?.state, "sent", "and its bubble says it was sent again");
+  assert.deepEqual(w.views.marked([{ kind: "text", role: "user", turnId: "t1", causedBy: ["m-1"] }, { kind: "text", role: "assistant", turnId: "t1" }], "agent", "main", "dee", "driver")[1]?.undelivered?.state, "sent", "and its bubble says it was sent again");
 });
 
 test("the member it answers may discard it instead", async () => {
   const w = world();
-  assert.equal((await w.route("dee", "POST", "discard")).status, 200);
+  assert.equal((await w.route("web:dee", "POST", "discard")).status, 200);
   assert.deepEqual([w.sent, w.acts, w.deliveries.pending()], [[], [], []]);
   assert.deepEqual(await w.needsYou("dee"), []);
 });
@@ -98,7 +99,9 @@ test("another member sees nothing of it: not the item, not the reply, not the ac
   const w = world();
   assert.deepEqual(await w.needsYou("eve"), []);
   assert.deepEqual((await w.route("eve", "GET", undefined, true)).body.replies, []);
-  assert.deepEqual([(await w.route("eve", "GET")).status, (await w.route("eve", "POST", "send")).status, (await w.route("eve", "POST", "discard")).status], [404, 404, 404]);
+  for (const who of ["eve", "web:eve", "web:unknown"]) {
+    assert.deepEqual([(await w.route(who, "GET")).status, (await w.route(who, "POST", "send")).status, (await w.route(who, "POST", "discard")).status], [404, 404, 404]);
+  }
   assert.deepEqual(w.sent, []);
 });
 
@@ -108,11 +111,12 @@ test("an Admin who is not that person sees that the channel failed, and is refus
   assert.deepEqual([item?.ref, item?.title, item?.for, item?.reply?.standing, item?.ignored?.code], ["reply:owed", "Not delivered: Ada's reply to feishu:oc_room", undefined, "operational", "reply-channel"]);
   assert.match(item!.detail, /The send was not confirmed: the door answered 502$/, "which reply, when, and the channel's error");
   assert.equal(JSON.stringify(item).includes("The answer, in full"), false);
-  const read = await w.route("chris", "GET");
+  assert.deepEqual(await w.needsYou("web:chris", "driver"), [], "a gateway member session cannot see the Admin recovery summary");
+  const read = await w.route("web:chris", "GET");
   assert.deepEqual([read.status, read.body.reply?.content, read.body.reply?.token, read.body.reply?.canSend, read.body.reply?.canDiscard, read.body.reply?.standing], [200, "", "", false, false, "operational"]);
   assert.deepEqual((await w.route("chris", "GET", undefined, true)).body.replies?.map(row => [row.id, row.content, row.token]), [["owed", "", ""]]);
   for (const action of ["send", "discard"] as const) {
-    const refused = await w.route("chris", "POST", action);
+    const refused = await w.route("web:chris", "POST", action);
     assert.deepEqual([refused.status, refused.body.code], [403, "delivery-not-yours"]);
   }
   assert.deepEqual([w.sent, w.acts, w.deliveries.pending().length], [[], [], 1], "nothing was sent, discarded or recorded as done");
@@ -126,13 +130,14 @@ test("a reply that answers nobody the roster can name falls to an Admin, who act
   assert.match(item!.detail, /It answers nobody the roster can name, so it is an Admin's to settle\.$/);
   assert.deepEqual(await w.needsYou("dee"), [], "and it is no other member's");
   assert.equal((await w.route("dee", "GET")).status, 404);
+  assert.equal((await w.route("web:chris", "POST", "discard", false, "driver")).status, 404, "a linked sign-in with a lower gateway role cannot act as Admin");
   assert.equal((await w.route("chris", "GET")).body.reply?.content, "The answer, in full");
   assert.equal((await w.route("chris", "POST", "send")).status, 200);
   assert.deepEqual(w.acts.map(act => [act.act, act.subject]), [["delivery.send", "agent"]], "an Admin deciding what a stranger is told is an administration act, written first");
   assert.deepEqual(w.sent, ["The answer, in full"]);
 });
 
-test("the bubble's mark is found by the message the reply answers and the turn it ran in, and only the owner may settle it there", () => {
+test("the bubble's mark follows the reply, and only an owner who can drive may settle it there", async () => {
   const w = world();
   const thread = [
     { kind: "text", role: "user", turnId: "t0", causedBy: ["m-0"], text: "an earlier question" },
@@ -144,17 +149,21 @@ test("the bubble's mark is found by the message the reply answers and the turn i
     { kind: "text", role: "user", turnId: "t2", causedBy: ["m-2"], text: "a later question" },
     { kind: "text", role: "assistant", turnId: "t2", text: "The answer, in full" },
   ];
-  const marked = w.views.marked(thread, "agent", "main", "dee");
+  const marked = w.views.marked(thread, "agent", "main", "web:dee", "driver");
   assert.deepEqual(marked.map(entry => entry.undelivered?.id), [undefined, undefined, undefined, undefined, undefined, "owed", undefined, undefined], "the last thing said in that turn — not the same words said in another");
   assert.deepEqual(marked[5]!.undelivered, { id: "owed", where: "feishu:oc_room", state: "unknown", at: NOW.toISOString(), error: "The send was not confirmed: the door answered 502", may: true });
-  assert.deepEqual(["eve", "chris"].map(who => w.views.marked(thread, "agent", "main", who)[5]!.undelivered?.may), [false, false], "another reader of the thread, an Admin included, sees the mark and nothing to press");
-  assert.deepEqual(w.views.marked(thread, "agent", "another-topic", "dee").map(entry => entry.undelivered), thread.map(() => undefined));
+  assert.equal(w.views.marked(thread, "agent", "main", "web:eve", "driver")[5]!.undelivered?.may, false);
+  assert.equal(w.views.marked(thread, "agent", "main", "web:chris", "admin")[5]!.undelivered?.may, false);
+  assert.deepEqual(w.views.marked(thread, "agent", "main", "web:dee", "viewer")[5]!.undelivered,
+    { ...marked[5]!.undelivered, may: false }, "a read-only owner still sees the mark but cannot settle it");
+  assert.deepEqual(await w.needsYou("web:dee", "viewer"), [], "a read-only owner is not asked to settle it in Needs you either");
+  assert.deepEqual(w.views.marked(thread, "agent", "another-topic", "dee", "driver").map(entry => entry.undelivered), thread.map(() => undefined));
 });
 
 test("with nobody signed in, the installation's own credential is its sole Admin: the owner when it is theirs", () => {
   const w = world("telegram:chris");
-  assert.equal(w.views.standing("owed", undefined), "owner");
-  assert.equal(world().views.standing("owed", undefined), "operational");
+  assert.equal(w.views.standing("owed", undefined, "admin"), "owner");
+  assert.equal(world().views.standing("owed", undefined, "admin"), "operational");
 });
 
 test("what a reply's bubble says is announced when it changes, once each: not confirmed, then sent again or given up", async () => {

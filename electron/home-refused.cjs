@@ -5,7 +5,7 @@
  * be read as a format, or could not be upgraded. That is not a crash: starting it again changes
  * nothing, so the shell does not retry — it shows the server's own sentence (which format was
  * found, which version to install) and quits. Mirrors HOME_REFUSED_EXIT in src/home-format.ts;
- * home-format.test.ts holds the two numbers together.
+ * home-format-unwritable-and-desktop.test.ts holds the two numbers together.
  */
 const HOME_REFUSED_EXIT = 78;
 
