@@ -19,19 +19,47 @@ export const NEXT_SET_CHAT_CHANNELS_CSS = `
 
 export const NEXT_SET_CHAT_CHANNELS_JS = `
 var doorsTab = "apps";
-var chatChanUi = { summary: null, loading: false, wizardType: "", saving: false };
+var chatChanUi = { summary: null, loading: false, wizardType: "", saving: false, timer: 0 };
+// How often an open channels tab asks again, so a chip follows its door's connection (INV-2856).
+var CHAT_CHANNELS_REFRESH_MS = 10000;
 
-function loadChatChannelsSummary() {
+function chatChannelsShown() {
+  return next.view === "settings" && settings.pane === "doors" && doorsTab === "chat";
+}
+
+// quiet is the timed refresh: it redraws only when something changed, and never under an open
+// wizard, because a redraw rebuilds the inputs a person may be typing in. A refresh that fails
+// keeps what was last read.
+function loadChatChannelsSummary(quiet) {
   if (chatChanUi.loading) return;
   chatChanUi.loading = true;
+  var before = JSON.stringify(chatChanUi.summary);
   getJson("/api/chat-channels/summary").then(function (got) {
     chatChanUi.summary = got;
   }, function () {
-    chatChanUi.summary = { channels: [], isOrganisation: isOrganisation() };
+    if (chatChanUi.summary === null) chatChanUi.summary = { channels: [], isOrganisation: isOrganisation() };
   }).then(function () {
     chatChanUi.loading = false;
-    if (next.view === "settings" && settings.pane === "doors") render();
+    var redraw = quiet ? !chatChanUi.wizardType && JSON.stringify(chatChanUi.summary) !== before : true;
+    if (redraw && next.view === "settings" && settings.pane === "doors") render();
+    else watchChatChannels();
   });
+}
+
+// One pending refresh while the channels tab is shown; drawing the tab starts it again.
+function watchChatChannels() {
+  if (chatChanUi.timer || !chatChannelsShown()) return;
+  chatChanUi.timer = setTimeout(function () {
+    chatChanUi.timer = 0;
+    if (chatChannelsShown()) loadChatChannelsSummary(true);
+  }, CHAT_CHANNELS_REFRESH_MS);
+}
+
+// The door's connection as the door reports it: connected, reconnecting or stopped. A summary
+// without one is read as before, connected when the door was started.
+function chatChannelConnection(ch) {
+  if (!ch) return "stopped";
+  return ch.connection || (ch.running ? "connected" : "stopped");
 }
 
 function renderDoorsTabBar(view) {
@@ -142,6 +170,7 @@ function renderChatChannelsWorkspace(view) {
   if (chatChanUi.summary === null && !chatChanUi.loading) {
     loadChatChannelsSummary();
   }
+  watchChatChannels();
   var summary = chatChanUi.summary || { channels: [], isOrganisation: isOrganisation() };
   var channels = summary.channels || [];
   var org = isOrganisation();
@@ -159,7 +188,8 @@ function renderChatChannelsWorkspace(view) {
         var card = el("div", "chat-card");
         var head = el("div", "chat-card-head");
         head.appendChild(el("span", "chat-card-name", ch.name || t("ui.next.chatChannels.brand." + ch.type)));
-        head.appendChild(el("span", "chip", t(ch.running ? "ui.next.chatChannels.orgReady" : "ui.next.doors.off")));
+        var orgState = chatChannelConnection(ch);
+        head.appendChild(el("span", "chip", t(orgState === "connected" ? "ui.next.chatChannels.orgReady" : orgState === "reconnecting" ? "ui.next.chatChannels.reconnecting" : "ui.next.doors.off")));
         card.appendChild(head);
         card.appendChild(el("p", "why", t("ui.next.chatChannels.orgDirectHint")));
         orgGrid.appendChild(card);
@@ -181,11 +211,14 @@ function renderChatChannelsWorkspace(view) {
     card.dataset.chatBrand = brand;
     var head = el("div", "chat-card-head");
     head.appendChild(el("span", "chat-card-name", t("ui.next.chatChannels.brand." + brand)));
-    var statusKey = existing && existing.running
+    var state = chatChannelConnection(existing);
+    var statusKey = state === "connected"
       ? "ui.next.apps.status.connected"
-      : existing && existing.credentialsSet
-        ? "ui.next.chatChannels.configuredStopped"
-        : "ui.next.chatChannels.noPublicUrl";
+      : state === "reconnecting"
+        ? "ui.next.chatChannels.reconnecting"
+        : existing && existing.credentialsSet
+          ? "ui.next.chatChannels.configuredStopped"
+          : "ui.next.chatChannels.noPublicUrl";
     head.appendChild(el("span", "chip", t(statusKey)));
     card.appendChild(head);
     card.appendChild(el("p", "why", t("ui.next.chatChannels.brandDesc." + brand)));
