@@ -10,6 +10,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import {
   CARD_CALLBACK_TOPIC,
   CHUNK_CHARS,
@@ -499,6 +500,56 @@ test("a card press resolves the pending approval and answers in its room", async
     async () => ""
   );
   assert.equal(decisions.length, 1);
+});
+
+test("a press is named by the same function as a message, staff or not (INV-2929)", async () => {
+  const state = harness();
+  (state.adapter as unknown as { cardTemplateId: unknown }).cardTemplateId = "tpl.schema";
+  const decisions: { approvalId: string; identity: string }[] = [];
+  (state.adapter as unknown as { approvalHandler: unknown }).approvalHandler = async (
+    press: { approvalId: string; identity: string }
+  ) => {
+    decisions.push({ approvalId: press.approvalId, identity: press.identity });
+    return undefined;
+  };
+  const map = (state.adapter as unknown as { cardApprovals: Map<string, { approvalId: string }> })
+    .cardApprovals;
+  const press = async (fields: Record<string, string>, card: string, approvalId: string) => {
+    map.set(card, { approvalId });
+    await state.adapter.receive(
+      JSON.stringify({
+        type: "CALLBACK",
+        headers: { topic: CARD_CALLBACK_TOPIC, messageId: `tr-${card}` },
+        data: JSON.stringify({ ...fields, outTrackId: card, content: '{"action":"once"}', spaceType: "IM_GROUP", spaceId: "cid7" }),
+      }),
+      { respond: (_h, data) => state.acks.push(JSON.parse(data)) },
+      async () => ""
+    );
+  };
+
+  // A staff member: the press names them exactly as their message does.
+  await deliver(state, TEXT_FRAME(GROUP_TEXT));
+  await press({ userId: "staff9" }, "lumenbox-1-s", "appr-s");
+  assert.deepEqual(decisions, [{ approvalId: "appr-s", identity: state.turns[0]!.identity }]);
+  assert.equal(state.turns[0]!.identity, "dingtalk:staff9");
+
+  // An outside contact: their message carries only a sender id; a card frame names the presser
+  // by staff id alone, so their press carries no user id. It is attributed to nobody — never to
+  // the room, never to a guessed person — and their text answer remains the way to decide.
+  const { senderStaffId: _staff, ...outsider } = GROUP_TEXT;
+  await deliver(state, TEXT_FRAME({ ...outsider, msgId: "msg-o", senderId: "$:LWCP_v1:$aaa", text: { content: "outside" } }));
+  assert.equal(state.turns[1]!.identity, "dingtalk:sid:$:LWCP_v1:$aaa");
+  await press({ senderId: "$:LWCP_v1:$aaa" }, "lumenbox-1-o", "appr-o");
+  assert.equal(decisions.length, 1, "a press naming no user is not a decision by anyone");
+});
+
+test("dingtalk.ts spells no identity by hand: dingtalk-sender.ts is the only producer (INV-2929)", () => {
+  // A third hand-built `${this.name}:${…}` identity is how a press and a message came to name
+  // one outside contact two ways. Chat keys name rooms and stay here; anything else is a person.
+  const source = readFileSync(new URL("./dingtalk.ts", import.meta.url), "utf8");
+  const built = [...source.matchAll(/`\$\{this\.name\}:\$\{\s*([\w.]+)/g)].map(match => match[1]);
+  const chatKeys = ["payload.conversationId", "conversationId", "press.spaceId"];
+  assert.deepEqual(built.filter(expression => !chatKeys.includes(expression!)), []);
 });
 
 test("one send delivered twice under two msgIds runs once", async () => {
