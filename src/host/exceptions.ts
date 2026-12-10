@@ -33,7 +33,7 @@ import { dirname } from "node:path";
 import { classifyFailure } from "./failure-taxonomy.ts";
 import { appendLine, type LedgerKind } from "./jsonl.ts";
 import { endWords, type NamedEnd } from "./routine-end.ts";
-import { type NamedStall, stallClosed, type StallFacts, stallWords } from "./routine-stall.ts";
+import { type NamedStall, stallClosed, stallMissed, type StallFacts, stallWords } from "./routine-stall.ts";
 
 /** A window on what failed lately: resolved entries older than a week are meant to go. */
 export const LEDGER_KIND: LedgerKind = "feed";
@@ -160,8 +160,9 @@ export class ExceptionLedger {
     return open.map(entry => this.get(entry.id)!);
   }
 
-  dismiss(id: string, by: string): ExceptionEntry | undefined {
-    return this.act(id, key => ({ e: "resolved", key, at: this.now().toISOString(), how: "dismissed", by }));
+  /** `reason`: what the entry says from now on, when what it said is no longer true. */
+  dismiss(id: string, by: string, reason?: string): ExceptionEntry | undefined {
+    return this.act(id, key => ({ e: "resolved", key, at: this.now().toISOString(), how: "dismissed", by, ...(reason !== undefined ? { reason: cut(reason, 400) } : {}) }));
   }
 
   hand(id: string, by: string): ExceptionEntry | undefined {
@@ -326,18 +327,20 @@ export function noteRoutineEnd(ledger: ExceptionLedger, slug: string, agent: str
 /**
  * A routine's stall as the scheduler has it now (schedule.ts `stalled`, INV-2646): one entry that carries the count, the
  * cause and the way out as they stand. `over`: a run started — the entry closes saying how long it had not run — or the
- * routine was switched off or removed, and the entry is dismissed: nothing is due any more.
+ * routine was switched off or removed, and the entry is dismissed: nothing is due any more. Or it was a one-time
+ * routine's and its day of grace is over (`missed`, INV-2854): dismissed too, in words that no longer say it will run.
  * A failed run's own entry is another one, and is left as it is.
  */
-export function noteRoutineStall(ledger: ExceptionLedger, stall: NamedStall, nameOf: (agentId: string) => string, over?: "started" | "off"): void {
+export function noteRoutineStall(ledger: ExceptionLedger, stall: NamedStall, nameOf: (agentId: string) => string, over?: "started" | "off" | "missed"): void {
   try {
     const who = stall.agent !== undefined ? nameOf(stall.agent) : "its agent", words = stallWords(stall, who);
     if (over === "started") {
       ledger.succeeded({ kind: "routine", subject: stall.slug, skipped: true, note: stallClosed(stall, who, new Date().toISOString()) });
       return;
     }
-    if (over === "off") {
-      for (const entry of ledger.list()) if (entry.kind === "routine" && entry.subject === stall.slug && entry.skip !== undefined && entry.resolvedAt === undefined) ledger.dismiss(entry.id, "host");
+    if (over !== undefined) {
+      const said = over === "missed" ? stallMissed(stall) : undefined;
+      for (const entry of ledger.list()) if (entry.kind === "routine" && entry.subject === stall.slug && entry.skip !== undefined && entry.resolvedAt === undefined) ledger.dismiss(entry.id, "host", said);
       return;
     }
     const { name, code, count, since, reason, card, by, held } = stall;

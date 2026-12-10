@@ -49,7 +49,7 @@ import { listenerPrompt, triggerPrompt } from "./routine-prompt.ts";
 import { routineConversation, runRecord } from "./routine-session.ts";
 export { listenerPrompt, triggerPrompt } from "./routine-prompt.ts";
 import { ranInMain } from "./routine-desktop.ts";
-import { type Ended, endWords, type NamedEnd, type RoutineEnd, RoutineEnds } from "./routine-end.ts";
+import { type Ended, endWords, MISSED, type NamedEnd, type RoutineEnd, RoutineEnds } from "./routine-end.ts";
 import { type CheckStatus, RoutineChecks, type RunCheck } from "./routine-check.ts";
 import type { Hooked, Listening, RoutineEvent, RoutineMode, Scheduled } from "./routine-kinds.ts";
 import { SUPERSEDED, type Urgency } from "./event-urgency.ts";
@@ -123,7 +123,7 @@ export interface SchedulerDeps {
   /** Every run's end (INV-1741): the exception list counts a failed one and resolves on a success. */
   finished?: (skill: { slug: string; name: string }, agent: string, result: RunResult | undefined, reason: string | undefined) => void;
   /** A due window did not run and the routine's stall stands at this (INV-2646): the exception list's one entry. `over`: a run started and ended it, or the routine was switched off or removed. */
-  stalled?: (stall: NamedStall, over?: "started" | "off") => void;
+  stalled?: (stall: NamedStall, over?: "started" | "off" | "missed") => void;
   /** A routine reached the end its file declares (routine-end.ts, INV-2654): once, when the host first sees it. */
   ended?: (ended: NamedEnd) => void;
   /** How a task closed — done, dropped — for a routine that is `for:` it; undefined while it is live or unknown. */
@@ -195,10 +195,10 @@ export class Scheduler {
   onLifecycle: RoutineLifecycleListener | undefined;
   /** The windows each routine has not run since it last started, folded from the ledger (routine-stall.ts, INV-2646). */
   readonly stalls = new RoutineStalls();
-  /** Each routine's timed runs and whether its end was said, folded from the ledger like the stalls (routine-end.ts, INV-2654). */
-  readonly ends = new RoutineEnds();
   /** Whether each one-time routine has had its run, folded from the ledger like the stalls (routine-once.ts, INV-2832). */
   private readonly oneTime = new RoutineOnce();
+  /** Each routine's timed runs and whether its end was said, folded from the ledger like the stalls (routine-end.ts, INV-2654). */
+  readonly ends = new RoutineEnds(this.oneTime);
   /** Each routine's own check — what it owes, its failures, whether it was tried — folded from the ledger like the stalls (routine-check.ts, INV-2653). */
   readonly checks = new RoutineChecks(() => ({ run: this.deps.check, due: this.deps.due, runner: skill => this.runnerDecision(skill), pauseAfter: this.holds.pauseAfter, log: this.log,
     key: skill => this.key(skill), record: (key, event, extra) => this.record(key, event, extra), skip: (skill, reason, agent) => this.skip(skill, reason, agent), hold: (skill, reason) => void this.hold(skill, reason) }));
@@ -310,7 +310,7 @@ export class Scheduler {
    * at each; nobody writing has its own message (routine-idle.ts). `over`: a run started and this is what it ended, or
    * the routine was switched off or removed, which leaves nothing due and so nothing for anybody to do.
    */
-  private stalled(skill: { slug: string; name: string; deliver?: string; boxId?: string; urgency?: Urgency }, agent: string | undefined, over?: "started" | "off", ended?: RoutineStall): void {
+  private stalled(skill: { slug: string; name: string; deliver?: string; boxId?: string; urgency?: Urgency }, agent: string | undefined, over?: "started" | "off" | "missed", ended?: RoutineStall): void {
     const key = this.key(skill), stall = ended ?? this.stalls.of(key);
     if (stall === undefined || !stallListed(stall) || (over === "off" && this.shelved.has(key))) return;
     if (over === "off") this.shelved.add(key); else this.shelved.delete(key);
@@ -341,7 +341,7 @@ export class Scheduler {
     if (ended === undefined || !ended.first) return ended !== undefined;
     const { first: _first, ...end } = ended, agent = this.runnerDecision(skill).agent;
     const named: NamedEnd = { ...end, slug: skill.slug, name: skill.name, ...(agent !== undefined ? { agent } : {}), ...(skill.deliver !== undefined ? { deliver: skill.deliver } : {}), ...(skill.boxId !== undefined ? { boxId: skill.boxId } : {}) };
-    this.stalled(skill, undefined, "off");
+    this.stalled(skill, undefined, end.code === MISSED ? MISSED : "off");
     this.record(this.key(skill), "ended", { code: end.code, reason: end.reason });
     this.log(endWords(named));
     try { this.deps.ended?.(named); this.endExplain?.(named); this.onLifecycle?.({ kind: "ended", ended: named }); } catch (error) {
@@ -727,7 +727,7 @@ export class Scheduler {
       paused: skill.paused === true || this.holds.holdOf(k(skill)) !== undefined,
       upcoming: skill.paused === true || this.holds.holdOf(k(skill)) !== undefined || this.ended(skill) !== undefined ? [] : upcomingFires(skill.schedule, this.now(), last(skill), skill.timezone).map(at => at.toISOString()),
       kind: skill.schedule.at !== undefined ? ("once" as const) : ("schedule" as const),
-      ...(skill.end !== undefined ? { end: skill.end, runsCounted: this.ends.runsOf(k(skill)), ...(this.ended(skill) !== undefined ? { ended: this.ended(skill)! } : {}) } : {}),
+      ...(skill.end !== undefined ? { end: skill.end, runsCounted: this.ends.runsOf(k(skill)) } : {}), ...(this.ended(skill) !== undefined ? { ended: this.ended(skill)! } : {}),
       boxId: skill.boxId, ...this.checks.status(skill),
       mode: skill.mode ?? "auto", modeDefaulted: skill.mode === undefined, observed: this.observedOf(k(skill)), hold: this.holds.holdOf(k(skill)), failures: this.holds.streakOf(k(skill)),
     }));
@@ -912,7 +912,7 @@ export class Scheduler {
     if (this.live.running(key)) return going;
     // An ended routine is closed to a run by hand too, and to a retry, but for the retry of the run that was its last by count: that is that run still.
     const ended = this.ended(skill);
-    if (ended !== undefined && (retry === undefined || ended.code !== "max_runs")) return { ok: false, reason: `${skill.name} has ended: ${ended.reason}. Change the end in its file to run it again.` };
+    if (ended !== undefined && ended.code !== MISSED && (retry === undefined || ended.code !== "max_runs")) return { ok: false, reason: `${skill.name} has ended: ${ended.reason}. Change the end in its file to run it again.` };
     const agent = this.runnerFor(skill);
     if (agent === undefined) return { ok: false, reason: `No agent to run ${skill.name}.` };
     const refused = await this.refusal(skill, agent, retry === undefined);

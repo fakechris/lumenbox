@@ -1274,6 +1274,48 @@ test("a one-time routine that stays blocked for a day is not run late", async ()
   assert.equal((await scheduler.status())[0]?.nextRun, undefined);
 });
 
+test("a one-time routine still blocked when its day of grace is over is missed: its stall is closed as missed, a person is told once across a restart, its status says so, and a new instant is owed its run (INV-2854)", async () => {
+  const path = join(tempDir("agentbox-once-missed-"), "schedules.jsonl"), world = onceWorld("@at 2026-12-08T09:00:00Z", path);
+  const stalls: (string | undefined)[] = [], told: string[] = [];
+  const open = () => {
+    const scheduler = world.open();
+    (scheduler as unknown as { deps: { stalled: (stall: unknown, over?: string) => void } }).deps.stalled = (_stall, over) => { stalls.push(over); };
+    scheduler.onLifecycle = event => { if (event.kind === "ended") told.push(`${event.ended.code} ${event.ended.value}`); };
+    return scheduler;
+  };
+  const scheduler = open();
+  world.blocked = { code: "member_paused", text: "Ada is paused" };
+  await world.pass(scheduler, "2026-12-08T09:03:10Z");
+  assert.ok(scheduler.stalls.of("remind") !== undefined, "its stall is open, and says it runs at its next window");
+  assert.equal((await scheduler.status())[0]?.ended, undefined, "inside its day of grace it is not missed");
+
+  // Still blocked a day after its instant: it is never due again, so the stall's promise is no longer true.
+  world.clock = at("2026-12-09T09:00:30Z");
+  await scheduler.tick();
+  assert.equal(scheduler.stalls.of("remind"), undefined, "the stall is over");
+  assert.equal(stalls.at(-1), "missed", "closed as missed, not left open and not as a run that started");
+  assert.deepEqual(told, ["missed 2026-12-08T09:00:00.000Z"], "a person is told");
+  const [status] = await scheduler.status();
+  assert.deepEqual([status?.ended?.code, status?.nextRun], ["missed", undefined], "and Automations can say why nothing is to come");
+  assert.equal(scheduler.runs("remind")[0]?.outcome, "ended", "the moment is on the run list");
+  assert.match(scheduler.runs("remind")[0]?.reason ?? "", /it was to run once at 2026-12-08 09:00Z and could not run then or in the day after/);
+
+  // Told once: not at the next tick, not after a restart, and not when what stood in the way is gone — nothing runs late.
+  world.blocked = undefined;
+  await world.pass(scheduler, "2026-12-09T09:02:30Z");
+  const restarted = open();
+  await world.pass(restarted, "2026-12-09T09:04:30Z");
+  assert.deepEqual([told.length, world.ran], [1, []]);
+  assert.equal((await restarted.status())[0]?.ended?.code, "missed", "read back from the ledger, it is still missed");
+
+  // A person may still run it by hand; a new instant in its file is a new routine to the clock.
+  assert.deepEqual(await restarted.runNow("remind"), { ok: true });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(world.ran.length, 1);
+  world.skill = { ...world.skill, schedule: scheduleOf("@at 2026-12-10T09:00:00Z") };
+  assert.deepEqual([(await restarted.status())[0]?.ended, (await restarted.status())[0]?.nextRun], [undefined, "2026-12-10T09:00:00.000Z"]);
+});
+
 test("a one-time routine given a new instant under the same name runs at it", async () => {
   const world = onceWorld("@at 2026-12-08T09:00:00Z"), scheduler = world.open();
   await world.pass(scheduler, "2026-12-08T09:02:10Z");
