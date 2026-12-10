@@ -335,6 +335,17 @@ test("a phone away for more than the page's 512 live events, and across a restar
   const page = await eventsUntilReadyOrReset(await fetch(`${box.url()}/api/events`, { headers: { ...box.operator, "last-event-id": pageCursor } }));
   assert.ok(page.includes('"type":"reset"'), "the page's 512-frame ring was wrapped");
 
+  // The notes woke the agents, and their turns are part of what happened while the phone slept: every word written on work that
+  // waits reaches its agent, however long its history (INV-2851). The server restarts once they have ended. A turn cut off by a
+  // restart is taken up again afterwards as work of the host's own, which Dee may read too and which is not this test's.
+  let still = 0;
+  for (let tries = 0, asked = -1; tries < 1200 && still < 8; tries += 1) {
+    const listed = await (await fetch(`${box.url()}/api/state`, { headers: box.operator })).json() as { agents: { running: boolean }[] };
+    still = !listed.agents.some(agent => agent.running) && box.model.requests.length === asked ? still + 1 : 0;
+    asked = box.model.requests.length;
+    await new Promise(resolve => setTimeout(resolve, 25));
+  }
+  assert.ok(still >= 8, "the agents' turns ended before the restart");
   // The server restarts; the phone wakes after it.
   await box.restart();
   const fresh = await box.mint({ principalId: "dee", label: "after", scopes: ["work:read"] }); // the store came back too

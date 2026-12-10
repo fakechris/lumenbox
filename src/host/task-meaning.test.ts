@@ -82,6 +82,17 @@ test("a word said on the card is delivered once, and is not said again when the 
   assert.equal(after.wait!.left, at(3).toISOString(), "the card left where the ask put it when it was sent back");
 });
 
+test("every word a person writes on work that still waits reaches its member, also after the ask has left the history", () => {
+  const { tasks, make } = board(), task = make(), told: string[] = [];
+  watchPersonWord(tasks, isAgent, (_task, text) => { told.push(text); });
+  tasks.update(task.id, { status: "blocked", note: "Halfway through the draft.", waitingOn: "the photographs" }, MIA, undefined, at(1));
+  // One ask, forty words: the line that asked scrolls out of the thirty after the twenty-ninth.
+  for (let n = 0; n < 40; n += 1) tasks.update(task.id, { note: `step ${n}` }, PERSON, undefined, at(2 + n));
+  assert.ok(!tasks.get(task.id)!.history.some(line => line.status === "blocked"), "the ask is no longer in the history");
+  assert.deepEqual(told.map(text => /step (\d+)/.exec(text)?.[1]), Array.from({ length: 40 }, (_, n) => String(n)), "each word once, in order, none lost when the ask scrolled out");
+  assert.equal(receiptOf(tasks.get(task.id)!, isAgent)?.text, "step 39");
+});
+
 test("a turn that failed leaves a block the next turn's end closes, whatever was written in between (02-F9)", () => {
   const { tasks, make } = board(), task = make();
   tasks.update(task.id, { status: "doing" }, "channel", undefined, at(1));
