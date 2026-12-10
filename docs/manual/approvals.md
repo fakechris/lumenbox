@@ -97,8 +97,11 @@ rule ([Rules reference](reference-rules.md)).
 
 ## Limits
 
-- A request waits until somebody answers, for at most 24 hours. An expired request counts as
-  refused, so a late click cannot run it.
+- A request waits until somebody answers, for at most an hour. One nobody answered expires: the
+  record, the agent and the page are told it expired, never that somebody refused it, and a late
+  click cannot run it.
+- A request ends with what it was for. When the work is cancelled, the agent's turn is stopped
+  or the agent is removed, its requests are withdrawn and leave "Needs you" at once.
 - *This session* lasts until the app restarts.
 - An agent's *allowed* never lifts an *ask* or a *deny* your organisation set.
 - Some tools that only talk to you are allowed or off, never *ask me*.

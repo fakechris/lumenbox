@@ -195,7 +195,7 @@ test("an approval waiting when the conversation is given a new stretch still wai
       assert.deepEqual([policy.pending().map(item => item.id), cards, files.has("/home/box/work/sent.txt")], [[waiting.id], 1, false], "the same approval still waits, nothing asked again and nothing run");
 
       // The person answers on the page's path (approval-answer.ts): the grant, and the line that tells the agent.
-      const answered = answerApproval({ policy, parked: () => false, broadcast: () => {}, deliverSystem: (agentId, text, conversation, work) => { bus.deliverSystem(agentId, text, conversation, work); } },
+      const answered = answerApproval({ policy, parked: () => false, deliverSystem: (agentId, text, conversation, work) => { bus.deliverSystem(agentId, text, conversation, work); } },
         { id: waiting.id, allow: true, scope: "once", decider: "user:chris" });
       assert.equal(answered, true, "the Allow lands");
       await bus.idle();

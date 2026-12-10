@@ -13,8 +13,12 @@
  *   - **edit and approve** — the same, with the person's words; the record keeps that they changed.
  *   - **reject** — nothing goes; the reason reaches the agent's next turn.
  *
+ * A draft nobody answered is neither (INV-2849, INV-2928): its consent record **expired**, or was **withdrawn**
+ * with the work it belonged to. Nothing goes, and the record and the agent are told exactly that — an hour of
+ * nobody looking used to be written "rejected by a person in the chat", and the agent told its words were refused.
+ *
  * The decision itself is the policy gate's (policy.ts `requestConfirmation`): one consent record
- * per draft, so the card, the chat push, the Feishu buttons, the 24-hour expiry and the audit are
+ * per draft, so the card, the chat push, the Feishu buttons, the expiry and the audit are
  * the ones every other approval has. This file keeps what the gate does not — the draft, who
  * decided, and what happened to it. Not to be confused with outbox.ts, the receipts of what the
  * host has sent: an approved message is handed to that, under the purpose `draft`, and the
@@ -27,6 +31,7 @@ import type {WorkStamp} from "../agents/work-attention.ts";
 import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname } from "node:path";
+import { type ApprovalEnding, unreachable } from "./approval-ending.ts";
 import { appendLine, type LedgerKind } from "./jsonl.ts";
 
 export const LEDGER_KIND: LedgerKind = "record";
@@ -64,7 +69,8 @@ export interface Draft {
   /** The consent record the person answers (policy.ts). */
   approvalId: string;
   createdAt: string;
-  status: "waiting" | "approved" | "rejected";
+  /** `expired`: nobody answered in the time it could wait. `withdrawn`: what it was for ended first. Neither is a person's answer. */
+  status: "waiting" | "approved" | "rejected" | "expired" | "withdrawn";
   decidedAt?: string;
   decidedBy?: string;
   reason?: string;
@@ -75,7 +81,7 @@ export interface Draft {
 
 type Line =
   | { event: "drafted"; draft: Omit<Draft, "status"> }
-  | { event: "decided"; id: string; decision: "approved" | "rejected"; by: string; at: string; reason?: string; body?: string }
+  | { event: "decided"; id: string; decision: "approved" | "rejected" | "expired" | "withdrawn"; by: string; at: string; reason?: string; body?: string }
   | { event: "delivered"; id: string; delivery: Delivery };
 
 /** What the host does with an answered draft: carry it, tell the agent, note it on the task. */
@@ -152,15 +158,17 @@ export class OutboxDrafts {
   }
 
   /**
-   * The consent record was answered — from the Outbox, a chat card, a word in the chat, or by
-   * expiring. A draft answered anywhere but the Outbox gets its decision written here; then it is
-   * finished: delivered and reported, or the refusal and its reason reported.
+   * The consent record ended (the gate's settlement, approval-ending.ts) — answered from the Outbox, a chat card
+   * or a word in the chat, expired, or withdrawn. A draft that was not answered in the Outbox gets what happened
+   * written here, as what it was; then it is finished: delivered and reported, the refusal and its reason
+   * reported, or the agent told that nobody answered. A withdrawn draft's agent is told nothing: what it was
+   * for has ended.
    */
-  async settled(approvalId: string, how: "allowed" | "refused"): Promise<Draft | undefined> {
+  async settled(approvalId: string, ending: ApprovalEnding): Promise<Draft | undefined> {
     let draft = this.byApproval(approvalId);
     if (draft === undefined || draft.delivery !== undefined) return draft;
     if (draft.status === "waiting") {
-      this.append({ event: "decided", id: draft.id, decision: how === "allowed" ? "approved" : "rejected", by: "a person in the chat", at: this.now().toISOString(), ...(how === "refused" ? { reason: "refused from the chat or expired; no reason was given" } : {}) });
+      this.append({ event: "decided", id: draft.id, at: this.now().toISOString(), ...decidedBy(ending) });
       draft = this.get(draft.id)!;
     }
     const world = this.world;
@@ -168,6 +176,11 @@ export class OutboxDrafts {
     if (draft.status === "rejected") {
       world.tell(draft.agentId, draft.conversation, rejectedText(draft),draft.work);
       if (draft.taskId !== undefined) world.note?.(draft.taskId, `Outbox ${draft.id}: ${draft.kind} to ${draft.target} refused by ${draft.decidedBy ?? "a person"} — ${draft.reason ?? "no reason given"}`);
+      return draft;
+    }
+    if (draft.status === "expired" || draft.status === "withdrawn") {
+      if (draft.status === "expired") world.tell(draft.agentId, draft.conversation, expiredText(draft), draft.work);
+      if (draft.taskId !== undefined) world.note?.(draft.taskId, `Outbox ${draft.id}: ${draft.kind} to ${draft.target} ${draft.status === "expired" ? "expired — nobody answered in time" : "withdrawn before anyone answered"}; nothing was sent`);
       return draft;
     }
     const chat = world.chatFor(draft);
@@ -230,6 +243,29 @@ export function chatTarget(draft: Pick<Draft, "kind" | "target" | "conversation"
   const target = draft.target.trim();
   if (/^(here|this chat|this conversation|当前会话|这里)$/i.test(target) || target === "") return doors.chatOf(draft.conversation);
   return doors.canSend(target) ? target : undefined;
+}
+
+/** The line a consent record's ending writes on a draft nobody answered in the Outbox. Only a person's answer is signed by a person. */
+function decidedBy(ending: ApprovalEnding): { decision: Exclude<Draft["status"], "waiting">; by: string; reason?: string } {
+  switch (ending.how) {
+    case "allowed":
+      return { decision: "approved", by: "a person in the chat" };
+    case "refused":
+      return { decision: "rejected", by: "a person in the chat", reason: ending.reason ?? "refused from the chat; no reason was given" };
+    case "expired":
+      return { decision: "expired", by: ending.by, reason: ending.reason ?? "nobody answered in time" };
+    case "withdrawn":
+      return { decision: "withdrawn", by: ending.by, reason: ending.reason ?? ending.why };
+    default:
+      return unreachable(ending);
+  }
+}
+
+function expiredText(draft: Draft): string {
+  return (
+    `[Outbox ${draft.id}: nobody answered your ${draft.kind} to ${draft.target} in the time it could wait, so it expired. ` +
+    `Nothing was sent, and nobody refused it. If it still needs to go, draft it again; otherwise say on the task that it was not sent.]`
+  );
 }
 
 function rejectedText(draft: Draft): string {

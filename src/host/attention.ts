@@ -205,7 +205,7 @@ export function fileItems(into: Pick<Attention, "mine" | "unread">, items: reado
  */
 export interface Ignored { code: IgnoredCode; at?: string; who?: string; value?: string }
 export const IGNORED_WORDS = {
-  "refused-at": "It is refused automatically at {at}.",
+  "refused-at": "With no answer it expires at {at}; nothing is done.", // the code keeps its name for clients; an expiry is not a refusal (INV-2849)
   "fallback": "With no answer by {at} it goes with: {value}.",
   "agent-decides": "With no answer by {at}, {who} decides and says which way.",
   "secret-waits": "{who} goes on without it; nothing is saved until you do.",
@@ -311,7 +311,7 @@ export function attentionFor(input: AttentionInput): Attention {
   const drafted = new Set((input.outbox ?? []).map(draft => draft.approvalId));
   const asked = new Map((input.approvals ?? []).map(approval => [approval.id, approval.requestedAt]));
   for (const draft of input.outbox ?? []) {
-    // A draft is its approval's consent, so it is refused with it, a day after it was asked (approval-wait.ts).
+    // A draft is its approval's consent, so it expires with it (approval-wait.ts).
     const refusedAt = plus(asked.get(draft.approvalId) ?? draft.createdAt, APPROVAL_MAX_AGE_MS);
     mine.push({
       kind: "outbox",
@@ -326,7 +326,7 @@ export function attentionFor(input: AttentionInput): Attention {
   }
   for (const approval of input.approvals ?? []) {
     if (drafted.has(approval.id)) continue; // the draft above is this consent, with its words
-    const refusedAt = plus(approval.requestedAt, APPROVAL_MAX_AGE_MS); // the sweep refuses what waited a day (approval-wait.ts)
+    const refusedAt = plus(approval.requestedAt, APPROVAL_MAX_AGE_MS); // the sweep expires what waited that long (approval-owners.ts)
     mine.push({
       kind: "approval",
       ref: approval.id,

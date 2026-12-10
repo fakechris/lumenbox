@@ -18,10 +18,9 @@ test("approve, edit and reject from the page settle the draft's consent; a secon
     const drafts = new OutboxDrafts(join(root, "outbox-drafts.jsonl"));
     const policy = new PolicyGate({ path: join(root, "policy.jsonl"), limits: { budgetWindowHours: 24, wakesPerWindow: 30, wakeWindowMinutes: 10, approvalRequiredTools: [], approvalRequiredCommands: [] }, spentSince: () => 0 });
     const settled: string[] = [];
-    policy.onApprovalSettled = (approval, how) => { settled.push(`${drafts.byApproval(approval.id)?.status}:${how}`); };
+    policy.settlements.on(({ approval, ending }) => { settled.push(`${drafts.byApproval(approval.id)?.status}:${ending.how}`); });
     const make = () => { const id = drafts.newId(); const approval = policy.requestConfirmation({ agentId: "a1", agentName: "Ada", description: `Outbox ${id}` }); return drafts.record({ id, agentId: "a1", agentName: "Ada", conversation: "main", kind: "message", target: "here", body: "hi", why: "asked", approvalId: approval.id }); };
-    const answered: string[] = [];
-    const call = (body: Record<string, unknown>, mayAnswer = true) => outboxRoute("POST /api/outbox/decide", { drafts, policy, readJson: async () => body, mayAnswer: () => mayAnswer, answered: (_, how) => answered.push(how), by: () => "Chris", decider: () => "user:chris-id" });
+    const call = (body: Record<string, unknown>, mayAnswer = true) => outboxRoute("POST /api/outbox/decide", { drafts, policy, readJson: async () => body, mayAnswer: () => mayAnswer, by: () => "Chris", decider: () => "user:chris-id" });
     const a = make(), b = make(), c = make();
 
     assert.equal(((await outboxRoute("GET /api/outbox", { drafts, policy, readJson: async () => ({}), mayAnswer: () => true, by: () => "Chris", decider: () => "user:chris-id" }))!.body as { drafts: unknown[] }).drafts.length, 3);
@@ -32,7 +31,6 @@ test("approve, edit and reject from the page settle the draft's consent; a secon
     assert.equal((await call({ id: b.id, decision: "edit", body: "hello, all" }))!.status, 200);
     assert.equal((await call({ id: c.id, decision: "reject", reason: "not yet" }))!.status, 200);
     assert.deepEqual(settled, ["approved:allowed", "approved:allowed", "rejected:refused"], "the decision is on file before the consent settles");
-    assert.deepEqual(answered, ["allowed", "allowed", "refused"]);
     assert.equal(drafts.get(b.id)?.body, "hello, all");
     assert.equal(drafts.get(c.id)?.reason, "not yet");
     const decided = readFileSync(join(root, "policy.jsonl"), "utf8").trim().split("\n").map(line => JSON.parse(line) as { kind: string; by?: string })

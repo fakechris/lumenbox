@@ -39,7 +39,7 @@ function server(mode: "single-machine" | "organisation" = "single-machine") {
     const deps: ThisComputerDeps = {
       presence, shellToken: SHELL, header: name => (name === "x-lumenbox-shell" ? input.shell : undefined), readJson: async () => input.body ?? {},
       agents: () => [{ id: "ada", name: "Ada" }, { id: "bob", name: "Bob" }], by: () => "Chris", record: act => acts.push(act), refusedAdmin: () => input.admin === false, installationMode: () => mode,
-      policy, bundles, answerFolder: input => answerFolderRequest({ policy, parked: () => false, broadcast: () => {}, deliverSystem: (agentId, text) => { told.push({ agentId, text }); } }, input), relay: async () => ({ relay: "127.0.0.1:4100", token: "t".repeat(48) }),
+      policy, bundles, answerFolder: input => answerFolderRequest({ policy, parked: () => false, deliverSystem: (agentId, text) => { told.push({ agentId, text }); } }, input), relay: async () => ({ relay: "127.0.0.1:4100", token: "t".repeat(48) }),
       bundle: join(root, "boxd.cjs"), isDirectory: path => { try { return statSync(path).isDirectory(); } catch { return false; } }, exists: () => true, log: line => lines.push(line), home: root,
       boxes: {
         byName: name => boxes.get(name),

@@ -85,6 +85,21 @@ test("the policy gate is asked from the few places that act, and answered from o
   assert.deepEqual(settlers, [], "an approval settled outside approval-answer.ts: answer it through answerApproval");
 });
 
+test("an approval's ending is told from one place, and the page hears it from one place (INV-2849)", () => {
+  // The gate hands every ending to `settlements.settle`, once; a second caller would be a second exit, with its own idea
+  // of who needs telling. Expiry, a wait giving up and a cancelled work used to end approvals and tell nobody.
+  const exits = sources().filter(file => /\bsettlements\.settle\(/.test(file.text)).map(file => file.path);
+  assert.deepEqual(exits, ["host/policy.ts"], "an approval ends through PolicyGate (grant, deny, end), which settles it");
+  // And `approval_settled` is built from the gate's settlement alone: a door that sent its own was the reason an ending
+  // through any other door sent nothing.
+  const senders = sources().filter(file => /type:\s*"approval_settled"/.test(file.text)).map(file => file.path);
+  assert.deepEqual(senders, ["web/approval-broadcast.ts"], "approval_settled is sent by approval-broadcast.ts, from the gate's settlement");
+  // The outcome is a value, never the old two words: a consumer typed "allowed" | "refused" has nowhere to put an expiry
+  // but under "refused", which is how an hour of nobody looking was told as a person's no.
+  const twoWords = sources().filter(file => /how:\s*"allowed"\s*\|\s*"refused"\s*[,;)]/.test(file.text)).map(file => file.path);
+  assert.deepEqual(twoWords, [], "take an ApprovalEnding (host/approval-ending.ts) and decide each ending in a switch");
+});
+
 test("every Anthropic client says how many times the SDK may retry, so the host stays the only retry layer (INV-811)", () => {
   // The SDK's default is two hidden retries per call, multiplied by the host's own attempts. Each
   // constructor call must carry maxRetries; finding one without it means a client that retries

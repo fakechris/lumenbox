@@ -6,9 +6,10 @@
  * (architecture-guard.test.ts); an Outbox draft's is settled by `outbox-answer.ts`.
  *
  * The gate records who answered (`decider`, auth.ts `deciderOf`: `user:<person>`, and for a device
- * `user:<person> device:<id>`), the page and the chat's card hear that it settled, and the agent is
- * told — unless the harness continues by itself (an extension's confirmation, INV-861) or the call
- * is parked and resumes on its own.
+ * `user:<person> device:<id>`) and tells everyone that it settled (approval-ending.ts; the page through
+ * approval-broadcast.ts — nothing here announces it, INV-2849), and the agent is told — unless the
+ * harness continues by itself (an extension's confirmation, INV-861) or the call is parked and resumes
+ * on its own.
  */
 
 import { MAIN_CONVERSATION } from "../agents/registry.ts";
@@ -24,7 +25,6 @@ export interface ApprovalAnswerDeps {
   policy: Pick<PolicyGate, "pending" | "grant" | "deny" | "path">;
   /** A call parked on this approval resumes by itself once it is answered. */
   parked(id: string): boolean;
-  broadcast(event: { type: "approval_settled"; id: string; agentId: string; how: "allowed" | "refused"; scope?: "once" | "session" | "always" }): void;
   deliverSystem(agentId: string, text: string, conversation: string, work?: WorkStamp): void;
 }
 
@@ -41,7 +41,6 @@ export function answerApproval(deps: ApprovalAnswerDeps, input: { id: string; al
   // The answer reaches the agent as a message, so it goes on by itself. It used to sit until the person typed
   // something — the strip even said so — which read as the approval not having worked (docs/41 §4, 2026-09-08).
   if (waiting !== undefined) {
-    deps.broadcast({ type: "approval_settled", id: input.id, agentId: waiting.agentId, how: input.allow ? "allowed" : "refused", ...(input.allow ? { scope: input.scope } : {}) });
     // An extension's confirmation is continued by the harness itself (INV-861): the agent hears the result from there,
     // and a "go ahead" here would send it to retry nothing.
     if (waiting.local?.kind === "folder") deps.deliverSystem(waiting.agentId, folderAnswerNote(undefined), waiting.local.conversation ?? MAIN_CONVERSATION);
@@ -67,7 +66,6 @@ export function answerFolderRequest(deps: ApprovalAnswerDeps, input: { id: strin
   // The line it leaves names the folder (prototype B3): kept with the answer, so it outlives a later disconnect.
   const answered = input.connected !== undefined ? deps.policy.grant(input.id, input.decider, "once", { note: input.connected.name }) : deps.policy.deny(input.id, input.decider);
   if (!answered) return false;
-  deps.broadcast({ type: "approval_settled", id: input.id, agentId: waiting.agentId, how: input.connected !== undefined ? "allowed" : "refused", ...(input.connected !== undefined ? { scope: "once" as const } : {}) });
   deps.deliverSystem(waiting.agentId, folderAnswerNote(input.connected), waiting.local?.conversation ?? MAIN_CONVERSATION);
   return true;
 }
@@ -101,9 +99,4 @@ export function answerFromChat(deps: ChatAnswerDeps, input: { approvalId: string
   const decider = person === undefined ? `channel:${input.identity}` : `user:${person.id} channel:${input.identity.split(":")[0] ?? "chat"}`;
   if (!answerApproval(deps, { id: input.approvalId, allow, scope: input.reply === "deny" ? "once" : input.reply, decider })) return undefined;
   return consentAnswered(input.reply, waiting.agentName);
-}
-
-/** The host refusing an approval that waited a day for an answer (approval-wait.ts `staleApprovals`, INV-1622). */
-export function expireApproval(policy: Pick<PolicyGate, "deny">, id: string, reason: string): boolean {
-  return policy.deny(id, "host", reason, "approval-expired");
 }

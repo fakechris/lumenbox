@@ -47,6 +47,7 @@ import { describeTaint, noteAllowedCall, type Taint, taintOf, TurnTaint } from "
 import { approvalReason, type Card, cardOf, describeRequest, fingerprintOf, tooLargeToApprove } from "./policy-describe.ts";import { consentPhrases, type Phrase } from "./activity-phrase.ts";
 import { describeLocalRule, type LocalAsk, type LocalRule, localRuleCovers, localRuleFingerprint, localRuleOf } from "./local-consent.ts";
 import { isHostCommand } from "./local-tool-names.ts";
+import { type ApprovalEnding, ApprovalSettlements, type ApprovalWait, endedRow, type Unallowed } from "./approval-ending.ts";
 
 /** What a stopped turn says in the agent's place (INV-2421): the page draws it as "Stopped · you · when" (transcript.ts). */
 export const STOPPED_REASON = "A person stopped this turn. Do not continue, retry, or start related work; report where you got to and end the turn.";
@@ -124,6 +125,8 @@ export type PolicyRequest =
       };
       /** Set by dispatch for fork consent bubbling (INV-2603): the harness resumes the child in place. */
       harnessResumes?: boolean;
+      /** The caller's wait on an approval that was allowed (approval-ending.ts): never set by the model. */
+      waited?: ApprovalWait;
     };
 
 export type PolicyDecision =
@@ -232,7 +235,7 @@ const SHADOW_KEEP = 2_000;
 
 // ── the record ────────────────────────────────────────────────────────────────────────
 
-export type { PolicyEvent, StandingGrant } from "./policy-events.ts"; import type { PolicyEvent, StandingGrant } from "./policy-events.ts";
+export type { PolicyEvent, StandingGrant } from "./policy-events.ts"; import { approvalOfRow, type PolicyEvent, type StandingGrant } from "./policy-events.ts";
 
 /**
  * A decision, plus the one row that records what the decision set in motion.
@@ -328,11 +331,8 @@ export class PolicyGate {
    * waiting on you" while the window is closed.
    */
   onApprovalRequested: ((approval: PendingApproval) => void) | undefined;
-  /**
-   * Told when a person answers an approval, from whichever door (INV-774). The
-   * orchestrator uses it to continue a turn that was parked on that answer.
-   */
-  onApprovalSettled: ((approval: PendingApproval, how: "allowed" | "refused") => void) | undefined;
+  /** Every approval's ending, told once and from here alone (INV-2849). */
+  readonly settlements = new ApprovalSettlements(line => this.log(line));
 
   /** Agents whose current turn a person has asked to stop. */
   private readonly stopped = new Set<string>();
@@ -687,14 +687,11 @@ export class PolicyGate {
     }
 
     // Granted earlier and not yet used. Consumed here, so the same grant cannot cover a second run.
-    const grant = this.granted.get(fingerprint);
-    if (grant !== undefined) {
-      this.granted.delete(fingerprint);
-      return {
-        decision: { allow: true },
-        inputGrant,
-        consequence: { at: this.now().toISOString(), kind: "approval-used", id: grant.id },
-      };
+    // A caller that waited on it passes on its own wait (approval-ending.ts `redeem`).
+    const waited = request.waited && this.settlements.redeem(request.waited, fingerprint), grant = this.granted.get(fingerprint);
+    if (waited !== undefined || grant !== undefined) {
+      if (grant !== undefined && (waited === undefined || waited === grant.id)) this.granted.delete(fingerprint);
+      return { decision: { allow: true }, inputGrant, consequence: { at: this.now().toISOString(), kind: "approval-used", id: waited ?? grant!.id } };
     }
 
     const existing = this.awaiting.get(fingerprint);
@@ -871,7 +868,7 @@ export class PolicyGate {
     if (words !== undefined) {
       this.awaiting.delete(found.fingerprint);
       this.setLocalRule(found.agentId, found.agentName, { kind: "prefix", folder: found.local!.folder, words }, by, id);
-      this.settled(found, "allowed");
+      this.settled(found, { how: "allowed", by, scope });
       return true;
     }
     this.awaiting.delete(found.fingerprint);
@@ -900,7 +897,7 @@ export class PolicyGate {
         agentId: found.agentId,
       });
       this.log(`${by} approved, standing until revoked: ${found.description}`);
-      this.settled(found, "allowed");
+      this.settled(found, { how: "allowed", by, scope });
       return true;
     }
 
@@ -908,25 +905,21 @@ export class PolicyGate {
       this.session.set(found.grantFingerprint ?? found.fingerprint, found);
       this.append({ at, kind: "approval-granted-session", id, by });
       this.log(`${by} approved for this session: ${found.description}`);
-      this.settled(found, "allowed");
+      this.settled(found, { how: "allowed", by, scope });
       return true;
     }
 
     this.granted.set(found.fingerprint, found);
     this.append({ at, kind: "approval-granted", id, by, ...(as.note !== undefined ? { note: as.note } : {}) });
     this.log(`${by} approved: ${found.description}`);
-    this.settled(found, "allowed");
+    this.settled(found, { how: "allowed", by, scope });
     return true;
   }
 
-  /** After the answer is on the record, never before: a listener's failure changes nothing. */
-  private settled(approval: PendingApproval, how: "allowed" | "refused"): void {
-    this.verdicts.settle(approval.id, how);
-    try {
-      this.onApprovalSettled?.(approval, how);
-    } catch {
-      // Same rule as `onApprovalRequested`: a notifier's failure must not change a decision.
-    }
+  /** The one exit, after the ending is on the record and never before. */
+  private settled(approval: PendingApproval, ending: ApprovalEnding): void {
+    this.verdicts.settle(approval.id, ending.how);
+    this.settlements.settle({ approval, ending });
   }
 
   /** The standing grants, for showing a person what holds and letting them end it. */
@@ -964,12 +957,15 @@ export class PolicyGate {
     return true;
   }
 
-  deny(id: string, by = "user", reason?: string, kind: "approval-denied" | "approval-expired" = "approval-denied"): boolean {
+  deny(id: string, by = "user", reason?: string): boolean { return this.end(id, { how: "refused", by, ...(reason ? { reason } : {}) }); }
+
+  /** Ends an approval nobody allowed: refused, expired, or withdrawn with what it was for. False when it is not waiting. */
+  end(id: string, ending: Unallowed): boolean {
     const found = [...this.awaiting.values()].find(approval => approval.id === id);
     if (found === undefined) return false;
     this.awaiting.delete(found.fingerprint);
-    this.append({ at: this.now().toISOString(), kind, id, by, ...(reason ? { reason } : {}) });
-    this.settled(found, "refused");
+    this.append(endedRow(this.now().toISOString(), id, ending));
+    this.settled(found, ending);
     return true;
   }
 
@@ -1036,16 +1032,7 @@ export class PolicyGate {
           this.stopped.delete(event.agentId);
           break;
         case "approval-requested": {
-          const approval: PendingApproval = {
-            id: event.id,
-            fingerprint: event.fingerprint,
-            agentId: event.agentId, ...(event.returnTo ? {returnTo:event.returnTo,grantFingerprint:event.grantFingerprint} : {}),
-            agentName: "",
-            description: event.description, ...(event.runLater !== undefined ? { runLater: event.runLater } : {}), ...(event.tier !== undefined ? { tier: event.tier } : {}),
-            ...cardOf(event),
-            ...(event.harnessResumes === true ? { harnessResumes: true } : {}),
-            requestedAt: event.at,
-          };
+          const approval = approvalOfRow(event);
           byId.set(event.id, approval);
           this.awaiting.set(event.fingerprint, approval);
           break;
@@ -1077,8 +1064,8 @@ export class PolicyGate {
           this.always.delete(event.fingerprint);
           break;
         case "approval-denied":
-        case "approval-expired": case "approval-used": {
-          if (event.kind !== "approval-used") this.verdicts.settle(event.id, "refused");
+        case "approval-expired": case "approval-withdrawn": case "approval-used": {
+          if (event.kind !== "approval-used") this.verdicts.settle(event.id, event.kind === "approval-denied" ? "refused" : event.kind === "approval-expired" ? "expired" : "withdrawn");
           const approval = byId.get(event.id);
           if (approval === undefined) break;
           this.awaiting.delete(approval.fingerprint);

@@ -341,13 +341,13 @@ describe("a Company's operation (Operations extension v3)", () => {
     assert.match(calls[1]!.headers["Poppy-Extensions"] ?? "", /"operations";v="3"/);
 
     const told: string[] = [];
-    await mgr.settleApproval("ap1", "allowed", (_agent, conversation, text) => told.push(`${conversation}: ${text}`));
+    await mgr.settleApproval("ap1", { how: "allowed", by: "user", scope: "once" }, (_agent, conversation, text) => told.push(`${conversation}: ${text}`));
     const resent = calls.at(-1)!;
     assert.equal(resent.method, "POST");
     assert.equal(resent.body, JSON.stringify({ item: "itm_4" }), "the same request");
     assert.match(resent.headers["Poppy-Approval"]!, /^operation_id="exc_1", revision="rev_1", approver="user", approved_at=\d+, input_type="tap", reference="apr_[0-9a-f]+"$/);
     assert.match(told[0]!, /^c1: The person approved .* HTTP 200/);
-    await mgr.settleApproval("ap1", "allowed", () => assert.fail("answered once"));
+    await mgr.settleApproval("ap1", { how: "allowed", by: "user", scope: "once" }, () => assert.fail("answered once"));
   });
 
   test("declined by the person, nothing is sent; declined by the Company, the agent is told not to send it again", async () => {
@@ -363,11 +363,11 @@ describe("a Company's operation (Operations extension v3)", () => {
     const ctx = { manager: mgr, who: "ada", conversation: "main", requestConfirmation: () => ({ id: `ap${++card}` }) };
     await dispatchPoppyTool("PoppyRequest", { method: "POST", url: "https://shop.example/api/close" }, ctx);
     const told: string[] = [];
-    await mgr.settleApproval("ap1", "refused", (_a, _c, text) => told.push(text));
+    await mgr.settleApproval("ap1", { how: "refused", by: "user" }, (_a, _c, text) => told.push(text));
     assert.equal(resends, 0);
     assert.match(told[0]!, /declined .* Nothing was sent/);
     await dispatchPoppyTool("PoppyRequest", { method: "POST", url: "https://shop.example/api/close" }, ctx);
-    await mgr.settleApproval("ap2", "allowed", (_a, _c, text) => told.push(text));
+    await mgr.settleApproval("ap2", { how: "allowed", by: "user", scope: "once" }, (_a, _c, text) => told.push(text));
     assert.equal(resends, 1);
     assert.match(told[1]!, /declined it: Only the account holder can close it\. Nothing was performed; do not send the approval again/);
   });
@@ -388,7 +388,7 @@ describe("a Company's operation (Operations extension v3)", () => {
     });
     assert.match(result.text, /asks for approval first/);
     const told: string[] = [];
-    await mgr.settleApproval("ap1", "allowed", (_a, _c, text) => told.push(text));
+    await mgr.settleApproval("ap1", { how: "allowed", by: "user", scope: "once" }, (_a, _c, text) => told.push(text));
     const resent = JSON.parse(calls.at(-1)!.body!) as { id: unknown; params: { name: string; arguments: Record<string, unknown>; _meta: Record<string, { operation_id: string }> } };
     assert.equal(resent.params.name, "complete_checkout", "the same tool");
     assert.equal(resent.params.arguments.id, "chk_1", "with the same arguments");
@@ -411,7 +411,7 @@ describe("a Company's operation (Operations extension v3)", () => {
     assert.equal(cards.length, 1);
     assert.equal(sent.length, 1, "the Company's own words approve nothing");
     const told: string[] = [];
-    await mgr.settleApproval("ap1", "allowed", (_a, _c, text) => told.push(text));
+    await mgr.settleApproval("ap1", { how: "allowed", by: "user", scope: "once" }, (_a, _c, text) => told.push(text));
     const approval = (sent[1]!.message as { extensions: { operations: { approval: Record<string, unknown> } } }).extensions.operations.approval;
     assert.deepEqual([approval.operation_id, approval.revision, approval.approver], ["exc_1", "rev_1", "user"]);
     assert.match(told[0]!, /Done: the exchange is on its way/);
@@ -429,7 +429,7 @@ describe("a Company's operation (Operations extension v3)", () => {
     assert.notEqual(cards[0], cards[1]);
     const before = calls.length;
     const told: string[] = [];
-    await mgr.settleApproval("ap1", "allowed", (_a, _c, text) => told.push(text));
+    await mgr.settleApproval("ap1", { how: "allowed", by: "user", scope: "once" }, (_a, _c, text) => told.push(text));
     assert.equal(calls.length, before);
     assert.match(told[0]!, /expired/);
   });
@@ -452,7 +452,7 @@ describe("a Company's operation (Operations extension v3)", () => {
     await signIn(mgr, "shop.example", "ada");
     const before = calls.filter(call => call.url.endsWith("/api/refund")).length;
     const told: string[] = [];
-    await mgr.settleApproval("ap1", "allowed", (_agent, _conversation, text) => told.push(text));
+    await mgr.settleApproval("ap1", { how: "allowed", by: "user", scope: "once" }, (_agent, _conversation, text) => told.push(text));
     assert.equal(calls.filter(call => call.url.endsWith("/api/refund")).length, before, "nothing sent");
     assert.match(told[0]!, /sign-in .* changed .* not sent/);
   });
@@ -478,7 +478,7 @@ describe("what review of #729 found", () => {
     const cards: string[] = [];
     await dispatchPoppyTool("PoppyRequest", { method: "POST", url: "https://shop.example/api/x" }, { manager: mgr, who: "ada", conversation: "main", requestConfirmation: input => { cards.push(input.description); return { id: `ap${cards.length}` }; } });
     const told: string[] = [];
-    await mgr.settleApproval("ap1", "allowed", (_a, _c, text) => told.push(text));
+    await mgr.settleApproval("ap1", { how: "allowed", by: "user", scope: "once" }, (_a, _c, text) => told.push(text));
     assert.equal(cards.length, 2);
     assert.match(cards[1]!, /revision rev_2/);
     assert.match(told[0]!, /new terms \(revision rev_2\)[\s\S]*waiting for the person/);

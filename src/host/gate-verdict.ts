@@ -17,6 +17,7 @@
  * waited on is answered, so "waiting" does not outlive the answer.
  */
 
+import { type ApprovalEnding, unreachable } from "./approval-ending.ts";
 import type { Rule } from "./rules.ts";
 
 export type GateVerdictKind = "allowed" | "asked" | "waiting" | "refused";
@@ -101,6 +102,22 @@ export function verdictOf(facts: {
   return { verdict: "refused", basis: facts.rule?.effect === "deny" ? `${ruleWords(facts.rule)} refuses it` : first.slice(0, 240), ...rule };
 }
 
+/** What a mark that waited says once its card ended. Nothing ran unless it was allowed; only a refusal was a person's. */
+function settledBasis(how: ApprovalEnding["how"]): string {
+  switch (how) {
+    case "allowed":
+      return "a person allowed it; the agent went on";
+    case "refused":
+      return "a person refused it";
+    case "expired":
+      return "nobody answered in time; it expired";
+    case "withdrawn":
+      return "it was withdrawn before anyone answered";
+    default:
+      return unreachable(how);
+  }
+}
+
 /** How many steps' verdicts are kept for the chat. A sample of the recent past, not a second ledger. */
 const KEEP = 5_000;
 
@@ -114,14 +131,10 @@ export class GateVerdicts {
   }
 
   /** The card a step waited on was answered: its mark says how, not "waiting" forever. */
-  settle(approvalId: string, how: "allowed" | "refused"): void {
+  settle(approvalId: string, how: ApprovalEnding["how"]): void {
     for (const [callId, verdict] of this.byCall) {
       if (verdict.approvalId !== approvalId || verdict.verdict !== "waiting") continue;
-      this.byCall.set(callId, {
-        ...verdict,
-        verdict: how === "allowed" ? "asked" : "refused",
-        basis: how === "allowed" ? verdict.basis.replace(/^waiting for a person/, "a person allowed it; the agent went on") : verdict.basis.replace(/^waiting for a person/, "a person refused it"),
-      });
+      this.byCall.set(callId, { ...verdict, verdict: how === "allowed" ? "asked" : "refused", basis: verdict.basis.replace(/^waiting for a person/, settledBasis(how)) });
     }
   }
 

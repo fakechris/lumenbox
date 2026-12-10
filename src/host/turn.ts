@@ -1856,7 +1856,7 @@ async function runContextTurn(agent: AgentRecord, inbound: readonly InboundMessa
     const answeredHere = new Set<string>();
     /** Existing approvals and any new asks stay open until their own answer lands. */
     const pendingApprovals = new Set(deps.policy?.pending().map(approval => approval.id) ?? []);
-    const approvalHow = (approvalId: string): "allowed" | "refused" | "gone" | "pending" =>
+    const approvalHow = (approvalId: string): "allowed" | "refused" | "expired" | "gone" | "pending" =>
       deps.resumeOf?.approval?.id === approvalId
         ? deps.resumeOf.approval.how
         : pendingApprovals.has(approvalId) ? "pending" : "gone";

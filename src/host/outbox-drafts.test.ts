@@ -21,7 +21,7 @@ function world() {
   const root = tempDir("agentbox-outbox-");
   const drafts = new OutboxDrafts(join(root, "outbox-drafts.jsonl"));
   const policy = new PolicyGate({ path: join(root, "policy.jsonl"), limits: { budgetWindowHours: 24, wakesPerWindow: 30, wakeWindowMinutes: 10, approvalRequiredTools: [], approvalRequiredCommands: [] }, spentSince: () => 0 });
-  policy.onApprovalSettled = (approval, how) => { void drafts.settled(approval.id, how); };
+  policy.settlements.on(({ approval, ending }) => { void drafts.settled(approval.id, ending); });
   const sent: { chatKey: string; text: string }[] = [];
   const told: { agentId: string; conversation: string; text: string }[] = [];
   const notes: { taskId: string; text: string }[] = [];
@@ -106,17 +106,37 @@ test("reject: nothing is sent and the reason is in the message the agent's next 
   } finally { w.cleanup(); }
 });
 
-test("answered from the chat card instead, or expired: still recorded, still finished", async () => {
+test("answered from the chat card instead: still recorded, still finished", async () => {
   const w = world();
   try {
     const yes = w.draft(), no = w.draft();
     w.policy.grant(yes.approvalId, "user", "once");
-    w.policy.deny(no.approvalId, "system", "nobody answered", "approval-expired");
+    w.policy.deny(no.approvalId, "channel:feishu:ou_chris");
     await w.settle();
     assert.equal(w.drafts.get(yes.id)?.decidedBy, "a person in the chat");
     assert.equal(w.sent.length, 1);
     assert.equal(w.drafts.get(no.id)?.status, "rejected");
     assert.match(w.told.find(item => item.text.includes(no.id))!.text, /no reason was given/);
+  } finally { w.cleanup(); }
+});
+
+test("a draft nobody answered expires: the record and the agent hear that, never that a person refused it (INV-2849, INV-2928)", async () => {
+  const w = world();
+  try {
+    const lapsed = w.draft(), gone = w.draft();
+    w.policy.end(lapsed.approvalId, { how: "expired", by: "host", reason: "waited 1 hours for an answer; the limit is 1" });
+    w.policy.end(gone.approvalId, { how: "withdrawn", why: "work-cancelled", by: "user:chris" });
+    await w.settle();
+    const expired = w.drafts.get(lapsed.id)!;
+    assert.deepEqual([expired.status, expired.decidedBy, expired.reason], ["expired", "host", "waited 1 hours for an answer; the limit is 1"]);
+    const told = w.told.filter(item => item.text.includes(lapsed.id));
+    assert.equal(told.length, 1);
+    assert.match(told[0]!.text, /nobody answered your message .* so it expired\. Nothing was sent, and nobody refused it/);
+    assert.doesNotMatch(told[0]!.text, /a person|the person|refused your/);
+    assert.deepEqual([w.drafts.get(gone.id)?.status, w.drafts.get(gone.id)?.reason], ["withdrawn", "work-cancelled"]);
+    assert.equal(w.told.some(item => item.text.includes(gone.id)), false, "a withdrawn draft's agent is not woken about it: what it was for has ended");
+    assert.equal(w.sent.length, 0);
+    assert.equal(w.drafts.waiting().length, 0);
   } finally { w.cleanup(); }
 });
 

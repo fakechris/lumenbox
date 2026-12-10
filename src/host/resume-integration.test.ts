@@ -340,7 +340,7 @@ const resultText = (registry: AgentRegistry, agentId: string, toolUseId: string)
     .map(block => block.content?.[0]?.text ?? "")
     .join("\n");
 
-for (const outcome of ["allow", "deny", "expire"] as const) {
+for (const outcome of ["allow", "deny", "expire", "stop"] as const) {
   test(`approval ${outcome} outcome ${outcome === "allow" ? "executes one retry" : "does not execute"}`, async () => {
     const f = stepFixture();
     const previousApprovalTools = process.env.AGENTBOX_APPROVAL_TOOLS;
@@ -371,7 +371,6 @@ for (const outcome of ["allow", "deny", "expire"] as const) {
       const deps = {
         policy: resumed.policy,
         parked: (id: string) => resumed.approvalIsParked(id),
-        broadcast: () => {},
         deliverSystem: (agentId: string, text: string, conversation: string, work?: Parameters<typeof resumed.bus.deliverSystem>[3]) => {
           resumed.bus.deliverSystem(agentId, text, conversation, work);
         },
@@ -381,12 +380,31 @@ for (const outcome of ["allow", "deny", "expire"] as const) {
         assert.equal(answerApproval(deps, { id: approvalId, allow: true, scope: "once", decider: "person" }), true);
       } else if (outcome === "deny") {
         assert.equal(answerApproval(deps, { id: approvalId, allow: false, scope: "once", decider: "person" }), true);
-      } else {
-        assert.equal(resumed.policy.deny(approvalId, "host", "the turn that asked has ended", "approval-expired"), true);
+      } else if (outcome === "expire") {
+        assert.equal(resumed.policy.end(approvalId, { how: "expired", by: "host", reason: "the turn that asked has ended" }), true);
         assert.equal(answerApproval(deps, { id: approvalId, allow: true, scope: "once", decider: "person" }), false, "a stale Allow is rejected");
+      } else {
+        // A person's Stop reaches a turn parked on an approval too: the approval is withdrawn with it (INV-2849).
+        const ended: string[] = [];
+        resumed.policy.settlements.on(({ ending }) => ended.push(ending.how === "withdrawn" ? `${ending.how}:${ending.why}` : ending.how));
+        resumed.stopAgent(ada.id, "user:chris");
+        assert.deepEqual(ended, ["withdrawn:turn-stopped"]);
+        assert.deepEqual(resumed.policy.pending(), []);
+        assert.equal(answerApproval(deps, { id: approvalId, allow: true, scope: "once", decider: "person" }), false, "its card answers nothing now");
       }
+      assert.equal(resumed.approvalIsParked(approvalId), false);
       await resumed.settle();
       assert.equal(f.ran.length, outcome === "allow" ? 1 : 0, "only a live grant permits one retry");
+      // The waiting call is told how its approval ended, in those words: time running out is not a person's refusal.
+      const waitingCall = entriesOf(f.registry, ada.id).filter(entry => entry.role === "user" && entry.text?.startsWith("[host]")).map(entry => entry.text).join("\n");
+      if (outcome === "allow") assert.match(waitingCall, /The person allowed this bash call/);
+      else if (outcome === "deny") assert.match(waitingCall, /The person refused this bash call/);
+      else if (outcome === "expire") assert.match(waitingCall, /Nobody answered the request for this bash call .* so it expired\. Nobody refused it/);
+      else {
+        assert.equal(waitingCall, "", "a stopped turn is not woken to be told anything");
+        assert.equal(resumedRound, 0);
+        assert.deepEqual(resumed.turns?.interrupted().map(turn => turn.agentId) ?? [], [], "and it is closed in the ledger, not left for the next start");
+      }
     } finally {
       f.cleanup();
       if (previousApprovalTools === undefined) delete process.env.AGENTBOX_APPROVAL_TOOLS;

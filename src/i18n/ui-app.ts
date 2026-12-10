@@ -438,6 +438,7 @@ export const UI_APP: Record<string, readonly [zh: string, en: string]> = {
   "ui.app.recurring": ["重复", "Recurring"],
   "ui.app.refuse": ["拒绝", "Refuse"],
   "ui.app.refused-card": ["已拒绝", "refused"],
+  "ui.app.ended-card": ["已结束，无人答复", "ended with no answer"],
   "ui.app.registered": ["已注册 ·", "registered ·"],
   "ui.app.reload-failed": ["重新加载失败", "reload failed"],
   "ui.app.reloading": ["正在重新加载…", "reloading…"],

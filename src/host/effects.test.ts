@@ -97,14 +97,14 @@ test("pause_turn asks the person; the answer runs the callback once and the agen
     assert.equal(waiting[0]!.harnessResumes, true);
 
     assert.equal(h.policy.grant(waiting[0]!.id), true);
-    assert.equal(await h.effects.settleApproval(waiting[0]!.id, "allowed"), true);
+    assert.equal(await h.effects.settleApproval(waiting[0]!.id, { how: "allowed", by: "user", scope: "once" }), true);
     assert.deepEqual(calls, [{ site: "a", approved: true }]);
     assert.equal(h.delivered.length, 1);
     assert.match(h.delivered[0]!.text, /they confirmed\.\] published a/);
     assert.equal(h.delivered[0]!.conversation, "main");
 
     // Settled once: a second answer finds nothing waiting.
-    assert.equal(await h.effects.settleApproval(waiting[0]!.id, "allowed"), false);
+    assert.equal(await h.effects.settleApproval(waiting[0]!.id, { how: "allowed", by: "user", scope: "once" }), false);
     assert.equal(calls.length, 1);
     assert.equal(h.ledger().open().length, 0);
   } finally { h.cleanup(); }
@@ -116,7 +116,7 @@ test("a declined pause passes approved: false", async () => {
   try {
     const { approval } = h.effects.apply({ ...agent, tool: "ext__publish", effects: [{ type: "pause_turn", reason: "Publish?", resumeTool: "_resume" }] });
     h.policy.deny(approval!.id);
-    await h.effects.settleApproval(approval!.id, "refused");
+    await h.effects.settleApproval(approval!.id, { how: "refused", by: "user" });
     assert.deepEqual(calls, [{ approved: false }]);
     assert.match(h.delivered[0]!.text, /they declined\.\] left as draft/);
   } finally { h.cleanup(); }
@@ -237,7 +237,7 @@ test("two pauses that share one approval each run their own callback (review)", 
     const second = h.effects.apply({ ...agent, tool: "ext__publish", effects: [{ type: "pause_turn", reason: "Go live?", resumeTool: "_resume", resumeInput: { which: "b" } }] });
     assert.equal(first.approval!.id, second.approval!.id, "identical text asks the person once");
     h.policy.grant(first.approval!.id);
-    await h.effects.settleApproval(first.approval!.id, "allowed");
+    await h.effects.settleApproval(first.approval!.id, { how: "allowed", by: "user", scope: "once" });
     assert.deepEqual(calls.map(call => call.which).sort(), ["a", "b"]);
     assert.equal(h.delivered.length, 2);
     assert.equal(h.ledger().open().length, 0);
@@ -258,7 +258,7 @@ test("a callback that ran is not lost when delivery fails: the result survives a
     });
     const { approval } = flaky.apply({ ...agent, tool: "ext__publish", effects: [{ type: "pause_turn", reason: "Go live?", resumeTool: "_resume" }] });
     h.policy.grant(approval!.id);
-    await flaky.settleApproval(approval!.id, "allowed");
+    await flaky.settleApproval(approval!.id, { how: "allowed", by: "user", scope: "once" });
     assert.equal(calls.length, 1);
     assert.equal(h.delivered.length, 0);
 

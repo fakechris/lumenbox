@@ -28,6 +28,7 @@
  *   submitted, admitted when it starts, committed when the result is delivered.
  */
 
+import { type ApprovalEnding, type Unallowed, unallowedWords, unreachable } from "./approval-ending.ts";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -269,19 +270,20 @@ export class Orchestrations {
   }
 
   /** A person answered a plan's confirmation. Returns whether a plan was waiting on it. */
-  settleApproval(approvalId: string, how: "allowed" | "refused"): boolean {
+  settleApproval(approvalId: string, ending: ApprovalEnding): boolean {
     // Every plan waiting on it: two plans whose confirmation reads the same share one approval.
     const waiting = this.open().filter(item => item.data?.approvalId === approvalId && !item.admitted);
     for (const work of waiting) {
       const running = this.toRunning(work);
       if (running === undefined) continue;
-      if (how === "allowed") {
+      if (ending.how === "allowed") {
         this.start(running);
         continue;
       }
-      if (this.deps.deliver(work.agentId, `[The person declined the plan "${running.plan.brief}"; nothing ran. Do not resubmit it unless they ask.]`, work.parent, work.workId)) {
-        this.deps.pendingWork.dropped(work.id, "refused");
-        for (const card of running.cards) this.deps.board?.settle(card, "failed", "the person declined the plan; nothing ran");
+      const words = planEnded(running.plan.brief, ending);
+      if (this.deps.deliver(work.agentId, words.agent, work.parent, work.workId)) {
+        this.deps.pendingWork.dropped(work.id, ending.how);
+        for (const card of running.cards) this.deps.board?.settle(card, "failed", words.card);
       }
     }
     return waiting.length > 0;
@@ -387,5 +389,22 @@ export class Orchestrations {
     } else {
       this.log(`plan ${running.hash}: finished, but the result could not be delivered; it stays open for the next start`);
     }
+  }
+}
+
+/** A plan nobody allowed, as its agent and its cards are told. Only a person's no is worded as one (INV-2849). */
+function planEnded(brief: string, ending: Unallowed): { agent: string; card: string } {
+  switch (ending.how) {
+    case "refused":
+      return { agent: `[The person declined the plan "${brief}"; nothing ran. Do not resubmit it unless they ask.]`, card: "the person declined the plan; nothing ran" };
+    case "expired":
+      return {
+        agent: `[Nobody answered the plan "${brief}" in time, so it expired; nothing ran, and nobody refused it. Submit it again if it is still needed.]`,
+        card: "nobody answered the plan in time; it expired and nothing ran",
+      };
+    case "withdrawn":
+      return { agent: `[The plan "${brief}": ${unallowedWords(ending)}; nothing ran.]`, card: "the plan was withdrawn before anyone answered; nothing ran" };
+    default:
+      return unreachable(ending);
   }
 }

@@ -14,8 +14,8 @@
  * on the screen, not a sign that nobody wants the answer. The sweep used to expire on that sign,
  * within a minute of the turn ending (INV-2686): the card was still up, the press ran nothing.
  * Work that is stopped withdraws its own approvals (work-control.ts); what is left is age. An
- * expired approval is refused on the record, as `approval-expired`, so a late click on its card
- * cannot run it.
+ * expired approval is ended on the record, as `approval-expired` — nobody answered, which is not a
+ * refusal (INV-2849) — so a late click on its card cannot run it.
  */
 
 import type { InterruptedTurn, OpenStep } from "./resume.ts";
@@ -84,7 +84,7 @@ export interface Expired {
   reason: string;
 }
 
-/** The pending approvals that waited too long for a person. The caller refuses each on the record; this only decides. */
+/** The pending approvals that waited too long for a person. The caller expires each on the record (approval-owners.ts); this only decides. */
 export function staleApprovals(pending: readonly PendingApproval[], now: number, maxAgeMs = APPROVAL_MAX_AGE_MS): Expired[] {
   const stale: Expired[] = [];
   for (const approval of pending) {

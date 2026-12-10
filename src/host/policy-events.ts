@@ -3,9 +3,11 @@
  */
 
 import type { WorkReturn } from "../agents/work-attention.ts";
+import type { Withdrawal } from "./approval-ending.ts";
 import type { GateVerdict } from "./gate-verdict.ts";
 import type { LocalRule } from "./local-consent.ts";
-import type { Card } from "./policy-describe.ts";
+import type { PendingApproval } from "./policy.ts";
+import { type Card, cardOf } from "./policy-describe.ts";
 import type { RunLaterFinding } from "./run-later-paths.ts";
 import type { SideEffectTier } from "./side-effects.ts";
 
@@ -52,7 +54,8 @@ export type PolicyEvent =
       rule?: LocalRule; // a rule about this computer rather than one exact text (INV-2394)
     }
   | { at: string; kind: "approval-revoked"; fingerprint: string; by: string }
-  | { at: string; kind: "approval-denied" | "approval-expired"; id: string; by: string; reason?: string } // expired: nothing waited on it any more, or it waited a day (INV-1622)
+  | { at: string; kind: "approval-denied" | "approval-expired"; id: string; by: string; reason?: string } // expired: nobody answered in the time it could wait (INV-1622)
+  | { at: string; kind: "approval-withdrawn"; id: string; by: string; why: Withdrawal; reason?: string } // taken back with what it was for: a stopped turn, a cancelled work, a removed agent (INV-2849)
   | { at: string; kind: "approval-used"; id: string; rule?: string }; // rule: which standing rule about this computer allowed it (INV-2394)
 
 /** A grant that outlives the moment: same agent, same exact action, until revoked. */
@@ -64,4 +67,21 @@ export interface StandingGrant {
   id: string;
   /** A rule about this computer (INV-2394): a command prefix or a whole folder, in place of one exact text. */
   rule?: LocalRule;
+}
+
+/** A waiting approval as its request row recorded it, for the replay at start. The agent's name is not on the row. */
+export function approvalOfRow(event: Extract<PolicyEvent, { kind: "approval-requested" }>): PendingApproval {
+  return {
+    id: event.id,
+    fingerprint: event.fingerprint,
+    agentId: event.agentId,
+    ...(event.returnTo ? { returnTo: event.returnTo, grantFingerprint: event.grantFingerprint } : {}),
+    agentName: "",
+    description: event.description,
+    ...(event.runLater !== undefined ? { runLater: event.runLater } : {}),
+    ...(event.tier !== undefined ? { tier: event.tier } : {}),
+    ...cardOf(event),
+    ...(event.harnessResumes === true ? { harnessResumes: true } : {}),
+    requestedAt: event.at,
+  };
 }

@@ -68,6 +68,7 @@ import {
   stepLedgerPath,
   continuationNote,
   type InterruptedTurn,
+  type InterruptedTurnApproval,
   openTurnFor,
 } from "./resume.ts"; import { approvalsHolding, describeHolding, openTurnsOf } from "./approval-wait.ts"; import { OUTBOX_FILE, OutboxDrafts } from "./outbox-drafts.ts";
 import { AgentRegistry, type AgentRecord } from "../agents/registry.ts"; import { permissionsInEffect } from "../agents/config-versions.ts";
@@ -113,6 +114,8 @@ import { type BoxEntry, desktopIndexOn, tokenOf } from "../box/boxes.ts";
 import { classifyBox, type BoxClass } from "../box/access.ts";
 import type { ResolutionConfig, DesktopResources } from "../protocol/index.ts";
 import { stopAgent } from "./stop.ts";
+import type { ApprovalEnding } from "./approval-ending.ts";
+import { parkedNext, settleHarnessWaits } from "./approval-parties.ts";
 import { runTurn, TurnAborted, type TurnDeps, type TurnEvent } from "./turn.ts";
 import { readHandoff, type ToolContext } from "./tools.ts";
 import { createJobWatch } from "./job-watch-host.ts"; import { ConversationState } from "./conversation-state.ts"; import { AgentFacts } from "../web/agent-facts.ts"; import { memberNow } from "../web/member-now.ts";
@@ -856,21 +859,14 @@ export class Orchestrator {
       options.steps === null
         ? undefined
         : (options.steps ?? new StepLedger(stepLedgerPath(), line => console.error(`[turn-steps] ${line}`)));
-    this.policy.onApprovalSettled = (approval, how) => {
+    this.policy.settlements.on(({ approval, ending }) => {
       // A parked turn continues from the waiting step and settles it itself, reading the
       // ledger as it wakes; any other step waiting on this answer closes here (INV-798).
-      if (this.parked.has(approval.id)) this.continueParked(approval.id, how);
+      if (this.parked.has(approval.id)) this.continueParked(approval.id, ending);
       else this.steps?.settleApproval(approval.id);
-      // A confirmation an extension asked for is continued by its callback (INV-861).
-      if (approval.harnessResumes === true) {
-        // A plan's confirmation (INV-862) or an extension's pause (INV-861); each ignores the other's.
-        void this.poppy?.poppyManager.settleApproval(approval.id, how, (agentId, conversation, text) => this.bus.deliverSystem(agentId, text, conversation)); // a Company's operation is answered (INV-1893)
-        this.orchestrations?.settleApproval(approval.id, how); void this.outboxDrafts.settled(approval.id, how).catch(error => console.error(`[outbox] ${error instanceof Error ? error.message : String(error)}`)); // an Outbox draft is delivered or refused (INV-1739)
-        void this.effects?.settleApproval(approval.id, how).catch(error =>
-          console.error(`[effects] ${error instanceof Error ? error.message : String(error)}`)
-        );
-      }
-    };
+      // A confirmation the harness itself continues (INV-861): a plan's, a pause's, an Outbox draft's, a Company's operation.
+      if (approval.harnessResumes === true) settleHarnessWaits({ poppy: this.poppy?.poppyManager, orchestrations: this.orchestrations, outboxDrafts: this.outboxDrafts, effects: this.effects, tell: (agentId, conversation, text) => this.bus.deliverSystem(agentId, text, conversation) }, approval.id, ending);
+    });
     this.networkEvents =
       options.networkEvents === null ? undefined : (options.networkEvents ?? new NetworkEventLog());
     this.pendingWork =
@@ -2107,11 +2103,13 @@ export class Orchestrator {
 
   /** Picks a parked turn back up once the person has answered the approval it waited on. */
   approvalIsParked(id: string): boolean { return this.parked.has(id); }
-  private continueParked(approvalId: string, how: "allowed" | "refused"): void {
+  private continueParked(approvalId: string, ending: ApprovalEnding): void {
     const turn = this.parked.get(approvalId);
     if (turn === undefined) return;
     this.parked.delete(approvalId);
-    this.continueTurn(turn, { id: approvalId, how });
+    const next = parkedNext(ending);
+    if ("how" in next) this.continueTurn(turn, { id: approvalId, how: next.how });
+    else { this.turns?.end(turn.id, next.end); this.steps?.closed(turn.id); } // withdrawn with what it was for: nothing to go on with
   }
 
   private retireInterruptedCheck(turn: InterruptedTurn): boolean {
@@ -2121,7 +2119,7 @@ export class Orchestrator {
     this.turns?.end(turn.id, "result-check-interrupted"); this.steps?.closed(turn.id); if (task?.status === "review") this.tasks!.update(task.id, { note: "A restart interrupted the check of this result; a person decides.", decide: true }, REVIEW_ACTOR); // INV-1904
     return true;
   }
-  private continueTurn(turn: InterruptedTurn, approval?: { id: string; how: "allowed" | "refused" | "gone" }): boolean {
+  private continueTurn(turn: InterruptedTurn, approval?: InterruptedTurnApproval): boolean {
     if (this.retireInterruptedCheck(turn)) return false;
     const goal = this.goalLoop?.resumeGoal(turn);
     if (goal === false) { this.turns?.end(turn.id, "goal no longer active"); return false; }
@@ -2334,7 +2332,11 @@ export class Orchestrator {
   }
 
   /** A person's Stop, from any door: refused from here on, and ended now (stop.ts, INV-2421). */
-  stopAgent(agentId: string, by = "user", sendNow?: Parameters<typeof stopAgent>[4]): boolean { return stopAgent(this.policy, this.bus, agentId, by, sendNow); }
+  stopAgent(agentId: string, by = "user", sendNow?: Parameters<typeof stopAgent>[4]): boolean {
+    // A turn parked on an approval is stopped with the rest: its approval is withdrawn, which ends it (INV-2849).
+    if (sendNow === undefined) for (const [id, turn] of [...this.parked]) if (turn.agentId === agentId) this.policy.end(id, { how: "withdrawn", why: "turn-stopped", by });
+    return stopAgent(this.policy, this.bus, agentId, by, sendNow);
+  }
 
   async prompt(
     agentIdOrName: string,

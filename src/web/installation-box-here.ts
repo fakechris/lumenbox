@@ -47,6 +47,8 @@ interface StrandedDeps {
   /** The installation's own box, when it cannot run here; undefined when it can. */
   hidden(): string | undefined;
   registry: Pick<AgentRegistry, "list" | "agentsIn" | "remove">;
+  /** Told of each agent removed: what waited on a person for it is withdrawn (INV-2849). */
+  gone?(agentId: string): void;
   busy(): readonly string[];
   readJson(): Promise<Record<string, unknown>>;
   refusedAdmin(): boolean;
@@ -68,6 +70,7 @@ export async function strandedAgentsRoute(route: string, deps: StrandedDeps): Pr
   const refused = unrecorded(deps.record, ...chosen.map(agent => ({ act: "agent.delete", subject: agent.id, ...(box !== undefined ? { box } : {}), reason: "its box cannot run here" }))); if (refused) return refused;
   for (const agent of chosen) {
     const { archivedTo } = deps.registry.remove(agent.id, { archive: true });
+    deps.gone?.(agent.id);
     deps.log(`deleted agent ${agent.profile.name} from the box that cannot run here; records archived to ${archivedTo}`);
   }
   return { status: 200, body: { deleted: chosen.map(agent => agent.id) } };
