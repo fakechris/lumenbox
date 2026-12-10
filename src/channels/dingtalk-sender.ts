@@ -17,6 +17,15 @@ export function senderOf(payload: { senderStaffId?: string; senderId?: string })
   return undefined;
 }
 
+/**
+ * The identity of door `name` for one sender, the only place a DingTalk identity is spelled, so a
+ * message and a card press can never name one person two ways (INV-2929). "unknown" when the
+ * frame names nobody.
+ */
+export function identityOf(name: string, from: { senderStaffId?: string; senderId?: string }): string {
+  return `${name}:${senderOf(from) ?? "unknown"}`;
+}
+
 /** The staff id inside an identity of door `name`, what the robot APIs address; none for a sender-id identity. */
 export function staffIdOf(name: string, identity: string | undefined): { userId?: string } {
   if (identity === undefined || !identity.startsWith(`${name}:`)) return {};

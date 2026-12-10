@@ -63,7 +63,7 @@ import { GatewayRefused, openStream, streamStatus } from "./dingtalk-stream.ts";
 import { StreamConnection } from "./stream-connection.ts";
 import type { SocketLine } from "./status-line.ts";
 import { roomFactsOf, type RoomFacts } from "./dingtalk-room.ts";
-import { senderOf, staffIdOf } from "./dingtalk-sender.ts";
+import { identityOf, senderOf, staffIdOf } from "./dingtalk-sender.ts";
 import { personOfChatKey, writingFirst } from "./person-chat.ts";
 
 /**
@@ -848,7 +848,7 @@ export class DingTalkChannel implements ChannelAdapter {
     }`;
     // The person, never the room (dingtalk-sender.ts).
     const person = senderOf(payload);
-    const identity = `${this.name}:${person ?? "unknown"}`;
+    const identity = identityOf(this.name, payload);
     const sender = person ?? "unknown";
 
     // Logged before anything can drop it, under the business id when there is one:
@@ -1263,7 +1263,10 @@ export class DingTalkChannel implements ChannelAdapter {
     const press = approvalPressFrom(frame);
     if (press === undefined || this.cardTemplateId === undefined) return;
     const pending = this.cardApprovals.get(press.instanceId);
-    const identity = `${this.name}:${press.userId}`;
+    // A card frame names the presser by staff id only (cards are created in the default user-id
+    // mode) and carries no sender id: an outside contact's press cannot claim their message
+    // identity, so it stays unlinked and is refused rather than guessed (INV-2929).
+    const identity = identityOf(this.name, { senderStaffId: press.userId });
     if (pending === undefined) {
       this.log(`channel ${this.name}: press on unknown card ${press.instanceId} by ${identity}`);
       await this.send(identity,
@@ -1396,7 +1399,7 @@ export class DingTalkChannel implements ChannelAdapter {
     const route = outboundRoute(conversation.conversationType);
     const asker =
       route === "direct"
-        ? (identity ?? (conversation.userId !== undefined ? `${this.name}:${conversation.userId}` : undefined))
+        ? (identity ?? (conversation.userId !== undefined ? identityOf(this.name, { senderStaffId: conversation.userId }) : undefined))
         : undefined;
     const target = {
       route,
