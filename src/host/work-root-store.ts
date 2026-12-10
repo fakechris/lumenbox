@@ -136,7 +136,7 @@ export class TaskWorkRoots implements RootPersistence {
     const { wait: _wait, ...state } = task.workRoot.state;
     // Whether the card ends with its plan is the transition's rule (task-transition.ts): an open or running one does.
     const moved = transition(task, { door: "release", note: STRANDED_PLAN }, "host", new Date());
-    const closed = "refused" in moved ? {} : { status: moved.task.status, updatedAt: moved.task.updatedAt, history: moved.task.history };
+    const closed = "refused" in moved ? {} : moved.task;
     const released = { ...task, ...closed, workRoot: { ...task.workRoot, state: { ...state, status: "answered" as const, reason: STRANDED_PLAN } } };
     this.write(released);
     return released;

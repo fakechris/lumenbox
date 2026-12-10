@@ -18,76 +18,54 @@
  * A word is what a person writes: not the assignee, not another agent, not the host keeping its books.
  * It grants nothing — the policy gate asks for what it holds on its own card.
  */
-import { clipKeepingFiles } from "../channels/drop-files.ts";
-import { BOOKKEEPERS } from "./review-settle.ts";
 import { askOf, splitAsk } from "./person-ask.ts";
-import type { Task, TaskChange, TaskStore } from "./tasks.ts";
+import { newestLine } from "./task-history.ts";
+import { legacySettlements } from "./task-legacy.ts";
+import { type Asked, openWait, type ReceiptKind, type WaitAnswer, waitOf } from "./task-meaning.ts";
+import type { Task, TaskStore } from "./tasks.ts";
 import { personMessage } from "../agents/work-attention.ts";
 import type { InboundMessage } from "../agents/bus.ts";
 
-/** How a wait ended: the result accepted, sent back, the request answered, the work dropped, or ended by the host with nobody's word. */
-export const RECEIPT_KINDS = ["accepted", "returned", "answered", "dropped", "closed", "lapsed"] as const;
-export type ReceiptKind = (typeof RECEIPT_KINDS)[number];
+export { RECEIPT_KINDS, type ReceiptKind, waitsOn } from "./task-meaning.ts";
 
 /** One settled wait: what was asked, how it ended, who ended it, when, what they said, and whether they said it in the conversation (INV-2384). */
 export interface Receipt { what: ReceiptKind; title: string; by: string; at: string; text?: string; heard?: true }
 
-/** Where the member last put the work in front of the person: its newest move to blocked or to review. */
-function askedAt(task: Pick<Task, "history" | "assigneeId">): number {
-  return task.history.findLastIndex(change => change.by === task.assigneeId && (change.status === "blocked" || change.status === "review"));
-}
+/** What a reader of a wait needs of the task: the fields, and for a record from before them the history they are read from. */
+type Waited = Asked & Pick<Task, "title">;
 
-/** A change read as an answer to a wait, or undefined when it is not one. */
-function answerIn(change: TaskChange, waited: string | undefined, task: Pick<Task, "assigneeId">, isAgent: (id: string) => boolean): ReceiptKind | undefined {
-  if (change.closed !== undefined) return change.closed === "lapsed" ? "lapsed" : "closed";
-  if (change.origin !== undefined && change.origin !== "person") return undefined;
-  if (change.by === task.assigneeId || BOOKKEEPERS.has(change.by) || isAgent(change.by) || change.putOff) return undefined; // put off: not an answer
-  if (change.status === "done") return "accepted";
-  if (change.status === "dropped") return "dropped";
-  if ((change.status === "doing" || change.status === "open") && waited === "review") return "returned";
-  return change.status === undefined && (change.note ?? "").trim() !== "" ? "answered" : undefined;
-}
+const receiptFrom = (title: string, asked: string | undefined, answer: Pick<WaitAnswer, "what" | "by" | "at" | "text" | "heard">): Receipt =>
+  ({ what: answer.what, title: splitAsk(asked).ask?.title ?? title, by: answer.by, at: answer.at, ...(answer.text !== undefined ? { text: answer.text } : {}), ...(answer.heard ? { heard: true as const } : {}) });
 
 /**
  * The line a settled card collapses to, or undefined while the work still waits unanswered or never
  * waited. It is about the newest wait only: a member that asks again has a card again, and the old
  * line gives way to it. The newest answer wins, so "answered, then sent back" reads as sent back.
  */
-export function receiptOf(task: Pick<Task, "history" | "assigneeId" | "title">, isAgent: (id: string) => boolean = () => false): Receipt | undefined {
-  return settlement(task, isAgent)?.receipt;
+export function receiptOf(task: Waited, isAgent: (id: string) => boolean = () => false): Receipt | undefined {
+  const wait = waitOf(task, isAgent);
+  return wait?.answer === undefined ? undefined : receiptFrom(task.title, wait.note, wait.answer);
 }
 
 /**
  * Whether the work is in front of a person with no answer yet: the member moved it to blocked or to review, and nobody
  * has settled that since. The next move is theirs, so a date coming is theirs to hear, not the member's (INV-2652).
  */
-export function awaitsPerson(task: Pick<Task, "history" | "assigneeId" | "title">, isAgent: (id: string) => boolean = () => false): boolean {
-  return askedAt(task) >= 0 && settlement(task, isAgent) === undefined;
-}
-
-/** The receipt and which change it was read from. */
-function settlement(task: Pick<Task, "history" | "assigneeId" | "title">, isAgent: (id: string) => boolean): { receipt: Receipt; index: number } | undefined {
-  const newest = settlementsOf(task, isAgent).at(-1);
-  return newest !== undefined && newest.index > askedAt(task) ? newest : undefined;
+export function awaitsPerson(task: Waited, isAgent: (id: string) => boolean = () => false): boolean {
+  const wait = waitOf(task, isAgent);
+  return wait !== undefined && wait.answer === undefined;
 }
 
 /**
- * Every answer to every wait in the task's history, oldest first, each with the change it was read from and whether the wait was
- * for a result (`review`) or for words (`blocked`). The card's line (`receiptOf`) is the newest of these when it answers the
- * newest wait; `/api/v1/inbox/receipts` lists them all (INV-2707), so a person reads the same answer on the Mac and the phone.
+ * Every answer to every wait the task's history still holds, oldest first, each with whether the wait was for a result
+ * (`review`) or for words (`blocked`). The card's line (`receiptOf`) is kept on the task; this list is what
+ * `/api/v1/inbox/receipts` shows (INV-2707), and the history is the only record of the earlier ones.
  */
-export function settlementsOf(task: Pick<Task, "history" | "assigneeId" | "title">, isAgent: (id: string) => boolean = () => false): { receipt: Receipt; index: number; waited: "blocked" | "review" }[] {
-  const found: { receipt: Receipt; index: number; waited: "blocked" | "review" }[] = [];
-  let asked: TaskChange | undefined;
-  task.history.forEach((change, index) => {
-    if (change.by === task.assigneeId && (change.status === "blocked" || change.status === "review")) { asked = change; return; }
-    const what = asked === undefined ? undefined : answerIn(change, asked.status, task, isAgent);
-    if (asked === undefined || what === undefined) return;
-    const said = what === "closed" || what === "lapsed" ? "" : (change.note ?? "").trim(), title = splitAsk(asked.note).ask?.title ?? task.title;
-    const receipt: Receipt = { what, title, by: change.by, at: change.at, ...(said !== "" ? { text: clipKeepingFiles(said, 600) } : {}), ...(change.heard ? { heard: true as const } : {}) };
-    found.push({ receipt, index, waited: asked.status === "review" ? "review" : "blocked" });
+export function settlementsOf(task: Pick<Task, "history" | "assigneeId" | "title">, isAgent: (id: string) => boolean = () => false): { receipt: Receipt; waited: "blocked" | "review" }[] {
+  return legacySettlements(task, isAgent).map(found => {
+    const answer = { what: found.what, by: found.change.by, at: found.change.at, text: found.text, heard: found.change.heard };
+    return { waited: found.waited, receipt: receiptFrom(task.title, found.asked.note, answer) };
   });
-  return found;
 }
 
 /** How the member is told a person's words on its work: the line before them and the line after, as personWordLine writes them. */
@@ -142,20 +120,19 @@ export function watchPersonWord(
   isAgent: (id: string) => boolean,
   deliver: (task: Task, text: string, by: string | undefined) => void
 ): void {
-  // The newest word told per task. A word is known by the id of the change it was read from (INV-2851), never by where that change
-  // sits in the history: the history is capped, so the last place in it is the same number for every word once it is full (INV-2829).
-  // A line written before lines had ids is known by when, who and what.
+  // The newest word told per task. A word is known by the id of the line that answered (INV-2851), which the wait keeps, never
+  // by where that line sits in the history: the history is capped, so the last place in it is the same number for every word once
+  // it is full (INV-2829).
   const told = new Map<string, string>();
   store.onChange(task => {
-    const found = settlement(task, isAgent);
+    const answer = waitOf(task, isAgent)?.answer, receipt = receiptOf(task, isAgent);
     // Only the change just made: an answer already on the record when something else moves is not said again.
-    if (found === undefined || found.index !== task.history.length - 1 || task.assigneeId === undefined || task.proposedBy !== undefined) return;
-    if (found.receipt.what !== "returned" && found.receipt.what !== "answered") return;
-    if (found.receipt.heard) return; // typed in the conversation: the member has it as the person's message already (answerTyped)
-    const change = task.history[found.index]!, word = change.id ?? [change.at, change.by, change.note ?? ""].join("\u0000");
-    if (told.get(task.id) === word) return;
-    told.set(task.id, word);
-    deliver(task, personWordLine(task, found.receipt), found.receipt.text !== undefined ? found.receipt.by : undefined);
+    if (answer === undefined || receipt === undefined || answer.id !== newestLine(task) || task.assigneeId === undefined || task.proposedBy !== undefined) return;
+    if (answer.what !== "returned" && answer.what !== "answered") return;
+    if (answer.heard) return; // typed in the conversation: the member has it as the person's message already (answerTyped)
+    if (told.get(task.id) === answer.id) return;
+    told.set(task.id, answer.id);
+    deliver(task, personWordLine(task, receipt), answer.text !== undefined ? answer.by : undefined);
   });
 }
 
@@ -164,13 +141,6 @@ export function watchPersonWord(
  * and what a wake about the task is admitted under (task-attention.ts), including a cancelled one.
  */
 export const workOf = (task: Task): string | undefined => task.workRoot?.state.id ?? task.pursuit?.workId ?? task.progress?.active?.workId;
-
-/**
- * Whom a request waits on (INV-2329/2340, as for a question): the person whose work it is, else the person who asked for the
- * task; undefined when an agent asked for it, which makes it nobody's in particular.
- */
-export const waitsOn = (task: Task, isAgent: (id: string) => boolean): string | undefined =>
-  task.workRoot?.state.principal ?? (isAgent(task.requester) ? undefined : task.requester);
 
 /**
  * Speaking in the conversation is the response to what the agent waits on there (INV-2491; INV-2384 for requests for words).
@@ -194,11 +164,11 @@ export function answerTyped(tasks: Pick<TaskStore, "list" | "update"> & { agents
   // Typed, not pressed: a card's press and a chat's task message are admitted unsteerable, to the work they name.
   if (!personMessage(message) || message.steerable === false || message.text.trim() === "") return;
   const conversation = message.conversation ?? "main", by = message.principalId ?? "web", isAgent = (id: string) => tasks.agents?.has(id) === true;
-  const askedAt = (task: Task) => task.history.findLast(change => change.by === task.assigneeId && change.status === "blocked")?.at ?? "";
+  // The ask that stands on each: unanswered, the card still where it put it, waiting on the person who wrote (the wait says whom).
+  const asked = (task: Task) => task.status === "blocked" ? openWait(task, isAgent) : undefined;
   const open = tasks.list().filter(task =>
-    task.status === "blocked" && task.assigneeId === agentId && (task.conversation ?? "main") === conversation && task.proposedBy === undefined && askOf(task) !== undefined &&
-    !(Date.parse(task.snoozeUntil ?? "") > now) && receiptOf(task, isAgent) === undefined &&
-    (waitsOn(task, isAgent) ?? by) === by && (workOf(task) === undefined || workOf(task) === message.work?.id));
-  const newest = open.sort((a, b) => askedAt(b).localeCompare(askedAt(a)))[0];
+    task.assigneeId === agentId && (task.conversation ?? "main") === conversation && task.proposedBy === undefined && asked(task) !== undefined && askOf(task) !== undefined &&
+    !(Date.parse(task.snoozeUntil ?? "") > now) && (asked(task)!.on ?? by) === by && (workOf(task) === undefined || workOf(task) === message.work?.id));
+  const newest = open.sort((a, b) => asked(b)!.at.localeCompare(asked(a)!.at))[0];
   if (newest !== undefined) tasks.update(newest.id, { note: message.text, heard: true }, by);
 }

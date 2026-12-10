@@ -529,7 +529,7 @@ test("a task starts at the level the rule infers, says why, and a person may set
 test("turnFinished clears a stale channel failure-blocked status on subsequent success, while preserving agent-blocked work", () => {
   const store = new TaskStore(null);
   const timedOut = store.create({ title: "Setup routines", requester: "chris", assigneeId: "mia" })!;
-  store.update(timedOut.id, { status: "blocked", note: "failed: Request timed out." }, "channel");
+  store.turnFailed(timedOut.id, "Request timed out."); // the failure is the block's reason, said by the one that writes it (INV-2851)
   assert.equal(store.get(timedOut.id)!.status, "blocked");
   assert.equal(store.turnFinished(timedOut.id)!.task.status, "done", "a subsequent successful turn clears a stale channel timeout block");
 

@@ -23,6 +23,7 @@
  * the gate, on its own card.
  */
 import { isFence, opener, type NoteNames } from "./labelled-note.ts";
+import { waitOf } from "./task-meaning.ts";
 import type { Task } from "./tasks.ts";
 
 /** What is in the way: the person does something elsewhere, tells the member something, gives a go-ahead, or looks at a result. */
@@ -168,8 +169,9 @@ export function askCheckpoints(text: string | undefined): AskCheckpoint[] {
 }
 
 /** The request a member's newest word on a task carries, while the task waits on a person: blocked, or delivered for a look. */
-export function askOf(task: Pick<Task, "status" | "history" | "assigneeId">): PersonAsk | undefined {
+export function askOf(task: Pick<Task, "status" | "history" | "assigneeId" | "kept" | "wait">): PersonAsk | undefined {
   if (task.status !== "blocked" && task.status !== "review") return undefined;
-  const change = task.history.findLast(move => move.status === task.status);
-  return change === undefined || change.by !== task.assigneeId ? undefined : splitAsk(change.note).ask;
+  // The wait is the member's newest move to where the task now stands; once the status has moved again, it is no longer what the card says.
+  const wait = waitOf(task);
+  return wait === undefined || wait.left !== undefined || wait.for !== task.status ? undefined : splitAsk(wait.note).ask;
 }

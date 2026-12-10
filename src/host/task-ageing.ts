@@ -1,6 +1,6 @@
 import { envNumber } from "../config.ts";
-import { AGING_ACTOR } from "./task-actors.ts";
 import { dueOf } from "./task-fields.ts";
+import { putOffLast } from "./task-meaning.ts";
 import type { Task } from "./tasks.ts";
 
 export const TASK_IDLE_MS = envNumber("AGENTBOX_TASKS_IDLE_DAYS", 7) * 24 * 3_600_000;
@@ -23,9 +23,9 @@ export function ageingClockAt(task: Task): number {
 
 export function idleAfterSnooze(task: Task): boolean {
   if (task.snoozeUntil === undefined || task.aging?.reason !== "idle" || task.aging.nudges === 0) return false;
-  // A snooze is a recent edit, not new work. Any later work edit gets a fresh idle window.
-  const lastEdit = task.history.findLast(change => change.by !== AGING_ACTOR);
-  return lastEdit?.at === task.updatedAt && lastEdit.putOff === true;
+  // A snooze is a recent edit, not new work. Anything its agent or a person does later gets a fresh idle window; the host's own
+  // lines do not (`putOffAt` against `actedAt`, task-meaning.ts).
+  return putOffLast(task);
 }
 
 export const ageingArchivable = (task: Task, t: number): boolean =>

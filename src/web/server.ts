@@ -1899,11 +1899,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
           const settled = orchestrator.tasks?.turnFinished(taskId);
           return settled?.task.status === "review" ? "review" : "done";
         }
-        orchestrator.tasks?.update(
-          taskId,
-          { status: "blocked", note: `failed: ${note ?? "unknown"}` },
-          "channel"
-        );
+        orchestrator.tasks?.turnFailed(taskId, note);
         return "failed";
       },
     },

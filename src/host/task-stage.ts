@@ -11,6 +11,7 @@
  */
 
 import {workRootSummary} from "./work-root-store.ts";
+import { choiceOf } from "./task-meaning.ts";
 import type { Task } from "./tasks.ts";
 
 /** Every stage the table below gives. `review`: an agent is named as reviewer (INV-1647), the K-reviewer record settles it, no person is asked. */
@@ -63,11 +64,10 @@ export function stageWorldOf<T extends Pick<Task, "conversation" | "assigneeId" 
  * | working         | status doing and something of it runs now                             |
  * | idle            | status doing and nothing runs: it waits for a message, a job, a wake  |
  */
-export function taskStage(task: Pick<Task, "status" | "history" | "mandate" | "proposedBy" | "workRoot">, world: StageWorld): TaskStage {
+export function taskStage(task: Pick<Task, "status" | "history" | "mandate" | "proposedBy" | "workRoot" | "kept" | "choice" | "assigneeId">, world: StageWorld): TaskStage {
   if (task.status === "done" || task.status === "dropped") return "ended";
   if (world.undelivered) return "person/delivery";
-  const last = task.history.at(-1);
-  const asksWithOptions = task.status === "blocked" && last?.options !== undefined && last.options.length > 0;
+  const asksWithOptions = task.status === "blocked" && choiceOf(task) !== undefined; // the answers the block offers, while they stand, whatever was written after them (INV-2851)
   const staleMandate = task.mandate?.stale !== undefined && task.mandate.withdrawn === undefined;
   if (world.questionPending || asksWithOptions || staleMandate) return "person/answer";
   if (task.status === "review") return (world.checkPending ?? world.reviewerIsAgent) === true ? "review" : "person/review";
