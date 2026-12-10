@@ -21,11 +21,11 @@ useTempDirCleanup();
 
 const NOW = new Date("2026-12-10T12:00:00Z");
 const ROSTER = [
-  { id: "dee", name: "Dee", role: "driver", identities: ["feishu:ou_dee", "ding:dee"] },
-  { id: "eve", name: "Eve", role: "driver", identities: ["feishu:ou_eve"] },
-  { id: "chris", name: "Chris", role: "admin", identities: ["telegram:chris"] },
+  { id: "dee", name: "Dee", role: "driver", identities: ["feishu:ou_dee", "web:dee"] },
+  { id: "eve", name: "Eve", role: "driver", identities: ["feishu:ou_eve", "web:eve"] },
+  { id: "chris", name: "Chris", role: "admin", identities: ["telegram:chris", "web:chris"] },
 ];
-const principals = { list: () => ROSTER, byId: (id: string) => ROSTER.find(person => person.id === id), personOf: (identity: string) => ROSTER.find(person => person.identities.includes(identity)) };
+const principals = { list: () => ROSTER, personOf: (id: string) => ROSTER.find(person => person.id === id || person.identities.includes(id)) };
 
 /** One reply owed to a chat whose send was not confirmed. `asker`: the chat identity that asked; the task it opened waits on whoever that is. */
 function world(asker = "feishu:ou_dee") {
@@ -63,7 +63,7 @@ function world(asker = "feishu:ou_dee") {
 
 test("the rule: a reply is the person's its work waits on, else the roster person who asked; an Admin gets no reach into it by role", () => {
   const w = world();
-  const rosterWorld = { task: () => w.task, isAgent: (id: string) => id === "agent", personOf: (id: string) => principals.byId(id) ?? principals.personOf(id) };
+  const rosterWorld = { task: () => w.task, isAgent: (id: string) => id === "agent", personOf: principals.personOf };
   assert.equal(replyOwner({ taskId: w.task.id, identity: "feishu:ou_eve" }, rosterWorld)?.id, "dee", "the work's person, before the chat identity");
   assert.equal(replyOwner({ identity: "feishu:ou_eve" }, { ...rosterWorld, task: () => undefined })?.id, "eve", "with no work on record, whoever holds the identity that asked");
   assert.equal(replyOwner({ identity: "feishu:ou_stranger" }, { ...rosterWorld, task: () => undefined }), undefined, "an identity nobody on the roster holds is nobody's");
@@ -77,7 +77,7 @@ test("the member it answers, who is no Admin, has it under Needs you, reads it, 
   const w = world();
   const [item] = await w.needsYou("dee");
   assert.deepEqual([item?.ref, item?.for, item?.reply?.standing, item?.ignored?.code], ["reply:owed", "dee", "owner", "reply-waits"]);
-  const read = await w.route("dee", "GET");
+  const read = await w.route("web:dee", "GET");
   assert.deepEqual([read.status, read.body.reply?.content, read.body.reply?.standing], [200, "The answer, in full", "owner"]);
   assert.equal((await w.route("dee", "POST", "send")).status, 200);
   assert.deepEqual(w.sent, ["The answer, in full"]);
@@ -89,7 +89,7 @@ test("the member it answers, who is no Admin, has it under Needs you, reads it, 
 
 test("the member it answers may discard it instead", async () => {
   const w = world();
-  assert.equal((await w.route("dee", "POST", "discard")).status, 200);
+  assert.equal((await w.route("web:dee", "POST", "discard")).status, 200);
   assert.deepEqual([w.sent, w.acts, w.deliveries.pending()], [[], [], []]);
   assert.deepEqual(await w.needsYou("dee"), []);
 });
@@ -98,7 +98,9 @@ test("another member sees nothing of it: not the item, not the reply, not the ac
   const w = world();
   assert.deepEqual(await w.needsYou("eve"), []);
   assert.deepEqual((await w.route("eve", "GET", undefined, true)).body.replies, []);
-  assert.deepEqual([(await w.route("eve", "GET")).status, (await w.route("eve", "POST", "send")).status, (await w.route("eve", "POST", "discard")).status], [404, 404, 404]);
+  for (const who of ["eve", "web:eve", "web:unknown"]) {
+    assert.deepEqual([(await w.route(who, "GET")).status, (await w.route(who, "POST", "send")).status, (await w.route(who, "POST", "discard")).status], [404, 404, 404]);
+  }
   assert.deepEqual(w.sent, []);
 });
 
@@ -108,11 +110,11 @@ test("an Admin who is not that person sees that the channel failed, and is refus
   assert.deepEqual([item?.ref, item?.title, item?.for, item?.reply?.standing, item?.ignored?.code], ["reply:owed", "Not delivered: Ada's reply to feishu:oc_room", undefined, "operational", "reply-channel"]);
   assert.match(item!.detail, /The send was not confirmed: the door answered 502$/, "which reply, when, and the channel's error");
   assert.equal(JSON.stringify(item).includes("The answer, in full"), false);
-  const read = await w.route("chris", "GET");
+  const read = await w.route("web:chris", "GET");
   assert.deepEqual([read.status, read.body.reply?.content, read.body.reply?.token, read.body.reply?.canSend, read.body.reply?.canDiscard, read.body.reply?.standing], [200, "", "", false, false, "operational"]);
   assert.deepEqual((await w.route("chris", "GET", undefined, true)).body.replies?.map(row => [row.id, row.content, row.token]), [["owed", "", ""]]);
   for (const action of ["send", "discard"] as const) {
-    const refused = await w.route("chris", "POST", action);
+    const refused = await w.route("web:chris", "POST", action);
     assert.deepEqual([refused.status, refused.body.code], [403, "delivery-not-yours"]);
   }
   assert.deepEqual([w.sent, w.acts, w.deliveries.pending().length], [[], [], 1], "nothing was sent, discarded or recorded as done");
@@ -144,10 +146,10 @@ test("the bubble's mark is found by the message the reply answers and the turn i
     { kind: "text", role: "user", turnId: "t2", causedBy: ["m-2"], text: "a later question" },
     { kind: "text", role: "assistant", turnId: "t2", text: "The answer, in full" },
   ];
-  const marked = w.views.marked(thread, "agent", "main", "dee");
+  const marked = w.views.marked(thread, "agent", "main", "web:dee");
   assert.deepEqual(marked.map(entry => entry.undelivered?.id), [undefined, undefined, undefined, undefined, undefined, "owed", undefined, undefined], "the last thing said in that turn — not the same words said in another");
   assert.deepEqual(marked[5]!.undelivered, { id: "owed", where: "feishu:oc_room", state: "unknown", at: NOW.toISOString(), error: "The send was not confirmed: the door answered 502", may: true });
-  assert.deepEqual(["eve", "chris"].map(who => w.views.marked(thread, "agent", "main", who)[5]!.undelivered?.may), [false, false], "another reader of the thread, an Admin included, sees the mark and nothing to press");
+  assert.deepEqual(["web:eve", "web:chris"].map(who => w.views.marked(thread, "agent", "main", who)[5]!.undelivered?.may), [false, false], "another reader of the thread, an Admin included, sees the mark and nothing to press");
   assert.deepEqual(w.views.marked(thread, "agent", "another-topic", "dee").map(entry => entry.undelivered), thread.map(() => undefined));
 });
 

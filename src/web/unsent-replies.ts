@@ -98,7 +98,7 @@ export function owedReplyBlockers(owed: readonly Pick<Delivery, "id" | "agentId"
 /** What the reply views read of the host. */
 export interface ReplyViewsDeps {
   recovery: Pick<DeliveryRecovery, "unsent" | "marks" | "asked">;
-  principals: { list(): People; byId(id: string): { id: string; name?: string; role: string } | undefined; personOf(identity: string): { id: string; name?: string } | undefined };
+  principals: { list(): People; personOf(identity: string): { id: string; name?: string; role: string } | undefined };
   registry: { has(agentId: string): boolean };
   tasks(): { get(id: string): Task | undefined } | undefined;
 }
@@ -111,11 +111,12 @@ export interface BubbleMark { id: string; where: string; state: ReplyMark["state
  * list under "Needs you", to the routes that read and settle it, and to the mark on its bubble.
  */
 export function replyViewsOf(deps: ReplyViewsDeps) {
-  const world: ReplyOwnerWorld = { task: id => deps.tasks()?.get(id), isAgent: id => deps.registry.has(id), personOf: id => deps.principals.byId(id) ?? deps.principals.personOf(id) };
+  const world: ReplyOwnerWorld = { task: id => deps.tasks()?.get(id), isAgent: id => deps.registry.has(id), personOf: id => deps.principals.personOf(id) };
   /** Nobody signed in is the installation's own credential: its sole Admin, as elsewhere on the page. */
   const viewerOf = (principalId: string | undefined) => {
-    const id = principalId === undefined || principalId === "" ? soleAdmin(deps.principals.list()) : principalId;
-    return { id, admin: principalId === undefined || principalId === "" || (id !== undefined && deps.principals.byId(id)?.role === "admin") };
+    if (!principalId) return { id: soleAdmin(deps.principals.list()), admin: true };
+    const person = deps.principals.personOf(principalId);
+    return { id: person?.id, admin: person?.role === "admin" };
   };
   const standingOf = (reply: { taskId?: string | undefined; identity?: string | undefined }, principalId: string | undefined) => standingOn(reply, viewerOf(principalId), world);
   return {

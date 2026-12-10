@@ -23,9 +23,9 @@ export function walkEnv(home, lang, root) {
 }
 
 /** Starts the fixture for one language; resolves with its address and a stop() that ends it and removes the home. */
-export async function startFixture({ root, lang, fixture }) {
+export async function startFixture({ root, lang, fixture, env }) {
   const home = mkdtempSync(join(tmpdir(), `lumen-walk-${lang}-`));
-  const child = spawn(process.execPath, ["--experimental-transform-types", fixture], { env: walkEnv(home, lang, root), stdio: ["ignore", "pipe", "pipe"] });
+  const child = spawn(process.execPath, ["--experimental-transform-types", fixture], { env: { ...walkEnv(home, lang, root), ...env }, stdio: ["ignore", "pipe", "pipe"] });
   // However the walk ends — a thrown error, Ctrl-C — the server does not outlive it.
   const orphan = () => { if (child.exitCode === null) child.kill("SIGKILL"); rmSync(home, { recursive: true, force: true }); };
   process.once("exit", orphan);

@@ -25,6 +25,24 @@ const placed = (c, seen) => {
 
 export const STEPS = [
   {
+    name: "a linked sign-in can discard its own failed reply from Needs you",
+    replyFixture: true,
+    when: c => !!c.meta.unsentReply,
+    act: async c => {
+      const { linkedSignIn, unsentReply } = c.meta;
+      await c.page.setExtraHTTPHeaders({ "x-agentbox-user": linkedSignIn });
+      await c.open();
+      await c.page.locator("#needs").click();
+      const row = c.page.locator("#view .row", { hasText: unsentReply.chatKey });
+      await row.getByRole("button", { name: c.t("ui.next.reply.discard"), exact: true }).click();
+      await row.waitFor({ state: "hidden" });
+      await c.page.reload();
+      c.replyStillOwed = ((await c.get("/api/attention")).mine ?? []).some(item => item.reply && inc(item.title, unsentReply.chatKey));
+    },
+    expect: async c => want(!c.replyStillOwed, "the discarded reply still waits after reloading"),
+    needs: 0,
+  },
+  {
     name: "the sidebar heads a personal desktop install's sandbox as yours",
     act: async () => {},
     expect: async (c, seen) => want(inc(seen.sidebar, c.t("ui.first.yours") + " · "), `the sidebar does not start "${c.t("ui.first.yours")} · …": "${seen.sidebar.slice(0, 80)}"`),
