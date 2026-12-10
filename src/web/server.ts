@@ -4208,7 +4208,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
 
         const delivered = await taskDeliveryRoute(route, { board: orchestrator.tasks, refused: () => refused(), readJson: () => readJson(req), mayRead: mayReadTask, by: caller.userId ?? "web", view: taskView }); if (delivered) { if (delivered.status) send(res, delivered.status, delivered.body); return; }
         const checkResponse = await resultCheckRoute(route, url, { checks: orchestrator.resultChecks, tasks: orchestrator.tasks, refused: write => refusedRole(write ? "admin" : "viewer"), mayRead: mayReadTask, readJson: () => readJson(req), by: caller.userId ?? "web" }); if (checkResponse) { if (checkResponse.status) send(res, checkResponse.status, checkResponse.body); return; }
-        const recoveredReply = await deliveryRecoveryRoute(route, url, { recovery: replyRecovery, refused, standing: id => replyViews.standing(id, caller.userId, callerRole === "admin"), readJson: () => readJson(req), mayRead: row => mayReadAgent(row.agentId) && (!row.taskId || !orchestrator.tasks?.get(row.taskId) || mayReadTask(orchestrator.tasks.get(row.taskId)!)), by: caller.userId ?? "web", record: adminAct }); if (recoveredReply) { if (recoveredReply.status) send(res, recoveredReply.status, recoveredReply.body); return; }
+        const recoveredReply = await deliveryRecoveryRoute(route, url, { recovery: replyRecovery, refused, standing: id => replyViews.standing(id, caller.userId, callerRole), readJson: () => readJson(req), mayRead: row => mayReadAgent(row.agentId) && (!row.taskId || !orchestrator.tasks?.get(row.taskId) || mayReadTask(orchestrator.tasks.get(row.taskId)!)), by: caller.userId ?? "web", record: adminAct }); if (recoveredReply) { if (recoveredReply.status) send(res, recoveredReply.status, recoveredReply.body); return; }
         if (route === "POST /api/tasks/update") {
           if (refused()) return;
           const board = orchestrator.tasks;
@@ -5706,7 +5706,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
           }
           // Which thread — the team room by default, or one outside chat.
           const conversation = url.searchParams.get("conversation") ?? MAIN_CONVERSATION;
-          const shown = replyViews.marked(displayOf(id, conversation), id, conversation, caller.userId, callerRole === "admin"), owner = callerRole === "viewer" ? undefined : { id: caller.userId };
+          const shown = replyViews.marked(displayOf(id, conversation), id, conversation, caller.userId, callerRole), owner = callerRole === "viewer" ? undefined : { id: caller.userId };
           const forks = url.searchParams.get("sync") === "1"
             ? forksForConversation(orchestrator.pendingWork, conversationLive, orchestrator.bus, id, conversation, forkUsageRecords)
             : undefined;
@@ -5816,7 +5816,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
         }
         if (route === "GET /api/attention") {
           const me = caller.userId === undefined ? undefined : principals.resolve(caller.userId), board = orchestrator.tasks;
-          const answer = await decisionsFor(decisionWorld, viewerOf(me, readable, callerRole === "admin"));
+          const answer = await decisionsFor(decisionWorld, viewerOf(me, readable, callerRole));
           const shown = (item: AttentionItem) => {
             const task = board?.get(item.ref);
             const needsRequester = task && item.kind === "nudged" && !board?.mayDeliver(task, caller.userId ?? "web", "accept");

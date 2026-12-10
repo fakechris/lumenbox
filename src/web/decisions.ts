@@ -17,7 +17,7 @@ import { HOST_DOWN } from "../host/routine-stall.ts";
 import { routineKeyIn } from "../host/routine-ledger.ts";
 import type { UnsentReply } from "../host/delivery-recovery.ts";
 import type { Draft } from "../host/outbox-drafts.ts";
-import type { Principals } from "../host/principals.ts";
+import type { Principals, Role } from "../host/principals.ts";
 import type { PendingApproval } from "../host/policy.ts";
 import type { WatchedQuestion } from "../host/question-expiry.ts";
 import type { Task } from "../host/tasks.ts";
@@ -35,7 +35,7 @@ export interface DecisionWorld {
   routinesHeld(): Promise<readonly { slug: string; name: string; at: string; by: string; code: string; reason: string; boxId?: string; agentId?: string }[]>;
   undeliverable(): readonly { id: string; chatKey: string; purpose: string; attempts: number; lastError?: string }[];
   /** Replies to a chat whose send was not confirmed and that are still owed (INV-2849). */
-  unsentReplies?(principalId: string, adminAllowed?: boolean): readonly (UnsentReply & { standing: UnsentStanding; ownerId?: string })[];
+  unsentReplies?(principalId: string, role?: Role): readonly (UnsentReply & { standing: UnsentStanding; ownerId?: string })[];
   /** Questions put to an agent on outside work that nobody answered: the operator's alone. */
   unanswered(): readonly { work: string; agent: string; detail: string; deadline?: string }[];
   nameOf(id: string): string;
@@ -69,13 +69,13 @@ export interface Viewer {
   principalId: string;
   identities: readonly string[];
   all: boolean;
-  replyAdminAllowed?: boolean;
+  replyRole?: Role | undefined;
   sees: { agent(agentId: string): boolean; box(boxId: string): boolean; task(task: Task): boolean };
 }
 
 /** The viewer a page request is for: the signed-in person and their reach, or — nobody signed in — the operator, who sees all. */
-export function viewerOf(person: { id: string; identities: readonly string[] } | undefined, reach: Reach, replyAdminAllowed = true): Viewer {
-  return { principalId: person?.id ?? "", identities: person?.identities ?? [], all: person === undefined, replyAdminAllowed, sees: { agent: reach.agent, box: reach.box, task: reach.task } };
+export function viewerOf(person: { id: string; identities: readonly string[] } | undefined, reach: Reach, replyRole?: Role): Viewer {
+  return { principalId: person?.id ?? "", identities: person?.identities ?? [], all: person === undefined, replyRole, sees: { agent: reach.agent, box: reach.box, task: reach.task } };
 }
 
 /**
@@ -119,7 +119,7 @@ export async function decisionsFor(world: DecisionWorld, viewer: Viewer, now?: D
     outbox: world.drafts().filter(draft => agentOk(draft.agentId)),
     undeliverable: world.undeliverable(),
     // The person a reply answers is shown their own; an Admin, within the boxes they reach (INV-2849).
-    unsentReplies: (world.unsentReplies?.(viewer.principalId, viewer.replyAdminAllowed) ?? []).filter(reply => reply.standing === "owner" || agentOk(reply.agentId)),
+    unsentReplies: (world.unsentReplies?.(viewer.principalId, viewer.replyRole) ?? []).filter(reply => reply.standing === "owner" || agentOk(reply.agentId)),
     exceptionsHanded: world.exceptions().filter(entry => entry.handedAt !== undefined && entry.skip === undefined && entry.urgent !== true && entry.notice !== true && entry.resolvedAt === undefined && agentOk(entry.agent)),
     // A notice no chat door could carry (INV-2680): it waits on a person from the moment it is left, until dismissed.
     notices: world.exceptions().filter(entry => entry.notice === true && entry.resolvedAt === undefined && agentOk(entry.agent)),

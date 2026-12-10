@@ -11,7 +11,7 @@
 
 import type { Delivery } from "../host/deliveries.ts";
 import type { DeliveryRecovery, ReplyMark, UnsentReply } from "../host/delivery-recovery.ts";
-import { soleAdmin } from "../host/principals.ts";
+import { type Role, soleAdmin } from "../host/principals.ts";
 import type { Task } from "../host/tasks.ts";
 import { mayActOn, replyOwner, type ReplyOwnerWorld, type ReplyStanding, standingOn } from "./reply-owner.ts";
 import { type Locale, resolveLocale } from "../i18n/locale.ts";
@@ -118,28 +118,28 @@ export function replyViewsOf(deps: ReplyViewsDeps) {
     const person = deps.principals.personOf(principalId);
     return { id: person?.id, admin: adminAllowed && person?.role === "admin" };
   };
-  const standingOf = (reply: { taskId?: string | undefined; identity?: string | undefined }, principalId: string | undefined, adminAllowed = true) =>
-    standingOn(reply, viewerOf(principalId, adminAllowed), world);
+  const standingOf = (reply: { taskId?: string | undefined; identity?: string | undefined }, principalId: string | undefined, role?: Role): ReplyStanding =>
+    role === "viewer" ? "none" : standingOn(reply, viewerOf(principalId, role === undefined || role === "admin"), world);
   return {
     ownerOf: (reply: { taskId?: string | undefined; identity?: string | undefined }) => replyOwner(reply, world),
     /** What "Needs you" lists for this person. */
-    listFor(principalId: string | undefined, adminAllowed = true) {
+    listFor(principalId: string | undefined, role?: Role) {
       return deps.recovery.unsent().flatMap(reply => {
-        const standing = standingOf(reply, principalId, adminAllowed), ownerId = replyOwner(reply, world)?.id;
+        const standing = standingOf(reply, principalId, role), ownerId = replyOwner(reply, world)?.id;
         return standing === "none" ? [] : [{ ...reply, standing, ...(ownerId !== undefined ? { ownerId } : {}) }];
       });
     },
     /** Where this person stands on one owed reply, for the routes. */
-    standing(replyId: string, principalId: string | undefined, adminAllowed: boolean): ReplyStanding {
+    standing(replyId: string, principalId: string | undefined, role: Role): ReplyStanding {
       const asked = deps.recovery.asked(replyId);
-      return asked === undefined ? "none" : standingOf(asked, principalId, adminAllowed);
+      return asked === undefined ? "none" : standingOf(asked, principalId, role);
     },
     /**
      * Marks a conversation's entries: the last thing the agent said in the turn a message opened carries what became of its
      * reply. Found by the message the reply answers and the turn it ran in, never by where it stands or what it says.
      */
     marked<E extends { kind?: string; role?: string; turnId?: string; causedBy?: readonly string[] }>(
-      entries: readonly E[], agentId: string, conversation: string, principalId: string | undefined, adminAllowed: boolean,
+      entries: readonly E[], agentId: string, conversation: string, principalId: string | undefined, role: Role,
     ): (E & { undelivered?: BubbleMark })[] {
       const marks = deps.recovery.marks(agentId, conversation).filter(mark => mark.messageId !== undefined);
       if (marks.length === 0) return [...entries];
@@ -147,7 +147,7 @@ export function replyViewsOf(deps: ReplyViewsDeps) {
       for (const mark of marks) {
         const turns = new Set(entries.filter(entry => entry.role === "user" && entry.turnId !== undefined && entry.causedBy?.includes(mark.messageId!)).map(entry => entry.turnId));
         const last = entries.findLastIndex(entry => entry.kind === "text" && entry.role === "assistant" && entry.turnId !== undefined && turns.has(entry.turnId));
-        if (last >= 0) at.set(last, { id: mark.id, where: mark.chatKey, state: mark.state, at: mark.at, error: mark.reason, may: mayActOn(standingOf(mark, principalId, adminAllowed)) });
+        if (last >= 0) at.set(last, { id: mark.id, where: mark.chatKey, state: mark.state, at: mark.at, error: mark.reason, may: mayActOn(standingOf(mark, principalId, role)) });
       }
       return entries.map((entry, index) => (at.has(index) ? { ...entry, undelivered: at.get(index)! } : entry));
     },

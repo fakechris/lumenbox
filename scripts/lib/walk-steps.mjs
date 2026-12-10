@@ -25,11 +25,15 @@ const placed = (c, seen) => {
 
 export const STEPS = [
   {
-    name: "a linked sign-in can discard its own failed reply from Needs you",
+    name: "a linked sign-in can discard its own failed reply from Needs you only when it can drive",
     replyFixture: true,
     when: c => !!c.meta.unsentReply,
     act: async c => {
       const { linkedSignIn, unsentReply } = c.meta;
+      const pending = async () => ((await c.get("/api/attention")).mine ?? []).some(item => item.reply && inc(item.title, unsentReply.chatKey));
+      await c.page.setExtraHTTPHeaders({ "x-agentbox-user": linkedSignIn, "x-agentbox-role": "viewer" });
+      await c.open();
+      c.viewerAskedToSettle = await pending();
       await c.page.setExtraHTTPHeaders({ "x-agentbox-user": linkedSignIn });
       await c.open();
       await c.page.locator("#needs").click();
@@ -37,9 +41,12 @@ export const STEPS = [
       await row.getByRole("button", { name: c.t("ui.next.reply.discard"), exact: true }).click();
       await row.waitFor({ state: "hidden" });
       await c.page.reload();
-      c.replyStillOwed = ((await c.get("/api/attention")).mine ?? []).some(item => item.reply && inc(item.title, unsentReply.chatKey));
+      c.replyStillOwed = await pending();
     },
-    expect: async c => want(!c.replyStillOwed, "the discarded reply still waits after reloading"),
+    expect: async c => [
+      ...want(!c.viewerAskedToSettle, "a read-only owner is asked to settle a reply"),
+      ...want(!c.replyStillOwed, "the discarded reply still waits after reloading"),
+    ],
     needs: 0,
   },
   {
