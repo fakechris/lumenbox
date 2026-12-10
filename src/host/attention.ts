@@ -140,7 +140,7 @@ export interface AttentionInput {
   /** Pending approvals, the most common block (INV-1622/1627): one item each, answered from the strip. */
   approvals?: readonly { id: string; agentId: string; agentName: string; description: string; action?: string; phrase?: Phrase; requestedAt: string; why?: string; taskLevel?: number; returnTo?: { conversation: string } }[];
   /** Secrets and settings an agent asked for with AskSecret (web/secret-requests.ts): only the person has them (docs/121 §8a row 3). */
-  secrets?: readonly { id: string; agentId: string; agentName: string; description: string; kind?: "secret" | "value"; conversation?: string }[];
+  secrets?: readonly SecretAsked[];
   /** Desktops an agent handed to the person (HandOverDesktop, INV-2880): the agent waits, mid-task, until they hand it back. */
   handovers?: readonly { id: string; agentId: string; agentName: string; instruction: string; reason: string; conversation?: string }[];
   /** Outbox drafts waiting for a person (INV-1739); each is listed once, as itself, never again as its consent record. */
@@ -300,6 +300,14 @@ export function urgencyOf(kind: AttentionItem["kind"]): number {
   return kind === "approval" || kind === "outbox" ? 0 : kind === "question" || kind === "secret" || kind === "handover" || kind === "credentials" ? 1 : kind === "spend-limit" || kind === "paused" || kind === "routine-paused" ? 2 : 3;
 }
 
+/**
+ * A secret or a setting an agent asked for, as it is listed. `listedAs`: what the item is named by, fixed when it was
+ * asked — the secret's name, as a client has always known it, unless another agent's request for that name was already
+ * waiting, and then the request's own id: two requests are two items, and neither answers for the other (INV-2849).
+ */
+export interface SecretAsked { id: string; listedAs?: string; agentId: string; agentName: string; description: string; kind?: "secret" | "value"; conversation?: string }
+export const secretRefOf = (request: SecretAsked): string => request.listedAs ?? request.id;
+
 export function attentionFor(input: AttentionInput): Attention {
   const now = (input.now ?? new Date()).getTime();
   const mine: AttentionItem[] = [];
@@ -344,7 +352,7 @@ export function attentionFor(input: AttentionInput): Attention {
   // A secret or a setting an agent asked for: nobody else has it. It waits in the conversation it was asked in, on its card.
   for (const request of input.secrets ?? []) {
     mine.push({
-      kind: "secret", ref: request.id, ...said(request.kind === "value" ? "setting" : "secret", { who: request.agentName, id: request.id }), detail: request.description,
+      kind: "secret", ref: secretRefOf(request), ...said(request.kind === "value" ? "setting" : "secret", { who: request.agentName, id: request.id }), detail: request.description,
       with: request.agentName, agentId: request.agentId, at: { agentId: request.agentId, conversation: request.conversation ?? "main" }, ignored: { code: "secret-waits", who: request.agentName },
     });
   }

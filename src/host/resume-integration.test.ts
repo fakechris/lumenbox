@@ -340,8 +340,9 @@ const resultText = (registry: AgentRegistry, agentId: string, toolUseId: string)
     .map(block => block.content?.[0]?.text ?? "")
     .join("\n");
 
-for (const outcome of ["allow", "deny", "expire", "stop"] as const) {
-  test(`approval ${outcome} outcome ${outcome === "allow" ? "executes one retry" : "does not execute"}`, async () => {
+for (const outcome of ["allow", "deny", "expire", "stop", "allow-before-restore"] as const) {
+  const allowed = outcome === "allow" || outcome === "allow-before-restore";
+  test(`approval ${outcome} outcome ${allowed ? "executes one retry" : "does not execute"}`, async () => {
     const f = stepFixture();
     const previousApprovalTools = process.env.AGENTBOX_APPROVAL_TOOLS;
     process.env.AGENTBOX_APPROVAL_TOOLS = "bash";
@@ -363,11 +364,13 @@ for (const outcome of ["allow", "deny", "expire", "stop"] as const) {
       let resumedRound = 0;
       const resumed = await f.restart(() => {
         resumedRound += 1;
-        return outcome === "allow" && resumedRound === 1
+        return allowed && resumedRound === 1
           ? call("c2", "bash", { command: "rm -rf build" })
           : say("The approval outcome is settled.");
       });
-      assert.deepEqual(resumed.resumeInterrupted(), { resumed: 0, abandoned: 0, parked: 1 });
+      // The audit's window (07-F4): the chat doors are open and the turns the last process left are not restored yet.
+      if (outcome === "allow-before-restore") resumed.heldAnswers.hold();
+      else assert.deepEqual(resumed.resumeInterrupted(), { resumed: 0, abandoned: 0, parked: 1 });
       const deps = {
         policy: resumed.policy,
         parked: (id: string) => resumed.approvalIsParked(id),
@@ -378,6 +381,11 @@ for (const outcome of ["allow", "deny", "expire", "stop"] as const) {
 
       if (outcome === "allow") {
         assert.equal(answerApproval(deps, { id: approvalId, allow: true, scope: "once", decider: "person" }), true);
+      } else if (outcome === "allow-before-restore") {
+        assert.equal(resumed.approvalIsParked(approvalId), true, "a turn still to be restored waits on it: it resumes by itself, and no second note is sent");
+        assert.equal(answerApproval(deps, { id: approvalId, allow: true, scope: "once", decider: "person" }), true);
+        assert.equal(resumedRound, 0, "nothing runs before the turn is restored");
+        assert.deepEqual(resumed.resumeInterrupted(), { resumed: 1, abandoned: 0 }, "the restored turn takes the answer that was kept for it");
       } else if (outcome === "deny") {
         assert.equal(answerApproval(deps, { id: approvalId, allow: false, scope: "once", decider: "person" }), true);
       } else if (outcome === "expire") {
@@ -394,10 +402,10 @@ for (const outcome of ["allow", "deny", "expire", "stop"] as const) {
       }
       assert.equal(resumed.approvalIsParked(approvalId), false);
       await resumed.settle();
-      assert.equal(f.ran.length, outcome === "allow" ? 1 : 0, "only a live grant permits one retry");
+      assert.equal(f.ran.length, allowed ? 1 : 0, "only a live grant permits one retry");
       // The waiting call is told how its approval ended, in those words: time running out is not a person's refusal.
       const waitingCall = entriesOf(f.registry, ada.id).filter(entry => entry.role === "user" && entry.text?.startsWith("[host]")).map(entry => entry.text).join("\n");
-      if (outcome === "allow") assert.match(waitingCall, /The person allowed this bash call/);
+      if (allowed) assert.match(waitingCall, /The person allowed this bash call/);
       else if (outcome === "deny") assert.match(waitingCall, /The person refused this bash call/);
       else if (outcome === "expire") assert.match(waitingCall, /Nobody answered the request for this bash call .* so it expired\. Nobody refused it/);
       else {

@@ -9,16 +9,18 @@ import { WorkControl, type WorkTarget } from "../host/work-control.ts";
 import type { Orchestrator } from "../host/orchestrator.ts";
 import type { AgentPauses } from "../host/agent-pause.ts";
 import type { QuestionWatch } from "../host/question-expiry.ts";
-import type { WorkStamp } from "../agents/work-attention.ts";
+import type { PersonWait, PersonWaits } from "../host/person-waits.ts";
 import { holdsConversation } from "../host/task-attention.ts";
 import { routineConversation } from "../host/routine-session.ts";
 import { apiError } from "./api-error.ts";
 
-type NativeEntries = Pick<Map<string,{agentId:string;work?:WorkStamp}>,"entries"|"delete">;
-export function workControlFor(host: Orchestrator, pauses: AgentPauses, questions: QuestionWatch, secrets: NativeEntries, desktops: NativeEntries, runner?: import("../host/host-runner.ts").HostRunner): WorkControl {
+/** The waits a cancelled work takes with it (host/person-waits.ts): each is withdrawn through its one exit, so whatever shows it is told (INV-2849). */
+type NativeWaits = Pick<PersonWaits<PersonWait>, "list" | "withdraw">;
+export function workControlFor(host: Orchestrator, pauses: AgentPauses, questions: QuestionWatch, secrets: NativeWaits, desktops: NativeWaits, runner?: import("../host/host-runner.ts").HostRunner): WorkControl {
+  const of = (waits: NativeWaits, kind: "secret" | "desktop", workId: string) => waits.list().filter(row => row.work?.id === workId).map(row => ({ kind, id: row.waitId, agentId: row.agentId }));
   return new WorkControl({host,pauses,questions,runner,native:{
-    list: workId => [...secrets.entries()].filter(([,row])=>row.work?.id===workId).map(([id,row])=>({kind:"secret",id,agentId:row.agentId})).concat([...desktops.entries()].filter(([,row])=>row.work?.id===workId).map(([id,row])=>({kind:"desktop",id,agentId:row.agentId}))),
-    cancel: workId => { for(const map of [secrets,desktops]) for(const [id,row] of map.entries()) if(row.work?.id===workId) map.delete(id); },
+    list: workId => [...of(secrets, "secret", workId), ...of(desktops, "desktop", workId)],
+    cancel: workId => { for (const waits of [secrets, desktops]) waits.withdraw(row => row.work?.id === workId, "work-cancelled", "work-control"); },
   }});
 }
 export async function pauseManagedMembers(host: Orchestrator, pauses: AgentPauses, agents: string[], by: string, reason: string) {

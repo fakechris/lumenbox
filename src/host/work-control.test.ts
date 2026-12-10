@@ -1,4 +1,5 @@
 import {test} from "node:test";
+import { type PersonWait, PersonWaits } from "./person-waits.ts";
 import assert from "node:assert/strict";
 import {rmSync} from "node:fs";
 import {join} from "node:path";
@@ -27,7 +28,9 @@ test("the real host revokes a task and its native waits before callbacks, retain
     const focus=host.bus.workAttention!, root=focus.begin(mia.id,"main",[{...user("request"),taskBinding:{taskId:rootTask.id,role:"executor" as const}}])!;focus.link(root,mia.id,zed.id);focus.settle(root,"waiting");
     const other=focus.begin(zed.id,"main",[user("independent")])!;
     const questions=new QuestionWatch(), q=questions.ask({agentId:mia.id,agentName:"Mia",conversation:"main",question:"Continue?",work:root}).question;
-    const secrets=new Map([["credential",{agentId:mia.id,work:root}]]), desktops=new Map([[mia.id,{agentId:mia.id,work:root}]]);
+    const secrets=new PersonWaits<PersonWait>(null), desktops=new PersonWaits<PersonWait>(null), nativeEnds:string[]=[];
+    secrets.ask({waitId:"sr-credential",agentId:mia.id,work:root,at:""});desktops.ask({waitId:"ho-1",agentId:mia.id,work:root,at:""});desktops.ask({waitId:"ho-other",agentId:zed.id,work:other,at:""});
+    for(const waits of [secrets,desktops])waits.on(({wait,ending})=>nativeEnds.push(`${wait.waitId}:${ending.how}:${ending.how==="withdrawn"?ending.why:""}`));
     const pauses=new AgentPauses({dirFor:id=>registry.dirFor(id),interrupt:ids=>host.bus.interruptAgents(ids,"paused"),wake:()=>{},tell:async()=>{},receipt:()=>{},log:()=>{},box:()=>undefined});
     const control=workControlFor(host,pauses,questions,secrets,desktops), target={agentId:mia.id,conversation:"main"};
     const first=control.preview(target);
@@ -85,7 +88,7 @@ test("the real host revokes a task and its native waits before callbacks, retain
     releaseLate();await lateStarting;
     assert.equal(focus.cancelled(root.id)?.resources.find(row=>row.id===lateRecord.id)?.state,"unconfirmed","a late creation whose cleanup fails stays recoverable");
     assert.equal(focus.valid(root,mia.id),false);assert.equal(focus.valid(other,zed.id),true);
-    assert.equal(questions.list().some(row=>row.id===q.id),false);assert.equal(secrets.size,0);assert.equal(desktops.size,0);assert.equal(host.policy.pending().length,0);assert.deepEqual(approvalEnds,["true:withdrawn:work-cancelled:Chris"],"withdrawn with its work, told once: nobody refused it (INV-2849)");assert.equal(tasks.get(rootTask.id)!.status,"dropped");assert.equal(tasks.get(child.id)!.status,"dropped");
+    assert.equal(questions.list().some(row=>row.id===q.id),false);assert.equal(secrets.list().length,0);assert.deepEqual(desktops.list().map(row=>row.waitId),["ho-other"],"another work's handover is untouched");assert.deepEqual(nativeEnds,["sr-credential:withdrawn:work-cancelled","ho-1:withdrawn:work-cancelled"],"each is withdrawn through its exit and told, not deleted in silence (INV-2849)");assert.equal(host.policy.pending().length,0);assert.deepEqual(approvalEnds,["true:withdrawn:work-cancelled:Chris"],"withdrawn with its work, told once: nobody refused it (INV-2849)");assert.equal(tasks.get(rootTask.id)!.status,"dropped");assert.equal(tasks.get(child.id)!.status,"dropped");
     assert.equal(pendingWork.open().some(row=>row.id===item),false);
     assert.ok(ended.resources.some(row=>row.kind==="ext-job" && row.state==="unconfirmed"),"unknown external work is not called stopped");
     host.bus.deliverSystem(mia.id,"LATE_CANCELLED_RESULT","main",root.id);await host.bus.idle();assert.equal(calls,0);
@@ -107,7 +110,7 @@ test("the preview of a record holding a routine's conversation names the routine
     const host=new Orchestrator({registry,useBox:false,inbox:null,mcp:null,hooks:null,tasks,extensions:null,client:fakeModel(()=>{throw new Error("no turn runs here");})});
     host.scheduler.status=(async()=>[{slug:"daily-digest",name:"Daily digest"},{slug:"weekly",name:"Weekly review"}]) as never;
     const pauses=new AgentPauses({dirFor:id=>registry.dirFor(id),interrupt:()=>[],wake:()=>{},tell:async()=>{},receipt:()=>{},log:()=>{},box:()=>undefined});
-    const control=workControlFor(host,pauses,new QuestionWatch(),new Map(),new Map());
+    const control=workControlFor(host,pauses,new QuestionWatch(),new PersonWaits(null),new PersonWaits(null));
     const deps={host,pauses,refused:()=>false,refusedRole:()=>false,mayReadAgent:()=>true,mayReadTask:()=>true,by:()=>"admin",readJson:async()=>({})};
     const got=await workControlRoute("GET /api/work-control/preview",new URL(`http://localhost/?taskId=${held.id}`),control,deps);
     assert.deepEqual((got!.body as {resumes?:string[]}).resumes,["Daily digest"],"the routine whose own conversation it holds, and no other");

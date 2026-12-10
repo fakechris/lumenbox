@@ -4,6 +4,7 @@
  * signature. The rest of the inbox is proved on a real server in contract.test.ts.
  */
 
+import { PersonWaits } from "../../host/person-waits.ts";
 import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { createHash, generateKeyPairSync, sign } from "node:crypto";
@@ -32,12 +33,13 @@ const credential = (id: string): ClientCredential => ({ id, kind: id === "dev_an
 async function api(t: TestContext, shown?: { items: unknown[]; tasks: unknown[] }) {
   const home = tempDir("inbox-secret-");
   t.after(() => rmSync(home, { recursive: true, force: true }));
-  const pending = new Map<string, SecretRequest>([["GITHUB_TOKEN", { id: "GITHUB_TOKEN", agentId: "a1", agentName: "Writer", description: "to push the site", at: "2026-11-28T00:00:00.000Z" }]]);
+  const pending = new PersonWaits<SecretRequest>(null);
+  pending.ask({ waitId: "sr-1", id: "GITHUB_TOKEN", agentId: "a1", agentName: "Writer", description: "to push the site", at: "2026-11-28T00:00:00.000Z" });
   const vault: { id: string; value?: string; grants?: { holder: string }[] }[] = [], told: string[] = [], logs: string[] = [];
   const secretDeps = { pending, vault: { setSecret: (input: { id: string; value?: string; grants?: { holder: string }[] }) => { vault.push(input); } }, deliverSystem: (_agent: string, text: string) => { told.push(text); }, log: (line: string) => logs.push(line) };
   const decisions = {
     // The items as attention.ts lists a secret request (decisions.ts), beside the records they were made from.
-    inbox: async () => ({ items: shown?.items ?? [...pending.values()].map(request => ({ kind: "secret", ref: request.id, title: `Give ${request.agentName} the secret ${request.id}`, detail: request.description, agentId: request.agentId })), approvals: [], drafts: [], tasks: shown?.tasks ?? [], secrets: shown?.items === undefined ? [...pending.values()] : [] }),
+    inbox: async () => ({ items: shown?.items ?? pending.list().map(request => ({ kind: "secret", ref: request.id, title: `Give ${request.agentName} the secret ${request.id}`, detail: request.description, agentId: request.agentId })), approvals: [], drafts: [], tasks: shown?.tasks ?? [], secrets: shown?.items === undefined ? pending.list() : [] }),
     saveSecret: (id: string, value: string, by: string, forAgent: string) => answerSecret(secretDeps, id, value, by, forAgent),
     stepUpKeyOf: (id: string) => (id === "dev_ann" ? { id: "key-1", publicKey: deviceKey.publicKey.export({ type: "spki", format: "der" }).toString("base64url") } : undefined),
   } as unknown as DecisionAccess;
@@ -86,7 +88,7 @@ test("a secret an agent asked for: listed for those who may read the agent, save
   assert.equal(saved.status, 200, text);
   assert.equal(saved.headers.get("cache-control"), "no-store");
   assert.deepEqual(box.vault, [{ id: "GITHUB_TOKEN", description: "to push the site", value, grants: [{ holder: "agent:a1" }] }], "into the vault, for the agent that asked, in the form a grant is read by (INV-2496)");
-  assert.equal(box.pending.size, 0);
+  assert.equal(box.pending.list().length, 0);
   assert.ok(!text.includes(value), "never in the answer");
   assert.ok(box.told.every(line => !line.includes(value)) && box.told.some(line => line.includes("GITHUB_TOKEN")), "the agent is told it is saved, by name");
   assert.ok(box.logs.every(line => !line.includes(value)), "never in a log");
@@ -150,7 +152,8 @@ test("what the review found: a question settles only once its answer is admitted
   assert.equal(updates.length, 1);
 
   // A secret asked for again under the same name by another agent: the person's save does not go to that one.
-  const pending = new Map<string, SecretRequest>([["K", { id: "K", agentId: "a2", agentName: "Other", description: "", at: "" }]]);
+  const pending = new PersonWaits<SecretRequest>(null);
+  pending.ask({ waitId: "sr-2", id: "K", agentId: "a2", agentName: "Other", description: "", at: "" });
   const vault: unknown[] = [];
   assert.equal(answerSecret({ pending, vault: { setSecret: input => { vault.push(input); } }, deliverSystem: () => {}, log: () => {} }, "K", "v", "ann", "a1"), "unknown");
   assert.deepEqual(vault, []);

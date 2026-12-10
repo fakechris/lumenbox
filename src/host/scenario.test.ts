@@ -5,6 +5,7 @@ import { SurfaceLedger } from "./show-ui.ts";
 import { ResultChecks } from "./result-check-policy.ts";
 import { Claims } from "./claims.ts";
 import { PolicyGate } from "./policy.ts";
+import { PersonWaits } from "./person-waits.ts";
 import { planCards } from "./plan-cards.ts";
 import { orgSkillsDir, toolsDir } from "./box-paths.ts";
 import { OrgSkillSetup } from "./org-skill-setup.ts";
@@ -7324,7 +7325,7 @@ test("an agent in its sandbox needs an address and a key: one card asks for both
   const FAKE = "FAKE-KEY-0123456789abcdef", OTHER = "FAKE-OTHER-KEY-9876543210fedcba", URL_ = "https://aimdr.example.test/api";
   const dir = tempDir("agentbox-sandbox-secret-");
   const vault = new Vault(join(dir, "vault.json"), join(dir, "vault-audit.jsonl"));
-  const pending = new Map<string, import("../web/secret-requests.ts").SecretRequest>();
+  const pending = new PersonWaits<import("../web/secret-requests.ts").SecretRequest>(null);
   const logs: string[] = [], events: unknown[] = [], chatCards: unknown[] = [], requests: string[] = [], results: string[] = [];
   const askSecret = secretAsker({ pending, broadcast: event => events.push(event), toChat: card => { chatCards.push(card); return "feishu:ou_1"; }, publicUrl: () => undefined, log: line => logs.push(line) });
   const received: { command: string; env?: Record<string, string>; stdinEnv?: string }[] = [];
@@ -7362,8 +7363,8 @@ test("an agent in its sandbox needs an address and a key: one card asks for both
       bus.sendFromUser(frontId, "aimdr 装好了，帮我把 aimdr 配好。");
       await bus.wake(frontId); await bus.idle();
       // One card: both items wait under the same card; the chat is told where to fill it in and offered nothing to reply with.
-      assert.deepEqual([...pending.values()].map(row => [row.id, row.kind, row.use]), [["AIMDR_BASE_URL", "value", undefined], ["AIMDR_COPILOT_API_KEY", "secret", "sandbox"]]);
-      assert.equal(new Set([...pending.values()].map(row => row.group)).size, 1, "one card");
+      assert.deepEqual(pending.list().map(row => [row.id, row.kind, row.use]), [["AIMDR_BASE_URL", "value", undefined], ["AIMDR_COPILOT_API_KEY", "secret", "sandbox"]]);
+      assert.equal(new Set(pending.list().map(row => row.group)).size, 1, "one card");
       assert.equal(chatCards.length, 1);
       assert.match(JSON.stringify(chatCards[0]), /LumenBox app/);
       assert.doesNotMatch(JSON.stringify(chatCards[0]), /Button|TextField/, "nothing in the chat to type a secret into");
@@ -7373,7 +7374,7 @@ test("an agent in its sandbox needs an address and a key: one card asks for both
       // The agent's next card: a key it says it will use in its sandbox, which the person keeps to this computer.
       bus.sendFromUser(frontId, "再配一个 OTHER_KEY。");
       await bus.wake(frontId); await bus.idle();
-      assert.deepEqual(pending.get("OTHER_KEY")?.usable, { host: false, sandbox: true }, "what the card warns from: nothing on this computer could use it");
+      assert.deepEqual(pending.list().find(row => row.id === "OTHER_KEY")?.usable, { host: false, sandbox: true }, "what the card warns from: nothing on this computer could use it");
       assert.equal(answer({ answers: [{ id: "OTHER_KEY", value: OTHER, scope: "host" }] }).outcome, "saved");
       await bus.idle();
     },
@@ -7412,7 +7413,7 @@ test("a blocked worker routes missing sandbox configuration to its parent, which
   const { takeForkConfigurationNotices } = await import("./tools.ts");
   const dir = tempDir("agentbox-fork-missing-config-");
   const vault = new Vault(join(dir, "vault.json"), join(dir, "vault-audit.jsonl"));
-  const pending = new Map<string, import("../web/secret-requests.ts").SecretRequest>();
+  const pending = new PersonWaits<import("../web/secret-requests.ts").SecretRequest>(null);
   const logs: string[] = [], events: unknown[] = [], chatCards: unknown[] = [], asks: { agentId: string; conversation?: string; items?: unknown }[] = [];
   const modelRequests: { worker: boolean; prompt: string }[] = [];
   const FAKE_HOST_ONLY = "SYNTHETIC-HOST-ONLY-VALUE-0123456789";
@@ -7485,7 +7486,7 @@ test("a blocked worker routes missing sandbox configuration to its parent, which
       assert.equal(asks.length, 1);
       assert.equal(asks[0]?.agentId, frontId, "the parent agent owns the request");
       assert.equal(asks[0]?.conversation, "main", "the request was made in the parent conversation");
-      assert.deepEqual([...pending.values()].map(row => [row.id, row.kind, row.use]), [["MISSING_CONFIG", "secret", "sandbox"]]);
+      assert.deepEqual(pending.list().map(row => [row.id, row.kind, row.use]), [["MISSING_CONFIG", "secret", "sandbox"]]);
       bus.sendFromUser(frontId, "Please resume the worker now.");
       await bus.wake(frontId);
       await bus.idle();
@@ -7524,7 +7525,7 @@ test("a foreground fork returns the host configuration notice during its live pa
   const { PendingWork } = await import("./pending-work.ts");
   const dir = tempDir("agentbox-foreground-missing-config-");
   const vault = new Vault(join(dir, "vault.json"), join(dir, "vault-audit.jsonl"));
-  const pending = new Map<string, import("../web/secret-requests.ts").SecretRequest>();
+  const pending = new PersonWaits<import("../web/secret-requests.ts").SecretRequest>(null);
   const logs: string[] = [], events: unknown[] = [], chatCards: unknown[] = [], asks: { agentId: string; conversation?: string; items?: unknown }[] = [];
   const modelRequests: { worker: boolean; prompt: string }[] = [];
   const secretAsking = secretAsker({
@@ -7585,7 +7586,7 @@ test("a foreground fork returns the host configuration notice during its live pa
     assert.equal(asks.length, 1, "the parent created the request during the live person turn");
     assert.equal(asks[0]?.agentId, observed.frontId);
     assert.equal(asks[0]?.conversation, "main");
-    assert.deepEqual([...pending.values()].map(row => [row.id, row.kind, row.use]), [["MISSING_CONFIG", "secret", "sandbox"]]);
+    assert.deepEqual(pending.list().map(row => [row.id, row.kind, row.use]), [["MISSING_CONFIG", "secret", "sandbox"]]);
     assert.equal(chatCards.length, 1);
     assert.equal(shellCalls.length, 0, "the worker command never reached the box");
     const childText = episode.registry.readTranscript(observed.agentId, observed.child)

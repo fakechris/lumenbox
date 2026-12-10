@@ -1,7 +1,7 @@
 /**
  * Where an agent's AskSecret lands on this server, and how the page answers it (moved out of server.ts, INV-2496).
  *
- * - The ask: each item waits under its name (secret-requests.ts), the page and the classic page are told one event per
+ * - The ask: each item waits under its own id (secret-requests.ts), the page and the classic page are told one event per
  *   item, and the chat the agent was driven from is told what is asked and where to fill it in — as words, with no field
  *   and no button, because a secret is never collected in a chat (a card whose reply could carry a value would invite
  *   one). A setting is pointed to the same place: one card, one place to answer it.
@@ -13,12 +13,16 @@
 import { type A2uiMessage, SHOW_UI_CATALOG_ID } from "../host/show-ui-catalog.ts";
 import type { AskSecretCall } from "../host/ask-secret-tool.ts";
 import type { SecretUse } from "../host/vault.ts";
-import { type SecretAnswer, type SecretAnswerDeps, type SecretRequest, answerSecrets, dismissSecret, withdrawSecrets } from "./secret-requests.ts";
+import { type SecretAnswer, type SecretAnswerDeps, type SecretRequest, type SecretRequestReference, type SecretWaits, answerSecrets, dismissSecret, findSecret, withdrawSecrets } from "./secret-requests.ts";
+import { secretRefOf } from "../host/attention.ts";
 import { apiError } from "./api-error.ts";
 
+/** One item was asked for. `id` is its name; `waitId` and `conversation` say which wait, and where it was asked (INV-2849). */
+export interface SecretRequestedEvent { type: "secret_requested"; agentId: string; agentName: string; id: string; group: string; description: string; waitId: string; conversation?: string }
+
 export interface SecretAskerDeps {
-  pending: Map<string, SecretRequest>;
-  broadcast(event: { type: "secret_requested"; agentId: string; agentName: string; id: string; group: string; description: string }): void;
+  pending: SecretWaits;
+  broadcast(event: SecretRequestedEvent): void;
   /** The chat door that drove the agent, when there is one; undefined when nobody is there. */
   toChat?(input: { agentId: string; agentName: string; conversation?: string; principalId?: string; surfaceId: string; title: string; messages: A2uiMessage[] }): string | undefined;
   publicUrl(): string | undefined;
@@ -61,13 +65,17 @@ export function secretAsker(deps: SecretAskerDeps): (input: AskSecretCall) => st
     }
     const at = new Date().toISOString();
     const rows: SecretRequest[] = input.items.map(item => ({
-      ...item, agentId: input.agentId, agentName: input.agentName, group: input.group, at,
+      ...item, waitId: deps.pending.newId("sr"), agentId: input.agentId, agentName: input.agentName, group: input.group, at,
       ...(input.work !== undefined ? { work: input.work } : {}),
       ...(input.conversation !== undefined ? { conversation: input.conversation } : {}),
     }));
     for (const row of rows) {
-      deps.pending.set(row.id, row); // the same agent asking for the same name again replaces what was waiting
-      deps.broadcast({ type: "secret_requested", agentId: row.agentId, agentName: row.agentName, id: row.id, group: input.group, description: row.description });
+      // The same agent asking for the same name again takes its earlier ask back; another agent's ask for that name is untouched.
+      deps.pending.withdraw(waiting => waiting.agentId === row.agentId && waiting.id === row.id, "asker-withdrew", `agent:${row.agentId}`, "asked again");
+      // Listed by its name unless another agent's request already is: that one keeps the name, this one goes by its own id.
+      deps.pending.ask({ ...row, listedAs: deps.pending.list().some(waiting => secretRefOf(waiting) === row.id) ? row.waitId : row.id });
+      deps.broadcast({ type: "secret_requested", agentId: row.agentId, agentName: row.agentName, id: row.id, group: input.group, description: row.description, waitId: row.waitId,
+        ...(row.conversation !== undefined ? { conversation: row.conversation } : {}) });
     }
     const notice = chatNotice(input.agentName, rows, deps.publicUrl());
     const chat = deps.toChat?.({ agentId: input.agentId, agentName: input.agentName, ...(input.conversation !== undefined ? { conversation: input.conversation } : {}),
@@ -94,11 +102,18 @@ export interface SecretRouteContext {
 
 const scopeOf = (raw: unknown): SecretUse | undefined => (raw === "sandbox" || raw === "host" ? raw : undefined);
 
+/** The name is waiting, but not on the card the person answered: it was asked again since their page drew it. */
+function changedSince(waits: SecretWaits, reference: SecretRequestReference): boolean {
+  const found = findSecret(waits, reference.id, { group: reference.group });
+  // A body that names no card answers only a request that has none (one from before cards carried a group).
+  return found !== undefined ? found.group !== reference.group : waits.list().some(request => request.id === reference.id);
+}
+
 /** The routes; false when `route` is none of them. */
 export async function secretRequestRoute(deps: SecretAnswerDeps, context: SecretRouteContext): Promise<boolean> {
   const { route } = context;
   if (route === "GET /api/secrets/requests") {
-    context.send(200, { requests: [...deps.pending.values()].filter(entry => context.mayReadAgent(entry.agentId)) });
+    context.send(200, { requests: deps.pending.list().filter(entry => context.mayReadAgent(entry.agentId)) });
     return true;
   }
   if (route !== "POST /api/secrets/requests/answer" && route !== "POST /api/secrets/requests/dismiss") return false;
@@ -106,9 +121,8 @@ export async function secretRequestRoute(deps: SecretAnswerDeps, context: Secret
   const body = await context.body();
   if (route === "POST /api/secrets/requests/dismiss") {
     const id = String(body.id ?? ""), group = typeof body.group === "string" ? body.group : undefined;
-    const current = deps.pending.get(id);
-    if (current !== undefined && current.group !== group) { context.send(409, { ...apiError("request-changed"), id }); return true; }
-    context.send(200, { dismissed: dismissSecret(deps, id, context.by) });
+    if (changedSince(deps.pending, { id, ...(group !== undefined ? { group } : {}) })) { context.send(409, { ...apiError("request-changed"), id }); return true; }
+    context.send(200, { dismissed: dismissSecret(deps, id, context.by, { group }) });
     return true;
   }
   const answerOf = (raw: Record<string, unknown> | undefined): SecretAnswer => {
@@ -125,23 +139,21 @@ export async function secretRequestRoute(deps: SecretAnswerDeps, context: Secret
   const first = answers[0]?.id ?? skipped[0]?.id ?? "";
   if (answers.length === 0 && skipped.length === 0) { context.send(400, context.valueRequired()); return true; }
   if (answers.some(answer => answer.value === "")) { context.send(400, context.valueRequired()); return true; }
-  const changed = [...answers, ...skipped].find(reference => {
-    const current = deps.pending.get(reference.id);
-    return current !== undefined && current.group !== reference.group;
-  });
+  const waiting = (reference: SecretRequestReference) => findSecret(deps.pending, reference.id, { group: reference.group });
+  const changed = [...answers, ...skipped].find(reference => changedSince(deps.pending, reference));
   if (changed !== undefined) { context.send(409, { ...apiError("request-changed"), id: changed.id }); return true; }
-  const missing = [...answers, ...skipped].find(reference => !deps.pending.has(reference.id));
+  const missing = [...answers, ...skipped].find(reference => waiting(reference) === undefined);
   if (missing !== undefined) { context.send(404, context.notPending(missing.id)); return true; }
   // Record the act first for every pending secret: refusal before a written line is safe, a store before one is not.
   const acts = answers
-    .filter(answer => deps.pending.get(answer.id)?.kind !== "value")
+    .filter(answer => waiting(answer)?.kind !== "value")
     .map(answer => {
-      const row = deps.pending.get(answer.id), where = answer.scope ?? "host";
+      const row = waiting(answer), where = answer.scope ?? "host";
       return { act: "vault.answer", subject: answer.id, ...(row !== undefined ? { after: `agent:${row.agentId} · ${where === "sandbox" ? "this computer and its sandbox" : "this computer"}` } : {}) };
     });
   if (acts.length > 0 && context.actRefused(...acts)) return true;
   const savedMeta = answers
-    .map(answer => ({ answer, row: deps.pending.get(answer.id) }))
+    .map(answer => ({ answer, row: waiting(answer) }))
     .filter(pair => pair.row !== undefined && pair.row.kind !== "value");
   const answered = answerSecrets(deps, { answers, skipped, ...(typeof body.note === "string" ? { note: body.note } : {}) }, context.by);
   if (answered.outcome === "saved") {

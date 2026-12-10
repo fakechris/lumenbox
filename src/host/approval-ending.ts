@@ -30,7 +30,9 @@ export type Withdrawal =
   /** The agent that asked was removed. */
   | "agent-removed"
   /** The wait itself failed, or the call it was for is not being made. */
-  | "wait-failed";
+  | "wait-failed"
+  /** The agent that asked took its own request back, or asked again in its place. */
+  | "asker-withdrew";
 
 export type ApprovalEnding =
   | { how: "allowed"; by: string; scope: "once" | "session" | "always" }
@@ -73,6 +75,7 @@ const WITHDRAWN_BECAUSE: Record<Withdrawal, string> = {
   "work-cancelled": "the work it was for was cancelled",
   "agent-removed": "the agent that asked was removed",
   "wait-failed": "the call it was for is not being made",
+  "asker-withdrew": "the agent that asked took it back",
 };
 
 /**

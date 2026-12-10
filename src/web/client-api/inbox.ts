@@ -14,7 +14,7 @@
  */
 
 import type { AttentionItem } from "../../host/attention.ts";
-import { ignoredText, isDecision, urgencyOf } from "../../host/attention.ts";
+import { ignoredText, isDecision, secretRefOf, urgencyOf } from "../../host/attention.ts";
 import type { Draft } from "../../host/outbox-drafts.ts";
 import type { PendingApproval } from "../../host/policy.ts";
 import type { Task } from "../../host/tasks.ts";
@@ -44,7 +44,7 @@ export interface DecisionAccess {
   say(person: ClientPerson, agentId: string, conversation: string, text: string, questionId?: string): Promise<void>;
   /** `forAgent`: the agent the person was shown asking; a request now made by another under that name is not theirs to answer. */
   saveSecret(id: string, value: string, by: string, forAgent: string): "saved" | "unknown" | "empty";
-  dismissSecret(id: string, by: string): boolean;
+  dismissSecret(id: string, by: string, forAgent?: string): boolean;
   /** A decision on work, as the page's buttons make it. */
   work(person: ClientPerson, taskId: string, decision: "done" | "keep-open" | "put-off" | "stop", until?: string, note?: string): Promise<{ ok: true } | { ok: false; why: string }>;
   stepUpKeyOf(deviceId: string): { id: string; publicKey: string } | undefined;
@@ -85,7 +85,7 @@ export async function inboxOf(call: Call): Promise<Built[]> {
   const approvals = new Map(found.approvals.map(item => [item.id, item]));
   const drafts = new Map(found.drafts.map(draft => [draft.id, draft]));
   const tasks = new Map(found.tasks.map(task => [task.id, task]));
-  const secrets = new Map(found.secrets.map(request => [request.id, request]));
+  const secrets = new Map(found.secrets.map(request => [secretRefOf(request), request]));
   const mayDecide = person.role !== "viewer";
   const sight = sightOf(call);
   /** The v1 id of the conversation an answer goes into, when the caller may read it. */
@@ -294,7 +294,7 @@ export async function answerInboxItem(call: Call) {
     return { id, outcome: "answered", at: now() };
   }
   if (item.kind === "secret") {
-    if (body.action === "dismiss") { decisions.dismissSecret(item.hidden.secretId!, by); return { id, outcome: "dismissed", at: now() }; }
+    if (body.action === "dismiss") { decisions.dismissSecret(item.hidden.secretId!, by, item.agentId); return { id, outcome: "dismissed", at: now() }; }
     const value = body.value ?? "";
     if (value.trim() === "") return refuse("inbox-answer-invalid", { why: "a secret has a value" });
     // Planting a value is an effect: a stolen fifteen-minute token must not choose what the agent then uses. The proof covers the value.

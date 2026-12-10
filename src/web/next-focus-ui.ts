@@ -196,7 +196,7 @@ function expiredAskCard(tool, agent) {
   retry.type = "button";
   retry.addEventListener("click", function () {
     retry.disabled = true;
-    delete chat.expired[tool.question.question];
+    delete chat.expired[expiredKey(tool.question)];
     var text = t("ui.next.need.retryPrompt", { title: clip(tool.question.question, 120) });
     postJson("/api/prompt", { agent: chat.agentId, conversation: chat.conversation, text: text }).then(function () { loadThread(); }, function (error) { retry.disabled = false; failed(error); });
   });

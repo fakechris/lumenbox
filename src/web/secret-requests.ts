@@ -2,8 +2,11 @@
  * What an agent asked the person for on one card (AskSecret, INV-2214, INV-2496): secrets and settings, answered on the
  * page or from a phone.
  *
- * Each item waits on its own, by name, so a client that knows one item at a time (the classic page, the client API's
- * inbox) answers it as before; the page answers a whole card at once. A secret's value goes straight into the vault,
+ * Each item waits on its own, under an id made for it (`waitId`, host/person-waits.ts, INV-2849), and is still named to
+ * a person by the secret's name and the card it was asked on (`id`, `group`), so a client that knows one item at a time
+ * (the classic page, the client API's inbox) answers it as before; the page answers a whole card at once. Two agents
+ * asking for the same name are two waits: each is answered, dismissed and told on its own. It used to be one slot per
+ * name, and the second agent's ask erased the first's. The waits are on disk and are still answerable after a restart. A secret's value goes straight into the vault,
  * granted to the agent that asked — for commands on this computer, and for its sandbox only when the person chose that —
  * and nowhere else: not the transcript, not a log, not an answer the API keeps for a retry (the client API's `secret`
  * operations replay from memory, frame.ts). A setting (`kind: "value"`) is not a secret: it is said to the agent in
@@ -15,22 +18,33 @@
 import { MAIN_CONVERSATION } from "../agents/registry.ts";
 import type { WorkStamp } from "../agents/work-attention.ts";
 import type { SecretAsk } from "../host/ask-secret-tool.ts";
+import type { PersonWait, PersonWaits } from "../host/person-waits.ts";
 import type { Grant, SecretUse, Vault } from "../host/vault.ts";
 
-/** One waiting item, keyed by its name in `pending`. `group` is the card it was asked on. */
-export interface SecretRequest extends Partial<Omit<SecretAsk, "id" | "description">> {
-  agentId: string;
+/** One waiting item. `id` is the secret's or setting's name, as the person reads it; `group` is the card it was asked on. */
+export interface SecretRequest extends Partial<Omit<SecretAsk, "id" | "description">>, PersonWait {
   agentName: string;
   id: string;
   description: string;
   group?: string;
-  work?: WorkStamp;
-  conversation?: string;
-  at: string;
+  /** What "Needs you" and the client API name the item by (host/attention.ts `secretRefOf`), fixed when it was asked. */
+  listedAs?: string;
+}
+
+export type SecretWaits = PersonWaits<SecretRequest>;
+
+/**
+ * The waiting item a person means by a name: on that card when they say which (`group`), of that agent when they were
+ * shown one (`agentId`). A bare name that two agents are waiting on names neither — an answer would be saved for an
+ * agent the person was not shown — so it finds nothing.
+ */
+export function findSecret(waits: Pick<SecretWaits, "list">, name: string, where: { group?: string | undefined; agentId?: string | undefined } = {}): SecretRequest | undefined {
+  const named = waits.list().filter(request => request.id === name && (where.group === undefined || request.group === where.group) && (where.agentId === undefined || request.agentId === where.agentId));
+  return named.length === 1 ? named[0] : undefined;
 }
 
 export interface SecretAnswerDeps {
-  pending: Map<string, SecretRequest>;
+  pending: SecretWaits;
   /** `list`, when given, keeps the grants other holders already have on a secret saved again. */
   vault: Pick<Vault, "setSecret"> & Partial<Pick<Vault, "list">>;
   deliverSystem(agentId: string, text: string, conversation: string, work?: WorkStamp): void;
@@ -82,16 +96,16 @@ export function answerSecrets(
   if (input.answers.some(answer => answer.value.trim() === "")) return { outcome: "empty", saved: [] };
   const skipped = (input.skipped ?? []).map(item => typeof item === "string" ? { id: item } : item);
   const references: SecretRequestReference[] = [...input.answers, ...skipped];
-  const requests = references.map(reference => deps.pending.get(reference.id));
-  if (references.some((reference, index) => reference.group !== undefined && requests[index]?.group !== reference.group)) return { outcome: "unknown", saved: [] };
-  const agentId = forAgent ?? requests.find(request => request !== undefined)?.agentId;
-  if (agentId === undefined || requests.some(request => request === undefined || request.agentId !== agentId)) return { outcome: "unknown", saved: [] };
+  const found = references.map(reference => findSecret(deps.pending, reference.id, { group: reference.group, agentId: forAgent }));
+  const agentId = forAgent ?? found.find(request => request !== undefined)?.agentId;
+  if (agentId === undefined || found.some(request => request === undefined || request.agentId !== agentId)) return { outcome: "unknown", saved: [] };
+  const requests = found as SecretRequest[];
   const lines: string[] = [];
   const saved: { id: string; scope?: SecretUse }[] = [];
-  for (const answer of input.answers) {
-    const request = deps.pending.get(answer.id)!;
-    deps.pending.delete(answer.id);
+  for (const [index, answer] of input.answers.entries()) {
+    const request = requests[index]!;
     if (request.kind === "value") {
+      deps.pending.end(request.waitId, { how: "answered", by });
       lines.push(`${request.id} = ${said(answer.value)}`);
       saved.push({ id: request.id });
       deps.log(`setting ${request.id} given to ${request.agentName} by ${by}`);
@@ -102,11 +116,14 @@ export function answerSecrets(
     const scope: SecretUse = answer.scope ?? "host";
     // Into the vault, and the grant is the agent's — `agent:<id>`, the form a grant is read by (vault.ts grantCovers).
     deps.vault.setSecret({ id: request.id, description: request.description, value: answer.value, grants: grantsWith(deps.vault, request.id, agentId, scope) });
+    // Ended once the value is in the vault: a save that throws leaves the request waiting, to be answered again.
+    deps.pending.end(request.waitId, { how: "answered", by });
     lines.push(savedLine(request, scope));
     saved.push({ id: request.id, scope });
     deps.log(`secret ${request.id} saved for ${request.agentName} (${scope === "sandbox" ? "this computer and its sandbox" : "this computer"}) by ${by}`);
   }
-  const skippedIds = skipped.map(item => { const request = deps.pending.get(item.id)!; deps.pending.delete(item.id); return request.id; });
+  // "Not now" is the person declining this ask: the agent does without.
+  const skippedIds = requests.slice(input.answers.length).map(request => { deps.pending.end(request.waitId, { how: "refused", by, reason: "not now" }); return request.id; });
   if (skippedIds.length > 0) deps.log(`asks ${skippedIds.join(", ")} of ${requests[0]!.agentName} put off by ${by}`);
   const first = requests[0]!;
   const note = input.note !== undefined && input.note.trim() !== "" ? ` They said: ${input.note.trim().slice(0, 300)}` : "";
@@ -125,21 +142,15 @@ export function answerSecret(deps: SecretAnswerDeps, id: string, value: string, 
   return answerSecrets(deps, { answers: [{ id, value, ...(scope !== undefined ? { scope } : {}) }] }, by, forAgent).outcome;
 }
 
-/** Dismisses the item `id` without saving anything ("not now"); false when it was not waiting. */
-export function dismissSecret(deps: SecretAnswerDeps, id: string, by: string): boolean {
-  const request = deps.pending.get(id);
-  if (request === undefined) return false;
-  return answerSecrets(deps, { answers: [], skipped: [id] }, by).outcome === "saved";
+/** Dismisses the item `id` without saving anything ("not now"); false when it was not waiting. `where` says which, when a name alone does not. */
+export function dismissSecret(deps: SecretAnswerDeps, id: string, by: string, where: { group?: string | undefined; agentId?: string | undefined } = {}): boolean {
+  if (findSecret(deps.pending, id, where) === undefined) return false;
+  return answerSecrets(deps, { answers: [], skipped: [{ id, ...(where.group !== undefined ? { group: where.group } : {}) }] }, by, where.agentId).outcome === "saved";
 }
 
-/** Takes back an agent's waiting items, the named ones or all; the ids that were waiting. */
+/** Takes back an agent's waiting items, the named ones or all; the names that were waiting. */
 export function withdrawSecrets(deps: Pick<SecretAnswerDeps, "pending" | "log">, agentId: string, ids: readonly string[] | "all"): string[] {
-  const gone: string[] = [];
-  for (const [id, request] of deps.pending) {
-    if (request.agentId !== agentId || (ids !== "all" && !ids.includes(id))) continue;
-    deps.pending.delete(id);
-    gone.push(id);
-  }
+  const gone = deps.pending.withdraw(request => request.agentId === agentId && (ids === "all" || ids.includes(request.id)), "asker-withdrew", `agent:${agentId}`).map(request => request.id);
   if (gone.length > 0) deps.log(`asks ${gone.join(", ")} withdrawn by the agent ${agentId}`);
   return gone;
 }

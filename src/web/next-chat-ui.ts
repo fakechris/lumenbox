@@ -586,7 +586,7 @@ function renderThread(view) {
   var lastAsk = drew.lastAsk;
   // A card drawn in the turn still running is not in the record yet: it is kept from the live event.
   Object.keys(chat.liveSurfaces).forEach(function (id) { if (!drew.drawn[id]) thread.appendChild(feedSurface(id, "", [], false)); });
-  if (lastAsk && chat.expired[lastAsk.question.question]) {
+  if (lastAsk && chat.expired[expiredKey(lastAsk.question)]) {
     thread.appendChild(typeof expiredAskCard === "function" ? expiredAskCard(lastAsk, agent) : el("div", "aside", t("ui.next.chat.expired", { name: agent ? agent.name : "" })));
   }
   if (chat.live) {
@@ -857,6 +857,12 @@ async function sendMessage(now) {
   }
 }
 
+/**
+ * What an expired question is remembered under: its id, so the same words asked again are not drawn as expired (INV-2849).
+ * Its words only when nothing names it — a question from before the event carried one.
+ */
+function expiredKey(asked) { return asked.questionId ? "id:" + asked.questionId : "words:" + asked.question; }
+
 /** Live events for the open conversation: words as they come, what it is doing, and a re-read when the turn ends. */
 function applyChatEvent(event) {
   if (!event || event.agentId !== chat.agentId) return;
@@ -912,7 +918,7 @@ function applyChatEvent(event) {
     if (chat.live && chat.live.text.trim() && ownTurn()) chat.entries = chat.entries.concat([{ kind: "text", role: "assistant", text: chat.live.text, messageAt: chat.live.at }]);
     chat.live = null; chat.liveSurfaces = {}; render(); loadThread();
   }
-  else if (event.type === "question_expired") { chat.expired[event.question] = true; render(); }
+  else if (event.type === "question_expired") { chat.expired[expiredKey(event)] = true; render(); }
   else if (event.type === "prompt" || event.type === "reset") loadThread();
 }
 
