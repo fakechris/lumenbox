@@ -1,0 +1,4 @@
+section: Fixed
+inv: INV-2849
+
+A reply that did not reach its chat now belongs to the person it answers, and says so on the reply itself. That person, whatever their role, finds it under "Needs you", reads it, and sends it again or discards it; they no longer have to find an Admin. An Admin who is not that person sees only that an agent's reply to a chat could not be delivered, when, and the channel's error, so the channel can be fixed, and cannot read the reply or act on it; a reply that answers nobody on the roster is still an Admin's to settle, and its row says why. In the conversation, the reply's own bubble carries one line: not delivered to that chat, with Send again and Discard for the person who may, and afterwards "sent again" or "given up" with the time. The one notice goes to that person through their other chat channels, and Admins are told the channel failed.

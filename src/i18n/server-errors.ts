@@ -207,6 +207,7 @@ export const SERVER_ERRORS = {
   "err.task-delivery-refused": ["操作未执行：{reason}", "Delivery refused: {reason}"],
   "err.delivery-unknown": ["没有这条可访问的待发送回复。", "No accessible pending reply."],
   "err.delivery-action": ["请选择补发或不再发送。", "Use send or discard."],
+  "err.delivery-not-yours": ["这条回复是别人的：只有它回答的那个人可以查看原文、重新发送或放弃。", "This reply is somebody else's: only the person it answers reads it, sends it again or discards it."],
   "err.delivery-refused": ["未处理这条回复：{reason}", "Reply disposition refused: {reason}"],
   "err.task-none": ["没有这个任务。", "No such task."],
   "err.task-board-missing": ["这个安装没有任务板。", "No task board on this installation."],

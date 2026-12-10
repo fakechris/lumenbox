@@ -148,6 +148,7 @@ test("route access and stale previews protect disposition, an Admin's discard is
     const row = f.recovery.preview("owed")!, url = new URL("http://localhost/api/deliveries/recovery?id=owed");
     const acts: AdminAct[] = [];
     const deps = { recovery: f.recovery, refused: () => false, readJson: async () => ({ id: "owed", action: "discard", token: row.token }), mayRead: () => false, by: "operator",
+      standing: () => "unowned" as const, // a reply nobody on the roster is answered by: an Admin's to settle (web/reply-owner.ts)
       record: (act: AdminAct) => { acts.push(act); } };
     assert.equal((await deliveryRecoveryRoute("POST /api/deliveries/recovery", url, deps))!.status, 404);
     assert.equal(f.deliveries.entries().length, 1);

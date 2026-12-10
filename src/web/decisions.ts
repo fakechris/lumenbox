@@ -11,7 +11,7 @@
  */
 
 import type { PausedChain } from "../agents/bus.ts";
-import { type Attention, type AttentionItem, type SecretAsked, attentionFor, fileItems } from "../host/attention.ts";
+import { type Attention, type AttentionItem, type SecretAsked, type UnsentStanding, attentionFor, fileItems } from "../host/attention.ts";
 import type { ExceptionEntry } from "../host/exceptions.ts";
 import { HOST_DOWN } from "../host/routine-stall.ts";
 import { routineKeyIn } from "../host/routine-ledger.ts";
@@ -35,7 +35,7 @@ export interface DecisionWorld {
   routinesHeld(): Promise<readonly { slug: string; name: string; at: string; by: string; code: string; reason: string; boxId?: string; agentId?: string }[]>;
   undeliverable(): readonly { id: string; chatKey: string; purpose: string; attempts: number; lastError?: string }[];
   /** Replies to a chat whose send was not confirmed and that are still owed (INV-2849). */
-  unsentReplies?(): readonly UnsentReply[];
+  unsentReplies?(principalId: string): readonly (UnsentReply & { standing: UnsentStanding; ownerId?: string })[];
   /** Questions put to an agent on outside work that nobody answered: the operator's alone. */
   unanswered(): readonly { work: string; agent: string; detail: string; deadline?: string }[];
   nameOf(id: string): string;
@@ -117,7 +117,8 @@ export async function decisionsFor(world: DecisionWorld, viewer: Viewer, now?: D
     handovers: (world.handovers?.() ?? []).filter(handover => agentOk(handover.agentId)),
     outbox: world.drafts().filter(draft => agentOk(draft.agentId)),
     undeliverable: world.undeliverable(),
-    unsentReplies: (world.unsentReplies?.() ?? []).filter(reply => agentOk(reply.agentId)),
+    // The person a reply answers is shown their own; an Admin, within the boxes they reach (INV-2849).
+    unsentReplies: (world.unsentReplies?.(viewer.principalId) ?? []).filter(reply => reply.standing === "owner" || agentOk(reply.agentId)),
     exceptionsHanded: world.exceptions().filter(entry => entry.handedAt !== undefined && entry.skip === undefined && entry.urgent !== true && entry.notice !== true && entry.resolvedAt === undefined && agentOk(entry.agent)),
     // A notice no chat door could carry (INV-2680): it waits on a person from the moment it is left, until dismissed.
     notices: world.exceptions().filter(entry => entry.notice === true && entry.resolvedAt === undefined && agentOk(entry.agent)),

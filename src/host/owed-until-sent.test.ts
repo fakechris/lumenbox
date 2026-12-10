@@ -14,7 +14,8 @@ import { replied } from "../channels/reply-outcome.ts";
 import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
 import { inboxItems } from "../web/client-api/inbox.ts";
 import { type DecisionWorld, decisionsFor } from "../web/decisions.ts";
-import { owedReplyBlockers, tellOfUnsent, unsentNotice, unsentRecipients } from "../web/unsent-replies.ts";
+import { operationalNotice, owedReplyBlockers, tellOfUnsent, unsentNotice, unsentRecipients } from "../web/unsent-replies.ts";
+import { resolveLocale } from "../i18n/locale.ts";
 import { ignoredText } from "./attention.ts";
 import { Deliveries, type Delivery } from "./deliveries.ts";
 import { DeliveryRecovery, type UnsentReply } from "./delivery-recovery.ts";
@@ -44,7 +45,7 @@ function replyWorld() {
     const records: DecisionWorld = {
       tasks: () => [], questions: () => [], approvals: () => [], drafts: () => [], paused: () => [], exceptions: () => [], routinesHeld: async () => [],
       undeliverable: () => [], unanswered: () => [], nameOf: id => (id === "agent" ? "Ada" : id), personIds: () => new Set(), agentIds: () => new Set(["agent"]), chatKeyOf: () => undefined,
-      active: () => false, checkPending: () => false, workOf: () => "/home/box/work", defaultBoxId: () => "box", unsentReplies: () => recovery.unsent(),
+      active: () => false, checkPending: () => false, workOf: () => "/home/box/work", defaultBoxId: () => "box", unsentReplies: () => recovery.unsent().map(reply => ({ ...reply, standing: "owner" as const })), // whose it is: web/reply-owner.test.ts
     };
     const viewer = { principalId: "p-chris", identities: [], sees: { box: () => true, agent: () => true, task: () => true }, all: true };
     const needsYou = async () => (await decisionsFor(records, viewer, NOW)).mine;
@@ -120,7 +121,7 @@ test("a reply that did not go out is the person's to see: listed under Needs you
   const [item] = await w.needsYou();
   assert.deepEqual([item?.kind, item?.ref, item?.title, item?.decision], ["undeliverable", "reply:owed", "Not delivered: Ada's reply to feishu:room", true]);
   assert.deepEqual(item?.at, { agentId: "agent", conversation: "main" }, "it is listed in the conversation it answers");
-  assert.deepEqual(item?.reply, { id: "owed", at: NOW.toISOString(), fate: "unknown", where: "feishu:room", error: "The send was not confirmed: the door answered 502" });
+  assert.deepEqual(item?.reply, { id: "owed", at: NOW.toISOString(), fate: "unknown", where: "feishu:room", error: "The send was not confirmed: the door answered 502", standing: "owner" });
   assert.equal(item!.detail, "It may or may not have arrived (just now). The send was not confirmed: the door answered 502");
   assert.equal(ignoredText(item!.ignored!), "It is not sent again by itself: send it again or discard it.");
   assert.deepEqual((await w.inbox()).map(entry => [entry.id, entry.kind, entry.decision, entry.title]), [["undeliverable:reply:owed", "undeliverable", true, "Not delivered: Ada's reply to feishu:room"]], "the phone's inbox lists the same item");
@@ -156,19 +157,22 @@ test("a send cut off by a restart is listed and told once after it, as one whose
 test("the notice goes to the page and to every other door: never only into the chat that failed", () => {
   const reply: UnsentReply = { id: "owed-1234567890", agentId: "agent", conversation: "main", chatKey: "feishu:oc_room", identity: "feishu:ou_dee", at: NOW.toISOString(), reason: "The send was not confirmed: vendor 502", fateKnown: false };
   const people = [
-    { role: "driver", identities: ["feishu:ou_dee", "ding:dee", "web:dee"] },
-    { role: "admin", identities: ["feishu:ou_chris", "telegram:chris"] },
-    { role: "viewer", identities: ["ding:someone"] },
+    { id: "dee", role: "driver", identities: ["feishu:ou_dee", "ding:dee", "web:dee"] },
+    { id: "chris", role: "admin", identities: ["feishu:ou_chris", "telegram:chris"] },
+    { id: "someone", role: "viewer", identities: ["ding:someone"] },
   ];
-  assert.deepEqual(unsentRecipients(reply, people), [{ adapter: "ding", identity: "ding:dee" }, { adapter: "telegram", identity: "telegram:chris" }], "the asker's other door and the Admin's, not Feishu");
-  assert.deepEqual(unsentRecipients(reply, [{ role: "admin", identities: ["feishu:ou_chris"] }]), [], "with Feishu the only door, the page and the phone are the notice");
+  assert.deepEqual(unsentRecipients(reply, people, "dee"), { owner: [{ adapter: "ding", identity: "ding:dee" }], admins: [{ adapter: "telegram", identity: "telegram:chris" }] }, "the owner's other door and the Admin's, not Feishu");
+  assert.deepEqual(unsentRecipients(reply, [{ id: "chris", role: "admin", identities: ["feishu:ou_chris"] }], "chris"), { owner: [], admins: [] }, "with Feishu the only door, the page is the notice");
 
   const feed: string[] = [], pushed: [string, string, string][] = [];
-  tellOfUnsent({ registry: { tryGet: () => ({ profile: { name: "Ada" } }) }, principals: { list: () => people }, broadcast: event => feed.push(event.message), log: () => {},
+  tellOfUnsent({ registry: { tryGet: () => ({ profile: { name: "Ada" } }) }, principals: { list: () => people }, ownerOf: () => ({ id: "dee" }), broadcast: event => feed.push(event.message), log: () => {},
     channels: () => ({ push: async (adapter, identity, text) => { pushed.push([adapter, identity, text]); } }) })(reply);
   assert.equal(feed.length, 1);
-  assert.match(feed[0]!, /Ada.*feishu:oc_room/);
+  assert.equal(feed[0], operationalNotice(reply, "Ada", resolveLocale({})), "the feed reaches everybody: the fact, never whose words");
   assert.deepEqual(pushed.map(([adapter, identity]) => [adapter, identity]), [["ding", "ding:dee"], ["telegram", "telegram:chris"]]);
+  assert.equal(pushed[0]![2], unsentNotice(reply, "Ada", resolveLocale({ channelType: "ding" })), "the person it answers is told it is theirs to settle");
+  assert.equal(pushed[1]![2], operationalNotice(reply, "Ada", resolveLocale({ channelType: "telegram" })), "an Admin is told the channel failed, and whose the reply is");
+  assert.equal(operationalNotice(reply, "Ada", "en"), "Ada's reply to feishu:oc_room could not be delivered (2026-12-10 12:00Z): The send was not confirmed: vendor 502 The person it answers sends it again or discards it; please check the channel.");
   assert.equal(unsentNotice(reply, "Ada", "en"), "Ada's reply to feishu:oc_room was not confirmed delivered (2026-12-10 12:00Z): it may or may not have arrived. The send was not confirmed: vendor 502 It is not sent again by itself: send it again or discard it under Needs you in the app.");
   assert.match(unsentNotice({ ...reply, fateKnown: true }, "Ada", "zh"), /^Ada 给 feishu:oc_room 的回复没有确认送达（2026-12-10 12:00Z）：没有发出。/);
 });

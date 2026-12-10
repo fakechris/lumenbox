@@ -316,6 +316,8 @@ function bubble(entry, bare) {
   if (at) node.appendChild(at);
   if (!bare) node.appendChild(messageTools(entry));
   if (entry.lost) node.appendChild(el("div", "why", t("ui.next.chat.notDelivered", { name: (next.agents[chat.agentId] || {}).name || "" })));
+  // A reply that did not reach its chat says so on itself (INV-2849): the server marks the entry by the reply's own id (next-views-ui.ts).
+  if (entry.undelivered && typeof undeliveredMark === "function") { node.dataset.undelivered = entry.undelivered.id; node.appendChild(undeliveredMark(entry.undelivered)); }
   return node;
 }
 
