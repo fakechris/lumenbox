@@ -33,6 +33,7 @@ import type { OutboxSender } from "./outbox-sender.ts"; import { recording, type
 import { CONNECTED, listed, type ChannelStatus, type SocketLine, type StatusLine } from "./status-line.ts";
 import type { Locale } from "../i18n/locale.ts";
 import { type AskedInChat, AskedQuestions } from "./asked-questions.ts";
+import { type ReplyOutcomeDeps, replied } from "./reply-outcome.ts";
 import { PersonWaits } from "../host/person-waits.ts";
 import { PushedApprovals } from "./pushed-approvals.ts";
 import { claimsReference, contextMode, isContextCommand, isGoalCommand, isPlainRetry, isRecoveryCommand, isRetryCommand, parseAcceptance, parseAddress, parseApprovalReply, parseBind, parseBoardRequest, parseContinuation, parseDesktopRequest, parseDigestRequest, parseHelpRequest, parseMeetingJoinRequest, parseRecoveryCommand, parseRosterRequest, parseSchedulesRequest, parseScopeRequest, parseScreenRequest, parseStopRequest, parseUpgradeApproval, renderHelp, chatCommand } from "./commands.ts";
@@ -330,7 +331,7 @@ export type { ChannelStatus } from "./status-line.ts";
  */
 export type AskReply = string | { silent: { reason: string } };
 
-export interface ChannelManagerDeps {
+export interface ChannelManagerDeps extends ReplyOutcomeDeps {
   newContext?: (input: { agentName: string | undefined; identity: string; conversationKey: string; operationId: string; privateChat: boolean; blockers: string[]; mode: "normal" | "clean" }) => string;
   /** A private chat's task delivered and settled; the host may prepare a handoff (INV-1190). */
   contextIdle?: (input: { agentName: string | undefined; identity: string; conversationKey: string; chatKey: string }) => void;
@@ -1933,7 +1934,9 @@ ${input.options.map(option => `· ${option}`).join("\n")}`
       );
       const targetChatKey = message.threadKey ?? chatKey;
       if (typeof reply === "string" && reply.trim() !== "") await this.deliver(adapter, targetChatKey, message.identity, reply, anchor);
+      replied(this.deps, message);
     } catch (error) {
+      replied(this.deps, message, error);
       // A failed look must not spam the chat: the receipt already landed, and the
       // person's instruction still works exactly as before.
       this.deps.log(
@@ -2262,6 +2265,7 @@ ${input.options.map(option => `· ${option}`).join("\n")}`
         await interimDelivery;
         if (trailer !== "") await deliver(trailer);
       }
+      replied(this.deps, message);
       // Whatever the turn left in the chat's outbox follows the reply — images shown
       // as images, everything else as a file. What was pushed is marked delivered;
       // what failed stays in the outbox for the next task rather than vanishing.
@@ -2293,6 +2297,7 @@ ${input.options.map(option => `· ${option}`).join("\n")}`
       finishCard("failed");
       mark("failed");
       const detail = error instanceof Error ? error.message : String(error);
+      replied(this.deps, message, error);
       if (taskId !== undefined) this.deps.board?.closed(taskId, "failed", detail);
       if (taskId !== undefined && options?.recoveryOperationId !== undefined) this.deps.recover?.finished(taskId, options.recoveryOperationId, "failed");
       this.deps.log(`channel ${adapter.name}: task failed — ${detail}`);

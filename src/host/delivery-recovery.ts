@@ -392,6 +392,46 @@ export class DeliveryRecovery {
     }
     return this.preview(id)!;
   }
+  /**
+   * The door that asked is about to send the reply itself (INV-2849). The send is claimed first, durably, exactly as a
+   * recovery send is: the debt stays open, the sweep leaves it alone while the claim is held, and a stop before
+   * `settleOriginal` reads as "unknown" after the restart — a person decides, and nothing sends it a second time on a
+   * guess. The debt used to be closed before this send: a vendor failure or a stop in between lost the answer, with
+   * nothing left that owed it. False when there is no such debt to claim.
+   */
+  claimOriginal(id: string, by = "channel"): boolean {
+    const delivery = this.pending(id);
+    if (delivery === undefined || this.busy.has(id)) return false;
+    const content = this.content(delivery);
+    const proof: SendingProof = {
+      contentHash: this.hash(content),
+      receiptId: outboundId(delivery.chatKey, describePurpose({ kind: "answer", deliveryId: id }), content),
+      authorityHash: this.authorityHash(delivery),
+      deliveryHash: this.deliveryHash(delivery),
+    };
+    this.record(delivery, this.view(delivery, undefined, false).title, "sending", by, { proof });
+    this.busy.add(id);
+    return true;
+  }
+
+  /** The door's send came back: sent, and the debt is closed; or not confirmed, and it stays owed as "unknown" for a person. */
+  settleOriginal(id: string, outcome: { sent: true } | { sent: false; reason: string }, by = "channel"): void {
+    if (!this.busy.delete(id)) return;
+    const decision = this.decisions().get(id);
+    if (decision === undefined) return;
+    const { delivery, title } = decision;
+    if (decision.phase === "discarded") {
+      if (outcome.sent) this.record(delivery, title, "discarded", by, { reason: "The send had already started when it was discarded; it reached the recipient.", externalEffectUnconfirmed: true });
+      return;
+    }
+    if (outcome.sent) {
+      this.record(delivery, title, "sent", by);
+      this.deps.deliveries.close(id);
+      return;
+    }
+    this.record(delivery, title, "unknown", by, { reason: `The send was not confirmed: ${outcome.reason.slice(0, 200)}`, externalEffectUnconfirmed: true });
+  }
+
   async sweep(): Promise<void> {
     const decisions = this.decisions(),
       entries = this.deps.deliveries.entries(),

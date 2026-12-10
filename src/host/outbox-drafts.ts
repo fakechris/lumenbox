@@ -38,6 +38,9 @@ export const LEDGER_KIND: LedgerKind = "record";
 
 export const OUTBOX_FILE = "outbox-drafts.jsonl";
 
+/** How long after its approval an interrupted delivery is still taken up again at a start; later than that it is not sent. */
+export const DRAFT_RESUME_MS = 60 * 60_000;
+
 export const DRAFT_KINDS = ["message", "publish", "submit", "email", "other"] as const;
 export type DraftKind = (typeof DRAFT_KINDS)[number];
 
@@ -88,7 +91,10 @@ type Line =
 export interface OutboxWorld {
   /** Where a draft can be delivered by the host itself; undefined when it cannot be (another kind, an unknown target). */
   chatFor: (draft: Draft) => string | undefined;
+  /** Carries it. An answer of "not delivered" is final: nothing is left that could still send it (outbox-carry.ts). */
   deliver: (draft: Draft, chatKey: string) => Promise<{ delivered: boolean; detail?: string }>;
+  /** The draft is reported as not sent without being tried: whatever could still send it is taken back. */
+  unsent?: (draft: Draft) => void;
   tell: (agentId: string, conversation: string, text: string, work?:WorkStamp) => void;
   note?: (taskId: string, text: string, work?:WorkStamp) => void;
   log?: (line: string) => void;
@@ -189,9 +195,39 @@ export class OutboxDrafts {
       if (draft.taskId !== undefined) world.note?.(draft.taskId, `Outbox ${draft.id}: ${draft.kind} to ${draft.target} approved by ${draft.decidedBy ?? "a person"}${draft.edited === true ? " (edited)" : ""}; the agent carries it out`);
       return draft;
     }
+    return this.carry(draft, chat, world);
+  }
+
+  /**
+   * After a start: an approved draft the host was carrying when the process stopped has no delivery on file, and
+   * nothing else owns it (INV-2849). One approved within `DRAFT_RESUME_MS` is carried again — the receipt it was sent
+   * under is the same one, so a send that already went is not repeated — and its agent told what came of it. An older
+   * one is not sent late: its agent is told it was interrupted, and nothing is left that could still send it. A draft
+   * the agent itself carries out is not the host's to resume. The ids it finished.
+   */
+  async resumeApproved(): Promise<string[]> {
+    const world = this.world;
+    if (world === undefined) return [];
+    const finished: string[] = [];
+    for (const draft of this.list()) {
+      if (draft.status !== "approved" || draft.delivery !== undefined) continue;
+      const chat = world.chatFor(draft);
+      if (chat === undefined) continue;
+      const waited = this.now().getTime() - Date.parse(draft.decidedAt ?? draft.createdAt);
+      const stale = waited > DRAFT_RESUME_MS ? `its delivery was interrupted by a restart ${Math.round(waited / 3_600_000)} h ago and is not taken up again this late` : undefined;
+      await this.carry(draft, chat, world, stale);
+      finished.push(draft.id);
+    }
+    return finished;
+  }
+
+  /** Carries an approved draft to its chat, writes down what came of it, and tells its agent and its task. `instead`: why it is not sent at all. */
+  private async carry(approved: Draft, chat: string, world: OutboxWorld, instead?: string): Promise<Draft> {
+    let draft = approved;
     let result: { delivered: boolean; detail?: string };
     try {
-      result = await world.deliver(draft, chat);
+      result = instead === undefined ? await world.deliver(draft, chat) : { delivered: false, detail: instead };
+      if (instead !== undefined) world.unsent?.(draft);
     } catch (error) {
       result = { delivered: false, detail: error instanceof Error ? error.message : String(error) };
     }

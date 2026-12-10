@@ -1,0 +1,4 @@
+section: Fixed
+inv: INV-2849
+
+An answer to a chat is now kept as owed until it has actually been sent. Before, it was struck off the moment the agent finished, just ahead of the send: if the chat service failed at that instant, or the app restarted, the answer existed only in the conversation's record and nobody was owed it. A send that fails, or is cut off by a restart, now leaves the answer listed under reply recovery as "outcome unknown", where you can send it; it is never sent a second time on a guess. A message you approved in the Outbox is followed through the same way: if the app restarts while it is being sent, it is sent once after the restart and the agent is told, and one found more than an hour late is not sent at all and the agent is told that instead. When a message you approved cannot be delivered after several tries, the agent is told so and the message is withdrawn, so a later Retry can no longer send something the agent was told had not gone.
