@@ -23,6 +23,7 @@ import { orgConnectorRoute } from "./org-connector-routes.ts";
 import { orgSharedCatalogRoute } from "./org-shared-catalog-routes.ts";
 import { topologyRoute, type TopologyRouteDeps } from "./topology-routes.ts";
 import { apiError, type ApiError } from "./api-error.ts";
+import type { Connection } from "../channels/status-line.ts";
 
 export interface AppConnectorVault {
   list?(): readonly { id: string; grants: readonly Grant[] }[];
@@ -49,16 +50,22 @@ export function hasChannelCredentials(
   return false;
 }
 
+/** One chat channel as the settings page reads it: no secret, and the connection its chip shows. */
+export interface ChatChannelSummary { id: string; type: string; name: string; running: boolean; connection: Connection; credentialsSet: boolean }
+
 export function summarizeChatChannels(
-  liveList: readonly { name: string; running: boolean }[],
+  liveList: readonly { name: string; running: boolean; connection?: Connection }[],
   records: readonly { id: string; type: string; name?: string; credentialsSet?: boolean }[],
   hasCredentials?: (record: { id: string; type: string; name?: string }) => boolean,
-): { id: string; type: string; name: string; running: boolean; credentialsSet: boolean }[] {
-  const live = new Map(liveList.map(c => [c.name, c.running]));
+): ChatChannelSummary[] {
+  const live = new Map(liveList.map(c => [c.name, c]));
   return records.map(r => {
-    const on = live.get(r.id) === true || (r.name ? live.get(r.name) === true : false);
+    const byId = live.get(r.id), door = byId?.running === true || r.name === undefined ? byId : live.get(r.name);
+    const on = door?.running === true;
     const creds = hasCredentials ? hasCredentials(r) : (r.credentialsSet === true || on);
-    return { id: r.id, type: r.type, name: r.name || r.id, running: on, credentialsSet: creds };
+    // The door's own account of its connection (INV-2856); a door that gives none is connected when it runs.
+    const connection = !on ? "stopped" : door.connection ?? "connected";
+    return { id: r.id, type: r.type, name: r.name || r.id, running: on, connection, credentialsSet: creds };
   });
 }
 
@@ -73,7 +80,7 @@ export interface AppConnectorRouteDeps {
   mcpStatuses(): McpServerStatus[];
   reloadMcp?(): void;
   probe?: (entry: ParsedMcpEntry, bearerToken?: string) => Promise<McpProbeResult>;
-  chatChannels?(): { id: string; type: string; name: string; running: boolean; credentialsSet: boolean }[];
+  chatChannels?(): ChatChannelSummary[];
   orgConnectors?: OrgConnectorStore;
   orgCatalog?: OrgSharedCatalogStore;
   topology?: TopologyRouteDeps;

@@ -11,6 +11,7 @@
  */
 
 import type { ChannelAdapter, InboundMessage } from "./manager.ts";
+import { socketLine, type SocketLine } from "./status-line.ts";
 
 const API = "https://api.telegram.org";
 /** Telegram truncates at 4096; splitting on our side keeps long reports readable. */
@@ -30,6 +31,8 @@ export class TelegramChannel implements ChannelAdapter {
   readonly name = "telegram";
   private stopped = false;
   private offset = 0;
+  /** Since when polling has been failing and what the first failure said; undefined while the last poll answered. */
+  private failing: { since: number; why: string } | undefined;
 
   constructor(
     private readonly token: string,
@@ -51,6 +54,14 @@ export class TelegramChannel implements ChannelAdapter {
     this.stopped = true;
   }
 
+  /**
+   * Says so while polling fails and is being retried (INV-2856), so the channel list does not show
+   * connected over a network that is down. Nothing while polls answer: the list keeps its plain word.
+   */
+  socketStatus(): SocketLine | undefined {
+    return this.failing === undefined ? undefined : socketLine("lost", this.failing.since, this.failing.why);
+  }
+
   /** Undefined: this wire answers nothing a reply to the push could be keyed on. */
   async send(identity: string, text: string): Promise<string | undefined> {
     const chatId = Number(identity.split(":")[1]);
@@ -69,6 +80,7 @@ export class TelegramChannel implements ChannelAdapter {
           offset: this.offset,
           allowed_updates: ["message"],
         })) as Update[];
+        this.failing = undefined;
         for (const update of updates) {
           this.offset = Math.max(this.offset, update.update_id + 1);
           const inbound = this.inboundOf(update);
@@ -85,6 +97,7 @@ export class TelegramChannel implements ChannelAdapter {
         }
       } catch (error) {
         const detail = error instanceof Error ? error.message : String(error);
+        this.failing ??= { since: Date.now(), why: detail };
         this.log(`channel telegram: ${detail}; retrying in 5s`);
         await new Promise(resolve => setTimeout(resolve, 5000));
       }
