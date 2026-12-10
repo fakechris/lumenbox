@@ -41,6 +41,8 @@ export const UI_AUTO_HOOKS: Record<string, readonly [string, string]> = {
   "ui.next.auto.check.run.failed": ["检查失败，照常运行：{said}", "check failed, ran anyway: {said}"],
   "ui.next.auto.check.run.owed": ["为上次未处理的变化运行：{said}", "for an earlier change not yet handled: {said}"],
   "ui.next.auto.end.chip": ["已结束", "Ended"],
+  "ui.next.auto.missed.chip": ["已错过", "Missed"],
+  "ui.next.auto.missed": ["已错过：它定在{when}运行一次，但当时和之后的一天里都没能运行。它不会再自动运行；如果仍然需要，请手动运行它，或者在它的文件里给它一个新的时间。", "Missed: it was to run once at {when} and could not run then or in the day after. It will not run by itself; if it is still wanted, run it by hand, or give it a new time in its file."],
   "ui.next.auto.end.declared": ["结束条件：{ends}。", "Ends: {ends}."],
   "ui.next.auto.end.until": ["到{value}为止", "until {value}"],
   "ui.next.auto.end.max_runs": ["运行{value}次为止（已运行{n}次）", "after {value} runs ({n} so far)"],

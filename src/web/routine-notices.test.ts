@@ -79,6 +79,14 @@ test("a routine that ended is said in the chat it reports to, or to its agent's 
   await mine.ended({ ...end, code: "for", value: "t12", reason: "the task it was for, t12, is done" });
   assert.deepEqual(mine.told.map(row => [row.to, row.why]), [["chris", { about: "routine ended: nightly", from: "ada" }]]);
   assert.match(mine.told[0]!.text, /^Routine Nightly inbox has ended: the task it was for, t12, is closed\. It will not run again; to keep it going, change the end in its file\.$/);
+
+  // A one-time routine that was missed (INV-2854) has no end in its file to change: said in its own words, in both languages.
+  const missed: NamedEnd = { slug: "remind", name: "Remind", agent: "ada", code: "missed", value: "2026-12-08T09:00:00.000Z", reason: "it was to run once at 2026-12-08 09:00Z and could not run then or in the day after" };
+  const room = wired("chris"), person = wired("chris");
+  await room.ended({ ...missed, deliver: "feishu:oc_ops" });
+  await person.ended(missed);
+  assert.equal(room.pushed[0]!.text, "例行任务「Remind」定在 2026-12-08 09:00Z 运行一次，但当时和之后的一天里都没能运行。它已经错过，不会再运行。如果仍然需要，请在“自动化”里手动运行它，或者在它的文件里给它一个新的时间。");
+  assert.equal(person.told[0]!.text, "Routine Remind was to run once at 2026-12-08 09:00Z and could not run then or in the day after. It was missed and will not run. If it is still wanted, run it by hand in Automations, or give it a new time in its file.");
 });
 
 test("the stall of a routine that says its events are urgent is told to its agent's person as well as its chat; one that says nothing is told as before (INV-2643, from INV-2646)", async () => {

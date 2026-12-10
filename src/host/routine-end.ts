@@ -19,6 +19,10 @@
  * across a restart too. An ended routine is not a failure and not a stall: nothing is due and
  * nobody has anything to do.
  *
+ * A one-time routine (`@at`) that could not run at its instant or in the day after has reached an end too, one its
+ * file never declared: it was missed (routine-once.ts, INV-2854). It is settled here by the same path — one `ended`
+ * line, its stall closed, a person told once — in words of its own, since there is no end in its file to change.
+ *
  * The count is of one routine's runs, not of a name's (INV-2689). The ledger is kept by name, so the host
  * writes a `created` line there when it sees a routine made where there was none (routine-written.ts), and
  * the count is of the runs since the newest of those: a routine written under the name of one that ended
@@ -28,7 +32,9 @@
 
 import type { Locale } from "../i18n/locale.ts";
 import { tr } from "../i18n/messages.ts";
+import type { RoutineOnce } from "./routine-once.ts";
 import type { RunRecord } from "./routine-runs.ts";
+import type { Schedule } from "./schedule-time.ts";
 import { isLive, type Task } from "./tasks.ts";
 
 /** The end a routine declares. */
@@ -40,7 +46,9 @@ export interface RoutineEnd {
   for?: string;
 }
 
-export type EndCode = "until" | "max_runs" | "for";
+/** A one-time routine's instant passed, with its day of grace, and it never ran: an end no file declares. Its value is the instant. */
+export const MISSED = "missed";
+export type EndCode = "until" | "max_runs" | "for" | typeof MISSED;
 /** The end a routine has reached: which, the value that names it for a reader, and the host's sentence for the record. */
 export interface Ended { code: EndCode; value: string; reason: string }
 /** An ended routine with what a list and a message need. */
@@ -99,6 +107,9 @@ export class RoutineEnds {
   private readonly runs = new Map<string, number>();
   private readonly said = new Set<string>();
 
+  /** `once`: what says a one-time routine was missed, from the same ledger. */
+  constructor(private readonly once?: Pick<RoutineOnce, "missed">) {}
+
   note(record: RunRecord): void {
     if (record.event === "ended") this.said.add(record.slug);
     if (record.event === "created") { this.runs.delete(record.slug); this.said.delete(record.slug); }
@@ -112,20 +123,32 @@ export class RoutineEnds {
   }
 
   /** The end standing now. Changes nothing: the page asks this as often as it likes. */
-  standing(routine: { slug: string; end?: RoutineEnd; timezone?: string }, world: Omit<EndWorld, "runs">): Ended | undefined {
+  standing(routine: { slug: string; end?: RoutineEnd; timezone?: string; schedule?: Schedule }, world: Omit<EndWorld, "runs">): Ended | undefined {
+    const { schedule } = routine;
+    if (schedule?.at !== undefined && this.once?.missed(routine.slug, schedule, world.now) === true) {
+      const at = new Date(schedule.at).toISOString();
+      return { code: MISSED, value: at, reason: `it was to run once at ${instant(at)} and could not run then or in the day after` };
+    }
     return endReached(routine, { ...world, runs: this.runsOf(routine.slug) });
   }
 
   /** The same, for the tick: `first` when this end has not been written down yet. An end that was lifted is forgotten, so reaching it again is said again. */
-  settle(routine: { slug: string; end?: RoutineEnd; timezone?: string }, world: Omit<EndWorld, "runs">): (Ended & { first: boolean }) | undefined {
+  settle(routine: { slug: string; end?: RoutineEnd; timezone?: string; schedule?: Schedule }, world: Omit<EndWorld, "runs">): (Ended & { first: boolean }) | undefined {
     const ended = this.standing(routine, world);
     if (ended === undefined) { this.said.delete(routine.slug); return undefined; }
     return { ...ended, first: !this.said.has(routine.slug) };
   }
 }
 
+/** An instant as the host's own lines say it. */
+const instant = (iso: string): string => `${iso.slice(0, 16).replace("T", " ")}Z`;
+
+/** What a person can still do about a routine that was missed: nothing runs by itself any more. */
+export const MISSED_WAY = "Run it by hand in Automations, or give it a new time in its file";
+
 /** The end as a list words it: the run list's line and the exception list's. */
-export function endWords(ended: Pick<NamedEnd, "name" | "reason">): string {
+export function endWords(ended: Pick<NamedEnd, "name" | "reason"> & { code?: EndCode }): string {
+  if (ended.code === MISSED) return `Routine ${ended.name} was missed: ${ended.reason}. It will not run. ${MISSED_WAY}.`;
   return `Routine ${ended.name} ended: ${ended.reason}. It will not run again; change the end in its file to run it longer.`;
 }
 
@@ -146,7 +169,8 @@ export async function explainEnd(
   },
   ended: NamedEnd
 ): Promise<void> {
-  const text = (locale: Locale): string => tr("routine.ended", locale, { routine: ended.name, why: tr(`routine.ended.${ended.code}`, locale, { value: ended.value }) });
+  const text = (locale: Locale): string => ended.code === MISSED ? tr("routine.missed", locale, { routine: ended.name, at: instant(ended.value) })
+    : tr("routine.ended", locale, { routine: ended.name, why: tr(`routine.ended.${ended.code}`, locale, { value: ended.value }) });
   const sent = await (ended.deliver !== undefined ? deps.toChat(ended.deliver, text(deps.localeOf(ended.deliver)), ended.agent) : deps.toPeople(ended.agent, text))
     .catch((error: unknown) => ({ delivered: false, why: error instanceof Error ? error.message : String(error) }));
   if (!sent.delivered) deps.log(`${ended.name}: ended (${ended.code}), and nobody was told (${sent.why ?? "no reason given"})`);

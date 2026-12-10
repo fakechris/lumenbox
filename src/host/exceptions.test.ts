@@ -258,6 +258,16 @@ test("a routine's skipped windows are one entry whatever stood in the way of eac
     noteRoutineStall(f.ledger, stall(2, {}), () => "Ada");
     noteRoutineStall(f.ledger, stall(2, {}), () => "Ada", "off");
     assert.deepEqual(f.ledger.list().filter(entry => entry.skip !== undefined).map(entry => [entry.resolution, entry.resolvedBy ?? null]).sort(), [["dismissed", "host"], ["succeeded", null]]);
+
+    // A one-time routine's stall whose day of grace is over (INV-2854): closed too, and no longer saying it will run.
+    f.advance(600_000);
+    const once = { ...stall(3, { by: "Chris" }), slug: "remind", name: "Remind" };
+    noteRoutineStall(f.ledger, once, () => "Ada");
+    assert.match(f.ledger.list().find(entry => entry.subject === "remind")!.reason, /Resume Ada and it runs at its next window/);
+    noteRoutineStall(f.ledger, once, () => "Ada", "missed");
+    const missed = f.ledger.list().find(entry => entry.subject === "remind")!;
+    assert.deepEqual([missed.resolution, missed.resolvedBy], ["dismissed", "host"]);
+    assert.equal(missed.reason, "Routine Remind did not run: every try since 2026-11-07 09:00Z was skipped (Ada is paused; resume them, then run this again), and the day it had to run in is over. It was missed and will not run. Run it by hand in Automations, or give it a new time in its file.");
   } finally {
     f.cleanup();
   }

@@ -29,6 +29,7 @@ import type { Locale } from "../i18n/locale.ts";
 import { tr } from "../i18n/messages.ts";
 import type { Urgency } from "./event-urgency.ts";
 import { CHECK_UNTRIED } from "./routine-check.ts";
+import { MISSED_WAY } from "./routine-end.ts";
 import { IDLE_OWNER } from "./routine-idle.ts";
 import type { RunRecord } from "./routine-runs.ts";
 import { nextFire, type Schedule } from "./schedule-time.ts";
@@ -216,6 +217,14 @@ export function stallClosed(stall: StallFacts, who: string, until: string): stri
     : stall.code === "member_busy" ? `${who} was waiting on ${stall.card !== undefined ? cardOf(stall.card) : "an earlier request"}`
     : stall.code === OVERLAP ? "its previous run had not finished" : stall.code === HOST_DOWN ? "the host was not running" : stall.reason;
   return `Routine ${stall.name} did not run for ${stoppedFor(stall.since, until)}: ${windowsOf(stall.count)} skipped since ${minute(stall.since)} (${was}). It is running again.`;
+}
+
+/**
+ * What the entry of a one-time routine's stall says once its day of grace is over (routine-once.ts, INV-2854): it was
+ * missed, so what it said until then — that it runs once the cause is gone — is replaced by what is true.
+ */
+export function stallMissed(stall: StallFacts): string {
+  return `Routine ${stall.name} did not run: every try since ${minute(stall.since)} was skipped (${sentence(stall.reason).slice(0, -1)}), and the day it had to run in is over. It was missed and will not run. ${MISSED_WAY}.`;
 }
 
 /** How long a stall lasted. */

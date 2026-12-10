@@ -38,6 +38,8 @@ const ROUTINES = [
     end: { until: "2026-12-16", maxRuns: 10, for: "t12" }, runsCounted: 3 },
   { slug: "trial-week", name: "Trial week", kind: "schedule", paused: false, mode: "auto", modeDefaulted: false, observed: [],
     end: { until: "2026-12-05" }, runsCounted: 7, ended: { code: "until", value: "2026-12-05", reason: "it was to run until 2026-12-05" } },
+  { slug: "remind", name: "Remind", kind: "once", paused: false, mode: "auto", modeDefaulted: false, observed: [],
+    ended: { code: "missed", value: "2026-12-08T09:00:00.000Z", reason: "it was to run once at 2026-12-08 09:00Z and could not run then or in the day after" } },
 ];
 
 function page(role: "admin" | "driver" | "viewer", hook: Record<string, unknown> = {}) {
@@ -142,4 +144,9 @@ test("a routine with an end shows it — the day, the runs so far, the task it i
   assert.match(view.text(), /Ended: it was to run until 2026-12-05\. It will not run again; change the end in its file to run it longer\./);
   view = await at.open("Daily report");
   assert.doesNotMatch(view.text(), /Ends:|Ended:/, "a routine with no end says nothing of one");
+  // A one-time routine whose time passed without a run (INV-2854): not an empty next run, and not "ended" with an end to change.
+  assert.match(at.row("Remind").text(), /Missed/);
+  assert.doesNotMatch(at.row("Remind").text(), /Ended|Runs when its event arrives/);
+  view = await at.open("Remind");
+  assert.match(view.text(), /Missed: it was to run once at .* and could not run then or in the day after\. It will not run by itself; if it is still wanted, run it by hand, or give it a new time in its file\./);
 });
