@@ -45,7 +45,12 @@ function loadCards(invalidate) {
     var settled = gone.some(function (row) { return row.agentId === chat.agentId; });
     // What left the gate's list leaves "Needs you" in this same draw, not a debounced re-read later (INV-2749). A failed read is no answer.
     var counted = Array.isArray(got[0].pending) && typeof needsAnswered === "function" && needsAnswered(gone.map(function (row) { return row.id; }));
-    cards.approvals = now; cards.handovers = got[2].pending || [];
+    // A desktop handed back leaves it in the same draw too, from here or from another page (INV-2880). A desk that did not answer says nothing.
+    var handed = Array.isArray(got[2].pending) ? got[2].pending : null;
+    var back = handed ? cards.handovers.filter(function (row) { return !handed.some(function (still) { return still.id === row.id; }); }) : [];
+    if (back.length && typeof needsAnswered === "function" && needsAnswered(back.map(function (row) { return row.id; }))) counted = true;
+    // A desk that did not answer leaves the last list as it was: the next answer is compared with it, so a desktop handed back meanwhile is still seen leaving.
+    cards.approvals = now; cards.handovers = handed || cards.handovers;
     if (got[1].failed || !got[1].value || !Array.isArray(got[1].value.requests)) {
       secretListError = true;
       if (typeof secretAskDiscardPreserved === "function") secretAskDiscardPreserved();
@@ -175,14 +180,19 @@ function inlineApprovalCards(agent) {
   return cards.approvals.filter(function (row) { return row.agentId === agent.id; }).map(function (row) { return approvalCard(row, agent); });
 }
 
-/** Non-approval items this agent waits on the person for, as cards in the waiting entry. */
+/**
+ * What this agent waits on the person for that "Needs you" does not list, as cards in the waiting entry. A handed-over desktop and the
+ * credentials a task lacks are listed (INV-2880): the entry for them is made from the list (listedEntries, next-dock-ui.ts), so the
+ * pill and the sidebar count them once, together. What a template import lacks is no request: nothing on the host lists it, only this.
+ */
 function pendingCards(agent) {
   var mine = function (row) { return row.agentId === agent.id; }, out = [];
   var asks = secretAskCards(agent);
   asks.forEach(function (node) { out.push(node); }); // one card per AskSecret call (next-ask-ui.ts, INV-2496)
   if (secretListError && asks.length === 0) out.push(secretAskRefreshCard());
-  cards.handovers.filter(mine).forEach(function (row) { out.push(handoverCard(row, agent)); });
-  Object.keys(cards.credentials).forEach(function (key) { if (mine(cards.credentials[key])) out.push(credentialsCard(cards.credentials[key], agent)); });
+  Object.keys(cards.credentials).forEach(function (key) {
+    if (key.indexOf("task:") !== 0 && mine(cards.credentials[key])) out.push(credentialsCard(cards.credentials[key], agent));
+  });
   return out;
 }
 
@@ -257,7 +267,12 @@ function cardsEvent(event) {
   var kind = event.type;
   if (kind === "approval_pending" || kind === "approval_settled" || kind === "secret_requested" || kind === "handover_pending") loadCards(true);
   else if (kind === "credentials_needed") { cards.credentials[event.key] = event; if (next.view === "chat") render(); }
-  else if (kind === "credentials_covered") { delete cards.credentials[event.key]; if (next.view === "chat") render(); }
+  else if (kind === "credentials_covered") {
+    delete cards.credentials[event.key];
+    // The task starts by itself: its item leaves "Needs you" in the draw that drops its card, as a handed-back desktop's does (INV-2880).
+    if (event.key.indexOf("task:") === 0 && typeof needsCovered === "function") needsCovered(event.key.slice(5));
+    if (next.view === "chat") render();
+  }
   else if (kind === "surface" && event.agentId === chat.agentId && (event.conversation || "main") === chat.conversation) {
     feedSurface(event.surfaceId, event.title, event.messages || [], false);
     chat.liveSurfaces[event.surfaceId] = true;

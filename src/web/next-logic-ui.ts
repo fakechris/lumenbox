@@ -9,12 +9,18 @@
 import { owedWork } from "./decisions.ts";
 
 /** The word a row carries, and the colour family it belongs to. */
-function nextStateOf(row: { status: string; receipt?: unknown; reading?: { phase: string; blocker?: { kind: string } } }): { key: string; tone: string } {
+function goalPauseOf(row: { reading?: { phase: string; pausedReason?: string } }): string | undefined {
+  const reason = row.reading?.pausedReason;
+  return row.reading?.phase !== "dropped" && row.reading?.phase !== "ended" && reason !== "needs_person" ? reason : undefined;
+}
+
+function nextStateOf(row: { status: string; receipt?: unknown; reading?: { phase: string; blocker?: { kind: string }; pausedReason?: string } }): { key: string; tone: string } {
   const phase = row.reading?.phase ?? "";
   const blocker = row.reading?.blocker?.kind ?? "";
   if (phase === "proposal") return { key: "proposal", tone: "idle" };
   if (phase === "dropped") return { key: "stopped", tone: "idle" };
   if (phase === "ended") return { key: "done", tone: "done" };
+  if (goalPauseOf(row)) return { key: "paused", tone: "idle" };
   if (phase === "review") return { key: "review", tone: "need" };
   if (phase === "checking") return { key: "checking", tone: "run" };
   if (phase === "working") return { key: "running", tone: "run" };
@@ -36,6 +42,7 @@ function nextStateOf(row: { status: string; receipt?: unknown; reading?: { phase
  * person who is not them, or nobody in particular, is "Not waiting on you": a row's word says it needs somebody, never that it is theirs.
  */
 function nextGroupOf(stateKey: string, owed = false): string {
+  if (stateKey === "paused") return "others";
   if (owed) return "you";
   if (stateKey === "running" || stateKey === "queued" || stateKey === "checking" || stateKey === "waiting" || stateKey === "answered") return "running";
   if (stateKey === "answer" || stateKey === "stuck" || stateKey === "proposal" || stateKey === "noReply" || stateKey === "review") return "others";
@@ -55,7 +62,7 @@ function nextInboxGroupOf(kind: string): string {
   if (kind === "approval" || kind === "outbox" || kind === "close-proposal" || kind === "reauthorize") return "approve";
   if (kind === "question" || kind === "unanswered") return "answer";
   if (kind === "review") return "review";
-  if (kind === "paused" || kind === "undeliverable" || kind === "exception" || kind === "spend-limit" || kind === "provider-resting" || kind === "routine-paused" || kind === "boundary-probe") return "stuck";
+  if (kind === "paused" || kind === "undeliverable" || kind === "exception" || kind === "spend-limit" || kind === "provider-resting" || kind === "routine-paused" || kind === "boundary-probe" || kind === "credentials") return "stuck";
   return "other";
 }
 
@@ -79,7 +86,8 @@ function nextAgo(iso: string | undefined, now: number): { key: string; n: number
  * a result to look at, a go-ahead, words only they can give, something only they can do elsewhere, or a question with answers to choose from.
  * Undefined where there is nothing for them to press: work parked by a failure is not a request.
  */
-function nextNeedOf(row: { status: string; reading?: { phase: string }; ask?: { kind: string }; history?: { options?: string[] }[] }): string | undefined {
+function nextNeedOf(row: { status: string; reading?: { phase: string; pausedReason?: string }; ask?: { kind: string }; history?: { options?: string[] }[] }): string | undefined {
+  if (goalPauseOf(row)) return undefined;
   if ((row.reading?.phase ?? "") === "review") return "delivery";
   if (row.status !== "blocked") return undefined;
   if (row.ask?.kind === "approve") return "release";
@@ -98,4 +106,4 @@ function nextLaterTimes(now: Date): { key: string; at: string }[] {
 export const nextLogic = { nextStateOf, nextGroupOf, nextWorkGroups, nextInboxGroupOf, nextProgressOf, nextAgo, nextNeedOf, nextLaterTimes };
 
 /** The same functions, as page source. */
-export const NEXT_LOGIC_JS = [owedWork, nextStateOf, nextGroupOf, nextWorkGroups, nextInboxGroupOf, nextProgressOf, nextAgo, nextNeedOf, nextLaterTimes].map(fn => fn.toString()).join("\n");
+export const NEXT_LOGIC_JS = [owedWork, goalPauseOf, nextStateOf, nextGroupOf, nextWorkGroups, nextInboxGroupOf, nextProgressOf, nextAgo, nextNeedOf, nextLaterTimes].map(fn => fn.toString()).join("\n");

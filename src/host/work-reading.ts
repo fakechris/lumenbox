@@ -4,6 +4,7 @@ import { taskStage, type StageWorld } from "./task-stage.ts";
 import type { CheckSnapshot } from "./result-check-policy.ts";
 import { evidenceDigest, type VerificationRecord } from "./review-dispatch.ts";
 import { MODEL_AUTH_REJECTED, type WorkWait } from "../agents/work-attention.ts";
+import type { PausedReason } from "./goal-mode.ts";
 
 export interface WorkWaitReading { kind: WaitReason; tools: string[]; endsWhen: (typeof WAIT_ENDS)[WaitReason] }
 export type WorkSource ="user" | "collaboration" | "internal" | "unknown";
@@ -21,6 +22,7 @@ export interface WorkReading {
   source: WorkSource;
   evidenceVersion: string;
   blocker?: WorkWaitReading;
+  pausedReason?: PausedReason;
   boundary: "linked" | "historical" | "unverified";
   conversation?: { agentId: string; id: string };
   references: WorkReference[];
@@ -145,8 +147,10 @@ export function workReading(
   const reason = phase === "waiting" && boundary !== "linked" ? "historicalWaiting" : phase;
   const references = world.references ?? [];
   const blocker = workWait(task, world.stage);
+  const pausedReason = task.pursuit?.status === "paused" ? task.pursuit.pausedReason : undefined;
   return {
     ...(blocker ? { blocker } : {}),
+    ...(pausedReason ? { pausedReason } : {}),
     id: task.id,
     title: task.title,
     phase,

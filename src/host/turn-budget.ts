@@ -100,7 +100,8 @@ export function replayNote(tool: string, times: number, chinese: boolean): strin
 }
 
 /** How a budget report opens, in each form below: the page tells the host's hand-back from the agent's own words by it. */
-export const BUDGET_REPORT = /^(这一轮|本轮)用完了 \d+ 次模型调用的预算|^This (turn|slice) used its budget of \d+ model calls/;
+export const BUDGET_SLICE_REPORT = /^(本轮用完了 \d+ 次模型调用的预算|This slice used its budget of \d+ model calls)/;
+export const BUDGET_REPORT = /^(这一轮用完了 \d+ 次模型调用的预算|This turn used its budget of \d+ model calls)/;
 
 /** What the person is told when the turn ends on its budget: an outcome, said plainly. */
 export function budgetReport(budget: TurnBudget, calls: readonly string[], chinese: boolean, goal = false): string {
@@ -111,8 +112,8 @@ export function budgetReport(budget: TurnBudget, calls: readonly string[], chine
   }
   const top = [...tools.entries()].sort((a, b) => b[1] - a[1]).slice(0, 4).map(([name, n]) => `${name} ×${n}`).join(", ");
   if (goal) return chinese
-    ? `本轮用完了 ${budget.limits.calls} 次模型调用的预算，进度已保存。这件工作会在总预算和停止条件内自动继续，你可以随时停止它。`
-    : `This slice used its budget of ${budget.limits.calls} model calls; progress is saved. The work continues automatically within its total budget and stop conditions; you can stop it at any time.`;
+    ? `本轮用完了 ${budget.limits.calls} 次模型调用的预算，进度已保存。任务尚未完成；系统会检查能否继续，如果需要等候或你的操作，会说明原因。`
+    : `This slice used its budget of ${budget.limits.calls} model calls; progress is saved. The task is unfinished. The system will check whether it can continue and tell you if it has to wait or needs your help.`;
   return chinese
     ? `这一轮用完了 ${budget.limits.calls} 次模型调用的预算，我停下来交给你。做过的事：${calls.length} 次工具调用，主要是 ${top || "无"}。没有完成的部分需要你决定：缩小范围、换个做法，或者让我继续。`
     : `This turn used its budget of ${budget.limits.calls} model calls, so I am stopping and handing it back. What ran: ${calls.length} tool calls, mostly ${top || "none"}. What is unfinished needs your call — narrow the task, change the approach, or tell me to continue.`;

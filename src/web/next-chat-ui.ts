@@ -788,7 +788,8 @@ function setChatDraft(key, value) {
   if (key === chatComposer.key) {
     var input = $("composer-text");
     input.value = value; sizeChatComposer(input);
-    $("composer-menu").hidden = true; // set, not typed: no input event closes it (INV-2490: it stayed over a sent message)
+    if (typeof resetComposerMenu === "function") resetComposerMenu();
+    else $("composer-menu").hidden = true; // No input event closes it after a programmatic draft change.
   } else if (value) chatComposer.drafts.set(key, value);
   else chatComposer.drafts.delete(key);
 }

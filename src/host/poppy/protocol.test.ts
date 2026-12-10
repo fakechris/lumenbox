@@ -314,6 +314,18 @@ describe("a Company that changes its poppy.json", () => {
 });
 
 describe("a Company's operation (Operations extension v3)", () => {
+  test("the card is asked for with its action in both languages, the English action unchanged (INV-2883)", async () => {
+    routes["https://shop.example/.well-known/poppy.json"] = company("shop.example", { extensions: { operations: [{ version: "3" }] } });
+    routes["https://shop.example/api/exchanges"] = () => json({ error: "approval_required", operation: operation() }, 403);
+    const asked: { action?: string; phrase?: { en: string; zh: string } }[] = [];
+    await dispatchPoppyTool("PoppyRequest", { method: "POST", url: "https://shop.example/api/exchanges", body: { item: "itm_4" } }, {
+      manager: await manager(), who: "ada", conversation: "c1", requestConfirmation: input => { asked.push(input); return { id: "ap1" }; },
+    });
+    assert.equal(asked.length, 1);
+    assert.equal(asked[0]!.action, "approve shop.example's operation exc_1");
+    assert.deepEqual(asked[0]!.phrase, { en: "approve shop.example's operation exc_1", zh: "批准 shop.example 的操作 exc_1" });
+  });
+
   test("an API's approval_required goes to the person; their approval resends the same request with Poppy-Approval", async () => {
     routes["https://shop.example/.well-known/poppy.json"] = company("shop.example", { extensions: { operations: [{ version: "3" }] } });
     routes["https://shop.example/api/exchanges"] = call => (call.headers["Poppy-Approval"] ? json({ exchange: "done" }) : json({ error: "approval_required", operation: operation() }, 403));

@@ -271,6 +271,16 @@ test("a callback that ran is not lost when delivery fails: the result survives a
   } finally { h.cleanup(); }
 });
 
+test("a paused turn's approval says what it waits for in both languages, and keeps its English action (INV-2883)", () => {
+  const h = harness([{ name: "_resume", description: "", inputSchema: {}, hostOnly: true, run: async () => "went live" }]);
+  try {
+    const { approval } = h.effects.apply({ ...agent, tool: "ext__publish", effects: [{ type: "pause_turn", reason: "Go live?", resumeTool: "_resume" }] });
+    const waiting = h.policy.pending().find(item => item.id === approval!.id);
+    assert.equal(waiting?.action, "continue ext__publish once you answer");
+    assert.deepEqual(waiting?.phrase, { en: "continue ext__publish once you answer", zh: "继续 ext__publish（你回答之后）" });
+  } finally { h.cleanup(); }
+});
+
 test("an extension confirmation never shares an approval with a gated call of the same text (review)", () => {
   const h = harness([]);
   try {

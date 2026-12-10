@@ -195,7 +195,7 @@ test("a Feishu refusal is reported with its code, and nothing after it is attemp
 test("DingTalk: the token travels in its own header, and the event is on the person's calendar", async () => {
   const stub = feishuStub();
   try {
-    const out = await dispatchTool("DingTalkWrite", { action: "calendar_event", summary: "Review", start: "2026-10-03T15:00:00+08:00", end: "2026-10-03T16:00:00+08:00", operator_union_id: "union_me" }, context([]));
+    const out = await dispatchTool("DingTalkWrite", { action: "calendar_event", summary: "Review", start: "2026-10-03T15:00:00+08:00", end: "2026-10-03T16:00:00+08:00", operator_union_id: "union_me" }, context(["dingtalk:union_me"]));
     assert.ok(!out.isError, out.text);
     assert.deepEqual(stub.calls.map(call => `${call.method} ${new URL(call.url).pathname}`), [
       "GET /v1.0/calendar/users/union_me/calendars/primary/events",
@@ -204,8 +204,19 @@ test("DingTalk: the token travels in its own header, and the event is on the per
     ]);
     assert.equal(stub.calls[1]!.headers["x-acs-dingtalk-access-token"], "tok-secret");
     assert.equal(stub.calls[1]!.headers.Authorization, undefined);
-    const unknown = await dispatchTool("DingTalkWrite", { action: "calendar_event", summary: "x", start: "2026-10-03", end: "2026-10-04" }, context([]));
-    assert.match(unknown.text, /unionId/, "without an operator it says whose id it needs");
+    const before = stub.calls.length;
+    // The app's token can act for anyone in the company, so it acts only for the person who asked.
+    const someoneElse = await dispatchTool("DingTalkWrite", { action: "calendar_event", summary: "x", start: "2026-10-03", end: "2026-10-04", operator_union_id: "union_boss" }, context(["dingtalk:union_me"]));
+    assert.ok(someoneElse.isError);
+    assert.match(someoneElse.text, /not the DingTalk identity of the person who asked/);
+    const nobody = await dispatchTool("DingTalkWrite", { action: "calendar_event", summary: "x", start: "2026-10-03", end: "2026-10-04", operator_union_id: "union_boss" }, context([]));
+    assert.ok(nobody.isError, "an id named by the call is no stand-in for an asker without one");
+    const unlinked = await dispatchTool("DingTalkWrite", { action: "calendar_event", summary: "x", start: "2026-10-03", end: "2026-10-04" }, context(["dingtalk:sid:outsider"]));
+    assert.ok(unlinked.isError, "a chat participant's sender id is not someone DingTalk can act for");
+    assert.match(unlinked.text, /no linked DingTalk identity/);
+    assert.equal(stub.calls.length, before, "nothing refused reached DingTalk");
+    await dispatchTool("DingTalkWrite", { action: "doc_create", name: "Notes" }, context(["dingtalk:union_me"]));
+    assert.match(stub.calls.at(-1)!.url, /mineWorkspaces\?operatorId=union_me$/, "without a named id, the asker's own");
   } finally { stub.restore(); }
 });
 

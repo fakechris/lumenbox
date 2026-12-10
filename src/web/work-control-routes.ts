@@ -12,6 +12,7 @@ import type { QuestionWatch } from "../host/question-expiry.ts";
 import type { WorkStamp } from "../agents/work-attention.ts";
 import { holdsConversation } from "../host/task-attention.ts";
 import { routineConversation } from "../host/routine-session.ts";
+import { apiError } from "./api-error.ts";
 
 type NativeEntries = Pick<Map<string,{agentId:string;work?:WorkStamp}>,"entries"|"delete">;
 export function workControlFor(host: Orchestrator, pauses: AgentPauses, questions: QuestionWatch, secrets: NativeEntries, desktops: NativeEntries, runner?: import("../host/host-runner.ts").HostRunner): WorkControl {
@@ -34,10 +35,11 @@ export async function pauseManagedMembers(host: Orchestrator, pauses: AgentPause
 }
 export async function workControlRoute(route: string, url: URL, control: WorkControl, deps: {
   host: Orchestrator; pauses: AgentPauses; mayReadAgent:(id:string)=>boolean; mayReadTask:(id:string)=>boolean; by:()=>string; readJson:()=>Promise<unknown>;
+  personOf?: () => string | undefined;
   /** Refuses (and answers) who may not drive; with an agent, also who may not enter its box. */ refused:(agentId?:string)=>boolean;
   /** Refuses (and answers) who is not an admin. */ refusedRole:(need:"admin")=>boolean;
 }): Promise<{status:number;body:unknown}|undefined> {
-  if (!['GET /api/work-control/preview','POST /api/work-control/cancel','POST /api/work-control/pause-members'].includes(route)) return undefined;
+  if (!['GET /api/work-control/preview','POST /api/work-control/cancel','POST /api/work-control/pause-members','POST /api/tasks/resume-answer'].includes(route)) return undefined;
   if (deps.refused()) return {status:0,body:null};
   try {
     if (route==='POST /api/work-control/pause-members' && deps.refusedRole("admin")) return {status:0,body:null};
@@ -49,6 +51,15 @@ export async function workControlRoute(route: string, url: URL, control: WorkCon
     }
     const taskId=typeof input.taskId==='string' && input.taskId ? input.taskId : undefined;
     const task=taskId?deps.host.tasks?.get(taskId):undefined;
+    if (route === "POST /api/tasks/resume-answer") {
+      if (!task?.assigneeId || !deps.mayReadTask(task.id) || !deps.host.goalLoop) return { status: 404, body: apiError("task-unknown", { task: taskId ?? "" }) };
+      if (deps.refused(task.assigneeId)) return { status: 0, body: null };
+      const by = deps.by(), requester = by !== "the operator" && task.requester === by ? by : deps.personOf?.() ?? "web";
+      const problem = deps.host.goalLoop.resumeAnswerGoal(task.id, requester);
+      return problem
+        ? { status: problem === "not-for-you" || problem === "not-authorized" ? 403 : 409, body: apiError(`goal-resume-${problem}`) }
+        : { status: 202, body: { accepted: true } };
+    }
     if(taskId && !deps.mayReadTask(taskId))return {status:403,body:{error:"Task access required"}};
     if(taskId&&!task) return {status:404,body:{error:"Task not found"}};
     const theirs=task!==undefined && task.requester!=="host" && [task.requester,task.reviewerId].includes(deps.by());

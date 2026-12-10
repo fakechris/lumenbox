@@ -29,7 +29,7 @@ useTempDirCleanup();
 const deviceKey = generateKeyPairSync("ec", { namedCurve: "P-256" });
 const credential = (id: string): ClientCredential => ({ id, kind: id === "dev_ann" ? "device" : "personal", principalId: id === "dev_ann" ? "ann" : "dee", label: "t", scopes: ["work:decide"], createdAt: "2026-11-28T00:00:00.000Z", expiresAt: "2099-01-01T00:00:00.000Z" });
 
-async function api(t: TestContext) {
+async function api(t: TestContext, shown?: { items: unknown[]; tasks: unknown[] }) {
   const home = tempDir("inbox-secret-");
   t.after(() => rmSync(home, { recursive: true, force: true }));
   const pending = new Map<string, SecretRequest>([["GITHUB_TOKEN", { id: "GITHUB_TOKEN", agentId: "a1", agentName: "Writer", description: "to push the site", at: "2026-11-28T00:00:00.000Z" }]]);
@@ -37,7 +37,7 @@ async function api(t: TestContext) {
   const secretDeps = { pending, vault: { setSecret: (input: { id: string; value?: string; grants?: { holder: string }[] }) => { vault.push(input); } }, deliverSystem: (_agent: string, text: string) => { told.push(text); }, log: (line: string) => logs.push(line) };
   const decisions = {
     // The items as attention.ts lists a secret request (decisions.ts), beside the records they were made from.
-    inbox: async () => ({ items: [...pending.values()].map(request => ({ kind: "secret", ref: request.id, title: `Give ${request.agentName} the secret ${request.id}`, detail: request.description, agentId: request.agentId })), approvals: [], drafts: [], tasks: [], secrets: [...pending.values()] }),
+    inbox: async () => ({ items: shown?.items ?? [...pending.values()].map(request => ({ kind: "secret", ref: request.id, title: `Give ${request.agentName} the secret ${request.id}`, detail: request.description, agentId: request.agentId })), approvals: [], drafts: [], tasks: shown?.tasks ?? [], secrets: shown?.items === undefined ? [...pending.values()] : [] }),
     saveSecret: (id: string, value: string, by: string, forAgent: string) => answerSecret(secretDeps, id, value, by, forAgent),
     stepUpKeyOf: (id: string) => (id === "dev_ann" ? { id: "key-1", publicKey: deviceKey.publicKey.export({ type: "spki", format: "der" }).toString("base64url") } : undefined),
   } as unknown as DecisionAccess;
@@ -94,6 +94,18 @@ test("a secret an agent asked for: listed for those who may read the agent, save
   const again = await box.answer("lbxd_ann", request, "retry-key-0001");
   assert.deepEqual([again.status, again.headers.get("idempotent-replayed")], [200, "true"], "a retry gets the first answer, from memory");
   assert.equal(box.vault.length, 1, "saved once");
+});
+
+test("a desktop an agent handed over and credentials a started task lacks are decisions of the inbox, answered on the page (INV-2880)", async t => {
+  const handover = { kind: "handover", ref: "h1", title: "Take over: Writer handed you its desktop", detail: "Sign in to the bank", with: "Writer", agentId: "a1", decision: true, ignored: { code: "handover-waits", who: "Writer" }, at: { agentId: "a1", conversation: "main" } };
+  const credentials = { kind: "credentials", ref: "t7", title: "Give Writer the credentials its work needs: Charge the card", detail: "STRIPE_KEY (to charge)", with: "Writer", agentId: "a1", decision: true, ignored: { code: "credentials-wait" }, stage: "person/blocked" };
+  const task = { id: "t7", title: "Charge the card", status: "blocked", requester: "p-dee", assigneeId: "a1", conversation: "main", waitingOn: "credentials: STRIPE_KEY (to charge)", history: [], createdAt: "2026-11-28T00:00:00.000Z", updatedAt: "2026-11-28T00:00:00.000Z" };
+  const box = await api(t, { items: [handover, credentials], tasks: [task] });
+  const listed = await (await box.list("lbxp_dee")).json() as { items: { id: string; kind: string; decision: boolean; actions: string[]; agentId?: string; workId?: string; ifIgnored?: string }[] };
+  assert.deepEqual(listed.items.map(item => [item.id, item.kind, item.decision, item.actions, item.agentId, item.workId]),
+    [["handover:h1", "handover", true, ["open-on-page"], "a1", undefined], ["credentials:t7", "credentials", true, ["open-on-page"], "a1", "t7"]],
+    "a driver sees both, each with the agent it is with, and the work the credentials are for; the vault and the desk are the page's, so there is nothing to answer here");
+  assert.deepEqual(listed.items.map(item => item.ifIgnored), ["Writer stays where it is until you hand the desktop back.", "The work stays stopped until the credentials it needs are in place."], "and says what silence does");
 });
 
 test("a step-up proof is the registered key's ECDSA P-256 signature over one decision, DER or raw r||s; the gate's own tiers say when it is needed", () => {

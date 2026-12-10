@@ -30,7 +30,8 @@ import type { OutboundPurpose } from "./outbound.ts";
 import type { PendingWork } from "./pending-work.ts";
 import { taskAudience } from "./task-audience.ts";
 import { type TaskWakeMarks, taskAgeingNote, writeTaskWake } from "./task-wakes.ts";
-import { type AgingEvent, ageingArchivable, type Task, TASK_NUDGE_GAP_MS, TASK_NUDGES_BEFORE_ARCHIVE, type TaskStore } from "./tasks.ts";
+import type { AgingEvent, Task, TaskStore } from "./tasks.ts";
+import { ageingArchivable, ageingClockAt, TASK_NUDGE_GAP_MS, TASK_NUDGES_BEFORE_ARCHIVE } from "./task-ageing.ts";
 
 interface Reached { delivered: boolean; why?: string }
 
@@ -72,7 +73,7 @@ export function agentMaker(task: Task, agentIds: ReadonlySet<string>, personIds?
 export function ageingArchiveAt(task: Task, now: number): string | undefined {
   if (task.aging === undefined || !ageingArchivable(task, now)) return undefined;
   const gaps = Math.max(1, TASK_NUDGES_BEFORE_ARCHIVE - task.aging.nudges + 1);
-  return new Date(Date.parse(task.aging.lastNudgedAt) + gaps * TASK_NUDGE_GAP_MS).toISOString();
+  return new Date(ageingClockAt(task) + gaps * TASK_NUDGE_GAP_MS).toISOString();
 }
 
 const fromNoChat = (task: Task): boolean => task.conversation === undefined || task.conversation === "main";

@@ -228,6 +228,29 @@ test("waiting is not abandonment: blocked, in review, waiting on somebody, or sn
   }
 });
 
+test("putting off a delivered inactivity nudge brings it back before the task can age out", () => {
+  const store = new TaskStore(join(tempDir("returning-nudge-"), "tasks.jsonl"));
+  const work = store.create({ title: "Idle work", requester: "chris", now: T0 })!;
+  const fileWork = store.create({ title: "Work with a late delivery", requester: "chris", assigneeId: "ada", now: T0 })!;
+  const first = plus(TASK_IDLE_MS), second = plus(TASK_IDLE_MS + TASK_NUDGE_GAP_MS);
+  const wake = plus(TASK_IDLE_MS + 3 * TASK_NUDGE_GAP_MS);
+  for (const { id } of [work, fileWork]) {
+    store.recordNudge(id, "idle", first);
+    store.recordNudge(id, "idle", second);
+    store.update(id, { snoozeUntil: wake.toISOString() }, "chris", undefined, second);
+  }
+  store.deliver(fileWork.id, { name: "draft.md", path: "/work/draft.md", size: 4, sha256: "draft", note: "",
+    at: new Date(wake.getTime() - 3_600_000).toISOString(), by: "ada" });
+  assert.equal(store.get(work.id)?.updatedAt, second.toISOString(), "the snooze is a recent edit without resetting inactivity");
+  const inbox = (now: Date) => attentionFor({ principalId: "chris", identities: [], tasks: store.list(), questions: [], nameOf: id => id, now }).unread;
+  assert.equal(inbox(new Date(wake.getTime() - 1)).some(item => item.ref === work.id), false);
+  assert.deepEqual(store.age(wake), [], "the sweep gives the returned reminder its answer window");
+  assert.deepEqual(inbox(wake).filter(item => item.ref === work.id).map(item => [item.kind, item.ref, item.archiveAt]),
+    [["nudged", work.id, new Date(wake.getTime() + TASK_NUDGE_GAP_MS).toISOString()]]);
+  const swept = store.age(new Date(wake.getTime() + TASK_NUDGE_GAP_MS));
+  assert.deepEqual(swept.map(event => [event.task.id, event.kind]), [[work.id, "archived"]], "a fresh delivery beats the idle age inferred from the snooze");
+});
+
 // INV-768: a goal the person stated (INV-757) is overdue by nature and unanswered for weeks at a
 // time. The sweep read that as abandonment and archived it after two nudges — the opposite of
 // "set up once, then followed". A goal is asked about, less often past the cap, and closed only

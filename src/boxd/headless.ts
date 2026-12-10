@@ -12,8 +12,8 @@
  * Pure: the environment is parsed once, the checks take a path and a mode.
  */
 
-import { readFileSync, realpathSync, statSync } from "node:fs";
-import { resolve, sep } from "node:path";
+import { lstatSync, readFileSync, readlinkSync, realpathSync, statSync } from "node:fs";
+import { dirname, resolve, sep } from "node:path";
 
 export interface Repository {
   path: string;
@@ -112,7 +112,12 @@ export class Roots {
   /** Why a path may not be used this way, or undefined when it may. */
   refusal(path: string, mode: "ro" | "rw"): string | undefined {
     if (!this.restricted) return undefined;
-    const target = realOrResolved(path);
+    let target: string;
+    try {
+      target = realOrResolved(path);
+    } catch (error) {
+      return `${path} cannot be resolved (${error instanceof Error ? error.message : String(error)}), so it is refused.`;
+    }
     for (const root of this.repositories) {
       const base = realOrResolved(root.path);
       const inside = target === base || target.startsWith(base.endsWith(sep) ? base : `${base}${sep}`);
@@ -126,8 +131,11 @@ export class Roots {
   }
 }
 
-/** A path as the filesystem resolves it: the real path, or for one that does not exist yet its nearest existing ancestor's plus the rest. */
-export function realOrResolved(path: string): string {
+/**
+ * A path as the filesystem resolves it: the real path, or for one that does not exist yet its nearest existing ancestor's plus the rest.
+ * A link whose target does not exist is judged by that target, not by where the link sits: writing through it creates the target.
+ */
+export function realOrResolved(path: string, hops = 0): string {
   const absolute = resolve(path);
   try {
     return realpathSync(absolute);
@@ -137,6 +145,10 @@ export function realOrResolved(path: string): string {
     let probe = absolute;
     let rest = "";
     for (let i = 0; i < 64; i++) {
+      if (lstatSync(probe, { throwIfNoEntry: false })?.isSymbolicLink()) {
+        if (hops >= 40) throw new Error(`${absolute} goes through too many symbolic links`);
+        return realOrResolved(`${resolve(realpathSync(dirname(probe)), readlinkSync(probe))}${rest}`, hops + 1);
+      }
       const parent = resolve(probe, "..");
       if (parent === probe) return absolute;
       rest = `${sep}${probe.slice(parent.length + 1)}${rest}`;

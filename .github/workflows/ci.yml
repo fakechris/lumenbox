@@ -29,7 +29,10 @@ permissions:
 jobs:
   check:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    # The limit is for a job that hangs, not for a slow runner (INV-2881). The last 26 green runs took 10.4 to 14.8 minutes
+    # (median 12.2), 15 left no room, and it cancelled a run that had passed every step before the walk (a slow runner and a
+    # cache outage). More than 1.5 times the slowest green run is a hang, and is still cancelled.
+    timeout-minutes: 25
     steps:
       # SHA-pinned rather than tagged: a tag can be moved, and an action runs with access to this
       # repository's checkout.

@@ -39,7 +39,7 @@ import { replyAfter, replyForMessage, silenceAfter, silenceForMessage } from "./
 import { contextTaskBlockers, isContextCommand } from "./context-recovery.ts";
 import { ConversationRollover } from "./conversation-rollover.ts";
 import { isGoalCommand } from "./goal-mode.ts";
-import { GoalLoop, runGoalTurn, type GoalTurnReport } from "./goal-loop.ts";
+import { GoalLoop, goalWakeGate, notifyGoal, runGoalTurn, type GoalTurnReport } from "./goal-loop.ts";
 import { GoalGate } from "./goal-gate.ts";
 import { isRecoveryCommand } from "./task-recovery.ts";
 import { isRetryCommand } from "./retry-recovery.ts";
@@ -255,11 +255,6 @@ export interface OrchestratorOptions {
   /** Reads Feishu documents with the bot's workspace identity, where one is configured. */
   docReader?: TurnDeps["docReader"];
   /**
-   * Pushes a scheduled run's report into the chat the skill named. Absent means a
-   * `deliver:` is inert, which is what a CLI run and a test want — the automation still
-   * runs, it just has nowhere to speak.
-   */
-  /**
    * A scheduled run's report, into the chat the skill named.
    *
    * `fromAgentId` says which worker is speaking, so the host can refuse a delivery into
@@ -269,9 +264,8 @@ export interface OrchestratorOptions {
    */
   /** Sends a routine's result into a chat and says whether anybody got it (INV-802). */
   deliverToChat?: (chatKey: string, text: string, fromAgentId?: string, exempt?: boolean) => Promise<DeliveryOutcome>; // exempt: needs a person, never held by the push budget (INV-1576)
-  /** Records the chat a routine's own conversation reports to (INV-2641), so a Tell or a question from its run goes there. */
+  chatKeyFor?: (conversation: string) => string | undefined;
   routineChat?: (conversation: string, chatKey: string) => void;
-  /** Questions waiting on a person in a conversation (INV-770): a goal does not continue over one. */
   pendingQuestions?: (agentId: string, conversation: string) => number;
   /**
    * A principal id as the roster shows it, so an operator rule can be written about a
@@ -1053,18 +1047,11 @@ export class Orchestrator {
         ...approvalsHolding(openTurnsOf(this.turns, this.steps), agentId, conversation, this.policy.pending()).map(held => describeHolding(held, Date.now())), // this conversation's only, as a context switch (INV-1622, INV-2659)
         ...((this.options.pendingQuestions?.(agentId, conversation) ?? 0) > 0 ? ["有一个提问在等你回答"] : []),
       ],
-      wakeGate: agentId => {
-        const name = this.registry.tryGet(agentId)?.profile.name ?? agentId;
-        const decision = this.policy.check({ kind: "wake", agentId, agentName: name, targetId: agentId, targetName: name });
-        return decision.allow ? { allowed: true } : { allowed: false, reason: decision.reason };
-      },
+      wakeGate: id => goalWakeGate(this.policy, id, this.registry.tryGet(id)?.profile.name ?? id, !!this.bus.pauseOf(id)),
       durableState: (agentId, conversation) => this.registry.readDurableState(agentId, workStateConversation(this.bus.workAttention?.get(agentId, conversation), conversation)),
+      isStopped: agentId => this.policy.isStopped(agentId),
       manifest: () => this.workspaceManifest(),
-      notify: async (task, text) => {
-        const chatKey = task.pursuit?.chatKey;
-        if (chatKey === undefined) { console.error(`[goal] ${task.id}: no chat to tell; the board has the note`); return; }
-        await this.options.deliverToChat?.(chatKey, text, task.assigneeId, true);
-      },
+      notify: (task, text) => notifyGoal(task, text, this.registry, this.options),
       revalidate: task => this.options.mandateWorld === undefined || this.tasks!.revalidate(task.id, task.requester, this.options.mandateWorld()).status === "ok",
       progress: task => { const summary = summarizeTaskProgress(task, 8); return summary === undefined ? [] : progressLines(summary, "en", id => this.registry.tryGet(id)?.profile.name ?? id); },
       judgeExperiment: (prompt, agentId) => this.askCheaply(this.registry.get(agentId), prompt), // the ledger's one question per continuation (INV-1475)

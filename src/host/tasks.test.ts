@@ -12,6 +12,7 @@ import { appendFileSync, readFileSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { archivePathFor } from "./jsonl.ts";
 import { taskAudience } from "./task-audience.ts";
+import { taskStage } from "./task-stage.ts";
 import { COMPACT_BYTES, TEMPORARY_TTL_MS } from "./task-temporary.ts";
 import { DESCRIPTION_LIMIT, TaskStore, describeTask } from "./tasks.ts";
 
@@ -93,6 +94,47 @@ test("somebody the task is not about cannot end it", () => {
     const accepted = store.update("t1", { status: "done" }, "feishu:chris")!;
     assert.equal(accepted.task.status, "done");
     assert.equal(accepted.coerced, undefined);
+  } finally {
+    cleanup();
+  }
+});
+
+test("a person may close what an agent made when nobody is named to check it", () => {
+  // INV-2906. An agent made this task in a turn somebody asked for, so the page draws the confirm button
+  // (its stage is person/review) — yet requester, assignee and reviewer are none of them a person, and a
+  // gate reading only those three refused whoever pressed it, every time, until the card lapsed unreviewed.
+  const { store, cleanup } = tempStore();
+  try {
+    store.agents = { has: id => id === "ada" || id === "bob" };
+    store.create({ title: "补齐缺档", requester: "ada", assigneeId: "ada", origin: { kind: "user", asked: true }, due: "2026-12-07T23:59:59Z" });
+    store.deliveryCommand("t1", "submit", "ada");
+    const held = store.get("t1")!;
+    assert.equal(held.status, "review");
+    assert.equal(taskStage(held, { undelivered: false, questionPending: false, active: false }), "person/review", "the stage that draws the button");
+
+    // Not an agent that has nothing to do with it, and not the host's own bookkeeping: those still may not.
+    assert.equal(store.deliveryCommand("t1", "accept", "bob")?.outcome, "refused");
+    assert.match(store.update("t1", { status: "done" }, "aging")?.coerced ?? "", /can accept this task/);
+    assert.equal(store.get("t1")?.status, "review");
+
+    // The person it was put to: both doors the page and a chat use, and the record says who.
+    const accepted = store.deliveryCommand("t1", "accept", "feishu:chris", { note: "验收通过" })!;
+    assert.equal(accepted.outcome, "applied");
+    assert.equal(accepted.task.status, "done");
+    assert.equal(accepted.task.delivery?.by, "feishu:chris");
+    assert.equal(accepted.task.history.at(-1)?.by, "feishu:chris");
+
+    store.create({ title: "同类", requester: "ada", assigneeId: "ada", due: "2026-12-07T23:59:59Z" });
+    store.deliveryCommand("t2", "submit", "ada");
+    assert.equal(store.update("t2", { status: "done" }, "feishu:chris")?.task.status, "done", "the status door agrees");
+
+    // A reviewer who is named keeps the word, and a person's own task still answers to that person alone.
+    store.create({ title: "有人复核", requester: "ada", assigneeId: "ada", reviewerId: "bob" });
+    store.deliveryCommand("t3", "submit", "ada");
+    assert.match(store.update("t3", { status: "done" }, "feishu:chris")?.coerced ?? "", /Only ada or bob can accept/);
+    store.create({ title: "整理报表", requester: "feishu:chris", assigneeId: "ada" });
+    store.deliveryCommand("t4", "submit", "ada");
+    assert.match(store.update("t4", { status: "done" }, "feishu:dana")?.coerced ?? "", /Only feishu:chris can accept/);
   } finally {
     cleanup();
   }

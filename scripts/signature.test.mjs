@@ -268,6 +268,7 @@ test("release:check refuses an ad-hoc app with RELEASE_CHECK_SKIP_NOTARIZE=1 set
   assert.match(checkStep, /LUMENBOX_MAC_SIGNING: adhoc/);
   assert.match(checkStep, /node scripts\/release-check\.mjs/);
   assert.match(checkStep, /RELEASE_CHECK_SKIP_IMAGE: '1'/);
+  assert.doesNotMatch(checkStep, /RELEASE_CHECK_SKIP_WALK/);
   assert.doesNotMatch(checkStep, /RELEASE_CHECK_SKIP_FRAGMENTS/);
   assert.doesNotMatch(checkStep, /RELEASE_CHECK_SKIP_NOTARIZE/);
   assert.doesNotMatch(workflow, /arch -x86_64|Intel app/);
@@ -288,7 +289,10 @@ test("release:check refuses an ad-hoc app with RELEASE_CHECK_SKIP_NOTARIZE=1 set
   assert.match(checkWorkflow, /LUMENBOX_MAC_SIGNING: adhoc/);
   assert.match(checkWorkflow, /- name: Build and ad-hoc sign Apple Silicon installers\n        env:\n          LUMENBOX_MAC_SIGNING: adhoc\n          CSC_FOR_PULL_REQUEST: 'true'/);
   assert.match(checkWorkflow, /node scripts\/release-check\.mjs/);
-  assert.match(checkWorkflow, /- name: Check the packaged app and signatures\n        env:\n          LUMENBOX_MAC_SIGNING: adhoc\n          RELEASE_CHECK_SKIP_IMAGE: '1'\n          RELEASE_CHECK_SKIP_WALK: '1'\n          RELEASE_CHECK_SKIP_FRAGMENTS: '1'/);
+  assert.match(checkWorkflow, /^  workflow_dispatch:$/m);
+  assert.match(checkWorkflow, /- name: Check the packaged app and signatures\n        env:\n          LUMENBOX_MAC_SIGNING: adhoc\n          RELEASE_CHECK_SKIP_IMAGE: '1'/);
+  assert.doesNotMatch(checkWorkflow, /RELEASE_CHECK_SKIP_WALK/);
+  assert.match(checkWorkflow, /RELEASE_CHECK_SKIP_FRAGMENTS: \$\{\{ github\.event_name != 'workflow_dispatch' && '1' \|\| '0' \}\}/);
   assert.match(checkWorkflow, /shasum -a 256 -c SHA256SUMS/);
   assert.match(checkWorkflow, /test ! -e "dist-app\/LumenBox-\$version\.dmg"/);
   assert.match(checkWorkflow, /test ! -e "dist-app\/LumenBox-\$version-mac\.zip"/);

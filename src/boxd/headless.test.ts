@@ -39,6 +39,15 @@ test("inside an rw root is fine, inside an ro root refuses writes, outside refus
     assert.match(roots.refusal(join(elsewhere, "x"), "ro") ?? "", /outside the directories this box may touch/);
     assert.match(roots.refusal(join(rw, "escape", "x"), "ro") ?? "", /outside/, "a symlink inside pointing out is outside");
     assert.match(roots.refusal(`${rw}-sibling/x`, "ro") ?? "", /outside/, "a sibling with the root as a prefix is not inside");
+    symlinkSync(join(elsewhere, "com.x.plist"), join(rw, "notes.plist"));
+    assert.match(roots.refusal(join(rw, "notes.plist"), "rw") ?? "", /outside/, "a dangling link is judged by the file it would create");
+    symlinkSync(join(elsewhere, "missing-dir"), join(rw, "later"));
+    assert.match(roots.refusal(join(rw, "later", "x"), "rw") ?? "", /outside/, "so is a dangling link in the middle of the path");
+    symlinkSync("../proj/new.txt", join(rw, "fine.txt"));
+    assert.equal(roots.refusal(join(rw, "fine.txt"), "rw"), undefined, "a dangling link that would create a file inside is inside");
+    symlinkSync("loop-b", join(rw, "loop-a"));
+    symlinkSync("loop-a", join(rw, "loop-b"));
+    assert.match(roots.refusal(join(rw, "loop-a"), "rw") ?? "", /cannot be resolved/, "a loop of links is refused, not judged by where it sits");
     assert.equal(new Roots([]).refusal("/anything", "rw"), undefined, "no roots, no restriction");
   } finally {
     rmSync(dir, { recursive: true, force: true });

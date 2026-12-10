@@ -129,6 +129,9 @@ test("past the threshold nothing runs until the person confirms; a second submit
     assert.match(submitted.text, /asked to confirm/);
     assert.equal(h.policy.pending().length, 1);
     assert.match(h.policy.pending()[0]!.description, /Run 25 sub-agent turns for "Survey the vendors"/);
+    // What the card and the Needs you title say, in each language, with the English action the API carries unchanged (INV-2883).
+    assert.equal(h.policy.pending()[0]!.action, "start a fan-out of sub-agents");
+    assert.deepEqual(h.policy.pending()[0]!.phrase, { en: "start a fan-out of sub-agents", zh: "派出一组子任务并行处理" });
     assert.equal(child.briefs.length, 0);
 
     assert.match(orchestrations.submit({ ...who, plan: plan(25) }).text, /already waiting for the person/);

@@ -145,6 +145,20 @@ test("a text frame becomes one turn addressed to its room, replied in kind", asy
   assert.deepEqual((push.target as { conversationId: string }).conversationId, "cid7");
 });
 
+test("group members without a staff id are each their own person, never the room", async () => {
+  // Outside contacts carry no staff id. Were they named by the conversation, linking one of them
+  // would give every other one in that group the same identity, and with it the same role.
+  const state = harness();
+  const outsider = (senderId: string, msgId: string): BotMessage => {
+    const { senderStaffId: _staff, ...rest } = GROUP_TEXT;
+    return { ...rest, msgId, senderId, text: { content: `from ${senderId}` } };
+  };
+  await deliver(state, TEXT_FRAME(outsider("$:LWCP_v1:$aaa", "msg-a")));
+  await deliver(state, TEXT_FRAME(outsider("$:LWCP_v1:$bbb", "msg-b")));
+  assert.deepEqual(state.turns.map(turn => turn.identity), ["dingtalk:sid:$:LWCP_v1:$aaa", "dingtalk:sid:$:LWCP_v1:$bbb"]);
+  assert.ok(state.turns.every(turn => turn.identity !== "dingtalk:cid7" && turn.chatKey === "dingtalk:cid7"), "the room stays the chatKey only");
+});
+
 test("a redelivered frame is acked but not turned", async () => {
   // Reconnects replay frames under a fresh transport id with the same business id;
   // dedupe keys on the business id or a turn runs twice.

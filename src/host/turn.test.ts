@@ -1784,6 +1784,68 @@ test("an overloaded provider is retried by the host alone: requests equal the ho
   }
 });
 
+test("an error the provider reports inside a stream that already answered 200 is retried, as the 500 it stands for would be", async () => {
+  const { createServer } = await import("node:http");
+  const { createClient } = await import("./provider.ts");
+  // Seen 2026-12-08: the stream opened and text arrived, then the upstream sent `api_error` ("Upstream stream
+  // ended without a terminal response event"). There is no HTTP status for the SDK to report — the answer was
+  // 200 — so the body's error type is all that says it is the provider's 500. It read as unknown, was not
+  // retried, and the turn was lost; a real upstream and client keep this the shape the SDK really throws.
+  let requests = 0;
+  const server = createServer((req, res) => {
+    req.resume();
+    req.on("end", () => {
+      requests += 1;
+      res.writeHead(200, { "content-type": "text/event-stream" });
+      const send = (event: string, data: unknown) => res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+      send("message_start", { type: "message_start", message: { id: "msg_1", type: "message", role: "assistant", model: "fake-3", content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: 5, output_tokens: 1 } } });
+      send("content_block_start", { type: "content_block_start", index: 0, content_block: { type: "text", text: "" } });
+      send("content_block_delta", { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: requests === 1 ? "half an ans" : "through at last" } });
+      if (requests === 1) {
+        send("error", { type: "error", error: { type: "api_error", message: "Upstream stream ended without a terminal response event" } });
+        res.end();
+        return;
+      }
+      send("content_block_stop", { type: "content_block_stop", index: 0 });
+      send("message_delta", { type: "message_delta", delta: { stop_reason: "end_turn", stop_sequence: null }, usage: { output_tokens: 3 } });
+      send("message_stop", { type: "message_stop" });
+      res.end();
+    });
+  });
+  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+  const port = (server.address() as { port: number }).port;
+  process.env.STREAM_API_ERROR_FAKE_KEY = "test-key";
+  const { registry, cleanup } = fixture();
+  try {
+    const ada = registry.create({ name: "Ada" });
+    const client = createClient({
+      label: "Fake Anthropic", model: "fake-3", maxTokens: 1000, vision: false, adaptiveThinking: false, effort: false,
+      promptCaching: false, auth: "x-api-key", keyEnv: "STREAM_API_ERROR_FAKE_KEY", baseUrl: `http://127.0.0.1:${port}`,
+    });
+    const events: { type: string; kind?: string; discardPartial?: boolean }[] = [];
+    await runTurn(
+      ada,
+      [{ id: "m", fromId: "user", fromName: "user", text: "work", priority: false, receivedAt: "" }],
+      new AbortController().signal,
+      { client, registry, bus: new AgentBus(registry, async () => {}), box: undefined, resolution: undefined, onEvent: event => events.push(event as { type: string }) }
+    );
+    assert.equal(requests, 2, "the broken stream, then one retry that finished");
+    const retries = events.filter(event => event.type === "retrying");
+    assert.equal(retries.length, 1);
+    assert.equal(retries[0]?.kind, "transient");
+    assert.equal(retries[0]?.discardPartial, true, "the half answer already shown is dropped, not repeated");
+    const transcript = registry.readTranscript(ada.id) as TranscriptEntry[];
+    const last = transcript.at(-1);
+    assert.ok(last && !("kind" in last));
+    assert.match(last.text, /through at last/);
+    assert.equal(transcript.some(entry => !("kind" in entry) && entry.text.includes(TURN_FAILED_LEAD)), false, "a retry that succeeds leaves no failed-turn note");
+  } finally {
+    delete process.env.STREAM_API_ERROR_FAKE_KEY;
+    server.close();
+    cleanup();
+  }
+});
+
 test("a rejected request is not retried, and the error is not hidden behind delays", async () => {
   const { registry, cleanup } = fixture();
   try {
@@ -3932,7 +3994,7 @@ test("a turn traces each LLM call: one span, the turn's trace id, token usage on
     assert.equal(span!.attrs["gen_ai.provider.name"], "anthropic", "semconv 1.37.0's name and enumeration value (INV-815)");
     assert.equal(span!.attrs["gen_ai.system"], "Anthropic", "the deprecated name rides along until 0.5.0");
     assert.equal(span!.attrs["gen_ai.operation.name"], "chat", "agento11y: operation name on every span");
-    assert.equal(span!.attrs["gen_ai.conversation.id"], span!.attrs["agentbox.conversation"], "agento11y: conversation id matches");
+    assert.equal(span!.attrs["gen_ai.conversation.id"], span!.attrs["agentbox.turn_id"], "agento11y: conversation scoped to the turn, not the long-lived thread");
     assert.equal(span!.attrs["gen_ai.agent.name"], "Ada", "agento11y: agent identity");
     assert.equal(span!.attrs["gen_ai.usage.input_tokens"], 10);
     assert.equal(span!.attrs["gen_ai.usage.output_tokens"], 5);

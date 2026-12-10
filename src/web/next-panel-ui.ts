@@ -33,6 +33,23 @@ function modelAuthBlock(task) {
   return box;
 }
 
+function resumeGoalBlock(task) {
+  var reason = goalPauseOf(task), me = (settings.me && settings.me.identity) || "web";
+  if (!reason || task.pursuit?.completion !== "answer" || (task.requester !== me && task.requester !== settings.me?.principalId) || !canDriveAgents() ||
+      task.mandate?.withdrawn || task.workRoot?.cancellation || ["person", "continuations", "deadline", "budget"].includes(reason)) return null;
+  var box = el("div", "needbox"), button = el("button", "act-primary", t("ui.next.act.resumeTask"));
+  var status = el("div", "why", t("ui.next.panel.resumeTask"));
+  status.setAttribute("aria-live", "polite");
+  button.addEventListener("click", function () {
+    button.disabled = true;
+    postJson("/api/tasks/resume-answer", { taskId: task.id }).then(function () {
+      closePanel(); showConversation(task.assigneeId, task.conversation || "main"); refreshSoon();
+    }, function (error) { status.textContent = error.message; button.disabled = false; });
+  });
+  box.appendChild(status); box.appendChild(button);
+  return box;
+}
+
 /** What the person is asked on this work, with the buttons that answer it. */
 function needBlock(task) {
   var stage = task.stage || "", box = el("div", "needbox"), acts = el("div", "acts"), last = (task.history || [])[task.history.length - 1] || {};
@@ -79,7 +96,7 @@ function needBlock(task) {
 var HOST_NOTES = { aging: 1, "audit-guard": 1, "review-guard": 1, restart: 1, host: 1, channel: 1 };
 function resultBlock(task) {
   // One entry per file, opened in place; an evidence line about one of them is under it, any other is text (INV-2740).
-  var box = section(t("ui.next.panel.result")), shown = deliveredInto(box, task, task.reading && task.reading.evidence), files = shown.files, evidence = shown.evidence;
+  var box = section(t("ui.next.panel.result")), shown = deliveredInto(box, task, task.reading && task.reading.evidence, "panel"), files = shown.files, evidence = shown.evidence;
   // What the agents said about the work, in the order they said it: for work with no file this is the result (INV-2379). A
   // person's words are theirs, in the conversation and on the answered line above, not "asked" here; the request on show
   // above is not said again under it as the note it was written in.
@@ -207,26 +224,31 @@ function stopBlock(task) {
   record.href = "/?ui=classic&once=1&agent=" + encodeURIComponent(task.assigneeId || "") + "&task=" + encodeURIComponent(task.id);
   links.appendChild(record);
   if (task.status === "done" || task.status === "dropped") { foot.appendChild(links); return foot; }
-  if (task.status !== "review") { // a delivered result is confirmed on its own card
-    var done = el("button", "act", t("ui.next.act.markDone"));
-    done.addEventListener("click", function () { updateTask(task.id, { status: "done" }, t("ui.next.done.markedDone")); });
-    acts.appendChild(done);
-  }
-  // Put off: nobody is reminded of it until then. Said back with the day, and undone from the same place. Where the
-  // request above already offers it, once is enough.
-  var later = Date.parse(task.snoozeUntil || "") > Date.now(), asked = !later && !!nextNeedOf(task);
-  var snooze = el("button", "act", later ? t("ui.next.act.unsnooze", { when: new Date(task.snoozeUntil).toLocaleDateString() }) : t("ui.next.act.snooze"));
-  snooze.addEventListener("click", function () {
-    if (later) { updateTask(task.id, { snoozeUntil: "" }, t("ui.next.done.unsnoozed")); return; }
-    var pick = el("span", "acts");
-    nextLaterTimes(new Date()).forEach(function (time) {
-      var day = el("button", "act", t("ui.next.later." + time.key));
-      day.addEventListener("click", function () { updateTask(task.id, { snoozeUntil: time.at }, t("ui.next.done.snoozed", { when: new Date(time.at).toLocaleDateString() })); });
-      pick.appendChild(day);
+  var needsRequester = next.unread.some(function (item) { return item.ref === task.id && item.requesterSignInRequired; });
+  if (!needsRequester) {
+    if (task.status !== "review") { // a delivered result is confirmed on its own card
+      var done = el("button", "act", t("ui.next.act.markDone"));
+      done.addEventListener("click", function () { updateTask(task.id, { status: "done" }, t("ui.next.done.markedDone")); });
+      acts.appendChild(done);
+    }
+    // Put off: nobody is reminded of it until then. Said back with the day, and undone from the same place. Where the
+    // request above already offers it, once is enough.
+    var later = Date.parse(task.snoozeUntil || "") > Date.now(), asked = !later && !!nextNeedOf(task);
+    var snooze = el("button", "act", later ? t("ui.next.act.unsnooze", { when: new Date(task.snoozeUntil).toLocaleDateString() }) : t("ui.next.act.snooze"));
+    snooze.addEventListener("click", function () {
+      if (later) { updateTask(task.id, { snoozeUntil: "" }, t("ui.next.done.unsnoozed")); return; }
+      var pick = el("span", "acts");
+      nextLaterTimes(new Date()).forEach(function (time) {
+        var day = el("button", "act", t("ui.next.later." + time.key));
+        day.addEventListener("click", function () { updateTask(task.id, { snoozeUntil: time.at }, t("ui.next.done.snoozed", { when: new Date(time.at).toLocaleDateString() })); });
+        pick.appendChild(day);
+      });
+      snooze.replaceWith(pick);
     });
-    snooze.replaceWith(pick);
-  });
-  if (!asked) acts.appendChild(snooze);
+    if (!asked) acts.appendChild(snooze);
+  } else {
+    foot.appendChild(el("div", "why", t("ui.next.inbox.requesterSignIn")));
+  }
   // The host's own record is stopped by an admin and nobody else (the server refuses the rest): say who, not a dead button.
   if (task.requester === "host" && !canOperateInstallation()) {
     [acts, el("div", "why", t("ui.next.panel.stopAdminOnly")), links].forEach(function (part) { foot.appendChild(part); });
@@ -236,7 +258,7 @@ function stopBlock(task) {
   var mayStop = mayStopWork(task);
   if (mayStop) acts.appendChild(stopWorkMenu(task, acts));
   foot.appendChild(acts);
-  foot.appendChild(el("div", "why", t("ui.next.panel.footHint", { name: agentName(task.assigneeId) })));
+  if (!needsRequester) foot.appendChild(el("div", "why", t("ui.next.panel.footHint", { name: agentName(task.assigneeId) })));
   if (!mayStop && canDriveAgents()) foot.appendChild(el("div", "why", t("ui.next.stopWork.notYours")));
   foot.appendChild(links);
   return foot;
@@ -266,7 +288,7 @@ function renderPanel() {
     if (task.description.length > 600) { var fold = el("details", "fold"); fold.appendChild(el("summary", "", t("ui.next.panel.askedFold"))); fold.appendChild(asked); inner.appendChild(fold); }
     else inner.appendChild(asked);
   }
-  [modelAuthBlock(task), needBlock(task), resultBlock(task), progressBlock(task), forksBlock(task), processBlock(task),
+  [modelAuthBlock(task), resumeGoalBlock(task), needBlock(task), resultBlock(task), progressBlock(task), forksBlock(task), processBlock(task),
     dependsBlock(task), stopBlock(task)].forEach(function (block) { if (block) inner.appendChild(block); });
 }
 

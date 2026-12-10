@@ -2,8 +2,9 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { applyUpdate, type ImageState, type UpdateDeps } from "./box-update.ts";
-import { RecreateRefusedError } from "./docker.ts";
+import { applyUpdate, imageState, type ImageState, type UpdateDeps } from "./box-update.ts";
+import type { DockerRunner } from "./box-network.ts";
+import { BoxManager, RecreateRefusedError } from "./docker.ts";
 
 const OLD: ImageState = { runningRef: "fakechris/lumenbox:0.3.9", runningId: "sha256:old0000000000000", expectedRef: "fakechris/lumenbox:0.3.10", expectedId: "sha256:new", available: true, needsPull: false };
 
@@ -90,4 +91,44 @@ test("a person who chose Update now is not made to wait, and a refusal says how 
   assert.equal((await applyUpdate(busy.deps, { interrupt: true })).outcome, "updated", "interrupt does not wait");
   const refused = await applyUpdate(fake({ busy: [["job j1: npm test"]] }).deps);
   assert.match(refused.detail, /not updated.*Update now/, "the refusal names the way forward");
+});
+
+/** A Docker that answers what imageState asks of it; `undefined` is a command that fails. */
+function dockerSaying(answers: { running?: string; imageId?: string; imagePlatform?: string; server?: string }): DockerRunner {
+  const answer = (value: string | undefined) => value === undefined ? Promise.reject(new Error("docker failed")) : Promise.resolve(value);
+  return async args => {
+    if (args[0] === "inspect") return answer(answers.running);
+    if (args[0] === "image" && args.includes("{{.Id}}")) return answer(answers.imageId);
+    if (args[0] === "image" && args.includes("{{.Os}}/{{.Architecture}}")) return answer(answers.imagePlatform);
+    if (args[0] === "version") return answer(answers.server);
+    throw new Error(`unexpected docker ${args.join(" ")}`);
+  };
+}
+
+test("an expected image that is here but made for another platform has to be pulled, like a missing one (INV-2896)", async () => {
+  const manager = new BoxManager({ containerName: "agentbox-box", image: "fakechris/lumenbox:0.4.28", token: "t", host: "127.0.0.1", boxdPort: 0, displayWidth: 1280, displayHeight: 800, runArgs: [] });
+  const running = "fakechris/lumenbox:0.4.25|sha256:running";
+  const state = (answers: Parameters<typeof dockerSaying>[0]) => imageState(manager, dockerSaying({ running, ...answers }));
+
+  const fits = await state({ imageId: "sha256:expected", imagePlatform: "linux/arm64", server: "linux/arm64" });
+  assert.deepEqual([fits.available, fits.needsPull], [true, false], "the right platform is ready as it is");
+
+  const wrong = await state({ imageId: "sha256:expected", imagePlatform: "linux/amd64", server: "linux/arm64" });
+  assert.deepEqual([wrong.available, wrong.needsPull], [true, true], "the tag is here but cannot start here: an update, and a download first");
+  assert.equal(wrong.expectedId, "sha256:expected", "the image on disk is still named, not hidden");
+
+  const absent = await state({ server: "linux/arm64" });
+  assert.deepEqual([absent.available, absent.needsPull], [true, true], "not here at all");
+
+  for (const unreadable of [{ server: "linux/arm64" }, { imagePlatform: "linux/amd64" }, { imagePlatform: "", server: "linux/arm64" }, { imagePlatform: "linux/amd64", server: "  " }]) {
+    const unknown = await state({ imageId: "sha256:expected", ...unreadable });
+    assert.equal(unknown.needsPull, false, `a platform that cannot be read is no mismatch: ${JSON.stringify(unreadable)}`);
+  }
+
+  const noBox = await imageState(manager, dockerSaying({ imageId: "sha256:expected", imagePlatform: "linux/amd64", server: "linux/arm64" }));
+  assert.deepEqual([noBox.available, noBox.needsPull, noBox.runningId], [false, true, undefined], "with no box, a wrong-platform image is still not startable");
+
+  const said = fake({ state: { ...OLD, needsPull: true } });
+  await applyUpdate(said.deps);
+  assert.ok(said.said.some(line => line.startsWith("pulling and recreating the box")), "the update says it is pulling first");
 });

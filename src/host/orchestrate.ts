@@ -31,6 +31,7 @@
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import type { Phrase } from "./activity-phrase.ts";
 import { appendLineDurably } from "./jsonl.ts";
 import type { OpenFork, PendingWork } from "./pending-work.ts";
 import { describeRunResult, planResult } from "./run-result.ts";
@@ -118,7 +119,7 @@ export interface OrchestrationDeps {
   isCancelled?: (workId: string) => boolean;
   pendingWork: PendingWork;
   policy: {
-    requestConfirmation(input: { returnTo?: import("../agents/work-attention.ts").WorkReturn; agentId: string; agentName: string; description: string; action?: string }): PendingApproval;
+    requestConfirmation(input: { returnTo?: import("../agents/work-attention.ts").WorkReturn; agentId: string; agentName: string; description: string; action?: string; phrase?: Phrase }): PendingApproval;
     pending(): PendingApproval[];
   };
   /**
@@ -237,6 +238,7 @@ export class Orchestrations {
           agentName: input.agentName, ...(input.workId ? {returnTo:this.deps.returnFor?.(input.agentId,input.parent,input.workId)} : {}),
           description: `Run ${calls} sub-agent turns for "${input.plan.brief}" (${input.plan.items.length} items${input.plan.reduce !== undefined ? " and a summary" : ""}).`,
           action: "start a fan-out of sub-agents",
+          phrase: { en: "start a fan-out of sub-agents", zh: "派出一组子任务并行处理" }, // what the card and the Needs you title say in each language (INV-2883)
         })
       : undefined;
     const cards = this.deps.board?.open({ taskId:input.taskId, agentId: input.agentId, parent: input.parent, plan: input.plan }) ?? [];

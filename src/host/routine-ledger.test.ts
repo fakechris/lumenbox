@@ -9,6 +9,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { ExceptionLedger, noteRoutineEnd, type RetryDeps, retryException } from "./exceptions.ts";
+import { routineOfKey } from "./routine-ledger.ts";
 import { cmdRoutines } from "./routine-runs-cli.ts";
 import { parseSchedule, Scheduler, type Scheduled } from "./schedule.ts";
 import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
@@ -131,6 +132,8 @@ test("every other door to a routine of a shared slug reaches one box's: its webh
     log: () => {},
   });
   const a = scheduler.keyOf({ slug: "daily-report", boxId: "box-a" }), b = scheduler.keyOf({ slug: "daily-report", boxId: "box-b" });
+  // A key read back is the routine it names, which is where an item under "Needs you" sends a person (INV-2871).
+  assert.deepEqual([routineOfKey(a), routineOfKey(b)], [{ slug: "daily-report" }, { slug: "daily-report", boxId: "box-b" }]);
 
   // A webhook's URL is one box's routine (webhooks.ts keeps one per box and slug): that one runs. None named is refused, not guessed.
   assert.deepEqual(await scheduler.fireWebhook({ slug: "daily-report", boxId: "box-b" }, "payload"), { ok: true });
