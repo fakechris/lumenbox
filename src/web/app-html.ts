@@ -6087,7 +6087,7 @@ stream.onmessage = function (raw) {
     return;
   }
   if (e.type === "approval_settled") {
-    settleCard("consent:" + e.id, e.how === "allowed" ? "{{ui.app.allowed-card}}" + (e.scope === "session" ? " {{ui.app.for-this-session}}" : e.scope === "always" ? "{{ui.app.standing}}" : " {{ui.app.once}}") + " {{ui.app.the-agent-goes-on}}" : "{{ui.app.refused-card}}");
+    settleCard("consent:" + e.id, e.how === "allowed" ? "{{ui.app.allowed-card}}" + (e.scope === "session" ? " {{ui.app.for-this-session}}" : e.scope === "always" ? "{{ui.app.standing}}" : " {{ui.app.once}}") + " {{ui.app.the-agent-goes-on}}" : e.how === "refused" ? "{{ui.app.refused-card}}" : "{{ui.app.ended-card}}");
     return;
   }
   if (e.type === "reaction") {

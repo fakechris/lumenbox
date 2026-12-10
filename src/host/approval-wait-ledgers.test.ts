@@ -54,7 +54,7 @@ test("an old approval whose turn ended neither blocks the agent nor survives the
     // The sweep: Vic's expires (a day old); Ada's is left alone.
     const stale = staleApprovals(gate.pending(), today.getTime());
     assert.deepEqual(stale.map(s => s.id), [vicApproval]);
-    for (const s of stale) assert.equal(gate.deny(s.id, "host", s.reason, "approval-expired"), true);
+    for (const s of stale) assert.equal(gate.end(s.id, { how: "expired", by: "host", reason: s.reason }), true);
     assert.deepEqual(gate.pending().map(a => a.id), [adaApproval]);
     assert.equal(gate.grant(vicApproval), false, "a late click on yesterday's card runs nothing");
     // After a restart the expired one is still gone and the parked one still pending.

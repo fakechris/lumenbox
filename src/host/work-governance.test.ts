@@ -316,7 +316,7 @@ test("stopping a confirmation callback while it is awaiting a result cannot manu
         throw Error("A cancelled callback must not wake the model");
       },
     });
-    const settling = effects.settleApproval("approval", "allowed");
+    const settling = effects.settleApproval("approval", { how: "allowed", by: "user", scope: "once" });
     await new Promise((done) => setImmediate(done));
     const resource = row(resourceKey("pending", id), { kind: "pending" });
     const adapter: GovernanceAdapter = {

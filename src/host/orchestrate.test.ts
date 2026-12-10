@@ -138,7 +138,7 @@ test("past the threshold nothing runs until the person confirms; a second submit
     assert.equal(h.policy.pending().length, 1);
 
     h.policy.grant(submitted.approval!.id);
-    assert.equal(orchestrations.settleApproval(submitted.approval!.id, "allowed"), true);
+    assert.equal(orchestrations.settleApproval(submitted.approval!.id, { how: "allowed", by: "user", scope: "once" }), true);
     await orchestrations.idle();
     assert.equal(child.briefs.length, 25);
     assert.equal(h.delivered.length, 1);
@@ -152,7 +152,7 @@ test("a declined plan runs nothing and says so", async () => {
     const orchestrations = h.make(child.runChild);
     const { approval } = orchestrations.submit({ ...who, plan: plan(30) });
     h.policy.deny(approval!.id);
-    orchestrations.settleApproval(approval!.id, "refused");
+    orchestrations.settleApproval(approval!.id, { how: "refused", by: "user" });
     await orchestrations.idle();
     assert.equal(child.briefs.length, 0);
     assert.match(h.delivered[0]!.text, /declined the plan "Survey the vendors"; nothing ran/);
@@ -218,7 +218,7 @@ test("two plans whose confirmation reads the same both start when it is granted"
     const second = orchestrations.submit({ ...who, plan: same(Array.from({ length: 25 }, (_, i) => `b${i}`)) });
     assert.equal(first.approval!.id, second.approval!.id);
     h.policy.grant(first.approval!.id);
-    orchestrations.settleApproval(first.approval!.id, "allowed");
+    orchestrations.settleApproval(first.approval!.id, { how: "allowed", by: "user", scope: "once" });
     await orchestrations.idle();
     assert.equal(child.briefs.length, 50);
     assert.equal(h.delivered.length, 2);

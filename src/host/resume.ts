@@ -200,6 +200,9 @@ interface CleanRecord {
 
 type LedgerRecord = BeginRecord | EndRecord | CleanRecord | ExecutionStepRecord | ExecutionSelectionRecord | ExecutionMaintenanceRecord;
 
+/** How the approval a turn was parked on ended, for the result its waiting call is given. `gone`: it no longer waits and nothing says how. */
+export interface InterruptedTurnApproval { id: string; how: "allowed" | "refused" | "expired" | "gone" }
+
 /** Persisted on the recovery admission, so a second restart retains its lineage. */
 export interface ResumeMarker {
   taskBinding?: TaskBinding;
@@ -208,7 +211,7 @@ export interface ResumeMarker {
   workId?: string;
   personCanAnswer?: true;
   continues?: true;
-  approval?: { id: string; how: "allowed" | "refused" | "gone" };
+  approval?: InterruptedTurnApproval;
 }
 
 /** A turn that began and never ended. */
@@ -888,7 +891,7 @@ export function notStartedResult(name: string): string {
 }
 
 /** The host's result for a call that was waiting on a person when the host restarted. */
-export function approvalOutcomeResult(name: string, how: "allowed" | "refused" | "gone" | "pending"): string {
+export function approvalOutcomeResult(name: string, how: InterruptedTurnApproval["how"] | "pending"): string {
   switch (how) {
     case "pending":
       return `This ${name} call is still waiting for the person's approval. It has not run. Wait for its answer; do not ask again or retry it yet.`;
@@ -896,6 +899,8 @@ export function approvalOutcomeResult(name: string, how: "allowed" | "refused" |
       return `The person allowed this ${name} call while the host was restarting. It has not run yet: the grant is held, so call it again now, exactly as before.`;
     case "refused":
       return `The person refused this ${name} call. Do not retry it; do without, or say what cannot be done.`;
+    case "expired":
+      return `Nobody answered the request for this ${name} call in the time it could wait, so it expired. Nobody refused it, and it did not run. Ask again if it is still needed.`;
     default:
       return `This ${name} call was waiting for a person's approval when the host restarted, and that approval is no longer waiting — it was answered or lost while the host was down. It did not run. Ask again if it is still needed.`;
   }

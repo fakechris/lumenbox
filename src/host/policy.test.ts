@@ -1020,13 +1020,13 @@ test("through the lazy store the orchestrator hands the gate, a rule scoped to a
   }
 });
 
-test("an approval expired by the host is refused on the record as approval-expired and stays gone after a restart (INV-1622)", () => {
+test("an approval expired by the host is ended on the record as approval-expired and stays gone after a restart (INV-1622)", () => {
   const { gate, cleanup, restart, path } = fixture({ approvalRequiredTools: ["bash"] });
   try {
     const decision = gate.check(toolRequest("old"));
     const id = (!decision.allow && decision.approval?.id) as string;
     assert.equal(gate.pending().length, 1);
-    assert.equal(gate.deny(id, "host", "the turn that asked has ended", "approval-expired"), true);
+    assert.equal(gate.end(id, { how: "expired", by: "host", reason: "the turn that asked has ended" }), true);
     assert.equal(gate.pending().length, 0);
     assert.equal(gate.grant(id), false, "a late click on the card runs nothing");
     const line = readFileSync(path, "utf8").trim().split("\n").map(l => JSON.parse(l)).find(e => e.kind === "approval-expired");

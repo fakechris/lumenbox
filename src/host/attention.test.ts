@@ -189,7 +189,7 @@ test("a pending approval is mine, first on the strip, with the agent, what it as
   assert.ok(approval);
   assert.equal(approval.ref, "ap-1");
   assert.equal(approval.title, "Allow or refuse: Vic wants to run a command in the box");
-  // The gate refuses what waited an hour (approval-wait.ts): the item says so, and when.
+  // The gate expires what waited an hour (approval-wait.ts): the item says so, and when. The code keeps its name for clients.
   assert.deepEqual([approval.deadline, approval.ignored], ["2026-09-15T09:36:16.275Z", { code: "refused-at", at: "2026-09-15T09:36:16.275Z" }]);
   // Asked a day ago or a minute ago, the line says how long in words, not a UTC clock slice (INV-2869).
   assert.match(approval.detail, /^bash — cd \/home\/box\/work; find \. -name '\.scratch\*' \| xargs rm · asked 24 min ago$/);
@@ -409,7 +409,7 @@ test("only what needs the person is under \"Needs you\", each saying what silenc
   assert.ok([...found.mine, ...found.unread].every(item => item.decision === (found.mine.includes(item))), "each item says which it is");
   for (const item of [...found.mine, ...found.unread]) assert.ok(item.ignored !== undefined && ignoredText(item.ignored).trim() !== "", `${source(item)} says what happens if nobody acts`);
   const by = (ref: string) => found.mine.find(item => item.ref === ref)!;
-  assert.deepEqual([by("d-1").deadline, ignoredText(by("d-1").ignored!)], ["2026-09-15T09:00:00.000Z", "It is refused automatically at 2026-09-15 09:00Z."], "a draft is refused with its consent, an hour on");
+  assert.deepEqual([by("d-1").deadline, ignoredText(by("d-1").ignored!)], ["2026-09-15T09:00:00.000Z", "With no answer it expires at 2026-09-15 09:00Z; nothing is done."], "a draft expires with its consent, an hour on: nobody refused it (INV-2849)");
   assert.equal(ignoredText(by("t-review").ignored!), "It closes unreviewed at 2026-09-21 09:00Z, not counted as accepted.");
   assert.equal(ignoredText(by("feishu-oc_x").ignored!), "With no answer by 2026-09-15 10:00Z it goes with: the work account.");
   assert.deepEqual([ignoredText(by("h-1").ignored!), ignoredText(by("t-creds").ignored!)], ["Vic stays where it is until you hand the desktop back.", "The work stays stopped until the credentials it needs are in place."]);

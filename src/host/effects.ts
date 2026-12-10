@@ -24,6 +24,7 @@
  * the inbox — because every piece of it already existed.
  */
 
+import { type ApprovalEnding, unallowedWords, unreachable } from "./approval-ending.ts";
 import type { Phrase } from "./activity-phrase.ts";
 import type { McpManager, ToolEffect } from "./mcp.ts";
 import { MCP_SEPARATOR } from "./mcp.ts";
@@ -203,16 +204,18 @@ export class Effects {
    * extension's callback and delivers what it said; returns whether one was. Told before the
    * record is settled, so a crash in between costs a repeated note rather than a lost one.
    */
-  async settleApproval(approvalId: string, how: "allowed" | "refused"): Promise<boolean> {
+  async settleApproval(approvalId: string, ending: ApprovalEnding): Promise<boolean> {
     // Every pause waiting on it: identical reasons share one approval, and each pause keeps its own
     // callback and input.
     const pauses = this.openOf("pause").filter(work => work.data?.approvalId === approvalId);
-    for (const pause of pauses) await this.settlePause(pause, how === "allowed");
+    for (const pause of pauses) await this.settlePause(pause, ending);
     return pauses.length > 0;
   }
 
-  private async settlePause(pause: OpenFork, approved: boolean): Promise<void> {
+  private async settlePause(pause: OpenFork, ending: ApprovalEnding): Promise<void> {
     if (!this.deps.pendingWork.resourceAllowed(pause.id)) return;
+    // The extension's callback is told yes or no; the agent is told how the no came about.
+    const approved = ending.how === "allowed";
     const reason = String(pause.data?.reason ?? pause.brief);
     let text: string;
     let failed = false;
@@ -229,7 +232,7 @@ export class Effects {
       text = `The follow-up could not run: ${error instanceof Error ? error.message : String(error)}`;
     }
     if (!this.deps.pendingWork.resourceAllowed(pause.id)) return;
-    const message = `[You asked the person to confirm "${reason}"; they ${approved ? "confirmed" : "declined"}.] ${text}`;
+    const message = `[You asked the person to confirm "${reason}"; ${confirmationWords(ending)}.] ${text}`;
     // The callback has run and must not run again, so what it said is made durable before the
     // pause is closed: a note due now, which `deliverDue` retries until the inbox takes it —
     // across a restart too, rather than the restart reporting a follow-up that did run as lost.
@@ -329,5 +332,20 @@ export class Effects {
       }
     }
     return outcome;
+  }
+}
+
+/** What came of a confirmation, as the agent is told it. Only a person's no is worded as one (INV-2849). */
+function confirmationWords(ending: ApprovalEnding): string {
+  switch (ending.how) {
+    case "allowed":
+      return "they confirmed";
+    case "refused":
+      return "they declined";
+    case "expired":
+    case "withdrawn":
+      return unallowedWords(ending);
+    default:
+      return unreachable(ending);
   }
 }

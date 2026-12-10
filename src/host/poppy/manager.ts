@@ -14,6 +14,7 @@
  * is keyed by it, so one agent's sign-in is never another's credential (INV-1893).
  */
 
+import { type ApprovalEnding, type Unallowed, unallowedWords, unreachable } from "../approval-ending.ts";
 import { type AgentIdentity, loadOrCreateIdentity, clientMetadataDocument, jwksDocument } from "./identity.ts";
 import { type PoppyCompany, discoverCompany, hasUcpExtension } from "./discovery.ts";
 import {
@@ -633,14 +634,14 @@ export class PoppyManager {
    * nothing is sent (the extension has no rejection). Either way the agent is told what came of it.
    * Anything else is not ours: ignored.
    */
-  async settleApproval(approvalId: string, how: "allowed" | "refused", tell: TellAgent): Promise<void> {
+  async settleApproval(approvalId: string, ending: ApprovalEnding, tell: TellAgent): Promise<void> {
     const pending = this.pendingOperations.get(approvalId);
     if (!pending) return;
     this.pendingOperations.delete(approvalId);
     const { who, domain, operation, agentId, conversation, via } = pending;
     const asked = `${domain}'s operation ${operation.operation_id}`;
-    if (how === "refused") {
-      tell(agentId, conversation, `The person declined ${asked}. Nothing was sent to ${domain}, so the action was not performed.`);
+    if (ending.how !== "allowed") {
+      tell(agentId, conversation, `${operationEnded(asked, ending)} Nothing was sent to ${domain}, so the action was not performed.`);
       return;
     }
     // Signed in as someone else since it asked: the approval would go under an account that never saw the request.
@@ -718,5 +719,19 @@ export class PoppyManager {
       pendingAuthFlows: [...this.pendingAuthFlows.values()].filter(flow => flow.who === who).length,
       pendingDeviceFlows: [...this.pendingDeviceFlows.values()].filter(flow => flow.who === who).length,
     };
+  }
+}
+
+/** An operation nobody approved, as the agent is told it. Only a person's no is worded as one (INV-2849). */
+function operationEnded(asked: string, ending: Unallowed): string {
+  switch (ending.how) {
+    case "refused":
+      return `The person declined ${asked}.`;
+    case "expired":
+      return `Nobody answered the request for ${asked} in time, so it expired; nobody refused it.`;
+    case "withdrawn":
+      return `The request for ${asked} ended with no answer: ${unallowedWords(ending)}.`;
+    default:
+      return unreachable(ending);
   }
 }

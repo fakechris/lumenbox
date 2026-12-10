@@ -72,6 +72,7 @@ test("the real host revokes a task and its native waits before callbacks, retain
     const item=pendingWork.prepare({kind:"ext-job",agentId:zed.id,workId:root.id,parent:"peer-conversation",child:"external-operation",brief:"building the package"});
     await assert.rejects(control.cancel(target,first.token!,"Chris","stop"),/refresh/);
     const approval=host.policy.requestConfirmation({agentId:mia.id,agentName:"Mia",description:"Approve extension"});
+    const approvalEnds:string[]=[];host.policy.settlements.on(({approval:ended,ending})=>approvalEnds.push(`${ended.id===approval.id}:${ending.how}:${ending.how==="withdrawn"?ending.why:""}:${ending.by}`));
     pendingWork.prepare({kind:"pause",agentId:mia.id,workId:root.id,parent:"main",child:"resume-tool",brief:"continue",data:{approvalId:approval.id}});
     pendingWork.prepare({kind:"orchestrate",agentId:mia.id,workId:root.id,parent:"main",child:"plan",brief:"subtask",data:{cards:[child.id]}});
     const preview=control.preview(target), ended=await control.cancel(target,preview.token!,"Chris","Task went off track");
@@ -84,7 +85,7 @@ test("the real host revokes a task and its native waits before callbacks, retain
     releaseLate();await lateStarting;
     assert.equal(focus.cancelled(root.id)?.resources.find(row=>row.id===lateRecord.id)?.state,"unconfirmed","a late creation whose cleanup fails stays recoverable");
     assert.equal(focus.valid(root,mia.id),false);assert.equal(focus.valid(other,zed.id),true);
-    assert.equal(questions.list().some(row=>row.id===q.id),false);assert.equal(secrets.size,0);assert.equal(desktops.size,0);assert.equal(host.policy.pending().length,0);assert.equal(tasks.get(rootTask.id)!.status,"dropped");assert.equal(tasks.get(child.id)!.status,"dropped");
+    assert.equal(questions.list().some(row=>row.id===q.id),false);assert.equal(secrets.size,0);assert.equal(desktops.size,0);assert.equal(host.policy.pending().length,0);assert.deepEqual(approvalEnds,["true:withdrawn:work-cancelled:Chris"],"withdrawn with its work, told once: nobody refused it (INV-2849)");assert.equal(tasks.get(rootTask.id)!.status,"dropped");assert.equal(tasks.get(child.id)!.status,"dropped");
     assert.equal(pendingWork.open().some(row=>row.id===item),false);
     assert.ok(ended.resources.some(row=>row.kind==="ext-job" && row.state==="unconfirmed"),"unknown external work is not called stopped");
     host.bus.deliverSystem(mia.id,"LATE_CANCELLED_RESULT","main",root.id);await host.bus.idle();assert.equal(calls,0);

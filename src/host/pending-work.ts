@@ -50,7 +50,7 @@ export interface CommitNote {
   /** The repository's state after the run, in words (INV-1258). */
   worktree?: string;
 }
-export type DropWhy = "restart" | "unrecorded" | "refused" | "cancelled";
+export type DropWhy = "restart" | "unrecorded" | "refused" | "cancelled" | "expired" | "withdrawn"; // the last two: a plan whose confirmation ended with no answer (INV-2849)
 
 /**
  * `fork` and `delegate` are the fork ledger's own (docs/32). `pause`, `ext-job` and `reminder`

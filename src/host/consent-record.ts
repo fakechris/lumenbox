@@ -113,6 +113,7 @@ function decisionOf(event: PolicyEvent): ConsentDecision | undefined {
   if (event.kind === "approval-granted") return "once";
   if (event.kind === "approval-granted-session") return "session";
   if (event.kind === "approval-granted-always") return "always";
+  if (event.kind === "approval-withdrawn") return "withdrawn"; // said by the row itself (INV-2849); the readings below are for rows written before it
   if (event.kind !== "approval-denied" && event.kind !== "approval-expired") return undefined;
   if (/work cancelled/i.test(event.reason ?? "")) return "withdrawn"; // the work it was for was stopped: nobody refused the step
   if (decidedByPerson(event.by)) return "refused";

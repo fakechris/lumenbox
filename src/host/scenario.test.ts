@@ -4975,7 +4975,7 @@ test("an L4 task's agent drafts a message: it waits in the Outbox, goes out once
   const outbox = new OutboxDrafts(join(dir, "outbox-drafts.jsonl"));
   const sent: { chatKey: string; text: string }[] = [];
   let settling: Promise<unknown> = Promise.resolve();
-  policy.onApprovalSettled = (approval, how) => { settling = outbox.settled(approval.id, how); }; // the orchestrator's hook, as wired there
+  policy.settlements.on(({ approval, ending }) => { settling = outbox.settled(approval.id, ending); }); // the orchestrator's hook, as wired there
   const reason = "legal has not cleared the party announcement";
   let readReason = false;
   const result = await runEpisode({

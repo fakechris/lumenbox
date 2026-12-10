@@ -175,7 +175,8 @@ export class WorkControl {
       return confirmed;
     }
     if (row.kind === "approval") {
-      host.policy.deny(row.id, ended.by, "User work cancelled");
+      // Withdrawn with its work, through the gate's one exit: nobody refused the step (INV-2849).
+      host.policy.end(row.id, { how: "withdrawn", why: "work-cancelled", by: ended.by, reason: "User work cancelled" });
       return confirmed;
     }
     if (row.kind === "task") {

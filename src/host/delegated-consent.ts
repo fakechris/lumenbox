@@ -4,11 +4,13 @@
  *
  * Two engines ask the same question in two shapes: Claude Code through the MCP face's
  * `permission` tool, an ACP engine through `session/request_permission`. The waiting is the
- * same and is here once: check the gate; if it wants a person, wait for the approval to be
- * answered (polling, because the gate's answer is a state, not a callback); a grant makes the
- * re-check pass, a refusal shows up as a fresh approval and is withdrawn. Nobody answering in
- * time is a deny that says so, and tells the caller it was time rather than a person.
+ * same and is here once: check the gate; if it wants a person, wait for that approval to end.
+ * How it ended is the gate's settlement for that approval (INV-2849): allowed, and the call is
+ * made again on this wait; refused, expired or withdrawn, and the engine is told which — time
+ * is never reported as a person, and no second request is opened to find out.
  */
+import { unallowedWords, unreachable } from "./approval-ending.ts";
+import { outcomeOf } from "./approval-waiter.ts";
 import { mapEngineTool, PERMISSION_POLL_MS, PERMISSION_WAIT_MS } from "./mcp-face.ts";
 import type { PolicyGate } from "./policy.ts";
 
@@ -28,7 +30,7 @@ export interface DelegatedConsentOptions {
   pollMs?: number;
   waitMs?: number;
   log?: (line: string) => void;
-  /** Who the withdrawal of a refused re-check is signed by. */
+  /** Who an approval this wait ends is signed by. */
   by?: string;
 }
 
@@ -45,7 +47,7 @@ export async function awaitDelegatedConsent(
   if (policy === undefined) return { allow: true };
   const tool = mapEngineTool(request.engineTool, request.input);
   const now = options.now ?? (() => Date.now());
-  const ask = () =>
+  const ask = (waited?: ReturnType<PolicyGate["settlements"]["wait"]>) =>
     policy.check({
       kind: "tool", ...(request.returnTo ? {returnTo:request.returnTo} : {}),
       agentId: request.agentId,
@@ -53,30 +55,45 @@ export async function awaitDelegatedConsent(
       tool,
       input: request.input,
       delegated: { ...(request.jobId !== undefined ? { jobId: request.jobId } : {}), ask: true },
+      ...(waited !== undefined ? { waited } : {}),
     });
   const first = ask();
   if (first.allow) return { allow: true };
   if (first.approval === undefined) return { allow: false, reason: first.reason };
   const waitingFor = first.approval.id;
-  const deadline = now() + (options.waitMs ?? PERMISSION_WAIT_MS);
+  const by = options.by ?? "delegated-consent";
+  const wait = policy.settlements.wait(first.approval);
+  const unanswered: DelegatedConsent = { allow: false, reason: "Nobody answered the request for consent in time; the call is not made.", timedOut: true, asked: true };
   options.log?.(`${request.jobId ?? request.agentName}: waiting for a person on ${request.engineTool} (${waitingFor})`);
-  while (now() < deadline) {
-    await new Promise(resolve => setTimeout(resolve, options.pollMs ?? PERMISSION_POLL_MS));
-    if (options.cancelled?.()) { policy.deny(waitingFor, options.by ?? "work-control", "Work cancelled"); return {allow:false,reason:"Work cancelled"}; }
-    if (policy.pending().some(pending => pending.id === waitingFor)) continue;
-    // Answered one way or the other: a grant makes the re-check pass and consumes it; a
-    // refusal makes the re-check open a *new* request, which is the tell, and is withdrawn.
-    const again = ask();
-    if (again.allow) return { allow: true };
-    if (again.approval !== undefined && again.approval.id !== waitingFor) {
-      policy.deny(again.approval.id, options.by ?? "delegated-consent", "the person refused the delegated call");
+  try {
+    const outcome = await outcomeOf(wait, { waitMs: options.waitMs ?? PERMISSION_WAIT_MS, pollMs: options.pollMs ?? PERMISSION_POLL_MS, cancelled: () => options.cancelled?.() === true, now });
+    switch (outcome.how) {
+      case "cancelled":
+        policy.end(waitingFor, { how: "withdrawn", why: "work-cancelled", by: options.by ?? "work-control", reason: "Work cancelled" });
+        return { allow: false, reason: "Work cancelled" };
+      case "timed-out":
+        // Ended, not left pending: the call it was about is not being made, and a question a
+        // person answers later would grant nothing anyone is waiting for.
+        policy.end(waitingFor, { how: "expired", by, reason: "nobody answered in time; the delegated call was not made" });
+        return unanswered;
+      case "allowed": {
+        const before = new Set(policy.pending().map(pending => pending.id));
+        const again = ask(wait);
+        if (again.allow) return { allow: true };
+        // A request this repeat opened is for a call that is not being made: taken back, so no card is left for it.
+        if (again.approval !== undefined && !before.has(again.approval.id)) policy.end(again.approval.id, { how: "withdrawn", why: "wait-failed", by, reason: "the delegated call it was for is not being made" });
+        return { allow: false, reason: `It was allowed, but the gate did not let the call through: ${again.reason}`, asked: true };
+      }
+      case "refused":
+        return { allow: false, reason: "A person refused this call.", asked: true };
+      case "expired":
+        return unanswered;
+      case "withdrawn":
+        return { allow: false, reason: `The request for consent ended with no answer: ${unallowedWords(outcome)}. The call is not made.`, asked: true };
+      default:
+        return unreachable(outcome);
     }
-    return { allow: false, reason: "A person refused this call.", asked: true };
+  } finally {
+    wait.leave();
   }
-  // Withdrawn, not left pending: the call it was about is not being made, and a question a
-  // person answers later would grant nothing anyone is waiting for.
-  if (policy.pending().some(pending => pending.id === waitingFor)) {
-    policy.deny(waitingFor, options.by ?? "delegated-consent", "nobody answered in time; the delegated call was not made");
-  }
-  return { allow: false, reason: "Nobody answered the request for consent in time; the call is not made.", timedOut: true, asked: true };
 }

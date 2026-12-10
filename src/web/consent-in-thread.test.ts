@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { appendFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { PolicyGate, type PolicyRequest } from "../host/policy.ts";
-import { answerApproval, answerFromChat, expireApproval } from "./approval-answer.ts";
+import { answerApproval, answerFromChat } from "./approval-answer.ts";
 import { consentsIn } from "./consent-in-thread.ts";
 import { withSent } from "./sent-in-thread.ts";
 import type { DisplayEntry } from "./transcript.ts";
@@ -20,7 +20,7 @@ test("an answered or ended consent is one line in the conversation that asked it
   const gate = new PolicyGate({ path, now: () => new Date(clock), limits: { budgetWindowHours: 24, wakesPerWindow: 30, wakeWindowMinutes: 10, approvalRequiredTools: [], approvalRequiredCommands: ["rm "] } });
   const people = [{ id: "chris", name: "Chris", role: "admin" as const, identities: ["web:chris"] }, { id: "dee", name: "Dee", role: "driver" as const, identities: ["feishu:ou_dee"] }];
   const roster = { list: () => people, personOf: (id: string) => people.find(person => person.id === id), resolve: (identity: string) => people.find(person => person.identities.includes(identity)) ?? { id: identity, name: identity, role: "viewer" as const, identities: [identity] } };
-  const deps = { policy: gate, parked: () => false, broadcast: () => {}, deliverSystem: () => {} };
+  const deps = { policy: gate, parked: () => false, deliverSystem: () => {} };
   const ask = (minute: number, command: string, callId: string) => {
     clock = Date.parse(at(minute));
     const decision = gate.check({ kind: "tool", agentId: "ada", agentName: "Ada", tool: "bash", input: { command }, callId } as PolicyRequest);
@@ -37,7 +37,7 @@ test("an answered or ended consent is one line in the conversation that asked it
     const fromChat = ask(5, "rm build/b.txt", "c3");
     answer(6, () => answerFromChat({ ...deps, personOf: identity => roster.resolve(identity), mayAnswer: () => true, mayDrive: () => true }, { approvalId: fromChat, reply: "once", identity: "feishu:ou_dee" }));
     const lapsed = ask(7, "rm build/c.txt", "c4");
-    answer(8, () => expireApproval(gate, lapsed, "waited 25 hours for an answer; the limit is 24"));
+    answer(8, () => gate.end(lapsed, { how: "expired", by: "host", reason: "waited 25 hours for an answer; the limit is 24" }));
     const elsewhere = ask(9, "rm build/d.txt", "c5");
     answer(10, () => answerApproval(deps, { id: elsewhere, allow: true, scope: "once", decider: "user:chris" }));
     ask(11, "rm build/e.txt", "c6"); // still waiting: its card, no line
@@ -69,7 +69,7 @@ test("a request for a folder on this computer is never \"allowed\" from a phone 
   try {
     const gate = new PolicyGate({ path: join(dir, "policy.jsonl"), limits: { budgetWindowHours: 24, wakesPerWindow: 30, wakeWindowMinutes: 10, approvalRequiredTools: [], approvalRequiredCommands: [] } });
     const told: string[] = [];
-    const deps = { policy: gate, parked: () => false, broadcast: () => {}, deliverSystem: (_agent: string, text: string, conversation: string) => { told.push(`${conversation}: ${text}`); } };
+    const deps = { policy: gate, parked: () => false, deliverSystem: (_agent: string, text: string, conversation: string) => { told.push(`${conversation}: ${text}`); } };
     const card = gate.requestConfirmation({ agentId: "ada", agentName: "Ada", description: "Ada: connect a folder on this computer", local: { kind: "folder", folder: "", conversation: "side-1" } });
     assert.equal(answerApproval(deps, { id: card.id, allow: true, scope: "once", decider: "user:chris device:phone-1" }), false);
     assert.equal(gate.pending().length, 1, "still waiting for the picker");
