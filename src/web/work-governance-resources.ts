@@ -500,7 +500,7 @@ export function governanceResources(deps: Dependencies): GovernanceAdapter {
       if (row.kind === "goal") {
         const task = host.tasks?.get(row.taskId!);
         if (!task?.pursuit || task.pursuit.workId !== row.target.workId) throw Error("Goal changed");
-        host.tasks!.setPursuit(
+        const paused = host.tasks!.setPursuit(
           task.id,
           pursuit => ({
             ...pursuit,
@@ -510,6 +510,8 @@ export function governanceResources(deps: Dependencies): GovernanceAdapter {
           }),
           "Stopped from global work management",
         );
+        // The row was listed while the goal ran; accepted or cleared since, there is nothing to pause and its card is not reopened (INV-2851).
+        if (paused === undefined) throw Error("Goal changed");
         host.bus.interruptWork(row.target.workId!);
         return { confirmed: true, detail: "externalEffects" };
       }

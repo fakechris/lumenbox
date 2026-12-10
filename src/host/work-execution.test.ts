@@ -29,7 +29,7 @@ test("a card follows its root: started is not open, stopped is not on the board;
   const now = new Date("2026-11-12T00:00:00Z");
   const started = followRoot(rooted("open", { status: "running" }), now);
   assert.equal(started.status, "doing");
-  assert.deepEqual(started.history.at(-1), { at: now.toISOString(), by: "host", origin: "system", status: "doing", note: "started" });
+  assert.deepEqual(started.history.at(-1), { id: started.history.at(-1)!.id, at: now.toISOString(), by: "host", origin: "system", status: "doing", note: "started" });
   const stopped = rooted("doing", { status: "cancelled" });
   stopped.workRoot!.cancellation = { id: "w1" } as never;
   assert.equal(followRoot(stopped, now).status, "dropped");

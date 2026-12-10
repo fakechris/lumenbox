@@ -3,8 +3,8 @@ import { createHash } from "node:crypto";
 import { redactText } from "./secret-redaction.ts";
 import type { InboundMessage } from "../agents/admitted-message.ts";
 import { personMessage, type WorkAttention } from "../agents/work-attention.ts";
-import { withChange } from "./task-history.ts";
-import type { Task, TaskStatus, TaskStore } from "./tasks.ts";
+import { transition } from "./task-transition.ts";
+import type { Task, TaskStore } from "./tasks.ts";
 import type { CancelledWork, CurrentWork, RootPersistence } from "../agents/work-attention.ts";
 import { SERVER_ERRORS } from "../i18n/server-errors.ts";
 import { notStarted, TurnNotStarted, type ContinuationRefusal } from "../agents/turn-outcome.ts";
@@ -134,8 +134,9 @@ export class TaskWorkRoots implements RootPersistence {
   /** Ends a stranded plan where it is recorded, so the conversation it held is open again when the host starts. */
   private release(task: Task & { workRoot: TaskWorkRoot }): Task & { workRoot: TaskWorkRoot } {
     const { wait: _wait, ...state } = task.workRoot.state;
-    const at = new Date().toISOString();
-    const closed = task.status === "open" || task.status === "doing" ? { status: "done" as const, updatedAt: at, history: withChange(task.history, { at, by: "host", origin: "system", status: "done", note: STRANDED_PLAN }, 30) } : {};
+    // Whether the card ends with its plan is the transition's rule (task-transition.ts): an open or running one does.
+    const moved = transition(task, { door: "release", note: STRANDED_PLAN }, "host", new Date());
+    const closed = "refused" in moved ? {} : { status: moved.task.status, updatedAt: moved.task.updatedAt, history: moved.task.history };
     const released = { ...task, ...closed, workRoot: { ...task.workRoot, state: { ...state, status: "answered" as const, reason: STRANDED_PLAN } } };
     this.write(released);
     return released;
@@ -473,10 +474,7 @@ export function workRootSummary(task: Pick<Task, "workRoot">) {
  * a goal's card follows its pursuit.
  */
 export function followRoot(task: Task, now: Date = new Date()): Task {
-  const phase = workRootSummary(task)?.phase;
-  if (task.pursuit !== undefined || (task.status !== "open" && task.status !== "doing")) return task;
-  const status: TaskStatus | undefined = phase === "cancelled" ? "dropped" : task.status === "open" && (phase === "running" || phase === "waiting" || phase === "interrupted") ? "doing" : undefined;
-  if (status === undefined) return task;
-  const at = now.toISOString();
-  return { ...task, status, updatedAt: at, history: withChange(task.history, { at, by: "host", origin: "system", status, note: status === "dropped" ? "stopped" : "started" }, 30) };
+  // Which status follows which phase is the transition's table (ROOT_FOLLOWS, task-transition.ts); a card it leaves alone is returned as it came.
+  const moved = transition(task, { door: "root", phase: workRootSummary(task)?.phase }, "host", now);
+  return "refused" in moved ? task : moved.task;
 }

@@ -206,7 +206,7 @@ test("busy conversations, queued messages, questions and approvals hold the loop
     h.loop.onTurnFinished("nova");
     h.fire();
     assert.equal(h.timers.length, 0, "a paused goal is not the loop's: the look finds it paused and arranges nothing more");
-    h.tasks.setPursuit(h.task.id, p => ({ ...p, status: "active", pausedReason: undefined, completion: "answer" }), "resumed");
+    h.tasks.setPursuit(h.task.id, p => ({ ...p, status: "active", pausedReason: undefined, completion: "answer" }), "resumed", "principal-user"); // the person's pause is the person's to end (INV-2851)
     h.loop.onTurnFinished("nova"); h.fire();
     const wake = h.wakes.at(-1)!;
     assert.equal(h.loop.turnStarting("nova", CONV, [{ id: "g1", fromId: "user", fromName: "user", text: wake.text, priority: false, receivedAt: "", synthetic: true, goal: wake.goal }]), true);
