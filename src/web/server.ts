@@ -5617,7 +5617,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
           const midnight = new Date();
           midnight.setHours(0, 0, 0, 0);
           const me = caller.userId === undefined ? undefined : principals.resolve(caller.userId); // whom the rows' waits are for, decided as GET /api/attention decides it
-          const waits = await agentWaits(decisionWorld, viewerOf(me, readable)); // INV-2350
+          const waits = await agentWaits(decisionWorld, viewerOf(me, readable, callerRole)); // INV-2350
           send(res, 200, {
             provider: callerRole === "admin" ? describeProvider(orchestrator.provider) : undefined,
             build, protocols: { box: BOXD_PROTOCOL },

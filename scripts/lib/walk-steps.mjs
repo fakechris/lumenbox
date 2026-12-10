@@ -30,19 +30,20 @@ export const STEPS = [
     when: c => !!c.meta.unsentReply,
     act: async c => {
       const { linkedSignIn, unsentReply } = c.meta;
-      const pending = async () => {
-        const attention = await c.page.evaluate(async () => {
-          const response = await fetch("/api/attention");
-          if (!response.ok) throw new Error("attention: " + response.status);
-          return response.json();
-        });
-        return (attention.mine ?? []).some(item => item.reply && inc(item.title, unsentReply.chatKey));
-      };
+      const read = path => c.page.evaluate(async path => {
+        const response = await fetch(path);
+        if (!response.ok) throw new Error(path + ": " + response.status);
+        return response.json();
+      }, path);
+      const pending = async () => (await read("/api/attention")).mine.some(item => item.reply && inc(item.title, unsentReply.chatKey));
+      const sidebarWait = async () => (await read("/api/state")).agents.find(agent => agent.id === c.meta.agent)?.facts?.awaiting?.kind;
       await c.page.setExtraHTTPHeaders({ "x-agentbox-user": linkedSignIn, "x-agentbox-role": "viewer" });
       await c.open();
       c.viewerAskedToSettle = await pending();
+      c.viewerSidebarWait = await sidebarWait();
       await c.page.setExtraHTTPHeaders({ "x-agentbox-user": linkedSignIn });
       await c.open();
+      c.driverSidebarWait = await sidebarWait();
       await c.page.locator("#needs").click();
       const row = c.page.locator("#view .row", { hasText: unsentReply.chatKey });
       await row.getByRole("button", { name: c.t("ui.next.reply.discard"), exact: true }).click();
@@ -52,6 +53,8 @@ export const STEPS = [
     },
     expect: async c => [
       ...want(!c.viewerAskedToSettle, "a read-only owner is asked to settle a reply"),
+      ...want(c.viewerSidebarWait !== "undeliverable" && c.driverSidebarWait === "undeliverable",
+        "the sidebar must count the pending reply only for the writable owner"),
       ...want(!c.replyStillOwed, "the discarded reply still waits after reloading"),
     ],
     needs: 0,
