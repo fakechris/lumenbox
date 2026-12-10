@@ -11,7 +11,7 @@ import type { PolicyGate } from "./policy.ts";
 export function stopAgent(policy: PolicyGate, bus: AgentBus, agentId: string, by = "user", sendNow?: { conversation: string; messageId: string; principalId: string | undefined; principalOf?: (id: string) => string }): boolean {
   if (sendNow) return bus.sendNow(agentId, sendNow.conversation, sendNow.messageId, sendNow.principalId, sendNow.principalOf);
   policy.stop(agentId, by);
-  bus.interruptAgents([agentId], "stopped");
+  bus.interruptAgents([agentId], "stopped", "person");
   return true;
 }
 

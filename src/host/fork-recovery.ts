@@ -39,6 +39,7 @@
  * to decide, which is what it already did (pending-work.ts `sweep`).
  */
 
+import { told as wasTold } from "./system-delivery.ts";
 import type { AgentBus } from "../agents/bus.ts";
 import type { AgentRegistry } from "../agents/registry.ts";
 import type { BoxClient } from "../box/client.ts";
@@ -97,7 +98,7 @@ export function failFork(host: Pick<ForkHost, "registry" | "bus" | "pendingWork"
       : "What it had said so far is below. It is where the fork had got to, not a finished result, and a step that was " +
         `running when it stopped may or may not have happened.\n\n${said}`) +
     (kept !== undefined ? `\n[worktree kept at ${kept}]` : "");
-  const told = host.bus.deliverSystem(agent.id, parentWakeMessage(fork.id, "partial", text), fork.parent, fork.workId) !== undefined || host.bus.inboxless;
+  const told = wasTold(host.bus.deliverSystem(agent.id, parentWakeMessage(fork.id, "partial", text), fork.parent, fork.workId), `fork ${fork.id}`);
   if (told) {
     host.pendingWork?.forks?.reported(fork.id, "partial", `not continued after a restart: ${why}`);
     console.error(`[pending-work] background fork ${fork.id} of ${fork.parent} ended as partial after a restart: ${why}`);

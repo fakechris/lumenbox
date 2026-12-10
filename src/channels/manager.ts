@@ -26,7 +26,7 @@
 
 import { mandateNote, reauthorisationNeeded } from "./mandate-text.ts";
 import { followUpPrompt } from "../host/follow-up.ts";
-import { WorkContinuationRefused } from "../host/work-root-store.ts";
+import { notStartedOf } from "../agents/turn-outcome.ts";
 import { type Drop, type DropDeps, dropsFor, handedFilesNote } from "./drop-files.ts";
 import { describePurpose, type OutboundPurpose } from "../host/outbound.ts";
 import type { OutboxSender } from "./outbox-sender.ts"; import { recording, type SentLedger } from "./sent-ledger.ts";
@@ -1723,8 +1723,9 @@ ${input.options.map(option => `· ${option}`).join("\n")}`
 
   private async requestFailed(adapter: ChannelAdapter, message: InboundMessage, error: unknown): Promise<void> {
     const chatKey = message.threadKey ?? message.chatKey ?? message.identity;
-    if (error instanceof WorkContinuationRefused)
-      await this.deliver(adapter, chatKey, message.identity, error.message, message.messageId ? { replyTo: message.messageId } : undefined).catch(() => {});
+    const refusal = notStartedOf(error); // refused before any turn: the chat is told why, read from the outcome (INV-2850)
+    if (refusal)
+      await this.deliver(adapter, chatKey, message.identity, refusal.reason, message.messageId ? { replyTo: message.messageId } : undefined).catch(() => {});
     else this.deps.log(`channel ${adapter.name}: request failed (${error instanceof Error ? error.message : String(error)})`);
   }
 

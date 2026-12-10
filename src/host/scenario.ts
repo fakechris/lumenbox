@@ -55,7 +55,8 @@ import type { SpendLimits } from "./spend-limits.ts"; import type { PersonRecord
 import type { TaskStore } from "./tasks.ts"; import { watchDependencies } from "./task-deps.ts";
 import type { OutboxDrafts } from "./outbox-drafts.ts";
 import { fakeModel } from "./testing/fake-model.ts";
-import { runTurn, TurnAborted, type TurnEvent } from "./turn.ts";
+import { runTurn, type TurnEvent } from "./turn.ts";
+import { runForOutcome } from "./turn-run.ts";
 import type { ToolPermissions } from "./tool-permissions.ts"; import { permissionsInEffect } from "../agents/config-versions.ts";
 import type { Vault } from "./vault.ts";
 
@@ -545,7 +546,7 @@ export async function runEpisode(options: EpisodeOptions): Promise<EpisodeResult
   let jobWatch: JobWatch | undefined;
   const focus=options.workAttention ?? new WorkAttention(undefined,(id,conversation)=>registry.contextStore(id,conversation).current().epoch,options.tasks?.workRoots);
   if(options.tasks){if(options.evalMode)options.tasks.evalMode=true;focus.attach(options.tasks.workRoots);}
-  const bus: AgentBus = new AgentBus(registry, (record, inbound, signal, conversation) => runGoalTurn(goalLoop, goalGate, record.id, conversation, inbound, async onGoalTurn => {
+  const bus: AgentBus = new AgentBus(registry, (record, inbound, signal, conversation, _acknowledge, { executionId }) => runGoalTurn(goalLoop, goalGate, record.id, conversation, inbound, onGoalTurn => runForOutcome(signal, async onEnd => {
     await options.turnOpening?.(record.id, inbound);
     if (goalLoop === undefined && goalGate?.verifierMayRun(inbound) === false) return;
     for (const inboundMessage of inbound) {
@@ -561,6 +562,7 @@ export async function runEpisode(options: EpisodeOptions): Promise<EpisodeResult
     }
     observations.push({ at: clock++, agent: record.profile.name, kind: "turn", text: conversation });
     await runTurn(record, inbound, signal, {
+      onEnd, executionId,
       client,
       ...(inbound[0]?.resumeOf !== undefined ? { resumeOf: inbound[0].resumeOf } : {}), // as the orchestrator hands a resumed turn its marker
       ...(options.provider !== undefined ? { provider: options.provider } : {}),
@@ -612,10 +614,10 @@ export async function runEpisode(options: EpisodeOptions): Promise<EpisodeResult
       onGoalTurn,
       continueAcrossBudget: (slice: BudgetSlice) => options.tasks !== undefined && goalLoop !== undefined && continueAcrossBudget(options.tasks, slice, longRequestLimits(options.longWork)),
       ...(goalGate !== undefined ? { goalGate } : {}),
-    } as never).catch(error => { if (!(error instanceof TurnAborted)) throw error; }); // an outcome, as the orchestrator has it
-  }), event => {
+    } as never);
+  }, () => {})), event => { // how it ended is a value, as the orchestrator has it (INV-2850)
     options.onBusEvent?.(event);
-    if (event.type === "turn_finished") goalLoop?.onTurnFinished(event.agentId);
+    if (event.type === "turn_ended") goalLoop?.onTurnFinished(event.agentId);
   }, undefined, false, (agentId, message) => admitProgressMessage(options.tasks, agentId, message), focus, options.tasks?.workRoots.admission(focus));
   // Explicit history fixtures represent an already-admitted interrupted work, as a real resume does.
   if (options.history?.length) bus.workAttention!.existing(front.id, "main", "scenario-existing-work");

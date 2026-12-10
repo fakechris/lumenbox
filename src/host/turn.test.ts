@@ -8,6 +8,10 @@
  * surfaced as TurnAborted rather than a half-written transcript.
  */
 
+import { runForOutcome } from "./turn-run.ts";
+import { runGoalTurn } from "./goal-loop.ts";
+import type { TurnDeps } from "./turn.ts";
+import { TurnInterrupt, type InterruptRequest } from "../agents/step-interrupt.ts";
 import type { GoalMarker } from "./goal-mode.ts";
 import type { GoalTurnReport } from "./goal-loop.ts";
 import { test } from "node:test";
@@ -224,7 +228,7 @@ test("a continuation turn that fails while it opens — a task binding gone stal
       arranged.splice(0).at(-1)!.fn();
       const goal = sent.at(-1)!;
       const inbound = [{ id: `g-${goal.seq}`, fromId: "user", fromName: "user", text: "<host_notification source=\"goal\">continue</host_notification>", priority: false, receivedAt: "", synthetic: true, goal }];
-      return runGoalTurn({ turnStarting: (...args) => loop.turnStarting(...args), turnEnded: async report => { reports.push(report); await loop.turnEnded(report); } }, undefined, ada.id, "main", inbound, async onGoalTurn => {
+      return runGoalTurn({ admits: (...args) => loop.admits(...args), turnEnded: async report => { reports.push(report); await loop.turnEnded(report); } }, undefined, ada.id, "main", inbound, async onGoalTurn => {
         opening.before?.();
         await runTurn(ada, inbound, new AbortController().signal, {
           client, registry, bus, box: undefined, resolution: undefined, turns, tasks, onGoalTurn,
@@ -4529,6 +4533,65 @@ test("a host without Poppy offers no Poppy tool, resident or behind the lookup p
     await runTurn(ada, [{ ...person, id: "m-u2" }], new AbortController().signal, { client: stubClient([message([textBlock("ok")])], on).client, registry, bus, box: undefined, resolution: undefined, poppyManager });
     assert.match(JSON.stringify(on.params[0]), /PoppyConverse/);
   } finally {
+    cleanup();
+  }
+});
+
+test("every way the turn loop ends is returned as an outcome, never inferred from a rejection (INV-2850)", async () => {
+  const { registry, cleanup } = fixture();
+  const policy = policyFixture({ budgetTokens: 100 }, 5_000), stopping = policyFixture();
+  try {
+    const ada = registry.create({ name: "Ada" });
+    const bus = new AgentBus(registry, async () => {});
+    const { box } = stubBox();
+    const say = (text: string) => stubClient([message([textBlock(text)])], { params: [] }).client;
+    const exploding = { messages: { stream: () => ({ on() {}, async finalMessage(): Promise<never> { throw new Error("boom: provider exploded"); } }) } } as unknown as Anthropic;
+    const looping = stubClient([message([toolUseBlock("bash", { command: "ls /nowhere" })], "tool_use")], { params: [] }).client;
+    const reading = stubClient(Array.from({ length: 30 }, (_, i) => message([toolUseBlock("read_file", { path: `/home/box/work/f${i}.txt` }, `t${i}`)], "tool_use")), { params: [] }).client;
+    let n = 0;
+    const ask = () => [{ id: `m-exit-${n++}`, fromId: "user", fromName: "user", text: "look", priority: false, receivedAt: "" }];
+    const noted: unknown[] = [];
+    const ends = (signal: AbortSignal, deps: Partial<TurnDeps>, inbound = ask()) =>
+      runForOutcome(signal, onEnd => runTurn(ada, inbound, signal, { client: say("done"), registry, bus, box: undefined, resolution: undefined, ...deps, onEnd }), error => noted.push(error));
+    const open = () => new AbortController().signal;
+    /** A signal the bus's own interrupt was asked to end, by whom. */
+    const asked = (request: InterruptRequest) => { const turn = new TurnInterrupt(); turn.request = request; turn.abort(); return turn.signal; };
+
+    assert.deepEqual(await ends(open(), {}), { how: "completed", as: "done" });
+    const failure = await ends(open(), { client: exploding });
+    assert.equal(failure.how, "failed");
+    assert.match(failure.how === "failed" ? failure.error : "", /boom: provider exploded/);
+    assert.ok(noted.at(-1) instanceof Error, "a failure, and only a failure, is on the exception list");
+    assert.deepEqual(await ends(open(), { client: reading, box, turnBudget: { calls: 10, repeats: 3 } }), { how: "budget", which: "turn_budget" });
+    assert.deepEqual(await ends(open(), { client: looping, box, displayIndex: 1 }), { how: "budget", which: "rounds" }, "going in circles: the loop guard stopped it");
+    assert.deepEqual(await ends(open(), { policy: policy.gate }), { how: "budget", which: "spend_limit" }, "the spending limit refused the first model call");
+
+    // Asked to end before its first round: the outcome names who asked, and none of them is read as finished or as failed.
+    const before = noted.length;
+    assert.deepEqual(await ends(asked({ by: "priority_message", reason: "priority_message" }), {}), { how: "interrupted", by: "priority_message", reason: "priority_message" });
+    assert.deepEqual(await ends(asked({ by: "urgent_event", reason: "urgent_event" }), {}), { how: "interrupted", by: "urgent_event", reason: "urgent_event" });
+    assert.deepEqual(await ends(asked({ by: "user_work", reason: "user_work" }), {}), { how: "preempted", for: "user_work" });
+    stopping.gate.stop(ada.id, "user");
+    assert.deepEqual(await ends(asked({ by: "person", reason: "stopped" }), { policy: stopping.gate }), { how: "interrupted", by: "person", reason: "stopped" }, "a person's Stop");
+    const plain = new AbortController(); plain.abort();
+    assert.deepEqual(await ends(plain.signal, {}), { how: "interrupted", by: "host" }, "ended with nobody on record asking");
+    assert.equal(noted.length, before, "an interruption is not on the exception list");
+    // Send now, with other messages waiting: the turn yields at its next round boundary and says so.
+    const yielding = new TurnInterrupt(); yielding.abort("yield");
+    assert.deepEqual(await ends(yielding.signal, {}), { how: "interrupted", by: "send_now" });
+
+    // Nothing to run, and a failure before the loop's own try: both are values too.
+    assert.equal((await ends(open(), {}, [])).how, "not_started");
+    const early = await runForOutcome(open(), async () => { throw new Error("the skills could not be read"); }, error => noted.push(error));
+    assert.deepEqual(early, { how: "failed", class: early.how === "failed" ? early.class : "", error: "the skills could not be read" });
+
+    // A goal's wake refused before it started, with the code; and one let in, with the loop's own outcome.
+    const refusing = { admits: () => "goal-stopped" as const, turnEnded: async () => {} };
+    const refused = await runGoalTurn(refusing, undefined, ada.id, "main", ask(), () => ends(open(), {}));
+    assert.deepEqual([refused.how, refused.how === "not_started" && refused.code], ["not_started", "goal-stopped"]);
+    assert.deepEqual(await runGoalTurn({ admits: () => undefined, turnEnded: async () => {} }, undefined, ada.id, "main", ask(), () => ends(open(), {})), { how: "completed", as: "done" });
+  } finally {
+    policy.cleanup(); stopping.cleanup();
     cleanup();
   }
 });

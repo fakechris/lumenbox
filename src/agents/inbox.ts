@@ -65,9 +65,25 @@ interface StartRecord {
 interface DropRecord {
   seq: number;
   event: "dropped";
+  /** Why it will not run, when whoever dropped it said (INV-2850). `requeued`: admitted again under `as`. */
+  why?: string;
+  as?: number;
 }
 
-type InboxRecord<T> = AdmitRecord<T> | StartRecord | DropRecord;
+/**
+ * A turn tried to begin on this message and could not (INV-2850): the message stays admitted, to be
+ * recovered at the next start, and this line is the count of such tries. A reader that does not know
+ * the event skips it, so the message is still replayed.
+ */
+interface AttemptRecord {
+  seq: number;
+  event: "attempted";
+  at: string;
+  /** The failure's class, as the turn outcome named it. */
+  class: string;
+}
+
+type InboxRecord<T> = AdmitRecord<T> | StartRecord | DropRecord | AttemptRecord;
 
 /** One admitted-but-unstarted item, as it comes back after a restart. */
 export interface Admitted<T> {
@@ -84,6 +100,8 @@ export class Inbox<T> {
   private outstanding = 0;
   /** Sequences admitted and neither started nor dropped, so `drop` cannot miscount. */
   private readonly pendingSeqs = new Set<number>();
+  /** How many turns failed to begin on each pending sequence, as the file says: it survives a restart. */
+  private readonly attempts = new Map<number, number>();
 
   private readonly path: string | undefined;
 
@@ -147,15 +165,27 @@ export class Inbox<T> {
     if (this.outstanding === 0 && this.lines > COMPACT_AT) this.compact();
   }
 
+  /**
+   * A turn failed to begin on this message: it stays admitted, and the try is counted on the record.
+   * Returns how many there have been, 0 when the sequence is not pending or the line could not be written.
+   */
+  attempt(seq: number | undefined, failureClass: string, now = new Date()): number {
+    if (seq === undefined || !this.pendingSeqs.has(seq)) return 0;
+    if (!this.append({ seq, event: "attempted", at: now.toISOString(), class: failureClass })) return 0;
+    const count = (this.attempts.get(seq) ?? 0) + 1;
+    this.attempts.set(seq, count);
+    return count;
+  }
+
   /** Everything accepted that no turn ever took. In admission order. */
   /**
    * Cancels an admitted message so a replay never runs it. Only a sequence that is actually
    * pending counts against `outstanding` — a started or unknown one is ignored, so a sweep
    * cannot make unrelated pending work look absent and trigger a compaction that deletes it.
    */
-  drop(seq: number | undefined): boolean {
+  drop(seq: number | undefined, why?: string, again?: number): boolean {
     if (seq === undefined || !this.pendingSeqs.has(seq)) return false;
-    if (!this.append({ seq, event: "dropped" })) return false;
+    if (!this.append({ seq, event: "dropped", ...(why !== undefined ? { why } : {}), ...(again !== undefined ? { as: again } : {}) })) return false;
     this.pendingSeqs.delete(seq);
     this.outstanding = Math.max(0, this.outstanding - 1);
     return true;
@@ -193,6 +223,7 @@ export class Inbox<T> {
   private read(): Admitted<T>[] {
     if (this.path === undefined || !existsSync(this.path)) return [];
     const admitted = new Map<number, Admitted<T>>();
+    this.attempts.clear();
     try {
       let lines = 0;
       for (const line of readFileSync(this.path, "utf8").split("\n")) {
@@ -217,6 +248,9 @@ export class Inbox<T> {
           });
         } else if (record.event === "started" || record.event === "dropped") {
           admitted.delete(record.seq);
+          this.attempts.delete(record.seq);
+        } else if (record.event === "attempted") {
+          this.attempts.set(record.seq, (this.attempts.get(record.seq) ?? 0) + 1);
         }
       }
       this.lines = lines;

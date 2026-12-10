@@ -16,7 +16,7 @@ import { isForkChild } from "../host/pending-work.ts";
 import type { PromptOptions } from "../host/prompt-options.ts";
 import { isRetryCommand } from "../host/retry-recovery.ts";
 import { isRecoveryCommand } from "../host/task-recovery.ts";
-import { WorkContinuationRefused } from "../host/work-root-store.ts";
+import { isContinuationRefusal, type NotStarted } from "../agents/turn-outcome.ts";
 import type { ErrorCode } from "../i18n/server-errors.ts";
 
 export interface SendMessageDeps {
@@ -27,8 +27,11 @@ export interface SendMessageDeps {
   /** The outside chat a conversation belongs to, when it belongs to one. */
   chatKeyFor(conversation: string): string | undefined;
   pushToChat(chatKey: string, text: string, about: string): void;
-  /** The orchestrator's turn for a person's message (`Orchestrator.prompt`). */
-  turn(agentId: string, text: string, caller: { userId?: string }, options: PromptOptions): Promise<void>;
+  /**
+   * The orchestrator's turn for a person's message (`Orchestrator.submit`). Resolves with the not-started outcome when
+   * the message was refused at admission: the refusal's code is read from that value, never from an error's class (INV-2850).
+   */
+  turn(agentId: string, text: string, caller: { userId?: string }, options: PromptOptions): Promise<NotStarted | undefined>;
   transcriptLength(agentId: string, conversation: string): number;
   replySince(agentId: string, from: number, conversation: string): string;
   /** This member's conversation has no turn in flight and nothing ready to start one (`Orchestrator.settleIn`): what a chat's reply waits for. */
@@ -124,7 +127,12 @@ export async function sendMessage(deps: SendMessageDeps, input: SendMessage): Pr
       resolve({ admitted: true, messageId: input.messageId, conversation, ...(at !== undefined ? { at } : {}) });
     };
     void deps.turn(agentId, text, input.userId !== undefined ? { userId: input.userId } : {}, { conversation, messageId: input.messageId, ...work, onAdmitted, sendNow: input.sendNow === true })
-      .then(async () => {
+      .then(async refusal => {
+        if (refusal !== undefined) {
+          // Only a continuation the work's state refuses is a client's 409; any other reason nothing ran is a failure to queue.
+          if (!admitted) resolve(isContinuationRefusal(refusal.code) ? { refused: refusal.code, status: 409 } : { failed: refusal.reason });
+          return;
+        }
         // The page reads the transcript and waits on nothing. A chat's reply belongs to the same room the interjection went
         // to, read back once this conversation is quiet, as the channel path does: a turn opened here by what arrived
         // meanwhile is part of it, anybody else's work is not (INV-2674). A wait that runs out is not this turn failing.
@@ -135,10 +143,6 @@ export async function sendMessage(deps: SendMessageDeps, input: SendMessage): Pr
           if (said !== "") deps.pushToChat(chatKey, said, "console reply");
         } catch (error) { deps.log(`console reply to ${chatKey} not sent: ${error instanceof Error ? error.message : String(error)}`); }
       }, (error: unknown) => {
-        if (!admitted && error instanceof WorkContinuationRefused) {
-          resolve({ refused: error.code, status: 409 });
-          return;
-        }
         const message = error instanceof Error ? error.message : String(error);
         deps.log(`turn failed: ${message}`);
         deps.failed(agentId, message);

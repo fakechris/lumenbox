@@ -10,7 +10,7 @@
 
 import { surfacePressText } from "./feishu.ts";
 import { parseActionText } from "../host/show-ui.ts";
-import { WorkContinuationRefused } from "../host/work-root-store.ts";
+import { continuationRefused } from "../host/work-root-store.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
@@ -2982,8 +2982,8 @@ test("a person's message in a task's thread runs as a follow-up on that task, no
     receiveFiles: async (_chatKey, files) => files.map(file => `inbox/${file.name}`),
     ask: async (agent, text) => { asked.push(text); askedOf.push(agent); return "ok"; },
     board: {
-      admit:(_taskId,id,text,_identity,requestOf)=>{if (paused) throw new WorkContinuationRefused("work-continue-paused");const previous=admissions.find(row=>row.id===id);assert.ok(!previous || previous.text===text,"one admission id cannot mean two prompts");admissions.push({id,text,requestOf});},
-      open: input => { if (stopped) throw new WorkContinuationRefused("work-continue-withdrawn"); opened.push(input.title); return `t${opened.length}`; },
+      admit:(_taskId,id,text,_identity,requestOf)=>{if (paused) throw continuationRefused("work-continue-paused");const previous=admissions.find(row=>row.id===id);assert.ok(!previous || previous.text===text,"one admission id cannot mean two prompts");admissions.push({id,text,requestOf});},
+      open: input => { if (stopped) throw continuationRefused("work-continue-withdrawn"); opened.push(input.title); return `t${opened.length}`; },
       started: () => {}, closed: () => "done" as const,
       ownerOf: threadKey => (threadKey === "feishu:oc_room:thread1" ? { taskId: "t1", title: "Sum the reports", agent: { id: "worker", name: "Mia" } } : undefined),
       handedBack: () => handed,
