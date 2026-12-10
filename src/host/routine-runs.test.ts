@@ -11,7 +11,8 @@ import { attentionFor } from "./attention.ts";
 import { CredentialChecks } from "./credential-waits.ts";
 import { parseSkillFile, skillFrom } from "./skills.ts";
 import { cmdRoutines } from "./routine-runs-cli.ts";
-import { runsOf, type RunRecord } from "./routine-runs.ts";
+import { RoutineHolds, runsOf, type RunRecord } from "./routine-runs.ts";
+import { LiveRuns } from "./routine-runs-live.ts";
 import { parseSchedule, passingFailure, ROUTINE_RETRIES, routineRetryDelayMs, Scheduler, type Scheduled, type SchedulerDeps } from "./schedule.ts";
 import { upcomingFires } from "./schedule-time.ts";
 
@@ -253,4 +254,27 @@ test("a paused routine is a decision on the attention list, for everyone", () =>
   const item = answer.mine.find(entry => entry.kind === "routine-paused");
   assert.equal(item?.ref, "hourly");
   assert.match(item?.title ?? "", /Resume the routine Hourly check: paused, failed 3 times in a row/);
+});
+
+test("a retry is held by the run that failed: once another run of the routine is waiting for its own, the first retry starts and closes nothing (INV-2850)", () => {
+  const written: Omit<RunRecord, "slug" | "at">[] = [], said: string[] = [];
+  const live = new LiveRuns({
+    holds: new RoutineHolds(), now: () => new Date("2026-08-20T09:00:00Z"), log: () => {},
+    record: (_key, event, extra) => { written.push({ event, ...extra }); },
+    failed: failure => { said.push(failure.slug); }, retry: async () => ({ ok: true }),
+  });
+  const line = (record: Omit<RunRecord, "slug">) => live.note({ slug: "brief", ...record });
+  // Run A fails on a passing cause and waits for its retry.
+  line({ at: "2026-08-20T09:00:00.000Z", event: "started", run: "run-a", agent: "ada" });
+  line({ at: "2026-08-20T09:00:05.000Z", event: "finished", run: "run-a", agent: "ada", result: "failed", reason: "ECONNRESET", retrying: 1 });
+  assert.equal(live.awaits("brief", "run-a"), true);
+  // A person runs it by hand meanwhile; that run fails the same way and waits for a retry of its own.
+  line({ at: "2026-08-20T09:00:20.000Z", event: "started", run: "run-b", agent: "ada", manual: true });
+  line({ at: "2026-08-20T09:00:25.000Z", event: "finished", run: "run-b", agent: "ada", result: "failed", reason: "ECONNRESET", retrying: 1 });
+  assert.deepEqual([live.awaits("brief", "run-a"), live.awaits("brief", "run-b")], [false, true], "the routine waits for B's retry; A's is nobody's");
+  // B's retry cannot start: the line that closes it names the run it was for.
+  live.close("brief", "the routine was paused", { slug: "brief", name: "Brief" });
+  assert.deepEqual(written.map(row => [row.event, row.retry, row.retryOf, row.result]), [["finished", 1, "run-b", "failed"]]);
+  assert.deepEqual(said, ["brief"]);
+  assert.equal(live.awaits("brief", "run-b"), false);
 });

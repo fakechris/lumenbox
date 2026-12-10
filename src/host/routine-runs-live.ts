@@ -29,7 +29,7 @@ import type { MissedEvents } from "./event-undelivered.ts";
 import type { Urgency } from "./event-urgency.ts";
 import { buildNamedFailure, type NamedFailure, passingFailure, ROUTINE_RETRIES, routineRetryDelayMs } from "./routine-retry.ts";
 import { randomUUID } from "node:crypto";
-import { INTERRUPTED, type RoutineHolds, type RunRecord, tookNothing } from "./routine-runs.ts";
+import { CUT_BY_RESTART, INTERRUPTED, type RoutineHolds, type RunRecord, tookNothing } from "./routine-runs.ts";
 import { HOST_DOWN } from "./routine-stall.ts";
 import type { RunResult } from "./run-result.ts";
 
@@ -57,8 +57,14 @@ export type RunTrigger = "window" | "manual" | "event" | "retry";
 /** The run's hold on its routine, by its older name. */
 export type RunToken = Run;
 
-/** A retry that is waiting: which, when, and the failure it stands for until it is over. */
+/**
+ * A retry that is waiting: which, when, and the failure it stands for until it is over. It is held by the run that
+ * failed (`of`, INV-2850), not by the routine: a retry whose run has been replaced by another run of the routine, one
+ * that failed and is waiting for a retry of its own, is nobody's, and starts and closes nothing.
+ */
 interface Retry {
+  /** The id of the run that failed. A run from before runs had ids is named by its routine. */
+  of: string;
   n: number;
   dueAt: number;
   agent: string;
@@ -92,7 +98,7 @@ export interface LiveDoors {
   log: (line: string) => void;
   record: (key: string, event: "finished" | "held", extra: Omit<RunRecord, "slug" | "at" | "event">) => void;
   failed: (failure: NamedFailure) => void;
-  retry: (skill: Routine, n: number) => Promise<Started>;
+  retry: (skill: Routine, n: number, of: string) => Promise<Started>;
   /** The exception list's line for a run that ended: the scheduler's `finished`. */
   noted?: (skill: Routine, agent: string, outcome: Outcome) => void;
 }
@@ -118,7 +124,7 @@ export class LiveRuns {
     this.open.delete(key);
     if (record.retrying === undefined) return;
     this.retries.set(key, {
-      n: record.retrying, dueAt: Date.parse(record.at) + routineRetryDelayMs(record.retrying), agent: record.agent ?? started?.agent ?? "",
+      of: record.run ?? key, n: record.retrying, dueAt: Date.parse(record.at) + routineRetryDelayMs(record.retrying), agent: record.agent ?? started?.agent ?? "",
       ...(record.reason !== undefined ? { reason: record.reason } : {}), ...(record.code !== undefined ? { code: record.code } : {}),
       ...(started?.deliver !== undefined ? { deliver: started.deliver } : {}),
     });
@@ -171,7 +177,7 @@ export class LiveRuns {
     for (const [key, started] of [...this.open]) {
       if (this.going.has(key)) continue; // this process's own run
       const skill = routineOf(key), agent = started.agent ?? "";
-      const outcome = { result: "failed" as const, code: INTERRUPTED, reason: "the host restarted while it was running; it was not resumed and its window is not run again" };
+      const outcome = { result: "failed" as const, code: INTERRUPTED, reason: CUT_BY_RESTART };
       this.doors.record(key, "finished", { agent, ...outcome });
       try { this.doors.noted?.(skill, agent, outcome); this.doors.failed(buildNamedFailure(skill, agent, outcome.reason, started.deliver, undefined)); } catch (error) {
         this.doors.log(`${skill.name}: could not say its run was cut by a restart (${error instanceof Error ? error.message : String(error)})`);
@@ -204,6 +210,9 @@ export class LiveRuns {
     return n <= ROUTINE_RETRIES && this.doors.holds.holdOf(key) === undefined ? n : undefined;
   }
 
+  /** Whether the routine is still waiting for the retry of this run: false once another run took its place, or the retry was closed. */
+  awaits(key: string, of: string): boolean { return this.retries.get(key)?.of === of; }
+
   /** Sets the timer of the retry the run's `finished` line just declared. */
   retryLater(skill: Routine, key: string): void {
     const retry = this.retries.get(key);
@@ -214,7 +223,7 @@ export class LiveRuns {
       delete retry.timer;
       const refused = (error: unknown): Started => ({ ok: false, reason: error instanceof Error ? error.message : String(error) });
       // Still this retry when the answer comes: a run that started meanwhile ended the wait, and so did a pause that closed it.
-      void this.doors.retry(skill, retry.n).catch(refused).then(ran => { if (!ran.ok && this.retries.get(key) === retry) this.close(key, ran.reason); });
+      void this.doors.retry(skill, retry.n, retry.of).catch(refused).then(ran => { if (!ran.ok && this.retries.get(key) === retry) this.close(key, ran.reason); });
     }, routineRetryDelayMs(retry.n));
     retry.timer.unref?.();
   }
@@ -229,7 +238,7 @@ export class LiveRuns {
     this.forget(key);
     this.doors.log(`${skill.name}: retry ${retry.n} did not start — ${why}`);
     const outcome = { result: "failed" as const, ...(retry.reason !== undefined ? { reason: retry.reason } : {}), ...(retry.code !== undefined ? { code: retry.code } : {}) };
-    this.doors.record(key, "finished", { retry: retry.n, agent: retry.agent, ...outcome });
+    this.doors.record(key, "finished", { retry: retry.n, ...(retry.of !== key ? { retryOf: retry.of } : {}), agent: retry.agent, ...outcome });
     this.settle(skill, key, retry.agent, outcome, retry.deliver);
   }
 
