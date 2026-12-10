@@ -27,7 +27,7 @@ import type { BusEvent, PausedChain } from "./bus-event.ts";
 export type { BusEvent, PausedChain } from "./bus-event.ts";
 import { AgentNotFoundError, clampMessage, MAIN_CONVERSATION, type AgentRecord, type AgentRegistry } from "./registry.ts";
 import { SYSTEM_SENDER } from "./senders.ts";
-
+import { isolated } from "../host/notifier.ts";
 import { withdrawReceipt } from "./job-receipt.ts";
 export const AGENT_MESSAGE_MAX_LENGTH = 8000;
 /** How long an identical agent-to-agent message counts as a repeat. */
@@ -121,7 +121,7 @@ export class AgentBus {
   constructor(
     private readonly registry: AgentRegistry,
     private readonly runTurn: TurnRunner,
-    private readonly onEvent: (event: BusEvent) => void = () => {},
+    private onEvent: (event: BusEvent) => void = () => {},
     /**
      * Where accepted-but-unstarted work is recorded.
      *
@@ -135,7 +135,7 @@ export class AgentBus {
     private readonly deferredStart = false,
     private readonly admitMessage?: (agentId: string, message: InboundMessage) => InboundMessage,
     readonly workAttention?: WorkAttention, private readonly userWork?: {prepare(agent:string,message:InboundMessage):{message:InboundMessage;duplicate?:boolean;admission?:number};committed(message:InboundMessage,seq:number|undefined):void}
-  ) {}
+  ) { this.onEvent = isolated(onEvent, error => console.error(`[bus] an event listener failed: ${String(error)}`)); } // told in isolation: a listener that throws is logged and fails no turn (INV-2848)
 
   /**
    * Re-queues work that was accepted but never begun, and says what it found.
