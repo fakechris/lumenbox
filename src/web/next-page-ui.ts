@@ -368,6 +368,8 @@ html[data-theme="dark"] .jump-btn[data-fresh="1"] { color: #0f1218; }
 .card-need input { padding: 8px 10px; border-radius: 8px; border: 1px solid var(--border-strong); background: var(--surface); font: inherit; }
 .card-need a.act-primary { text-decoration: none; }
 .msg-tools { display: none; gap: 4px; margin-top: 6px; }
+.msg-unsent { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 8px; padding-top: 6px; border-top: 1px dashed var(--warn); color: var(--warn); font-size: 12.5px; }
+.msg-unsent[data-state="sent"], .msg-unsent[data-state="discarded"] { border-top-color: var(--border-strong); color: var(--muted); }
 .msg:hover .msg-tools, .msg-me:hover .msg-tools, .msg:focus-within .msg-tools, .msg-me:focus-within .msg-tools { display: flex; }
 .msg:has(> .msg-time[open]) .msg-tools, .msg-me:has(> .msg-time[open]) .msg-tools { display: flex; }
 .msg-tools button { font-size: 11px; padding: 1px 7px; border-radius: 6px; border: 1px solid var(--border); background: var(--bg); color: var(--muted); }

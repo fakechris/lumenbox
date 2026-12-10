@@ -235,24 +235,53 @@ function inboxPlace(item) {
 
 function settle(node, text) { node.replaceChildren(el("span", "body", text)); node.style.opacity = "0.6"; refreshSoon(); }
 
+/** Reads an owed reply (for its words and the token that pins what is acted on), and sends it again or discards it: the recovery routes, which decide who may. */
+function readReply(id) { return getJson("/api/deliveries/recovery?id=" + encodeURIComponent(id)).then(function (got) { return got.reply; }); }
+function settleReply(id, action) { return readReply(id).then(function (row) { return postJson("/api/deliveries/recovery", { id: id, token: row.token, action: action }); }); }
+
 /**
- * A reply that did not reach its chat (INV-2849): what is known of the send in the page's words, the channel's own, the reply to read,
- * and the two things an Admin can do about it. Each act reads the reply first, for the token that pins what is being sent or discarded.
+ * A reply that did not reach its chat (INV-2849), on its row under "Needs you": what is known of the send in the page's words and the
+ * channel's own. Whose it is decides the rest (web/reply-owner.ts): the person it answers reads it and sends it again or discards it;
+ * an Admin who is not that person is shown the channel's failure and nothing to press; one that is nobody's falls to an Admin, and says so.
  */
 function unsentReplyActs(item, node, acts, under) {
-  var path = "/api/deliveries/recovery", reply = item.reply;
+  var reply = item.reply;
   under.appendChild(el("div", "why", t("ui.next.reply.fate." + reply.fate, { when: agoText(reply.at) })));
   if (reply.error) under.appendChild(el("div", "why", reply.error));
-  if (!canOperateInstallation()) { under.appendChild(el("div", "why", t("ui.next.reply.adminOnly"))); return; }
-  var read = function () { return getJson(path + "?id=" + encodeURIComponent(reply.id)).then(function (got) { return got.reply; }); };
-  var act = function (action, done) {
-    return function () { read().then(function (row) { return postJson(path, { id: reply.id, token: row.token, action: action }); }).then(function () { settle(node, done); }, failed); };
-  };
+  if (reply.standing === "operational") return;
+  if (reply.standing === "unowned") under.appendChild(el("div", "why", t("ui.next.reply.unowned")));
+  // Where the reply's own bubble is on screen — this conversation's thread — the two acts are there and nowhere else: this row is
+  // the pointer to it (a press lands on it). Anywhere else, the row is the only place to act, and keeps them.
+  var here = next.view === "chat" && chat.agentId === item.agentId && chat.conversation === ((item.at && item.at.conversation) || "main");
+  if (here && (chat.entries || []).some(function (entry) { return entry.undelivered && entry.undelivered.id === reply.id; })) {
+    under.appendChild(el("div", "why", t("ui.next.reply.onBubble")));
+    return;
+  }
+  var act = function (action, done) { return function () { settleReply(reply.id, action).then(function () { settle(node, done); }, failed); }; };
   var show = el("button", "act", t("ui.next.reply.show")), send = el("button", "act-primary", t("ui.next.reply.send")), discard = el("button", "act", t("ui.next.reply.discard"));
-  show.addEventListener("click", function () { read().then(function (row) { show.disabled = true; under.appendChild(el("div", "said", row.content)); }, failed); });
+  show.addEventListener("click", function () { readReply(reply.id).then(function (row) { show.disabled = true; under.appendChild(el("div", "said", row.content)); }, failed); });
   send.addEventListener("click", act("send", t("ui.next.reply.sent")));
   discard.addEventListener("click", act("discard", t("ui.next.reply.discarded")));
   acts.appendChild(show); acts.appendChild(send); acts.appendChild(discard);
+}
+
+/**
+ * The mark on a reply's own bubble in the thread (INV-2849): one quiet line saying it did not reach the chat it was for — or that it
+ * was sent again, or given up, and when — so nobody reading the thread takes it for something the person saw. Whoever may settle it
+ * (mark.may, decided by the server) has the two buttons here, where they are reading; the words are already above them.
+ */
+function undeliveredMark(mark) {
+  var line = el("div", "msg-unsent"), open = mark.state === "unknown" || mark.state === "not-sent";
+  line.dataset.state = mark.state;
+  line.appendChild(el("span", "unsent-what", t("ui.next.reply.mark." + mark.state, { where: mark.where, when: agoText(mark.at) })));
+  if (!open || !mark.may) return line;
+  var act = function (action) { return function () { settleReply(mark.id, action).then(function () { loadThread(); refreshSoon(); }, failed); }; };
+  var send = el("button", "act-primary", t("ui.next.reply.send")), discard = el("button", "act", t("ui.next.reply.discard"));
+  send.type = "button"; discard.type = "button";
+  send.addEventListener("click", act("send"));
+  discard.addEventListener("click", act("discard"));
+  line.appendChild(send); line.appendChild(discard);
+  return line;
 }
 
 function inboxRow(item) {
@@ -688,7 +717,7 @@ function nextStart() {
     var kind = event && event.type;
     if (kind === "template_staged") invalidateAgentTemplate(event.agentId);
     // prompt: a reply may answer what waited (INV-2398); wait_settled: a secret request, a handover or a question ended (INV-2849).
-    var changes = ["box_status", "task_changed", "approval_pending", "approval_settled", "wait_settled", "secret_requested", "question", "prompt", "told", "turn_finished", "turn_failed", "reset"];
+    var changes = ["box_status", "task_changed", "approval_pending", "approval_settled", "wait_settled", "reply_mark", "secret_requested", "question", "prompt", "told", "turn_finished", "turn_failed", "reset"];
     if (changes.includes(kind)) refreshSoon();
     if (kind === "handover_pending" || kind === "credentials_needed" || kind === "credentials_covered") refreshSoon(); // a desktop handed over, work stopped for credentials: both are listed under "Needs you" now (INV-2880)
     if (kind === "error") refreshSoon(); // a host notice may be about something that waits on the person now: a routine that stopped running (INV-2646)

@@ -4761,38 +4761,133 @@ test("the page words a title the host composed in its own language; a title that
   assert.equal(row({ kind: "exception", ref: "x", title: "Disk at 97%" }).kids[0]!.kids[0]!.text, "D", "with no agent, the first letter of the title it shows");
 });
 
-test("a reply that did not reach its chat says so on its row, shows its words, and an Admin sends it again or discards it (INV-2849)", async () => {
+test("a reply that did not reach its chat: its row is settled by the person it answers, and an Admin who is not that person is shown only that it failed (INV-2849)", async () => {
   const t = (key: string, values?: Record<string, unknown>) => key + (values ? `(${Object.values(values).join("|")})` : "");
-  const item = { kind: "undeliverable", ref: "reply:owed", reply: { id: "owed", at: "2026-12-10T12:00:00.000Z", fate: "unknown", where: "feishu:room", error: "The send was not confirmed: vendor 502" } };
+  const reply = { id: "owed", at: "2026-12-10T12:00:00.000Z", fate: "unknown", where: "feishu:room", error: "The send was not confirmed: vendor 502" };
   const calls: unknown[] = [], settled: string[] = [];
-  const draw = (admin: boolean) => {
+  const getJson = (path: string) => { calls.push(["GET", path]); return Promise.resolve({ reply: { token: "tok-1", content: "The answer" } }); };
+  const postJson = (path: string, body: unknown) => { calls.push(["POST", path, body]); return Promise.resolve({}); };
+  const readReply = pageFunction("readReply", { getJson, encodeURIComponent });
+  const settleReply = pageFunction("settleReply", { readReply, postJson });
+  // `shown`: what the page is showing — the "Needs you" list, or a conversation's thread with these entries.
+  const draw = (standing: string, shown: { view: string; conversation?: string; entries?: unknown[] } = { view: "mine" }) => {
     const node = fakeEl("div"), acts = fakeEl("span"), under = fakeEl("div");
-    const unsentReplyActs = pageFunction("unsentReplyActs", {
-      el: fakeEl, t, agoText: () => "3 min ago", canOperateInstallation: () => admin, encodeURIComponent, failed: (error: unknown) => { throw error; },
-      getJson: (path: string) => { calls.push(["GET", path]); return Promise.resolve({ reply: { token: "tok-1", content: "The answer" } }); },
-      postJson: (path: string, body: unknown) => { calls.push(["POST", path, body]); return Promise.resolve({}); },
-      settle: (_node: unknown, text: string) => { settled.push(text); },
-    });
-    unsentReplyActs(item, node, acts, under);
+    const unsentReplyActs = pageFunction("unsentReplyActs", { el: fakeEl, t, agoText: () => "3 min ago", failed: (error: unknown) => { throw error; }, readReply, settleReply, settle: (_node: unknown, text: string) => { settled.push(text); },
+      next: { view: shown.view }, chat: { agentId: "ada", conversation: shown.conversation ?? "main", entries: shown.entries ?? [] } });
+    unsentReplyActs({ kind: "undeliverable", ref: "reply:owed", agentId: "ada", at: { agentId: "ada", conversation: "main", message: "m-1" }, reply: { ...reply, standing } }, node, acts, under);
     return { acts, under };
   };
+  const tick = () => new Promise(resolve => setImmediate(resolve));
 
-  const viewer = draw(false);
-  assert.deepEqual(viewer.under.kids.map(kid => kid.text), ["ui.next.reply.fate.unknown(3 min ago)", "The send was not confirmed: vendor 502", "ui.next.reply.adminOnly"], "anyone who sees it is told what happened; only an Admin acts");
-  assert.deepEqual(viewer.acts.kids, []);
+  const admin = draw("operational");
+  assert.deepEqual(admin.under.kids.map(kid => kid.text), ["ui.next.reply.fate.unknown(3 min ago)", "The send was not confirmed: vendor 502"], "what failed, when, and the channel's words");
+  assert.deepEqual(admin.acts.kids, [], "somebody else's reply: nothing to read it with, nothing to press");
 
-  const admin = draw(true);
-  assert.deepEqual(admin.acts.kids.map(kid => kid.text), ["ui.next.reply.show", "ui.next.reply.send", "ui.next.reply.discard"]);
-  admin.acts.kids[0]!.press!();
-  await new Promise(resolve => setImmediate(resolve));
-  assert.equal(admin.under.kids.at(-1)!.text, "The answer", "the reply's own words");
-  admin.acts.kids[1]!.press!();
-  await new Promise(resolve => setImmediate(resolve));
-  draw(true).acts.kids[2]!.press!();
-  await new Promise(resolve => setImmediate(resolve));
+  const fallen = draw("unowned");
+  assert.equal(fallen.under.kids.at(-1)!.text, "ui.next.reply.unowned", "one that is nobody's says why it fell to an Admin");
+  assert.deepEqual(fallen.acts.kids.map(kid => kid.text), ["ui.next.reply.show", "ui.next.reply.send", "ui.next.reply.discard"]);
+
+  // No duplicate controls: with the reply's bubble on screen in this conversation, the strip's row points to it and the acts are on the bubble alone.
+  const marked = [{ kind: "text", role: "assistant", undelivered: { id: "owed" } }];
+  const pointer = draw("owner", { view: "chat", entries: marked });
+  assert.deepEqual(pointer.acts.kids, [], "the two acts are on the bubble, not here as well");
+  assert.equal(pointer.under.kids.at(-1)!.text, "ui.next.reply.onBubble");
+  // Nobody is left without a way to act: where no bubble is shown, the row keeps the acts.
+  for (const elsewhere of [{ view: "chat", entries: [] }, { view: "chat", conversation: "another-topic", entries: marked }, { view: "mine", entries: marked }]) {
+    assert.equal(draw("owner", elsewhere).acts.kids.length, 3, `${elsewhere.view} ${elsewhere.conversation ?? "main"}: the bubble is not on screen`);
+  }
+
+  const owner = draw("owner");
+  assert.deepEqual(owner.acts.kids.map(kid => kid.text), ["ui.next.reply.show", "ui.next.reply.send", "ui.next.reply.discard"]);
+  owner.acts.kids[0]!.press!();
+  await tick();
+  assert.equal(owner.under.kids.at(-1)!.text, "The answer", "the reply's own words");
+  owner.acts.kids[1]!.press!();
+  await tick(); await tick();
+  draw("owner").acts.kids[2]!.press!();
+  await tick(); await tick();
   assert.deepEqual(JSON.parse(JSON.stringify(calls.filter(call => (call as unknown[])[0] === "POST"))), [
     ["POST", "/api/deliveries/recovery", { id: "owed", token: "tok-1", action: "send" }],
     ["POST", "/api/deliveries/recovery", { id: "owed", token: "tok-1", action: "discard" }],
   ], "each act reads the reply first and names it by the token it was given");
   assert.deepEqual(settled, ["ui.next.reply.sent", "ui.next.reply.discarded"]);
+});
+
+for (const locale of ["en", "zh"] as const) {
+  test(`the reply's own bubble says it did not reach the chat, and is settled there by whoever may (INV-2849, ${locale})`, async () => {
+    // The page's words, filled as the page fills them (a Latin name keeps its spaces inside a Chinese sentence).
+    const { tr } = await import("../i18n/messages.ts");
+    const t = (key: string, vars: Record<string, string | number> = {}) => tr(key, locale, vars);
+    const posts: unknown[] = [];
+    let reloaded = 0;
+    const settleReply = (id: string, action: string) => { posts.push([id, action]); return Promise.resolve({}); };
+    const undeliveredMark = pageFunction("undeliveredMark", { el: fakeEl, t, agoText: () => (locale === "zh" ? "3 分钟前" : "3 min ago"), settleReply, loadThread: () => { reloaded += 1; }, refreshSoon: () => {}, failed: (error: unknown) => { throw error; } }, locale);
+    // The bubble: the page's own `bubble`, given an entry the server marked by the reply's id.
+    const mark = { id: "owed", where: "feishu:oc_room", state: "unknown", at: "2026-12-10T12:00:00.000Z", error: "vendor 502", may: true };
+    const bubble = pageFunction("bubble", {
+      el: fakeEl, t, markdown: null, chat: { agentId: "ada", conversation: "main", expandedMsgs: {} }, next: { agents: {} }, undeliveredMark,
+      messageTime: () => null, messageTools: () => fakeEl("div", "msg-tools"), handedFiles: () => fakeEl("div"), toldFile: () => [], doorMark: () => null, clip: (text: string) => text, openPanel: () => {},
+    }, locale) as (entry: unknown) => Fake & { querySelectorAll?: unknown };
+    const draw = (entry: Record<string, unknown>) => {
+      const original = fakeEl;
+      const withQuery = (tag: string, cls?: string, text?: string) => Object.assign(original(tag, cls, text), { querySelectorAll: () => [], insertBefore: () => {} });
+      const drawer = pageFunction("bubble", {
+        el: withQuery, t, markdown: null, chat: { agentId: "ada", conversation: "main", expandedMsgs: {} }, next: { agents: {} }, undeliveredMark,
+        messageTime: () => null, messageTools: () => fakeEl("div", "msg-tools"), handedFiles: () => fakeEl("div"), toldFile: () => [], doorMark: () => null, clip: (text: string) => text, openPanel: () => {},
+      }, locale) as (entry: unknown) => Fake;
+      return drawer(entry);
+    };
+    void bubble;
+    const said = { kind: "text", role: "assistant", text: "The answer", turnId: "turn-1" };
+
+    const plain = draw(said);
+    assert.equal(plain.dataset.undelivered, undefined, "a reply that went carries no mark");
+    assert.equal(plain.kids.some(kid => kid.cls === "msg-unsent"), false);
+
+    const owed = draw({ ...said, undelivered: mark });
+    assert.equal(owed.dataset.undelivered, "owed", "the bubble is the reply's, by its id");
+    const line = owed.kids.find(kid => kid.cls === "msg-unsent")!;
+    assert.equal(line.dataset.state, "unknown");
+    assert.equal(line.kids[0]!.text, locale === "zh" ? "没有确认送达 feishu:oc_room：对方可能收到了，也可能没有（3 分钟前）" : "Not confirmed delivered to feishu:oc_room: it may or may not have arrived (3 min ago)");
+    assert.deepEqual(line.kids.slice(1).map(kid => kid.text), locale === "zh" ? ["重新发送", "放弃"] : ["Send again", "Discard"]);
+    line.kids[1]!.press!();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual([posts, reloaded], [[["owed", "send"]], 1], "pressed where it is read; the thread is read again and says what came of it");
+
+    const others = draw({ ...said, undelivered: { ...mark, may: false } }).kids.find(kid => kid.cls === "msg-unsent")!;
+    assert.equal(others.kids.length, 1, "anybody else reading the thread sees the mark, and nothing to press");
+
+    const again = draw({ ...said, undelivered: { ...mark, state: "sent" } }).kids.find(kid => kid.cls === "msg-unsent")!;
+    assert.equal(again.dataset.state, "sent");
+    assert.equal(again.kids.length, 1, "once it is sent again there is nothing left to press");
+    assert.equal(again.kids[0]!.text, locale === "zh" ? "先前没有送达 feishu:oc_room；已重新发送（3 分钟前）" : "It had not reached feishu:oc_room; sent again (3 min ago)");
+    const dropped = draw({ ...said, undelivered: { ...mark, state: "discarded" } }).kids.find(kid => kid.cls === "msg-unsent")!;
+    assert.equal(dropped.kids[0]!.text, locale === "zh" ? "没有送达 feishu:oc_room；已放弃，不再发送（3 分钟前）" : "It did not reach feishu:oc_room; given up, not sent (3 min ago)");
+  });
+}
+
+for (const [what, state] of [["a failure", "unknown"], ["a resend", "sent"], ["a discard", "discarded"]] as const) {
+  test(`${what} while the conversation is on screen: the bubble's mark changes at once, by reading the thread through the chat's own sync (INV-2849)`, () => {
+    let reads = 0, topics = 0;
+    const world = (view: string, conversation = "main") => {
+      const chat = { agentId: "ada", conversation, live: null, unread: [], entries: [], expired: {}, pendingSendNow: new Map() };
+      return pageFunction("applyChatEvent", { chat, next: { view }, loadThread: () => { reads += 1; }, topicEvent: () => { topics += 1; }, render: () => {}, noteSent: () => {}, chatTarget: () => "ada/main", expiredKey: () => "" });
+    };
+    const event = { type: "reply_mark", id: "owed", agentId: "ada", conversation: "main", state };
+    world("chat")(event);
+    assert.equal(reads, 1, "the host's own event for it, not whatever happens next");
+    world("chat")({ ...event, agentId: "vic" });
+    world("mine")(event);
+    assert.equal(reads, 1, "another agent's is not this thread's; with another view shown it is read on the way back (enterChat)");
+    world("chat", "another-topic")(event);
+    assert.deepEqual([reads, topics], [1, 1], "another conversation's goes to its topic, as every event does");
+  });
+}
+
+test("a press on the row lands on the message the reply answers, where its bubble is (INV-2849)", () => {
+  const chat: Record<string, unknown> = { agentId: "", conversation: "main" };
+  const opened: string[] = [];
+  const landOn = pageFunction("landOn", { chat, need: {}, questionWaits: () => true, isTask: () => false, openChat: (id: string) => { opened.push(id); }, render: () => {}, showConversation: () => {}, failed: () => {}, refreshSoon: () => {}, t: (key: string) => key });
+  landOn({ kind: "undeliverable", ref: "reply:owed", at: { agentId: "ada", conversation: "main", message: "m-1" } });
+  assert.deepEqual(JSON.parse(JSON.stringify([opened, chat.anchor])), [["ada"], { message: "m-1" }], "the conversation opens anchored on that message, by its id");
 });

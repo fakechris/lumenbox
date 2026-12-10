@@ -26,6 +26,8 @@ interface Decision {
   title: string;
   reason?: string;
   externalEffectUnconfirmed?: boolean;
+  /** On `sent` and `discarded`: the reply had been written down as not confirmed before. What a thread's mark reads to say "sent again". */
+  afterUnconfirmed?: true;
 }
 export interface RecoveryView {
   id: string;
@@ -57,11 +59,22 @@ export interface UnsentReply {
   taskId?: string;
   /** Who asked, as the door named them. */
   identity?: string;
+  /** The message it answers: what its bubble in the thread is found by. */
+  messageId?: string;
   /** When the send was found not confirmed. */
   at: string;
   /** The host's sentence about it, with the channel's own error words when there were any. */
   reason: string;
   fateKnown: boolean;
+}
+
+/** What a reply's bubble now says, by the reply's id and the conversation it is in: what a page showing that conversation re-reads on. */
+export interface ReplyMarkEvent { type: "reply_mark"; id: string; agentId: string; conversation: string; state: ReplyMark["state"] }
+
+/** A reply's state for its bubble: not confirmed sent (`unknown`, `not-sent`), or settled since (`sent` again, `discarded`) at `at` by `settledBy`. */
+export interface ReplyMark extends UnsentReply {
+  state: "unknown" | "not-sent" | "sent" | "discarded";
+  settledBy?: string;
 }
 
 interface Dependencies {
@@ -75,6 +88,8 @@ interface Dependencies {
   revoked?: (id: string) => boolean;
   /** Told once, when a reply is first written down as not confirmed sent: the moment a person is told (INV-2849). */
   onUnsent?: (reply: UnsentReply) => void;
+  /** Told each time what a reply's bubble says changes: not confirmed, then sent again or given up. The page reads its thread again on it. */
+  onMark?: (event: ReplyMarkEvent) => void;
   now?: () => Date;
   workingSnapshot?: () => ReadonlySet<string>;
 }
@@ -181,7 +196,7 @@ export class DeliveryRecovery {
     title: string,
     phase: Phase,
     by: string,
-    extras: Partial<Pick<Decision, "reason" | "externalEffectUnconfirmed" | "proof">> = {},
+    extras: Partial<Pick<Decision, "reason" | "externalEffectUnconfirmed" | "proof" | "afterUnconfirmed">> = {},
   ): void {
     appendLineDurably(
       this.deps.decisionsPath,
@@ -197,6 +212,14 @@ export class DeliveryRecovery {
         ...(extras.reason ? { reason: redactText(extras.reason) } : {}),
       } satisfies Decision),
     );
+    // After the line is on disk: a page that reads its thread on this finds the mark already there.
+    const state = phase === "unknown" ? (extras.externalEffectUnconfirmed === true ? "unknown" : "not-sent") : extras.afterUnconfirmed === true && (phase === "sent" || phase === "discarded") ? phase : undefined;
+    if (state === undefined) return;
+    try {
+      this.deps.onMark?.({ type: "reply_mark", id: delivery.id, agentId: delivery.agentId, conversation: delivery.conversation, state });
+    } catch (error) {
+      console.error(`[delivery] the mark of ${delivery.id} was not announced: ${error instanceof Error ? error.message : String(error)}`);
+    }
   }
   /** Writes a reply down as not confirmed sent, and says so once: the one place a reply becomes a person's to look at. */
   private unconfirmed(delivery: Delivery, title: string, by: string, reason: string): void {
@@ -215,6 +238,7 @@ export class DeliveryRecovery {
     return {
       id: decision.id, agentId: delivery.agentId, conversation: delivery.conversation, chatKey: delivery.chatKey,
       ...(delivery.taskId !== undefined ? { taskId: delivery.taskId } : {}), ...(delivery.identity !== undefined ? { identity: delivery.identity } : {}),
+      ...(delivery.messageId !== undefined ? { messageId: delivery.messageId } : {}),
       at: decision.at, reason: decision.reason ?? "The send was not confirmed.", fateKnown: decision.externalEffectUnconfirmed !== true,
     };
   }
@@ -222,6 +246,29 @@ export class DeliveryRecovery {
   unsent(): UnsentReply[] {
     const owed = new Set(this.deps.deliveries.entries().map(row => row.id));
     return [...this.decisions().values()].flatMap(decision => (owed.has(decision.id) ? [this.unsentOf(decision)] : [])).filter(reply => reply !== undefined);
+  }
+  /** Whom an owed reply answers: what whose-it-is is read from (web/reply-owner.ts). Undefined when there is no such reply. */
+  asked(id: string): Pick<Delivery, "taskId" | "identity" | "agentId" | "conversation"> | undefined {
+    return this.pending(id) ?? this.decisions().get(id)?.delivery;
+  }
+  /**
+   * What a conversation's thread marks on a reply's own bubble (INV-2849): the replies of this agent there whose send was not
+   * confirmed — still owed, or since sent again or discarded, with when and by whom.
+   */
+  marks(agentId: string, conversation: string): ReplyMark[] {
+    const owed = new Set(this.deps.deliveries.entries().map(row => row.id));
+    const out: ReplyMark[] = [];
+    for (const decision of this.decisions().values()) {
+      const { delivery } = decision;
+      if (delivery.agentId !== agentId || delivery.conversation !== conversation) continue;
+      const unsent = owed.has(decision.id) ? this.unsentOf(decision) : undefined;
+      if (unsent !== undefined) out.push({ ...unsent, state: unsent.fateKnown ? "not-sent" : "unknown" });
+      else if (decision.afterUnconfirmed === true && (decision.phase === "sent" || decision.phase === "discarded")) {
+        const was = this.unsentOf({ ...decision, phase: "unknown" })!;
+        out.push({ ...was, state: decision.phase, settledBy: decision.by });
+      }
+    }
+    return out;
   }
   private transport(): Map<string, Receipt[]> {
     const rows = new Map<string, Receipt[]>();
@@ -397,6 +444,7 @@ export class DeliveryRecovery {
       this.record(delivery, view.title, "discarded", by, {
         reason: "The operator chose not to send this old reply.",
         ...(this.busy.has(id) || view.phase === "unknown" ? { externalEffectUnconfirmed: true } : {}),
+        ...(this.decisions().get(id)?.phase === "unknown" ? { afterUnconfirmed: true as const } : {}),
       });
     // The durable decision comes first; old queue callbacks cannot undo it, even after compaction.
     this.cleanDiscarded(delivery);
@@ -408,6 +456,7 @@ export class DeliveryRecovery {
     if (existing?.phase === "sent") return existing;
     const { delivery, view, content } = this.pinned(id, token);
     if (!view.canSend || this.busy.has(id)) throw new Error("This reply cannot be sent in its current state.");
+    const again = this.decisions().get(id)?.phase === "unknown" ? { afterUnconfirmed: true as const } : {};
     const proof: SendingProof = {
       contentHash: this.hash(content),
       receiptId: outboundId(delivery.chatKey, describePurpose({ kind: "answer", deliveryId: id }), content),
@@ -424,7 +473,7 @@ export class DeliveryRecovery {
           externalEffectUnconfirmed: true,
         });
       } else {
-        this.record(delivery, view.title, "sent", by);
+        this.record(delivery, view.title, "sent", by, again);
         this.deps.deliveries.close(id);
       }
     } catch (error) {
