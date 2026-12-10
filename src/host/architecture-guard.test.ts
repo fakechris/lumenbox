@@ -754,22 +754,31 @@ test("the image work directory (/home/box/work) is defined in box-paths.ts and n
 test("listeners are told through a Notifier, not a loop written beside the save (INV-2848)", () => {
   // A hand-written loop over a listener array lets one listener's throw hide the change from the listeners after it
   // and fail the writer, and hands an older value after a newer one when a listener writes from inside its call.
-  // notifier.ts is that loop written once. The loops below predate it, each with its own try/catch or its reason;
-  // a file's number is how many it still has, so the list can only get shorter.
+  // notifier.ts is that loop written once, and every loop that predated it has moved there. A file listed here would
+  // be one that still has such a loop, with how many and why; there is none, and the list is not for adding to.
   const bare = /for\s*\(\s*const\s+listener\s+of\s+this\./g;
   assert.equal("for (const listener of this.listeners) listener(next);".match(bare)?.length, 1, "the pattern catches a bare loop");
   assert.equal("for(const listener of this.workListeners){try{listener(task);}catch{}}".match(bare)?.length, 1, "and one that has its own try");
   assert.equal("this.changed.notify(next);".match(bare), null);
-  const held = new Map([
-    ["agents/bus.ts", 1], // steering wake-ups keyed by conversation: a set per key, not one list; moves with the remaining loops
-    ["host/fork-events.ts", 1], // isolates and warns, but tells after an append that may have failed
-    ["host/provider-rest.ts", 1], // isolates each listener, silently; nothing is logged
-    ["host/resume.ts", 1], // isolates each listener, silently; its listeners take two arguments
-    ["host/vault.ts", 1], // isolates each listener, silently, after the rename; has no unsubscribe
-  ]);
+  const held = new Map<string, number>();
+  const scanned = ["host/", "agents/", "channels/", "web/client-api/"];
   const found = new Map(sources()
-    .filter(file => file.path.startsWith("host/") || file.path.startsWith("agents/"))
+    .filter(file => scanned.some(dir => file.path.startsWith(dir)))
     .map(file => [file.path, withoutComments(file.text).match(bare)?.length ?? 0] as const)
     .filter(([, count]) => count > 0));
-  assert.deepEqual([...found].sort(), [...held].sort(), "tell listeners with a Notifier (src/host/notifier.ts); when a held loop is migrated, take its file off this list");
+  assert.deepEqual([...found].sort(), [...held].sort(), "tell listeners with a Notifier (src/host/notifier.ts)");
+});
+
+test("a file kept as one whole snapshot is replaced through writeSnapshot, never written over in place (INV-2848)", () => {
+  // Written over in place, a save cut short leaves the file empty or half, and the next start reads defaults where
+  // there were settings. The rule is by file, not by name: each store below keeps exactly one snapshot and has no other
+  // reason to write a file, so a writeFileSync in it is a snapshot written the old way. A store that starts keeping a
+  // whole-file snapshot is added here when it is made.
+  const stores = ["config.ts", "host/conversation-state.ts", "host/custom-connectors.ts", "host/poppy/session.ts", "host/poppy/token-store.ts", "host/task-wakes.ts"];
+  const direct = /\bwriteFileSync\b/;
+  assert.ok(direct.test('writeFileSync(path, JSON.stringify(raw), { mode: 0o600 });'), "the pattern catches a direct write");
+  const files = new Map(sources().map(file => [file.path, file.text] as const));
+  for (const store of stores) assert.ok(files.get(store)?.includes("writeSnapshot("), `${store} is listed as a snapshot store and no longer calls writeSnapshot`);
+  const offenders = stores.filter(store => direct.test(withoutComments(files.get(store) ?? "")));
+  assert.deepEqual(offenders, [], "replace the file with writeSnapshot (src/snapshot-file.ts)");
 });

@@ -27,7 +27,7 @@ import type { BusEvent, PausedChain } from "./bus-event.ts";
 export type { BusEvent, PausedChain } from "./bus-event.ts";
 import { AgentNotFoundError, clampMessage, MAIN_CONVERSATION, type AgentRecord, type AgentRegistry } from "./registry.ts";
 import { SYSTEM_SENDER } from "./senders.ts";
-import { isolated } from "../host/notifier.ts";
+import { isolated, Notifier } from "../host/notifier.ts";
 import { withdrawReceipt } from "./job-receipt.ts";
 export const AGENT_MESSAGE_MAX_LENGTH = 8000;
 /** How long an identical agent-to-agent message counts as a repeat. */
@@ -116,7 +116,7 @@ export class AgentBus {
    * the queue it would read at its next round boundary. This is how it is woken instead
    * of waiting the join out (R8's second boundary condition).
    */
-  private readonly steeringListeners = new Map<string, Set<() => void>>();
+  private readonly steeringListeners = new Map<string, Notifier<void>>();
 
   constructor(
     private readonly registry: AgentRegistry,
@@ -386,7 +386,7 @@ export class AgentBus {
     if (isSteering(message)) {
       const key = workerKey(agentId, message.conversation ?? MAIN_CONVERSATION);
       if (message.principalId === this.active.get(key)?.principalId) {
-        for (const listener of this.steeringListeners.get(key) ?? []) listener();
+        this.steeringListeners.get(key)?.notify();
       }
     }
 
@@ -588,8 +588,8 @@ export class AgentBus {
    */
   onSteering(agentId: string, conversation: string, listener: () => void): () => void {
     const key = workerKey(agentId, conversation);
-    const listeners = this.steeringListeners.get(key) ?? new Set<() => void>();
-    listeners.add(listener);
+    const listeners = this.steeringListeners.get(key) ?? new Notifier<void>(error => console.error(`[bus] a steering listener failed: ${String(error)}`));
+    const off = listeners.on(listener);
     this.steeringListeners.set(key, listeners);
     const queued = (this.pending.get(agentId) ?? []).some(
       message =>
@@ -598,7 +598,7 @@ export class AgentBus {
     );
     if (queued) listener();
     return () => {
-      listeners.delete(listener);
+      off();
       if (listeners.size === 0) this.steeringListeners.delete(key);
     };
   }

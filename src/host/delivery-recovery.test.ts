@@ -153,8 +153,12 @@ test("route access and stale previews protect disposition, an Admin's discard is
     assert.equal(f.recovery.preview("owed")!.phase, row.phase, "the reply is where it was");
     assert.equal((await deliveryRecoveryRoute("POST /api/deliveries/recovery", url, { ...deps, mayRead: () => true }))!.status, 200);
     assert.deepEqual(acts.map(act => [act.act, act.subject, act.items?.[0]?.title]), [["delivery.discard", row.agentId, row.title]]);
+    // A line that does not parse is one whose append was cut short: it is skipped and logged, and recovery goes on (INV-2848).
+    // A line that parses and is not a decision is a damaged record, and still holds recovery.
     writeFileSync(f.decisionsPath, "{broken cancellation record\n");
-    assert.throws(() => f.recovery.preview("owed"));
+    assert.doesNotThrow(() => f.recovery.preview("owed"));
+    writeFileSync(f.decisionsPath, `${JSON.stringify({ schema: "delivery-disposition/v1", id: "owed", phase: "invented" })}\n`);
+    assert.throws(() => f.recovery.preview("owed"), /Invalid delivery disposition/);
   } finally { f.cleanup(); }
 });
 

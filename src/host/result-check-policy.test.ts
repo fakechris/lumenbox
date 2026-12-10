@@ -109,7 +109,13 @@ test("check-policy API requires operator access and a current goal version; corr
     assert.equal((await resultCheckRoute(route, url, { ...deps, refused: () => false, readJson: async () => ({ ...await deps.readJson(), expectedGoal: "stale" }) }))!.status, 409);
     assert.equal((await resultCheckRoute(route, url, { ...deps, refused: () => false }))!.status, 200);
     assert.equal((await resultCheckRoute(route, url, { ...deps, refused: () => false, readJson: async () => ({ ...await deps.readJson(), action: "stop", planId: "missing" }) }))!.status, 409, "unknown activity cannot be reported as stopped");
+    // A torn line is an append that was cut short: skipped and warned about, so it cannot stop the host starting (INV-2848).
+    // A line that parses and is not a valid account is damaged budget state, and still refuses.
+    const warned: string[] = [];
     writeFileSync(f.path, "{torn budget authority");
-    assert.throws(() => new ResultChecks(f.path), /JSON/);
+    assert.doesNotThrow(() => new ResultChecks(f.path, undefined, undefined, message => warned.push(message)));
+    assert.equal(warned.length, 1);
+    writeFileSync(f.path, `${JSON.stringify({ schema: "result-check/v1", account: { key: "k", plans: [], policy: MODEL_CHECK, rounds: -1, dispatches: 0, calls: 0, reservedCost: 0 } })}\n`);
+    assert.throws(() => new ResultChecks(f.path), /Invalid cumulative check budget/);
   } finally { f.cleanup(); }
 });

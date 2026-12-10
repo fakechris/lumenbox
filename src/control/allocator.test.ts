@@ -38,7 +38,7 @@ class NamedAllocator extends StoreBackedAllocator {
     this.containers.delete(handle.externalId);
     this.log.push("destroy ends");
   }
-  protected async locate(handle: BoxHandle) { return this.containers.has(handle.externalId) ? { boxdUrl: handle.boxdUrl, uiUrl: handle.uiUrl } : undefined; }
+  protected async locate(handle: BoxHandle) { return this.containers.has(handle.externalId) ? { boxdUrl: handle.boxdUrl, uiUrl: handle.uiUrl, running: true } : undefined; }
 }
 
 function fixture() {

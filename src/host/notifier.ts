@@ -45,6 +45,11 @@ export class Notifier<T> {
     };
   }
 
+  /** How many listeners are subscribed. */
+  get size(): number {
+    return this.subscribed.length;
+  }
+
   /** Tells every listener `value`: now, or after the round under way when called from inside a listener. Never throws. */
   notify(value: T): void {
     this.queue.push(value);

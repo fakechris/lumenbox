@@ -12,8 +12,10 @@ test("listeners hear each value in the order they subscribed, and an unsubscribe
   const offFirst = notifier.on(value => heard.push(`first ${value}`));
   notifier.on(value => heard.push(`second ${value}`));
   notifier.notify(1);
+  assert.equal(notifier.size, 2);
   offFirst();
   offFirst();
+  assert.equal(notifier.size, 1);
   notifier.notify(2);
   assert.deepEqual(heard, ["first 1", "second 1", "second 2"]);
 });
