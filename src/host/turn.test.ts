@@ -4616,3 +4616,37 @@ test("the turn loop runs under the turn id and execution id its opener named: on
     cleanup();
   }
 });
+
+test("a Stop in the middle of a tool batch: every call gets one result, the ones that ran keep theirs, and the turn then ends as aborted (INV-2850)", async () => {
+  const { registry, cleanup } = fixture();
+  try {
+    const ada = registry.create({ name: "Ada" });
+    const bus = new TestBus(registry, async () => {});
+    const { box, calls } = stubBox();
+    const controller = new AbortController();
+    // The model asks for three commands at once; the person stops the turn while the first is running.
+    const exec = box.exec.bind(box);
+    (box as { exec: typeof box.exec }).exec = async (...args: Parameters<typeof box.exec>) => { const ran = await exec(...args); controller.abort(); return ran; };
+    const { client } = stubClient([message([
+      toolUseBlock("bash", { command: "echo one" }, "call-1"), toolUseBlock("bash", { command: "echo two" }, "call-2"), toolUseBlock("bash", { command: "echo three" }, "call-3"),
+    ], "tool_use")], { params: [] });
+    const events: string[] = [];
+    await assert.rejects(
+      runTurn(ada, [{ id: "m-stop", fromId: "user", fromName: "user", text: "run them", priority: false, receivedAt: "" }], controller.signal,
+        { client, registry, bus, box, resolution: undefined, displayIndex: 1, onEvent: event => events.push(event.type) }),
+      (error: unknown) => error instanceof TurnAborted);
+    assert.deepEqual(calls.filter(call => call.kind === "exec").map(call => call.detail), ["echo one"], "nothing after the stop was started");
+    const results = (registry.readTranscript(ada.id) as TranscriptEntry[]).filter(entry => "kind" in entry && entry.kind === "results");
+    assert.equal(results.length, 1, "the batch's results are on the record, not lost with the stop");
+    const blocks = (results[0] as { blocks: { tool_use_id: string; content: unknown; is_error?: boolean }[] }).blocks;
+    assert.deepEqual(blocks.map(block => block.tool_use_id), ["call-1", "call-2", "call-3"], "exactly one result for each call");
+    assert.match(JSON.stringify(blocks[0]!.content), /hello from the box/, "the call that ran keeps its real result");
+    for (const block of blocks.slice(1)) {
+      assert.match(JSON.stringify(block.content), /Not run: the turn was stopped before this call started/, "the same words for every call the stop reached");
+      assert.equal(block.is_error, true);
+    }
+    assert.deepEqual(events.filter(type => type === "aborted"), ["aborted"], "and the turn says it was aborted, once");
+  } finally {
+    cleanup();
+  }
+});

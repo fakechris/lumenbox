@@ -422,7 +422,7 @@ export class AgentBus {
     // conversation — a priority note in the team room does not abort a Telegram task.
     const key = workerKey(agentId, message.conversation ?? MAIN_CONVERSATION);
     const running = this.active.get(key);
-    if (running && !running.userDriven) requestInterrupt(running, agentId, { by: "priority_message", reason: "priority_message" }, this.onEvent);
+    if (running && !running.userDriven) requestInterrupt(running, { by: "priority_message", reason: "priority_message" });
     return admission;
   }
 
@@ -732,7 +732,7 @@ export class AgentBus {
       if (agentOfKey(key) !== agentId || running.userDriven || !select(conversation)) continue;
       this.cutOff.set(key, until);
       void until.then(() => { if (this.cutOff.get(key) === until) this.cutOff.delete(key); });
-      requestInterrupt(running, agentId, { by: "urgent_event", reason: "urgent_event" }, this.onEvent);
+      requestInterrupt(running, { by: "urgent_event", reason: "urgent_event" });
       stopped.push(conversation);
     }
     return stopped;
@@ -758,7 +758,7 @@ export class AgentBus {
     for (const [key, running] of this.active) {
       const agentId = agentOfKey(key);
       if (!agentIds.includes(agentId)) continue;
-      requestInterrupt(running, agentId, { by, reason }, this.onEvent);
+      requestInterrupt(running, { by, reason });
       stopped.add(agentId);
     }
     return [...stopped];
@@ -786,7 +786,7 @@ export class AgentBus {
     return [...this.active.entries()].filter(([, run]) => run.workId === workId).map(([key]) => ({ agentId: agentOfKey(key), conversation: key.slice(key.indexOf("\0") + 1) }));
   }
   interruptWork(workId: string): void {
-    for (const [key, run] of this.active) if (run.workId === workId) requestInterrupt(run, agentOfKey(key), { by: "work_cancelled", reason: "work_cancelled" });
+    for (const run of this.active.values()) if (run.workId === workId) requestInterrupt(run, { by: "work_cancelled", reason: "work_cancelled" });
     for (const agentId of this.pending.keys()) this.dropStaleWork(agentId);
   }
 
@@ -805,7 +805,7 @@ export class AgentBus {
       if (kept.length === 0) this.pending.delete(agentId); else this.pending.set(agentId, kept);
     }
     const running = this.active.get(workerKey(agentId, conversation));
-    if (running !== undefined) { requestInterrupt(running, agentId, { by: "host", reason: "conversation_cancelled" }); return true; }
+    if (running !== undefined) { requestInterrupt(running, { by: "host", reason: "conversation_cancelled" }); return true; }
     return dropped;
   }
 
@@ -852,7 +852,7 @@ export class AgentBus {
       controller: new TurnInterrupt(), userDriven: person, ...(!side && (ownWork || person || continued) ? { forPerson: true } : {}),
     };
     if (first.work) this.workAttention?.execution(first.work, agentId, executionConversation);
-    if (started.forPerson) requestInterrupt(this.active.get(workerKey(agentId, SIDE_LANE)), agentId, { by: "user_work", reason: "user_work" }, this.onEvent);
+    if (started.forPerson) requestInterrupt(this.active.get(workerKey(agentId, SIDE_LANE)), { by: "user_work", reason: "user_work" });
     if (!this.deferredStart) custody.consume();
     this.heard?.note(agentId, executionConversation, inbound, id => this.registry.has(id));
     this.exits.started(started); turn.started = started;
