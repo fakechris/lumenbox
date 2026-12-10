@@ -166,7 +166,9 @@ test("a person's Stop, pressed twice, is one request and one ending; three prior
     await new Promise(resolve => setImmediate(resolve));
     w.bus.interruptAgents([w.mia.id], "stopped", "person"); w.bus.interruptAgents([w.mia.id], "stopped", "person");
     await stopped;
-    assert.deepEqual(typesOf(w.events), ["turn_started", "turn_interrupted", "turn_ended", "turn_finished"]);
+    // That it was interrupted is told with its ending, made from it: after `turn_ended`, before `turn_finished`, with the word the interrupter gave.
+    assert.deepEqual(typesOf(w.events), ["turn_started", "turn_ended", "turn_interrupted", "turn_finished"]);
+    assert.deepEqual(w.events.find(event => event.type === "turn_interrupted"), { type: "turn_interrupted", agentId: w.mia.id, conversation: "main", turnId: w.ended()[0]!.turnId, reason: "stopped" });
     assert.deepEqual(w.ended()[0]!.outcome, { how: "interrupted", by: "person", reason: "stopped" });
     assert.deepEqual(fatesOf(w.ended()[0]!), ["consumed"]);
 
@@ -178,7 +180,7 @@ test("a person's Stop, pressed twice, is one request and one ending; three prior
     for (const text of ["now one", "now two", "now three"]) w.bus.send({ fromId: w.bob.id, toId: w.mia.id, text, priority: true });
     await w.bus.idle();
     const asked = w.events.filter(event => event.type === "turn_interrupted");
-    assert.deepEqual(asked.map(event => event.type === "turn_interrupted" && event.reason), ["priority_message"], "told once, when first asked");
+    assert.deepEqual(asked.map(event => event.type === "turn_interrupted" && event.reason), ["priority_message"], "told once, with the ending");
     assert.deepEqual(w.ended()[0]!.outcome, { how: "interrupted", by: "priority_message", reason: "priority_message" });
     assert.equal(w.ended().length, 2, "the cut turn, then the one that reads what cut it");
     assert.deepEqual(w.ended()[1]!.outcome, { how: "completed", as: "done" });

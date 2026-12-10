@@ -25,7 +25,7 @@ import { reserveFailedModelSpend } from "./failed-model-spend.ts";
 import { ModelRetries } from "./model-retries.ts";
 import { watchModelStream, waitForRetry } from "./model-stream.ts";
 import { SEND_NOW, stepInterrupt } from "../agents/step-interrupt.ts";
-import { runToolBatch } from "./tool-batch.ts";
+import { notRun, runToolBatch, type BatchCut } from "./tool-batch.ts";
 import { hostBoxWrite } from "./host-box.ts"; import { workDir } from "./box-paths.ts";
 import { randomUUID } from "node:crypto";
 import { buildInfo } from "./build-info.ts";
@@ -2281,6 +2281,7 @@ ${outcome.text}`;
     finish(stoppedBy === undefined ? "done" : "incomplete", stoppedBy);
   } catch (error) {
     const at = new Date().toISOString();
+    if (error instanceof TurnAborted) emit({ type: "aborted", agentId: agent.id }); // every abort exit (INV-2850)
     const person = error instanceof TurnAborted && personStopped;
     const category = error instanceof TurnAborted ? undefined : noteFailureClass(error);
     if (person) stoppedBy = "person";
@@ -2364,10 +2365,7 @@ ${outcome.text}`;
   let closingReply = false;
   for (let round = 0; round < MAX_ROUNDS; round++) {
     if (step.pending === "yield") { finish("incomplete", SEND_NOW); return; }
-    if (signal.aborted) {
-      emit({ type: "aborted", agentId: agent.id });
-      throw new TurnAborted();
-    }
+    if (signal.aborted) throw new TurnAborted();
     const sendingNow = step.pending === "steer";
     if (sendingNow) { finishing = false; step.clear(); }
     // The turn's own budget (INV-1354): at the ceiling the work goes back to the person as an
@@ -2619,10 +2617,7 @@ ${outcome.text}`;
       // The outer abort is the only one that means "a person stopped this"; our own deadline abort
       // must not be mistaken for it.
       if (step.pending) { round -= 1; continue; }
-      if (signal.aborted) {
-        emit({ type: "aborted", agentId: agent.id });
-        throw new TurnAborted();
-      }
+      if (signal.aborted) throw new TurnAborted();
       if (spendHit !== undefined) { round -= 1; continue; } // hand back before another paid attempt
       // The request did not fit. This is recoverable and must be recovered from: the alternative is
       // a turn that dies mid-task, which is the worst moment to find out. Shed what can be shed and
@@ -2686,10 +2681,7 @@ ${outcome.text}`;
         });
         await waitForRetry(retry.delayMs, modelSignal);
         if (step.pending) { round -= 1; continue; }
-        if (signal.aborted) {
-          emit({ type: "aborted", agentId: agent.id });
-          throw new TurnAborted();
-        }
+        if (signal.aborted) throw new TurnAborted();
         round -= 1;
         continue;
       }
@@ -3352,8 +3344,8 @@ ${outcome.text}`;
         if (hook.blocked) hookBlock = hook.reason ?? "blocked by a PreToolUse hook";
       }
 
-      if (step.pending) return skippedTool(toolUse);
-      if (signal.aborted || work && !bus.workAttention!.valid(work, agent.id)) throw new TurnAborted();
+      const why = cut();
+      if (why) return skippedTool(toolUse, why);
       let outcome: ToolOutcome;
       if (blockedCapability) outcome = { text: "Not executed: this user work is waiting for its required tool. No unrelated work may replace it.", isError: true };
       else if (audit && (!auditValid() || !auditToolAllowed(audit, toolUse.name, toolInput))) {
@@ -3569,10 +3561,13 @@ ${outcome.text}`;
       };
     };
 
-    function skippedTool(use: Anthropic.ToolUseBlock) {
-      return { block: toolResultBlock(use.id, { text: "Not run: a person chose Send now.", isError: true }) };
+    function skippedTool(use: Anthropic.ToolUseBlock, why: BatchCut) {
+      return { block: toolResultBlock(use.id, { text: notRun(why), isError: true }) };
     }
-    const done = await runToolBatch(toolUses, PARALLEL_SAFE_TOOLS, PARALLEL_TOOL_LIMIT, runOne, (use): Awaited<ReturnType<typeof runOne>> => skippedTool(use), () => !!step.pending);
+    function cut(): BatchCut | undefined {
+      return step.pending ? "send_now" : signal.aborted || work && !bus.workAttention!.valid(work, agent.id) ? "stopped" : undefined;
+    }
+    const done = await runToolBatch(toolUses, PARALLEL_SAFE_TOOLS, PARALLEL_TOOL_LIMIT, runOne, skippedTool, cut);
     // Which call was which, so a kept result says what produced it. The block carries the
     // id and not the name; the name is only here, in the calls that were made.
     const toolNames = new Map(toolUses.map(use => [use.id, use.name] as const));
@@ -3615,6 +3610,7 @@ ${outcome.text}`;
     }
     // Fork findings and job receipts now have a durable reader.
     await commitToolResults(done, deps.pendingWork);
+    if (cut() === "stopped") throw new TurnAborted();
 
     if (blockedCapability) {
       const text = chinese ? `当前请求暂时无法继续：需要的 ${blockedCapability} 工具不可用。请恢复这台电脑的连接或工具权限后重试。当前工作已保留，未执行本轮剩余操作。` : `This request is waiting: the required ${blockedCapability} tool is unavailable. Restore the computer connection or tool permission and retry. The current work is retained; remaining calls were not executed.`;

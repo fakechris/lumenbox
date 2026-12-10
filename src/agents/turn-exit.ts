@@ -5,8 +5,9 @@
  * `finally`, `turn_failed` from the wake loop and only for turns that loop had opened, and how it
  * ended from nowhere at all. Here a started turn ends once, through `ended`, with its outcome and
  * what became of each message it took. The older events are made from that one, here and nowhere
- * else, with the fields and in the order their readers already depend on: `turn_finished` always,
- * then `turn_failed` when nobody awaiting the turn will hear of the failure any other way.
+ * else, with the fields their readers already depend on: `turn_interrupted` when the ending was an
+ * interruption, `turn_finished` always, then `turn_failed` when nobody awaiting the turn will hear of
+ * the failure any other way.
  *
  * A second end for one turn, or an end for a turn that never started, is a fault in the bus and
  * is thrown, not sent.
@@ -24,13 +25,26 @@ export type TurnEnded = Extract<BusEvent, { type: "turn_ended" }>;
 /** The events older readers know, made from the terminal one. `waiting` is given when nobody awaits this turn: its failure is then told as `turn_failed`. */
 export function legacyEvents(ended: TurnEnded, waiting?: number): BusEvent[] {
   const { agentId, conversation, turnId, outcome } = ended;
-  const events: BusEvent[] = [{ type: "turn_finished", agentId, conversation, turnId, ...(outcome.how === "failed" ? { outcome: "failed" as const } : {}) }];
+  const events: BusEvent[] = [];
+  const reason = interruptedFor(outcome);
+  if (reason !== undefined) events.push({ type: "turn_interrupted", agentId, conversation, turnId, reason });
+  events.push({ type: "turn_finished", agentId, conversation, turnId, ...(outcome.how === "failed" ? { outcome: "failed" as const } : {}) });
   if (outcome.how === "failed" && waiting !== undefined) events.push({ type: "turn_failed", agentId, conversation, turnId, error: outcome.error, waiting });
   return events;
 }
 
 /** How many messages' endings are remembered: recent ones, for whoever sent a message and asks how its turn went. */
 const KEEP_ENDINGS = 500;
+
+/**
+ * The word `turn_interrupted` carries for an ending that was an interruption: the one the interrupter gave, as it
+ * always was. A Send now is not one: it was and is told as `step_interrupted`, when it is pressed.
+ */
+function interruptedFor(outcome: TurnOutcome): string | undefined {
+  if (outcome.how === "preempted") return outcome.for;
+  if (outcome.how !== "interrupted" || outcome.by === "send_now") return undefined;
+  return outcome.reason ?? (outcome.by === "person" ? "stopped" : outcome.by);
+}
 
 export class TurnExits {
   private readonly open = new Set<string>();
