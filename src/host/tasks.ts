@@ -25,20 +25,21 @@ import { dirname, join } from "node:path";
 import { agentboxHome, envNumber } from "../config.ts";
 import { deliveredFollowUp, type FollowUp, type HandBackResult, handBack as handBackFollowUp } from "./follow-up.ts";
 import { conversationOfTask, type Pursuit, taskStatusFor } from "./goal-mode.ts";
-import { AGING_ACTOR, GOAL_GATE_ACTOR, HARNESS_ACTORS, isChannelFailureBlock, mayDeliverOn, resolveOrigin, type TaskChangeOrigin } from "./task-actors.ts";
-import { appendLine, appendLineDurably, type LedgerKind } from "./jsonl.ts"; import { type NewTaskChange, withChange } from "./task-history.ts";
+import { AGING_ACTOR, GOAL_GATE_ACTOR, isChannelFailureBlock, mayDeliverOn, type TaskChangeOrigin } from "./task-actors.ts";
+import { HISTORY_LIMIT, type Refusal, type TaskMove, type TaskUpdate, transition } from "./task-transition.ts";
+import { appendLine, appendLineDurably, type LedgerKind } from "./jsonl.ts"; import { withChange } from "./task-history.ts";
 import { applyFlag, type FlagOutcome, type TaskFlag } from "./task-flag.ts"; import { applyDeliverable, type TaskDeliverable } from "./task-deliverables.ts"; import { applyReply } from "./task-reply.ts";
-import { applyRevalidation, applyWithdrawal, grantMandate, type Mandate, type MandateWorld, type RevalidationResult } from "./mandate.ts";
+import { applyRevalidation, grantMandate, type Mandate, type MandateWorld, type RevalidationResult } from "./mandate.ts";
 import { Receipts } from "./receipts.ts"; import { TaskListeners } from "./task-listeners.ts";
 import { deliverTask, type DeliveryAction, type DeliveryOptions, type DeliveryRecord, type DeliveryResult } from "./task-delivery.ts";
 import { clampDescription, dueOf, type TaskContract } from "./task-fields.ts";
-import { describeAge, fingerprint } from "./task-close-words.ts";
 import { refuseUnknownAgents, type TaskAgents } from "./task-agents.ts"; import { notReady, openBlockers, refuseBlockers } from "./task-deps.ts"; import { inferLevel, type Level } from "./autonomy-level.ts"; import type { Discovery } from "./discovery.ts";
 
 import { alignTaskProgress, type TaskProgressState, TaskProgressReceiver } from "./task-progress.ts";
 import { checkpointTasks, retireClosed } from "./task-progress-storage.ts";
 import { COMPACT_BYTES, expireTemporaryCards, temporaryFields } from "./task-temporary.ts";
-import { ageingArchivable, ageingClockAt, GOAL_QUIET_FACTOR, idleAfterSnooze, snoozesNudge, TASK_IDLE_MS, TASK_NUDGE_GAP_MS, TASK_NUDGES_BEFORE_ARCHIVE } from "./task-ageing.ts";
+import { ageingArchivable, ageingClockAt, GOAL_QUIET_FACTOR, idleAfterSnooze, TASK_IDLE_MS, TASK_NUDGE_GAP_MS, TASK_NUDGES_BEFORE_ARCHIVE } from "./task-ageing.ts";
+export { CLOSE_PROPOSAL_MIN_AGE_MS, CLOSE_PROPOSAL_MS, type TaskUpdate } from "./task-transition.ts";
 export { GOAL_QUIET_FACTOR, TASK_IDLE_MS, TASK_NUDGE_GAP_MS, TASK_NUDGES_BEFORE_ARCHIVE } from "./task-ageing.ts";
 export { AGING_ACTOR, type TaskChangeOrigin } from "./task-actors.ts";
 export { clampContract, clampDescription, DESCRIPTION_LIMIT, dueOf, type TaskContract } from "./task-fields.ts";
@@ -71,6 +72,8 @@ export function isLive(status: TaskStatus): boolean {
 
 export interface TaskChange {
   delivery?: DeliveryRecord;
+  /** Which line this is, among this task's (INV-2851): given by `withChange`; absent on lines written before it. */
+  id?: string;
   at: string;
   /** Who moved it: an agent id, a principal id, or "web". */
   by: string;
@@ -185,8 +188,6 @@ export interface TaskRecovery {
   status: "prepared" | "running" | "completed" | "failed";
 }
 
-/** How long a requester has to object to an assignee's close proposal. */
-export const CLOSE_PROPOSAL_MS = envNumber("AGENTBOX_TASKS_CLOSE_PROPOSAL_HOURS", 48) * 3_600_000;
 /** What a nudge offers; the answers are ordinary board moves or a reply in the thread. */
 export const NUDGE_OPTIONS = ["close", "downgrade", "continue"] as const;
 
@@ -196,11 +197,6 @@ export type AgingEvent =
   | { kind: "closed"; task: Task; text: string };
 
 
-/** How long a task must have existed before its assignee may put a close clock on it. */
-export const CLOSE_PROPOSAL_MIN_AGE_MS = 24 * 3_600_000;
-
-/** Kept on each task so a snapshot stays one line, not a graph; a note holds a delivery and a request to the person in full (INV-1923). */
-const HISTORY_LIMIT = 30, NOTE_LIMIT = 1500;
 const COMPACT_AT = envNumber("AGENTBOX_TASKS_COMPACT_AT", 5_000);
 /** Done and dropped tasks older than this are let go on compaction. */
 const RETAIN_CLOSED_MS = envNumber("AGENTBOX_TASKS_RETAIN_DAYS", 30) * 24 * 3_600_000;
@@ -208,7 +204,7 @@ const RETAIN_CLOSED_MS = envNumber("AGENTBOX_TASKS_RETAIN_DAYS", 30) * 24 * 3_60
 type TaskLine = { kind: "task"; task: Task } | { kind: "counter"; value: number };
 
 export class TaskStore {
-  readonly progress = new TaskProgressReceiver({ get: id => this.get(id), save: task => { this.saveTask(task, true); this.told.changed.notify(task); } });
+  readonly progress = new TaskProgressReceiver({ get: id => this.get(id), save: task => { this.saveTask(task, true); this.told.tell(task); } });
   private checkpointBytes = 0;
   private sizeMark = 0;
   private readonly tasks = new Map<string, Task>();
@@ -232,11 +228,26 @@ export class TaskStore {
     const next: Task = { ...task, ...(!this.agents?.has(by) ? {origin:{kind:"user" as const}} : {}), updatedAt: at, history };
     delete next.proposedBy;
     this.saveTask(next);
-    this.told.changed.notify(next);
+    this.told.tell(next);
     return true;
   }
 
-  readonly workRoots = new TaskWorkRoots(() => this.list(), input => this.create(input), task => { this.saveTask(task, false, true); this.told.work.notify(task); }, id => this.get(id));
+  // A status the card took by following its work root is a change like any other: told to the same listeners, once the root's own write is over (INV-2851).
+  readonly workRoots = new TaskWorkRoots(() => this.list(), input => this.create(input), task => this.saveRoot(task), id => this.get(id));
+  private saveRoot(task: Task): void {
+    const was = this.tasks.get(task.id)?.status;
+    this.saveTask(task, false, true); this.told.work.notify(task);
+    if (was !== undefined && was !== task.status) this.told.later(task.id, () => this.get(task.id));
+  }
+  /** Every change of a status, or of what rides with it, is decided by `transition`, saved, then told (INV-2851). Undefined for an unknown task. */
+  private move(id: string, move: TaskMove, by: string, now: Date): { task: Task; rule?: string } | Refusal | undefined {
+    const task = this.tasks.get(id);
+    if (task === undefined) return undefined;
+    const next = transition(task, move, by, now, { tasks: this.tasks, agents: this.agents });
+    if ("refused" in next) return next;
+    this.saveTask(next.task); this.told.tell(this.get(id)!);
+    return next;
+  }
   onWorkChange(listener: (task: Task) => void): void { this.told.work.on(listener); }
   onChange(listener: (task: Task) => void): () => void { return this.told.changed.on(listener); }
   onCreate(listener: (task: Task) => void): void { this.told.created.on(listener); }
@@ -329,7 +340,7 @@ export class TaskStore {
       ...(temporaryFields({ temporary: input.temporary, requester: input.requester }) ?? {}),
       level: input.level ?? inferred.level, levelBy: input.level !== undefined ? input.requester : "rule", createdAt: at,
       updatedAt: at,
-      history: [{ at, by: input.requester, origin: "system", status: input.pursuit !== undefined ? taskStatusFor(input.pursuit) : "open", note: `${input.proposedBy !== undefined ? "proposed, awaiting a person's commit" : input.pursuit !== undefined ? "goal set by the person" : "created"} · L${input.level ?? inferred.level}${input.level !== undefined ? " set by the requester" : ` by rule: ${inferred.reasons.join("; ")}`}` }],
+      history: withChange([], { at, by: input.requester, origin: "system", status: input.pursuit !== undefined ? taskStatusFor(input.pursuit) : "open", note: `${input.proposedBy !== undefined ? "proposed, awaiting a person's commit" : input.pursuit !== undefined ? "goal set by the person" : "created"} · L${input.level ?? inferred.level}${input.level !== undefined ? " set by the requester" : ` by rule: ${inferred.reasons.join("; ")}`}` }),
     };
     this.saveTask(task,false,input.durable); this.told.created.notify(task);
     return this.get(task.id);
@@ -346,10 +357,7 @@ export class TaskStore {
 
   /** A person's stop withdraws the mandate for good (INV-1457): dropped by the host on their behalf, never woken again. */
   withdraw(id: string, by: string, reason: string, now: Date = new Date()): Task | undefined {
-    const withdrawn = applyWithdrawal(this.tasks.get(id), by, reason, now);
-    if (withdrawn === undefined) return this.get(id);
-    this.saveTask(withdrawn);
-    if (isLive(withdrawn.status)) this.update(id, { status: "dropped", note: `stopped by ${by}: ${reason}` }, "host", undefined, now);
+    this.move(id, { door: "withdraw", reason }, by, now);
     return this.get(id);
   }
 
@@ -390,33 +398,15 @@ export class TaskStore {
       history,
     };
     this.saveTask(next);
-    this.told.changed.notify(next);
+    this.told.tell(next);
     return recovery;
   }
 
   setRecoveryStatus(id: string, operationId: string, status: TaskRecovery["status"], by: string, now = new Date()): TaskRecovery | undefined {
-    const task = this.tasks.get(id);
-    const current = task?.recoveries?.find(item => item.operationId === operationId);
-    if (task === undefined || current === undefined) return undefined;
-    if (current.status === status) return current;
-    const allowed = current.status === "prepared"
-      ? status === "running" || status === "failed"
-      : current.status === "running"
-        ? status === "completed" || status === "failed"
-        : false;
-    if (!allowed) return undefined;
-    const at = now.toISOString();
-    const recovery = { ...current, status };
-    const next: Task = {
-      ...task,
-      ...(status === "running" ? { status: "doing" as const } : {}),
-      recoveries: task.recoveries!.map(item => item.operationId === operationId ? recovery : item),
-      updatedAt: at,
-      history: withChange(task.history, { at, by, origin: "system", ...(status === "running" ? { status: "doing" as const } : {}), note: `recovery attempt ${current.attempt} ${status}` }, HISTORY_LIMIT),
-    };
-    this.saveTask(next);
-    this.told.changed.notify(next);
-    return recovery;
+    const current = this.tasks.get(id)?.recoveries?.find(item => item.operationId === operationId);
+    if (current?.status === status) return current;
+    const moved = this.move(id, { door: "recovery", operationId, status }, by, now);
+    return moved === undefined || "refused" in moved ? undefined : moved.task.recoveries!.find(item => item.operationId === operationId);
   }
 
   /**
@@ -460,182 +450,16 @@ export class TaskStore {
   deliveryCommand(id: string, action: DeliveryAction, by: string, options?: DeliveryOptions, run?: string, now?: Date): DeliveryResult | undefined { return deliverTask(this, id, action, by, options, run, now); }
   refuseDelivery(task: Task, by: string, reason: string, now = new Date()): void { this.receipts.write({ at: now.toISOString(), by, subject: `task:${task.id}`, decision: "delivery refused", because: reason }); }
 
-  update(
-    id: string,
-    changes: {
-      delivery?: DeliveryRecord; status?: TaskStatus; level?: Level; // a person's own level (INV-1650): recorded with who set it
-      assigneeId?: string | null;
-      reviewerId?: string | null;
-      note?: string;
-      title?: string;
-      description?: string;
-      options?: string[];
-      checked?: string[];
-      evidence?: string[];
-      /** A due date, or null to clear it. */
-      due?: string | null;
-      /** What it is waiting for outside this box, or null to say it no longer is. */
-      waitingOn?: string | null; blockedBy?: string[]; // what it waits on, the whole set (INV-1740); empty clears it
-      /** Leave it alone until this date or instant, or null to look again now. */
-      snoozeUntil?: string | null; closed?: TaskChange["closed"]; decide?: true; signOff?: boolean; heard?: true; origin?: TaskChangeOrigin;
-    },
-    by: string,
-    run?: string,
-    now: Date = new Date()
-  ): { task: Task; coerced?: string } | undefined {
+  update(id: string, changes: TaskUpdate, by: string, run?: string, now: Date = new Date()): { task: Task; coerced?: string } | undefined {
     const task = this.tasks.get(id);
     if (task === undefined) return undefined;
     refuseUnknownAgents(this.agents, changes); if (changes.blockedBy !== undefined) refuseBlockers(this.tasks, id, changes.blockedBy);
-
-    if (task.workRoot?.state.status === "cancelled" && changes.status !== undefined && changes.status !== "dropped") { const reason = "This work was cancelled; a late task update cannot restart or accept it."; this.refuseDelivery(task, by, reason, now); return { task, coerced: reason }; }
-    const at = now.toISOString();
-    let coerced: string | undefined;
-    let status = changes.status;
-
-    if (status === "review" && changes.delivery === undefined && !HARNESS_ACTORS.has(by)) { this.refuseDelivery(task, by, "Use submit to deliver a result, or request_check for an existing submission. The task has not moved.", now); return { task, coerced: "Use submit to deliver a result, or request_check for an existing submission. The task has not moved." }; }
-
-    // A pursuit's status is derived from the goal's state and moves only through the gate
-    // (docs/74 §7 R1). The review found three routes to `done` besides the gate — the
-    // assignee with no reviewer named, a reviewer that is the assignee, and `turnFinished`
-    // — so the refusal is here, in the store, and not in the callers' good manners. The
-    // requester keeps two words: accepting a completed goal, and clearing it.
-    if (task.pursuit !== undefined && status !== undefined && status !== task.status) {
-      const allowed =
-        by === GOAL_GATE_ACTOR || (task.pursuit.completion === "answer" && task.pursuit.status === "complete") || // answered: ordinary again (INV-1823)
-        (by === task.requester && ((status === "done" && task.status === "review") || status === "dropped"));
-      if (!allowed) {
-        status = undefined;
-        coerced =
-          `${id} is a goal the person set (${task.pursuit.status}); its status moves only through the goal gate, ` +
-          `or when ${task.requester} accepts or clears it. It has not moved — put what you found in a note, ` +
-          `or claim completion with the Goal tool.`;
-      }
-    }
-
-    // A proposal is not work yet: nobody starts it until a person commits it. Redirected
-    // rather than refused, like the review gate, so the caller learns the rule from the
-    // board rather than from an error it might retry.
-    if (
-      task.proposedBy !== undefined &&
-      (status === "doing" || status === "review" || status === "done") &&
-      !HARNESS_ACTORS.has(by)
-    ) {
-      status = undefined;
-      coerced =
-        `${task.id} is a proposal awaiting a person's commit, so it cannot be started or finished ` +
-        `yet. Ask the person to commit it (the board has a Commit button), then take it.`;
-    }
-    const unready = status === "doing" && task.status !== "doing" && !HARNESS_ACTORS.has(by) ? notReady({ ...task, ...(changes.blockedBy !== undefined ? { blockedBy: changes.blockedBy } : {}) }, this.tasks) : undefined; if (unready !== undefined) { coerced = unready; status = undefined; } // ready means nothing it waits on is open (INV-1740)
-    if (task.temporary && !task.pursuit && task.goal === undefined && (status === "done" || status === "dropped") && by === (task.createdBy ?? task.requester)) status = "dropped";
-
-    // Legacy acceptance still obeys the store gate; a refusal does not submit work.
-    const belongsToTask = this.mayDeliver(task, by, "accept");
-
-    // Rule one, unchanged: a named reviewer means the assignee cannot accept its own work.
-    if (
-      status === "done" &&
-      task.reviewerId !== undefined &&
-      task.reviewerId !== by &&
-      by === task.assigneeId
-    ) {
-      status = undefined;
-      coerced = `This task names ${task.reviewerId} as its reviewer, so its assignee cannot mark it done. ` +
-        `It has not moved. Use submit to deliver the result for checking; acceptance belongs to the authorized requester or reviewer.`;
-    } else if (status === "dropped" && task.proposedBy === undefined && by !== task.requester && by !== task.reviewerId && by !== AGING_ACTOR && !HARNESS_ACTORS.has(by)) { // a proposal is not work yet: anyone may dismiss it (INV-1652)
-      // Dropping ends the work too (INV-531).
-      status = undefined;
-      coerced =
-        `Only ${task.requester}${task.reviewerId !== undefined ? ` or ${task.reviewerId}` : ""} can drop this task, so it has not moved. ` +
-        `If you believe it should close, propose it with a reason — ${task.requester} has ${Math.round(CLOSE_PROPOSAL_MS / 3_600_000)} hours to object and silence closes it.`;
-    } else if (status === "done" && !belongsToTask) {
-      // Somebody else cannot accept it.
-      status = undefined;
-      coerced =
-        `Only ${task.requester}${
-          task.reviewerId !== undefined ? ` or ${task.reviewerId}` : ""
-        } can accept this task, so it has not moved. Put what you found in a note instead — ` +
-        `a verdict from somebody the work was not for is a remark.`;
-    }
-
-    if (coerced !== undefined) { this.refuseDelivery(task, by, coerced, now); return { task, coerced }; }
-
-    const origin: TaskChangeOrigin = changes.origin ?? resolveOrigin(by, task.assigneeId, this.agents?.has(by) === true);
-    const change: NewTaskChange = {
-      ...(changes.delivery ? { delivery: changes.delivery } : {}),
-      at,
-      by,
-      origin,
-      ...(status !== undefined ? { status } : {}),
-      ...(changes.assigneeId !== undefined && changes.assigneeId !== null
-        ? { assigneeId: changes.assigneeId }
-        : {}),
-      ...(changes.note !== undefined && changes.note.trim() !== ""
-        ? { note: changes.note.trim().slice(0, NOTE_LIMIT) }
-        : {}),
-      ...(coerced !== undefined ? { note: coerced, coerced: true as const } : {}),
-      // Options ride only on a blocked move with a note to answer: anywhere else they
-      // would be buttons under nothing.
-      ...(status === "blocked" &&
-      changes.options !== undefined &&
-      changes.options.length > 0 &&
-      changes.note !== undefined &&
-      changes.note.trim() !== ""
-        ? { options: changes.options.map(option => option.trim().slice(0, 80)).filter(o => o !== "").slice(0, 6) }
-        : {}),
-      ...(changes.evidence !== undefined && changes.evidence.length > 0
-        ? { evidence: changes.evidence.map(line => line.trim().slice(0, 300)).filter(l => l !== "").slice(0, 6) }
-        : {}),
-      ...(status === "done" && changes.checked !== undefined && changes.checked.length > 0
-        ? { checked: changes.checked.map(line => line.slice(0, 120)).slice(0, 12) }
-        : {}),
-      ...(run !== undefined ? { run } : {}), ...(status === "done" && changes.closed !== undefined ? { closed: changes.closed } : {}), ...(changes.decide ? { decide: true as const } : {}),
-      ...(changes.heard ? { heard: true as const } : {}), ...(changes.snoozeUntil ? { putOff: true as const } : {}),
-    };
-    if (change.note === undefined) {
-      // A snooze or a waiting-on with nothing else said is still a decision about the
-      // work, and the history is where a person looks to see who decided it (INV-532).
-      if (changes.level !== undefined) change.note = `level L${task.level ?? "?"} → L${changes.level}, set by ${by}`; else if (changes.snoozeUntil !== undefined && changes.snoozeUntil !== null) change.note = `not now: look again after ${dueOf(changes.snoozeUntil) ?? changes.snoozeUntil}`;
-      else if (changes.waitingOn !== undefined && changes.waitingOn !== null && changes.waitingOn.trim() !== "") change.note = `waiting on ${changes.waitingOn.trim().slice(0, 120)}`; else if (changes.blockedBy !== undefined) change.note = changes.blockedBy.length > 0 ? `waits on ${changes.blockedBy.join(", ")}` : "waits on nothing";
-      if (change.note !== undefined && changes.origin === undefined) change.origin = "system";
-    }
-
-    const postponed = snoozesNudge(task, changes);
-    const updated: Task = {
-      ...task,
-      ...(changes.delivery ? { delivery: changes.delivery } : {}),
-      ...(changes.title !== undefined && changes.title.trim() !== ""
-        ? { title: changes.title.replace(/\s+/g, " ").trim().slice(0, 200) }
-        : {}),
-      ...(changes.description !== undefined
-        ? { description: clampDescription(changes.description) }
-        : {}),
-      ...(status !== undefined ? { status } : {}),
-      ...(changes.assigneeId !== undefined ? { assigneeId: changes.assigneeId ?? undefined } : {}),
-      ...(changes.reviewerId !== undefined ? { reviewerId: changes.reviewerId ?? undefined } : {}),
-      ...(changes.due !== undefined ? (changes.due === null ? { due: undefined } : dueOf(changes.due) !== undefined ? { due: dueOf(changes.due)! } : {}) : {}), ...(changes.level !== undefined ? { level: changes.level, levelBy: by } : {}), // INV-1650
-      ...(changes.waitingOn !== undefined ? (changes.waitingOn === null || changes.waitingOn.trim() === "" ? { waitingOn: undefined } : { waitingOn: changes.waitingOn.replace(/\s+/g, " ").trim().slice(0, 120) }) : {}), ...(changes.blockedBy !== undefined ? { blockedBy: changes.blockedBy.length > 0 ? [...changes.blockedBy] : undefined } : {}),
-      ...(changes.snoozeUntil !== undefined ? (changes.snoozeUntil === null ? { snoozeUntil: undefined } : dueOf(changes.snoozeUntil) !== undefined ? { snoozeUntil: dueOf(changes.snoozeUntil)! } : {}) : {}),
-      ...(changes.signOff !== undefined ? { signOff: changes.signOff ? true as const : undefined } : {}),
-      updatedAt: at,
-      history: withChange(task.history, change, HISTORY_LIMIT),
-    };
-    // Movement by anyone but the ageing sweep answers the nudge: the count starts over —
-    // and so does the clock (INV-535). Deleting the whole record let a person who typed
-    // "continue" on an overdue card be nudged again an hour later, because the card was
-    // still overdue and nothing remembered that they had just answered.
-    if (by !== AGING_ACTOR && updated.aging !== undefined && !postponed) updated.aging = { nudges: 0, lastNudgedAt: at, reason: updated.aging.reason };
-    // Any move by the requester while a close is proposed is their answer to it.
-    if (updated.closeProposal !== undefined && by === task.requester) delete updated.closeProposal;
-    // The requester clearing a goal is the goal ending; the pursuit record says so too.
-    if (updated.pursuit !== undefined && status === "dropped" && by === task.requester) {
-      updated.pursuit = { ...updated.pursuit, status: "cleared", pausedReason: "person" };
-    }
-
-    this.saveTask(updated);
+    const moved = this.move(id, { door: "update", changes, ...(run !== undefined ? { run } : {}) }, by, now);
+    if (moved === undefined) return undefined;
+    // A move a gate refused leaves the task as it was, with a receipt saying who asked and why not.
+    if ("refused" in moved) { this.refuseDelivery(task, by, moved.refused, now); return { task, coerced: moved.refused }; }
     if (this.lines > COMPACT_AT) this.compact(now);
-    const result = { task: this.get(id)!, ...(coerced !== undefined ? { coerced } : {}) };
-    this.told.changed.notify(result.task);
-    return result;
+    return { task: this.get(id)! };
   }
 
   expireTemporary(now = new Date()): number { return expireTemporaryCards(this, now); }
@@ -723,19 +547,8 @@ export class TaskStore {
    * nudge, and refuses anything the task has moved past.
    */
   recordNudge(id: string, reason: "overdue" | "idle", now: Date = new Date()): Task | undefined {
-    const task = this.tasks.get(id);
-    if (task === undefined || !isLive(task.status)) return undefined;
-    const t = now.getTime();
-    if (task.aging !== undefined && t - Date.parse(task.aging.lastNudgedAt) < TASK_NUDGE_GAP_MS) return undefined;
-    const at = now.toISOString();
-    const nudges = (task.aging?.nudges ?? 0) + 1;
-    const next: Task = {
-      ...task, aging: { nudges, lastNudgedAt: at, reason },
-      history: withChange(task.history, { at, by: AGING_ACTOR, origin: "system", note: `nudge ${nudges}/${TASK_NUDGES_BEFORE_ARCHIVE}: ${reason}` }, HISTORY_LIMIT),
-    };
-    this.saveTask(next);
-    this.told.changed.notify(next);
-    return this.get(id)!;
+    const moved = this.move(id, { door: "nudge", reason }, AGING_ACTOR, now);
+    return moved === undefined || "refused" in moved ? undefined : this.get(id)!;
   }
 
   /**
@@ -744,59 +557,19 @@ export class TaskStore {
    * bookkeeping, and the one who can judge it is not made to wait for a verdict nobody gives.
    */
   proposeClose(id: string, by: string, reason: string, now: Date = new Date()): { task: Task } | { refused: string } {
-    const task = this.tasks.get(id);
-    if (task === undefined) return { refused: `No task ${id}.` };
-    if (!isLive(task.status)) return { refused: `${id} is already ${task.status}.` };
-    if (by === task.requester) return { refused: `${id} is your own request; drop it directly instead of proposing.` };
-    // Only the one doing the work may propose that it stop (INV-531). The first version
-    // refused the requester and nobody else, so any agent on the box could put a 48-hour
-    // clock on somebody else's task and close it by their silence.
-    if (!HARNESS_ACTORS.has(by) && by !== task.assigneeId) {
-      return { refused: `${id} is ${task.assigneeId === undefined ? "nobody's" : `${task.assigneeId}'s`} work; only whoever is doing it can propose closing it.` };
-    }
-    // And not before the requester has plausibly seen it. A card proposed for closing
-    // hours after it was asked for closes on the silence of somebody who has not looked
-    // at the board yet, which is not the silence this rule was written about.
-    if (now.getTime() - Date.parse(task.createdAt) < CLOSE_PROPOSAL_MIN_AGE_MS) {
-      return { refused: `${id} was only asked for ${describeAge(now.getTime() - Date.parse(task.createdAt))} ago; say what you found and let ${task.requester} answer before proposing to close it.` };
-    }
-    const why = reason.trim().slice(0, 300);
-    if (why === "") return { refused: "A close proposal needs a reason the requester can read." };
-    const at = now.toISOString();
-    const decideBy = new Date(now.getTime() + CLOSE_PROPOSAL_MS).toISOString();
-    const next: Task = {
-      ...task, closeProposal: { by, at, reason: why, decideBy, saw: fingerprint(task) }, updatedAt: at,
-      history: withChange(task.history, { at, by, origin: "system", note: `proposed to close: ${why} (closes ${decideBy} unless ${task.requester} objects)` }, HISTORY_LIMIT),
-    };
-    if (next.aging !== undefined) delete next.aging;
-    this.saveTask(next);
-    this.receipts.write({
-      at,
-      by,
-      subject: `task:${id}`,
-      decision: `proposed to close "${task.title}"`,
-      because: why,
-      evidence: [`decideBy:${decideBy}`, `requester:${task.requester}`],
-    });
-    this.told.changed.notify(next);
+    const moved = this.move(id, { door: "propose-close", reason }, by, now);
+    if (moved === undefined) return { refused: `No task ${id}.` };
+    if ("refused" in moved) return { refused: moved.refused };
+    const proposal = moved.task.closeProposal!;
+    this.receipts.write({ at: proposal.at, by, subject: `task:${id}`, decision: `proposed to close "${moved.task.title}"`, because: proposal.reason, evidence: [`decideBy:${proposal.decideBy}`, `requester:${moved.task.requester}`] });
     return { task: this.get(id)! };
   }
 
   /** The requester (or a harness actor for them) says no: the proposal is gone, the task stays. */
   opposeClose(id: string, by: string, note?: string, now: Date = new Date()): { task: Task } | { refused: string } {
-    const task = this.tasks.get(id);
-    if (task === undefined) return { refused: `No task ${id}.` };
-    if (task.closeProposal === undefined) return { refused: `${id} has no close proposal to object to.` };
-    if (by !== task.requester && !HARNESS_ACTORS.has(by) && by !== task.reviewerId) return { refused: `Only ${task.requester}${task.reviewerId !== undefined ? ` or ${task.reviewerId}` : ""} can object to closing ${id}.` };
-    const at = now.toISOString();
-    const next: Task = {
-      ...task, updatedAt: at,
-      history: withChange(task.history, { at, by, origin: "system", note: `objected to closing${note !== undefined && note.trim() !== "" ? `: ${note.trim().slice(0, 300)}` : ""}` }, HISTORY_LIMIT),
-    };
-    delete next.closeProposal;
-    this.saveTask(next);
-    this.told.changed.notify(next);
-    return { task: this.get(id)! };
+    const moved = this.move(id, { door: "oppose-close", ...(note !== undefined ? { note } : {}) }, by, now);
+    if (moved === undefined) return { refused: `No task ${id}.` };
+    return "refused" in moved ? { refused: moved.refused } : { task: this.get(id)! };
   }
 
   /** Close proposals whose window passed with no objection: closed as dropped, saying whose proposal it was. */
@@ -804,39 +577,9 @@ export class TaskStore {
     const events: AgingEvent[] = [];
     for (const task of [...this.tasks.values()]) {
       const proposal = task.closeProposal;
-      if (proposal === undefined || !isLive(task.status) || Date.parse(proposal.decideBy) > now.getTime()) continue;
-      // The proposal was about the task as it stood. Anyone moving the due date, handing
-      // it to somebody else, or rewriting what it is has answered it — by changing the
-      // question (INV-531). Only the requester's edits used to clear a proposal, so a
-      // reviewer pushing the date to next month still had it closed on the old clock.
-      if (proposal.saw !== undefined && proposal.saw !== fingerprint(task)) {
-        const at = now.toISOString();
-        const stale: Task = {
-          ...task, updatedAt: at,
-          history: withChange(task.history, { at, by: AGING_ACTOR, origin: "system", note: `close proposal dropped: ${task.id} changed after ${proposal.by} proposed it` }, HISTORY_LIMIT),
-        };
-        delete stale.closeProposal;
-        this.saveTask(stale);
-        continue;
-      }
-      // Silence is not the person's word on a goal (INV-768): the proposal expires, the goal
-      // stays, and the check-ins resume rather than the sweep answering for them.
-      if (task.goal !== undefined || task.pursuit !== undefined) {
-        const at = now.toISOString();
-        const kept: Task = {
-          ...task, updatedAt: at,
-          history: withChange(task.history, { at, by: AGING_ACTOR, origin: "system", note: `close proposal by ${proposal.by} expired: a goal closes only on ${task.requester}'s word` }, HISTORY_LIMIT),
-        };
-        delete kept.closeProposal;
-        this.saveTask(kept);
-        this.told.changed.notify(kept);
-        continue;
-      }
-      const moved = this.update(task.id, { status: "dropped", note: `closed as ${proposal.by} proposed (${proposal.reason}); ${task.requester} did not object by ${proposal.decideBy}` }, AGING_ACTOR, undefined, now);
-      if (moved === undefined) continue;
-      const settled: Task = { ...moved.task };
-      delete settled.closeProposal;
-      this.saveTask(settled);
+      // The task changed since, or it is a goal: the proposal goes and the task stays. Nobody objected: it is closed as proposed.
+      const moved = proposal === undefined ? undefined : this.move(task.id, { door: "close-lapsed" }, AGING_ACTOR, now);
+      if (proposal === undefined || moved === undefined || "refused" in moved || moved.rule !== "silence-closes") continue;
       events.push({ kind: "closed", task: this.get(task.id)!, text: `${task.id} "${task.title}" closed as ${proposal.by} proposed: ${proposal.reason}. ${task.requester} did not object in time; reopen it on the board if that was wrong.` });
       this.receipts.write({
         at: now.toISOString(),
@@ -925,9 +668,9 @@ export class TaskStore {
   /** A supervisor raises attention on a task (INV-1509): a line, an item for a person, nothing about the work. */
   flag(id: string, by: string, note: string, now: Date = new Date()): FlagOutcome {
     const result = applyFlag(this.tasks.get(id), by, note, now, HISTORY_LIMIT);
-    if (result.task !== undefined) { this.saveTask(result.task); this.told.changed.notify(result.task); }
+    if (result.task !== undefined) { this.saveTask(result.task); this.told.tell(result.task); }
     return result.outcome;
-  } /** Records a deliverable whose snapshot is already written (INV-1663); undefined for an unknown task. */ deliver(id: string, item: Omit<TaskDeliverable, "id">): TaskDeliverable | undefined { const result = applyDeliverable(this.tasks.get(id), item, HISTORY_LIMIT); if (result !== undefined) { this.saveTask(result.task); this.told.changed.notify(result.task); } return result?.item; } /** Records an agent's final reply on a task (INV-1676); false for an unknown task or an empty reply. */ recordReply(id: string, by: string, text: string, now: Date = new Date()): boolean { const task = applyReply(this.tasks.get(id), by, text, now, HISTORY_LIMIT); if (task === undefined) return false; this.saveTask(task); this.told.changed.notify(task); return true; }
+  } /** Records a deliverable whose snapshot is already written (INV-1663); undefined for an unknown task. */ deliver(id: string, item: Omit<TaskDeliverable, "id">): TaskDeliverable | undefined { const result = applyDeliverable(this.tasks.get(id), item, HISTORY_LIMIT); if (result !== undefined) { this.saveTask(result.task); this.told.tell(result.task); } return result?.item; } /** Records an agent's final reply on a task (INV-1676); false for an unknown task or an empty reply. */ recordReply(id: string, by: string, text: string, now: Date = new Date()): boolean { const task = applyReply(this.tasks.get(id), by, text, now, HISTORY_LIMIT); if (task === undefined) return false; this.saveTask(task); this.told.tell(task); return true; }
 
   /** Change a pursuit: the board status follows it (docs/74 §7 R7), recorded under the gate's name — the one path a pursuit moves through. */
   setPursuit(
@@ -938,21 +681,10 @@ export class TaskStore {
     now: Date = new Date(),
     initial?: Pursuit // for a live task that has none: the host's, when a request outgrows its turn (INV-1823)
   ): { task: Task } | undefined {
-    const task = this.tasks.get(id), before = task?.pursuit ?? (task !== undefined && isLive(task.status) ? initial : undefined);
-    if (task === undefined || before === undefined) return undefined;
-    const pursuit = change(before);
-    const status = task.status === "blocked" && pursuit.completion === "answer" && pursuit.status === "complete" ? "blocked" : taskStatusFor(pursuit);
-    const at = now.toISOString();
-    const updated: Task = {
-      ...task,
-      pursuit,
-      status,
-      updatedAt: at,
-      history: withChange(task.history, { at, by, origin: "system", ...(status !== task.status ? { status } : {}), note: note.trim().slice(0, 500) }, HISTORY_LIMIT),
-    };
-    this.saveTask(updated);
-    this.told.changed.notify(updated);
-    return { task: this.get(id)! };
+    const moved = this.move(id, { door: "pursuit", change, note, ...(initial !== undefined ? { initial } : {}) }, by, now);
+    // A write the rules refuse (a cleared goal, a person's pause, a card that ended) changes nothing and is said in the log, not thrown at a background caller.
+    if (moved !== undefined && "refused" in moved) this.onWarn(`tasks: goal write refused (${moved.rule}): ${moved.refused} [${note.trim().slice(0, 120)}]`);
+    return moved === undefined || "refused" in moved ? undefined : { task: this.get(id)! };
   }
 
   /** The live goal in an area, if there is one: what a second "I want to…" should follow up rather than restart. */
