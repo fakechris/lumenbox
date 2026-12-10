@@ -37,11 +37,23 @@ export const STEPS = [
       }, path);
       const pending = async () => (await read("/api/attention")).mine.some(item => item.reply && inc(item.title, unsentReply.chatKey));
       const sidebarWait = async () => (await read("/api/state")).agents.find(agent => agent.id === c.meta.agent)?.facts?.awaiting?.kind;
+      const pin = title => c.page.locator(".thread button.pin").filter({ has: c.page.getByText(title, { exact: true }) });
+      const pinCopy = async title => (await pin(title).allTextContents()).join(" | ");
       await c.page.setExtraHTTPHeaders({ "x-agentbox-user": linkedSignIn, "x-agentbox-role": "viewer" });
       await c.open();
       c.viewerAskedToSettle = await pending();
       c.viewerSidebarWait = await sidebarWait();
+      c.viewerFailurePin = await pinCopy(unsentReply.failedWork);
+      c.viewerQuestionPin = await pinCopy(unsentReply.question.title);
+      await c.addOtherPerson();
+      await c.page.setExtraHTTPHeaders({ "x-agentbox-user": "web:other" });
+      await c.open();
+      c.nonOwnerQuestionPin = await pinCopy(unsentReply.question.title);
       await c.page.setExtraHTTPHeaders({ "x-agentbox-user": linkedSignIn });
+      await c.open();
+      c.ownerPinAsks = await pin(unsentReply.question.title).getByText(c.t("ui.next.state.answer"), { exact: true }).isVisible();
+      c.ownerFailurePin = await pinCopy(unsentReply.failedWork);
+      await c.api("/api/tasks/update", { id: unsentReply.question.id, status: "dropped" });
       await c.open();
       c.driverSidebarWait = await sidebarWait();
       await c.page.locator("#needs").click();
@@ -55,6 +67,11 @@ export const STEPS = [
       ...want(!c.viewerAskedToSettle, "a read-only owner is asked to settle a reply"),
       ...want(c.viewerSidebarWait !== "undeliverable" && c.driverSidebarWait === "undeliverable",
         "the sidebar must count the pending reply only for the writable owner"),
+      ...[["read-only failed reply", c.viewerFailurePin], ["read-only question", c.viewerQuestionPin],
+        ["non-owner question", c.nonOwnerQuestionPin], ["writable failed reply", c.ownerFailurePin]].flatMap(([label, text]) =>
+        want(inc(text, c.t("ui.next.state.waiting")) && inc(text, c.t("ui.next.line.waiting-for-response")),
+          `${label} pin must be readable but not ask the reader for an answer: "${text}"`)),
+      ...want(c.ownerPinAsks, "the question waiting on the writable owner must ask them for an answer"),
       ...want(!c.replyStillOwed, "the discarded reply still waits after reloading"),
     ],
     needs: 0,
