@@ -25,7 +25,8 @@ import { QuestionWatch } from "./question-expiry.ts";
 useTempDirCleanup();
 
 const WORK = { id: "w-1" } as never;
-const T0 = Date.parse("2026-12-10T09:00:00Z");
+/** The run's own time: "Needs you" drops a question whose clock has run out by the real clock, so a fixed date would turn the rows false a few minutes after it. */
+const T0 = Date.now();
 
 /** One host's tables over one home directory; `open` again over the same directory is a restart. */
 function open(root: string) {
