@@ -108,7 +108,7 @@ function autoHookBlock(routine) {
 
 /** The mode as a chip on the row, when it is not the plain "runs". */
 function autoModeChip(routine) {
-  if (routine.ended) return el("span", "chip", t("ui.next.auto.end.chip"));
+  if (routine.ended) return el("span", "chip", t(routine.ended.code === "missed" ? "ui.next.auto.missed.chip" : "ui.next.auto.end.chip"));
   if (routine.mode !== "observe" && routine.mode !== "off") return null;
   return el("span", "chip", t("ui.next.auto.mode.chip." + routine.mode));
 }
@@ -140,12 +140,14 @@ function autoModeBlock(routine) {
   return line;
 }
 
-/** The end its file declares (until a day, for so many runs, while a task is open), or the one it has reached and that it runs no more (INV-2654). */
+/** The end its file declares (until a day, for so many runs, while a task is open), or the one it has reached and that it runs no more (INV-2654); for a one-time routine, that it was missed. */
 function autoEndBlock(routine) {
-  var end = routine.end, ended = routine.ended;
-  if (!end) return null;
+  var end = routine.end, ended = routine.ended, missed = ended && ended.code === "missed";
+  if (!end && !missed) return null;
   var line = el("div"), parts = [];
   line.className = "fact auto-end";
+  // A one-time routine whose time passed without a run (INV-2854): why nothing is to come, and what a person can still do.
+  if (missed) { line.appendChild(el("span", "why", t("ui.next.auto.missed", { when: new Date(ended.value).toLocaleString() }))); return line; }
   if (end.until) parts.push(t("ui.next.auto.end.until", { value: end.until }));
   if (end.maxRuns) parts.push(t("ui.next.auto.end.max_runs", { value: end.maxRuns, n: routine.runsCounted || 0 }));
   if (end.for) parts.push(t("ui.next.auto.end.for", { value: end.for }));

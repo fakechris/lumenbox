@@ -136,6 +136,8 @@ export interface RoutineHold {
 export const DEFAULT_PAUSE_AFTER = 3;
 /** A run whose turn never started (INV-2036): failed, with why, but not the routine's failure, so it never counts toward a pause. */
 export const NOT_STARTED = "turn_not_started";
+/** A run whose turn took nothing up: it never started, or it made way for an urgent event before it was done. Neither is the routine failing. */
+export const tookNothing = (code: string | undefined): code is string => code === NOT_STARTED || code === SUPERSEDED;
 
 /**
  * Folds one routine's ledger lines into runs, newest first. A `started` with no `finished` after
@@ -211,7 +213,7 @@ export class RoutineHolds {
    * routine is not already held — the caller writes it down and says it.
    */
   noteFinished(slug: string, result: RunResult | undefined, reason: string | undefined, at: string, live = true, code?: string): RoutineHold | undefined {
-    if (code === NOT_STARTED || code === SUPERSEDED) return undefined;
+    if (tookNothing(code)) return undefined;
     if (result !== "failed") {
       this.streaks.delete(slug);
       return undefined;

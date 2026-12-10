@@ -25,9 +25,10 @@
  * window is, to its routines, a host that was not running (`gap`).
  */
 
-import { SUPERSEDED, type Urgency } from "./event-urgency.ts";
+import type { MissedEvents } from "./event-undelivered.ts";
+import type { Urgency } from "./event-urgency.ts";
 import { buildNamedFailure, type NamedFailure, passingFailure, ROUTINE_RETRIES, routineRetryDelayMs } from "./routine-retry.ts";
-import { NOT_STARTED, type RoutineHolds, type RunRecord } from "./routine-runs.ts";
+import { type RoutineHolds, type RunRecord, tookNothing } from "./routine-runs.ts";
 import { HOST_DOWN } from "./routine-stall.ts";
 import type { RunResult } from "./run-result.ts";
 
@@ -35,8 +36,11 @@ type Routine = { slug: string; name: string; boxId?: string; urgency?: Urgency }
 type Outcome = { result?: RunResult | undefined; reason?: string | undefined; code?: string | undefined };
 type Started = { ok: true } | { ok: false; reason: string };
 
-/** One run's hold on its routine. Only the run that was given it releases it. */
-export interface RunToken { readonly key: string }
+/**
+ * One run's hold on its routine. Only the run that was given it releases it. `missed`: the urgent events its routine could
+ * not take, as this run's prompt was told of them — given up when the run ends having started, and by no other run.
+ */
+export interface RunToken { readonly key: string; missed?: MissedEvents }
 
 /** A retry that is waiting: which, when, and the failure it stands for until it is over. */
 interface Retry {
@@ -126,8 +130,20 @@ export class LiveRuns {
     return run;
   }
 
-  end(run: RunToken): void {
+  /**
+   * The run is over, or was never started. `outcome` is how a run that was started ended: one whose turn started has read
+   * what its prompt said of the events before it, and they are counted from nothing (INV-2855). A run that was not
+   * started, whose turn never started, or which made way leaves that count whole for the run that does start.
+   */
+  end(run: RunToken, outcome?: Outcome): void {
     if (this.going.get(run.key) === run) this.going.delete(run.key);
+    if (outcome !== undefined && !tookNothing(outcome.code)) run.missed?.taken();
+  }
+
+  /** What this run's prompt says of the urgent events its routine could not take: read for this run, and kept with it until it ends. */
+  told(run: RunToken, missed: MissedEvents | undefined): string {
+    if (missed !== undefined) run.missed = missed;
+    return missed?.note ?? "";
   }
 
   running(key: string): boolean { return this.going.has(key); }
@@ -189,7 +205,7 @@ export class LiveRuns {
     const hold = holds.noteFinished(key, outcome.result, outcome.reason, this.doors.now().toISOString(), true, outcome.code);
     if (hold !== undefined) { this.doors.record(key, "held", { by: hold.by, code: hold.code, reason: hold.reason }); log(`${skill.name}: paused — ${hold.reason}`); }
     // A turn that never started is not the routine failing: no message, as it is no pause either.
-    if (outcome.result !== "failed" || outcome.code === NOT_STARTED || outcome.code === SUPERSEDED) return;
+    if (outcome.result !== "failed" || tookNothing(outcome.code)) return;
     try { this.doors.failed(buildNamedFailure(skill, agent, outcome.reason, deliver, hold)); } catch (error) {
       log(`${skill.name}: could not say it failed (${error instanceof Error ? error.message : String(error)})`);
     }

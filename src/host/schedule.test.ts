@@ -999,6 +999,34 @@ test("a waiting webhook whose turn never started is told it did not run, and thr
   }
 });
 
+test("what a run is told of the urgent events before it is given up only by a run whose turn started: not by one that never started or made way (INV-2855)", async () => {
+  const dir = tempDir("routine-missed-taken-");
+  try {
+    const hook = { slug: "disk-alert", name: "Disk alert", path: "/p", webhook: true, urgency: "urgent" as const };
+    let end: unknown = { result: "failed", code: NOT_STARTED, reason: "its turn did not start: Ada is paused" };
+    const prompts: string[] = [], read: string[] = [], taken: string[] = [];
+    const scheduler = new Scheduler({
+      due: async () => [], hooked: async () => [hook], defaultAgent: () => "ada", path: join(dir, "schedules.jsonl"), log: () => {},
+      run: async (_agent, prompt) => { prompts.push(prompt); return end as never; },
+    });
+    scheduler.missed = slug => { read.push(slug); return { note: `\n\n[host] ${read.length} missed`, taken: () => { taken.push(slug); } }; };
+    const call = async () => { assert.deepEqual(await scheduler.fireWebhook({ slug: "disk-alert" }, "db-1 disk at 97%"), { ok: true }); await new Promise(resolve => setImmediate(resolve)); };
+    await call();
+    end = { result: "failed", code: SUPERSEDED, reason: "an urgent event took the agent's attention" };
+    await call();
+    assert.deepEqual([read, taken, prompts.length], [["disk-alert", "disk-alert"], [], 2], "each run's prompt read the count, and neither gave it up");
+    end = { result: "failed", reason: "its turn failed (tool_error)" };
+    await call();
+    assert.match(prompts[2]!, /\[host\] 3 missed/);
+    assert.deepEqual(taken, ["disk-alert"], "a turn that started and failed had read it");
+    end = undefined;
+    await call();
+    assert.deepEqual(taken, ["disk-alert", "disk-alert"], "and so had one that was done");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 // 2026-12-03: an agent paused at its spend line had 32 windows of two routines skipped in four hours, then every
 // window skipped all afternoon behind a card nobody could answer. Each skip was a line in the ledger; nobody was told.
 test("the windows a routine did not run are one stall: counted across a restart, told once per cause, ended by a run that is told what it missed (INV-2646)", async () => {
@@ -1272,6 +1300,48 @@ test("a one-time routine that stays blocked for a day is not run late", async ()
   await scheduler.tick();
   assert.deepEqual(world.ran, []);
   assert.equal((await scheduler.status())[0]?.nextRun, undefined);
+});
+
+test("a one-time routine still blocked when its day of grace is over is missed: its stall is closed as missed, a person is told once across a restart, its status says so, and a new instant is owed its run (INV-2854)", async () => {
+  const path = join(tempDir("agentbox-once-missed-"), "schedules.jsonl"), world = onceWorld("@at 2026-12-08T09:00:00Z", path);
+  const stalls: (string | undefined)[] = [], told: string[] = [];
+  const open = () => {
+    const scheduler = world.open();
+    (scheduler as unknown as { deps: { stalled: (stall: unknown, over?: string) => void } }).deps.stalled = (_stall, over) => { stalls.push(over); };
+    scheduler.onLifecycle = event => { if (event.kind === "ended") told.push(`${event.ended.code} ${event.ended.value}`); };
+    return scheduler;
+  };
+  const scheduler = open();
+  world.blocked = { code: "member_paused", text: "Ada is paused" };
+  await world.pass(scheduler, "2026-12-08T09:03:10Z");
+  assert.ok(scheduler.stalls.of("remind") !== undefined, "its stall is open, and says it runs at its next window");
+  assert.equal((await scheduler.status())[0]?.ended, undefined, "inside its day of grace it is not missed");
+
+  // Still blocked a day after its instant: it is never due again, so the stall's promise is no longer true.
+  world.clock = at("2026-12-09T09:00:30Z");
+  await scheduler.tick();
+  assert.equal(scheduler.stalls.of("remind"), undefined, "the stall is over");
+  assert.equal(stalls.at(-1), "missed", "closed as missed, not left open and not as a run that started");
+  assert.deepEqual(told, ["missed 2026-12-08T09:00:00.000Z"], "a person is told");
+  const [status] = await scheduler.status();
+  assert.deepEqual([status?.ended?.code, status?.nextRun], ["missed", undefined], "and Automations can say why nothing is to come");
+  assert.equal(scheduler.runs("remind")[0]?.outcome, "ended", "the moment is on the run list");
+  assert.match(scheduler.runs("remind")[0]?.reason ?? "", /it was to run once at 2026-12-08 09:00Z and could not run then or in the day after/);
+
+  // Told once: not at the next tick, not after a restart, and not when what stood in the way is gone — nothing runs late.
+  world.blocked = undefined;
+  await world.pass(scheduler, "2026-12-09T09:02:30Z");
+  const restarted = open();
+  await world.pass(restarted, "2026-12-09T09:04:30Z");
+  assert.deepEqual([told.length, world.ran], [1, []]);
+  assert.equal((await restarted.status())[0]?.ended?.code, "missed", "read back from the ledger, it is still missed");
+
+  // A person may still run it by hand; a new instant in its file is a new routine to the clock.
+  assert.deepEqual(await restarted.runNow("remind"), { ok: true });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(world.ran.length, 1);
+  world.skill = { ...world.skill, schedule: scheduleOf("@at 2026-12-10T09:00:00Z") };
+  assert.deepEqual([(await restarted.status())[0]?.ended, (await restarted.status())[0]?.nextRun], [undefined, "2026-12-10T09:00:00.000Z"]);
 });
 
 test("a one-time routine given a new instant under the same name runs at it", async () => {

@@ -48,12 +48,12 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "
 import { dirname } from "node:path";
 import type { Locale } from "../i18n/locale.ts";
 import { tr } from "../i18n/messages.ts";
-import { type Refused, UndeliveredEvents, type Undelivered, undeliveredNote } from "./event-undelivered.ts";
+import { type MissedEvents, type Refused, UndeliveredEvents, type Undelivered, undeliveredNote } from "./event-undelivered.ts";
 import { SUPERSEDED, type Urgency } from "./event-urgency.ts";
 import { readHandoff } from "./fork-handoff.ts";
 import { appendLine, type LedgerKind } from "./jsonl.ts";
 import { forkTag, isForkChild } from "./pending-work.ts";
-import { NOT_STARTED } from "./routine-runs.ts";
+import { tookNothing } from "./routine-runs.ts";
 import { isRoutineConversation } from "./routine-session.ts";
 import { wayOut } from "./routine-stall.ts";
 
@@ -114,9 +114,6 @@ function workEnd(value: unknown): WorkEnd {
   return { ...(result !== undefined ? { result } : {}), ...(code !== undefined ? { code } : {}), ...(reason !== undefined ? { reason } : {}) };
 }
 
-/** A run that ended without its turn having taken the event: it never started, or it made way for another urgent event. */
-const tookNothing = (code: string | undefined): code is string => code === NOT_STARTED || code === SUPERSEDED;
-
 /** One thing done about an event. `closes`: nothing more is owed for it. */
 export interface EventStep {
   how: Disposition; at: string; detail?: string; forks?: string[]; closes?: true;
@@ -133,8 +130,9 @@ export interface EventRecord extends IntakeEvent {
 }
 
 type Line = ({ e: "received" } & IntakeEvent) | ({ e: "step"; id: string } & EventStep) | { e: "fork"; id: string; fork: string; state: "pending" | "settled"; at: string }
-  // A routine's undelivered urgent events (event-undelivered.ts): its next run was told of them, or — in a compacted file — where the count stands.
-  | { e: "caught-up"; key: string; at: string } | { e: "undelivered"; fold: Undelivered };
+  // A routine's undelivered urgent events (event-undelivered.ts): a run that started was told of them, `left` being the ones that
+  // arrived after it read; or — in a compacted file — where the count stands.
+  | { e: "caught-up"; key: string; at: string; left?: Undelivered } | { e: "undelivered"; fold: Undelivered };
 
 /** What an undelivered urgent event is counted under: its routine. */
 export const routineKey = (event: Pick<IntakeEvent, "routine" | "source">): string => event.routine?.slug ?? event.source;
@@ -178,8 +176,8 @@ export interface EventIntakeDeps {
   toChat: (chatKey: string, text: string, how: { agentId: string; owed?: true; urgent?: true; about: string }) => Promise<Sent>;
   /** The agent's own person, or the admins, each in their own language, as what needs a person. */
   toPeople: (agentId: string, text: (locale: Locale) => string, about: string) => Promise<Sent>;
-  /** Lists an urgent event under "Needs you". */
-  needsPerson?: (event: IntakeEvent, text: string) => void;
+  /** Lists an urgent event under "Needs you". `again`: an event already listed, in new words — it is not one more event. */
+  needsPerson?: (event: IntakeEvent, text: string, again?: true) => void;
   /** The open page: the same sentence, so what waits is drawn again. */
   onPage?: (event: IntakeEvent, text: string) => void;
   localeOf: (chatKey: string) => Locale;
@@ -321,18 +319,25 @@ export class EventIntake {
     if (!unanswered) return;
     const { deps } = this, who = deps.nameOf(event.agentId);
     const text = (locale: Locale): string => tr("event.urgent.unanswered", locale, { what: event.routine?.name ?? who, agent: who, subject: event.subject, why });
-    try { deps.needsPerson?.(event, text("en")); if (first) deps.onPage?.(event, text("en")); } catch (error) { deps.log?.(`event ${event.id}: ${error instanceof Error ? error.message : String(error)}`); }
+    // Listed when it was raised as "is on it": the same event in the words that are true now, not a second one (INV-2855).
+    try { deps.needsPerson?.(event, text("en"), true); if (first) deps.onPage?.(event, text("en")); } catch (error) { deps.log?.(`event ${event.id}: ${error instanceof Error ? error.message : String(error)}`); }
     if (first) void this.say(event, text, `urgent event: ${key}`);
   }
 
   /**
-   * What a routine's run is told of the urgent events it could not take, as that run starts: once, and they are counted
-   * from nothing again. Empty when there were none.
+   * What a routine's run is told of the urgent events it could not take, read as that run is prepared: empty when there
+   * were none. Reading clears nothing (INV-2855). The run calls `taken` once its turn has started, and only then are they
+   * counted from nothing — less the ones that arrived after it read, which its prompt did not have.
    */
-  caughtUp(slug: string): string {
-    const fold = this.undelivered.of(slug);
-    if (fold !== undefined) this.write({ e: "caught-up", key: slug, at: this.now() });
-    return undeliveredNote(fold);
+  missed(slug: string): MissedEvents {
+    const reading = this.undelivered.read(slug);
+    return {
+      note: undeliveredNote(reading?.told),
+      taken: () => {
+        if (reading === undefined || !this.undelivered.taken(reading)) return;
+        this.write({ e: "caught-up", key: slug, at: this.now(), ...(reading.later !== undefined ? { left: reading.later } : {}) });
+      },
+    };
   }
 
   /** An urgent event, said now: to its chat, else its agent's own person or the admins — as what needs a person, never held. */
@@ -473,7 +478,7 @@ export class EventIntake {
   }
 
   private apply(line: Line): void {
-    if (line.e === "caught-up") { this.undelivered.end(line.key); return; }
+    if (line.e === "caught-up") { this.undelivered.end(line.key, line.left); return; }
     if (line.e === "undelivered") { this.undelivered.restore(line.fold); return; }
     const event = applyLine(this.events, line);
     if (event === undefined || line.e !== "step") return;

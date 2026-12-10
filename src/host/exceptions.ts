@@ -33,7 +33,7 @@ import { dirname } from "node:path";
 import { classifyFailure } from "./failure-taxonomy.ts";
 import { appendLine, type LedgerKind } from "./jsonl.ts";
 import { endWords, type NamedEnd } from "./routine-end.ts";
-import { type NamedStall, stallClosed, type StallFacts, stallWords } from "./routine-stall.ts";
+import { type NamedStall, stallClosed, stallMissed, type StallFacts, stallWords } from "./routine-stall.ts";
 
 /** A window on what failed lately: resolved entries older than a week are meant to go. */
 export const LEDGER_KIND: LedgerKind = "feed";
@@ -90,6 +90,8 @@ export interface Failure {
   /** An urgent event (INV-2643): an entry of its own, which only a person closes; on a stall, the routine's own urgency. */
   urgent?: true;
   notice?: true;
+  /** What the open entry already counted, in new words (INV-2855): an urgent event first listed as being worked on, then as not taken. It rewords the entry and counts nothing. */
+  again?: true;
 }
 
 type Line =
@@ -160,8 +162,9 @@ export class ExceptionLedger {
     return open.map(entry => this.get(entry.id)!);
   }
 
-  dismiss(id: string, by: string): ExceptionEntry | undefined {
-    return this.act(id, key => ({ e: "resolved", key, at: this.now().toISOString(), how: "dismissed", by }));
+  /** `reason`: what the entry says from now on, when what it said is no longer true. */
+  dismiss(id: string, by: string, reason?: string): ExceptionEntry | undefined {
+    return this.act(id, key => ({ e: "resolved", key, at: this.now().toISOString(), how: "dismissed", by, ...(reason !== undefined ? { reason: cut(reason, 400) } : {}) }));
   }
 
   hand(id: string, by: string): ExceptionEntry | undefined {
@@ -221,7 +224,7 @@ export class ExceptionLedger {
       const open = current.get(line.key);
       if (line.e === "failed") {
         if (open !== undefined && open.resolvedAt === undefined) {
-          Object.assign(open, { attempt: open.attempt + 1, at: line.at, reason: line.reason, ...(line.task !== undefined ? { task: line.task } : {}) });
+          Object.assign(open, { attempt: open.attempt + (line.again === true ? 0 : 1), at: line.at, reason: line.reason, ...(line.task !== undefined ? { task: line.task } : {}) });
           if (line.skip !== undefined) Object.assign(open, { attempt: line.skip.count, skip: line.skip });
           if (line.urgent === true) open.urgent = true; else delete open.urgent;
           continue;
@@ -326,18 +329,20 @@ export function noteRoutineEnd(ledger: ExceptionLedger, slug: string, agent: str
 /**
  * A routine's stall as the scheduler has it now (schedule.ts `stalled`, INV-2646): one entry that carries the count, the
  * cause and the way out as they stand. `over`: a run started — the entry closes saying how long it had not run — or the
- * routine was switched off or removed, and the entry is dismissed: nothing is due any more.
+ * routine was switched off or removed, and the entry is dismissed: nothing is due any more. Or it was a one-time
+ * routine's and its day of grace is over (`missed`, INV-2854): dismissed too, in words that no longer say it will run.
  * A failed run's own entry is another one, and is left as it is.
  */
-export function noteRoutineStall(ledger: ExceptionLedger, stall: NamedStall, nameOf: (agentId: string) => string, over?: "started" | "off"): void {
+export function noteRoutineStall(ledger: ExceptionLedger, stall: NamedStall, nameOf: (agentId: string) => string, over?: "started" | "off" | "missed"): void {
   try {
     const who = stall.agent !== undefined ? nameOf(stall.agent) : "its agent", words = stallWords(stall, who);
     if (over === "started") {
       ledger.succeeded({ kind: "routine", subject: stall.slug, skipped: true, note: stallClosed(stall, who, new Date().toISOString()) });
       return;
     }
-    if (over === "off") {
-      for (const entry of ledger.list()) if (entry.kind === "routine" && entry.subject === stall.slug && entry.skip !== undefined && entry.resolvedAt === undefined) ledger.dismiss(entry.id, "host");
+    if (over !== undefined) {
+      const said = over === "missed" ? stallMissed(stall) : undefined;
+      for (const entry of ledger.list()) if (entry.kind === "routine" && entry.subject === stall.slug && entry.skip !== undefined && entry.resolvedAt === undefined) ledger.dismiss(entry.id, "host", said);
       return;
     }
     const { name, code, count, since, reason, card, by, held } = stall;
@@ -442,10 +447,11 @@ export function groupExceptions(entries: readonly ExceptionEntry[], titleOf: (ta
 /**
  * An urgent event (event-intake.ts, INV-2643): one entry for the routine it came for, carrying the latest one's words and
  * how many there were, open until a person dismisses it. A stall of an urgent routine is the stall's own entry instead.
+ * `again`: the event the entry already counted, in the words that are true of it now.
  */
-export function noteUrgentEvent(ledger: ExceptionLedger, event: { agentId: string; source: string; routine?: { slug: string } }, text: string): void {
+export function noteUrgentEvent(ledger: ExceptionLedger, event: { agentId: string; source: string; routine?: { slug: string } }, text: string, again?: true): void {
   try {
-    ledger.failed({ kind: "routine", subject: event.routine?.slug ?? event.source, agent: event.agentId, reason: text, urgent: true });
+    ledger.failed({ kind: "routine", subject: event.routine?.slug ?? event.source, agent: event.agentId, reason: text, urgent: true, ...(again === true ? { again } : {}) });
   } catch (failure) {
     console.error(`[exceptions] ${failure instanceof Error ? failure.message : String(failure)}`); // bookkeeping never stops an event
   }
