@@ -4787,7 +4787,7 @@ test("a reply that did not reach its chat says so on its row, shows its words, a
   await new Promise(resolve => setImmediate(resolve));
   draw(true).acts.kids[2]!.press!();
   await new Promise(resolve => setImmediate(resolve));
-  assert.deepEqual(calls.filter(call => (call as unknown[])[0] === "POST"), [
+  assert.deepEqual(JSON.parse(JSON.stringify(calls.filter(call => (call as unknown[])[0] === "POST"))), [
     ["POST", "/api/deliveries/recovery", { id: "owed", token: "tok-1", action: "send" }],
     ["POST", "/api/deliveries/recovery", { id: "owed", token: "tok-1", action: "discard" }],
   ], "each act reads the reply first and names it by the token it was given");
