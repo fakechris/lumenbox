@@ -45,6 +45,25 @@ export interface RecoveryView {
   token: string;
   externalEffectUnconfirmed?: boolean;
 }
+/**
+ * A reply whose send was not confirmed and that is still owed: what "Needs you" lists and a person is told of.
+ * `fateKnown`: it is known not to have gone; otherwise it may or may not have arrived.
+ */
+export interface UnsentReply {
+  id: string;
+  agentId: string;
+  conversation: string;
+  chatKey: string;
+  taskId?: string;
+  /** Who asked, as the door named them. */
+  identity?: string;
+  /** When the send was found not confirmed. */
+  at: string;
+  /** The host's sentence about it, with the channel's own error words when there were any. */
+  reason: string;
+  fateKnown: boolean;
+}
+
 interface Dependencies {
   deliveries: Deliveries;
   outbox: Outbox;
@@ -54,6 +73,8 @@ interface Dependencies {
   isWorking: (delivery: Delivery) => boolean;
   send: (delivery: Delivery, reply: string) => Promise<void>;
   revoked?: (id: string) => boolean;
+  /** Told once, when a reply is first written down as not confirmed sent: the moment a person is told (INV-2849). */
+  onUnsent?: (reply: UnsentReply) => void;
   now?: () => Date;
   workingSnapshot?: () => ReadonlySet<string>;
 }
@@ -176,6 +197,31 @@ export class DeliveryRecovery {
         ...(extras.reason ? { reason: redactText(extras.reason) } : {}),
       } satisfies Decision),
     );
+  }
+  /** Writes a reply down as not confirmed sent, and says so once: the one place a reply becomes a person's to look at. */
+  private unconfirmed(delivery: Delivery, title: string, by: string, reason: string): void {
+    this.record(delivery, title, "unknown", by, { reason, externalEffectUnconfirmed: true });
+    const told = this.unsentOf(this.decisions().get(delivery.id));
+    if (told === undefined) return;
+    try {
+      this.deps.onUnsent?.(told);
+    } catch (error) {
+      console.error(`[delivery] the notice about ${delivery.id} failed: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+  private unsentOf(decision: Decision | undefined): UnsentReply | undefined {
+    if (decision === undefined || decision.phase !== "unknown") return undefined;
+    const { delivery } = decision;
+    return {
+      id: decision.id, agentId: delivery.agentId, conversation: delivery.conversation, chatKey: delivery.chatKey,
+      ...(delivery.taskId !== undefined ? { taskId: delivery.taskId } : {}), ...(delivery.identity !== undefined ? { identity: delivery.identity } : {}),
+      at: decision.at, reason: decision.reason ?? "The send was not confirmed.", fateKnown: decision.externalEffectUnconfirmed !== true,
+    };
+  }
+  /** The replies still owed whose send was not confirmed, oldest first: read from the ledger, so a restart lists the same ones. */
+  unsent(): UnsentReply[] {
+    const owed = new Set(this.deps.deliveries.entries().map(row => row.id));
+    return [...this.decisions().values()].flatMap(decision => (owed.has(decision.id) ? [this.unsentOf(decision)] : [])).filter(reply => reply !== undefined);
   }
   private transport(): Map<string, Receipt[]> {
     const rows = new Map<string, Receipt[]>();
@@ -383,15 +429,52 @@ export class DeliveryRecovery {
       }
     } catch (error) {
       if (this.decisions().get(id)?.phase !== "discarded")
-        this.record(delivery, view.title, "unknown", by, {
-          reason: `The send was not confirmed: ${error instanceof Error ? error.message.slice(0, 200) : "unknown error"}`,
-          externalEffectUnconfirmed: true,
-        });
+        this.unconfirmed(delivery, view.title, by, `The send was not confirmed: ${error instanceof Error ? error.message.slice(0, 200) : "unknown error"}`);
     } finally {
       this.busy.delete(id);
     }
     return this.preview(id)!;
   }
+  /**
+   * The door that asked is about to send the reply itself (INV-2849). The send is claimed first, durably, exactly as a
+   * recovery send is: the debt stays open, the sweep leaves it alone while the claim is held, and a stop before
+   * `settleOriginal` reads as "unknown" after the restart — a person decides, and nothing sends it a second time on a
+   * guess. The debt used to be closed before this send: a vendor failure or a stop in between lost the answer, with
+   * nothing left that owed it. False when there is no such debt to claim.
+   */
+  claimOriginal(id: string, by = "channel"): boolean {
+    const delivery = this.pending(id);
+    if (delivery === undefined || this.busy.has(id)) return false;
+    const content = this.content(delivery);
+    const proof: SendingProof = {
+      contentHash: this.hash(content),
+      receiptId: outboundId(delivery.chatKey, describePurpose({ kind: "answer", deliveryId: id }), content),
+      authorityHash: this.authorityHash(delivery),
+      deliveryHash: this.deliveryHash(delivery),
+    };
+    this.record(delivery, this.view(delivery, undefined, false).title, "sending", by, { proof });
+    this.busy.add(id);
+    return true;
+  }
+
+  /** The door's send came back: sent, and the debt is closed; or not confirmed, and it stays owed as "unknown" for a person. */
+  settleOriginal(id: string, outcome: { sent: true } | { sent: false; reason: string }, by = "channel"): void {
+    if (!this.busy.delete(id)) return;
+    const decision = this.decisions().get(id);
+    if (decision === undefined) return;
+    const { delivery, title } = decision;
+    if (decision.phase === "discarded") {
+      if (outcome.sent) this.record(delivery, title, "discarded", by, { reason: "The send had already started when it was discarded; it reached the recipient.", externalEffectUnconfirmed: true });
+      return;
+    }
+    if (outcome.sent) {
+      this.record(delivery, title, "sent", by);
+      this.deps.deliveries.close(id);
+      return;
+    }
+    this.unconfirmed(delivery, title, by, `The send was not confirmed: ${outcome.reason.slice(0, 200)}`);
+  }
+
   async sweep(): Promise<void> {
     const decisions = this.decisions(),
       entries = this.deps.deliveries.entries(),
@@ -401,8 +484,11 @@ export class DeliveryRecovery {
       if (this.deps.revoked?.(delivery.id)) continue;
       const observed = working?.has(replyExecutionKey(delivery.agentId, delivery.conversation));
       const meta = this.view(delivery, decisions.get(delivery.id), false, undefined, observed, transport);
-      if (meta.phase === "unknown" && !decisions.has(delivery.id))
-        this.record(delivery, meta.title, "unknown", "host", { reason: meta.reason, externalEffectUnconfirmed: true });
+      // A send that was under way when the process stopped (claimed, never settled) is written down as unknown here, once,
+      // so it is listed and its person told; the next sweep finds it already written.
+      const cutOff = decisions.get(delivery.id)?.phase === "sending" && !this.busy.has(delivery.id);
+      if (meta.phase === "unknown" && (!decisions.has(delivery.id) || cutOff))
+        this.unconfirmed(delivery, meta.title, "host", cutOff ? "The host stopped while this reply was being sent; it may or may not have arrived." : meta.reason);
       else if (meta.phase === "discarded") this.cleanDiscarded(delivery);
       else if (meta.phase === "ready") {
         const candidate = this.view(delivery, decisions.get(delivery.id), true, undefined, observed, transport);

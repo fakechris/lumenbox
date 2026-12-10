@@ -235,6 +235,26 @@ function inboxPlace(item) {
 
 function settle(node, text) { node.replaceChildren(el("span", "body", text)); node.style.opacity = "0.6"; refreshSoon(); }
 
+/**
+ * A reply that did not reach its chat (INV-2849): what is known of the send in the page's words, the channel's own, the reply to read,
+ * and the two things an Admin can do about it. Each act reads the reply first, for the token that pins what is being sent or discarded.
+ */
+function unsentReplyActs(item, node, acts, under) {
+  var path = "/api/deliveries/recovery", reply = item.reply;
+  under.appendChild(el("div", "why", t("ui.next.reply.fate." + reply.fate, { when: agoText(reply.at) })));
+  if (reply.error) under.appendChild(el("div", "why", reply.error));
+  if (!canOperateInstallation()) { under.appendChild(el("div", "why", t("ui.next.reply.adminOnly"))); return; }
+  var read = function () { return getJson(path + "?id=" + encodeURIComponent(reply.id)).then(function (got) { return got.reply; }); };
+  var act = function (action, done) {
+    return function () { read().then(function (row) { return postJson(path, { id: reply.id, token: row.token, action: action }); }).then(function () { settle(node, done); }, failed); };
+  };
+  var show = el("button", "act", t("ui.next.reply.show")), send = el("button", "act-primary", t("ui.next.reply.send")), discard = el("button", "act", t("ui.next.reply.discard"));
+  show.addEventListener("click", function () { read().then(function (row) { show.disabled = true; under.appendChild(el("div", "said", row.content)); }, failed); });
+  send.addEventListener("click", act("send", t("ui.next.reply.sent")));
+  discard.addEventListener("click", act("discard", t("ui.next.reply.discarded")));
+  acts.appendChild(show); acts.appendChild(send); acts.appendChild(discard);
+}
+
 function inboxRow(item) {
   var node = el("div", "row"), open = el("button", "open"), body = el("span", "body"), acts = el("span", "acts"), under = el("div", "under");
   if (item.kind === "question" && item.answer && item.answer.questionId) node.dataset.questionId = item.answer.questionId;
@@ -290,6 +310,7 @@ function inboxRow(item) {
     fill.addEventListener("click", function () { openSettingsPane("team"); });
     acts.appendChild(fill);
   }
+  if (item.reply) unsentReplyActs(item, node, acts, under);
   if (item.kind === "close-proposal") {
     var keep = el("button", "act", t("ui.next.act.keepOpen"));
     keep.addEventListener("click", function () { postJson("/api/tasks/oppose-close", { id: item.ref }).then(function () { settle(node, t("ui.next.done.kept")); }, failed); });

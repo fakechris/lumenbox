@@ -66,7 +66,7 @@ function world() {
     undeliverable: () => [], unanswered: () => [], nameOf: id => id, personIds: () => new Set(), agentIds: () => new Set(["ada", "vic"]), chatKeyOf: () => undefined,
     active: () => false, checkPending: () => false, workOf: () => "/home/box/work", defaultBoxId: () => "box",
   };
-  const needsYou = async () => (await decisionsFor(records, { principalId: "p-chris", identities: [], sees: { box: () => true, agent: () => true, task: () => true }, all: true })).mine;
+  const needsYou = async () => (await decisionsFor(records, { principalId: "p-chris", identities: [], sees: { box: () => true, agent: () => true, task: () => true }, all: true }, new Date(clock))).mine;
   const answerDeps = { policy, parked: () => false, deliverSystem: () => {} };
   return {
     policy, drafts, told, settlements, page, pushed, request, ask, draft, needsYou, answerDeps,

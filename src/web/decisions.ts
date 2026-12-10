@@ -15,6 +15,7 @@ import { type Attention, type AttentionItem, type SecretAsked, attentionFor, fil
 import type { ExceptionEntry } from "../host/exceptions.ts";
 import { HOST_DOWN } from "../host/routine-stall.ts";
 import { routineKeyIn } from "../host/routine-ledger.ts";
+import type { UnsentReply } from "../host/delivery-recovery.ts";
 import type { Draft } from "../host/outbox-drafts.ts";
 import type { Principals } from "../host/principals.ts";
 import type { PendingApproval } from "../host/policy.ts";
@@ -33,6 +34,8 @@ export interface DecisionWorld {
   /** Routines the host stopped, with the box each runs in (undefined: the installation's own). */
   routinesHeld(): Promise<readonly { slug: string; name: string; at: string; by: string; code: string; reason: string; boxId?: string; agentId?: string }[]>;
   undeliverable(): readonly { id: string; chatKey: string; purpose: string; attempts: number; lastError?: string }[];
+  /** Replies to a chat whose send was not confirmed and that are still owed (INV-2849). */
+  unsentReplies?(): readonly UnsentReply[];
   /** Questions put to an agent on outside work that nobody answered: the operator's alone. */
   unanswered(): readonly { work: string; agent: string; detail: string; deadline?: string }[];
   nameOf(id: string): string;
@@ -93,7 +96,8 @@ export function owedWork<T extends { ref: string; tasks?: readonly string[] }>(m
   return [...mine, ...mine.flatMap(item => (item.tasks ?? []).filter(ref => !own.has(ref)).map(ref => ({ ...item, ref })))];
 }
 
-export async function decisionsFor(world: DecisionWorld, viewer: Viewer): Promise<Attention> {
+/** `now`: the moment the list is read at; the clock's, unless a caller that must not depend on it (a test) says. */
+export async function decisionsFor(world: DecisionWorld, viewer: Viewer, now?: Date): Promise<Attention> {
   const { sees, all } = viewer;
   const agentOk = (agentId: string | undefined) => all || agentId === undefined || sees.agent(agentId);
   const found = attentionFor({
@@ -113,6 +117,7 @@ export async function decisionsFor(world: DecisionWorld, viewer: Viewer): Promis
     handovers: (world.handovers?.() ?? []).filter(handover => agentOk(handover.agentId)),
     outbox: world.drafts().filter(draft => agentOk(draft.agentId)),
     undeliverable: world.undeliverable(),
+    unsentReplies: (world.unsentReplies?.() ?? []).filter(reply => agentOk(reply.agentId)),
     exceptionsHanded: world.exceptions().filter(entry => entry.handedAt !== undefined && entry.skip === undefined && entry.urgent !== true && entry.notice !== true && entry.resolvedAt === undefined && agentOk(entry.agent)),
     // A notice no chat door could carry (INV-2680): it waits on a person from the moment it is left, until dismissed.
     notices: world.exceptions().filter(entry => entry.notice === true && entry.resolvedAt === undefined && agentOk(entry.agent)),
@@ -127,7 +132,7 @@ export async function decisionsFor(world: DecisionWorld, viewer: Viewer): Promis
     chatKeyOf: world.chatKeyOf,
     active: world.active,
     checkPending: world.checkPending,
-    ...(all ? { all: true } : {}),
+    ...(all ? { all: true } : {}), ...(now !== undefined ? { now } : {}),
   });
   fileItems(found, world.listed?.(viewer) ?? []);
   return found;
