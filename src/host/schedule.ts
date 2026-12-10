@@ -184,7 +184,7 @@ export class Scheduler {
    * for, and when a window of it was last accounted for, folded from the ledger (routine-runs-live.ts, INV-2844, INV-2843, INV-2846).
    */
   private readonly live: LiveRuns = new LiveRuns({ holds: this.holds, now: () => this.now(), log: line => this.log(line), record: (key, event, extra) => this.record(key, event, extra),
-    failed: failure => { this.failExplain?.(failure); this.onLifecycle?.({ kind: "failed", failure }); }, retry: (skill, n) => this.runNow(skill.slug, skill.boxId, n),
+    failed: failure => { this.failExplain?.(failure); this.onLifecycle?.({ kind: "failed", failure }); }, retry: (skill, n, of) => this.runNow(skill.slug, skill.boxId, n, of),
     noted: (skill, agent, outcome) => this.deps.finished?.(skill, agent, outcome.result, outcome.reason) });
   /** When each routine was last turned back on: a person doing that by hand is somebody around (INV-741). */
   private readonly resumedAt = new Map<string, Date>();
@@ -433,7 +433,7 @@ export class Scheduler {
     agent: string,
     run: RunToken,
     start: () => Promise<void | RunEnd>,
-    started: Pick<RunRecord, "deliver" | "manual" | "retry" | "check" | "checkSaid"> = {}
+    started: Pick<RunRecord, "deliver" | "manual" | "retry" | "retryOf" | "check" | "checkSaid"> = {}
   ): Promise<Partial<RunEnd>> {
     const key = this.key(skill);
     if (this.deps.allowed?.(skill) === false) { this.live.end(run); return Promise.resolve({}); }
@@ -903,7 +903,7 @@ export class Scheduler {
    * By hand, or (`retry`) the host's automatic retry of a run that failed on a passing cause. `boxId` says which box's
    * routine of the slug (INV-2756); without it, the one of that slug, and two are refused rather than one of them guessed.
    */
-  async runNow(slug: string, boxId?: string, retry?: number): Promise<{ ok: true } | { ok: false; reason: string }> {
+  async runNow(slug: string, boxId?: string, retry?: number, retryOf?: string): Promise<{ ok: true } | { ok: false; reason: string }> {
     const skills = (await this.deps.due().catch(() => [])).filter(candidate => candidate.slug === slug && (boxId === undefined || this.keyOf(candidate) === this.keyOf({ slug, boxId })));
     if (skills.length > 1) return { ok: false, reason: `More than one box has a routine "${slug}"; say which box.` };
     const skill = skills[0], key = this.key({ slug, boxId: skill?.boxId });
@@ -925,6 +925,8 @@ export class Scheduler {
     const busy = this.deps.busy?.(skill, agent);
     if (busy !== undefined) return { ok: false, reason: `${skill.name} did not run: ${busy.text}` };
     // Taken here, with nothing awaited before the start: a window that was waiting for its check has it, or this run does.
+    // A retry is its failed run's (INV-2850): one whose run another run has replaced while this waited starts nothing.
+    if (retryOf !== undefined && !this.live.awaits(key, retryOf)) return { ok: false, reason: `${skill.name} has run again since; this retry is no longer its own.` };
     const run = this.live.begin(key, retry === undefined ? "manual" : "retry");
     if (run === undefined) return going;
     this.log(`${skill.name}: firing now, ${retry !== undefined ? `retry ${retry}` : "by hand"}`);
@@ -933,7 +935,7 @@ export class Scheduler {
     // different code path that skipped the very thing a person clicks it to test.
     const opening = this.opening(skill, agent, run);
     const start = () => this.deps.run(agent, opening, skill.deliver, skill.slug, skill.allowedTools, skill.deliverWhen, undefined, undefined, skill.urgency);
-    void this.launch(skill, agent, run, start, { ...(skill.deliver !== undefined ? { deliver: skill.deliver } : {}), ...(retry !== undefined ? { retry } : { manual: true }) }).then(end => this.found(skill, agent, end));
+    void this.launch(skill, agent, run, start, { ...(skill.deliver !== undefined ? { deliver: skill.deliver } : {}), ...(retry !== undefined ? { retry, ...(retryOf !== undefined ? { retryOf } : {}) } : { manual: true }) }).then(end => this.found(skill, agent, end));
     return { ok: true };
   }
 

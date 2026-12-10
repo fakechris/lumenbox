@@ -545,3 +545,24 @@ test("the ledger is what a new process reads: an event, where its answer goes an
     assert.deepEqual(third.world.chat, [], "a third start says nothing again");
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+
+test("an event whose run a restart cut is closed with the run's own ending, and the intake says nothing a second time (INV-2850)", async () => {
+  const dir = tempDir("agentbox-events-cut-");
+  try {
+    const path = join(dir, "events.jsonl"), first = intakeOver(path);
+    // An urgent webhook event whose run is under way when the process stops.
+    first.intake.take({ source: "webhook", agentId: "nova", conversation: routineConversation("disk-alert"), routine: { slug: "disk-alert", name: "Disk alert" }, urgency: "urgent", replyTo: "feishu:oc_ops", subject: "db-1 disk at 97%" }, new Promise<never>(() => {}));
+    await tick();
+    const second = intakeOver(path);
+    assert.equal(second.intake.list()[0]!.open, true);
+    await second.intake.recover();
+    const closed = second.intake.list()[0]!, last = closed.steps.at(-1)!;
+    assert.deepEqual([closed.open, last.how, last.cause], [false, "failed", "interrupted"], "the event's record says what the run's does: cut by the restart");
+    assert.match(last.detail ?? "", /the host restarted while it was running/);
+    // The person hears of it once, as that run's failure, from the scheduler (schedule.test.ts): not again from here.
+    assert.deepEqual([second.world.chat, second.world.people], [[], []]);
+    const third = intakeOver(path);
+    await third.intake.recover();
+    assert.equal(third.intake.list()[0]!.steps.length, closed.steps.length, "and a further start writes nothing more");
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
