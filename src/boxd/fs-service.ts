@@ -5,7 +5,7 @@
  * anyway, so a path jail here would be theatre. The container is the boundary.
  */
 
-import { Roots, rootsFrom, type Repository } from "./headless.ts";
+import { Roots, realOrResolved, rootsFrom, type Repository } from "./headless.ts";
 import {
   constants,
   readdir,
@@ -18,6 +18,7 @@ import {
   stat,
   unlink,
   writeFile as fsWriteFile,
+  type FileHandle,
 } from "node:fs/promises";
 import { randomBytes } from "node:crypto";
 import { dirname, extname, resolve } from "node:path";
@@ -94,9 +95,39 @@ export function currentRoots(): Roots {
 }
 
 function requireInside(path: string, mode: "ro" | "rw"): string {
-  const refusal = roots().refusal(path, mode);
-  if (refusal !== undefined) throw new Error(refusal);
+  requireInsideOf(roots(), path, mode);
   return path;
+}
+
+/**
+ * Opens a path that `requireInside` allowed, and proves the open file is still inside the roots (CWE-367): on a restricted
+ * box the agent's shell can swap a link in between the check and the open. So the open never follows a final link, and
+ * what was opened is judged by its descriptor (Linux) or by matching its identity to the path judged again (elsewhere).
+ */
+async function openInside(path: string, mode: "ro" | "rw", flags: number): Promise<FileHandle> {
+  const current = requireInsideOf(roots(), path, mode);
+  if (!current.restricted) return open(path, flags);
+  const target = realOrResolved(path);
+  const handle = await open(target, flags | constants.O_NOFOLLOW);
+  try {
+    const opened = process.platform === "linux" ? await realpath(`/proc/self/fd/${handle.fd}`) : realOrResolved(target);
+    const refusal = current.refusal(opened, mode);
+    if (refusal !== undefined) throw new Error(refusal);
+    if (process.platform !== "linux") {
+      const [held, named] = [await handle.stat({ bigint: true }), await stat(opened, { bigint: true })];
+      if (held.dev !== named.dev || held.ino !== named.ino) throw new Error(`${path} changed while it was being opened`);
+    }
+    return handle;
+  } catch (error) {
+    await handle.close();
+    throw error;
+  }
+}
+
+function requireInsideOf(current: Roots, path: string, mode: "ro" | "rw"): Roots {
+  const refusal = current.refusal(path, mode);
+  if (refusal !== undefined) throw new Error(refusal);
+  return current;
 }
 
 function requirePath(path: string | undefined, field = "path"): string {
@@ -251,27 +282,32 @@ export async function uploadFile(request: UploadFileRequest): Promise<UploadFile
 export async function readFile(
   request: ReadFileRequest
 ): Promise<ReadFileResult> {
-  const path = requireInside(requirePath(request.path), "ro");
-
-  const info = await stat(path);
-  if (info.isDirectory()) {
-    throw new Error(`${path} is a directory; use fs/list`);
+  const path = requirePath(request.path);
+  // Non-blocking, so a FIFO planted under the name answers "not a regular file" below instead of hanging the open.
+  const handle = await openInside(path, "ro", constants.O_RDONLY | constants.O_NONBLOCK);
+  let raw: string;
+  try {
+    const info = await handle.stat();
+    if (info.isDirectory()) {
+      throw new Error(`${path} is a directory; use fs/list`);
+    }
+    // Only regular files. A character device like /dev/zero reports size 0 — the same as an empty
+    // file — and reading it never ends, so it walks straight past the size guard below and reads
+    // until the daemon is out of memory. "Size 0" meaning both "empty" and "unbounded" is the same
+    // two-states bug this review keeps finding.
+    if (!info.isFile()) {
+      throw new Error(`${path} is not a regular file, so it cannot be read as text.`);
+    }
+    if (info.size > MAX_READ_BYTES) {
+      throw new Error(
+        `${path} is ${info.size} bytes, over the ${MAX_READ_BYTES}-byte read limit. ` +
+          "Use exec with sed/head/awk to pull out the part you need."
+      );
+    }
+    raw = await handle.readFile("utf8");
+  } finally {
+    await handle.close();
   }
-  // Only regular files. A character device like /dev/zero reports size 0 — the same as an empty
-  // file — and reading it never ends, so it walks straight past the size guard below and reads
-  // until the daemon is out of memory. "Size 0" meaning both "empty" and "unbounded" is the same
-  // two-states bug this review keeps finding.
-  if (!info.isFile()) {
-    throw new Error(`${path} is not a regular file, so it cannot be read as text.`);
-  }
-  if (info.size > MAX_READ_BYTES) {
-    throw new Error(
-      `${path} is ${info.size} bytes, over the ${MAX_READ_BYTES}-byte read limit. ` +
-        "Use exec with sed/head/awk to pull out the part you need."
-    );
-  }
-
-  const raw = await fsReadFile(path, "utf8");
   const lines = raw.split("\n");
   const totalLines = lines.length;
 
@@ -299,9 +335,18 @@ export async function writeFile(
   }
 
   if (request.mkdirp !== false) {
-    await mkdir(dirname(path), { recursive: true });
+    await mkdir(dirname(currentRoots().restricted ? realOrResolved(path) : path), { recursive: true });
   }
-  await fsWriteFile(path, request.content, "utf8");
+  // Truncated only once the open file is known to be inside the roots, never by the open itself.
+  const handle = await openInside(path, "rw", constants.O_WRONLY | constants.O_CREAT | constants.O_NONBLOCK);
+  try {
+    const info = await handle.stat();
+    if (!info.isFile()) throw new Error(`${path} is not a regular file, so it cannot be written as text.`);
+    await handle.truncate(0);
+    await handle.writeFile(request.content, "utf8");
+  } finally {
+    await handle.close();
+  }
 
   return { path, bytes_written: Buffer.byteLength(request.content) };
 }

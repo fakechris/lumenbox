@@ -298,6 +298,7 @@ test("every error the document lists for an operation is provoked on it, and an 
     "desktop-clipboard-refused": undefined, "desktop-clipboard-failed": undefined, "skill-placeholders": undefined,
     "console-context-command": undefined, "upload-unknown": undefined, "upload-too-large": undefined, "upload-type-refused": undefined, "model-not-configured": undefined, "box-not-running": undefined,
     "fork-cancel-failed": undefined, "admin-ledger-failed": undefined,
+    "work-continue-paused": undefined, "work-continue-withdrawn": undefined, "goal-resume-stopped": undefined,
     // A background run's own conversation: read as its parent's is, written in by nobody but the turn that sent it out.
     "fork-read-only": operation => box.call(operation, { token: dee, id: box.forks.conversation, ...bodyOf(operation) }),
     // No card is drawn under this name: the press does nothing and makes no work.

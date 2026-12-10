@@ -22,6 +22,9 @@ promises is in [docs/106 §5](docs/106-stable-surface-and-client-api.md); what w
 open is in [docs/10](docs/10-security-backlog.md) — a report of something listed there as open is
 still welcome if it goes further than the page says.
 
+The [LumenBox threat model](THREAT_MODEL.md) describes the system's trust boundaries, attack
+surface, and security invariants.
+
 ## What ships with each release
 
 The third-party components the app carries, with their licences, are listed in

@@ -53,7 +53,7 @@ async function messages() {
 const fill = (text, vars = {}) => String(text).replace(/\{(\w+)\}/g, (whole, key) => (key in vars ? String(vars[key]) : whole));
 const ALLOW_ENGLISH = ["Ada", "OpsOne", "OpsTwo", "OpsThree", "OpsFour", "Lumen", "agent", "templates/ops.md", "inbox/", "python", "walk-mac", "LumenBox", "WALK-42", "walk-notes.txt", "notes.md", "aimdr", "AIMDR_BASE_URL", "AIMDR_COPILOT_API_KEY", "copilot"];
 
-async function walk(lang, browser, words) {
+async function walk(lang, browser, words, steps) {
   const started = Date.now(), fixture = await startFixture({ root, lang, fixture: join(here, "conversation-walk-fixture.ts") });
   const headers = { authorization: "Bearer walk", "x-agentbox-user": "web:chris" };
   const failures = [];
@@ -130,8 +130,7 @@ async function walk(lang, browser, words) {
   };
   try {
     await c.open();
-    for (const step of STEPS) {
-      if (only && !only.test(step.name)) continue;
+    for (const step of steps) {
       if (step.when && !step.when(c)) { console.log(`  skip ${lang} ${step.name} (this tree has no such thing)`); continue; }
       const at = Date.now();
       try { await step.act(c); } catch (error) {
@@ -166,9 +165,14 @@ let failed = 0;
 const knownSeen = [];
 try {
   console.log(`conversation walk: ${root}`);
-  // The two languages at once, each on its own server and home: half the wall time. --serial walks one after the other.
-  if (process.argv.includes("--serial")) for (const lang of langs) failed += (await walk(lang, browser, words)).length;
-  else failed = (await Promise.all(langs.map(lang => walk(lang, browser, words)))).reduce((n, list) => n + list.length, 0);
+  const steps = STEPS.filter(step => !only || only.test(step.name));
+  // Budget scenarios start with no unfinished work to inherit and change the installation's budget.
+  for (const group of [steps.filter(step => !step.budgetFixture), steps.filter(step => step.budgetFixture)]) {
+    if (group.length === 0) continue;
+    // The two languages at once, each on its own server and home. --serial walks one after the other.
+    if (process.argv.includes("--serial")) for (const lang of langs) failed += (await walk(lang, browser, words, group)).length;
+    else failed += (await Promise.all(langs.map(lang => walk(lang, browser, words, group)))).reduce((n, list) => n + list.length, 0);
+  }
 } finally { await browser.close(); }
 for (const line of knownSeen) console.log(`known defect, not a failure of this walk: ${line}`);
 console.log(`conversation walk: ${failed ? `${failed} failure(s); see ${outDir()}` : "passed"} in ${((Date.now() - began) / 1000).toFixed(0)} s`);

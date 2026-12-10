@@ -1,0 +1,5 @@
+{
+  "code": "goal-resume-stopped",
+  "error": "This work or its agent was stopped. The task was not resumed.",
+  "requestId": "00000000-0000-4000-8000-000000000000"
+}

@@ -17,12 +17,15 @@ import { promisify } from "node:util";
 import { BOXD_PORT, UI_PORT } from "../protocol/index.ts";
 import { boxNetworkArguments, describeOutbound, gateNameFor, networkNameFor, outboundPlan, prepareBoxNetwork, removeGate, startGate, stopGate, type OutboundPlan } from "./box-network.ts";
 import { BoxClient } from "./client.ts"; import { ensureCpuLimit } from "./box-cpus.ts"; import { redactSecretAssignments, secretsOutOfArgs } from "./secret-env.ts"; import { runContainer } from "./run-container.ts";
-import { inspectImagePlatformProblem } from "./image-platform.ts";
+import { DockerError, RecreateRefusedError } from "./docker-error.ts";
+import { ensureLocalImage } from "./ensure-image.ts";
+import { inspectImagePlatformProblem, serverPlatform } from "./image-platform.ts";
 import { packageVersion } from "../host/build-info.ts";
 import { isLoopbackPeer } from "../egress/loopback.ts";
 import { dockerEnvironment } from "./docker-environment.ts";
 
 export { dockerEnvironment, type DockerEnvironmentState } from "./docker-environment.ts";
+export { DockerError, RecreateRefusedError, ensureLocalImage }; // where they were defined: what imports them from here still can
 
 const execFileAsync = promisify(execFile);
 
@@ -292,18 +295,6 @@ export function generateToken(): string {
   return randomBytes(32).toString("hex");
 }
 
-export class DockerError extends Error {
-  constructor(
-    message: string,
-    readonly stderr = ""
-  ) {
-    super(message);
-    this.name = "DockerError";
-  }
-}
-
-export class RecreateRefusedError extends DockerError {}
-
 export async function docker(
   args: readonly string[],
   timeoutMs = 120_000
@@ -358,51 +349,6 @@ function dockerStream(
       else reject(new DockerError(`docker ${args[0]} failed (exit ${code ?? "?"})`));
     });
   });
-}
-
-/**
- * A machine that has never built the box still has to be able to start one.
- *
- * Present locally: use it, so a checkout's own build is what `box up` runs. Absent: pull the
- * versioned tag from Docker Hub, or from whatever mirror the config names.
- *
- * The pull is the one long, silent step of a first run, so it says the size and the wait
- * before the progress lines start — "is it stuck?" is the reasonable reading of a quiet
- * minute otherwise. And a failed pull says which of the two failures it was: a registry
- * that answered *no such image* (a release that raced its image, a mistyped mirror) wants
- * "update the app or fix the setting", while a registry that never answered — the common
- * case behind a network where Docker Hub needs a mirror — wants the mirror. Both still
- * name `box build` last, for the reader who has a checkout; for an app user it is no
- * way out at all and no longer leads (INV-856).
- */
-export async function ensureLocalImage(
-  image: string,
-  probe: { exists(): Promise<boolean>; pull(): Promise<void> },
-  onOutput?: (line: string) => void,
-): Promise<void> {
-  if (await probe.exists()) return;
-  onOutput?.(
-    `image ${image} is not on this machine; pulling it — roughly 750MB, a few minutes on a good connection`,
-  );
-  try {
-    await probe.pull();
-  } catch (error) {
-    const detail = error instanceof Error ? error.message : String(error);
-    if (/manifest unknown|not found|no such|denied|unauthorized/i.test(detail)) {
-      throw new DockerError(
-        `Could not pull ${image}: the registry answered, but has no such image or tag. ` +
-          "If this app was just released, its image may not be published yet — update the app, " +
-          "or check the image override in Settings → Boxes. From a checkout, `agentbox box build` " +
-          `builds the same image locally. ${detail}`,
-      );
-    }
-    throw new DockerError(
-      `Could not pull ${image}: the registry did not answer. Check the network, and if Docker ` +
-        "Hub is unreachable from your network, point Settings → Boxes at a mirror (or configure " +
-        "docker's registry-mirrors). From a checkout, `agentbox box build` builds the same image " +
-        `locally. ${detail}`,
-    );
-  }
 }
 
 export type ContainerState =
@@ -606,9 +552,29 @@ export class BoxManager {
     onOutput?.(`built ${this.config.image}`);
   }
 
-  /** Pulls this box's tag. Callers that already know the image is missing use `ensureLocalImage`. */
+  /**
+   * Pulls this box's tag, for the platform this Docker server runs when it says which: a tag
+   * published for several then cannot come back as another (INV-2896). Callers that already know
+   * the image is missing use `ensureLocalImage`.
+   */
   async pull(onOutput?: (line: string) => void): Promise<void> {
-    await dockerStream(["pull", this.config.image], 30 * 60_000, onOutput);
+    const platform = await serverPlatform(docker);
+    await dockerStream(["pull", ...(platform === undefined ? [] : ["--platform", platform]), this.config.image], 30 * 60_000, onOutput);
+  }
+
+  /**
+   * The image this box runs on, here and fit to start: pulled when it is not on this machine or was
+   * made for another platform than this Docker server's. What it answers is what is still wrong
+   * with it afterwards, for the caller to refuse with — a registry that published the wrong
+   * platform again leaves it unfit, and nothing here may remove the box.
+   */
+  private async readyImage(onOutput?: (line: string) => void): Promise<string | undefined> {
+    await ensureLocalImage(this.config.image, {
+      exists: () => this.imageExists(),
+      mismatch: () => inspectImagePlatformProblem(docker, this.config.image),
+      pull: () => this.pull(onOutput),
+    }, onOutput);
+    return inspectImagePlatformProblem(docker, this.config.image);
   }
 
   /**
@@ -735,8 +701,7 @@ export class BoxManager {
       // The new image has to be on this machine before the old container goes: a pull that fails
       // or stalls would otherwise take the box down with it, and only its own rollback — a second
       // recreate — could bring it back (INV-2801). The pull is the slow part; the box serves meanwhile.
-      await ensureLocalImage(this.config.image, { exists: () => this.imageExists(), pull: () => this.pull(onOutput) }, onOutput);
-      const problem = await inspectImagePlatformProblem(docker, this.config.image);
+      const problem = await this.readyImage(onOutput);
       if (problem) throw new RecreateRefusedError(problem);
       onOutput?.(`removing existing container ${this.config.containerName}`);
       await this.down({ remove: true });
@@ -753,8 +718,7 @@ export class BoxManager {
 
     if (state !== "missing") await startGate(docker, this.config.containerName); // a confined box is reached through its gate; one that has none is untouched
     if (state === "missing") {
-      await ensureLocalImage(this.config.image, { exists: () => this.imageExists(), pull: () => this.pull(onOutput) }, onOutput);
-      const problem = await inspectImagePlatformProblem(docker, this.config.image);
+      const problem = await this.readyImage(onOutput);
       if (problem) throw new DockerError(problem);
       onOutput?.(`starting container ${this.config.containerName}`);
       await prepareBoxNetwork(docker, { containerName: this.config.containerName, image: this.config.image, publish: this.boxdPublication(), plan: this.outbound() });

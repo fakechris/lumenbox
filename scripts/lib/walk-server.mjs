@@ -8,11 +8,17 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-/** The whole environment the fixture sees. HOME is the temporary home too: nothing under the person's own is read. */
+/**
+ * The whole environment the fixture sees. HOME is the temporary home too: nothing under the person's own is read.
+ * Docker is not the person's either (INV-2882): PATH reaches `docker`, and the host asks it whether the installation's box
+ * runs the image this app expects. On a machine with a real box of an older release that listed "The box can be updated"
+ * in the walk's ledger, so the walk said 4 to read where CI says 3. The box it asks about is one that exists nowhere.
+ */
+export const WALK_BOX = "lumen-walk-no-such-box";
 export function walkEnv(home, lang, root) {
   return {
     PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: home, TMPDIR: tmpdir(), TZ: "UTC", LANG: "C.UTF-8", LC_ALL: "C.UTF-8",
-    AGENTBOX_HOME: join(home, "installation"), AGENTBOX_TEST: "1", AGENTBOX_TRUST_GATEWAY_IDENTITY: "1", WALK_LANG: lang, WALK_ROOT: root,
+    AGENTBOX_HOME: join(home, "installation"), AGENTBOX_CONTAINER: WALK_BOX, AGENTBOX_TEST: "1", AGENTBOX_TRUST_GATEWAY_IDENTITY: "1", WALK_LANG: lang, WALK_ROOT: root,
   };
 }
 

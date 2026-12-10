@@ -227,6 +227,24 @@ test("superseded roots remain queryable and revocable after restart without revi
 	}
 });
 
+test("a bare continue after mandate withdrawal cannot silently become a new task", () => {
+	const f = fixture();
+	try {
+		const bus = f.bus();
+		bus.sendFromUser(f.agent.id, "Install the skill", { messageId: "install", principalId: "p" });
+		const task = f.tasks.list()[0]!;
+		f.tasks.withdraw(task.id, "p", "Mandate withdrawn");
+		assert.throws(() => f.tasks.workRoots.checkIncomingContinuation("Continue", f.agent.id, "main", "p", f.focus), /authorization was withdrawn/i);
+		assert.doesNotThrow(() => f.tasks.workRoots.checkIncomingContinuation("Continue", f.agent.id, "main", "other", f.focus));
+		assert.throws(() => bus.sendFromUser(f.agent.id, "继续", { principalId: "p" }), /authorization was withdrawn/i);
+		assert.equal(f.tasks.list().length, 1);
+		bus.sendFromUser(f.agent.id, "Summarize a different document", { messageId: "other", principalId: "p", workRelation: "new" });
+		assert.equal(f.tasks.list().length, 2);
+	} finally {
+		f.cleanup();
+	}
+});
+
 test("a crash after inbox admission but before the receipt retries the same root and progress reservation", async () => {
 	const f = fixture();
 	try {

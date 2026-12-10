@@ -24,12 +24,19 @@ import { progressScope } from "./task-progress.ts";
  */
 import { accountedGoalCost, ModelRetries } from "./model-retries.ts";
 import { MAIN_CONVERSATION } from "../agents/registry.ts";
-import type { InboundMessage } from "../agents/bus.ts";
+import type { AgentBus, InboundMessage } from "../agents/bus.ts";
+import type { SendFromUserOptions } from "../agents/admission-options.ts";
 import type { Task, TaskStore } from "./tasks.ts";
 import { appendExperiment, continuationNotice, type Experiment, experimentPrompt, finishOnlyNotice, GOAL_BOOKKEEPING_TOOLS, parseExperiment, type GoalMarker, type PausedReason, type Pursuit, stopNotice } from "./goal-mode.ts";
 import { stateHashOf } from "./progress.ts";
 import type { DurableState } from "./durable.ts";
 import { createHash } from "node:crypto";
+import type { AgentRegistry } from "../agents/registry.ts";
+import type { PolicyGate } from "./policy.ts";
+import type { TurnEvent } from "./turn.ts";
+import { hostTokens } from "../config.ts";
+import { outboundRedactor } from "./redact-outbound.ts";
+import type { Vault } from "./vault.ts";
 
 /** Continuations in a row that did no work before the goal pauses (Grok Bot: 3). */
 export const ANTI_SPIN_LIMIT = 3;
@@ -51,7 +58,32 @@ export const HELD_NOTICE_MS = 30 * 60_000;
 
 /** What the person is told when an active goal has waited past the limit to take its next step. */
 export function heldNotice(task: Pick<Task, "id">, reasons: readonly string[], waitedMs: number): string {
-  return `目标 ${task.id} 仍在进行，但下一步已经等了 ${Math.round(waitedMs / 60_000)} 分钟没能开始：${reasons.join("；")}。解除后会自动继续；/goal 查看，/goal pause 暂停。`;
+  return `目标 ${task.id} 的下一步已等待 ${Math.round(waitedMs / 60_000)} 分钟：${reasons.join("；")}。系统会自动复查，条件允许后才继续；/goal 查看，/goal pause 暂停。`;
+}
+
+export function goalWakeGate(policy: PolicyGate, agentId: string, name: string, paused: boolean): ReturnType<GoalLoopDeps["wakeGate"]> {
+  const decision = policy.check({ kind: "wake", agentId, agentName: name, targetId: agentId, targetName: name, goal: true });
+  if (!decision.allow) return { allowed: false, reason: decision.reason, stopped: policy.isStopped(agentId) };
+  return paused ? { allowed: false, reason: "agent 已暂停，需要先恢复 agent" } : { allowed: true };
+}
+
+export async function notifyGoal(task: Task, text: string, registry: AgentRegistry, options: {
+  vault?: Vault;
+  onTurnEvent?: (event: TurnEvent) => void;
+  chatKeyFor?: (conversation: string) => string | undefined;
+  deliverToChat?: (chat: string, text: string, agentId: string, exempt: boolean) => Promise<unknown>;
+}): Promise<void> {
+  const { assigneeId, conversation } = task;
+  const agent = assigneeId === undefined ? undefined : registry.tryGet(assigneeId);
+  if (!agent || !conversation) return;
+  text = outboundRedactor([...(options.vault?.heldValues() ?? []), ...hostTokens()])(text);
+  const chatKey = task.pursuit?.chatKey ?? options.chatKeyFor?.(conversation);
+  // Check cross-box delivery against the previous transcript, not the notice itself.
+  const push = chatKey === undefined ? undefined : options.deliverToChat?.(chatKey, text, agent.id, true);
+  const at = new Date().toISOString();
+  registry.appendTranscript(agent.id, { role: "assistant", text, at, host: true }, conversation);
+  options.onTurnEvent?.({ type: "told", agentId: agent.id, agentName: agent.profile.name, conversation, text, at });
+  await push;
 }
 
 export interface GoalTurnReport {
@@ -60,7 +92,7 @@ export interface GoalTurnReport {
   conversation?: string;
   how: string;
   /** A bounded execution slice ending normally, distinct from an execution failure. */
-  stopReason?: "turn_budget" | "rounds" | "spend_limit" | "person";
+  stopReason?: "turn_budget" | "goal_budget" | "rounds" | "spend_limit" | "person";
   yieldedToPerson?: true;
   /** Whether any tool outside the bookkeeping set ran. */
   worked: boolean;
@@ -76,11 +108,8 @@ export interface GoalLoopDeps {
   modelRecoveryRoot?: string;
   /** Which agent pursues a task: its assignee. Absent means the loop cannot wake anyone. */
   agentName: (agentId: string) => string | undefined;
-  bus: {
-    isActive(agentId: string, conversation: string): boolean;
-    queuedCount(agentId: string, conversation: string): number;
-    sendFromUser(agentId: string, text: string, options: { conversation?: string; steerable?: boolean; lane?: "user" | "agent" | "background"; synthetic?: boolean; goal?: GoalMarker }): number | undefined;
-    wake(agentId: string): Promise<void>;
+  bus: Pick<AgentBus, "isActive" | "queuedCount" | "wake"> & Partial<Pick<AgentBus, "workAttention">> & {
+    sendFromUser(agentId: string, text: string, options: SendFromUserOptions): number | undefined;
   };
   /**
    * Anything else that holds the conversation: an open turn in the ledger, a question, an approval a turn here is parked on.
@@ -88,7 +117,8 @@ export interface GoalLoopDeps {
    */
   busy: (agentId: string, conversation: string) => string[];
   /** The wake gate (policy): a stopped agent or one over its wake rate is refused. */
-  wakeGate: (agentId: string) => { allowed: boolean; reason?: string };
+  wakeGate: (agentId: string) => { allowed: boolean; reason?: string; stopped?: boolean };
+  isStopped?: (agentId: string) => boolean;
   /** Whether the task's mandate still holds (INV-1457); false leaves the continuation to a person. Absent means always. */
   revalidate?: (task: Task) => boolean;
   /** Plan and todos as the prompt sees them, for the stall hash. */
@@ -125,7 +155,7 @@ export class GoalLoop {
   private readonly pending = new Map<string, Pending>();
   private readonly running = new Map<string, { seq: number; startedAt: number; agentId: string; conversation: string }>();
   /** Pursuits whose continuation could not start: what the person has waited since (unset while only the conversation's own turn is in the way), and the look that is arranged. */
-  private readonly held = new Map<string, { since?: number; checks: number; told: boolean; cancel: () => void }>();
+  private readonly held = new Map<string, { since?: number; checks: number; told: boolean; announced?: string; cancel: () => void }>();
   private seq = 0;
 
   constructor(private readonly deps: GoalLoopDeps) {}
@@ -204,6 +234,7 @@ export class GoalLoop {
       this.deps.log(`goal ${marker.taskId}: continuation ${marker.seq} not run (${!stillActive ? "goal no longer active" : !current ? "a person spoke first" : "superseded"})`);
       return false;
     }
+    if (this.deps.isStopped?.(agentId)) { this.pauseForStop(task); return false; }
     this.running.set(marker.taskId, { seq: marker.seq, startedAt: this.now(), agentId, conversation });
     return true;
   }
@@ -227,6 +258,22 @@ export class GoalLoop {
     return tasks.length;
   }
 
+  /** A person's request to resume paused conversation work, without starting a new work or clearing Stop. */
+  resumeAnswerGoal(id: string, requester: string): "not-for-you" | "not-resumable" | "stopped" | "not-authorized" | "continuations" | "deadline" | "budget" | "other-work" | undefined {
+    const task = this.deps.tasks.get(id), pursuit = task?.pursuit;
+    if (task?.requester !== requester) return "not-for-you";
+    const key = this.keyOf(task);
+    if (!key || pursuit?.completion !== "answer") return "not-resumable";
+    if (task.workRoot?.cancellation || task.mandate?.withdrawn || pursuit.pausedReason === "person" || this.deps.isStopped?.(key.agentId)) return "stopped";
+    if (pursuit.status !== "paused" || pursuit.pausedReason === "needs_person") return "not-resumable";
+    const limit = this.limitReached(pursuit);
+    if (limit !== undefined) return limit;
+    if (this.deps.revalidate?.(task) === false) return "not-authorized";
+    if (!this.canResumeIn(key, pursuit)) return "other-work";
+    this.deps.tasks.setPursuit(id, p => ({ ...p, status: "active", pausedReason: undefined, spent: { ...p.spent, errorStreak: 0 } }), "resumed by the original requester", requester);
+    return undefined;
+  }
+
   // ── Scheduling ───────────────────────────────────────────────────────────────────────
 
   private cancelPending(taskId: string): void {
@@ -248,28 +295,36 @@ export class GoalLoop {
    * end no turn. `reasons` are what the person would have to know; none means only the
    * conversation's own turn or queue is in the way, which is not a wait worth reporting.
    */
-  private hold(task: Task, reasons: readonly string[]): void {
+  private hold(task: Task, reasons: readonly string[], announce?: string): void {
     const earlier = this.held.get(task.id);
     earlier?.cancel();
     const now = this.now();
     const since = reasons.length === 0 ? undefined : earlier?.since ?? now;
     const checks = (earlier?.checks ?? 0) + 1;
-    let told = since !== undefined && earlier?.told === true;
-    if (since !== undefined && !told && now - since >= HELD_NOTICE_MS) {
-      told = true;
-      this.deps.log(`goal ${task.id}: held ${Math.round((now - since) / 60_000)} min (${reasons.join("; ")}); telling the person`);
-      void this.tell(task, heldNotice(task, reasons, now - since));
+    const told = since !== undefined && earlier?.told === true;
+    const delay = Math.min(HELD_RECHECK_MS * 2 ** (checks - 1), HELD_RECHECK_MAX_MS);
+    const notice = announce !== undefined && announce !== earlier?.announced ? announce
+      : !told && since !== undefined && now - since >= HELD_NOTICE_MS ? heldNotice(task, reasons, now - since) : undefined;
+    if (notice !== undefined) {
+      this.deps.log(`goal ${task.id}: held (${reasons.join("; ")}); telling the person`);
+      void this.tell(task, notice);
     }
     const timer = this.schedule(() => {
       const current = this.deps.tasks.get(task.id);
       if (current === undefined) this.release(task.id);
       else this.consider(current);
-    }, Math.min(HELD_RECHECK_MS * 2 ** (checks - 1), HELD_RECHECK_MAX_MS));
-    this.held.set(task.id, { ...(since !== undefined ? { since } : {}), checks, told, cancel: timer.cancel });
+    }, delay);
+    const announced = since === undefined ? undefined : announce ?? earlier?.announced;
+    this.held.set(task.id, { since, checks, told: told || notice !== undefined, announced, cancel: timer.cancel });
+  }
+
+  private canResumeIn(key: Key, pursuit: Pursuit): boolean {
+    return this.deps.bus.workAttention?.canResumeIn(key.agentId, key.conversation, pursuit.workId, key.taskId) !== false;
   }
 
   /** What stands in the way of a continuation right now: undefined when nothing does, empty when only the conversation's own turn or queue. */
-  private inTheWay(key: Key): string[] | undefined {
+  private inTheWay(key: Key, pursuit: Pursuit): string[] | undefined {
+    if (!this.canResumeIn(key, pursuit)) return ["当前会话有另一项未完成的任务 / another task in this conversation is unfinished"];
     if (this.deps.bus.isActive(key.agentId, key.conversation) || this.deps.bus.queuedCount(key.agentId, key.conversation) > 0) return [];
     const reasons = this.deps.busy(key.agentId, key.conversation);
     return reasons.length > 0 ? reasons : undefined;
@@ -281,7 +336,7 @@ export class GoalLoop {
     const pursuit = task.pursuit;
     if (key === undefined || pursuit === undefined || pursuit.status !== "active") { this.release(task.id); return; }
     if (this.pending.has(task.id) || this.running.has(task.id)) return;
-    const blocked = this.inTheWay(key);
+    const blocked = this.inTheWay(key, pursuit);
     if (blocked !== undefined) { this.hold(task, blocked); return; }
     const seq = ++this.seq;
     const personSeq = this.personSeq.get(this.convKey(key.agentId, key.conversation)) ?? 0;
@@ -289,7 +344,7 @@ export class GoalLoop {
     this.pending.set(task.id, { seq, personSeq, cancel: timer.cancel });
   }
 
-  private limitReached(pursuit: Pursuit): PausedReason | undefined {
+  private limitReached(pursuit: Pursuit): "continuations" | "deadline" | "budget" | undefined {
     if (pursuit.spent.continuations >= pursuit.limits.continuations) return "continuations";
     if (pursuit.spent.activeMs >= pursuit.limits.activeMs) return "deadline";
     let held = 0, known = 0;
@@ -326,21 +381,29 @@ export class GoalLoop {
     // during the delay (then the sequence moved and this wake is dropped at turnStarting; their
     // turn's end reconsiders the goal), or a turn may have begun.
     if ((this.personSeq.get(this.convKey(key.agentId, key.conversation)) ?? 0) !== personSeq) return false;
-    const blocked = this.inTheWay(key);
+    const blocked = this.inTheWay(key, pursuit);
     if (blocked !== undefined) { this.hold(task, blocked); return false; }
     if (this.deps.revalidate?.(task) === false) {
       this.deps.log(`goal ${task.id}: continuation held, the mandate no longer holds; waiting for the person`);
-      this.hold(task, ["这件事的授权已经不成立，需要你重新确认"]);
+      this.hold(task, ["授权已失效"], `目标 ${task.id} 正在等待授权，进度已保存。请有权限的人恢复原任务的授权；系统会自动复查，但在授权恢复前不会继续。`);
       return false;
     }
     const limit = this.limitReached(pursuit); // recheck durable holds and a person's changed limits at the actual wake
     const gate = this.deps.wakeGate(key.agentId);
     if (!gate.allowed) {
-      this.deps.log(`goal ${task.id}: continuation held by the wake gate${gate.reason !== undefined ? ` (${gate.reason})` : ""}`);
-      this.hold(task, ["唤醒被拦下了（唤醒过于频繁，或 agent 被停下）"]);
+      const reason = gate.reason ?? "下一轮暂时无法启动";
+      if (gate.stopped) this.pauseForStop(task);
+      else if (limit !== undefined) {
+        this.deps.log(`goal ${task.id}: finish-only turn refused by the wake gate (${reason}); needs a person`);
+        this.deps.tasks.setPursuit(task.id, p => ({ ...p, status: "paused", pausedReason: limit }), `finish-only turn refused by the wake gate: ${reason}`);
+        void this.tell(task, stopNotice(task, limit, `收尾回合被唤醒限制拦下：${reason}`));
+      }
+      else {
+        this.deps.log(`goal ${task.id}: continuation held by the wake gate (${reason}); will retry`);
+        this.hold(task, [reason], `目标 ${task.id} 的下一轮还没开始：${reason}。进度已保存，系统会重试，不需要重新发任务。`);
+      }
       return false;
     }
-    this.release(task.id);
     const marker: GoalMarker = {
       taskId: task.id, progressScope: progressScope(task),
       workId: pursuit.workId,
@@ -349,14 +412,33 @@ export class GoalLoop {
       ...(limit !== undefined ? { finishOnly: true as const, reason: limit } : {}),
     };
     const nth = pursuit.spent.continuations + 1;
+    const text = limit === undefined ? continuationNotice(task, nth, this.deps.progress?.(task) ?? []) : finishOnlyNotice(task, limit);
+    try {
+      const principalId = task.requester === "web" || task.requester === "host" ? undefined : task.requester;
+      this.deps.bus.sendFromUser(key.agentId, text, {
+        conversation: key.conversation, synthetic: true, steerable: false,
+        lane: "background", goal: marker, ...(principalId === undefined ? {} : { principalId }),
+      }); // model-text: goal
+    } catch (error) {
+      this.deps.log(`goal ${task.id}: could not enqueue the next turn: ${error instanceof Error ? error.message : String(error)}`);
+      this.hold(task, ["下一轮未能入队"], `目标 ${task.id} 的下一轮未能入队。进度已保存，系统会重试，不需要重新发任务。`);
+      return false;
+    }
+    this.release(task.id);
     this.deps.tasks.setPursuit(task.id, current => ({ ...current, spent: { ...current.spent, continuations: nth } }), limit === undefined ? `continuation ${nth} started` : `finish-only turn started: ${limit}`);
     this.deps.log(`goal ${task.id}: ${limit === undefined ? `continuation ${nth}` : `finish-only turn (${limit})`} for ${this.deps.agentName(key.agentId) ?? key.agentId} (workId ${pursuit.workId})`);
-    const text = limit === undefined ? continuationNotice(task, nth, this.deps.progress?.(task) ?? []) : finishOnlyNotice(task, limit);
-    this.deps.bus.sendFromUser(key.agentId, text, { conversation: key.conversation, synthetic: true, steerable: false, lane: "background", goal: marker }); // model-text: goal
     return true;
   }
 
   // ── The report ───────────────────────────────────────────────────────────────────────
+
+  private pauseForStop(task: Task, elapsed = 0, cost = 0): void {
+    this.deps.tasks.setPursuit(task.id, p => ({
+      ...p, status: "paused", pausedReason: "person",
+      spent: { ...p.spent, activeMs: p.spent.activeMs + elapsed, cost: Math.max(p.spent.cost, cost) },
+    }), "paused: a person pressed Stop");
+    void this.tell(task, stopNotice(task, "person"));
+  }
 
   /** A continuation turn ended; account for it and decide what happens next. */
   async turnEnded(report: GoalTurnReport): Promise<void> {
@@ -384,29 +466,23 @@ export class GoalLoop {
       return;
     }
 
-    if (marker.finishOnly === true) {
-      const reason = marker.reason ?? "continuations";
-      this.deps.tasks.setPursuit(task.id, current => ({ ...current, status: "paused", pausedReason: reason, spent: { ...current.spent, activeMs: current.spent.activeMs + elapsed, cost: Math.max(current.spent.cost, cost) } }), `paused: ${reason}, after a finish-only turn`);
+    if (report.stopReason === "person") { this.pauseForStop(task, elapsed, cost); return; }
+
+    if (marker.finishOnly === true || report.stopReason === "spend_limit") {
+      const reason = marker.finishOnly ? marker.reason ?? "continuations" : "spend_limit";
+      this.deps.tasks.setPursuit(task.id, current => ({ ...current, status: "paused", pausedReason: reason, spent: { ...current.spent, activeMs: current.spent.activeMs + elapsed, cost: Math.max(current.spent.cost, cost) } }), `paused: ${reason}`);
       this.deps.log(`goal ${task.id}: paused (${reason}) after ${pursuit.spent.continuations} continuations`);
       await this.tell(task, `${report.finalText?.trim() ? `${report.finalText.trim()}\n\n` : ""}${stopNotice(this.deps.tasks.get(task.id)!, reason)}`);
       return;
     }
 
-    if (report.how === "waiting_confirmation") {
+    if (report.how === "waiting_confirmation" || report.stopReason === "goal_budget") {
       this.deps.tasks.setPursuit(task.id, current => ({
         ...current, spent: { ...current.spent, activeMs: current.spent.activeMs + elapsed, cost: Math.max(current.spent.cost, cost) },
-      }), "continuation waiting for confirmation");
+      }), report.stopReason === "goal_budget" ? "goal budget reached; only the progress report remains" : "continuation waiting for confirmation");
       return;
     }
 
-    // A person pressed Stop (INV-2421): the request waits for them, not for a retry thirty seconds on.
-    if (report.stopReason === "person") {
-      this.deps.tasks.setPursuit(task.id, current => ({
-        ...current, status: "paused", pausedReason: "person",
-        spent: { ...current.spent, activeMs: current.spent.activeMs + elapsed, cost: Math.max(current.spent.cost, cost) },
-      }), "paused: a person pressed Stop");
-      return;
-    }
     const budgetSlice = report.how === "incomplete" && report.stopReason === "turn_budget";
     if (report.how !== "done" && report.how !== "silent" && !budgetSlice) {
       const failures = (pursuit.spent.errorStreak ?? 0) + 1;
@@ -425,6 +501,7 @@ export class GoalLoop {
       const timer = this.schedule(() => { this.start(key, seq, personSeq); }, delay);
       this.pending.set(task.id, { seq, personSeq, cancel: timer.cancel });
       this.deps.tasks.setPursuit(task.id, current => ({ ...current, spent: { ...current.spent, errorStreak: failures, activeMs: current.spent.activeMs + elapsed, cost: Math.max(current.spent.cost, cost) } }), `continuation turn ${report.how}; retry ${failures} of ${MAX_CONTINUATION_RETRIES} after backoff`);
+      if (failures === 1) await this.tell(task, `目标 ${task.id} 的续跑没能完成。进度已保存，系统会在约 ${delay / 1000} 秒后重试，不需要重新发任务。`);
       return;
     }
 

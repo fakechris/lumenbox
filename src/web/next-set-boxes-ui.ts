@@ -28,11 +28,11 @@ function loadBoxSet() {
   loadBoxMore();
 }
 
-/** Whether an image has something newer to move to, and what to say of it. */
+/** Whether an image has something newer to move to, and what to say of it. An image that has to be downloaded is not "ready", whether or not a box runs (INV-2896). */
 function imageWord(state) {
   if (!state) return "unknown";
   if (state.runningId && state.expectedId && state.runningId === state.expectedId) return "current";
-  return state.available ? "ready" : state.needsPull ? "pull" : "behind";
+  return state.needsPull ? "pull" : state.available ? "ready" : "behind";
 }
 
 function imageBlock() {

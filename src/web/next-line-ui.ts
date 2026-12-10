@@ -70,6 +70,8 @@ function nowOnRow(row) {
 
 /** The sentence under a work row's title: what the person is asked, else what the member says it is doing, else where the work stands. */
 function reasonOf(row, notMine) {
+  var pause = goalPauseOf(row);
+  if (pause) return t("ui.tf.pause." + pause);
   // What the agent itself asks of the person comes before any sentence from the table (INV-1923).
   if (row.ask && !putOff(row)) return row.ask.title;
   var owed = next.mine.concat(next.unread || []).filter(function (item) { return item.ref === row.id; })[0];

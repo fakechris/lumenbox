@@ -48,6 +48,13 @@ adding `Send now`, six everyday moments still created friction:
    - Replacing the permanent waiting box, a compact top pill (`N needs you`) opens a centered
      focused decision card (`1/N` pager, `Replying to` composer binding, and one-click `Retry`
      when a wait expires).
+   - The pill is the sidebar's list read for one agent and one conversation, not a second count
+     (`INV-1627`, `INV-2871`): its entries are the work that waits here, the cards held for a
+     secret, and then every other item `Needs you` lists for this agent here — a consent on its
+     own card, a question, a draft or a routine that is not running on the row the Inbox draws
+     for it. An item is one entry however many of those would stand for it, so the pill and the
+     sidebar cannot say 1 and 2 about the same agent. An item about a message lands on it; one
+     taller than the view is shown from its end, where it asks, with the button that answers.
 3. **Queue by default on `Enter`; interrupt explicitly on `⌘+Enter` (`Ctrl+Enter`).** Pressing
    `Enter` while an agent works must never accidentally disrupt a long-running task. The
    composer says both actions plainly while the agent is busy.

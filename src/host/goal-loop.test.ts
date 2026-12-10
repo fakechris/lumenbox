@@ -2,10 +2,14 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { rmSync } from "node:fs";
 import { join } from "node:path";
+import type { AgentRegistry } from "../agents/registry.ts";
+import { WorkAttention, type CurrentWork } from "../agents/work-attention.ts";
 import { ModelRetries } from "./model-retries.ts";
 import { TaskStore } from "./tasks.ts";
-import { newPursuit, type GoalMarker } from "./goal-mode.ts";
+import { goalCommand, newPursuit, type GoalMarker } from "./goal-mode.ts";
 import { ANTI_SPIN_LIMIT, CONTINUATION_DELAY_MS, GoalLoop, runGoalTurn, HELD_NOTICE_MS, HELD_RECHECK_MAX_MS, HELD_RECHECK_MS, MAX_CONTINUATION_RETRIES, RETRY_BACKOFF_MS, STALL_LIMIT, isWorkingTool, type GoalLoopDeps } from "./goal-loop.ts";
+import { notifyGoal } from "./goal-loop.ts";
+import { Vault } from "./vault.ts";
 
 import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
 
@@ -15,12 +19,12 @@ useTempDirCleanup();
  * A harness around the loop: a fake bus that records wakes, a clock that only moves when the
  * test moves it, timers that fire when the test says so, and a chat that keeps what it was told.
  */
-function harness(over: Partial<GoalLoopDeps> = {}) {
+function harness(over: Partial<GoalLoopDeps> = {}, workAttention?: WorkAttention) {
   const dir = tempDir("agentbox-goal-loop-");
   const tasks = new TaskStore(join(dir, "tasks.jsonl"));
   let nowMs = Date.parse("2026-09-27T09:00:00Z");
   const timers: { fn: () => void; at: number; ms: number; cancelled: boolean }[] = [];
-  const wakes: { agentId: string; text: string; goal?: GoalMarker }[] = [];
+  const wakes: { agentId: string; text: string; goal?: GoalMarker; principalId?: string }[] = [];
   const told: string[] = [];
   const busy: string[] = [];
   let active = false;
@@ -31,8 +35,9 @@ function harness(over: Partial<GoalLoopDeps> = {}) {
     bus: {
       isActive: () => active,
       queuedCount: () => queued,
-      sendFromUser: (agentId, text, options) => { wakes.push({ agentId, text, ...(options.goal !== undefined ? { goal: options.goal } : {}) }); return 1; },
+      sendFromUser: (agentId, text, options) => { wakes.push({ agentId, text, goal: options.goal, principalId: options.principalId }); return 1; },
       wake: async () => {},
+      ...(workAttention === undefined ? {} : { workAttention }),
     },
     busy: () => busy,
     wakeGate: () => ({ allowed: true }),
@@ -63,9 +68,78 @@ function harness(over: Partial<GoalLoopDeps> = {}) {
   };
 }
 
+test("a Goal notice masks a held value in the transcript, live event and external chat", async () => {
+  const h = harness();
+  try {
+    const secret = "fake-held-value-697903", reports: string[] = [];
+    const dir = tempDir("goal-vault-");
+    const vault = new Vault(join(dir, "vault.json"), join(dir, "audit.jsonl"));
+    vault.setSecret({ id: "TEST_SECRET", value: secret, description: "", grants: [] });
+    const registry = {
+      tryGet: () => ({ id: "nova", profile: { name: "Nova" } }),
+      appendTranscript: (_agent: string, entry: { text: string }) => { reports.push(entry.text); },
+    } as unknown as AgentRegistry;
+    await notifyGoal(h.task, `Partial result: ${secret}`, registry, {
+      vault,
+      onTurnEvent: event => { if (event.type === "told") reports.push(event.text); },
+      deliverToChat: async (_chat, text) => { reports.push(text); },
+    });
+    assert.deepEqual(reports, Array(3).fill("Partial result: [vault:TEST_SECRET]"));
+  } finally { h.cleanup(); }
+});
+
 const CONV = "feishu-private";
 /** A continuation wake as the bus hands it to the turn. */
 const inbound = (goal: GoalMarker) => ({ id: `g${goal.seq}`, fromId: "user", fromName: "user", text: "", priority: false, receivedAt: "", synthetic: true as const, goal });
+
+test("only the original authorized requester can resume the same saved answer Goal, within its existing limits", () => {
+  let stopped = false, authorized = true;
+  const focus = new WorkAttention();
+  const h = harness({ isStopped: () => stopped, revalidate: () => authorized }, focus);
+  try {
+    const pursuit = newPursuit({ objective: "saved work", workId: "original-work", completion: "answer", limits: { continuations: 5, activeMs: 1000 } });
+    const task = h.tasks.create({ title: "saved work", requester: "principal-user", assigneeId: "nova", conversation: CONV, pursuit: {
+      ...pursuit, status: "paused", pausedReason: "error", spent: { ...pursuit.spent, continuations: 2, cost: 13 },
+    } })!;
+    h.tasks.setPursuit(h.task.id, p => ({ ...p, status: "paused", pausedReason: "person" }), "unrelated task paused");
+    const resume = () => h.loop.resumeAnswerGoal(task.id, task.requester);
+    assert.equal(h.loop.resumeAnswerGoal(task.id, "somebody-else"), "not-for-you");
+    stopped = true;
+    assert.equal(resume(), "stopped");
+    stopped = false;
+    authorized = false;
+    assert.equal(resume(), "not-authorized");
+    authorized = true;
+    h.tasks.setPursuit(task.id, p => ({ ...p, limits: { ...p.limits, continuations: 2 } }), "continuation limit");
+    assert.equal(resume(), "continuations");
+    h.tasks.setPursuit(task.id, p => ({ ...p, limits: { ...p.limits, continuations: 5 }, spent: { ...p.spent, activeMs: 1000 } }), "time limit");
+    assert.equal(resume(), "deadline");
+    h.tasks.setPursuit(task.id, p => ({ ...p, limits: { ...p.limits, budget: 13 }, spent: { ...p.spent, activeMs: 25 } }), "goal budget");
+    assert.equal(resume(), "budget");
+    assert.equal(h.fire(), 0, "none of the refusals arranges a wake");
+    h.tasks.setPursuit(task.id, p => ({ ...p, limits: { ...p.limits, budget: 20 } }), "budget restored");
+    const newer: CurrentWork = { id: "newer-work", taskId: "other", owner: "nova", conversation: CONV,
+      generation: 1, epoch: 0, status: "waiting", messages: [], awaiting: [], peers: [] };
+    focus.project(newer);
+    assert.equal(resume(), "other-work");
+    assert.equal(h.tasks.get(task.id)?.pursuit?.status, "paused", "a refused resume remains retryable");
+    assert.equal(h.fire(), 0, "nothing is queued behind unfinished work");
+    focus.cancel(newer, task.requester, "stopped the newer work");
+    assert.equal(resume(), undefined);
+    h.fire();
+    assert.equal(h.wakes.length, 1);
+    assert.equal(h.wakes[0]!.principalId, task.requester, "the wake runs under the original requester");
+    const marker = h.wakes[0]!.goal!;
+    assert.equal(marker.taskId, task.id);
+    assert.equal(marker.workId, "original-work");
+    assert.equal(h.tasks.get(task.id)?.pursuit?.spent.cost, 13);
+    assert.equal(h.tasks.get(task.id)?.pursuit?.spent.continuations, 3);
+    h.tasks.setPursuit(task.id, p => ({ ...p, status: "paused", pausedReason: "error" }), "paused again");
+    h.tasks.withdraw(task.id, task.requester, "authorization withdrawn");
+    assert.equal(resume(), "stopped");
+    assert.equal(h.fire(), 0, "withdrawn work cannot queue another wake");
+  } finally { h.cleanup(); }
+});
 
 test("an idle conversation with an active goal gets one continuation after the delay, and only one", () => {
   const h = harness();
@@ -188,7 +262,9 @@ test("a continuation that cannot start is held and starts by itself once the way
     mandate = true;
     h.tick(HELD_RECHECK_MS * 2); h.fire(); h.fire();
     assert.equal(h.wakes.length, 2, "the window rolled and the mandate is back: the continuation starts");
-    assert.deepEqual(h.told, [], "none of these waits reached the limit");
+    assert.equal(h.told.length, 2, "new blockers are reported once, before the long-wait threshold");
+    assert.match(h.told[0]!, /over the wake rate.*系统会重试/);
+    assert.match(h.told[1]!, /授权.*在授权恢复前不会继续/);
   } finally { h.cleanup(); }
 });
 
@@ -208,7 +284,7 @@ test("a goal held past the limit tells the person once what it is waiting on; it
     assert.deepEqual(h.told, [], "the wait is counted from when the question was in the way, not from the turn before it");
     look(); await Promise.resolve();
     assert.equal(h.told.length, 1);
-    assert.match(h.told[0]!, new RegExp(`^目标 ${h.task.id} 仍在进行，但下一步已经等了 30 分钟没能开始：有一个提问在等你回答。`));
+    assert.match(h.told[0]!, new RegExp(`^目标 ${h.task.id} 的下一步已等待 30 分钟：有一个提问在等你回答。`));
     assert.equal(h.pursuit().status, "active", "telling is not pausing: it continues by itself when the wait ends");
     for (let waited = 0; waited < HELD_NOTICE_MS * 2; waited += HELD_RECHECK_MAX_MS) look();
     assert.equal(h.told.length, 1, "once per wait");
@@ -304,7 +380,8 @@ test("a failed continuation is retried with backoff, and after the retries the g
     }
     assert.equal(h.pursuit().status, "paused");
     assert.equal(h.pursuit().pausedReason, "error");
-    assert.match(h.told[0] ?? "", /连续几次续跑都失败了（最近一次：failed）/);
+    assert.match(h.told[0] ?? "", /30 秒后重试/);
+    assert.match(h.told.at(-1) ?? "", /连续几次续跑都失败了（最近一次：failed）/);
   } finally { h.cleanup(); }
 });
 
@@ -334,6 +411,14 @@ test("a continuation a person stopped pauses the goal at once: no retry undoes t
     assert.equal(h.timers.length, 0, "nothing is scheduled to run it again");
     h.loop.onTurnFinished("nova");
     assert.equal(h.wakes.length, 1, "and the turn ending does not start the next continuation");
+    assert.match(h.told[0]!, /不会自动重试.*\/goal resume/);
+    const result = goalCommand({ tasks: h.tasks, mayUse: () => true, contextMode: () => "normal", blockers: () => [] },
+      { agentId: "nova", conversation: CONV, requester: h.task.requester, privateChat: true, text: "/goal resume", operationId: "resume" });
+    assert.match(result.text, /已请求目标/);
+    h.fire();
+    assert.equal(h.wakes[1]?.goal?.taskId, wake.goal?.taskId);
+    assert.equal(h.wakes[1]?.goal?.workId, wake.goal?.workId);
+    assert.equal(h.pursuit().spent.continuations, 2, "the old slice is still charged");
   } finally { h.cleanup(); }
 });
 
@@ -354,7 +439,12 @@ test("at the continuation limit the last turn is finish-only, its report reaches
     // Active-time limit works the same way.
     h.tasks.setPursuit(h.task.id, p => ({ ...p, status: "active", pausedReason: undefined, limits: { continuations: 30, activeMs: 1_000 }, spent: { ...p.spent, activeMs: 1_000 } }), "resumed with time spent");
     h.loop.onTurnFinished("nova"); h.fire();
-    assert.equal(h.wakes.at(-1)?.goal?.reason, "deadline");
+    const final = h.wakes.at(-1)!.goal!;
+    assert.equal(final.reason, "deadline");
+    assert.equal(h.loop.turnStarting("nova", CONV, [inbound(final)]), true);
+    await h.loop.turnEnded({ marker: final, how: "incomplete", stopReason: "spend_limit", worked: false });
+    assert.equal(h.pursuit().pausedReason, "deadline", "a spend refusal cannot replace the actual hard stop");
+    assert.doesNotMatch(h.told.at(-1) ?? "", /\/goal resume/);
   } finally { h.cleanup(); }
 });
 
@@ -370,6 +460,19 @@ test("the wake gate holds a continuation, and rearm looks at every active goal a
     h.fire();
     assert.equal(h.wakes.length, 1, "a new process picks the goal up from the board");
     assert.equal(h.wakes[0]!.goal?.workId, "w-1", "under the same workId");
+  } finally { h.cleanup(); }
+});
+
+test("if the gate refuses a finish-only turn, the person hears why and it does not retry", () => {
+  const h = harness({ wakeGate: () => ({ allowed: false, reason: "wake limit" }) });
+  try {
+    h.tasks.setPursuit(h.task.id, p => ({ ...p, spent: { ...p.spent, continuations: p.limits.continuations } }), "all slices spent");
+    h.fire();
+    assert.equal(h.pursuit().status, "paused");
+    assert.equal(h.pursuit().pausedReason, "continuations");
+    assert.deepEqual(h.wakes, []);
+    assert.match(h.told[0]!, /收尾回合被唤醒限制拦下：wake limit.*不会自动重试/);
+    assert.equal(h.fire(), 0);
   } finally { h.cleanup(); }
 });
 
@@ -524,7 +627,7 @@ test("a continuation turn that leaves before it can report is closed as a failed
     assert.equal(h.pursuit().status, "paused");
     assert.equal(h.pursuit().pausedReason, "error");
     assert.equal(h.pursuit().spent.errorStreak, MAX_CONTINUATION_RETRIES + 1);
-    assert.match(h.told[0] ?? "", /连续几次续跑都失败了（最近一次：failed）/);
+    assert.match(h.told.at(-1) ?? "", /连续几次续跑都失败了（最近一次：failed）/);
 
     // A continuation that is out of date is not run, and so has no end to report.
     let ran = false;

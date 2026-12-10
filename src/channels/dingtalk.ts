@@ -63,6 +63,7 @@ import { GatewayRefused, openStream, streamStatus } from "./dingtalk-stream.ts";
 import { StreamConnection } from "./stream-connection.ts";
 import type { StatusLine } from "./status-line.ts";
 import { roomFactsOf, type RoomFacts } from "./dingtalk-room.ts";
+import { senderOf, staffIdOf } from "./dingtalk-sender.ts";
 import { personOfChatKey, writingFirst } from "./person-chat.ts";
 
 /**
@@ -845,8 +846,10 @@ export class DingTalkChannel implements ChannelAdapter {
     const chatKey = `${this.name}:${
       payload.conversationId ?? payload.senderStaffId ?? payload.senderId ?? "unknown"
     }`;
-    const identity = `${this.name}:${payload.senderStaffId ?? payload.conversationId ?? "unknown"}`;
-    const sender = payload.senderStaffId ?? payload.conversationId ?? "unknown";
+    // The person, never the room (dingtalk-sender.ts).
+    const person = senderOf(payload);
+    const identity = `${this.name}:${person ?? "unknown"}`;
+    const sender = person ?? "unknown";
 
     // Logged before anything can drop it, under the business id when there is one:
     // the transport id changes per redelivery, and the ledger follows the message.
@@ -1049,7 +1052,7 @@ export class DingTalkChannel implements ChannelAdapter {
         conversationId: conversationId ?? "",
         // The user id inside the identity: what oToMessages addresses when the
         // webhook has expired and the route turns out to be a direct session.
-        ...(identity.startsWith(`${this.name}:`) ? { userId: identity.slice(this.name.length + 1) } : {}),
+        ...staffIdOf(this.name, identity),
       },
       "text",
       text
@@ -1354,7 +1357,7 @@ export class DingTalkChannel implements ChannelAdapter {
     const target = {
       route,
       conversationId: conversationId ?? "",
-      ...(identity.startsWith(`${this.name}:`) ? { userId: identity.slice(this.name.length + 1) } : {}),
+      ...staffIdOf(this.name, identity),
     };
     const approvalId = card.approvalId;
     const instanceId = await this.createAndDeliverCard(
@@ -1398,7 +1401,7 @@ export class DingTalkChannel implements ChannelAdapter {
     const target = {
       route,
       conversationId,
-      ...(asker?.startsWith(`${this.name}:`) ? { userId: asker.slice(this.name.length + 1) } : {}),
+      ...staffIdOf(this.name, asker),
     };
     return this.createAndDeliverCard(target, this.taskCardTemplateId, taskVarsFor(card));
   }

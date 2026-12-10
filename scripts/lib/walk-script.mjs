@@ -13,7 +13,7 @@ export const WORDS = {
     offlineHintFalse: "浏览器显示离线时仍然发送", failedRequestDraft: "请求失败后重试这条草稿",
     quoteDraft: "保留这段虚构草稿", quoteReply: "再补充一个虚构细节",
     ask: "问我一个问题", askAnswer: "欧洲", askInboxTopic: "在独立话题里提个问题", askTopic: "在话题里再问我一个问题", askTopicAnswer: "话题里回答：欧洲", crossPerson: "我不是 Chris，这个问题还在等他。",
-    park: "十月对账推进一下", aside: "发票是发到哪个邮箱的？", parkAgain: "十月的对账卡在哪了", parkReply: "已经下载好了，放在 inbox/ 里",
+    park: "十月对账推进一下", aside: "发票是发到哪个邮箱的？", parkAgain: "十月的对账卡在哪了", parkReply: "已经下载好了，放在 inbox/ 里", parkLong: "把十一月的账也逐项核对一遍", parkLongReply: "十一月的发票也下载好了，同样放在 inbox/ 里",
     asideConsent: "OpsOne 是做什么的？", asideResult: "发布说明有多长？",
     tell: "帮我按模板建一个 agent", tellAnswer: "叫它 Lumen，模板在 templates/ops.md",
     consentOne: "建一个叫 OpsOne 的成员", consentTwo: "建一个叫 OpsTwo 的成员", refuseWhy: "先别建，等名单定了再说",
@@ -32,7 +32,7 @@ export const WORDS = {
     offlineHintFalse: "Send this while the browser says offline", failedRequestDraft: "Keep this draft after request failure",
     quoteDraft: "Keep this fictional draft", quoteReply: "Add one fictional detail",
     ask: "Ask me something", askAnswer: "Europe", askInboxTopic: "Ask a separate question in this topic", askTopic: "Ask me another question in the topic", askTopicAnswer: "Topic answer: Europe", crossPerson: "I am not Chris; this question is still waiting for them.",
-    park: "Please reconcile October", aside: "Which mailbox does the invoice go to?", parkAgain: "Where is October's reconciliation stuck?", parkReply: "Downloaded it, it is in inbox/",
+    park: "Please reconcile October", aside: "Which mailbox does the invoice go to?", parkAgain: "Where is October's reconciliation stuck?", parkReply: "Downloaded it, it is in inbox/", parkLong: "Check November's books line by line too", parkLongReply: "November's invoice is downloaded too, also in inbox/",
     asideConsent: "What would OpsOne do?", asideResult: "How long are the notes?",
     tell: "Build an agent from my template", tellAnswer: "Call it Lumen; the template is templates/ops.md",
     consentOne: "Create one called OpsOne", consentTwo: "Create one called OpsTwo", refuseWhy: "Not until the roster is settled",
@@ -48,9 +48,20 @@ export const WORDS = {
   },
 };
 
+/**
+ * An asking message taller than the window (INV-2871): a long report, one paragraph an item, and at its end the one thing only
+ * the person can do. The pill brings that end into view; centring such a message would leave both ends outside the window.
+ * The paragraphs claim nothing was checked or verified: the host answers an agent that says so without a tool call by sending
+ * the model a second request, which is a turn this script does not have a reply for.
+ */
+const LONG_END = { zh: "剩下一步只有你能做：下载十一月的发票。", en: "One step is left that only you can do: download November's invoice." };
+const longReport = (lang, item) => [...Array.from({ length: 40 }, (_, n) => item(n + 1)), LONG_END[lang]].join("\n\n");
+
 /** What the agent says, by language: the replies whose words the walk looks for in the thread. */
 export const SAYS = {
   zh: {
+    longEnd: LONG_END.zh, longWait: longReport("zh", n => `第 ${n} 段：十一月的账单明细，等发票到了再往下走。`),
+    longNote: "请你做：登录供应商后台，下载十一月发票\n为什么是你：验证码只发到你的手机。",
     reportDone: "季度报告生成好了。", essay: "这是一段很长的总结。", region: "用哪个区域：欧洲还是美国？", askWait: "等你回答。", regionDone: "好，用欧洲。", topicRegionDone: "话题里的答案收到了。", crossPersonDone: "我会等 Chris 回答这个问题。",
     parkNote: "请你做：登录供应商后台，下载十月发票\n为什么是你：验证码只发到你的手机。", parkWait: "发票要你来下。",
     aside: "发到财务的那个邮箱。", parkDone: "收到，接着对账。", asideConsent: "它负责运维清单。", asideResult: "一页。",
@@ -69,6 +80,8 @@ export const SAYS = {
     multiStepTell: "阶段进展：已确认无需标注，正在生成最终稿。", multiStepDone: "已按最新方法论重新整理完成。",
   },
   en: {
+    longEnd: LONG_END.en, longWait: longReport("en", n => `Part ${n}: the November statement lines, waiting for the invoice.`),
+    longNote: "Please do: Sign in to the vendor portal and download the November invoice\nWhy you: The code goes to your phone.",
     reportDone: "The quarterly report is ready.", essay: "Here is a very long summary.", region: "Which region: Europe or the US?", askWait: "Waiting for your answer.", regionDone: "Europe it is.", topicRegionDone: "I got the answer in the topic.", crossPersonDone: "I will wait for Chris to answer this question.",
     parkNote: "Please do: Sign in to the vendor portal and download the October invoice\nWhy you: The code goes to your phone.",
     parkWait: "The invoice needs you.", aside: "To the finance mailbox.", parkDone: "Got it, reconciling now.", asideConsent: "It runs the ops checklist.", asideResult: "One page.",
@@ -194,7 +207,7 @@ export function reply(lang, said, turn) {
   const notice = /answered on (t\d+)/.exec(said)?.[1];
   // `wait`: the agent takes a moment before moving it on, so the line the answer left can be read before it becomes "ended".
   const close = (id, wait) => ["close", () => (id ? call("Tasks", { action: "submit", id, note: s.closed, evidence: ["the conversation: what the person said"] }, "close", wait ? { wait } : {}) : null)];
-  if (has(w.parkReply)) return plan([close(notice)], s.parkDone);
+  if (has(w.parkReply) || has(w.parkLongReply)) return plan([close(notice)], s.parkDone);
   if (has(w.aside)) return [text(s.aside)];
   if (has(w.asideConsent)) return [text(s.asideConsent)];
   if (has(w.asideResult)) return [text(s.asideResult)];
@@ -207,6 +220,8 @@ export function reply(lang, said, turn) {
   }
   // Asked again where it is stuck: the agent parks the same work on the person again, a new request (INV-2491).
   if (has(w.parkAgain)) return plan([update(w.park, { status: "blocked", note: s.parkNote })], s.parkWait);
+  // The same, in a message longer than the window (INV-2871): what it asks is at its end.
+  if (has(w.parkLong)) return plan([onTask(w.parkLong), update(w.parkLong, { status: "blocked", note: s.longNote })], s.longWait);
   if (has(w.park)) return plan([onTask(w.park), update(w.park, { status: "blocked", note: s.parkNote })], s.parkWait);
   if (has(w.tellAnswer)) return plan([close(taskOf(w.tell), 3000)], s.tellDone);
   if (has(w.tell)) return plan([onTask(w.tell), update(w.tell, { status: "blocked", note: s.tellNote })], s.tellWait);

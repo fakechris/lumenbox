@@ -32,6 +32,7 @@
 
 import { envNumber } from "../config.ts";
 import { dispositionOf } from "./disposition.ts";
+import { providerErrorType } from "./failure-taxonomy.ts";
 
 /** Codes that mean the connection broke, not that the request was wrong. */
 const TRANSIENT_ERRNO_CODES: ReadonlySet<string> = new Set([
@@ -224,6 +225,7 @@ function collect(error: unknown, seen: Set<unknown>, into: Set<FailureKind>): vo
     message?: unknown;
     cause?: unknown;
     errors?: unknown;
+    error?: unknown;
   };
 
   // The Anthropic SDK names a timed-out fetch and then drops the cause. The message is
@@ -243,6 +245,14 @@ function collect(error: unknown, seen: Set<unknown>, into: Set<FailureKind>): vo
     // Every other 4xx is the request being wrong. Retrying it is how a bug becomes a bill.
     else if (status >= 400) into.add("permanent");
   }
+
+  // An error the provider reports inside a stream that already answered 200 has no HTTP status — the SDK throws an
+  // APIError holding only the body — so the type the body names stands for the status it would have had: `api_error`
+  // is the provider's 500 and `timeout_error` its 504, read as those statuses are above. The other types (overloaded,
+  // rate limit, bad request, auth) already read from their words, and permanent and capacity still outrank this one.
+  // Seen 2026-12-08, "Upstream stream ended without a terminal response event": unknown, so a turn was lost to a blip.
+  const providerType = providerErrorType(record);
+  if (providerType === "api_error" || providerType === "timeout_error") into.add("transient");
 
   if (typeof record.code === "string" && TRANSIENT_ERRNO_CODES.has(record.code.toUpperCase())) {
     into.add("transient");

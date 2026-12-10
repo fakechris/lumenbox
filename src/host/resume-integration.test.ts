@@ -919,9 +919,9 @@ test("an approval whose turn ended by saying it waits survives the sweep, and a 
     assert.deepEqual(orch.turns!.interrupted({ includeForks: true }), [], "the turn that asked has ended");
     assert.equal(orch.approvalIsParked(approvalId), false);
 
-    // The host's sweep, a minute later and an hour later: the person has not answered yet, and may still.
-    for (const later of [60_000, 3_600_000]) assert.deepEqual(staleApprovals(orch.policy.pending(), Date.now() + later), [], `expired ${later / 1000} s after the turn ended`);
-    // After a day it is over.
+    // The host's sweep, a minute later and just inside the hour: the person has not answered yet, and may still.
+    for (const later of [60_000, 59 * 60_000]) assert.deepEqual(staleApprovals(orch.policy.pending(), Date.now() + later), [], `expired ${later / 1000} s after the turn ended`);
+    // Past the hour it is over.
     assert.deepEqual(staleApprovals(orch.policy.pending(), Date.now() + APPROVAL_MAX_AGE_MS + 60_000).map(stale => stale.id), [approvalId]);
 
     const deps = { policy: orch.policy, parked: (id: string) => orch.approvalIsParked(id), broadcast: () => {},
