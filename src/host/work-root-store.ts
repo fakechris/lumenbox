@@ -7,11 +7,11 @@ import { transition } from "./task-transition.ts";
 import type { Task, TaskStore } from "./tasks.ts";
 import type { CancelledWork, CurrentWork, RootPersistence } from "../agents/work-attention.ts";
 import { SERVER_ERRORS } from "../i18n/server-errors.ts";
+import { notStarted, TurnNotStarted, type ContinuationRefusal } from "../agents/turn-outcome.ts";
 
-export class WorkContinuationRefused extends Error {
-  constructor(readonly code: "work-continue-paused" | "work-continue-withdrawn" | "goal-resume-stopped") {
-    super(SERVER_ERRORS[`err.${code}`].join(" / "));
-  }
+/** A continuation this work's state refuses, as the not-started outcome it is (INV-2850): the code is read from the outcome, by whoever asked. */
+export function continuationRefused(code: ContinuationRefusal): TurnNotStarted {
+  return new TurnNotStarted(notStarted(code, SERVER_ERRORS[`err.${code}`].join(" / ")));
 }
 const isBareContinue = (text: string): boolean => /^(?:继续|continue)[.!。！]?$/iu.test(text.trim());
 export interface RootRequest {
@@ -183,11 +183,11 @@ export class TaskWorkRoots implements RootPersistence {
   private checkPreviousContinuation(previous: CurrentWork | undefined, principal: string, focus: WorkAttention): void {
     if (!previous || this.principalOf(previous.principal ?? "web") !== this.principalOf(principal)) return;
     if (previous.status === "cancelled" || focus.cancelled(previous.id))
-      throw new WorkContinuationRefused("goal-resume-stopped");
+      throw continuationRefused("goal-resume-stopped");
     const task = previous.taskId === undefined ? undefined : this.get(previous.taskId);
-    if (task?.mandate?.withdrawn) throw new WorkContinuationRefused("work-continue-withdrawn");
+    if (task?.mandate?.withdrawn) throw continuationRefused("work-continue-withdrawn");
     if (task?.pursuit?.completion === "answer" && task.pursuit.status === "paused" && task.pursuit.pausedReason !== "needs_person")
-      throw new WorkContinuationRefused("work-continue-paused");
+      throw continuationRefused("work-continue-paused");
   }
 
   prepareChannelTask(taskId: string, id: string, text: string, identity: string, principalId: string, requestOf: string | undefined, focus: WorkAttention): void {
@@ -265,7 +265,7 @@ export class TaskWorkRoots implements RootPersistence {
     let task = tasks.find(row => row.id === continuing?.taskId) ?? selected;
     if (task?.pursuit?.completion === "answer" && task.pursuit.status === "paused" && task.pursuit.pausedReason !== "needs_person") {
       if (selected || message.work || asksToContinue)
-        throw new WorkContinuationRefused("work-continue-paused");
+        throw continuationRefused("work-continue-paused");
       // An unrelated request must not inherit the paused pursuit or spend its allowance.
       continuing = undefined;
       task = undefined;

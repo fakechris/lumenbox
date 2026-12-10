@@ -16,6 +16,8 @@ import { AgentBus, type BusEvent } from "./bus.ts";
 import type { InboundMessage } from "./admitted-message.ts";
 import { AgentRegistry } from "./registry.ts";
 import { WorkAttention } from "./work-attention.ts";
+import { stepInterrupt } from "./step-interrupt.ts";
+import { COMPLETED, interrupted } from "./turn-outcome.ts";
 
 import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
 
@@ -44,10 +46,11 @@ function world() {
     ran.push(record);
     const held = [...gates.entries()].find(([text]) => record.texts.some(row => row.includes(text)))?.[1];
     if (held) await Promise.race([held.opened, new Promise<void>(resolve => signal.addEventListener("abort", () => resolve()))]);
-    // As the host's runner does: an interrupted turn ends by returning, not by throwing (INV-2830).
-    if (signal.aborted) { record.aborted = true; return; }
+    // As the host's runner does (turn-run.ts): an interrupted turn returns how it ended, read from who asked (INV-2850).
+    if (signal.aborted) { record.aborted = true; return interrupted(stepInterrupt(signal).request); }
     const work = inbound[0]?.work;
     if (work && work.owner === mia.id && inbound.some(message => message.fromId === "user")) focus.settle(work, settleAs, settleAs === "waiting" ? "waiting for confirmation" : undefined, "confirmation");
+    return COMPLETED;
   }, event => events.push(event), undefined, false, undefined, focus);
   return { mia, bob, bus, focus, ran, events, gate, settle: (how: "waiting" | "answered") => { settleAs = how; }, cleanup: () => rmSync(dir, { recursive: true, force: true }) };
 }

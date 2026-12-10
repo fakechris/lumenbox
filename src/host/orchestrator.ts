@@ -116,7 +116,8 @@ import type { ResolutionConfig, DesktopResources } from "../protocol/index.ts";
 import { stopAgent } from "./stop.ts";
 import type { ApprovalEnding } from "./approval-ending.ts";
 import { HeldAnswers, parkedNext, settleHarnessWaits, withdrawParkedOf } from "./approval-parties.ts";
-import { runTurn, TurnAborted, type TurnDeps, type TurnEvent } from "./turn.ts";
+import { runTurn, type TurnDeps, type TurnEvent } from "./turn.ts"; import { runForOutcome } from "./turn-run.ts"; import { told } from "./system-delivery.ts";
+import { refusalIn, type NotStarted, type TurnOutcome } from "../agents/turn-outcome.ts";
 import { readHandoff, type ToolContext } from "./tools.ts";
 import { createJobWatch } from "./job-watch-host.ts"; import { ConversationState } from "./conversation-state.ts"; import { AgentFacts } from "../web/agent-facts.ts"; import { memberNow } from "../web/member-now.ts";
 import { evalMode, loadConfig } from "../config.ts"; import { FallbackRuntimes, fallbackNames } from "./provider-fallback.ts"; import { setRejectionNote } from "./provider-rest.ts";
@@ -945,7 +946,7 @@ export class Orchestrator {
             policy: this.policy,
             mcp: () => this.mcp,
             deliver: (agentId, text, conversation, workId) =>
-              this.bus.deliverSystem(agentId, text, conversation, workId) !== undefined || this.bus.inboxless,
+              told(this.bus.deliverSystem(agentId, text, conversation, workId), agentId),
             log: line => console.error(`[effects] ${line}`), report: due => this.scheduler.once({ agent: due.agentId, prompt: reminderPrompt(due), deliver: due.chat, identity: `reminder:${due.id}`, origin: "host:reminder" }),
           });
     if (this.extensions !== undefined) {
@@ -970,7 +971,7 @@ export class Orchestrator {
             },
             readHandoff, ...(this.tasks !== undefined ? { board: planCards(this.tasks) } : {}), // a plan from a turn working a task: its items are cards that task waits on (INV-1740)
             deliver: (agentId, text, conversation, workId) =>
-              this.bus.deliverSystem(agentId, text, conversation, workId) !== undefined || this.bus.inboxless,
+              told(this.bus.deliverSystem(agentId, text, conversation, workId), agentId),
             resultsDir: () => process.env.AGENTBOX_ORCHESTRATIONS ?? join(agentboxHome(), "orchestrations"),
             log: line => console.error(`[orchestrate] ${line}`),
           });
@@ -1024,10 +1025,10 @@ export class Orchestrator {
     const workFocus=new WorkAttention(join(agentboxHome(),"work-attention.json"),(agent,conversation)=>this.registry.contextStore(agent,conversation).current().epoch,this.tasks?.workRoots,line=>console.error(`[work] ${line}`));
     this.bus = new AgentBus(
       this.registry,
-      (agent, inbound, signal, conversation, acknowledge) => this.executeTurn(agent, inbound, signal, conversation, acknowledge),
+      (...turn) => this.executeTurn(...turn),
       event => {
         options.onBusEvent?.(event); this.busNoted(event);
-        if (event.type === "turn_finished") this.goalLoop?.onTurnFinished(event.agentId); // a turn ending is what lets a goal consider its next continuation (INV-770)
+        if (event.type === "turn_ended") this.goalLoop?.onTurnFinished(event.agentId); // any turn ending lets a goal consider its next continuation (INV-770)
       },
       inbox,
       true, (agentId, message) => admitProgressMessage(this.tasks, agentId, message), workFocus, this.tasks?.workRoots.admission(workFocus)
@@ -1805,14 +1806,16 @@ export class Orchestrator {
     agent: AgentRecord,
     inbound: readonly InboundMessage[],
     signal: AbortSignal,
-    conversation: string = MAIN_CONVERSATION,
-    acknowledge?: () => void
-  ): Promise<void> {
+    conversation: string,
+    acknowledge: () => void, { executionId }: { executionId: string }
+  ): Promise<TurnOutcome> {
     const principalId = inbound[0]?.principalId; await this.turnOpening(agent.id, inbound).catch(() => undefined);
     return this.executionCaller.run({
       agentId: agent.id,
       ...(principalId !== undefined ? { caller: { userId: principalId } } : {}),
-    }, () => runGoalTurn(this.goalLoop, this.goalGate, agent.id, conversation, inbound, onGoalTurn => this.executeContextTurn(agent, inbound, signal, conversation, acknowledge, onGoalTurn)));
+    }, () => runGoalTurn(this.goalLoop, this.goalGate, agent.id, conversation, inbound, onGoalTurn => runForOutcome(signal,
+      onEnd => this.executeContextTurn(agent, inbound, signal, conversation, { onReady: acknowledge, onGoalTurn, onEnd, executionId }),
+      error => noteTurnEnd(this.exceptions, agent.id, conversation, inbound, error))));
   }
 
   private async executeContextTurn(
@@ -1820,8 +1823,7 @@ export class Orchestrator {
     inbound: readonly InboundMessage[],
     signal: AbortSignal,
     conversation: string,
-    acknowledge: (() => void) | undefined,
-    onGoalTurn: (report: GoalTurnReport) => void
+    ends: Pick<TurnDeps, "onReady" | "onGoalTurn" | "onEnd" | "executionId">
   ): Promise<void> {
     const resumeOf = inbound[0]?.resumeOf;
 
@@ -1841,7 +1843,7 @@ export class Orchestrator {
     const runtime = this.runtimeForAgent(agent);
 
     return runTurn(agent, inbound, signal, {
-      onReady: acknowledge,
+      ...ends,
       displayIndex, desktopLent: lent,
       ensureDesktop: async () => {
         if (lent ? !await this.borrowed.ensure(agent.id, conversation) : await this.ensureAgentDesktop(agent.id) === undefined) throw new Error("Could not start this agent's desktop. Check the box connection and retry.");
@@ -1934,7 +1936,6 @@ export class Orchestrator {
       // Watched on the way past rather than subscribed to elsewhere: a turn that gave up
       // in a loop is the fourth pitfall source, and this is the one place that has the
       // report, the agent and what it was asked to do all in hand.
-      onGoalTurn,
       continueAcrossBudget: slice => this.tasks !== undefined && this.goalLoop !== undefined && continueAcrossBudget(this.tasks, slice, longRequestLimits(loadConfig().longWork, loadConfig().effort)),
       ...(this.goalGate !== undefined ? { goalGate: this.goalGate } : {}),
       onEvent: event => {
@@ -1954,11 +1955,6 @@ export class Orchestrator {
         this.options.onTurnEvent?.(event);
         this.extensions?.emit(event);
       },
-    }).then(() => noteTurnEnd(this.exceptions, agent.id, conversation, inbound), error => {
-      // An aborted turn is a normal outcome — a priority message superseded it,
-      // and the bus will schedule the follow-up turn that handles that message.
-      if (error instanceof TurnAborted) return;
-      noteTurnEnd(this.exceptions, agent.id, conversation, inbound, error); throw error; // a failure on the exception list (INV-1741)
     });
   }
 
@@ -2343,6 +2339,9 @@ export class Orchestrator {
     return stopAgent(this.policy, this.bus, agentId, by, sendNow);
   }
 
+  /** `prompt`, with a refusal at admission returned as its not-started outcome (INV-2850). */
+  submit(...message: Parameters<Orchestrator["prompt"]>): Promise<NotStarted | undefined> { return this.prompt(...message).then(() => undefined, refusalIn); }
+
   async prompt(
     agentIdOrName: string,
     text: string,
@@ -2571,7 +2570,7 @@ export class Orchestrator {
           .filter(entry => entry.role === "assistant" && entry.kind === undefined && typeof entry.text === "string")
           .at(-1)?.text,
       deliver: (agentId, text, conversation, workId) =>
-        this.bus.deliverSystem(agentId, text, conversation, workId) !== undefined || this.bus.inboxless,
+        told(this.bus.deliverSystem(agentId, text, conversation, workId), agentId),
       noteQueued: (agentId, conversation, tag) => this.bus.hasQueuedText(agentId, conversation, tag),
       agentExists: agentId => this.registry.tryGet(agentId) !== undefined,
       // An engine's report is read the same way after a restart as during a run (INV-908).

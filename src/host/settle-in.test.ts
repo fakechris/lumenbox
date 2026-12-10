@@ -170,7 +170,7 @@ function pageSend(orch: Orchestrator, pushed: string[], failed: string[]): SendM
   return {
     has: () => true, modelReady: async () => true, surfaceWork: () => undefined, admitted: () => {}, log: () => {},
     chatKeyFor: () => CHAT, pushToChat: (_chatKey, text, about) => { if (about === "console reply") pushed.push(text); },
-    turn: (...args) => orch.prompt(...args), transcriptLength: (id, conversation) => orch.registry.readTranscript(id, conversation).length,
+    turn: (...args) => orch.submit(...args), transcriptLength: (id, conversation) => orch.registry.readTranscript(id, conversation).length,
     replySince: (id, from, conversation) => orch.replySince(id, from, conversation),
     settleIn: (id, conversation) => orch.settleIn(id, conversation),
     failed: (_agentId, message) => failed.push(message),

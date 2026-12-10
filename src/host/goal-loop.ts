@@ -1,3 +1,4 @@
+import { notStarted, type GoalRefusal, type NotStarted } from "../agents/turn-outcome.ts";
 import { progressScope } from "./task-progress.ts";
 /**
  * The continuation loop of goal mode (docs/74 §3.3, §3.5–3.8, §7 R4–R6 and R10–R11; INV-770).
@@ -207,6 +208,11 @@ export class GoalLoop {
    * Returns whether a goal-marked inbound should run at all.
    */
   turnStarting(agentId: string, conversation: string, inbound: readonly InboundMessage[]): boolean {
+    return this.admits(agentId, conversation, inbound) === undefined;
+  }
+
+  /** The same, as the reason a goal-marked inbound is not run: undefined when the turn may start (INV-2850). */
+  admits(agentId: string, conversation: string, inbound: readonly InboundMessage[]): GoalRefusal | undefined {
     const key = this.convKey(agentId, conversation);
     const person = inbound.some(message => message.fromId === "user" && message.synthetic !== true);
     if (person) {
@@ -218,13 +224,14 @@ export class GoalLoop {
       }
     }
     const marker = inbound.find(message => message.goal !== undefined)?.goal;
-    if (marker === undefined) return true;
+    if (marker === undefined) return undefined;
     // A verification wake belongs to the gate (INV-771): it runs while the goal is verifying,
     // and the gate decides whether this attempt is still the one it wants.
     if (marker.verify !== undefined) {
       const task = this.deps.tasks.get(marker.taskId);
       const verifying = task?.pursuit;
-      return (verifying?.verifying?.agentId === undefined || verifying.verifying.agentId === agentId) && task?.assigneeId === agentId && verifying?.verifying?.conversation === conversation && verifying?.workId === marker.workId && verifying?.status === "verifying" && verifying.verifying?.attempt === marker.verify.attempt;
+      const wanted = (verifying?.verifying?.agentId === undefined || verifying.verifying.agentId === agentId) && task?.assigneeId === agentId && verifying?.verifying?.conversation === conversation && verifying?.workId === marker.workId && verifying?.status === "verifying" && verifying.verifying?.attempt === marker.verify.attempt;
+      return wanted ? undefined : "goal-verification-stale";
     }
     const task = this.deps.tasks.get(marker.taskId);
     const stillActive = task?.pursuit?.status === "active" && task.pursuit.workId === marker.workId && task.assigneeId === agentId && task.conversation === conversation;
@@ -232,11 +239,11 @@ export class GoalLoop {
     const latest = this.pending.get(marker.taskId) === undefined && !this.running.has(marker.taskId);
     if (!stillActive || !current || !latest) {
       this.deps.log(`goal ${marker.taskId}: continuation ${marker.seq} not run (${!stillActive ? "goal no longer active" : !current ? "a person spoke first" : "superseded"})`);
-      return false;
+      return "goal-continuation-stale";
     }
-    if (this.deps.isStopped?.(agentId)) { this.pauseForStop(task); return false; }
+    if (this.deps.isStopped?.(agentId)) { this.pauseForStop(task); return "goal-stopped"; }
     this.running.set(marker.taskId, { seq: marker.seq, startedAt: this.now(), agentId, conversation });
-    return true;
+    return undefined;
   }
 
   /** Rebuild Goal ownership from current authority, never from an old summary. */
@@ -591,15 +598,17 @@ export class GoalLoop {
  * is reported from here as a failed continuation, under the loop's retry and pause rules, so the
  * loop never goes on counting a turn as running that no longer exists.
  */
-export async function runGoalTurn(
-  loop: Pick<GoalLoop, "turnStarting" | "turnEnded"> | undefined,
+export async function runGoalTurn<T>(
+  loop: Pick<GoalLoop, "admits" | "turnEnded"> | undefined,
   gate: { verifierEnded(report: GoalTurnReport): Promise<void> } | undefined,
   agentId: string,
   conversation: string,
   inbound: readonly InboundMessage[],
-  run: (onGoalTurn: (report: GoalTurnReport) => void) => Promise<void>,
-): Promise<void> {
-  if (loop !== undefined && !loop.turnStarting(agentId, conversation, inbound)) return;
+  run: (onGoalTurn: (report: GoalTurnReport) => void) => Promise<T>,
+): Promise<T | NotStarted> {
+  // Refused before it started: said as a value, with the code, so the bus ends the turn as not started (INV-2850).
+  const refusal = loop?.admits(agentId, conversation, inbound);
+  if (refusal !== undefined) return notStarted(refusal, GOAL_REFUSED[refusal]);
   const marker = inbound.find(message => message.goal !== undefined)?.goal;
   let reported = false;
   const onGoalTurn = (report: GoalTurnReport): void => {
@@ -609,12 +618,18 @@ export async function runGoalTurn(
     else void loop?.turnEnded(report);
   };
   try {
-    await run(onGoalTurn);
+    return await run(onGoalTurn);
   } finally {
     // A verification turn's end is the gate's to judge; only a continuation is closed from here.
     if (marker !== undefined && marker.verify === undefined) onGoalTurn({ marker, conversation, how: "failed", worked: false });
   }
 }
+
+const GOAL_REFUSED: Record<GoalRefusal, string> = {
+  "goal-continuation-stale": "the goal stopped, a person spoke first, or a newer continuation replaced this one",
+  "goal-verification-stale": "the verification this was for is no longer the one awaited",
+  "goal-stopped": "a person pressed Stop before the continuation began",
+};
 
 /** For the turn: whether a call is work as far as the loop is concerned. */
 export function isWorkingTool(name: string): boolean {
