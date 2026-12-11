@@ -3,7 +3,7 @@
  *
  * The last process left a chat request half done: its turn open in the ledger, its card `doing`,
  * its reply owed. This process comes up, and before its recovery has finished a second message
- * arrives in another chat, a note is put on the bus by a door that asks nobody, and the scheduler
+ * arrives in the same chat, a note is put on the bus by a door that asks nobody, and the scheduler
  * is asked to run a reminder. A host without a gate ran each of them at once, on a host that had
  * not yet read what the last process left, and then continued those live turns as if the last
  * process had left them too.
@@ -152,7 +152,7 @@ test("requests that arrive while a host recovers are kept and run once after it,
   const firstSweep = replies.sweep();
 
   // Three doors, before the recovery has finished: a chat message, a note put straight on the bus, a run asked of the scheduler.
-  const second = receive({ identity: "feishu:user", chatKey: "feishu:private-1", privateChat: true, senderLabel: "user", text: "what time is it", messageId: "m2" });
+  const second = receive({ identity: "feishu:user", chatKey: CHAT, privateChat: true, senderLabel: "user", text: "what time is it", messageId: "m2" });
   orchestrator.bus.sendFromUser(ada.id, "a note through a side door");
   const sideDoor = orchestrator.bus.wake(ada.id);
   const reminder = orchestrator.scheduler.once({ agent: ada.id, prompt: "water the plants", deliver: "", identity: "system", origin: "reminder" });
@@ -195,6 +195,8 @@ test("requests that arrive while a host recovers are kept and run once after it,
   assert.equal(count("It is noon."), 1, "the chat message runs once");
   assert.equal(count("Seen."), 1, "the note on the bus runs once");
   assert.equal(count("Watered."), 1, "the scheduler's run happens once");
+  // The same chat: the continued turn is the person's work still, so their next message waits for it and does not cut it (INV-2950).
+  assert.ok(modelCalls.indexOf("Here is the summary.") < modelCalls.indexOf("It is noon."), "in the room, the interrupted turn goes before the message that arrived after it");
   assert.deepEqual(chat, ["Here is the summary."], "the room is sent the recovered answer once, and no notice that the work was lost");
   assert.equal(doorSent.filter(line => line.includes("It is noon.")).length, 1, "and the message kept at the door is answered once");
   assert.deepEqual(turns.interrupted({ includeForks: true }), [], "no turn is left open");

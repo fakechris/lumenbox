@@ -844,7 +844,8 @@ export class AgentBus {
     const elsewhere = this.workAttention && (first.work?.owner !== agentId || !this.workAttention.valid(first.work, agentId));
     const executionConversation = elsewhere ? peerWorkConversation(inbound, conversation) : conversation;
     const person = inbound.some(personMessage), continued = inbound.some(message => message.goal !== undefined || message.resumeOf !== undefined);
-    // The person's work is moving: a colleague's errand in flight yields, and is tried again after.
+    // The person's work is moving: a colleague's errand in flight yields, and is tried again after. A turn continued after a restart is
+    // protected as the person's own is (INV-2950): nothing continues a continuation, so their next message waits for it or steers it.
     const ownWork = inbound.some(message => message.work?.owner === agentId && this.workAttention?.valid(message.work, agentId) === true); // a result its work was waiting for
     const started: StartedTurn = {
       agentId, conversation: executionConversation, queueConversation: conversation, executionId: randomUUID(), inboundCount: inbound.length,
@@ -852,7 +853,7 @@ export class AgentBus {
       turnId: first.resumeOf?.continues === true ? first.resumeOf.id : randomUUID(), startedAt: new Date().toISOString(),
       for: side ? "errand" : inbound.some(message => message.goal !== undefined) ? "goal" : first.resumeOf !== undefined ? "resume" : person ? "person" : this.registry.has(first.fromId) ? "colleague" : "host",
       ...(first.origin !== undefined ? { origin: first.origin } : {}), workId: messageWorkId(first), principalId: first.principalId,
-      controller: new TurnInterrupt(), userDriven: person, ...(!side && (ownWork || person || continued) ? { forPerson: true } : {}),
+      controller: new TurnInterrupt(), userDriven: person || (first.resumeOf !== undefined && first.goal === undefined), ...(!side && (ownWork || person || continued) ? { forPerson: true } : {}),
     };
     if (first.work) this.workAttention?.execution(first.work, agentId, executionConversation);
     if (started.forPerson) requestInterrupt(this.active.get(workerKey(agentId, SIDE_LANE)), { by: "user_work", reason: "user_work" });
