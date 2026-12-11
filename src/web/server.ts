@@ -15,7 +15,8 @@ import { acceptFromChat } from "./chat-accept.ts";
 import { owedToChat } from "../host/delivery-report.ts";
 import { askOf } from "../host/person-ask.ts";
 import { receiptOf } from "../host/person-word.ts";
-import { DeliveryRecovery, type ReplyMarkEvent, replyExecutionKey } from "../host/delivery-recovery.ts";
+import { DeliveryRecovery, type ReplyMarkEvent } from "../host/delivery-recovery.ts";
+import { StartGate } from "../host/start-gate.ts"; import { inHandFor, recoverThenOpen, type Recovered } from "../host/start-recovery.ts";
 import { deliveryRecoveryRoute } from "./delivery-recovery-routes.ts";
 import { taskAudience } from "../host/task-audience.ts";
 import {workControlFor, workControlRoute} from "./work-control-routes.ts";
@@ -911,6 +912,9 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
   // identity that used to be a bare channel grant becomes a driver principal, so a
   // person's existing access survives the upgrade rather than being silently revoked.
   // The screens already open, asked again whenever the roster or a sign-in generation changes (INV-2071).
+  // A start is `recovering` until what the last process left is dealt with: the bus runs no turn, and a door keeps what arrives, until then (start-gate.ts, INV-2852).
+  const startGate = new StartGate<Recovered>(); orchestrator.bus.holdUntil = startGate.opened;
+  const inHand = inHandFor(orchestrator, () => deliveries.pending());
   const openDesktops = new OpenDesktops();
   const principals = new Principals(undefined, { incarnationOf, warn: line => log(`principals: ${line}`), changed: () => openDesktops.recheck() });
   if (orchestrator.tasks) orchestrator.tasks.workRoots.principalOf = id => principals.personOf(id)?.id ?? id;
@@ -967,7 +971,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
     attach: entry => { if (registry.boxById(entry.id)) registry.updateBox(entry.id, { endpoint: entry.endpoint, members: entry.members }); else registry.attachBox(entry); openDesktops.recheck(); },
     detach: id => { orchestrator.detachBox(id); openDesktops.recheck(); }, residents: id => registry.agentsIn(id).length,
     driver: boxDriver,
-  }); void personalBoxes.recover(line => log(line)); // a server's pods come back after it restarts (INV-1692)
+  });
   const unavailableHere = () => { const boxes = personalBoxes.unavailable(), own = hiddenBox(); if (own !== undefined) boxes.add(own); return boxes; };
   /** The language a person is written to before they have opened anything: their door's. */
   const localeOfPerson = (id: string) => resolveLocale({ channelType: channelRecords.find(record => record.id === (principals.byId(id)?.identities[0] ?? "").split(":")[0])?.type });
@@ -1218,8 +1222,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
   const outbox = new Outbox(join(agentboxHome(), "outbox.jsonl"));
   const replyRecovery: DeliveryRecovery = new DeliveryRecovery({
     deliveries, outbox, revoked: id => !!orchestrator.governance.revoked(resourceKey("reply", id)), decisionsPath: join(agentboxHome(), "delivery-dispositions.jsonl"),
-    workingSnapshot: () => new Set((orchestrator.turns?.interrupted() ?? []).map(turn => replyExecutionKey(turn.agentId, turn.conversation))),
-    task: id => orchestrator.tasks?.get(id), isWorking: row => orchestrator.hasOpenTurn(row.agentId, row.conversation),
+    workingSnapshot: inHand.turns, task: id => orchestrator.tasks?.get(id), isWorking: row => inHand.turn(row.agentId, row.conversation), // the evidence the rescue reads too (INV-2852)
     onMark: broadcast, onUnsent: tellOfUnsent({ registry, principals, broadcast, channels: () => channels, log, ownerOf: reply => replyViews.ownerOf(reply) }),
     reply: row => outboundRedactor(vault.heldValues())(row.messageId !== undefined ? orchestrator.replyForMessage(row.agentId, row.messageId, row.conversation) : orchestrator.replySince(row.agentId, row.before, row.conversation)),
     send: async (row, text) => {
@@ -1245,7 +1248,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
   const approvalAnswers: ApprovalAnswerDeps = { policy: orchestrator.policy, parked: id => orchestrator.approvalIsParked(id), deliverSystem: (...args) => { orchestrator.bus.deliverSystem(...args); } };
   const chatApprovals: ChatAnswerDeps = { ...approvalAnswers, mayDrive: identity => roleAtLeast(principals.roleOf(identity), "driver"), personOf: identity => principals.personOf(identity),
     mayAnswer: (agentId, personId) => roleAtLeast(principals.byId(personId)?.role ?? "viewer", "driver") && (principals.byId(personId)?.role === "admin" || mayEnterBox(registry.boxOf(agentId), personId)) };
-  const channels = new ChannelManager({
+  const channels = new ChannelManager({ whenStarted: run => startGate.admit(run),
     personFor: agentId => reach.addressFor(agentId),
     joinRequest: (adapterName, message) => joinRequestWords(chatDesk?.knocked(adapterName, message.identity.slice(adapterName.length + 1), message.senderLabel), doorLocale(adapterName)),
     interactionTask: (message, name) => { const agent = registry.resolve(name ?? ""), parsed = parseActionText(message.text); const result = surfaceActionWork({ action: parsed ? { surface: parsed.surfaceId, name: parsed.name } : undefined, text: message.text, agentId: agent.id, conversation: conversationIdFor(message.threadKey ?? message.chatKey ?? message.identity), surfaces, focus: orchestrator.bus.workAttention, tasks: orchestrator.tasks }); if ("error" in result) throw new Error(result.error); return result.taskBinding.taskId; },
@@ -2100,7 +2103,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
         );
       }
     }
-  chats = channels; routineNotices(orchestrator.scheduler, { followUps, pushBudget, channels, reach, principals, registry, localeOfPerson, broadcast, log, orchestrator, vault }); orchestrator.outboxDrafts.connect({ chatFor: draft => chatTarget(draft, { canSend: key => channels.adapterFor(key)?.sendToChat !== undefined, chatOf: conversation => conversations.chatKeyFor(conversation) }), deliver: carryDraft({ push: (...sent) => channels.tryPushToChat(...sent), outbox }), unsent: draft => unsendDraft(outbox, draft), tell: (agentId, conversation, text, work) => { orchestrator.bus.deliverSystem(agentId, text, conversation,work?.id); }, note: (taskId, text) => { orchestrator.tasks?.update(taskId, { note: text }, "outbox"); }, log }); // an answered Outbox draft is carried, noted and told (INV-1739)
+  chats = channels; routineNotices(orchestrator.scheduler, { started: startGate.opened, followUps, pushBudget, channels, reach, principals, registry, localeOfPerson, broadcast, log, orchestrator, vault }); orchestrator.outboxDrafts.connect({ chatFor: draft => chatTarget(draft, { canSend: key => channels.adapterFor(key)?.sendToChat !== undefined, chatOf: conversation => conversations.chatKeyFor(conversation) }), deliver: carryDraft({ push: (...sent) => channels.tryPushToChat(...sent), outbox }), unsent: draft => unsendDraft(outbox, draft), tell: (agentId, conversation, text, work) => { orchestrator.bus.deliverSystem(agentId, text, conversation,work?.id); }, note: (taskId, text) => { orchestrator.tasks?.update(taskId, { note: text }, "outbox"); }, log }); // an answered Outbox draft is carried, noted and told (INV-1739)
   orchestrator.heldAnswers.hold(); // an approval answered in a chat before the parked turns are restored is kept for them (INV-2849)
   channels.start();
   // What was still on its way when the process last stopped goes again (INV-1460).
@@ -2113,7 +2116,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
   const settleOwed = async () => { try { await replyRecovery.sweep(); } catch (error) { log(`reply recovery held: ${error instanceof Error ? error.message : String(error)}`); } };
   const owedSweep = setInterval(() => { if (deliveries.pending().length > 0) void settleOwed(); }, 20_000); // Cheap when the book is clear.
   owedSweep.unref?.();
-  const firstOwedSweep = settleOwed(); // answers already written go first; the rescue of stuck tasks waits for this and for the turn resume below (INV-2839)
+  void settleOwed(); // answers already written go first; a reply whose turn is open, queued or running waits for it (work-behind.ts)
 
   // The standing digests: checked a few times an hour, sent once per chat per day; the sent-marker is in memory,
   // so the one failure mode is a duplicate digest after a restart in the same hour — the cheap side of that trade.
@@ -2543,21 +2546,6 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
     log(`extensions: ${extensions.loaded.length} loaded, ${extensions.tools.length} tool(s)${problems}`);
   }
   const globalWork = new WorkGovernance(orchestrator.governance); const workControl = workControlFor(orchestrator,agentPauses,questions,pendingSecrets,pendingHandovers,hostRunner);
-  await workControl.recover();
-  // Sweep forks before replaying their admissions (docs/32 §1).
-  // ends what the turn ledger would otherwise resume, for every fork the last process left open.
-  const sweptForks = await orchestrator.sweepPendingWork();
-  if (sweptForks > 0) log(`dropped ${sweptForks} fork${sweptForks === 1 ? "" : "s"} left open by the last restart; their parents were told`);
-  // Effects next (INV-861): the extensions are loaded, so a background job's recovery callback
-  // exists; a note about a lost one is queued before the inbox replays.
-  const effects = await orchestrator.recoverEffects();
-  if (effects.resumedJobs + effects.lostJobs + effects.closedPauses > 0) {
-    log(`effects after restart: ${effects.resumedJobs} background job(s) handed back, ${effects.lostJobs} lost, ${effects.closedPauses} confirmation(s) closed`);
-  }
-  // Plans (INV-862) after the fork sweep, which ended their interrupted children; they restart only
-  // the items without an answer.
-  const plans = orchestrator.recoverOrchestrations();
-  if (plans.resumed + plans.closed > 0) log(`plans after restart: ${plans.resumed} continued, ${plans.closed} closed`);
   // Reminders an extension set are delivered when due; a minute is fine-grained enough for a note.
   const taskWakeMarks = new TaskWakeMarks(join(agentboxHome(), "task-wakes.json"));
   const reminderTimer = setInterval(() => {
@@ -2569,41 +2557,17 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
     orchestrator.effects?.deliverDue();
   }, 60_000);
   reminderTimer.unref();
-  const restored = orchestrator.bus.recover();
-  if (restored > 0) {
-    log(
-      `resumed ${restored} message${restored === 1 ? "" : "s"} accepted before the last restart ` +
-        `and never started`
-    );
-  }
-  const picked = orchestrator.resumeInterrupted();
-  const forksBack = orchestrator.resumeForks(); // background forks go on, or end with what they had (INV-2644)
-  if (forksBack.continued + forksBack.failed > 0) log(`background forks after restart: ${forksBack.continued} continued, ${forksBack.failed} ended with what they had`);
-  const rearmed = orchestrator.rearmGoals();
-  // Last among the recoveries, and it asks the other two: a task with an open turn, queued work or an owed reply is not stuck (INV-2839).
-  void firstOwedSweep.then(() => rescueAfterRestart({
-    tasks: orchestrator.tasks,
-    behind: {
-      openTurns: () => orchestrator.turns?.interrupted({ includeForks: true }) ?? [],
-      working: (agentId, conversation) =>
-        orchestrator.bus.isActive(agentId, conversation) || orchestrator.bus.queuedCount(agentId, conversation) > 0 || orchestrator.jobWatch.openJobs(agentId, conversation).length > 0,
-      owed: () => deliveries.pending(),
-    },
-    chatKeyFor: conversation => conversations.chatKeyFor(conversation),
-    push: (chatKey, message, taskId) => channels.pushToChat(chatKey, message, { kind: "notice", about: `rescued ${taskId}` }),
-    announce: (taskId, message) => broadcast({ type: "error", taskId, message }),
-    log,
-  })).catch((error: unknown) => log(`rescue after restart did not run: ${error instanceof Error ? error.message : String(error)}`));
-  if (rearmed > 0) log(`looking again at ${rearmed} goal${rearmed === 1 ? "" : "s"} that ${rearmed === 1 ? "was" : "were"} active before the restart`);
-  if (picked.resumed > 0) {
-    log(`picking up ${picked.resumed} turn${picked.resumed === 1 ? "" : "s"} interrupted by a restart`);
-  }
-  if (picked.abandoned > 0) {
-    log(
-      `${picked.abandoned} interrupted turn${picked.abandoned === 1 ? "" : "s"} not picked up again ` +
-        `after repeated failures; said so in the transcript`
-    );
-  }
+  // Everything the last process left is dealt with here, in order, and only then does anything start work (start-recovery.ts, INV-2852).
+  await recoverThenOpen({
+    host: orchestrator, gate: startGate, inHand, log, stoppedWork: () => workControl.recover(),
+    afterOpen: [{ what: "personal boxes not recovered", run: () => personalBoxes.recover(line => log(line)) }], // a server's pods come back after it restarts (INV-1692)
+    rescue: behind => rescueAfterRestart({
+      tasks: orchestrator.tasks, behind, log,
+      chatKeyFor: conversation => conversations.chatKeyFor(conversation),
+      push: (chatKey, message, taskId) => channels.pushToChat(chatKey, message, { kind: "notice", about: `rescued ${taskId}` }),
+      announce: (taskId, message) => broadcast({ type: "error", taskId, message }),
+    }),
+  });
 
   void seedConnectedSkills().catch(error => log(`starter skills: ${error instanceof Error ? error.message : String(error)}`));
 
@@ -6682,6 +6646,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
   proxies = trustedProxies(process.env.AGENTBOX_TRUSTED_PROXIES);
   if (exposure.level !== "local") desktopStreams = new DesktopStreams({ record: desktopSessionLedger(join(agentboxHome(), DESKTOP_SESSIONS_LEDGER), log), idleMs: DESKTOP_IDLE_MS });
   signIns = signInGuard({ enabled: exposure.level !== "local", record: signInLedger(join(agentboxHome(), SIGN_INS_LEDGER), log), log });
+  await startGate.opened; // the port is bound, and the scheduler below started, only on a host that has recovered (INV-2852)
   await new Promise<void>(resolve => server.listen(options.port, host, resolve));
   // Where a job in the box reaches this server (docs/33 §1), and the lease renewal that ends a
   // route when its job is gone.

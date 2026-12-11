@@ -11,8 +11,10 @@
  *
  *   - a door that already holds the request (a chat message a vendor has handed over) keeps it with
  *     `admit` and runs it when the gate opens, in the order it arrived;
- *   - a loop that would come round again anyway (a timer, the scheduler) looks at `isOpen` and
- *     leaves this round alone;
+ *   - a door that is not open yet stays shut: the page's port is bound, and the scheduler started,
+ *     only after `opened`;
+ *   - a recovery that takes long and holds nothing back (a box brought back, an open event looked
+ *     at again) starts on `opened` rather than beside the steps it could race;
  *   - the message bus runs no turn before `opened` resolves, so whatever was admitted meanwhile —
  *     by a door nobody thought of — stays queued rather than running against unrecovered state.
  *
@@ -70,12 +72,5 @@ export class StartGate<Conclusion = void> {
       this.waiting -= 1;
     }
     return run();
-  }
-
-  /** A round of a repeating loop that is skipped until the gate is open; the loop's next round does the work. */
-  round<Args extends unknown[]>(run: (...args: Args) => void): (...args: Args) => void {
-    return (...args) => {
-      if (this.phase_ === "open") run(...args);
-    };
   }
 }

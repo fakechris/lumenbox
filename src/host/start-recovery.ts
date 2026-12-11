@@ -72,8 +72,11 @@ export interface StartRecovery {
   stoppedWork?: () => Promise<void>;
   /** Puts back the tasks nothing will finish and tells whoever waits on them; given the evidence to ask. */
   rescue: (behind: WorkBehind) => readonly Stuck[];
-  /** Runs between the plans and the inbox: what the host arms once jobs and plans are back and before any message replays. */
-  beforeInbox?: () => void;
+  /**
+   * Recoveries that begin once the gate is open, in this order, and that the start does not wait for: each can take
+   * minutes (a box brought back) or waits on a turn (an open event), and none decides what the steps above read.
+   */
+  afterOpen?: readonly { what: string; run: () => Promise<unknown> }[];
   log: (line: string) => void;
 }
 
@@ -100,7 +103,6 @@ export async function recoverThenOpen(deps: StartRecovery): Promise<Recovered> {
     // Plans (INV-862) after the fork sweep, which ended their interrupted children; only items without an answer restart.
     const plans = host.recoverOrchestrations();
     if (plans.resumed + plans.closed > 0) log(`plans after restart: ${plans.resumed} continued, ${plans.closed} closed`);
-    deps.beforeInbox?.();
     const messages = host.bus.recover();
     if (messages > 0) log(`resumed ${plural(messages, "message")} accepted before the last restart and never started`);
     const turns = host.resumeInterrupted();
@@ -121,6 +123,9 @@ export async function recoverThenOpen(deps: StartRecovery): Promise<Recovered> {
     const recovered: Recovered = { left, forksDropped, effects, plans, messages, turns, forks, goals, rescued };
     if (deps.gate.held > 0) log(`start: ${plural(deps.gate.held, "request")} that arrived while recovering ${deps.gate.held === 1 ? "is" : "are"} handled now`);
     deps.gate.open(recovered);
+    for (const later of deps.afterOpen ?? []) {
+      void Promise.resolve().then(later.run).catch((error: unknown) => log(`${later.what}: ${error instanceof Error ? error.message : String(error)}`));
+    }
     return recovered;
   } catch (error) {
     deps.gate.fail(error);
