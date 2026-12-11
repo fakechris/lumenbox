@@ -139,8 +139,6 @@ function topicNode(row, results, unread) {
   var marks = [], agent = next.agents[chat.agentId];
   // Whether it is being answered is the store's to say: the turns in flight, read and kept by turn id (page-store.ts, INV-2853).
   if (storeRunningIn(store, chat.agentId, id)) marks.push(t("ui.next.chat.working", { name: agent ? agent.name : "" }));
-  var stall = stallLine(agent, id);
-  if (stall) node.appendChild(stall);
   if (results.length) marks.push(t("ui.next.chat.waitsHere", { n: results.length }));
   if (unread) marks.push(t("ui.next.chat.unreadHere", { n: unread }));
   if (topicTime(row)) marks.push(agoText(topicTime(row)));

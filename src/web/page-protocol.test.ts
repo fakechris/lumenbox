@@ -31,7 +31,7 @@ test("what a turn did not say, and a failure of no turn, say so themselves rathe
   assert.deepEqual(missingIds({ ...said, conversation: "main" }), ["turnId|scope"], "neither a turn nor the word that there is none");
   const failed = { type: "turn_failed", agentId: "a1", error: "no key", waiting: 0 } as const;
   assert.deepEqual(missingIds({ ...failed, ...TURN } satisfies PageEvent), []);
-  assert.deepEqual(missingIds({ ...failed, conversation: "main", scope: "conversation" } satisfies PageEvent), []);
+  assert.deepEqual(missingIds({ ...failed, conversation: "main", scope: "conversation", messageIds: ["m1"] } satisfies PageEvent), []);
   assert.deepEqual(missingIds({ ...failed, scope: "agent" } satisfies PageEvent), []);
   assert.deepEqual(missingIds(failed), ["turnId|scope"]);
   assert.deepEqual(missingIds({ type: "error", message: "A routine stopped." }), ["agentId|boxId|taskId"], "a notice is about something");

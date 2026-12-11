@@ -313,6 +313,9 @@ function bubble(entry, bare) {
   if (entry.lost) node.appendChild(el("div", "why", t("ui.next.chat.notDelivered", { name: (next.agents[chat.agentId] || {}).name || "" })));
   // A reply that did not reach its chat says so on itself (INV-2849): the server marks the entry by the reply's own id (next-views-ui.ts).
   if (entry.undelivered && typeof undeliveredMark === "function") { node.dataset.undelivered = entry.undelivered.id; node.appendChild(undeliveredMark(entry.undelivered)); }
+  // A message no turn could be started on says so on itself too, in the conversation it was sent in (next-store-ui.ts).
+  var unstarted = notStartedMark(entry, entry.conversation || chat.conversation);
+  if (unstarted) node.appendChild(unstarted);
   return node;
 }
 
@@ -607,8 +610,6 @@ function renderThread(view) {
     bar.appendChild(el("span", "live-text", liveBarText(agent)));
     thread.appendChild(bar);
   } else unreadBubbles(thread, agent);
-  var stall = stallLine(agent, chat.conversation);
-  if (stall) thread.appendChild(stall);
   if (agent && typeof inlineApprovalCards === "function") {
     inlineApprovalCards(agent).forEach(function (card) { thread.appendChild(card); });
   }

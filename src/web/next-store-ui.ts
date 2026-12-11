@@ -23,12 +23,18 @@ function setChatTarget(agentId) {
   chat.agentId = agentId; chat.request++;
   return true;
 }
-/** What the conversation says when no turn could be started on what was sent in it: on the conversation itself, until a turn does start. */
-function stallLine(agent, conversation) {
-  var stall = agent && storeStalled(store, agent.id, conversation);
+/**
+ * The mark on a message no turn could be started on (INV-2853): on the message itself, as a reply that did not reach its
+ * chat is marked on its own bubble (undeliveredMark), with the reason, until a turn does start in its conversation.
+ * Null for every other message, and for one that is not drawn there is nothing to mark.
+ */
+function notStartedMark(entry, conversation) {
+  var agent = next.agents[chat.agentId], ids = (entry.causedBy || []).concat(entry.messageId ? [entry.messageId] : []);
+  var stall = agent && entry.role === "user" && storeNotStarted(store, agent.id, conversation, ids);
   if (!stall) return null;
-  var line = el("div", "aside", t("ui.next.chat.notStarted", { name: agent.name, error: stall.error }));
-  if (line.setAttribute) { line.setAttribute("role", "status"); line.setAttribute("data-stalled", "1"); }
+  var line = el("div", "msg-unsent", t("ui.next.chat.notStarted", { name: agent.name, error: stall.error }));
+  if (line.dataset) line.dataset.state = "not-started";
+  if (line.setAttribute) line.setAttribute("role", "status");
   return line;
 }
 `;

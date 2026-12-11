@@ -731,7 +731,7 @@ function pageEvent(event, id) {
   // What the store says changed is what is drawn again, and no more: a whole redraw would close what the person has open.
   if (held.flight) {
     renderSide(); // who is working: the dot beside each agent
-    // Under a topic of the agent on screen, the line that it is being answered; in a conversation, that no turn could start.
+    // Under a topic of the agent on screen, the line that it is being answered; on a message, that no turn could be started on it.
     if (next.view === "chat" && event.agentId === chat.agentId && (kind === "turn_failed" || (event.conversation || "main") !== chat.conversation)) render();
   }
   if (held.reset && kind !== "reset") refreshSoon(); // the stream is another's (the host restarted) and said so only by its ids

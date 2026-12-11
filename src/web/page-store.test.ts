@@ -11,7 +11,7 @@ const { storeNew, storeApply, storeInstallFlight, storeAgentRunning, storeRunnin
 
 const started = (turnId: string, conversation = "main", agentId = "ada"): StoreEvent => ({ type: "turn_started", agentId, conversation, turnId, executionId: `x-${turnId}` });
 const ended = (turnId: string, conversation = "main", agentId = "ada"): StoreEvent => ({ type: "turn_ended", agentId, conversation, turnId });
-const stalled = (conversation = "main", error = "no key"): StoreEvent => ({ type: "turn_failed", agentId: "ada", conversation, scope: "conversation", error });
+const stalled = (conversation = "main", error = "no key"): StoreEvent => ({ type: "turn_failed", agentId: "ada", conversation, scope: "conversation", messageIds: ["m1"], error });
 /** What a view reads of the slice: the turns by id, and the stalls by conversation. */
 const shown = (store: PageStore) => ({
   turns: Object.keys(store.flight.turns).sort(),
@@ -23,7 +23,7 @@ function server(epoch = "e1") {
   let seq = 0;
   return {
     send(event: StoreEvent) { const frame = { id: `${epoch}:${++seq}`, event }; sent.push(frame); storeApply(truth, event, frame.id); return frame; },
-    read: (): FlightSnapshot => ({ cursor: `${epoch}:${seq}`, turns: Object.values(truth.flight.turns).map(turn => ({ ...turn })), stalled: Object.values(truth.flight.stalled).map(({ agentId, conversation, error }) => ({ agentId, conversation, error })) }),
+    read: (): FlightSnapshot => ({ cursor: `${epoch}:${seq}`, turns: Object.values(truth.flight.turns).map(turn => ({ ...turn })), stalled: Object.values(truth.flight.stalled).map(({ agentId, conversation, messageIds, error }) => ({ agentId, conversation, messageIds, error })) }),
     sent, truth,
   };
 }
@@ -156,6 +156,9 @@ test("a conversation where no turn could start says so until one does: from the 
   const failed = host.send(stalled("main", "the heard record cannot be written")); storeApply(store, failed.event, failed.id);
   assert.equal(storeStalled(store, "ada", "main")?.error, "the heard record cannot be written");
   assert.equal(storeStalled(store, "ada", "feishu-oc_room"), undefined, "it is that conversation's, not the agent's");
+  assert.equal(pageStore.storeNotStarted(store, "ada", "main", ["m0", "m1"])?.error, "the heard record cannot be written", "and of the messages it names");
+  assert.equal(pageStore.storeNotStarted(store, "ada", "main", ["m0"]), undefined, "not of another message there");
+  assert.equal(pageStore.storeNotStarted(store, "ada", "feishu-oc_room", ["m1"]), undefined, "nor of the same id somewhere else");
   const reloaded = storeNew();
   storeInstallFlight(reloaded, host.read());
   assert.equal(storeStalled(reloaded, "ada", "main")?.error, "the heard record cannot be written", "a page opened afterwards is told too");

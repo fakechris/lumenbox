@@ -32,7 +32,9 @@ function page(view = "chat") {
     getJson: (url: string) => new Promise((resolve, reject) => reads.push({ url, resolve, reject })),
     postJson: () => new Promise(() => {}),
     setTimeout: () => 0, clearTimeout() {},
-    el: fakeEl, t: (key: string, values?: Record<string, unknown>) => key + (values ? `(${Object.values(values).join("|")})` : ""),
+    // A bubble is built with a few more of an element's ways than the shared stand-in has.
+    el: (tag: string, cls?: string, text?: unknown) => Object.assign(fakeEl(tag, cls, text), { querySelectorAll: () => [], insertBefore() {} }),
+    markdown: null, messageTime: () => null, t: (key: string, values?: Record<string, unknown>) => key + (values ? `(${Object.values(values).join("|")})` : ""),
     render() { told.renders++; }, failed() {}, refreshSoon() { told.refreshes++; }, panelChanged() {}, boxSetupEvent() {}, directoryEvent() {},
     cardsEvent(event: { type: string }) { told.cards.push(event.type); }, anchorQuery: () => "", invalidateAgentTemplate() {},
   });
@@ -138,15 +140,25 @@ test("whoever is talked to changes in one place, and nothing of the last agent i
   assert.deepEqual(JSON.parse(p.run("JSON.stringify([chat.entries, chat.live])")), [[], null], "Ada's read, answered late, is not Bob's thread");
 });
 
-test("a conversation where no turn could be started says so plainly, where the message is, until a turn starts there", () => {
+test("a message no turn could be started on says so on its own bubble, with the reason, and nowhere else; the mark goes when a turn starts there", () => {
   const p = page();
-  const line = () => p.run("stallLine(next.agents.ada, 'main')") as Fake | null;
-  assert.equal(line(), null);
-  p.event({ type: "turn_failed", agentId: "ada", conversation: "main", scope: "conversation", error: "the turn ledger cannot be written", waiting: 0 });
-  assert.equal(line()!.text, "ui.next.chat.notStarted(Ada|the turn ledger cannot be written)");
-  assert.equal(p.run("stallLine(next.agents.ada, 'feishu-oc_room')"), null, "it is that conversation's");
-  assert.equal(p.run("stallLine(next.agents.bob, 'main')"), null, "and that agent's");
+  /** Every mark under a drawn bubble, with the reason it gives. */
+  const marks = (node: Fake): string[] => [...(node.cls === "msg-unsent" && node.dataset.state === "not-started" ? [node.text || node.kids.map(kid => kid.text).join("")] : []), ...node.kids.flatMap(marks)];
+  const draw = (entry: object) => marks(p.run(`bubble(${JSON.stringify(entry)}, true)`) as Fake);
+  const mine = { kind: "text", role: "user", text: "Chase the stamp", causedBy: ["m1"], sending: true };
+  const other = { kind: "text", role: "user", text: "An earlier one", causedBy: ["m0"] };
+  const elsewhere = { ...mine, conversation: "feishu-oc_room" };
+  const answer = { kind: "text", role: "assistant", text: "Done." };
+  assert.deepEqual(draw(mine), []);
+  p.event({ type: "turn_failed", agentId: "ada", conversation: "main", scope: "conversation", messageIds: ["m1"], error: "the turn ledger cannot be written", waiting: 0 });
+  assert.deepEqual(draw(mine), ["ui.next.chat.notStarted(Ada|the turn ledger cannot be written)"], "inside that message's own element");
+  for (const entry of [other, answer, elsewhere]) assert.deepEqual(draw(entry), [], "no other message carries it: not an earlier one, not the agent's, not the same id in another conversation");
+  assert.equal(p.run("typeof stallLine"), "undefined", "and nothing is added at the conversation's end or under a topic");
   assert.equal(p.run("chat.live"), null, "nothing was running, and nothing is shown as running");
+  // A page opened afterwards is told by the read, and marks the message when it is drawn.
+  const later = page();
+  later.run(`storeInstallFlight(store, { cursor: "e1:0", turns: [], stalled: [{ agentId: "ada", conversation: "main", messageIds: ["m1"], error: "the turn ledger cannot be written" }] })`);
+  assert.equal((later.run(`bubble(${JSON.stringify(mine)}, true)`) as Fake).kids.some(kid => kid.cls === "msg-unsent"), true);
   p.event(p.turn("turn_started", "t1"));
-  assert.equal(line(), null);
+  assert.deepEqual(draw(mine), [], "a turn started there: it is no longer so");
 });

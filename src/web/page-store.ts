@@ -27,10 +27,10 @@
 export interface StorePosition { epoch: string; seq: number }
 export interface FlightTurn { turnId: string; agentId: string; conversation: string; executionId?: string }
 /** A conversation where a turn could not be started on what was sent (bus-event.ts `FailedWhere`, scope "conversation"). */
-export interface Stall { agentId: string; conversation: string; error: string; seq?: number }
+export interface Stall { agentId: string; conversation: string; /** The messages no turn could be started on: the mark goes on them. */ messageIds: string[]; error: string; seq?: number }
 /** What `GET /api/state` says of the turns in flight, with the stream position it was true at. */
 export interface FlightSnapshot { cursor: string; turns: FlightTurn[]; stalled: Stall[] }
-export interface StoreEvent { type: string; agentId?: string; conversation?: string; turnId?: string; executionId?: string; scope?: string; error?: string }
+export interface StoreEvent { type: string; agentId?: string; conversation?: string; turnId?: string; executionId?: string; scope?: string; messageIds?: string[]; error?: string }
 export interface FlightSlice {
   /** Counts every change, so a view can tell whether what it drew is still what is held. */
   rev: number;
@@ -108,7 +108,7 @@ function storeFlightEvent(flight: FlightSlice, event: StoreEvent, seq: number): 
     if (since !== undefined && since > seq) return false; // a turn has started there since: it is no longer true
     const was = flight.stalled[key];
     if (was && was.error === event.error && was.seq === seq) return false;
-    flight.stalled[key] = { agentId: agentId, conversation: conversation, error: event.error || "", seq: seq };
+    flight.stalled[key] = { agentId: agentId, conversation: conversation, messageIds: (event.messageIds || []).slice(), error: event.error || "", seq: seq };
     return true;
   }
   return false;
@@ -163,7 +163,7 @@ function storeInstallFlight(store: PageStore, snapshot: FlightSnapshot): "instal
   flight.turns = {}; flight.ended = {}; flight.stalled = {}; flight.started = {};
   (snapshot.turns || []).forEach(function (turn) { flight.turns[turn.turnId] = { turnId: turn.turnId, agentId: turn.agentId, conversation: turn.conversation, executionId: turn.executionId }; });
   (snapshot.stalled || []).forEach(function (stall) {
-    flight.stalled[storeKey(stall.agentId, stall.conversation)] = { agentId: stall.agentId, conversation: stall.conversation, error: stall.error, seq: at ? at.seq : undefined };
+    flight.stalled[storeKey(stall.agentId, stall.conversation)] = { agentId: stall.agentId, conversation: stall.conversation, messageIds: (stall.messageIds || []).slice(), error: stall.error, seq: at ? at.seq : undefined };
   });
   replay.forEach(function (row) { storeFlightEvent(flight, row.event, row.seq); });
   flight.log = replay;
@@ -192,7 +192,13 @@ function storeStalled(store: PageStore, agentId: string, conversation: string): 
   return store.flight.stalled[storeKey(agentId, conversation)];
 }
 
-export const pageStore = { storeNew, storePosition, storeKey, storeRecordEvent, storeFlightEvent, storeFlightType, storeApply, storeInstallFlight, storeAgentRunning, storeRunningIn, storeStalled };
+/** Why no turn could be started on one of these messages of this conversation, while that is still so: what its bubble says. */
+function storeNotStarted(store: PageStore, agentId: string, conversation: string, messageIds: readonly string[] | undefined): Stall | undefined {
+  const stall = storeStalled(store, agentId, conversation);
+  return stall && (messageIds || []).some(function (id) { return stall.messageIds.indexOf(id) >= 0; }) ? stall : undefined;
+}
+
+export const pageStore = { storeNew, storePosition, storeKey, storeRecordEvent, storeFlightEvent, storeFlightType, storeApply, storeInstallFlight, storeAgentRunning, storeRunningIn, storeStalled, storeNotStarted };
 
 /** The store's functions as the page runs them, and the page's one store. */
 export const PAGE_STORE_JS = `${Object.values(pageStore).map(fn => fn.toString()).join("\n")}
