@@ -31,15 +31,10 @@ test("while a host holds the home, the commands a person runs beside it work as 
   const holder = await runningHost(t, held);
   assert.equal((JSON.parse(readFileSync(join(held, HOME_LOCK_FILE), "utf8")) as { pid: number }).pid, holder);
 
-  // Each home is brought to the current format once, by one command, before several start on it together: that step has
-  // a lock of its own (home-format.ts) and two first starts at once would meet there, host or no host.
-  await Promise.all([cli(t, free, ["where"]), cli(t, held, ["where"])]);
-  const [alone, withHost, second, chat] = await Promise.all([
-    Promise.all(beside.map(args => cli(t, free, args))),
-    Promise.all(beside.map(args => cli(t, held, args))),
-    cli(t, held, ["web", "--port", "0", "--no-box"]),
-    cli(t, held, ["chat", "--no-box", "Ada", "hello"]),
-  ]);
+  // One command at a time on a home: every start takes the format lock for a moment (home-format.ts), host or no host,
+  // and two that start in the same instant meet there. The two homes are independent of each other.
+  const inTurn = async (home: string, runs: string[][]) => { const done = []; for (const args of runs) done.push(await cli(t, home, args)); return done; };
+  const [alone, [second, chat, ...withHost]] = await Promise.all([inTurn(free, beside), inTurn(held, [["web", "--port", "0", "--no-box"], ["chat", "--no-box", "Ada", "hello"], ...beside])]);
   beside.forEach((args, index) => {
     const run = withHost[index]!;
     assert.equal(run.status, alone[index]!.status, `${args.join(" ")} exits as it does with no host running\n${run.stderr}`);
@@ -47,7 +42,7 @@ test("while a host holds the home, the commands a person runs beside it work as 
   });
   assert.equal((JSON.parse(readFileSync(join(held, HOME_LOCK_FILE), "utf8")) as { pid: number }).pid, holder, "and none of them took the home from the host");
 
-  for (const [name, run] of [["web", second], ["chat", chat]] as const) {
+  for (const [name, run] of [["web", second!], ["chat", chat!]] as const) {
     assert.equal(run.status, 1, `${name} stops\n${run.stdout}${run.stderr}`);
     assert.match(run.stdout + run.stderr, new RegExp(`Another LumenBox process \\(pid ${holder}\\) is running on .*home\\. Stop it first, or use the app that is already open; nothing was changed by this one\\.`), `${name} says who holds the home and what to do`);
   }
