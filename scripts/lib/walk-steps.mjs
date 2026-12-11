@@ -25,6 +25,45 @@ const placed = (c, seen) => {
 
 export const STEPS = [
   {
+    name: "a member answers their own approval; Team shows only the operational wait to the admin",
+    when: c => c.meta.memberWaits,
+    act: async c => {
+      const { base, agent, memberPrompt } = c.meta;
+      const member = await c.page.context().newPage();
+      await member.setExtraHTTPHeaders({ authorization: "Bearer walk", "x-agentbox-user": "web:other" });
+      try {
+        await c.addOtherPerson();
+        const location = `${base}/?ui=next&lang=${c.lang}&agent=${agent}`;
+        await member.goto(location);
+        await member.locator(".agent .title").getByText("Ada", { exact: true }).first().click();
+        await member.locator("#composer-text").fill(memberPrompt);
+        await member.locator("#composer-text").press("Enter");
+        c.said.push(memberPrompt);
+        const approval = member.locator(".thread .card-inline-approval").first();
+        await approval.waitFor({ timeout: 15000 });
+        c.memberApproval = await approval.getByText("OpsOne", { exact: false }).count() > 0;
+        await c.page.goto(location);
+        await c.page.locator('[data-nav="settings"]').click();
+        await c.page.locator('[data-settings-pane="team"]').click();
+        const facts = c.page.locator(".settings-stage section").filter({ has: c.page.getByRole("heading", { name: c.t("ui.next.waits.operational"), exact: true }) });
+        await facts.getByText(c.t("ui.next.waits.approval"), { exact: true }).waitFor({ timeout: 15000 });
+        c.memberWaitFactsOnly = !inc(await facts.innerText(), "OpsOne") && await facts.getByRole("button").count() === 0;
+        await approval.getByRole("button", { name: c.t("ui.next.act.deny"), exact: true }).click();
+        await approval.waitFor({ state: "hidden", timeout: 10000 });
+        c.memberSettled = !((await c.get("/api/policy")).operationalWaits ?? []).some(row => row.kind === "approval");
+      } finally {
+        await member.close();
+        await c.restorePersonalRoster();
+        await c.open();
+      }
+    },
+    expect: async c => [
+      ...want(c.memberApproval, "the owner did not see the private approval details"),
+      ...want(c.memberWaitFactsOnly, "the admin's operational facts exposed approval content or a mutation"),
+      ...want(c.memberSettled, "the owner could not settle their approval from the page"),
+    ],
+  },
+  {
     name: "a linked sign-in can discard its own failed reply from Needs you only when it can drive",
     replyFixture: true,
     when: c => !!c.meta.unsentReply,

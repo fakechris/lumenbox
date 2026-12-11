@@ -910,7 +910,11 @@ export class ChannelManager {
 
   /** An agent nobody wrote to from a chat reaches its own person (INV-2221): by words in their direct chat, so no card method is offered. */
   private ownersChat(agentId: string): { adapter: ChannelAdapter; identity: string; chatKey?: string } | undefined {
-    const at = this.deps.personFor?.(agentId), door = at === undefined ? undefined : this.adapters.find(a => a.name === at.adapterName);
+    return this.directChat(this.deps.personFor?.(agentId));
+  }
+
+  private directChat(at: { adapterName: string; identity: string; chatKey: string } | undefined): { adapter: ChannelAdapter; identity: string; chatKey?: string } | undefined {
+    const door = at === undefined ? undefined : this.adapters.find(a => a.name === at.adapterName);
     if (at === undefined || door?.sendToChat === undefined) return undefined;
     return { adapter: { name: door.name, start: async () => {}, stop() {}, send: (identity, text) => door.send(identity, text), sendToChat: (key, text) => door.sendToChat!(key, text) }, identity: at.identity, chatKey: at.chatKey };
   }
@@ -995,8 +999,9 @@ export class ChannelManager {
    * remembers it so a one-word reply from them answers it. Nothing when the agent was
    * not driven from a channel — the web page covers that.
    */
-  notifyApproval(agentId: string, approvalId: string, agentName: string, description: string, action?: string, agentCase?: string): void { // agentCase (INV-1651): the agent's labelled claim, shown apart from the verbatim action
-    const asker = this.lastAsker.get(agentId) ?? this.ownersChat(agentId);
+  notifyApproval(agentId: string, approvalId: string, agentName: string, description: string, action?: string, agentCase?: string,
+    direct?: { adapterName: string; identity: string; chatKey: string } | null): void {
+    const asker = direct === undefined ? (this.lastAsker.get(agentId) ?? this.ownersChat(agentId)) : this.directChat(direct ?? undefined);
     if (asker === undefined) return;
     this.awaitingApproval.pushed(approvalId, asker.identity, asker.chatKey);
     this.waitCards.approval(asker, { approvalId, agentId, agentName, description, stakes: APPROVAL_STAKES, ...(action !== undefined ? { action } : {}), ...(agentCase !== undefined ? { agentCase } : {}) });

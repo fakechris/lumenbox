@@ -26,6 +26,7 @@ import type { BrowserSessionsDeps } from "./browser-sessions-routes.ts";
 export interface StandingGrantSummary {
   fingerprint: string;
   agentId: string;
+  principalId?: string;
   description: string;
 }
 
@@ -59,6 +60,7 @@ export interface SecurityCenterContext {
   visibleBoxIds: readonly string[];
   ownAgentIds: readonly string[];
   seesAgent(agentId: string): boolean;
+  seesGrant?(grant: StandingGrantSummary): boolean;
   body(): Promise<Record<string, unknown>>;
   send(status: number, body: unknown): void;
   refusedAdmin(): boolean;
@@ -93,8 +95,8 @@ export function securityCenterDeps(input: {
 const ACCOUNT_PREFIX = "account:";
 
 function ownedByCaller(secret: SecretView, ctx: SecurityCenterContext): boolean {
-  if (ctx.role === "admin") return true;
-  if (ctx.role !== "driver" || !secret.grants.length) return false;
+  if (ctx.role === "admin" && !ctx.isOrganisation) return true;
+  if ((ctx.role !== "driver" && ctx.role !== "admin") || !secret.grants.length) return false;
   const ownHolders = new Set<string>();
   if (ctx.principalId) ownHolders.add(`principal:${ctx.principalId}`);
   if (ctx.personalBoxId) ownHolders.add(`box:${ctx.personalBoxId}`);
@@ -105,6 +107,13 @@ function ownedByCaller(secret: SecretView, ctx: SecurityCenterContext): boolean 
 
 function isOrgScoped(secret: SecretView): boolean {
   return secret.grants.length === 0 || secret.grants.some(grant => grant.holder === "*");
+}
+
+const mayInspect = (secret: SecretView, ctx: SecurityCenterContext): boolean =>
+  ownedByCaller(secret, ctx) || (ctx.role === "admin" && isOrgScoped(secret));
+
+function vaultInventory(deps: SecurityCenterDeps, ctx: SecurityCenterContext) {
+  return deps.vault.list().map(secret => mayInspect(secret, ctx) ? secret : { id: secret.id, grants: secret.grants, restricted: true });
 }
 
 function extractMaskedAccount(description: string): { maskedAccount: string; label: string } {
@@ -149,7 +158,7 @@ function toSecureItem(secret: SecretView, lastUsed: Record<string, { at: string 
     grants: secret.grants,
     scope: isOrgScoped(secret) ? "organisation" : "personal",
     lastUsed: lastUsed[secret.id]?.at ?? null,
-    canRemove: ownedByCaller(secret, ctx),
+    canRemove: ctx.role === "admin" || ownedByCaller(secret, ctx),
   };
 }
 
@@ -190,7 +199,7 @@ export async function securityCenterRoute(deps: SecurityCenterDeps, ctx: Securit
   // ── Legacy Admin Vault routes (moved from server.ts) ─────────────────────────
   if (ctx.route === "GET /api/vault") {
     if (ctx.refusedAdmin()) return true;
-    ctx.send(200, { secrets: deps.vault.list(), lastUsed: deps.vault.lastUses(), neededBy: deps.neededBy() });
+    ctx.send(200, { secrets: vaultInventory(deps, ctx), lastUsed: deps.vault.lastUses(), neededBy: deps.neededBy() });
     return true;
   }
 
@@ -205,6 +214,11 @@ export async function securityCenterRoute(deps: SecurityCenterDeps, ctx: Securit
     // An organisation connection's secret is granted to nobody (INV-2810); its own page enters it, nothing here re-grants it.
     if (isOrgSecretId(id)) {
       ctx.send(400, apiError("secret-id-reserved"));
+      return true;
+    }
+    const existing = deps.vault.list().find(secret => secret.id === id);
+    if (existing && !mayInspect(existing, ctx)) {
+      ctx.send(403, apiError("security-secret-denied"));
       return true;
     }
     const grants: Grant[] = Array.isArray(body.grants)
@@ -231,7 +245,7 @@ export async function securityCenterRoute(deps: SecurityCenterDeps, ctx: Securit
           : {}),
     });
     ctx.log(`vault: saved secret ${id}`);
-    ctx.send(200, { secrets: deps.vault.list() });
+    ctx.send(200, { secrets: vaultInventory(deps, ctx) });
     return true;
   }
 
@@ -241,7 +255,7 @@ export async function securityCenterRoute(deps: SecurityCenterDeps, ctx: Securit
     const id = String(body.id ?? "");
     if (ctx.adminActRefused({ act: "vault.remove", subject: id })) return true;
     deps.vault.removeSecret(id);
-    ctx.send(200, { secrets: deps.vault.list() });
+    ctx.send(200, { secrets: vaultInventory(deps, ctx) });
     return true;
   }
 
@@ -256,8 +270,11 @@ export async function securityCenterRoute(deps: SecurityCenterDeps, ctx: Securit
   if (ctx.route === "GET /api/secure-store") {
     // A read writes nothing: the personal own-box grant migration runs once at start (vault-box-grants.ts, INV-2808).
     const lastUsed = deps.vault.lastUses();
-    const visible = deps.vault.list().filter(secret => ownedByCaller(secret, ctx));
-    const items = visible.map(secret => toSecureItem(secret, lastUsed, ctx));
+    const items = deps.vault.list().flatMap(secret => {
+      if (mayInspect(secret, ctx)) return [toSecureItem(secret, lastUsed, ctx)];
+      if (!admin) return [];
+      return [{ ...toSecureItem({ id: secret.id, description: "", grants: secret.grants }, lastUsed, ctx), restricted: true }];
+    });
     ctx.send(200, {
       websites: items.filter(item => item.kind === "website"),
       apiKeys: items.filter(item => item.kind === "api"),
@@ -344,7 +361,7 @@ export async function securityCenterRoute(deps: SecurityCenterDeps, ctx: Securit
     const id = String(body.id ?? "").trim();
     const existing = deps.vault.list().find(item => item.id === id);
     // Do not distinguish "does not exist" from "belongs to someone else" (INV-2793).
-    if (!existing || !ownedByCaller(existing, ctx)) {
+    if (!existing || (!admin && !ownedByCaller(existing, ctx))) {
       ctx.send(404, apiError("security-secret-not-found"));
       return true;
     }
@@ -372,7 +389,7 @@ export async function securityCenterRoute(deps: SecurityCenterDeps, ctx: Securit
     const websites = [
       ...sessions.map(s => ({
         kind: "session" as const,
-        domain: s.domain,
+        domain: !ctx.isOrganisation || ctx.visibleBoxIds.includes(s.boxId) ? s.domain : "",
         boxId: s.boxId,
         cookieCount: s.cookieCount,
         importedAt: s.importedAt,
@@ -382,7 +399,11 @@ export async function securityCenterRoute(deps: SecurityCenterDeps, ctx: Securit
         .map(site => ({ kind: "allowlist" as const, domain: site, boxId: "", cookieCount: 0, importedAt: "" })),
     ];
     const ownAgentSet = new Set(ctx.ownAgentIds);
-    const local = deps.standingGrants().filter(grant => (admin ? ctx.seesAgent(grant.agentId) : ownAgentSet.has(grant.agentId)));
+    const local = deps.standingGrants().flatMap(grant => {
+      if (!(admin ? ctx.seesAgent(grant.agentId) : ownAgentSet.has(grant.agentId))) return [];
+      if (ctx.seesGrant?.(grant) !== false) return [grant];
+      return admin ? [{ ...grant, principalId: undefined, description: "", rule: undefined, restricted: true }] : [];
+    });
     const routines = (await deps.routines()).filter(r => !r.agentId || (admin ? ctx.seesAgent(r.agentId) : ownAgentSet.has(r.agentId)));
     ctx.send(200, {
       defaultMode: pref.defaultMode,

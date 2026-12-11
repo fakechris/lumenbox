@@ -45,7 +45,9 @@ export function runOutboxTool(context: ToolContext, input: Record<string, unknow
   const task = currentTaskOf(context as never) as { id: string; level?: number } | undefined;
   const id = outbox.newId();
   const description = draftDescription({ id, kind, target, body });
+  const person = context.caller?.userId === undefined ? {} : { principalId: context.caller.userId };
   const approval = context.policy.requestConfirmation({
+    ...person,
     ...(context.work?{returnTo:{work:context.work,conversation:context.conversation??"main"}}:{}),
     agentId: context.agent.id,
     agentName: context.agent.profile.name,
@@ -56,6 +58,7 @@ export function runOutboxTool(context: ToolContext, input: Record<string, unknow
   });
   const background = typeof input.background === "string" && input.background.trim() !== "" ? input.background.trim().slice(0, 1000) : undefined;
   outbox.record({
+    ...person,
     ...(context.work?{work:context.work}:{}),
     id, agentId: context.agent.id, agentName: context.agent.profile.name, conversation: context.conversation ?? "main",
     ...(task !== undefined ? { taskId: task.id } : {}), ...(task?.level !== undefined ? { level: task.level } : {}),

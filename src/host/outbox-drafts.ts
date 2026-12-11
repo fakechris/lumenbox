@@ -56,6 +56,7 @@ export interface Delivery {
 export interface Draft {
   id: string;
   agentId: string;
+  principalId?: string;
   agentName: string;
   conversation: string;
   taskId?: string;

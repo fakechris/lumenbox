@@ -30,7 +30,7 @@ restate them. Facts are from `origin/main` at 72bb432f (2026-11-29); §8 says wh
 
 Three rules follow, and every capability in §2 is checked against them:
 
-1. **The box is the boundary, for Admins too.** An Admin enters a personal box only as its owner
+1. **Box reach is the outer boundary; some actions also need a person.** An Admin enters a personal box only as its owner
    would allow; `mayEnterBox` has no Admin exception (docs/22 §0; `src/box/membership.ts`).
    Seeing that a box exists, its owner, state and size is administration; reading what is in it
    is not.
@@ -56,21 +56,51 @@ Three rules follow, and every capability in §2 is checked against them:
 | Policy | Rules, scopes, bundles, hooks, the vault's entries (never their values), what every agent is told (prompt parts, approved teaching), team-memory review | `administration.jsonl` (`policy.*`, `vault.*`, `prompt.part`, `teaching.*`, `memory.team-review*`); a webhook's secret rotated or its previous one revoked: `tokens.jsonl`; reads of a secret: `vault-audit.jsonl` |
 | Guests | Who an agent answers in group chats, the daily cap, the window, collections and ticks, public knowledge (by title), holds, approving or discarding a held answer | `administration.jsonl` (`guest.*`) |
 | Diagnostics | A heap snapshot, which holds everything the process holds | `administration.jsonl` (`diagnostics.heap-snapshot`) |
-| Work | Stop, pause, disable or discard up to 100 items of anybody's work at once (System → Manage everything that runs); send or discard a held reply | `administration.jsonl` (`work.dispose` before anything is barred, naming every item and its action; `work.dispose-result` with each item's outcome; `delivery.send`, `delivery.discard`) — INV-2366 |
+| Work | Use System → Manage everything that runs to stop or disable reachable work within the scope below. Settle a held reply only when it is their own or unclaimed | `administration.jsonl` (`work.dispose` before anything is barred; `work.dispose-result` with each item's outcome; `delivery.send`, `delivery.discard`) |
 | Audit | Export the organisation's audit for a window (§3.1) | `administration.jsonl` (`audit.export`) |
 | Tokens | Mint a side-door or client token, show a pairing code, sign a device in; revoke anybody's | `tokens.jsonl`: a mint's line before the credential exists, refused when it cannot be written; a revocation's after it, logged when it cannot be (§7) |
-| Watching | Spend, network events, behaviour audit, guest audit, approvals in every box (`seesAgent`) | — |
+| Watching | Spend, network events, behaviour audit, guest audit, and operational facts about members' waits (Settings → Team → Member waits) | — |
 
 ### 2.2 May not
 
 | An Admin may not | Enforced by | State |
 |---|---|---|
-| Enter a personal box, read its conversations, files or memory | `mayEnterBox`, `mayReadBox`, `mayReadAgent` | Holds on the main routes. **Broken** in three places: promoting a memory by version, task receipts, the team-memory review list (INV-2297) |
+| Enter a personal box, read its conversations, files or memory by virtue of their role | `mayEnterBox`, `mayReadBox`, `mayReadAgent`, task and memory reach | Shared-box membership is not Admin authority; it grants ordinary access to shared work |
 | Make a personal box theirs | `personal-box-routes.ts` refuses the Admin as recipient (`personal-box-transfer-self`); a box whose owner can still sign in moves only on their yes | Holds (INV-2298); every act is written first |
-| Run anything in a person's box | No exec route; organisation skills ask the owner (INV-2222, in review) | Holds once #868 merges |
+| Run work as the member who owns it | The owner's answer, not the Admin role, advances personal waits; organisation skills ask the owner (docs/109 §5) | Installation controls can still stop work and revoke security access |
 | See a secret's value | `Vault.list()` omits values; export redacts | Holds |
 | Act as another person | No impersonation route; tokens are minted for the caller | Holds |
 | Activate a department as Admins; remove the last Admin; let a sync remove the last Admin | `activation-routes.ts`, `people-routes.ts` | Holds |
+
+#### Entrance and ownership matrix
+
+Use this table for the page, HTTP APIs, client API and channel actions. A Member below is a
+driver; a Viewer has no answer or mutation right. An Admin who owns a wait uses the same
+actions as a Member. Box membership alone does not confer ownership of another person's wait,
+even in a Shared box. Ownership is the recorded principal, then the originating work principal
+or task requester, then the legacy sole box member if the record has no claimant. Without a
+resolvable owner, the Admin can settle the wait; they cannot declare a wait unclaimed themselves.
+
+| Entrance (surface and authority) | Belongs to | What an Admin reads and does | What a Member reads and does |
+|---|---|---|---|
+| Settings → System / setup, upgrade, exposure, provider, extensions, MCP servers, host restart and limits | Installation | Configure, reload and upgrade; configuration and status, not a key's value | Read only the catalogues and readiness used by their own setup |
+| Settings → Doors; channels, knocks, directory sync and activation; connectors, guest budgets and held guest delivery; webhooks and browser site allowlist | Organisation or channel, not a member's private reply | Configure, revoke or rotate credentials; review a deliberately held **guest** response because the channel is the recipient | Use available doors and connectors; manage personal connections where supported |
+| Settings → Boxes, nodes, enrolment and tokens; personal-box lifecycle, quota, image and recovery | Organisation infrastructure; contents belong to the box's members | Inventory, status and usage; administer lifecycle and security. Transfer only under the existing owner-confirmation rules | Enter and use boxes they belong to; use their personal desktop, files, recordings and browser |
+| Settings → Team: roster, invitations, roles, scopes, policy bundles, prompt/teaching publication and organisation knowledge/skills | Organisation | Edit rules and membership; read material submitted for publication so it can be reviewed; never use publication as access to an unsubmitted private record | Manage own sign-ins and accept or decline changes that would run in their box |
+| Settings → Team and Security: vault, secure store, browser sessions, grants, devices and tokens | Organisation credentials or their member/box holder | Maintain organisation credentials; see inventory and last use; revoke member credentials and sessions for security. Cannot read secret values or replace another member's credential | Save and remove own credentials, clear own browser sessions and manage own devices/tokens |
+| Needs you, approval cards, `/api/policy`, `/api/approve`, `/api/deny`, inbox and chat consent | Person who requested the work | Agent, kind and time for another member's pending request; no arguments, edited text or answer. Standing grant metadata remains available for revocation. Can answer only their own or an unclaimed wait | Read and answer own pending consent; see own consent receipt |
+| Needs you, Outbox drafts and inbox actions | Person who asked for the outgoing draft | Operational facts only; cannot read, edit, send or reject somebody else's draft. Unclaimed drafts are theirs to settle | Read, approve, edit or reject own drafts |
+| Needs you, undelivered replies and delivery recovery | Person owed the reply, not the channel administrator | See agent, destination, time, delivery status and error; no reply or task title and no retry/discard for a member. Can act if unclaimed | Show, resend or discard own reply |
+| Needs you, AskSecret and client inbox secret actions | Person asked for a setting or credential | Agent, kind and time only. May answer an unclaimed request, not a member's request | See and answer or dismiss own request; a saved credential goes into the vault under their grant |
+| Needs you, desktop hand-back and its event; desktop links and streams | Person asked to take the desktop; the box's members for shared desktops | See another member's hand-back as an operational wait, not the instructions or the action. Can settle unclaimed hand-backs. No role-based access to a private desktop | Take and return own handover where their box permits access |
+| This computer: attach a folder, set local rules, answer a folder request | Personal installation's desktop owner | Unavailable on an organisation installation | Unavailable on an organisation installation |
+| Work board, deliverables, task checks, archive and Manage everything that runs | Task requester for answers; box's members for shared work; installation for safety controls | Cannot read private-box work or substitute for its requester. Scoped emergency stopping/pausing, check limits and archival maintenance are operational, not acceptance of results | Read and work on reachable work; answer, review or accept where they are the named party |
+| Memory, team-memory review, corrections and publication | Personal box, shared box or organisation publication | Set the installation review policy. Read or decide a team-memory submission only within box reach; review published organisation material | Read memory in their own box; submit shared material through the normal workflow |
+| Diagnostics, network/behaviour/guest audit and audit exports | Installation | Read operational and security ledgers. Diagnostic heap files are a host-operator exception: they remain on disk and can contain content; not a member-content viewer or download | No organisation-wide export or diagnostics control |
+
+A personal installation has one Owner and retains its existing owner controls. The local
+installation credential is a host operator identity, not a signed-in organisation Admin; protect
+it as host access. A signed-in Admin has no extra ability to enter a member's personal box.
 
 ### 2.3 What a hand-over clears
 

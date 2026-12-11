@@ -47,6 +47,9 @@ export interface SecretAnswerDeps {
   pending: SecretWaits;
   /** `list`, when given, keeps the grants other holders already have on a secret saved again. */
   vault: Pick<Vault, "setSecret"> & Partial<Pick<Vault, "list">>;
+  /** If present, an organisation grants to the owner, never to everyone who can drive a shared agent. */
+  grantFor?(request: SecretRequest, scope: SecretUse): Grant | undefined;
+  scoped?(): boolean;
   deliverSystem(agentId: string, text: string, conversation: string, work?: WorkStamp): void;
   log(line: string): void;
 }
@@ -60,6 +63,16 @@ export interface SecretRequestReference {
 export interface SecretAnswer extends SecretRequestReference {
   value: string;
   scope?: SecretUse;
+}
+
+export type SecretAnswerOutcome = "saved" | "unknown" | "empty" | "conflict";
+
+export function secretGrant(deps: SecretAnswerDeps, request: SecretRequest, scope: SecretUse): Grant[] | undefined {
+  if (!deps.scoped?.()) return grantsWith(deps.vault, request.id, request.agentId, scope);
+  const grant = deps.grantFor?.(request, scope);
+  if (!grant) return undefined;
+  const existing = deps.vault.list?.().find(secret => secret.id === request.id.trim());
+  return !existing || (existing.grants.length > 0 && existing.grants.every(entry => entry.holder === grant.holder)) ? [grant] : undefined;
 }
 
 /** A setting's value as the agent is told it: one line, bounded. */
@@ -92,7 +105,7 @@ export function answerSecrets(
   input: { answers: readonly SecretAnswer[]; skipped?: readonly (string | SecretRequestReference)[]; note?: string },
   by: string,
   forAgent?: string
-): { outcome: "saved" | "unknown" | "empty"; saved: { id: string; scope?: SecretUse }[] } {
+): { outcome: SecretAnswerOutcome; saved: { id: string; scope?: SecretUse }[] } {
   if (input.answers.some(answer => answer.value.trim() === "")) return { outcome: "empty", saved: [] };
   const skipped = (input.skipped ?? []).map(item => typeof item === "string" ? { id: item } : item);
   const references: SecretRequestReference[] = [...input.answers, ...skipped];
@@ -100,6 +113,11 @@ export function answerSecrets(
   const agentId = forAgent ?? found.find(request => request !== undefined)?.agentId;
   if (agentId === undefined || found.some(request => request === undefined || request.agentId !== agentId)) return { outcome: "unknown", saved: [] };
   const requests = found as SecretRequest[];
+  const grants = input.answers.map((answer, index) => {
+    const request = requests[index]!;
+    return request.kind === "value" ? [] : secretGrant(deps, request, answer.scope ?? "host");
+  });
+  if (grants.some(grant => grant === undefined)) return { outcome: "conflict", saved: [] };
   const lines: string[] = [];
   const saved: { id: string; scope?: SecretUse }[] = [];
   for (const [index, answer] of input.answers.entries()) {
@@ -115,7 +133,7 @@ export function answerSecrets(
     // cards promise. The agent's own `use` only preselects the choice on the card; it never widens a grant.
     const scope: SecretUse = answer.scope ?? "host";
     // Into the vault, and the grant is the agent's — `agent:<id>`, the form a grant is read by (vault.ts grantCovers).
-    deps.vault.setSecret({ id: request.id, description: request.description, value: answer.value, grants: grantsWith(deps.vault, request.id, agentId, scope) });
+    deps.vault.setSecret({ id: request.id, description: request.description, value: answer.value, grants: grants[index]! });
     // Ended once the value is in the vault: a save that throws leaves the request waiting, to be answered again.
     deps.pending.end(request.waitId, { how: "answered", by });
     lines.push(savedLine(request, scope));
@@ -138,8 +156,8 @@ export function answerSecrets(
 }
 
 /** One item answered, the way the classic page and the client API answer: `answerSecrets` with one value. */
-export function answerSecret(deps: SecretAnswerDeps, id: string, value: string, by: string, forAgent?: string, scope?: SecretUse): "saved" | "unknown" | "empty" {
-  return answerSecrets(deps, { answers: [{ id, value, ...(scope !== undefined ? { scope } : {}) }] }, by, forAgent).outcome;
+export function answerSecret(deps: SecretAnswerDeps, id: string, value: string, by: string, forAgent?: string, scope?: SecretUse, group?: string): SecretAnswerOutcome {
+  return answerSecrets(deps, { answers: [{ id, value, ...(scope !== undefined ? { scope } : {}), ...(group !== undefined ? { group } : {}) }] }, by, forAgent).outcome;
 }
 
 /** Dismisses the item `id` without saving anything ("not now"); false when it was not waiting. `where` says which, when a name alone does not. */

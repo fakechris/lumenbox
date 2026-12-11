@@ -7,7 +7,8 @@
 import { renameSync, writeFileSync } from "node:fs";
 import { envNumber } from "../config.ts";
 import { archiveSettled } from "./jsonl.ts";
-import type { PolicyEvent, StandingGrant } from "./policy.ts";
+import type { StandingGrant } from "./policy.ts";
+import { standingGrantEvent } from "./policy-events.ts";
 
 export const COMPACT_AT = envNumber("AGENTBOX_POLICY_COMPACT_AT", 20_000);
 const KEEP_ON_COMPACT = envNumber("AGENTBOX_POLICY_KEEP", 5_000);
@@ -29,18 +30,7 @@ export function compactPolicyLog(path: string, lines: readonly string[], grants:
     // still in force, and a compaction that keeps only recent events must not
     // silently turn "always" back into "ask me every time". A rule about this computer
     // (INV-2394) is re-stated with its rule.
-    const standing = grants.map(grant =>
-      JSON.stringify({
-        at: grant.grantedAt,
-        kind: "approval-granted-always",
-        id: grant.id,
-        by: "compaction",
-        fingerprint: grant.fingerprint,
-        description: grant.description,
-        agentId: grant.agentId,
-        ...(grant.rule !== undefined ? { rule: grant.rule } : {}),
-      } satisfies PolicyEvent)
-    );
+    const standing = grants.map(grant => JSON.stringify(standingGrantEvent(grant, "compaction")));
     const kept = [...standing, ...lines.slice(-KEEP_ON_COMPACT)];
     // What leaves the live file goes to the archive first: moved, never lost. Except the
     // grants an earlier compaction re-stated: each is a copy of a line already archived or

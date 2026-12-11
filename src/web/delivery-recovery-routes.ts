@@ -19,7 +19,8 @@ import { mayActOn, type ReplyStanding } from "./reply-owner.ts";
 
 /** What an Admin sees of somebody else's reply: that it did not go out, never what it says, and nothing to act with. */
 function operational(row: RecoveryView): RecoveryView {
-  return { ...row, content: "", contentIncluded: false, canSend: false, canDiscard: false, token: "" };
+  const { id, agentId, destination, at, phase, source, reason } = row;
+  return { id, agentId, destination, at, phase, source, reason, title: "", conversation: "", content: "", contentIncluded: false, canSend: false, canDiscard: false, token: "" };
 }
 
 export async function deliveryRecoveryRoute(route: string, url: URL, deps: {
@@ -27,8 +28,8 @@ export async function deliveryRecoveryRoute(route: string, url: URL, deps: {
   /** Refuses (and answers) who may not act on the page at all. */
   refused: () => boolean;
   readJson: () => Promise<Record<string, unknown>>;
-  /** An Admin's reach: the box is their boundary too. The owner of a reply needs none to read their own. */
-  mayRead: (row: Pick<RecoveryView, "agentId" | "taskId">) => boolean;
+  /** Legacy reach; when omitted, reply ownership alone decides. */
+  mayRead?: ((row: Pick<RecoveryView, "agentId" | "taskId">) => boolean) | undefined;
   /** Where the caller stands on this reply. */
   standing: (id: string) => ReplyStanding;
   by: string;
@@ -38,7 +39,7 @@ export async function deliveryRecoveryRoute(route: string, url: URL, deps: {
   if (deps.refused()) return { status: 0, body: {} };
   const seen = (row: RecoveryView): (RecoveryView & { standing: ReplyStanding }) | undefined => {
     const standing = deps.standing(row.id);
-    if (standing === "none" || (standing !== "owner" && !deps.mayRead(row))) return undefined;
+    if (standing === "none" || (standing !== "owner" && deps.mayRead?.(row) === false)) return undefined;
     return { ...(mayActOn(standing) ? row : operational(row)), standing };
   };
   try {

@@ -239,7 +239,8 @@ export interface PoppyCallContext {
   poppyManager?: PoppyManager;
   agent: { id: string; profile: { name: string } };
   conversation?: string;
-  policy?: { requestConfirmation(input: { agentId: string; agentName: string; description: string; action?: string; phrase?: Phrase }): { id: string } };
+  caller?: { userId?: string | undefined } | undefined;
+  policy?: { requestConfirmation(input: { principalId?: string | undefined; agentId: string; agentName: string; description: string; action?: string; phrase?: Phrase }): { id: string } };
 }
 
 /** One Poppy tool call, refused plainly when Poppy is off on this host. */
@@ -251,7 +252,7 @@ export async function poppyCall(name: string, input: Record<string, unknown>, co
     who: context.agent.id,
     conversation: context.conversation ?? "main",
     agentName: context.agent.profile.name,
-    ...(context.policy !== undefined ? { requestConfirmation: (request: Parameters<NonNullable<PoppyToolContext["requestConfirmation"]>>[0]) => context.policy!.requestConfirmation(request) } : {}),
+    ...(context.policy !== undefined ? { requestConfirmation: request => context.policy!.requestConfirmation({ ...request, principalId: context.caller?.userId }) } : {}),
     log: line => console.error(`[poppy] ${line}`),
   });
   return { text: result.text, ...(result.isError ? { isError: true } : {}) };

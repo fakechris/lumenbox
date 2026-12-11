@@ -8,7 +8,7 @@
 import { NEXT_SET_SIGN_INS_JS } from "./next-set-sign-ins-ui.ts";
 
 export const NEXT_SET_TEAM_JS = `
-var team = { people: null, installation: null, ledger: null, disk: null, error: "", invite: null, inviteCheck: 0, invites: [], scopes: null, allTools: [], vault: null, mcp: null, merge: null, loadedAt: 0, timer: 0 };
+var team = { people: null, installation: null, ledger: null, disk: null, error: "", invite: null, inviteCheck: 0, invites: [], scopes: null, allTools: [], vault: null, mcp: null, merge: null, waits: [], loadedAt: 0, timer: 0 };
 var ROLES = ["admin", "driver", "viewer"];
 var INVITE_MINUTES = ["15", "60", "1440", "10080"];
 var invitePick = { role: "driver", minutes: "15" }, removing = { id: "" };
@@ -22,6 +22,10 @@ function keepPeople(got) {
 function loadPeople() {
   team.loadedAt = Date.now(); clearTimeout(team.timer);
   team.timer = setTimeout(function () { if (next.view === "settings" && settings.pane === "team" && !removing.id) loadPeople(); }, 15000);
+  if (isOrganisation()) getJson("/api/policy").then(function (got) {
+    team.waits = got.operationalWaits || [];
+    if (teamPaneOpen()) render();
+  }, function () {});
   return getJson("/api/people").then(keepPeople, function (error) {
     team.people = team.people || []; team.error = error.message;
   }).then(function () { if (next.view === "settings") render(); });
@@ -38,6 +42,17 @@ function loadTeam() {
 }
 
 function teamPaneOpen() { return next.view === "settings" && settings.pane === "team"; }
+
+function operationalWaitsBlock() {
+  if (!team.waits.length) return null;
+  var box = el("section", "setting");
+  box.appendChild(el("h2", "group", t("ui.next.waits.operational")));
+  box.appendChild(el("p", "why", t("ui.next.waits.operationalNote")));
+  team.waits.forEach(function (row) {
+    box.appendChild(fact(t("ui.next.waits." + row.kind), (row.agentName || row.agentId) + " · " + new Date(row.at).toLocaleString()));
+  });
+  return box;
+}
 
 function watchTeamInvite() {
   if (team.inviteCheck || !team.invite || !teamPaneOpen()) return;
@@ -352,7 +367,7 @@ function secretsBlock() {
     var note = [secret.description, holders ? t("ui.next.team.heldBy", { who: holders }) : "", last, (secret.domains || []).join(", "),
       (needed[secret.id] || []).length ? t("ui.next.team.neededBy", { who: needed[secret.id].join(", ") }) : ""];
     var text = el("span", ""); text.appendChild(el("b", "", secret.id)); text.appendChild(el("div", "why", note.filter(Boolean).join(" · ")));
-    (secret.grants || []).filter(function (grant) { return grant.holder.indexOf("agent:") === 0; }).forEach(function (grant) {
+    (secret.restricted ? [] : secret.grants || []).filter(function (grant) { return grant.holder.indexOf("agent:") === 0; }).forEach(function (grant) {
       var flip = el("button", "act", t(grant.sandbox ? "ui.next.team.hostOnly" : "ui.next.team.allowSandbox", { who: secretHolder(grant.holder) }));
       flip.addEventListener("click", function () {
         fresh(secret.id, function (now) {
@@ -421,7 +436,7 @@ function renderTeamPane(view) {
   if (Date.now() - team.loadedAt > 15000) loadPeople();
   if (team.error) { view.appendChild(el("p", "why", team.error)); return; }
   watchTeamInvite();
-  var blocks = [diskBlock(), ledgerBlock(), mergeBlock(), peopleBlock(), orgSkillsBlock(), limitsBlock(), memoryReviewBlock(), scopesBlock(), secretsBlock()];
+  var blocks = [diskBlock(), ledgerBlock(), mergeBlock(), peopleBlock(), orgSkillsBlock(), limitsBlock(), memoryReviewBlock(), scopesBlock(), secretsBlock(), operationalWaitsBlock()];
   blocks.concat([serviceTokensBlock(), toolServersBlock()]).forEach(function (block) { if (block) view.appendChild(block); });
   if (typeof focusOrganisationTarget === "function") focusOrganisationTarget(view);
 }
