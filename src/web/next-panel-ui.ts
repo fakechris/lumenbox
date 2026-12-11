@@ -17,7 +17,7 @@ function clock(iso) { var at = new Date(iso || ""); return isNaN(at.getTime()) ?
 
 /** Changes one piece of work, named by the caller: the work a button was drawn for, not whichever the panel shows when the request goes out (INV-2840). */
 function updateTask(taskId, change, done) {
-  postJson("/api/tasks/update", Object.assign({ id: taskId }, change)).then(function () { toast(done); loadPanel(); refreshSoon(); }, failed);
+  postJson("/api/tasks/update", Object.assign({ id: taskId }, change)).then(function () { toast(done); loadPanel(); readAgain(["attention", "state"], taskId); }, failed);
 }
 
 function modelAuthBlock(task) {
@@ -42,7 +42,7 @@ function resumeGoalBlock(task) {
   button.addEventListener("click", function () {
     button.disabled = true;
     postJson("/api/tasks/resume-answer", { taskId: task.id }).then(function () {
-      closePanel(); showConversation(task.assigneeId, task.conversation || "main"); refreshSoon();
+      closePanel(); showConversation(task.assigneeId, task.conversation || "main"); readAgain(["attention", "state"], task.id);
     }, function (error) { status.textContent = error.message; button.disabled = false; });
   });
   box.appendChild(status); box.appendChild(button);
@@ -55,14 +55,16 @@ function needBlock(task) {
   (task.needsApprovals || []).forEach(function (approval) {
     var line = el("div", "", approval.description), row = el("div", "acts");
     var approve = el("button", "act-primary", t("ui.next.act.approve")), deny = el("button", "act", t("ui.next.act.deny"));
-    approve.addEventListener("click", function () { postJson("/api/approve", { id: approval.id, scope: "once" }).then(function () { toast(t("ui.next.done.approved")); loadPanel(); refreshSoon(); }, failed); });
-    deny.addEventListener("click", function () { postJson("/api/deny", { id: approval.id }).then(function () { toast(t("ui.next.done.denied")); loadPanel(); refreshSoon(); }, failed); });
+    approve.addEventListener("click", function () {
+      postJson("/api/approve", { id: approval.id, scope: "once" }).then(function () { toast(t("ui.next.done.approved")); loadPanel(); readAgain(["cards", "attention", "state"], task.id); }, failed);
+    });
+    deny.addEventListener("click", function () { postJson("/api/deny", { id: approval.id }).then(function () { toast(t("ui.next.done.denied")); loadPanel(); readAgain(["cards", "attention", "state"], task.id); }, failed); });
     row.appendChild(approve); row.appendChild(deny); box.appendChild(line); box.appendChild(row);
   });
   if (task.reading && task.reading.phase === "proposal") {
     box.appendChild(el("div", "", t("ui.next.panel.proposal", { name: agentName(task.proposedBy || task.requester) })));
     var commit = el("button", "act-primary", t("ui.next.act.commit")), dismiss = el("button", "act", t("ui.next.act.dismiss"));
-    commit.addEventListener("click", function () { postJson("/api/tasks/commit", { id: task.id }).then(function () { toast(t("ui.next.done.committed")); loadPanel(); refreshSoon(); }, failed); });
+    commit.addEventListener("click", function () { postJson("/api/tasks/commit", { id: task.id }).then(function () { toast(t("ui.next.done.committed")); loadPanel(); readAgain(["attention", "state"], task.id); }, failed); });
     dismiss.addEventListener("click", function () { updateTask(task.id, { status: "dropped", note: t("ui.next.note.dismissed") }, t("ui.next.done.dismissed")); });
     acts.appendChild(commit); acts.appendChild(dismiss);
   } else if (stage === "person/review") {

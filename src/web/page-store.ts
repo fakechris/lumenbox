@@ -281,6 +281,12 @@ function storeTasksLost(tasks: TasksSlice, at: StorePosition | null, seq: number
   if (restarted || (tasks.cursor && at && tasks.cursor.epoch !== at.epoch)) { tasks.cursor = null; tasks.at = {}; tasks.dirty = {}; }
 }
 
+/** The person changed this piece of work: its row is to be read by a read from now on, whatever is held of it. */
+function storeTaskAsk(store: PageStore, taskId: string): void {
+  const before = store.tasks.dirty[taskId];
+  if (before === undefined || before < store.seq) store.tasks.dirty[taskId] = store.seq;
+}
+
 /** The ids whose rows are to be read. */
 function storeTasksDirty(store: PageStore): string[] {
   return Object.keys(store.tasks.dirty);
@@ -430,6 +436,13 @@ function storeCardGone(store: PageStore, kind: "approvals" | "secrets" | "handov
   if (store.cards[kind].length === before) return false;
   list.rev++;
   return true;
+}
+
+/** Secret requests the person answered here: off the cards now, and, by their wait's id where they carry one, out of every later read. */
+function storeSecretsAnswered(store: PageStore, answered: (row: CardRow) => boolean): void {
+  const list = store.lists.cards!;
+  store.cards.secrets = store.cards.secrets.filter(function (row) { if (!answered(row)) return true; if (row.waitId) list.gone["secrets:" + row.waitId] = Infinity; return false; });
+  list.rev++;
 }
 
 /** One event applied to the lists read whole: those it may have changed are marked, and what it says is over leaves by its id. */
@@ -619,8 +632,8 @@ function storeNotStarted(store: PageStore, agentId: string, conversation: string
 }
 
 export const pageStore = { storeNew, storePosition, storeKey, storeRecordEvent, storeFlightEvent, storeFlightType, storeApply,
-  storeTaskEvent, storeTasksLost, storeTasksDirty, storeTaskRows, storeInstallTasks, storeInstallTaskRows,
-  storeListNew, storeEventLists, storeListTouch, storeListLost, storeListStale, storeListAdmit, storeNeedGone, storeCardGone, storeListsEvent,
+  storeTaskEvent, storeTaskAsk, storeTasksLost, storeTasksDirty, storeTaskRows, storeInstallTasks, storeInstallTaskRows,
+  storeListNew, storeEventLists, storeListTouch, storeListLost, storeListStale, storeListAdmit, storeNeedGone, storeCardGone, storeSecretsAnswered, storeListsEvent,
   storeInstallAttention, storeInstallState, storeInstallCards,
   storeRead, storeAsk, storeTake, storeCheckpoint, storeInstallFlight, storeAgentRunning, storeRunningIn, storeStalled, storeNotStarted,
   storeStop, storeStopRefused, storeStopOver, storeStopping, storeExpiredKeys, storeExpired, storeExpiredOver };

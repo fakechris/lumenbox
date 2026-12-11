@@ -50,7 +50,7 @@ function personalBoxRetry(id, onRetried) {
     return postJson("/api/personal-boxes/retry", { id: id }).then(function () {
       retry.disabled = false;
       if (onRetried) onRetried();
-      refreshSoon();
+      readAgain(["boxes"]);
     }, function (error) { retry.disabled = false; failed(error); });
   });
   return retry;

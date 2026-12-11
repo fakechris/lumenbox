@@ -30,16 +30,16 @@ function page() {
   const line = { hidden: true, textContent: "" };
   let drawn = 0, timer = 0;
   const c = vm.createContext({
-    next: { view: "chat", agents: {}, mine: [], unread: [], loading: false }, boxes: {}, settings: {}, member: {}, panel: {}, chat: { agentId: "", conversation: "main" }, workFiles: {},
+    next: { view: "chat", loading: false }, boxes: {}, settings: {}, member: {}, panel: {}, chat: { agentId: "", conversation: "main" }, workFiles: {},
     getJson: (url: string) => new Promise((resolve, reject) => reads.push({ url, resolve, reject })),
     setTimeout(fn: () => void, delay: number) { timers.push({ fn, delay, id: ++timer }); return timer; },
     clearTimeout(id: number) { const at = timers.findIndex(row => row.id === id); if (at >= 0) timers.splice(at, 1); },
     EventSource: function (path: string) { const source = { path, readyState: 0, closed: false, listeners: {} as Record<string, (message: { lastEventId: string }) => void>, addEventListener(name: string, run: (message: { lastEventId: string }) => void) { source.listeners[name] = run; }, close() { source.closed = true; } }; sources.push(source); return source; },
     $: (id: string) => (id === "stream-state" ? line : null), t: (key: string) => key,
     render() { drawn++; }, renderSide() {}, failed() {}, stillWaiting: (rows: unknown[]) => rows, comeBackWhenDue() {}, setChatTarget() {}, rereadRole() {}, loadSystemWork() {}, renderPanel() {},
-    chatEvent() {}, cardsEvent() {}, boxSetupEvent() {}, directoryEvent() {}, panelChanged() {}, invalidateAgentTemplate() {}, loadSystem() {},
+    chatEvent() {}, cardsEvent() {}, loadCards() { reads.push({ url: "/api/cards", resolve() {}, reject() {} }); }, cardsChanged() {}, boxSetupEvent() {}, directoryEvent() {}, panelChanged() {}, invalidateAgentTemplate() {}, loadSystem() {},
   });
-  vm.runInContext(`${NEXT_STORE_JS}\nvar refreshTimer = 0, stream = { source: null, state: "", tries: 0, timer: 0 };\n${NAMES.map(name => sourceOf(NEXT_VIEWS_JS, name)).join("\n")}`, c);
+  vm.runInContext(`${NEXT_STORE_JS}\nstoreShowsLists(next);\nvar refreshTimer = 0, stream = { source: null, state: "", tries: 0, timer: 0 };\n${NAMES.map(name => sourceOf(NEXT_VIEWS_JS, name)).join("\n")}`, c);
   /** Every timer that is due runs: the page's own delays, not the test's. */
   const elapse = async () => { for (const row of timers.splice(0)) row.fn(); await tick(); };
   const asked = () => reads.map(read => read.url.replace(/[?].*$/, ""));
@@ -137,7 +137,7 @@ test("the stream is kept open: its state is said while it is down, a connection 
   // A new connection replays nothing. The host is another life of itself: the turn the page shows as running is gone.
   third.listeners.checkpoint!({ lastEventId: "e2:3" });
   await p.elapse();
-  assert.deepEqual(p.asked().sort(), ["/api/attention", "/api/boxes", "/api/personal-boxes/panel", "/api/setup", "/api/state", "/api/tasks/list"], "everything is read again, once");
+  assert.deepEqual(p.asked().sort(), ["/api/attention", "/api/boxes", "/api/cards", "/api/personal-boxes/panel", "/api/setup", "/api/state", "/api/tasks/list"], "everything is read again, once, the cards too");
   for (const read of p.reads.splice(0)) read.resolve(read.url.startsWith("/api/state") ? { agents: [], box: {}, flight: { cursor: "e2:3", turns: [], stalled: [] } } : read.url.startsWith("/api/tasks") ? { tasks: [] } : {});
   await tick();
   assert.equal(p.run("storeAgentRunning(store, 'ada')"), false, "and the dot does not outlive the host that was running the turn");

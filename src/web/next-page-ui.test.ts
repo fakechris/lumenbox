@@ -24,7 +24,8 @@ import { NEXT_AGENT_DRAWER_JS } from "./next-agent-drawer-ui.ts";
 import { NEXT_FILE_ICONS_JS } from "./next-file-icons-ui.ts";
 import { NEXT_CHAT_JS } from "./next-chat-ui.ts";
 import { NEXT_STORE_JS } from "./next-store-ui.ts";
-import { PAGE_STORE_JS } from "./page-store.ts";
+import { PAGE_STORE_JS, pageStore } from "./page-store.ts";
+import { NEXT_CARDS_JS } from "./next-cards-ui.ts";
 import { NEXT_DOCK_JS } from "./next-dock-ui.ts";
 import { NEXT_STOP_JS } from "./next-stop-ui.ts";
 import { NEXT_ATTACH_JS } from "./next-attach-ui.ts";
@@ -984,7 +985,7 @@ test("a look clears the count: a fresh read on screen, a click on the loaded con
   const context = vm.createContext({
     document: doc, window: { addEventListener: (name: string, run: () => void) => { handlers[`window:${name}`] = run; }, matchMedia: () => ({ matches: false }) },
     next: { view: "chat", agents: { ada: { id: "ada", facts: { unreadCount: 1, unreadIn: [{ conversation: "main", count: 1 }] } } } },
-    postJson: (path: string, body: unknown) => { sent.push([path, JSON.parse(JSON.stringify(body))]); return Promise.resolve({}); }, refreshSoon: () => {},
+    postJson: (path: string, body: unknown) => { sent.push([path, JSON.parse(JSON.stringify(body))]); return Promise.resolve({}); }, refreshSoon: () => {}, sliceSoon: () => {},
   });
   vm.runInContext(NEXT_CHAT_JS, context);
   Object.assign(context.chat as Record<string, unknown>, { agentId: "ada", conversation: "main", loadedFor: "ada" });
@@ -1108,6 +1109,8 @@ function pageFunction(name: string, globals: Record<string, unknown>, locale: "z
  */
 function withWork(globals: Record<string, unknown>): Record<string, unknown> {
   if (!("taskRows" in globals) && "next" in globals) Object.defineProperty(globals, "taskRows", { value: () => (globals.next as { rows?: unknown[] } | undefined)?.rows ?? [], enumerable: true });
+  // A person's action reads again only the lists it changes (`readAgain`, INV-2853): a test that stands in for the read with `refreshSoon` is asked the same.
+  if (!("readAgain" in globals) && typeof globals.refreshSoon === "function") Object.defineProperty(globals, "readAgain", { value: () => (globals.refreshSoon as () => void)(), enumerable: true });
   return globals;
 }
 
@@ -1305,7 +1308,7 @@ test("welcome setup uses the latest box result even when setup is the last respo
   const drawn: string[][] = [];
   Object.assign(screen.globals, { panel: {}, rereadRole: () => {}, failed: (error: unknown) => { throw error; }, render: () => { drawn.push(sandboxStep()); },
     getJson: (path: string) => path === "/api/setup" ? delayedSetup : path.startsWith("/api/boxes") ? Promise.resolve({ boxes: [{ id: "b1", name: "Default", connected: true }], own: "b1" }) : Promise.resolve({ agents: [], box: {} }) });
-  const refresh = pageFunctions(["refresh", "stillWaiting", ...LIST_READS], screen.globals).refresh!;
+  const refresh = pageFunctions(["refresh", ...LIST_READS], screen.globals).refresh!;
   assert.deepEqual(sandboxStep(), ["○", "ui.first.step.sandbox · ui.first.state.stopped", "ui.first.startIt"]);
   const pending = refresh();
   await new Promise(resolve => setImmediate(resolve));
@@ -1328,7 +1331,7 @@ test("saving a model key takes the model step off Getting started without reload
     getJson: (path: string) => Promise.resolve(path === "/api/setup" ? { installationId: "fresh", edition: "personal", key: saved }
       : path.startsWith("/api/boxes") ? { boxes: [{ id: "b1", name: "Default", connected: true }], own: "b1" } : { agents: [{ id: "ada", name: "Ada", boxId: "b1" }], box: {} }),
   });
-  const page = pageFunctions(["modelForm", "modelBody", "selectOf", "labelled", "modelKeySource", "refresh", "stillWaiting", ...LIST_READS], screen.globals);
+  const page = pageFunctions(["modelForm", "modelBody", "selectOf", "labelled", "modelKeySource", "refresh", ...LIST_READS], screen.globals);
   const all = (node: PageFake): PageFake[] => [node, ...node.kids.flatMap(all)];
   const form = all(page.modelForm!() as PageFake) as (PageFake & { id?: string; value?: string })[];
   for (const input of form) if (input.value === undefined) input.value = "";
@@ -3292,89 +3295,103 @@ test("an answered consent is one line saying what, for how long, who and when; p
   assert.deepEqual(card.kids.map(kid => kid.cls), ["", "more", "acts"], "folded, the action and its buttons; the rest one \"Show more\" away");
   for (const key of ["exact", "allowed", "refused", "expired", "withdrawn", "scope.once", "scope.session", "scope.always", "you", "someone", "door.phone", "door.app", "reason"]) for (const locale of ["zh", "en"] as const) assert.ok(MESSAGES[locale][`ui.next.consent.${key}`], `${locale} ${key}`);
 
-  // A poll that began before another page's save can finish with its old snapshot; the queued poll catches up.
-  const reads: string[] = [], chat = { agentId: "ada" };
+  // The cards are one read of the page's store (INV-2853): a read that began before another page's save can finish with its
+  // old answer, and the read asked meanwhile catches up; never two at a time; nothing polls for them.
+  const cardsPage = cardsWorld();
+  const { calls, reads, left, cards, settleRead } = cardsPage;
   const firstApproval = { id: "a1", agentId: "ada" }, nextApproval = { id: "a2", agentId: "ada" };
-  const firstSecret = { id: "FAKE_KEY", group: "ask-old" }, nextSecret = { id: "FAKE_KEY", group: "ask-new" };
+  const firstSecret = { id: "FAKE_KEY", group: "ask-old", agentId: "ada" }, nextSecret = { id: "FAKE_KEY", group: "ask-new", agentId: "ada" };
   const firstHandover = { id: "h1", agentId: "ada" }, nextHandover = { id: "h2", agentId: "ada" };
-  type Snapshot = { policy: { pending: unknown[] }; secrets: { requests: unknown[] }; handover: { pending: unknown[] } };
-  let snapshot: Snapshot = { policy: { pending: [firstApproval] }, secrets: { requests: [firstSecret] }, handover: { pending: [firstHandover] } };
-  const calls: { path: string; resolve: (value: unknown) => void; value: unknown }[] = [];
-  const cards = { approvals: [] as unknown[], secrets: [] as unknown[], handovers: [] as unknown[] };
-  // What left "Needs you" in the draw that dropped its card: a consent and a desktop handed back (INV-2749, INV-2880).
-  const left: string[][] = [];
-  const loadCards = pageFunction("loadCards", { cards, chat, next: { view: "chat" }, secretListSequence: 0, secretListError: false, cardRefreshInFlight: false, cardRefreshQueued: false,
-    needsAnswered: (ids: string[]) => { if (ids.length) left.push(ids); return ids.length > 0; },
-    render: () => {}, loadThread: () => reads.push("thread"), loadThisComputer: () => {}, localAvailable: () => false, JSON, Promise,
-    getJson: (path: string) => new Promise(resolve => {
-      const value = path === "/api/policy" ? snapshot.policy : path === "/api/secrets/requests" ? snapshot.secrets : snapshot.handover;
-      calls.push({ path, resolve, value });
-    }) }) as (invalidate?: boolean) => void;
-  const settleBatch = async (start: number) => {
-    const batch = calls.slice(start, start + 3);
-    assert.deepEqual(batch.map(call => call.path), ["/api/secrets/requests", "/api/policy", "/api/handover"]);
-    batch.forEach(call => { call.resolve(call.value); });
-    await new Promise(resolve => setImmediate(resolve));
-  };
-
-  loadCards();
-  await settleBatch(0);
-  assert.deepEqual(cards.approvals.map(row => (row as typeof firstApproval).id), ["a1"]);
-  assert.deepEqual(cards.secrets.map(row => (row as typeof firstSecret).group), ["ask-old"]);
-  assert.deepEqual(cards.handovers.map(row => (row as typeof firstHandover).id), ["h1"]);
+  cardsPage.snapshot = { approvals: [firstApproval], secrets: [firstSecret], handovers: [firstHandover] };
+  cardsPage.needs([{ kind: "approval", ref: "a1" }, { kind: "handover", ref: "h1" }]);
+  cardsPage.run("loadCards()");
+  await settleRead(0);
+  assert.deepEqual(cards().approvals, ["a1"]);
+  assert.deepEqual(cards().secrets, ["ask-old"]);
+  assert.deepEqual(cards().handovers, ["h1"]);
   assert.deepEqual(reads, [], "an unchanged approval is still pending");
 
-  const polls: (() => void)[] = [];
-  const cardsStart = pageFunction("cardsStart", { loadCards, document: { visibilityState: "visible", addEventListener: () => {} }, closeSplitMenus: () => {},
-    setInterval: (tick: () => void, milliseconds: number) => { assert.equal(milliseconds, 5000); polls.push(tick); return 1; } }) as () => void;
-  cardsStart();
-  assert.equal(calls.length, 6, "cardsStart began one poll batch");
-
-  snapshot = { policy: { pending: [nextApproval] }, secrets: { requests: [nextSecret] }, handover: { pending: [nextHandover] } };
-  for (let index = 0; index < 5; index++) polls[0]!();
-  assert.equal(calls.length, 6, "five 5-second ticks do not overlap the slow batch");
-  await settleBatch(3);
-  assert.deepEqual(cards.secrets.map(row => (row as typeof firstSecret).group), ["ask-old"], "the older in-flight snapshot may finish before the next refresh");
-  assert.equal(calls.length, 9, "a queued fresh batch starts after the old snapshot completes");
-
-  for (let index = 0; index < 5; index++) polls[0]!();
-  assert.equal(calls.length, 9, "ticks during the fresh slow batch coalesce too");
-  await settleBatch(6);
-  assert.deepEqual(cards.approvals.map(row => (row as typeof nextApproval).id), ["a2"]);
-  assert.deepEqual(cards.secrets.map(row => (row as typeof nextSecret).group), ["ask-new"]);
-  assert.deepEqual(cards.handovers.map(row => (row as typeof nextHandover).id), ["h2"]);
+  cardsPage.run("cardsStart()");
+  assert.equal(calls.length, 2, "cardsStart began one read");
+  cardsPage.snapshot = { approvals: [nextApproval], secrets: [nextSecret], handovers: [nextHandover] };
+  for (let index = 0; index < 5; index++) cardsPage.run("loadCards()");
+  assert.equal(calls.length, 2, "five more asks do not overlap the slow read");
+  await settleRead(1, { approvals: [firstApproval], secrets: [firstSecret], handovers: [firstHandover] });
+  assert.deepEqual(cards().secrets, ["ask-old"], "the older answer in flight may finish before the next read");
+  assert.equal(calls.length, 3, "one more read, for what was asked meanwhile, starts after the old one completes");
+  await settleRead(2);
+  assert.deepEqual(cards().approvals, ["a2"]);
+  assert.deepEqual(cards().secrets, ["ask-new"]);
+  assert.deepEqual(cards().handovers, ["h2"]);
   assert.deepEqual(reads, ["thread"], "a settled approval still rereads its conversation");
-  assert.deepEqual(left, [["a1"], ["h1"]], "the consent and the desktop handed back leave the list in the draw that drops their cards (INV-2880)");
-  assert.equal(calls.length, 12, "one coalesced poll runs after the second slow batch");
-  await settleBatch(9);
-  // A desk that does not answer leaves the last list as it was, so the answer after it still sees a desktop handed back meanwhile (INV-2880).
-  snapshot = { ...snapshot, handover: {} as { pending: unknown[] } };
-  loadCards(true);
-  await settleBatch(12);
-  assert.deepEqual([cards.handovers.map(row => (row as typeof nextHandover).id), left.length], [["h2"], 2], "kept, and nothing said to have left");
-  snapshot = { ...snapshot, handover: { pending: [] } };
-  loadCards(true);
-  await settleBatch(15);
-  assert.deepEqual([cards.handovers, left.at(-1)], [[], ["h2"]], "handed back since: it leaves the list now");
+  assert.deepEqual(left(), [], "the consent and the desktop handed back left Needs you in the draw that dropped their cards (INV-2880)");
+  // A read that did not answer leaves the last cards as they were, so the answer after it still sees a desktop handed back meanwhile (INV-2880).
+  cardsPage.needs([{ kind: "handover", ref: "h2" }]);
+  cardsPage.snapshot = {} as typeof cardsPage.snapshot;
+  cardsPage.run("loadCards()");
+  await settleRead(3);
+  assert.deepEqual([cards().handovers, cardsPage.needRefs()], [["h2"], ["h2"]], "kept, and nothing said to have left");
+  cardsPage.snapshot = { approvals: [nextApproval], secrets: [nextSecret], handovers: [] };
+  cardsPage.run("loadCards()");
+  await settleRead(4);
+  assert.deepEqual([cards().handovers, cardsPage.needRefs()], [[], []], "handed back since: it leaves the cards and Needs you now");
+  // What the page still does on a timer is this computer's chips, and only where they are shown: never a read of the cards.
+  for (const tick of cardsPage.ticks) tick();
+  assert.equal(calls.length, 5, "no card is polled for");
 });
+
+/**
+ * The cards script over the page's store (INV-2853), with a stand-in for `GET /api/cards`: each read is held until the
+ * test answers it, with `snapshot` as it was when asked or with what the test gives.
+ */
+function cardsWorld() {
+  const calls: { resolve: (value: unknown) => void; value: unknown }[] = [], reads: string[] = [], ticks: (() => void)[] = [];
+  const world = {
+    snapshot: {} as { approvals?: unknown[]; secrets?: unknown[]; handovers?: unknown[] },
+    calls, reads, ticks,
+    run: (code: string) => vm.runInContext(code, context),
+    cards: () => JSON.parse(vm.runInContext("JSON.stringify({ approvals: cards.approvals.map(function (row) { return row.id; }), secrets: cards.secrets.map(function (row) { return row.group; }), handovers: cards.handovers.map(function (row) { return row.id; }) })", context)) as { approvals: string[]; secrets: string[]; handovers: string[] },
+    needs: (mine: unknown[]) => { vm.runInContext(`store.attention.mine = ${JSON.stringify(mine)}`, context); },
+    needRefs: () => JSON.parse(vm.runInContext("JSON.stringify(store.attention.mine.map(function (item) { return item.ref; }))", context)) as string[],
+    left: () => world.needRefs(),
+    settleRead: async (index: number, value?: unknown) => { calls[index]!.resolve(value ?? calls[index]!.value); await new Promise(resolve => setImmediate(resolve)); },
+  };
+  const context = vm.createContext({
+    chat: { agentId: "ada" }, next: { view: "chat" }, JSON, Promise, Object, Array,
+    render: () => {}, loadThread: () => reads.push("thread"), loadThisComputer: () => {}, localAvailable: () => false, el: fakeEl, t: (key: string) => key,
+    document: { visibilityState: "visible", addEventListener: () => {} }, setInterval: (tick: () => void) => { ticks.push(tick); return 1; },
+    getJson: (path: string) => new Promise(resolve => { assert.equal(path, "/api/cards"); calls.push({ resolve, value: JSON.parse(JSON.stringify(world.snapshot)) }); }),
+  });
+  vm.runInContext(`${NEXT_STORE_JS}\n${NEXT_CARDS_JS}`, context);
+  return world;
+}
 
 // INV-2880: the pill and the sidebar read one list, so what takes an item off the card takes it off the list in the same draw.
 test("a desktop handed back and credentials that came in leave \"Needs you\" with their cards, and a wait that comes again is not hidden", () => {
-  const page = { view: "chat", mine: [{ kind: "approval", ref: "ap1" }, { kind: "handover", ref: "h1" }, { kind: "credentials", ref: "t4" }, { kind: "credentials", ref: "t5" }] as { kind: string; ref: string }[] };
-  const refs = () => page.mine.map(item => item.ref);
-  const answeredConsents: Record<string, boolean> = {}, stillWaiting = pageFunction("stillWaiting", { answeredConsents }) as (mine: typeof page.mine) => typeof page.mine;
-  const needsAnswered = pageFunction("needsAnswered", { answeredConsents, next: page, stillWaiting }) as (ids: string[]) => boolean;
-  const needsCovered = pageFunction("needsCovered", { next: page }) as (task: string) => void;
-  assert.equal(needsAnswered(["h1"]), true, "the count changed");
+  // The page's store (INV-2853), fed the events a page is sent and the reads it makes.
+  const store = pageStore.storeNew();
+  const read = (mine: { kind: string; ref: string }[]) => pageStore.storeInstallAttention(store, { mine, unread: [] });
+  const refs = () => store.attention.mine.map(item => item.ref);
+  read([{ kind: "approval", ref: "ap1" }, { kind: "handover", ref: "h1" }, { kind: "credentials", ref: "t4" }, { kind: "credentials", ref: "t5" }]);
+  pageStore.storeInstallCards(store, { approvals: [{ id: "ap1", agentId: "ada" }], secrets: [], handovers: [{ id: "h1", agentId: "ada" }] });
+  const back = pageStore.storeApply(store, { type: "wait_settled", kind: "handover", id: "h1", agentId: "ada" });
+  assert.equal(back.attention, true, "the count changed");
   assert.deepEqual(refs(), ["ap1", "t4", "t5"], "a desktop handed back is off the list at once");
-  assert.deepEqual(stillWaiting([{ kind: "handover", ref: "h1" }, { kind: "approval", ref: "ap1" }]).map(item => item.ref), ["ap1"], "and a re-read begun before it was handed back cannot put it back: an id is a UUID");
+  assert.deepEqual(store.cards.handovers, [], "and off its card in the same step");
+  read([{ kind: "handover", ref: "h1" }, { kind: "approval", ref: "ap1" }, { kind: "credentials", ref: "t4" }, { kind: "credentials", ref: "t5" }]);
+  assert.deepEqual(refs(), ["ap1", "t4", "t5"], "and a re-read begun before it was handed back cannot put it back: an id is a UUID");
   const settled: string[] = [], credentials: Record<string, unknown> = { "task:t4": {}, "template:ada": {} };
-  const cardsEvent = pageFunction("cardsEvent", { cards: { credentials }, next: page, render: () => settled.push("render"), loadCards: () => {}, needsCovered }) as (event: unknown) => void;
-  cardsEvent({ type: "credentials_covered", key: "task:t4", agentId: "ada" });
+  const cardsEvent = pageFunction("cardsEvent", { cards: { credentials }, chat: { agentId: "ada" }, next: { view: "chat" }, render: () => settled.push("render"), loadThread: () => {} }) as (event: unknown) => void;
+  const covered = { type: "credentials_covered", key: "task:t4", agentId: "ada" };
+  assert.equal(pageStore.storeApply(store, covered).attention, true);
+  cardsEvent(covered);
   assert.deepEqual([refs(), Object.keys(credentials), settled], [["ap1", "t5"], ["template:ada"], ["render"]], "credentials in place: the card and the item go in one draw");
-  cardsEvent({ type: "credentials_covered", key: "template:ada", agentId: "ada" });
+  const template = { type: "credentials_covered", key: "template:ada", agentId: "ada" };
+  assert.equal(pageStore.storeApply(store, template).attention, false);
+  cardsEvent(template);
   assert.deepEqual(refs(), ["ap1", "t5"], "a template import's heads-up has no item");
-  assert.deepEqual(stillWaiting([{ kind: "credentials", ref: "t4" }]).map(item => item.ref), ["t4"], "the same task can wait on credentials again: nothing is remembered");
+  read([{ kind: "approval", ref: "ap1" }, { kind: "credentials", ref: "t4" }]);
+  assert.deepEqual(refs(), ["ap1", "t4"], "the same task can wait on credentials again: nothing is remembered");
   cardsEvent({ type: "credentials_needed", key: "task:t4", agentId: "ada", title: "t4 Export", items: [] });
   assert.deepEqual([Object.keys(credentials), settled.length], [["task:t4"], 3], "the card is held, and drawn, once the event says it");
 });

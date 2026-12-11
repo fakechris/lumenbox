@@ -7,6 +7,29 @@ import { PAGE_STORE_JS } from "./page-store.ts";
 
 export const NEXT_STORE_JS = `
 ${PAGE_STORE_JS}
+/**
+ * Who is here, what waits on the person and the cards are the store's (INV-2853): the page's old names for them read
+ * the store and nothing can write them, so no script keeps a copy that the store's rules do not reach.
+ */
+function storeShowsLists(next) {
+  Object.defineProperty(next, "agents", { get: function () { return store.agents; }, enumerable: true });
+  Object.defineProperty(next, "mine", { get: function () { return store.attention.mine; }, enumerable: true });
+  Object.defineProperty(next, "unread", { get: function () { return store.attention.unread; }, enumerable: true });
+  Object.defineProperty(next, "readOnly", { get: function () { return store.attention.readOnly; }, enumerable: true });
+  return next;
+}
+function storeShowsCards(cards) {
+  ["approvals", "secrets", "handovers"].forEach(function (kind) { Object.defineProperty(cards, kind, { get: function () { return store.cards[kind]; }, enumerable: true }); });
+  return cards;
+}
+/**
+ * After the person did something (INV-2853): the lists that action changes are read again, and the work it changed by
+ * its id; nothing else. Each list is read once however many presses ask, and never two reads of one at a time.
+ */
+function readAgain(lists, taskId) {
+  if (taskId) { storeTaskAsk(store, taskId); taskRowsSoon(); }
+  (lists || []).forEach(function (name) { if (name === "cards") loadCards(); else sliceSoon(name); });
+}
 /** The work, in the list's order: what the store holds (page-store.ts, INV-2853). Views read this and keep no list of their own. */
 function taskRows() { return storeTaskRows(store); }
 /**

@@ -7,7 +7,7 @@
  * `unread`: what is only to read, each with its default; the work list is `/api/tasks/list?records=user`.
  */
 export const NEXT_VIEWS_JS = `
-var next = { view: "chat", layout: "list", agents: {}, mine: [], unread: [], loading: false, refreshAgain: false, records: "user", system: null, systemEnded: false };
+var next = storeShowsLists({ view: "chat", layout: "list", loading: false, refreshAgain: false, records: "user", system: null, systemEnded: false });
 
 function agentName(id) { return next.agents[id] ? next.agents[id].name : (id || ""); }
 function initial(name) { return (name || "?").trim().slice(0, 1).toUpperCase(); }
@@ -233,7 +233,7 @@ function inboxPlace(item) {
   return null;
 }
 
-function settle(node, text) { node.replaceChildren(el("span", "body", text)); node.style.opacity = "0.6"; refreshSoon(); }
+function settle(node, text) { node.replaceChildren(el("span", "body", text)); node.style.opacity = "0.6"; readAgain(["attention", "state"]); }
 
 /** Reads an owed reply (for its words and the token that pins what is acted on), and sends it again or discards it: the recovery routes, which decide who may. */
 function readReply(id) { return getJson("/api/deliveries/recovery?id=" + encodeURIComponent(id)).then(function (got) { return got.reply; }); }
@@ -275,7 +275,7 @@ function undeliveredMark(mark) {
   line.dataset.state = mark.state;
   line.appendChild(el("span", "unsent-what", t("ui.next.reply.mark." + mark.state, { where: mark.where, when: agoText(mark.at) })));
   if (!open || !mark.may) return line;
-  var act = function (action) { return function () { settleReply(mark.id, action).then(function () { loadThread(); refreshSoon(); }, failed); }; };
+  var act = function (action) { return function () { settleReply(mark.id, action).then(function () { loadThread(); readAgain(["attention", "state"]); }, failed); }; };
   var send = el("button", "act-primary", t("ui.next.reply.send")), discard = el("button", "act", t("ui.next.reply.discard"));
   send.type = "button"; discard.type = "button";
   send.addEventListener("click", act("send"));
@@ -348,7 +348,7 @@ function inboxRow(item, readOnly) {
   }
   if (item.kind === "nudged" && !item.requesterSignInRequired) {
     var done = el("button", "act", t("ui.next.act.markDone"));
-    var clearNudge = function () { node.remove(); refreshSoon(); };
+    var clearNudge = function () { node.remove(); readAgain(["attention", "state"], item.ref); };
     done.addEventListener("click", function () {
       postJson("/api/tasks/update", { id: item.ref, status: "done" }).then(clearNudge, failed);
     });
@@ -391,7 +391,7 @@ function sendQuestionAnswer(item, text, controls, onSent) {
   controls.forEach(function (control) { control.disabled = true; });
   postJson("/api/prompt", { agent: item.answer.agentId, conversation: item.answer.conversation, questionId: item.answer.questionId, text: answer }).then(function () {
     onSent();
-    refreshSoon();
+    readAgain(["attention", "state"]);
     var conversation = item.answer.conversation || "main";
     if (chat.agentId === item.answer.agentId) {
       if (chat.anchor && chat.anchor.question === item.answer.questionId) chat.anchor = null;
@@ -404,7 +404,7 @@ function sendQuestionAnswer(item, text, controls, onSent) {
   }, function (error) {
     controls.forEach(function (control) { control.disabled = false; });
     failed(error);
-    if (error && (error.status === 403 || error.status === 409)) refreshSoon();
+    if (error && (error.status === 403 || error.status === 409)) readAgain(["attention", "state"]);
   });
 }
 
@@ -566,8 +566,10 @@ function renderView(view) {
 function installState(got) {
   boxes.state = got.box || null;
   boxes.starting = !!(boxes.state && boxes.state.starting);
-  next.agents = {}; member.allTools = got.allTools || [];
-  (got.agents || []).forEach(function (agent) { next.agents[agent.id] = agent; });
+  member.allTools = got.allTools || [];
+  var how = storeInstallState(store, got);
+  if (how === "again") sliceSoon("state");
+  if (how !== "installed") return;
   // An agent named in the address, or remembered, decides which computer is shown; one this person can no
   // longer see is not where they are (INV-2064).
   if (chat.agentId && !next.agents[chat.agentId]) setChatTarget("");
@@ -575,7 +577,8 @@ function installState(got) {
   // One that cannot be brought up to date is read again (page-store.ts).
   if (got.flight && storeInstallFlight(store, got.flight) === "again") sliceSoon("state");
 }
-function installAttention(got) { next.mine = stillWaiting(got.mine || []); next.unread = got.unread || []; next.readOnly = got.readOnly === true; }
+/** What waits on the person (page-store.ts): installed unless a later read is held; one from before a gap is read again. */
+function installAttention(got) { if (storeInstallAttention(store, got) === "again") sliceSoon("attention"); }
 /**
  * The work is held by id (page-store.ts): this read of the whole list is installed unless a later one is held, and what
  * an event named since the position it was true at is then read by id (taskRowsSoon).
@@ -600,36 +603,34 @@ function sliceRead(name) {
   return Promise.all([machines, setup, personal]).then(take(installBoxes));
 }
 
-/** One list read again soon after an event that may have changed it: once for a burst of events, and never two reads of it at a time. */
+/**
+ * One list read again soon after an event that may have changed it: once for a burst of events, and never two reads of it
+ * at a time. A read is true at its position; an event after it marks the list again (page-store.ts), and it is read once more.
+ */
 function sliceSoon(name) {
   var slice = storeRead(store, name);
   clearTimeout(slice.timer);
   slice.timer = setTimeout(function () {
     if (slice.loading) { slice.again = true; return; }
     slice.loading = true;
+    var read = false;
     sliceRead(name).then(function () {
+      read = true;
       render();
       if (name === "tasks" && next.records === "system" && next.view === "work") loadSystemWork(); // what was stopped from its panel leaves this list too
-    }, failed).finally(function () { slice.loading = false; if (slice.again) { slice.again = false; sliceSoon(name); } });
+    }, failed).finally(function () { slice.loading = false; if (slice.again || (read && storeListStale(store, name))) { slice.again = false; sliceSoon(name); } });
   }, 400);
 }
 
 /**
- * The lists an event can have changed. Who is working and what waits on the person are two lists; work is a third; the
- * sandboxes a fourth, read only when a sandbox moved. Nothing an agent does reads all of them.
+ * The lists an event can have changed. Who is here, what waits on the person and the cards are marked by the store
+ * (page-store.ts storeEventLists); work is read by id; the sandboxes are read only when a sandbox moved. Nothing an
+ * agent does reads all of them.
  */
-function pageEventSlices(event) {
-  var kind = event && event.type;
-  if (kind === "box_status" || kind === "activation_progress") return ["boxes", "state"];
-  // Work that changed is read by its id (taskRowsSoon); what it makes wait on the person, and its agent's row, are these two.
-  if (kind === "task_changed") return ["attention", "state"];
-  // What waits on a person, and so what each agent's row says it is waiting for. prompt: a reply may answer what waited (INV-2398);
-  // wait_settled: a secret request, a handover or a question ended (INV-2849); error: a host notice may be about something that waits now (INV-2646).
-  var waits = ["approval_pending", "approval_settled", "wait_settled", "reply_mark", "secret_requested", "question", "handover_pending", "credentials_needed", "credentials_covered",
-    "prompt", "told", "turn_finished", "turn_failed", "error"];
-  if (waits.indexOf(kind) >= 0) return ["attention", "state"];
-  if (kind === "tool_end" && event.tool === "SetTodos") return ["state"]; // a member moved through its list: its row's line is what it marked doing
-  return [];
+function pageEventSlices(event, held) {
+  var kind = event && event.type, lists = (held && held.lists) || [];
+  if (kind === "box_status" || kind === "activation_progress") return ["boxes"].concat(lists);
+  return lists;
 }
 
 /** Everything read again: at the start, after the person did something, and when the stream cannot say what it missed. */
@@ -652,34 +653,11 @@ function refresh() {
 var refreshTimer = 0, dueTimer = 0;
 function refreshSoon() { clearTimeout(refreshTimer); refreshTimer = setTimeout(refresh, 400); }
 
-/**
- * Consents seen leaving the gate's list (loadCards, next-cards-ui.ts) leave "Needs you" in the same draw as their card (INV-2749).
- * The count came from the debounced re-read above, which every event of the agent's reply pushed back: the refused card was gone
- * and its line written while "Needs you · 1" still stood. An id is a UUID and never waits again, so a re-read begun before the
- * answer cannot put it back either.
- */
-var answeredConsents = {};
-function stillWaiting(mine) { return mine.filter(function (item) { return !((item.kind === "approval" || item.kind === "handover") && answeredConsents[item.ref]); }); }
-/** True when the count changed. A desktop handed back (INV-2880) is the same: its id is a UUID too, and never waits again. */
-function needsAnswered(ids) {
-  ids.forEach(function (id) { answeredConsents[id] = true; });
-  var before = next.mine.length;
-  next.mine = stillWaiting(next.mine);
-  return next.mine.length !== before;
-}
-/**
- * Credentials that came in take their item out of "Needs you" in the draw that drops their card (INV-2880). A task can wait on
- * credentials again, so nothing is remembered: the re-read the event starts settles it, and the pill and the sidebar read the same list.
- */
-function needsCovered(task) {
-  next.mine = next.mine.filter(function (item) { return !(item.kind === "credentials" && item.ref === task); });
-}
-
 /** Work put off comes back to "needs you" when its time is up (INV-2398): no event says so, so the page reads again then. */
 function comeBackWhenDue() {
   var waits = taskRows().map(function (row) { return Date.parse(row.snoozeUntil || "") - Date.now(); }).filter(function (ms) { return ms > 0; });
   clearTimeout(dueTimer);
-  if (waits.length) dueTimer = setTimeout(refreshSoon, Math.min(Math.min.apply(null, waits) + 1000, 2147483000));
+  if (waits.length) dueTimer = setTimeout(function () { readAgain(["attention", "state"]); }, Math.min(Math.min.apply(null, waits) + 1000, 2147483000));
 }
 
 function writeViewAddress(view, pane) {
@@ -828,10 +806,12 @@ function pageEvent(event, id) {
   }
   if (held.tasks) taskRowsSoon(); // work an event named: its row is read, not the list
   if (held.expired && next.view === "chat" && event.agentId === chat.agentId) render(); // a question lapsed, in whichever of its conversations
-  if (held.reset && kind !== "reset") refreshSoon(); // the stream is another's (the host restarted) and said so only by its ids
+  if (held.reset && kind !== "reset") { refreshSoon(); loadCards(); } // the stream is another's (the host restarted) and said so only by its ids
   if (kind === "template_staged") invalidateAgentTemplate(event.agentId);
   // The lists this event can have changed are read again, each on its own; a gap in the stream reads everything.
-  if (kind === "reset") refreshSoon(); else pageEventSlices(event).forEach(sliceSoon);
+  // What ended by its id left "Needs you" and its card in the store already: drawn now, not after a read.
+  if (held.attention || (held.cards && next.view === "chat")) { render(); if (held.cards) cardsChanged(); }
+  if (kind === "reset") { refreshSoon(); loadCards(); } else pageEventSlices(event, held).forEach(function (name) { if (name === "cards") loadCards(); else sliceSoon(name); });
   if (next.view === "files" && (kind === "turn_finished" || kind === "box_status") && workFiles.box === (event.boxId || next.agents[event.agentId]?.boxId)) {
     readWorkFiles(workFiles.box, workFiles.dir); render();
   }

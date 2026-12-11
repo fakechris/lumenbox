@@ -105,7 +105,7 @@ function stopWorkSend(task, preview, cuts) {
   var said = cuts.length ? t("ui.next.stopWork.ended", { title: task.title, what: cuts.join(", ") }) : t("ui.next.stopWork.endedNothing", { title: task.title });
   if ((preview.resumes || []).length) said += " " + t("ui.next.stopWork.resumed", { names: preview.resumes.join(", ") });
   if (!preview.token && task.requester !== "host") { updateTask(task.id, { status: "dropped" }, said); return; }
-  postJson("/api/work-control/cancel", { taskId: task.id, token: preview.token || "" }).then(function () { toast(said); loadPanel(); refreshSoon(); }, failed);
+  postJson("/api/work-control/cancel", { taskId: task.id, token: preview.token || "" }).then(function () { toast(said); loadPanel(); readAgain(["attention", "state"], task.id); }, failed);
 }
 
 /** What stopping one background run does: what it found, the work it served, its branch, and that it cannot be resumed. */

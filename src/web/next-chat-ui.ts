@@ -675,7 +675,7 @@ function seeChat(force) {
   var id = chat.agentId, agent = next.agents[id];
   if (!id || chat.loadedFor !== id || !chatVisible() || (!force && !chatUnread(agent, chat.conversation))) return;
   var counted = agent && agent.facts && agent.facts.unreadCount;
-  postJson("/api/agents/viewed", { id: id, conversation: chat.conversation }).then(function () { if (counted) refreshSoon(); }, function () {});
+  postJson("/api/agents/viewed", { id: id, conversation: chat.conversation }).then(function () { if (counted) readAgain(["state"]); }, function () {});
 }
 if (typeof document !== "undefined" && document.addEventListener) {
   document.addEventListener("visibilitychange", function () { if (document.visibilityState === "visible") seeChat(false); });

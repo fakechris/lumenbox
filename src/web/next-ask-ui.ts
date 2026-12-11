@@ -159,7 +159,8 @@ function secretAskClearRows(rows) {
 
 function secretAskForget(key, rows) {
   secretAskClearRows(rows);
-  cards.secrets = cards.secrets.filter(function (row) { return !rows.some(function (done) { return secretAskKey(done) === secretAskKey(row); }); });
+  // Answered here: off the cards, and its wait never comes back with a read (page-store.ts).
+  storeSecretsAnswered(store, function (row) { return rows.some(function (done) { return secretAskKey(done) === secretAskKey(row); }); });
   secretAskCleanupCard(key);
   if (next.view === "chat") render();
 }
