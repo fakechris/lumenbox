@@ -948,7 +948,10 @@ export class AgentBus {
                 // "Sent". The loop stops because a turn that fails without consuming anything would
                 // otherwise retry forever; stopping and forgetting are not the same thing. A started turn's failure
                 // was told with its end (turn-exit.ts); only a failure to start any turn is told from here.
-                if (!unattended.told) this.onEvent({ type: "turn_failed", agentId, error: error instanceof Error ? error.message : String(error), waiting: this.queuedCount(agentId, conversation) });
+                if (!unattended.told) {
+                  const said = error instanceof Error ? error.message : String(error);
+                  this.onEvent({ type: "turn_failed", agentId, conversation, scope: "conversation", error: said, waiting: this.queuedCount(agentId, conversation) });
+                }
                 return;
               }
             }

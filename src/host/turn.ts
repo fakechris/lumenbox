@@ -17,7 +17,7 @@ import { observeExecution, observedReplay } from "./execution-observer.ts";
  * background work, and the abort has to land between tool calls.
  */
 
-import type { TurnEvent } from "./turn-events.ts";
+import type { TurnEvent, TurnSink } from "./turn-events.ts";
 import type { TurnEnd } from "./turn-run.ts";
 export type { TurnEvent } from "./turn-events.ts";
 import { actsOnTheBox, needsFreshObservation } from "./tool-freshness.ts";
@@ -645,7 +645,7 @@ export interface TurnDeps {
    * this continues and how many attempts have gone before.
    */
   resumeOf?: ResumeMarker;
-  onEvent?: (event: TurnEvent) => void;
+  onEvent?: TurnSink;
   /** A goal continuation turn ended (INV-770): what it did and how, for the loop's accounting. */
   onGoalTurn?: (report: GoalTurnReport) => void;
   /** A person's request reached the turn budget (INV-1823): true when the host will continue it itself. */
@@ -1462,7 +1462,7 @@ async function runContextTurn(agent: AgentRecord, inbound: readonly InboundMessa
   // at the one door every text and interim event goes through; the record keeps `recordAs`.
   const hostHeld = hostTokens(), redactHost = outboundRedactor(hostHeld), redactOut = outboundRedactor([...(deps.vault?.heldValues() ?? []), ...hostHeld]); // this machine's web token leaves tool results too (INV-1543)
   let textThrough = 0;
-  const emit: typeof baseEmit = event => {
+  const emit: (event: TurnEvent) => void = event => {
     event = redactEvent(event, redactOut);
     if (event.type === "text") { const textStart = textThrough; textThrough += event.delta.length; event = { ...event, textStart, textEnd: textThrough }; }
     baseEmit(observeExecution(event, { turnId, executionId, attempt, workId, agentId: agent.id, boxId: registry.boxOf(agent.id).id, conversation, contextEpoch: registry.contextVersion(agent.id, conversation), taskBinding }, deps.turns));

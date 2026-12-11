@@ -88,6 +88,16 @@ test("a Goal notice masks a held value in the transcript, live event and externa
   } finally { h.cleanup(); }
 });
 
+test("a Goal notice is told for its conversation and says no turn said it (INV-2853)", async () => {
+  const h = harness();
+  try {
+    const told: unknown[] = [];
+    const registry = { tryGet: () => ({ id: "nova", profile: { name: "Nova" } }), appendTranscript: () => {} } as unknown as AgentRegistry;
+    await notifyGoal(h.task, "The goal is paused.", registry, { onTurnEvent: event => { told.push({ ...event, at: "" }); } });
+    assert.deepEqual(told, [{ type: "told", agentId: "nova", agentName: "Nova", conversation: h.task.conversation, scope: "conversation", text: "The goal is paused.", at: "" }]);
+  } finally { h.cleanup(); }
+});
+
 const CONV = "feishu-private";
 /** A continuation wake as the bus hands it to the turn. */
 const inbound = (goal: GoalMarker) => ({ id: `g${goal.seq}`, fromId: "user", fromName: "user", text: "", priority: false, receivedAt: "", synthetic: true as const, goal });

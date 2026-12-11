@@ -34,7 +34,7 @@ import type { DurableState } from "./durable.ts";
 import { createHash } from "node:crypto";
 import type { AgentRegistry } from "../agents/registry.ts";
 import type { PolicyGate } from "./policy.ts";
-import type { TurnEvent } from "./turn.ts";
+import type { HostSink } from "./turn-events.ts";
 import { hostTokens } from "../config.ts";
 import { outboundRedactor } from "./redact-outbound.ts";
 import type { Vault } from "./vault.ts";
@@ -70,7 +70,7 @@ export function goalWakeGate(policy: PolicyGate, agentId: string, name: string, 
 
 export async function notifyGoal(task: Task, text: string, registry: AgentRegistry, options: {
   vault?: Vault;
-  onTurnEvent?: (event: TurnEvent) => void;
+  onTurnEvent?: HostSink;
   chatKeyFor?: (conversation: string) => string | undefined;
   deliverToChat?: (chat: string, text: string, agentId: string, exempt: boolean) => Promise<unknown>;
 }): Promise<void> {
@@ -83,7 +83,7 @@ export async function notifyGoal(task: Task, text: string, registry: AgentRegist
   const push = chatKey === undefined ? undefined : options.deliverToChat?.(chatKey, text, agent.id, true);
   const at = new Date().toISOString();
   registry.appendTranscript(agent.id, { role: "assistant", text, at, host: true }, conversation);
-  options.onTurnEvent?.({ type: "told", agentId: agent.id, agentName: agent.profile.name, conversation, text, at });
+  options.onTurnEvent?.({ type: "told", agentId: agent.id, agentName: agent.profile.name, conversation, scope: "conversation", text, at });
   await push;
 }
 

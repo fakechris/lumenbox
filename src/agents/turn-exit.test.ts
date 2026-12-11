@@ -290,3 +290,15 @@ test("a run asks whether its own turn was cut off, not whether its conversation 
     over(); await urgent;
   } finally { w.cleanup(); }
 });
+
+test("a failure before any turn started is told for its conversation and says it has no turn (INV-2853)", async () => {
+  const w = world();
+  try {
+    w.bus.heard = { note: () => { throw new Error("the heard record cannot be written"); } } as unknown as NonNullable<AgentBus["heard"]>;
+    w.bus.sendFromUser(w.mia.id, "never begins", { conversation: "telegram-1" });
+    await w.bus.wake(w.mia.id);
+    assert.deepEqual(typesOf(w.events), ["turn_failed"], "no turn started, so none ended");
+    assert.deepEqual(w.events.find(event => event.type === "turn_failed"),
+      { type: "turn_failed", agentId: w.mia.id, conversation: "telegram-1", scope: "conversation", error: "the heard record cannot be written", waiting: 0 });
+  } finally { w.cleanup(); }
+});
