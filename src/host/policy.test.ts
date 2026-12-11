@@ -1190,3 +1190,61 @@ test("a write to a file that is run later asks in any box, says who will run it,
     cleanup();
   }
 });
+
+test("PolicyGate enforces host-side hash-bound routine outbound grants and invalidates on routine edit (INV-2961)", async () => {
+  const { RoutineGrantLedger, routineContentHash } = await import("./routine-grants.ts");
+  const { cleanup, path } = fixture();
+  try {
+    const grantsPath = join(path, "..", "routine-grants.jsonl");
+    const routineGrants = new RoutineGrantLedger({ path: grantsPath });
+    const limits = { budgetWindowHours: 24, wakesPerWindow: 30, wakeWindowMinutes: 10, approvalRequiredTools: [], approvalRequiredCommands: [], tierGate: "enforce" as const };
+    const rules = rulesIn(join(path, "..", "rules"), {
+      "block-exec-chat": "---\neffect: deny\ntool: SendMessage\n---\nNo outbound messages via SendMessage.\n",
+    });
+    const gate = new PolicyGate({ path, limits, routineGrants });
+    const v1Hash = routineContentHash({ "SKILL.md": "outbound: send_alert:dingtalk:cid_ops\n", "check.sh": "echo 1\n" });
+    const v2Hash = routineContentHash({ "SKILL.md": "outbound: send_alert:dingtalk:cid_ops\n", "check.sh": "echo 2\n" });
+    const req = (contentHash: string, target = "cid_ops"): Extract<PolicyRequest, { kind: "tool" }> => ({
+      kind: "tool",
+      agentId: "agent-1",
+      agentName: "Ada",
+      tool: "SendRoutineOutbound",
+      input: { channel: "dingtalk", target, text: "CPU > 90%" },
+      routineOutbound: { slug: "ops-watch", contentHash, action: "send_alert", channel: "dingtalk", target },
+    });
+
+    // Without host-side human approval, outbound send is refused.
+    const unapproved = gate.check(req(v1Hash));
+    assert.equal(unapproved.allow, false);
+    assert.match(!unapproved.allow ? unapproved.reason : "", /not been approved/i);
+
+    // Human approves v1 hash for exact structured target -> allowed.
+    routineGrants.approve({
+      slug: "ops-watch",
+      contentHash: v1Hash,
+      grants: [{ action: "send_alert", channel: "dingtalk", target: "cid_ops" }],
+      by: "chris",
+    });
+    assert.equal(gate.check(req(v1Hash)).allow, true, "approved version and exact target pass");
+
+    // Modifying SKILL.md or an associated script changes the hash -> grant automatically invalidated.
+    const modified = gate.check(req(v2Hash));
+    assert.equal(modified.allow, false, "edited routine fails closed on hash mismatch");
+    assert.match(!modified.allow ? modified.reason : "", /changed since approval/i);
+
+    // Calling an undeclared target fails closed even with matching hash.
+    const undeclared = gate.check(req(v1Hash, "cid_finance"));
+    assert.equal(undeclared.allow, false, "undeclared target fails closed");
+    assert.match(!undeclared.allow ? undeclared.reason : "", /not covered by the approved/i);
+
+    // Explicit operator deny rule still overrides an approved routine grant.
+    const deniedGate = new PolicyGate({ path, limits, rules, routineGrants });
+    const denied = deniedGate.check({
+      ...req(v1Hash),
+      tool: "SendMessage",
+    });
+    assert.equal(denied.allow, false, "operator deny rule still wins");
+  } finally {
+    cleanup();
+  }
+});

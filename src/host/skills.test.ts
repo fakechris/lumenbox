@@ -636,3 +636,27 @@ test("every skill a fresh box starts with, and five more, is described in the in
   assert.doesNotMatch(rendered, /more not described here/, "nothing is left to a bare name");
   for (const skill of skills) assert.ok(rendered.includes(`**${skill.name}** — `), `${skill.slug} is described`);
 });
+
+test("structured outbound declarations parse cleanly and prose or wildcards are rejected (INV-2961)", () => {
+  const ok = skillFrom(
+    "ops-alert",
+    parseSkillFile("---\nname: Ops alert\ndescription: Watch service health.\nschedule: @every 15m\noutbound: send_alert:dingtalk:cid_ops_01, deliver_report:feishu:oc_team\n---\nCheck health.\n")
+  );
+  assert.ok("skill" in ok, "valid structured outbound parses");
+  assert.deepEqual(ok.skill.outbound, [
+    { action: "deliver_report", channel: "feishu", target: "oc_team" },
+    { action: "send_alert", channel: "dingtalk", target: "cid_ops_01" },
+  ]);
+
+  const wildcard = skillFrom(
+    "ops-alert",
+    parseSkillFile("---\nname: Ops alert\ndescription: Watch service health.\nschedule: @every 15m\noutbound: send_alert:dingtalk:*\n---\nCheck health.\n")
+  );
+  assert.ok("problem" in wildcard, "wildcard outbound target is refused");
+
+  const prose = skillFrom(
+    "ops-alert",
+    parseSkillFile("---\nname: Ops alert\ndescription: Watch service health.\nschedule: @every 15m\noutbound: notify the team when something breaks\n---\nCheck health.\n")
+  );
+  assert.ok("problem" in prose, "prose outbound declaration is refused");
+});

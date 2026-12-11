@@ -41,13 +41,14 @@ import { dirname, join } from "node:path";
 import { agentboxHome } from "../config.ts";
 import { decidingRule, type Rule, type RuleReader } from "./rules.ts";
 import { agentRulesFor, type ToolPermissions } from "./tool-permissions.ts";
-import { askReasons, type GateVerdict, GateVerdicts, verdictOf } from "./gate-verdict.ts"; import type { PolicyLimits } from "./policy-limits.ts";
+import { askReasons, type GateVerdict, GateVerdicts, verdictOf } from "./gate-verdict.ts"; import { evaluateSpendBudget, type PolicyLimits } from "./policy-limits.ts";
 import { sideEffectOf, tierAsks, tierGateMode, type SideEffectTier, type TierGateMode } from "./side-effects.ts"; import { handsBack, levelAllows } from "./autonomy-level.ts";
 import { describeTaint, noteAllowedCall, type Taint, taintOf, TurnTaint } from "./egress-taint.ts";
 import { approvalReason, type Card, cardOf, describeRequest, fingerprintOf, tooLargeToApprove } from "./policy-describe.ts";import { consentPhrases, type Phrase } from "./activity-phrase.ts";
 import { describeLocalRule, type LocalAsk, type LocalRule, localRuleCovers, localRuleFingerprint, localRuleOf } from "./local-consent.ts";
 import { isHostCommand } from "./local-tool-names.ts";
 import { OnceGrants } from "./once-grants.ts";
+import { type RoutineGrantLedger, type RoutineGrantVerdict, type RoutineOutboundCheck, verifyRoutineOutbound } from "./routine-grants.ts";
 import { type ApprovalEnding, ApprovalSettlements, type ApprovalWait, endedRow, type Unallowed } from "./approval-ending.ts";
 
 /** What a stopped turn says in the agent's place (INV-2421): the page draws it as "Stopped · you · when" (transcript.ts). */
@@ -116,6 +117,8 @@ export type PolicyRequest =
       onHostBox?: true; returnTo?: WorkReturn; runLater?: RunLaterFinding; // runLater (INV-1861): a file that is run later, found by its contents (a package.json's scripts); set by dispatch — a path alone is judged here
       /** The turn this call belongs to, for the taint rule (INV-1309): set by dispatch, never by the model. */
       turnId?: string; reviewAsks?: string; // reviewAsks (INV-1773): what an auto-review that may not refuse alone found; asks a person. Set by dispatch
+      /** Host-verified routine outbound metadata (INV-2961), never set by the model. */
+      routineOutbound?: Omit<RoutineOutboundCheck, "agentId">;
       /** A change on this computer (INV-2394): always asks unless a standing rule covers it, and the card shows it. Set by the local tools, never by the model. */
       local?: LocalAsk;
       /** The model's tool_use id this check is for (INV-1664): ties the verdict to the step the chat draws. Set by dispatch. */
@@ -291,6 +294,8 @@ export interface PolicyGateOptions {
   egressAllow?: (agentId: string) => readonly string[];
   /** Per-principal default approval mode (`important_only` | `always_ask`, INV-2791). */
   approvalDefaultMode?: (principalId?: string) => "important_only" | "always_ask";
+  /** Host-side hash-bound routine outbound grant ledger (INV-2961). */
+  routineGrants?: RoutineGrantLedger;
   now?: () => Date;
   log?: (line: string) => void;
 }
@@ -317,6 +322,7 @@ export class PolicyGate {
   private readonly subjectOf: (agentId: string) => string;
   private readonly egressAllow: (agentId: string) => readonly string[];
   private readonly approvalDefaultMode: (principalId?: string) => "important_only" | "always_ask";
+  private readonly routineGrants: RoutineGrantLedger | undefined;
   /** Turns that read a secret (INV-1309) or outside content (INV-1366, per `externalTool`, set by the orchestrator). */
   readonly taint = new TurnTaint();
   externalTool: ((tool: string) => boolean) | undefined;
@@ -374,6 +380,7 @@ export class PolicyGate {
     this.subjectOf = options.boxOf ?? ((agentId: string) => agentId);
     this.egressAllow = options.egressAllow ?? (() => []);
     this.approvalDefaultMode = options.approvalDefaultMode ?? (() => "important_only");
+    this.routineGrants = options.routineGrants;
     this.replay();
   }
 
@@ -460,64 +467,10 @@ export class PolicyGate {
   }
 
   private decideSpend(principalId?: string, agentId?: string): PolicyDecision {
-    // The agent's own allowance, checked first: it is the tightest of the three and the
-    // one an agent can reason about. The refusal names the number so it stops rather than
-    // retrying — and so a person reading the transcript can see it chose to stop.
-    const perAgent = this.limits.perAgentBudgetTokens;
-    if (perAgent !== undefined && agentId !== undefined) {
-      const windowMs = Math.max(0, this.limits.budgetWindowHours) * 3_600_000;
-      const mine = this.spentSinceAgent(this.now().getTime() - windowMs, agentId);
-      if (mine >= perAgent) {
-        return {
-          allow: false,
-          reason:
-            `You have spent ${mine} tokens in the last ${this.limits.budgetWindowHours}h, at or ` +
-            `over your ${perAgent}-token allowance. Nothing further will run for you until the ` +
-            `window rolls over or someone raises it. Stop here and say so — including stopping ` +
-            `any routine of your own that is asking for this.`,
-        };
-      }
-    }
-    const perPerson = this.limits.perPrincipalBudgetTokens;
-    if (perPerson !== undefined && principalId !== undefined) {
-      const windowMs = Math.max(0, this.limits.budgetWindowHours) * 3_600_000;
-      const theirs = this.spentSincePrincipal(this.now().getTime() - windowMs, principalId);
-      if (theirs >= perPerson) {
-        return {
-          allow: false,
-          reason:
-            `This person has spent ${theirs} tokens in the last ${this.limits.budgetWindowHours}h, ` +
-            `at or over their ${perPerson}-token cap. No further model calls will be made on their ` +
-            `behalf until the window rolls over or the cap is raised. Stop here and say so.`,
-        };
-      }
-    }
-    const budget = this.limits.budgetTokens;
-    // No ceiling means nothing depends on the number, so a broken accounting file is not this
-    // function's problem and refusing over it would be gratuitous.
-    if (budget === undefined) return { allow: true };
-
-    const unavailable = this.spendUnavailable();
-    if (unavailable !== undefined) {
-      return {
-        allow: false,
-        reason:
-          `This box has a ${budget}-token budget and its spending cannot be measured: ` +
-          `${unavailable}. Refusing rather than assuming nothing has been spent — that assumption ` +
-          `is exactly how a ceiling stops applying at the moment its accounting breaks. Stop here ` +
-          `and say so.`,
-      };
-    }
-    const windowMs = Math.max(0, this.limits.budgetWindowHours) * 3_600_000;
-    const spent = this.spentSince(this.now().getTime() - windowMs);
-    if (spent < budget) return { allow: true };
-    return {
-      allow: false,
-      reason:
-        `This box has spent ${spent} tokens in the last ${this.limits.budgetWindowHours}h, ` +
-        `which is at or over its ${budget} budget. No further model calls will be made until the ` +
-        `window rolls over or the budget is raised. Stop here and say so.`,
-    };
+    return evaluateSpendBudget({
+      limits: this.limits, nowMs: this.now().getTime(), spentSince: this.spentSince,
+      spentSincePrincipal: this.spentSincePrincipal, spentSinceAgent: this.spentSinceAgent, spendUnavailable: this.spendUnavailable,
+    }, principalId, agentId);
   }
 
   private decideWake(agentId: string): PolicyDecision {
@@ -543,6 +496,7 @@ export class PolicyGate {
   rulesHash(): string | undefined { return this.rules?.currentHash() || undefined; } // The rule set as loaded now, for a mandate to be granted and checked under.
   notifyReplyRefused(purpose: string, chatKey: string, reason: string): void { this.append({ at: this.now().toISOString(), kind: "reply-refused", purpose, chatKey, reason }); }
   notifyObserved(slug: string, would: string): void { this.append({ at: this.now().toISOString(), kind: "observed", slug, would }); }
+  checkRoutineOutbound(check: RoutineOutboundCheck): RoutineGrantVerdict { return verifyRoutineOutbound(this.routineGrants, check); }
 
   /** Records that the rule set changed. Called by the store's onChange. */
   notifyRulesLoaded(change: { hash: string; ids: string[]; problems: { id: string; problem: string }[] }): void { this.append({ at: this.now().toISOString(), kind: "rules-loaded", ...change }); }
@@ -598,6 +552,14 @@ export class PolicyGate {
             reason: `Refused by rule ${rule.id}: ${rule.text} Ask the person if you believe this case is different; the rule will refuse it again.`,
           },
         };
+      }
+    }
+    if (request.routineOutbound !== undefined) {
+      const verdict = this.checkRoutineOutbound({ ...request.routineOutbound, agentId: request.agentId });
+      if (!verdict.allowed) return { decision: { allow: false, reason: verdict.message } };
+      if (this.lastTaint === undefined && rule?.effect !== "ask" && request.irreversible === undefined) {
+        this.lastRule = `routine-grant:${verdict.proof.id}`;
+        return { decision: { allow: true } };
       }
     }
     // The tier gate is the operator's list by another name: enforcing, it asks like

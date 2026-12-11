@@ -909,3 +909,22 @@ test("the work directory the prompt names is the box's: a host box's own, the im
   assert.ok((host.stable + host.volatile).includes(`your copy is under \`${work}/standing/a1/\``), "the standing files (INV-1736)");
   assert.ok(host.stable.includes(`a file under ${work} so it outlives`), "the role, read on this box (INV-1737)");
 });
+
+test("STOP_AND_ASK stays in every configuration (INV-2655) and aligns with structured human-approved routine outbound grants (INV-2961)", () => {
+  const agent = { id: "a1", profile: { name: "Ada", description: "", createdAt: "", updatedAt: "" } } as never;
+  const configs = [
+    { name: "attended no vision", hasBox: true, vision: false, lane: "user" as const },
+    { name: "attended no box", hasBox: false, lane: "user" as const },
+    { name: "attended desktop", hasBox: true, vision: true, lane: "user" as const },
+    { name: "unattended routine", hasBox: true, vision: false, lane: "background" as const },
+  ];
+  for (const cfg of configs) {
+    const { stable } = buildSystemPromptParts({ agent, teammates: [], memory: [], resolution: undefined, agentsRoot: "/tmp", ...cfg });
+    assert.equal(stable.split("# Where you stop and ask").length - 1, 1, `${cfg.name}: STOP_AND_ASK retained`);
+    assert.match(stable, /structured.*approved|approved.*structured/i, `${cfg.name}: STOP_AND_ASK names structured human-approved routine actions`);
+    assert.match(stable, /recommend/i, `${cfg.name}: STOP_AND_ASK says recommend instead of acting for the rest`);
+  }
+  const unattended = buildSystemPromptParts({ agent, teammates: [], memory: [], resolution: undefined, agentsRoot: "/tmp", hasBox: true, lane: "background" });
+  assert.doesNotMatch(unattended.volatile, /says so in so many words/i, "unattended conduct no longer treats prose as outbound authorization");
+  assert.match(unattended.volatile, /structured/i, "unattended conduct requires structured human-approved outbound grants");
+});

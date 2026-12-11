@@ -57,3 +57,69 @@ export interface PolicyLimits {
    */
   tierGate?: TierGateMode;
 }
+
+export interface SpendBudgetReaders {
+  limits: PolicyLimits;
+  nowMs: number;
+  spentSince: (sinceMs: number) => number;
+  spentSincePrincipal: (sinceMs: number, principalId: string) => number;
+  spentSinceAgent: (sinceMs: number, agentId: string) => number;
+  spendUnavailable: () => string | undefined;
+}
+
+/** Evaluates per-agent, per-principal, and box-wide rolling token budgets (moved out of policy.ts to keep it under ceiling). */
+export function evaluateSpendBudget(
+  readers: SpendBudgetReaders,
+  principalId?: string,
+  agentId?: string
+): { allow: true } | { allow: false; reason: string } {
+  const { limits, nowMs } = readers;
+  const windowMs = Math.max(0, limits.budgetWindowHours) * 3_600_000;
+  if (limits.perAgentBudgetTokens !== undefined && agentId !== undefined) {
+    const mine = readers.spentSinceAgent(nowMs - windowMs, agentId);
+    if (mine >= limits.perAgentBudgetTokens) {
+      return {
+        allow: false,
+        reason:
+          `You have spent ${mine} tokens in the last ${limits.budgetWindowHours}h, at or ` +
+          `over your ${limits.perAgentBudgetTokens}-token allowance. Nothing further will run for you until the ` +
+          `window rolls over or someone raises it. Stop here and say so — including stopping ` +
+          `any routine of your own that is asking for this.`,
+      };
+    }
+  }
+  if (limits.perPrincipalBudgetTokens !== undefined && principalId !== undefined) {
+    const theirs = readers.spentSincePrincipal(nowMs - windowMs, principalId);
+    if (theirs >= limits.perPrincipalBudgetTokens) {
+      return {
+        allow: false,
+        reason:
+          `This person has spent ${theirs} tokens in the last ${limits.budgetWindowHours}h, ` +
+          `at or over their ${limits.perPrincipalBudgetTokens}-token cap. No further model calls will be made on their ` +
+          `behalf until the window rolls over or the cap is raised. Stop here and say so.`,
+      };
+    }
+  }
+  const budget = limits.budgetTokens;
+  if (budget === undefined) return { allow: true };
+  const unavailable = readers.spendUnavailable();
+  if (unavailable !== undefined) {
+    return {
+      allow: false,
+      reason:
+        `This box has a ${budget}-token budget and its spending cannot be measured: ` +
+        `${unavailable}. Refusing rather than assuming nothing has been spent — that assumption ` +
+        `is exactly how a ceiling stops applying at the moment its accounting breaks. Stop here ` +
+        `and say so.`,
+    };
+  }
+  const spent = readers.spentSince(nowMs - windowMs);
+  if (spent < budget) return { allow: true };
+  return {
+    allow: false,
+    reason:
+      `This box has spent ${spent} tokens in the last ${limits.budgetWindowHours}h, ` +
+      `which is at or over its ${budget} budget. No further model calls will be made until the ` +
+      `window rolls over or the budget is raised. Stop here and say so.`,
+  };
+}
