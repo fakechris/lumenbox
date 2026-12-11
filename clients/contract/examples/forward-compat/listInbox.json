@@ -5,8 +5,8 @@
       "title": "Approve or refuse: Writer's message to the newsletter list",
       "detail": "The December issue is out.",
       "decision": true,
-      "ifIgnored": "It is refused automatically at 2026-11-29 10:00Z.",
-      "deadline": "2026-11-29T10:00:00Z",
+      "ifIgnored": "With no answer it expires at 2026-11-28 11:00Z; nothing is done.",
+      "deadline": "2026-11-28T11:00:00Z",
       "agentName": "Writer",
       "id": "outbox:dr-1",
       "actions": [
@@ -15,7 +15,7 @@
         "added-later"
       ],
       "stepUpRequired": true,
-      "agentId": "00000000-0000-4000-8000-000000000033",
+      "agentId": "00000000-0000-4000-8000-000000000034",
       "draft": {
         "kind": "added-later",
         "target": "the newsletter list",
@@ -32,10 +32,10 @@
     {
       "kind": "added-later",
       "title": "Allow or refuse: Writer wants to send a message outside the box",
-      "detail": "post the issue to the newsletter list · asked 2026-11-28 10:00Z",
+      "detail": "post the issue to the newsletter list · asked just now",
       "decision": true,
-      "ifIgnored": "It is refused automatically at 2026-11-29 10:00Z.",
-      "deadline": "2026-11-29T10:00:00Z",
+      "ifIgnored": "With no answer it expires at 2026-11-28 11:00Z; nothing is done.",
+      "deadline": "2026-11-28T11:00:00Z",
       "agentName": "Writer",
       "id": "approval:ap-reach",
       "actions": [
@@ -43,7 +43,7 @@
         "added-later"
       ],
       "stepUpRequired": true,
-      "agentId": "00000000-0000-4000-8000-000000000033",
+      "agentId": "00000000-0000-4000-8000-000000000034",
       "forkId": "pw-post",
       "approval": {
         "id": "ap-reach",
@@ -67,10 +67,10 @@
     {
       "kind": "added-later",
       "title": "Allow or refuse: Writer needs your consent",
-      "detail": "rename draft.md to issue.md · asked 2026-11-28 10:00Z",
+      "detail": "rename draft.md to issue.md · asked just now",
       "decision": true,
-      "ifIgnored": "It is refused automatically at 2026-11-29 10:00Z.",
-      "deadline": "2026-11-29T10:00:00Z",
+      "ifIgnored": "With no answer it expires at 2026-11-28 11:00Z; nothing is done.",
+      "deadline": "2026-11-28T11:00:00Z",
       "agentName": "Writer",
       "id": "approval:ap-self",
       "actions": [
@@ -78,7 +78,7 @@
         "added-later"
       ],
       "stepUpRequired": false,
-      "agentId": "00000000-0000-4000-8000-000000000033",
+      "agentId": "00000000-0000-4000-8000-000000000034",
       "approval": {
         "id": "ap-self",
         "description": "rename draft.md to issue.md",
@@ -105,19 +105,38 @@
       "ifIgnored": "With no answer by 2026-11-28 11:00Z, Writer decides and says which way.",
       "deadline": "2026-11-28T11:00:00Z",
       "agentName": "Writer",
-      "id": "question:ITIAVZYpWK",
+      "id": "question:l2SPu4ijcj",
       "actions": [
         "added-later"
       ],
       "stepUpRequired": false,
-      "agentId": "00000000-0000-4000-8000-000000000033",
-      "conversationId": "c_VCqSJep_lJevgYJGkuJu2Rbj2V1DnCkVbFMyci840rgdSsfYzhDH5yq",
+      "agentId": "00000000-0000-4000-8000-000000000034",
+      "conversationId": "c_YNCGDl7H7ft7ffMNjw3IzJtXpHXuBRaLTeLDTEe2ZhX_IwEY1wIqnuF",
       "question": {
         "conversation": "main",
         "fieldAddedLater": {
           "note": "A field this version of the document does not have."
         }
       },
+      "fieldAddedLater": {
+        "note": "A field this version of the document does not have."
+      }
+    },
+    {
+      "kind": "added-later",
+      "title": "Not delivered: Reply fixture's reply to feishu:oc_fixture",
+      "detail": "It may or may not have arrived (just now). The transport did not confirm delivery.",
+      "decision": true,
+      "ifIgnored": "It is not sent again by itself: send it again or discard it.",
+      "agentName": "Reply fixture",
+      "id": "undeliverable:reply:fixture-reply",
+      "actions": [
+        "added-later",
+        "added-later",
+        "added-later",
+        "added-later"
+      ],
+      "stepUpRequired": false,
       "fieldAddedLater": {
         "note": "A field this version of the document does not have."
       }

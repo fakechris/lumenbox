@@ -11,9 +11,96 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { server } from "./testing/contract-world.test.ts";
+import { server, assertRefusal, REPLY_ID, REPLY_TEXT, UNOWNED_REPLY_ID } from "./testing/contract-world.test.ts";
+import { ChannelManager } from "../../channels/manager.ts";
 
 const tokenOf = (letter: string) => `LumenPushToken[${letter.repeat(22)}]`;
+
+test("an undelivered reply wakes its owner once and never puts their reply on the lock screen", async t => {
+  const sent: string[] = [];
+  let markStarted!: () => void, finish!: () => void;
+  const started = new Promise<void>(resolve => { markStarted = resolve; });
+  const held = new Promise<void>(resolve => { finish = resolve; });
+  t.mock.method(ChannelManager.prototype, "tryPushToChat", async (where: string, text: string) => {
+    if (where === "feishu:oc_fixture") {
+      sent.push(text);
+      markStarted();
+      await held;
+    }
+    return { delivered: true };
+  });
+  const box = await server(t, { door: true, replies: "deferred" });
+  const { call, op, gateway } = box;
+  const dee = (await box.phone()).tokens.accessToken, ann = (await box.phone("union-ann")).tokens.accessToken;
+  const ivy = (await box.phone("union-ivy")).tokens.accessToken;
+  const changes = async (token: string) => (await (await call(op("getChanges"), { token, query: "?since=0&limit=1000" })).json())
+    .items as { seq: number; id: string; type: string; op: string }[];
+  await changes(dee);
+  for (const [token, letter] of [[dee, "D"], [ann, "N"], [ivy, "I"]] as const) {
+    const ready = await call(op("setDevicePush"), { token, body: { pushToken: tokenOf(letter), connId: `conn_${letter}` } });
+    assert.equal(ready.status, 200);
+    await ready.body?.cancel();
+  }
+  box.seedReplies();
+  const seq = await box.inboxSeq(dee, REPLY_ID), otherSeq = await box.inboxSeq(ann, UNOWNED_REPLY_ID);
+  const adminInbox = await (await call(op("listInbox"), { token: ann, query: "?include=information" })).json();
+  const operational = adminInbox.items.find((item: { id: string }) => item.id === REPLY_ID);
+  assert.deepEqual(operational?.actions, ["open-on-page"], "admins see the operational row, not the reply preview");
+  assert.ok((await changes(ann)).some(line => line.id === REPLY_ID && line.op === "upsert"));
+  const wakes = () => (gateway.sent as { seq: number; to: string; connId: string }[][]).flat();
+  for (let n = 0; n < 100 && !wakes().some(wake => wake.seq === otherSeq); n += 1) await new Promise(resolve => setTimeout(resolve, 20));
+  assert.deepEqual(wakes().filter(wake => wake.seq === seq), [{ seq, to: tokenOf("D"), connId: "conn_D" }]);
+  const notice = await call(op("getNotification"), { token: dee, id: String(seq), headers: { "accept-language": "en" } });
+  assert.equal(notice.status, 200);
+  const words = await notice.json();
+  assert.equal(words.title, "Undelivered reply");
+  assert.equal(words.body, "Open Needs you to review this reply.");
+  assert.ok(!JSON.stringify(words).includes(REPLY_TEXT));
+  await assertRefusal(await call(op("getNotification"), { token: ann, id: String(seq) }), "api-not-found", "an admin does not get another person's push");
+  await assertRefusal(await call(op("getInboxReply"), { token: ivy, id: REPLY_ID }), "api-not-found", "another driver cannot read it");
+  await assertRefusal(await call(op("getInboxReply"), { token: ann, id: REPLY_ID }), "api-not-found", "another admin cannot read it");
+  const preview = await call(op("getInboxReply"), { token: dee, id: REPLY_ID });
+  assert.equal(preview.headers.get("cache-control"), "no-store");
+  const reply = await preview.json();
+  assert.equal(reply.content, REPLY_TEXT);
+  const body = { action: "resend", recoveryToken: reply.recoveryToken };
+  const act = { id: REPLY_ID, body, token: dee };
+  await assertRefusal(await call(op("recoverInboxReply"), act), "api-idempotency-key-invalid", "a resend needs a key");
+  const headers = { "idempotency-key": "fixture-resend-1" };
+  const inFlight = call(op("recoverInboxReply"), { ...act, headers });
+  try {
+    await Promise.race([started, inFlight.then(() => assert.fail("resend never reached the channel"))]);
+    const during = await (await call(op("getInboxReply"), { token: dee, id: REPLY_ID })).json();
+    assert.deepEqual([during.canResend, during.canDiscard], [false, false], "wait for the active send before acting again");
+    await assertRefusal(await call(op("recoverInboxReply"), { ...act, headers: { "idempotency-key": "fixture-race-1" },
+      body: { action: "discard", recoveryToken: during.recoveryToken } }), "reply-recovery-refused", "cannot recall an active send");
+  } finally {
+    finish();
+  }
+  const first = await inFlight;
+  assert.equal(first.status, 200);
+  const ack = await first.json();
+  assert.equal(ack.outcome, "sent");
+  const replay = await call(op("recoverInboxReply"), { ...act, headers });
+  assert.equal(replay.headers.get("idempotent-replayed"), "true");
+  assert.deepEqual(await replay.json(), ack);
+  await assertRefusal(await call(op("recoverInboxReply"), { ...act, body: { ...body, action: "discard" }, headers }),
+    "api-idempotency-conflict", "the same key cannot change the action");
+  assert.deepEqual(sent, [REPLY_TEXT]);
+  assert.deepEqual((await changes(dee)).filter(line => line.id === REPLY_ID).map(line => line.op), ["delete"]);
+  assert.deepEqual((await changes(ann)).filter(line => line.id === REPLY_ID).map(line => line.op), ["delete"],
+    "admins also remove the operational row");
+  assert.ok(!(await changes(ivy)).some(line => line.id === REPLY_ID), "the change remains private to the owner and operational admins");
+  assert.equal(wakes().filter(wake => wake.seq === seq).length, 1);
+  assert.equal((await (await call(op("listInbox"), { token: dee })).text()).includes(REPLY_ID), false);
+  const unowned = await (await call(op("getInboxReply"), { token: ann, id: UNOWNED_REPLY_ID })).json();
+  assert.equal(unowned.content, REPLY_TEXT);
+  const discarded = await call(op("recoverInboxReply"), { token: ann, id: UNOWNED_REPLY_ID, headers: { "idempotency-key": "fixture-discard-2" },
+    body: { action: "discard", recoveryToken: unowned.recoveryToken } });
+  assert.equal((await discarded.json()).outcome, "discarded");
+  assert.match(readFileSync(join(box.home, "administration.jsonl"), "utf8"), /"act":"delivery.discard"/);
+  assert.equal((await (await call(op("listInbox"), { token: ann })).text()).includes(UNOWNED_REPLY_ID), false);
+});
 /** Quiet hours that hold now, in UTC: an hour either side. */
 const quietNow = () => {
   const clock = (offset: number) => new Date(Date.now() + offset).toISOString().slice(11, 16);

@@ -153,6 +153,8 @@ export const SERVER_WORDS: Record<string, readonly [zh: string, en: string]> = {
   // A device's test wake (POST /api/v1/devices/self/push/test), and what became of a wake (GET …/push/diagnostics, INV-2706).
   "api.notification.test.title": ["测试通知", "Test notification"],
   "api.notification.test.body": ["通知能送到这台设备。", "Notifications reach this device."],
+  "api.notification.reply.body": ["打开“需要你”查看并处理这条回复。", "Open Needs you to review this reply."],
+  "api.notification.reply.title": ["回复未送达", "Undelivered reply"],
   "api.push.outcome.sent": ["已交给推送网关。", "Handed to the push gateway."],
   "api.push.outcome.level": ["没有发：这是工作完成的通知，而这台设备只要「需要你」的通知。", "Not sent: it was a completion, and this device asked only for what needs you."],
   "api.push.outcome.quiet-hours": ["没有发：这是工作完成的通知，正在安静时段内；时段结束后也不补发。", "Not sent: it was a completion during quiet hours, and is not sent again after them."],

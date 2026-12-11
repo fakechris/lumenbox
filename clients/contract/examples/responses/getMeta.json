@@ -1,13 +1,13 @@
 {
-  "api": "1.26",
-  "server": "0.4.23",
+  "api": "1.29",
+  "server": "0.4.28",
   "build": {
-    "version": "0.4.23",
-    "commit": "bac9f978"
+    "version": "0.4.28",
+    "commit": "c10c90b1"
   },
   "installation": {
     "mode": "organisation",
-    "id": "box_bCyD1xRKq1nfT1cXUBMLUGbBxxLTMNMNnqd4",
+    "id": "box_Lr4Z6IGMJEYcxVH6rXKXhYs2b7sVk4IOy2X-",
     "name": "box.example.test"
   },
   "capabilities": [
@@ -50,6 +50,8 @@
     "downloadAttachment",
     "decideApproval",
     "answerInboxItem",
+    "getInboxReply",
+    "recoverInboxReply",
     "decideWork",
     "allowInboxItems",
     "getNotification",

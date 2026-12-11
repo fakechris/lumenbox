@@ -15,6 +15,10 @@
 
 import type { AttentionItem } from "../../host/attention.ts";
 import { ignoredText, isDecision, secretRefOf, urgencyOf } from "../../host/attention.ts";
+import { mayActOn } from "../reply-owner.ts";
+import type { InboxReplyAccess } from "./inbox-replies.ts";
+import { replyItemId } from "./change-ledger.ts";
+import { REPLY_ACTIONS } from "./schema-push.ts";
 import type { Draft } from "../../host/outbox-drafts.ts";
 import type { PendingApproval } from "../../host/policy.ts";
 import type { Task } from "../../host/tasks.ts";
@@ -33,6 +37,7 @@ import { ALLOW_MAX_ITEMS, type ALLOW_REFUSALS } from "./schema-intervene.ts";
 
 /** What the decision operations read and do (mount.ts wires it to the server's own paths). */
 export interface DecisionAccess {
+  replies?: InboxReplyAccess;
   /** What waits on this person now, by the page's projection and their reach — what needs them and what is to read, each marked; with the records the items were made from. */
   inbox(person: ClientPerson): Promise<{
     items: readonly AttentionItem[]; approvals: readonly PendingApproval[]; drafts: readonly Draft[]; tasks: readonly Task[]; secrets: readonly SecretRequest[];
@@ -76,6 +81,7 @@ const isAt = (value: string | undefined): value is string => value !== undefined
 
 /** An item's id: what it is and which record it is, opaque to a client. One rule for the list, the answers and the change record. */
 export function itemIdOf(item: AttentionItem): string {
+  if (item.reply !== undefined) return replyItemId(item.reply.id);
   if (item.kind === "question" && item.answer !== undefined) return item.answer.questionId !== undefined ? `question:${item.answer.questionId}` : `question:task:${item.ref}`;
   return `${item.kind}:${item.ref}`;
 }
@@ -142,6 +148,10 @@ export async function inboxOf(call: Call): Promise<Built[]> {
         ...base, id: itemIdOf(item), actions: mayAnswerSecret ? ["save", "dismiss"] : ["open-on-page"], stepUpRequired: true, agentId: request.agentId, agentName: request.agentName,
         secret: { name: request.id, description: request.description }, hidden: { secretId: request.id, ...(request.group !== undefined ? { secretGroup: request.group } : {}) },
       });
+    } else if (item.reply !== undefined) {
+      // The words and recovery token are fetched separately, never from the inbox or its cache.
+      const actions = mayDecide && mayActOn(item.reply.standing) ? [...REPLY_ACTIONS, "open-on-page"] : ["open-on-page"];
+      built.push({ ...base, id: itemIdOf(item), actions, stepUpRequired: false, hidden: {} });
     } else if (item.kind === "paused") {
       // A chain the budget stopped is answered by a message to either agent (bus.ts): the one the person reaches, the sender first.
       const chain = found.paused?.find(entry => entry.fromId === item.ref);
@@ -374,7 +384,7 @@ export function inboxRouting(found: Awaited<ReturnType<DecisionAccess["inbox"]>>
   const secrets = new Map(found.secrets.map(request => [secretRefOf(request), request]));
   const rows: InboxRoute[] = [];
   for (const item of found.items) {
-    if (!isDecision(item) && item.urgent !== true) continue; // only what needs somebody, and an urgent event, is told of (docs/110 §5, docs/121 §10)
+    if (item.reply !== undefined || (!isDecision(item) && item.urgent !== true)) continue; // Replies use their owner route, not the general projection.
     const task = tasks.get(item.ref);
     const agentId = item.kind === "approval" ? approvals.get(item.ref) : item.kind === "outbox" ? drafts.get(item.ref)
       : item.answer?.agentId ?? task?.assigneeId ?? (item.kind === "paused" || item.kind === "secret" ? item.agentId ?? item.ref : undefined);

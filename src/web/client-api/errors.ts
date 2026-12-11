@@ -41,6 +41,7 @@ export const ERRORS = {
   "inbox-answer-invalid": { status: 400, meaning: "The answer does not fit this item: `INBOX_ACTIONS` it takes are in its `actions`." },
   "admin-ledger-failed": { status: 503, meaning: "The administration record could not be written, so nothing was done: an Admin's act is recorded before it takes effect." },
   "decision-refused": { status: 409, meaning: "The board refused this decision for the work as it is now (for example done work cannot be put off); `error` says why." },
+  "reply-recovery-refused": { status: 409, meaning: "This reply changed or cannot be recovered now. Open it again to see what you can do." },
   "console-context-command": { status: 409, meaning: "A context command (`/new`, a recovery, a retry, a goal) is not a message: it is given in a connected private chat." },
   "model-not-configured": { status: 409, meaning: "No model is set up for this agent: an Owner or Admin chooses one on the page." },
   "surface-work-unavailable": { status: 409, meaning: "The card's work has ended or changed, so the press did nothing and made no new work; `error` says why." },
