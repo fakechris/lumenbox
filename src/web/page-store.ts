@@ -70,13 +70,18 @@ export interface PageStore {
    * asked, the previews of delivered files already built, the skills read for the composer's menu. Here, and not in
    * variables of the scripts that use them, so the page's state has one owner.
    */
+  /**
+   * The page's lists that are read whole (who is here, what waits on the person, the work, the sandboxes): for each,
+   * the number of the newest read asked and of the one that is held. An answer older than what is held is dropped.
+   */
+  reads: Record<string, { asked: number; held: number; timer?: unknown; loading?: boolean; again?: boolean }>;
   ui: { conversationAsked: number; deliveredPreviews: { panel: Record<string, unknown>; review: Record<string, unknown> }; skillLoad: { agent: string; skills: unknown[] } | null };
 }
 export interface StoreChange { duplicate: boolean; reset: boolean; flight: boolean; expired: boolean }
 
 function storeNew(): PageStore {
   return {
-    epoch: "", seq: 0, past: {}, stops: {}, presses: 0, expired: {},
+    epoch: "", seq: 0, past: {}, stops: {}, presses: 0, expired: {}, reads: {},
     ui: { conversationAsked: 0, deliveredPreviews: { panel: {}, review: {} }, skillLoad: null },
     flight: { rev: 0, cursor: null, turns: {}, ended: {}, stalled: {}, started: {}, log: [], lost: -1 } };
 }
@@ -176,6 +181,43 @@ function storeApply(store: PageStore, event: StoreEvent, id?: string | null): St
   return change;
 }
 
+/** One of the page's lists, by name: made the first time it is asked for. */
+function storeRead(store: PageStore, name: string): { asked: number; held: number; timer?: unknown; loading?: boolean; again?: boolean } {
+  if (!store.reads[name]) store.reads[name] = { asked: 0, held: 0 };
+  return store.reads[name]!;
+}
+
+/** A read of a list is asked: the number its answer must show. */
+function storeAsk(store: PageStore, name: string): number {
+  return ++storeRead(store, name).asked;
+}
+
+/** Whether the answer asked as `asked` is newer than what the list holds. If so it is what the list holds now; if not it is dropped. */
+function storeTake(store: PageStore, name: string, asked: number): boolean {
+  const read = storeRead(store, name);
+  if (asked <= read.held) return false;
+  read.held = asked;
+  return true;
+}
+
+/**
+ * Where the stream stands as a connection begins (its `checkpoint`): the server sends it after replaying what the
+ * page asked to be caught up on. "first": the page had no position and takes this one; a read from before it cannot be
+ * completed. "same": nothing was missed. "gap": the stream is ahead of the page, or is another host's, with nothing
+ * replayed between — events were missed, and the caller treats it as it treats `reset`. A gap changes nothing here.
+ */
+function storeCheckpoint(store: PageStore, id: string | null | undefined): "first" | "same" | "gap" {
+  const at = storePosition(id), flight = store.flight;
+  if (!at) return "same";
+  if (store.epoch === "") {
+    // A read already installed from before this position may have missed what happened in between.
+    if (flight.cursor && (flight.cursor.epoch !== at.epoch || flight.cursor.seq < at.seq)) return "gap";
+    store.epoch = at.epoch; store.seq = at.seq; flight.lost = Math.max(flight.lost, at.seq);
+    return "first";
+  }
+  return store.epoch !== at.epoch || at.seq > store.seq ? "gap" : "same";
+}
+
 /**
  * Installs a read of the turns in flight. "installed": it is what is held now, with the events seen since its position
  * applied over it. "stale": an older read than the one held, dropped. "again": the events between it and now were lost,
@@ -273,7 +315,7 @@ function storeNotStarted(store: PageStore, agentId: string, conversation: string
   return stall && (messageIds || []).some(function (id) { return stall.messageIds.indexOf(id) >= 0; }) ? stall : undefined;
 }
 
-export const pageStore = { storeNew, storePosition, storeKey, storeRecordEvent, storeFlightEvent, storeFlightType, storeApply, storeInstallFlight, storeAgentRunning, storeRunningIn, storeStalled, storeNotStarted,
+export const pageStore = { storeNew, storePosition, storeKey, storeRecordEvent, storeFlightEvent, storeFlightType, storeApply, storeRead, storeAsk, storeTake, storeCheckpoint, storeInstallFlight, storeAgentRunning, storeRunningIn, storeStalled, storeNotStarted,
   storeStop, storeStopRefused, storeStopOver, storeStopping, storeExpiredKeys, storeExpired, storeExpiredOver };
 
 /** The store's functions as the page runs them, and the page's one store. */

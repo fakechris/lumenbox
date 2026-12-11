@@ -4,6 +4,8 @@ export const UI_NEXT_UNREAD: Record<string, readonly [string, string]> = {
   "ui.next.chat.notReadYetBusy": ["还没读到 · 等{name}做完这一步再看", "Not read yet · {name} will read it after this step"],
   "ui.next.chat.notStarted": ["{name}没能开始处理这条消息：{error}", "{name} could not start on this message: {error}"],
   "ui.next.chat.readFailed": ["这段对话没有读出来。", "This conversation could not be read."],
+  "ui.next.stream.reconnecting": ["连接断开，正在重新连接…这里显示的可能不是最新的。", "Connection lost; reconnecting… What is shown may not be current."],
+  "ui.next.stream.offline": ["连接不上服务。会自动重试；这里显示的可能不是最新的。", "Cannot reach the host. Trying again; what is shown may not be current."],
   "ui.next.chat.sendNow": ["立即发送", "Send now"],
   "ui.next.chat.sendAllNow": ["立即发送全部", "Send all now"],
   "ui.next.chat.sendNowHint": ["立即发送（{shortcut}）", "Send now ({shortcut})"],
