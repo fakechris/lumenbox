@@ -2,6 +2,7 @@ import { deliveryTool, reviewerInspectionRefusal } from "./task-delivery-tools.t
 import { isDeliveryAction } from "./task-delivery.ts"; import { evidenceDigest } from "./review-dispatch.ts";
 import { executionTarget } from "./tool-roster.ts"; import { resolveAllowedMcpTools, type AllowedMcpTools } from "./mcp-view.ts";
 import { TASK_PROGRESS_TOOL, runTaskProgressTool } from "./task-progress-tool.ts";
+import { ROUTINE_OUTCOME_TOOL, dispatchRoutineOutcome, routineOutcomeToolDefinition } from "./routine-outcome.ts";
 import type { ToolOutcome } from "./tool-outcome.ts";
 import { parseBrowserBatch, runBrowserActBatch } from "./browser-batch.ts";
 export type { ToolOutcome } from "./tool-outcome.ts";
@@ -474,6 +475,7 @@ export const FORK_WITHHELD_TOOLS: ReadonlySet<string> = new Set([
   "OtherThreads", "Reminder", // a fork ends with its handoff: nothing of it is there to be woken later
   // A fork's one channel is its final message with its handoff line; silence would read as `unstated`.
   SILENCE_TOOL,
+  ROUTINE_OUTCOME_TOOL,
 ]);
 
 /** Whether a conversation name is a fork child's. */
@@ -2248,6 +2250,7 @@ evidence: {
     },
   });
 
+  tools.push(routineOutcomeToolDefinition());
   tools.push(...poppyToolDefinitions()); // withheld by the turn where Poppy is off (docs/poppy.md)
 
   const offered = withheldFrom(allowed, tools);
@@ -2553,6 +2556,9 @@ export async function dispatchTool(
     // Reached only when the turn engine did not intercept it, which means it was not offered:
     // a forged or replayed call on a turn a person is waiting on. The engine ends the turn
     // itself when the tool was offered (turn.ts), so this is the refusal, never the success.
+    case ROUTINE_OUTCOME_TOOL:
+      return dispatchRoutineOutcome(input, context.conversation ?? MAIN_CONVERSATION);
+
     case SILENCE_TOOL:
       return {
         text:

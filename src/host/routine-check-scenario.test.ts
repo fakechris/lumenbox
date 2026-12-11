@@ -58,8 +58,9 @@ test("a routine whose check finds nothing new starts no turn: every idle window 
   // Every model call of the episode, by the turn's opening: the whole of what the routine cost.
   const openings: string[] = [];
   const script: Script = ({ messages }) => {
+    if (JSON.stringify(messages.at(-1)?.content ?? "").includes("Routine outcome recorded")) return { say: "Handled the new orders." };
     openings.push(JSON.stringify(messages.findLast(message => message.role === "user" && JSON.stringify(message.content).includes("[scheduled]"))?.content ?? "<not a routine's turn>"));
-    return { say: "Handled the new orders." };
+    return { call: "ReportRoutineOutcome", input: { outcome: "done", summary: "Handled the new orders." } };
   };
   const shell = { calls: [] as string[], broken: false };
   let result: Awaited<ReturnType<typeof runEpisode>> | undefined;

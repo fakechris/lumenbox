@@ -67,14 +67,16 @@ test("a routine that declares a desktop borrows one per run with the login copie
     const routine = /You are running the \*\*([^*]+)\*\* skill/.exec(opened)?.[1];
     if (routine === "Portal check") {
       offeredTo.set(routine, offered);
-      if (last.includes("tool_result")) return { say: "Portal check: nothing changed." };
+      if (last.includes("Routine outcome recorded")) return { say: "Portal check: nothing changed." };
+      if (last.includes("tool_result")) return { call: "ReportRoutineOutcome", input: { outcome: "done", summary: "Portal check: nothing changed." } };
       return { call: "computer", input: { actions: [{ action: "click", coordinate: [10, 10] }] } };
     }
     if (routine === "Old brief") {
       offeredTo.set(routine, offered);
+      if (last.includes("Routine outcome recorded")) return { say: "Old brief: all quiet." };
       const opening = [...messages].reverse().map(message => JSON.stringify(message.content)).find(text => text.includes("You are running the")) ?? "";
       openings.push([new Date().toISOString().slice(0, 10), opening]);
-      return { say: "Old brief: all quiet." };
+      return { call: "ReportRoutineOutcome", input: { outcome: "done", summary: "Old brief: all quiet." } };
     }
     if (opened.includes("click save")) {
       if (last.includes("tool_result")) { mainHeard.push(last); return { say: "Saved." }; }

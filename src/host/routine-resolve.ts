@@ -61,7 +61,8 @@ export interface RoutineResultRecord {
   at: string;
   agentId: string;
   agentName?: string;
-  deliver: string;
+  /** Absent when the routine has no external chat delivery target (INV-2958). */
+  deliver?: string;
   text: string;
   sha256: string;
   silent?: { reason: string };
@@ -434,4 +435,42 @@ export async function finishRoutineRun(run: RoutineRun, deps: RoutineDeliveryDep
   deps.log?.(`${run.slug}: not delivered to ${run.deliver} — ${deliveryError}`);
   deps.ledger.record({ ...resolved, delivered: false, deliveryError });
   return { ...resolution, deliveryError };
+}
+
+/**
+ * Records a routine run with no external chat delivery target into `routine-results.jsonl` (INV-2958).
+ * Skips chat delivery while keeping the full run outcome, text, silence note, and commitment gaps on disk.
+ */
+export function recordRoutineResult(
+  ledger: RoutineResultLedger,
+  run: {
+    slug: string;
+    agentId: string;
+    agentName?: string;
+    said: string;
+    result?: RunResult;
+    outcomeReason?: string;
+    silent?: { reason: string };
+    gapsNote?: string;
+    at?: Date;
+  }
+): RoutineResultRecord {
+  const text = run.said.trim();
+  const detail = run.outcomeReason !== undefined ? ` (${run.result ?? "done"}: ${run.outcomeReason})` : run.result !== undefined ? ` (${run.result})` : "";
+  const entry: RoutineResultRecord = {
+    id: randomUUID(),
+    slug: run.slug,
+    at: (run.at ?? new Date()).toISOString(),
+    agentId: run.agentId,
+    ...(run.agentName !== undefined ? { agentName: run.agentName } : {}),
+    text,
+    sha256: sha256(text),
+    ...(run.silent !== undefined ? { silent: run.silent } : {}),
+    ...(run.result !== undefined ? { result: run.result } : {}),
+    ...(run.gapsNote !== undefined ? { gapsNote: run.gapsNote } : {}),
+    verdict: "silent",
+    reason: `no delivery target configured${detail}`,
+  };
+  ledger.record(entry);
+  return entry;
 }

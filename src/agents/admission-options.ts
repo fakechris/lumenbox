@@ -25,6 +25,8 @@ export interface SendFromUserOptions {
   messageId?: string;
   /** A routine's declared tools; see `InboundMessage.toolScope`. */
   toolScope?: readonly string[];
+  /** Live routine Run id; see `InboundMessage.routineRunId`. */
+  routineRunId?: string;
   /** A goal continuation's marker; see `InboundMessage.goal`. */
   goal?: GoalMarker;
   taskBinding?: TaskBinding;

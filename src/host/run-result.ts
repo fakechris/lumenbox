@@ -12,10 +12,17 @@
 import { SEND_NOW } from "../agents/step-interrupt.ts";
 import { NEEDS_THIS_COMPUTER, takeRoutineRefusal } from "./local-routine.ts";
 
-export type RunResult = "done" | "partial" | "failed";
+export type RunResult = "done" | "noop" | "partial" | "blocked" | "unreported" | "failed";
+
+/** Only real success outcomes clear historical routine exceptions and failure streaks (INV-2958). */
+export function isRoutineSuccess(result: string | undefined): boolean {
+  return result === "done" || result === "noop";
+}
+
+export type PlanResult = "done" | "partial" | "failed";
 
 export interface RunCounts {
-  result: RunResult;
+  result: PlanResult;
   doneCount: number;
   notDoneCount: number;
 }
@@ -24,7 +31,7 @@ export interface RunCounts {
 export function planResult(items: readonly { status: string }[]): RunCounts {
   const doneCount = items.filter(item => item.status === "done").length;
   const notDoneCount = items.length - doneCount;
-  const result: RunResult = items.length === 0 || notDoneCount === 0 ? "done" : doneCount === 0 ? "failed" : "partial";
+  const result: PlanResult = items.length === 0 || notDoneCount === 0 ? "done" : doneCount === 0 ? "failed" : "partial";
   return { result, doneCount, notDoneCount };
 }
 

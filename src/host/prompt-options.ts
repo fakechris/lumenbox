@@ -16,4 +16,6 @@ export interface PromptOptions {
       messageId?: string;
       /** A routine's declared tools (INV-691); see `InboundMessage.toolScope`. */
       toolScope?: readonly string[];
+      /** Live routine Run id so derived background forks attach to the same owed work (INV-2958). */
+      routineRunId?: string;
 }

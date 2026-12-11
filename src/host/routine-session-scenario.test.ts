@@ -160,7 +160,13 @@ test("a routine that reports to a chat runs in its own conversation: the chat is
   const dir = tempDir("agentbox-routine-chat-");
   let briefs = 0;
   const script: Script = ({ messages }) => {
-    if (JSON.stringify(messages).includes("[scheduled]")) { briefs += 1; return { say: `Brief ${briefs}: 1) standup at ten 2) the overdue invoice` }; }
+    if (JSON.stringify(messages).includes("[scheduled]")) {
+      if (!JSON.stringify(messages.at(-1)?.content ?? "").includes("Routine outcome recorded")) {
+        return { call: "ReportRoutineOutcome", input: { outcome: "done", summary: "brief ready" } };
+      }
+      briefs += 1;
+      return { say: `Brief ${briefs}: 1) standup at ten 2) the overdue invoice` };
+    }
     return { say: "Morning." };
   };
   const result = await runEpisode({
@@ -181,7 +187,8 @@ test("a routine that reports to a chat runs in its own conversation: the chat is
       assert.equal(registry.readTranscript(frontId).length, 0, "nor does the main conversation");
       assert.equal((registry.readTranscript(frontId, session) as { text?: string }[]).filter(entry => entry.text?.startsWith("[scheduled]")).length, 2, "the runs are in the routine's own conversation");
       assert.deepEqual(scheduler.runs("morning-brief").map(run => [run.outcome, run.said, run.conversation]), [2, 1].map(n => ["done", `Brief ${n}: 1) standup at ten 2) the overdue invoice`, session]), "and its run list says what each reported and where to read it");
-      assert.match(JSON.stringify(registry.readTranscript(frontId, session).at(-2)), /\[run record\][^"]*Its last run, newest first:\\n- [^"]*: done — reported: Brief 1: /, "which the second run was told when it opened");
+      const openings = (registry.readTranscript(frontId, session) as { text?: string }[]).filter(entry => entry.text?.startsWith("[scheduled]"));
+      assert.match(JSON.stringify(openings.at(-1)), /\[run record\][^"]*Its last run, newest first:\\n- [^"]*: done — reported: Brief 1: /, "which the second run was told when it opened");
     },
   });
   try { assert.deepEqual(result.score.refusals, []); } finally { result.cleanup(); rmSync(dir, { recursive: true, force: true }); }
