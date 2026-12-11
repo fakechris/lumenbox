@@ -136,6 +136,7 @@ export async function server(t: TestContext, options: { door?: boolean; urgent?:
     approval("ap-reach", writer.id, "post the issue to the newsletter list", { tier: "reach", action: "send a message outside the box" }),
     approval("ap-self", writer.id, "rename draft.md to issue.md", { tier: "self" }),
     approval("ap-pat", patBot.id, "Pat's private deploy", { tier: "reach" }),
+    approval("ap-unowned", writer.id, "Check the shared queue", { tier: "self", principalId: undefined }),
     approval("ap-draft", writer.id, "Send the December issue to the list", { harnessResumes: true }),
     // And one Dee answered from a phone already (INV-2707): what `/inbox/receipts` has to say before anybody answers anything here.
     approval("ap-done", hidden.id, "tidy the archive", { tier: "self" }), JSON.stringify({ at: asked, kind: "approval-granted", id: "ap-done", by: "user:dee device:dev_seed" }),
