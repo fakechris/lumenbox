@@ -1,4 +1,5 @@
 import { commitToolResults } from "./tool-outcome.ts";
+import { hadAnswered, toolUnavailableNote } from "./turn-closing.ts";
 import type { ResultChecks } from "./result-check-policy.ts";
 import {workBox} from "./work-executor.ts";
 import { closesWithTurn, planHolds } from "./task-attention.ts"; import { owedCount, owedTo } from "./work-owed.ts";
@@ -1589,7 +1590,7 @@ async function runContextTurn(agent: AgentRecord, inbound: readonly InboundMessa
   };
   const finish = (how: string, category?: string) => {
     if (ended) return;
-    ended = true;
+    ended = true; deps.turns?.ending(turnId, how); // turn-closing.ts
     endedHow = how;
     yieldedToPerson = category === SEND_NOW;
     if (work?.owner === agent.id && work.conversation === conversation && bus.workAttention?.valid(work, agent.id)) {
@@ -2363,6 +2364,7 @@ ${outcome.text}`;
   // A guard's tool choice is spent by the next request (docs/31 layer 1d/1e).
   let forceTools: Anthropic.MessageCreateParams["tool_choice"] | undefined;
   let closingReply = false;
+  if (hadAnswered(deps.resumeOf)) { finish("done"); return; } // INV-2949
   for (let round = 0; round < MAX_ROUNDS; round++) {
     if (step.pending === "yield") { finish("incomplete", SEND_NOW); return; }
     if (signal.aborted) throw new TurnAborted();
@@ -3611,7 +3613,7 @@ ${outcome.text}`;
     if (cut() === "stopped") throw new TurnAborted();
 
     if (blockedCapability) {
-      const text = chinese ? `当前请求暂时无法继续：需要的 ${blockedCapability} 工具不可用。请恢复这台电脑的连接或工具权限后重试。当前工作已保留，未执行本轮剩余操作。` : `This request is waiting: the required ${blockedCapability} tool is unavailable. Restore the computer connection or tool permission and retry. The current work is retained; remaining calls were not executed.`;
+      const text = toolUnavailableNote(chinese, blockedCapability);
       registry.appendTranscript(agent.id, { role: "assistant", text, at: new Date().toISOString(), turnId, executionId, attempt, textThrough } satisfies TranscriptEntry, conversation);
       emit({ type: "text", agentId: agent.id, agentName: agent.profile.name, delta: text });
       relayProseToPeer(text); finish("incomplete", "tool_unavailable"); return;

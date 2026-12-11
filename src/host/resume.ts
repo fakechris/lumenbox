@@ -204,7 +204,19 @@ interface CleanRecord {
   at: string;
 }
 
-type LedgerRecord = BeginRecord | EndRecord | CleanRecord | ExecutionStepRecord | ExecutionSelectionRecord | ExecutionMaintenanceRecord;
+/**
+ * The turn has said its last word and is closing: written as its closing begins, before the steps that settle its work,
+ * its card and this ledger. A process that stops between this and the end record leaves a turn that had answered; a start
+ * that finds one finishes the closing instead of asking the model again, which said the answer a second time (INV-2949).
+ */
+interface EndingRecord {
+  id: string;
+  event: "ending";
+  at: string;
+  how: string;
+}
+
+type LedgerRecord = BeginRecord | EndRecord | CleanRecord | EndingRecord | ExecutionStepRecord | ExecutionSelectionRecord | ExecutionMaintenanceRecord;
 
 /** How the approval a turn was parked on ended, for the result its waiting call is given. `gone`: it no longer waits and nothing says how. */
 export interface InterruptedTurnApproval { id: string; how: "allowed" | "refused" | "expired" | "gone" }
@@ -217,6 +229,8 @@ export interface ResumeMarker {
   workId?: string;
   personCanAnswer?: true;
   continues?: true;
+  /** How the turn was ending when it was cut, when its closing had begun: `done` is finished, not run again. */
+  ended?: string;
   approval?: InterruptedTurnApproval;
 }
 
@@ -241,6 +255,8 @@ export interface InterruptedTurn {
   cleanExit?: boolean;
   /** The run of the host that began it, when its record says. */
   boot?: string;
+  /** How it was ending, when its closing had begun before it was cut. */
+  ending?: string;
   /**
    * The work this turn was an attempt at, so the resumption inherits it rather than starting
    * a second one.
@@ -457,6 +473,11 @@ export class TurnLedger {
     return out.reverse();
   }
 
+  /** Records that a turn's closing has begun, and how it is ending. Before the closing's own steps. */
+  ending(id: string, how: string, now = new Date()): void {
+    this.append({ id, event: "ending", at: now.toISOString(), how });
+  }
+
   /**
    * Records that the process is exiting on purpose under this still-open turn.
    * Synchronous appends only — this runs in a signal handler.
@@ -522,6 +543,9 @@ export class TurnLedger {
       } else if (record.event === "clean") {
         const turn = open.get(record.id);
         if (turn !== undefined) turn.cleanExit = true;
+      } else if (record.event === "ending") {
+        const turn = open.get(record.id);
+        if (turn !== undefined) turn.ending = record.how;
       } else {
         open.delete(record.id);
       }
