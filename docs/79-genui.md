@@ -103,7 +103,7 @@ A2UI 的 `action` 载荷是 `{name, surfaceId, sourceComponentId, timestamp, con
 
 ## 7. 事件
 
-`OutboundEvent` 新增 `{ type: "surface"; agentId; agentName; surfaceId; messages; conversation? }`。
+`PageEvent`（`src/web/page-protocol.ts`，原名 `OutboundEvent`）新增 `{ type: "surface"; agentId; agentName; conversation; surfaceId; messages }`。
 带 `agentId`，所以通过 `mayReadScopedEvent`。页面上：同 `surfaceId` 的 item 已存在就
 `processMessages` 原地更新，不存在就 `pushItem({kind: "surface"})`。
 

@@ -2,6 +2,24 @@ import type { TaskBinding } from "./execution-binding.ts";
 /** Events sent to task observers and the live conversation. Optional identity reads older producers. */
 export type TurnEvent = TurnEventBody & { conversation?: string; turnId?: string; executionId?: string; turnAttempt?: number; workId?: string; taskId?: string; taskBinding?: TaskBinding; textStart?: number; textEnd?: number; at?: string };
 
+/**
+ * A turn's event as it leaves the turn: stamped with the conversation it ran in and the turn that emitted it
+ * (execution-observer.ts). Whoever shows events to a person takes this type, so an event that names neither does not compile (INV-2853).
+ */
+export type InTurnEvent = TurnEvent & { conversation: string; turnId: string };
+/**
+ * Something said in a conversation by no turn: the host's own notice about a goal, a message that waited for the
+ * conversation to go quiet and whose turn is not known, a delegated engine's call. It says so itself (`scope`), so a
+ * reader never has to conclude it from a turn id that is absent.
+ */
+export type ConversationEvent = Extract<TurnEventBody, { type: "told" | "delegate_call" }> & { conversation: string; scope: "conversation"; turnId?: never; at?: string };
+/** What the host hands to whoever shows events: a turn's event, or a conversation's with no turn. */
+export type HostTurnEvent = InTurnEvent | ConversationEvent;
+/** Where a turn's stamped events go. */
+export type TurnSink = (event: InTurnEvent) => void;
+/** Where the host's events go. */
+export type HostSink = (event: HostTurnEvent) => void;
+
 export type TurnEventBody =
   | { type: "text"; agentId: string; agentName: string; delta: string }
   /**

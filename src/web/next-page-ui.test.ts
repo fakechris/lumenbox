@@ -325,7 +325,7 @@ test("one word per row: whose move it is decides the word (docs/99 §4)", () => 
   assert.equal(word("waiting", "failed"), "stuck");
   assert.equal(word("waiting", "execution", "doing"), "running", "between two slices of its own it is still being worked on");
   assert.equal(word("waiting", "dependency"), "waiting");
-  const paused = { ...row("needs", "plan"), reading: { phase: "needs", pausedReason: "continuations" }, history: [{ options: ["continue"] }] };
+  const paused = { ...row("needs", "plan"), reading: { phase: "needs", pausedReason: "continuations" as const }, history: [{ options: ["continue"] }] };
   assert.equal(nextLogic.nextStateOf(paused).key, "paused", "a reached limit takes precedence over an unfinished plan");
   assert.equal(nextLogic.nextGroupOf("paused", true), "others", "a limit reached is not a question to answer");
   assert.equal(nextLogic.nextNeedOf(paused), undefined);
@@ -905,6 +905,12 @@ test("only my queued message has Send now; it immediately waits on the current s
     run(`chatEvent({ type: "${type}", agentId: "ada" })`);
     assert.equal(run("chat.pendingSendNow.size"), 1, "an agent-wide notice cannot settle this conversation's pending Send now");
   }
+  // A failure that says it is of no turn (INV-2853): nothing that was running here ended, whichever conversation it names.
+  for (const where of ['scope: "agent"', 'conversation: "main", scope: "conversation"']) {
+    run(`chatEvent({ type: "turn_failed", agentId: "ada", ${where}, error: "no turn could start", waiting: 1 })`);
+    assert.equal(run("chat.pendingSendNow.size"), 1, `a failure of no turn (${where}) settles no pending Send now`);
+    assert.equal(run("chat.live.text"), "unfinished", "and leaves the running turn's words where they are");
+  }
   Object.assign(f.context, { pendingThread: fakeEl("div") });
   run("unreadBubbles(pendingThread, unreadAgent)");
   const pending = (f.context.pendingThread as Fake).kids[0]?.kids[0]?.kids[0];
@@ -1041,6 +1047,26 @@ test("the box is the conversation unless Reply was pressed on the card; a refuse
   assert.equal(f.need.replying, "", "one reply per press of Reply");
   f.go("ada"); assert.equal(f.input.value, "The file is ready");
   assert.equal(f.replyTarget(), null, "the first card is not replied to until Reply is pressed again");
+});
+
+test("the panel offers to pick a paused goal up when the server says this person can, and decides nothing of its own (INV-2853)", () => {
+  const posts: { path: string; body: unknown }[] = [];
+  const resumeGoalBlock = pageFunction("resumeGoalBlock", {
+    el: fakeEl, t: (key: string) => key, postJson: (path: string, body: unknown) => { posts.push({ path, body: JSON.parse(JSON.stringify(body)) }); return new Promise(() => {}); },
+    closePanel: () => {}, showConversation: () => {}, refreshSoon: () => {},
+    // What the page's own copy of the rule read. Each of these would have answered the other way.
+    settings: { me: { identity: "feishu:ou_1", principalId: "p1" } }, canDriveAgents: () => false, goalPauseOf: () => undefined,
+  }) as (task: unknown) => Fake | null;
+  // The requester is the roster person the sign-in is linked to through another sign-in: the page's rule read it as somebody else's.
+  const mine = { id: "t1", requester: "dingtalk:u9", assigneeId: "ada", conversation: "main", pursuit: { completion: "answer" }, reading: { phase: "waiting", pausedReason: "error", resumable: true } };
+  const box = resumeGoalBlock(mine)!;
+  assert.deepEqual(box.kids.map(node => node.text), ["ui.next.panel.resumeTask", "ui.next.act.resumeTask"]);
+  box.kids[1]!.press!();
+  assert.deepEqual(posts, [{ path: "/api/tasks/resume-answer", body: { taskId: "t1" } }]);
+  // And one the page's rule would have offered — its requester, paused on an error — that the server does not: other work holds the conversation.
+  const held = { ...mine, requester: "feishu:ou_1", reading: { phase: "waiting", pausedReason: "error" } };
+  const offered = pageFunction("resumeGoalBlock", { el: fakeEl, t: (key: string) => key, settings: { me: { identity: "feishu:ou_1" } }, canDriveAgents: () => true, goalPauseOf: () => "error" }) as (task: unknown) => Fake | null;
+  assert.equal(offered(held), null);
 });
 
 /** One function out of the page's own script, run with the globals it reads. */

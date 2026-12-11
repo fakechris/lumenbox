@@ -15,7 +15,7 @@ import { acceptFromChat } from "./chat-accept.ts";
 import { owedToChat } from "../host/delivery-report.ts";
 import { askOf } from "../host/person-ask.ts";
 import { receiptOf } from "../host/person-word.ts";
-import { DeliveryRecovery, type ReplyMarkEvent } from "../host/delivery-recovery.ts";
+import { DeliveryRecovery } from "../host/delivery-recovery.ts";
 import { StartGate } from "../host/start-gate.ts"; import { inHandFor, recoverThenOpen, type Recovered } from "../host/start-recovery.ts";
 import { deliveryRecoveryRoute } from "./delivery-recovery-routes.ts";
 import { taskAudience } from "../host/task-audience.ts";
@@ -71,7 +71,7 @@ import { goalCommand, isGoalCommand } from "../host/goal-mode.ts";
 import { isStandingName, readStanding, STANDING_BYTE_CAP, STANDING_FILES, writeStanding } from "../host/standing.ts";
 import { isRecoveryCommand, recoverTask } from "../host/task-recovery.ts";
 import { isRetryCommand, retryLastAnswer } from "../host/retry-recovery.ts";
-import type { BusEvent } from "../agents/bus.ts";
+import { missingIds, type PageEvent } from "./page-protocol.ts"; import { goalResumable } from "./goal-resume.ts";
 import { BoxManager, defaultBoxConfig, dockerEnvironment, readBoxToken, uiToken, type DockerEnvironmentState } from "../box/docker.ts";
 import { managesLocalDocker, resolveBoxProvisioner, type BoxProvisioner } from "../box/provisioner.ts";
 import { boxHeldDown, releaseBoxDown } from "../box/held-down.ts";
@@ -209,7 +209,7 @@ import { OutboxSender } from "../channels/outbox-sender.ts";
 import { SentLedger } from "../channels/sent-ledger.ts";
 import { withSent } from "./sent-in-thread.ts";
 import { threadAnswer, threadSnapshot, withHandedFiles } from "./request-thread.ts"; import { consentsIn } from "./consent-in-thread.ts";
-import { bindForkBroadcast, type ForkUpdateEvent, forkAccess, forkChildrenOf, forksForConversation, handleForkCancelRoute } from "./fork-routes.ts";
+import { bindForkBroadcast, forkAccess, forkChildrenOf, forksForConversation, handleForkCancelRoute } from "./fork-routes.ts";
 import { unreadIn } from "../agents/not-read-yet.ts";
 import { lastReply } from "../agents/conversation-tail.ts";
 import {
@@ -282,7 +282,7 @@ import { readToolPermissions, toolPermissionRoute } from "./tool-permission-rout
 import { configVersionRoute } from "./config-version-routes.ts";
 import { switchesForTask } from "../agents/config-versions.ts";
 import { CredentialWaits } from "../host/credential-waits.ts";
-import { secretsNeededBy, taskCredentialEvent, templateCredentialEvent, templateSkillNeeds, type CredentialEvent } from "./credential-routes.ts";
+import { secretsNeededBy, taskCredentialEvent, templateCredentialEvent, templateSkillNeeds } from "./credential-routes.ts";
 import { GuestDesk } from "../host/guests.ts";
 import { answerGuest, guestMessageOf } from "../host/guest-turn.ts";
 import { guestAnswerReview } from "../host/answer-review.ts";
@@ -346,15 +346,15 @@ import { SessionEpochs } from "./session-epochs.ts";
 import { OpenDesktops } from "./open-desktops.ts";
 import { type DecisionWorld, decisionNames, decisionsFor, viewerOf } from "./decisions.ts";
 import { type ApprovalAnswerDeps, type ChatAnswerDeps, answerApproval, answerFolderRequest, answerFromChat } from "./approval-answer.ts";
-import { type ApprovalSettledEvent, broadcastSettlements } from "./approval-broadcast.ts";
-import type { SecretAnswerDeps, SecretRequest } from "./secret-requests.ts"; import { type SecretRequestedEvent, secretAsker, secretRequestRoute } from "./secret-routes.ts";
+import { broadcastSettlements } from "./approval-broadcast.ts";
+import type { SecretAnswerDeps, SecretRequest } from "./secret-requests.ts"; import { secretAsker, secretRequestRoute } from "./secret-routes.ts";
 import { appConnectorRoute, createOrgConnectorStores, hasChannelCredentials, isAppConnectorRoute, summarizeChatChannels } from "./app-connector-routes.ts";
 import { migrateOrgConnectorSecrets } from "../host/org-connectors.ts";
 import { buildServerTopologyDeps } from "./topology-routes.ts";
 import { securityCenterDeps, securityCenterRoute } from "./security-center-routes.ts";
 import { buildServerSkillsDeps, catalogPayload, SkillsPrefsStore, skillsHealthRoute } from "./skills-health-routes.ts";
-import { type Handover, type HandoverPendingEvent, handBack, handOverFor } from "./handover-requests.ts";
-import { type QuestionExpiredEvent, type WaitSettledEvent, agentRemoved, broadcastWaits, questionExpired } from "./wait-events.ts";
+import { type Handover, handBack, handOverFor } from "./handover-requests.ts";
+import { agentRemoved, broadcastWaits, questionExpired } from "./wait-events.ts";
 import { PersonWaits } from "../host/person-waits.ts";
 import { carryDraft, unsendDraft } from "../host/outbox-carry.ts";
 import { owedBlockersOf, replyViewsOf, tellOfUnsent } from "./unsent-replies.ts";
@@ -443,40 +443,6 @@ export interface WebOptions {
   onLog?: (line: string) => void;
 }
 
-/** Anything pushed to the browser. Turn and bus events plus a few of our own. */
-type OutboundEvent =
-  | TurnEvent
-  | BusEvent
-  | { type: "prompt"; agentId: string; messageId?: string; text: string; userId?: string; conversation?: string; at?: string }
-  | { type: "error"; message: string; agentId?: string; boxId?: string; taskId?: string }
-  /** An agent asked the person something; the page shows a card with the answers as buttons. */
-  | { type: "question"; agentId: string; agentName: string; question: string; options?: string[]; fallback?: string; conversation?: string }
-  | QuestionExpiredEvent | WaitSettledEvent | ReplyMarkEvent
-  /** An agent drew or updated a card (docs/79); `messages` are the A2UI messages the page's processor takes. */
-  | { type: "surface"; agentId: string; agentName: string; surfaceId: string; title?: string; messages: A2uiMessage[]; conversation?: string }
-  | { type: "task_execution"; taskId: string; revision: string }
-  | ForkUpdateEvent
-  | { type: "task_changed"; taskId: string; revision: string }
-  | { type: "task_aging"; taskId: string; title: string; kind: "nudge" | "archived" | "closed"; text: string }
-  /** A reaction set or cleared on one message of one thread (INV-111), so every open page shows it. */
-  | { type: "reaction"; agentId: string; conversation: string; index: number; emoji: string | null; by: string }
-  /** One line of docker output while the box is brought up from the page. */
-  | { type: "box_setup"; line: string; done?: boolean; ok?: boolean }
-  | { type: "box_status"; boxId: string }
-  /** An approval was just created; the desktop shell turns this into a notification. */
-  | { type: "approval_pending"; id: string; agentId: string; agentName: string; description: string }
-  /** An approval was answered, here or in a chat; the card in the thread settles. */
-  | ApprovalSettledEvent
-  /** An agent asked the person for a secret by name; the page shows a card. */
-  | SecretRequestedEvent
-  | CredentialEvent // a start that waits on a credential, and its release (INV-1666)
-  /** An agent handed its desktop to the person; the page shows the instruction and a hand-back. */
-  | HandoverPendingEvent
-  /** An imported bot's setup turn ended; `summary` says what landed (docs/29 §5.4). */
-  | { type: "template_import"; agentId: string; agentName: string; summary: string; complete: boolean } | { type: "activation_progress" } // INV-2220: re-read the boxes' progress
-  /** A bot staged a version of its template; the chat shows a card with what it carries. */
-  | { type: "template_staged"; agentId: string; agentName: string; id: string; version: number; name: string; description: string; counts: string };
-
 export async function startWebServer(options: WebOptions): Promise<() => void> {
   const log = options.onLog ?? (() => {});
   try { applyPendingMerge(mergePaths(), log); } catch (error) { log(`upgrade: the confirmed merge of this installation's people did not run (${error instanceof Error ? error.message : String(error)}); it stays pending and is tried again at the next start (INV-1698)`); } // a confirmed "these are all me", before any store is opened
@@ -555,7 +521,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
   /** Asked once: the answer cannot change while this process runs. */
   const build = buildInfo();
   const backend = boxBackendFromEnvironment(), kubernetes = backend.backend === "kubernetes";
-  const events = new SseReplay<OutboundEvent>();
+  const events = new SseReplay<PageEvent>();
 
   /**
    * Recent activity, so the feed is not blank on arrival.
@@ -590,14 +556,17 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
     "error", "told", // one thing a member told the person mid-turn (INV-1853)
   ]);
 
-  const remember = (event: OutboundEvent) => {
+  const remember = (event: PageEvent) => {
     if (!FEED_EVENTS.has(event.type)) return;
     activity.add(event as unknown as Record<string, unknown> & { type: string });
   };
 
-  let tellClients: (event: OutboundEvent) => void = () => {}; // /api/v1: a conversation's live stream and its change records (client-api/chat-access.ts)
+  let tellClients: (event: PageEvent) => void = () => {}; // /api/v1: a conversation's live stream and its change records (client-api/chat-access.ts)
   const conversationLive = new ConversationLive();
-  const broadcast = (event: OutboundEvent) => {
+  const unnamed = new Set<string>(); // event types already reported as leaving an id out: once each
+  const broadcast = (event: PageEvent) => {
+    const missing = unnamed.has(event.type) ? [] : missingIds(event);
+    if (missing.length > 0) { unnamed.add(event.type); log(`events: a ${event.type} event went out naming no ${missing.join(", ")} (page-protocol.ts)`); }
     conversationLive.event(event);
     remember(event);
     events.publish(event);
@@ -813,15 +782,6 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
       // A question is a card in the chat with the answers as buttons (docs/41 §4), not an
       // error line: the person was typing "3" and "chat优先" against a numbered list in prose,
       // and the options the tool carried never reached the page (2026-09-08).
-      broadcast({
-        type: "question",
-        agentId: input.agentId,
-        agentName: input.agentName,
-        question: input.question,
-        ...(input.options !== undefined ? { options: input.options } : {}),
-        ...(input.fallback !== undefined ? { fallback: input.fallback } : {}), ...(input.recommended !== undefined ? { recommended: input.recommended } : {}),
-        ...(input.conversation !== undefined ? { conversation: input.conversation } : {}),
-      });
       // Watched first, so the card can say what the watch will do and when (INV-533);
       // then put to the person, under the identity it was put to — only their reply
       // answers it. A question from the page names nobody, and any voice in that
@@ -838,6 +798,12 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
         ...(input.expiresInMinutes !== undefined ? { ttlMs: input.expiresInMinutes * 60_000 } : {}),
         ...(forPerson !== undefined ? { forPerson } : {}),
       }).question;
+      // The card names the wait it is the card of, and the conversation it was asked in (INV-2853).
+      broadcast({
+        type: "question", agentId: input.agentId, agentName: input.agentName, conversation: watched.conversation, questionId: watched.id, question: input.question,
+        ...(input.options !== undefined ? { options: input.options } : {}),
+        ...(input.fallback !== undefined ? { fallback: input.fallback } : {}), ...(input.recommended !== undefined ? { recommended: input.recommended } : {}),
+      });
       const where = chats?.askQuestion({ ...input, questionId: watched.id, expiresAt: watched.expiresAt });
       if (where !== undefined) questions.setAsker(watched.id, where);
       // The page is always a place an answer can come from, so a question is never undeliverable while somebody could be looking at it.
@@ -887,15 +853,12 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
       // An edit_file call goes to the page with its diff attached, computed here once, so
       // the live row and the replayed row read the same way (INV-112). The host's event
       // stays what it is; the diff is the page's view of it.
-      const diff = event.type === "tool_start" ? editDiffOf(event.tool, event.input) : undefined;
       // And the plain-language line, in both languages, so the feed can say "running a
       // command (python)" in the reader's language rather than `bash` (INV-783).
-      const phrase = event.type === "tool_start" ? activityPhrases(event.tool, event.input) : undefined;
-      broadcast(
-        phrase === undefined
-          ? event
-          : ({ ...event, phrase, ...(diff === undefined ? {} : { diff }) } as unknown as OutboundEvent)
-      );
+      if (event.type === "tool_start") {
+        const diff = editDiffOf(event.tool, event.input);
+        broadcast({ ...event, phrase: activityPhrases(event.tool, event.input), ...(diff === undefined ? {} : { diff }) });
+      } else broadcast(event);
       for (const listener of channelTurnListeners) listener(event); orchestrator.agentFacts.noteTurnEvent(event); // the first prose of a turn is the agent speaking (INV-1625)
     },
     onBusEvent: event => { broadcast(event); orchestrator.agentFacts.noteTurnEvent(event); if (event.type === "boundary_probe") void probeKeeper?.report(event.agentId, { kind: event.kind as ProbeKind, detail: event.detail }).catch(error => log(`boundary probe: ${error instanceof Error ? error.message : String(error)}`)); }, // INV-1553
@@ -3317,7 +3280,8 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
       const adminMintRefused = (record: TokenRecord): boolean => { const refusal = unrecordedMint(() => recordMint(record)); if (refusal) send(res, refusal.status, refusal.body); return refusal !== undefined; };
 
       const personOf = () => (caller.userId === undefined ? undefined : principals.resolve(caller.userId).id); // the roster's id of who asks (INV-2492)
-      const refused = (agentId?: string): boolean => {
+      /** Why this caller may not drive agents, or not this agent; undefined when they may. */
+      const driveRefusal = (agentId?: string): string | undefined => {
         // Whoever the session says this is, their authority is the roster's answer —
         // unless a gateway asserted it, in which case the gateway's word is the roster.
         // Identity that arrived through a web session has no header, so authority has
@@ -3330,21 +3294,20 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
             : caller;
         const agent = agentId === undefined ? undefined : registry.tryGet(agentId);
         const reason = refusalToDrive(known);
-        if (reason !== undefined) {
-          send(res, 403, { error: reason });
-          return true;
-        }
+        if (reason !== undefined) return reason;
         // And whether this person is in that box at all (INV-538). Authority lives on the
         // box, so this is the same question for every agent in it — and the operator's own
         // credential, which names nobody, is not held to a membership it cannot have.
         if (agent !== undefined && known.userId !== undefined) {
           const box = registry.boxOf(agent.id);
-          if (!mayEnterBox(box, principals.resolve(known.userId).id)) {
-            send(res, 403, { error: refusalToEnter(box.name, principals.resolve(known.userId).name) });
-            return true;
-          }
+          if (!mayEnterBox(box, principals.resolve(known.userId).id)) return refusalToEnter(box.name, principals.resolve(known.userId).name);
         }
-        return false;
+        return undefined;
+      };
+      const refused = (agentId?: string): boolean => {
+        const error = driveRefusal(agentId);
+        if (error !== undefined) send(res, 403, { error });
+        return error !== undefined;
       };
 
       /**
@@ -3903,7 +3866,11 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
         if (await taskExportRoute(route, url, req, res, { exports: taskExports, access: () => { principals.reload(); unavailableBoxes = undefined; agentBoxes.clear(); const allowed = admit({ authorization: req.headers.authorization, cookie: req.headers.cookie, query: url.searchParams.get("token"), direct: isDirectLocal(req) }).allow; return { task: id => { const task = orchestrator.tasks?.get(id); return allowed && !!task && mayReadTask(task); }, agent: id => allowed && mayReadAgent(id), box: id => allowed && mayReadBox(id) }; }, send })) return;
         if (taskCostRoute(route, url, res, { executions: taskExecutions, refused: () => refusedRole("admin"), access: { task: id => { const task = orchestrator.tasks?.get(id); return task !== undefined && mayReadTask(task); }, agent: mayReadAgent, box: mayReadBox }, records: () => orchestrator.usage.since(0, Number.MAX_SAFE_INTEGER), rates: configuredRates, compacted: () => orchestrator.usage.compacted(), send })) return;
         let readingBuilt = false; const childReferences = new Map<string, string[]>(), readingCache = new Map<string, ReturnType<typeof workReading>>();
-        const readingFor = (task: Task) => { if (!readingBuilt) { readingBuilt = true; for (const row of orchestrator.tasks?.list() ?? []) if (row.origin?.parentId && mayReadTask(row)) { const ids = childReferences.get(row.origin.parentId) ?? []; ids.push(row.id); childReferences.set(row.origin.parentId, ids); } } let reading = readingCache.get(task.id); if (!reading) { const reference = (id: string, relation: "parent" | "dependency" | "collaboration") => workReference(id, relation, id => orchestrator.tasks?.get(id), mayReadTask); reading = workReading(task, { stage: sideDoorStage(task), checks: orchestrator.resultChecks.snapshot(task), verdicts: orchestrator.verifications.recordsFor(task.id, evidenceDigest(task)), references: [...(task.origin?.parentId ? [reference(task.origin.parentId, "parent")] : []), ...(task.blockedBy ?? []).map(id => reference(id, "dependency")), ...(childReferences.get(task.id) ?? []).map(id => reference(id, "collaboration"))] }); readingCache.set(task.id, reading); } return reading; };
+        const readingFor = (task: Task) => { if (!readingBuilt) { readingBuilt = true; for (const row of orchestrator.tasks?.list() ?? []) if (row.origin?.parentId && mayReadTask(row)) { const ids = childReferences.get(row.origin.parentId) ?? []; ids.push(row.id); childReferences.set(row.origin.parentId, ids); } } let reading = readingCache.get(task.id);
+          if (!reading) {
+            // Whether this reader can pick its paused goal up: the rule the press is held to, not one of the page's (goal-resume.ts).
+            const resumable = goalResumable(task, { loop: orchestrator.goalLoop, mayDrive: id => driveRefusal(id) === undefined, by: caller.userId, person: personOf() });
+            const reference = (id: string, relation: "parent" | "dependency" | "collaboration") => workReference(id, relation, id => orchestrator.tasks?.get(id), mayReadTask); reading = workReading(task, { resumable, stage: sideDoorStage(task), checks: orchestrator.resultChecks.snapshot(task), verdicts: orchestrator.verifications.recordsFor(task.id, evidenceDigest(task)), references: [...(task.origin?.parentId ? [reference(task.origin.parentId, "parent")] : []), ...(task.blockedBy ?? []).map(id => reference(id, "dependency")), ...(childReferences.get(task.id) ?? []).map(id => reference(id, "collaboration"))] }); readingCache.set(task.id, reading); } return reading; };
         if (taskExecutionRoute(route, url, res, { executions: taskExecutions, access: { task: id => { const task = orchestrator.tasks?.get(id); return task !== undefined && mayReadTask(task); }, agent: mayReadAgent, box: mayReadBox }, record: id => ({ ...taskRecord(orchestrator.tasks!.get(id)!, { nameOf: id => registry.tryGet(id)?.profile.name ?? id, stageWorld: sideDoorStage, progressAccess: { agent: mayReadAgent, box: mayReadBox } }), reading: readingFor(orchestrator.tasks!.get(id)!) }), send })) return;
         const resultOf = (task: Task) => resultView(task, caller.userId ?? "web", { board: orchestrator.tasks!, isAgent: id => registry.has(id), checks: orchestrator.resultChecks, mayReadAgent });
         const audienceAgents = new Set(registry.list().map(agent=>agent.id)), audiencePeople = new Set(principals.list().flatMap(person=>[person.id,...person.identities])); const taskView = (task: Task) => { const forks = orchestrator.pendingWork?.forks?.ofTask(task.id) ?? []; return { ...task, report: lastReport(task, 8000), ask: askOf(task), receipt: receiptOf(task, id => registry.has(id)), reading: readingFor(task), work:workRootSummary(task), workRoot:undefined, progress: summarizeTaskProgress(task, 128, { agent: mayReadAgent, box: mayReadBox }), needsApprovals: taskExecutions.approvals(task.id, { task: () => mayReadTask(task), agent: mayReadAgent, box: mayReadBox }, orchestrator.policy.pending()), stage: taskStage(task, sideDoorStage(task)), ...resultOf(task), configVersions: switchesForTask(registry, task.id), ...(forks.length ? { forks } : {}), ...dependencyView(task, orchestrator.tasks!) }; };

@@ -34,7 +34,7 @@ import type { DurableState } from "./durable.ts";
 import { createHash } from "node:crypto";
 import type { AgentRegistry } from "../agents/registry.ts";
 import type { PolicyGate } from "./policy.ts";
-import type { TurnEvent } from "./turn.ts";
+import type { HostSink } from "./turn-events.ts";
 import { hostTokens } from "../config.ts";
 import { outboundRedactor } from "./redact-outbound.ts";
 import type { Vault } from "./vault.ts";
@@ -68,9 +68,12 @@ export function goalWakeGate(policy: PolicyGate, agentId: string, name: string, 
   return paused ? { allowed: false, reason: "agent 已暂停，需要先恢复 agent" } : { allowed: true };
 }
 
+/** Why a paused goal is not picked up again when a person asks. */
+export type ResumeProblem = "not-for-you" | "not-resumable" | "stopped" | "not-authorized" | "continuations" | "deadline" | "budget" | "other-work";
+
 export async function notifyGoal(task: Task, text: string, registry: AgentRegistry, options: {
   vault?: Vault;
-  onTurnEvent?: (event: TurnEvent) => void;
+  onTurnEvent?: HostSink;
   chatKeyFor?: (conversation: string) => string | undefined;
   deliverToChat?: (chat: string, text: string, agentId: string, exempt: boolean) => Promise<unknown>;
 }): Promise<void> {
@@ -83,7 +86,7 @@ export async function notifyGoal(task: Task, text: string, registry: AgentRegist
   const push = chatKey === undefined ? undefined : options.deliverToChat?.(chatKey, text, agent.id, true);
   const at = new Date().toISOString();
   registry.appendTranscript(agent.id, { role: "assistant", text, at, host: true }, conversation);
-  options.onTurnEvent?.({ type: "told", agentId: agent.id, agentName: agent.profile.name, conversation, text, at });
+  options.onTurnEvent?.({ type: "told", agentId: agent.id, agentName: agent.profile.name, conversation, scope: "conversation", text, at });
   await push;
 }
 
@@ -265,18 +268,28 @@ export class GoalLoop {
     return tasks.length;
   }
 
-  /** A person's request to resume paused conversation work, without starting a new work or clearing Stop. */
-  resumeAnswerGoal(id: string, requester: string): "not-for-you" | "not-resumable" | "stopped" | "not-authorized" | "continuations" | "deadline" | "budget" | "other-work" | undefined {
+  /**
+   * Why this person cannot pick this paused conversation work up again now; undefined when they can. Asking changes
+   * nothing, so the page is told "this can be resumed" by the rule the press itself is held to (INV-2853). The one
+   * thing left to the press is the mandate: looking at it again records what it found.
+   */
+  resumeProblem(id: string, requester: string): Exclude<ResumeProblem, "not-authorized"> | undefined {
     const task = this.deps.tasks.get(id), pursuit = task?.pursuit;
     if (task?.requester !== requester) return "not-for-you";
     const key = this.keyOf(task);
     if (!key || pursuit?.completion !== "answer") return "not-resumable";
     if (task.workRoot?.cancellation || task.mandate?.withdrawn || pursuit.pausedReason === "person" || this.deps.isStopped?.(key.agentId)) return "stopped";
     if (pursuit.status !== "paused" || pursuit.pausedReason === "needs_person") return "not-resumable";
-    const limit = this.limitReached(pursuit);
-    if (limit !== undefined) return limit;
-    if (this.deps.revalidate?.(task) === false) return "not-authorized";
-    if (!this.canResumeIn(key, pursuit)) return "other-work";
+    return this.limitReached(pursuit) ?? (this.canResumeIn(key, pursuit) ? undefined : "other-work");
+  }
+
+  /** A person's request to resume paused conversation work, without starting a new work or clearing Stop. */
+  resumeAnswerGoal(id: string, requester: string): ResumeProblem | undefined {
+    // The mandate is looked at once everything that would refuse the press anyway has not, and before other work is: the order the refusals were always given in.
+    const problem = this.resumeProblem(id, requester), task = this.deps.tasks.get(id);
+    if (problem !== undefined && problem !== "other-work") return problem;
+    if (task !== undefined && this.deps.revalidate?.(task) === false) return "not-authorized";
+    if (problem !== undefined) return problem;
     this.deps.tasks.setPursuit(id, p => ({ ...p, status: "active", pausedReason: undefined, spent: { ...p.spent, errorStreak: 0 } }), "resumed by the original requester", requester);
     return undefined;
   }
