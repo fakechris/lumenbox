@@ -52,3 +52,18 @@ test("a rotation is named with the current token, confirmed with the new one; th
     assert.throws(() => readFileSync(state), /ENOENT/);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+
+test("a rotation asked for with the token an unconfirmed rotation named confirms that one first, then names the next (INV-2852)", () => {
+  let now = 1_000_000;
+  const tokens = new BoxdTokens(OLD, undefined, () => now);
+  assert.equal(tokens.answer("POST /token/rotate", OLD, { token: NEXT }).status, 200);
+  // The host switched to NEXT and its confirmation never arrived: OLD is still current here, and the host no longer has it.
+  assert.deepEqual(tokens.answer("POST /token/rotate", NEXT, { token: THIRD }), { status: 200, body: { pending: true } });
+  assert.equal(tokens.isCurrent(NEXT), true, "the holder of the named token has shown it has it: that rotation is confirmed");
+  assert.equal(tokens.isPending(THIRD), true);
+  assert.equal(tokens.accepts(OLD), true, "the replaced token has its overlap");
+  now += TOKEN_OVERLAP_MS + 1;
+  assert.equal(tokens.accepts(OLD), false, "and then never opens the box again");
+  // A token that is neither is still refused.
+  assert.equal(tokens.answer("POST /token/rotate", "stranger-token-0123456", { token: "x".repeat(30) }).status, 409);
+});

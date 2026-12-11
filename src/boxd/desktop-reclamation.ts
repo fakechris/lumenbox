@@ -9,6 +9,9 @@ export interface ResourceState {
   pinned: boolean;
   retained?: string;
   retryReason?: string;
+  /** Set when it is `failed` because its start failed, with why: such a desktop is started again at a later call (displays.ts `ensure`). */
+  startFailed?: string;
+  startFailedAt?: number;
   snapshot?: DesktopProcessSnapshot;
   launchId?: string;
   stopping?: Promise<void>;

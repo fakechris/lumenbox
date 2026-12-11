@@ -64,6 +64,8 @@ function harness(over: Partial<GoalLoopDeps> = {}, workAttention?: WorkAttention
     setQueued: (value: number) => { queued = value; },
     setBlocked: (...reasons: string[]) => { busy.length = 0; busy.push(...reasons); },
     pursuit: () => tasks.get(task.id)!.pursuit!,
+    /** The host stops and starts: the old loop's timers die with its process, and a new loop over the same board looks at every goal again. */
+    restart: () => { timers.splice(0); const next = new GoalLoop(deps); tasks.onChange(changed => { next.onTaskChanged(changed); }); next.rearm(); return next; },
     cleanup: () => rmSync(dir, { recursive: true, force: true }),
   };
 }
@@ -669,5 +671,36 @@ test("a continuation turn that leaves before it can report is closed as a failed
     await runGoalTurn(h.loop, undefined, "nova", CONV, wakeOf(first), async () => { ran = true; });
     assert.equal(ran, false);
     assert.equal(h.pursuit().spent.errorStreak, MAX_CONTINUATION_RETRIES + 1);
+  } finally { h.cleanup(); }
+});
+
+test("a held goal across a restart: the wait is counted again from the start, so the person is told once more, after the full wait and not at the start (INV-2852)", async () => {
+  const h = harness();
+  try {
+    const look = () => { h.tick(HELD_RECHECK_MAX_MS); h.fire(); };
+    h.setBlocked("有一个提问在等你回答");
+    h.loop.onTurnFinished("nova");
+    for (let waited = 0; waited <= HELD_NOTICE_MS; waited += HELD_RECHECK_MAX_MS) look();
+    await Promise.resolve();
+    assert.equal(h.told.length, 1, "told once, in the run that held it");
+
+    // The hold — since when, and that the person was told — is kept in memory only. By decision it is not written down:
+    // the goal itself is on the board and is held again at once; what a restart costs is one more notice, a full wait later.
+    h.restart();
+    assert.equal(h.pursuit().status, "active", "the goal is still active, and held again");
+    assert.deepEqual(h.looks(), [HELD_RECHECK_MS], "a look is arranged again without anything else reconsidering it");
+    assert.equal(h.wakes.length, 0, "it is not continued while what holds it is still there");
+    await Promise.resolve();
+    assert.equal(h.told.length, 1, "nothing is said at the start");
+    for (let waited = 0; waited < HELD_NOTICE_MS - HELD_RECHECK_MAX_MS; waited += HELD_RECHECK_MAX_MS) look();
+    await Promise.resolve();
+    assert.equal(h.told.length, 1, "nor before the wait has run its length again");
+    look(); look(); await Promise.resolve();
+    assert.equal(h.told.length, 2, "then once more");
+    assert.match(h.told[1]!, /的下一步已等待 3\d 分钟：有一个提问在等你回答。/, "with the wait as this run has counted it");
+    for (let waited = 0; waited < HELD_NOTICE_MS * 2; waited += HELD_RECHECK_MAX_MS) look();
+    assert.equal(h.told.length, 2, "and not again in this run");
+    h.setBlocked(); look(); h.fire();
+    assert.equal(h.wakes.length, 1, "and the goal continues when the wait ends");
   } finally { h.cleanup(); }
 });

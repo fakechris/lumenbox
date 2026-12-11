@@ -201,7 +201,7 @@ function host(root: string, point: string | undefined) {
   });
   const tasks = new TaskStore(p.tasks), deliveries = new Deliveries(p.deliveries);
   const orch = new Orchestrator({ registry, useBox: true, boxClient: fileBox(root, at), inbox: null, turns, steps, tasks, client });
-  return { orch, registry, steps, turns, tasks, deliveries };
+  return { orch, registry, steps, turns, tasks, deliveries, modelCalls: () => calls };
 }
 
 // ── the child: the dying host ───────────────────────────────────────────────────────────────
@@ -294,9 +294,9 @@ async function restartAndCheck(point: string, root: string, died: Death): Promis
     assert.equal(sent.length, 0, `${point}: no reply is sent for a turn that is still being finished`);
     await fresh.orch.settle(10_000);
     await replies.sweep();
-    // Cut after its answer was written and before its end was, the turn is continued for one more round and says it again; the one
-    // reply carries both (INV-2949 is to end such a turn without another round).
-    assert.deepEqual(sent, [point === "turn:end" ? "done\n\ndone" : "done"], `${point}: the chat is answered once, with the turn's answer`);
+    assert.deepEqual(sent, ["done"], `${point}: the chat is answered once, with the turn's answer`);
+    // Cut while it was closing, the turn had answered: its closing is finished and the model is not asked again (INV-2949).
+    if (point === "turn:end") assert.equal(fresh.modelCalls(), 0, `${point}: nothing more is asked of the model`);
     assert.equal(fresh.deliveries.pending().length, 0, `${point}: nothing is still owed`);
     assert.notEqual(fresh.tasks.list()[0]!.status, "open", `${point}: the card was not put back as interrupted`);
 

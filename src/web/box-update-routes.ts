@@ -25,6 +25,8 @@ export interface BoxUpdateDeps {
   broadcast: (line: string, done?: { ok: boolean }) => void;
   log: (line: string) => void;
   manager?: () => BoxManager;
+  /** The update itself; `applyUpdate` over Docker unless a test gives another. */
+  apply?: (manager: BoxManager, options: { whenIdle: boolean; backup: boolean; interrupt?: boolean }) => ReturnType<typeof applyUpdate>;
 }
 
 export class BoxUpdateService {
@@ -78,6 +80,11 @@ export class BoxUpdateService {
     return busy;
   }
 
+  /** While `running` still holds the keeper off; a box that cannot be reached now is the keeper's to find, not this update's failure. */
+  private async reconnectQuietly(): Promise<void> {
+    try { await this.deps.reconnect(); } catch (error) { this.deps.log(`box update: could not reconnect (${error instanceof Error ? error.message : String(error)})`); }
+  }
+
   /** Starts an update in the background; false when one is already running. */
   start(options: { whenIdle: boolean; backup: boolean; interrupt?: boolean }): boolean {
     if (this.running) return false;
@@ -86,18 +93,23 @@ export class BoxUpdateService {
     const manager = this.manager();
     void (async () => {
       try {
-        const result = await applyUpdate(dockerUpdateDeps(manager, {
-          busy: () => this.busy(manager),
-          verify: async () => verifyBox(await manager.connect()),
+        const result = await (this.deps.apply ?? ((box, how) => applyUpdate(dockerUpdateDeps(box, {
+          busy: () => this.busy(box),
+          verify: async () => verifyBox(await box.connect()),
           onOutput: line => this.say(line),
-        }), { whenIdle: options.whenIdle, backup: options.backup, ...(options.interrupt === true ? { interrupt: true } : {}) });
+        }), how)))(manager, { whenIdle: options.whenIdle, backup: options.backup, ...(options.interrupt === true ? { interrupt: true } : {}) });
         this.last = { outcome: result.outcome, detail: result.busy?.length ? `${result.detail} ${result.busy.join("; ")}` : result.detail, at: new Date().toISOString() };
         this.say(this.last.detail);
-        if (result.outcome === "updated" || result.outcome === "rolled_back") await this.deps.reconnect();
+        // Whenever the container may be another one — a failed update can have replaced it too, and gone back without mending
+        // it — the server is pointed at what is there now. Left on the old address, the keeper's next look found nothing
+        // answering, stopped every agent's turn and announced a box down that was up (INV-2852). Only an update that touched
+        // nothing skips this.
+        if (result.outcome !== "current" && result.outcome !== "waiting") await this.reconnectQuietly();
         this.deps.log(`box update: ${result.outcome} — ${result.detail}`);
       } catch (error) {
         this.last = { outcome: "failed", detail: error instanceof Error ? error.message : String(error), at: new Date().toISOString() };
         this.say(`failed — ${this.last.detail}`);
+        await this.reconnectQuietly(); // it stopped somewhere past the start: the same reason
       } finally {
         this.running = false;
         await this.check();

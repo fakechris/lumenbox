@@ -157,6 +157,9 @@ export class DisplayGuardError extends Error {}
 /** How long a takeover lasts unless renewed or handed back. */
 export const USER_CONTROL_TTL_MS = 20 * 60_000;
 
+/** How long after a failed start the next call for that desktop waits before it is started again. */
+export const START_RETRY_MS = 30_000;
+
 export class DisplayManager {
   private readonly resourceStates = new Map<number, ResourceState>();
   private starts = 0;
@@ -1073,7 +1076,14 @@ export class DisplayManager {
       resource.generation++;
       if (resource.stopping) await resource.stopping;
     }
-    if (resource?.state === "failed") throw new Error(`Desktop ${index} process state is unknown; inspection required`);
+    if (resource?.state === "failed") {
+      // A stop that went half way leaves processes nobody can account for, and stays shut until they are inspected. A start
+      // that failed left nothing running that a second start would not find: it is tried again, after a pause, instead of
+      // the desktop being refused for as long as boxd lives (INV-2852).
+      if (resource.startFailed === undefined) throw new Error(`Desktop ${index} process state is unknown; inspection required`);
+      const wait = (resource.startFailedAt ?? 0) + START_RETRY_MS - this.resourcesRuntime.now();
+      if (wait > 0) throw new Error(`Desktop ${index} did not start (${resource.startFailed}); it is tried again in ${Math.ceil(wait / 1000)} s`);
+    }
     const existing = this.desktops.get(index);
     if (existing) {
       // Claiming an unclaimed desktop is allowed — that is how the first caller takes
@@ -1133,7 +1143,11 @@ export class DisplayManager {
         state.touched = this.resourcesRuntime.now();
         this.starts++;
         return desktop;
-      } catch (error) { state.state = "failed"; state.retained = "startup failed; cleanup requires inspection"; throw error; }
+      } catch (error) {
+        state.state = "failed"; state.retained = "startup failed; cleanup requires inspection";
+        state.startFailed = (error instanceof Error ? error.message : String(error)).slice(0, 200); state.startFailedAt = this.resourcesRuntime.now();
+        throw error;
+      }
     })().finally(() => this.starting.delete(index));
     this.starting.set(index, start);
     return start;
