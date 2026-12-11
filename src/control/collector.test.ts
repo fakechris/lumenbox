@@ -439,3 +439,21 @@ test("a box that really is dead is still written off after relocating fails", as
     cleanup();
   }
 });
+
+test("a box stopped on purpose while a sweep was waiting on it stays stopped, and nobody is told it is unreachable (INV-2852)", async () => {
+  const { store, add, cleanup } = fixture();
+  try {
+    add("dead");
+    const fleet = fakeFleet({});
+    const collector = new Collector({
+      store, failuresBeforeUnreachable: 1, log: () => {},
+      // The admin's Stop lands while the sweep is asking the box for its health: the row the sweep read said `ready`.
+      fetchImpl: (async (...args: Parameters<typeof fetch>) => { store.setBoxState("box-dead", "stopped"); return fleet.fetchImpl(...args); }) as typeof fetch,
+    });
+    await collector.sweep();
+    assert.equal(store.getBox("box-dead")?.state, "stopped");
+    assert.equal(store.recentAudit().some(row => row.action === "mark.unreachable"), false);
+  } finally {
+    cleanup();
+  }
+});

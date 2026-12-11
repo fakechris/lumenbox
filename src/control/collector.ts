@@ -223,8 +223,8 @@ export class Collector {
     if (box.state !== "ready") {
       // A box that answers is ready, including one previously written off. Recovery has to be
       // automatic, or a transient network fault becomes a box nobody ever un-marks.
-      this.options.store.setBoxState(box.id, "ready");
-      this.log(`${box.externalId} is answering again`);
+      // From what this sweep read: a box stopped or removed while it was being asked stays as it was put.
+      if (this.options.store.setBoxState(box.id, "ready", box.state)) this.log(`${box.externalId} is answering again`);
     }
 
     // What it drives beside it, before its usage: the fleet's copy of the attached boxes.
@@ -340,8 +340,9 @@ export class Collector {
       return;
     }
     if (box.state !== "unreachable") {
-      // A restart or a slow moment should not page anyone. Repeated silence should.
-      this.options.store.setBoxState(box.id, "unreachable");
+      // A restart or a slow moment should not page anyone. Repeated silence should. Not a box whose state somebody changed
+      // while this sweep waited on it — stopped on purpose is not unreachable, and nobody is paged for it (INV-2852).
+      if (!this.options.store.setBoxState(box.id, "unreachable", box.state)) return;
       this.options.store.recordHealth({
         boxId: box.id,
         at: new Date().toISOString(),
