@@ -55,7 +55,7 @@ import {
 import type { TurnEvent } from "./host/turn.ts";
 import { decideUpgrade } from "./host/upgrade.ts"; import { HOST_BOX_PROMISE, hostBoxChange, recordHostBoxBundle } from "./host/host-box.ts"; import { boxdBundle, headlessBoxdEnv, missingBoxd } from "./box/headless-boxd.ts";
 import { DEFAULT_DISPLAY_INDEX } from "./protocol/index.ts";
-import { startWebServer } from "./web/server.ts"; import { untilStopped } from "./web/clean-exit.ts"; import { holdHomeUntilExit } from "./host/home-lock.ts"; import { shellTokenFrom } from "./web/this-computer-routes.ts";
+import { startWebServer } from "./web/server.ts"; import { untilStopped } from "./web/clean-exit.ts"; import { holdHomeToExit } from "./host/home-lock.ts"; import { shellTokenFrom } from "./web/this-computer-routes.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
 /** The built box daemon this computer's native environment runs: one path from src/, dist/ and the installed app (INV-2390). */
@@ -936,7 +936,7 @@ async function cmdChat(argv: string[]): Promise<number> {
   const renderer = makeRenderer();
   let orchestrator: Orchestrator;
   try {
-    holdHomeUntilExit(agentboxHome());
+    holdHomeToExit(agentboxHome());
     orchestrator = new Orchestrator({
       provider,
       useBox: !noBox, starterTeam: startsWithStarterTeam(boxBackendFromEnvironment()),

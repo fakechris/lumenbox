@@ -1,0 +1,94 @@
+/**
+ * Every way the host process ends, or nearly ends (INV-2852): a stop signal, a terminal closed, a server stopped by what
+ * embeds it — each leaves the clean-stop record; a rejection nobody awaited is logged and survived; an error nobody caught
+ * still ends the process, and is not written down as a stop on purpose.
+ */
+
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { EventEmitter } from "node:events";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { STOP_SIGNALS, watchExits } from "./clean-exit.ts";
+import { HOME_LOCK_FILE, holdHome } from "../host/home-lock.ts";
+import { TurnLedger, turnLedgerPath } from "../host/resume.ts";
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
+const lockOf = (home: string) => JSON.parse(readFileSync(join(home, HOME_LOCK_FILE), "utf8")) as { pid: number; boot?: string; stopped?: { how: string } };
+
+function host(what: string, home: string) {
+  const child = spawn(process.execPath, ["--experimental-transform-types", "--no-warnings", fileURLToPath(new URL("./testing/exit-host.ts", import.meta.url)), what, home], { stdio: ["ignore", "pipe", "pipe"] });
+  let out = "", err = "";
+  child.stdout.on("data", chunk => { out += String(chunk); });
+  child.stderr.on("data", chunk => { err += String(chunk); });
+  const ready = new Promise<void>(resolve => child.stdout.on("data", () => { if (out.includes("ready")) resolve(); }));
+  const ended = new Promise<{ code: number | null; out: string; err: string }>(resolve => child.on("close", code => resolve({ code, out, err })));
+  return { child, ready, ended };
+}
+
+{
+  test("each stop signal writes the clean-stop record under the open turns and on the home, once", () => {
+    for (const signal of STOP_SIGNALS) {
+      const proc = new EventEmitter();
+      const marked: string[] = [], stops: string[] = [];
+      const unwatch = watchExits({ noteCleanShutdown: () => { marked.push(signal); return 1; } }, () => {}, { stopped: how => { stops.push(how); } }, proc as never);
+      proc.emit(signal);
+      proc.emit(signal);
+      assert.deepEqual(marked, [signal], `${signal}: the open turns are marked once`);
+      assert.deepEqual(stops, [signal], `${signal}: and the home says how this run left`);
+      unwatch();
+      assert.deepEqual(proc.eventNames(), [], "stopping the server takes every listener off");
+    }
+  });
+
+  test("a terminal closing on the host is a stop on purpose: the process ends and the next run reads that it stopped", async () => {
+    const home = tempDir("agentbox-exits-hup-");
+    const running = host("wait", home);
+    await running.ready;
+    running.child.kill("SIGHUP");
+    const ended = await running.ended;
+    assert.equal(ended.code, 0);
+    assert.equal(lockOf(home).stopped?.how, "SIGHUP");
+    assert.equal(holdHome(home).last, "stopped");
+  });
+
+  test("a rejection nobody was waiting for is logged and the host keeps running", async () => {
+    const home = tempDir("agentbox-exits-reject-");
+    const ended = await host("reject", home).ended;
+    assert.equal(ended.code, 0, ended.err);
+    assert.match(ended.out, /still running/);
+    assert.match(ended.err, /a background call failed and nothing was waiting for it; the host goes on\. Error: the wake failed/);
+  });
+
+  test("an error nobody caught ends the process, is logged, and is not recorded as a stop on purpose", async () => {
+    const home = tempDir("agentbox-exits-throw-");
+    const ended = await host("throw", home).ended;
+    assert.notEqual(ended.code, 0);
+    assert.match(ended.err, /stopping on an error nothing caught; the next start recovers\. Error: half way through a write/);
+    assert.equal(lockOf(home).stopped, undefined);
+    assert.equal(holdHome(home).last, "died", "the next run reads that the last one died");
+  });
+
+  test("a server stopped by what embeds it leaves the clean-stop record, and its run is named on the home", async () => {
+    const home = tempDir("agentbox-exits-embedded-");
+    const previous = process.env.AGENTBOX_HOME;
+    process.env.AGENTBOX_HOME = home;
+    try {
+      const { startWebServer } = await import("./server.ts");
+      const stop = await startWebServer({ port: 0, host: "127.0.0.1", token: "t0k", useBox: false, onLog: () => {} });
+      assert.equal(lockOf(home).pid, process.pid);
+      assert.equal(typeof lockOf(home).boot, "string", "the run that holds the home is the one its turn ledger stamps");
+      const ledger = new TurnLedger(turnLedgerPath());
+      ledger.begin({ id: "long-turn", agentId: "ada", about: "a long piece of work" });
+      stop();
+      assert.equal(ledger.interrupted().find(turn => turn.id === "long-turn")?.cleanExit, true);
+      assert.equal(lockOf(home).stopped?.how, "stopped by its embedder");
+    } finally {
+      if (previous === undefined) delete process.env.AGENTBOX_HOME; else process.env.AGENTBOX_HOME = previous;
+    }
+  });
+}

@@ -109,7 +109,7 @@ export function holdHome(home: string, options: HomeLockOptions = {}): HomeHold 
  * For a command that runs a host until it ends (a terminal chat): the home is held for the life of the process and
  * marked stopped however it leaves. Such a command resumes nothing itself; the mark is for the host that starts next.
  */
-export function holdHomeUntilExit(home: string, proc: Pick<NodeJS.Process, "once"> = process): HomeHold {
+export function holdHomeToExit(home: string, proc: Pick<NodeJS.Process, "once"> = process): HomeHold {
   const hold = holdHome(home);
   proc.once("exit", () => hold.stopped("exit"));
   return hold;

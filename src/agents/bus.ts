@@ -844,8 +844,7 @@ export class AgentBus {
     const elsewhere = this.workAttention && (first.work?.owner !== agentId || !this.workAttention.valid(first.work, agentId));
     const executionConversation = elsewhere ? peerWorkConversation(inbound, conversation) : conversation;
     const person = inbound.some(personMessage), continued = inbound.some(message => message.goal !== undefined || message.resumeOf !== undefined);
-    // The person's work is moving: a colleague's errand in flight yields, and is tried again after. A turn continued after a restart is
-    // protected as the person's own is (INV-2950): nothing continues a continuation, so their next message waits for it or steers it.
+    // The person's work is moving: a colleague's errand in flight yields, and is tried again after. A turn continued after a restart is the person's too (INV-2950).
     const ownWork = inbound.some(message => message.work?.owner === agentId && this.workAttention?.valid(message.work, agentId) === true); // a result its work was waiting for
     const started: StartedTurn = {
       agentId, conversation: executionConversation, queueConversation: conversation, executionId: randomUUID(), inboundCount: inbound.length,
