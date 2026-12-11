@@ -45,6 +45,8 @@ export interface IntakeDoors {
   log: (line: string) => void;
   /** Where the ledger is kept; the installation's home unless a test says. */
   path?: string;
+  /** A host that recovers behind a start gate looks at its open events again once the gate is open (start-gate.ts, INV-2852); without one, at once. */
+  started?: Promise<unknown>;
 }
 
 export function wireEventIntake(host: IntakeHost, doors: IntakeDoors): EventIntake {
@@ -92,6 +94,8 @@ export function wireEventIntake(host: IntakeHost, doors: IntakeDoors): EventInta
   host.pendingWork?.forks?.onEvent((event, fork) => intake.forkEvent(event, fork));
   host.eventIntake = intake;
   // What was open when the last process stopped: a result that landed meanwhile is delivered, work a restart dropped is said as lost.
-  void intake.recover().catch(error => doors.log(`[events] recovery: ${error instanceof Error ? error.message : String(error)}`));
+  const recover = () => intake.recover().catch(error => doors.log(`[events] recovery: ${error instanceof Error ? error.message : String(error)}`));
+  if (doors.started === undefined) void recover();
+  else void doors.started.then(recover, () => {}); // a start that failed recovers nothing: the next one does
   return intake;
 }

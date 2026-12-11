@@ -46,6 +46,8 @@ export interface RoutineNoticeDeps {
   orchestrator?: IntakeHost;
   /** What scrubs held values from words on their way out (INV-1360). */
   vault?: { heldValues(): Parameters<typeof outboundRedactor>[0] };
+  /** The start gate's opening, when the host has one: open events are looked at again after it (event-intake-wiring.ts). */
+  started?: Promise<unknown>;
 }
 
 export function routineNotices(scheduler: Pick<Scheduler, "onLifecycle">, deps: RoutineNoticeDeps): void {
@@ -58,7 +60,7 @@ export function routineNotices(scheduler: Pick<Scheduler, "onLifecycle">, deps: 
     return sent.find(result => result.delivered) ?? sent[0] ?? { delivered: false, why: "its agent is no one person's and there is no admin to tell" };
   };
   const intake = deps.orchestrator === undefined ? undefined : wireEventIntake(deps.orchestrator, {
-    pushBudget: deps.pushBudget, channels, broadcast: deps.broadcast, log,
+    pushBudget: deps.pushBudget, channels, broadcast: deps.broadcast, log, ...(deps.started !== undefined ? { started: deps.started } : {}),
     toPeople: (agentId, text, about) => toPeople(about, true)(agentId, text),
     ...(deps.vault !== undefined ? { redact: text => outboundRedactor(deps.vault!.heldValues())(text) } : {}),
   });
