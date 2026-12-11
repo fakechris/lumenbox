@@ -41,6 +41,10 @@ test("an undelivered reply wakes its owner once and never puts their reply on th
   }
   box.seedReplies();
   const seq = await box.inboxSeq(dee, REPLY_ID), otherSeq = await box.inboxSeq(ann, UNOWNED_REPLY_ID);
+  const adminInbox = await (await call(op("listInbox"), { token: ann, query: "?include=information" })).json();
+  const operational = adminInbox.items.find((item: { id: string }) => item.id === REPLY_ID);
+  assert.deepEqual(operational?.actions, ["open-on-page"], "admins see the operational row, not the reply preview");
+  assert.ok((await changes(ann)).some(line => line.id === REPLY_ID && line.op === "upsert"));
   const wakes = () => (gateway.sent as { seq: number; to: string; connId: string }[][]).flat();
   for (let n = 0; n < 100 && !wakes().some(wake => wake.seq === otherSeq); n += 1) await new Promise(resolve => setTimeout(resolve, 20));
   assert.deepEqual(wakes().filter(wake => wake.seq === seq), [{ seq, to: tokenOf("D"), connId: "conn_D" }]);
@@ -82,6 +86,9 @@ test("an undelivered reply wakes its owner once and never puts their reply on th
     "api-idempotency-conflict", "the same key cannot change the action");
   assert.deepEqual(sent, [REPLY_TEXT]);
   assert.deepEqual((await changes(dee)).filter(line => line.id === REPLY_ID).map(line => line.op), ["delete"]);
+  assert.deepEqual((await changes(ann)).filter(line => line.id === REPLY_ID).map(line => line.op), ["delete"],
+    "admins also remove the operational row");
+  assert.ok(!(await changes(ivy)).some(line => line.id === REPLY_ID), "the change remains private to the owner and operational admins");
   assert.equal(wakes().filter(wake => wake.seq === seq).length, 1);
   assert.equal((await (await call(op("listInbox"), { token: dee })).text()).includes(REPLY_ID), false);
   const unowned = await (await call(op("getInboxReply"), { token: ann, id: UNOWNED_REPLY_ID })).json();

@@ -67,7 +67,7 @@ export function sightOf(call: Call): Sight {
       // with neither (a held routine, an undelivered message) — everyone who decides. What it is comes from /inbox, filtered there.
       if (!scopes.includes("work:decide") || service) return false;
       if (replyIdOf(line.id) !== undefined) return person.role !== "viewer" &&
-        (line.requester === undefined ? person.role === "admin" : line.requester === person.id);
+        (person.role === "admin" || line.requester === person.id);
       if (isSecretInboxChange(line) && call.deps.installationMode() === "organisation") {
         // A pre-upgrade record contains the name but no proof of ownership, even if the name is in use again.
         return line.secretOwner !== undefined && line.assigneeId !== undefined &&

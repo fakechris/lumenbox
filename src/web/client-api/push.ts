@@ -142,7 +142,8 @@ export async function notificationOf(call: Call, seq: number) {
     const item = (await inboxOf(call)).find(entry => entry.id === line.id);
     if (item === undefined) return undefined;
     const reply = replyIdOf(line.id) !== undefined;
-    if (reply && (!sightOf(call).change(line) || !item.actions.includes("read-reply"))) return undefined;
+    if (reply && (!sightOf(call).change(line) || !item.actions.includes("read-reply") ||
+      (line.requester !== undefined && line.requester !== call.caller!.person.id))) return undefined;
     const { agentId, agentName, conversationId, workId, ifIgnored } = item, urgent = item.urgent === true ? { urgent: true } : {};
     return {
       seq, itemId: item.id, kind: item.kind, title: reply ? tr("api.notification.reply.title", call.locale) : item.title,
