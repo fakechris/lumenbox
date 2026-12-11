@@ -10,6 +10,7 @@ import assert from "node:assert/strict";
 import vm from "node:vm";
 import { NEXT_CARDS_JS } from "./next-cards-ui.ts";
 import { NEXT_VIEWS_JS } from "./next-views-ui.ts";
+import { PAGE_STORE_JS } from "./page-store.ts";
 
 type Held = { promise: Promise<unknown>; resolve: (value: unknown) => void };
 const held = (): Held => { let resolve!: (value: unknown) => void; const promise = new Promise(done => { resolve = done; }); return { promise, resolve }; };
@@ -24,7 +25,7 @@ function page() {
     getJson: (path: string) => read(path.split("?")[0]!),
   };
   const context = vm.createContext(globals);
-  vm.runInContext(`${NEXT_VIEWS_JS}\n${NEXT_CARDS_JS}`, context);
+  vm.runInContext(`${PAGE_STORE_JS}\n${NEXT_VIEWS_JS}\n${NEXT_CARDS_JS}`, context); // the lists' reads take their tokens from the page's store (INV-2853)
   // What a person sees, taken at every draw: the cards in the conversation and what "Needs you" counts.
   globals.render = () => {
     const state = vm.runInContext("({ cards: cards.approvals.map(function (row) { return row.id; }), needs: next.mine.map(function (item) { return item.ref; }) })", context) as { cards: string[]; needs: string[] };
