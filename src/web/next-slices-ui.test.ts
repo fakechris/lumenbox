@@ -231,3 +231,47 @@ test("events missed while the connection was down: the list is read whole, once,
   assert.deepEqual(w.shown(), w.rows);
   assert.deepEqual(w.out(), [], "and no row is asked for again");
 });
+
+test("what waits on the person, asked while an event changes it: the answer is installed, and the list is read once more for the event", async () => {
+  const p = page();
+  p.run(`installAttention({ position: "${p.position()}", mine: [] })`);
+  p.event({ type: "question", agentId: "ada", agentName: "Ada", conversation: "main", questionId: "q1", question: "Which?" });
+  await p.elapse();
+  const first = p.reads.find(read => read.url === "/api/attention")!;
+  const asked = p.position();
+  p.event({ type: "question", agentId: "ada", agentName: "Ada", conversation: "main", questionId: "q2", question: "And?" }); // while the read is out
+  await p.elapse();
+  p.reads.splice(p.reads.indexOf(first), 1); first.resolve({ position: asked, mine: [{ kind: "question", ref: "q1" }] }); await tick();
+  assert.deepEqual(JSON.parse(JSON.stringify(p.run("next.mine"))), [{ kind: "question", ref: "q1" }]);
+  await p.elapse();
+  const again = p.reads.filter(read => read.url === "/api/attention");
+  assert.equal(again.length, 1, "the question asked meanwhile is read for, once");
+  p.reads.splice(p.reads.indexOf(again[0]!), 1); again[0]!.resolve({ position: p.position(), mine: [{ kind: "question", ref: "q1" }, { kind: "question", ref: "q2" }] }); await tick(); await p.elapse();
+  assert.equal(p.run("next.mine.length"), 2);
+  assert.equal(p.reads.filter(read => read.url === "/api/attention").length, 0, "and nothing more");
+});
+
+test("an approval answered leaves Needs you at once, by its id, with no read of the cards; one asked reads the cards once", async () => {
+  const p = page();
+  p.run(`installAttention({ position: "${p.position()}", mine: [{ kind: "approval", ref: "a1" }, { kind: "question", ref: "q1" }] })`);
+  const drawn = p.drawn();
+  p.event({ type: "approval_settled", id: "a1", agentId: "ada", how: "refused" });
+  assert.deepEqual(JSON.parse(JSON.stringify(p.run("next.mine.map(function (item) { return item.ref; })"))), ["q1"]);
+  assert.ok(p.drawn() > drawn, "drawn in the same step");
+  await p.elapse();
+  assert.deepEqual(p.asked().filter(url => url === "/api/cards"), [], "what ended is not read for");
+  p.event({ type: "approval_pending", id: "a2", agentId: "ada", agentName: "Ada", description: "x" });
+  p.event({ type: "approval_pending", id: "a3", agentId: "ada", agentName: "Ada", description: "y" });
+  assert.equal(p.asked().filter(url => url === "/api/cards").length, 2, "each new card asks (loadCards reads one at a time itself)");
+});
+
+test("a person's own action reads only the lists it changes, and the work it changed by its id", async () => {
+  const p = page();
+  p.run(`installTasks({ position: "${p.position()}", tasks: [{ id: "t1", title: "one" }] })`);
+  p.run(`readAgain(["state"])`); await p.elapse();
+  assert.deepEqual(p.asked(), ["/api/state"], "pausing an agent reads who is here, and nothing else");
+  await p.answerAll();
+  p.run(`readAgain(["attention", "state"], "t1")`); await p.elapse();
+  assert.deepEqual(p.asked().sort(), ["/api/attention", "/api/state", "/api/tasks/list"]);
+  assert.ok(p.reads.some(read => read.url.includes("ids=t1")), "the work by its id, not the list");
+});

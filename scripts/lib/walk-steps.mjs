@@ -28,11 +28,13 @@ const placed = (c, seen) => {
  * once; now each list is read only by the events that can change it, and work by the id an event names. So here: who is
  * working and what waits on the person at most twice each (once for the turn's last steps, once for its end, when they
  * come more than a moment apart), the work's rows by id at most twice, and never the whole list of work, the sandboxes,
- * the setup state or the personal sandboxes, which nothing in a turn changes. `reads` is every GET of the window.
+ * the setup state or the personal sandboxes, which nothing in a turn changes. Nor the cards: nothing was put in front of
+ * the person, and nothing polls for them — the window is longer than the five seconds the page used to poll at. `reads`
+ * is every GET of the window.
  */
 const turnEndReads = reads => {
   const count = test => reads.filter(test).length, path = url => url.replace(/[?].*$/, "");
-  const never = ["/api/boxes", "/api/setup", "/api/personal-boxes/panel"].filter(name => count(url => path(url) === name) > 0);
+  const never = ["/api/boxes", "/api/setup", "/api/personal-boxes/panel", "/api/cards", "/api/policy", "/api/secrets/requests", "/api/handover"].filter(name => count(url => path(url) === name) > 0);
   const wholeWork = count(url => path(url) === "/api/tasks/list" && !/[?&]ids=/.test(url));
   const often = [["/api/state", count(url => path(url) === "/api/state")], ["/api/attention", count(url => path(url) === "/api/attention")],
     ["/api/tasks/list?ids=", count(url => path(url) === "/api/tasks/list" && /[?&]ids=/.test(url))]].filter(([, times]) => times > 2);
@@ -164,7 +166,7 @@ export const STEPS = [
   },
   {
     name: "the turn ends with the agent's answer",
-    act: async c => { c.turnEndFrom = c.asked().length; await c.idle(); await c.page.waitForTimeout(1500); c.turnEndReads = c.asked(c.turnEndFrom); },
+    act: async c => { c.turnEndFrom = c.asked().length; await c.idle(); await c.page.waitForTimeout(5500); c.turnEndReads = c.asked(c.turnEndFrom); },
     expect: async (c, seen) => [...want(inc(seen.visible, c.s.reportDone), `no "${c.s.reportDone}" in the thread`), ...turnEndReads(c.turnEndReads)],
     note: c => `${c.turnEndReads.length} reads as it ended`,
     needs: 0,
