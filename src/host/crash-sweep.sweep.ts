@@ -26,8 +26,15 @@ import { fileURLToPath } from "node:url";
 import type Anthropic from "@anthropic-ai/sdk";
 import { AgentRegistry } from "../agents/registry.ts";
 import type { BoxClient } from "../box/client.ts";
+import { Deliveries } from "./deliveries.ts";
+import { DeliveryRecovery } from "./delivery-recovery.ts";
 import { Orchestrator } from "./orchestrator.ts";
+import { Outbox } from "./outbox.ts";
+import { rescueStuck, willBeFinished } from "./rescue.ts";
 import { StepLedger, TurnLedger } from "./resume.ts";
+import { StartGate } from "./start-gate.ts";
+import { inHandFor, recoverThenOpen, type Recovered } from "./start-recovery.ts";
+import { TaskStore } from "./tasks.ts";
 import { fakeModel } from "./testing/fake-model.ts";
 
 const HI = "/home/box/work/hi.txt";
@@ -159,7 +166,10 @@ const CUTS = [
   "turn:end",
 ];
 
-const paths = (root: string) => ({ agents: join(root, "agents"), turns: join(root, "turns.jsonl"), steps: join(root, "turn-steps.jsonl") });
+const paths = (root: string) => ({ agents: join(root, "agents"), turns: join(root, "turns.jsonl"), steps: join(root, "turn-steps.jsonl"), tasks: join(root, "tasks.jsonl"), deliveries: join(root, "deliveries.jsonl") });
+
+/** The request as a chat door leaves it on disk before its turn runs: a card being worked on, and a reply owed to the chat. */
+const REQUEST = "m1", CHAT = "feishu:oc_room";
 
 /** One host over the directory: the dying one when `point` is set (it kills itself there), the restarted one otherwise. */
 function host(root: string, point: string | undefined) {
@@ -189,8 +199,9 @@ function host(root: string, point: string | undefined) {
     at(`model:${calls++}`);
     return respond(params);
   });
-  const orch = new Orchestrator({ registry, useBox: true, boxClient: fileBox(root, at), inbox: null, turns, steps, client });
-  return { orch, registry, steps, turns };
+  const tasks = new TaskStore(p.tasks), deliveries = new Deliveries(p.deliveries);
+  const orch = new Orchestrator({ registry, useBox: true, boxClient: fileBox(root, at), inbox: null, turns, steps, tasks, client });
+  return { orch, registry, steps, turns, tasks, deliveries };
 }
 
 // ── the child: the dying host ───────────────────────────────────────────────────────────────
@@ -204,7 +215,10 @@ if (childArg >= 0) {
   const ada = dying.registry.create({ name: "Ada" });
   const connected = await dying.orch.connectBox();
   if (!connected.connected) throw new Error(connected.detail);
-  dying.orch.bus.sendFromUser(ada.id, "run the three steps", {});
+  const card = dying.tasks.create({ title: "Run the three steps", requester: "p-chris", assigneeId: ada.id, sourceMessageId: REQUEST })!;
+  dying.tasks.update(card.id, { status: "doing" }, "channel");
+  dying.deliveries.open({ id: "d1", recoveryVersion: 1, kind: "request", messageId: REQUEST, chatKey: CHAT, conversation: "main", agentId: ada.id, before: 0, taskId: card.id, at: new Date().toISOString() });
+  dying.orch.bus.sendFromUser(ada.id, "run the three steps", { messageId: REQUEST });
   await dying.orch.bus.wake(ada.id);
   await dying.orch.settle(10_000);
   // Reaching here means the turn ended without passing the cut: the parent reads the exit code.
@@ -251,10 +265,45 @@ async function restartAndCheck(point: string, root: string, died: Death): Promis
     const fresh = host(root, undefined);
     const ada = fresh.registry.list()[0]!;
     assert.equal((await fresh.orch.connectBox()).connected, true);
-    const resumed = fresh.orch.resumeInterrupted();
-    assert.equal(resumed.resumed, 1, `${point}: the dying turn is found open and resumed`);
-    void fresh.orch.bus.wake(ada.id);
+    // The three recoveries, as a start runs them (start-recovery.ts, INV-2852): the turn ledger continues the turn, the delivery
+    // book sends the reply that is owed, the rescue reopens a card nothing will finish. At every cut they reach one conclusion.
+    const gate = new StartGate<Recovered>();
+    fresh.orch.bus.holdUntil = gate.opened;
+    const inHand = inHandFor(fresh.orch, () => fresh.deliveries.pending());
+    const sent: string[] = [];
+    const replies = new DeliveryRecovery({
+      deliveries: fresh.deliveries, outbox: new Outbox(join(root, "outbox.jsonl")), decisionsPath: join(root, "delivery-dispositions.jsonl"),
+      workingSnapshot: inHand.turns, task: id => fresh.tasks.get(id), isWorking: row => inHand.turn(row.agentId, row.conversation),
+      reply: row => fresh.orch.replyForMessage(row.agentId, row.messageId!, row.conversation),
+      send: async (_row, text) => { sent.push(text); },
+    });
+    const firstSweep = replies.sweep();
+    let worstMoment: Promise<void> | undefined;
+    const recovered = await recoverThenOpen({
+      host: fresh.orch, gate, inHand, log: () => {},
+      rescue: behind => {
+        worstMoment = replies.sweep(); // a sweep when the old turn record is closed and its continuation has not begun
+        return rescueStuck(fresh.tasks, task => willBeFinished(task, behind));
+      },
+    });
+    // The card is settled just before the turn's end is written, so at that one cut it is no longer being worked on.
+    assert.deepEqual(recovered.left, { turns: 1, replies: 1, doing: point === "turn:end" ? 0 : 1 }, `${point}: what the dying host left is one turn, one reply owed and its card`);
+    assert.equal(recovered.turns.resumed, 1, `${point}: the dying turn is found open and resumed`);
+    assert.deepEqual(recovered.rescued, [], `${point}: a card whose turn is continued is not called lost`);
+    await Promise.all([firstSweep, worstMoment]);
+    assert.equal(sent.length, 0, `${point}: no reply is sent for a turn that is still being finished`);
     await fresh.orch.settle(10_000);
+    await replies.sweep();
+    if (point === "model:0") {
+      // Cut before the turn had recorded a step, it is resumed by a note under a new turn id, and the answer is no longer tied to
+      // the request: the reply is not sent and not dropped — it is listed for a person to look at (INV-2948 is to carry the request over).
+      assert.equal(sent.length, 0, `${point}: nothing is sent that cannot be tied to the request`);
+      assert.equal(replies.preview("d1")?.phase, "needs_review", `${point}: the owed reply is listed for a person`);
+    } else {
+      assert.deepEqual(sent, ["done"], `${point}: the chat is answered once, with the turn's answer`);
+      assert.equal(fresh.deliveries.pending().length, 0, `${point}: nothing is still owed`);
+    }
+    assert.notEqual(fresh.tasks.list()[0]!.status, "open", `${point}: the card was not put back as interrupted`);
 
     // The rules, at this cut.
     const ran = existsSync(join(root, "ran.log")) ? readFileSync(join(root, "ran.log"), "utf8").split("\n").filter(Boolean) : [];
