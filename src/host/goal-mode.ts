@@ -537,7 +537,7 @@ export interface GoalMarker {
  * counter at zero).
  */
 export const GOAL_BOOKKEEPING_TOOLS: ReadonlySet<string> = new Set([
-  "Tasks", "TaskProgress", "RememberFact", "SetTodos", "SetPlan", "ClaimWork", "Goal", "Checkpoint", "Recall",
+  "Tasks", "TaskProgress", "RememberFact", "SetTodos", "SetPlan", "ClaimWork", "Goal", "Checkpoint", "ReportRoutineOutcome", "Recall",
   "ReadHistory", "SearchHistory", "ReadKept", "OtherThreads", "Teammates", "NothingToSay", "Tell", "Reminder", // saying where it has got to, or noting to look again, is not getting anywhere (INV-1853, INV-1878)
 ]);
 

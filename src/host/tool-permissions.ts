@@ -42,7 +42,7 @@ export interface ToolPermissions {
  * person before asking a person is a loop, and a consent card in front of "I have nothing to
  * say" is noise — so these are allow-or-off only, and a group default passes over them.
  */
-export const NEVER_ASKED: ReadonlySet<string> = new Set(["AskUser", "AskSecret", "HandOverDesktop", "NothingToSay", "Checkpoint", "WaitForControl"]);
+export const NEVER_ASKED: ReadonlySet<string> = new Set(["AskUser", "AskSecret", "HandOverDesktop", "NothingToSay", "Checkpoint", "ReportRoutineOutcome", "WaitForControl"]);
 
 /** The group a tool belongs to: the first tier that carries it. A connected service's tools (`server__tool`) ride with the desk, as `mcp:*` does. */
 export function groupOf(tool: string): ToolGroup {

@@ -38,7 +38,13 @@ test("an auto routine's Run now is a real turn; with the chat held it is refused
     let calls = 0;
     const host = new Orchestrator({
       registry, useBox: false, inbox: null, mcp: null, hooks: null, extensions: null,
-      client: fakeModel(() => { calls++; return { id: "r", type: "message", role: "assistant", model: "test", content: [{ type: "text", text: "Queue checked." }], stop_reason: "end_turn", stop_sequence: null, usage: { input_tokens: 40, output_tokens: 2 } } as never; }),
+      client: fakeModel(({ params }) => {
+        const last = JSON.stringify(params.messages.at(-1));
+        if (last.includes("Routine outcome recorded")) return { id: "r", type: "message", role: "assistant", model: "test", content: [{ type: "text", text: "Queue checked." }], stop_reason: "end_turn", stop_sequence: null, usage: { input_tokens: 18, output_tokens: 2 } } as never;
+        calls++;
+        if (JSON.stringify(params.messages).includes("[scheduled]")) return { id: "r0", type: "message", role: "assistant", model: "test", content: [{ type: "tool_use", id: `o${calls}`, name: "ReportRoutineOutcome", input: { outcome: "done" } }], stop_reason: "tool_use", stop_sequence: null, usage: { input_tokens: 20, output_tokens: 2 } } as never;
+        return { id: "r", type: "message", role: "assistant", model: "test", content: [{ type: "text", text: "Queue checked." }], stop_reason: "end_turn", stop_sequence: null, usage: { input_tokens: 40, output_tokens: 2 } } as never;
+      }),
     });
     const slug = heartbeatSlug(mia.id);
 
@@ -116,8 +122,11 @@ test("a routine's result and tokens are its own turn's: a neighbouring chat that
           setTimeout(sideOver, 0);
           throw new Error("Request timed out.");
         }
+        if (JSON.stringify(params.messages.at(-1)).includes("Routine outcome recorded")) {
+          return { id: "r", type: "message", role: "assistant", model: "test", content: [{ type: "text", text: "Queue checked." }], stop_reason: "end_turn", stop_sequence: null, usage: { input_tokens: 45, output_tokens: 5 } } as never;
+        }
         await Promise.race([sideFailed, new Promise(resolve => setTimeout(resolve, 2_000))]); // the routine's turn ends after the other chat failed
-        return said("Queue checked.");
+        return { id: "r0", type: "message", role: "assistant", model: "test", content: [{ type: "tool_use", id: "ro-1", name: "ReportRoutineOutcome", input: { outcome: "done" } }], stop_reason: "tool_use", stop_sequence: null, usage: { input_tokens: 45, output_tokens: 5 } } as never;
       }),
     });
     const slug = heartbeatSlug(mia.id);
@@ -151,7 +160,11 @@ test("an agent paused through sixteen windows is one entry on the exception list
     const sent: string[] = [];
     const host = new Orchestrator({
       registry, useBox: false, inbox: null, mcp: null, hooks: null, extensions: null,
-      client: fakeModel(({ params }) => { sent.push(JSON.stringify(params.messages)); return { id: "r", type: "message", role: "assistant", model: "test", content: [{ type: "text", text: "Queue checked." }], stop_reason: "end_turn", stop_sequence: null, usage: { input_tokens: 40, output_tokens: 2 } } as never; }),
+      client: fakeModel(({ params }) => {
+        if (JSON.stringify(params.messages.at(-1)).includes("Routine outcome recorded")) return { id: "r", type: "message", role: "assistant", model: "test", content: [{ type: "text", text: "Queue checked." }], stop_reason: "end_turn", stop_sequence: null, usage: { input_tokens: 20, output_tokens: 2 } } as never;
+        sent.push(JSON.stringify(params.messages));
+        return { id: "r0", type: "message", role: "assistant", model: "test", content: [{ type: "tool_use", id: `ro-${sent.length}`, name: "ReportRoutineOutcome", input: { outcome: "done" } }], stop_reason: "tool_use", stop_sequence: null, usage: { input_tokens: 20, output_tokens: 2 } } as never;
+      }),
     });
     const slug = heartbeatSlug(mia.id), told: string[] = [];
     host.scheduler.stallExplain = stall => { told.push(`${stall.name}: ${stall.code}`); };

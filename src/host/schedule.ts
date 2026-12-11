@@ -109,7 +109,7 @@ export interface SchedulerDeps {
    * a listener passes no slug, because a listener run is not reconciled, but its results
    * are its own — not one `ad-hoc` history every listener shares.
    */
-  run: (agent: string, prompt: string, deliver?: string, slug?: string, toolScope?: readonly string[], deliverWhen?: DeliverWhen, identity?: string, origin?: string, urgency?: Urgency) => Promise<void | RunEnd>;
+  run: (agent: string, prompt: string, deliver?: string, slug?: string, toolScope?: readonly string[], deliverWhen?: DeliverWhen, identity?: string, origin?: string, urgency?: Urgency, run?: RunToken) => Promise<void | RunEnd>;
   /**
    * Asked before every run (INV-1666): a reason means "not now" — the window is skipped with it and
    * the routine is held until a person resumes it, through the same `skip` / `hold` doors as the
@@ -440,7 +440,9 @@ export class Scheduler {
     const startedAt = this.now();
     let outcome: Partial<RunEnd> = {};
     const ended = this.stalls.of(key);
-    this.record(key, "started", { run: run.id, agent, conversation: routineConversation(skill.slug), ...started });
+    const conversation = routineConversation(skill.slug);
+    run.conversation = conversation;
+    this.record(key, "started", { run: run.id, agent, conversation, ...started });
     this.stalled({ ...skill, ...started }, agent, "started", ended);
     return start()
       .then(result => { if (result) outcome = result; })
@@ -569,7 +571,8 @@ export class Scheduler {
         // silenced by a result that room never heard.
         skill.slug,
         undefined,
-        skill.urgency
+        skill.urgency,
+        run
       ), { deliver }));
     }
     return fired;
@@ -654,7 +657,8 @@ export class Scheduler {
         skill.deliverWhen,
         undefined,
         undefined,
-        skill.urgency
+        skill.urgency,
+        run
       ), { ...(skill.deliver !== undefined ? { deliver: skill.deliver } : {}), ...check.started }).then(end => this.found(skill, agent, end));
     }
     for (const key of this.stalls.slugs()) if (!scheduled.some(skill => this.key(skill) === key)) { const gone = this.ledger.place(key); this.stalled({ ...gone, name: gone.slug }, undefined, "off"); }
@@ -886,7 +890,7 @@ export class Scheduler {
       return failure === undefined ? { ok: true, ...(said !== undefined ? { said } : {}) } : { ok: false, reason: failure };
     }
 
-    this.event(called, this.launch(skill, agent, taken, () => this.deps.run(agent, prompt, skill.deliver, skill.slug, skill.allowedTools, skill.deliverWhen, undefined, undefined, skill.urgency), deliver));
+    this.event(called, this.launch(skill, agent, taken, () => this.deps.run(agent, prompt, skill.deliver, skill.slug, skill.allowedTools, skill.deliverWhen, undefined, undefined, skill.urgency, taken), deliver));
     return { ok: true };
   }
 
@@ -934,7 +938,7 @@ export class Scheduler {
     // time's commitments, same reconcile afterwards. Without them "run it now" was a
     // different code path that skipped the very thing a person clicks it to test.
     const opening = this.opening(skill, agent, run);
-    const start = () => this.deps.run(agent, opening, skill.deliver, skill.slug, skill.allowedTools, skill.deliverWhen, undefined, undefined, skill.urgency);
+    const start = () => this.deps.run(agent, opening, skill.deliver, skill.slug, skill.allowedTools, skill.deliverWhen, undefined, undefined, skill.urgency, run);
     void this.launch(skill, agent, run, start, { ...(skill.deliver !== undefined ? { deliver: skill.deliver } : {}), ...(retry !== undefined ? { retry, ...(retryOf !== undefined ? { retryOf } : {}) } : { manual: true }) }).then(end => this.found(skill, agent, end));
     return { ok: true };
   }
@@ -947,6 +951,11 @@ export class Scheduler {
    */
   async once(input: { agent: string; prompt: string; deliver: string; identity: string; origin: string }): Promise<void> {
     await this.deps.run(input.agent, input.prompt, input.deliver, undefined, undefined, undefined, input.identity, input.origin);
+  }
+
+  /** The live Run currently executing in `conversation`, if any (INV-2958). */
+  liveRunIn(conversation: string): RunToken | undefined {
+    return this.live.activeIn(conversation);
   }
 
   start(): void {

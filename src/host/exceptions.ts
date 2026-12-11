@@ -28,6 +28,7 @@
  */
 
 import { createHash } from "node:crypto";
+import { isRoutineSuccess } from "./run-result.ts";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { classifyFailure } from "./failure-taxonomy.ts";
@@ -320,10 +321,13 @@ export function noteUnheldPromise(ledger: ExceptionLedger, agentId: string, conv
   }
 }
 
-/** A routine run ended (schedule.ts): failed counts, done or partial resolves. */
+/** A routine run ended (schedule.ts): failed/blocked counts, only real success (`done`/`noop`) resolves open issues (INV-2958). */
 export function noteRoutineEnd(ledger: ExceptionLedger, slug: string, agent: string, result: string | undefined, reason: string | undefined): void {
-  if (result === "failed") ledger.failed({ kind: "routine", agent, subject: slug, reason: reason ?? "the run failed" });
-  else ledger.succeeded({ kind: "routine", subject: slug });
+  if (result === "failed" || result === "blocked") {
+    ledger.failed({ kind: "routine", agent, subject: slug, reason: reason ?? (result === "blocked" ? "the run was blocked" : "the run failed") });
+  } else if (isRoutineSuccess(result)) {
+    ledger.succeeded({ kind: "routine", subject: slug });
+  }
 }
 
 /**

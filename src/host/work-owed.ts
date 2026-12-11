@@ -48,6 +48,65 @@ export function owedTo(world: OwedWorld, work: Pick<CurrentWork, "id" | "owner" 
 
 export const owedCount = (owed: Owed): number => owed.approvals + owed.awaiting.length + owed.queued + owed.ledger.length;
 
+export type OwedSubject = Pick<CurrentWork, "id" | "owner" | "conversation" | "generation" | "epoch" | "awaiting">;
+
+/** Minimal work identity for a routine Run (routine-runs-live.ts) so one owed counter covers person and routine work alike (INV-2958). */
+export function workOfRun(runId: string, agentId: string, conversation: string): OwedSubject {
+  return { id: runId, owner: agentId, conversation, generation: 0, epoch: 0, awaiting: [] };
+}
+
+export interface LiveOwedWorld extends OwedWorld {
+  onSettled?: (listener: () => void) => () => void;
+  pollMs?: number;
+  timeoutMs?: number;
+}
+
+/** One OwedWorld builder shared by the orchestrator's routine runs and tests (INV-2958). */
+export function owedWorldOf(host: {
+  policy?: { pending(): readonly { returnTo?: { work: { id: string } } }[] };
+  bus?: { relatedPending?(agentId: string, work: WorkStamp): number };
+  pendingWork?: { open(): readonly Pick<OpenFork, "id" | "kind" | "workId">[]; onSettled?(listener: (item: OpenFork) => void): (() => void) | void };
+}): LiveOwedWorld {
+  return {
+    approvals: () => host.policy?.pending() ?? [],
+    queued: (agentId, work) => host.bus?.relatedPending?.(agentId, work) ?? 0,
+    ledger: () => host.pendingWork?.open() ?? [],
+    ...(host.pendingWork?.onSettled !== undefined ? {
+      onSettled: listener => {
+        const off = host.pendingWork!.onSettled!(() => listener());
+        return typeof off === "function" ? off : () => {};
+      },
+    } : {}),
+  };
+}
+
+/**
+ * Waits until the conversation is idle AND nothing remains owed to `work` (`owedTo` / `owedCount`),
+ * re-settling after each owed item finishes so a derived background Fork's wake turn completes first (INV-2958).
+ */
+export async function settleWork(
+  world: OwedWorld,
+  work: OwedSubject,
+  settle: () => Promise<void>,
+  options: { onSettled?: (listener: () => void) => () => void; pollMs?: number; timeoutMs?: number; stop?: () => boolean } = {}
+): Promise<void> {
+  const deadline = Date.now() + (options.timeoutMs ?? 10 * 60_000);
+  const pollMs = options.pollMs ?? 25;
+  for (;;) {
+    await settle();
+    if (options.stop?.() === true) return;
+    if (owedCount(owedTo(world, work)) === 0) return;
+    if (Date.now() >= deadline) throw new Error(`${work.conversation} still had owed work after ${(options.timeoutMs ?? 10 * 60_000) / 1000}s`);
+    await new Promise<void>(resolve => {
+      let done = false;
+      const finish = () => { if (done) return; done = true; clearTimeout(timer); off?.(); resolve(); };
+      const off = options.onSettled?.(finish);
+      const timer = setTimeout(finish, pollMs);
+      timer.unref?.();
+    });
+  }
+}
+
 export interface WaitingWorld extends OwedWorld {
   attention: {
     all(): CurrentWork[];

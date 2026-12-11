@@ -90,6 +90,7 @@ const DECLARED: Record<string, SideEffect> = {
   Delegate: { tier: "self" },
   SetPlan: { tier: "self" },
   Checkpoint: { tier: "self" },
+  ReportRoutineOutcome: { tier: "self" },
   SetTodos: { tier: "self" },
   ClaimWork: { tier: "self" },
   RememberFact: { tier: "self" },

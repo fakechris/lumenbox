@@ -46,7 +46,10 @@ test("a routine's runs keep their cursor in its own conversation through a repla
       if (JSON.stringify(params.messages.at(-1)).includes("tool_result")) return reply([{ type: "text", text: `Queue checked, ${cursors.length} so far.` }], "end_turn");
       cursors.push(Number(/\*\*cursor\*\*[^\n]*?: (\d+)/.exec(shown.replace(/\\n/g, "\n"))?.[1] ?? 0));
       openings.push(sent);
-      return reply([{ type: "tool_use", id: `c${cursors.length}`, name: "Checkpoint", input: { name: "cursor", value: String(cursors.length), partial: false } }], "tool_use");
+      return reply([
+        { type: "tool_use", id: `c${cursors.length}`, name: "Checkpoint", input: { name: "cursor", value: String(cursors.length), partial: false } },
+        { type: "tool_use", id: `o${cursors.length}`, name: "ReportRoutineOutcome", input: { outcome: "done", summary: `checked ${cursors.length}` } },
+      ], "tool_use");
     });
     let host = new Orchestrator({ registry, useBox: false, inbox: null, mcp: null, hooks: null, extensions: null, client: model() });
     const run = async () => { assert.deepEqual(await host.scheduler.runNow(slug), { ok: true }); return finished(host, slug); };
@@ -156,8 +159,8 @@ test("a run with no chat still has its commitments written down; a routine that 
 
     const quiet = await runRoutine(host, { agent: mia.id, prompt: "[scheduled] weekly retro", slug: "weekly-retro", toolScope: ["read_file"] });
     assert.deepEqual(reconciled, ["weekly-retro in routine/weekly-retro: Next week: send the invoice."], "what it committed to is checked and kept though no chat hears it, so its next run opens with it");
-    assert.deepEqual(prompted[0], { conversation: "routine/weekly-retro", toolScope: ["read_file", "Checkpoint"] }, "its declared tools, and the one its notes for next time are written with");
-    assert.deepEqual([quiet.result, quiet.said, delivered], ["done", "Next week: send the invoice.", []], "its run list says what it reported; nothing was sent anywhere");
+    assert.deepEqual(prompted[0], { conversation: "routine/weekly-retro", toolScope: ["read_file", "Checkpoint", "ReportRoutineOutcome"] }, "its declared tools, and the host tools for notes and structured outcome");
+    assert.deepEqual([quiet.result, quiet.said, delivered], ["unreported", "Next week: send the invoice.", []], "an undeclared routine turn is recorded as unreported; nothing was sent anywhere");
 
     await runRoutine(host, { agent: mia.id, prompt: "Remind them about the invoice.", deliver: "feishu:oc_ops", identity: "reminder:1", origin: "host:reminder" });
     assert.deepEqual(prompted[1], { conversation: conversationIdFor("feishu:oc_ops"), origin: "host:reminder" }, "a member's reminder is said in the chat it was set in, with that chat's history");

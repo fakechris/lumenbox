@@ -144,6 +144,8 @@ import {
   describeCall,
 } from "./tools.ts"; import { delegateIn } from "./delegate-tool.ts";
 import { extractForwardedRequest } from "./fork-handoff.ts";
+import { applyRoutineOutcomeRoster, resolveTurnWorkId, ROUTINE_OUTCOME_TOOL } from "./routine-outcome.ts";
+import { isRoutineConversation } from "./routine-session.ts";
 import { resolveForkRuntime } from "./worktree-isolation.ts";
 import type { HostRunner } from "./host-runner.ts"; import { TELL } from "./tell.ts";
 import type { Vault } from "./vault.ts";
@@ -164,7 +166,6 @@ import { outboundRedactor, redactEvent, redactResult } from "./redact-outbound.t
 import { executionTarget, lookupPair, splitRoster } from "./tool-roster.ts";
 import { narrowTools, toolAllowed } from "./scopes.ts";
 import { conversationIdFor, MAIN_CONVERSATION } from "../agents/registry.ts";
-import { isRoutineConversation } from "./routine-session.ts";
 import { effortConfig, summaryRuntimeFor, type Effort, type ProviderProfile } from "./provider.ts";
 import { type LocalReach, offersLocal } from "./local-reach.ts";
 
@@ -587,8 +588,8 @@ export interface TurnDeps {
   syncStanding?: (agentId: string) => Promise<unknown>; person?: (principalId: string | undefined) => string | undefined; orgKnowledge?: Pick<OrgKnowledge, "section" | "forRecall" | "append" | "lines" | "recalledFor" | "unverify" | "retract" | "supersede">; conflicts?: Pick<MemoryConflicts, "section">; // the host's record of the person driving, rendered (INV-1653); the organisation's knowledge (INV-1726)
   /** The template this turn installs, when it is an imported bot's setup turn (docs/29). */
   templateSetup?: string;
-  /** Where a packed template is staged; absent withholds PackTemplate. */
   templates?: ToolContext["templates"];
+  routineRunIdOf?: (conversation: string) => string | undefined;
   /** Lifecycle hooks in Claude Code's dialect (hooks.ts). Absent means none are configured. */
   hooks?: HookRunner;
   resolution: ResolutionConfig | undefined;
@@ -1507,7 +1508,7 @@ async function runContextTurn(agent: AgentRecord, inbound: readonly InboundMessa
   const sideWork = inbound.some(message => message.side === true);
   const quietGoal = goal !== undefined && (goal.finishOnly || deps.tasks?.get(goal.taskId)?.pursuit?.completion !== "answer");
   let taskBinding = admittedTaskBinding({ agentId: agent.id, conversation, inbound, tasks: deps.tasks, goal, resume: deps.resumeOf });
-  const workId = deps.resumeOf?.workId ?? goal?.workId ?? work?.id ?? (taskBinding?.role === "executor" ? taskBinding.progressAdmission?.rootWorkId : undefined) ?? randomUUID();
+  const workId = resolveTurnWorkId(deps, inbound, conversation, work, goal, taskBinding, randomUUID);
   const executionId = deps.executionId ?? randomUUID(), attempt = deps.resumeOf?.attempt ?? 1;
   // A person's Stop aborts the signal right after it sets the flag (orchestrator.stopAgent): noted at that instant,
   // because a stop pressed while the turn was opening is cleared from the flag by resume() below (INV-2421).
@@ -2095,10 +2096,12 @@ ${outcome.text}`;
     // Deliberate silence is for turns nobody is waiting on (INV-775): withheld, not refused,
     // wherever a person opened the turn and is reading for the answer.
     .filter(tool => silenceOffered || tool.name !== SILENCE_TOOL)
+    .filter(tool => isRoutineConversation(conversation) || tool.name !== ROUTINE_OUTCOME_TOOL)
     // Routine scope (INV-691) + default withholding of fan-out tools on unattended routines (INV-2957).
     .filter(tool => routineAllowsTool(tool.name, routineScope, unattended || (isRoutineConversation(conversation) && !personOpened)))
     .filter(tool => !audit || AUDIT_READ_TOOLS.has(tool.name));
-  const roster = splitRoster(toolsInBox(delegateIn(offered, deps.boxEngines), { kind: deps.boxKind, workDir: deps.boxWorkDir }), silenceOffered);
+  const routineOutcomeOffered = isRoutineConversation(conversation) && !isForkConversation(conversation) && !audit;
+  const roster = applyRoutineOutcomeRoster(splitRoster(toolsInBox(delegateIn(offered, deps.boxEngines), { kind: deps.boxKind, workDir: deps.boxWorkDir }), silenceOffered), routineOutcomeOffered);
   const deferred = roster.deferred;
   const tools: Anthropic.Tool[] = [...roster.resident, ...directMcp, ...gatewayTools(deferred)]
     .filter(tool => routineAllowsGatewayTool(tool.name, routineScope, deferred))
