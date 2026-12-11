@@ -17,7 +17,7 @@ import { askOf } from "../host/person-ask.ts";
 import { receiptOf } from "../host/person-word.ts";
 import { DeliveryRecovery } from "../host/delivery-recovery.ts";
 import { StartGate } from "../host/start-gate.ts"; import { inHandFor, recoverThenOpen, type Recovered } from "../host/start-recovery.ts";
-import { deliveryRecoveryRoute } from "./delivery-recovery-routes.ts";
+import { deliveryRecoveryRoute, recordUnownedReply } from "./delivery-recovery-routes.ts";
 import { taskAudience } from "../host/task-audience.ts";
 import {workControlFor, workControlRoute} from "./work-control-routes.ts";
 import { conversationProgress } from "./work-attention.ts";
@@ -100,7 +100,7 @@ import { describeProvider, providerForChoice, providerNames, resolveProvider, te
 import { modelConfigured } from "../host/model-readiness.ts";
 import { modelReady, modelReadinessRoute } from "./model-readiness.ts";
 import { modelPresets, modelSettingsEnv, modelTestError, searchSettingsEnv, userAgentSettings } from "./model-settings.ts";
-import { boxSettingsChange } from "./box-settings.ts"; import { exitOnPurpose, noteCleanExit } from "./clean-exit.ts";
+import { boxSettingsChange } from "./box-settings.ts"; import { exitOnPurpose, noteCleanExit, watchExits } from "./clean-exit.ts"; import { holdHome } from "../host/home-lock.ts";
 import { configuredProviders, SEARCH_PROVIDERS } from "../host/web.ts";
 import type { TurnEvent } from "../host/turn.ts";
 import { LOGIN_PAGE, pageChoice, localeOf, localizeScript, requestLocaleOf } from "./page-locale.ts";
@@ -447,6 +447,7 @@ export interface WebOptions {
 
 export async function startWebServer(options: WebOptions): Promise<() => void> {
   const log = options.onLog ?? (() => {});
+  const run = holdHome(agentboxHome()); // one host on a home: a second process is told who holds it and stops (INV-2852)
   try { applyPendingMerge(mergePaths(), log); } catch (error) { log(`upgrade: the confirmed merge of this installation's people did not run (${error instanceof Error ? error.message : String(error)}); it stays pending and is tried again at the next start (INV-1698)`); } // a confirmed "these are all me", before any store is opened
   const registry = new AgentRegistry();
   /**
@@ -859,7 +860,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
   // person's existing access survives the upgrade rather than being silently revoked.
   // The screens already open, asked again whenever the roster or a sign-in generation changes (INV-2071).
   // A start is `recovering` until what the last process left is dealt with: the bus runs no turn, and a door keeps what arrives, until then (start-gate.ts, INV-2852).
-  const startGate = new StartGate<Recovered>(); orchestrator.bus.holdUntil = startGate.opened;
+  const startGate = new StartGate<Recovered>(); orchestrator.bus.holdUntil = startGate.opened; run.name(orchestrator.turns?.boot);
   const inHand = inHandFor(orchestrator, () => deliveries.pending());
   const openDesktops = new OpenDesktops();
   const principals = new Principals(undefined, { incarnationOf, warn: line => log(`principals: ${line}`), changed: () => openDesktops.recheck() });
@@ -2372,7 +2373,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
   const boxUpdate = new BoxUpdateService({ activeTurns: () => orchestrator.bus.activeAgentIds().filter(id => registry.tryGet(id) !== undefined && registry.boxOf(id).id === registry.box.id).length, reconnect: async () => { box = await orchestrator.connectBox(); }, broadcast: (line, done) => broadcast({ type: "box_setup", line, ...(done !== undefined ? { done: true, ok: done.ok } : {}) }), log });
   probeKeeper = new ProbeKeeper({ nameOf: id => registry.tryGet(id)?.profile.name ?? id, isPaused: id => agentPauses.pauseOf(id) !== undefined, pause: (id, why) => agentPauses.pause(id, "LumenBox (boundary probes)", why), log, notify: text => { broadcast({ type: "error", boxId: registry.box.id, message: text }); for (const { adapter, identity } of adminRecipients(principals.list())) void channels.push(adapter, identity, text); } }); // INV-1553
   providerRests.on(event => { const text = restNotice(event); log(text); broadcast({ type: "error", boxId: registry.box.id, message: text }); for (const { adapter, identity } of adminRecipients(principals.list())) void channels.push(adapter, identity, text); }); // once when a plan runs out, once when it is back (INV-1577)
-  const agentPauses = new AgentPauses({ dirFor: id => registry.dirFor(id), wake: id => { void orchestrator.bus.wake(id); }, interrupt: (ids, why) => orchestrator.bus.interruptAgents(ids, why), box: id => orchestrator.boxFor(id), log, tell: async (id, text) => { void orchestrator.prompt(id, text, undefined, { lane: "user", synthetic: true, steerable: false }).catch(error => log(`resume: ${error instanceof Error ? error.message : String(error)}`)); }, receipt: (subject, decision, because) => orchestrator.receipts.write({ at: new Date().toISOString(), by: "host", subject, decision, because }) }); const spendLimits = new SpendLimits({ ledger: () => todaysRows(orchestrator.usage.since(0, Number.MAX_SAFE_INTEGER), new Date()), rates: () => configuredRates(), pause: (id, why) => agentPauses.pause(id, "LumenBox (spend limit)", why), resume: (id, by) => agentPauses.resume(id, by), isPaused: id => agentPauses.pauseOf(id) !== undefined, nameOf: id => registry.tryGet(id)?.profile.name ?? id, log, notify: text => { broadcast({ type: "error", boxId: registry.box.id, message: text }); for (const { adapter, identity } of adminRecipients(principals.list())) void channels.push(adapter, identity, text); } }, join(agentboxHome(), "spend-limits.jsonl")); orchestrator.spendLimits = spendLimits; setInterval(() => { void spendLimits.sweep().catch(error => log(`spend limits: ${error instanceof Error ? error.message : String(error)}`)); }, 60_000).unref(); // INV-1554 // model-text: pause-resume // INV-1615 orchestrator.personName = id => (principals.byId(id) ?? principals.resolve(id)).name; orchestrator.orgKnowledge.mode = () => boxRegistrationModeAt(principalsPath(), options.desktop === true); // the desktop app with no installation field is personal: it never writes L1 (INV-1726)
+  const agentPauses = new AgentPauses({ dirFor: id => registry.dirFor(id), wake: id => { void orchestrator.bus.wake(id); }, interrupt: (ids, why) => orchestrator.bus.interruptAgents(ids, why), box: id => orchestrator.boxFor(id), log, tell: async (id, text) => { void orchestrator.prompt(id, text, undefined, { lane: "user", synthetic: true, steerable: false }).catch(error => log(`resume: ${error instanceof Error ? error.message : String(error)}`)); }, receipt: (subject, decision, because) => orchestrator.receipts.write({ at: new Date().toISOString(), by: "host", subject, decision, because }) }); const spendLimits = new SpendLimits({ ledger: () => todaysRows(orchestrator.usage.since(0, Number.MAX_SAFE_INTEGER), new Date()), rates: () => configuredRates(), pause: (id, why) => agentPauses.pause(id, "LumenBox (spend limit)", why), resume: (id, by) => agentPauses.resume(id, by), isPaused: id => agentPauses.pauseOf(id) !== undefined, nameOf: id => registry.tryGet(id)?.profile.name ?? id, log, notify: text => { broadcast({ type: "error", boxId: registry.box.id, message: text }); for (const { adapter, identity } of adminRecipients(principals.list())) void channels.push(adapter, identity, text); } }, join(agentboxHome(), "spend-limits.jsonl")); orchestrator.spendLimits = spendLimits; const spendSweep = setInterval(() => { void spendLimits.sweep().catch(error => log(`spend limits: ${error instanceof Error ? error.message : String(error)}`)); }, 60_000); spendSweep.unref(); // INV-1554 // model-text: pause-resume // INV-1615 orchestrator.personName = id => (principals.byId(id) ?? principals.resolve(id)).name; orchestrator.orgKnowledge.mode = () => boxRegistrationModeAt(principalsPath(), options.desktop === true); // the desktop app with no installation field is personal: it never writes L1 (INV-1726)
   orchestrator.orgKnowledge.isAdmin = id => id === undefined || principals.roleOf(id) === "admin"; orchestrator.orgKnowledge.notify = (owner, notice) => { const text = tr("org.unverified-notice", resolveLocale({}), { ...notice, by: principals.byId(notice.by)?.name ?? notice.by }); log(`organisation knowledge: told ${owner} that ${notice.id} was marked unverified`); for (const identity of principals.byId(owner)?.identities ?? []) { const adapter = identity.split(":")[0] ?? ""; if (adapter !== "" && adapter !== "web") void channels.push(adapter, identity, text); } }; // the roster says who is an Admin; an owner is told on their own channels (INV-1730) // the row's "waiting on you" readers (INV-1625); the person's name for the record (INV-1653)
   // The organisation's skill library, placed in every box (INV-2222, docs/109 §6); nothing on a personal installation.
   const orgSkills = startOrgSkills({ home: agentboxHome(), host: orchestrator, mode: () => boxRegistrationModeAt(principalsPath(), options.desktop === true), held: () => vault.heldValues(), log,
@@ -2519,7 +2520,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
   reminderTimer.unref();
   // Everything the last process left is dealt with here, in order, and only then does anything start work (start-recovery.ts, INV-2852).
   await recoverThenOpen({
-    host: orchestrator, gate: startGate, inHand, log, stoppedWork: () => workControl.recover(),
+    host: orchestrator, gate: startGate, inHand, log, lastStop: run.last, stoppedWork: () => workControl.recover(),
     afterOpen: [{ what: "personal boxes not recovered", run: () => personalBoxes.recover(line => log(line)) }], // a server's pods come back after it restarts (INV-1692)
     rescue: behind => rescueAfterRestart({
       tasks: orchestrator.tasks, behind, log,
@@ -3008,7 +3009,13 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
     decisions: { world: decisionWorld, approvals: approvalAnswers, secrets: secretAnswers, ...personActions({ board: () => orchestrator.tasks, workControl, questions, log, // what waits on a person, answered from /api/v1 (INV-2214)
       running: taskActive, message: personMessage(orchestrator),
       identitiesOf: id => [id, ...(principals.byId(id)?.identities ?? [])] }),
-      drafts: { drafts: orchestrator.outboxDrafts, policy: orchestrator.policy } },
+      drafts: { drafts: orchestrator.outboxDrafts, policy: orchestrator.policy },
+      replies: {
+        recovery: replyRecovery, standing: (id, person) => replyViews.standing(id, person.id, person.role),
+        pending: replyViews.pending,
+        recordUnowned: (row, action, actor) => recordUnownedReply(act => adminRecord({ ...act, ...actor }), row, action) === undefined,
+      },
+    },
     chat: { send: input => sendMessage(sendDeps, input), stop: (id, by) => orchestrator.stopAgent(id, by), active: orchestrator.bus.isActive.bind(orchestrator.bus), currentTurn: orchestrator.bus.currentTurn.bind(orchestrator.bus), display: displayOf, // chat
       sendNow: (id, conversation, messageId, principalId) => orchestrator.stopAgent(id, "user", {
         conversation, messageId, principalId, principalOf: identity => principals.personOf(identity)?.id ?? identity,
@@ -5476,7 +5483,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
           if (refusedRole("admin")) return; // the installation's, not a driver's (INV-2083)
           log("restart requested from the UI");
           send(res, 202, { restarting: true });
-          setTimeout(() => exitOnPurpose(orchestrator, log, RESTART_EXIT_CODE), 300); // with the clean-shutdown record a Ctrl-C leaves (INV-2842)
+          setTimeout(() => exitOnPurpose(orchestrator, log, RESTART_EXIT_CODE, undefined, run), 300); // with the clean-shutdown record a Ctrl-C leaves (INV-2842)
           return;
         }
 
@@ -6671,14 +6678,8 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
 
   options.onReady?.(`http://${host}:${port}`);
 
-  // An operator's Ctrl-C or `kill` is not evidence that an open turn crashes the
-  // process, and without this marker it was billed as exactly that: two quick
-  // restarts in one minute spent a healthy turn's whole resume budget and it was
-  // given up on. Synchronous appends, so it is safe this close to exit; `once`, so
-  // an embedded second server does not stamp the same turns twice.
-  const markCleanExit = () => noteCleanExit(orchestrator, log);
-  process.once("SIGINT", markCleanExit);
-  process.once("SIGTERM", markCleanExit);
+  // Every way out: a stop signal leaves the clean-stop record, a rejection nobody awaited is logged and survived (clean-exit.ts).
+  const unwatchExits = watchExits(orchestrator, log, run);
 
   return () => {
     personalBoxesStopping = true;
@@ -6691,12 +6692,14 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
     clearInterval(teachWatch);
     // Same reason as the backups: an old tick beside a new one delivers a reminder twice (INV-861).
     clearInterval(reminderTimer); clearInterval(directoryRefresh);
+    // And every other sweep this server set going (INV-2852): left running, each fires beside the next server's on stores this one no longer owns.
+    for (const timer of [owedSweep, digestTimer, abandonedTimer, questionTimer, boardTimer, livenessTimer, wedgeTimer, upgradeTimer, renewRoutes, spendSweep, involuteTimer]) clearInterval(timer);
     channels.stop();
     orchestrator.scheduler.stop();
     orchestrator.mcp.stop();
     server.close();
-    process.off("SIGINT", markCleanExit);
-    process.off("SIGTERM", markCleanExit);
+    unwatchExits();
+    noteCleanExit(orchestrator, log, run, "stopped by its embedder"); // a server stopped in-process left on purpose too
   };
 }
 

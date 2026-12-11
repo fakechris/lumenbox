@@ -1,0 +1,13 @@
+{
+  "id": "undeliverable:reply:fixture-reply",
+  "destination": "feishu:oc_fixture",
+  "at": "2026-11-28T10:00:00Z",
+  "content": "The reply that never reached the reader.",
+  "fate": "added-later",
+  "canResend": true,
+  "canDiscard": true,
+  "recoveryToken": "75f35c99715148a5387b91abd704e36104ea54c307452851cf6238ab30acd2d4",
+  "fieldAddedLater": {
+    "note": "A field this version of the document does not have."
+  }
+}

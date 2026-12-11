@@ -28,7 +28,7 @@ import { nextLogic } from "../next-logic-ui.ts";
 import { server, APP_LINK, REDIRECT, SUCCEED, WELL_FORMED, assertRefusal, capture, wokenPhone, type Doc } from "./testing/contract-world.test.ts";
 
 test("every operation in the document answers its resource — every field documented, none missing — with ETag, 304 and a request id", async t => {
-  const box = await server(t, { door: true });
+  const box = await server(t, { door: true, replies: true });
   const all = await box.mint({ principalId: "dee", label: "script", scopes: SCOPE_NAMES });
   const doc = openApiDocument() as Doc;
   const inDoc = Object.values(doc.paths).flatMap(methods => Object.values(methods).map(operation => operation.operationId)).sort();
@@ -84,6 +84,11 @@ test("every operation in the document answers its resource — every field docum
     assert.deepEqual(problemsOf(body, SCHEMAS[operation.response] as Schema), [], `${operation.operationId} answers exactly its documented ${operation.response}`);
     capture("response", operation.operationId, body);
     assert.match(answer.headers.get("x-request-id") ?? "", /^[0-9a-f-]{36}$/);
+    if (operation.secret === true) {
+      assert.equal(answer.headers.get("cache-control"), "no-store");
+      assert.equal(answer.headers.get("etag"), null);
+      continue;
+    }
     const etag = answer.headers.get("etag");
     assert.match(etag ?? "", /^"[A-Za-z0-9_-]{32}"$/, `${operation.operationId} carries a validator`);
     let again = await box.call(operation, { ...(token === undefined ? {} : { token }), query: required, ...seq, headers: { "if-none-match": etag! } });

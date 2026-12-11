@@ -23,7 +23,7 @@ export const CONVENTIONS = [
   "- Lists take `?limit=` (1–100) and `?cursor=` and answer `{ items, nextCursor }`; `nextCursor` is absent on the last page.",
   "- Errors are `{ code, error, requestId }`: `code` is stable and is what a program reads; `error` is a sentence in the request's language (`Accept-Language`). Every answer carries `X-Request-Id`.",
   "- An unknown path answers 404 `api-operation-unknown`; a known path with a method it does not take, 405 `api-method-not-allowed`. A resource the caller may not see answers 404 exactly as one that does not exist.",
-  "- Reads carry `ETag`; a request with a matching `If-None-Match` answers 304 with no body.",
+  "- Cacheable reads carry `ETag`; a request with a matching `If-None-Match` answers 304 with no body.",
   "- Every `POST` accepts `Idempotency-Key`: a repeat within 24 hours with the same body answers the first answer —",
   "  within 30 seconds, from memory only, for an operation whose answer or request holds a secret (`x-secret-answer`: a token, or a secret for the vault).",
   "- 429 carries `Retry-After` in seconds.",
@@ -67,10 +67,10 @@ function operationOf(operation: Operation): Json {
     ...(operation.stream === true && operation.response === "ChangeRecord" ? [{
       name: "Last-Event-ID", in: "header", required: false, description: "The `id` of the last event this client read: the stream replays what changed since.", schema: { type: "string" },
     }] : []),
-    ...(operation.method === "GET" && operation.stream !== true && operation.download !== true
+    ...(operation.method === "GET" && operation.stream !== true && operation.download !== true && operation.secret !== true
       ? [{ name: "If-None-Match", in: "header", required: false, description: "An `ETag` this client holds: 304 when it still matches.", schema: { type: "string" } }] : []),
     ...(operation.method === "POST" ? [{
-      name: "Idempotency-Key", in: "header", required: false, schema: { type: "string" },
+      name: "Idempotency-Key", in: "header", required: operation.idempotencyRequired === true, schema: { type: "string" },
       description: operation.secret === true
         ? "A key the client keeps for this request: a repeat within 30 seconds answers the first answer (held in memory only: the answer or the request holds a secret)."
         : "A key the client keeps for this request: a repeat within 24 hours answers the first answer.",
@@ -103,12 +103,12 @@ function operationOf(operation: Operation): Json {
       } : {
         description: SCHEMAS[operation.response].description,
         headers: {
-          ...requestIdHeader, ...(operation.method === "GET" ? { ETag: { description: "Send it back as `If-None-Match`.", schema: { type: "string" } } } : {}),
+          ...requestIdHeader, ...(operation.method === "GET" && operation.secret !== true ? { ETag: { description: "Send it back as `If-None-Match`.", schema: { type: "string" } } } : {}),
           ...(operation.secret === true ? { "Cache-Control": { description: "`no-store`: the answer or the request holds a secret.", schema: { type: "string" } } } : {}),
         },
         content: { "application/json": { schema: { $ref: `#/components/schemas/${operation.response}` } } },
       },
-      ...(operation.method === "GET" && operation.stream !== true && operation.download !== true ? { 304: { description: "Unchanged since the `ETag` in `If-None-Match`.", headers: requestIdHeader } } : {}),
+      ...(operation.method === "GET" && operation.stream !== true && operation.download !== true && operation.secret !== true ? { 304: { description: "Unchanged since the `ETag` in `If-None-Match`.", headers: requestIdHeader } } : {}),
       ...errorResponses(commonErrors(operation)),
     },
   };

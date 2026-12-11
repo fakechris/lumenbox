@@ -122,6 +122,10 @@ export function replyViewsOf(deps: ReplyViewsDeps) {
     role === "viewer" ? "none" : standingOn(reply, viewerOf(principalId, role === undefined || role === "admin"), world);
   return {
     ownerOf: (reply: { taskId?: string | undefined; identity?: string | undefined }) => replyOwner(reply, world),
+    pending: () => deps.recovery.unsent().map(reply => {
+      const owner = replyOwner(reply, world);
+      return owner === undefined ? reply : { ...reply, ownerId: owner.id };
+    }),
     /** What "Needs you" lists for this person. */
     listFor(principalId: string | undefined, role?: Role) {
       return deps.recovery.unsent().flatMap(reply => {

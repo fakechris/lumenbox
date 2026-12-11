@@ -1,0 +1,4 @@
+section: Fixed
+inv: INV-2852
+
+Only one LumenBox runs on a data folder at a time. Starting `agentbox chat` or a second server while the app is running now stops with a sentence naming the process that holds the folder, instead of quietly working on the same files; before, the two could hand out the same task number and one could erase the other's records. Closing the terminal a server runs in is now treated like Ctrl-C: work in progress is picked up after the next start without counting against its retry limit. A background step that fails no longer ends the whole app; it is written to the log and the app keeps running. After a restart, writing again in a chat whose earlier request is still being finished no longer cuts that request off: the first answer arrives, then the second. A request that was interrupted before the agent had done anything is now answered in its chat after the restart, where before the answer was produced and never sent.

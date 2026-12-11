@@ -376,7 +376,7 @@ export function clientApi(deps: ClientApiDeps, table: { operations: readonly Ope
         const noStore: Record<string, string> = operation.secret === true ? { "cache-control": "no-store" } : {};
         const header = req.headers["idempotency-key"];
         const key = typeof header === "string" ? header : undefined;
-        if (key !== undefined && !KEY_PATTERN.test(key)) throw new Refused("api-idempotency-key-invalid");
+        if (key === undefined ? operation.idempotencyRequired : !KEY_PATTERN.test(key)) throw new Refused("api-idempotency-key-invalid");
         // One credential's key is not another's: the stored key is the key with whose and which operation, hashed to a fixed length.
         const scoped = key === undefined ? undefined : createHash("sha256").update(`${caller?.credential.id ?? "anyone"}\n${operation.operationId}\n${key}`).digest("hex");
         // The target is part of the request: one key and one body sent to two approvals is two requests (a conflict), not a replay.
@@ -395,6 +395,7 @@ export function clientApi(deps: ClientApiDeps, table: { operations: readonly Ope
       // Only a read has a validator: a DELETE answers what it did, once.
       if (operation.method !== "GET") { write(res, 200, requestId, JSON.stringify(await handler(call))); return true; }
       const payload = JSON.stringify(await handler(call));
+      if (operation.secret === true) { write(res, 200, requestId, payload, { "cache-control": "no-store" }); return true; }
       const etag = etagOf(payload);
       if (matches(req.headers["if-none-match"], etag)) { write(res, 304, requestId, undefined, { etag }); return true; }
       write(res, 200, requestId, payload, { etag });

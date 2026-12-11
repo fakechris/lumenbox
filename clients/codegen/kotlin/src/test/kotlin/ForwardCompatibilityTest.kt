@@ -37,6 +37,8 @@ import com.lumenopen.lumenbox.generated.models.ForkCancelled
 import com.lumenopen.lumenbox.generated.models.ForkList
 import com.lumenopen.lumenbox.generated.models.InboxAllowResult
 import com.lumenopen.lumenbox.generated.models.InboxPage
+import com.lumenopen.lumenbox.generated.models.InboxReply
+import com.lumenopen.lumenbox.generated.models.InboxReplyAck
 import com.lumenopen.lumenbox.generated.models.LedgerEvent
 import com.lumenopen.lumenbox.generated.models.Me
 import com.lumenopen.lumenbox.generated.models.MessagePage
@@ -106,6 +108,8 @@ class ForwardCompatibilityTest {
         "InboxPage" to InboxPage.serializer(),
         "InboxReceipt" to InboxReceipt.serializer(),
         "InboxReceiptPage" to InboxReceiptPage.serializer(),
+        "InboxReply" to InboxReply.serializer(),
+        "InboxReplyAck" to InboxReplyAck.serializer(),
         "LedgerEvent" to LedgerEvent.serializer(),
         "Me" to Me.serializer(),
         "MessagePage" to MessagePage.serializer(),

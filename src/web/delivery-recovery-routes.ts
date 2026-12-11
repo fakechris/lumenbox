@@ -23,6 +23,11 @@ function operational(row: RecoveryView): RecoveryView {
   return { id, agentId, destination, at, phase, source, reason, title: "", conversation: "", content: "", contentIncluded: false, canSend: false, canDiscard: false, token: "" };
 }
 
+export function recordUnownedReply(record: WriteAdminAct, row: RecoveryView, action: "discard" | "send") {
+  return unrecorded(record, { act: action === "discard" ? "delivery.discard" : "delivery.send", subject: row.agentId, operation: row.id,
+    items: [{ kind: "reply", title: row.title.slice(0, 120), action }] });
+}
+
 export async function deliveryRecoveryRoute(route: string, url: URL, deps: {
   recovery: DeliveryRecovery;
   /** Refuses (and answers) who may not act on the page at all. */
@@ -58,8 +63,7 @@ export async function deliveryRecoveryRoute(route: string, url: URL, deps: {
     if (!mayActOn(shown.standing)) return { status: 403, body: apiError("delivery-not-yours") };
     if (body.action !== "discard" && body.action !== "send") return { status: 400, body: apiError("delivery-action") };
     if (shown.standing === "unowned") {
-      const refusal = unrecorded(deps.record, { act: body.action === "discard" ? "delivery.discard" : "delivery.send", subject: row.agentId, operation: id,
-        items: [{ kind: "reply", title: row.title.slice(0, 120), action: body.action }] });
+      const refusal = recordUnownedReply(deps.record, row, body.action);
       if (refusal) return refusal;
     }
     const reply = body.action === "discard" ? deps.recovery.discard(id, token, deps.by) : await deps.recovery.send(id, token, deps.by);

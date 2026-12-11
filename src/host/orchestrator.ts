@@ -70,7 +70,9 @@ import {
   type InterruptedTurn,
   type InterruptedTurnApproval,
   openTurnFor,
-} from "./resume.ts"; import { approvalsHolding, describeHolding, openTurnsOf } from "./approval-wait.ts"; import { OUTBOX_FILE, OutboxDrafts } from "./outbox-drafts.ts";
+} from "./resume.ts";
+import { cutBeforeFirstStep, resumeMarkerOf } from "./resume-shape.ts";
+import { approvalsHolding, describeHolding, openTurnsOf } from "./approval-wait.ts"; import { OUTBOX_FILE, OutboxDrafts } from "./outbox-drafts.ts";
 import { AgentRegistry, type AgentRecord } from "../agents/registry.ts"; import { permissionsInEffect } from "../agents/config-versions.ts";
 import { TemplateImportAccessDenied, TemplateImportPlanner, type TemplateImportOptions, type TemplateImportPlan, type TemplateImportRequest, type TemplateImportResult } from "./template-import-planner.ts";
 import { TemplateRecipePathStore } from "./template-recipe-paths.ts";
@@ -2015,7 +2017,7 @@ export class Orchestrator {
   }
 
   resumeInterrupted(only?: (turn: InterruptedTurn) => boolean): { resumed: number; abandoned: number; parked?: number } {
-    const outstanding = (only === undefined ? this.turns?.interrupted() : this.turns?.interrupted({ includeForks: true }).filter(only)) ?? []; // a fork's turn only by name (fork-recovery.ts)
+    const outstanding = (only === undefined ? this.turns?.left() : this.turns?.left({ includeForks: true }).filter(only)) ?? []; // what an earlier run left (INV-2852); a fork's turn only by name (fork-recovery.ts)
     let resumed = 0;
     let abandoned = 0;
     let parked = 0;
@@ -2056,7 +2058,9 @@ export class Orchestrator {
 
       // Known checkpoints continue in place; legacy turns use a resume note. Approvals stay parked.
       const steps = this.steps?.stepsOf(turn.id);
-      if (steps?.known === true) {
+      // A turn cut before its first step has no record there yet; it continues in place all the same (resume-shape.ts, INV-2948).
+      const inPlace = steps?.known === true || cutBeforeFirstStep(this.registry.readTranscript(agent.id, turn.conversation ?? MAIN_CONVERSATION), turn.id);
+      if (steps !== undefined && inPlace) {
         const pending = new Set(this.policy.pending().map(item => item.id));
         const waiting = steps.open.find(step => step.approvalId !== undefined && pending.has(step.approvalId));
         if (waiting !== undefined) {
@@ -2076,9 +2080,7 @@ export class Orchestrator {
       this.bus.sendFromUser(agent.id, resumePrompt(turn.about, turn.at), { ...(goal === undefined ? {} : { goal }),
         synthetic: true, // model-text: resume
         ...(turn.principalId !== undefined ? { principalId: turn.principalId } : {}),
-        resumeOf: { ...(turn.taskBinding !== undefined ? { taskBinding: turn.taskBinding } : {}), id: turn.id, attempt: turn.cleanExit ? turn.attempt : turn.attempt + 1,
-          ...(turn.personCanAnswer === true ? { personCanAnswer: true as const } : {}),
-          ...(turn.workId !== undefined ? { workId: turn.workId } : {}) },
+        resumeOf: resumeMarkerOf(turn),
         // The turn resumes in the conversation it was interrupted in: an answer to a
         // group chat's question must not surface in the team room.
         ...(turn.conversation !== undefined ? { conversation: turn.conversation } : {}),
@@ -2128,10 +2130,7 @@ export class Orchestrator {
       ...(turn.principalId !== undefined ? { principalId: turn.principalId } : {}),
       ...(turn.conversation !== undefined ? { conversation: turn.conversation } : {}),
       steerable: false,
-      resumeOf: { ...(turn.taskBinding !== undefined ? { taskBinding: turn.taskBinding } : {}), id: turn.id, attempt: turn.cleanExit ? turn.attempt : turn.attempt + 1,
-        ...(turn.personCanAnswer === true ? { personCanAnswer: true as const } : {}),
-        ...(turn.workId !== undefined ? { workId: turn.workId } : {}),
-        continues: true, ...(approval !== undefined ? { approval } : {}) },
+      resumeOf: { ...resumeMarkerOf(turn), continues: true, ...(approval !== undefined ? { approval } : {}) },
     });
     this.turns?.end(turn.id, "continued");
     void this.bus.wake(turn.agentId);

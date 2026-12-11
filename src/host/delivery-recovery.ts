@@ -233,7 +233,7 @@ export class DeliveryRecovery {
     }
   }
   private unsentOf(decision: Decision | undefined): UnsentReply | undefined {
-    if (decision === undefined || decision.phase !== "unknown") return undefined;
+    if (decision === undefined || (decision.phase !== "unknown" && !(decision.phase === "sending" && decision.afterUnconfirmed))) return undefined;
     const { delivery } = decision;
     return {
       id: decision.id, agentId: delivery.agentId, conversation: delivery.conversation, chatKey: delivery.chatKey,
@@ -463,7 +463,7 @@ export class DeliveryRecovery {
       authorityHash: this.authorityHash(delivery),
       deliveryHash: this.deliveryHash(delivery),
     };
-    this.record(delivery, view.title, "sending", by, { proof });
+    this.record(delivery, view.title, "sending", by, { proof, ...again, ...(again.afterUnconfirmed ? { reason: view.reason, externalEffectUnconfirmed: view.externalEffectUnconfirmed === true } : {}) });
     this.busy.add(id);
     try {
       await this.deps.send(delivery, content);
