@@ -915,8 +915,9 @@ export class ChannelManager {
 
   private directChat(at?: { adapterName: string; identity: string; chatKey: string; known?: true }): Addressed | undefined {
     const door = this.adapters.find(a => a.name === at?.adapterName);
-    if (!at || !door?.sendToChat) return;
-    if (at.known) return { adapter: door, identity: at.identity, chatKey: at.chatKey };
+    if (!at || !door) return;
+    if (at.known) return { adapter: door, identity: at.identity, ...(door.sendToChat && { chatKey: at.chatKey }) };
+    if (!door.sendToChat) return;
     return { adapter: { name: door.name, start: async () => {}, stop() {}, send: (identity, text) => door.send(identity, text), sendToChat: (key, text) => door.sendToChat!(key, text) }, identity: at.identity, chatKey: at.chatKey };
   }
 

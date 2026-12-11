@@ -1367,7 +1367,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
     incarnationOf,
     defaultAgentFor: adapterName => channelRecords.find(record => record.id === adapterName)?.defaultAgent,
     // Who a message reaches, by who wrote it (INV-2221, src/host/chat-route.ts); a direct chat seen here is where that person is written to afterwards.
-    route: (adapterName, message, name) => { if (message.privateChat === true) reach.noteDirect(message.identity, message.chatKey); return chatRoute.route(adapterName, message, name); },
+    route: (adapterName, message, name) => { if (message.privateChat) reach.noteDirect(message.identity, message.chatKey ?? (adapterName === "telegram" ? message.identity : undefined)); return chatRoute.route(adapterName, message, name); },
     // The door's room rules and guest switch (INV-429), read per message so an edit in
     // Settings takes effect without a restart — the same rule the roster follows.
     roomRulesFor: adapterName => channelRecords.find(record => record.id === adapterName)?.autoJoin,
