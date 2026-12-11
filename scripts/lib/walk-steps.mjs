@@ -26,6 +26,7 @@ const placed = (c, seen) => {
 export const STEPS = [
   {
     name: "a member answers their own approval; Team shows only the operational wait to the admin",
+    memberFixture: true,
     when: c => c.meta.memberWaits,
     act: async c => {
       const { base, agent, memberPrompt } = c.meta;

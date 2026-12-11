@@ -22,11 +22,11 @@ function keepPeople(got) {
 function loadPeople() {
   team.loadedAt = Date.now(); clearTimeout(team.timer);
   team.timer = setTimeout(function () { if (next.view === "settings" && settings.pane === "team" && !removing.id) loadPeople(); }, 15000);
-  if (isOrganisation()) getJson("/api/policy").then(function (got) {
-    team.waits = got.operationalWaits || [];
-    if (teamPaneOpen()) render();
-  }, function () {});
-  return getJson("/api/people").then(keepPeople, function (error) {
+  return getJson("/api/people").then(function (got) {
+    keepPeople(got);
+    if (team.installation.mode !== "organisation") { team.waits = []; return; }
+    return getJson("/api/policy").then(function (policy) { team.waits = policy.operationalWaits || []; }, function () {});
+  }, function (error) {
     team.people = team.people || []; team.error = error.message;
   }).then(function () { if (next.view === "settings") render(); });
 }
