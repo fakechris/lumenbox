@@ -54,7 +54,7 @@ function entryFor(entries, item) {
 /** Opens an item's conversation on its message; a question no longer waiting still opens its conversation, and says so. */
 function landOn(item) {
   var at = item.at || {}, conversation = at.conversation || "main";
-  var gone = !!at.question && !questionWaits(at.question, at.agentId, conversation), mark = !gone && !!(at.question || at.turn || at.message);
+  var gone = !!at.question && !questionWaits(at.question, at.agentId, conversation, true), mark = !gone && !!(at.question || at.turn || at.message);
   chat.anchor = mark ? (at.question ? { question: at.question } : at.turn ? { turn: at.turn } : { message: at.message }) : null;
   chat.tail = 0; chat.loading = ""; chat.loadedFor = ""; chat.entries = [];
   if (conversation === "main") { chat.focus = ""; chat.focusAsked = ""; }
@@ -106,7 +106,7 @@ function showEnd(view, target) {
 function focusAnchor(view) {
   var anchor = chat.anchor;
   if (!anchor) return false;
-  if (anchor.question && !questionWaits(anchor.question, chat.agentId, chat.focus || chat.conversation)) { chat.anchor = null; refreshSoon(); return false; }
+  if (anchor.question && !questionWaits(anchor.question, chat.agentId, chat.focus || chat.conversation, true)) { chat.anchor = null; refreshSoon(); return false; }
   var target = Array.prototype.filter.call(view.querySelectorAll(anchor.question ? "[data-question-id]" : "[data-anchored]"), function (node) {
     return !anchor.question || node.dataset.questionId === anchor.question;
   })[0];

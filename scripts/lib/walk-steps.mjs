@@ -50,6 +50,7 @@ export const STEPS = [
       const viewerQuestion = c.page.locator("#view .row[data-to-read]").filter({ hasText: "Approve the draft?" }).first();
       await viewerQuestion.waitFor({ state: "visible" });
       c.viewerQuestionControls = await viewerQuestion.locator("button:not(.open), input, textarea").count();
+      c.viewerQuestionCopy = await viewerQuestion.innerText();
       await c.addOtherPerson();
       await c.page.setExtraHTTPHeaders({ "x-agentbox-user": "web:other" });
       await c.open();
@@ -72,6 +73,7 @@ export const STEPS = [
       ...want(!c.viewerAskedToSettle, "a read-only owner is asked to settle a reply"),
       ...want(!c.viewerSidebarWait && !c.viewerNeedsBadge, "a read-only owner received an actionable inbox or sidebar badge"),
       ...want(c.viewerQuestionControls === 0, "a question shown for information gives the read-only reader an answer control"),
+      ...want(inc(c.viewerQuestionCopy, c.t("ui.next.ignored.work-waits")), "a read-only question does not explain the wait in neutral language"),
       ...want(c.viewerSidebarWait !== "undeliverable" && c.driverSidebarWait === "undeliverable",
         "the sidebar must count the pending reply only for the writable owner"),
       ...[["read-only failed reply", c.viewerFailurePin], ["read-only question", c.viewerQuestionPin],

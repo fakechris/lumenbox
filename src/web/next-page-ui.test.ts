@@ -2020,11 +2020,22 @@ test("workedFor and split folds around teammate replies", () => {
   const afterOtherPerson = activeDraw(activeTarget, [{ kind: "tools", tools: [activeQuestion] }, { kind: "text", role: "user", text: "somebody else's later message" }]);
   assert.equal(afterOtherPerson.lastAsk, null);
   assert.equal(activeTarget.kids.includes(activeCard), true, "another person's later message does not hide the original pending question");
+  const reader = { mine: [], unread: [{ ...pending, decision: false }], agents: { ada: { name: "Ada" } } };
+  const chat = { agentId: "ada", conversation: "main", focus: "" };
+  const readDraw = pageFunction("drawEntries", {
+    ...shared, next: reader, chat, fold: pageFunction("fold", shared),
+    askCard: pageFunction("askCard", { chat, el: fakeEl, t }),
+    questionWaits: pageFunction("questionWaits", { next: reader, chat }),
+  }) as typeof activeDraw;
+  const readingTarget = fakeEl("div", "thread");
+  readDraw(readingTarget, [{ kind: "tools", tools: [{ ...activeQuestion, question: { ...activeQuestion.question, options: ["Yes", "No"] } }] }]);
+  assert.deepEqual(readingTarget.kids.map(node => [node.dataset.questionId, node.kids.map(kid => kid.text)]),
+    [["q-template", ["ui.next.line.waiting-for-response", "Which template?"]]], "the read-only transcript shows the anchor and question, never the answer controls");
 });
 
 test("opening an Inbox question selects its agent, conversation and exact question; a failed answer can be retried", async () => {
   const item = { kind: "question", ref: "feishu-oc_7", answer: { agentId: "ada", conversation: "feishu-oc_7", questionId: "q-7" }, at: { agentId: "ada", conversation: "feishu-oc_7", question: "q-7" } };
-  const next = { view: "inbox", mine: [item] }, chat = { agentId: "ada", anchor: null as unknown, landed: "", markQuestion: "", tail: 20, loading: "", loadedFor: "ada", entries: ["old"], conversation: "feishu-oc_7", focus: "", focusAsked: "", topics: { "feishu-oc_7": { entries: ["stale"] } } };
+  const next = { view: "inbox", mine: [item], unread: [] as (typeof item)[] }, chat = { agentId: "ada", anchor: null as unknown, landed: "", markQuestion: "", tail: 20, loading: "", loadedFor: "ada", entries: ["old"], conversation: "feishu-oc_7", focus: "", focusAsked: "", topics: { "feishu-oc_7": { entries: ["stale"] } } };
   const opened: string[] = [], focusAtOpen: string[] = [], failed: unknown[] = [], posts: unknown[] = [];
   // An AskUser question is one case of landing on an item's message (next-land-ui.ts, INV-2739).
   const landOn = pageFunction("landOn", {
@@ -2041,6 +2052,11 @@ test("opening an Inbox question selects its agent, conversation and exact questi
   assert.deepEqual(JSON.parse(JSON.stringify(chat.anchor)), { question: "q-7" });
   assert.equal((pageFunction("anchorQuery", { chat, encodeURIComponent }) as () => string)(), "&questionId=q-7", "the read is centred on the question, as before");
   assert.equal(chat.tail, 0); assert.equal(chat.loading, ""); assert.equal(chat.loadedFor, ""); assert.equal(chat.entries.length, 0);
+  next.mine = []; next.unread = [item];
+  landOn(item);
+  assert.deepEqual(JSON.parse(JSON.stringify(chat.anchor)), { question: "q-7" }, "the same question still lands from the informational Inbox");
+  assert.equal(failed.length, 0, "an existing read-only question is not reported gone");
+  next.mine = [item]; next.unread = [];
   chat.loadedFor = "ada"; chat.entries = ["old"];
   let loads = 0, refreshes = 0; const topicReads: [string, boolean][] = [];
   const sendQuestionAnswer = pageFunction("sendQuestionAnswer", {
