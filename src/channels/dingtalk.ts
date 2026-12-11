@@ -66,7 +66,7 @@ import { StreamConnection } from "./stream-connection.ts";
 import type { SocketLine } from "./status-line.ts";
 import { roomFactsOf, type RoomFacts } from "./dingtalk-room.ts";
 import { identityOf, senderOf, staffIdOf } from "./dingtalk-sender.ts";
-import { personOfChatKey, writingFirst } from "./person-chat.ts";
+import { personChatKey, personOfChatKey, writingFirst } from "./person-chat.ts";
 
 /**
  * The callback topic a bot's messages arrive on, and its REST twin's path.
@@ -1240,9 +1240,7 @@ export class DingTalkChannel implements ChannelAdapter {
    *
    * The frame says who pressed and which static value the button carries; this map
    * through the instance id back to the pending approval is what makes it a
-   * decision. Replies land in the room the card was delivered to when it was a
-   * group, and in the sender's conversation otherwise — mirroring how the Feishu
-   * adapter routes a pressed answer.
+   * decision. Replies land in the card's group or go directly to the presser.
    */
   private async handleCardCallback(
     raw: string,
@@ -1282,7 +1280,8 @@ export class DingTalkChannel implements ChannelAdapter {
       if (press.spaceType === "IM_GROUP" && typeof press.spaceId === "string" && press.spaceId !== "") {
         await this.sendToChat(`${this.name}:${press.spaceId}`, line);
       } else {
-        await this.send(identity, line);
+        const direct = personChatKey(identity);
+        if (direct !== undefined) await this.sendToChat(direct, line);
       }
     } catch (error) {
       const detail = error instanceof Error ? error.message : String(error);
@@ -1345,9 +1344,9 @@ export class DingTalkChannel implements ChannelAdapter {
   /** An explicit chat might be private even if the person last spoke in a group. */
   private async deliverApprovalCard(identity: string, card: ApprovalCardState, chatKey?: string): Promise<string | undefined> {
     const conversationId = chatKey === undefined ? this.identities.get(identity) ?? "" : parseChatKey(chatKey).conversationId;
-    const type = this.conversations.get(conversationId)?.conversationType;
-    if (type === undefined) return undefined;
-    const target = { route: outboundRoute(type), conversationId, ...staffIdOf(this.name, identity) };
+    const conversation = this.conversations.get(conversationId);
+    if (conversation === undefined) throw new Error("no known chat for approval card");
+    const target = { route: outboundRoute(conversation.conversationType), conversationId, ...staffIdOf(this.name, identity) };
     const approvalId = card.approvalId;
     const instanceId = await this.createAndDeliverCard(
       target,
