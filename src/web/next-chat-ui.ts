@@ -743,6 +743,7 @@ function loadThread() {
   var request = ++chat.request;
   chat.loading = id; chat.readFailed = "";
   var question = !chat.focus && typeof anchorQuery === "function" ? anchorQuery() : ""; // what a press on "Needs you" landed on (next-land-ui.ts)
+  var carried = question ? chat.anchor : null; // the press this read is asked with: only its answer may say the message is not there (INV-2853)
   getJson("/api/transcript?sent=1&requests=1&unread=1&sync=1" + question + (chat.tail ? "&tail=" + chat.tail : "") + "&agent=" + encodeURIComponent(id) + "&conversation=" + encodeURIComponent(chat.conversation)).then(function (snapshot) {
     if (!chatReadCurrent(read)) return;
     chatReadFinish(read, snapshot, function (entries) {
@@ -752,7 +753,7 @@ function loadThread() {
     var merged = withSent(entries, chat.sent, id, chat.conversation, busy); chat.sent = merged.sent; // INV-2367
     // What the record does not hold yet waits at the end, below what the agent is saying now, whatever the record holds above it (INV-2495).
     chat.entries = merged.entries.filter(function (entry) { return !entry.unread && !entry.sending; }); chat.unread = merged.entries.filter(function (entry) { return entry.unread || entry.sending; });
-    chat.loadedFor = id; chat.loading = "";
+    chat.loadedFor = id; chat.loading = ""; chat.anchorRead = carried;
     });
     if (next.view === "chat") render();
     seeChat(true); // a read on screen is a look (INV-2369 for the other times one happens)

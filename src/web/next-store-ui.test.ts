@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import vm from "node:vm";
 import { NEXT_CHAT_JS } from "./next-chat-ui.ts";
+import { NEXT_LAND_JS } from "./next-land-ui.ts";
 import { NEXT_STOP_JS } from "./next-stop-ui.ts";
 import { NEXT_TOPICS_JS } from "./next-topics-ui.ts";
 import { NEXT_VIEWS_JS } from "./next-views-ui.ts";
@@ -226,4 +227,23 @@ test("a conversation that cannot be read is asked for once, says so with a way t
   p.run(`chat.loadedFor = ""`); redraw(); thread().at(-1)!.reject(new Error("gone")); await tick();
   p.run(`setChatTarget("bob")`);
   assert.equal(p.run("chatNeedsRead()"), true);
+});
+
+test("a press on \"Needs you\" while a read of that conversation is out still lands: the message is let go only by the read that was asked with it (04-F13)", async () => {
+  const p = page();
+  vm.runInContext(sourceOf(NEXT_LAND_JS, "focusAnchor"), p.c);
+  Object.assign(p.c, { questionWaits: () => true, dockEntries: () => [], openFocusNeed() {}, anchorQuery: () => (p.c.chat.anchor ? "&message=m-old" : "") });
+  const thread = () => p.reads.filter(read => read.url.startsWith("/api/transcript") && read.url.includes("conversation=main"));
+  /** A drawn conversation holding these anchored messages. */
+  const view = (anchored: string[]) => ({ querySelectorAll: () => anchored.map(id => ({ dataset: { anchored: id }, scrollIntoView() {}, classList: { add() {} } })) });
+  p.run("loadThread()"); // a turn is running: a read is out, asked before the press
+  p.run(`chat.anchor = { message: "m-old" }; chat.landed = "reply:owed"; chat.loadedFor = ""; loadThread()`); // the press: its read waits for the one that is out
+  assert.equal(thread().length, 1);
+  await p.answer(thread()[0]!, { entries: [{ kind: "text", role: "assistant", text: "the newest part" }], cursor: "e1:1", live: null });
+  assert.equal(thread().length, 2, "the read asked with the press goes out when the first lands");
+  p.run("0"); p.c.focusAnchor(view([])); // the first read is drawn: it does not hold the old message
+  assert.deepEqual(JSON.parse(p.run("JSON.stringify(chat.anchor)")), { message: "m-old" }, "it was not the read that was asked for that message: the press is not forgotten");
+  await p.answer(thread()[1]!, { entries: [{ kind: "text", role: "user", text: "the old message", anchored: true }], cursor: "e1:2", live: null });
+  p.c.focusAnchor(view([]));
+  assert.equal(p.run("chat.anchor"), null, "the read asked with it did not hold it either: now it is let go");
 });

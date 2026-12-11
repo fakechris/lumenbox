@@ -75,7 +75,10 @@ export interface PageStore {
 export interface StoreChange { duplicate: boolean; reset: boolean; flight: boolean; expired: boolean }
 
 function storeNew(): PageStore {
-  return { epoch: "", seq: 0, past: {}, stops: {}, presses: 0, expired: {}, ui: { conversationAsked: 0, deliveredPreviews: { panel: {}, review: {} }, skillLoad: null }, flight: { rev: 0, cursor: null, turns: {}, ended: {}, stalled: {}, started: {}, log: [], lost: -1 } };
+  return {
+    epoch: "", seq: 0, past: {}, stops: {}, presses: 0, expired: {},
+    ui: { conversationAsked: 0, deliveredPreviews: { panel: {}, review: {} }, skillLoad: null },
+    flight: { rev: 0, cursor: null, turns: {}, ended: {}, stalled: {}, started: {}, log: [], lost: -1 } };
 }
 
 /** A stream position, `epoch:seq`, or null when the text is not one. */

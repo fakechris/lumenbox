@@ -112,6 +112,8 @@ function focusAnchor(view) {
   })[0];
   if (!target) {
     if (anchor.question || chat.focus) return false;
+    // The read drawn was asked before the press: the one asked with it has not landed, and only that one can say the message is not there (04-F13).
+    if (chat.anchorRead !== anchor) return false;
     chat.anchor = null;
     var agent = next.agents[chat.agentId];
     var id = chat.landed; // opened after this draw: the card's own draw is another
