@@ -46,6 +46,10 @@ export const STEPS = [
       c.viewerNeedsBadge = await c.page.locator("#needs, #agents .chip-need").evaluateAll(nodes => nodes.some(node => node.getClientRects().length > 0));
       c.viewerFailurePin = await pinCopy(unsentReply.failedWork);
       c.viewerQuestionPin = await pinCopy(unsentReply.question.title);
+      await c.page.locator("#needs-meta .side-to-read").click();
+      const viewerQuestion = c.page.locator("#view .row[data-to-read]").filter({ hasText: "Approve the draft?" }).first();
+      await viewerQuestion.waitFor({ state: "visible" });
+      c.viewerQuestionControls = await viewerQuestion.locator("button:not(.open), input, textarea").count();
       await c.addOtherPerson();
       await c.page.setExtraHTTPHeaders({ "x-agentbox-user": "web:other" });
       await c.open();
@@ -67,6 +71,7 @@ export const STEPS = [
     expect: async c => [
       ...want(!c.viewerAskedToSettle, "a read-only owner is asked to settle a reply"),
       ...want(!c.viewerSidebarWait && !c.viewerNeedsBadge, "a read-only owner received an actionable inbox or sidebar badge"),
+      ...want(c.viewerQuestionControls === 0, "a question shown for information gives the read-only reader an answer control"),
       ...want(c.viewerSidebarWait !== "undeliverable" && c.driverSidebarWait === "undeliverable",
         "the sidebar must count the pending reply only for the writable owner"),
       ...[["read-only failed reply", c.viewerFailurePin], ["read-only question", c.viewerQuestionPin],

@@ -98,12 +98,12 @@ export function owedWork<T extends { ref: string; tasks?: readonly string[] }>(m
 }
 
 /** A readable wait does not ask a viewer to act. */
-export function actionableFor<T>(mine: T[], role?: Role): T[] {
-  return role === "viewer" ? [] : mine;
+export function mayActOnAttention(role?: Role): boolean {
+  return role !== "viewer";
 }
 
 /** `now`: the moment the list is read at; the clock's, unless a caller that must not depend on it (a test) says. */
-export async function decisionsFor(world: DecisionWorld, viewer: Viewer, now?: Date): Promise<Attention> {
+export async function decisionsFor(world: DecisionWorld, viewer: Viewer, now?: Date): Promise<Attention & { readOnly?: true }> {
   const { sees, all } = viewer;
   const agentOk = (agentId: string | undefined) => all || agentId === undefined || sees.agent(agentId);
   const found = attentionFor({
@@ -142,6 +142,8 @@ export async function decisionsFor(world: DecisionWorld, viewer: Viewer, now?: D
     ...(all ? { all: true } : {}), ...(now !== undefined ? { now } : {}),
   });
   fileItems(found, world.listed?.(viewer) ?? []);
-  if (!all) found.mine = actionableFor(found.mine, viewer.role);
+  if (!all && !mayActOnAttention(viewer.role)) return {
+    ...found, readOnly: true, mine: [], unread: [...found.unread, ...found.mine.map(item => ({ ...item, decision: false }))],
+  };
   return found;
 }
