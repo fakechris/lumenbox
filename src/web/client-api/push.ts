@@ -19,7 +19,7 @@ import { isWithinQuietHours, knownTimeZone, sendWakes } from "../../push-gateway
 import { heldBack, QUIET_CATCH_UP, silentAt, type WakeClass, type WakeHold } from "../../push-gateway/wake-rules.ts";
 import type { DevicePush } from "../device-credentials.ts";
 import { lastReport } from "../task-board-record.ts";
-import type { ChangeLine } from "./change-ledger.ts";
+import { type ChangeLine, isSecretInboxChange } from "./change-ledger.ts";
 import { type Call, type ClientApiDeps, callAs, refuse } from "./frame.ts";
 import { inboxOf } from "./inbox.ts";
 import { outcomeOfTicket, type PushEntry, type PushLog } from "./push-log.ts";
@@ -136,6 +136,7 @@ export async function notificationOf(call: Call, seq: number) {
     return { seq, itemId: `test:${seq}`, kind: "test", title: tr("api.notification.test.title", call.locale), body: tr("api.notification.test.body", call.locale), at, ...silentFor(call, wakeClassOf(line)) };
   }
   if (line.type === "inbox") {
+    if (isSecretInboxChange(line) && call.deps.installationMode() === "organisation" && !sightOf(call).change(line)) return undefined;
     // Only if it still waits on this person: a push for somebody else's item, or one already answered, says nothing. What may be
     // done about it and where it opens are the inbox item's own fields, from the one reckoning (inbox.ts), never worked out again.
     const item = (await inboxOf(call)).find(entry => entry.id === line.id);

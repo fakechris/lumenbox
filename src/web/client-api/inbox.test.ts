@@ -14,17 +14,31 @@ import { join } from "node:path";
 import { IdempotencyStore } from "../idempotency.ts";
 import type { ClientCredential } from "../mcp-tokens.ts";
 import { answerSecret, type SecretRequest } from "../secret-requests.ts";
-import { clientApi } from "./frame.ts";
+import { type Call, clientApi } from "./frame.ts";
 import type { DecisionAccess } from "./inbox.ts";
 import { stepUpRequiredFor, stepUpText, verifyStepUp } from "./step-up.ts";
 import { decisionsFor, type DecisionWorld } from "../decisions.ts";
 import { personActions } from "../person-actions.ts";
 import { inboxChanges } from "./inbox.ts";
+import { sightOf } from "./visibility.ts";
 import type { Task } from "../../host/tasks.ts";
 
 import { tempDir, useTempDirCleanup } from "../../testing/temp-dir.ts";
 
 useTempDirCleanup();
+
+test("secret sync requires an owner and reach, or a verified unclaimed request for an Admin", () => {
+  const legacy = { type: "inbox", id: "secret:FIXTURE_ONLY", assigneeId: "shared" } as const;
+  const read = (id: string, role: "driver" | "admin", reaches = true, mode = "organisation") => sightOf({
+    caller: { person: { id, role }, credential: { kind: "personal", scopes: ["work:decide"] } },
+    deps: { world: { reachOf: () => ({ agent: () => reaches }), tasks: () => [] }, installationMode: () => mode },
+  } as unknown as Call).change;
+  const member = read("owner", "driver"), peer = read("peer", "driver"), admin = read("admin", "admin");
+  const owned = { ...legacy, secretOwner: "owner" }, unclaimed = { ...legacy, secretOwner: null };
+  assert.deepEqual([member(owned), peer(owned), admin(owned), read("owner", "driver", false)(owned)], [true, false, false, false]);
+  assert.deepEqual([member(unclaimed), peer(unclaimed), admin(unclaimed)], [false, false, true]);
+  assert.deepEqual([member(legacy), peer(legacy), admin(legacy), read("peer", "driver", true, "single-machine")(legacy)], [false, false, false, true]);
+});
 
 // Ann answers from her phone, a device with a step-up key (docs/110 §4); Dee with a personal token.
 const deviceKey = generateKeyPairSync("ec", { namedCurve: "P-256" });

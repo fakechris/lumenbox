@@ -101,6 +101,8 @@ resolvable owner, the Admin can settle the wait; they cannot declare a wait uncl
 A personal installation has one Owner and retains its existing owner controls. The local
 installation credential is a host operator identity, not a signed-in organisation Admin; protect
 it as host access. A signed-in Admin has no extra ability to enter a member's personal box.
+The client inbox sync feed uses the same ownership boundary for credential requests. Older
+sync records that lack ownership are hidden; still-pending requests sync under their current owner.
 Older box-wide standing approvals are not inherited by signed-in organisation members: the
 next matching member action asks that member once for a new scoped decision. Admins can still
 revoke the previous grants in the Permissions Ledger.

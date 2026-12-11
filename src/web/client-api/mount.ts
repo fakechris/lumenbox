@@ -268,7 +268,8 @@ export function mountClientApi(server: {
     const everyone = { principalId: "", identities: [], all: true, sees: { agent: () => true, box: () => true, task: () => true } };
     const all = await decisionsFor(decisions.world, everyone);
     const found = { items: [...all.mine, ...all.unread], approvals: decisions.world.approvals(), drafts: decisions.world.drafts(), tasks: decisions.world.tasks(), secrets: decisions.secrets.pending.list() };
-    for (const line of inboxChanges(changes.lastOf("inbox"), inboxRouting(found))) changes.append(line);
+    const ownerOfSecret = membersAnswerSecrets() ? decisions.secrets.ownerOf : undefined;
+    for (const line of inboxChanges(changes.lastOf("inbox"), inboxRouting(found, ownerOfSecret))) changes.append(line);
     // And what was answered: a record per receipt not yet told of, oldest first (receipts.ts). One the ledger has let go of is not told again.
     const answered = answeredOf(decisions.world.tasks(), receipts.consents(), id => registry.has(id));
     const horizon = Date.now() - (RETAIN_DAYS - 1) * 24 * 3_600_000;

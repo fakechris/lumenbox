@@ -51,11 +51,14 @@ export function memberWaitsOf(world: OwnerWorld) {
   return (wait: MemberWait, reader: WaitReader): WaitStanding => {
     if (reader.all) return "owned";
     if (!world.organisation()) return reader.sees.agent(wait.agentId) ? "owned" : "none";
-    const owner = waitOwner(wait, world);
-    if (owner !== undefined && owner === reader.principalId && reader.sees.agent(wait.agentId)) return "owned";
-    if (reader.role !== "admin") return "none";
-    return owner === undefined ? "unowned" : "operational";
+    return organisationWaitStanding(wait.agentId, waitOwner(wait, world), reader);
   };
+}
+
+export function organisationWaitStanding(agentId: string, owner: string | undefined, reader: Omit<WaitReader, "all">): WaitStanding {
+  if (owner !== undefined && owner === reader.principalId && reader.sees.agent(agentId)) return "owned";
+  if (reader.role !== "admin") return "none";
+  return owner === undefined ? "unowned" : "operational";
 }
 
 export function operationalWaits<T extends WaitReader>(input: {

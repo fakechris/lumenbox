@@ -20,6 +20,7 @@ import type { PendingApproval } from "../../host/policy.ts";
 import type { Task } from "../../host/tasks.ts";
 import type { OutboxAnswer } from "../outbox-answer.ts";
 import type { SecretRequest } from "../secret-requests.ts";
+import type { ChangeInput } from "./change-ledger.ts";
 import type { Call, ClientPerson } from "./frame.ts";
 import { refuse } from "./frame.ts";
 import { stepUpRequiredFor, stepUpText, verifyStepUp, wordsDigest } from "./step-up.ts";
@@ -345,33 +346,44 @@ export async function decideWork(call: Call) {
  * The change records that bring the ledger's word on what waits on people up to `rows`: an item that came, or whose route
  * changed (it moved to another agent: its new audience is told), is an upsert; one that went is a delete, routed as it was.
  */
-export function inboxChanges(last: ReadonlyMap<string, { op: "upsert" | "delete"; assigneeId?: string; requester?: string }>, rows: readonly { id: string; agentId?: string; requester?: string }[]) {
-  type Line = { type: "inbox"; id: string; op: "upsert" | "delete"; assigneeId?: string; requester?: string };
-  const lines: Line[] = [], present = new Set<string>();
-  const routed = (agentId: string | undefined, requester: string | undefined) => ({ ...(agentId !== undefined ? { assigneeId: agentId } : {}), ...(requester !== undefined ? { requester } : {}) });
+type InboxRoute = { id: string; agentId?: string; requester?: string; secretOwner?: string | null };
+type InboxLine = Pick<ChangeInput, "op" | "assigneeId" | "requester" | "secretOwner">;
+
+export function inboxChanges(last: ReadonlyMap<string, InboxLine>, rows: readonly InboxRoute[]): ChangeInput[] {
+  const lines: ChangeInput[] = [], present = new Set<string>();
+  const routed = (agentId?: string, requester?: string, secretOwner?: string | null) => ({
+    ...(agentId !== undefined ? { assigneeId: agentId } : {}), ...(requester !== undefined ? { requester } : {}),
+    ...(secretOwner !== undefined ? { secretOwner } : {}),
+  });
   for (const row of rows) {
     if (present.has(row.id)) continue;
     present.add(row.id);
     const before = last.get(row.id);
-    const moved = before !== undefined && (before.assigneeId !== row.agentId || before.requester !== row.requester);
-    if (before === undefined || before.op === "delete" || moved) lines.push({ type: "inbox", id: row.id, op: "upsert", ...routed(row.agentId, row.requester) });
+    const moved = before !== undefined && (before.assigneeId !== row.agentId || before.requester !== row.requester || before.secretOwner !== row.secretOwner);
+    if (before === undefined || before.op === "delete" || moved) lines.push({ type: "inbox", id: row.id, op: "upsert", ...routed(row.agentId, row.requester, row.secretOwner) });
   }
-  for (const [id, line] of last) if (line.op !== "delete" && !present.has(id)) lines.push({ type: "inbox", id, op: "delete", ...routed(line.assigneeId, line.requester) });
+  for (const [id, line] of last) if (line.op !== "delete" && !present.has(id)) lines.push({ type: "inbox", id, op: "delete", ...routed(line.assigneeId, line.requester, line.secretOwner) });
   return lines;
 }
 
 /** What the change record keeps of what waits on people: the item's id and how it is routed (visibility.ts). Never its words. */
-export function inboxRouting(found: Awaited<ReturnType<DecisionAccess["inbox"]>>): { id: string; agentId?: string; requester?: string }[] {
+export function inboxRouting(found: Awaited<ReturnType<DecisionAccess["inbox"]>>, ownerOfSecret?: (request: SecretRequest) => string | undefined): InboxRoute[] {
   const approvals = new Map(found.approvals.map(item => [item.id, item.agentId]));
   const drafts = new Map(found.drafts.map(draft => [draft.id, draft.agentId]));
   const tasks = new Map(found.tasks.map(task => [task.id, task]));
-  const rows: { id: string; agentId?: string; requester?: string }[] = [];
+  const secrets = new Map(found.secrets.map(request => [secretRefOf(request), request]));
+  const rows: InboxRoute[] = [];
   for (const item of found.items) {
     if (!isDecision(item) && item.urgent !== true) continue; // only what needs somebody, and an urgent event, is told of (docs/110 §5, docs/121 §10)
     const task = tasks.get(item.ref);
     const agentId = item.kind === "approval" ? approvals.get(item.ref) : item.kind === "outbox" ? drafts.get(item.ref)
       : item.answer?.agentId ?? task?.assigneeId ?? (item.kind === "paused" || item.kind === "secret" ? item.agentId ?? item.ref : undefined);
     const id = itemIdOf(item);
+    if (item.kind === "secret" && ownerOfSecret !== undefined) {
+      const request = secrets.get(item.ref);
+      if (request !== undefined) rows.push({ id, agentId: request.agentId, secretOwner: ownerOfSecret(request) ?? null });
+      continue;
+    }
     rows.push({ id, ...(agentId !== undefined ? { agentId } : task !== undefined ? { requester: task.requester } : {}) });
   }
   return rows;
