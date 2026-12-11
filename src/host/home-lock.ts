@@ -12,9 +12,17 @@
  * ended: marked `stopped` by a run that left on purpose, left unmarked by one that died. The
  * recovery reads that as part of what the last run left.
  *
+ * "Alive" is a comparison of identity, not of a number. A pid is reused: after a crash or a power
+ * loss the file names a pid that may by now belong to some other program, and a lock that obeyed
+ * it would refuse every start until a person deleted a file. So the record also carries when its
+ * holder's process started, as the system reports it, and a pid whose process started at another
+ * time is not the holder. Where the system cannot be asked (Windows), the holder refreshes a
+ * heartbeat in the file instead, and a holder whose heartbeat has gone quiet is gone.
+ *
  * A lock file, not a lock call: it has to be readable by the next process after its holder is
  * dead, and no coordination service is wanted for one machine's home.
  */
+import { execFileSync } from "node:child_process";
 import { closeSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync, writeSync } from "node:fs";
 import { join } from "node:path";
 
@@ -23,7 +31,19 @@ export const HOME_LOCK_FILE = "HOST.lock";
 /** How the run before this one ended: `none` when no run held the home before. */
 export type LastStop = "none" | "stopped" | "died";
 
-interface LockRecord { pid: number; at: string; boot?: string; stopped?: { at: string; how: string } }
+interface LockRecord {
+  pid: number;
+  at: string;
+  /** When the holder's process started, in the system's own words; absent where it cannot be asked. */
+  started?: string;
+  /** The holder's last heartbeat, kept only where `started` is not available. */
+  beat?: string;
+  boot?: string;
+  stopped?: { at: string; how: string };
+}
+
+/** A holder without a start time refreshes its heartbeat this often, and is taken for gone after this long without one. */
+export const HEARTBEAT_MS = 20_000, HEARTBEAT_STALE_MS = 90_000;
 
 /** A live process holds the home. Not a crash and not a damaged home: start again when it has stopped. */
 export class HomeHeldError extends Error {
@@ -46,7 +66,23 @@ export interface HomeLockOptions {
   pid?: number;
   /** Whether a process is still there; EPERM counts as there. */
   alive?: (pid: number) => boolean;
+  /** When a process started, as the system says it; undefined when it cannot be asked or the process is gone. */
+  startOf?: (pid: number) => string | undefined;
   now?: () => Date;
+}
+
+/**
+ * `ps -o lstart=`: the start time of one process, to the second, on macOS and Linux. In the C locale, so two runs under
+ * different language settings read the same words. Not on Windows, which has no `ps`: the heartbeat stands in there.
+ */
+export function processStart(pid: number): string | undefined {
+  if (process.platform === "win32") return undefined;
+  try {
+    const out = execFileSync("ps", ["-o", "lstart=", "-p", String(pid)], { encoding: "utf8", env: { ...process.env, LC_ALL: "C", LANG: "C" }, stdio: ["ignore", "pipe", "ignore"], timeout: 5_000 }).trim();
+    return out === "" ? undefined : out;
+  } catch {
+    return undefined;
+  }
 }
 
 function there(pid: number): boolean {
@@ -70,7 +106,14 @@ function read(path: string): LockRecord | undefined {
 /** Takes the home for this process, or throws `HomeHeldError` naming the live process that has it. */
 export function holdHome(home: string, options: HomeLockOptions = {}): HomeHold {
   const path = join(home, HOME_LOCK_FILE), pid = options.pid ?? process.pid, alive = options.alive ?? there, now = options.now ?? (() => new Date());
-  let mine: LockRecord = { pid, at: now().toISOString() };
+  const startOf = options.startOf ?? processStart, started = startOf(pid);
+  let mine: LockRecord = { pid, at: now().toISOString(), ...(started !== undefined ? { started } : { beat: now().toISOString() }) };
+  /** Whether the process the record names is the one that wrote it, and still there. */
+  const holds = (held: LockRecord): boolean => {
+    if (!alive(held.pid)) return false;
+    if (held.started !== undefined) { const seen = startOf(held.pid); return seen === undefined || seen === held.started; } // cannot be asked now: obeyed, not displaced
+    return held.beat === undefined || now().getTime() - Date.parse(held.beat) < HEARTBEAT_STALE_MS;
+  };
   let last: LastStop = "none";
   mkdirSync(home, { recursive: true });
   for (let attempt = 0; ; attempt++) {
@@ -84,7 +127,7 @@ export function holdHome(home: string, options: HomeLockOptions = {}): HomeHold 
       if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
       const held = read(path);
       // A holder that said it stopped is leaving or gone; one that did not is displaced only when its process is.
-      if (held !== undefined && held.pid !== pid && held.stopped === undefined && alive(held.pid)) throw new HomeHeldError(home, held.pid);
+      if (held !== undefined && held.pid !== pid && held.stopped === undefined && holds(held)) throw new HomeHeldError(home, held.pid);
       if (attempt >= 2) throw new Error(`${path} could not be taken. Remove it if no LumenBox process is running, then start again.`);
       // The same process starting a host again (an embedded restart) has not died: that is a stop.
       if (held !== undefined) last = held.stopped !== undefined || held.pid === pid ? "stopped" : "died";
@@ -100,11 +143,15 @@ export function holdHome(home: string, options: HomeLockOptions = {}): HomeHold 
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
     }
   };
+  // Only a holder the system cannot vouch for keeps a heartbeat; it does not keep the process alive.
+  const beating = started === undefined ? setInterval(() => { if (read(path)?.pid === pid) { mine = { ...mine, beat: now().toISOString() }; write(); } }, HEARTBEAT_MS) : undefined;
+  beating?.unref();
   return {
     last,
     name: boot => { if (boot !== undefined && read(path)?.pid === pid) { mine = { ...mine, boot }; write(); } },
     stopped: how => {
       // Only its own record: a process that lost the home to another must not mark that one as stopped.
+      if (beating !== undefined) clearInterval(beating);
       if (mine.stopped !== undefined || read(path)?.pid !== pid) return;
       mine = { ...mine, stopped: { at: now().toISOString(), how } };
       write();
