@@ -330,11 +330,24 @@ test("credential sync keeps names with the request owner in a shared box, includ
   assert.equal((await notification(dee, old.seq)).status, 404, "an old sequence cannot resolve to the new request with the same name");
   for (const token of [ivy, ann]) assert.equal((await notification(token, current!.seq)).status, 404);
 
+  const stream = await fetch(`${box.url()}/api/v1/events`, {
+    headers: { authorization: `Bearer ${ann}` }, signal: AbortSignal.timeout(10_000),
+  });
+  const reader = stream.body!.getReader();
+  let opening = "";
+  while (!opening.includes("event: ready")) {
+    const chunk = await reader.read();
+    assert.equal(chunk.done, false, "the Admin's stream opens");
+    opening += new TextDecoder().decode(chunk.value);
+  }
+  new box.Principals().save(box.roster.map(person => person.id === "ann" ? { ...person, role: "driver" } : person));
+
   const dismissed = await box.call(box.op("answerInboxItem"), { token: dee, id: personal, body: { action: "dismiss" } });
   assert.equal(dismissed.status, 200, await dismissed.text());
   assert.deepEqual((await changes(dee, current!.seq)).map(item => [item.id, item.op]), [[personal, "delete"]]);
   assert.deepEqual(await changes(ivy, current!.seq), []);
-  assert.ok((await changes(ann, current!.seq)).every(item => item.id !== personal));
+  assert.ok((await reader.read()).done, "demotion closes the open stream before the next event");
+  assert.deepEqual(await changes(ann), [], "the former Admin no longer sees unclaimed requests");
 });
 
 test("a phone away for more than the page's 512 live events, and across a restart, catches up exactly: what changed, once each, only what it may read, and no reset", async t => {
