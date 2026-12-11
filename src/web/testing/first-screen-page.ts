@@ -22,6 +22,8 @@ export function pageFunctions(names: readonly string[], globals: Record<string, 
     }
     return script.slice(start, end);
   });
+  // The work is read from the page's store (`taskRows`, INV-2853): a test that hands its work as `next.rows` is read those rows.
+  if (!("taskRows" in globals) && "next" in globals) Object.defineProperty(globals, "taskRows", { value: () => (globals.next as { rows?: unknown[] } | undefined)?.rows ?? [], enumerable: true });
   const context = vm.createContext(globals);
   vm.runInContext(sources.join("\n"), context);
   return Object.fromEntries(names.map(name => [name, context[name] as (...args: any[]) => any]));

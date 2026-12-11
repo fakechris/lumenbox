@@ -34,7 +34,7 @@ const DRAWN = ["deliveredWhere", "deliveredFiles", "deliverableAddress", "delive
 function page(rows: unknown[] = []) {
   const fetched: string[] = [], opened: string[] = [];
   const globals: Record<string, unknown> = {
-    el, t, need: { previews: {} }, store: { ui: { deliveredPreviews: { panel: {}, review: {} } } }, next: { rows }, DELIVERED_WORK: "/home/box/work", HOST_NOTES: {},
+    el, t, need: { previews: {} }, store: { ui: { deliveredPreviews: { panel: {}, review: {} } } }, taskRows: () => rows, DELIVERED_WORK: "/home/box/work", HOST_NOTES: {},
     PREVIEW_KIND: { md: "text", png: "image" }, bytes: (size: number) => `${size} B`, rich: (text: string, cls: string) => el("div", cls, text),
     failed: (error: unknown) => { throw error; }, agentName: (id: string) => id, agoText: () => "now", reportBlock: () => el("div"), REPORT_ORDER: [],
     document: { createElement: (tag: string) => el(tag) }, openPanel: (id: string) => opened.push(id),
