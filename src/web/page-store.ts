@@ -1,0 +1,195 @@
+/**
+ * The page's store (INV-2853): what the page knows that the server told it, kept by id, and changed in one place.
+ *
+ * The page used to keep such things wherever they were first needed: an agent's `running` flag flipped by any
+ * conversation's event, a topic's "working" mark set and cleared by events alone, each with its own idea of when it was
+ * true. Here a slice is a plain object keyed by the id of the thing; `storeApply` is the one way an event changes it and
+ * `storeInstall…` the one way a read does. Both are safe to repeat and to interleave:
+ *
+ *   - an event carries its position in the stream (`epoch:seq`); one at or before the last applied is a repeat and
+ *     changes nothing;
+ *   - a read carries the position it was true at (its `cursor`). It is installed, and the events the page has seen
+ *     since that position are applied on top again, so a read that was slow loses nothing that happened meanwhile;
+ *   - a read older than the one already installed is dropped; one that cannot be completed, because the events between
+ *     it and now were lost, asks to be read again;
+ *   - another epoch (the host restarted) or a `reset` (the stream's buffer no longer reaches back) keeps what is shown
+ *     and holds nothing to replay: the next read is the truth.
+ *
+ * The first slice is the turns in flight: the server's one answer to "is something running here" (agents/in-flight.ts),
+ * by turn id, with the conversations where no turn could be started. More slices follow the same shape.
+ *
+ * These are plain functions shipped to the page as their own source (as next-logic-ui.ts is), so the tests and the page
+ * run the same code. They name each other as globals: nothing here may close over an import.
+ */
+
+export interface StorePosition { epoch: string; seq: number }
+export interface FlightTurn { turnId: string; agentId: string; conversation: string; executionId?: string }
+/** A conversation where a turn could not be started on what was sent (bus-event.ts `FailedWhere`, scope "conversation"). */
+export interface Stall { agentId: string; conversation: string; error: string; seq?: number }
+/** What `GET /api/state` says of the turns in flight, with the stream position it was true at. */
+export interface FlightSnapshot { cursor: string; turns: FlightTurn[]; stalled: Stall[] }
+export interface StoreEvent { type: string; agentId?: string; conversation?: string; turnId?: string; executionId?: string; scope?: string; error?: string }
+export interface FlightSlice {
+  /** Counts every change, so a view can tell whether what it drew is still what is held. */
+  rev: number;
+  /** The position of the read that is installed; null before any. */
+  cursor: StorePosition | null;
+  turns: Record<string, FlightTurn>;
+  /** Turns known to have ended: a start that arrives after its own end does not bring the turn back. */
+  ended: Record<string, true>;
+  stalled: Record<string, Stall>;
+  /** Where in the stream each conversation last had a turn start: a stall from before it is no longer true. */
+  started: Record<string, number>;
+  /** The slice's events since the installed read, to apply again over a later one. */
+  log: { seq: number; event: StoreEvent }[];
+  /** The newest position that can no longer be replayed from; a read from before it cannot be completed. */
+  lost: number;
+}
+export interface PageStore {
+  /** The stream the page is on, and the last position applied from it. */
+  epoch: string; seq: number;
+  /** Streams the page has left behind (the host restarted): a read from one of them is old, whenever it arrives. */
+  past: Record<string, true>;
+  flight: FlightSlice;
+}
+export interface StoreChange { duplicate: boolean; reset: boolean; flight: boolean }
+
+function storeNew(): PageStore {
+  return { epoch: "", seq: 0, past: {}, flight: { rev: 0, cursor: null, turns: {}, ended: {}, stalled: {}, started: {}, log: [], lost: -1 } };
+}
+
+/** A stream position, `epoch:seq`, or null when the text is not one. */
+function storePosition(id: string | null | undefined): StorePosition | null {
+  const match = /^(.*):(\d+)$/.exec(id || "");
+  return match ? { epoch: match[1]!, seq: Number(match[2]) } : null;
+}
+
+function storeKey(agentId: string, conversation: string): string {
+  return agentId + "\n" + conversation;
+}
+
+/**
+ * Whether an event may have changed what a conversation's record says. Words and steps as they stream have not; anything
+ * else that names the conversation may have, so a view of the record reads it again. The rule is "everything but", so
+ * an event type added later is covered without anybody remembering to list it.
+ */
+function storeRecordEvent(type: string): boolean {
+  return ["text", "tool_start", "tool_end", "round", "usage", "retrying", "compacted", "delegate_call", "interim", "aborted", "stuck", "turn_budget_hit",
+    "turn_started", "turn_ended", "step_interrupted", "surface", "fork_update", "reaction", "reset"].indexOf(type) < 0;
+}
+
+/** One event applied to the turns in flight. True when it changed them. Repeating it, or giving a turn's end before its start, ends in the same place. */
+function storeFlightEvent(flight: FlightSlice, event: StoreEvent, seq: number): boolean {
+  const agentId = event.agentId, conversation = event.conversation;
+  if (!agentId || !conversation) return false;
+  const key = storeKey(agentId, conversation);
+  if (event.type === "turn_started" && event.turnId) {
+    let changed = false;
+    const before = flight.started[key];
+    if (before === undefined || before < seq) flight.started[key] = seq;
+    const stall = flight.stalled[key];
+    if (stall && (stall.seq === undefined || stall.seq <= seq)) { delete flight.stalled[key]; changed = true; }
+    if (!flight.ended[event.turnId] && !flight.turns[event.turnId]) {
+      flight.turns[event.turnId] = { turnId: event.turnId, agentId: agentId, conversation: conversation, executionId: event.executionId };
+      changed = true;
+    }
+    return changed;
+  }
+  if (event.type === "turn_ended" && event.turnId) {
+    const had = !!flight.turns[event.turnId];
+    flight.ended[event.turnId] = true;
+    delete flight.turns[event.turnId];
+    return had;
+  }
+  if (event.type === "turn_failed" && event.scope === "conversation") {
+    const since = flight.started[key];
+    if (since !== undefined && since > seq) return false; // a turn has started there since: it is no longer true
+    const was = flight.stalled[key];
+    if (was && was.error === event.error && was.seq === seq) return false;
+    flight.stalled[key] = { agentId: agentId, conversation: conversation, error: event.error || "", seq: seq };
+    return true;
+  }
+  return false;
+}
+
+function storeFlightType(type: string): boolean {
+  return type === "turn_started" || type === "turn_ended" || type === "turn_failed";
+}
+
+/**
+ * The one way an event changes the store. `id` is the stream's id for it (`epoch:seq`); an event with none is applied
+ * as it comes. Says what changed, so the caller draws only that.
+ */
+function storeApply(store: PageStore, event: StoreEvent, id?: string | null): StoreChange {
+  const change: StoreChange = { duplicate: false, reset: false, flight: false };
+  if (!event || typeof event.type !== "string") return change;
+  const at = storePosition(id), flight = store.flight;
+  if (at && store.epoch === at.epoch && at.seq <= store.seq) { change.duplicate = true; return change; }
+  const restarted = !!at && store.epoch !== "" && store.epoch !== at.epoch;
+  if (event.type === "reset" || restarted) {
+    // Nothing held can be replayed across the gap. A read already installed from the new epoch stays the truth.
+    change.reset = true;
+    flight.log = [];
+    flight.lost = at ? at.seq : store.seq;
+    if (restarted) store.past[store.epoch] = true;
+    if (flight.cursor && at && flight.cursor.epoch !== at.epoch) flight.cursor = null;
+  }
+  if (at) { store.epoch = at.epoch; store.seq = at.seq; }
+  if (event.type === "reset" || !storeFlightType(event.type)) return change;
+  const seq = at ? at.seq : store.seq;
+  if (at) {
+    flight.log.push({ seq: seq, event: event });
+    if (flight.log.length > 256) flight.lost = Math.max(flight.lost, flight.log.shift()!.seq);
+  }
+  if (storeFlightEvent(flight, event, seq)) { flight.rev++; change.flight = true; }
+  return change;
+}
+
+/**
+ * Installs a read of the turns in flight. "installed": it is what is held now, with the events seen since its position
+ * applied over it. "stale": an older read than the one held, dropped. "again": the events between it and now were lost,
+ * so it cannot be brought up to date and must be read again.
+ */
+function storeInstallFlight(store: PageStore, snapshot: FlightSnapshot): "installed" | "stale" | "again" {
+  const flight = store.flight, at = storePosition(snapshot && snapshot.cursor);
+  const sameStream = !!at && (store.epoch === "" || store.epoch === at.epoch);
+  if (at && (store.past[at.epoch] || (flight.cursor && flight.cursor.epoch === at.epoch && at.seq < flight.cursor.seq))) return "stale";
+  if (at && sameStream && at.seq < flight.lost) return "again";
+  const replay = at && sameStream ? flight.log.filter(function (row) { return row.seq > at.seq; }) : [];
+  flight.turns = {}; flight.ended = {}; flight.stalled = {}; flight.started = {};
+  (snapshot.turns || []).forEach(function (turn) { flight.turns[turn.turnId] = { turnId: turn.turnId, agentId: turn.agentId, conversation: turn.conversation, executionId: turn.executionId }; });
+  (snapshot.stalled || []).forEach(function (stall) {
+    flight.stalled[storeKey(stall.agentId, stall.conversation)] = { agentId: stall.agentId, conversation: stall.conversation, error: stall.error, seq: at ? at.seq : undefined };
+  });
+  replay.forEach(function (row) { storeFlightEvent(flight, row.event, row.seq); });
+  flight.log = replay;
+  flight.cursor = at;
+  if (at && !sameStream) flight.lost = -1; // another life of the host: what was lost in the old one is not this one's
+  flight.rev++;
+  return "installed";
+}
+
+/** Whether the agent has a turn in flight, in any of its conversations. */
+function storeAgentRunning(store: PageStore, agentId: string): boolean {
+  return Object.keys(store.flight.turns).some(function (id) { return store.flight.turns[id]!.agentId === agentId; });
+}
+
+/** The turn writing in this conversation, if one is. */
+function storeRunningIn(store: PageStore, agentId: string, conversation: string): FlightTurn | undefined {
+  const id = Object.keys(store.flight.turns).filter(function (turnId) {
+    const turn = store.flight.turns[turnId]!;
+    return turn.agentId === agentId && turn.conversation === conversation;
+  })[0];
+  return id === undefined ? undefined : store.flight.turns[id];
+}
+
+/** Why no turn could be started on what was sent in this conversation, while that is still so. */
+function storeStalled(store: PageStore, agentId: string, conversation: string): Stall | undefined {
+  return store.flight.stalled[storeKey(agentId, conversation)];
+}
+
+export const pageStore = { storeNew, storePosition, storeKey, storeRecordEvent, storeFlightEvent, storeFlightType, storeApply, storeInstallFlight, storeAgentRunning, storeRunningIn, storeStalled };
+
+/** The store's functions as the page runs them, and the page's one store. */
+export const PAGE_STORE_JS = `${Object.values(pageStore).map(fn => fn.toString()).join("\n")}
+var store = storeNew();`;
