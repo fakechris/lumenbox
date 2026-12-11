@@ -36,7 +36,7 @@ import { type AskedInChat, AskedQuestions } from "./asked-questions.ts";
 import { type ReplyOutcomeDeps, replied } from "./reply-outcome.ts";
 import { PersonWaits } from "../host/person-waits.ts";
 import { PushedApprovals } from "./pushed-approvals.ts";
-import { type EndedWaitCard, type SentWaitCard, WaitCards } from "./wait-cards.ts";
+import { type Addressed, type EndedWaitCard, type SentWaitCard, WaitCards } from "./wait-cards.ts";
 import { claimsReference, contextMode, isContextCommand, isGoalCommand, isPlainRetry, isRecoveryCommand, isRetryCommand, parseAcceptance, parseAddress, parseApprovalReply, parseBind, parseBoardRequest, parseContinuation, parseDesktopRequest, parseDigestRequest, parseHelpRequest, parseMeetingJoinRequest, parseRecoveryCommand, parseRosterRequest, parseSchedulesRequest, parseScopeRequest, parseScreenRequest, parseStopRequest, parseUpgradeApproval, renderHelp, chatCommand } from "./commands.ts";
 export { parseAcceptance, parseAddress, parseApprovalReply, parseBind, parseBoardRequest, parseDesktopRequest, parseDigestRequest, parseMeetingJoinRequest, parseRosterRequest, parseSchedulesRequest, parseScopeRequest, parseScreenRequest, parseStopRequest, parseUpgradeApproval, type ApprovalReply, type DigestRequest, type ScopeRequest } from "./commands.ts";
 import type { ApprovalReply } from "./commands.ts";
@@ -909,11 +909,11 @@ export class ChannelManager {
   }
 
   /** An agent nobody wrote to from a chat reaches its own person (INV-2221): by words in their direct chat, so no card method is offered. */
-  private ownersChat(agentId: string): { adapter: ChannelAdapter; identity: string; chatKey?: string } | undefined {
+  private ownersChat(agentId: string): Addressed | undefined {
     return this.directChat(this.deps.personFor?.(agentId));
   }
 
-  private directChat(at: { adapterName: string; identity: string; chatKey: string } | undefined): { adapter: ChannelAdapter; identity: string; chatKey?: string } | undefined {
+  private directChat(at: { adapterName: string; identity: string; chatKey: string } | undefined): Addressed | undefined {
     const door = at === undefined ? undefined : this.adapters.find(a => a.name === at.adapterName);
     if (at === undefined || door?.sendToChat === undefined) return undefined;
     return { adapter: { name: door.name, start: async () => {}, stop() {}, send: (identity, text) => door.send(identity, text), sendToChat: (key, text) => door.sendToChat!(key, text) }, identity: at.identity, chatKey: at.chatKey };
