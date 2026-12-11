@@ -226,6 +226,27 @@ test("an approval that ends after a restart still finds its card, from the ledge
   assert.deepEqual(third.redrawn, []);
 });
 
+test("an explicit consent reply reaches only the card's recipient and original chat, even across restart", async () => {
+  const path = join(tempDir("agentbox-wait-card-reply-"), "chat-wait-cards.jsonl");
+  const first = await host({ cards: true, edits: true }, path);
+  const older = await first.ask("check the list");
+  const newer = await first.ask("read the report");
+  const olderReply = { identity: "feishu:driver", chatKey: "feishu:oc_room", senderLabel: "Ada", text: `/consent ${older} 拒绝` };
+  assert.equal(await first.adapter.inject({ ...olderReply, identity: "feishu:someone-else" }), CONSENT_GONE);
+  assert.equal(await first.adapter.inject({ ...olderReply, chatKey: "feishu:other_room" }), CONSENT_GONE);
+  assert.match(await first.adapter.inject(olderReply) ?? "", /已拒绝/);
+  assert.deepEqual(first.gate.pending().map(wait => wait.id), [newer]);
+  first.manager.stop();
+
+  const restarted = door({ cards: true, edits: true });
+  const manager = first.manage(restarted);
+  await tick();
+  assert.equal(await restarted.inject(olderReply), CONSENT_GONE, "an ended ID must not fall through to the remaining wait");
+  assert.match(await restarted.inject({ ...olderReply, text: `/consent ${newer} 允许` }) ?? "", /已允许/);
+  assert.deepEqual(first.gate.pending(), []);
+  manager.stop();
+});
+
 test("a wait that ended while the host was down is redrawn when its door connects, without guessing how", async () => {
   const path = join(tempDir("agentbox-wait-cards-ledger-"), "chat-wait-cards.jsonl");
   const first = await host({ cards: true, edits: true }, path);

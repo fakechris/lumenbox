@@ -210,6 +210,16 @@ export const CHAT_COMMANDS: readonly ChatCommand[] = [
     answered: "turn",
   },
   {
+    key: "consent",
+    claims: /^\/consent(?:\s|$)/i,
+    forms: [{ syntax: "/consent <审批编号> <允许|一直允许|拒绝>", pattern: /^\/consent\s+([a-z0-9_-]+)\s+(.+)$/i }],
+    summary: { zh: "按编号回复发给你的审批卡。", en: "Answer a consent card sent to you by its request ID." },
+    doors: "every",
+    who: "asked",
+    answered: "wire",
+    usage: "用法：/consent 审批编号 允许（也可回复「一直允许」或「拒绝」）。",
+  },
+  {
     key: "stop",
     forms: [{ syntax: "停", words: ["停", "停下", "停下来", "先停", "取消", "算了", "别做了", "stop", "cancel", "/stop"] }],
     summary: { zh: "停下正在做的事，并撤回这个任务。", en: "Stop what is running, and withdraw its task." },
@@ -339,6 +349,13 @@ export function parseApprovalReply(text: string): ApprovalReply | undefined {
   if (words("approve", "本次会话").includes(t)) return "session";
   if (words("approve", "拒绝").includes(t)) return "deny";
   return undefined;
+}
+
+export function parseTargetedConsent(text: string): { id: string; reply: ApprovalReply } | "usage" | undefined {
+  if (!claims("consent", text)) return undefined;
+  const match = pattern("consent").exec(text.trim());
+  const id = match?.[1], reply = match?.[2] === undefined ? undefined : parseApprovalReply(match[2]);
+  return id === undefined || reply === undefined ? "usage" : { id, reply };
 }
 
 /** A whole message of the shape `bind <code>` / `绑定 <码>`, or nothing. */

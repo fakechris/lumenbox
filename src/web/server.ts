@@ -355,6 +355,7 @@ import { buildServerSkillsDeps, catalogPayload, SkillsPrefsStore, skillsHealthRo
 import { type Handover, handBack, handOverFor } from "./handover-requests.ts";
 import { agentRemoved, broadcastWaits, questionExpired } from "./wait-events.ts";
 import { PersonWaits } from "../host/person-waits.ts";
+import type { SentWaitCard } from "../channels/wait-cards.ts";
 import { carryDraft, unsendDraft } from "../host/outbox-carry.ts";
 import { owedBlockersOf, replyViewsOf, tellOfUnsent } from "./unsent-replies.ts";
 import { replyClaimsOf } from "./reply-claims.ts";
@@ -1209,6 +1210,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
       const agent = (id: string) => registry.has(id) && mayEnterBox(registry.boxOf(id), principalId);
       return role !== undefined && role !== "viewer" && (organisation() ? mayReadWait(waitStanding(approval, { principalId, role, all: false, sees: { agent } })) : role === "admin" || agent(approval.agentId));
     } };
+  const cardState = { home: agentboxHome(), waitCards: new PersonWaits<SentWaitCard>(join(agentboxHome(), "chat-wait-cards.jsonl"), log) };
   const channels = new ChannelManager({ whenStarted: run => startGate.admit(run),
     personFor: agentId => reach.addressFor(agentId),
     joinRequest: (adapterName, message) => joinRequestWords(chatDesk?.knocked(adapterName, message.identity.slice(adapterName.length + 1), message.senderLabel), doorLocale(adapterName)),
@@ -1572,7 +1574,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
     answerApproval: (approvalId, reply, identity) => answerFromChat(chatApprovals, { approvalId, reply, identity }), approvalWaiting: id => orchestrator.policy.pending().some(item => item.id === id),
     replyOutcome: replyClaims.outcome,
     chatQuestions: new PersonWaits(join(agentboxHome(), "chat-questions.jsonl"), log), questionWaiting: id => questions.waits(id), // a chat's questions outlive a restart (INV-2849)
-    sentWaitCards: new PersonWaits(join(agentboxHome(), "chat-wait-cards.jsonl"), log), personName: id => (principals.byId(id) ?? principals.personOf(id))?.name,
+    sentWaitCards: cardState.waitCards, personName: id => (principals.byId(id) ?? principals.personOf(id))?.name,
     log: line => log(line),
     ask: async (agentName, text, identity, chatKey, onProgress, threadKey, taskId, onInterim, onText, origin) => {
       // The agent the door was given for this person, asked again here (INV-2221): among the agents they may reach, never a name over the whole installation, never the first agent.
@@ -2044,15 +2046,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
             dingSecret ?? "",
             line => log(line),
             ingress,
-            // Optional: turns button approvals on. Without it DingTalk runs the
-            // text-verb path, same as before cards existed.
-            dingCardTemplate !== undefined && dingCardTemplate !== "" ? dingCardTemplate : undefined,
-            // Optional: turns task progress cards on. Without it long tasks are
-            // acknowledged with the plain line, same as before cards existed.
-            dingTaskCardTemplate !== undefined && dingTaskCardTemplate !== ""
-              ? dingTaskCardTemplate
-              : undefined,
-            record.id
+            dingCardTemplate, dingTaskCardTemplate, record.id, cardState
           );
         dingDoor.alreadyHandled = handledAlready;
         channels.register(
@@ -4715,7 +4709,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
                         ingress,
                         process.env[`${base}_CARD_TEMPLATE_ID`],
                         process.env[`${base}_TASK_CARD_TEMPLATE_ID`],
-                        id
+                        id, cardState
                       );
                       door.alreadyHandled = handledAlready;
                       return door;
