@@ -102,10 +102,11 @@ test("requests that arrive while a host recovers are kept and run once after it,
   // ── this process ──
   /** In the order the model was called: the answer each call was for. */
   const modelCalls: string[] = [];
-  const tasks = new TaskStore(tasksPath), turns = new TurnLedger(turnsPath);
+  const tasks = new TaskStore(tasksPath), turns = new TurnLedger(turnsPath), slowAnswer = signal();
   const orchestrator = new Orchestrator({
     registry, useBox: false, inbox: null, tasks, turns, steps: new StepLedger(stepsPath),
-    client: fakeModel(({ params }) => { const answer = answerTo(params); modelCalls.push(answer); return say(answer); }),
+    // The chat message's answer takes as long as the recovery does: on a host with no gate its turn is still running when the interrupted turns are read.
+    client: fakeModel(async ({ params }) => { const answer = answerTo(params); modelCalls.push(answer); if (answer === "It is noon.") await slowAnswer.promise; return say(answer); }),
   });
   const gate = new StartGate<Recovered>();
   orchestrator.bus.holdUntil = gate.opened;
@@ -179,6 +180,7 @@ test("requests that arrive while a host recovers are kept and run once after it,
 
   stoppedWork.resolve();
   const recovered = await recovering;
+  slowAnswer.resolve();
 
   assert.deepEqual(recovered.left, { turns: 1, replies: 1, doing: 1 });
   assert.deepEqual(recovered.turns, { resumed: 1, abandoned: 0 }, "the one interrupted turn, and no turn of this process taken for one");
