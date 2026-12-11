@@ -58,14 +58,18 @@ import type {
   TaskCardState,
 } from "./manager.ts";
 import { acquireConsumerLock } from "./single-consumer.ts";
-import { approvalVarsFor, endedVarsFor } from "./dingtalk-wait-card.ts";
-import type { EndedWaitCard } from "./wait-cards.ts";
+import {
+  approvalPressFrom, approvalVarsFor, CARD_REPLY_WORDS, endedVarsFor,
+  restoreApprovalCard, UNION_CARD_PREFIX, type CardCallbackFrame, type PendingApprovalCard,
+} from "./dingtalk-wait-card.ts";
+import type { PersonWaits } from "../host/person-waits.ts";
+import type { EndedWaitCard, SentWaitCard } from "./wait-cards.ts";
 import { looksLikeMarkdown } from "./markdown.ts";
 import { GatewayRefused, openStream, streamStatus } from "./dingtalk-stream.ts";
 import { StreamConnection } from "./stream-connection.ts";
 import type { SocketLine } from "./status-line.ts";
 import { roomFactsOf, type RoomFacts } from "./dingtalk-room.ts";
-import { identityOf, senderOf, staffIdOf } from "./dingtalk-sender.ts";
+import { ExternalCardSenders, identityOf, isExternalIdentity, senderOf, staffIdOf, SENDER_ID_PREFIX } from "./dingtalk-sender.ts";
 import { personOfChatKey, writingFirst } from "./person-chat.ts";
 
 /**
@@ -126,50 +130,7 @@ export function subscriptionsFor(cardTemplateId: string | undefined): {
   ];
 }
 
-/** A pressed button as the wire delivers it, narrowed to everything read here. */
-export interface CardCallbackFrame {
-  userId?: string;
-  /** Stringified JSON of whatever parameters the pressed button was configured to send. */
-  content?: string;
-  /** The card instance id this press belongs to — our handle back to the approval. */
-  outTrackId?: string;
-  spaceType?: string;
-  spaceId?: string;
-  type?: string;
-}
-
-/**
- * Parses one callback frame into a decision, or undefined when anything is off.
- * The buttons carry a single static parameter `{ action: once | always | deny }`;
- * anything else is not a decision we advertised.
- */
-export function approvalPressFrom(
-  frame: CardCallbackFrame
-): { reply: ApprovalReply; userId: string; instanceId: string; spaceType?: string; spaceId?: string } | undefined {
-  const reply = (() => {
-    try {
-      const parsed = JSON.parse(frame.content ?? "{}") as { action?: unknown };
-      if (parsed.action === "once") return "once" as const;
-      if (parsed.action === "always") return "always" as const;
-      if (parsed.action === "deny") return "deny" as const;
-      return undefined;
-    } catch {
-      return undefined;
-    }
-  })();
-  const userId = typeof frame.userId === "string" ? frame.userId : "";
-  const instanceId = typeof frame.outTrackId === "string" ? frame.outTrackId : "";
-  if (reply === undefined || userId === "" || instanceId === "") return undefined;
-  return {
-    reply,
-    userId,
-    instanceId,
-    ...(frame.spaceType !== undefined ? { spaceType: frame.spaceType } : {}),
-    ...(frame.spaceId !== undefined ? { spaceId: frame.spaceId } : {}),
-  };
-}
-
-export { approvalVarsFor, endedVarsFor } from "./dingtalk-wait-card.ts";
+export { approvalPressFrom, approvalVarsFor, endedVarsFor, type CardCallbackFrame } from "./dingtalk-wait-card.ts";
 
 /**
  * The card variables a task-card template renders. The contract a console template
@@ -244,6 +205,7 @@ export interface BotMessage {
   isInAtList?: boolean; conversationTitle?: string; // read by roomFactsOf (dingtalk-room.ts)
   senderStaffId?: string;
   senderId?: string;
+  senderUnionId?: string;
   senderNick?: string;
   atUsers?: AtUser[];
   sessionWebhook?: string;
@@ -504,7 +466,8 @@ export class DingTalkChannel implements ChannelAdapter {
    * map is the bridge back to what was being decided. Pruned by count; a stale
    * entry merely answers "no longer waiting", which is already a safe verdict.
    */
-  private readonly cardApprovals = new Map<string, { approvalId: string; chatKey: string }>();
+  private readonly cardApprovals = new Map<string, PendingApprovalCard>();
+  private readonly externalCardSenders: ExternalCardSenders;
   private cardCounter = 0;
 
   /**
@@ -545,9 +508,11 @@ export class DingTalkChannel implements ChannelAdapter {
      * manager checks for `postTaskCard` and falls back to the plain ack line.
      */
     private readonly taskCardTemplateId?: string,
-    channelId = "dingtalk"
+    channelId = "dingtalk",
+    private readonly state?: { home: string; waitCards: PersonWaits<SentWaitCard> }
   ) {
     this.name = channelId;
+    this.externalCardSenders = new ExternalCardSenders(state?.home, channelId, clientId, log);
     if (cardTemplateId !== undefined && cardTemplateId !== "") {
       this.postApprovalCard = (identity, card, chatKey) => this.deliverApprovalCard(identity, card, chatKey);
       this.endWaitCard = (handle, ended) => this.rewriteCard(handle, endedVarsFor(ended));
@@ -822,7 +787,7 @@ export class DingTalkChannel implements ChannelAdapter {
       // one leaves the card as it stands, and the manager's answer travels as a
       // chat message instead.
       ack(JSON.stringify({}));
-      await this.handleCardCallback(frame.data ?? "{}", onMessage);
+      await this.handleCardCallback(frame.data ?? "{}");
       return;
     }
     if (frame.headers?.topic !== TOPIC) {
@@ -846,6 +811,7 @@ export class DingTalkChannel implements ChannelAdapter {
     const person = senderOf(payload);
     const identity = identityOf(this.name, payload);
     const sender = person ?? "unknown";
+    if (this.postApprovalCard !== undefined) this.externalCardSenders.observe(payload);
 
     // Logged before anything can drop it, under the business id when there is one:
     // the transport id changes per redelivery, and the ledger follows the message.
@@ -1242,11 +1208,7 @@ export class DingTalkChannel implements ChannelAdapter {
    * through the instance id back to the pending approval is what makes it a
    * decision. Replies go back to the original chat, using its session webhook when available.
    */
-  private async handleCardCallback(
-    raw: string,
-    onMessage: (message: InboundMessage) => Promise<string | undefined>
-  ): Promise<void> {
-    void onMessage;
+  private async handleCardCallback(raw: string): Promise<void> {
     let frame: CardCallbackFrame;
     try {
       frame = JSON.parse(raw) as CardCallbackFrame;
@@ -1256,27 +1218,29 @@ export class DingTalkChannel implements ChannelAdapter {
     }
     const press = approvalPressFrom(frame);
     if (press === undefined || this.cardTemplateId === undefined) return;
-    const pending = this.cardApprovals.get(press.instanceId);
-    // A card frame names the presser by staff id only (cards are created in the default user-id
-    // mode) and carries no sender id: an outside contact's press cannot claim their message
-    // identity, so it stays unlinked and is refused rather than guessed (INV-2929).
-    const identity = identityOf(this.name, { senderStaffId: press.userId });
+    const unionMode = press.instanceId.startsWith(UNION_CARD_PREFIX);
+    const pending = this.cardApprovals.get(press.instanceId) ?? restoreApprovalCard(this.state?.waitCards, this.name, press.instanceId);
+    const identity = press.userId === "" ? undefined
+      : unionMode ? this.externalCardSenders.identityFor(press.userId)
+      : press.userId.startsWith(SENDER_ID_PREFIX) || press.userId === "unknown" ? undefined
+      : identityOf(this.name, { senderStaffId: press.userId });
     if (pending === undefined) {
-      this.log(`channel ${this.name}: press on unknown card ${press.instanceId} by ${identity}`);
-      await this.send(identity,
+      this.log(`channel ${this.name}: press on unknown card ${press.instanceId}`);
+      if (identity !== undefined) await this.send(identity,
         "That consent is no longer waiting — it may have been answered from the app, " +
           "or the turn moved on.").catch(() => {});
       return;
     }
-    this.cardApprovals.delete(press.instanceId);
     if (this.approvalHandler === undefined) return;
     try {
-      const line = await this.approvalHandler({
-        approvalId: pending.approvalId,
-        reply: press.reply,
-        identity,
-      });
-      if (line !== undefined) await this.sendToChat(pending.chatKey, line);
+      const line = identity === undefined || (unionMode && identity !== pending.identity) ? undefined
+        : await this.approvalHandler({ approvalId: pending.approvalId, reply: press.reply, identity });
+      if (line !== undefined) {
+        this.cardApprovals.delete(press.instanceId);
+        await this.sendToChat(pending.chatKey, line);
+      } else if (unionMode || isExternalIdentity(this.name, pending.identity)) {
+        await this.sendToChat(pending.chatKey, `按钮未能提交审批。${CARD_REPLY_WORDS}`);
+      }
     } catch (error) {
       const detail = error instanceof Error ? error.message : String(error);
       this.log(`channel ${this.name}: card press handling failed (${detail})`);
@@ -1296,13 +1260,14 @@ export class DingTalkChannel implements ChannelAdapter {
       userId?: string;
     },
     templateId: string,
-    vars: Record<string, string>
+    vars: Record<string, string>,
+    unionMode = false
   ): Promise<string | undefined> {
     // An empty id here would POST a card the platform refuses, dressed up as one of
     // ours — the callers' construction-time bindings make it unreachable today, but
     // the refusal belongs at the boundary, not in whoever remembers to bind.
     if (templateId === "") return undefined;
-    const outTrackId = `lumenbox-${Date.now()}-${(this.cardCounter++).toString(36)}`;
+    const outTrackId = `${unionMode ? UNION_CARD_PREFIX : "lumenbox-"}${Date.now()}-${(this.cardCounter++).toString(36)}`;
     const token = await this.accessToken();
     const created = await fetch(CARD_CREATE_URL, {
       method: "POST",
@@ -1312,6 +1277,7 @@ export class DingTalkChannel implements ChannelAdapter {
         outTrackId,
         cardData: { cardParamMap: vars },
         callbackType: "STREAM",
+        ...(unionMode ? { userIdType: 2 } : {}),
         imGroupOpenSpaceModel: { supportForward: false },
         imRobotOpenSpaceModel: { supportForward: false },
       }),
@@ -1341,14 +1307,16 @@ export class DingTalkChannel implements ChannelAdapter {
     const conversation = this.conversations.get(conversationId);
     if (conversation === undefined) throw new Error("no known chat for approval card");
     const target = { route: outboundRoute(conversation.conversationType), conversationId, ...staffIdOf(this.name, identity) };
+    const unionMode = target.route === "group" && isExternalIdentity(this.name, identity);
     const approvalId = card.approvalId;
     const instanceId = await this.createAndDeliverCard(
       target,
       this.cardTemplateId ?? "",
-      approvalVarsFor(card)
+      approvalVarsFor(card, unionMode),
+      unionMode
     );
     if (instanceId === undefined) return undefined;
-    this.cardApprovals.set(instanceId, { approvalId, chatKey: `${this.name}:${conversationId}` });
+    this.cardApprovals.set(instanceId, { approvalId, identity, chatKey: `${this.name}:${conversationId}` });
     if (this.cardApprovals.size > 512) {
       for (const key of this.cardApprovals.keys()) {
         this.cardApprovals.delete(key);

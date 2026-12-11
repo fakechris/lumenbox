@@ -31,7 +31,7 @@ this file and the headers disagree. Edit the header, not this table.
 | [11-roadmap](11-roadmap.md) | Roadmap and backlog | current | 2026-09-28 |
 | [111-organisation-administration](111-organisation-administration.md) | Administering an organisation: who may do what, what is recorded, and the Admin's console | current | 2026-12-06 |
 | [113-system-overview](113-system-overview.md) | The whole system: who reaches what, what runs where, and where data lives | current | 2026-12-03 |
-| [21-dingtalk-wire](21-dingtalk-wire.md) | The DingTalk wire | current | 2026-12-10 |
+| [21-dingtalk-wire](21-dingtalk-wire.md) | The DingTalk wire | current | 2026-12-11 |
 | [22-domain-model](22-domain-model.md) | The domain model: people, doors, workers, rooms | current | 2026-11-30 |
 | [27-testing-and-release](27-testing-and-release.md) | Testing and release stability: ours, against OpenClaw and Hermes | current | 2026-12-02 |
 | [57-agent-consumer-contract](57-agent-consumer-contract.md) | Agent 消费者合同：谁去拉，谁保证，不同架构怎么统一 | current | 2026-09-15 |

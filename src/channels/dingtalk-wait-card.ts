@@ -6,11 +6,45 @@
  * also sets `ended` for a template that hides its buttons when it is "true".
  */
 
-import type { ApprovalCardState } from "./manager.ts";
-import type { EndedWaitCard } from "./wait-cards.ts";
+import type { PersonWaits } from "../host/person-waits.ts";
+import type { ApprovalCardState, ApprovalReply } from "./manager.ts";
+import type { EndedWaitCard, SentWaitCard } from "./wait-cards.ts";
+
+export interface CardCallbackFrame {
+  userId?: string;
+  content?: string;
+  outTrackId?: string;
+}
+
+/** The official callback nests template params; earlier templates also sent them flat. */
+export function approvalPressFrom(frame: CardCallbackFrame): { reply: ApprovalReply; userId: string; instanceId: string } | undefined {
+  if (typeof frame?.outTrackId !== "string" || frame.outTrackId === "") return undefined;
+  try {
+    const params = JSON.parse(frame.content ?? "{}") as { action?: unknown; cardPrivateData?: { params?: { action?: unknown } } } | null;
+    const reply = params?.cardPrivateData?.params?.action ?? params?.action;
+    if (reply === "once" || reply === "always" || reply === "deny") {
+      return { reply, userId: typeof frame.userId === "string" ? frame.userId : "", instanceId: frame.outTrackId };
+    }
+  } catch {
+    return undefined;
+  }
+  return undefined;
+}
+
+// The handle survives in WaitCards; keep the wire mode there too, so a legacy handle stays staff-id mode after restart.
+export const UNION_CARD_PREFIX = "lumenbox-u-";
+export const CARD_REPLY_WORDS = "请 @机器人，并回复「允许」「一直允许」或「拒绝」。";
+
+export type PendingApprovalCard = { approvalId: string; chatKey: string; identity: string };
+
+export function restoreApprovalCard(ledger: PersonWaits<SentWaitCard> | undefined, adapter: string, handle: string): PendingApprovalCard | undefined {
+  const sent = ledger?.list().find(card => card.kind === "approval" && card.adapter === adapter && card.handle === handle);
+  if (sent?.chatKey === undefined) return undefined;
+  return { approvalId: sent.waitId, chatKey: sent.chatKey, identity: sent.identity };
+}
 
 /** The card variables the lumenbox-approval template renders. */
-export function approvalVarsFor(card: ApprovalCardState): {
+export function approvalVarsFor(card: ApprovalCardState, external = false): {
   title: string;
   description: string;
 } {
@@ -18,7 +52,7 @@ export function approvalVarsFor(card: ApprovalCardState): {
     title: `${card.agentName || "An agent"} needs your consent`,
     // The original action verbatim, then what answering means — an approval that
     // paraphrases either is the injection surface the verbatim rule exists to close.
-    description: `${card.action !== undefined ? `${card.action}\n\n` : ""}${card.description}\n\n${card.stakes}`,
+    description: `${card.action !== undefined ? `${card.action}\n\n` : ""}${card.description}\n\n${card.stakes}${external ? `\n\n按钮不可用时，${CARD_REPLY_WORDS}` : ""}`,
   };
 }
 
