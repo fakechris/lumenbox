@@ -78,7 +78,7 @@ export interface HomeLockOptions {
 export function processStart(pid: number): string | undefined {
   if (process.platform === "win32") return undefined;
   try {
-    const out = execFileSync("ps", ["-o", "lstart=", "-p", String(pid)], { encoding: "utf8", env: { ...process.env, LC_ALL: "C", LANG: "C" }, stdio: ["ignore", "pipe", "ignore"], timeout: 5_000 }).trim();
+    const out = execFileSync("ps", ["-o", "lstart=", "-p", String(pid)], { encoding: "utf8", env: { PATH: "/usr/bin:/bin:/usr/sbin:/sbin", LC_ALL: "C", LANG: "C" }, stdio: ["ignore", "pipe", "ignore"], timeout: 5_000 }).trim();
     return out === "" ? undefined : out;
   } catch {
     return undefined;
