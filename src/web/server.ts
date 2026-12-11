@@ -2404,14 +2404,14 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
   channels.waitCards.follow(orchestrator.policy.settlements, questions.endings); // a chat's card says how its wait ended (INV-2931)
   orchestrator.policy.onApprovalRequested = approval => {
     broadcast(pendingEvent(approval));
-    const owner = organisation() ? waitOwner(approval, waitWorld) : undefined;
+    const owner = ownedWait(approval);
     channels.notifyApproval(
       approval.agentId,
       approval.id,
       approval.agentName,
       approval.description,
       approval.runLater !== undefined ? runLaterWords(approval.runLater) : approval.action, agentCaseText(approval.agentName, approval.why),
-      organisation() ? (owner && chatApprovals.mayAnswer(approval, owner) ? reach.addressOf(owner) ?? null : null) : undefined,
+      organisation() ? (owner && chatApprovals.mayAnswer(approval, owner) ? reach.addressOf(owner, true) ?? null : null) : undefined,
     );
   };
 
@@ -2971,11 +2971,12 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
       probes: () => probeKeeper?.recent() ?? [], teamMemory: () => pendingReviews(registry.readSharedMemory()), staleOrg: () => orchestrator.orgKnowledge.staleItems(), nameOf: decisionName, agentName: id => registry.tryGet(id)?.profile.name,
       reports: () => (orchestrator.tasks?.path ? { reports: new VerificationReports(reportsDir(orchestrator.tasks.path)), board: orchestrator.tasks } : undefined) }, viewer), // INV-2738
   } satisfies DecisionWorld;
-  const secretAnswers: SecretAnswerDeps = { pending: pendingSecrets, vault, log, deliverSystem: (...args) => { orchestrator.bus.deliverSystem(...args); },
+  const secretAnswers: SecretAnswerDeps = { pending: pendingSecrets, vault, log, ownerOf: ownedWait,
+    deliverSystem: (id, text, room, work, person) => { orchestrator.bus.deliverSystem(id, text, room, work, undefined, undefined, person); },
     grantFor: (request, scope) => {
       if (!organisation()) return undefined;
       if (isOrgSecretId(request.id.trim())) return undefined;
-      const owner = waitOwner(request, waitWorld);
+      const owner = ownedWait(request);
       return { holder: owner === undefined ? `agent:${request.agentId}` : `principal:${owner}`, ...(scope === "sandbox" ? { sandbox: true } : {}) };
     }, scoped: organisation };
   const consentLines = consentsIn(orchestrator.policy.path, principals); // what was allowed or refused, a line where it was (INV-2385)

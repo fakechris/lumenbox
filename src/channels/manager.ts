@@ -913,9 +913,10 @@ export class ChannelManager {
     return this.directChat(this.deps.personFor?.(agentId));
   }
 
-  private directChat(at: { adapterName: string; identity: string; chatKey: string } | undefined): Addressed | undefined {
-    const door = at === undefined ? undefined : this.adapters.find(a => a.name === at.adapterName);
-    if (at === undefined || door?.sendToChat === undefined) return undefined;
+  private directChat(at?: { adapterName: string; identity: string; chatKey: string; known?: true }): Addressed | undefined {
+    const door = this.adapters.find(a => a.name === at?.adapterName);
+    if (!at || !door?.sendToChat) return;
+    if (at.known) return { adapter: door, identity: at.identity, chatKey: at.chatKey };
     return { adapter: { name: door.name, start: async () => {}, stop() {}, send: (identity, text) => door.send(identity, text), sendToChat: (key, text) => door.sendToChat!(key, text) }, identity: at.identity, chatKey: at.chatKey };
   }
 
@@ -1000,7 +1001,7 @@ export class ChannelManager {
    * not driven from a channel — the web page covers that.
    */
   notifyApproval(agentId: string, approvalId: string, agentName: string, description: string, action?: string, agentCase?: string,
-    direct?: { adapterName: string; identity: string; chatKey: string } | null): void {
+    direct?: Parameters<ChannelManager["directChat"]>[0] | null): void {
     const asker = direct === undefined ? (this.lastAsker.get(agentId) ?? this.ownersChat(agentId)) : this.directChat(direct ?? undefined);
     if (asker === undefined) return;
     this.awaitingApproval.pushed(approvalId, asker.identity, asker.chatKey);

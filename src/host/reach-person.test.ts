@@ -127,6 +127,10 @@ test("an agent nobody has written to tells its own person, through the door they
   assert.equal(unreachable.delivered, false);
   assert.match(unreachable.why ?? "", /no identity on a channel whose bot can write/);
   assert.deepEqual([dingSends.length, feishuSends.length], [2, 1]);
+  assert.equal(reach.addressOf("cat", true), undefined, "no unsolicited Telegram alert");
+  reach.noteDirect("telegram:7", "telegram:7");
+  assert.deepEqual(reach.addressOf("cat", true), { adapterName: "telegram", identity: "telegram:7", chatKey: "telegram:7", known: true }, "an approval can return to the owner's known private chat");
+  assert.equal(reach.addressOf("cat"), undefined, "ordinary notices still need a door that can write first");
 });
 
 test("the agent's question goes to its person when no chat asked it, and their answer from the direct chat is taken", async t => {
