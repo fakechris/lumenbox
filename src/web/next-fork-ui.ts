@@ -253,19 +253,25 @@ function renderBackgroundForkBar() {
   bar.onclick = function () { openForkInspector((waiting[0] || active[0]).id); };
 }
 
+/**
+ * Reads the run being looked at. One read at a time for one run: what happens while it is out asks for one more when it
+ * lands, so a run that streams faster than a read returns is drawn from every read instead of from none (INV-2853).
+ * A read for another run does not wait, and the earlier run's answer is then not installed.
+ */
 function loadForkStream(fork) {
   if (!fork || !chat.agentId) return;
+  if (forkUi.reading === fork.id) { forkUi.again = true; return; }
   var reqId = ++forkUi.request;
-  forkUi.loading = true;
+  forkUi.loading = true; forkUi.reading = fork.id; forkUi.again = false;
+  var landed = function () { if (reqId !== forkUi.request) return false; forkUi.reading = ""; forkUi.loading = false; return true; };
   getJson("/api/transcript?sync=1&agent=" + encodeURIComponent(chat.agentId) + "&conversation=" + encodeURIComponent(fork.child)).then(function (snapshot) {
-    if (reqId !== forkUi.request || forkUi.selectedId !== fork.id) return;
-    forkUi.loading = false;
+    if (!landed() || forkUi.selectedId !== fork.id) return;
     forkUi.entries = Array.isArray(snapshot) ? snapshot : (snapshot && Array.isArray(snapshot.entries) ? snapshot.entries : []);
     forkUi.live = Array.isArray(snapshot) ? null : snapshot && snapshot.live || null;
     renderScreen();
+    if (forkUi.again) loadForkStream(fork);
   }, function () {
-    if (reqId !== forkUi.request) return;
-    forkUi.loading = false;
+    if (!landed()) return;
     forkUi.live = null;
     renderScreen();
   });
