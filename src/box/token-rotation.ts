@@ -66,6 +66,11 @@ type RotationInput = { box: RotatableBox; tokenFile: string; label: string; also
 const rotations = new SerialByKey();
 
 async function rotateNow(input: RotationInput): Promise<RotationResult> {
+  // An earlier rotation whose confirmation never landed left the box counting the old token as current and the host holding
+  // the one it named: asked with that, the box refused every later rotation, and the replaced token opened it for good
+  // (INV-2852). So it is confirmed first. With nothing waiting the box answers that there is nothing to confirm, which is the
+  // ordinary case and not an error; a box that cannot be reached fails at the next step with its own words.
+  try { await input.box.confirmToken(input.overlapSeconds ?? TOKEN_OVERLAP_SECONDS); } catch { /* nothing was waiting */ }
   const next = randomBytes(32).toString("hex");
   const pending = `${input.tokenFile}.next.${randomBytes(6).toString("hex")}`;
   writeFileSync(pending, `${next}\n`, { mode: 0o600 });
