@@ -82,6 +82,12 @@ interface BeginRecord {
   at: string;
   /** The turn this one is picking up, when it is a resumption. */
   resumeOf?: string;
+  /**
+   * The run of the host that began it (INV-2852): one id per ledger a host opens. Whether an open turn is this run's
+   * own or one an earlier run left is then a comparison, not an inference from when the question is asked. Absent on
+   * records from before the field, which no running host began.
+   */
+  boot?: string;
   /** Explicit human-response capability carried through recovery; never inferred from transcript history. */
   personCanAnswer?: true;
   /**
@@ -233,6 +239,8 @@ export interface InterruptedTurn {
   contextMode?: "normal" | "clean" | "recover";
   /** True when the process exited on purpose under this turn — resume it for free. */
   cleanExit?: boolean;
+  /** The run of the host that began it, when its record says. */
+  boot?: string;
   /**
    * The work this turn was an attempt at, so the resumption inherits it rather than starting
    * a second one.
@@ -265,10 +273,20 @@ export class TurnLedger {
    */
   constructor(
     path: string | null = turnLedgerPath(),
-    private readonly onWarn: (message: string) => void = () => {}
+    private readonly onWarn: (message: string) => void = () => {},
+    /** This run of the host, stamped on every turn it begins. */
+    readonly boot: string = randomUUID()
   ) {
     this.path = path ?? undefined;
     this.executionArchives = new ExecutionArchives(this.path);
+  }
+
+  /**
+   * The open turns an earlier run left: every one this run did not begin itself. What a start resumes — a turn of this
+   * run's own is running, or about to, and continuing it as well would run it twice (INV-2852).
+   */
+  left(options: { includeForks?: boolean } = {}): InterruptedTurn[] {
+    return this.interrupted(options).filter(turn => turn.boot !== this.boot);
   }
 
   /** Records that a turn is starting. Returns the handle its end is reported against. */
@@ -311,7 +329,7 @@ export class TurnLedger {
       ...(options.principalId !== undefined ? { principalId: options.principalId } : {}),
       ...(options.causedBy !== undefined ? { causedBy: [...options.causedBy] } : {}),
       agentId: options.agentId,
-      at: (options.now ?? new Date()).toISOString(),
+      at: (options.now ?? new Date()).toISOString(), boot: this.boot,
       ...(options.resumeOf !== undefined ? { resumeOf: options.resumeOf } : {}),
       ...(options.workId !== undefined ? { workId: options.workId } : {}),
       ...(options.goal !== undefined ? { goal: options.goal } : {}),
@@ -488,7 +506,7 @@ export class TurnLedger {
           at: record.at,
           about: record.about,
           ...(record.taskBinding !== undefined ? { taskBinding: record.taskBinding } : {}),
-          attempt: record.attempt,
+          attempt: record.attempt, ...(record.boot !== undefined ? { boot: record.boot } : {}),
           ...(record.conversation !== undefined ? { conversation: record.conversation } : {}),
           ...(record.contextEpoch !== undefined ? { contextEpoch: record.contextEpoch } : {}),
           ...(record.contextMode !== undefined ? { contextMode: record.contextMode } : {}),

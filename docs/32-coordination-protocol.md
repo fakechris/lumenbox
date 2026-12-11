@@ -84,7 +84,16 @@ honest about what it does not fence. The evidence behind the choices is
 pending-work sweep, effects and plans, then `bus.recover()`, then `resumeInterrupted()`, forks, goals
 and last the rescue of tasks nothing will finish. The start gate (`start-gate.ts`) opens after the
 last step: until then the bus runs no turn and a chat door keeps what arrives, and the page's port,
-the scheduler, the personal-box recovery and the second look at open events all wait for it. The sweep, for each open record:
+the scheduler, the personal-box recovery and the second look at open events all wait for it.
+
+**Which run began a turn.** Every `begin` in the turn ledger carries `boot`, the id of the run of
+the host that wrote it (one per ledger a host opens). `resumeInterrupted` reads `TurnLedger.left()`:
+the open turns whose `boot` is not this run's. A record from before the field has none and counts
+as left. The home itself is held by one process at a time through `HOST.lock` (`home-lock.ts`),
+which names the holder's pid and `boot` and is marked `stopped` by a run that leaves on purpose —
+a stop signal (SIGINT, SIGTERM, SIGHUP), a restart asked for in the app, a server stopped by what
+embeds it. The next start reads the file as `stopped` or `died`. A second process that finds a live
+holder stops with a sentence naming it. The sweep, for each open record:
 
 1. `inbox.drop(seq)` for its `admitted` sequence — a new inbox event, treated by `pending()` like
    `started`: the message is not replayed.

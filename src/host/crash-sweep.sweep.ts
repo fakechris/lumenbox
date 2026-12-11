@@ -294,17 +294,10 @@ async function restartAndCheck(point: string, root: string, died: Death): Promis
     assert.equal(sent.length, 0, `${point}: no reply is sent for a turn that is still being finished`);
     await fresh.orch.settle(10_000);
     await replies.sweep();
-    if (point === "model:0") {
-      // Cut before the turn had recorded a step, it is resumed by a note under a new turn id, and the answer is no longer tied to
-      // the request: the reply is not sent and not dropped — it is listed for a person to look at (INV-2948 is to carry the request over).
-      assert.equal(sent.length, 0, `${point}: nothing is sent that cannot be tied to the request`);
-      assert.equal(replies.preview("d1")?.phase, "needs_review", `${point}: the owed reply is listed for a person`);
-    } else {
-      // Cut after its answer was written and before its end was, the turn is continued for one more round and says it again; the one
-      // reply carries both (INV-2949 is to end such a turn without another round).
-      assert.deepEqual(sent, [point === "turn:end" ? "done\n\ndone" : "done"], `${point}: the chat is answered once, with the turn's answer`);
-      assert.equal(fresh.deliveries.pending().length, 0, `${point}: nothing is still owed`);
-    }
+    // Cut after its answer was written and before its end was, the turn is continued for one more round and says it again; the one
+    // reply carries both (INV-2949 is to end such a turn without another round).
+    assert.deepEqual(sent, [point === "turn:end" ? "done\n\ndone" : "done"], `${point}: the chat is answered once, with the turn's answer`);
+    assert.equal(fresh.deliveries.pending().length, 0, `${point}: nothing is still owed`);
     assert.notEqual(fresh.tasks.list()[0]!.status, "open", `${point}: the card was not put back as interrupted`);
 
     // The rules, at this cut.
