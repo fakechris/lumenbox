@@ -395,7 +395,7 @@ export async function securityCenterRoute(deps: SecurityCenterDeps, ctx: Securit
         importedAt: s.importedAt,
       })),
       ...allowedSites
-        .filter(site => !sessions.some(s => s.domain === site))
+        .filter(site => !sessions.some(s => s.domain === site && (!ctx.isOrganisation || ctx.visibleBoxIds.includes(s.boxId))))
         .map(site => ({ kind: "allowlist" as const, domain: site, boxId: "", cookieCount: 0, importedAt: "" })),
     ];
     const ownAgentSet = new Set(ctx.ownAgentIds);
