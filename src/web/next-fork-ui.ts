@@ -196,7 +196,7 @@ function forkSpawnReply(thread, fork) {
     var sameTurn = typeof spawnTurn === "string" && typeof candidate.turnId === "string" && candidate.turnId === spawnTurn;
     if (typeof spawnTurn === "string" && typeof candidate.turnId === "string" && candidate.turnId !== spawnTurn) break;
     if (crossedUser && !sameTurn) break;
-    var reply = children.find(function (node) { return node.dataset && node.dataset.entry === String(j); });
+    var key = entryKey(candidate), reply = children.find(function (node) { return node.dataset && node.dataset.entryKey === key; });
     if (reply) return reply;
   }
   return null;
@@ -204,7 +204,7 @@ function forkSpawnReply(thread, fork) {
 
 function forkFallbackAnchor(thread) {
   var children = Array.prototype.slice.call(thread.childNodes || []);
-  return children.find(function (node) { return node.dataset && node.dataset.entry !== undefined; }) || children[0] || null;
+  return children.find(function (node) { return node.dataset && node.dataset.entryKey !== undefined; }) || children[0] || null;
 }
 
 /** Renders inline parallel worker chips for forks belonging to the current conversation. */
@@ -376,7 +376,7 @@ function forkInspectorBlock(agent) {
   if (metaRow.childNodes.length) head.appendChild(metaRow);
   if (fork.taskId) {
     // Which work it was sent out for, and the way back to it (INV-2676): a run is read here, the work on its panel.
-    var ofWork = next.rows.filter(function (row) { return row.id === fork.taskId; })[0];
+    var ofWork = taskRows().filter(function (row) { return row.id === fork.taskId; })[0];
     var back = el("button", "elsewhere", t("ui.next.fork.ofWork", { work: (ofWork && ofWork.title) || forkUi.workTitles[fork.taskId] || fork.taskId }));
     back.type = "button";
     back.dataset.forkWork = fork.taskId;

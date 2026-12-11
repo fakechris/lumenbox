@@ -173,7 +173,7 @@ function personalTokensBlock() {
 function serviceViewFields(box) {
   var form = clientTokenForm("service");
   var agents = Object.keys(next.agents).map(function (id) { return { id: id, name: next.agents[id].name || id }; });
-  var work = (next.rows || []).filter(function (row) { return !(row.origin && row.origin.parentId); }).slice(0, 50).map(function (row) { return { id: row.id, name: row.title || row.id }; });
+  var work = taskRows().filter(function (row) { return !(row.origin && row.origin.parentId); }).slice(0, 50).map(function (row) { return { id: row.id, name: row.title || row.id }; });
   box.appendChild(el("h2", "group", t("ui.next.apitok.view")));
   box.appendChild(el("p", "why", t("ui.next.apitok.viewNote")));
   var all = el("div", "tok-checks");

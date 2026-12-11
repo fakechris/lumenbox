@@ -39,7 +39,7 @@ function page(view = "chat") {
     // A bubble is built with a few more of an element's ways than the shared stand-in has.
     el: (tag: string, cls?: string, text?: unknown) => Object.assign(fakeEl(tag, cls, text), { querySelectorAll: () => [], insertBefore() {} }),
     markdown: null, messageTime: () => null, t: (key: string, values?: Record<string, unknown>) => key + (values ? `(${Object.values(values).join("|")})` : ""),
-    render() { told.renders++; }, failed() {}, refreshSoon() { told.refreshes++; }, panelChanged() {}, boxSetupEvent() {}, directoryEvent() {},
+    render() { told.renders++; }, failed() {}, refreshSoon() { told.refreshes++; }, loadCards() {}, cardsChanged() {}, panelChanged() {}, boxSetupEvent() {}, directoryEvent() {},
     cardsEvent(event: { type: string }) { told.cards.push(event.type); }, anchorQuery: () => "", invalidateAgentTemplate() {},
   });
   vm.runInContext(NEXT_CHAT_JS + NEXT_TOPICS_JS + NEXT_STOP_JS + sourceOf(NEXT_VIEWS_JS, "pageEvent") + sourceOf(NEXT_VIEWS_JS, "pageEventSlices"), c);

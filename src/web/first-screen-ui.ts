@@ -74,7 +74,7 @@ function goTo(to) {
   if (to.pane) openSettingsPane(to.pane);
   else if (to.chat) openChat(to.chat);
   else if (to.start) startBox();
-  else if (to.retry) postJson("/api/personal-boxes/retry", { id: to.retry }).then(function () { refreshSoon(); }, failed);
+  else if (to.retry) postJson("/api/personal-boxes/retry", { id: to.retry }).then(function () { readAgain(["boxes"]); }, failed);
   else if (to.url) window.open(to.url, "_blank", "noopener");
   else if (to.create) createSetupBox();
   else if (to.newAgent) openMember("");

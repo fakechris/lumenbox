@@ -10,6 +10,19 @@ import vm from "node:vm";
 import { tr } from "../i18n/messages.ts";
 import type { Locale } from "../i18n/locale.ts";
 import { NEXT_CARDS_JS } from "./next-cards-ui.ts";
+import { NEXT_STORE_JS } from "./next-store-ui.ts";
+
+/**
+ * The page reads its three card lists in one answer since INV-2853 (`GET /api/cards`). A test that stands in for each list
+ * on its own path is asked them together, as the server reads them; a list that failed fails the answer.
+ */
+function cardsAsOne(globals: Record<string, unknown>): void {
+  const each = globals.getJson as (path: string) => Promise<Record<string, unknown>>;
+  globals.getJson = (path: string) => path !== "/api/cards" ? each(path) : Promise.all(["/api/policy", "/api/secrets/requests", "/api/handover"].map(one => each(one)))
+    .then(([policy, secrets, handover]) => ({ approvals: policy?.pending ?? [], secrets: secrets?.requests, handovers: handover?.pending ?? [] }));
+}
+/** The secret requests the page holds, as a read installed them. */
+const seedSecrets = (globals: Record<string, unknown>, rows: unknown[]) => { (globals.store as { cards: { secrets: unknown[] } }).cards.secrets = rows; };
 import { NEXT_ASK_JS } from "./next-ask-ui.ts";
 
 const FAKE = "FAKE-KEY-0123456789abcdef";
@@ -34,16 +47,17 @@ const find = (node: Node, test: (kid: Node) => boolean): Node => { const found =
 function page(lang: Locale, rows: Record<string, unknown>[], submit: (path: string, body: Record<string, unknown>) => Promise<unknown> = () => Promise.resolve({})) {
   const posts: { path: string; body: Record<string, unknown> }[] = [], toasts: string[] = [];
   const globals: Record<string, unknown> = {
-    cards: { secrets: rows }, el, t: (key: string, vars?: Record<string, string>) => tr(key, lang, vars ?? {}),
+    secretRows: rows, el, t: (key: string, vars?: Record<string, string>) => tr(key, lang, vars ?? {}),
     cardBox: (_tone: string, head: string) => { const box = el("div", "card-need"); box.appendChild(el("div", "card-head", head)); return box; },
     cardMore: (box: Node) => (box.more ??= el("div", "more")), kept: (node: Node) => node,
     postJson: (path: string, body: Record<string, unknown>) => { posts.push({ path, body: JSON.parse(JSON.stringify(body)) }); return submit(path, body); },
     toast: (text: string) => { toasts.push(text); }, loadCards: () => {}, failed: () => {}, URL, next: { view: "chat" }, render: () => {}, secretListError: false,
   };
   vm.createContext(globals);
-  vm.runInContext(NEXT_ASK_JS, globals);
+  // The secret requests are the page store's (INV-2853): the store, and the cards that read it, hold the rows given.
+  vm.runInContext(`${NEXT_STORE_JS}\n${NEXT_ASK_JS}\nvar cards = storeShowsCards({}); store.cards.secrets = secretRows;`, globals);
   const draw = (agent: unknown = { id: "ada", name: "Security operations" }) => (globals.secretAskCards as (agent: unknown) => Node[])(agent);
-  return { draw, posts, toasts, set: (next: Record<string, unknown>[]) => { (globals.cards as { secrets: unknown }).secrets = next; } };
+  return { draw, posts, toasts, set: (next: Record<string, unknown>[]) => { (globals.store as { cards: { secrets: unknown } }).cards.secrets = next; } };
 }
 
 const ROWS = [
@@ -105,7 +119,7 @@ test("INV-2590: the rebuilt Hand back submission carries its handover generation
     loadCards: () => { loads++; }, refreshSoon: () => {}, failed: () => {}, toast: (message: string) => { toasts.push(message); },
   };
   const context = vm.createContext(globals);
-  vm.runInContext(NEXT_CARDS_JS, context);
+  vm.runInContext(`${NEXT_STORE_JS}\n${NEXT_CARDS_JS}`, context); // the cards are the page store's (INV-2853)
   globals.loadCards = () => { loads++; };
   const handoverCard = globals.handoverCard as (handover: Record<string, unknown>, agent: { id: string; name: string }) => Node;
   const card = handoverCard({ id: "handover-new", agentId: "ada", reason: "synthetic review", instruction: "Check the sample desktop" }, { id: "ada", name: "Ada" });
@@ -149,10 +163,11 @@ test("INV-2591: a late 409 reports after re-ask and restores only exact pending 
     },
     toast: (text: string) => { toasts.push(text); }, failed: () => {},
   };
+  cardsAsOne(globals);
   const context = vm.createContext(globals);
-  vm.runInContext(`${NEXT_CARDS_JS}\n${NEXT_ASK_JS}`, context);
+  vm.runInContext(`${NEXT_STORE_JS}\n${NEXT_CARDS_JS}\n${NEXT_ASK_JS}`, context);
   const cards = globals.cards as { secrets: AskRow[] };
-  cards.secrets = oldRows;
+  seedSecrets(globals, oldRows);
   const loadCards = globals.loadCards as (invalidate?: boolean) => void, draw = globals.secretAskCards as (agent: unknown) => Node[];
   const inputFor = (card: Node, id: string) => all(find(card, node => node.dataset.ask === id)).find(node => node.tag === "input")!;
   loadCards();
@@ -193,7 +208,7 @@ test("INV-2591: a late 409 reports after re-ask and restores only exact pending 
   assert.equal(find(unchangedCard, node => node.cls.includes("ask-status")).textContent, tr("ui.next.ask.refreshFailed", "en"));
   assert.equal((globals.secretListError as boolean), true);
 
-  cards.secrets = [lateOld];
+  seedSecrets(globals, [lateOld]);
   const lateCard = draw({ id: "ada", name: "Security operations" })[0]!, lateInput = inputFor(lateCard, "AIMDR_BASE_URL");
   lateInput.value = "https://old.example.test/api";
   find(lateCard, node => node.textContent === "Save").on.click!();
@@ -244,10 +259,11 @@ test("a failed save can be retried; a late list cannot restore it over a new req
     },
     toast: (text: string) => { toasts.push(text); }, failed: () => {},
   };
+  cardsAsOne(globals);
   const context = vm.createContext(globals);
-  vm.runInContext(NEXT_CARDS_JS + "\n" + NEXT_ASK_JS, context);
+  vm.runInContext(`${NEXT_STORE_JS}\n${NEXT_CARDS_JS}\n${NEXT_ASK_JS}`, context);
   const cards = globals.cards as { secrets: AskRow[] };
-  cards.secrets = [oldRequest];
+  seedSecrets(globals, [oldRequest]);
   const loadCards = globals.loadCards as () => void, draw = globals.secretAskCards as (agent: unknown) => Node[];
   loadCards(); // This list began before the answer and deliberately arrives last.
   const oldCard = draw({ id: "ada", name: "Security operations" })[0]!;

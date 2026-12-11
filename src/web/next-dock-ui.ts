@@ -62,7 +62,7 @@ function waitsHere(row) {
  * what "Needs you" lists for it that is neither (INV-2871).
  */
 function dockEntries(agent) {
-  var rows = next.rows.filter(waitsHere).sort(function (a, b) { return String(a.updatedAt).localeCompare(String(b.updatedAt)); });
+  var rows = taskRows().filter(waitsHere).sort(function (a, b) { return String(a.updatedAt).localeCompare(String(b.updatedAt)); });
   // A held card names what it holds (data-held), so its place and its open state survive the others coming and going.
   var held = pendingCards(agent).map(function (node, index) { return { id: (node.dataset && node.dataset.held) || "held-" + index, node: node }; });
   var standing = rows.map(function (row) { return { id: row.id, row: row }; }).concat(held);
@@ -212,7 +212,7 @@ function clearChatJump() { chatJump.saved = null; chatJump.landed = false; chatJ
 function jumpAnchorKey(node) {
   var data = node && node.dataset;
   if (!data) return "";
-  if (data.entry !== undefined) return "entry:" + data.entry;
+  if (data.entryKey !== undefined) return "entry:" + data.entryKey; // a message by what it is, not its place (04-F7)
   if (data.foldKey) return "fold:" + data.foldKey;
   if (data.topic) return "topic:" + data.topic;
   if (data.consent) return "consent:" + data.consent;
@@ -441,7 +441,7 @@ function receiptHeard(row) {
  * older than an entry, rest() the ones newer than everything drawn.
  */
 function receiptsAmong() {
-  var left = next.rows.filter(function (row) {
+  var left = taskRows().filter(function (row) {
     return row.receipt && row.assigneeId === chat.agentId && (row.conversation || "main") === chat.conversation && Date.now() - Date.parse(row.receipt.at) < RECEIPT_KEEP;
   }).sort(function (a, b) { return String(a.receipt.at).localeCompare(String(b.receipt.at)); });
   // What the person wrote is shown as theirs: from the record once the agent has heard it, as a bubble until then.
@@ -466,7 +466,7 @@ function receiptsAmong() {
  */
 function typedAnswers() {
   var asked = function (row) { return ((row.history || []).filter(function (change) { return change.by === row.assigneeId && change.status === "blocked"; }).pop() || row).at || ""; };
-  var rows = next.rows.filter(function (row) { return waitsHere(row) && row.ask && row.status === "blocked"; });
+  var rows = taskRows().filter(function (row) { return waitsHere(row) && row.ask && row.status === "blocked"; });
   return rows.sort(function (a, b) { return String(asked(b)).localeCompare(String(asked(a))); })[0] || null;
 }
 

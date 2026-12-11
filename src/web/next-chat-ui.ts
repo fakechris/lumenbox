@@ -44,7 +44,7 @@ function boxesKnown() {
 function agentOwes(agent) {
   if (agent.facts && agent.facts.awaiting) return true;
   return next.mine.some(function (item) {
-    var row = next.rows.filter(function (candidate) { return candidate.id === item.ref; })[0];
+    var row = taskRows().filter(function (candidate) { return candidate.id === item.ref; })[0];
     return row && row.assigneeId === agent.id;
   });
 }
@@ -107,7 +107,7 @@ function agentRow(agent) {
   var title = el("div", "title-row"); title.appendChild(el("span", "title", agent.name));
   // The one that answers this person's direct messages in a chat channel (INV-2221).
   if (settings.me && settings.me.homeAgentId === agent.id) { var mark = el("span", "home-mark", t("ui.next.agent.home")); mark.title = t("ui.next.member.isHome"); title.appendChild(mark); }
-  var deliverables = (next.rows || []).filter(function (row) { return row.assigneeId === agent.id && typeof nextStateOf === "function" && nextGroupOf(nextStateOf(row).key) !== "done"; })
+  var deliverables = taskRows().filter(function (row) { return row.assigneeId === agent.id && typeof nextStateOf === "function" && nextGroupOf(nextStateOf(row).key) !== "done"; })
     .reduce(function (sum, row) { return sum + ((row.deliverables && row.deliverables.length) || 0); }, 0);
   if (deliverables > 0) {
     var badge = el("span", "deliver-mark", "📎" + deliverables);
@@ -503,7 +503,7 @@ function drawEntries(target, entries, between, conversation) {
       (entry.tools || []).forEach(function (tool) {
         if (!tool.surface || tool.isError) return;
         flush();
-        target.appendChild(feedSurface(tool.surface.surfaceId, tool.surface.title, tool.surface.messages || [], true, conversation));
+        target.appendChild(feedSurface(tool.surface.surfaceId, tool.surface.title, tool.surface.messages || [], true, conversation, tool.toolUseId));
         drawn[tool.surface.surfaceId] = true;
       });
       var added = (entry.tools || []).filter(function (tool) { return !tool.question && !((tool.surface || tool.delegate) && !tool.isError); });
@@ -526,7 +526,7 @@ function drawEntries(target, entries, between, conversation) {
     }
     flush(entry.at);
     since = entry.at || ""; // after an untimed entry nothing can be timed: the fold says how many steps instead
-    if (entry.kind === "text") target.appendChild(drawnSaid(entry, index)); // next-land-ui.ts
+    if (entry.kind === "text") target.appendChild(drawnSaid(entry)); // next-land-ui.ts
     else if (entry.kind === "peer") {
       var peerLines = (entry.messages || []).map(function (message) { return { head: message.from, text: message.text }; });
       target.appendChild(fold(withMembers(entry.messages || []), peerLines, "peer:" + convKey + ":" + (entry.at || index)));
@@ -566,7 +566,7 @@ function renderThread(view) {
     return;
   }
   // What waits on the person is a card: a result to look at, or a request the agent wrote. One the person put off is a pin again until then.
-  var mine = next.rows.filter(function (row) { return row.assigneeId === chat.agentId; }), delivered = mine.filter(function (row) { return nextStateOf(row).key === "review" && !putOff(row); });
+  var mine = taskRows().filter(function (row) { return row.assigneeId === chat.agentId; }), delivered = mine.filter(function (row) { return nextStateOf(row).key === "review" && !putOff(row); });
   var asking = mine.filter(function (row) { return row.status === "blocked" && nextNeedOf(row) && !putOff(row) && (row.conversation || "main") === chat.conversation; });
   // Waiting items show via the top floating pill + centered focus popover (next-focus-ui.ts, INV-2546).
   var settled = receiptsAmong(); placeDock(agent ? needDock(agent) : null, agent);
@@ -675,7 +675,7 @@ function seeChat(force) {
   var id = chat.agentId, agent = next.agents[id];
   if (!id || chat.loadedFor !== id || !chatVisible() || (!force && !chatUnread(agent, chat.conversation))) return;
   var counted = agent && agent.facts && agent.facts.unreadCount;
-  postJson("/api/agents/viewed", { id: id, conversation: chat.conversation }).then(function () { if (counted) refreshSoon(); }, function () {});
+  postJson("/api/agents/viewed", { id: id, conversation: chat.conversation }).then(function () { if (counted) readAgain(["state"]); }, function () {});
 }
 if (typeof document !== "undefined" && document.addEventListener) {
   document.addEventListener("visibilitychange", function () { if (document.visibilityState === "visible") seeChat(false); });

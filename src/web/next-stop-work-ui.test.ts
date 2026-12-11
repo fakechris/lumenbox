@@ -35,7 +35,7 @@ function panel(preview: Record<string, unknown>) {
     el: (tag: string, cls?: string, text?: string) => new Node(tag, cls, text ?? ""), t, tCount, agentName: (id: string) => id,
     settings: { me: { role: "driver", identity: "ding:dee" } }, canOperateInstallation: () => false, canDriveAgents: () => true,
     getJson: () => Promise.resolve(preview), postJson: (path: string, body: unknown) => { posts.push({ path, body: JSON.parse(JSON.stringify(body)) }); return Promise.resolve({}); },
-    toast: (text: string) => toasts.push(text), failed: (error: Error) => { throw error; }, loadPanel: () => {}, refreshSoon: () => {}, renderPanel: () => {},
+    toast: (text: string) => toasts.push(text), failed: (error: Error) => { throw error; }, loadPanel: () => {}, refreshSoon: () => {}, readAgain: () => {}, store: { ui: { forms: {} } }, // the forms a person has open (page-store.ts) renderPanel: () => {},
     updateTask: (_id: string, change: unknown, said: string) => { dropped.push(change); toasts.push(said); },
   });
   vm.runInContext(NEXT_STOP_WORK_JS, context);
@@ -106,7 +106,7 @@ test("an old record with no root to cancel is dropped as the work the button was
     settings: { me: { role: "driver", identity: "ding:dee" } }, canOperateInstallation: () => false, canDriveAgents: () => true,
     getJson: () => new Promise(resolve => { answer = resolve; }),
     postJson: (path: string, body: unknown) => { posts.push({ path, body: JSON.parse(JSON.stringify(body)) }); return Promise.resolve({}); },
-    toast: () => {}, failed: (error: Error) => { throw error; }, refreshSoon: () => {},
+    toast: () => {}, failed: (error: Error) => { throw error; }, refreshSoon: () => {}, readAgain: () => {}, store: { ui: { forms: {} } }, // the forms a person has open (page-store.ts)
   });
   // The panel's own updateTask, not a stand-in: which work the request names is what is asked here.
   vm.runInContext(`${NEXT_PANEL_JS}\n${NEXT_STOP_WORK_JS}\nloadPanel = function () {};`, context);

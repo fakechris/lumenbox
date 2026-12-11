@@ -10,7 +10,7 @@ import assert from "node:assert/strict";
 import vm from "node:vm";
 import { NEXT_CARDS_JS } from "./next-cards-ui.ts";
 import { NEXT_VIEWS_JS } from "./next-views-ui.ts";
-import { PAGE_STORE_JS } from "./page-store.ts";
+import { NEXT_STORE_JS } from "./next-store-ui.ts";
 
 type Held = { promise: Promise<unknown>; resolve: (value: unknown) => void };
 const held = (): Held => { let resolve!: (value: unknown) => void; const promise = new Promise(done => { resolve = done; }); return { promise, resolve }; };
@@ -25,7 +25,7 @@ function page() {
     getJson: (path: string) => read(path.split("?")[0]!),
   };
   const context = vm.createContext(globals);
-  vm.runInContext(`${PAGE_STORE_JS}\n${NEXT_VIEWS_JS}\n${NEXT_CARDS_JS}`, context); // the lists' reads take their tokens from the page's store (INV-2853)
+  vm.runInContext(`${NEXT_STORE_JS}\n${NEXT_VIEWS_JS}\n${NEXT_CARDS_JS}`, context); // the lists' reads take their tokens from the page's store (INV-2853)
   // What a person sees, taken at every draw: the cards in the conversation and what "Needs you" counts.
   globals.render = () => {
     const state = vm.runInContext("({ cards: cards.approvals.map(function (row) { return row.id; }), needs: next.mine.map(function (item) { return item.ref; }) })", context) as { cards: string[]; needs: string[] };
@@ -36,7 +36,8 @@ function page() {
     answer("/api/state", { agents: [{ id: "ada", name: "Ada" }] }); answer("/api/attention", attention); answer("/api/tasks/list", { tasks: [] });
     answer("/api/boxes", { boxes: [] }); answer("/api/setup", {}); answer("/api/personal-boxes/panel", {});
   };
-  const cardsAnswer = (pending: unknown) => { answer("/api/policy", pending); answer("/api/secrets/requests", { requests: [] }); answer("/api/handover", { pending: [] }); };
+  // The three card lists are one read since INV-2853 (`GET /api/cards`); a gate list that failed to read is an answer with no lists.
+  const cardsAnswer = (got: { pending?: unknown[] }) => answer("/api/cards", Array.isArray(got.pending) ? { approvals: got.pending, secrets: [], handovers: [] } : {});
   return { context, draws, refreshAnswers, cardsAnswer, run: (code: string) => vm.runInContext(code, context) };
 }
 

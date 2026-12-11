@@ -71,7 +71,7 @@ import { goalCommand, isGoalCommand } from "../host/goal-mode.ts";
 import { isStandingName, readStanding, STANDING_BYTE_CAP, STANDING_FILES, writeStanding } from "../host/standing.ts";
 import { isRecoveryCommand, recoverTask } from "../host/task-recovery.ts";
 import { isRetryCommand, retryLastAnswer } from "../host/retry-recovery.ts";
-import { missingIds, type PageEvent } from "./page-protocol.ts"; import { ConversationStalls, flightSnapshot } from "./conversation-stalls.ts"; import { goalResumable } from "./goal-resume.ts";
+import { missingIds, type PageEvent } from "./page-protocol.ts"; import { ConversationStalls, flightSnapshot } from "./conversation-stalls.ts"; import { goalResumable } from "./goal-resume.ts"; import { cardsRoute } from "./card-routes.ts"; import { attentionAnswer } from "./attention-answer.ts";
 import { BoxManager, defaultBoxConfig, dockerEnvironment, readBoxToken, uiToken, type DockerEnvironmentState } from "../box/docker.ts";
 import { managesLocalDocker, resolveBoxProvisioner, type BoxProvisioner } from "../box/provisioner.ts";
 import { boxHeldDown, releaseBoxDown } from "../box/held-down.ts"; import { containerIntent } from "../box/container-intent.ts"; import { connectorsFollowVault } from "./connector-secrets.ts";
@@ -745,7 +745,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
         surfaceId: input.surface,
         ...(title !== undefined ? { title } : {}),
         messages: compiled.send,
-        conversation,
+        conversation, ...(input.toolUseId !== undefined ? { toolUseId: input.toolUseId } : {}),
       });
       // To the chat that drove the agent too, as a card or as words (docs/79 §3).
       const where = chats?.showSurface({
@@ -3896,7 +3896,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
         if (taskExecutionRoute(route, url, res, { executions: taskExecutions, access: { task: id => { const task = orchestrator.tasks?.get(id); return task !== undefined && mayReadTask(task); }, agent: mayReadAgent, box: mayReadBox }, record: id => ({ ...taskRecord(orchestrator.tasks!.get(id)!, { nameOf: id => registry.tryGet(id)?.profile.name ?? id, stageWorld: sideDoorStage, progressAccess: { agent: mayReadAgent, box: mayReadBox } }), reading: readingFor(orchestrator.tasks!.get(id)!) }), send })) return;
         const resultOf = (task: Task) => resultView(task, caller.userId ?? "web", { board: orchestrator.tasks!, isAgent: id => registry.has(id), checks: orchestrator.resultChecks, mayReadAgent });
         const audienceAgents = new Set(registry.list().map(agent=>agent.id)), audiencePeople = new Set(principals.list().flatMap(person=>[person.id,...person.identities])); const taskView = (task: Task) => { const forks = orchestrator.pendingWork?.forks?.ofTask(task.id) ?? []; return { ...task, report: lastReport(task, 8000), ask: askOf(task), receipt: receiptOf(task, id => registry.has(id)), reading: readingFor(task), work:workRootSummary(task), workRoot:undefined, progress: summarizeTaskProgress(task, 128, { agent: mayReadAgent, box: mayReadBox }), needsApprovals: taskExecutions.approvals(task.id, { task: () => mayReadTask(task), agent: mayReadAgent, box: mayReadBox }, orchestrator.policy.pending().filter(seesWait)), stage: taskStage(task, sideDoorStage(task)), ...resultOf(task), configVersions: switchesForTask(registry, task.id), ...(forks.length ? { forks } : {}), ...dependencyView(task, orchestrator.tasks!) }; };
-        if (taskListRoute(route, url, res, { audience: task => taskAudience(task,audienceAgents,audiencePeople), pages: taskListPages, tasks: () => orchestrator.tasks?.list() ?? [], allowed: mayReadTask, detail: taskView, summary: task => ({ ...taskBoardRecord(task, { agent: mayReadAgent, box: mayReadBox }, id => registry.has(id)), reading: readingFor(task), ...resultOf(task), ...dependencyView(task, orchestrator.tasks!) }), send })) return;
+        if (taskListRoute(route, url, res, { audience: task => taskAudience(task,audienceAgents,audiencePeople), pages: taskListPages, position: () => events.cursor, tasks: () => orchestrator.tasks?.list() ?? [], allowed: mayReadTask, detail: taskView, summary: task => ({ ...taskBoardRecord(task, { agent: mayReadAgent, box: mayReadBox }, id => registry.has(id)), reading: readingFor(task), ...resultOf(task), ...dependencyView(task, orchestrator.tasks!) }), send })) return;
         if (route === "GET /api/tasks") {
           send(res, 200, { tasks: orchestrator.tasks?.list().filter(mayReadTask).map(taskView) ?? [] });
           return;
@@ -4118,10 +4118,8 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
           } })) return;
 
         // Desktops handed to the person (HandOverDesktop), and the hand-back.
-        if (route === "GET /api/handover") {
-          send(res, 200, { pending: pendingHandovers.list().filter(seesWait) });
-          return;
-        }
+        if (cardsRoute(route, body => send(res, 200, body), { position: events.cursor, approvals: orchestrator.policy.pending(), secrets: pendingSecrets.list(), handovers: pendingHandovers.list(),
+          wait: organisation() ? seesWait : undefined, seesWait, seesAgent, mayReadAgent })) return; // GET /api/handover and /api/cards (INV-2853)
         if (route === "POST /api/handover/back") {
           if (refused()) return;
           const body = await readJson(req);
@@ -5774,16 +5772,9 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
           send(res, 200, { part: partIn(view, localeOf(req, url)) }); return;
         }
         if (route === "GET /api/attention") {
-          const me = caller.userId === undefined ? undefined : principals.resolve(caller.userId), board = orchestrator.tasks;
-          const answer = await decisionsFor(decisionWorld, viewerOf(me, readable, callerRole));
-          const shown = (item: AttentionItem) => {
-            const task = board?.get(item.ref);
-            const needsRequester = task && item.kind === "nudged" && !board?.mayDeliver(task, caller.userId ?? "web", "accept");
-            return { ...item, ...(task && mayReadTask(task) ? { reading: readingFor(task) } : {}), level: task?.level,
-              ...(needsRequester ? { requesterSignInRequired: true } : {}) };
-          };
-          const first = (a: AttentionItem, b: AttentionItem) => Number(b.urgent === true) - Number(a.urgent === true) || urgencyOf(a.kind) - urgencyOf(b.kind);
-          send(res, 200, { ...answer, mine: [...answer.mine].sort(first).map(shown), unread: [...answer.unread].sort(first).map(shown), who: me?.name ?? "this installation" });
+          const me = caller.userId === undefined ? undefined : principals.resolve(caller.userId), board = orchestrator.tasks, position = events.cursor;
+          send(res, 200, attentionAnswer(await decisionsFor(decisionWorld, viewerOf(me, readable, callerRole)), { position, who: me?.name ?? "this installation", task: ref => board?.get(ref),
+            mayRead: mayReadTask, reading: readingFor, mayAccept: task => board!.mayDeliver(task, caller.userId ?? "web", "accept") }));
           return;
         }
 

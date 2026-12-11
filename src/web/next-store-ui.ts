@@ -7,6 +7,52 @@ import { PAGE_STORE_JS } from "./page-store.ts";
 
 export const NEXT_STORE_JS = `
 ${PAGE_STORE_JS}
+/**
+ * Who is here, what waits on the person and the cards are the store's (INV-2853): the page's old names for them read
+ * the store and nothing can write them, so no script keeps a copy that the store's rules do not reach.
+ */
+function storeShowsLists(next) {
+  Object.defineProperty(next, "agents", { get: function () { return store.agents; }, enumerable: true });
+  Object.defineProperty(next, "mine", { get: function () { return store.attention.mine; }, enumerable: true });
+  Object.defineProperty(next, "unread", { get: function () { return store.attention.unread; }, enumerable: true });
+  Object.defineProperty(next, "readOnly", { get: function () { return store.attention.readOnly; }, enumerable: true });
+  return next;
+}
+function storeShowsCards(cards) {
+  ["approvals", "secrets", "handovers"].forEach(function (kind) { Object.defineProperty(cards, kind, { get: function () { return store.cards[kind]; }, enumerable: true }); });
+  return cards;
+}
+/**
+ * After the person did something (INV-2853): the lists that action changes are read again, and the work it changed by
+ * its id; nothing else. Each list is read once however many presses ask, and never two reads of one at a time.
+ */
+function readAgain(lists, taskId) {
+  if (taskId) { storeTaskAsk(store, taskId); taskRowsSoon(); }
+  (lists || []).forEach(function (name) { if (name === "cards") loadCards(); else sliceSoon(name); });
+}
+/** The work, in the list's order: what the store holds (page-store.ts, INV-2853). Views read this and keep no list of their own. */
+function taskRows() { return storeTaskRows(store); }
+/**
+ * The rows events named are read by id (INV-2853): once for a burst of events, one read at a time, and what is named
+ * while a read is out is read when it lands. A row is drawn from the store, so a read answered late cannot put an older
+ * row over a newer one, and nothing asks for the whole list because one piece of work moved.
+ */
+function taskRowsSoon() {
+  var slice = storeRead(store, "taskRows");
+  if (!storeTasksDirty(store).length) return;
+  clearTimeout(slice.timer);
+  slice.timer = setTimeout(function () {
+    if (slice.loading) { slice.again = true; return; }
+    var ids = storeTasksDirty(store).slice(0, 100), more = false;
+    if (!ids.length) return;
+    slice.loading = true;
+    getJson("/api/tasks/list?records=user&limit=100&ids=" + encodeURIComponent(ids.join(","))).then(function (got) {
+      if (storeInstallTaskRows(store, got, ids) !== "installed") return; // of another life of the host, or from before a gap: the read of everything that follows settles it
+      more = true; comeBackWhenDue(); render();
+      if (next.records === "system" && next.view === "work") loadSystemWork(); // what was stopped from its panel leaves this list too
+    }, failed).finally(function () { slice.loading = false; if (slice.again || more) { slice.again = false; taskRowsSoon(); } });
+  }, 400);
+}
 /** Whether the agent has a turn in flight, in any of its conversations: the store's answer, which is the server's (page-store.ts, INV-2853). */
 function agentRunning(agent) { return !!agent && storeAgentRunning(store, agent.id); }
 /**

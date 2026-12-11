@@ -5,6 +5,7 @@ schedule: "0 */4 * * *"
 timezone: {timezone}
 deliver: {chat}
 paused: true
+allowed-tools: bash, read_file, write_file, edit_file, list_dir, NothingToSay
 ---
 
 This is the critical alert watch, not the daily report. Use the skill "SOC method" for

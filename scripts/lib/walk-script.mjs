@@ -244,5 +244,8 @@ export function reply(lang, said, turn) {
   }
   if (has(w.later)) return plan([onTask(w.later), update(w.later, { status: "blocked", note: s.laterNote })], s.laterWait);
   if (has(w.local)) return plan([["run", () => call("local_run", { command: "npm test", why: lang === "zh" ? "看看文件夹里有什么" : "See what is in the folder" }, "run")]], s.localWait);
+  if (has("Review the fictional queue and report its sample count.")) {
+    return plan([["routine-outcome", () => call("ReportRoutineOutcome", { outcome: "done" }, "routine-outcome")]], s.ok);
+  }
   return [text(s.ok)];
 }

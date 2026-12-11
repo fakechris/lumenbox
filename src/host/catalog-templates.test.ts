@@ -13,8 +13,10 @@ import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { CATALOG_CREWS, type CatalogDomain, catalogDataDir, catalogMenu, expertNamed, legacyTemplatePaths, memberTemplatePath, shelfListing, shelfTemplates } from "./catalog.ts";
 import { catalogMembers } from "./catalog-install.ts";
+import { allowedToolsFrom, KNOWN_TOOL_NAMES } from "./skills.ts";
 import type { BotTemplate } from "./template.ts";
 import { readTemplateAt, readTemplatePath } from "./template-directory.ts";
+import { ROUTINE_DEFAULT_WITHHELD_TOOLS } from "./tools.ts";
 
 const DOMAINS: readonly CatalogDomain[] = ["engineering", "media", "data", "product", "sales", "office", "security"];
 const HAN = /\p{Script=Han}/u;
@@ -40,6 +42,14 @@ function wellMade(slug: string, template: BotTemplate): void {
     const head = /^---\n([\s\S]*?)\n---/.exec(text)?.[1] ?? "";
     assert.match(head, /^paused: true$/m, `${slug}/${routine.slug}: a routine arrives paused; a person turns it on`);
     assert.match(head, /^(schedule|trigger|listen|webhook): /m, `${slug}/${routine.slug}: it says what starts it`);
+    const allowedLine = /^allowed-tools:\s*(.+)$/m.exec(head)?.[1];
+    assert.ok(allowedLine !== undefined && allowedLine.trim() !== "", `${slug}/${routine.slug}: every built-in routine declares minimal allowed-tools (INV-2957)`);
+    const parsed = allowedToolsFrom(allowedLine!, KNOWN_TOOL_NAMES);
+    assert.deepEqual(parsed.unknown, [], `${slug}/${routine.slug}: allowed-tools contains only known tools`);
+    assert.ok(parsed.tools.length > 0, `${slug}/${routine.slug}: allowed-tools names at least one tool`);
+    for (const forbidden of ["Fork", "Orchestrate", "Delegate"]) {
+      assert.ok(ROUTINE_DEFAULT_WITHHELD_TOOLS.has(forbidden) && !parsed.tools.includes(forbidden), `${slug}/${routine.slug}: built-in routine does not declare ${forbidden}`);
+    }
     const blanks = [...new Set([...text.matchAll(/\{([a-z_]+)\}/g)].map(match => match[1]!))].sort();
     assert.deepEqual(routine.fillIns.map(fillIn => fillIn.id).sort(), blanks, `${slug}/${routine.slug}: every blank in the routine is declared, and nothing else`);
   }

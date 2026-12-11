@@ -15,6 +15,7 @@ description: Use when the weekday competitor price brief runs, or when someone a
 schedule: "35 8 * * 1-5"
 timezone: Asia/Shanghai
 deliver: feishu:oc_…
+allowed-tools: read_file, write_file, WebFetch, NothingToSay
 because: they asked for these prices four mornings in a row
 ---
 
@@ -40,6 +41,7 @@ description: Use when someone in the ops chat reports a failed deploy ("deploy f
 trigger: message
 match: /deploy (failed|broke)|发布失败/i
 chat: feishu:oc_…
+allowed-tools: read_file, list_dir
 ---
 
 # Deploy failure triage
@@ -62,6 +64,7 @@ description: Use when a link or note arrives through this routine's webhook and 
 trigger: webhook
 deliver: feishu:oc_…
 deliver_when: always
+allowed-tools: read_file, write_file, edit_file, WebFetch
 ---
 
 # File a link
@@ -83,6 +86,7 @@ name: renewal-reminder
 description: Use when the domain renewal reminder fires on 9 October.
 schedule: "@at 2026-10-09T10:00+08:00"
 deliver: feishu:oc_…
+allowed-tools: read_file
 ---
 
 Remind the team in one line that example.com expires on 12 October and needs

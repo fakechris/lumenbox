@@ -31,9 +31,9 @@ function server(epoch = "e1") {
 test("the same event applied twice changes nothing the second time; an event with a position at or before the last is a repeat", () => {
   const store = storeNew(), host = server();
   const first = host.send(started("t1"));
-  assert.deepEqual(storeApply(store, first.event, first.id), { duplicate: false, reset: false, flight: true, expired: false });
+  assert.deepEqual(storeApply(store, first.event, first.id), { duplicate: false, reset: false, flight: true, expired: false, tasks: false, lists: [], attention: false, cards: false });
   const rev = store.flight.rev;
-  assert.deepEqual(storeApply(store, first.event, first.id), { duplicate: true, reset: false, flight: false, expired: false });
+  assert.deepEqual(storeApply(store, first.event, first.id), { duplicate: true, reset: false, flight: false, expired: false, tasks: false, lists: [], attention: false, cards: false });
   assert.equal(store.flight.rev, rev, "a repeat is not a change");
   // With no position to tell it by, the reducer itself ends in the same place.
   const bare = storeNew();
@@ -111,7 +111,7 @@ test("after a gap in the stream what is shown stays until it is read again; a re
   const one = host.send(started("t1")); storeApply(store, one.event, one.id);
   const before = host.read();
   host.send(ended("t1")); host.send(started("t2")); // never reached this page: the buffer no longer held them
-  assert.deepEqual(storeApply(store, { type: "reset" }, "e1:3"), { duplicate: false, reset: true, flight: false, expired: false });
+  assert.deepEqual(storeApply(store, { type: "reset" }, "e1:3"), { duplicate: false, reset: true, flight: false, expired: false, tasks: false, lists: [], attention: false, cards: false });
   assert.deepEqual(shown(store).turns, ["t1"], "nothing is guessed from a gap");
   assert.equal(storeInstallFlight(store, before), "again", "the events between it and now are gone: installing it would show t1 running for ever");
   assert.equal(storeInstallFlight(store, host.read()), "installed");

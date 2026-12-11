@@ -56,12 +56,16 @@ function stopWorkMenu(task, acts) {
   var split = el("span", "split-act"), more = el("button", "act", "…"), menu = el("div", "split-menu"), item = el("button", "", t("ui.next.stopWork.item"));
   more.type = "button"; item.type = "button";
   more.setAttribute("aria-haspopup", "menu"); more.setAttribute("aria-expanded", "false"); more.setAttribute("aria-label", t("ui.next.stopWork.more"));
-  menu.setAttribute("role", "menu"); menu.hidden = true; item.setAttribute("role", "menuitem");
+  // Whether the menu is open is held in the store: a redraw of the panel while it is open draws it open (04-F5).
+  var key = "more:" + task.id;
+  menu.setAttribute("role", "menu"); menu.hidden = !store.ui.forms[key]; item.setAttribute("role", "menuitem");
+  more.setAttribute("aria-expanded", String(!menu.hidden));
   more.addEventListener("click", function (event) {
     if (event && event.stopPropagation) event.stopPropagation();
     menu.hidden = !menu.hidden; more.setAttribute("aria-expanded", String(!menu.hidden));
+    if (menu.hidden) delete store.ui.forms[key]; else store.ui.forms[key] = true;
   });
-  item.addEventListener("click", function () { menu.hidden = true; stopWorkStart(task, acts); });
+  item.addEventListener("click", function () { menu.hidden = true; delete store.ui.forms[key]; stopWorkStart(task, acts); });
   menu.appendChild(item);
   split.appendChild(more); split.appendChild(menu);
   return split;
@@ -72,8 +76,14 @@ function stopWorkStart(task, acts) {
   getJson("/api/work-control/preview?taskId=" + encodeURIComponent(task.id)).then(function (preview) {
     var cuts = preview.cancelled ? [] : stopWorkCuts(preview, task.id); // already cancelled: nothing left to cut off
     if (!cuts.length) { stopWorkSend(task, preview, cuts); return; }
+    store.ui.forms["stopWork:" + task.id] = { preview: preview, cuts: cuts };
     acts.replaceChildren(stopWorkConfirm(task, preview, cuts));
   }, failed);
+}
+/** The confirmation the person has open for this work, drawn again in place of the buttons. */
+function stopWorkHeld(task, acts) {
+  var held = store.ui.forms["stopWork:" + task.id];
+  if (held) acts.replaceChildren(stopWorkConfirm(task, held.preview, held.cuts));
 }
 
 function stopWorkConfirm(task, preview, cuts) {
@@ -94,7 +104,7 @@ function stopWorkConfirm(task, preview, cuts) {
   box.appendChild(el("div", "", t("ui.next.stopWork.final")));
   var confirm = el("button", "act-danger", t("ui.next.stopWork.confirm")), keep = el("button", "act", t("ui.next.stopWork.keep"));
   confirm.addEventListener("click", function () { confirm.disabled = true; stopWorkSend(task, preview, cuts); });
-  keep.addEventListener("click", function () { renderPanel(); });
+  keep.addEventListener("click", function () { delete store.ui.forms["stopWork:" + task.id]; renderPanel(); });
   row.appendChild(confirm); row.appendChild(keep);
   box.appendChild(row);
   return box;
@@ -102,10 +112,11 @@ function stopWorkConfirm(task, preview, cuts) {
 
 /** Stops it and says what ended. A work with no root to cancel (an old record) is dropped on the board; nothing of it is running. */
 function stopWorkSend(task, preview, cuts) {
+  delete store.ui.forms["stopWork:" + task.id];
   var said = cuts.length ? t("ui.next.stopWork.ended", { title: task.title, what: cuts.join(", ") }) : t("ui.next.stopWork.endedNothing", { title: task.title });
   if ((preview.resumes || []).length) said += " " + t("ui.next.stopWork.resumed", { names: preview.resumes.join(", ") });
   if (!preview.token && task.requester !== "host") { updateTask(task.id, { status: "dropped" }, said); return; }
-  postJson("/api/work-control/cancel", { taskId: task.id, token: preview.token || "" }).then(function () { toast(said); loadPanel(); refreshSoon(); }, failed);
+  postJson("/api/work-control/cancel", { taskId: task.id, token: preview.token || "" }).then(function () { toast(said); loadPanel(); readAgain(["attention", "state"], task.id); }, failed);
 }
 
 /** What stopping one background run does: what it found, the work it served, its branch, and that it cannot be resumed. */

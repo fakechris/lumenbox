@@ -133,7 +133,7 @@ function matchReviewTask(mine, ref) {
 
 /** Stable signature for the Review tab so streaming chat deltas do not tear down expanded files or scroll position. */
 function reviewSignature(agent) {
-  var mine = (next.rows || []).filter(function (row) { return agent && row.assigneeId === agent.id; });
+  var mine = taskRows().filter(function (row) { return agent && row.assigneeId === agent.id; });
   var target = matchReviewTask(mine, screen2.reviewRef || "");
   var diffs = collectThreadDiffs();
   var diffSig = diffs.map(function (f) { return f.path + ":" + f.lines.length; }).join("|");
@@ -144,7 +144,7 @@ function reviewSignature(agent) {
 /** Structured Review tab in the right pane: delivery report via reportBlock() and collapsible applied file diffs (INV-2547). */
 function reviewBlock(agent) {
   var box = el("div", "review-pane");
-  var mine = (next.rows || []).filter(function (row) { return agent && row.assigneeId === agent.id; });
+  var mine = taskRows().filter(function (row) { return agent && row.assigneeId === agent.id; });
   var ref = screen2.reviewRef || "";
   var target = matchReviewTask(mine, ref);
   var diffs = collectThreadDiffs();

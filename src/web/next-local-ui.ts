@@ -306,11 +306,11 @@ function localCard(approval, agent) {
   var ask = approval.local, view = localView(), name = view ? tcName(view) : "", folder = (ask.folder || "").split("/").filter(Boolean).pop() || ask.folder;
   var acts = el("div", "acts"), box, more;
   var answer = function (scope, prefix) {
-    return postJson("/api/approve", { id: approval.id, scope: scope, prefix: prefix === true }).then(function () { toast(t("ui.next.done.approved")); loadCards(); refreshSoon(); }, failed);
+    return postJson("/api/approve", { id: approval.id, scope: scope, prefix: prefix === true }).then(function () { toast(t("ui.next.done.approved")); readAgain(["cards", "attention", "state"]); }, failed);
   };
   var refuse = function (label) {
     var no = el("button", "act", label || t("ui.next.act.deny"));
-    no.addEventListener("click", function () { postJson("/api/deny", { id: approval.id }).then(function () { toast(t("ui.next.done.denied")); loadCards(); refreshSoon(); }, failed); });
+    no.addEventListener("click", function () { postJson("/api/deny", { id: approval.id }).then(function () { toast(t("ui.next.done.denied")); readAgain(["cards", "attention", "state"]); }, failed); });
     return no;
   };
   var button = function (label, primary, run) { var b = el("button", primary ? "act-primary" : "act", label); b.addEventListener("click", function () { b.disabled = true; run(); }); return b; };
@@ -322,13 +322,13 @@ function localCard(approval, agent) {
     if (ask.target) more.appendChild(el("div", "why", t("ui.local.card.askNear", { path: ask.target })));
     more.appendChild(el("div", "why", t("ui.local.card.askNote", { agent: agent.name })));
     if (tcShell()) acts.appendChild(button(t("ui.local.card.choose"), true, function () {
-      localConnect(agent, function (added) { postJson("/api/this-computer/asks/answer", { id: approval.id, choice: added ? "connected" : "cancelled" }).then(function () { loadCards(); refreshSoon(); }, failed); });
+      localConnect(agent, function (added) { postJson("/api/this-computer/asks/answer", { id: approval.id, choice: added ? "connected" : "cancelled" }).then(function () { readAgain(["cards", "attention", "state"]); }, failed); });
     }));
     else {
       box.appendChild(kept(el("div", "why", t("ui.local.card.askElsewhere", { name: name })))); // what can be done here, always shown
       box.appendChild(kept(el("div", "local-cli-hint", t("ui.local.cliFallback"))));
     }
-    acts.appendChild(button(t("ui.local.card.notNow"), false, function () { postJson("/api/this-computer/asks/answer", { id: approval.id, choice: "not-now" }).then(function () { loadCards(); refreshSoon(); }, failed); }));
+    acts.appendChild(button(t("ui.local.card.notNow"), false, function () { postJson("/api/this-computer/asks/answer", { id: approval.id, choice: "not-now" }).then(function () { readAgain(["cards", "attention", "state"]); }, failed); }));
     box.appendChild(acts);
     return box;
   }

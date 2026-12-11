@@ -169,7 +169,11 @@ function askedList() {
   box.appendChild(el("summary", "", t("ui.next.chat.yours", { n: asked.length })));
   asked.reverse().forEach(function (row) {
     var line = el("li"), go = el("button", "elsewhere", clip(row.entry.text, 80));
-    go.addEventListener("click", function () { var node = document.querySelector("[data-entry='" + row.index + "']"); if (node) node.scrollIntoView({ block: "center" }); });
+    var key = entryKey(row.entry); // the message itself, wherever a longer read has put it (04-F7)
+    go.addEventListener("click", function () {
+      var node = Array.prototype.slice.call(document.querySelectorAll("[data-entry-key]")).filter(function (one) { return one.dataset.entryKey === key; })[0];
+      if (node) node.scrollIntoView({ block: "center" });
+    });
     if (row.entry.at) line.appendChild(el("span", "why", agoText(row.entry.at) + " "));
     line.appendChild(go); list.appendChild(line);
   });
@@ -240,16 +244,16 @@ function resultActs(box, row, card) {
   accept.title = t("ui.next.need.title.accept"); changes.title = t("ui.next.need.title.changes", { name: maker });
   box.dataset.result = row.id;
   accept.addEventListener("click", function () {
-    postJson("/api/tasks/update", { id: row.id, status: "done" }).then(function () { toast(t("ui.next.done.accepted")); refreshSoon(); }, failed);
+    postJson("/api/tasks/update", { id: row.id, status: "done" }).then(function () { toast(t("ui.next.done.accepted")); readAgain(["attention", "state"], row.id); }, failed);
   });
   open.addEventListener("click", function () { openPanel(row.id); });
   if (chat.changing === row.id) {
     // Said here, beside what it is about; the page's own redraw keeps what is being typed.
     var input = el("textarea"), send = el("button", "act-primary", t("ui.next.act.send")), back = el("button", "act", t("ui.next.act.cancel"));
-    input.placeholder = t("ui.next.panel.changesPlaceholder");
+    input.placeholder = t("ui.next.panel.changesPlaceholder"); input.dataset.editKey = "result:" + row.id + ":changes";
     send.addEventListener("click", function () {
       if (!input.value.trim()) return;
-      postJson("/api/tasks/update", { id: row.id, status: "doing", note: input.value.trim() }).then(function () { chat.changing = ""; toast(t("ui.next.done.sent", { name: maker })); refreshSoon(); }, failed);
+      postJson("/api/tasks/update", { id: row.id, status: "doing", note: input.value.trim() }).then(function () { chat.changing = ""; toast(t("ui.next.done.sent", { name: maker })); readAgain(["attention", "state"], row.id); }, failed);
     });
     back.addEventListener("click", function () { chat.changing = ""; render(); });
     box.appendChild(input); acts.appendChild(send); acts.appendChild(back); box.appendChild(acts);

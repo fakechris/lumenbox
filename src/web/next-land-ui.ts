@@ -27,7 +27,7 @@ function landingFor(ref) {
  * Whose conversation an item under "Needs you" is in (INV-2871): the agent its work is with, else the one that asked or holds
  * it, and the topic it was put in. The pill's count and what the sidebar opens read it, so an item is on both or on neither.
  */
-function itemRow(item) { return isTask(item.ref) ? next.rows.filter(function (row) { return row.id === item.ref; })[0] || null : null; }
+function itemRow(item) { return isTask(item.ref) ? taskRows().filter(function (row) { return row.id === item.ref; })[0] || null : null; }
 function itemAgent(item) {
   var row = itemRow(item);
   return (row && row.assigneeId) || item.agentId || (item.at && item.at.agentId) || (item.answer && item.answer.agentId) || "";
@@ -65,7 +65,7 @@ function landOn(item) {
   chat.landed = mark && !at.question && isTask(item.ref) ? item.ref : ""; chat.markQuestion = "";
   if (conversation !== "main") showConversation(at.agentId, conversation);
   else render();
-  if (gone) { failed(new Error(t("ui.next.done.gone"))); refreshSoon(); }
+  if (gone) { failed(new Error(t("ui.next.done.gone"))); readAgain(["attention", "state"]); }
 }
 
 /** What the transcript read is centred on, as its query. */
@@ -106,7 +106,7 @@ function showEnd(view, target) {
 function focusAnchor(view) {
   var anchor = chat.anchor;
   if (!anchor) return false;
-  if (anchor.question && !questionWaits(anchor.question, chat.agentId, chat.focus || chat.conversation, true)) { chat.anchor = null; refreshSoon(); return false; }
+  if (anchor.question && !questionWaits(anchor.question, chat.agentId, chat.focus || chat.conversation, true)) { chat.anchor = null; readAgain(["attention"]); return false; }
   var target = Array.prototype.filter.call(view.querySelectorAll(anchor.question ? "[data-question-id]" : "[data-anchored]"), function (node) {
     return !anchor.question || node.dataset.questionId === anchor.question;
   })[0];
@@ -133,10 +133,22 @@ function focusAnchor(view) {
   return true;
 }
 
-/** A message as drawn in the thread: its place in the read, its turn, and — the one a press landed on — marked, with the way to its card. */
-function drawnSaid(entry, index) {
+/**
+ * What a message of the thread is known by on the page (04-F7): the person's message by its id; the agent's by its turn,
+ * the time it was written and its words. Never its place in the list read: a read that reaches further back puts every message at
+ * another place, and the reading position, the jump back and "your requests" landed on another message.
+ */
+function entryKey(entry) {
+  if (entry.messageId) return "m:" + entry.messageId;
+  // The agent's words are final in the record: what they say tells two of one turn, or of one moment, apart.
+  var text = String(entry.text || ""), sum = 0;
+  for (var i = 0; i < text.length; i++) sum = (sum * 31 + text.charCodeAt(i)) % 2147483647;
+  return (entry.turnId ? "t:" + entry.turnId : "r:" + (entry.role || "")) + ":" + (entry.at || "") + ":" + sum.toString(36);
+}
+/** A message as drawn in the thread: what it is known by, its turn, and — the one a press landed on — marked, with the way to its card. */
+function drawnSaid(entry) {
   var said = bubble(entry);
-  said.dataset.entry = index;
+  said.dataset.entryKey = entryKey(entry);
   if (entry.turnId) said.dataset.turn = entry.turnId;
   if (!entry.anchored) return said;
   said.dataset.anchored = "1"; said.className += " landed";
@@ -152,7 +164,7 @@ function landedAct() {
   var id = chat.landed, agent = next.agents[chat.agentId];
   if (!id || !agent) return null;
   var waits = dockEntries(agent).some(function (entry) { return entry.id === id; });
-  if (!waits && !next.rows.some(function (row) { return row.id === id; })) return null;
+  if (!waits && !taskRows().some(function (row) { return row.id === id; })) return null;
   var row = el("div", "land-acts"), go = el("button", "act", t(waits ? "ui.next.land.answer" : "ui.next.land.open"));
   go.type = "button"; go.classList.add("land-open");
   go.addEventListener("click", function () { if (waits) openFocusNeed(id); else openPanel(id); });

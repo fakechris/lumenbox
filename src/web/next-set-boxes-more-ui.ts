@@ -125,7 +125,7 @@ function nodesBlock() {
       var revoke = el("button", "act", t("ui.next.mine.revoke"));
       revoke.addEventListener("click", function () {
         var sure = el("button", "act-danger", t("ui.next.boxset.revokeSure", { n: (node.boxes || []).length }));
-        sure.addEventListener("click", function () { postJson("/api/nodes/revoke", { node: node.id }).then(function () { loadBoxMore(); refreshSoon(); }, failed); });
+        sure.addEventListener("click", function () { postJson("/api/nodes/revoke", { node: node.id }).then(function () { loadBoxMore(); readAgain(["boxes", "state"]); }, failed); });
         revoke.replaceWith(sure);
       });
       line.appendChild(revoke);

@@ -5,6 +5,7 @@ schedule: "0 9,16 * * 1-5"
 timezone: {timezone}
 deliver: {chat}
 paused: true
+allowed-tools: WebSearch, WebFetch, read_file, write_file, edit_file
 ---
 
 Watch these terms: {watch_terms}

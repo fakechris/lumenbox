@@ -136,7 +136,7 @@ import {
   PERSON_RESPONSE_TOOLS,
   SILENCE_TOOL,
   PARALLEL_TOOL_LIMIT,
-  buildTools, toolOffers, toolsInBox, HOST_EXECUTION_UNAVAILABLE,
+  buildTools, toolOffers, toolsInBox, HOST_EXECUTION_UNAVAILABLE, routineAllowsTool, routineAllowsGatewayTool,
   dispatchTool, boxErrorOutcome,
   type ToolContext,
   type ToolOutcome,
@@ -2056,6 +2056,7 @@ ${outcome.text}`;
   // Narrowed only when every message opening this turn came from a routine that declared its
   // tools. A person's message carries no scope, so a turn a person drives is never narrowed, and
   // two routines batched into one turn get only what both named.
+  const unattended = !personOpened && inbound.length > 0 && inbound.every(m => m.fromId === "user" && m.synthetic === true && laneOf(m) === "background");
   const routineScope = inbound.every(message => message.toolScope !== undefined)
     ? new Set(inbound.map(message => message.toolScope!).reduce((kept, scope) => kept.filter(name => scope.includes(name))))
     : undefined;
@@ -2095,16 +2096,15 @@ ${outcome.text}`;
     // wherever a person opened the turn and is reading for the answer.
     .filter(tool => silenceOffered || tool.name !== SILENCE_TOOL)
     .filter(tool => isRoutineConversation(conversation) || tool.name !== ROUTINE_OUTCOME_TOOL)
-    .filter(tool => routineScope === undefined || routineScope.has(tool.name)).filter(tool => !audit || AUDIT_READ_TOOLS.has(tool.name));
+    // Routine scope (INV-691) + default withholding of fan-out tools on unattended routines (INV-2957).
+    .filter(tool => routineAllowsTool(tool.name, routineScope, unattended || (isRoutineConversation(conversation) && !personOpened)))
+    .filter(tool => !audit || AUDIT_READ_TOOLS.has(tool.name));
   const routineOutcomeOffered = isRoutineConversation(conversation) && !isForkConversation(conversation) && !audit;
   const roster = applyRoutineOutcomeRoster(splitRoster(toolsInBox(delegateIn(offered, deps.boxEngines), { kind: deps.boxKind, workDir: deps.boxWorkDir }), silenceOffered), routineOutcomeOffered);
   const deferred = roster.deferred;
-  const tools: Anthropic.Tool[] = [...roster.resident, ...directMcp, ...gatewayTools(deferred)].filter(
-        tool =>
-          routineScope === undefined ||
-          !MCP_GATEWAY_TOOLS.has(tool.name) ||
-          [...routineScope].some(name => name.includes("__") || deferred.some(d => d.name === name))
-      ).filter(tool => !audit || AUDIT_READ_TOOLS.has(tool.name));
+  const tools: Anthropic.Tool[] = [...roster.resident, ...directMcp, ...gatewayTools(deferred)]
+    .filter(tool => routineAllowsGatewayTool(tool.name, routineScope, deferred))
+    .filter(tool => !audit || AUDIT_READ_TOOLS.has(tool.name));
 
   // The per-turn reminder rides the API copy of the person's message only (docs/31 layer
   // 2b): the transcript keeps what the person said, and a later replay re-appends nothing.
@@ -3415,8 +3415,7 @@ ${outcome.text}`;
             // A fork gets no host runner and no MCP client (docs/32 §2): a forged call for
             // either lands on "unknown tool" rather than on a person or a credential.
             hostRunner: isForkConversation(conversation) ? undefined : deps.hostRunner, local: isForkConversation(conversation) ? undefined : deps.local,
-            // A routine's or a webhook's run, which nobody watches: no command on this computer (INV-2394).
-            unattended: !personOpened && inbound.length > 0 && inbound.every(message => message.fromId === "user" && message.synthetic === true && laneOf(message) === "background"),
+            unattended,
             vault: deps.vault,
             oauth: deps.oauth,
             tasks: deps.tasks, taskBinding: callBinding, progressContext, audit, resultChecks: deps.resultChecks, work, historyConversation, side: sideWork, unrequested: unrequestedTurn(inbound, work, personOpened, registry),

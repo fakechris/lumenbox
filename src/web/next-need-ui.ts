@@ -115,7 +115,7 @@ function sayNeed(row, text, attachments) {
   if (attachments && attachments.length) Object.assign(body, { attachments: attachments, conversation: chat.conversation });
   return postJson("/api/tasks/update", body).then(function () {
     need.refusing = "";
-    toast(t("ui.next.done.sent", { name: name })); render(); if (panel.taskId === row.id) loadPanel(); refreshSoon();
+    toast(t("ui.next.done.sent", { name: name })); render(); if (panel.taskId === row.id) loadPanel(); readAgain(["attention", "state"], row.id);
   });
 }
 
@@ -148,7 +148,7 @@ function needActs(box, row, reply) {
   if (need.refusing === row.id) {
     // Refusing may carry a sentence of why, which the agent reads with the refusal; it is not required.
     var why = el("input"), no = el("button", "act-danger", options[1] || t("ui.next.act.deny")), back = el("button", "act", t("ui.next.act.cancel"));
-    why.placeholder = t("ui.next.need.whyNot");
+    why.placeholder = t("ui.next.need.whyNot"); why.dataset.editKey = "need:" + row.id + ":why";
     no.addEventListener("click", function () {
       var reason = why.value.trim();
       sayNeed(row, (options[1] || t("ui.next.act.deny")) + (reason ? t("ui.next.need.say.reason", { reason: reason }) : "")).catch(failed);
@@ -189,7 +189,7 @@ function needActs(box, row, reply) {
             menu.hidden = true;
             var until = new Date(time.at).toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit" });
             postJson("/api/tasks/update", { id: row.id, snoozeUntil: time.at }).then(function () {
-              toast(t("ui.next.done.snoozed", { when: until })); if (panel.taskId === row.id) loadPanel(); refreshSoon();
+              toast(t("ui.next.done.snoozed", { when: until })); if (panel.taskId === row.id) loadPanel(); readAgain(["attention", "state"], row.id);
             }, failed);
           });
           menu.appendChild(when);
@@ -213,7 +213,7 @@ function needActs(box, row, reply) {
     answer.addEventListener("click", function () { replyOn(row); });
     acts.appendChild(answer);
   }
-  if (family !== "release") acts.appendChild(laterButton(row.id, function () { if (panel.taskId === row.id) loadPanel(); refreshSoon(); }));
+  if (family !== "release") acts.appendChild(laterButton(row.id, function () { if (panel.taskId === row.id) loadPanel(); readAgain(["attention", "state"], row.id); }));
   box.appendChild(acts);
 }
 

@@ -99,7 +99,7 @@ function deliveredInto(box, task, evidence, surface) {
  */
 function openDeliveredPath(path, agentId, boxId) {
   var root = (typeof workspacePathRoots !== "undefined" && workspacePathRoots.get(boxId)) || DELIVERED_WORK, best = null;
-  (next.rows || []).forEach(function (row) {
+  taskRows().forEach(function (row) {
     if (row.assigneeId !== agentId) return;
     (row.deliverables || []).forEach(function (item) {
       if (root + "/" + deliveredWhere(item, root) !== path) return;

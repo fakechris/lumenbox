@@ -7,7 +7,7 @@
  * `unread`: what is only to read, each with its default; the work list is `/api/tasks/list?records=user`.
  */
 export const NEXT_VIEWS_JS = `
-var next = { view: "chat", layout: "list", agents: {}, mine: [], unread: [], rows: [], loading: false, refreshAgain: false, records: "user", system: null, systemEnded: false };
+var next = storeShowsLists({ view: "chat", layout: "list", loading: false, refreshAgain: false, records: "user", system: null, systemEnded: false });
 
 function agentName(id) { return next.agents[id] ? next.agents[id].name : (id || ""); }
 function initial(name) { return (name || "?").trim().slice(0, 1).toUpperCase(); }
@@ -36,7 +36,7 @@ function ignoredLine(ignored) {
 function owedText(item) {
   if (item.kind === "review") {
     // Why it waits for the person, in what their word changes (INV-1904); the plain phrase where the row is not loaded.
-    var row = next.rows.filter(function (candidate) { return candidate.id === item.ref; })[0], because = row ? signOffLines(row) : [];
+    var row = taskRows().filter(function (candidate) { return candidate.id === item.ref; })[0], because = row ? signOffLines(row) : [];
     return because.length ? because[0].textContent : t("ui.next.chat.review");
   }
   // Said plainly when silence archives it, and when (INV-2680): the chat's nudge says so, and this row is the same ask.
@@ -191,7 +191,7 @@ function renderWork(view) {
     view.appendChild(hits);
     return;
   }
-  var rows = system ? next.system || [] : next.rows;
+  var rows = system ? next.system || [] : taskRows();
   // "Waiting on you" is what waits on this person, as /api/v1's waitsOnMe says (INV-2773): read off what needs them.
   var groups = nextWorkGroups(rows, next.mine);
   if (!system) groups.done = groups.done.slice(0, 10);
@@ -233,7 +233,7 @@ function inboxPlace(item) {
   return null;
 }
 
-function settle(node, text) { node.replaceChildren(el("span", "body", text)); node.style.opacity = "0.6"; refreshSoon(); }
+function settle(node, text) { node.replaceChildren(el("span", "body", text)); node.style.opacity = "0.6"; readAgain(["attention", "state"]); }
 
 /** Reads an owed reply (for its words and the token that pins what is acted on), and sends it again or discards it: the recovery routes, which decide who may. */
 function readReply(id) { return getJson("/api/deliveries/recovery?id=" + encodeURIComponent(id)).then(function (got) { return got.reply; }); }
@@ -275,7 +275,7 @@ function undeliveredMark(mark) {
   line.dataset.state = mark.state;
   line.appendChild(el("span", "unsent-what", t("ui.next.reply.mark." + mark.state, { where: mark.where, when: agoText(mark.at) })));
   if (!open || !mark.may) return line;
-  var act = function (action) { return function () { settleReply(mark.id, action).then(function () { loadThread(); refreshSoon(); }, failed); }; };
+  var act = function (action) { return function () { settleReply(mark.id, action).then(function () { loadThread(); readAgain(["attention", "state"]); }, failed); }; };
   var send = el("button", "act-primary", t("ui.next.reply.send")), discard = el("button", "act", t("ui.next.reply.discard"));
   send.type = "button"; discard.type = "button";
   send.addEventListener("click", act("send"));
@@ -314,25 +314,37 @@ function inboxRow(item, readOnly) {
   }
   if (item.kind === "outbox") {
     var send = el("button", "act-primary", t("ui.next.act.approve")), change = el("button", "act", t("ui.next.act.editDraft")), refuse = el("button", "act", t("ui.next.act.deny"));
-    var decide = function (body, done) { postJson("/api/outbox/decide", Object.assign({ id: item.ref }, body)).then(function () { settle(node, done); }, failed); };
+    // Changing or refusing a draft opens a form under its row; which one is held in the store, so a redraw draws it open again (04-F5).
+    var formKey = "outbox:" + item.ref, held = store.ui.forms[formKey];
+    var decide = function (body, done) { postJson("/api/outbox/decide", Object.assign({ id: item.ref }, body)).then(function () { delete store.ui.forms[formKey]; settle(node, done); }, failed); };
+    var editForm = function (body) {
+      var text = el("textarea"), go = el("button", "act-primary", t("ui.next.act.sendEdited"));
+      store.ui.forms[formKey] = { form: "edit", body: body };
+      text.value = body; text.dataset.editKey = formKey + ":body";
+      go.addEventListener("click", function () { if (text.value.trim()) decide({ decision: "edit", body: text.value }, t("ui.next.done.approved")); });
+      under.replaceChildren(text, go);
+      return text;
+    };
+    var refuseForm = function () {
+      var why = el("input"), go = el("button", "act-danger", t("ui.next.act.deny"));
+      store.ui.forms[formKey] = { form: "refuse" };
+      why.placeholder = t("ui.next.outbox.why"); why.dataset.editKey = formKey + ":why";
+      go.addEventListener("click", function () { if (why.value.trim()) decide({ decision: "reject", reason: why.value.trim() }, t("ui.next.done.denied")); });
+      under.replaceChildren(why, go);
+      return why;
+    };
     send.addEventListener("click", function () { decide({ decision: "approve" }, t("ui.next.done.approved")); });
     // The whole draft is read when it is to be changed: the row carries only its first line.
     change.addEventListener("click", function () {
       getJson("/api/outbox").then(function (got) {
-        var draft = (got.drafts || []).filter(function (row) { return row.id === item.ref; })[0], text = el("textarea"), go = el("button", "act-primary", t("ui.next.act.sendEdited"));
-        if (!draft) { settle(node, t("ui.next.done.gone")); return; }
-        text.value = draft.body;
-        go.addEventListener("click", function () { if (text.value.trim()) decide({ decision: "edit", body: text.value }, t("ui.next.done.approved")); });
-        under.replaceChildren(text, go); text.focus();
+        var draft = (got.drafts || []).filter(function (row) { return row.id === item.ref; })[0];
+        if (!draft) { delete store.ui.forms[formKey]; settle(node, t("ui.next.done.gone")); return; }
+        editForm(draft.body).focus();
       }, failed);
     });
-    refuse.addEventListener("click", function () {
-      var why = el("input"), go = el("button", "act-danger", t("ui.next.act.deny"));
-      why.placeholder = t("ui.next.outbox.why");
-      go.addEventListener("click", function () { if (why.value.trim()) decide({ decision: "reject", reason: why.value.trim() }, t("ui.next.done.denied")); });
-      under.replaceChildren(why, go); why.focus();
-    });
+    refuse.addEventListener("click", function () { refuseForm().focus(); });
     acts.appendChild(send); acts.appendChild(change); acts.appendChild(refuse);
+    if (held && held.form === "edit") editForm(held.body); else if (held && held.form === "refuse") refuseForm();
   }
   // Credentials a started task lacks are put in Settings → Team, as the card says (INV-2880); this row is all there is after a reload, when the card's event is gone.
   if (item.kind === "credentials" && canOperateInstallation()) {
@@ -348,7 +360,7 @@ function inboxRow(item, readOnly) {
   }
   if (item.kind === "nudged" && !item.requesterSignInRequired) {
     var done = el("button", "act", t("ui.next.act.markDone"));
-    var clearNudge = function () { node.remove(); refreshSoon(); };
+    var clearNudge = function () { node.remove(); readAgain(["attention", "state"], item.ref); };
     done.addEventListener("click", function () {
       postJson("/api/tasks/update", { id: item.ref, status: "done" }).then(clearNudge, failed);
     });
@@ -376,7 +388,7 @@ function inboxRow(item, readOnly) {
   if (item.deadline) node.appendChild(el("span", "when", agoText(item.deadline)));
   // Work that waits on the person is answered on its row with the buttons its card has, and the line saying what each
   // does (INV-2189): it had none here, and its card sat one page of several above a conversation.
-  var work = !acts.childNodes.length && item.kind !== "nudged" && isTask(item.ref) ? next.rows.filter(function (row) { return row.id === item.ref; })[0] : null, family = work ? nextNeedOf(work) : "";
+  var work = !acts.childNodes.length && item.kind !== "nudged" && isTask(item.ref) ? taskRows().filter(function (row) { return row.id === item.ref; })[0] : null, family = work ? nextNeedOf(work) : "";
   var answer = el("div", "decide");
   if (family === "delivery") resultActs(answer, work);
   else if (family) needActs(answer, work);
@@ -391,7 +403,7 @@ function sendQuestionAnswer(item, text, controls, onSent) {
   controls.forEach(function (control) { control.disabled = true; });
   postJson("/api/prompt", { agent: item.answer.agentId, conversation: item.answer.conversation, questionId: item.answer.questionId, text: answer }).then(function () {
     onSent();
-    refreshSoon();
+    readAgain(["attention", "state"]);
     var conversation = item.answer.conversation || "main";
     if (chat.agentId === item.answer.agentId) {
       if (chat.anchor && chat.anchor.question === item.answer.questionId) chat.anchor = null;
@@ -404,13 +416,14 @@ function sendQuestionAnswer(item, text, controls, onSent) {
   }, function (error) {
     controls.forEach(function (control) { control.disabled = false; });
     failed(error);
-    if (error && (error.status === 403 || error.status === 409)) refreshSoon();
+    if (error && (error.status === 403 || error.status === 409)) readAgain(["attention", "state"]);
   });
 }
 
 function questionAnswerForm(item, onSent) {
   var form = el("div", "question-answer"), input = el("textarea"), send = el("button", "act-primary", t("ui.next.act.send"));
   input.placeholder = t("ui.next.teach.answerPlaceholder"); input.setAttribute("aria-label", input.placeholder);
+  if (item.answer && item.answer.questionId) input.dataset.editKey = "question:" + item.answer.questionId;
   send.type = "button";
   send.addEventListener("click", function () { sendQuestionAnswer(item, input.value, [input, send], onSent); });
   form.appendChild(input); form.appendChild(send);
@@ -447,9 +460,16 @@ function editName(node) {
   var label = node.closest("label");
   return node.tagName + ":" + (node.type || "") + ":" + (label ? label.textContent.slice(0, 60) : node.placeholder || node.getAttribute("aria-label") || "");
 }
+/**
+ * Each field of a view with the name its edit is kept under. A field built for one thing carries that thing's id
+ * (\`data-edit-key\`: a question's, a draft's, a piece of work's) and is known by it alone, so what was typed for one
+ * question is never put in another's box when the list above it changes, and an edit whose thing is gone is dropped
+ * (04-F4). Any other field is known by its label and its place among fields with the same label.
+ */
 function eachField(view, visit) {
   var seen = {};
   view.querySelectorAll("input, textarea, select").forEach(function (node) {
+    if (node.dataset && node.dataset.editKey) { visit(node, "key:" + node.dataset.editKey); return; }
     var name = editName(node);
     seen[name] = (seen[name] || 0) + 1;
     visit(node, name + "#" + seen[name]);
@@ -519,11 +539,16 @@ function render() {
 }
 
 function renderView(view) {
-  if (typeof syncChatScrollMode === "function") syncChatScrollMode(view);
-  else next.atEnd = view.scrollHeight - view.scrollTop - view.clientHeight < 80;
-  next.scrollTop = view.scrollTop;
-  if (typeof chatScroll !== "undefined") {
-    chatScroll.anchor = next.view === "chat" && chatScroll.mode === "reading" && typeof captureJumpPlace === "function" ? captureJumpPlace(view) : null;
+  // Where the conversation was read is measured on the conversation, and only when it is what is on screen (04-F17).
+  // Coming back from another page, that page's scroll is not the conversation's: what was measured when it was left stands.
+  var onScreen = document.body.dataset.view || "chat";
+  if (onScreen === "chat") {
+    if (typeof syncChatScrollMode === "function") syncChatScrollMode(view);
+    else next.atEnd = view.scrollHeight - view.scrollTop - view.clientHeight < 80;
+    next.scrollTop = view.scrollTop;
+    if (typeof chatScroll !== "undefined") {
+      chatScroll.anchor = next.view === "chat" && chatScroll.mode === "reading" && typeof captureJumpPlace === "function" ? captureJumpPlace(view) : null;
+    }
   }
   view.replaceChildren();
   if (settings.me && ((next.view === "system" && !canOperateInstallation()) || (next.view === "settings" && !canDriveAgents()))) enterChat();
@@ -566,8 +591,10 @@ function renderView(view) {
 function installState(got) {
   boxes.state = got.box || null;
   boxes.starting = !!(boxes.state && boxes.state.starting);
-  next.agents = {}; member.allTools = got.allTools || [];
-  (got.agents || []).forEach(function (agent) { next.agents[agent.id] = agent; });
+  member.allTools = got.allTools || [];
+  var how = storeInstallState(store, got);
+  if (how === "again") sliceSoon("state");
+  if (how !== "installed") return;
   // An agent named in the address, or remembered, decides which computer is shown; one this person can no
   // longer see is not where they are (INV-2064).
   if (chat.agentId && !next.agents[chat.agentId]) setChatTarget("");
@@ -575,8 +602,17 @@ function installState(got) {
   // One that cannot be brought up to date is read again (page-store.ts).
   if (got.flight && storeInstallFlight(store, got.flight) === "again") sliceSoon("state");
 }
-function installAttention(got) { next.mine = stillWaiting(got.mine || []); next.unread = got.unread || []; next.readOnly = got.readOnly === true; }
-function installTasks(got) { next.rows = got.tasks || []; comeBackWhenDue(); }
+/** What waits on the person (page-store.ts): installed unless a later read is held; one from before a gap is read again. */
+function installAttention(got) { if (storeInstallAttention(store, got) === "again") sliceSoon("attention"); }
+/**
+ * The work is held by id (page-store.ts): this read of the whole list is installed unless a later one is held, and what
+ * an event named since the position it was true at is then read by id (taskRowsSoon).
+ */
+function installTasks(got) {
+  var how = storeInstallTasks(store, got);
+  if (how === "again") sliceSoon("tasks");
+  if (how === "installed") { comeBackWhenDue(); taskRowsSoon(); }
+}
 function installBoxes(got) { boxes.list = got[0].boxes || []; boxes.own = got[0].own || ""; settings.setup = got[1]; boxes.personal = got[2]; }
 
 /** Reads one list and installs the answer, unless a newer one for it is already held. */
@@ -592,35 +628,34 @@ function sliceRead(name) {
   return Promise.all([machines, setup, personal]).then(take(installBoxes));
 }
 
-/** One list read again soon after an event that may have changed it: once for a burst of events, and never two reads of it at a time. */
+/**
+ * One list read again soon after an event that may have changed it: once for a burst of events, and never two reads of it
+ * at a time. A read is true at its position; an event after it marks the list again (page-store.ts), and it is read once more.
+ */
 function sliceSoon(name) {
   var slice = storeRead(store, name);
   clearTimeout(slice.timer);
   slice.timer = setTimeout(function () {
     if (slice.loading) { slice.again = true; return; }
     slice.loading = true;
+    var read = false;
     sliceRead(name).then(function () {
+      read = true;
       render();
       if (name === "tasks" && next.records === "system" && next.view === "work") loadSystemWork(); // what was stopped from its panel leaves this list too
-    }, failed).finally(function () { slice.loading = false; if (slice.again) { slice.again = false; sliceSoon(name); } });
+    }, failed).finally(function () { slice.loading = false; if (slice.again || (read && storeListStale(store, name))) { slice.again = false; sliceSoon(name); } });
   }, 400);
 }
 
 /**
- * The lists an event can have changed. Who is working and what waits on the person are two lists; work is a third; the
- * sandboxes a fourth, read only when a sandbox moved. Nothing an agent does reads all of them.
+ * The lists an event can have changed. Who is here, what waits on the person and the cards are marked by the store
+ * (page-store.ts storeEventLists); work is read by id; the sandboxes are read only when a sandbox moved. Nothing an
+ * agent does reads all of them.
  */
-function pageEventSlices(event) {
-  var kind = event && event.type;
-  if (kind === "box_status" || kind === "activation_progress") return ["boxes", "state"];
-  if (kind === "task_changed") return ["tasks", "attention", "state"];
-  // What waits on a person, and so what each agent's row says it is waiting for. prompt: a reply may answer what waited (INV-2398);
-  // wait_settled: a secret request, a handover or a question ended (INV-2849); error: a host notice may be about something that waits now (INV-2646).
-  var waits = ["approval_pending", "approval_settled", "wait_settled", "reply_mark", "secret_requested", "question", "handover_pending", "credentials_needed", "credentials_covered",
-    "prompt", "told", "turn_finished", "turn_failed", "error"];
-  if (waits.indexOf(kind) >= 0) return ["attention", "state"];
-  if (kind === "tool_end" && event.tool === "SetTodos") return ["state"]; // a member moved through its list: its row's line is what it marked doing
-  return [];
+function pageEventSlices(event, held) {
+  var kind = event && event.type, lists = (held && held.lists) || [];
+  if (kind === "box_status" || kind === "activation_progress") return ["boxes"].concat(lists);
+  return lists;
 }
 
 /** Everything read again: at the start, after the person did something, and when the stream cannot say what it missed. */
@@ -643,34 +678,11 @@ function refresh() {
 var refreshTimer = 0, dueTimer = 0;
 function refreshSoon() { clearTimeout(refreshTimer); refreshTimer = setTimeout(refresh, 400); }
 
-/**
- * Consents seen leaving the gate's list (loadCards, next-cards-ui.ts) leave "Needs you" in the same draw as their card (INV-2749).
- * The count came from the debounced re-read above, which every event of the agent's reply pushed back: the refused card was gone
- * and its line written while "Needs you · 1" still stood. An id is a UUID and never waits again, so a re-read begun before the
- * answer cannot put it back either.
- */
-var answeredConsents = {};
-function stillWaiting(mine) { return mine.filter(function (item) { return !((item.kind === "approval" || item.kind === "handover") && answeredConsents[item.ref]); }); }
-/** True when the count changed. A desktop handed back (INV-2880) is the same: its id is a UUID too, and never waits again. */
-function needsAnswered(ids) {
-  ids.forEach(function (id) { answeredConsents[id] = true; });
-  var before = next.mine.length;
-  next.mine = stillWaiting(next.mine);
-  return next.mine.length !== before;
-}
-/**
- * Credentials that came in take their item out of "Needs you" in the draw that drops their card (INV-2880). A task can wait on
- * credentials again, so nothing is remembered: the re-read the event starts settles it, and the pill and the sidebar read the same list.
- */
-function needsCovered(task) {
-  next.mine = next.mine.filter(function (item) { return !(item.kind === "credentials" && item.ref === task); });
-}
-
 /** Work put off comes back to "needs you" when its time is up (INV-2398): no event says so, so the page reads again then. */
 function comeBackWhenDue() {
-  var waits = next.rows.map(function (row) { return Date.parse(row.snoozeUntil || "") - Date.now(); }).filter(function (ms) { return ms > 0; });
+  var waits = taskRows().map(function (row) { return Date.parse(row.snoozeUntil || "") - Date.now(); }).filter(function (ms) { return ms > 0; });
   clearTimeout(dueTimer);
-  if (waits.length) dueTimer = setTimeout(refreshSoon, Math.min(Math.min.apply(null, waits) + 1000, 2147483000));
+  if (waits.length) dueTimer = setTimeout(function () { readAgain(["attention", "state"]); }, Math.min(Math.min.apply(null, waits) + 1000, 2147483000));
 }
 
 function writeViewAddress(view, pane) {
@@ -743,7 +755,7 @@ function nextStart() {
   panelStart();
   // A field the person touched is theirs until it is sent or the view changes.
   ["input", "change"].forEach(function (kind) {
-    [$("view"), $("dock"), $("need-focus")].forEach(function (root) { if (root) root.addEventListener(kind, function (event) { if (event.target && event.target.dataset) event.target.dataset.edited = "1"; }, true); });
+    [$("view"), $("dock"), $("need-focus"), $("panel-inner")].forEach(function (root) { if (root) root.addEventListener(kind, function (event) { if (event.target && event.target.dataset) event.target.dataset.edited = "1"; }, true); });
   });
   dockStart();
   composerStart(); // first: its Enter, with the menu open, is not the composer's
@@ -817,11 +829,14 @@ function pageEvent(event, id) {
     // Under a topic of the agent on screen, the line that it is being answered; on a message, that no turn could be started on it.
     if (next.view === "chat" && event.agentId === chat.agentId && (kind === "turn_failed" || (event.conversation || "main") !== chat.conversation)) render();
   }
+  if (held.tasks) taskRowsSoon(); // work an event named: its row is read, not the list
   if (held.expired && next.view === "chat" && event.agentId === chat.agentId) render(); // a question lapsed, in whichever of its conversations
-  if (held.reset && kind !== "reset") refreshSoon(); // the stream is another's (the host restarted) and said so only by its ids
+  if (held.reset && kind !== "reset") { refreshSoon(); loadCards(); } // the stream is another's (the host restarted) and said so only by its ids
   if (kind === "template_staged") invalidateAgentTemplate(event.agentId);
   // The lists this event can have changed are read again, each on its own; a gap in the stream reads everything.
-  if (kind === "reset") refreshSoon(); else pageEventSlices(event).forEach(sliceSoon);
+  // What ended by its id left "Needs you" and its card in the store already: drawn now, not after a read.
+  if (held.attention || (held.cards && next.view === "chat")) { render(); if (held.cards) cardsChanged(); }
+  if (kind === "reset") { refreshSoon(); loadCards(); } else pageEventSlices(event, held).forEach(function (name) { if (name === "cards") loadCards(); else sliceSoon(name); });
   if (next.view === "files" && (kind === "turn_finished" || kind === "box_status") && workFiles.box === (event.boxId || next.agents[event.agentId]?.boxId)) {
     readWorkFiles(workFiles.box, workFiles.dir); render();
   }
