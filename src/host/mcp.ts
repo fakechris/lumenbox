@@ -434,14 +434,18 @@ class McpServer {
 }
 
 /** Same command, arguments and environment: the process would come up identical. */
-function sameServer(a: McpServerConfig, b: McpServerConfig): boolean {
-  return (
-    a.command === b.command &&
-    a.url === b.url &&
-    JSON.stringify(a.args ?? []) === JSON.stringify(b.args ?? []) &&
-    JSON.stringify(a.env ?? {}) === JSON.stringify(b.env ?? {}) &&
-    JSON.stringify(a.headers ?? {}) === JSON.stringify(b.headers ?? {})
-  );
+/**
+ * Whether a server already running is the one the configuration now asks for. Everything about it but the list of tools
+ * it may offer, which is applied to a running server: a server whose confinement, write access, host placement or
+ * environment changed is another server, and is started again. Compared on a few fields only, a tightening saved in
+ * Settings was reported as "kept" and was not in force until the host restarted (INV-2852).
+ */
+export function sameServer(a: McpServerConfig, b: McpServerConfig): boolean {
+  const comparable = (config: McpServerConfig) => {
+    const { allowedTools: _applied, ...rest } = config;
+    return JSON.stringify(Object.fromEntries(Object.entries(rest).filter(([, value]) => value !== undefined).sort(([left], [right]) => left.localeCompare(right))));
+  };
+  return comparable(a) === comparable(b);
 }
 
 

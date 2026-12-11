@@ -74,7 +74,7 @@ import { isRetryCommand, retryLastAnswer } from "../host/retry-recovery.ts";
 import { missingIds, type PageEvent } from "./page-protocol.ts"; import { goalResumable } from "./goal-resume.ts";
 import { BoxManager, defaultBoxConfig, dockerEnvironment, readBoxToken, uiToken, type DockerEnvironmentState } from "../box/docker.ts";
 import { managesLocalDocker, resolveBoxProvisioner, type BoxProvisioner } from "../box/provisioner.ts";
-import { boxHeldDown, releaseBoxDown } from "../box/held-down.ts"; import { containerIntent } from "../box/container-intent.ts";
+import { boxHeldDown, releaseBoxDown } from "../box/held-down.ts"; import { containerIntent } from "../box/container-intent.ts"; import { connectorsFollowVault } from "./connector-secrets.ts";
 import { classifyBox, auditNotice } from "../box/access.ts";
 import { boxBackendFromEnvironment, configPath, envNumber } from "../config.ts";
 import { SharedBoxStart } from "./shared-box-start.ts";
@@ -1197,7 +1197,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
   const owedBlockers = owedBlockersOf(deliveries, replyRecovery), replyClaims = replyClaimsOf(replyRecovery, deliveries);
   const replyViews = replyViewsOf({ recovery: replyRecovery, principals, registry, tasks: () => orchestrator.tasks }); // whose a reply that did not go out is (reply-owner.ts)
   const outboxSender = new OutboxSender(outbox, log, undefined, undefined, (event, detail) => noteDelivery(orchestrator.exceptions, event, detail, chatKey => orchestrator.tasks?.list().find(task => task.conversation !== undefined && task.status !== "done" && task.status !== "dropped" && conversations.chatKeyFor(task.conversation) === chatKey)?.id), receipt => orchestrator.governance.revoked(resourceKey("outbox", receipt.id!)) ? {allow:false,terminal:true,reason:"Revoked by operator"} : replyRecovery.authorizeReceipt(receipt)); const sentLedger = new SentLedger(join(agentboxHome(), "sent"), log, undefined, text => outboundRedactor(vault.heldValues())(text)); // each try onto the exception list (INV-1741); a line for everything a door sends (INV-1841)
-  const credentialWaits = new CredentialWaits({ tasks: () => orchestrator.tasks, check: (agentId, principalId) => orchestrator.credentials.forAgent(agentId, [], principalId), announce: event => broadcast(taskCredentialEvent(event)), log }); vault.onChange(() => { void credentialWaits.recheck(); }); // a credential that lands releases the work waiting on it (INV-1666)
+  const credentialWaits = new CredentialWaits({ tasks: () => orchestrator.tasks, check: (agentId, principalId) => orchestrator.credentials.forAgent(agentId, [], principalId), announce: event => broadcast(taskCredentialEvent(event)), log }); connectorsFollowVault(vault, () => orchestrator.reloadMcp(), log); vault.onChange(() => { void credentialWaits.recheck(); }); // a credential that lands releases the work waiting on it (INV-1666)
   const guestDesk = new GuestDesk({ settings: join(agentboxHome(), "guests.jsonl"), turns: join(agentboxHome(), "guest-turns.jsonl"), reviews: join(agentboxHome(), "guest-reviews.jsonl") }); // who answers guests, what is public to them, their turns and the reviews of their answers (INV-1708, INV-1713, docs/97)
   // Who a chat message reaches, by who wrote it (INV-2221, docs/109 §4): the one place that decides it.
   const chatBoxOf = chatBoxFor({ registry, boxClient: id => orchestrator.boxClient(id) });

@@ -224,7 +224,7 @@ export class Collector {
       // A box that answers is ready, including one previously written off. Recovery has to be
       // automatic, or a transient network fault becomes a box nobody ever un-marks.
       // From what this sweep read: a box stopped or removed while it was being asked stays as it was put.
-      if (this.options.store.setBoxState(box.id, "ready", box.state)) this.log(`${box.externalId} is answering again`);
+      if (this.observed(box, "ready")) this.log(`${box.externalId} is answering again`);
     }
 
     // What it drives beside it, before its usage: the fleet's copy of the attached boxes.
@@ -331,6 +331,16 @@ export class Collector {
     return this.options.store.readToken(box.id, "ui") ?? "";
   }
 
+  /**
+   * Writes what a sweep observed, only over the state the sweep read. The row is read again here, with nothing awaited
+   * between that and the write: a box whose state somebody changed while the sweep waited on the network keeps it.
+   */
+  private observed(box: BoxRow, state: "ready" | "unreachable"): boolean {
+    if (this.options.store.getBox(box.id)?.state !== box.state) return false;
+    this.options.store.setBoxState(box.id, state);
+    return true;
+  }
+
   private noteFailure(box: BoxRow): void {
     const count = (this.failures.get(box.id) ?? 0) + 1;
     this.failures.set(box.id, count);
@@ -342,7 +352,7 @@ export class Collector {
     if (box.state !== "unreachable") {
       // A restart or a slow moment should not page anyone. Repeated silence should. Not a box whose state somebody changed
       // while this sweep waited on it — stopped on purpose is not unreachable, and nobody is paged for it (INV-2852).
-      if (!this.options.store.setBoxState(box.id, "unreachable", box.state)) return;
+      if (!this.observed(box, "unreachable")) return;
       this.options.store.recordHealth({
         boxId: box.id,
         at: new Date().toISOString(),

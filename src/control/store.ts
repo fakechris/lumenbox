@@ -277,8 +277,7 @@ export interface ControlStore {
   upsertAttachedBox(input: { tenantId: string; name: string; boxdUrl: string; state?: BoxState }): BoxRow;
   retireAttachedBox(tenantId: string, name: string): boolean;
   listBoxes(states?: readonly BoxState[]): BoxRow[];
-  /** With `from`, only when the row still says `from`; says whether it wrote. */
-  setBoxState(id: string, state: BoxState, from?: BoxState): boolean;
+  setBoxState(id: string, state: BoxState): void;
   /** Corrects where a box is reachable, after a restart moved its published ports. */
   updateBoxLocation(id: string, boxdUrl: string, uiUrl: string): void;
   markBoxSeen(id: string, at?: Date): void;
@@ -836,13 +835,8 @@ export class SqliteControlStore implements ControlStore {
     return rows.map(toBox);
   }
 
-  /**
-   * Writes a box's state. With `from`, only when the row still says `from`: an observer that read the row, waited on the
-   * network and then writes what it saw must not overwrite what somebody decided meanwhile (INV-2852). Says whether it wrote.
-   */
-  setBoxState(id: string, state: BoxState, from?: BoxState): boolean {
-    if (from === undefined) return this.db.prepare("update box set state = ? where id = ?").run(state, id).changes > 0;
-    return this.db.prepare("update box set state = ? where id = ? and state = ?").run(state, id, from).changes > 0;
+  setBoxState(id: string, state: BoxState): void {
+    this.db.prepare("update box set state = ? where id = ?").run(state, id);
   }
 
   updateBoxLocation(id: string, boxdUrl: string, uiUrl: string): void {
