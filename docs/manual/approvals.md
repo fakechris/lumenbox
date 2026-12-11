@@ -67,6 +67,14 @@ rule ([Rules reference](reference-rules.md)).
   一直允许, nothing is decided and the reply says to answer once or this session, or to grant it
   in the app. The phone app cannot grant 一直允许 at all.
 - An account that may not direct agents here answers nothing, and the reply says why.
+- When a request ends, the card in the chat says so. Answered in the app or in a chat, expired
+  because nobody answered in time, or withdrawn because the work was stopped or cancelled or
+  the agent was removed: in Feishu the card turns grey, loses its buttons and shows how it
+  ended (已允许, 已拒绝, 已过期, 已撤回), and for an answer who gave it and where. An expiry is
+  never shown as a refusal. Where the card cannot be rewritten, the chat gets one short line
+  with the same words instead; [Channels](channels.md) lists what each chat app can do.
+- If a card could not be updated and you press it after its request ended, the reply says the
+  request is no longer waiting. Nothing is decided by that press.
 - When something is missing before work can start, the agent replies "<agent> 开始前需要：" and
   one line per item. Once they are set, the task starts by itself; you do not send it again.
 

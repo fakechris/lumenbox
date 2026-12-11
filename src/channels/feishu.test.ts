@@ -1069,3 +1069,69 @@ test("the consent card shows the agent's case as a note apart from the action, a
   const without = renderApprovalCard({ approvalId: "a1", agentName: "Ada", description: "rm -rf build", stakes: "s" }) as { elements: { tag: string }[] };
   assert.equal(without.elements.filter(e => e.tag === "note").length, 1);
 });
+
+/** A scripted client that records what the adapter asks of the vendor's message API. */
+function recordedMessages(adapter: FeishuChannel, patchAnswer: () => Promise<unknown> = async () => ({ code: 0 })) {
+  const calls: { call: string; options: unknown }[] = [];
+  (adapter as unknown as { apiClient: unknown }).apiClient = { im: { message: {
+    create: async (options: unknown) => { calls.push({ call: "create", options }); return { data: { message_id: "om_created" } }; },
+    reply: async (options: unknown) => { calls.push({ call: "reply", options }); return { data: { message_id: "om_replied" } }; },
+    patch: async (options: unknown) => { calls.push({ call: "patch", options }); return patchAnswer(); },
+  } } };
+  return calls;
+}
+
+test("a consent card that ended is the same message patched: the request kept, the ending on it, no buttons (INV-2931)", async () => {
+  const adapter = new FeishuChannel("a", "b", () => {});
+  const calls = recordedMessages(adapter);
+  const card = { approvalId: "appr-9", agentName: "Ada", description: "rm -rf build", stakes: "停着，直到有人回复。", action: "在这台电脑上运行命令", agentCase: "Ada 说：构建目录已过期" };
+
+  assert.equal(await adapter.postApprovalCard("feishu:ou_1", card, "feishu:oc_room"), "om_created", "the message id is handed back: it is what a later patch names");
+  assert.equal(await adapter.postApprovalCard("feishu:ou_1", card, "feishu:oc_room:om_root"), "om_replied", "in a topic too");
+  const sent = JSON.parse((calls[0]!.options as { data: { content: string } }).data.content) as { config: { update_multi?: boolean }; elements: { tag: string }[] };
+  assert.equal(sent.config.update_multi, true, "sent as a shared card, which is what the vendor rewrites");
+  assert.equal(sent.elements.filter(element => element.tag === "action").length, 1, "waiting: it has its buttons");
+
+  await adapter.endWaitCard("om_created", { kind: "approval", card, how: "allowed", mark: "已允许 · Chris · 在应用里" });
+  const patch = calls.filter(entry => entry.call === "patch").map(entry => entry.options as { path: unknown; data: { content: string } });
+  assert.equal(patch.length, 1);
+  assert.deepEqual(patch[0]!.path, { message_id: "om_created" });
+  assert.deepEqual(JSON.parse(patch[0]!.data.content), {
+    config: { wide_screen_mode: true, update_multi: true },
+    header: { title: { tag: "plain_text", content: "Ada 请你确认" }, template: "grey" },
+    elements: [
+      { tag: "div", text: { tag: "plain_text", content: "在这台电脑上运行命令" } },
+      { tag: "div", text: { tag: "lark_md", content: "rm -rf build" } },
+      { tag: "note", elements: [{ tag: "plain_text", content: "Ada 说：构建目录已过期" }] },
+      { tag: "hr" },
+      { tag: "div", text: { tag: "plain_text", content: "已允许 · Chris · 在应用里" } },
+      { tag: "note", elements: [{ tag: "plain_text", content: "这张卡片已结束,按钮不再可用。" }] },
+    ],
+  });
+});
+
+test("a question card that ended is patched the same way, and says expired without saying refused", async () => {
+  const adapter = new FeishuChannel("a", "b", () => {});
+  const calls = recordedMessages(adapter);
+  const card = { questionId: "q-1", agentName: "Ada", question: "发给全组还是只发你？", options: ["全组", "只发我"] };
+  assert.equal(await adapter.postQuestionCard("feishu:ou_1", card, "feishu:oc_room"), "om_created");
+  await adapter.endWaitCard("om_created", { kind: "question", card, how: "expired", mark: "已过期:没有人在时限内回复(没有人拒绝)" });
+  const content = (calls.at(-1)!.options as { data: { content: string } }).data.content;
+  const patched = JSON.parse(content) as { header: { title: { content: string }; template: string }; elements: { tag: string; text?: { content: string } }[] };
+  assert.equal(patched.header.title.content, "Ada 有个问题要先问你");
+  assert.equal(patched.header.template, "grey");
+  assert.deepEqual(patched.elements.map(element => element.tag), ["div", "hr", "div", "note"], "no action element: nothing left to press");
+  assert.equal(patched.elements[0]!.text?.content, "发给全组还是只发你？");
+  assert.doesNotMatch(content, /已拒绝/);
+});
+
+test("a card patch the vendor refuses is thrown to the caller, whether the client throws or answers with a code", async () => {
+  const ended = { kind: "approval" as const, card: { approvalId: "a1", agentName: "Ada", description: "rm -rf build", stakes: "s" }, how: "refused" as const, mark: "已拒绝" };
+  const coded = new FeishuChannel("a", "b", () => {});
+  recordedMessages(coded, async () => ({ code: 230031, msg: "The message is too old to be updated." }));
+  await assert.rejects(coded.endWaitCard("om_old", ended), /card update refused: 230031 The message is too old/);
+  const thrown = new FeishuChannel("a", "b", () => {});
+  recordedMessages(thrown, async () => { throw new Error("Request failed with status code 400"); });
+  await assert.rejects(thrown.endWaitCard("om_old", ended), /status code 400/);
+  await assert.rejects(new FeishuChannel("a", "b", () => {}).endWaitCard("om_old", ended), /missing API client/);
+});

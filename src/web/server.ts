@@ -11,6 +11,7 @@ import { resultCheckRoute } from "./result-check-routes.ts";
 import { verificationRoute } from "./verification-routes.ts";
 import { reportsDir, VerificationReports } from "../host/verification-report.ts";
 import { resultView, taskDeliveryRoute, updateRefusal } from "./task-delivery-routes.ts";
+import { acceptFromChat } from "./chat-accept.ts";
 import { owedToChat } from "../host/delivery-report.ts";
 import { askOf } from "../host/person-ask.ts";
 import { receiptOf } from "../host/person-word.ts";
@@ -1607,6 +1608,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
     answerApproval: (approvalId, reply, identity) => answerFromChat(chatApprovals, { approvalId, reply, identity }), approvalWaiting: id => orchestrator.policy.pending().some(item => item.id === id),
     replyOutcome: replyClaims.outcome,
     chatQuestions: new PersonWaits(join(agentboxHome(), "chat-questions.jsonl"), log), questionWaiting: id => questions.waits(id), // a chat's questions outlive a restart (INV-2849)
+    sentWaitCards: new PersonWaits(join(agentboxHome(), "chat-wait-cards.jsonl"), log), personName: id => (principals.byId(id) ?? principals.personOf(id))?.name,
     log: line => log(line),
     ask: async (agentName, text, identity, chatKey, onProgress, threadKey, taskId, onInterim, onText, origin) => {
       // The agent the door was given for this person, asked again here (INV-2221): among the agents they may reach, never a name over the whole installation, never the first agent.
@@ -1884,15 +1886,8 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
       started: taskId => {
         orchestrator.tasks?.update(taskId, { status: "doing" }, "channel");
       },
-      // Authorized channel acceptance uses the same delivery command as Web and Tasks.
-      accept: (taskId, identity) => {
-        const task = orchestrator.tasks?.get(taskId);
-        if (task === undefined) return "unknown";
-        if (task.status !== "review") return "not_review";
-        const by = principals.resolve(identity).id;
-        const updated = orchestrator.tasks?.deliveryCommand(taskId, "accept", by, { note: "验收通过" });
-        return updated?.task.status === "done" ? "done" : "not_review";
-      },
+      // A chat's acceptance, by the page's rule (INV-2931, chat-accept.ts).
+      accept: (taskId, identity) => acceptFromChat({ board: orchestrator.tasks, principals, registry, unavailable: unavailableHere }, taskId, identity),
       stillWorking: (taskId, note) => { orchestrator.tasks?.update(taskId, { status: "doing", note }, "channel"); }, // A turn ended but a command runs on (INV-1461): doing until that job's wake finishes it.
       closed: (taskId, outcome, note) => {
         // A turn ending is not the work being done: the success path asks the board what that means. A
@@ -2443,6 +2438,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
 
   broadcastSettlements(orchestrator.policy, broadcast); // every ending, however it came about (INV-2849)
   broadcastWaits({ secrets: pendingSecrets, handovers: pendingHandovers, questions }, broadcast);
+  channels.waitCards.follow(orchestrator.policy.settlements, questions.endings); // a chat's card says how its wait ended (INV-2931)
   orchestrator.policy.onApprovalRequested = approval => {
     announceApproval(approval);
     // Whoever asked from a phone is the person who can unblock this — and can now do

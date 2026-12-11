@@ -58,6 +58,8 @@ import type {
   TaskCardState,
 } from "./manager.ts";
 import { acquireConsumerLock } from "./single-consumer.ts";
+import { approvalVarsFor, endedVarsFor } from "./dingtalk-wait-card.ts";
+import type { EndedWaitCard } from "./wait-cards.ts";
 import { looksLikeMarkdown } from "./markdown.ts";
 import { GatewayRefused, openStream, streamStatus } from "./dingtalk-stream.ts";
 import { StreamConnection } from "./stream-connection.ts";
@@ -167,18 +169,7 @@ export function approvalPressFrom(
   };
 }
 
-/** The card variables the lumenbox-approval template renders. */
-export function approvalVarsFor(card: ApprovalCardState): {
-  title: string;
-  description: string;
-} {
-  return {
-    title: `${card.agentName || "An agent"} needs your consent`,
-    // The original action verbatim, then what answering means — an approval that
-    // paraphrases either is the injection surface the verbatim rule exists to close.
-    description: `${card.action !== undefined ? `${card.action}\n\n` : ""}${card.description}\n\n${card.stakes}`,
-  };
-}
+export { approvalVarsFor, endedVarsFor } from "./dingtalk-wait-card.ts";
 
 /**
  * The card variables a task-card template renders. The contract a console template
@@ -559,6 +550,7 @@ export class DingTalkChannel implements ChannelAdapter {
     this.name = channelId;
     if (cardTemplateId !== undefined && cardTemplateId !== "") {
       this.postApprovalCard = (identity, card) => this.deliverApprovalCard(identity, card);
+      this.endWaitCard = (handle, ended) => this.rewriteCard(handle, endedVarsFor(ended));
     }
     if (taskCardTemplateId !== undefined && taskCardTemplateId !== "") {
       this.postTaskCard = (chatKey, card, options, identity) =>
@@ -574,10 +566,14 @@ export class DingTalkChannel implements ChannelAdapter {
    * between buttons and text verbs, so an unconfigured installation honestly reads
    * as "no buttons here".
    */
-  postApprovalCard?: (
-    identity: string,
-    card: ApprovalCardState
-  ) => Promise<void>;
+  postApprovalCard?: (identity: string, card: ApprovalCardState) => Promise<string | undefined>;
+
+  /**
+   * Rewrites a consent card as ended (INV-2931): the same instance, its title and description carrying how it ended,
+   * and `ended` set so the template draws no buttons. Bound with the consent template, as the card itself is. The
+   * card platform rewrites an instance only while it keeps it; a refusal is thrown, and the caller logs it.
+   */
+  endWaitCard?: (handle: string, ended: EndedWaitCard) => Promise<void>;
 
   /**
    * Posts the task card and returns the instance id `rewriteTaskCard` accepts.
@@ -1350,7 +1346,7 @@ export class DingTalkChannel implements ChannelAdapter {
    * The consent card, into wherever this identity speaks — bound at construction
    * time only when a template exists (see constructor).
    */
-  private async deliverApprovalCard(identity: string, card: ApprovalCardState): Promise<void> {
+  private async deliverApprovalCard(identity: string, card: ApprovalCardState): Promise<string | undefined> {
     const conversationId = this.identities.get(identity);
     const conversation =
       conversationId !== undefined ? (this.conversations.get(conversationId) ?? {}) : {};
@@ -1368,7 +1364,7 @@ export class DingTalkChannel implements ChannelAdapter {
       this.cardTemplateId ?? "",
       approvalVarsFor(card)
     );
-    if (instanceId === undefined) return;
+    if (instanceId === undefined) return undefined;
     this.cardApprovals.set(instanceId, { approvalId });
     if (this.cardApprovals.size > 512) {
       for (const key of this.cardApprovals.keys()) {
@@ -1376,6 +1372,7 @@ export class DingTalkChannel implements ChannelAdapter {
         if (this.cardApprovals.size <= 384) break;
       }
     }
+    return instanceId;
   }
 
   /**
@@ -1414,7 +1411,12 @@ export class DingTalkChannel implements ChannelAdapter {
    * the current action line while it runs. The manager rate-limits callers already;
    * this is one PUT per allowed update.
    */
-  private async rewriteTaskCard(handle: string, card: TaskCardState): Promise<void> {
+  private rewriteTaskCard(handle: string, card: TaskCardState): Promise<void> {
+    return this.rewriteCard(handle, taskVarsFor(card));
+  }
+
+  /** One PUT that replaces a card instance's variables; the handle is the instance's `outTrackId`. */
+  private async rewriteCard(handle: string, vars: Record<string, string>): Promise<void> {
     const response = await fetch(CARD_UPDATE_URL, {
       method: "PUT",
       headers: {
@@ -1423,7 +1425,7 @@ export class DingTalkChannel implements ChannelAdapter {
       },
       body: JSON.stringify({
         outTrackId: handle,
-        cardData: { cardParamMap: taskVarsFor(card) },
+        cardData: { cardParamMap: vars },
       }),
       signal: AbortSignal.timeout(15_000),
     });

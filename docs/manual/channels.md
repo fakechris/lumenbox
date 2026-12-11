@@ -130,6 +130,18 @@ credentials in `~/.agentbox/config.json`.
   Admins. Moving is up to you; nothing is moved for you.
 - In DingTalk, an approval arrives as a card only when a card template is set up. Without one,
   you answer by typing the reply word.
+- What happens to an approval or a question already in a chat when it ends somewhere else
+  (answered in the app, expired, or withdrawn with its work) depends on the chat app:
+
+  | Chat app | The card after it ends | Limits |
+  |---|---|---|
+  | Feishu | Rewritten in place: grey, no buttons, and how it ended. | Feishu rewrites a card only for a limited time after it was sent. After that the card stays as it was. |
+  | DingTalk, with a card template | Rewritten in place: the title and text say how it ended. The buttons disappear only if your template hides them when its `ended` variable is `true`. | Only approvals are cards; DingTalk keeps a card rewritable for a limited time. |
+  | DingTalk without a template, Telegram, and any request sent as plain text | Cannot be rewritten. One short line follows in the same chat saying how it ended. | No line follows when it was answered in that same chat: the reply already said so. |
+
+  When a rewrite fails, the card stays as it was sent, the failure is in the app's log, and a
+  press on the old card is answered with "no longer waiting". The request itself has ended
+  either way. This still holds after the app restarts.
 
 ## Next
 

@@ -17,13 +17,10 @@
 
 import {
   CARD_STATUS,
-  CONSENT_BUTTONS,
   OPEN_WORKSHOP,
   TEAM,
   cardFootnote,
-  consentTitle,
   fileFetchFailed,
-  questionTitle,
   surfaceTitle,
 } from "./strings.ts";
 import type { SurfaceButton, SurfaceCardState } from "./surface-card.ts";
@@ -42,95 +39,11 @@ import { acquireConsumerLock } from "./single-consumer.ts";
 import { socketLine, type SocketLine } from "./status-line.ts";
 import { BOARD_EMPTY, boardHeadline, type BoardView } from "./board-view.ts";
 import { looksLikeMarkdown as sharedLooksLikeMarkdown } from "./markdown.ts";
+import { patchRefusal, renderApprovalCard, renderEndedWaitCard, renderQuestionCard } from "./feishu-wait-card.ts";
+import type { EndedWaitCard } from "./wait-cards.ts";
 const looksLikeMarkdown = sharedLooksLikeMarkdown;
 
-/**
- * The consent request as a card: the original action verbatim in the body, the three
- * answers as buttons, and a note that the words still work — because a person typing
- * "允许" at a card is right, not wrong.
- */
-export function renderApprovalCard(card: ApprovalCardState, chatKey?: string): object {
-  const button = (label: string, type: string, reply: string) => ({
-    tag: "button",
-    text: { tag: "plain_text", content: label },
-    type,
-    value: {
-      approval: card.approvalId,
-      reply,
-      ...(chatKey !== undefined ? { chatKey } : {}),
-    },
-  });
-  return {
-    config: { wide_screen_mode: true },
-    header: {
-      title: {
-        tag: "plain_text",
-        content: consentTitle(card.agentName),
-      },
-      template: "orange",
-    },
-    elements: [
-      // The host's phrase for what this does (INV-691), plain text so nothing in it renders as markup.
-      ...(card.action !== undefined ? [{ tag: "div", text: { tag: "plain_text", content: card.action } }] : []),
-      { tag: "div", text: { tag: "lark_md", content: card.description } }, ...(card.agentCase !== undefined ? [{ tag: "note", elements: [{ tag: "plain_text", content: card.agentCase }] }] : []), // the agent's claim, apart from the action (INV-1651)
-      {
-        tag: "action",
-        actions: [
-          button(CONSENT_BUTTONS.once, "primary", "once"),
-          button(CONSENT_BUTTONS.always, "default", "always"),
-          button(CONSENT_BUTTONS.deny, "danger", "deny"),
-        ],
-      },
-      {
-        tag: "note",
-        elements: [
-          {
-            tag: "plain_text",
-            content: `${card.stakes} 直接回复"允许"或"拒绝"也可以。`,
-          },
-        ],
-      },
-    ],
-  };
-}
-
-/**
- * A question as Feishu renders it: the question in the body, each answer a button.
- *
- * Blue, not orange: orange is consent, and a business question wearing the consent colour
- * teaches people that questions are dangerous. The note says words still work, because a
- * person mid-commute answers with a thumb and a person at a desk answers in their own
- * phrasing — both have to land.
- */
-export function renderQuestionCard(card: QuestionCardState, chatKey?: string): object {
-  const button = (option: string) => ({
-    tag: "button",
-    text: { tag: "plain_text", content: option },
-    type: "default",
-    value: {
-      ask: option,
-      ...(card.questionId !== undefined ? { questionId: card.questionId } : {}),
-      ...(chatKey !== undefined ? { chatKey } : {}),
-    },
-  });
-  return {
-    config: { wide_screen_mode: true },
-    header: {
-      title: { tag: "plain_text", content: questionTitle(card.agentName) },
-      template: "blue",
-    },
-    elements: [
-      { tag: "div", text: { tag: "lark_md", content: card.question } },
-      // Feishu lays buttons out horizontally and long options wrap badly; six is already
-      // generous for "answerable in a sentence", and past that the words path is better.
-      { tag: "action", actions: card.options.slice(0, 6).map(button) },
-      {
-        tag: "note",
-        elements: [{ tag: "plain_text", content: card.questionId !== undefined ? `点按钮，或回复 /answer ${card.questionId} 你的答案。` : "这是旧问题卡；请单独发送新的请求。" }],
-      },
-    ],
-  };
-}
+export { renderApprovalCard, renderEndedWaitCard, renderQuestionCard } from "./feishu-wait-card.ts";
 
 /**
  * A card the agent composed (docs/79), as Feishu renders it: the title, the lines as one
@@ -2263,14 +2176,14 @@ export class FeishuChannel implements ChannelAdapter {
     await this.post(chatId, "interactive", JSON.stringify(renderSurfaceCard(card, effectiveChatKey)), thread?.rootId, chatKey);
   }
 
-  async postQuestionCard(identity: string, card: QuestionCardState, chatKey?: string): Promise<void> {
+  async postQuestionCard(identity: string, card: QuestionCardState, chatKey?: string): Promise<string | undefined> {
     const thread = chatKey !== undefined ? splitChatKey(chatKey) : undefined;
     const chatId = thread?.chatId !== undefined && thread.chatId !== ""
       ? thread.chatId
       : this.chats.get(identity);
-    if (chatId === undefined || this.apiClient === undefined) return;
+    if (chatId === undefined || this.apiClient === undefined) return undefined;
     const effectiveChatKey = chatKey ?? (chatId !== undefined ? `${this.name}:${chatId}` : undefined);
-    await this.post(
+    return this.post(
       chatId,
       "interactive",
       JSON.stringify(renderQuestionCard(card, effectiveChatKey)),
@@ -2279,25 +2192,24 @@ export class FeishuChannel implements ChannelAdapter {
     );
   }
 
-  /** The consent card — same thread-first routing as the question card. */
-  async postApprovalCard(identity: string, card: ApprovalCardState, chatKey?: string): Promise<void> {
+  /** The consent card — same thread-first routing as the question card. Answers with the message id `endWaitCard` rewrites. */
+  async postApprovalCard(identity: string, card: ApprovalCardState, chatKey?: string): Promise<string | undefined> {
     const thread = chatKey !== undefined ? splitChatKey(chatKey) : undefined;
     const threadChat = thread?.chatId !== undefined && thread.chatId !== "" ? thread.chatId : undefined;
     if (threadChat !== undefined && this.apiClient !== undefined) {
       const effectiveChatKey = chatKey ?? `${this.name}:${threadChat}`;
-      await this.post(
+      return this.post(
         threadChat,
         "interactive",
         JSON.stringify(renderApprovalCard(card, effectiveChatKey)),
         thread?.rootId,
         chatKey
       );
-      return;
     }
     const chatId = this.chats.get(identity);
-    if (chatId === undefined || this.apiClient === undefined) return;
+    if (chatId === undefined || this.apiClient === undefined) return undefined;
     const effectiveChatKey = chatKey ?? (chatId !== undefined ? `${this.name}:${chatId}` : undefined);
-    await this.apiClient.im.message.create({
+    const response = await this.apiClient.im.message.create({
       params: { receive_id_type: "chat_id" },
       data: {
         receive_id: chatId,
@@ -2305,6 +2217,18 @@ export class FeishuChannel implements ChannelAdapter {
         content: JSON.stringify(renderApprovalCard(card, effectiveChatKey)),
       },
     });
+    return response?.data?.message_id;
+  }
+
+  /**
+   * A consent or question card, redrawn as ended (INV-2931): the same message, patched to a card with no buttons and
+   * the ending on it. The vendor rewrites only a card this app sent, for a limited time after it was sent; a refusal
+   * is thrown to the caller, which logs it and leaves the card as it was.
+   */
+  async endWaitCard(handle: string, ended: EndedWaitCard): Promise<void> {
+    if (this.apiClient === undefined) throw new Error("feishu card update unavailable: missing API client");
+    const refusal = patchRefusal(await this.apiClient.im.message.patch({ path: { message_id: handle }, data: { content: JSON.stringify(renderEndedWaitCard(ended)) } }));
+    if (refusal !== undefined) throw new Error(refusal);
   }
 
   /**

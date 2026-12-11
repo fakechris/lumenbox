@@ -36,6 +36,7 @@ import { type AskedInChat, AskedQuestions } from "./asked-questions.ts";
 import { type ReplyOutcomeDeps, replied } from "./reply-outcome.ts";
 import { PersonWaits } from "../host/person-waits.ts";
 import { PushedApprovals } from "./pushed-approvals.ts";
+import { type EndedWaitCard, type SentWaitCard, WaitCards } from "./wait-cards.ts";
 import { claimsReference, contextMode, isContextCommand, isGoalCommand, isPlainRetry, isRecoveryCommand, isRetryCommand, parseAcceptance, parseAddress, parseApprovalReply, parseBind, parseBoardRequest, parseContinuation, parseDesktopRequest, parseDigestRequest, parseHelpRequest, parseMeetingJoinRequest, parseRecoveryCommand, parseRosterRequest, parseSchedulesRequest, parseScopeRequest, parseScreenRequest, parseStopRequest, parseUpgradeApproval, renderHelp, chatCommand } from "./commands.ts";
 export { parseAcceptance, parseAddress, parseApprovalReply, parseBind, parseBoardRequest, parseDesktopRequest, parseDigestRequest, parseMeetingJoinRequest, parseRosterRequest, parseSchedulesRequest, parseScopeRequest, parseScreenRequest, parseStopRequest, parseUpgradeApproval, type ApprovalReply, type DigestRequest, type ScopeRequest } from "./commands.ts";
 import type { ApprovalReply } from "./commands.ts";
@@ -68,7 +69,6 @@ import {
   STOPPING,
   ackQueued,
   ackWorking,
-  consentFallbackText,
   accepted,
   filesSaved,
   guestsClosed, viewerOnly,
@@ -261,15 +261,21 @@ export interface ChannelAdapter {
   /**
    * Posts a consent request with buttons to wherever this identity's messages come
    * from. Absent means the wire has no buttons and the text-verb path is used.
+   * Answers with the handle `endWaitCard` takes, where the wire gives one; so does `postQuestionCard`.
    */
-  postApprovalCard?(identity: string, card: ApprovalCardState, chatKey?: string): Promise<void>;
+  postApprovalCard?(identity: string, card: ApprovalCardState, chatKey?: string): Promise<string | undefined>;
+  /**
+   * Redraws a consent or question card as ended: how it ended on the card, and no buttons (INV-2931). The one place a
+   * door says it can rewrite what it sent. Absent means it cannot, and the chat gets one line instead (wait-cards.ts).
+   */
+  endWaitCard?(handle: string, ended: EndedWaitCard): Promise<void>;
   /**
    * A question with its answers as buttons. A pressed button speaks as a typed reply.
    * `chatKey`, when given, is the conversation that asked — thread part included — so
    * the card lands inside the topic the work lives in, not loose at the bottom of the
    * room where nobody can tell which task is asking.
    */
-  postQuestionCard?(identity: string, card: QuestionCardState, chatKey?: string): Promise<void>;
+  postQuestionCard?(identity: string, card: QuestionCardState, chatKey?: string): Promise<string | undefined>;
   /** A card the agent composed (docs/79), its buttons speaking action lines. Absent means words. */
   postSurfaceCard?(identity: string, card: SurfaceCardState, chatKey?: string): Promise<void>;
   /** The board as a card, to a chat. Absent means "看板" answers as plain text. */
@@ -454,6 +460,8 @@ export interface ChannelManagerDeps extends ReplyOutcomeDeps {
   approvalWaiting?: (approvalId: string) => boolean;
   /** The questions asked in chats, kept across a restart, and whether the host still has one waiting (asked-questions.ts). */
   chatQuestions?: PersonWaits<AskedInChat>; questionWaiting?: (questionId: string) => boolean;
+  /** What went into chats for waits, on disk, and the name a card says for a roster person (INV-2931, wait-cards.ts). */
+  sentWaitCards?: PersonWaits<SentWaitCard>; personName?: (personId: string) => string | undefined;
   /**
    * Stops the named agent's running turn at its next round boundary. Returns false when
    * there is nobody to stop. The web stop button's semantics, reachable by saying "停".
@@ -747,6 +755,11 @@ export class ChannelManager {
   private readonly questionAskers = new Map<string, { adapter: ChannelAdapter; identity: string; chatKey?: string }>();
   /** Where each approval was pushed (pushed-approvals.ts). */
   private readonly awaitingApproval = new PushedApprovals(id => this.deps.approvalWaiting?.(id) !== false);
+  /** The card or words each approval and question went out as, brought up to date when the wait ends (wait-cards.ts). */
+  readonly waitCards: WaitCards = new WaitCards({
+    ledger: () => this.deps.sentWaitCards ?? new PersonWaits<SentWaitCard>(null), adapter: name => this.adapters.find(a => a.name === name), log: line => this.deps.log(line),
+    waits: (kind, id) => (kind === "approval" ? this.deps.approvalWaiting?.(id) : this.deps.questionWaiting?.(id)) !== false, personName: id => this.deps.personName?.(id),
+  });
   /** The name a person reads for an agent `route` gave as an id: a card and a refusal say the name. */
   private readonly agentNames = new Map<string, string>();
   private label(agent: string): string { return this.agentNames.get(agent) ?? agent; }
@@ -785,6 +798,7 @@ export class ChannelManager {
     // outlives the moment it was posted.
     adapter.onApprovalAction?.(async press => {
       if (!this.deps.mayDrive(press.identity)) return undefined;
+      this.waitCards.answeringHere(press.approvalId);
       const result = this.deps.answerApproval?.(press.approvalId, press.reply, press.identity);
       // However it was answered, nobody's one-word reply should now hit something else.
       this.awaitingApproval.delete(press.approvalId);
@@ -798,6 +812,7 @@ export class ChannelManager {
       .then(() => {
         this.setStatus(adapter.name, { running: true, line: CONNECTED });
         this.deps.log(`channel ${adapter.name}: connected`);
+        this.waitCards.sweep(adapter.name);
       })
       .catch((error: unknown) => {
         const detail = error instanceof Error ? error.message : String(error);
@@ -932,40 +947,8 @@ export class ChannelManager {
     // What happens if they say nothing, on the card rather than in a design document (INV-533): a default nobody was told about is not a default they agreed to, and "answer by
     // when" is the part that makes a question answerable at all.
     const terms = questionTerms(input.fallback, input.expiresAt);
-    // Buttons where the wire has them: the person answers a choice with one tap, and the
-    // press goes through the same door as a typed reply. Words keep working either way.
-    if (
-      asker.adapter.postQuestionCard !== undefined &&
-      input.options !== undefined &&
-      input.options.length > 0
-    ) {
-      void asker.adapter
-        .postQuestionCard(
-          asker.identity,
-          {
-            questionId,
-            agentName: input.agentName,
-            question: `${input.question}${terms}${input.recommended !== undefined ? `\n（${input.agentName} 倾向：${input.recommended}）` : ""}`,
-            options: input.options,
-          },
-          asker.chatKey
-        )
-        .catch(() => {
-          // The web page shows it too; a failed push is not a lost question.
-        });
-      return asker.identity;
-    }
-    const choices =
-      input.options !== undefined && input.options.length > 0
-        ? `
-
-${input.options.map(option => `· ${option}`).join("\n")}`
-        : "";
-    const text = questionText(input.agentName, `${input.question}${terms}${input.recommended !== undefined ? `\n（${input.agentName} 倾向：${input.recommended}）` : ""}`, choices) + `\n\n回复：/answer ${questionId} 你的答案`;
-    // Into the thread that asked, where the adapter can address one: a question with
-    // no surrounding context is a question about everything at once.
-    const push = asker.chatKey !== undefined && asker.adapter.sendToChat !== undefined ? asker.adapter.sendToChat(asker.chatKey, text) : asker.adapter.send(asker.identity, text);
-    void push.catch(() => { /* The web page shows it too; a failed push is not a lost question. */ });
+    // Buttons where the wire has them, words elsewhere, into the thread that asked (wait-cards.ts).
+    this.waitCards.question(asker, { questionId, agentId: input.agentId, agentName: input.agentName, question: `${input.question}${terms}${input.recommended !== undefined ? `\n（${input.agentName} 倾向：${input.recommended}）` : ""}`, options: input.options ?? [] });
     return asker.identity;
   }
 
@@ -1014,30 +997,7 @@ ${input.options.map(option => `· ${option}`).join("\n")}`
     const asker = this.lastAsker.get(agentId) ?? this.ownersChat(agentId);
     if (asker === undefined) return;
     this.awaitingApproval.pushed(approvalId, asker.identity, asker.chatKey);
-    // Buttons where the wire has them; the word path stays open either way, because a
-    // person answering "允许" at a card is right, not wrong.
-    if (asker.adapter.postApprovalCard !== undefined) {
-      void asker.adapter
-        .postApprovalCard(
-          asker.identity,
-          {
-            approvalId,
-            agentName,
-            description,
-            stakes: APPROVAL_STAKES,
-            ...(action !== undefined ? { action } : {}), ...(agentCase !== undefined ? { agentCase } : {}),
-          },
-          asker.chatKey
-        )
-        .catch(() => {
-          // The web UI still shows it; a failed push is not a lost approval.
-        });
-      return;
-    }
-    const message = `${action !== undefined ? `${action}\n` : ""}${consentFallbackText(agentName, description)}${agentCase !== undefined ? `\n${agentCase}` : ""}`;
-    // Same thread-first routing as a question, for the same reason.
-    const push = asker.chatKey !== undefined && asker.adapter.sendToChat !== undefined ? asker.adapter.sendToChat(asker.chatKey, message) : asker.adapter.send(asker.identity, message);
-    void push.catch(() => { /* The web UI still shows it; a failed push is not a lost approval. */ });
+    this.waitCards.approval(asker, { approvalId, agentId, agentName, description, stakes: APPROVAL_STAKES, ...(action !== undefined ? { action } : {}), ...(agentCase !== undefined ? { agentCase } : {}) });
   }
 
   private setStatus(name: string, patch: { running: boolean; line: StatusLine | string }): void {
@@ -1132,7 +1092,7 @@ ${input.options.map(option => `· ${option}`).join("\n")}`
     if (refused !== undefined) return Promise.resolve();
     const adapter = this.adapters.find(a => chatKey.startsWith(`${a.name}:`));
     if (adapter?.postQuestionCard !== undefined) {
-      return adapter.postQuestionCard("", card, chatKey);
+      return adapter.postQuestionCard("", card, chatKey).then(() => {});
     }
     const text = questionText(card.agentName, card.question, `\n\n${card.options.map(option => `· ${option}`).join("\n")}`);
     return this.pushToChat(chatKey, text, { kind: "notice", about: "question text form" });
@@ -1517,6 +1477,7 @@ ${input.options.map(option => `· ${option}`).join("\n")}`
       this.awaitingApproval.forgetEnded(message);
       if (reply !== undefined) {
         this.awaitingApproval.delete(pending.approvalId);
+        this.waitCards.answeringHere(pending.approvalId);
         return (pending.ended ? undefined : this.deps.answerApproval?.(pending.approvalId, reply, message.identity)) ??
           "That consent is no longer waiting — it may have been answered from the app, or the turn moved on. Send the request again if it still needs doing.";
       }
@@ -1629,6 +1590,7 @@ ${input.options.map(option => `· ${option}`).join("\n")}`
         return "这个问题已失效，或不属于你、当前会话和指定的 agent。请重新发起请求。";
       }
       this.awaitingAnswer.answered(questionId, message.identity);
+      this.waitCards.answeringHere(questionId);
       this.agentNames.set(question.agentId, question.agentName);
       answering = { agentName: question.agentId, question: question.question, text: reference?.kind === "answer" ? reference.text : text, id: questionId };
     } else if (reference?.kind === "continue") {
