@@ -24,6 +24,7 @@ import { NEXT_AGENT_DRAWER_JS } from "./next-agent-drawer-ui.ts";
 import { NEXT_FILE_ICONS_JS } from "./next-file-icons-ui.ts";
 import { NEXT_CHAT_JS } from "./next-chat-ui.ts";
 import { NEXT_STORE_JS } from "./next-store-ui.ts";
+import { PAGE_STORE_JS } from "./page-store.ts";
 import { NEXT_DOCK_JS } from "./next-dock-ui.ts";
 import { NEXT_STOP_JS } from "./next-stop-ui.ts";
 import { NEXT_ATTACH_JS } from "./next-attach-ui.ts";
@@ -2199,7 +2200,7 @@ test("\"/\" opening a message asks for a skill, \"@\" at a word asks for a colle
     el: () => ({ appendChild() {}, addEventListener() {} }), agentsHere: () => [{ id: "bo", name: "Bo" }], roleOf: () => "",
     getJson: async () => ({ skills: [{ name: "summarise", slug: "summarise" }] }),
   });
-  vm.runInContext(NEXT_COMPOSER_JS, page);
+  vm.runInContext(PAGE_STORE_JS + NEXT_COMPOSER_JS, page);
   const typed = async (value: string) => {
     input.value = value; input.selectionStart = value.length; vm.runInContext("renderComposerMenu()", page);
     await new Promise(resolve => setImmediate(resolve)); // the skills, read the first time one is asked for
@@ -2226,7 +2227,7 @@ test("slash reopens with fresh skills and ignores a response from a previously s
     el: () => ({ appendChild() {}, addEventListener() {} }),
     getJson: (path: string) => new Promise((resolve, reject) => requests.push({ path, accept: name => resolve({ skills: [{ name }] }), reject })),
   });
-  vm.runInContext(NEXT_COMPOSER_JS, page);
+  vm.runInContext(PAGE_STORE_JS + NEXT_COMPOSER_JS, page);
   const render = () => vm.runInContext("renderComposerMenu()", page);
   const rows = () => vm.runInContext("composer.rows.map(function (row) { return row.name; }).join()", page);
   const settle = () => new Promise(resolve => setImmediate(resolve));
@@ -2892,7 +2893,7 @@ test("an agent's topics stay its own: a refresh keeps the older ones, a stale re
   const row = (id: string, at: string, extra: Record<string, unknown> = {}) => ({ id, lastAt: at, firstLine: `asked in ${id}`, ...extra });
   const chat = { agentId: "bob", conversation: "main", conversations: [] as { id: string }[], conversationsTotal: 0, topicsFor: "bob", topics: {} as Record<string, { entries?: unknown[] }>,
     topicExtra: [], topicAsked: 0, olderPending: false, focus: "", entries: [] as unknown[] };
-  const globals = { chat, conversationAsked: 0, next: { view: "chat", agents: {} }, getJson, encodeURIComponent, render: () => {}, topicsOf: () => {}, topicsSeen: () => {}, postJson: () => Promise.resolve({}), refreshSoon: () => {}, failed: () => {},
+  const globals = { chat, store: { ui: { conversationAsked: 0 } }, next: { view: "chat", agents: {} }, getJson, encodeURIComponent, render: () => {}, topicsOf: () => {}, topicsSeen: () => {}, postJson: () => Promise.resolve({}), refreshSoon: () => {}, failed: () => {},
     anchorQuery: pageFunction("anchorQuery", { chat, encodeURIComponent }) };
 
   const load = pageFunction("loadConversations", globals);

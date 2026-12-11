@@ -65,11 +65,17 @@ export interface PageStore {
    * kept by its words within its own agent and conversation, never across them (04-F15, 03-F12).
    */
   expired: Record<string, true>;
+  /**
+   * What the page holds between redraws that no event changes: which read of an agent's conversations is the newest
+   * asked, the previews of delivered files already built, the skills read for the composer's menu. Here, and not in
+   * variables of the scripts that use them, so the page's state has one owner.
+   */
+  ui: { conversationAsked: number; deliveredPreviews: { panel: Record<string, unknown>; review: Record<string, unknown> }; skillLoad: { agent: string; skills: unknown[] } | null };
 }
 export interface StoreChange { duplicate: boolean; reset: boolean; flight: boolean; expired: boolean }
 
 function storeNew(): PageStore {
-  return { epoch: "", seq: 0, past: {}, stops: {}, presses: 0, expired: {}, flight: { rev: 0, cursor: null, turns: {}, ended: {}, stalled: {}, started: {}, log: [], lost: -1 } };
+  return { epoch: "", seq: 0, past: {}, stops: {}, presses: 0, expired: {}, ui: { conversationAsked: 0, deliveredPreviews: { panel: {}, review: {} }, skillLoad: null }, flight: { rev: 0, cursor: null, turns: {}, ended: {}, stalled: {}, started: {}, log: [], lost: -1 } };
 }
 
 /** A stream position, `epoch:seq`, or null when the text is not one. */

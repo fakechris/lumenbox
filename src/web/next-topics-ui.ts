@@ -37,13 +37,12 @@ function topicsOf(agentId) {
  * The agent's conversations, thirty at a time with each one's last answer. The first page is the newest: read again, it
  * refreshes those rows and keeps the older ones the person asked for. A later page adds to the list, once.
  */
-var conversationAsked = 0;
 function loadConversations(id, offset) {
   if (offset) { if (chat.olderPending) return; chat.olderPending = true; }
-  var request = offset ? 0 : ++conversationAsked;
+  var request = offset ? 0 : ++store.ui.conversationAsked;
   getJson("/api/conversations?agent=" + encodeURIComponent(id) + "&replies=1&limit=30&offset=" + offset).then(function (got) {
     if (offset) chat.olderPending = false;
-    if (chat.agentId !== id || (!offset && request !== conversationAsked)) return;
+    if (chat.agentId !== id || (!offset && request !== store.ui.conversationAsked)) return;
     topicsOf(id);
     var fresh = got.conversations || [], have = {};
     (offset ? chat.conversations : fresh).forEach(function (row) { have[row.id] = true; });
