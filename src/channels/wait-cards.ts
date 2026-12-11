@@ -23,8 +23,10 @@ import type { ApprovalEnding } from "../host/approval-ending.ts";
 import type { PersonWait, PersonWaits, WaitEnding } from "../host/person-waits.ts";
 import { DEFAULT_LOCALE, type Locale } from "../i18n/locale.ts";
 import { tr } from "../i18n/messages.ts";
+import { type ApprovalReply, chatCommand, parseApprovalReply, parseTargetedConsent } from "./commands.ts";
 import type { ApprovalCardState, ChannelAdapter, QuestionCardState } from "./manager.ts";
-import { consentFallbackText, consentTitle, questionText, questionTitle } from "./strings.ts";
+import type { PushedApprovals, WrittenAt } from "./pushed-approvals.ts";
+import { CONSENT_GONE, consentFallbackText, consentTitle, questionText, questionTitle } from "./strings.ts";
 
 /** How a wait shown in a chat ended. `gone`: it no longer waits and this process did not see how (it ended while the host was down). */
 export type CardEnding = ApprovalEnding | WaitEnding | { how: "gone" };
@@ -149,6 +151,34 @@ export class WaitCards {
   /** The wait is being answered from the chat it was pushed to. Said before the answer is handed on, so the ending finds it. */
   answeringHere(waitId: string): void {
     if (this.ledger.get(waitId) !== undefined || this.posting.has(waitId)) this.here.add(waitId);
+  }
+
+  answerApprovalText(
+    adapter: string,
+    message: WrittenAt & { text: string },
+    pushed: PushedApprovals,
+    pending: ReturnType<PushedApprovals["awaited"]>,
+    answer: ((id: string, reply: ApprovalReply, identity: string) => string | undefined) | undefined
+  ): string | undefined {
+    const targeted = parseTargetedConsent(message.text);
+    if (targeted === "usage") return chatCommand("consent").usage;
+    if (targeted !== undefined) {
+      const { id } = targeted;
+      const sent = this.ledger.get(id);
+      if (sent?.kind !== "approval" || sent.adapter !== adapter || sent.identity !== message.identity ||
+          sent.chatKey === undefined || sent.chatKey !== (message.threadKey ?? message.chatKey) || !this.deps.waits("approval", id)) {
+        return CONSENT_GONE;
+      }
+      pending = { approvalId: id, ended: false };
+    }
+    if (pending === undefined) return undefined;
+    pushed.forgetEnded(message);
+    const reply = targeted?.reply ?? parseApprovalReply(message.text);
+    if (reply === undefined) return undefined;
+    pushed.delete(pending.approvalId);
+    this.answeringHere(pending.approvalId);
+    return (pending.ended ? undefined : answer?.(pending.approvalId, reply, message.identity)) ??
+      (targeted !== undefined ? CONSENT_GONE : "That consent is no longer waiting — it may have been answered from the app, or the turn moved on. Send the request again if it still needs doing.");
   }
 
   /** The wait ended. Its card, when one went into a chat, is brought up to date; a wait never pushed is nothing here. */

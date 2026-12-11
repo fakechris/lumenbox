@@ -37,7 +37,7 @@ import { type ReplyOutcomeDeps, replied } from "./reply-outcome.ts";
 import { PersonWaits } from "../host/person-waits.ts";
 import { PushedApprovals } from "./pushed-approvals.ts";
 import { type Addressed, type EndedWaitCard, type SentWaitCard, WaitCards } from "./wait-cards.ts";
-import { claimsReference, contextMode, isContextCommand, isGoalCommand, isPlainRetry, isRecoveryCommand, isRetryCommand, parseAcceptance, parseAddress, parseApprovalReply, parseBind, parseBoardRequest, parseContinuation, parseDesktopRequest, parseDigestRequest, parseHelpRequest, parseMeetingJoinRequest, parseRecoveryCommand, parseRosterRequest, parseSchedulesRequest, parseScopeRequest, parseScreenRequest, parseStopRequest, parseUpgradeApproval, renderHelp, chatCommand } from "./commands.ts";
+import { claimsReference, contextMode, isContextCommand, isGoalCommand, isPlainRetry, isRecoveryCommand, isRetryCommand, parseAcceptance, parseAddress, parseBind, parseBoardRequest, parseContinuation, parseDesktopRequest, parseDigestRequest, parseHelpRequest, parseMeetingJoinRequest, parseRecoveryCommand, parseRosterRequest, parseSchedulesRequest, parseScopeRequest, parseScreenRequest, parseStopRequest, parseUpgradeApproval, renderHelp, chatCommand } from "./commands.ts";
 export { parseAcceptance, parseAddress, parseApprovalReply, parseBind, parseBoardRequest, parseDesktopRequest, parseDigestRequest, parseMeetingJoinRequest, parseRosterRequest, parseSchedulesRequest, parseScopeRequest, parseScreenRequest, parseStopRequest, parseUpgradeApproval, type ApprovalReply, type DigestRequest, type ScopeRequest } from "./commands.ts";
 import type { ApprovalReply } from "./commands.ts";
 import { roomDecision } from "./identity.ts"; import { personChatKey } from "./person-chat.ts";
@@ -1481,16 +1481,8 @@ export class ChannelManager {
       this.inflightContexts.set(retry, key);
       return prepared.text;
     }
-    if (pending !== undefined) {
-      const reply = parseApprovalReply(message.text);
-      this.awaitingApproval.forgetEnded(message);
-      if (reply !== undefined) {
-        this.awaitingApproval.delete(pending.approvalId);
-        this.waitCards.answeringHere(pending.approvalId);
-        return (pending.ended ? undefined : this.deps.answerApproval?.(pending.approvalId, reply, message.identity)) ??
-          "That consent is no longer waiting — it may have been answered from the app, or the turn moved on. Send the request again if it still needs doing.";
-      }
-    }
+    const consent = this.waitCards.answerApprovalText(adapter.name, message, this.awaitingApproval, pending, this.deps.answerApproval);
+    if (consent !== undefined) return consent;
 
     // The one verb that authorises destroying something. Three gates, in this order:
     // there has to be a question pending (otherwise the word is somebody talking about
