@@ -59,7 +59,7 @@ import type {
 } from "./manager.ts";
 import { acquireConsumerLock } from "./single-consumer.ts";
 import {
-  approvalPressFrom, approvalVarsFor, CARD_REPLY_WORDS, endedVarsFor,
+  approvalPressFrom, approvalVarsFor, cardReplyWords, endedVarsFor,
   restoreApprovalCard, UNION_CARD_PREFIX, type CardCallbackFrame, type PendingApprovalCard,
 } from "./dingtalk-wait-card.ts";
 import type { PersonWaits } from "../host/person-waits.ts";
@@ -1239,7 +1239,7 @@ export class DingTalkChannel implements ChannelAdapter {
         this.cardApprovals.delete(press.instanceId);
         await this.sendToChat(pending.chatKey, line);
       } else if (unionMode || isExternalIdentity(this.name, pending.identity)) {
-        await this.sendToChat(pending.chatKey, `按钮未能提交审批。${CARD_REPLY_WORDS}`);
+        await this.sendToChat(pending.chatKey, `按钮未能提交审批。${cardReplyWords(pending.approvalId)}`);
       }
     } catch (error) {
       const detail = error instanceof Error ? error.message : String(error);

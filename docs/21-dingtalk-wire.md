@@ -63,8 +63,10 @@ on an earlier bot message. It remembers that match across restarts for the same
 DingTalk door and app. A match does not grant permission to answer.
 
 If the bot has not seen that ID, the press does not answer the request. The card
-also explains how to @mention the bot and reply in text: `允许`, `一直允许`, or
-`拒绝`. Staff cards, including those already sent, keep using staff IDs. Questions
+also explains how to @mention the bot and reply with `/consent <审批编号> 允许`,
+`/consent <审批编号> 一直允许`, or `/consent <审批编号> 拒绝`. The number binds the
+reply to that card, even if another request arrived or the host restarted.
+Staff cards, including those already sent, keep using staff IDs. Questions
 on DingTalk still go out as text, not as cards.
 The external-account flow is based on the documented fields and isolated tests;
 it has not yet been verified in a live DingTalk group.

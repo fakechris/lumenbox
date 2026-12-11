@@ -689,7 +689,7 @@ test("an outside contact can answer their own group consent by union ID after a 
   assert.ok(created);
   const body = created.body as { userIdType: number; cardData: { cardParamMap: { description: string } } };
   assert.equal(body.userIdType, 2);
-  assert.match(body.cardData.cardParamMap.description, /@机器人/);
+  assert.match(body.cardData.cardParamMap.description, /\/consent appr-external 允许/);
   original.waitCards.ask({ waitId: card.approvalId, agentId: "ada", at: new Date().toISOString(), kind: "approval",
     adapter: "dingtalk", handle, identity: identities[0]!, chatKey: "dingtalk:cid7", card });
 
@@ -715,7 +715,7 @@ test("an outside contact can answer their own group consent by union ID after a 
   const replies = () => recorder.calls.filter(call => call.url.endsWith("/robot/groupMessages/send"))
     .map(call => call.body as { openConversationId: string; msgParam: string });
   assert.equal(replies().length, 4);
-  assert.ok(replies().every(reply => reply.openConversationId === "cid7" && reply.msgParam.includes("@机器人")));
+  assert.ok(replies().every(reply => reply.openConversationId === "cid7" && reply.msgParam.includes("/consent appr-external 允许")));
 
   await press(restarted.adapter, "union-ext");
   await press(restarted.adapter, "union-ext");

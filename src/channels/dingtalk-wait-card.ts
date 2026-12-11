@@ -33,7 +33,7 @@ export function approvalPressFrom(frame: CardCallbackFrame): { reply: ApprovalRe
 
 // The handle survives in WaitCards; keep the wire mode there too, so a legacy handle stays staff-id mode after restart.
 export const UNION_CARD_PREFIX = "lumenbox-u-";
-export const CARD_REPLY_WORDS = "请 @机器人，并回复「允许」「一直允许」或「拒绝」。";
+export const cardReplyWords = (id: string): string => `请 @机器人，并回复以下其中一行：\n/consent ${id} 允许\n/consent ${id} 一直允许\n/consent ${id} 拒绝`;
 
 export type PendingApprovalCard = { approvalId: string; chatKey: string; identity: string };
 
@@ -52,7 +52,7 @@ export function approvalVarsFor(card: ApprovalCardState, external = false): {
     title: `${card.agentName || "An agent"} needs your consent`,
     // The original action verbatim, then what answering means — an approval that
     // paraphrases either is the injection surface the verbatim rule exists to close.
-    description: `${card.action !== undefined ? `${card.action}\n\n` : ""}${card.description}\n\n${card.stakes}${external ? `\n\n按钮不可用时，${CARD_REPLY_WORDS}` : ""}`,
+    description: `${card.action !== undefined ? `${card.action}\n\n` : ""}${card.description}\n\n${card.stakes}${external ? `\n\n按钮不可用时，${cardReplyWords(card.approvalId)}` : ""}`,
   };
 }
 
