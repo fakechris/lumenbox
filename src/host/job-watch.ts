@@ -259,6 +259,9 @@ export class JobWatch {
         data: {
           jobId: job.jobId, command: job.command.slice(0, 2_000), startedAt: job.startedAt, onEnd: job.onEnd ?? "wake_on_failure",
           ...(job.wakeWhen !== undefined ? { wakeWhen: job.wakeWhen } : {}), ...(job.capped === false ? { capped: false } : {}), ...(job.work ? { work: job.work } : {}),
+          // That this wake was nobody's explicit choice, and how many such wakes its work has had: a restart used to forget
+          // both, so the watch came back as a declared wake and the cap on a polling loop started again from nothing (INV-2852).
+          ...(job.implicitWake ? { implicitWake: true, ...(job.work ? { implicitOkWakes: this.implicitOkWakes.get(job.work.id) ?? 0 } : {}) } : {}),
         },
       });
     } catch (error) {
@@ -296,7 +299,10 @@ export class JobWatch {
         startedAt: typeof data.startedAt === "number" ? data.startedAt : Date.parse(row.at),
         ...(onEnd !== undefined ? { onEnd } : {}), ...(typeof data.wakeWhen === "string" ? { wakeWhen: data.wakeWhen } : {}),
         ...(data.capped === false ? { capped: false } : {}), ...(data.work !== undefined ? { work: data.work as WorkStamp } : {}),
+        ...(data.implicitWake === true ? { implicitWake: true } : {}),
       }, true);
+      const workId = (data.work as WorkStamp | undefined)?.id;
+      if (workId !== undefined && typeof data.implicitOkWakes === "number") this.implicitOkWakes.set(workId, Math.max(this.implicitOkWakes.get(workId) ?? 0, data.implicitOkWakes));
       count += 1;
     }
     return count;

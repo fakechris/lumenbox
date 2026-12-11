@@ -78,6 +78,9 @@ export class BorrowedDesktops {
     const box = this.deps.boxFor(agentId), entry = this.deps.registry.boxOf(agentId);
     if (box === undefined) return { refused: "its box is not connected" };
     const from = this.deps.registry.displayIndexFor(agentId), owner = this.deps.registry.boxOwnerTokenFor(agentId);
+    // A desktop the box would not take back earlier is asked back now (INV-2852): until then it only went back when its box
+    // next connected, and on a box that stays up it stayed running, with its copied logins, and out of the free ones.
+    await this.sweep(entry.id);
     const refused = new Set<number>();
     for (let attempt = 0; attempt < 3; attempt++) {
       const index = this.free(entry.id, refused);
@@ -113,7 +116,7 @@ export class BorrowedDesktops {
       if (back === undefined) throw new Error("its box is not connected");
       this.deps.log?.(`${conversation}: gave back desktop ${loan.index}${back.stopped ? "" : ` (not stopped: ${back.reason ?? "unknown"})`}`);
     } catch (error) {
-      this.deps.log?.(`${conversation}: desktop ${loan.index} could not be given back (${error instanceof Error ? error.message : String(error)}); it is given back when its box next connects`);
+      this.deps.log?.(`${conversation}: desktop ${loan.index} could not be given back (${error instanceof Error ? error.message : String(error)}); it is given back at the next borrow there, or when its box next connects`);
       this.orphans.push(loan);
     }
     this.write();

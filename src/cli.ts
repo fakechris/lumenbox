@@ -67,8 +67,7 @@ function agentboxHome(): string {
 
 
 function boxConfig(overrides: Partial<BoxConfig> = {}): BoxConfig {
-  // The token comes from defaultBoxConfig, which every caller shares.
-  return defaultBoxConfig(overrides);
+  return defaultBoxConfig({ stateDir: agentboxHome(), ...overrides });
 }
 
 const out = (line = "") => process.stdout.write(`${line}\n`);

@@ -76,3 +76,33 @@ test("a rotation the box refuses changes nothing, leaves nothing beside the file
     assert.deepEqual(readdirSync(dir), ["box.token"]);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+
+test("a rotation whose confirmation did not land is finished by the next one, which then rotates (INV-2852)", async () => {
+  const dir = tempDir("agentbox-rotation-unconfirmed-");
+  const file = join(dir, "box-token");
+  writeFileSync(file, "old-token-0123456789\n");
+  // The daemon's rule, in full: a rotation is named with the current token only, and confirmed with the one it named.
+  const state = { current: "old-token-0123456789", pending: undefined as string | undefined, client: "old-token-0123456789", confirmFails: true };
+  const box: RotatableBox = {
+    async rotateToken(next) { if (state.client !== state.current) throw new Error("Rotate with the current token; this one is being replaced."); state.pending = next; },
+    useToken(next) { state.client = next; },
+    async confirmToken() {
+      if (state.confirmFails) throw new Error("timed out");
+      if (state.pending === undefined || state.client !== state.pending) throw new Error("Confirm with the token the rotation named.");
+      state.current = state.pending; state.pending = undefined;
+      return { overlapUntil: "2026-12-11T00:05:00.000Z" };
+    },
+  };
+  const first = await rotateBoxToken({ box, tokenFile: file, label: "this box" });
+  assert.equal(first.confirmed, false, "the box could not be told to drop the old token");
+  const leaked = state.current;
+  assert.equal(leaked, "old-token-0123456789", "which is still the one it counts as current");
+
+  state.confirmFails = false;
+  const second = await rotateBoxToken({ box, tokenFile: file, label: "this box" });
+
+  assert.equal(second.confirmed, true, "the next rotation goes through instead of being refused for good");
+  assert.equal(state.current, readFileSync(file, "utf8").trim(), "the box's token is the one the host keeps");
+  assert.notEqual(state.current, leaked);
+  assert.equal(state.pending, undefined);
+});

@@ -37,3 +37,21 @@ test("an update backs the volumes up only when asked: one default, sent to both 
   assert.equal(reset?.status, 503, "a reset is not started either");
   assert.deepEqual([acts, asked.length], [["box.image-update"], 4], "one more update started, the refused one not");
 });
+
+test("an update that fails after the container was replaced still points the server at the box that is there (INV-2852)", async () => {
+  for (const ending of ["failed", "threw", "updated", "rolled_back", "current", "waiting"] as const) {
+    let reconnects = 0;
+    const done = new Promise<void>(resolve => {
+      const s = new BoxUpdateService({
+        activeTurns: () => 0, log: () => {}, reconnect: async () => { reconnects += 1; },
+        broadcast: (_line, finished) => { if (finished !== undefined) resolve(); },
+        manager: () => ({ config: { containerName: "agentbox-box" } }) as never,
+        apply: async () => { if (ending === "threw") throw new Error("the backup could not be written"); return { outcome: ending, detail: "…" } as never; },
+      });
+      (s as unknown as { check: () => Promise<void> }).check = async () => {};
+      assert.equal(s.start({ whenIdle: false, backup: false }), true);
+    });
+    await done;
+    assert.equal(reconnects, ending === "current" || ending === "waiting" ? 0 : 1, `an update that ended "${ending}"`);
+  }
+});

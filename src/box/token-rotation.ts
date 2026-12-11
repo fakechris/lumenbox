@@ -26,7 +26,7 @@
  * step 2 with 404, and is told to be re-created from the current image.
  */
 import { randomBytes } from "node:crypto";
-import { chmodSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { SerialByKey } from "../host/serial-by-key.ts";
 import { BoxError } from "./client.ts";
@@ -66,6 +66,14 @@ type RotationInput = { box: RotatableBox; tokenFile: string; label: string; also
 const rotations = new SerialByKey();
 
 async function rotateNow(input: RotationInput): Promise<RotationResult> {
+  // An earlier rotation whose confirmation never landed left the box counting the old token as current and the host holding
+  // the one it named: asked with that, the box refused every later rotation, and the replaced token opened it for good
+  // (INV-2852). The mark beside the token file says so, across a restart of the host; such a rotation is confirmed first.
+  const unconfirmed = `${input.tokenFile}.unconfirmed`;
+  if (existsSync(unconfirmed)) {
+    try { await input.box.confirmToken(input.overlapSeconds ?? TOKEN_OVERLAP_SECONDS); } catch { /* the box no longer waits for it: a daemon that finishes it itself, or one re-created since */ }
+    rmSync(unconfirmed, { force: true });
+  }
   const next = randomBytes(32).toString("hex");
   const pending = `${input.tokenFile}.next.${randomBytes(6).toString("hex")}`;
   writeFileSync(pending, `${next}\n`, { mode: 0o600 });
@@ -78,6 +86,7 @@ async function rotateNow(input: RotationInput): Promise<RotationResult> {
     }
     throw new BoxTokenRotationRefused(`${input.label}: the box did not take a new token, so nothing changed. ${error instanceof Error ? error.message : String(error)}`);
   }
+  writeFileSync(unconfirmed, `${new Date().toISOString()}\n`, { mode: 0o600 }); // before the file changes: a host that stops between here and the confirmation finds the mark
   renameSync(pending, input.tokenFile);
   chmodSync(input.tokenFile, 0o600);
   input.box.useToken(next);
@@ -90,6 +99,7 @@ async function rotateNow(input: RotationInput): Promise<RotationResult> {
   try {
     const answer = await input.box.confirmToken(input.overlapSeconds ?? TOKEN_OVERLAP_SECONDS);
     const overlapUntil = answer.overlapUntil ?? answer.overlap_until;
+    rmSync(unconfirmed, { force: true });
     return { confirmed: true, ...(overlapUntil !== undefined ? { overlapUntil } : {}), ...kept };
   } catch {
     // The box accepts the old and the new token until a rotation is confirmed; the host holds the new one.

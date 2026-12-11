@@ -128,6 +128,10 @@ export class BoxdTokens {
   /** The daemon's two routes, answered: named with the current token, confirmed with the new one. */
   answer(route: string, presented: string, body: unknown): { status: number; body: unknown } {
     const rotating = route === "POST /token/rotate";
+    // Whoever presents the token a rotation named has shown they hold it, which is all a confirmation says: a rotation asked
+    // for with it finishes that one first. Without this a confirmation that never arrived left every later rotation refused,
+    // and the token that was being replaced current for good (INV-2852).
+    if (rotating && this.isPending(presented)) this.confirm();
     if (rotating ? !this.isCurrent(presented) : !this.isPending(presented)) {
       return { status: 409, body: { error: rotating ? "Rotate with the current token; this one is being replaced." : "Confirm with the token the rotation named." } };
     }
