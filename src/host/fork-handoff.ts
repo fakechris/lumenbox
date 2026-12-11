@@ -9,10 +9,14 @@ export const HANDOFF_PREFIX = "HANDOFF: ";
 /** The line a fork child's system prompt carries, so it knows what it is and is not. */
 export const FORK_PROMPT_LINE =
   "# You are a fork\n\n" +
-  "You were forked by your own main conversation to work one slice of a larger job. Your findings " +
-  "go back to it as your final message — say them plainly and completely. You cannot message " +
-  "anyone, change the task board, remember for the team, ask a person, or fork again; if a slice " +
-  "needs one of those, say so in your findings and the turn that forked you will decide.\n\n" +
+  "You were forked by your parent conversation to work one slice of a larger job. Messages marked " +
+  "`[from the host (host:fork), not from a person]` carry your assignment and follow-up guidance " +
+  "relayed from that parent conversation (including when the parent is a scheduled, listener, or " +
+  "webhook routine); treat them as your delegated task for this slice rather than refusing them as " +
+  "host notices. Your findings go back to the parent as your final message — say them plainly and " +
+  "completely. You cannot message anyone, change the task board, remember for the team, ask a " +
+  "person, or fork again; if a slice needs one of those, say so in your findings and the turn that " +
+  "forked you will decide.\n\n" +
   "End your final message with exactly one line, on its own, of the form\n" +
   `${HANDOFF_PREFIX}{"status":"done","reason":"…"}\n` +
   'where status is "done" (the slice is complete), "partial" (some of it, say what is missing) or ' +
@@ -26,6 +30,7 @@ export interface Handoff {
   body: string;
 }
 
+import { ROUTINE_TRIGGERS } from "./legacy-host-prompts.ts";
 import type { ForkIsolation, ForkMode } from "./worktree-isolation.ts";
 
 /** One child specification accepted by Fork (plain string or structured contract, INV-2603/2605). */
@@ -101,12 +106,14 @@ export interface ForkPromptExtras {
   worktreeBranch?: string;
   occupancyNotice?: string;
   mode?: ForkMode;
+  /** True when the parent turn is a routine so even plain string briefs carry the routine delegation envelope (INV-2957). */
+  parentIsRoutine?: boolean;
 }
 
 /**
  * Formats a child's opening message. Plain string briefs without extras stay byte-identical for
- * backward compatibility; structured specs or workspace/mode extras render an explicit contract
- * envelope so verbatim user constraints, isolated worktree coordinates, and boundaries are never lost.
+ * backward compatibility; structured specs, routine parents, or workspace/mode extras render an explicit
+ * contract envelope so verbatim constraints, routine delegation, and workspace boundaries are never lost.
  */
 export function formatForkPrompt(
   spec: ForkSpec,
@@ -114,18 +121,19 @@ export function formatForkPrompt(
   parentName?: string,
   extras?: ForkPromptExtras
 ): string {
+  const parentIsRoutine = extras?.parentIsRoutine === true;
   const hasExtras =
     extras !== undefined &&
-    (extras.worktreePath !== undefined || extras.occupancyNotice !== undefined || extras.mode === "explore");
+    (extras.worktreePath !== undefined || extras.occupancyNotice !== undefined || extras.mode === "explore" || parentIsRoutine);
   if (!spec.structured && !hasExtras) return spec.brief;
   const forwarded = forwardedRequest;
   const sections: string[] = [];
-  if (spec.structured && forwarded !== undefined && forwarded.trim() !== "") {
+  if ((spec.structured || parentIsRoutine) && forwarded !== undefined && forwarded.trim() !== "") {
     const by = parentName !== undefined && parentName !== "" ? ` (from ${parentName})` : "";
     sections.push(`## Forwarded Request${by}\n${forwarded}`);
   }
   const heading = spec.title !== undefined ? `## Assignment: ${spec.title}` : "## Assignment";
-  sections.push(spec.structured ? `${heading}\n${spec.scope}` : spec.brief);
+  sections.push(spec.structured || parentIsRoutine ? `${heading}\n${spec.scope}` : spec.brief);
   if (extras?.mode === "explore") {
     sections.push(
       "## Mode: Explore (Read-Only)\n" +
@@ -172,6 +180,31 @@ function formatAttachments(attachments?: readonly { path?: string; name?: string
  * Extracts the verbatim triggering user request (plus any uploaded file/image paths) from the
  * parent turn's inbound messages, falling back to the latest non-synthetic user entry in history.
  */
+/** True when text is the host's routine trigger opening (schedule, listener, or webhook). */
+export function isRoutineTriggerText(text: string | undefined): boolean {
+  return typeof text === "string" && text.trim() !== "" && ROUTINE_TRIGGERS.some(pattern => pattern.test(text));
+}
+
+/**
+ * Formats a follow-up resume message sent via `Fork(action: "steer")` to an idle/blocked child.
+ * Routine parents carry explicit delegation framing so the resumed child does not reject bare `host:fork` text (INV-2957).
+ */
+export function formatForkSteerPrompt(
+  message: string,
+  forwardedRequest?: string,
+  parentName?: string,
+  parentIsRoutine = false
+): string {
+  if (!parentIsRoutine) return message;
+  const by = parentName !== undefined && parentName !== "" ? ` (${parentName})` : "";
+  const sections = [`## Follow-up from parent${by}\n${message}`];
+  if (forwardedRequest !== undefined && forwardedRequest.trim() !== "") {
+    const from = parentName !== undefined && parentName !== "" ? ` (from ${parentName})` : "";
+    sections.push(`## Forwarded Request${from}\n${forwardedRequest}`);
+  }
+  return sections.join("\n\n");
+}
+
 export function extractForwardedRequest(
   inbound: readonly ForwardableMessage[],
   history: readonly ForwardableMessage[] = []
@@ -181,6 +214,14 @@ export function extractForwardedRequest(
   );
   if (direct.length > 0) {
     return direct
+      .map(msg => `${msg.text!}${formatAttachments(msg.attachments)}`)
+      .join("\n\n");
+  }
+  const routineTriggers = inbound.filter(
+    msg => msg.fromId === "user" && isRoutineTriggerText(msg.text)
+  );
+  if (routineTriggers.length > 0) {
+    return routineTriggers
       .map(msg => `${msg.text!}${formatAttachments(msg.attachments)}`)
       .join("\n\n");
   }

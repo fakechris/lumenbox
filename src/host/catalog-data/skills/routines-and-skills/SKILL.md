@@ -36,6 +36,7 @@ timezone: Asia/Shanghai
 agent: Ada
 deliver: feishu:oc_…
 deliver_when: changed
+allowed-tools: read_file, write_file, WebSearch, NothingToSay
 authored_by: Ada
 because: asked for this brief three weeks running
 ```
@@ -53,6 +54,8 @@ because: asked for this brief three weeks running
   agent; naming a teammate is refused and the routine does not run.
 - `allowed-tools`: the only tools an unattended run gets, e.g.
   `read_file, write_file, WebSearch, NothingToSay`. List `NothingToSay` or it cannot stay quiet.
+  Always set the minimal list a routine needs; when omitted, unattended runs still withhold
+  `Fork`, `Orchestrate`, `Delegate`, and `SendToAgent` unless listed here.
 - Quote any value holding ` #`, and never put a `# comment` after one.
 
 Message listener: `trigger: message`, `match: /deploy (failed|broke)/i` (a regex with

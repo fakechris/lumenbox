@@ -11,7 +11,8 @@ import type Anthropic from "@anthropic-ai/sdk";
 import { MAIN_CONVERSATION } from "../agents/registry.ts";
 import { ASYNC_CONTRACT } from "./async-contract.ts";
 import { stopAndConfirmJob } from "./job-watch.ts";
-import { formatForkPrompt, type Handoff, parseForkSpecs, readHandoff } from "./fork-handoff.ts";
+import { formatForkPrompt, formatForkSteerPrompt, type Handoff, isRoutineTriggerText, parseForkSpecs, readHandoff } from "./fork-handoff.ts";
+import { isRoutineConversation } from "./routine-session.ts";
 import { holdThroughPause, pausedJoinText } from "./fork-pause.ts";
 import { type CommitHow, forkTag } from "./pending-work.ts";
 import { holdThroughUrgent } from "./urgent-hold.ts";
@@ -567,8 +568,11 @@ export async function runForkTool(input: Record<string, unknown>, context: ToolC
       SEEN_STEERS.get(target.id)?.delete(message.replace(/\s+/g, " ").trim());
       return { text: `${target.id}: could not record the fork before resuming it (${error instanceof Error ? error.message : String(error)}), so nothing was started.`, isError: true };
     }
-    const seq = context.bus.sendFromUser(context.agent.id, message, {
+    const steerRoutine = isRoutineConversation(target.parent) || isRoutineTriggerText(known?.forwardedRequest);
+    const steerText = formatForkSteerPrompt(message, known?.forwardedRequest, context.agent.profile.name, steerRoutine);
+    const seq = context.bus.sendFromUser(context.agent.id, steerText, {
       conversation: target.child,
+      maxTextLength: steerText.length,
       ...(context.work ? { work: context.work } : {}),
       steerable: false,
       origin: "host:fork",
@@ -730,10 +734,12 @@ export async function runForkTool(input: Record<string, unknown>, context: ToolC
     const conversation = children[index]!;
     const forkId = ids[index];
     const meta = provisioned[index]!;
+    const parentIsRoutine = isRoutineConversation(parent) || isRoutineTriggerText(forwardedRequest);
     const promptText = formatForkPrompt(spec, forwardedRequest, context.agent.profile.name, {
       ...(meta.mode !== undefined ? { mode: meta.mode } : {}),
       ...(meta.worktree !== undefined ? { worktreePath: meta.worktree.path, worktreeBranch: meta.worktree.branch } : {}),
       ...(meta.occupancyNotice !== undefined ? { occupancyNotice: meta.occupancyNotice } : {}),
+      ...(parentIsRoutine ? { parentIsRoutine: true } : {}),
     });
     let result: string;
     try {

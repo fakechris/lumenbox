@@ -5,6 +5,7 @@ schedule: "30 17 * * 5"
 timezone: {timezone}
 deliver: {chat}
 paused: true
+allowed-tools: read_file, write_file, edit_file, list_dir, SendToAgent
 ---
 
 Write this week's product report. Follow the skill "Product report": find this week's

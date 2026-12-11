@@ -5,6 +5,7 @@ schedule: "0 9 * * 1-5"
 timezone: {timezone}
 deliver: {chat}
 paused: true
+allowed-tools: WebSearch, WebFetch, read_file, write_file, edit_file
 ---
 
 Write today's brief on these topics: {topics}
