@@ -1,0 +1,170 @@
+/**
+ * Pre-execution required-field validation and wire-protocol circuit breaker for tool calls (INV-2959).
+ *
+ * When a custom model endpoint speaks a different streaming wire protocol than configured (e.g.
+ * OpenAI-format SSE read as Anthropic Messages or vice versa), streaming `input_json_delta` chunks
+ * can silently drop, leaving every parameterized tool call with `{}`. Feeding that back as an
+ * ordinary tool execution error lets the model politely apologize and end the turn as `done`,
+ * hiding a host-wide protocol failure.
+ *
+ * This guard checks each call against its declared `input_schema.required` BEFORE `dispatchTool`
+ * runs:
+ * - Tools with no `required` fields (legitimate zero-arg tools) are never blocked.
+ * - A missing required field skips execution and returns a host schema validation rejection (never
+ *   an ordinary tool execution error).
+ * - A single occasional miss is tolerated so one model slip can recover on the next valid call.
+ * - Consecutive misses (default threshold: 2) latch a `WireProtocolError` (`wire_protocol_error`)
+ *   that fails the turn explicitly in both foreground chats and unattended routines.
+ */
+
+export interface ToolSchemaLike {
+  readonly name: string;
+  readonly input_schema?: unknown;
+}
+
+export class WireProtocolError extends Error {
+  readonly code = "wire_protocol_error" as const;
+  readonly category = "wire_protocol_error" as const;
+  readonly toolName: string;
+  readonly missingFields: readonly string[];
+  readonly streak: number;
+
+  constructor(toolName: string, missingFields: readonly string[], streak: number) {
+    super(
+      `Wire protocol error: ${streak} consecutive tool calls arrived missing required schema fields ` +
+        `(latest: ${toolName} missing ${missingFields.join(", ")}). ` +
+        `Check the custom model wire protocol setting (anthropic vs openai).`
+    );
+    this.name = "WireProtocolError";
+    this.toolName = toolName;
+    this.missingFields = [...missingFields];
+    this.streak = streak;
+  }
+}
+
+function requiredFieldsOf(schema: unknown): readonly string[] {
+  if (schema === null || typeof schema !== "object") return [];
+  const raw = (schema as { required?: unknown }).required;
+  if (!Array.isArray(raw)) return [];
+  return raw.filter((field): field is string => typeof field === "string" && field !== "");
+}
+
+/**
+ * Returns the `required` fields declared by `tool.input_schema` that are absent or `undefined` in `input`.
+ * Returns `[]` for tools with no `required` fields (legitimate zero-arg tools).
+ */
+export function missingRequiredToolFields(
+  tool: ToolSchemaLike | undefined,
+  input: unknown
+): string[] {
+  const required = requiredFieldsOf(tool?.input_schema);
+  if (required.length === 0) return [];
+  if (input === null || typeof input !== "object" || Array.isArray(input)) return [...required];
+  const record = input as Record<string, unknown>;
+  return required.filter(field => !(field in record) || record[field] === undefined);
+}
+
+export interface ToolSchemaCheckResult {
+  readonly ok: boolean;
+  readonly text?: string;
+  readonly tripped?: boolean;
+  readonly missing?: readonly string[];
+}
+
+export class ToolSchemaGuard {
+  private readonly threshold: number;
+  private consecutiveMisses = 0;
+  private trippedError: WireProtocolError | undefined;
+
+  constructor(threshold = 2) {
+    this.threshold = Math.max(1, threshold);
+  }
+
+  get tripped(): boolean {
+    return this.trippedError !== undefined;
+  }
+
+  /**
+   * Validates `input` against the offered (or deferred) tool's declared `input_schema.required`.
+   * Must be called BEFORE executing `dispatchTool`.
+   */
+  check(
+    toolName: string,
+    input: unknown,
+    offered: readonly ToolSchemaLike[],
+    deferred?: readonly ToolSchemaLike[]
+  ): ToolSchemaCheckResult {
+    if (this.trippedError !== undefined) {
+      return {
+        ok: false,
+        tripped: true,
+        text: `Not executed: ${this.trippedError.message}`,
+      };
+    }
+
+    const outer = offered.find(t => t.name === toolName) ?? deferred?.find(t => t.name === toolName);
+    const outerRequired = requiredFieldsOf(outer?.input_schema);
+    const outerMissing = missingRequiredToolFields(outer, input);
+    if (outerMissing.length > 0) {
+      return this.recordMiss(toolName, outerMissing);
+    }
+
+    // For UseMcpTool, also validate the inner deferred tool's required fields against `arguments`.
+    if (toolName === "UseMcpTool" && input !== null && typeof input === "object" && !Array.isArray(input)) {
+      const call = input as { tool?: unknown; arguments?: unknown };
+      const innerName = typeof call.tool === "string" ? call.tool : undefined;
+      const inner = innerName !== undefined ? deferred?.find(t => t.name === innerName) : undefined;
+      const innerRequired = requiredFieldsOf(inner?.input_schema);
+      if (innerRequired.length > 0) {
+        const innerMissing = missingRequiredToolFields(inner, call.arguments ?? {});
+        if (innerMissing.length > 0) return this.recordMiss(innerName!, innerMissing);
+        this.consecutiveMisses = 0;
+        return { ok: true };
+      }
+    }
+
+    // Only a valid parameterized tool call resets the streak; zero-arg tools leave an active
+    // streak intact so interleaved zero-arg calls cannot hide broken streaming argument parsing.
+    if (outerRequired.length > 0) {
+      this.consecutiveMisses = 0;
+    }
+    return { ok: true };
+  }
+
+  private recordMiss(toolName: string, missing: readonly string[]): ToolSchemaCheckResult {
+    this.consecutiveMisses += 1;
+    if (this.consecutiveMisses >= this.threshold) {
+      this.trippedError = new WireProtocolError(toolName, missing, this.consecutiveMisses);
+      return {
+        ok: false,
+        tripped: true,
+        missing,
+        text: this.trippedError.message,
+      };
+    }
+    return {
+      ok: false,
+      tripped: false,
+      missing,
+      text:
+        `[Schema validation rejected] Tool "${toolName}" was not executed because required input field(s) ` +
+        `are missing: ${missing.join(", ")}. Supply every required field explicitly.`,
+    };
+  }
+
+  /** Convenience wrapper returning a ToolOutcome-shaped error when validation rejects a call. */
+  reject(
+    toolName: string,
+    input: unknown,
+    offered: readonly ToolSchemaLike[],
+    deferred?: readonly ToolSchemaLike[]
+  ): { text: string; isError: true } | undefined {
+    const res = this.check(toolName, input, offered, deferred);
+    return res.ok ? undefined : { text: res.text!, isError: true };
+  }
+
+  /** Throws the latched `WireProtocolError` once consecutive missing-required-field violations trip the breaker. */
+  throwIfTripped(): void {
+    if (this.trippedError !== undefined) throw this.trippedError;
+  }
+}

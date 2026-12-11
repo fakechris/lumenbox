@@ -572,7 +572,7 @@ test("a question awaiting the user's choice retains work without requiring a tod
     script:({round,opened})=>{
       if (opened.includes("Unrelated audit")) return {say:"Noted."};
       modelCalls++;
-      return round===0?{call:"AskUser",input:{question:"Which installation directory?"},saying:"I can help you install it."}:undefined;
+      return round===0?{call:"AskUser",input:{question:"Which installation directory?",default:"Use /opt/app."},saying:"I can help you install it."}:undefined;
     },
     drive:async({bus,registry,frontId})=>{bus.sendFromUser(frontId,"Install the package");await bus.wake(frontId);await bus.idle();
       assert.equal(focus.get(frontId,"main")!.status,"waiting");
@@ -2883,9 +2883,9 @@ test("AskUser follows current human ingress, not old transcript or silence avail
       if (attempt > 0) return { say: "I will proceed without asking." };
       if (key === "timer") return { calls: [
         { call: "NothingToSay", input: { reason: "No person is waiting on this scheduled run." } },
-        { call: "AskUser", input: { question: "timer question" } },
+        { call: "AskUser", input: { question: "timer question", default: "Proceed without asking." } },
       ] };
-      return { call: "AskUser", input: { question: `${key} question` } };
+      return { call: "AskUser", input: { question: `${key} question`, default: "Proceed without asking." } };
     },
     drive: async ({ bus, frontId }) => {
       const send = async (text: string, options: Parameters<typeof bus.sendFromUser>[2] = {}) => {
@@ -2940,7 +2940,7 @@ test("AskUser follows current human ingress, not old transcript or silence avail
       interactiveOffers[key] = offersForKey;
       if (key === "room") return { say: "I will continue with the available context." };
       if (resumeAttempt++ > 0) return { say: "I will proceed after asking." };
-      return { call: "AskUser", input: { question: "human-resume question" } };
+      return { call: "AskUser", input: { question: "human-resume question", default: "Proceed with defaults." } };
     },
     drive: async ({ bus, frontId }) => {
       const send = async (text: string, options: Parameters<typeof bus.sendFromUser>[2] = {}) => {
@@ -2988,7 +2988,7 @@ test("AskUser follows current human ingress, not old transcript or silence avail
       }
       if (context.offered.includes("AskUser") && !steeringQuestionAsked) {
         steeringQuestionAsked = true;
-        return { call: "AskUser", input: { question: "steered question" } };
+        return { call: "AskUser", input: { question: "steered question", default: "Proceed with defaults." } };
       }
       return { say: "I have recorded the answer." };
     },
@@ -5603,7 +5603,7 @@ test("the fourth Tell of a turn, and a Tell after a question nobody has answered
     script: ({ round }) => {
       if (round < 4) return { call: "Tell", input: { text: `Region ${round + 1} is done.` } };
       if (round === 4) return { say: "All four regions are done; the fourth is in this reply because I had told you three things already." };
-      if (round === 5) return { call: "AskUser", input: { question: "North or South first?", options: ["North", "South"] } };
+      if (round === 5) return { call: "AskUser", input: { question: "North or South first?", options: ["North", "South"], default: "Start with North." } };
       if (round === 6) return { call: "Tell", input: { text: "While you decide: South looks worse." } };
       return { say: "Waiting on which region you want first." };
     },

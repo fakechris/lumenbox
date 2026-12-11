@@ -240,3 +240,73 @@ test("a search key is saved under its provider's variable, applied live, and cle
     rmSync(home, { recursive: true, force: true });
   }
 });
+test("custom model wire protocol is persisted, hot-swapped live, validated, and exposed via /api/config (INV-2959)", async () => {
+  const home = tempDir("agentbox-wire-switch-");
+  const saved = {
+    home: process.env.AGENTBOX_HOME,
+    wire: process.env.AGENTBOX_WIRE,
+    baseUrl: process.env.AGENTBOX_BASE_URL,
+    model: process.env.AGENTBOX_MODEL,
+    customKey: process.env.AGENTBOX_API_KEY,
+    key: process.env.ANTHROPIC_API_KEY,
+  };
+  process.env.AGENTBOX_HOME = home;
+  delete process.env.AGENTBOX_WIRE;
+  delete process.env.AGENTBOX_BASE_URL;
+  delete process.env.AGENTBOX_MODEL;
+  delete process.env.AGENTBOX_API_KEY;
+  process.env.ANTHROPIC_API_KEY = "test-key-not-real";
+  resetConfigEnvForTests();
+  let stop: (() => void) | undefined;
+  try {
+    stop = await startWebServer({
+      port: PORT + 2,
+      host: "127.0.0.1",
+      token: "t0k",
+      useBox: false,
+      provider: resolveProvider("anthropic"),
+      onLog: () => {},
+    });
+    const headers = { "content-type": "application/json", authorization: "Bearer t0k" };
+    const post = async (body: unknown) => {
+      const response = await fetch(`http://127.0.0.1:${PORT + 2}/api/config`, { method: "POST", headers, body: JSON.stringify(body) });
+      return { status: response.status, body: (await response.json()) as Record<string, unknown> };
+    };
+    const getCfg = async () => (await (await fetch(`http://127.0.0.1:${PORT + 2}/api/config`, { headers })).json()) as {
+      config: { provider: string | null; baseUrl: string | null; wire: string | null };
+      effective: { wire: string };
+    };
+
+    // Invalid wire is refused without writing.
+    const bad = await post({ provider: "custom", baseUrl: "https://relay.example.test/v1", model: "m1", wire: "grpc", key: "k1" });
+    assert.equal(bad.status, 400);
+
+    // Save custom provider with openai wire.
+    const first = await post({ provider: "custom", baseUrl: "https://relay.example.test/v1", model: "m1", wire: "openai", key: "k1" });
+    assert.equal(first.status, 200, JSON.stringify(first.body));
+    assert.equal(first.body.applied, true);
+    let shown = await getCfg();
+    assert.equal(shown.config.wire, "openai");
+    assert.equal(shown.effective.wire, "openai");
+    const file1 = JSON.parse(readFileSync(join(home, "config.json"), "utf8")) as { wire?: string };
+    assert.equal(file1.wire, "openai");
+
+    // Switching ONLY wire from openai to anthropic must still hot-swap the live runtime (applied: true).
+    const second = await post({ provider: "custom", baseUrl: "https://relay.example.test/v1", model: "m1", wire: "anthropic" });
+    assert.equal(second.status, 200, JSON.stringify(second.body));
+    assert.equal(second.body.applied, true, "wire-only change must hot-swap the live provider");
+    shown = await getCfg();
+    assert.equal(shown.config.wire, "anthropic");
+    assert.equal(shown.effective.wire, "anthropic");
+  } finally {
+    stop?.();
+    for (const [k, v] of [
+      ["AGENTBOX_HOME", saved.home], ["AGENTBOX_WIRE", saved.wire], ["AGENTBOX_BASE_URL", saved.baseUrl],
+      ["AGENTBOX_MODEL", saved.model], ["AGENTBOX_API_KEY", saved.customKey], ["ANTHROPIC_API_KEY", saved.key],
+    ] as const) {
+      if (v === undefined) delete process.env[k]; else process.env[k] = v;
+    }
+    resetConfigEnvForTests();
+    rmSync(home, { recursive: true, force: true });
+  }
+});

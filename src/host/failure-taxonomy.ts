@@ -25,6 +25,7 @@ export type FailureCategory =
   | "context_overflow"
   | "tool_error"
   | "model_refusal"
+  | "wire_protocol_error"
   | "unknown";
 
 const RULES: readonly { category: FailureCategory; pattern: RegExp }[] = [
@@ -34,6 +35,7 @@ const RULES: readonly { category: FailureCategory; pattern: RegExp }[] = [
   { category: "network", pattern: /\b(ECONNRESET|ECONNREFUSED|ENOTFOUND|EAI_AGAIN|socket hang up|fetch failed|network|unreachable|502|503|504)\b/i },
   { category: "context_overflow", pattern: /\b(context (window|length)|too (long|large)|max(imum)? tokens|prompt is too|request too large|413)\b/i },
   { category: "permission_denied", pattern: /\b(EACCES|EPERM|permission denied|not permitted|refused by policy|needs? (a person's )?approval)\b/i },
+  { category: "wire_protocol_error", pattern: /\bwire[_ ]protocol[_ ]error\b/i },
   { category: "model_refusal", pattern: /\b(refus(e|ed|al)|cannot (help|comply|assist)|I can't help|policy violation|content filter)\b/i },
   { category: "tool_error", pattern: /\b(exit(ed)? (code )?[1-9]\d*|command failed|non-zero|ENOENT|no such file|syntax error|traceback|exception)\b/i },
 ];
@@ -81,7 +83,8 @@ const OVERFLOW_TEXT = /context (window|length)|context_(window|length)|prompt is
 function fromFields(error: unknown, seen: Set<unknown>): FailureCategory | undefined {
   if (error === null || typeof error !== "object" || seen.has(error)) return undefined;
   seen.add(error);
-  const record = error as { status?: unknown; code?: unknown; error?: unknown; message?: unknown; cause?: unknown };
+  const record = error as { status?: unknown; code?: unknown; category?: unknown; error?: unknown; message?: unknown; cause?: unknown };
+  if (record.code === "wire_protocol_error" || record.category === "wire_protocol_error") return "wire_protocol_error";
 
   const errorType = providerErrorType(record);
   const status = typeof record.status === "number" ? record.status : undefined;
@@ -140,5 +143,6 @@ export const RECOMMENDED_ACTION: Record<FailureCategory, string> = {
   context_overflow: "compact or shed history, then continue; do not resend the same request",
   tool_error: "read the tool's output and change the call; do not repeat it verbatim",
   model_refusal: "rephrase the task or take a different route; a second identical ask is a loop",
+  wire_protocol_error: "check the custom model wire protocol setting (anthropic vs openai); tool arguments arrived incomplete or empty",
   unknown: "read the message; if it repeats, report it rather than retry",
 };

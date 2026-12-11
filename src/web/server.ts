@@ -99,7 +99,7 @@ import { setupRoute, yoursOf } from "./first-screen-route.ts"; import { agentTar
 import { describeProvider, providerForChoice, providerNames, resolveProvider, testProvider, type ProviderProfile } from "../host/provider.ts";
 import { modelConfigured } from "../host/model-readiness.ts";
 import { modelReady, modelReadinessRoute } from "./model-readiness.ts";
-import { modelPresets, modelSettingsEnv, modelTestError, searchSettingsEnv, userAgentSettings } from "./model-settings.ts";
+import { modelPresets, modelSettingsEnv, modelTestError, parseWireSetting, sameProviderRuntime, searchSettingsEnv, userAgentSettings } from "./model-settings.ts";
 import { boxSettingsChange } from "./box-settings.ts"; import { exitOnPurpose, noteCleanExit, watchExits } from "./clean-exit.ts"; import { holdHome } from "../host/home-lock.ts";
 import { configuredProviders, SEARCH_PROVIDERS } from "../host/web.ts";
 import type { TurnEvent } from "../host/turn.ts";
@@ -5222,6 +5222,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
               configured: await modelConfigured(live),
               label: live.label,
               model: live.model,
+              wire: live.wire ?? "anthropic",
               vision: live.vision,
               summaryModel: process.env.AGENTBOX_SUMMARY_MODEL ?? null,
               locked: lockedConfigEnv(config),
@@ -5234,6 +5235,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
               provider: config.provider ?? null,
               model: config.model ?? null,
               baseUrl: config.baseUrl ?? null,
+              wire: config.wire ?? null,
               boxImage: config.boxImage ?? null,
               startupItem: config.startupItem ?? false,
               ...(!kubernetes && provisioner.kind === "docker" ? { boxRegion: config.boxRegion ?? null, boxTimezone: config.boxTimezone ?? null } : {}),
@@ -5311,7 +5313,9 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
             const value = typeof body.boxImage === "string" ? body.boxImage.trim() : "";
             boxImageChange = value !== "" ? value : null;
           }
-          const settingsEnv = modelSettingsEnv(body); // vision, the summary model and the User-Agent (model-settings.ts)
+          const wireChange = parseWireSetting(body.wire);
+          if ("refused" in wireChange) { send(res, 400, wireChange.refused); return; }
+          const settingsEnv = modelSettingsEnv(body);
           if ("refused" in settingsEnv) { send(res, 400, settingsEnv.refused); return; }
           const search = searchSettingsEnv(body);
           if ("refused" in search) { send(res, 400, search.refused); return; }
@@ -5329,6 +5333,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
             provider: providerValue === null ? null : field(providerValue)?.toLowerCase(),
             model: body.model === null ? null : field(body.model),
             baseUrl: body.baseUrl === null ? null : field(body.baseUrl),
+            ...(wireChange.wire !== undefined ? { wire: wireChange.wire } : {}),
             ...(boxImageChange !== undefined ? { boxImage: boxImageChange } : {}),
             ...(hostExecChange !== undefined ? { hostExec: hostExecChange } : {}),
             ...(startupItemChange !== undefined ? { startupItem: startupItemChange } : {}),
@@ -5357,9 +5362,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
             return;
           }
           const live = orchestrator.provider;
-          const sameRuntime =
-            live.label === profile.label && live.model === profile.model && live.baseUrl === profile.baseUrl &&
-            live.keyEnv === profile.keyEnv && live.vision === profile.vision && live.maxTokens === profile.maxTokens;
+          const sameRuntime = sameProviderRuntime(live, profile);
           if (!sameRuntime) orchestrator.setDefaultProvider(profile);
           const restartNeeded =
             (hostExecChange !== undefined && JSON.stringify(hostExecChange ?? null) !== JSON.stringify(before.hostExec ?? null)) ||
@@ -5443,9 +5446,9 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
             if (typeof body.model === "string" && body.model.trim() !== "") {
               profile.model = body.model.trim();
             }
-            if (typeof body.baseUrl === "string" && body.baseUrl.trim() !== "") {
-              profile.baseUrl = body.baseUrl.trim();
-            }
+            if (typeof body.baseUrl === "string" && body.baseUrl.trim() !== "") profile.baseUrl = body.baseUrl.trim();
+            const testWire = parseWireSetting(body.wire);
+            if ("wire" in testWire && (testWire.wire === "openai" || testWire.wire === "anthropic")) profile.wire = testWire.wire;
             const key =
               typeof body.key === "string" && body.key.trim() !== ""
                 ? body.key.trim()

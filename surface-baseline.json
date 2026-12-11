@@ -2796,6 +2796,7 @@
   "config/tellGapMinutes": "number, optional",
   "config/turnBudget": "{ calls?: number; repeats?: number }, optional",
   "config/upgradeHour": "number, optional",
+  "config/wire": "\"anthropic\" | \"openai\", optional",
   "contract/examples/errors/access-removed.json": "084a8851cd1ed044ae99d2a051c3bf3828ece21962f532a255aef047a64341c4",
   "contract/examples/errors/admin-ledger-failed.json": "b7b1ac036bd6f9323792fc9a973ff1396a5230c84cc10329b757184498538709",
   "contract/examples/errors/api-credential-expired.json": "5fa37d89e847b1d1555e4cddac4089bd8eab4980cad598bbeccf90a13ff01e31",
