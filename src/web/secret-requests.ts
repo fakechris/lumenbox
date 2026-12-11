@@ -49,8 +49,9 @@ export interface SecretAnswerDeps {
   vault: Pick<Vault, "setSecret"> & Partial<Pick<Vault, "list">>;
   /** If present, an organisation grants to the owner, never to everyone who can drive a shared agent. */
   grantFor?(request: SecretRequest, scope: SecretUse): Grant | undefined;
+  ownerOf?(request: SecretRequest): string | undefined;
   scoped?(): boolean;
-  deliverSystem(agentId: string, text: string, conversation: string, work?: WorkStamp): void;
+  deliverSystem(agentId: string, text: string, conversation: string, work?: WorkStamp, principalId?: string): void;
   log(line: string): void;
 }
 
@@ -151,7 +152,7 @@ export function answerSecrets(
     skippedIds.length > 0 ? `Not now: ${skippedIds.join(", ")}. Do without ${skippedIds.length === 1 ? "it" : "them"}, or say plainly what cannot be done.` : "",
     saved.some(item => item.scope !== undefined) ? "You never see a secret's value; confirm it by its effect, never by printing it." : "",
   ].filter(line => line !== "");
-  deps.deliverSystem(agentId, `${body.join("\n")}${note}]`, first.conversation ?? MAIN_CONVERSATION, first.work);
+  deps.deliverSystem(agentId, `${body.join("\n")}${note}]`, first.conversation ?? MAIN_CONVERSATION, first.work, deps.ownerOf?.(first));
   return { outcome: "saved", saved };
 }
 

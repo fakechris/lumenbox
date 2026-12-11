@@ -1200,6 +1200,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
   const waitWorld = { organisation, personId: (id: string) => principals.personOf(id)?.id ?? (principals.list().length === 0 && (trustsGatewayIdentity() || gatewayIdentityKey() !== undefined) ? id : undefined),
     workPrincipal: (id: string) => orchestrator.bus.workAttention?.byId(id)?.principal, taskPrincipal: (id: string) => { const task = orchestrator.tasks?.get(id); return task && waitsOn(task, agent => registry.has(agent)); }, soleBoxMember };
   const waitStanding = memberWaitsOf(waitWorld);
+  const ownedWait = (wait: MemberWait) => organisation() ? waitOwner(wait, waitWorld) : undefined;
   orchestrator.policy.scopeConsent = organisation;
   const chatApprovals: ChatAnswerDeps = { ...approvalAnswers, rosterRequired: organisation, mayDrive: identity => roleAtLeast(principals.roleOf(identity), "driver"), personOf: identity => principals.personOf(identity),
     mayAnswer: (approval, principalId) => {
