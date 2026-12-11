@@ -901,3 +901,42 @@ test("a reply into a direct chat goes out: by its fresh webhook, and by the user
     }
   } finally { globalThis.fetch = realFetch; }
 });
+
+test("a consent card that ended is rewritten by its instance id: the ending in the title and description, and `ended` set (INV-2931)", async t => {
+  const recorder: { calls: { method: string; url: string; body: unknown }[] } = { calls: [] };
+  recordedFetch(t, recorder, url => (url.includes("oauth2/accessToken") ? TOKEN_ANSWER : { status: 200, payload: {} }));
+  const adapter = new DingTalkChannel("d1", "s", () => {}, undefined, "tpl.schema");
+  const internals = adapter as unknown as { conversations: Map<string, { conversationType?: string }>; identities: Map<string, string> };
+  internals.conversations.set("cid7", { conversationType: "2" });
+  internals.identities.set("dingtalk:staff9", "cid7");
+  const card = { approvalId: "appr-9", agentName: "Ada", description: "rm -rf build", stakes: "停着，直到有人回复。", action: "在这台电脑上运行命令" };
+
+  const handle = await adapter.postApprovalCard!("dingtalk:staff9", card);
+  assert.match(handle ?? "", /^lumenbox-/, "the instance id is handed back: it is what a later rewrite names");
+
+  await adapter.endWaitCard!(handle!, { kind: "approval", card, how: "expired", mark: "已过期:没有人在时限内回复(没有人拒绝)" });
+  const rewrite = recorder.calls.filter(call => call.method === "PUT");
+  assert.deepEqual(rewrite, [{
+    method: "PUT",
+    url: "https://api.dingtalk.com/v1.0/card/instances",
+    body: {
+      outTrackId: handle,
+      cardData: { cardParamMap: {
+        title: "已过期:没有人在时限内回复(没有人拒绝) · Ada",
+        description: "已过期:没有人在时限内回复(没有人拒绝)\n\n在这台电脑上运行命令\n\nrm -rf build",
+        ended: "true",
+        mark: "已过期:没有人在时限内回复(没有人拒绝)",
+      } },
+    },
+  }]);
+});
+
+test("a consent card rewrite the card platform refuses is thrown to the caller, and a door without a template has none to offer", async t => {
+  const recorder: { calls: { method: string; url: string; body: unknown }[] } = { calls: [] };
+  recordedFetch(t, recorder, url =>
+    url.includes("oauth2/accessToken") ? TOKEN_ANSWER : { status: 400, payload: { code: "param.cardInstanceNotExist", message: "card instance expired" } });
+  const adapter = new DingTalkChannel("d1", "s", () => {}, undefined, "tpl.schema");
+  const card = { approvalId: "appr-9", agentName: "Ada", description: "rm -rf build", stakes: "s" };
+  await assert.rejects(adapter.endWaitCard!("lumenbox-1-a", { kind: "approval", card, how: "allowed", mark: "已允许" }), /card update failed: 400 param\.cardInstanceNotExist card instance expired/);
+  assert.equal(new DingTalkChannel("d1", "s", () => {}).endWaitCard, undefined, "no consent template: nothing was sent as a card, so nothing can be rewritten");
+});

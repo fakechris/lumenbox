@@ -3,7 +3,7 @@
      family: spec
      status: current
      domain: dingtalk-wire
-     updated: 2026-08-28
+     updated: 2026-12-10
 -->
 # The DingTalk wire
 
@@ -50,6 +50,30 @@ last sender on record. When neither exists the manager falls back to the text ac
 line; in practice that line is nearly unreachable, because a card is always a
 reaction to a message that just refreshed the record — the fallback is defensive,
 not a path a person normally sees.
+
+## The consent card after its request has ended
+
+A consent request can end without anyone pressing the card: answered in the app,
+expired, or withdrawn with its work. The host then rewrites the instance with the same
+`PUT /v1.0/card/instances`, by the `outTrackId` it kept when the card was delivered
+(kept on disk, so this also happens after a restart). The variables it sends:
+
+| Variable | Value |
+|---|---|
+| `title` | how it ended, then the agent's name |
+| `description` | how it ended, a blank line, then the request as it was asked (without the stakes line) |
+| `ended` | `"true"` |
+| `mark` | how it ended, by itself |
+
+A template that binds only `title` and `description` already shows the ending. The
+buttons are part of the template: they disappear only if the template hides them when
+`ended` is `"true"`, which is a change made in the card console. Until then a press on
+an ended card is answered with "no longer waiting" and decides nothing.
+
+The card platform refuses a rewrite of an instance it no longer keeps. A refused
+rewrite is logged (`could not be redrawn as ended`), the card stays as it was, and the
+request has ended regardless. DingTalk has no question card; a question goes out as
+text and, when it ends elsewhere, one line follows in the same chat.
 
 ## Outbound media, without a public URL
 
