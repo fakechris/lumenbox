@@ -744,13 +744,28 @@ test("internal cards keep staff ID mode and an already-posted card still accepts
     identity: "dingtalk:staff9", chatKey: "dingtalk:cid7", card });
   const decisions: unknown[] = [];
   adapter.onApprovalAction(async decision => { decisions.push(decision); return "Consent recorded."; });
-  const press = (userId: string) => adapter.receive(JSON.stringify({
+  const press = (userId: string, door = adapter, instanceId = handle) => door.receive(JSON.stringify({
     type: "CALLBACK", headers: { topic: CARD_CALLBACK_TOPIC, messageId: "card-press" },
-    data: JSON.stringify({ userId, outTrackId: handle, content: '{"action":"deny"}' }),
+    data: JSON.stringify({ userId, outTrackId: instanceId, content: '{"action":"deny"}' }),
   }), wire, noReply);
   await press("sid:ext-1");
   await press("staff9");
   assert.deepEqual(decisions, [{ approvalId: "appr-staff", reply: "deny", identity: "dingtalk:staff9" }]);
+
+  const dmHandle = "lumenbox-1730000000001-0";
+  waitCards.ask({ waitId: "appr-dm", agentId: "ada", at: new Date().toISOString(), kind: "approval", adapter: "dingtalk",
+    handle: dmHandle, identity: "dingtalk:staff9", chatKey: "dingtalk:dm7", card: { ...card, approvalId: "appr-dm" } });
+  const cold = new DingTalkChannel("robot", "s", () => {}, undefined, "tpl.schema", undefined, "dingtalk", { home, waitCards });
+  cold.onApprovalAction(async decision => { decisions.push(decision); return "Consent recorded."; });
+  const beforeColdPress = recorder.calls.length;
+  await press("staff9", cold, dmHandle);
+  assert.equal(decisions.length, 1, "do not settle a legacy card without knowing its confirmation route");
+  assert.ok(recorder.calls.slice(beforeColdPress).some(call => call.url.endsWith("/robot/oToMessages/batchSend")));
+  assert.ok(!recorder.calls.slice(beforeColdPress).some(call => call.url.endsWith("/robot/groupMessages/send")));
+  await cold.receive(TEXT_FRAME({ ...GROUP_TEXT, conversationId: "dm7", conversationType: "1", sessionWebhookExpiredTime: 0 }), wire, noReply);
+  await press("staff9", cold, dmHandle);
+  assert.deepEqual(decisions.at(-1), { approvalId: "appr-dm", reply: "deny", identity: "dingtalk:staff9" });
+  assert.ok(recorder.calls.at(-1)?.url.endsWith("/robot/oToMessages/batchSend"), "a known private confirmation goes to the staff member");
 });
 
 test("a task card is created into the room's space and rewritten by its handle", async t => {

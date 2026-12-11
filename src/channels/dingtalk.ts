@@ -1219,16 +1219,21 @@ export class DingTalkChannel implements ChannelAdapter {
     const press = approvalPressFrom(frame);
     if (press === undefined || this.cardTemplateId === undefined) return;
     const unionMode = press.instanceId.startsWith(UNION_CARD_PREFIX);
-    const pending = this.cardApprovals.get(press.instanceId) ?? restoreApprovalCard(this.state?.waitCards, this.name, press.instanceId);
+    const live = this.cardApprovals.get(press.instanceId);
+    const restored = live === undefined ? restoreApprovalCard(this.state?.waitCards, this.name, press.instanceId) : undefined;
+    const restoredType = restored === undefined ? undefined : this.conversations.get(parseChatKey(restored.chatKey).conversationId)?.conversationType;
+    // A union card is always in a group. An old handle does not tell us whether its confirmation belongs in a group or a DM.
+    const routable = unionMode || restoredType === "1" || restoredType === "2";
+    const pending = live ?? (routable ? restored : undefined);
     const identity = press.userId === "" ? undefined
       : unionMode ? this.externalCardSenders.identityFor(press.userId)
       : press.userId.startsWith(SENDER_ID_PREFIX) || press.userId === "unknown" ? undefined
       : identityOf(this.name, { senderStaffId: press.userId });
     if (pending === undefined) {
       this.log(`channel ${this.name}: press on unknown card ${press.instanceId}`);
-      if (identity !== undefined) await this.send(identity,
-        "That consent is no longer waiting — it may have been answered from the app, " +
-          "or the turn moved on.").catch(() => {});
+      if (identity !== undefined) await this.send(identity, restored === undefined
+        ? "That consent is no longer waiting — it may have been answered from the app, or the turn moved on."
+        : "请先在审批卡所在的会话给机器人发一条消息再重试，或在应用中处理审批。").catch(() => {});
       return;
     }
     if (this.approvalHandler === undefined) return;
