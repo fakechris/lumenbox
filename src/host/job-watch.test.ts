@@ -321,3 +321,44 @@ test("a job that ends after the host reconnected to the same boxd still wakes it
     assert.equal(logs.filter(line => line.startsWith("stale-generation")).length, 1 - wakes);
   }
 });
+
+test("the cap on wakes nobody chose survives a restart: a polling loop that reached it is not woken again by the next host (INV-2852)", async () => {
+  const { join } = await import("node:path");
+  const { PendingWork } = await import("./pending-work.ts");
+  const { IMPLICIT_OK_WAKE_CAP } = await import("./job-watch.ts");
+  const dir = tempDir("agentbox-job-wake-cap-");
+  try {
+    const path = join(dir, "pending-work.jsonl");
+    const work = { id: "work-poll", owner: "a1", conversation: "main", generation: 1, epoch: 1 };
+    const woken: string[] = [];
+    const host = (ended: (jobId: string) => boolean) => {
+      const ledger = new PendingWork(path);
+      return new JobWatch({
+        ledger: () => ledger, log: () => {}, pollMs: 5, mergeMs: 1, wake: async (_agent, _conversation, text) => { woken.push(text); },
+        box: () => ({
+          // A job that has not ended is waited on for as long as its host lives.
+          waitForJob: ({ job_id }: { job_id: string }, signal?: AbortSignal) => ended(job_id) ? Promise.resolve({ log_path: `/jobs/${job_id}.log`, reason: "exited", running: false, exit_code: 0, tail: "still downloading" })
+            : new Promise((_resolve, reject) => signal?.addEventListener("abort", () => reject(new Error("aborted")))),
+          killJob: async () => ({}),
+        }) as never,
+      });
+    };
+    // The first host: three polls end and wake the agent, which starts a fourth; the host stops while that one runs.
+    const first = host(id => id !== "j4");
+    for (const id of ["j1", "j2", "j3"]) {
+      first.watch({ agentId: "a1", conversation: "main", work, jobId: id, command: "timeout 45 curl -s x", onEnd: "wake", implicitWake: true });
+      await settle(() => woken.length === Number(id.slice(1)));
+    }
+    first.watch({ agentId: "a1", conversation: "main", work, jobId: "j4", command: "timeout 45 curl -s x", onEnd: "wake", implicitWake: true });
+    first.stop();
+    assert.equal(woken.length, IMPLICIT_OK_WAKE_CAP);
+
+    // The next host finds the fourth owed, and the job has ended meanwhile: the cap still holds.
+    const second = host(() => true);
+    try {
+      assert.equal(second.recover(), 1);
+      await settle(() => second.takeRecorded("a1", "main", "work-poll").length === 1 || woken.length > IMPLICIT_OK_WAKE_CAP);
+      assert.equal(woken.length, IMPLICIT_OK_WAKE_CAP, "the fourth is put on the record for the agent's next turn, not a fourth wake");
+    } finally { second.stop(); }
+  } finally { (await import("node:fs")).rmSync(dir, { recursive: true, force: true }); }
+});
