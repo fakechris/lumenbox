@@ -342,13 +342,10 @@ export async function decideWork(call: Call) {
   return { id, outcome: decision === "keep-open" ? "kept-open" : decision === "stop" ? "stopped" : decision, at: now() };
 }
 
-/**
- * The change records that bring the ledger's word on what waits on people up to `rows`: an item that came, or whose route
- * changed (it moved to another agent: its new audience is told), is an upsert; one that went is a delete, routed as it was.
- */
 type InboxRoute = { id: string; agentId?: string; requester?: string; secretOwner?: string | null };
 type InboxLine = Pick<ChangeInput, "op" | "assigneeId" | "requester" | "secretOwner">;
 
+/** Upsert to the new route; delete from the old route when a request goes away or changes owners. */
 export function inboxChanges(last: ReadonlyMap<string, InboxLine>, rows: readonly InboxRoute[]): ChangeInput[] {
   const lines: ChangeInput[] = [], present = new Set<string>();
   const routed = (agentId?: string, requester?: string, secretOwner?: string | null) => ({
@@ -360,6 +357,9 @@ export function inboxChanges(last: ReadonlyMap<string, InboxLine>, rows: readonl
     present.add(row.id);
     const before = last.get(row.id);
     const moved = before !== undefined && (before.assigneeId !== row.agentId || before.requester !== row.requester || before.secretOwner !== row.secretOwner);
+    if (moved && before.op === "upsert" && before.secretOwner !== undefined) {
+      lines.push({ type: "inbox", id: row.id, op: "delete", ...routed(before.assigneeId, before.requester, before.secretOwner) });
+    }
     if (before === undefined || before.op === "delete" || moved) lines.push({ type: "inbox", id: row.id, op: "upsert", ...routed(row.agentId, row.requester, row.secretOwner) });
   }
   for (const [id, line] of last) if (line.op !== "delete" && !present.has(id)) lines.push({ type: "inbox", id, op: "delete", ...routed(line.assigneeId, line.requester, line.secretOwner) });

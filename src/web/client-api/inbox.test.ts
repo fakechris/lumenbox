@@ -38,6 +38,12 @@ test("secret sync requires an owner and reach, or a verified unclaimed request f
   assert.deepEqual([member(owned), peer(owned), admin(owned), read("owner", "driver", false)(owned)], [true, false, false, false]);
   assert.deepEqual([member(unclaimed), peer(unclaimed), admin(unclaimed)], [false, false, true]);
   assert.deepEqual([member(legacy), peer(legacy), admin(legacy), read("peer", "driver", true, "single-machine")(legacy)], [false, false, false, true]);
+
+  const previous = new Map([[owned.id, { ...owned, op: "upsert" as const }]]);
+  const changed = inboxChanges(previous, [{ id: owned.id, agentId: "shared", secretOwner: null }]);
+  assert.deepEqual(changed.filter(member).map(line => line.op), ["delete"], "the former owner removes the now-unclaimed request");
+  assert.deepEqual(changed.filter(admin).map(line => line.op), ["upsert"], "the new audience sees the request");
+  assert.deepEqual(changed.filter(peer), []);
 });
 
 // Ann answers from her phone, a device with a step-up key (docs/110 §4); Dee with a personal token.
