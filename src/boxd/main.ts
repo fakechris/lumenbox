@@ -509,7 +509,7 @@ const browserRoute = async (body: BrowserRequest): Promise<BrowserResponse> => d
     };
     authorize();
     displays.markWorkload(display);
-    const desktop = await displays.ensure(display);
+    const desktop = await displays.ensure(display, body.owner); // as the owner just checked: an ensure for nobody on a claimed desktop fails its start
     if (!["snapshot", "read", "wait", "check", "pages"].includes(body.op)) desktop.executor.invalidateElements();
     const localRecovery = endpoints.resolve(display).kind === "local";
     const executeBrowserOp = async (): Promise<BrowserResponse> => {

@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { rmSync } from "node:fs";
-import { DisplayManager } from "./displays.ts";
+import { DisplayManager, START_RETRY_MS } from "./displays.ts";
 
 import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
 
@@ -291,4 +291,31 @@ test("an unsuccessful reinspection never clears the partial-stop safety fence", 
       assert.equal(manager.resources().desktops[0]!.state, "failed");
     } finally { rmSync(dir, { recursive: true, force: true }); }
   }
+});
+
+test("a desktop whose start failed is tried again at the next call for it, after a pause; one whose stop went half way still is not (INV-2852)", async () => {
+  const dir = tempDir("desktop-start-retry-");
+  let clock = 1_000_000, creates = 0;
+  const manager = new DisplayManager(() => {}, dir, {
+    now: () => clock, idleMs: 60_000, adopted: () => false,
+    create: async index => {
+      creates += 1;
+      if (creates === 1) throw new Error("start-display exited 1: Xvfb did not come up");
+      return ({ index, display: `:${index}`, executor: { invalidateElements() {} }, detection: {} }) as never;
+    },
+    capture: async () => ({ processes: [] }),
+    stop: async () => ({ stopped: true }),
+  });
+  try {
+    await assert.rejects(manager.ensure(31), /Xvfb did not come up/);
+    assert.equal(manager.resources().desktops.find(d => d.index === 31)!.state, "failed");
+    // At once: the same failure is not hammered, and the answer says when it will be tried.
+    await assert.rejects(manager.ensure(31), /Desktop 31 did not start \(start-display exited 1: Xvfb did not come up\); it is tried again in \d+ s/);
+    assert.equal(creates, 1);
+    clock += START_RETRY_MS;
+    const desktop = await manager.ensure(31);
+    assert.equal(desktop.index, 31);
+    assert.equal(creates, 2);
+    assert.equal(manager.resources().desktops.find(d => d.index === 31)!.state, "ready", "it is a desktop again, without boxd restarting");
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });
