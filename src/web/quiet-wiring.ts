@@ -14,7 +14,7 @@ import { answeringPerson, quietChatDoor, QuietQueue, quietSettings } from "../ho
 import { lastPersonMessage } from "../host/routine-idle.ts";
 import { fileTold, Teller, type Told } from "../host/tell.ts";
 import type { ToolContext } from "../host/tools.ts";
-import type { TurnEvent } from "../host/turn-events.ts";
+import type { HostSink } from "../host/turn-events.ts";
 
 type Sent = { delivered: boolean; why?: string };
 
@@ -24,7 +24,7 @@ export interface QuietWiring {
   config: Pick<AgentboxConfig, "quiet" | "tellGapMinutes">;
   budget: Pick<PushBudget, "admit" | "counts">;
   redact: (text: string) => string;
-  toPage: (event: TurnEvent) => void;
+  toPage: HostSink;
   /** Which chat a conversation came from. */
   chatOf: (conversation: string) => string | undefined;
   registry: { list(): readonly { id: string }[] };

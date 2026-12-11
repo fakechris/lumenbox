@@ -28,7 +28,7 @@ import type { PushBudget } from "./push-budget.ts";
 import type { QuietQueue } from "./quiet-delivery.ts";
 import { DELIVERABLE_LIMIT_BYTES, readSnapshot, sentFilesKey, writeSnapshot } from "./task-deliverables.ts";
 import type { ToolContext, ToolOutcome } from "./tools.ts";
-import type { TurnEvent } from "./turn-events.ts";
+import type { HostSink } from "./turn-events.ts";
 
 export const TELL = "Tell";
 
@@ -166,7 +166,7 @@ export interface TellerDeps {
   /** An ordinary message into a chat, its outbox files following. */
   toChat?: (chatKey: string, text: string, about: string) => Promise<{ delivered: boolean; why?: string }>;
   /** The page, live. */
-  toPage: (event: TurnEvent) => void;
+  toPage: HostSink;
   /** Where a Tell from a turn nobody is waiting on waits for its conversation to be quiet (INV-1928). Absent: nothing waits. */
   quiet?: Pick<QuietQueue, "holds" | "hold" | "amend" | "waiting" | "door" | "capMinutes">;
   /** Files a Tell that waited, once it went; one that goes at once is filed by the tool. */
@@ -262,8 +262,9 @@ export class Teller {
     }
     const unsent = chatKey === undefined || attached === undefined ? [] : await attached.left();
     const at = new Date().toISOString();
-    const event = { type: "told" as const, agentId: told.agentId, agentName: told.agentName, conversation: told.conversation, text: told.text, at };
-    this.deps.toPage({ ...event, ...(told.files.length > 0 ? { files: told.files } : {}), ...(told.turnId !== undefined ? { turnId: told.turnId } : {}) });
+    const event = { type: "told" as const, agentId: told.agentId, agentName: told.agentName, conversation: told.conversation, text: told.text, at, ...(told.files.length > 0 ? { files: told.files } : {}) };
+    // It names the turn that said it; with no turn known it says so, and is the conversation's (INV-2853).
+    this.deps.toPage(told.turnId !== undefined ? { ...event, turnId: told.turnId } : { ...event, scope: "conversation" });
     return { where, unsent, at };
   }
 

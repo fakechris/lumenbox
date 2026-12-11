@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { TurnEvent } from "./turn-events.ts";
+import type { InTurnEvent, TurnEvent } from "./turn-events.ts";
 import type { TurnLedger } from "./resume.ts";
 import type { TaskBinding } from "./execution-binding.ts";
 import { dispatchTool, type ToolContext, type ToolOutcome } from "./tools.ts";
@@ -11,9 +11,9 @@ export interface ExecutionContext {
 }
 
 /** One write boundary for text-free call metadata; the transcript remains the result source. */
-export function observeExecution(event: TurnEvent, context: ExecutionContext, ledger?: TurnLedger): TurnEvent {
+export function observeExecution(event: TurnEvent, context: ExecutionContext, ledger?: TurnLedger): InTurnEvent {
   const taskBinding = "taskBinding" in event ? event.taskBinding : context.taskBinding;
-  const stamped: TurnEvent = { ...event, turnId: context.turnId, executionId: context.executionId,
+  const stamped: InTurnEvent = { ...event, turnId: context.turnId, executionId: context.executionId,
     turnAttempt: context.attempt, workId: context.workId, conversation: context.conversation,
     ...(taskBinding ? { taskId: taskBinding.taskId, taskBinding } : {}) };
   if ((event.type === "tool_start" || event.type === "tool_end") && event.toolUseId) {

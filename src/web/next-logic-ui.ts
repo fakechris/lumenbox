@@ -7,14 +7,15 @@
  * functions shipped to the page as their own source, so the test and the page run the same code.
  */
 import { owedWork } from "./decisions.ts";
+import type { WorkReadingForPage } from "./page-protocol.ts";
 
 /** The word a row carries, and the colour family it belongs to. */
-function goalPauseOf(row: { reading?: { phase: string; pausedReason?: string } }): string | undefined {
+function goalPauseOf(row: { reading?: Pick<WorkReadingForPage, "phase" | "pausedReason"> }): string | undefined {
   const reason = row.reading?.pausedReason;
   return row.reading?.phase !== "dropped" && row.reading?.phase !== "ended" && reason !== "needs_person" ? reason : undefined;
 }
 
-function nextStateOf(row: { status: string; receipt?: unknown; reading?: { phase: string; blocker?: { kind: string }; pausedReason?: string } }): { key: string; tone: string } {
+function nextStateOf(row: { status: string; receipt?: unknown; reading?: { phase: string; blocker?: { kind: string }; pausedReason?: WorkReadingForPage["pausedReason"] } }): { key: string; tone: string } {
   const phase = row.reading?.phase ?? "";
   const blocker = row.reading?.blocker?.kind ?? "";
   if (phase === "proposal") return { key: "proposal", tone: "idle" };
@@ -86,7 +87,7 @@ function nextAgo(iso: string | undefined, now: number): { key: string; n: number
  * a result to look at, a go-ahead, words only they can give, something only they can do elsewhere, or a question with answers to choose from.
  * Undefined where there is nothing for them to press: work parked by a failure is not a request.
  */
-function nextNeedOf(row: { status: string; reading?: { phase: string; pausedReason?: string }; ask?: { kind: string }; history?: { options?: string[] }[] }): string | undefined {
+function nextNeedOf(row: { status: string; reading?: { phase: string; pausedReason?: WorkReadingForPage["pausedReason"] }; ask?: { kind: string }; history?: { options?: string[] }[] }): string | undefined {
   if (goalPauseOf(row)) return undefined;
   if ((row.reading?.phase ?? "") === "review") return "delivery";
   if (row.status !== "blocked") return undefined;
