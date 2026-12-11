@@ -6,6 +6,7 @@ timezone: {timezone}
 deliver: {chat}
 connectors: mcp:crm
 paused: true
+allowed-tools: read_file, write_file, edit_file, list_dir, SendToAgent, FindMcpTool, UseMcpTool
 ---
 
 Write this morning's sales brief from the CRM.

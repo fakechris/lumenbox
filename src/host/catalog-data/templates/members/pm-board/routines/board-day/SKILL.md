@@ -5,6 +5,7 @@ schedule: "30 16 * * 1-5"
 timezone: {timezone}
 connectors: mcp:task-board
 paused: true
+allowed-tools: read_file, write_file, edit_file, list_dir, NothingToSay, SendToAgent, FindMcpTool, UseMcpTool
 ---
 
 Read the task board and record today's changes. Follow the skill "Board reading":

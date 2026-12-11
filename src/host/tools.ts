@@ -482,6 +482,26 @@ export { DESKTOP_TOOLS } from "./desktop-tools.ts";
 export const HOST_EXECUTION_UNAVAILABLE = "Host execution is not available on this box.";
 export const PERSON_FACING_TOOLS: ReadonlySet<string> = new Set(["AskUser", "AskSecret", "HandOverDesktop", "ShowUI", "Tell"]);
 export const PERSON_RESPONSE_TOOLS: ReadonlySet<string> = new Set(["AskUser", "HandOverDesktop"]);
+/** Orchestration fan-out tools withheld from unattended routine turns unless declared in `allowed-tools:` (INV-2957). */
+export const ROUTINE_DEFAULT_WITHHELD_TOOLS: ReadonlySet<string> = new Set(["Fork", "Orchestrate", "Delegate", "SendToAgent"]);
+const ROUTINE_GATEWAY_TOOLS: ReadonlySet<string> = new Set(["FindMcpTool", "UseMcpTool"]);
+
+/** Whether a tool is offered to a turn given an optional explicit routine `allowed-tools` scope and unattended flag. */
+export function routineAllowsTool(name: string, scope: ReadonlySet<string> | undefined, unattended: boolean): boolean {
+  if (scope !== undefined) return scope.has(name);
+  return !unattended || !ROUTINE_DEFAULT_WITHHELD_TOOLS.has(name);
+}
+
+/** Whether an MCP/deferred gateway tool stays offered when a routine declares `allowed-tools`. */
+export function routineAllowsGatewayTool(
+  name: string,
+  scope: ReadonlySet<string> | undefined,
+  deferred: readonly { name: string }[]
+): boolean {
+  if (scope === undefined || !ROUTINE_GATEWAY_TOOLS.has(name)) return true;
+  if (scope.has(name)) return true;
+  return [...scope].some(allowed => allowed.includes("__") || deferred.some(item => item.name === allowed));
+}
 
 function createsPersonResponse(name: string, input: Record<string, unknown>): boolean {
   return PERSON_RESPONSE_TOOLS.has(name) ||

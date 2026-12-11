@@ -6,6 +6,7 @@ timezone: {timezone}
 deliver: {chat}
 deliver_when: always
 paused: true
+allowed-tools: read_file, write_file, edit_file, FindMcpTool, UseMcpTool
 connectors: mcp:mail, mcp:calendar
 ---
 
