@@ -193,3 +193,14 @@ test("Stop stays pressed through a read of the thread, even before any step name
   p.posts[1]!.reject(new Error("too late")); await tick();
   assert.equal(p.run("chatStopping()"), false, "a late refusal of the old press touches nothing of the new turn");
 });
+
+test("a question that lapsed is remembered by its id, for whichever conversation it was asked in and whatever view was shown; the same words elsewhere are not it (04-F15, 03-F12)", () => {
+  const p = page("work"); // the person is on another view when it lapses
+  const lapsed = (conversation: string, asked: object, agentId = "ada") => p.run(`storeExpired(store, ${JSON.stringify(agentId)}, ${JSON.stringify(conversation)}, ${JSON.stringify(asked)})`);
+  p.event({ type: "question_expired", agentId: "ada", agentName: "Ada", conversation: "feishu-oc_room", questionId: "q7", question: "Use the staging key?", verdict: "skipped" });
+  assert.equal(lapsed("feishu-oc_room", { questionId: "q7", question: "Use the staging key?" }), true, "in a topic, with Work on screen: it used to be dropped on both counts");
+  assert.equal(lapsed("feishu-oc_room", { questionId: "q9", question: "Use the staging key?" }), false, "the same words asked again are a new question");
+  assert.equal(lapsed("main", { question: "Use the staging key?" }), false, "and the same words in another conversation are another question");
+  assert.equal(lapsed("feishu-oc_room", { question: "Use the staging key?" }, "bob"), false, "or to another agent");
+  assert.equal(lapsed("feishu-oc_room", { question: "Use the staging key?" }), true, "a record that cannot name it finds it by its words, there");
+});

@@ -14,7 +14,7 @@ ${NEXT_STORE_JS}
 ${CHAT_SYNC_JS}
 ${NEXT_CHAT_LIVE_JS}
 var chat = { sent: [], agentId: "", conversation: "main", conversations: [], forks: [], plan: null, box: "", entries: [], live: null,
-  loading: "", loadedFor: "", request: 0, jump: false, liveSurfaces: {}, expired: {}, find: "", changing: "", tail: 0,
+  loading: "", loadedFor: "", request: 0, jump: false, liveSurfaces: {}, find: "", changing: "", tail: 0,
   pendingSendNow: new Map(),
   topicsFor: "", topics: {}, topicSeen: {}, topicExtra: [], topicAsked: 0, olderPending: false, focus: "", focusAsked: "",
   unread: [], expandedMsgs: {}, anchor: null, landed: "", markQuestion: "" }; // what the server's queue says the agent has not read yet (INV-2386), and unfolded long user messages (INV-2545)
@@ -591,7 +591,7 @@ function renderThread(view) {
   var lastAsk = drew.lastAsk;
   // A card drawn in the turn still running is not in the record yet: it is kept from the live event.
   Object.keys(chat.liveSurfaces).forEach(function (id) { if (!drew.drawn[id]) thread.appendChild(feedSurface(id, "", [], false)); });
-  if (lastAsk && chat.expired[expiredKey(lastAsk.question)]) {
+  if (lastAsk && storeExpired(store, chat.agentId, chat.conversation, lastAsk.question)) {
     thread.appendChild(typeof expiredAskCard === "function" ? expiredAskCard(lastAsk, agent) : el("div", "aside", t("ui.next.chat.expired", { name: agent ? agent.name : "" })));
   }
   if (chat.live) {
@@ -864,12 +864,6 @@ async function sendMessage(now) {
   }
 }
 
-/**
- * What an expired question is remembered under: its id, so the same words asked again are not drawn as expired (INV-2849).
- * Its words only when nothing names it — a question from before the event carried one.
- */
-function expiredKey(asked) { return asked.questionId ? "id:" + asked.questionId : "words:" + asked.question; }
-
 /** Live events for the open conversation: words as they come, what it is doing, and a re-read when the turn ends. */
 function applyChatEvent(event) {
   if (!event || event.agentId !== chat.agentId) return;
@@ -925,7 +919,8 @@ function applyChatEvent(event) {
     if (chat.live && chat.live.text.trim() && ownTurn()) chat.entries = chat.entries.concat([{ kind: "text", role: "assistant", text: chat.live.text, messageAt: chat.live.at }]);
     storeStopOver(store, chat.agentId, chat.conversation); chat.live = null; chat.liveSurfaces = {}; render(); loadThread();
   }
-  else if (event.type === "question_expired") { chat.expired[expiredKey(event)] = true; render(); }
+  // Kept by the store, by the question's id (page-store.ts): said here too, for whoever tells this function directly.
+  else if (event.type === "question_expired") { storeApply(store, event); render(); }
   // What a reply's bubble says changed — it did not reach its chat, or was sent again or given up (INV-2849): the thread is read again,
   // through the same sync as every other read, so the mark comes with the entry it is on and cannot run ahead of a snapshot.
   else if (event.type === "prompt" || event.type === "reset" || event.type === "reply_mark") loadThread();

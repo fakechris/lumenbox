@@ -734,6 +734,7 @@ function pageEvent(event, id) {
     // Under a topic of the agent on screen, the line that it is being answered; on a message, that no turn could be started on it.
     if (next.view === "chat" && event.agentId === chat.agentId && (kind === "turn_failed" || (event.conversation || "main") !== chat.conversation)) render();
   }
+  if (held.expired && next.view === "chat" && event.agentId === chat.agentId) render(); // a question lapsed, in whichever of its conversations
   if (held.reset && kind !== "reset") refreshSoon(); // the stream is another's (the host restarted) and said so only by its ids
   if (kind === "template_staged") invalidateAgentTemplate(event.agentId);
   // prompt: a reply may answer what waited (INV-2398); wait_settled: a secret request, a handover or a question ended (INV-2849).

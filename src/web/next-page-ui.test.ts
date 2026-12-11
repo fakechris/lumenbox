@@ -1080,7 +1080,7 @@ test("the panel offers to pick a paused goal up when the server says this person
 function storeFunctions(world: Record<string, unknown> = {}): Record<string, any> {
   const context = vm.createContext({ el: fakeEl, t: (key: string) => key, chat: {}, ...world });
   vm.runInContext(NEXT_STORE_JS, context);
-  const names = ["store", "storeApply", "storeInstallFlight", "storeAgentRunning", "storeRunningIn", "storeStalled", "storeRecordEvent", "agentRunning", "setChatTarget", "stallLine"];
+  const names = ["store", "storeApply", "storeInstallFlight", "storeAgentRunning", "storeRunningIn", "storeStalled", "storeRecordEvent", "storeExpiredKeys", "storeExpired", "storeExpiredOver", "agentRunning", "setChatTarget"];
   return Object.fromEntries(names.map(name => [name, context[name]]));
 }
 
@@ -3910,18 +3910,21 @@ test("top floating pill opens centered focus decision popover, inline checkpoint
   // 4. Expired ask card offers one-click Retry.
   const retried: unknown[] = [];
   // "Expired" is remembered by the question's id (INV-2849); by its words only when nothing names it.
-  const expiredKey = pageFunction("expiredKey", {}) as (asked: { questionId?: string; question: string }) => string;
-  assert.deepEqual([expiredKey({ questionId: "q7", question: "Connect your Mac?" }), expiredKey({ question: "Connect your Mac?" })], ["id:q7", "words:Connect your Mac?"]);
-  const expiredMap: Record<string, boolean> = { "words:Connect your Mac?": true, "id:q7": true };
+  // It is the store's to remember now (page-store.ts, INV-2853), and the words are kept within their own agent and conversation.
+  const held = storeFunctions();
+  const expiredKeys = held.storeExpiredKeys as (agentId: string, conversation: string, asked: { questionId?: string; question: string }) => string[];
+  assert.deepEqual([expiredKeys("ada", "main", { questionId: "q7", question: "Connect your Mac?" })[0], expiredKeys("ada", "main", { question: "Connect your Mac?" })[0]], ["id:q7", "words:ada\nmain\nConnect your Mac?"]);
+  const expiredMap = held.store.expired as Record<string, boolean>;
+  Object.assign(expiredMap, { "words:ada\nmain\nConnect your Mac?": true, "id:q7": true });
   const expiredAskCard = pageFunction("expiredAskCard", {
-    el: fakeEl, t, clip: (s: string) => s, chat: { agentId: "ada", conversation: "main", expired: expiredMap }, expiredKey,
+    el: fakeEl, t, clip: (s: string) => s, chat: { agentId: "ada", conversation: "main" }, store: held.store, storeExpiredOver: held.storeExpiredOver,
     postJson: (p: string, b: unknown) => { retried.push([p, b]); return Promise.resolve({}); }, loadThread: () => {}, failed: () => {},
   }) as (tool: unknown, agent: unknown) => Fake;
   const expCard = expiredAskCard({ question: { question: "Connect your Mac?" } }, { id: "ada", name: "Ada" });
   const retryBtn = expCard.kids[2]!.kids[0]!;
   assert.equal(retryBtn.text, "ui.next.act.retry");
   retryBtn.press!();
-  assert.deepEqual(expiredMap, { "id:q7": true }, "the retry clears that question, and not another asked in the same words");
+  assert.deepEqual(JSON.parse(JSON.stringify(expiredMap)), { "id:q7": true }, "the retry clears that question, and not another asked in the same words");
   assert.equal(JSON.stringify(retried), JSON.stringify([["/api/prompt", { agent: "ada", conversation: "main", text: "ui.next.need.retryPrompt(Connect your Mac?)" }]]));
 
   // 5. Sidebar inline pending drawer + Snoozed / Resolved today counts.
