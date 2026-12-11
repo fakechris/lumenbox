@@ -246,7 +246,7 @@ function resultActs(box, row, card) {
   if (chat.changing === row.id) {
     // Said here, beside what it is about; the page's own redraw keeps what is being typed.
     var input = el("textarea"), send = el("button", "act-primary", t("ui.next.act.send")), back = el("button", "act", t("ui.next.act.cancel"));
-    input.placeholder = t("ui.next.panel.changesPlaceholder");
+    input.placeholder = t("ui.next.panel.changesPlaceholder"); input.dataset.editKey = "result:" + row.id + ":changes";
     send.addEventListener("click", function () {
       if (!input.value.trim()) return;
       postJson("/api/tasks/update", { id: row.id, status: "doing", note: input.value.trim() }).then(function () { chat.changing = ""; toast(t("ui.next.done.sent", { name: maker })); readAgain(["attention", "state"], row.id); }, failed);

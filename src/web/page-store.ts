@@ -140,7 +140,15 @@ export interface PageStore {
    * the number of the newest read asked and of the one that is held. An answer older than what is held is dropped.
    */
   reads: Record<string, { asked: number; held: number; timer?: unknown; loading?: boolean; again?: boolean }>;
-  ui: { conversationAsked: number; deliveredPreviews: { panel: Record<string, unknown>; review: Record<string, unknown> }; skillLoad: { agent: string; skills: unknown[] } | null };
+  ui: {
+    conversationAsked: number; deliveredPreviews: { panel: Record<string, unknown>; review: Record<string, unknown> }; skillLoad: { agent: string; skills: unknown[] } | null;
+    /**
+     * The small forms a person opened inside a row or a panel, by what they are about (`outbox:<id>`, `stopWork:<taskId>`, …), with
+     * what they need to be drawn again: a redraw rebuilds them open instead of closing them (04-F5). What was typed in them is kept
+     * by the field's own key (`data-edit-key`, next-views-ui.ts).
+     */
+    forms: Record<string, unknown>;
+  };
 }
 export interface StoreChange {
   duplicate: boolean; reset: boolean; flight: boolean; expired: boolean;
@@ -155,7 +163,7 @@ export interface StoreChange {
 function storeNew(): PageStore {
   return {
     epoch: "", seq: 0, past: {}, stops: {}, presses: 0, expired: {}, reads: {},
-    ui: { conversationAsked: 0, deliveredPreviews: { panel: {}, review: {} }, skillLoad: null },
+    ui: { conversationAsked: 0, deliveredPreviews: { panel: {}, review: {} }, skillLoad: null, forms: {} },
     flight: { rev: 0, cursor: null, turns: {}, ended: {}, stalled: {}, started: {}, log: [], lost: -1 },
     tasks: { rev: 0, cursor: null, rows: {}, at: {}, order: [], dirty: {}, lost: -1, list: null },
     lists: { attention: storeListNew(), state: storeListNew(), cards: storeListNew() },

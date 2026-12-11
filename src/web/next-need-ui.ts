@@ -148,7 +148,7 @@ function needActs(box, row, reply) {
   if (need.refusing === row.id) {
     // Refusing may carry a sentence of why, which the agent reads with the refusal; it is not required.
     var why = el("input"), no = el("button", "act-danger", options[1] || t("ui.next.act.deny")), back = el("button", "act", t("ui.next.act.cancel"));
-    why.placeholder = t("ui.next.need.whyNot");
+    why.placeholder = t("ui.next.need.whyNot"); why.dataset.editKey = "need:" + row.id + ":why";
     no.addEventListener("click", function () {
       var reason = why.value.trim();
       sayNeed(row, (options[1] || t("ui.next.act.deny")) + (reason ? t("ui.next.need.say.reason", { reason: reason }) : "")).catch(failed);
