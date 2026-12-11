@@ -134,13 +134,16 @@ function focusAnchor(view) {
 }
 
 /**
- * What a message of the thread is known by on the page (04-F7): the person's message by its id; the agent's by its turn
- * and the time it was written. Never its place in the list read: a read that reaches further back puts every message at
+ * What a message of the thread is known by on the page (04-F7): the person's message by its id; the agent's by its turn,
+ * the time it was written and its words. Never its place in the list read: a read that reaches further back puts every message at
  * another place, and the reading position, the jump back and "your requests" landed on another message.
  */
 function entryKey(entry) {
   if (entry.messageId) return "m:" + entry.messageId;
-  return (entry.turnId ? "t:" + entry.turnId : "r:" + (entry.role || "")) + ":" + (entry.at || "");
+  // The agent's words are final in the record: what they say tells two of one turn, or of one moment, apart.
+  var text = String(entry.text || ""), sum = 0;
+  for (var i = 0; i < text.length; i++) sum = (sum * 31 + text.charCodeAt(i)) % 2147483647;
+  return (entry.turnId ? "t:" + entry.turnId : "r:" + (entry.role || "")) + ":" + (entry.at || "") + ":" + sum.toString(36);
 }
 /** A message as drawn in the thread: what it is known by, its turn, and — the one a press landed on — marked, with the way to its card. */
 function drawnSaid(entry) {
