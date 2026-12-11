@@ -3,6 +3,12 @@
  * used, "not now", and the Secrets list's scope and last use in Settings → Team.
  */
 export const UI_NEXT_ASK: Record<string, readonly [string, string]> = {
+  "ui.next.waits.operational": ["成员待办状态", "Member waits"],
+  "ui.next.waits.operationalNote": ["仅显示智能体、事项类型和时间。内容与处理操作只对成员本人开放。", "Only the agent, type and time are shown. Only the member can read or answer the request."],
+  "ui.next.waits.approval": ["待审批", "Approval pending"],
+  "ui.next.waits.draft": ["草稿待处理", "Draft pending"],
+  "ui.next.waits.secret": ["待提供凭据或设置", "Credential or setting needed"],
+  "ui.next.waits.handover": ["桌面待归还", "Desktop hand-back pending"],
   "ui.next.ask.head": ["{name}需要你提供这些才能继续", "{name} needs these from you to go on"],
   "ui.next.ask.secret": ["密钥", "secret"],
   "ui.next.ask.value": ["设置", "setting"],

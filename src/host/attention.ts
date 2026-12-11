@@ -316,7 +316,7 @@ export function urgencyOf(kind: AttentionItem["kind"]): number {
  * asked — the secret's name, as a client has always known it, unless another agent's request for that name was already
  * waiting, and then the request's own id: two requests are two items, and neither answers for the other (INV-2849).
  */
-export interface SecretAsked { id: string; listedAs?: string; agentId: string; agentName: string; description: string; kind?: "secret" | "value"; conversation?: string }
+export interface SecretAsked { id: string; listedAs?: string; agentId: string; agentName: string; description: string; kind?: "secret" | "value"; conversation?: string; principalId?: string; work?: import("../agents/work-attention.ts").WorkStamp }
 export const secretRefOf = (request: SecretAsked): string => request.listedAs ?? request.id;
 
 /** Where the viewer stands on a reply that did not go out (web/reply-owner.ts `ReplyStanding`, without "none": such a viewer is not shown it). */
@@ -486,7 +486,7 @@ export function attentionFor(input: AttentionInput): Attention {
       detail: `${fate} (${describeAge(reply.at, now)}). ${reply.reason}${standing === "unowned" ? " It answers nobody the roster can name, so it is an Admin's to settle." : ""}`,
       with: who, agentId: reply.agentId, ...(standing === "owner" && reply.ownerId !== undefined ? { for: reply.ownerId } : {}),
       // A press lands on the message it answers, with the reply and its mark under it (INV-2739).
-      at: { agentId: reply.agentId, conversation: reply.conversation, ...(reply.messageId !== undefined ? { message: reply.messageId } : {}) },
+      ...(standing === "operational" ? {} : { at: { agentId: reply.agentId, conversation: reply.conversation, ...(reply.messageId !== undefined ? { message: reply.messageId } : {}) } }),
       reply: { id: reply.id, at: reply.at, fate: reply.fateKnown ? "not-sent" : "unknown", where: reply.chatKey, error: reply.reason, standing },
     });
   }

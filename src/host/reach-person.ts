@@ -69,7 +69,11 @@ export class PersonReach {
   }
 
   /** Where this person is reached: the identity it goes through and the chat's key. Undefined when no door of theirs can write to them. */
-  addressOf(principalId: string): { adapterName: string; identity: string; chatKey: string } | undefined {
+  addressOf(principalId: string, allowKnownChat = false): { adapterName: string; identity: string; chatKey: string; known?: true } | undefined {
+    if (allowKnownChat) for (const identity of this.deps.principals.byId(principalId)?.identities ?? []) {
+      const chatKey = this.directChats.get(identity);
+      if (chatKey && this.deps.principals.hasCurrentIdentity(principalId, identity)) return { adapterName: identity.split(":")[0]!, identity, chatKey, known: true };
+    }
     for (const identity of this.deps.principals.byId(principalId)?.identities ?? []) {
       if (!this.deps.principals.hasCurrentIdentity(principalId, identity)) continue; // a link from a replaced door is nobody's now
       const adapterName = identity.split(":")[0] ?? "", chatKey = this.directChats.get(identity) ?? personChatKey(identity);

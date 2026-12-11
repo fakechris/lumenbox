@@ -73,8 +73,10 @@ export function answerFolderRequest(deps: ApprovalAnswerDeps, input: { id: strin
 export interface ChatAnswerDeps extends ApprovalAnswerDeps {
   /** The roster person a chat identity belongs to; undefined for an identity nobody on the roster holds. */
   personOf(identity: string): { id: string } | undefined;
-  /** Whether that person may answer this agent's approvals: the page's rule (a driver who may see the agent, INV-2083). */
-  mayAnswer(agentId: string, personId: string): boolean;
+  /** Whether that roster person may answer this specific wait. */
+  mayAnswer(approval: PendingApproval, personId: string): boolean;
+  /** Organisation approvals must be answered by somebody on the roster. */
+  rosterRequired?(): boolean;
   /** Whether a chat identity may drive at all: the door's own check (the channel manager's `mayDrive`). */
   mayDrive(identity: string): boolean;
 }
@@ -92,9 +94,9 @@ export function answerFromChat(deps: ChatAnswerDeps, input: { approvalId: string
   const waiting = deps.policy.pending().find(item => item.id === input.approvalId);
   if (waiting === undefined) return undefined;
   const person = deps.personOf(input.identity);
-  if (person === undefined && !deps.mayDrive(input.identity)) return consentRefusedTo("unlinked", waiting.agentName);
+  if (person === undefined && (deps.rosterRequired?.() || !deps.mayDrive(input.identity))) return consentRefusedTo("unlinked", waiting.agentName);
   if (person === undefined && input.reply === "always") return consentRefusedTo("always-needs-member", waiting.agentName);
-  if (person !== undefined && !deps.mayAnswer(waiting.agentId, person.id)) return consentRefusedTo("not-yours", waiting.agentName);
+  if (person !== undefined && !deps.mayAnswer(waiting, person.id)) return consentRefusedTo("not-yours", waiting.agentName);
   const allow = input.reply !== "deny";
   const decider = person === undefined ? `channel:${input.identity}` : `user:${person.id} channel:${input.identity.split(":")[0] ?? "chat"}`;
   if (!answerApproval(deps, { id: input.approvalId, allow, scope: input.reply === "deny" ? "once" : input.reply, decider })) return undefined;

@@ -34,6 +34,7 @@ export interface PersonWait {
   /** Made for this wait when it was asked; what every table, event and answer names. */
   waitId: string;
   agentId: string;
+  principalId?: string;
   at: string;
   work?: WorkStamp;
   conversation?: string;

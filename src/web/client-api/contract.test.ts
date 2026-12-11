@@ -16,6 +16,9 @@ import assert from "node:assert/strict";
 import { createHash, createHmac, randomBytes } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { PersonWaits } from "../../host/person-waits.ts";
+import type { SecretRequest } from "../secret-requests.ts";
+import { ChangeLedger } from "./change-ledger.ts";
 import { openApiDocument } from "./openapi.ts";
 import { problemsOf } from "./routes.ts";
 import { OPERATIONS, SCHEMAS, SCOPE_NAMES, type Operation, type Schema } from "./schema.ts";
@@ -289,6 +292,63 @@ async function eventsUntilReady(answer: Response): Promise<{ event: string; id?:
     return { event: field("event") ?? "message", ...(field("id") !== undefined ? { id: field("id")! } : {}), data: JSON.parse(field("data") ?? "{}") as Record<string, unknown> };
   });
 }
+
+test("credential sync keeps names with the request owner in a shared box, including replay of the old ledger", async t => {
+  const box = await server(t);
+  const tokenFor = async (principalId: string) => (await box.mint({ principalId, label: "fixture", scopes: ["work:decide"] })).token;
+  const dee = await tokenFor("dee"), ivy = await tokenFor("ivy"), ann = await tokenFor("ann");
+  const personal = "secret:FIXTURE_PRIVATE", unowned = "secret:FIXTURE_UNCLAIMED", retired = "secret:FIXTURE_RETIRED";
+  type SyncItem = { id: string; seq: number; op: string };
+  const secretItems = (items: SyncItem[]) => items.filter(item => item.id.startsWith("secret:"));
+  const changes = async (token: string, since = 0) => {
+    const response = await box.call(box.op("getChanges"), { token, query: `?since=${since}` });
+    assert.equal(response.status, 200);
+    const body = await response.json() as { items: SyncItem[]; reset: boolean };
+    assert.equal(body.reset, false);
+    return secretItems(body.items);
+  };
+  await changes(dee);
+  const ledger = new ChangeLedger(join(box.home, "changes.jsonl"));
+  const old = ledger.append({ type: "inbox", op: "upsert", id: personal, assigneeId: box.ids.writer });
+  ledger.append({ type: "inbox", op: "delete", id: retired, assigneeId: box.ids.writer });
+  const pending = new PersonWaits<SecretRequest>(join(box.home, "secret-requests.jsonl"));
+  const request = { agentId: box.ids.writer, agentName: "Writer", description: "synthetic request", at: new Date().toISOString(), group: "fixture" };
+  pending.ask({ ...request, waitId: "sr-private", id: "FIXTURE_PRIVATE", principalId: "ding:dee-staff" });
+  pending.ask({ ...request, waitId: "sr-unclaimed", id: "FIXTURE_UNCLAIMED" });
+  await box.restart();
+
+  for (const [token, expected] of [[dee, [personal]], [ivy, []], [ann, [unowned]]] as const) {
+    const listed = await changes(token);
+    assert.deepEqual(listed.map(item => item.id), expected);
+    assert.ok(listed.every(item => item.seq > old.seq), "an old record with no ownership proof is never shown");
+    const replay = await eventsUntilReady(await box.call(box.op("streamEvents"), { token, headers: { "last-event-id": "0" } }));
+    assert.deepEqual(replay.filter(item => item.event === "change" && String(item.data.id).startsWith("secret:")).map(item => item.data.id), expected);
+  }
+  const [current] = await changes(dee);
+  const notification = (token: string, seq: number) => box.call(box.op("getNotification"), { token, id: String(seq) });
+  assert.equal((await notification(dee, current!.seq)).status, 200);
+  assert.equal((await notification(dee, old.seq)).status, 404, "an old sequence cannot resolve to the new request with the same name");
+  for (const token of [ivy, ann]) assert.equal((await notification(token, current!.seq)).status, 404);
+
+  const stream = await fetch(`${box.url()}/api/v1/events`, {
+    headers: { authorization: `Bearer ${ann}` }, signal: AbortSignal.timeout(10_000),
+  });
+  const reader = stream.body!.getReader();
+  let opening = "";
+  while (!opening.includes("event: ready")) {
+    const chunk = await reader.read();
+    assert.equal(chunk.done, false, "the Admin's stream opens");
+    opening += new TextDecoder().decode(chunk.value);
+  }
+  new box.Principals().save(box.roster.map(person => person.id === "ann" ? { ...person, role: "driver" } : person));
+
+  const dismissed = await box.call(box.op("answerInboxItem"), { token: dee, id: personal, body: { action: "dismiss" } });
+  assert.equal(dismissed.status, 200, await dismissed.text());
+  assert.deepEqual((await changes(dee, current!.seq)).map(item => [item.id, item.op]), [[personal, "delete"]]);
+  assert.deepEqual(await changes(ivy, current!.seq), []);
+  assert.ok((await reader.read()).done, "demotion closes the open stream before the next event");
+  assert.deepEqual(await changes(ann), [], "the former Admin no longer sees unclaimed requests");
+});
 
 test("a phone away for more than the page's 512 live events, and across a restart, catches up exactly: what changed, once each, only what it may read, and no reset", async t => {
   const box = await server(t);
