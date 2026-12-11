@@ -116,8 +116,8 @@ function chatEvent(event, cursor) {
     return;
   }
   chatSendNowEvent(event);
-  // Agent-wide failure/interruption notices have no conversation; the bus always follows with scoped turn_finished.
-  if ((event.type === "turn_failed" || event.type === "turn_interrupted") && event.conversation === undefined) return;
+  // A failure that says it is of no turn (scope, INV-2853) ended nothing that was running here; nor did an ending that names no conversation.
+  if ((event.type === "turn_failed" || event.type === "turn_interrupted") && (event.scope || event.conversation === undefined)) return;
   if (event.agentId !== chat.agentId) return;
   if (next.view === "chat" && typeof handleForkEvent === "function" && handleForkEvent(event)) return;
   if ((event.conversation || "main") !== chat.conversation) { topicEvent(event); return; }

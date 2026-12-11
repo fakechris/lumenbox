@@ -75,3 +75,15 @@ test("check results retain their original reviewer threshold when future authori
   assert.equal(workReading(task, { checks, stage, verdicts }).checks.result, "incomplete");
   assert.equal(workReading(task, { checks, stage, verdicts: [...verdicts, { ...verdicts[0]!, reviewerId: "unassigned" }] }).checks.result, "incomplete");
 });
+
+test("a reading says a paused goal can be picked up only when its reader may, and never for work that has ended (INV-2853)", () => {
+  const store = new TaskStore(null), checks = new ResultChecks();
+  const pursuit = { status: "paused", pausedReason: "error", completion: "answer" } as never;
+  const task = { ...store.create({ title: "Saved work", requester: "person", assigneeId: "worker", conversation: "main" })!, status: "doing" as const, pursuit };
+  const read = (row: typeof task, resumable?: boolean) => workReading(row, { checks: checks.snapshot(row), stage: { active: false, questionPending: false, undelivered: false }, ...(resumable === undefined ? {} : { resumable }) });
+  assert.deepEqual([read(task, true).pausedReason, read(task, true).resumable], ["error", true]);
+  assert.equal("resumable" in read(task, false), false, "a reader who may not is told nothing");
+  assert.equal("resumable" in read(task), false, "and so is a reader nobody asked about");
+  assert.equal("resumable" in read({ ...task, status: "dropped" as never }, true), false, "work that was stopped has nothing to pick up");
+  assert.equal("resumable" in read({ ...task, pursuit: { ...(pursuit as object), status: "active" } as never }, true), false, "nor has a goal that is not paused");
+});

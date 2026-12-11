@@ -13,6 +13,7 @@ import type { PersonWait, PersonWaits } from "../host/person-waits.ts";
 import { holdsConversation } from "../host/task-attention.ts";
 import { routineConversation } from "../host/routine-session.ts";
 import { apiError } from "./api-error.ts";
+import { resumeRequester } from "./goal-resume.ts";
 
 /** The waits a cancelled work takes with it (host/person-waits.ts): each is withdrawn through its one exit, so whatever shows it is told (INV-2849). */
 type NativeWaits = Pick<PersonWaits<PersonWait>, "list" | "withdraw">;
@@ -56,7 +57,7 @@ export async function workControlRoute(route: string, url: URL, control: WorkCon
     if (route === "POST /api/tasks/resume-answer") {
       if (!task?.assigneeId || !deps.mayReadTask(task.id) || !deps.host.goalLoop) return { status: 404, body: apiError("task-unknown", { task: taskId ?? "" }) };
       if (deps.refused(task.assigneeId)) return { status: 0, body: null };
-      const by = deps.by(), requester = by !== "the operator" && task.requester === by ? by : deps.personOf?.() ?? "web";
+      const by = deps.by(), requester = resumeRequester(task, by === "the operator" ? undefined : by, deps.personOf?.());
       const problem = deps.host.goalLoop.resumeAnswerGoal(task.id, requester);
       return problem
         ? { status: problem === "not-for-you" || problem === "not-authorized" ? 403 : 409, body: apiError(`goal-resume-${problem}`) }

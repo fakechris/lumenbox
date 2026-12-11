@@ -777,7 +777,7 @@ export class AgentBus {
       const steer = running.userDriven && messages.filter(eligible).every(row => isSteering(row) && row.principalId === running.principalId &&
         (!this.userWork || row.work?.id === running.workId));
       running.controller.abort(steer ? "steer" : "yield");
-      this.onEvent({ type: "step_interrupted", agentId, conversation, reason: SEND_NOW });
+      this.onEvent({ type: "step_interrupted", agentId, conversation, turnId: running.turnId, reason: SEND_NOW });
     }
     return true;
   }
@@ -948,10 +948,8 @@ export class AgentBus {
                 // "Sent". The loop stops because a turn that fails without consuming anything would
                 // otherwise retry forever; stopping and forgetting are not the same thing. A started turn's failure
                 // was told with its end (turn-exit.ts); only a failure to start any turn is told from here.
-                if (!unattended.told) {
-                  const said = error instanceof Error ? error.message : String(error);
-                  this.onEvent({ type: "turn_failed", agentId, conversation, scope: "conversation", error: said, waiting: this.queuedCount(agentId, conversation) });
-                }
+                const said = error instanceof Error ? error.message : String(error); // of no turn: the conversation's own failure, and it says so (INV-2853)
+                if (!unattended.told) this.onEvent({ type: "turn_failed", agentId, conversation, scope: "conversation", error: said, waiting: this.queuedCount(agentId, conversation) });
                 return;
               }
             }

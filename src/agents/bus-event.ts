@@ -55,7 +55,7 @@ export type BusEvent =
     } & FailedWhere)
   /** A turn ended because somebody asked it to: made from `turn_ended` (turn-exit.ts), told once, straight after it, with the word the interrupter gave. */
   | { type: "turn_interrupted"; agentId: string; conversation: string; turnId: string; reason: string }
-  | { type: "step_interrupted"; agentId: string; conversation: string; reason: typeof SEND_NOW }
+  | { type: "step_interrupted"; agentId: string; conversation: string; turnId: string; reason: typeof SEND_NOW }
   | { type: "boundary_probe"; agentId: string; kind: string; detail: string }
   /** The teammate chain budget stopped a send (INV-1277); the attention panel shows the pair. */
   | ({ type: "chain_paused" } & PausedChain);
