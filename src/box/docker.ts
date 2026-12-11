@@ -92,6 +92,12 @@ export interface BoxConfig {
    */
   withHost?: boolean;
   containerName: string;
+  /**
+   * Where the record of who is changing this container is kept (container-intent.ts): the installation's home, named by
+   * whoever runs a host or a command on that home and passes it in; nothing here looks the home up. Absent, no record is kept — a box whose owner serialises it
+   * another way (a personal box has its own lock), or a configuration put together by hand.
+   */
+  stateDir?: string;
   image: string;
   /** Host port for the daemon. 0 lets Docker pick an ephemeral one. */
   boxdPort: number;
@@ -672,7 +678,8 @@ export class BoxManager {
    */
   /** As the one actor on this container (container-intent.ts, INV-2852): from the image pull to the health check, nobody else starts, stops or re-creates it. */
   up(options: { recreate?: boolean; onOutput?: (line: string) => void } = {}): Promise<{ client: BoxClient; status: BoxStatus }> {
-    return withContainerIntent(this.config.containerName, options.recreate ? "re-create" : "start", { dir: agentboxHome() }, () => this.upNow(options));
+    const dir = this.config.stateDir;
+    return dir === undefined ? this.upNow(options) : withContainerIntent(this.config.containerName, options.recreate ? "re-create" : "start", { dir }, () => this.upNow(options));
   }
   private async upNow(options: { recreate?: boolean; onOutput?: (line: string) => void }): Promise<{ client: BoxClient; status: BoxStatus }> {
     const { onOutput } = options;
@@ -843,7 +850,10 @@ export class BoxManager {
     );
   }
 
-  down(options: { remove?: boolean } = {}): Promise<void> { return withContainerIntent(this.config.containerName, "stop", { dir: agentboxHome() }, () => this.downNow(options)); }
+  down(options: { remove?: boolean } = {}): Promise<void> {
+    const dir = this.config.stateDir;
+    return dir === undefined ? this.downNow(options) : withContainerIntent(this.config.containerName, "stop", { dir }, () => this.downNow(options));
+  }
   private async downNow(options: { remove?: boolean }): Promise<void> {
     const state = await this.state();
     if (state === "missing") return;
