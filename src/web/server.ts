@@ -100,7 +100,7 @@ import { describeProvider, providerForChoice, providerNames, resolveProvider, te
 import { modelConfigured } from "../host/model-readiness.ts";
 import { modelReady, modelReadinessRoute } from "./model-readiness.ts";
 import { modelPresets, modelSettingsEnv, modelTestError, searchSettingsEnv, userAgentSettings } from "./model-settings.ts";
-import { boxSettingsChange } from "./box-settings.ts"; import { exitOnPurpose, noteCleanExit } from "./clean-exit.ts";
+import { boxSettingsChange } from "./box-settings.ts"; import { exitOnPurpose, noteCleanExit, watchExits } from "./clean-exit.ts"; import { holdHome } from "../host/home-lock.ts";
 import { configuredProviders, SEARCH_PROVIDERS } from "../host/web.ts";
 import type { TurnEvent } from "../host/turn.ts";
 import { LOGIN_PAGE, pageChoice, localeOf, localizeScript, requestLocaleOf } from "./page-locale.ts";
@@ -479,6 +479,7 @@ type OutboundEvent =
 
 export async function startWebServer(options: WebOptions): Promise<() => void> {
   const log = options.onLog ?? (() => {});
+  const run = holdHome(agentboxHome()); // one host on a home: a second process is told who holds it and stops (INV-2852)
   try { applyPendingMerge(mergePaths(), log); } catch (error) { log(`upgrade: the confirmed merge of this installation's people did not run (${error instanceof Error ? error.message : String(error)}); it stays pending and is tried again at the next start (INV-1698)`); } // a confirmed "these are all me", before any store is opened
   const registry = new AgentRegistry();
   /**
@@ -913,7 +914,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
   // person's existing access survives the upgrade rather than being silently revoked.
   // The screens already open, asked again whenever the roster or a sign-in generation changes (INV-2071).
   // A start is `recovering` until what the last process left is dealt with: the bus runs no turn, and a door keeps what arrives, until then (start-gate.ts, INV-2852).
-  const startGate = new StartGate<Recovered>(); orchestrator.bus.holdUntil = startGate.opened;
+  const startGate = new StartGate<Recovered>(); orchestrator.bus.holdUntil = startGate.opened; run.name(orchestrator.turns?.boot);
   const inHand = inHandFor(orchestrator, () => deliveries.pending());
   const openDesktops = new OpenDesktops();
   const principals = new Principals(undefined, { incarnationOf, warn: line => log(`principals: ${line}`), changed: () => openDesktops.recheck() });
@@ -2559,7 +2560,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
   reminderTimer.unref();
   // Everything the last process left is dealt with here, in order, and only then does anything start work (start-recovery.ts, INV-2852).
   await recoverThenOpen({
-    host: orchestrator, gate: startGate, inHand, log, stoppedWork: () => workControl.recover(),
+    host: orchestrator, gate: startGate, inHand, log, lastStop: run.last, stoppedWork: () => workControl.recover(),
     afterOpen: [{ what: "personal boxes not recovered", run: () => personalBoxes.recover(line => log(line)) }], // a server's pods come back after it restarts (INV-1692)
     rescue: behind => rescueAfterRestart({
       tasks: orchestrator.tasks, behind, log,
@@ -5478,7 +5479,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
           if (refusedRole("admin")) return; // the installation's, not a driver's (INV-2083)
           log("restart requested from the UI");
           send(res, 202, { restarting: true });
-          setTimeout(() => exitOnPurpose(orchestrator, log, RESTART_EXIT_CODE), 300); // with the clean-shutdown record a Ctrl-C leaves (INV-2842)
+          setTimeout(() => exitOnPurpose(orchestrator, log, RESTART_EXIT_CODE, undefined, run), 300); // with the clean-shutdown record a Ctrl-C leaves (INV-2842)
           return;
         }
 
@@ -6671,14 +6672,8 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
 
   options.onReady?.(`http://${host}:${port}`);
 
-  // An operator's Ctrl-C or `kill` is not evidence that an open turn crashes the
-  // process, and without this marker it was billed as exactly that: two quick
-  // restarts in one minute spent a healthy turn's whole resume budget and it was
-  // given up on. Synchronous appends, so it is safe this close to exit; `once`, so
-  // an embedded second server does not stamp the same turns twice.
-  const markCleanExit = () => noteCleanExit(orchestrator, log);
-  process.once("SIGINT", markCleanExit);
-  process.once("SIGTERM", markCleanExit);
+  // Every way out: a stop signal leaves the clean-stop record, a rejection nobody awaited is logged and survived (clean-exit.ts).
+  const unwatchExits = watchExits(orchestrator, log, run);
 
   return () => {
     personalBoxesStopping = true;
@@ -6695,8 +6690,8 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
     orchestrator.scheduler.stop();
     orchestrator.mcp.stop();
     server.close();
-    process.off("SIGINT", markCleanExit);
-    process.off("SIGTERM", markCleanExit);
+    unwatchExits();
+    noteCleanExit(orchestrator, log, run, "stopped by its embedder"); // a server stopped in-process left on purpose too
   };
 }
 

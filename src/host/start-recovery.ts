@@ -23,6 +23,7 @@
  */
 import type { Orchestrator } from "./orchestrator.ts";
 import type { Stuck, WorkBehind } from "./rescue.ts";
+import type { LastStop } from "./home-lock.ts";
 import type { StartGate } from "./start-gate.ts";
 import { inHandOf, type InHand } from "./work-behind.ts";
 
@@ -34,6 +35,8 @@ export interface LeftBehind {
   replies: number;
   /** Tasks the board says somebody is working on. */
   doing: number;
+  /** How the run before this one ended, from the home's own record (home-lock.ts); absent where no home is held. */
+  stop?: LastStop;
 }
 
 /** The conclusion of a start's recovery: what was found and what became of each kind of it. */
@@ -68,6 +71,8 @@ export interface StartRecovery {
   gate: StartGate<Recovered>;
   /** The evidence every recovery reads; the reply sweep holds the same object. */
   inHand: InHand;
+  /** How the last run ended, when the host holds its home. */
+  lastStop?: LastStop;
   /** Work a person stopped before the last process ended: its resources are stopped again and confirmed. */
   stoppedWork?: () => Promise<void>;
   /** Puts back the tasks nothing will finish and tells whoever waits on them; given the evidence to ask. */
@@ -90,7 +95,9 @@ export async function recoverThenOpen(deps: StartRecovery): Promise<Recovered> {
       turns: host.turns?.left({ includeForks: true }).length ?? 0, // by the run that began them, not by when this is read
       replies: deps.inHand.behind.owed().length,
       doing: host.tasks?.list().filter(task => task.status === "doing").length ?? 0,
+      ...(deps.lastStop !== undefined ? { stop: deps.lastStop } : {}),
     };
+    if (left.stop === "died") log(`start: the last run did not stop on purpose; it left ${plural(left.turns, "turn")} open and ${plural(left.replies, "reply", "replies")} owed`);
     await deps.stoppedWork?.();
     // Forks before their admissions replay (docs/32 §1): this ends what the turn ledger would otherwise resume.
     const forksDropped = await host.sweepPendingWork();
