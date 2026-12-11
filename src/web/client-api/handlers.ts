@@ -14,6 +14,7 @@ import { downloadAttachment, getAttachment } from "./attachments.ts";
 import { authorizeDesktopClipboard, issueDesktopTicket, useDesktopClipboard } from "./desktops.ts";
 import type { Handlers } from "./frame.ts";
 import { allowInboxItems, answerInboxItem, decideApproval, decideWork, listInbox } from "./inbox.ts";
+import { authorizeInboxReply, getInboxReply, recoverInboxReply } from "./inbox-replies.ts";
 import { getInboxReceipt, listInboxReceipts } from "./receipts.ts";
 import { clearDevicePush, getNotification, getPushDiagnostics, setDevicePush, testDevicePush } from "./push.ts";
 import { cancelFork, getFork, listConversationForks, listWorkForks } from "./forks.ts";
@@ -29,6 +30,7 @@ export const HANDLERS: Handlers = {
   listAuthProviders, startOAuth, exchangeOAuthCode, pairDevice, refreshDeviceToken, signOutDevice, listDevices, deleteDevice, setDevicePush, clearDevicePush, getPushDiagnostics, testDevicePush,
   listInbox, listInboxReceipts, getInboxReceipt, decideApproval, allowInboxItems, answerInboxItem, decideWork, getNotification, listEventLedger, getLedgerEvent, listRoutineRuns,
   listConversationForks, listWorkForks, getFork, cancelFork,
+  getInboxReply, recoverInboxReply: Object.assign(recoverInboxReply, { authorize: authorizeInboxReply }),
   listConversations, listMessages, markConversationRead, sendMessage, sendNow, sendCardAction, stopTurn, streamConversation, uploadFile,
   startConversation, listTemplates, listSkills, listRoutines, updateRoutine,
   getDeliverable, downloadDeliverable, getAttachment, downloadAttachment, issueDesktopTicket, desktopClipboard: Object.assign(useDesktopClipboard, { authorize: authorizeDesktopClipboard }),

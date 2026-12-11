@@ -27,6 +27,7 @@ import { BOX_OPERATIONS, BOX_SCHEMAS } from "./schema-boxes.ts";
 import { RECEIPT_OPERATIONS, RECEIPT_SCHEMAS } from "./schema-receipts.ts";
 import { ATTACHMENT_OPERATIONS, ATTACHMENT_SCHEMAS } from "./schema-attachments.ts";
 import { START_OPERATIONS, START_SCHEMAS } from "./schema-start.ts";
+import { REPLY_OPERATIONS, REPLY_SCHEMAS } from "./schema-reply.ts";
 import { AGENT_UNREAD_FIELDS, CONVERSATION_UNREAD_FIELDS, UNREAD_OPERATIONS, UNREAD_SCHEMAS } from "./schema-unread.ts";
 import { AGENT_PAUSE_FIELDS, ALLOW_OPERATION, INBOX_FILTERS, INTERVENE_SCHEMAS, PAUSE_OPERATIONS } from "./schema-intervene.ts";
 import { TASK_STAGES } from "../../host/task-stage.ts";
@@ -37,7 +38,7 @@ export { CREDENTIAL_KINDS, DEVICE_SCOPES, SCOPES, SCOPE_NAMES, SERVICE_SCOPES } 
 export type { ClientTokenKind, CredentialKind, Param, Schema, Scope } from "./schema-types.ts";
 
 /** "1.<revision>": raised by every addition (docs/106 §4.1). The surface ratchet refuses an addition that leaves it. */
-export const API_REVISION = 28;
+export const API_REVISION = 29;
 export const API_VERSION = `1.${API_REVISION}`;
 export const API_PREFIX = "/api/v1";
 
@@ -415,6 +416,7 @@ export const SCHEMAS = {
     reason: text("For `deny`: what the agent is told.", { maxLength: 1000 }),
     stepUp: ref("StepUpProof"),
   }, ["decision"]),
+  ...REPLY_SCHEMAS,
   InboxAnswer: request([
     "An answer to a question, an Outbox draft or a secret request; nothing else is answered here. A question takes `answer` (`text`); a draft",
     "`approve`, `edit` (`body`) or `reject` (`reason`); a secret `save` (`value`) or `dismiss`. Approving signs `approve` with detail `-`; editing",
@@ -644,6 +646,8 @@ export interface Operation {
    * never from a file, which would otherwise keep a digest of the request for a day.
    */
   secret?: true;
+  /** This POST refuses to act without an Idempotency-Key. */
+  idempotencyRequired?: true;
   /** A credential is tried in the body: tries that do not work count against the sign-in limiter (docs/106 §5 R4). */
   signIn?: true;
   /** Codes this operation answers beyond those every operation of its kind may (`commonErrors`). */
@@ -850,6 +854,7 @@ export const OPERATIONS = [
       "else; saving or dismissing one takes an Admin, and saving needs `stepUp` (decision `save`, the SHA-256 of `value` as the detail).",
     ].join(" "),
   },
+  ...REPLY_OPERATIONS,
   {
     operationId: "decideWork", method: "POST", path: "/work/{id}/decisions", auth: "credential", scope: "work:decide", tier: "stable", response: "DecisionAck", requestBody: "WorkDecision",
     pathParams: [idParam("work")], errors: ["api-not-found", "api-role-needed", "decision-refused", "inbox-answer-invalid"],

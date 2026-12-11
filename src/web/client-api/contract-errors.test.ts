@@ -12,10 +12,10 @@ import { mkdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { openApiDocument } from "./openapi.ts";
 import { ERRORS, OPERATIONS, SCOPE_NAMES, type ApiErrorCode, type Operation } from "./schema.ts";
-import { PROVED_ELSEWHERE, server, REDIRECT, WELL_FORMED, PNG, assertRefusal, type Doc } from "./testing/contract-world.test.ts";
+import { PROVED_ELSEWHERE, server, REDIRECT, WELL_FORMED, PNG, REPLY_ID, UNOWNED_REPLY_ID, assertRefusal, type Doc } from "./testing/contract-world.test.ts";
 
 test("every error the document lists for an operation is provoked on it, and an operation with a scope refuses a token without it", async t => {
-  const box = await server(t, { door: true });
+  const box = await server(t, { door: true, replies: true });
   const doc = openApiDocument() as Doc;
   const gone = await box.mint({ principalId: "gus", label: "leaver", scopes: SCOPE_NAMES });
   const staying = box.roster.filter(person => person.id !== "gus");
@@ -36,7 +36,7 @@ test("every error the document lists for an operation is provoked on it, and an 
   const CONFLICT_FIELD: Record<string, string> = {
     startOAuth: "state", exchangeOAuthCode: "code", pairDevice: "code", refreshDeviceToken: "refreshToken", decideApproval: "reason", answerInboxItem: "reason", decideWork: "note",
     sendMessage: "text", sendCardAction: "action", issueDesktopTicket: "mode", desktopClipboard: "text", setDevicePush: "connId", cancelFork: "reason",
-    startConversation: "agentId", updateRoutine: "enabled", pauseAgent: "reason", allowInboxItems: "items",
+    startConversation: "agentId", updateRoutine: "enabled", pauseAgent: "reason", allowInboxItems: "items", recoverInboxReply: "recoveryToken",
   };
   const ann = (await box.mint({ principalId: "ann", label: "ann", scopes: SCOPE_NAMES })).token;
   /** The agent hidden from listings, paused by Ann: what a resume is refused on. */
@@ -52,6 +52,22 @@ test("every error the document lists for an operation is provoked on it, and an 
   const starting = (body: Record<string, unknown>) => ({ ...WELL_FORMED.startConversation, agentId: box.ids.writer, ...body });
   /** Where an operation is made to answer a code its own way: a credential in the body, not in `Authorization`. */
   const special: Record<string, Partial<Record<ApiErrorCode, () => Promise<Response>>>> = {
+    getInboxReply: { "api-role-needed": () => box.call(box.op("getInboxReply"), { token: viewer }) },
+    recoverInboxReply: {
+      "api-not-found": () => box.call(box.op("recoverInboxReply"), { token: ann, id: REPLY_ID,
+        body: WELL_FORMED.recoverInboxReply, headers: { "idempotency-key": "wrong-owner-1" } }),
+      "api-role-needed": () => box.call(box.op("recoverInboxReply"), { token: viewer,
+        body: WELL_FORMED.recoverInboxReply, headers: { "idempotency-key": "viewer-role-1" } }),
+      "api-param-invalid": () => box.call(box.op("recoverInboxReply"), { token: dee,
+        body: { action: 123 }, headers: { "idempotency-key": "bad-reply-param" } }),
+      "reply-recovery-refused": () => box.call(box.op("recoverInboxReply"), { token: dee,
+        body: WELL_FORMED.recoverInboxReply, headers: { "idempotency-key": "stale-reply-token" } }),
+      "admin-ledger-failed": async () => {
+        const { recoveryToken } = await (await box.call(box.op("getInboxReply"), { id: UNOWNED_REPLY_ID, token: ann })).json() as { recoveryToken: string };
+        return ledgerDown(() => box.call(box.op("recoverInboxReply"), { id: UNOWNED_REPLY_ID, token: ann,
+          body: { action: "discard", recoveryToken }, headers: { "idempotency-key": "admin-reply-1" } }));
+      },
+    },
     refreshDeviceToken: {
       "api-credential-invalid": () => box.call(box.op("refreshDeviceToken"), { body: WELL_FORMED.refreshDeviceToken }),
       "api-credential-expired": () => box.call(box.op("refreshDeviceToken"), { body: { refreshToken: box.staleRefresh } }),
@@ -297,7 +313,7 @@ test("every error the document lists for an operation is provoked on it, and an 
     "link-expired": undefined, "desktop-control-refused": undefined, "desktop-unavailable": undefined, "deliverable-missing": undefined, "attachment-missing": undefined,
     "desktop-clipboard-refused": undefined, "desktop-clipboard-failed": undefined, "skill-placeholders": undefined,
     "console-context-command": undefined, "upload-unknown": undefined, "upload-too-large": undefined, "upload-type-refused": undefined, "model-not-configured": undefined, "box-not-running": undefined,
-    "fork-cancel-failed": undefined, "admin-ledger-failed": undefined,
+    "fork-cancel-failed": undefined, "admin-ledger-failed": undefined, "reply-recovery-refused": undefined,
     "work-continue-paused": undefined, "work-continue-withdrawn": undefined, "goal-resume-stopped": undefined,
     // A background run's own conversation: read as its parent's is, written in by nobody but the turn that sent it out.
     "fork-read-only": operation => box.call(operation, { token: dee, id: box.forks.conversation, ...bodyOf(operation) }),

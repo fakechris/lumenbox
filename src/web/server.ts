@@ -17,7 +17,7 @@ import { askOf } from "../host/person-ask.ts";
 import { receiptOf } from "../host/person-word.ts";
 import { DeliveryRecovery } from "../host/delivery-recovery.ts";
 import { StartGate } from "../host/start-gate.ts"; import { inHandFor, recoverThenOpen, type Recovered } from "../host/start-recovery.ts";
-import { deliveryRecoveryRoute } from "./delivery-recovery-routes.ts";
+import { deliveryRecoveryRoute, recordUnownedReply } from "./delivery-recovery-routes.ts";
 import { taskAudience } from "../host/task-audience.ts";
 import {workControlFor, workControlRoute} from "./work-control-routes.ts";
 import { conversationProgress } from "./work-attention.ts";
@@ -3009,7 +3009,13 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
     decisions: { world: decisionWorld, approvals: approvalAnswers, secrets: secretAnswers, ...personActions({ board: () => orchestrator.tasks, workControl, questions, log, // what waits on a person, answered from /api/v1 (INV-2214)
       running: taskActive, message: personMessage(orchestrator),
       identitiesOf: id => [id, ...(principals.byId(id)?.identities ?? [])] }),
-      drafts: { drafts: orchestrator.outboxDrafts, policy: orchestrator.policy } },
+      drafts: { drafts: orchestrator.outboxDrafts, policy: orchestrator.policy },
+      replies: {
+        recovery: replyRecovery, standing: (id, person) => replyViews.standing(id, person.id, person.role),
+        pending: replyViews.pending,
+        recordUnowned: (row, action, actor) => recordUnownedReply(act => adminRecord({ ...act, ...actor }), row, action) === undefined,
+      },
+    },
     chat: { send: input => sendMessage(sendDeps, input), stop: (id, by) => orchestrator.stopAgent(id, by), active: orchestrator.bus.isActive.bind(orchestrator.bus), currentTurn: orchestrator.bus.currentTurn.bind(orchestrator.bus), display: displayOf, // chat
       sendNow: (id, conversation, messageId, principalId) => orchestrator.stopAgent(id, "user", {
         conversation, messageId, principalId, principalOf: identity => principals.personOf(identity)?.id ?? identity,

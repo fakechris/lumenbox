@@ -379,6 +379,7 @@ export const SERVER_ERRORS = {
   "err.question-not-waiting": ["这个问题已处理或过期，请刷新收件箱。", "This question is already resolved or expired. Refresh the inbox."],
   "err.question-not-for-you": ["这个问题不是留给你回答的。", "This question is addressed to somebody else."],
   "err.decision-refused": ["看板拒绝了这个决定：{why}。", "The board refused this decision: {why}."],
+  "err.reply-recovery-refused": ["这条回复有变化或暂时不能处理。请重新打开后再试。", "This reply changed or cannot be handled right now. Open it again to see what you can do."],
   "err.device-unknown": ["没有这台设备，或它不是你的。", "No such device, or it is not yours."],
   // ── conversations and files from a phone (docs/106 §4.2, INV-2214) ──
   "err.upload-too-large": ["文件太大：图片最多10 MB；从页面发送的其他文件最多200 MB，从手机发送的最多20 MB。", "The file is too large: a picture may be 10 MB; any other file 200 MB from the page, 20 MB from a phone."],

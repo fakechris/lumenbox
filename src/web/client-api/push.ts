@@ -19,7 +19,7 @@ import { isWithinQuietHours, knownTimeZone, sendWakes } from "../../push-gateway
 import { heldBack, QUIET_CATCH_UP, silentAt, type WakeClass, type WakeHold } from "../../push-gateway/wake-rules.ts";
 import type { DevicePush } from "../device-credentials.ts";
 import { lastReport } from "../task-board-record.ts";
-import { type ChangeLine, isSecretInboxChange } from "./change-ledger.ts";
+import { type ChangeLine, isSecretInboxChange, replyIdOf } from "./change-ledger.ts";
 import { type Call, type ClientApiDeps, callAs, refuse } from "./frame.ts";
 import { inboxOf } from "./inbox.ts";
 import { outcomeOfTicket, type PushEntry, type PushLog } from "./push-log.ts";
@@ -141,9 +141,13 @@ export async function notificationOf(call: Call, seq: number) {
     // done about it and where it opens are the inbox item's own fields, from the one reckoning (inbox.ts), never worked out again.
     const item = (await inboxOf(call)).find(entry => entry.id === line.id);
     if (item === undefined) return undefined;
+    const reply = replyIdOf(line.id) !== undefined;
+    if (reply && (!sightOf(call).change(line) || !item.actions.includes("read-reply") ||
+      (line.requester !== undefined && line.requester !== call.caller!.person.id))) return undefined;
     const { agentId, agentName, conversationId, workId, ifIgnored } = item, urgent = item.urgent === true ? { urgent: true } : {};
     return {
-      seq, itemId: item.id, kind: item.kind, title: item.title, body: item.detail, at, actions: item.actions, stepUpRequired: item.stepUpRequired,
+      seq, itemId: item.id, kind: item.kind, title: reply ? tr("api.notification.reply.title", call.locale) : item.title,
+      body: reply ? tr("api.notification.reply.body", call.locale) : item.detail, at, actions: item.actions, stepUpRequired: item.stepUpRequired,
       ...(agentId !== undefined ? { agentId } : {}), ...(agentName !== undefined ? { agentName } : {}),
       ...(conversationId !== undefined ? { conversationId } : {}), ...(workId !== undefined ? { workId } : {}), ...(ifIgnored !== undefined ? { ifIgnored } : {}),
       ...urgent, ...silentFor(call, wakeClassOf(line, item)),
