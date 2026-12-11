@@ -325,7 +325,7 @@ test("one word per row: whose move it is decides the word (docs/99 §4)", () => 
   assert.equal(word("waiting", "failed"), "stuck");
   assert.equal(word("waiting", "execution", "doing"), "running", "between two slices of its own it is still being worked on");
   assert.equal(word("waiting", "dependency"), "waiting");
-  const paused = { ...row("needs", "plan"), reading: { phase: "needs", pausedReason: "continuations" }, history: [{ options: ["continue"] }] };
+  const paused = { ...row("needs", "plan"), reading: { phase: "needs", pausedReason: "continuations" as const }, history: [{ options: ["continue"] }] };
   assert.equal(nextLogic.nextStateOf(paused).key, "paused", "a reached limit takes precedence over an unfinished plan");
   assert.equal(nextLogic.nextGroupOf("paused", true), "others", "a limit reached is not a question to answer");
   assert.equal(nextLogic.nextNeedOf(paused), undefined);
