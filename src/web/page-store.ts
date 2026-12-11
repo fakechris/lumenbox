@@ -315,7 +315,8 @@ function storeNotStarted(store: PageStore, agentId: string, conversation: string
   return stall && (messageIds || []).some(function (id) { return stall.messageIds.indexOf(id) >= 0; }) ? stall : undefined;
 }
 
-export const pageStore = { storeNew, storePosition, storeKey, storeRecordEvent, storeFlightEvent, storeFlightType, storeApply, storeRead, storeAsk, storeTake, storeCheckpoint, storeInstallFlight, storeAgentRunning, storeRunningIn, storeStalled, storeNotStarted,
+export const pageStore = { storeNew, storePosition, storeKey, storeRecordEvent, storeFlightEvent, storeFlightType, storeApply,
+  storeRead, storeAsk, storeTake, storeCheckpoint, storeInstallFlight, storeAgentRunning, storeRunningIn, storeStalled, storeNotStarted,
   storeStop, storeStopRefused, storeStopOver, storeStopping, storeExpiredKeys, storeExpired, storeExpiredOver };
 
 /** The store's functions as the page runs them, and the page's one store. */
