@@ -3375,14 +3375,14 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
         try { const stat = statSync(path, { bigint: true }); return `${stat.ino}:${stat.mtimeNs}:${stat.ctimeNs}`; }
         catch { return "missing"; }
       };
-      let eventRevision = "";
+      let eventRevision = ""; const gatewayRoster = assertedByGateway && principals.list().length === 0;
       const mayReadEvent = (event: unknown): boolean => {
         if (caller.userId === undefined) return true;
         const revision = `${fileRevision(principalsPath())}/${fileRevision(configPath())}/${personalBoxes.revision()}`;
         if (revision !== eventRevision) {
           principals.reload(); unavailableBoxes = unavailableHere(); eventRevision = revision;
         }
-        if (!principals.isKnown(caller.userId) && !assertedByGateway) return false;
+        if (!principals.isKnown(caller.userId) && !(gatewayRoster && principals.list().length === 0)) return false;
         if (organisation()) {
           const wait = waitForEvent(event as PageEvent, decisionWorld);
           if (wait !== undefined) return wait !== false && seesWait(wait);
