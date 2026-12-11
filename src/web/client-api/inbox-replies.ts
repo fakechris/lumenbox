@@ -31,6 +31,8 @@ function authorizedReply(call: Call) {
   return { access, itemId, id, standing };
 }
 
+const canDiscardNow = (view: RecoveryView): boolean => view.canDiscard && view.phase !== "sending";
+
 export function getInboxReply(call: Call) {
   const { access, itemId, id } = authorizedReply(call);
   const pending = access.pending().find(reply => reply.id === id);
@@ -40,7 +42,7 @@ export function getInboxReply(call: Call) {
   return {
     id: itemId, destination: view.destination, at: apiTime(pending.at), content: view.content,
     fate: pending.fateKnown ? "not-sent" : "unknown",
-    canResend: view.canSend, canDiscard: view.canDiscard, recoveryToken: view.token,
+    canResend: view.canSend, canDiscard: canDiscardNow(view), recoveryToken: view.token,
   };
 }
 
@@ -52,7 +54,7 @@ export async function recoverInboxReply(call: Call) {
   if (view === undefined) return refuse("api-not-found");
   const { action, recoveryToken } = call.body as { action: string; recoveryToken: string };
   if (action !== "resend" && action !== "discard") return refuse("api-param-invalid", { name: "action", why: "resend or discard" });
-  if (recoveryToken !== view.token || !(action === "resend" ? view.canSend : view.canDiscard)) return refuse("reply-recovery-refused");
+  if (recoveryToken !== view.token || !(action === "resend" ? view.canSend : canDiscardNow(view))) return refuse("reply-recovery-refused");
   const actor = deciderOf(call);
   if (standing === "unowned") {
     const { person, credential } = call.caller!;

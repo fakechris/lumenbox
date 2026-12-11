@@ -18,8 +18,13 @@ const tokenOf = (letter: string) => `LumenPushToken[${letter.repeat(22)}]`;
 
 test("an undelivered reply wakes its owner once and never puts their reply on the lock screen", async t => {
   const sent: string[] = [];
+  const started = Promise.withResolvers<void>(), finish = Promise.withResolvers<void>();
   t.mock.method(ChannelManager.prototype, "tryPushToChat", async (where: string, text: string) => {
-    if (where === "feishu:oc_fixture") sent.push(text);
+    if (where === "feishu:oc_fixture") {
+      sent.push(text);
+      started.resolve();
+      await finish.promise;
+    }
     return { delivered: true };
   });
   const box = await server(t, { door: true, replies: "deferred" });
@@ -56,7 +61,17 @@ test("an undelivered reply wakes its owner once and never puts their reply on th
   const act = { id: REPLY_ID, body, token: dee };
   await assertRefusal(await call(op("recoverInboxReply"), act), "api-idempotency-key-invalid", "a resend needs a key");
   const headers = { "idempotency-key": "fixture-resend-1" };
-  const first = await call(op("recoverInboxReply"), { ...act, headers });
+  const inFlight = call(op("recoverInboxReply"), { ...act, headers });
+  try {
+    await Promise.race([started.promise, inFlight.then(() => assert.fail("resend never reached the channel"))]);
+    const during = await (await call(op("getInboxReply"), { token: dee, id: REPLY_ID })).json();
+    assert.deepEqual([during.canResend, during.canDiscard], [false, false], "wait for the active send before acting again");
+    await assertRefusal(await call(op("recoverInboxReply"), { ...act, headers: { "idempotency-key": "fixture-race-1" },
+      body: { action: "discard", recoveryToken: during.recoveryToken } }), "reply-recovery-refused", "cannot recall an active send");
+  } finally {
+    finish.resolve();
+  }
+  const first = await inFlight;
   assert.equal(first.status, 200);
   const ack = await first.json();
   assert.equal(ack.outcome, "sent");
