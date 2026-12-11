@@ -384,7 +384,11 @@ function compatible(): ProviderProfile {
     promptCaching: truthy(process.env.AGENTBOX_CACHING),
     auth: process.env.AGENTBOX_AUTH === "x-api-key" ? "x-api-key" : "bearer",
     keyEnv: process.env.AGENTBOX_KEY_ENV ?? "AGENTBOX_API_KEY",
-    ...(process.env.AGENTBOX_WIRE === "openai" ? { wire: "openai" as const } : {}),
+    ...(process.env.AGENTBOX_WIRE?.trim().toLowerCase() === "openai"
+      ? { wire: "openai" as const }
+      : process.env.AGENTBOX_WIRE?.trim().toLowerCase() === "anthropic"
+        ? { wire: "anthropic" as const }
+        : {}),
   };
 }
 

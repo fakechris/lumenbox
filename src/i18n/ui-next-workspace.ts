@@ -122,6 +122,9 @@ export const UI_NEXT_WORKSPACE: Record<string, readonly [zh: string, en: string]
   "ui.next.devices.phoneCount": ["{n}台设备", "{n} devices"],
   "ui.next.devices.phoneCountOne": ["1台设备", "1 device"],
   "ui.next.devices.phonesEmpty": ["还没有配对手机，可在手机端随时接收审批与对话。", "No paired phones yet — pair a phone to approve actions and chat on the go."],
+  "ui.next.model.wire": ["接口协议", "Wire protocol"],
+  "ui.next.model.wire.anthropic": ["Anthropic Messages API", "Anthropic Messages API"],
+  "ui.next.model.wire.openai": ["OpenAI Chat Completions", "OpenAI Chat Completions"],
   "ui.next.devices.pairPhone": ["+ 配对新手机", "+ Pair new phone"],
   "ui.next.devices.advancedAdmin": ["高级沙盒运维、镜像与网络设置（管理员）", "Advanced sandbox ops, image & network settings (Admin)"],
   // ── Decoupled Chat Channels minimal wizard (INV-2779) ────────────────────────────────────────

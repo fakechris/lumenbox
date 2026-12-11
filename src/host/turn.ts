@@ -53,6 +53,7 @@ import type { ModelRelay } from "./model-relay.ts";
 import type { AcpDelegates } from "./acp-delegate.ts";
 import type { DelegateSessions } from "./delegate-sessions.ts";
 import { classifyFailureOf, classifyStructuredFailureOf, keepFirstSpecific, type FailureCategory } from "./failure-taxonomy.ts";
+import { ToolSchemaGuard } from "./tool-schema-guard.ts";
 import { visibleTo, type Skill } from "./skills.ts";
 import {
   classifyLimit,
@@ -149,7 +150,7 @@ import type { Vault } from "./vault.ts";
 import type { OAuthGate } from "./oauth.ts";
 import type { TaskStore } from "./tasks.ts";
 import type { ScopeStore } from "./scopes.ts";
-import { checkpointSummary, type DurableState } from "./durable.ts";
+import { withCheckpoints } from "./durable.ts"; export { withCheckpoints };
 import { narrowSkills, type BundleStore } from "./bundles.ts";
 import { readInstallationInstructions } from "./place.ts";
 import { agentVersionOf } from "./agent-version.ts";
@@ -2158,6 +2159,7 @@ ${outcome.text}`;
   // inside runRounds so a continuation can reset it: a fresh budget deserves a fresh judgement.
   const rounds: RoundRecord[] = [];
   const budget = new TurnBudget(sideTurnBudget(inbound, deps.turnBudget));
+  const schemaGuard = new ToolSchemaGuard();
   let budgetWarningDue = false;
   // Whether the person has already been handed the model's opening line this turn (docs/31
   // layer 1a). Turn-scoped, not round-scoped: a continuation restarts the round count and
@@ -3368,13 +3370,10 @@ ${outcome.text}`;
       } else if (hookBlock !== undefined) {
         outcome = { text: `Blocked by a PreToolUse hook: ${hookBlock}`, isError: true };
       } else if (blocked !== undefined) {
-        outcome = {
-          text:
-            `Auto-review refused this call: ${blocked.reason || "the person did not ask for it"}. ` +
-            "If they did ask, quote where; otherwise ask them before doing this.",
-          isError: true,
-        };
-      } else { // Tool-call span: a child of the LLM round span, opt-in via AGENTBOX_TRACE_TOOLS=1.
+        outcome = { text: `Auto-review refused this call: ${blocked.reason || "the person did not ask for it"}. If they did ask, quote where; otherwise ask them before doing this.`, isError: true };
+      } else {
+        const miss = schemaGuard.reject(toolUse.name, toolUse.input, tools, deferred);
+        if (miss) { outcome = miss; } else {
         const toolSpan = (deps.tracer?.features.tools && span)
           ? deps.tracer.start(`execute_tool ${toolUse.name}`, {
               "gen_ai.operation.name": "execute_tool",
@@ -3465,6 +3464,7 @@ ${outcome.text}`;
             isError: true, outcome: boxErrorOutcome(error) ?? "failed",
           };
           toolSpan?.end({}, error);
+        }
         }
       }
       const routed = work && outcome.unavailable ? (bus.workAttention?.capability(work, agent.id, outcome.unavailable, false), missing.route(outcome.unavailable, outcome.text)) : undefined;
@@ -3610,6 +3610,7 @@ ${outcome.text}`;
     }
     // Fork findings and job receipts now have a durable reader.
     await commitToolResults(done, deps.pendingWork);
+    schemaGuard.throwIfTripped();
     if (cut() === "stopped") throw new TurnAborted();
 
     if (blockedCapability) {
@@ -3744,12 +3745,6 @@ ${outcome.text}`;
   } satisfies TranscriptEntry, conversation);
   throw new TurnRoundLimitExceeded(note);
   }
-}
-
-/** A stopped turn's report, with what was checkpointed appended so the person gets the half. */
-export function withCheckpoints(report: string, state: DurableState): string {
-  const summary = checkpointSummary(state);
-  return summary === undefined ? report : `${report}\n\n${summary}`;
 }
 
 export { newerMessageNote, promptHashOf, reviewInputFor, toolsFingerprintOf } from "./turn-review-input.ts"; import { newerMessageNote, promptHashOf, reviewInputFor, toolsFingerprintOf } from "./turn-review-input.ts";
