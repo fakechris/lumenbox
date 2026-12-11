@@ -1111,6 +1111,8 @@ function withWork(globals: Record<string, unknown>): Record<string, unknown> {
   if (!("taskRows" in globals) && "next" in globals) Object.defineProperty(globals, "taskRows", { value: () => (globals.next as { rows?: unknown[] } | undefined)?.rows ?? [], enumerable: true });
   // A person's action reads again only the lists it changes (`readAgain`, INV-2853): a test that stands in for the read with `refreshSoon` is asked the same.
   if (!("readAgain" in globals) && typeof globals.refreshSoon === "function") Object.defineProperty(globals, "readAgain", { value: () => (globals.refreshSoon as () => void)(), enumerable: true });
+  // The forms a person has open are held in the page's store (store.ui.forms, INV-2853): a test with no store of its own has none open.
+  if (!("store" in globals)) Object.defineProperty(globals, "store", { value: { ui: { forms: {} } }, enumerable: true });
   return globals;
 }
 
@@ -3548,7 +3550,7 @@ test("the work panel's foot says what a person can decide, as buttons that say w
     el: fakeEl, t: tk, agentName: () => "Mia", encodeURIComponent, Date, ...roles, next: { unread: [{ ref: "t7", requesterSignInRequired: true }] },
     updateTask: (id: string, change: Record<string, unknown>) => changes.push({ id, ...change }), nextLaterTimes: nextLogic.nextLaterTimes, nextNeedOf: nextLogic.nextNeedOf,
     // Stop is in the "…" menu (INV-2741): what the menu says is next-stop-work-ui.test.ts's; here, only whether it is there.
-    mayStopWork: pageFunction("mayStopWork", roles), stopWorkMenu: () => fakeEl("span", "split-act", "…"),
+    mayStopWork: pageFunction("mayStopWork", roles), stopWorkMenu: () => fakeEl("span", "split-act", "…"), stopWorkHeld: () => {},
   }) as (task: unknown) => Fake;
   const foot = stopBlock({ id: "t1", status: "blocked", assigneeId: "mia", conversation: "main", requester: "web:me" });
   const acts = foot.kids.find(kid => kid.cls === "acts")!;

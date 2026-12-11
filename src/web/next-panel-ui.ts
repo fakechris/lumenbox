@@ -344,7 +344,7 @@ function openPanel(taskId) {
 /** The panel is closed: the forms the person had open in it close with it. */
 function closePanel() {
   var id = panel.taskId;
-  ["more:", "stopWork:", "changes:", "later:"].forEach(function (kind) { delete store.ui.forms[kind + id]; });
+  Object.keys(store.ui.forms).forEach(function (key) { if (key.slice(key.indexOf(":") + 1) === id) delete store.ui.forms[key]; });
   panel.taskId = ""; $("panel").hidden = true; $("scrim").hidden = true;
 }
 
