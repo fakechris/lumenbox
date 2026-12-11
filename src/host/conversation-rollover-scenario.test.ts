@@ -66,7 +66,7 @@ test("a conversation compacted to the bound is given one handoff written from th
       if (opening === 2) return { call: "SetTodos", input: { todos: [{ text: "Draft sections one and two", status: "done" }, { text: "Draft sections three and four", status: "doing" }] } };
       return { call: "Checkpoint", input: { name: "outline", value: "sections one and two are in /home/box/work/q1/outline.md", partial: true } };
     }
-    if (last.includes("ask me what you need") && !asked) { asked = true; return { call: "AskUser", input: { question: QUESTION } }; }
+    if (last.includes("ask me what you need") && !asked) { asked = true; return { call: "AskUser", input: { question: QUESTION, default: "Use metric units." } }; }
     return { say: "Working on it." };
   };
 

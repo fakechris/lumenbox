@@ -10,6 +10,24 @@ import { apiError, type ApiError } from "./api-error.ts";
  * the page offers them as settings, stored in the file's env block under their own names only. A User-Agent that is
  * not one line of printable ASCII of at most 200 characters is refused, and nothing is written.
  */
+export function parseWireSetting(value: unknown): { wire: "anthropic" | "openai" | null | undefined } | { refused: ApiError } {
+  if (value === undefined) return { wire: undefined };
+  if (value === null) return { wire: null };
+  if (typeof value !== "string") return { refused: apiError("wire-unknown", { wire: String(value) }) };
+  const normalized = value.trim().toLowerCase();
+  if (normalized === "") return { wire: null };
+  if (normalized === "anthropic" || normalized === "openai") return { wire: normalized };
+  return { refused: apiError("wire-unknown", { wire: value }) };
+}
+
+export function sameProviderRuntime(live: ProviderProfile, next: ProviderProfile): boolean {
+  return (
+    live.label === next.label && live.model === next.model && live.baseUrl === next.baseUrl &&
+    live.keyEnv === next.keyEnv && live.vision === next.vision && live.maxTokens === next.maxTokens &&
+    (live.wire ?? "anthropic") === (next.wire ?? "anthropic")
+  );
+}
+
 export function modelSettingsEnv(body: { vision?: unknown; summaryModel?: unknown; userAgent?: unknown }): { env: Record<string, string | null> } | { refused: ApiError } {
   const text = (value: unknown) => (typeof value === "string" && value.trim() !== "" ? value.trim() : null);
   const env: Record<string, string | null> = {};

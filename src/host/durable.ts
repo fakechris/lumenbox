@@ -281,3 +281,9 @@ export function describeTodos(todos: readonly TodoItem[]): string {
     ...todos.map(item => `- [${MARKERS[item.status]}] ${item.text}`),
   ].join("\n");
 }
+
+/** A stopped turn's report, with what was checkpointed appended so the person gets the half. */
+export function withCheckpoints(report: string, state: DurableState): string {
+  const summary = checkpointSummary(state);
+  return summary === undefined ? report : `${report}\n\n${summary}`;
+}

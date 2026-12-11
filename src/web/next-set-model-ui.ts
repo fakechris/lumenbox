@@ -21,6 +21,7 @@ function loadModel() {
 /** What a save sends for the model settings. An empty model or address clears it; a key is sent only when one was typed. */
 function modelBody(form) {
   var body = { provider: form.provider, model: form.model.trim() || null, baseUrl: form.provider === "custom" ? form.baseUrl.trim() || null : null, vision: form.vision, summaryModel: form.summaryModel.trim() || null };
+  if (form.wire !== undefined) body.wire = form.provider === "custom" ? (form.wire || null) : null;
   // INV-2325: sent only when changed, like the search choice; an emptied field is null, which is LumenBox's own.
   if (form.userAgent !== undefined && form.userAgent.trim() !== (form.userAgentWas || "")) body.userAgent = form.userAgent.trim() || null;
   if (form.key.trim()) body.key = form.key.trim();
@@ -52,13 +53,15 @@ function modelForm() {
   var name = el("input"), address = el("input"), key = el("input"), keyNote = el("p", "why"), summary = el("input"), searchKey = el("input"), list = el("datalist");
   var userAgent = el("input"); userAgent.id = "set-user-agent"; userAgent.spellcheck = false; userAgent.maxLength = 200;
   userAgent.value = (config.settings || {}).userAgent || ""; userAgent.placeholder = (config.settings || {}).userAgentDefault || "";
+  var wire = selectOf([["anthropic", t("ui.next.model.wire.anthropic")], ["openai", t("ui.next.model.wire.openai")]], saved.wire || effective.wire || "anthropic");
   var vision = selectOf([["auto", t("ui.next.model.vision.auto")], ["on", t("ui.next.model.vision.on")], ["off", t("ui.next.model.vision.off")]], (config.settings || {}).vision || "auto");
   var searchProvider = selectOf([["", t("ui.next.model.noSearch")]].concat(search.map(function (row) { return [row.name, row.name]; })), searchWas);
   name.value = saved.model || ""; address.value = saved.baseUrl || ""; summary.value = (config.settings || {}).summaryModel || "";
   key.type = "password"; searchKey.type = "password"; key.autocomplete = "off"; searchKey.autocomplete = "off"; list.id = "model-names"; name.setAttribute("list", list.id);
-  var addressLabel = labelled(t("ui.next.model.baseUrl"), address), follow = function () {
+  var addressLabel = labelled(t("ui.next.model.baseUrl"), address), wireLabel = labelled(t("ui.next.model.wire"), wire), follow = function () {
     var preset = presets.filter(function (row) { return row.name === provider.value; })[0] || {};
     addressLabel.hidden = provider.value !== "custom";
+    wireLabel.hidden = provider.value !== "custom";
     name.placeholder = preset.model || "";
     keyNote.textContent = preset.keyPresent ? modelKeySource(preset) : t("ui.next.model.keyMissing");
     list.replaceChildren();
@@ -77,10 +80,14 @@ function modelForm() {
   // Named, because the first-run acceptance drives these four through the window (scripts/onboarding-e2e.mjs).
   provider.id = "set-provider"; key.id = "set-key";
   var form = function () {
-    return { provider: provider.value, model: name.value, baseUrl: address.value, key: key.value, vision: vision.value, summaryModel: summary.value, searchProvider: searchProvider.value, searchKey: searchKey.value, searchWas: searchWas,
-      userAgent: userAgent.value, userAgentWas: (config.settings || {}).userAgent || "" };
+    return {
+      provider: provider.value, model: name.value, baseUrl: address.value, wire: wire.value, key: key.value,
+      vision: vision.value, summaryModel: summary.value, searchProvider: searchProvider.value,
+      searchKey: searchKey.value, searchWas: searchWas,
+      userAgent: userAgent.value, userAgentWas: (config.settings || {}).userAgent || "",
+    };
   };
-  [labelled(t("ui.next.config.provider"), provider), labelled(t("ui.next.model.name"), name), addressLabel, labelled(t("ui.next.model.key"), key), keyNote,
+  [labelled(t("ui.next.config.provider"), provider), labelled(t("ui.next.model.name"), name), addressLabel, wireLabel, labelled(t("ui.next.model.key"), key), keyNote,
     labelled(t("ui.next.model.vision"), vision), labelled(t("ui.next.model.summary"), summary), labelled(t("ui.next.model.search"), searchProvider),
     labelled(t("ui.next.model.searchKey"), searchKey), labelled(t("ui.next.model.userAgent"), userAgent), el("p", "why", t("ui.next.model.userAgentNote")), list].forEach(function (node) { box.appendChild(node); });
   var acts = el("div", "acts"), save = el("button", "act-primary", t("ui.next.settings.save")), test = el("button", "act", t("ui.next.model.test"));
@@ -97,6 +104,7 @@ function modelForm() {
     var asked = form(), body = { provider: asked.provider };
     if (asked.model.trim()) body.model = asked.model.trim();
     if (asked.provider === "custom" && asked.baseUrl.trim()) body.baseUrl = asked.baseUrl.trim();
+    if (asked.provider === "custom" && asked.wire) body.wire = asked.wire;
     if (asked.key.trim()) body.key = asked.key.trim();
     test.disabled = true; model.test = t("ui.next.model.testing"); note.textContent = model.test;
     postJson("/api/config/test", body).then(function (got) {
