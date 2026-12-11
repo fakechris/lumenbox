@@ -539,11 +539,16 @@ function render() {
 }
 
 function renderView(view) {
-  if (typeof syncChatScrollMode === "function") syncChatScrollMode(view);
-  else next.atEnd = view.scrollHeight - view.scrollTop - view.clientHeight < 80;
-  next.scrollTop = view.scrollTop;
-  if (typeof chatScroll !== "undefined") {
-    chatScroll.anchor = next.view === "chat" && chatScroll.mode === "reading" && typeof captureJumpPlace === "function" ? captureJumpPlace(view) : null;
+  // Where the conversation was read is measured on the conversation, and only when it is what is on screen (04-F17).
+  // Coming back from another page, that page's scroll is not the conversation's: what was measured when it was left stands.
+  var onScreen = document.body.dataset.view || "chat";
+  if (onScreen === "chat") {
+    if (typeof syncChatScrollMode === "function") syncChatScrollMode(view);
+    else next.atEnd = view.scrollHeight - view.scrollTop - view.clientHeight < 80;
+    next.scrollTop = view.scrollTop;
+    if (typeof chatScroll !== "undefined") {
+      chatScroll.anchor = next.view === "chat" && chatScroll.mode === "reading" && typeof captureJumpPlace === "function" ? captureJumpPlace(view) : null;
+    }
   }
   view.replaceChildren();
   if (settings.me && ((next.view === "system" && !canOperateInstallation()) || (next.view === "settings" && !canDriveAgents()))) enterChat();

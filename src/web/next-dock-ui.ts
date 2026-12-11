@@ -212,7 +212,7 @@ function clearChatJump() { chatJump.saved = null; chatJump.landed = false; chatJ
 function jumpAnchorKey(node) {
   var data = node && node.dataset;
   if (!data) return "";
-  if (data.entry !== undefined) return "entry:" + data.entry;
+  if (data.entryKey !== undefined) return "entry:" + data.entryKey; // a message by what it is, not its place (04-F7)
   if (data.foldKey) return "fold:" + data.foldKey;
   if (data.topic) return "topic:" + data.topic;
   if (data.consent) return "consent:" + data.consent;

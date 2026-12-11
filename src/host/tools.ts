@@ -206,6 +206,8 @@ export interface ToolContext extends TellContext {
    */
   showUI?: (input: {
     work?: import("../agents/work-attention.ts").WorkStamp;
+    /** The call that draws it: the page takes each call's messages once (04-F19). */
+    toolUseId?: string;
     principalId?: string; agentId: string;
     agentName: string;
     conversation?: string;
@@ -3188,7 +3190,7 @@ export async function dispatchTool(
         agentId: context.agent.id,
         agentName: context.agent.profile.name,
         ...(context.conversation !== undefined ? { conversation: context.conversation } : {}),
-        surface, ...(context.work ? { work: context.work } : {}), workDir: workDir(boxOf(context)),
+        surface, ...(context.work ? { work: context.work } : {}), workDir: workDir(boxOf(context)), ...(context.toolUseId !== undefined ? { toolUseId: context.toolUseId } : {}),
         ...(input.components !== undefined ? { components: input.components } : {}),
         ...(input.data !== undefined ? { data: input.data } : {}),
         ...(typeof input.title === "string" && input.title.trim() !== "" ? { title: input.title.trim() } : {}),

@@ -133,10 +133,19 @@ function focusAnchor(view) {
   return true;
 }
 
-/** A message as drawn in the thread: its place in the read, its turn, and — the one a press landed on — marked, with the way to its card. */
-function drawnSaid(entry, index) {
+/**
+ * What a message of the thread is known by on the page (04-F7): the person's message by its id; the agent's by its turn
+ * and the time it was written. Never its place in the list read: a read that reaches further back puts every message at
+ * another place, and the reading position, the jump back and "your requests" landed on another message.
+ */
+function entryKey(entry) {
+  if (entry.messageId) return "m:" + entry.messageId;
+  return (entry.turnId ? "t:" + entry.turnId : "r:" + (entry.role || "")) + ":" + (entry.at || "");
+}
+/** A message as drawn in the thread: what it is known by, its turn, and — the one a press landed on — marked, with the way to its card. */
+function drawnSaid(entry) {
   var said = bubble(entry);
-  said.dataset.entry = index;
+  said.dataset.entryKey = entryKey(entry);
   if (entry.turnId) said.dataset.turn = entry.turnId;
   if (!entry.anchored) return said;
   said.dataset.anchored = "1"; said.className += " landed";

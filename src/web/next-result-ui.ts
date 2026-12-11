@@ -169,7 +169,11 @@ function askedList() {
   box.appendChild(el("summary", "", t("ui.next.chat.yours", { n: asked.length })));
   asked.reverse().forEach(function (row) {
     var line = el("li"), go = el("button", "elsewhere", clip(row.entry.text, 80));
-    go.addEventListener("click", function () { var node = document.querySelector("[data-entry='" + row.index + "']"); if (node) node.scrollIntoView({ block: "center" }); });
+    var key = entryKey(row.entry); // the message itself, wherever a longer read has put it (04-F7)
+    go.addEventListener("click", function () {
+      var node = Array.prototype.slice.call(document.querySelectorAll("[data-entry-key]")).filter(function (one) { return one.dataset.entryKey === key; })[0];
+      if (node) node.scrollIntoView({ block: "center" });
+    });
     if (row.entry.at) line.appendChild(el("span", "why", agoText(row.entry.at) + " "));
     line.appendChild(go); list.appendChild(line);
   });

@@ -745,7 +745,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
         surfaceId: input.surface,
         ...(title !== undefined ? { title } : {}),
         messages: compiled.send,
-        conversation,
+        conversation, ...(input.toolUseId !== undefined ? { toolUseId: input.toolUseId } : {}),
       });
       // To the chat that drove the agent too, as a card or as words (docs/79 §3).
       const where = chats?.showSurface({
