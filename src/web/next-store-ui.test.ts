@@ -26,7 +26,7 @@ function sourceOf(script: string, name: string): string {
 
 function page(view = "chat") {
   const reads: { url: string; resolve: (got: unknown) => void; reject: (error: Error) => void }[] = [];
-  const told = { cards: [] as string[], refreshes: 0, renders: 0 };
+  const told = { cards: [] as string[], refreshes: 0, renders: 0, sides: 0 };
   const c = vm.createContext({
     window: {}, next: { view, agents: { ada: { id: "ada", name: "Ada" }, bob: { id: "bob", name: "Bob" } } },
     getJson: (url: string) => new Promise((resolve, reject) => reads.push({ url, resolve, reject })),
@@ -37,7 +37,7 @@ function page(view = "chat") {
     cardsEvent(event: { type: string }) { told.cards.push(event.type); }, anchorQuery: () => "", invalidateAgentTemplate() {},
   });
   vm.runInContext(NEXT_CHAT_JS + NEXT_TOPICS_JS + sourceOf(NEXT_VIEWS_JS, "pageEvent"), c);
-  c.seeChat = () => {}; c.ownTurn = () => true;
+  c.seeChat = () => {}; c.ownTurn = () => true; c.renderSide = () => { told.sides++; };
   Object.assign(c.chat, { agentId: "ada", loadedFor: "ada", entries: [] });
   let seq = 0;
   const run = (code: string) => vm.runInContext(code, c);
@@ -59,7 +59,11 @@ test("an agent is shown working while any of its conversations has a turn in fli
   assert.equal(p.run("agentRunning(next.agents.bob)"), false);
   p.event(p.turn("turn_ended", "t1"));
   assert.equal(p.run("agentRunning(next.agents.ada)"), false);
-  assert.ok(p.told.renders >= 4, "each change of who is working is drawn");
+  assert.equal(p.told.sides, 4, "each change of who is working redraws the sidebar's dots");
+  // Another agent's turn is the sidebar's to show and nothing else's: what the person has open on screen is not drawn again under them.
+  const drawn = p.told.renders;
+  p.event(p.turn("turn_started", "t3", "main", "bob")); p.event(p.turn("turn_ended", "t3", "main", "bob"));
+  assert.deepEqual([p.told.sides, p.told.renders], [6, drawn]);
 });
 
 test("a topic's \"working\" line is the turns in flight: there for a turn that began before the page opened, gone when a read after a gap no longer holds it (04-F14)", () => {

@@ -69,6 +69,21 @@ test("a read that was slow loses nothing that happened while it was out: the eve
   assert.deepEqual(shown(store).turns, ["t2"]);
 });
 
+test("a read answered before the stream has caught up with it: the events it already holds, arriving after, change nothing", () => {
+  const store = storeNew(), host = server();
+  // A turn started and ended, and a conversation stalled and then started, all before the read; the page has seen none of it yet.
+  const frames = [started("t1"), ended("t1"), stalled("feishu-oc_room"), started("t2", "feishu-oc_room")].map(event => host.send(event));
+  assert.equal(storeInstallFlight(store, host.read()), "installed");
+  const rev = store.flight.rev;
+  for (const frame of frames) {
+    assert.equal(storeApply(store, frame.event, frame.id).flight, false, `${frame.event.type} is in the read already`);
+    assert.deepEqual(shown(store), shown(host.truth), "t1 does not flicker back, nor the stall");
+  }
+  assert.equal(store.flight.rev, rev);
+  const end = host.send(ended("t2", "feishu-oc_room")); storeApply(store, end.event, end.id);
+  assert.deepEqual(shown(store), { turns: [], stalled: [] }, "what comes after the read is applied as ever");
+});
+
 test("two reads answered out of order: the older one, arriving last, is dropped", () => {
   const store = storeNew(), host = server();
   const one = host.send(started("t1")); storeApply(store, one.event, one.id);

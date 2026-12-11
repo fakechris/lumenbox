@@ -10,6 +10,8 @@
  *     changes nothing;
  *   - a read carries the position it was true at (its `cursor`). It is installed, and the events the page has seen
  *     since that position are applied on top again, so a read that was slow loses nothing that happened meanwhile;
+ *   - an event from before the position of the read that is installed is already in that read, and is not applied
+ *     to it a second time;
  *   - a read older than the one already installed is dropped; one that cannot be completed, because the events between
  *     it and now were lost, asks to be read again;
  *   - another epoch (the host restarted) or a `reset` (the stream's buffer no longer reaches back) keeps what is shown
@@ -136,6 +138,8 @@ function storeApply(store: PageStore, event: StoreEvent, id?: string | null): St
   }
   if (at) { store.epoch = at.epoch; store.seq = at.seq; }
   if (event.type === "reset" || !storeFlightType(event.type)) return change;
+  // The read that is installed was true at a later position: it already holds whatever this event says.
+  if (at && flight.cursor && flight.cursor.epoch === at.epoch && at.seq <= flight.cursor.seq) return change;
   const seq = at ? at.seq : store.seq;
   if (at) {
     flight.log.push({ seq: seq, event: event });

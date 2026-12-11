@@ -1149,7 +1149,7 @@ test("staging refreshes an open same-agent template panel without switching deta
   const eventStream: { onmessage?: (message: { data: string; lastEventId: string }) => void } = {};
   const next = { view: "chat", agents: {} };
   const root = { addEventListener() {} };
-  const told = { next, refreshSoon() {}, panelChanged() {}, chatEvent() {}, cardsEvent() {}, boxSetupEvent() {}, directoryEvent() {}, render() {}, invalidateAgentTemplate, ...storeFunctions() };
+  const told = { next, chat: { agentId: "", conversation: "main" }, renderSide() {}, refreshSoon() {}, panelChanged() {}, chatEvent() {}, cardsEvent() {}, boxSetupEvent() {}, directoryEvent() {}, render() {}, invalidateAgentTemplate, ...storeFunctions() };
   const nextStart = pageFunction("nextStart", {
     pageEvent: pageFunction("pageEvent", told), // the stream's one way in (INV-2853): the page's own
     getJson: () => new Promise(() => {}),

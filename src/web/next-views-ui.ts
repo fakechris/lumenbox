@@ -728,7 +728,12 @@ function nextStart() {
 function pageEvent(event, id) {
   var kind = event && event.type, held = storeApply(store, event || {}, id);
   if (held.duplicate) return;
-  if (held.flight) render(); // who is working, and where: the sidebar's dots, a topic's line
+  // What the store says changed is what is drawn again, and no more: a whole redraw would close what the person has open.
+  if (held.flight) {
+    renderSide(); // who is working: the dot beside each agent
+    // Under a topic of the agent on screen, the line that it is being answered; in a conversation, that no turn could start.
+    if (next.view === "chat" && event.agentId === chat.agentId && (kind === "turn_failed" || (event.conversation || "main") !== chat.conversation)) render();
+  }
   if (held.reset && kind !== "reset") refreshSoon(); // the stream is another's (the host restarted) and said so only by its ids
   if (kind === "template_staged") invalidateAgentTemplate(event.agentId);
   // prompt: a reply may answer what waited (INV-2398); wait_settled: a secret request, a handover or a question ended (INV-2849).
