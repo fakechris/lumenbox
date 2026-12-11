@@ -42,7 +42,8 @@ function page(view = "chat") {
     render() { told.renders++; }, failed() {}, refreshSoon() { told.refreshes++; }, panelChanged() {}, boxSetupEvent() {}, directoryEvent() {},
     cardsEvent(event: { type: string }) { told.cards.push(event.type); }, anchorQuery: () => "", invalidateAgentTemplate() {},
   });
-  vm.runInContext(NEXT_CHAT_JS + NEXT_TOPICS_JS + NEXT_STOP_JS + sourceOf(NEXT_VIEWS_JS, "pageEvent"), c);
+  vm.runInContext(NEXT_CHAT_JS + NEXT_TOPICS_JS + NEXT_STOP_JS + sourceOf(NEXT_VIEWS_JS, "pageEvent") + sourceOf(NEXT_VIEWS_JS, "pageEventSlices"), c);
+  c.sliceSoon = () => {}; // the lists an event asks to be read again are next-slices-ui.test.ts's
   c.seeChat = () => {}; c.ownTurn = () => true; c.renderSide = () => { told.sides++; };
   Object.assign(c.chat, { agentId: "ada", loadedFor: "ada", entries: [] });
   let seq = 0;

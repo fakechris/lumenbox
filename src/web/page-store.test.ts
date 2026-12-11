@@ -183,3 +183,28 @@ test("the page is handed the same functions, and one store", () => {
   assert.equal(vm.runInContext(`storeInstallFlight(store, { cursor: "e1:2", turns: [], stalled: [] })`, page), "installed");
   assert.equal(vm.runInContext(`storeAgentRunning(store, "ada")`, page), false);
 });
+
+test("a list read whole: of two answers the one asked later is kept, whichever arrives first; the same answer twice is taken once", () => {
+  const store = storeNew(), { storeAsk, storeTake } = pageStore;
+  const older = storeAsk(store, "attention"), newer = storeAsk(store, "attention");
+  assert.equal(storeTake(store, "attention", newer), true);
+  assert.equal(storeTake(store, "attention", older), false, "the late, older answer is dropped");
+  assert.equal(storeTake(store, "attention", newer), false, "and an answer is installed once");
+  assert.equal(storeTake(store, "tasks", storeAsk(store, "tasks")), true, "each list counts for itself");
+});
+
+test("where the stream stands as a connection begins: the first is taken; the same place is nothing; ahead of the page, or another host's, is a gap", () => {
+  const { storeCheckpoint } = pageStore, store = storeNew();
+  assert.equal(storeCheckpoint(store, "e1:5"), "first");
+  assert.equal(storeInstallFlight(store, { cursor: "e1:3", turns: [], stalled: [] }), "again", "a read from before the stream began cannot be completed");
+  assert.equal(storeInstallFlight(store, { cursor: "e1:5", turns: [], stalled: [] }), "installed");
+  storeApply(store, started("t1"), "e1:6");
+  assert.equal(storeCheckpoint(store, "e1:6"), "same", "reconnected with everything replayed");
+  assert.equal(storeCheckpoint(store, "e1:9"), "gap", "a new connection replays nothing: 7 to 9 were missed");
+  assert.equal(storeCheckpoint(store, "e2:0"), "gap", "another life of the host");
+  assert.deepEqual([store.epoch, store.seq], ["e1", 6], "a gap changes nothing by itself: the reset that follows does");
+  const late = storeNew();
+  storeInstallFlight(late, { cursor: "e1:3", turns: [], stalled: [] }); // the page read before its stream opened
+  assert.equal(storeCheckpoint(late, "e1:5"), "gap", "and the stream began later than that read: what lay between was never sent");
+  assert.equal(storeCheckpoint(storeNew(), "not a position"), "same");
+});

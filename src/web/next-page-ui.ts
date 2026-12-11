@@ -466,6 +466,7 @@ body.electron-mac .side { padding-top: 40px; }
 .process > summary { cursor: pointer; color: var(--muted); font-size: 13px; padding: 4px 0; }
 .foot { display: flex; flex-direction: column; gap: 8px; margin-top: 18px; padding-top: 12px; border-top: 1px solid var(--border); } .foot .acts { flex-wrap: wrap; }
 .foot-links { display: flex; gap: 14px; flex-wrap: wrap; font-size: 13px; color: var(--muted); }
+.stream-state { position: fixed; left: 50%; top: 10px; transform: translateX(-50%); z-index: 40; background: var(--warn); color: var(--bg); padding: 5px 12px; border-radius: 10px; font-size: 12.5px; }
 .toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); background: var(--text); color: var(--bg); padding: 8px 14px; border-radius: 10px; font-size: 13px; max-width: 80vw; }
 @media (max-width: 720px) {
   body { flex-direction: column; }
@@ -612,6 +613,7 @@ ${NEXT_SET_SKILLS_CSS}${NEXT_SET_ORG_CONNECTORS_CSS}${NEXT_SET_TOPOLOGY_CSS}${NE
   <div class="inner" id="member-inner"></div>
 </aside>
 <div class="toast" id="toast" role="status" hidden></div>
+<div class="stream-state" id="stream-state" role="status" hidden></div>
 <script>
 var MSG = {{@messages}};
 function t(key, vars) {

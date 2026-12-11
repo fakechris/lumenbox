@@ -554,31 +554,82 @@ function renderView(view) {
   else renderWork(view);
 }
 
-function refresh() {
-  if (next.loading) { next.refreshAgain = true; return Promise.resolve(); }
-  next.loading = true;
-  if (settings.me) rereadRole(); // a role changed by an admin reaches this page with everything else (INV-2047)
+/**
+ * The page's lists, each read on its own (INV-2853). An event used to be a hint to read six endpoints again; now it
+ * names the lists it can have changed (pageEventSlices) and only those are read, once however many events ask, one
+ * read at a time for each. Every read takes a number when it is asked, and an answer is installed only if it is newer
+ * than what its list already holds (page-store.ts storeAsk, storeTake), so an event's read and a whole refresh cannot
+ * overwrite each other out of order.
+ */
+
+/** Who is here and what each is doing: the agents, this computer's sandbox, and the turns in flight as of the stream position they were read at. */
+function installState(got) {
+  boxes.state = got.box || null;
+  boxes.starting = !!(boxes.state && boxes.state.starting);
+  next.agents = {}; member.allTools = got.allTools || [];
+  (got.agents || []).forEach(function (agent) { next.agents[agent.id] = agent; });
+  // An agent named in the address, or remembered, decides which computer is shown; one this person can no
+  // longer see is not where they are (INV-2064).
+  if (chat.agentId && !next.agents[chat.agentId]) setChatTarget("");
+  if (chat.agentId && next.agents[chat.agentId]) chat.box = next.agents[chat.agentId].boxId || chat.box;
+  // One that cannot be brought up to date is read again (page-store.ts).
+  if (got.flight && storeInstallFlight(store, got.flight) === "again") sliceSoon("state");
+}
+function installAttention(got) { next.mine = stillWaiting(got.mine || []); next.unread = got.unread || []; next.readOnly = got.readOnly === true; }
+function installTasks(got) { next.rows = got.tasks || []; comeBackWhenDue(); }
+function installBoxes(got) { boxes.list = got[0].boxes || []; boxes.own = got[0].own || ""; settings.setup = got[1]; boxes.personal = got[2]; }
+
+/** Reads one list and installs the answer, unless a newer one for it is already held. */
+function sliceRead(name) {
+  var asked = storeAsk(store, name), take = function (install) { return function (got) { if (storeTake(store, name, asked)) install(got); }; };
+  if (name === "state") return getJson("/api/state").then(take(installState));
+  if (name === "attention") return getJson("/api/attention").then(take(installAttention));
+  if (name === "tasks") return getJson("/api/tasks/list?records=user&limit=100").then(take(installTasks));
   // A refused optional read must not prevent the rest of the page from drawing.
   var machines = getJson("/api/boxes?lang={{@locale}}").then(function (got) { return got; }, function () { return { boxes: [], own: "" }; });
   var setup = getJson("/api/setup").catch(function () { return settings.setup; });
   var personal = getJson("/api/personal-boxes/panel").catch(function () { return boxes.personal; });
-  return Promise.all([getJson("/api/state"), getJson("/api/attention"), getJson("/api/tasks/list?records=user&limit=100"), machines, setup, personal]).then(function (got) {
-    boxes.list = got[3].boxes || []; boxes.own = got[3].own || ""; boxes.state = got[0].box || null;
-    boxes.starting = !!(boxes.state && boxes.state.starting);
-    settings.setup = got[4];
-    boxes.personal = got[5];
-    var first = Object.keys(next.agents).length === 0;
-    next.agents = {}; member.allTools = got[0].allTools || [];
-    (got[0].agents || []).forEach(function (agent) { next.agents[agent.id] = agent; });
-    next.mine = stillWaiting(got[1].mine || []); next.unread = got[1].unread || []; next.readOnly = got[1].readOnly === true;
-    next.rows = got[2].tasks || [];
-    comeBackWhenDue();
-    // An agent named in the address, or remembered, decides which computer is shown; one this person can no
-    // longer see is not where they are (INV-2064).
-    if (chat.agentId && !next.agents[chat.agentId]) setChatTarget("");
-    // The turns in flight, as of the stream position the server read them at; one that cannot be brought up to date is read again (page-store.ts).
-    if (got[0].flight && storeInstallFlight(store, got[0].flight) === "again") next.refreshAgain = true;
-    if (chat.agentId && next.agents[chat.agentId]) chat.box = next.agents[chat.agentId].boxId || chat.box;
+  return Promise.all([machines, setup, personal]).then(take(installBoxes));
+}
+
+/** One list read again soon after an event that may have changed it: once for a burst of events, and never two reads of it at a time. */
+function sliceSoon(name) {
+  var slice = storeRead(store, name);
+  clearTimeout(slice.timer);
+  slice.timer = setTimeout(function () {
+    if (slice.loading) { slice.again = true; return; }
+    slice.loading = true;
+    sliceRead(name).then(function () {
+      render();
+      if (name === "tasks" && next.records === "system" && next.view === "work") loadSystemWork(); // what was stopped from its panel leaves this list too
+    }, failed).finally(function () { slice.loading = false; if (slice.again) { slice.again = false; sliceSoon(name); } });
+  }, 400);
+}
+
+/**
+ * The lists an event can have changed. Who is working and what waits on the person are two lists; work is a third; the
+ * sandboxes a fourth, read only when a sandbox moved. Nothing an agent does reads all of them.
+ */
+function pageEventSlices(event) {
+  var kind = event && event.type;
+  if (kind === "box_status" || kind === "activation_progress") return ["boxes", "state"];
+  if (kind === "task_changed") return ["tasks", "attention", "state"];
+  // What waits on a person, and so what each agent's row says it is waiting for. prompt: a reply may answer what waited (INV-2398);
+  // wait_settled: a secret request, a handover or a question ended (INV-2849); error: a host notice may be about something that waits now (INV-2646).
+  var waits = ["approval_pending", "approval_settled", "wait_settled", "reply_mark", "secret_requested", "question", "handover_pending", "credentials_needed", "credentials_covered",
+    "prompt", "told", "turn_finished", "turn_failed", "error"];
+  if (waits.indexOf(kind) >= 0) return ["attention", "state"];
+  if (kind === "tool_end" && event.tool === "SetTodos") return ["state"]; // a member moved through its list: its row's line is what it marked doing
+  return [];
+}
+
+/** Everything read again: at the start, after the person did something, and when the stream cannot say what it missed. */
+function refresh() {
+  if (next.loading) { next.refreshAgain = true; return Promise.resolve(); }
+  next.loading = true;
+  if (settings.me) rereadRole(); // a role changed by an admin reaches this page with everything else (INV-2047)
+  var first = Object.keys(next.agents).length === 0;
+  return Promise.all(["boxes", "state", "attention", "tasks"].map(sliceRead)).then(function () {
     render();
     if (next.records === "system" && next.view === "work") loadSystemWork(); // what was stopped from its panel leaves this list too
     // Work opened from a link was drawn before anybody's name was known.
@@ -714,10 +765,42 @@ function nextStart() {
   if (linked) openPanel(linked);
   refresh();
   // What changes a row or the inbox arrives as an event; the page re-reads rather than patching.
-  var events = new EventSource("/api/events");
-  events.onmessage = function (message) {
+  streamOpen();
+}
+
+/**
+ * The stream of events, kept open (INV-2853, 04-F6). The page used to open it once and never look at it again: a
+ * connection the browser gave up on left every dot, badge and card as it was, with nothing said. Now its state is
+ * shown while it is not connected, a connection the browser closed is opened again, and each (re)connection's first
+ * word — the position the stream is at — is compared with what the page holds: when events were missed between the
+ * two, everything is read again, exactly as when the host says so itself (a reset).
+ */
+var stream = { source: null, state: "", tries: 0, timer: 0 };
+function streamState(value) {
+  stream.state = value;
+  var line = $("stream-state");
+  if (!line) return;
+  line.hidden = value === "connected";
+  line.textContent = value === "connected" ? "" : t(value === "offline" ? "ui.next.stream.offline" : "ui.next.stream.reconnecting");
+}
+function streamOpen() {
+  var source = new EventSource("/api/events");
+  stream.source = source;
+  source.onopen = function () { stream.tries = 0; streamState("connected"); };
+  source.onmessage = function (message) {
     var event; try { event = JSON.parse(message.data); } catch (error) { return; }
     pageEvent(event, message.lastEventId);
+  };
+  // Where the stream stands as this connection begins. Ahead of the page with nothing replayed: events were missed.
+  if (source.addEventListener) source.addEventListener("checkpoint", function (message) { if (storeCheckpoint(store, message.lastEventId) === "gap") pageEvent({ type: "reset" }, message.lastEventId); });
+  source.onerror = function () {
+    if (stream.source !== source) return;
+    // Still trying by itself (readyState 0), or given up (2): then it is opened again here, a little later each time.
+    if (source.readyState !== 2) { streamState("reconnecting"); return; }
+    source.close(); streamState("offline");
+    stream.tries++;
+    clearTimeout(stream.timer);
+    stream.timer = setTimeout(streamOpen, Math.min(30000, 1000 * Math.pow(2, stream.tries - 1)));
   };
 }
 
@@ -737,12 +820,8 @@ function pageEvent(event, id) {
   if (held.expired && next.view === "chat" && event.agentId === chat.agentId) render(); // a question lapsed, in whichever of its conversations
   if (held.reset && kind !== "reset") refreshSoon(); // the stream is another's (the host restarted) and said so only by its ids
   if (kind === "template_staged") invalidateAgentTemplate(event.agentId);
-  // prompt: a reply may answer what waited (INV-2398); wait_settled: a secret request, a handover or a question ended (INV-2849).
-  var changes = ["box_status", "task_changed", "approval_pending", "approval_settled", "wait_settled", "reply_mark", "secret_requested", "question", "prompt", "told", "turn_finished", "turn_failed", "reset"];
-  if (changes.includes(kind)) refreshSoon();
-  if (kind === "handover_pending" || kind === "credentials_needed" || kind === "credentials_covered") refreshSoon(); // a desktop handed over, work stopped for credentials: both are listed under "Needs you" now (INV-2880)
-  if (kind === "error") refreshSoon(); // a host notice may be about something that waits on the person now: a routine that stopped running (INV-2646)
-  if (kind === "tool_end" && event.tool === "SetTodos") refreshSoon(); // a member moved through its list: its row's line is what it marked doing
+  // The lists this event can have changed are read again, each on its own; a gap in the stream reads everything.
+  if (kind === "reset") refreshSoon(); else pageEventSlices(event).forEach(sliceSoon);
   if (next.view === "files" && (kind === "turn_finished" || kind === "box_status") && workFiles.box === (event.boxId || next.agents[event.agentId]?.boxId)) {
     readWorkFiles(workFiles.box, workFiles.dir); render();
   }

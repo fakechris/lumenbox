@@ -1085,6 +1085,9 @@ function storeFunctions(world: Record<string, unknown> = {}): Record<string, any
   return Object.fromEntries(names.map(name => [name, context[name]]));
 }
 
+/** What `refresh` is made of since each of the page's lists is read on its own (INV-2853): the page's own functions, by name. */
+const LIST_READS = ["sliceRead", "sliceSoon", "installState", "installAttention", "installTasks", "installBoxes"];
+
 /** One function out of the page's own script, run with the globals it reads. */
 function pageFunction(name: string, globals: Record<string, unknown>, locale: "zh" | "en" = "en"): (...args: unknown[]) => unknown {
   const script = pageScripts(NEXT_PAGE(locale)).sort((a, b) => b.length - a.length)[0]!;
@@ -1150,9 +1153,10 @@ test("staging refreshes an open same-agent template panel without switching deta
   const eventStream: { onmessage?: (message: { data: string; lastEventId: string }) => void } = {};
   const next = { view: "chat", agents: {} };
   const root = { addEventListener() {} };
-  const told = { next, chat: { agentId: "", conversation: "main" }, renderSide() {}, refreshSoon() {}, panelChanged() {}, chatEvent() {}, cardsEvent() {}, boxSetupEvent() {}, directoryEvent() {}, render() {}, invalidateAgentTemplate, ...storeFunctions() };
+  const told = { next, chat: { agentId: "", conversation: "main" }, renderSide() {}, pageEventSlices: () => [], sliceSoon() {}, refreshSoon() {}, panelChanged() {}, chatEvent() {}, cardsEvent() {}, boxSetupEvent() {}, directoryEvent() {}, render() {}, invalidateAgentTemplate, ...storeFunctions() };
   const nextStart = pageFunction("nextStart", {
     pageEvent: pageFunction("pageEvent", told), // the stream's one way in (INV-2853): the page's own
+    streamOpen: pageFunction("streamOpen", { EventSource: function (path: string) { assert.equal(path, "/api/events"); return eventStream; }, pageEvent: pageFunction("pageEvent", told), stream: {}, streamState() {}, store: (told as Record<string, unknown>).store, storeCheckpoint: () => "same" }),
     getJson: () => new Promise(() => {}),
     document: { querySelectorAll: () => [], body: { classList: { add() {} } } },
     window: { addEventListener() {} },
@@ -1291,7 +1295,7 @@ test("welcome setup uses the latest box result even when setup is the last respo
   const drawn: string[][] = [];
   Object.assign(screen.globals, { panel: {}, rereadRole: () => {}, failed: (error: unknown) => { throw error; }, render: () => { drawn.push(sandboxStep()); },
     getJson: (path: string) => path === "/api/setup" ? delayedSetup : path.startsWith("/api/boxes") ? Promise.resolve({ boxes: [{ id: "b1", name: "Default", connected: true }], own: "b1" }) : Promise.resolve({ agents: [], box: {} }) });
-  const refresh = pageFunctions(["refresh", "stillWaiting"], screen.globals).refresh!;
+  const refresh = pageFunctions(["refresh", "stillWaiting", ...LIST_READS], screen.globals).refresh!;
   assert.deepEqual(sandboxStep(), ["○", "ui.first.step.sandbox · ui.first.state.stopped", "ui.first.startIt"]);
   const pending = refresh();
   await new Promise(resolve => setImmediate(resolve));
@@ -1314,7 +1318,7 @@ test("saving a model key takes the model step off Getting started without reload
     getJson: (path: string) => Promise.resolve(path === "/api/setup" ? { installationId: "fresh", edition: "personal", key: saved }
       : path.startsWith("/api/boxes") ? { boxes: [{ id: "b1", name: "Default", connected: true }], own: "b1" } : { agents: [{ id: "ada", name: "Ada", boxId: "b1" }], box: {} }),
   });
-  const page = pageFunctions(["modelForm", "modelBody", "selectOf", "labelled", "modelKeySource", "refresh", "stillWaiting"], screen.globals);
+  const page = pageFunctions(["modelForm", "modelBody", "selectOf", "labelled", "modelKeySource", "refresh", "stillWaiting", ...LIST_READS], screen.globals);
   const all = (node: PageFake): PageFake[] => [node, ...node.kids.flatMap(all)];
   const form = all(page.modelForm!() as PageFake) as (PageFake & { id?: string; value?: string })[];
   for (const input of form) if (input.value === undefined) input.value = "";
