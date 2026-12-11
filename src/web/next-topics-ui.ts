@@ -29,7 +29,7 @@ function doorOf(conversation) { var door = /^(feishu|dingtalk|telegram)/.exec(co
 /** The topic state is one agent's: whichever way another agent was chosen, what was open for the last one is forgotten. */
 function topicsOf(agentId) {
   if (chat.topicsFor === agentId) return;
-  chat.topicsFor = agentId; chat.topics = {}; chat.topicLive = {}; chat.topicSeen = {}; chat.topicExtra = []; chat.focusAsked = "";
+  chat.topicsFor = agentId; chat.topics = {}; chat.topicSeen = {}; chat.topicExtra = []; chat.focusAsked = "";
   chat.conversations = []; chat.conversationsTotal = 0; chat.olderPending = false;
 }
 
@@ -137,7 +137,10 @@ function topicNode(row, results, unread) {
     if (row.lastReply) node.appendChild(rich(row.lastReply.text + (row.lastReply.cut ? " …" : ""), "msg"));
   }
   var marks = [], agent = next.agents[chat.agentId];
-  if (chat.topicLive[id]) marks.push(t("ui.next.chat.working", { name: agent ? agent.name : "" }));
+  // Whether it is being answered is the store's to say: the turns in flight, read and kept by turn id (page-store.ts, INV-2853).
+  if (storeRunningIn(store, chat.agentId, id)) marks.push(t("ui.next.chat.working", { name: agent ? agent.name : "" }));
+  var stall = stallLine(agent, id);
+  if (stall) node.appendChild(stall);
   if (results.length) marks.push(t("ui.next.chat.waitsHere", { n: results.length }));
   if (unread) marks.push(t("ui.next.chat.unreadHere", { n: unread }));
   if (topicTime(row)) marks.push(agoText(topicTime(row)));
@@ -217,15 +220,16 @@ function showConversation(agentId, conversation) {
   render();
 }
 
-/** What happens in a topic while the page is open: a line that it is being answered, and the answer when it is done. */
+/**
+ * What happens in a topic while the page is open. Whether it is being answered is the store's (the line under it is drawn
+ * from the turns in flight). Here: its record may have changed, so an open topic is read again — on any event that names
+ * it but the words and steps that stream (storeRecordEvent), so an event nobody listed here cannot leave an open topic
+ * showing what is no longer so (INV-2853). The list of topics is read again when something was said or a turn ended.
+ */
 function topicEvent(event) {
   var id = event.conversation;
-  if (!id) return;
-  if (event.type === "reply_mark") { if (chat.topics[id]) openTopic(id, true); return; }
-  if (event.type === "turn_started") { chat.topicLive[id] = true; render(); return; }
-  if (event.type !== "prompt" && event.type !== "turn_finished" && event.type !== "turn_failed" && event.type !== "turn_interrupted") return;
-  if (event.type !== "prompt") delete chat.topicLive[id];
-  loadConversations(chat.agentId, 0);
+  if (!id || !storeRecordEvent(event.type)) return;
+  if (event.type === "prompt" || event.type === "turn_finished" || event.type === "turn_failed" || event.type === "turn_interrupted") loadConversations(chat.agentId, 0);
   if (chat.topics[id]) openTopic(id, true); // open or still opening: read again, and the read under way gives way to this one
 }
 `;

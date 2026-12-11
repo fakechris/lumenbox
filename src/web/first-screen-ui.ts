@@ -43,7 +43,7 @@ function sandboxHeading(box) {
   head.appendChild(el("span", "", sandboxTitle(box) + " ·"));
   var state = el("span", "sandbox-state", t("ui.first.state." + box.state)); state.dataset.state = box.state;
   head.appendChild(state);
-  head.addEventListener("click", function () { if (box.id && box.id !== chat.box) { chat.box = box.id; chat.agentId = ""; render(); } });
+  head.addEventListener("click", function () { if (box.id && box.id !== chat.box) { chat.box = box.id; setChatTarget(""); render(); } });
   line.appendChild(head);
   var act = box.state === "ready" || box.state === "preparing" ? undefined : sandboxActOf(box);
   if (act) {
@@ -98,9 +98,7 @@ function createSetupBox() {
   postJson("/api/personal-boxes/create", { requestId: settings.boxRequest }).then(function (got) {
     var box = (got.boxes || []).find(function (row) { return row.id === got.boxId; });
     if (!box || box.status !== "ready") throw new Error(box && box.error || t("ui.first.why.other"));
-    settings.boxRequest = ""; chat.box = box.id; chat.agentId = "";
-    chat.entries = []; chat.live = null; chat.liveSurfaces = {}; chat.plan = null;
-    chat.conversation = "main"; chat.loading = ""; chat.loadedFor = ""; chat.request++;
+    settings.boxRequest = ""; chat.box = box.id; setChatTarget("");
     chat.find = ""; chat.focus = "";
   }).catch(failed).finally(function () { settings.creatingBox = false; refresh(); });
 }

@@ -112,6 +112,8 @@ function chatEvent(event, cursor) {
   if (!event) return;
   if (event.type === "reset") {
     chatSyncReset(); chat.live = null; chat.forks = []; chat.liveSurfaces = {}; chat.pendingSendNow.clear();
+    // The stream cannot say what was missed, in any of the agent's conversations: the topics that are open are read again too (INV-2853).
+    if (chat.agentId && typeof openTopic === "function") Object.keys(chat.topics).forEach(function (id) { openTopic(id, true); });
     if (chat.agentId && !chatMissedAway()) loadThread();
     return;
   }
