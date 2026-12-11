@@ -209,7 +209,9 @@ export function lowered(baseline, files) {
  * guard (INV-1660) — a chat command, a Settings pane or a rule-file key outside its one home — and
  * the prompt ratchet (INV-1857) — the bytes of prompt and tool list an agent is sent, held in
  * `prompt-baseline.json` — and the surface ratchet (INV-2201) — the stable list of docs/106 §3, held in
- * `surface-baseline.json`. Their problems are this check's problems; what one says when it passes is passed on.
+ * `surface-baseline.json` — and the page-state guard (INV-2853) — top-level vars in the page scripts and calls
+ * of `refreshSoon()`, held in `page-state-baseline.json`. Their problems are this check's problems; what one
+ * says when it passes is passed on.
  */
 function guard(root, script, args = []) {
   const run = spawnSync(process.execPath, [join(root, "scripts", script), ...args], { cwd: root, encoding: "utf8" });
@@ -261,12 +263,14 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     const next = lowered(baseline, files);
     writeFileSync(path, `${JSON.stringify(next, null, 2)}\n`);
     console.log(`[arch] ${BASELINE_FILE}: ${Object.keys(next.size.files).length} oversized file(s), ${next.env.files.length} env reader(s) outside the layers (lowered or removed only)`);
-    process.exit(spawnSync(process.execPath, [join(root, "scripts", "prompt-ratchet.mjs"), "--write-baseline"], { cwd: root, stdio: "inherit" }).status ?? 1);
+    const pageState = spawnSync(process.execPath, [join(root, "scripts", "page-state-guard.mjs"), "--write-baseline"], { cwd: root, stdio: "inherit" }).status ?? 1;
+    process.exit(pageState || (spawnSync(process.execPath, [join(root, "scripts", "prompt-ratchet.mjs"), "--write-baseline"], { cwd: root, stdio: "inherit" }).status ?? 1));
   }
   const previous = previousBaseline(root);
   const prompt = guard(root, "prompt-ratchet.mjs");
   const surface = guard(root, "surface-ratchet.mjs"); // the stable surface (INV-2201): additions by saying so, removals through src/deprecations.ts
-  const problems = [...verify(baseline, files, previous), ...guard(root, "registry-guard.mjs").problems, ...prompt.problems, ...surface.problems];
+  const pageState = guard(root, "page-state-guard.mjs"); // the page's state in its store (INV-2853): no new top-level var, no new refreshSoon()
+  const problems = [...verify(baseline, files, previous), ...guard(root, "registry-guard.mjs").problems, ...prompt.problems, ...surface.problems, ...pageState.problems];
   if (problems.length > 0) {
     console.error(`[arch] ${problems.length} problem(s):\n  ${problems.join("\n  ")}`);
     process.exit(1);
@@ -275,5 +279,5 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   const wide = Object.values(baseline.width?.files ?? {}).reduce((sum, count) => sum + count, 0);
   const chars = Object.values(baseline.size?.chars ?? {}).reduce((sum, count) => sum + count, 0);
   console.log(`[arch] ok: ${files.length} production files; ${over} over the limit and held at their ceilings (${chars} characters among them); ${wide} over-wide line(s) held and falling; ${(baseline.env?.files ?? []).length} env reader(s) held outside the layers${previous === undefined ? " (no merge base to compare the baseline with)" : ""}`);
-  for (const line of [...prompt.said, ...surface.said]) console.log(line);
+  for (const line of [...prompt.said, ...surface.said, ...pageState.said]) console.log(line);
 }

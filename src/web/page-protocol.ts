@@ -43,8 +43,12 @@ export interface QuestionEvent {
   question: string; options?: string[]; fallback?: string; recommended?: string;
 }
 
-/** An agent drew or updated a card (docs/79); `messages` are the A2UI messages the page's processor takes. */
-export interface SurfaceEvent { type: "surface"; agentId: string; agentName: string; conversation: string; surfaceId: string; title?: string; messages: A2uiMessage[] }
+/**
+ * An agent drew or updated a card (docs/79); `messages` are the A2UI messages the page's processor takes: what this call
+ * adds. `toolUseId` names the ShowUI call, as the record names it, so the page takes each call once (04-F19); a card a
+ * run's report shows was drawn by no call and has none.
+ */
+export interface SurfaceEvent { type: "surface"; agentId: string; agentName: string; conversation: string; surfaceId: string; title?: string; messages: A2uiMessage[]; toolUseId?: string }
 
 /** An approval was just created; the desktop shell turns this into a notification. `id` is the approval's. */
 export interface ApprovalPendingEvent {

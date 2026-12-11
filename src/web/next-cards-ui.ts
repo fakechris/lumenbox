@@ -241,21 +241,40 @@ function mountSurface(item) {
 function surfaceItem(id, title, conversation) {
   var where = conversation || chat.conversation, key = chat.agentId + "/" + where + "/" + id, item = cards.surfaces[key];
   if (!item) {
-    item = cards.surfaces[key] = { id: id, conversation: where, messages: [], applied: 0, node: el("div", "card-plain"), body: el("div", "", t("ui.next.card.drawing")), done: el("div", "why") };
+    item = cards.surfaces[key] = { id: id, conversation: where, messages: [], applied: 0, base: null, live: [], recorded: {}, node: el("div", "card-plain"), body: el("div", "", t("ui.next.card.drawing")), done: el("div", "why") };
     item.head = el("div", "card-head", title || "");
     item.node.appendChild(item.head); item.node.appendChild(item.body); item.node.appendChild(item.done);
   } else if (title) item.head.textContent = title;
   return item;
 }
 
-/** Messages for a surface: from the transcript on load (the whole draw), or one live event's new part. */
-function feedSurface(id, title, messages, whole, conversation) {
-  var item = surfaceItem(id, title, conversation);
-  if (whole) { if (messages.length > item.messages.length) item.messages = messages.slice(); }
-  else item.messages = item.messages.concat(messages || []);
+/**
+ * Messages for a surface, by the ShowUI call that sent them (04-F19). The record gives each call's whole draw, in the
+ * order the calls were made; a live event gives one call's new part. The card is the newest draw the page has from the
+ * record, with the live parts of the calls made after it: each call is taken once from either source, and a draw the
+ * page had not seen rebuilds the card from it. It was judged by the length of its list: a second call with as many
+ * messages as the first was dropped after a reload, and a longer one skipped the messages the first had already counted.
+ */
+function feedSurface(id, title, messages, whole, conversation, callId) {
+  var item = surfaceItem(id, title, conversation), got = (messages || []).slice();
+  var call = callId || (whole ? "draw:" + JSON.stringify(got) : "live:" + item.live.length); // a record from before calls were named: its words name it
+  var seen = item.recorded[call] || item.live.some(function (row) { return row.call === call; });
+  if (whole && !item.recorded[call]) { item.recorded[call] = true; item.base = { call: call, messages: got }; }
+  else if (!whole && !seen) item.live.push({ call: call, messages: got });
+  surfaceSync(item);
   if (cards.vendor === "failed") item.body.textContent = t("ui.next.card.noVendor");
   else vendorReady(function () { mountSurface(item); });
   return item.node;
+}
+
+/** What the card should have processed: the newest draw from the record, then the live parts of the calls since. Started again when that is not what it has. */
+function surfaceSync(item) {
+  var base = item.base, after = base ? item.live.map(function (row) { return row.call; }).indexOf(base.call) + 1 : 0, want = base ? base.messages.slice() : [];
+  item.live.slice(after).forEach(function (row) { if (!item.recorded[row.call]) want = want.concat(row.messages); });
+  if (JSON.stringify(want.slice(0, item.messages.length)) !== JSON.stringify(item.messages)) {
+    item.processor = null; item.surface = null; item.closed = false; item.applied = 0; item.body.textContent = t("ui.next.card.drawing");
+  }
+  item.messages = want;
 }
 
 function cardsEvent(event) {
@@ -270,7 +289,7 @@ function cardsEvent(event) {
     if (next.view === "chat") render();
   }
   else if (kind === "surface" && event.agentId === chat.agentId && (event.conversation || "main") === chat.conversation) {
-    feedSurface(event.surfaceId, event.title, event.messages || [], false);
+    feedSurface(event.surfaceId, event.title, event.messages || [], false, event.conversation, event.toolUseId);
     chat.liveSurfaces[event.surfaceId] = true;
     if (next.view === "chat") render();
   }

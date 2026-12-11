@@ -503,7 +503,7 @@ function drawEntries(target, entries, between, conversation) {
       (entry.tools || []).forEach(function (tool) {
         if (!tool.surface || tool.isError) return;
         flush();
-        target.appendChild(feedSurface(tool.surface.surfaceId, tool.surface.title, tool.surface.messages || [], true, conversation));
+        target.appendChild(feedSurface(tool.surface.surfaceId, tool.surface.title, tool.surface.messages || [], true, conversation, tool.toolUseId));
         drawn[tool.surface.surfaceId] = true;
       });
       var added = (entry.tools || []).filter(function (tool) { return !tool.question && !((tool.surface || tool.delegate) && !tool.isError); });
@@ -526,7 +526,7 @@ function drawEntries(target, entries, between, conversation) {
     }
     flush(entry.at);
     since = entry.at || ""; // after an untimed entry nothing can be timed: the fold says how many steps instead
-    if (entry.kind === "text") target.appendChild(drawnSaid(entry, index)); // next-land-ui.ts
+    if (entry.kind === "text") target.appendChild(drawnSaid(entry)); // next-land-ui.ts
     else if (entry.kind === "peer") {
       var peerLines = (entry.messages || []).map(function (message) { return { head: message.from, text: message.text }; });
       target.appendChild(fold(withMembers(entry.messages || []), peerLines, "peer:" + convKey + ":" + (entry.at || index)));

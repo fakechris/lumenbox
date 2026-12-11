@@ -196,7 +196,7 @@ function forkSpawnReply(thread, fork) {
     var sameTurn = typeof spawnTurn === "string" && typeof candidate.turnId === "string" && candidate.turnId === spawnTurn;
     if (typeof spawnTurn === "string" && typeof candidate.turnId === "string" && candidate.turnId !== spawnTurn) break;
     if (crossedUser && !sameTurn) break;
-    var reply = children.find(function (node) { return node.dataset && node.dataset.entry === String(j); });
+    var key = entryKey(candidate), reply = children.find(function (node) { return node.dataset && node.dataset.entryKey === key; });
     if (reply) return reply;
   }
   return null;
@@ -204,7 +204,7 @@ function forkSpawnReply(thread, fork) {
 
 function forkFallbackAnchor(thread) {
   var children = Array.prototype.slice.call(thread.childNodes || []);
-  return children.find(function (node) { return node.dataset && node.dataset.entry !== undefined; }) || children[0] || null;
+  return children.find(function (node) { return node.dataset && node.dataset.entryKey !== undefined; }) || children[0] || null;
 }
 
 /** Renders inline parallel worker chips for forks belonging to the current conversation. */

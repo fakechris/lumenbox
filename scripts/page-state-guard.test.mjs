@@ -1,0 +1,20 @@
+/** The page-state guard (INV-2853): it counts what spreads the page's state, and a count over its ceiling is a problem. */
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { countPageState, pageStateProblems } from "./page-state-guard.mjs";
+
+test("top-level vars of the page scripts and refreshSoon() calls are counted; the definition is not a call; a count may not grow", () => {
+  const root = mkdtempSync(join(tmpdir(), "page-state-")), web = join(root, "src", "web");
+  mkdirSync(web, { recursive: true });
+  writeFileSync(join(web, "next-a-ui.ts"), "export const A = `\nvar held = {};\nfunction refreshSoon() { go(); }\nfunction f() {\n  var local = 1; refreshSoon(); readAgain([\"state\"]);\n}\n`;\n");
+  writeFileSync(join(web, "other-ui.ts"), "var classic = 1;\nrefreshSoon(); refreshSoon();\n");
+  writeFileSync(join(web, "next-a-ui.test.ts"), "var notCounted = 1; refreshSoon();\n");
+  const found = countPageState(root);
+  assert.deepEqual(found.vars, ["src/web/next-a-ui.ts:2"], "a var inside a function is that function's; a classic page script is not one of these");
+  assert.deepEqual(found.refreshSoon, ["src/web/next-a-ui.ts:5", "src/web/other-ui.ts:2", "src/web/other-ui.ts:2"]);
+  assert.deepEqual(pageStateProblems(found, { vars: 1, refreshSoon: 3 }), []);
+  assert.equal(pageStateProblems(found, { vars: 0, refreshSoon: 2 }).length, 2);
+});

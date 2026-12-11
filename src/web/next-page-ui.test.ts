@@ -510,7 +510,7 @@ test("the working line says what the tool is doing in the reader's language, nev
   assert.deepEqual(recorded.filter(entry => entry.kind === "text").map(entry => [entry.text, (entry as { live?: true }).live ?? (entry as { opening?: true }).opening]), [["你可以创建agent吗", undefined], ["先看参数。", true], ["能建。我先看一下任务板。", true]], "the record says the same: the first line said first, the next said before its step");
   const thread = fakeEl("div", "thread");
   const foldShared = { el: fakeEl, document: { createTextNode: (text: string) => fakeEl("#text", "", text) } };
-  const drawEntries = pageFunction("drawEntries", { el: fakeEl, t: (key: string) => key, tCount: (key: string, n: number) => `${key}(${n})`, clip: (text: string) => text, workedFor: () => "", fold: pageFunction("fold", foldShared), drawnSaid: pageFunction("drawnSaid", { bubble: (entry: { text: string }) => fakeEl("div", "msg", entry.text) }) }) as (target: Fake, entries: unknown[]) => unknown;
+  const drawEntries = pageFunction("drawEntries", { el: fakeEl, t: (key: string) => key, tCount: (key: string, n: number) => `${key}(${n})`, clip: (text: string) => text, workedFor: () => "", fold: pageFunction("fold", foldShared), drawnSaid: pageFunction("drawnSaid", { entryKey: pageFunction("entryKey", {}), bubble: (entry: { text: string }) => fakeEl("div", "msg", entry.text) }) }) as (target: Fake, entries: unknown[]) => unknown;
   drawEntries(thread, [said, { kind: "text", role: "assistant", aside: true, text: "a draft a gate sent back" }]);
   const textOf = (node: Fake): string => node.text + node.kids.map(textOf).join("");
   assert.deepEqual(thread.kids.map(node => node.cls), ["fold"], "intermediate tool narration goes into the steps fold, not a standalone bubble (INV-2771)");
@@ -1967,7 +1967,7 @@ test("a turn's process is one line saying how long it took, a teammate's message
   const workedFor = pageFunction("workedFor", { t, Date, Math }) as (from: string, to: string) => string;
   const tCount = pageFunction("tCount", { t, MSG: MESSAGES.en });
   const bubble = (entry: { text: string }) => fakeEl("div", "msg", entry.text);
-  const shared = { t, tCount, el: fakeEl, document, clip: pageFunction("clip", { String }), workedFor, withMembers: pageFunction("withMembers", { t }), bubble, drawnSaid: pageFunction("drawnSaid", { bubble }) };
+  const shared = { t, tCount, el: fakeEl, document, clip: pageFunction("clip", { String }), workedFor, withMembers: pageFunction("withMembers", { t }), bubble, drawnSaid: pageFunction("drawnSaid", { bubble, entryKey: pageFunction("entryKey", {}) }) };
   const drawEntries = pageFunction("drawEntries", { ...shared, fold: pageFunction("fold", shared) }) as (target: Fake, entries: unknown[]) => unknown;
   const long = "Checked the DST branch. ".repeat(20).trim();
   const entries = [
@@ -2012,7 +2012,7 @@ test("a single turn with multiple text+tool_use blocks renders opening, Tell, an
   const workedFor = pageFunction("workedFor", { t, Date, Math }) as (from: string, to: string) => string;
   const tCount = pageFunction("tCount", { t, MSG: MESSAGES.en });
   const bubble = (entry: { role: string; text: string }) => fakeEl("div", entry.role === "user" ? "msg-me" : "msg", entry.text);
-  const shared = { t, tCount, el: fakeEl, document, clip: pageFunction("clip", { String }), workedFor, withMembers: pageFunction("withMembers", { t }), bubble, drawnSaid: pageFunction("drawnSaid", { bubble }) };
+  const shared = { t, tCount, el: fakeEl, document, clip: pageFunction("clip", { String }), workedFor, withMembers: pageFunction("withMembers", { t }), bubble, drawnSaid: pageFunction("drawnSaid", { bubble, entryKey: pageFunction("entryKey", {}) }) };
   const drawEntries = pageFunction("drawEntries", { ...shared, fold: pageFunction("fold", shared) }) as (target: Fake, list: unknown[]) => unknown;
   const thread = fakeEl("div", "thread");
   drawEntries(thread, entries);
@@ -2039,7 +2039,7 @@ test("workedFor and split folds around teammate replies", () => {
   const workedFor = pageFunction("workedFor", { t, Date, Math }) as (from: string, to: string) => string;
   const tCount = pageFunction("tCount", { t, MSG: MESSAGES.en });
   const bubble = (entry: { text: string }) => fakeEl("div", "msg", entry.text);
-  const shared = { t, tCount, el: fakeEl, document, clip: pageFunction("clip", { String }), workedFor, withMembers: pageFunction("withMembers", { t }), bubble, drawnSaid: pageFunction("drawnSaid", { bubble }) };
+  const shared = { t, tCount, el: fakeEl, document, clip: pageFunction("clip", { String }), workedFor, withMembers: pageFunction("withMembers", { t }), bubble, drawnSaid: pageFunction("drawnSaid", { bubble, entryKey: pageFunction("entryKey", {}) }) };
   const drawEntries = pageFunction("drawEntries", { ...shared, fold: pageFunction("fold", shared) }) as (target: Fake, entries: unknown[]) => unknown;
 
   assert.equal(workedFor("2026-11-20T09:00:00Z", "2026-11-20T09:00:40Z"), "ui.next.chat.workedBrief");
@@ -3640,7 +3640,7 @@ test("scrolling up shows ↓ Latest (or ↓ N new), pressing it jumps to the end
   const bar = { hidden: true }, btn = { textContent: "", dataset: {} as Record<string, string> };
   const children = [
     { dataset: { topic: "feishu:1" }, top: -320, bottom: -20, getBoundingClientRect() { return { top: this.top, bottom: this.bottom }; } },
-    { dataset: { entry: "4" }, top: 18, bottom: 180, getBoundingClientRect() { return { top: this.top, bottom: this.bottom }; } },
+    { dataset: { entryKey: "m:m4" }, top: 18, bottom: 180, getBoundingClientRect() { return { top: this.top, bottom: this.bottom }; } },
   ];
   const thread = { children, style: { paddingBottom: "" } };
   const view = {
@@ -4291,6 +4291,7 @@ test("inline parallel worker pills, idle background summary bar, and right-pane 
   const { runInNewContext } = await import("node:vm");
   runInNewContext(NEXT_FORK_JS.replaceAll("{{@locale}}", "en"), sandbox);
   runInNewContext((await import("./next-stop-work-ui.ts")).NEXT_STOP_WORK_JS, sandbox); // what stopping a run says (INV-2741)
+  sandbox.entryKey = pageFunction("entryKey", {}); // what a message is known by (next-land-ui.ts, 04-F7)
   const visibleText = sandbox.forkVisibleText as (value: string) => string;
   assert.equal(visibleText('Quoted prose says "HANDOFF: is a label".'), 'Quoted prose says "HANDOFF: is a label".');
   assert.equal(visibleText("Quoted prose: HANDOFF: not a structured line"), "Quoted prose: HANDOFF: not a structured line");
@@ -4299,9 +4300,11 @@ test("inline parallel worker pills, idle background summary bar, and right-pane 
   assert.equal(visibleText('Findings\nHANDOFF: {"status":"done","reason":"Index completed"}\nquoted suffix'), 'Findings\nHANDOFF: {"status":"done","reason":"Index completed"}\nquoted suffix');
 
   // 1. Inline parallel worker strip renders both chips with status and live activity phrase.
+  // A message is drawn with what it is known by (entryKey, 04-F7): here, the record's message at that place.
+  const drawnAs = (index: number) => (sandbox.entryKey as (entry: unknown) => string)((chat.entries as unknown[])[index]);
   const thread = makeEl("div", "thread");
-  const spawnReply = makeEl("div", "msg"); spawnReply.dataset.entry = "2";
-  const correctionReply = makeEl("div", "msg"); correctionReply.dataset.entry = "3";
+  const spawnReply = makeEl("div", "msg"); spawnReply.dataset.entryKey = drawnAs(2);
+  const correctionReply = makeEl("div", "msg"); correctionReply.dataset.entryKey = drawnAs(3);
   thread.appendChild(spawnReply);
   thread.appendChild(correctionReply);
   (sandbox.renderConversationForkStrip as (n: Fake) => void)(thread);
@@ -4321,13 +4324,13 @@ test("inline parallel worker pills, idle background summary bar, and right-pane 
     { kind: "text", role: "assistant", text: "Existing assistant reply." },
   ];
   const fallbackThread = makeEl("div", "thread"), fallbackReply = makeEl("div", "msg");
-  fallbackReply.dataset.entry = "1"; fallbackThread.appendChild(fallbackReply);
+  fallbackReply.dataset.entryKey = drawnAs(1); fallbackThread.appendChild(fallbackReply);
   (sandbox.renderConversationForkStrip as (n: Fake) => void)(fallbackThread);
   assert.equal(fallbackThread.kids[0]!.dataset.forkStrip, "1", "a steer result that mentions an id does not count as a spawn");
   assert.equal(fallbackThread.kids[1], fallbackReply);
   chat.entries.push({ kind: "text", role: "assistant", text: "A later unrelated reply." });
   const laterThread = makeEl("div", "thread"), earlier = makeEl("div", "msg"), later = makeEl("div", "msg");
-  earlier.dataset.entry = "1"; later.dataset.entry = "2"; laterThread.appendChild(earlier); laterThread.appendChild(later);
+  earlier.dataset.entryKey = drawnAs(1); later.dataset.entryKey = drawnAs(2); laterThread.appendChild(earlier); laterThread.appendChild(later);
   (sandbox.renderConversationForkStrip as (n: Fake) => void)(laterThread);
   assert.equal(laterThread.kids[0]!.dataset.forkStrip, "1", "the fallback stays before the transcript instead of jumping after a new reply");
   chat.entries = [
@@ -4336,7 +4339,7 @@ test("inline parallel worker pills, idle background summary bar, and right-pane 
     { kind: "text", role: "assistant", turnId: "later-turn", text: "An unrelated response." },
   ];
   const unrelatedThread = makeEl("div", "thread"), laterUser = makeEl("div", "msg"), unrelatedReply = makeEl("div", "msg");
-  laterUser.dataset.entry = "1"; unrelatedReply.dataset.entry = "2";
+  laterUser.dataset.entryKey = drawnAs(1); unrelatedReply.dataset.entryKey = drawnAs(2);
   unrelatedThread.appendChild(laterUser); unrelatedThread.appendChild(unrelatedReply);
   (sandbox.renderConversationForkStrip as (n: Fake) => void)(unrelatedThread);
   assert.equal(unrelatedThread.kids[0]!.dataset.forkStrip, "1", "a missing spawn reply falls back before later turns rather than anchoring to an unrelated reply");
