@@ -18,8 +18,7 @@ ${deliveredWhere.toString()}
 ${deliveredFiles.toString()}
 
 var PREVIEW_KIND = { png: "image", jpg: "image", jpeg: "image", gif: "image", webp: "image", mp4: "video", webm: "video", md: "text", txt: "text", csv: "text", json: "text", log: "text" };
-// A preview node belongs to one surface: appending it on a redraw would move it out of the other.
-var deliveredPreviews = { panel: {}, review: {} };
+// A preview node belongs to one surface: appending it on a redraw would move it out of the other. They are kept by surface in the page's store (store.ui.deliveredPreviews, page-store.ts).
 
 function deliverableAddress(taskId, id) { return "/api/tasks/deliverable?task=" + encodeURIComponent(taskId) + "&id=" + encodeURIComponent(id); }
 
@@ -89,7 +88,7 @@ function deliveredEntry(taskId, file, previews) {
 /** A task's files as entries into a box, and what is left of its evidence: lines that name no delivered file, as text. */
 function deliveredInto(box, task, evidence, surface) {
   var read = deliveredFiles(task.deliverables || [], evidence || [], DELIVERED_WORK);
-  read.files.forEach(function (file) { box.appendChild(deliveredEntry(task.id, file, deliveredPreviews[surface])); });
+  read.files.forEach(function (file) { box.appendChild(deliveredEntry(task.id, file, store.ui.deliveredPreviews[surface])); });
   read.evidence.forEach(function (line) { box.appendChild(el("div", "evidence", line)); });
   return read;
 }
@@ -109,7 +108,7 @@ function openDeliveredPath(path, agentId, boxId) {
   });
   if (!best) return false;
   var key = best.row.id + "/" + best.item.id;
-  if (!deliveredPreviews.panel[key]) deliveredPreviews.panel[key] = deliverablePreview(best.row.id, best.item);
+  if (!store.ui.deliveredPreviews.panel[key]) store.ui.deliveredPreviews.panel[key] = deliverablePreview(best.row.id, best.item);
   openPanel(best.row.id);
   return true;
 }

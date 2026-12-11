@@ -24,6 +24,7 @@ import { NEXT_AGENT_DRAWER_JS } from "./next-agent-drawer-ui.ts";
 import { NEXT_FILE_ICONS_JS } from "./next-file-icons-ui.ts";
 import { NEXT_CHAT_JS } from "./next-chat-ui.ts";
 import { NEXT_STORE_JS } from "./next-store-ui.ts";
+import { PAGE_STORE_JS } from "./page-store.ts";
 import { NEXT_DOCK_JS } from "./next-dock-ui.ts";
 import { NEXT_STOP_JS } from "./next-stop-ui.ts";
 import { NEXT_ATTACH_JS } from "./next-attach-ui.ts";
@@ -1080,7 +1081,7 @@ test("the panel offers to pick a paused goal up when the server says this person
 function storeFunctions(world: Record<string, unknown> = {}): Record<string, any> {
   const context = vm.createContext({ el: fakeEl, t: (key: string) => key, chat: {}, ...world });
   vm.runInContext(NEXT_STORE_JS, context);
-  const names = ["store", "storeApply", "storeInstallFlight", "storeAgentRunning", "storeRunningIn", "storeStalled", "storeRecordEvent", "agentRunning", "setChatTarget", "stallLine"];
+  const names = ["store", "storeApply", "storeInstallFlight", "storeAgentRunning", "storeRunningIn", "storeStalled", "storeRecordEvent", "storeExpiredKeys", "storeExpired", "storeExpiredOver", "agentRunning", "setChatTarget"];
   return Object.fromEntries(names.map(name => [name, context[name]]));
 }
 
@@ -2199,7 +2200,7 @@ test("\"/\" opening a message asks for a skill, \"@\" at a word asks for a colle
     el: () => ({ appendChild() {}, addEventListener() {} }), agentsHere: () => [{ id: "bo", name: "Bo" }], roleOf: () => "",
     getJson: async () => ({ skills: [{ name: "summarise", slug: "summarise" }] }),
   });
-  vm.runInContext(NEXT_COMPOSER_JS, page);
+  vm.runInContext(PAGE_STORE_JS + NEXT_COMPOSER_JS, page);
   const typed = async (value: string) => {
     input.value = value; input.selectionStart = value.length; vm.runInContext("renderComposerMenu()", page);
     await new Promise(resolve => setImmediate(resolve)); // the skills, read the first time one is asked for
@@ -2226,7 +2227,7 @@ test("slash reopens with fresh skills and ignores a response from a previously s
     el: () => ({ appendChild() {}, addEventListener() {} }),
     getJson: (path: string) => new Promise((resolve, reject) => requests.push({ path, accept: name => resolve({ skills: [{ name }] }), reject })),
   });
-  vm.runInContext(NEXT_COMPOSER_JS, page);
+  vm.runInContext(PAGE_STORE_JS + NEXT_COMPOSER_JS, page);
   const render = () => vm.runInContext("renderComposerMenu()", page);
   const rows = () => vm.runInContext("composer.rows.map(function (row) { return row.name; }).join()", page);
   const settle = () => new Promise(resolve => setImmediate(resolve));
@@ -2892,7 +2893,7 @@ test("an agent's topics stay its own: a refresh keeps the older ones, a stale re
   const row = (id: string, at: string, extra: Record<string, unknown> = {}) => ({ id, lastAt: at, firstLine: `asked in ${id}`, ...extra });
   const chat = { agentId: "bob", conversation: "main", conversations: [] as { id: string }[], conversationsTotal: 0, topicsFor: "bob", topics: {} as Record<string, { entries?: unknown[] }>,
     topicExtra: [], topicAsked: 0, olderPending: false, focus: "", entries: [] as unknown[] };
-  const globals = { chat, conversationAsked: 0, next: { view: "chat", agents: {} }, getJson, encodeURIComponent, render: () => {}, topicsOf: () => {}, topicsSeen: () => {}, postJson: () => Promise.resolve({}), refreshSoon: () => {}, failed: () => {},
+  const globals = { chat, store: { ui: { conversationAsked: 0 } }, next: { view: "chat", agents: {} }, getJson, encodeURIComponent, render: () => {}, topicsOf: () => {}, topicsSeen: () => {}, postJson: () => Promise.resolve({}), refreshSoon: () => {}, failed: () => {},
     anchorQuery: pageFunction("anchorQuery", { chat, encodeURIComponent }) };
 
   const load = pageFunction("loadConversations", globals);
@@ -3910,18 +3911,21 @@ test("top floating pill opens centered focus decision popover, inline checkpoint
   // 4. Expired ask card offers one-click Retry.
   const retried: unknown[] = [];
   // "Expired" is remembered by the question's id (INV-2849); by its words only when nothing names it.
-  const expiredKey = pageFunction("expiredKey", {}) as (asked: { questionId?: string; question: string }) => string;
-  assert.deepEqual([expiredKey({ questionId: "q7", question: "Connect your Mac?" }), expiredKey({ question: "Connect your Mac?" })], ["id:q7", "words:Connect your Mac?"]);
-  const expiredMap: Record<string, boolean> = { "words:Connect your Mac?": true, "id:q7": true };
+  // It is the store's to remember now (page-store.ts, INV-2853), and the words are kept within their own agent and conversation.
+  const held = storeFunctions();
+  const expiredKeys = held.storeExpiredKeys as (agentId: string, conversation: string, asked: { questionId?: string; question: string }) => string[];
+  assert.deepEqual([expiredKeys("ada", "main", { questionId: "q7", question: "Connect your Mac?" })[0], expiredKeys("ada", "main", { question: "Connect your Mac?" })[0]], ["id:q7", "words:ada\nmain\nConnect your Mac?"]);
+  const expiredMap = held.store.expired as Record<string, boolean>;
+  Object.assign(expiredMap, { "words:ada\nmain\nConnect your Mac?": true, "id:q7": true });
   const expiredAskCard = pageFunction("expiredAskCard", {
-    el: fakeEl, t, clip: (s: string) => s, chat: { agentId: "ada", conversation: "main", expired: expiredMap }, expiredKey,
+    el: fakeEl, t, clip: (s: string) => s, chat: { agentId: "ada", conversation: "main" }, store: held.store, storeExpiredOver: held.storeExpiredOver,
     postJson: (p: string, b: unknown) => { retried.push([p, b]); return Promise.resolve({}); }, loadThread: () => {}, failed: () => {},
   }) as (tool: unknown, agent: unknown) => Fake;
   const expCard = expiredAskCard({ question: { question: "Connect your Mac?" } }, { id: "ada", name: "Ada" });
   const retryBtn = expCard.kids[2]!.kids[0]!;
   assert.equal(retryBtn.text, "ui.next.act.retry");
   retryBtn.press!();
-  assert.deepEqual(expiredMap, { "id:q7": true }, "the retry clears that question, and not another asked in the same words");
+  assert.deepEqual(JSON.parse(JSON.stringify(expiredMap)), { "id:q7": true }, "the retry clears that question, and not another asked in the same words");
   assert.equal(JSON.stringify(retried), JSON.stringify([["/api/prompt", { agent: "ada", conversation: "main", text: "ui.next.need.retryPrompt(Connect your Mac?)" }]]));
 
   // 5. Sidebar inline pending drawer + Snoozed / Resolved today counts.
@@ -4724,7 +4728,7 @@ test("streaming text deltas and tool_start status updates patch live bubble/bar 
     chatScroll: scrollState,
     ownTurn: () => true,
     t: (k: string) => k,
-    stoppingLine: () => "Stopping...",
+    stoppingLine: () => "Stopping...", chatStopping: () => false, // nobody pressed Stop in this test (the press is the store's, next-store-ui.ts)
     bubble: (e: { text: string }) => makeNode("msg", e.text),
     scrollToEnd: () => { scrollEnds++; },
     renderChatJump: () => { jumpUpdates++; },

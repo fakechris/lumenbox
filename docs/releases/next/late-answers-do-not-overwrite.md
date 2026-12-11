@@ -1,0 +1,4 @@
+section: Fixed
+inv: INV-2853
+
+Answers that arrive late no longer overwrite what is on screen. Pressing Stop stays pressed while the conversation is re-read, even in the first moments of a turn, and a refused Stop puts the button back instead of leaving "Stopping…" for good. The work panel no longer flips back to how the work was before you acted on it, and the background-run inspector keeps up with a run that writes quickly instead of freezing until it pauses. A press on "Needs you" lands on its message even when the conversation was being read at that moment. A question that lapsed is remembered by the question itself, so the same words asked again, or asked of another agent, are not shown as expired. A conversation that cannot be read says so once, with a Retry button, instead of raising the same error on every redraw.

@@ -30,7 +30,7 @@ export interface FlightTurn { turnId: string; agentId: string; conversation: str
 export interface Stall { agentId: string; conversation: string; /** The messages no turn could be started on: the mark goes on them. */ messageIds: string[]; error: string; seq?: number }
 /** What `GET /api/state` says of the turns in flight, with the stream position it was true at. */
 export interface FlightSnapshot { cursor: string; turns: FlightTurn[]; stalled: Stall[] }
-export interface StoreEvent { type: string; agentId?: string; conversation?: string; turnId?: string; executionId?: string; scope?: string; messageIds?: string[]; error?: string }
+export interface StoreEvent { type: string; questionId?: string; question?: string; agentId?: string; conversation?: string; turnId?: string; executionId?: string; scope?: string; messageIds?: string[]; error?: string }
 export interface FlightSlice {
   /** Counts every change, so a view can tell whether what it drew is still what is held. */
   rev: number;
@@ -53,11 +53,32 @@ export interface PageStore {
   /** Streams the page has left behind (the host restarted): a read from one of them is old, whenever it arrives. */
   past: Record<string, true>;
   flight: FlightSlice;
+  /**
+   * The person asked to stop the turn in this conversation: by conversation, with the turn it was pressed on (""
+   * when the page did not know it yet) and which press it was. Kept here and not on the live turn's own object,
+   * which every read of the thread replaces (04-F9).
+   */
+  stops: Record<string, { turnId: string; press: number }>;
+  presses: number;
+  /**
+   * Questions that lapsed unanswered while this page was open, by the question's own id. One the record cannot name is
+   * kept by its words within its own agent and conversation, never across them (04-F15, 03-F12).
+   */
+  expired: Record<string, true>;
+  /**
+   * What the page holds between redraws that no event changes: which read of an agent's conversations is the newest
+   * asked, the previews of delivered files already built, the skills read for the composer's menu. Here, and not in
+   * variables of the scripts that use them, so the page's state has one owner.
+   */
+  ui: { conversationAsked: number; deliveredPreviews: { panel: Record<string, unknown>; review: Record<string, unknown> }; skillLoad: { agent: string; skills: unknown[] } | null };
 }
-export interface StoreChange { duplicate: boolean; reset: boolean; flight: boolean }
+export interface StoreChange { duplicate: boolean; reset: boolean; flight: boolean; expired: boolean }
 
 function storeNew(): PageStore {
-  return { epoch: "", seq: 0, past: {}, flight: { rev: 0, cursor: null, turns: {}, ended: {}, stalled: {}, started: {}, log: [], lost: -1 } };
+  return {
+    epoch: "", seq: 0, past: {}, stops: {}, presses: 0, expired: {},
+    ui: { conversationAsked: 0, deliveredPreviews: { panel: {}, review: {} }, skillLoad: null },
+    flight: { rev: 0, cursor: null, turns: {}, ended: {}, stalled: {}, started: {}, log: [], lost: -1 } };
 }
 
 /** A stream position, `epoch:seq`, or null when the text is not one. */
@@ -123,7 +144,7 @@ function storeFlightType(type: string): boolean {
  * as it comes. Says what changed, so the caller draws only that.
  */
 function storeApply(store: PageStore, event: StoreEvent, id?: string | null): StoreChange {
-  const change: StoreChange = { duplicate: false, reset: false, flight: false };
+  const change: StoreChange = { duplicate: false, reset: false, flight: false, expired: false };
   if (!event || typeof event.type !== "string") return change;
   const at = storePosition(id), flight = store.flight;
   if (at && store.epoch === at.epoch && at.seq <= store.seq) { change.duplicate = true; return change; }
@@ -137,10 +158,16 @@ function storeApply(store: PageStore, event: StoreEvent, id?: string | null): St
     if (flight.cursor && at && flight.cursor.epoch !== at.epoch) flight.cursor = null;
   }
   if (at) { store.epoch = at.epoch; store.seq = at.seq; }
+  if (event.type === "question_expired" && event.agentId) {
+    storeExpiredKeys(event.agentId, event.conversation || "main", event).forEach(function (key) { if (!store.expired[key]) { store.expired[key] = true; change.expired = true; } });
+    return change;
+  }
   if (event.type === "reset" || !storeFlightType(event.type)) return change;
   // The read that is installed was true at a later position: it already holds whatever this event says.
   if (at && flight.cursor && flight.cursor.epoch === at.epoch && at.seq <= flight.cursor.seq) return change;
   const seq = at ? at.seq : store.seq;
+  // A turn started or ended in a conversation: whatever was asked of the turn before is over.
+  if (event.agentId && event.conversation && event.type !== "turn_failed") storeStopOver(store, event.agentId, event.conversation);
   if (at) {
     flight.log.push({ seq: seq, event: event });
     if (flight.log.length > 256) flight.lost = Math.max(flight.lost, flight.log.shift()!.seq);
@@ -169,6 +196,11 @@ function storeInstallFlight(store: PageStore, snapshot: FlightSnapshot): "instal
   flight.log = replay;
   flight.cursor = at;
   if (at && !sameStream) flight.lost = -1; // another life of the host: what was lost in the old one is not this one's
+  // A stop asked of a turn that the read no longer holds is over with it.
+  Object.keys(store.stops).forEach(function (key) {
+    const asked = store.stops[key]!;
+    if (!Object.keys(flight.turns).some(function (id) { const turn = flight.turns[id]!; return storeKey(turn.agentId, turn.conversation) === key && turn.turnId === asked.turnId; })) delete store.stops[key];
+  });
   flight.rev++;
   return "installed";
 }
@@ -187,6 +219,49 @@ function storeRunningIn(store: PageStore, agentId: string, conversation: string)
   return id === undefined ? undefined : store.flight.turns[id];
 }
 
+/** The person pressed Stop on the turn in this conversation. Says which press it was, for the one that may have to take it back. */
+function storeStop(store: PageStore, agentId: string, conversation: string): number {
+  const running = storeRunningIn(store, agentId, conversation);
+  store.stops[storeKey(agentId, conversation)] = { turnId: running ? running.turnId : "", press: ++store.presses };
+  return store.presses;
+}
+
+/** The server refused that press: it is taken back, unless the turn ended or another press was made since. True when it was. */
+function storeStopRefused(store: PageStore, agentId: string, conversation: string, press: number): boolean {
+  const key = storeKey(agentId, conversation), asked = store.stops[key];
+  if (!asked || asked.press !== press) return false;
+  delete store.stops[key];
+  return true;
+}
+
+/** A turn started or ended in this conversation: a stop asked before it is over. */
+function storeStopOver(store: PageStore, agentId: string, conversation: string): void {
+  delete store.stops[storeKey(agentId, conversation)];
+}
+
+/** Whether the turn now in this conversation is one the person asked to stop: the press was on it, or on a turn the page could not name and none has started since. */
+function storeStopping(store: PageStore, agentId: string, conversation: string): boolean {
+  const asked = store.stops[storeKey(agentId, conversation)], running = storeRunningIn(store, agentId, conversation);
+  return !!asked && (!running || asked.turnId === "" || asked.turnId === running.turnId);
+}
+
+/** What a lapsed question is kept under: its id; and, for a record that cannot name it, its words in its own agent and conversation. */
+function storeExpiredKeys(agentId: string, conversation: string, asked: { questionId?: string; question?: string }): string[] {
+  const words = "words:" + storeKey(agentId, conversation) + "\n" + (asked.question || "");
+  return asked.questionId ? ["id:" + asked.questionId, words] : [words];
+}
+
+/** Whether this question, as the record shows it, lapsed unanswered. */
+function storeExpired(store: PageStore, agentId: string, conversation: string, asked: { questionId?: string; question?: string }): boolean {
+  return !!store.expired[storeExpiredKeys(agentId, conversation, asked)[0]!];
+}
+
+/** The person asked again: the lapsed question is no longer what is shown. */
+function storeExpiredOver(store: PageStore, agentId: string, conversation: string, asked: { questionId?: string; question?: string }): void {
+  const words = storeExpiredKeys(agentId, conversation, { question: asked.question })[0]!;
+  storeExpiredKeys(agentId, conversation, asked).concat([words]).forEach(function (key) { delete store.expired[key]; });
+}
+
 /** Why no turn could be started on what was sent in this conversation, while that is still so. */
 function storeStalled(store: PageStore, agentId: string, conversation: string): Stall | undefined {
   return store.flight.stalled[storeKey(agentId, conversation)];
@@ -198,7 +273,8 @@ function storeNotStarted(store: PageStore, agentId: string, conversation: string
   return stall && (messageIds || []).some(function (id) { return stall.messageIds.indexOf(id) >= 0; }) ? stall : undefined;
 }
 
-export const pageStore = { storeNew, storePosition, storeKey, storeRecordEvent, storeFlightEvent, storeFlightType, storeApply, storeInstallFlight, storeAgentRunning, storeRunningIn, storeStalled, storeNotStarted };
+export const pageStore = { storeNew, storePosition, storeKey, storeRecordEvent, storeFlightEvent, storeFlightType, storeApply, storeInstallFlight, storeAgentRunning, storeRunningIn, storeStalled, storeNotStarted,
+  storeStop, storeStopRefused, storeStopOver, storeStopping, storeExpiredKeys, storeExpired, storeExpiredOver };
 
 /** The store's functions as the page runs them, and the page's one store. */
 export const PAGE_STORE_JS = `${Object.values(pageStore).map(fn => fn.toString()).join("\n")}

@@ -6,6 +6,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import vm from "node:vm";
 import { NEXT_CHAT_JS } from "./next-chat-ui.ts";
+import { NEXT_LAND_JS } from "./next-land-ui.ts";
+import { NEXT_STOP_JS } from "./next-stop-ui.ts";
 import { NEXT_TOPICS_JS } from "./next-topics-ui.ts";
 import { NEXT_VIEWS_JS } from "./next-views-ui.ts";
 import { fakeEl, type Fake } from "./testing/first-screen-page.ts";
@@ -27,10 +29,12 @@ function sourceOf(script: string, name: string): string {
 function page(view = "chat") {
   const reads: { url: string; resolve: (got: unknown) => void; reject: (error: Error) => void }[] = [];
   const told = { cards: [] as string[], refreshes: 0, renders: 0, sides: 0 };
+  const posts: { path: string; body: unknown; resolve: (got: unknown) => void; reject: (error: Error) => void }[] = [];
   const c = vm.createContext({
     window: {}, next: { view, agents: { ada: { id: "ada", name: "Ada" }, bob: { id: "bob", name: "Bob" } } },
     getJson: (url: string) => new Promise((resolve, reject) => reads.push({ url, resolve, reject })),
-    postJson: () => new Promise(() => {}),
+    postJson: (path: string, body: unknown) => new Promise((resolve, reject) => posts.push({ path, body: JSON.parse(JSON.stringify(body)), resolve, reject })),
+    $: () => ({ value: "", hidden: true }), watchOnly: () => false, attachCount: () => 0,
     setTimeout: () => 0, clearTimeout() {},
     // A bubble is built with a few more of an element's ways than the shared stand-in has.
     el: (tag: string, cls?: string, text?: unknown) => Object.assign(fakeEl(tag, cls, text), { querySelectorAll: () => [], insertBefore() {} }),
@@ -38,7 +42,7 @@ function page(view = "chat") {
     render() { told.renders++; }, failed() {}, refreshSoon() { told.refreshes++; }, panelChanged() {}, boxSetupEvent() {}, directoryEvent() {},
     cardsEvent(event: { type: string }) { told.cards.push(event.type); }, anchorQuery: () => "", invalidateAgentTemplate() {},
   });
-  vm.runInContext(NEXT_CHAT_JS + NEXT_TOPICS_JS + sourceOf(NEXT_VIEWS_JS, "pageEvent"), c);
+  vm.runInContext(NEXT_CHAT_JS + NEXT_TOPICS_JS + NEXT_STOP_JS + sourceOf(NEXT_VIEWS_JS, "pageEvent"), c);
   c.seeChat = () => {}; c.ownTurn = () => true; c.renderSide = () => { told.sides++; };
   Object.assign(c.chat, { agentId: "ada", loadedFor: "ada", entries: [] });
   let seq = 0;
@@ -48,7 +52,7 @@ function page(view = "chat") {
   const turn = (type: string, turnId: string, conversation = "main", agentId = "ada") => ({ type, agentId, conversation, turnId });
   const topicReads = (id: string) => reads.filter(read => read.url.startsWith("/api/transcript") && read.url.includes(`conversation=${encodeURIComponent(id)}`));
   const answer = async (read: { resolve: (got: unknown) => void }, got: unknown) => { read.resolve(got); await tick(); };
-  return { c, run, reads, told, event, turn, topicReads, answer, cursor: () => `e1:${seq}` };
+  return { c, run, reads, posts, told, event, turn, topicReads, answer, cursor: () => `e1:${seq}` };
 }
 
 test("an agent is shown working while any of its conversations has a turn in flight: a topic's turn ending does not clear the dot (04-F8)", () => {
@@ -161,4 +165,85 @@ test("a message no turn could be started on says so on its own bubble, with the 
   assert.equal((later.run(`bubble(${JSON.stringify(mine)}, true)`) as Fake).kids.some(kid => kid.cls === "msg-unsent"), true);
   p.event(p.turn("turn_started", "t1"));
   assert.deepEqual(draw(mine), [], "a turn started there: it is no longer so");
+});
+
+test("Stop stays pressed through a read of the thread, even before any step named the turn; a refusal un-presses it whatever was read meanwhile; the next turn starts unpressed (04-F9)", async () => {
+  const p = page();
+  const thread = () => p.reads.filter(read => read.url.includes("conversation=main"));
+  const live = { text: "", doing: "", executionId: "x1" };
+  p.event(p.turn("turn_started", "t1")); // no step yet: nothing on the live turn names it
+  assert.equal(p.run("chat.live.executionId"), undefined);
+  p.run("loadThread()"); // a read is out when the person presses
+  p.run("stopNow()");
+  assert.equal(p.run("chatStopping()"), true);
+  assert.deepEqual(p.posts.map(post => [post.path, post.body]), [["/api/stop", { agent: "ada" }]]);
+  await p.answer(thread().at(-1)!, { entries: [], cursor: p.cursor(), live });
+  assert.equal(p.run("chatStopping()"), true, "the read replaced the live turn's object, and the press is still a press");
+  p.run("stopNow()");
+  assert.equal(p.posts.length, 1, "pressed once: the button is not offered again for the same turn");
+  // The server refuses, after yet another read.
+  p.run("loadThread()"); await p.answer(thread().at(-1)!, { entries: [], cursor: p.cursor(), live });
+  p.posts[0]!.reject(new Error("refused")); await tick();
+  assert.equal(p.run("chatStopping()"), false, "not left saying Stopping… for a turn nobody is stopping");
+  // Pressed again and taken; the turn ends; the one after it is not being stopped.
+  p.run("stopNow()");
+  assert.equal(p.run("chatStopping()"), true);
+  for (const type of ["turn_ended", "turn_interrupted", "turn_finished"]) p.event(p.turn(type, "t1"));
+  p.event(p.turn("turn_started", "t2"));
+  assert.equal(p.run("chatStopping()"), false);
+  p.posts[1]!.reject(new Error("too late")); await tick();
+  assert.equal(p.run("chatStopping()"), false, "a late refusal of the old press touches nothing of the new turn");
+});
+
+test("a question that lapsed is remembered by its id, for whichever conversation it was asked in and whatever view was shown; the same words elsewhere are not it (04-F15, 03-F12)", () => {
+  const p = page("work"); // the person is on another view when it lapses
+  const lapsed = (conversation: string, asked: object, agentId = "ada") => p.run(`storeExpired(store, ${JSON.stringify(agentId)}, ${JSON.stringify(conversation)}, ${JSON.stringify(asked)})`);
+  p.event({ type: "question_expired", agentId: "ada", agentName: "Ada", conversation: "feishu-oc_room", questionId: "q7", question: "Use the staging key?", verdict: "skipped" });
+  assert.equal(lapsed("feishu-oc_room", { questionId: "q7", question: "Use the staging key?" }), true, "in a topic, with Work on screen: it used to be dropped on both counts");
+  assert.equal(lapsed("feishu-oc_room", { questionId: "q9", question: "Use the staging key?" }), false, "the same words asked again are a new question");
+  assert.equal(lapsed("main", { question: "Use the staging key?" }), false, "and the same words in another conversation are another question");
+  assert.equal(lapsed("feishu-oc_room", { question: "Use the staging key?" }, "bob"), false, "or to another agent");
+  assert.equal(lapsed("feishu-oc_room", { question: "Use the staging key?" }), true, "a record that cannot name it finds it by its words, there");
+});
+
+test("a conversation that cannot be read is asked for once, says so with a way to try again, and is not asked for again by every redraw (04-F18)", async () => {
+  const p = page();
+  const thread = () => p.reads.filter(read => read.url.startsWith("/api/transcript") && read.url.includes("conversation=main"));
+  /** What a redraw of the conversation does about reading it. */
+  const redraw = () => p.run("if (chatNeedsRead()) loadThread()");
+  p.run(`chat.loadedFor = ""`);
+  redraw(); redraw();
+  assert.equal(thread().length, 1, "one read while it is out");
+  thread()[0]!.reject(Object.assign(new Error("Forbidden"), { status: 403 })); await tick();
+  for (let n = 0; n < 5; n++) redraw(); // five events' worth of redraws
+  assert.equal(thread().length, 1, "a read that failed is not started again by drawing");
+  const block = p.run("readFailedBlock()") as Fake;
+  assert.deepEqual(block.kids.map(kid => kid.text), ["ui.next.chat.readFailed", "ui.next.act.retry"]);
+  block.kids[1]!.press!();
+  assert.equal(thread().length, 2, "the person asks again");
+  await p.answer(thread()[1]!, { entries: [{ kind: "text", role: "assistant", text: "Hello" }], cursor: "e1:1", live: null });
+  assert.equal(p.run("readFailedBlock()"), null);
+  // Another agent's conversation is not held back by this one's failure.
+  p.run(`chat.loadedFor = ""`); redraw(); thread().at(-1)!.reject(new Error("gone")); await tick();
+  p.run(`setChatTarget("bob")`);
+  assert.equal(p.run("chatNeedsRead()"), true);
+});
+
+test("a press on \"Needs you\" while a read of that conversation is out still lands: the message is let go only by the read that was asked with it (04-F13)", async () => {
+  const p = page();
+  vm.runInContext(sourceOf(NEXT_LAND_JS, "focusAnchor"), p.c);
+  Object.assign(p.c, { questionWaits: () => true, dockEntries: () => [], openFocusNeed() {}, anchorQuery: () => (p.c.chat.anchor ? "&message=m-old" : "") });
+  const thread = () => p.reads.filter(read => read.url.startsWith("/api/transcript") && read.url.includes("conversation=main"));
+  /** A drawn conversation holding these anchored messages. */
+  const view = (anchored: string[]) => ({ querySelectorAll: () => anchored.map(id => ({ dataset: { anchored: id }, scrollIntoView() {}, classList: { add() {} } })) });
+  p.run("loadThread()"); // a turn is running: a read is out, asked before the press
+  p.run(`chat.anchor = { message: "m-old" }; chat.landed = "reply:owed"; chat.loadedFor = ""; loadThread()`); // the press: its read waits for the one that is out
+  assert.equal(thread().length, 1);
+  await p.answer(thread()[0]!, { entries: [{ kind: "text", role: "assistant", text: "the newest part" }], cursor: "e1:1", live: null });
+  assert.equal(thread().length, 2, "the read asked with the press goes out when the first lands");
+  p.run("0"); p.c.focusAnchor(view([])); // the first read is drawn: it does not hold the old message
+  assert.deepEqual(JSON.parse(p.run("JSON.stringify(chat.anchor)")), { message: "m-old" }, "it was not the read that was asked for that message: the press is not forgotten");
+  await p.answer(thread()[1]!, { entries: [{ kind: "text", role: "user", text: "the old message", anchored: true }], cursor: "e1:2", live: null });
+  p.c.focusAnchor(view([]));
+  assert.equal(p.run("chat.anchor"), null, "the read asked with it did not hold it either: now it is let go");
 });

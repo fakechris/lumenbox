@@ -5,7 +5,7 @@
  * The record itself is the diagnostics tab (next-diagnostics-ui.ts), one explicit click away.
  */
 export const NEXT_PANEL_JS = `
-var panel = { taskId: "", task: null, steps: [], total: 0, lastAt: "", processOpen: false, snapshot: "", coverage: "", tab: "overview" };
+var panel = { asked: 0, taskId: "", task: null, steps: [], total: 0, lastAt: "", processOpen: false, snapshot: "", coverage: "", tab: "overview" };
 
 function section(title) { var box = el("section"); box.appendChild(el("h2", "group", title)); return box; }
 function duration(ms) {
@@ -292,16 +292,21 @@ function renderPanel() {
     dependsBlock(task), stopBlock(task)].forEach(function (block) { if (block) inner.appendChild(block); });
 }
 
+/**
+ * Reads the work the panel shows. An answer is installed only if it is the newest read asked for that work (INV-2853):
+ * an older read of the same work, answered last, would put it back as it was before the person acted on it.
+ */
 function loadPanel() {
   var id = panel.taskId;
   if (!id) return;
+  var asked = ++panel.asked, current = function () { return panel.taskId === id && panel.asked === asked; };
   getJson("/api/tasks/item?task=" + encodeURIComponent(id)).then(function (got) {
-    if (panel.taskId !== id) return;
+    if (!current()) return;
     panel.task = got.task;
     renderPanel();
     // The process is a second read: the panel is already useful without it, and a viewer may not have it.
     return getJson("/api/tasks/execution?task=" + encodeURIComponent(id) + "&limit=200").then(function (page) {
-      if (panel.taskId !== id) return;
+      if (!current()) return;
       panel.steps = (page.steps || []).filter(function (step) { return step.kind === "tool"; });
       var latest = (page.activity && page.activity.latest) || panel.steps[panel.steps.length - 1] || {};
       panel.total = (page.total || 0) - (page.steps || []).length + panel.steps.length; // tool steps: upkeep rows are not steps

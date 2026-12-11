@@ -9,7 +9,7 @@ export const NEXT_CHAT_LIVE_JS = String.raw`
 function liveBarText(agent) {
   var name = agent ? agent.name : "";
   if (!chat.live) return "";
-  if (chat.live.stopping) return stoppingLine();
+  if (chatStopping()) return stoppingLine();
   if (chat.live.interrupting) {
     return chat.live.doing
       ? t("ui.next.chat.interruptingStep", { name: name, step: chat.live.doing })

@@ -14,7 +14,7 @@ ${NEXT_STORE_JS}
 ${CHAT_SYNC_JS}
 ${NEXT_CHAT_LIVE_JS}
 var chat = { sent: [], agentId: "", conversation: "main", conversations: [], forks: [], plan: null, box: "", entries: [], live: null,
-  loading: "", loadedFor: "", request: 0, jump: false, liveSurfaces: {}, expired: {}, find: "", changing: "", tail: 0,
+  loading: "", loadedFor: "", request: 0, jump: false, liveSurfaces: {}, find: "", changing: "", tail: 0,
   pendingSendNow: new Map(),
   topicsFor: "", topics: {}, topicSeen: {}, topicExtra: [], topicAsked: 0, olderPending: false, focus: "", focusAsked: "",
   unread: [], expandedMsgs: {}, anchor: null, landed: "", markQuestion: "" }; // what the server's queue says the agent has not read yet (INV-2386), and unfolded long user messages (INV-2545)
@@ -344,7 +344,7 @@ function unreadBubbles(thread, agent) {
       var mark = el("div", "unread-mark", agentRunning(agent) ? t("ui.next.chat.notReadYetBusy", { name: agent.name }) : t("ui.next.chat.notReadYet"));
       if (entry.canSendNow && !watchOnly()) {
         var send = el("button", "send-now", t(action));
-        send.type = "button"; send.disabled = !chat.live || chat.live.stopping || chat.live.interrupting;
+        send.type = "button"; send.disabled = !chat.live || chatStopping() || chat.live.interrupting;
         send.addEventListener("click", function () { sendQueuedNow(entry.causedBy[0]); });
         mark.appendChild(send);
       }
@@ -355,7 +355,7 @@ function unreadBubbles(thread, agent) {
 }
 function sendQueuedNow(messageId) {
   var live = chat.live;
-  if (!live || live.stopping || live.interrupting || watchOnly()) return;
+  if (!live || chatStopping() || live.interrupting || watchOnly()) return;
   var pending = { key: chatTarget(), agentId: chat.agentId, conversation: chat.conversation, messageId: messageId, executionId: live.executionId };
   chat.pendingSendNow.set(pending.key, pending);
   live.interrupting = true; render();
@@ -591,7 +591,7 @@ function renderThread(view) {
   var lastAsk = drew.lastAsk;
   // A card drawn in the turn still running is not in the record yet: it is kept from the live event.
   Object.keys(chat.liveSurfaces).forEach(function (id) { if (!drew.drawn[id]) thread.appendChild(feedSurface(id, "", [], false)); });
-  if (lastAsk && chat.expired[expiredKey(lastAsk.question)]) {
+  if (lastAsk && storeExpired(store, chat.agentId, chat.conversation, lastAsk.question)) {
     thread.appendChild(typeof expiredAskCard === "function" ? expiredAskCard(lastAsk, agent) : el("div", "aside", t("ui.next.chat.expired", { name: agent ? agent.name : "" })));
   }
   if (chat.live) {
@@ -648,8 +648,9 @@ function renderChat(view) {
     ? t("ui.next.chat.placeholderBusy", { name: agent.name, shortcut: shortcut })
     : t("ui.next.chat.placeholder", { name: agent.name });
   if (typeof sizeChatComposer === "function") sizeChatComposer(composerInput);
-  if (agent && chat.loading !== chat.agentId && chat.loadedFor !== chat.agentId) loadThread();
+  if (agent && chatNeedsRead()) loadThread();
   if (chat.loadedFor === chat.agentId || !agent) renderThread(view);
+  else { var unread = readFailedBlock(); if (unread) view.appendChild(unread); }
   // After the thread: Getting started (setupCard) decides whether the list says the model sentence, and the footer reads that (INV-2311).
   renderModelNotice();
   if (typeof renderBackgroundForkBar === "function") renderBackgroundForkBar();
@@ -740,8 +741,9 @@ function loadThread() {
   if (!id) return;
   var read = chatReadBegin(); if (!read) return;
   var request = ++chat.request;
-  chat.loading = id;
+  chat.loading = id; chat.readFailed = "";
   var question = !chat.focus && typeof anchorQuery === "function" ? anchorQuery() : ""; // what a press on "Needs you" landed on (next-land-ui.ts)
+  var carried = question ? chat.anchor : null; // the press this read is asked with: only its answer may say the message is not there (INV-2853)
   getJson("/api/transcript?sent=1&requests=1&unread=1&sync=1" + question + (chat.tail ? "&tail=" + chat.tail : "") + "&agent=" + encodeURIComponent(id) + "&conversation=" + encodeURIComponent(chat.conversation)).then(function (snapshot) {
     if (!chatReadCurrent(read)) return;
     chatReadFinish(read, snapshot, function (entries) {
@@ -751,14 +753,14 @@ function loadThread() {
     var merged = withSent(entries, chat.sent, id, chat.conversation, busy); chat.sent = merged.sent; // INV-2367
     // What the record does not hold yet waits at the end, below what the agent is saying now, whatever the record holds above it (INV-2495).
     chat.entries = merged.entries.filter(function (entry) { return !entry.unread && !entry.sending; }); chat.unread = merged.entries.filter(function (entry) { return entry.unread || entry.sending; });
-    chat.loadedFor = id; chat.loading = "";
+    chat.loadedFor = id; chat.loading = ""; chat.anchorRead = carried;
     });
     if (next.view === "chat") render();
     seeChat(true); // a read on screen is a look (INV-2369 for the other times one happens)
     // Beside the thread, and allowed to fail: a viewer may not read the plan, and one conversation needs no picker.
     getJson("/api/progress?agent=" + encodeURIComponent(id) + "&conversation=" + encodeURIComponent(chat.conversation)).then(function (plan) { if (request === chat.request) { chat.plan = plan; if (next.view === "chat") render(); } }, function () {});
     loadConversations(id, 0);
-  }, function (error) { if (!chatReadCurrent(read)) return; chat.loading = ""; chatReadFailed(read); failed(error); });
+  }, function (error) { if (!chatReadCurrent(read)) return; chat.loading = ""; chat.readFailed = chatTarget(); chatReadFailed(read); failed(error); if (next.view === "chat") render(); });
 }
 
 /** The step a running turn is on, as the live line said it before a reload (INV-2398): "" until the first step, as live. */
@@ -864,19 +866,13 @@ async function sendMessage(now) {
   }
 }
 
-/**
- * What an expired question is remembered under: its id, so the same words asked again are not drawn as expired (INV-2849).
- * Its words only when nothing names it — a question from before the event carried one.
- */
-function expiredKey(asked) { return asked.questionId ? "id:" + asked.questionId : "words:" + asked.question; }
-
 /** Live events for the open conversation: words as they come, what it is doing, and a re-read when the turn ends. */
 function applyChatEvent(event) {
   if (!event || event.agentId !== chat.agentId) return;
   if ((event.conversation || "main") !== chat.conversation) { topicEvent(event); return; }
   if (next.view !== "chat") return;
   if (event.type === "prompt") noteSent(event.agentId, event.conversation, event.messageId, event.text, event.handed, event.at); // from another page of the person's too
-  if (event.type === "turn_started") { chat.live = { text: "", doing: "" }; render(); if (chat.unread.length) loadThread(); } // a turn opened on what was queued
+  if (event.type === "turn_started") { storeStopOver(store, chat.agentId, chat.conversation); chat.live = { text: "", doing: "" }; render(); if (chat.unread.length) loadThread(); } // a turn opened on what was queued
   else if (event.type === "steered") {
     var pending = chat.pendingSendNow.get(chatTarget());
     if (chat.live && chat.live.interrupting && (!pending || !Array.isArray(event.messageIds) || event.messageIds.indexOf(pending.messageId) >= 0)) {
@@ -919,13 +915,14 @@ function applyChatEvent(event) {
   }
   else if (event.type === "compacted" && chat.live) { chat.live.doing = t("ui.next.chat.compacted"); if (!patchLiveInPlace()) render(); }
   else if (event.type === "turn_budget_hit" && chat.live) { chat.live.doing = t("ui.next.chat.budget", { n: event.limit }); if (!patchLiveInPlace()) render(); }
-  else if (event.type === "turn_interrupted" && chat.live && chat.live.stopping) { if (!patchLiveInPlace()) render(); } // stopping: the line stays until it has ended
+  else if (event.type === "turn_interrupted" && chatStopping()) { if (!patchLiveInPlace()) render(); } // stopping: the line stays until it has ended
   else if (event.type === "turn_finished" || event.type === "turn_failed" || event.type === "turn_interrupted") {
     // What it was saying stays where it is until the record holding it is read, which puts the record's copy in its place (INV-2767).
     if (chat.live && chat.live.text.trim() && ownTurn()) chat.entries = chat.entries.concat([{ kind: "text", role: "assistant", text: chat.live.text, messageAt: chat.live.at }]);
-    chat.live = null; chat.liveSurfaces = {}; render(); loadThread();
+    storeStopOver(store, chat.agentId, chat.conversation); chat.live = null; chat.liveSurfaces = {}; render(); loadThread();
   }
-  else if (event.type === "question_expired") { chat.expired[expiredKey(event)] = true; render(); }
+  // Kept by the store, by the question's id (page-store.ts): said here too, for whoever tells this function directly.
+  else if (event.type === "question_expired") { storeApply(store, event); render(); }
   // What a reply's bubble says changed — it did not reach its chat, or was sent again or given up (INV-2849): the thread is read again,
   // through the same sync as every other read, so the mark comes with the entry it is on and cannot run ahead of a snapshot.
   else if (event.type === "prompt" || event.type === "reset" || event.type === "reply_mark") loadThread();
