@@ -648,8 +648,9 @@ function renderChat(view) {
     ? t("ui.next.chat.placeholderBusy", { name: agent.name, shortcut: shortcut })
     : t("ui.next.chat.placeholder", { name: agent.name });
   if (typeof sizeChatComposer === "function") sizeChatComposer(composerInput);
-  if (agent && chat.loading !== chat.agentId && chat.loadedFor !== chat.agentId) loadThread();
+  if (agent && chatNeedsRead()) loadThread();
   if (chat.loadedFor === chat.agentId || !agent) renderThread(view);
+  else { var unread = readFailedBlock(); if (unread) view.appendChild(unread); }
   // After the thread: Getting started (setupCard) decides whether the list says the model sentence, and the footer reads that (INV-2311).
   renderModelNotice();
   if (typeof renderBackgroundForkBar === "function") renderBackgroundForkBar();
@@ -740,7 +741,7 @@ function loadThread() {
   if (!id) return;
   var read = chatReadBegin(); if (!read) return;
   var request = ++chat.request;
-  chat.loading = id;
+  chat.loading = id; chat.readFailed = "";
   var question = !chat.focus && typeof anchorQuery === "function" ? anchorQuery() : ""; // what a press on "Needs you" landed on (next-land-ui.ts)
   getJson("/api/transcript?sent=1&requests=1&unread=1&sync=1" + question + (chat.tail ? "&tail=" + chat.tail : "") + "&agent=" + encodeURIComponent(id) + "&conversation=" + encodeURIComponent(chat.conversation)).then(function (snapshot) {
     if (!chatReadCurrent(read)) return;
@@ -758,7 +759,7 @@ function loadThread() {
     // Beside the thread, and allowed to fail: a viewer may not read the plan, and one conversation needs no picker.
     getJson("/api/progress?agent=" + encodeURIComponent(id) + "&conversation=" + encodeURIComponent(chat.conversation)).then(function (plan) { if (request === chat.request) { chat.plan = plan; if (next.view === "chat") render(); } }, function () {});
     loadConversations(id, 0);
-  }, function (error) { if (!chatReadCurrent(read)) return; chat.loading = ""; chatReadFailed(read); failed(error); });
+  }, function (error) { if (!chatReadCurrent(read)) return; chat.loading = ""; chat.readFailed = chatTarget(); chatReadFailed(read); failed(error); if (next.view === "chat") render(); });
 }
 
 /** The step a running turn is on, as the live line said it before a reload (INV-2398): "" until the first step, as live. */

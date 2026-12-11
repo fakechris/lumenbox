@@ -16,12 +16,28 @@ function agentRunning(agent) { return !!agent && storeAgentRunning(store, agent.
  */
 function setChatTarget(agentId) {
   if (agentId === chat.agentId) return false;
-  chat.live = null; chat.forks = []; chat.loadedFor = ""; chat.loading = ""; chat.entries = []; chat.unread = []; chat.conversation = "main"; chat.plan = null; chat.liveSurfaces = {};
+  chat.live = null; chat.forks = []; chat.loadedFor = ""; chat.loading = ""; chat.readFailed = ""; chat.entries = []; chat.unread = []; chat.conversation = "main"; chat.plan = null; chat.liveSurfaces = {};
   chat.landed = ""; chat.markQuestion = ""; // what a press on "Needs you" landed on was that agent's (next-land-ui.ts)
   if (typeof need !== "undefined") need.focusOpen = false;
   if (typeof clearChatJump === "function") clearChatJump();
   chat.agentId = agentId; chat.request++;
   return true;
+}
+/**
+ * Whether drawing the conversation should start a read of it: it is not loaded, none is out, and the last one did not
+ * fail. A read that failed is a state the page shows (readFailedBlock), not something every redraw tries again (04-F18).
+ */
+function chatNeedsRead() {
+  return !!chat.agentId && chat.loading !== chat.agentId && chat.loadedFor !== chat.agentId && chat.readFailed !== chatTarget();
+}
+/** What stands where the conversation would be when it could not be read: that it could not, and the way to ask again. */
+function readFailedBlock() {
+  if (chat.readFailed !== chatTarget() || chat.loadedFor === chat.agentId) return null;
+  var box = el("div", "empty"), again = el("button", "act", t("ui.next.act.retry"));
+  again.type = "button";
+  again.addEventListener("click", function () { loadThread(); });
+  box.appendChild(el("span", "", t("ui.next.chat.readFailed"))); box.appendChild(again);
+  return box;
 }
 /** Whether the person asked to stop the turn shown here: the store's, so no read of the thread can un-press it or leave it pressed (04-F9). */
 function chatStopping() { return !!chat.live && storeStopping(store, chat.agentId, chat.conversation); }

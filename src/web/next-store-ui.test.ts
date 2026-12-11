@@ -204,3 +204,26 @@ test("a question that lapsed is remembered by its id, for whichever conversation
   assert.equal(lapsed("feishu-oc_room", { question: "Use the staging key?" }, "bob"), false, "or to another agent");
   assert.equal(lapsed("feishu-oc_room", { question: "Use the staging key?" }), true, "a record that cannot name it finds it by its words, there");
 });
+
+test("a conversation that cannot be read is asked for once, says so with a way to try again, and is not asked for again by every redraw (04-F18)", async () => {
+  const p = page();
+  const thread = () => p.reads.filter(read => read.url.startsWith("/api/transcript") && read.url.includes("conversation=main"));
+  /** What a redraw of the conversation does about reading it. */
+  const redraw = () => p.run("if (chatNeedsRead()) loadThread()");
+  p.run(`chat.loadedFor = ""`);
+  redraw(); redraw();
+  assert.equal(thread().length, 1, "one read while it is out");
+  thread()[0]!.reject(Object.assign(new Error("Forbidden"), { status: 403 })); await tick();
+  for (let n = 0; n < 5; n++) redraw(); // five events' worth of redraws
+  assert.equal(thread().length, 1, "a read that failed is not started again by drawing");
+  const block = p.run("readFailedBlock()") as Fake;
+  assert.deepEqual(block.kids.map(kid => kid.text), ["ui.next.chat.readFailed", "ui.next.act.retry"]);
+  block.kids[1]!.press!();
+  assert.equal(thread().length, 2, "the person asks again");
+  await p.answer(thread()[1]!, { entries: [{ kind: "text", role: "assistant", text: "Hello" }], cursor: "e1:1", live: null });
+  assert.equal(p.run("readFailedBlock()"), null);
+  // Another agent's conversation is not held back by this one's failure.
+  p.run(`chat.loadedFor = ""`); redraw(); thread().at(-1)!.reject(new Error("gone")); await tick();
+  p.run(`setChatTarget("bob")`);
+  assert.equal(p.run("chatNeedsRead()"), true);
+});
