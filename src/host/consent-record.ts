@@ -21,6 +21,8 @@ export type ConsentDecision = "once" | "session" | "always" | "refused" | "expir
 export interface ConsentDecided {
   id: string;
   agentId: string;
+  principalId?: string;
+  returnTo?: import("../agents/work-attention.ts").WorkReturn;
   /** The action as the card showed it: the exact text the consent covered. */
   description: string;
   action?: string;
@@ -104,6 +106,8 @@ export class ConsentRecord {
     this.decided.set(event.id, {
       id: event.id, agentId: asked.agentId, description: asked.description, ...(asked.action !== undefined ? { action: asked.action } : {}), ...(asked.phrase !== undefined ? { phrase: asked.phrase } : {}), askedAt: asked.at,
       ...(asked.returnTo !== undefined ? { conversation: asked.returnTo.conversation } : {}), call: false, decision, by: event.by, at: event.at, ...(reason ? { reason } : {}), ...local, ...(note !== undefined ? { note } : {}),
+      ...(asked.principalId !== undefined ? { principalId: asked.principalId } : {}),
+      ...(asked.returnTo !== undefined ? { returnTo: asked.returnTo } : {}),
     });
   }
 }

@@ -3479,17 +3479,15 @@ ${outcome.text}`;
       // what follows — a confirmation, a background job, a reminder — is recorded by effects.ts
       // and delivered to this conversation later. A fork's effects are dropped: a fork neither
       // asks a person nor outlives its parent's turn.
-      if (outcome.effects !== undefined && outcome.effects.length > 0) {
-        if (deps.effects !== undefined && !isForkConversation(conversation)) {
-          const applied = deps.effects.apply({
-            agentId: agent.id,
-            agentName: agent.profile.name,
-            conversation,
-            tool: outcome.effectsFrom ?? toolUse.name,
-            effects: outcome.effects, workId,
-          });
-          if (applied.notes.length > 0) outcome = { ...outcome, text: `${outcome.text}\n\n${applied.notes.join("\n")}` };
-        }
+      if (outcome.effects?.length && deps.effects && !isForkConversation(conversation)) {
+        const applied = deps.effects.apply({
+          agentId: agent.id,
+          agentName: agent.profile.name,
+          conversation,
+          tool: outcome.effectsFrom ?? toolUse.name,
+          effects: outcome.effects, workId, principalId: deps.caller?.userId,
+        });
+        if (applied.notes.length) outcome = { ...outcome, text: `${outcome.text}\n\n${applied.notes.join("\n")}` };
       }
 
       let selected = takenTaskBinding({ tool: toolUse.name, args: toolUse.input, isError: outcome.isError, agentId: agent.id, tasks: deps.tasks });

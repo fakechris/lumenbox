@@ -147,6 +147,7 @@ const goalWrites = new Map<string, number>();
 const resumeDraftWrites = new Map<string, number>();
 const budgetPrompt = lang === "zh" ? "请生成五份草稿" : "Write five drafts";
 const stopPrompt = lang === "zh" ? "请持续写草稿，等我叫停" : "Keep writing drafts until I stop you";
+const memberPrompt = lang === "zh" ? "请创建一个值班助手" : "Create a duty assistant";
 const resumePrompt = lang === "zh" ? "请在五份草稿上完成交付" : "Finish a delivery from five drafts";
 /** The board as the server has it now: the tasks the person's messages became, with their titles. */
 async function board(): Promise<{ id: string; title: string }[]> {
@@ -164,6 +165,10 @@ async function answer(body: { messages: { role: string; content: unknown }[]; to
     break;
   }
   const said = i >= 0 ? textOf(msgs[i]!.content) : "";
+  if (said === memberPrompt && Array.isArray(body.tools)) {
+    return rounds === 0 ? [{ type: "tool_use", id: "walk-member-approval", name: "CreateAgent", input: { name: "OpsOne", role: "Ops" } }]
+      : [{ type: "text", text: lang === "zh" ? "请先处理审批。" : "Please answer the approval first." }];
+  }
   if (said.includes(resumePrompt) && Array.isArray(body.tools)) {
     const seq = Number(/continuation (\d+) of at most/.exec(said)?.[1] ?? 0);
     if (seq === 0) {
@@ -390,5 +395,6 @@ personalRosterFile = readFileSync(principalsPath(), "utf8");
 const attach = existsSync(join(root, "src/web/next-attach-ui.ts")); // a file can be given in the conversation (INV-2492)
 const ask = existsSync(join(root, "src/web/next-ask-ui.ts")); // one card for secrets and settings (INV-2496)
 const keptLimit = existsSync(join(root, "src/host/kept-limit.ts")); // the kept files' limit (INV-2769)
-process.stdout.write(JSON.stringify({ base, agent: ada.id, model: modelUrl, folder, lab, attach, ask, keptLimit, hostWork, events, closing, nudged, linkedSignIn, unsentReply, budgetPrompt, stopPrompt, resumePrompt }) + "\n");
+const memberWaits = existsSync(join(root, "src/web/member-waits.ts"));
+process.stdout.write(JSON.stringify({ base, agent: ada.id, model: modelUrl, folder, lab, attach, ask, keptLimit, hostWork, events, closing, nudged, linkedSignIn, unsentReply, budgetPrompt, stopPrompt, resumePrompt, memberWaits, memberPrompt }) + "\n");
 process.on("SIGTERM", () => { stop(); model.close(); process.exit(); });

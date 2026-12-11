@@ -2,50 +2,38 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { HEARTBEAT_STALE_MS, HOME_LOCK_FILE, HomeHeldError, holdHome, processStart } from "./home-lock.ts";
+import { childHost } from "../testing/child-host.ts";
 import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
 
 useTempDirCleanup();
 
-// ── the other process: takes the home, says so, and holds it until it is told how to leave ──
-const childArg = process.argv.indexOf("--hold");
-if (childArg >= 0) {
-  const hold = holdHome(process.argv[childArg + 1]!);
-  process.stdout.write(`held ${hold.last}\n`);
-  process.stdin.on("data", chunk => {
-    if (String(chunk).includes("stop")) { hold.stopped("asked"); process.exit(0); }
-    if (String(chunk).includes("die")) process.kill(process.pid, "SIGKILL");
-  });
-}
-
-/** A second process on `home`: resolves with what it printed first, or with the error it ended on. */
-function other(home: string) {
-  const child = spawn(process.execPath, ["--experimental-transform-types", "--no-warnings", fileURLToPath(import.meta.url), "--hold", home], { stdio: ["pipe", "pipe", "pipe"] });
-  let out = "", err = "";
+/** A second process on `home`: resolves with the first line it printed. */
+function other(t: { after(fn: () => void | Promise<void>): void }, home: string) {
+  const child = childHost(t, fileURLToPath(new URL("./testing/home-holder.ts", import.meta.url)), [home]);
+  let out = "";
   const first = new Promise<string>(resolve => {
-    child.stdout.on("data", chunk => { out += String(chunk); if (out.includes("\n")) resolve(out.trim()); });
-    child.stderr.on("data", chunk => { err += String(chunk); });
-    child.on("close", () => resolve(out.trim() || err));
+    child.stdout!.on("data", chunk => { out += String(chunk); if (out.includes("\n")) resolve(out.trim()); });
+    child.on("close", () => resolve(out.trim()));
   });
   const closed = new Promise<void>(resolve => child.on("close", () => resolve()));
-  return { first, closed, tell: (word: string) => child.stdin.write(`${word}\n`) };
+  return { first, closed, tell: (word: string) => child.stdin!.write(`${word}\n`) };
 }
 
-if (childArg < 0) {
+{
   const lock = (home: string) => JSON.parse(readFileSync(join(home, HOME_LOCK_FILE), "utf8")) as { pid: number; started?: string; beat?: string };
 
-  test("a second process is refused while the first holds the home, and takes it once the first has stopped", async () => {
+  test("a second process is refused while the first holds the home, and takes it once the first has stopped", { timeout: 25_000 }, async t => {
     const home = tempDir("agentbox-home-lock-");
-    const first = other(home);
+    const first = other(t, home);
     assert.equal(await first.first, "held none");
 
     assert.throws(() => holdHome(home), (error: unknown) => error instanceof HomeHeldError && /Another LumenBox process \(pid \d+\) is running on/.test(error.message), "this process, while the other holds it");
-    const second = other(home);
-    assert.match(await second.first, /HomeHeldError|Another LumenBox process/, "and a third process the same");
+    const second = other(t, home);
+    assert.match(await second.first, /^refused HomeHeldError: Another LumenBox process/, "and a third process the same");
     await second.closed;
 
     first.tell("stop");
@@ -55,9 +43,9 @@ if (childArg < 0) {
     next.stopped("test over");
   });
 
-  test("a holder that died is taken over, and the next run reads that it died", async () => {
+  test("a holder that died is taken over, and the next run reads that it died", { timeout: 25_000 }, async t => {
     const home = tempDir("agentbox-home-lock-died-");
-    const first = other(home);
+    const first = other(t, home);
     assert.equal(await first.first, "held none");
     first.tell("die");
     await first.closed;

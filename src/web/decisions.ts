@@ -22,6 +22,7 @@ import type { PendingApproval } from "../host/policy.ts";
 import type { WatchedQuestion } from "../host/question-expiry.ts";
 import type { Task } from "../host/tasks.ts";
 import type { Reach } from "./reach.ts";
+import { mayReadWait, type MemberWait, type WaitStanding } from "./member-waits.ts";
 
 /** The records decisions are made from, as the server has them now. */
 export interface DecisionWorld {
@@ -50,7 +51,8 @@ export interface DecisionWorld {
   /** Secrets and settings agents asked for and nobody has answered (secret-requests.ts). */
   secrets?(): readonly SecretAsked[];
   /** Desktops agents handed to a person and nobody has taken back (INV-2880). */
-  handovers?(): readonly { id: string; agentId: string; agentName: string; instruction: string; reason: string; conversation?: string }[];
+  handovers?(): readonly (MemberWait & { id: string; agentName: string; instruction: string; reason: string; conversation?: string })[];
+  waitStanding?(wait: MemberWait, viewer: Viewer): WaitStanding;
   /** What the server lists for this viewer from its own ledgers (listed-items.ts): filed by attention.ts like every other item. */
   listed?(viewer: Viewer): readonly AttentionItem[];
 }
@@ -102,6 +104,10 @@ export function mayActOnAttention(role?: Role): boolean {
   return role !== "viewer";
 }
 
+export function seesWait(world: DecisionWorld, viewer: Viewer, wait: MemberWait): boolean {
+  return world.waitStanding ? mayReadWait(world.waitStanding(wait, viewer)) : viewer.all || viewer.sees.agent(wait.agentId);
+}
+
 /** `now`: the moment the list is read at; the clock's, unless a caller that must not depend on it (a test) says. */
 export async function decisionsFor(world: DecisionWorld, viewer: Viewer, now?: Date): Promise<Attention & { readOnly?: true }> {
   const { sees, all } = viewer;
@@ -118,13 +124,12 @@ export async function decisionsFor(world: DecisionWorld, viewer: Viewer, now?: D
     // A chain is shown to whoever reaches either of its two agents: names and turns of agents nobody may see stay unseen.
     paused: world.paused().filter(chain => all || sees.agent(chain.fromId) || sees.agent(chain.toId)),
     agentIds: world.agentIds(),
-    approvals: world.approvals().filter(item => agentOk(item.agentId)),
-    secrets: (world.secrets?.() ?? []).filter(request => agentOk(request.agentId)),
-    handovers: (world.handovers?.() ?? []).filter(handover => agentOk(handover.agentId)),
-    outbox: world.drafts().filter(draft => agentOk(draft.agentId)),
+    approvals: world.approvals().filter(item => seesWait(world, viewer, item)),
+    secrets: (world.secrets?.() ?? []).filter(item => seesWait(world, viewer, item)),
+    handovers: (world.handovers?.() ?? []).filter(item => seesWait(world, viewer, item)),
+    outbox: world.drafts().filter(item => seesWait(world, viewer, item)),
     undeliverable: world.undeliverable(),
-    // The person a reply answers is shown their own; an Admin, within the boxes they reach (INV-2849).
-    unsentReplies: (world.unsentReplies?.(viewer.principalId, viewer.role) ?? []).filter(reply => reply.standing === "owner" || agentOk(reply.agentId)),
+    unsentReplies: world.unsentReplies?.(viewer.principalId, viewer.role) ?? [],
     exceptionsHanded: world.exceptions().filter(entry => entry.handedAt !== undefined && entry.skip === undefined && entry.urgent !== true && entry.notice !== true && entry.resolvedAt === undefined && agentOk(entry.agent)),
     // A notice no chat door could carry (INV-2680): it waits on a person from the moment it is left, until dismissed.
     notices: world.exceptions().filter(entry => entry.notice === true && entry.resolvedAt === undefined && agentOk(entry.agent)),
