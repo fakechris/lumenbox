@@ -87,7 +87,7 @@ export async function recoverThenOpen(deps: StartRecovery): Promise<Recovered> {
   const { host, log } = deps;
   try {
     const left: LeftBehind = {
-      turns: deps.inHand.behind.openTurns().length,
+      turns: host.turns?.left({ includeForks: true }).length ?? 0, // by the run that began them, not by when this is read
       replies: deps.inHand.behind.owed().length,
       doing: host.tasks?.list().filter(task => task.status === "doing").length ?? 0,
     };

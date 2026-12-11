@@ -2017,7 +2017,7 @@ export class Orchestrator {
   }
 
   resumeInterrupted(only?: (turn: InterruptedTurn) => boolean): { resumed: number; abandoned: number; parked?: number } {
-    const outstanding = (only === undefined ? this.turns?.interrupted() : this.turns?.interrupted({ includeForks: true }).filter(only)) ?? []; // a fork's turn only by name (fork-recovery.ts)
+    const outstanding = (only === undefined ? this.turns?.left() : this.turns?.left({ includeForks: true }).filter(only)) ?? []; // what an earlier run left (INV-2852); a fork's turn only by name (fork-recovery.ts)
     let resumed = 0;
     let abandoned = 0;
     let parked = 0;
