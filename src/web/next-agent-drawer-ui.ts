@@ -89,7 +89,7 @@ function renderAgentDrawerHeader(inner, agent, approvalsCount) {
   var hero = el("div", "drawer-hero"), copy = el("div", "drawer-hero-copy");
   var box = typeof boxById === "function" && agent.boxId ? boxById(agent.boxId) : null;
   var boxLabel = box ? (typeof sandboxTitle === "function" ? sandboxTitle(box) : box.name) : "";
-  var statusKey = member.paused[agent.id] ? "ui.next.agent.paused" : agent.running ? "ui.next.drawer.running" : "ui.next.drawer.online";
+  var statusKey = member.paused[agent.id] ? "ui.next.agent.paused" : agentRunning(agent) ? "ui.next.drawer.running" : "ui.next.drawer.online";
   hero.appendChild(el("span", "who", initial(agent.name)));
   copy.appendChild(el("div", "drawer-hero-name", agent.name));
   copy.appendChild(el("div", "drawer-hero-meta", [agent.title || "", boxLabel, t(statusKey)].filter(Boolean).join(" · ")));

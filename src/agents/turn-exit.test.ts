@@ -295,10 +295,16 @@ test("a failure before any turn started is told for its conversation and says it
   const w = world();
   try {
     w.bus.heard = { note: () => { throw new Error("the heard record cannot be written"); } } as unknown as NonNullable<AgentBus["heard"]>;
+    /** The id the bus gave what was sent with these words: still admitted, since no turn took it. */
+    const idOf = (text: string) => new Inbox<InboundMessage>(w.path).pending().find(item => item.message.text === text)!.message.id;
     w.bus.sendFromUser(w.mia.id, "never begins", { conversation: "telegram-1" });
     await w.bus.wake(w.mia.id);
     assert.deepEqual(typesOf(w.events), ["turn_failed"], "no turn started, so none ended");
-    assert.deepEqual(w.events.find(event => event.type === "turn_failed"),
-      { type: "turn_failed", agentId: w.mia.id, conversation: "telegram-1", scope: "conversation", error: "the heard record cannot be written", waiting: 0 });
+    w.bus.sendFromUser(w.mia.id, "nor does this", { conversation: "telegram-2" });
+    await w.bus.wake(w.mia.id);
+    const failures = w.events.filter(event => event.type === "turn_failed");
+    assert.deepEqual(failures[0],
+      { type: "turn_failed", agentId: w.mia.id, conversation: "telegram-1", scope: "conversation", messageIds: [idOf("never begins")], error: "the heard record cannot be written", waiting: 0 });
+    assert.deepEqual(failures[1] && "messageIds" in failures[1] ? failures[1].messageIds : undefined, [idOf("nor does this")], "each failure names the messages it was the failure to start on, so the mark can sit on them");
   } finally { w.cleanup(); }
 });

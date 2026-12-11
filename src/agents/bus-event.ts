@@ -19,7 +19,7 @@ export interface PausedChain {
  */
 export type FailedWhere =
   | { conversation: string; turnId: string; scope?: never }
-  | { conversation: string; turnId?: never; scope: "conversation" }
+  | { conversation: string; turnId?: never; scope: "conversation"; /** The messages no turn could be started on: what a reader marks. */ messageIds: string[] }
   | { conversation?: never; turnId?: never; scope: "agent" };
 
 export type BusEvent =

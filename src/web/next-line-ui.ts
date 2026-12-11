@@ -50,7 +50,7 @@ function memberLine(agent) {
   if (other) return other.name ? t("ui.next.line.waiting-on", { name: other.name }) : t("ui.next.line.waiting-on-other");
   var now = nowLine(agent);
   if (now) return now.text;
-  return agent.running ? t("ui.next.agent.working") : roleOf(agent);
+  return agentRunning(agent) ? t("ui.next.agent.working") : roleOf(agent);
 }
 
 /** An agent's role as a person reads it: a role the starter team ships with is a word in the tables; one a person wrote is theirs, as written. */
