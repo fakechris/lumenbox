@@ -21,7 +21,8 @@ export const INBOX_KINDS = [
   "team-memory", "boundary-probe", "box-update", "spend-limit", "provider-resting", "handover", "credentials",
 ] as const;
 /** What a client may do about an item here; anything else is done on the page (`open-on-page`). */
-export const INBOX_ACTIONS = ["allow", "deny", "approve", "edit", "reject", "answer", "save", "dismiss", "done", "keep-open", "put-off", "stop", "resume", "open-on-page"] as const;
+export const REPLY_ACTIONS = ["read-reply", "resend-reply", "discard-reply"] as const;
+export const INBOX_ACTIONS = ["allow", "deny", "approve", "edit", "reject", "answer", "save", "dismiss", "done", "keep-open", "put-off", "stop", "resume", "open-on-page", ...REPLY_ACTIONS] as const;
 /** What a device is woken for (docs/110 §5): what waits on the person, and with it work they asked for ending. */
 export const PUSH_LEVELS = ["needs-you", "needs-you-and-completions"] as const;
 /** What a notification is about: what waits on the person (an `InboxItem.kind`), `work` they asked for that reached its end, or a `test`. */

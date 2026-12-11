@@ -71,7 +71,11 @@ export const PROVED_ELSEWHERE: Partial<Record<ApiErrorCode, string>> = {
  * `door`: an organisation's DingTalk door a phone signs in through (INV-2214); off, the installation has none, as the read slice's tests were written for.
  * `urgent`: an urgent event left under "Needs you" and a routine whose windows are skipped (INV-2712, INV-2711); off, nothing of the ledgers waits on anybody.
  */
-export async function server(t: TestContext, options: { door?: boolean; urgent?: boolean } = {}) {
+export const REPLY_ID = "undeliverable:reply:fixture-reply";
+export const UNOWNED_REPLY_ID = "undeliverable:reply:fixture-unowned";
+export const REPLY_TEXT = "The reply that never reached the reader.";
+
+export async function server(t: TestContext, options: { door?: boolean; urgent?: boolean; replies?: boolean | "deferred" } = {}) {
   const { Principals } = await import("../../../host/principals.ts");
   const { McpTokenStore } = await import("../../mcp-tokens.ts");
   const { startWebServer } = await import("../../server.ts");
@@ -146,6 +150,25 @@ export async function server(t: TestContext, options: { door?: boolean; urgent?:
   const { QuestionWatch } = await import("../../../host/question-expiry.ts");
   const question = new QuestionWatch(join(home, "questions.jsonl")).ask({ agentId: writer.id, agentName: "Writer", conversation: "main", question: "Which cover, the red or the blue?", asker: "dee", ttlMs: 3_600_000 }).question;
   const questionId = question.id;
+  let seedReplies = () => {};
+  if (options.replies) {
+    const { Deliveries, deliveriesPath } = await import("../../../host/deliveries.ts");
+    const deliveries = new Deliveries(deliveriesPath(home));
+    const agent = registry.create({ name: "Reply fixture" });
+    const task = board.create({ title: "Prepare an answer", requester: "dee", assigneeId: agent.id, conversation: "main" })!;
+    registry.appendTranscript(agent.id, { role: "assistant", text: REPLY_TEXT, at: asked });
+    const rows = [REPLY_ID, UNOWNED_REPLY_ID].map(item => {
+      const delivery = { id: item.split(":").at(-1)!, kind: "request" as const, agentId: agent.id, conversation: "main",
+        chatKey: "feishu:oc_fixture", at: asked, before: 0, ...(item === REPLY_ID ? { taskId: task.id } : {}) };
+      return { schema: "delivery-disposition/v1", id: delivery.id, delivery, at: asked, title: "Fixture reply", phase: "unknown",
+        by: "fixture", reason: "The transport did not confirm delivery.", externalEffectUnconfirmed: true };
+    });
+    seedReplies = () => {
+      for (const row of rows) deliveries.open(row.delivery);
+      writeFileSync(join(home, "delivery-dispositions.jsonl"), rows.map(row => JSON.stringify(row)).join("\n") + "\n");
+    };
+    if (options.replies === true) seedReplies();
+  }
   const ledgers = await seedLedgers(home, { writer: writer.id, patBot: patBot.id }, options.urgent === true);
   const forks = await seedForks(home, { writer: writer.id, patBot: patBot.id, t1: t1.id });
   // Routines' files in the installation's box (INV-2264): the Writer's `digest` on Monday mornings and `unfilled`, paused with a
@@ -206,7 +229,8 @@ export async function server(t: TestContext, options: { door?: boolean; urgent?:
   const main = conversationIdOf(writer.id, "main");
   /** What `{id}` names when a call does not say: an agent the caller reaches, its conversation, its deliverable, or work they may read. */
   const defaultId = (path: string) => (path.startsWith("/agents") || path.startsWith("/desktops") ? writer.id : path.startsWith("/conversations") ? main : path.startsWith("/deliverables") ? ids.deliverable : path.startsWith("/attachments") ? ids.attachment
-    : path.startsWith("/inbox/receipts") ? receiptIdOf("approval\nap-done") : path.startsWith("/event-ledger") ? ledgers.accepted : path.startsWith("/routines") ? "digest" : path.startsWith("/forks") ? forks.done : t1.id);
+    : path.startsWith("/inbox/receipts") ? receiptIdOf("approval\nap-done") : path.endsWith("/reply") ? REPLY_ID
+    : path.startsWith("/event-ledger") ? ledgers.accepted : path.startsWith("/routines") ? "digest" : path.startsWith("/forks") ? forks.done : t1.id);
   /** Until no turn runs and nothing is written in the Writer's conversations: a read then answers the same twice. */
   const quiet = async (token: string) => {
     let last = "";
@@ -284,7 +308,7 @@ export async function server(t: TestContext, options: { door?: boolean; urgent?:
     assert.ok(line !== undefined, `an inbox change for ${itemId}: ${JSON.stringify(changes.items.filter(item => item.type === "inbox"))}`);
     return line.seq;
   };
-  return { base, home, logs, gateway, expired, staleRefresh, reused, questionId, ledgers, forks, keyedPhone, inboxSeq, roster, mint, fresh, call, op, operator, Principals, ids, restart, url: () => base, session, doorCode, phone, pairingCode, main, quiet, upload, model, sandbox };
+  return { base, home, logs, gateway, expired, staleRefresh, reused, questionId, ledgers, forks, keyedPhone, inboxSeq, roster, mint, fresh, call, op, operator, Principals, ids, restart, url: () => base, session, doorCode, phone, pairingCode, main, quiet, upload, model, sandbox, seedReplies };
 }
 
 /**
@@ -387,6 +411,7 @@ export const REDIRECT = "lumenbox://oauth/callback";
 /** The https app link the contract world registers (AGENTBOX_APP_REDIRECTS, docs/110 §4.4). */
 export const APP_LINK = "https://app.example.test/auth/callback";
 export const WELL_FORMED: Record<string, Record<string, unknown>> = {
+  recoverInboxReply: { action: "discard", recoveryToken: "0".repeat(64) },
   startOAuth: { provider: "ding", codeChallenge: createHash("sha256").update(VERIFIER).digest("base64url"), codeChallengeMethod: "S256", redirectUri: "lumenbox://oauth/callback", state: "s" },
   exchangeOAuthCode: { code: "no-such-code", codeVerifier: VERIFIER, redirectUri: "lumenbox://oauth/callback", deviceName: "Phone", platform: "ios" },
   pairDevice: { code: "no-such-code", deviceName: "Phone", platform: "ios" },
@@ -412,6 +437,14 @@ export const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0
 export type Box = Awaited<ReturnType<typeof server>>;
 /** Each operation that changes something, made to answer 200 on a real server (`token`: Dee's personal token with every scope). */
 export const SUCCEED: Record<string, (box: Box, token: string) => Promise<Response>> = {
+  recoverInboxReply: async (box, token) => {
+    const get = await box.call(box.op("getInboxReply"), { token, id: REPLY_ID });
+    const { recoveryToken, canDiscard } = await get.json() as { recoveryToken: string; canDiscard: boolean };
+    assert.equal(get.status, 200);
+    assert.equal(canDiscard, true);
+    return box.call(box.op("recoverInboxReply"), { token, id: REPLY_ID, body: { action: "discard", recoveryToken },
+      headers: { "idempotency-key": "fixture-discard-1" } });
+  },
   startOAuth: box => box.call(box.op("startOAuth"), { body: WELL_FORMED.startOAuth }),
   exchangeOAuthCode: async box => {
     const { code, verifier } = await box.doorCode("union-dee");

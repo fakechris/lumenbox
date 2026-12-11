@@ -59,6 +59,11 @@ export interface ChangeLine {
 
 export type ChangeInput = Omit<ChangeLine, "seq" | "at">;
 
+const REPLY_ITEM_PREFIX = "undeliverable:reply:";
+export const replyItemId = (replyId: string): string => `${REPLY_ITEM_PREFIX}${replyId}`;
+export const replyIdOf = (itemId: string): string | undefined =>
+  itemId.startsWith(REPLY_ITEM_PREFIX) ? itemId.slice(REPLY_ITEM_PREFIX.length) : undefined;
+
 export function isSecretInboxChange(line: Pick<ChangeLine, "type" | "id">): boolean {
   return line.type === "inbox" && line.id.startsWith("secret:");
 }

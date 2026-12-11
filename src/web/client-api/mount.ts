@@ -35,13 +35,14 @@ import { type DecisionWorld, decisionsFor, questionsFor, seesWait, viewerOf } fr
 import { type OutboxAnswerDeps, answerDraft } from "../outbox-answer.ts";
 import { type SecretAnswerDeps, answerSecret, dismissSecret } from "../secret-requests.ts";
 import { type DecisionAccess, inboxChanges, inboxRouting } from "./inbox.ts";
+import type { InboxReplyAccess } from "./inbox-replies.ts";
 import { type ChatWorld, chatAccess } from "./chat-access.ts";
 import { type DeliverableLink, type FileAccess, deliverableRefs } from "./deliverables.ts";
 import { ClientDesktopTickets, type DesktopAccess } from "./desktops.ts";
 import { desktopIndexOn } from "../../box/boxes.ts";
 import type { BoxClient } from "../../box/client.ts";
 import { readSent, readSnapshot } from "../../host/task-deliverables.ts";
-import { CHANGES_LEDGER, ChangeLedger, RETAIN_DAYS } from "./change-ledger.ts";
+import { CHANGES_LEDGER, ChangeLedger, RETAIN_DAYS, replyItemId } from "./change-ledger.ts";
 import { type ReceiptAccess, answeredOf, receiptChanges } from "./receipts.ts";
 import { consentRecordAt } from "../../host/consent-record.ts";
 import { whoAnswered } from "../consent-in-thread.ts";
@@ -101,6 +102,7 @@ export function mountClientApi(server: {
   desktops: { recheck(): void };
   /** What waits on people and how each is answered: the page's own paths (decisions.ts, approval-answer.ts, outbox-answer.ts, secret-requests.ts). */
   decisions: {
+    replies?: InboxReplyAccess;
     world: DecisionWorld; approvals: ApprovalAnswerDeps; drafts: OutboxAnswerDeps; secrets: SecretAnswerDeps;
     /** The person's words to an agent, as the page's message is sent. */
     say(personId: string, agentId: string, conversation: string, text: string, questionId?: string): Promise<void>;
@@ -269,7 +271,8 @@ export function mountClientApi(server: {
     const all = await decisionsFor(decisions.world, everyone);
     const found = { items: [...all.mine, ...all.unread], approvals: decisions.world.approvals(), drafts: decisions.world.drafts(), tasks: decisions.world.tasks(), secrets: decisions.secrets.pending.list() };
     const ownerOfSecret = membersAnswerSecrets() ? decisions.secrets.ownerOf : undefined;
-    for (const line of inboxChanges(changes.lastOf("inbox"), inboxRouting(found, ownerOfSecret))) changes.append(line);
+    const replies = (decisions.replies?.pending() ?? []).map(reply => ({ id: replyItemId(reply.id), ...(reply.ownerId === undefined ? {} : { requester: reply.ownerId }) }));
+    for (const line of inboxChanges(changes.lastOf("inbox"), [...inboxRouting(found, ownerOfSecret), ...replies])) changes.append(line);
     // And what was answered: a record per receipt not yet told of, oldest first (receipts.ts). One the ledger has let go of is not told again.
     const answered = answeredOf(decisions.world.tasks(), receipts.consents(), id => registry.has(id));
     const horizon = Date.now() - (RETAIN_DAYS - 1) * 24 * 3_600_000;
@@ -278,6 +281,7 @@ export function mountClientApi(server: {
   const inboxWatch = setInterval(() => { void noteInbox(); }, 5_000);
   inboxWatch.unref();
   const decisionAccess: DecisionAccess = {
+    ...(decisions.replies !== undefined ? { replies: decisions.replies } : {}),
     inbox: inboxOf,
     answerApproval: input => answerApproval(decisions.approvals, input),
     answerDraft: (id, answer, by, decider) => answerDraft(decisions.drafts, id, answer, by, decider),
