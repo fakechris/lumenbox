@@ -18,7 +18,12 @@
  *     and holds nothing to replay: the next read is the truth.
  *
  * The first slice is the turns in flight: the server's one answer to "is something running here" (agents/in-flight.ts),
- * by turn id, with the conversations where no turn could be started. More slices follow the same shape.
+ * by turn id, with the conversations where no turn could be started.
+ *
+ * The second is the work (`tasks`), by task id. Its events name a task and carry no row, so an event marks the row as
+ * to be read (`dirty`, with the event's position) and the page reads those rows by id; a row is held with the position
+ * it was true at, so a row read earlier never replaces one read later, and an event from before a row's position does
+ * not ask for it again. What is to be read is kept by id, not as a log, so nothing can fall off its end.
  *
  * These are plain functions shipped to the page as their own source (as next-logic-ui.ts is), so the tests and the page
  * run the same code. They name each other as globals: nothing here may close over an import.
@@ -30,7 +35,7 @@ export interface FlightTurn { turnId: string; agentId: string; conversation: str
 export interface Stall { agentId: string; conversation: string; /** The messages no turn could be started on: the mark goes on them. */ messageIds: string[]; error: string; seq?: number }
 /** What `GET /api/state` says of the turns in flight, with the stream position it was true at. */
 export interface FlightSnapshot { cursor: string; turns: FlightTurn[]; stalled: Stall[] }
-export interface StoreEvent { type: string; questionId?: string; question?: string; agentId?: string; conversation?: string; turnId?: string; executionId?: string; scope?: string; messageIds?: string[]; error?: string }
+export interface StoreEvent { type: string; taskId?: string; questionId?: string; question?: string; agentId?: string; conversation?: string; turnId?: string; executionId?: string; scope?: string; messageIds?: string[]; error?: string }
 export interface FlightSlice {
   /** Counts every change, so a view can tell whether what it drew is still what is held. */
   rev: number;
@@ -47,12 +52,35 @@ export interface FlightSlice {
   /** The newest position that can no longer be replayed from; a read from before it cannot be completed. */
   lost: number;
 }
+/** A piece of work as the list shows it (task-list-routes.ts): the page reads its fields, the store only its id. */
+export interface TaskRow { id: string; [field: string]: unknown }
+/**
+ * A read of the work, with the stream position it was true at. The whole list: `tasks` in order. Rows asked for by id:
+ * `tasks` are those of them that are listed, and `head` the ids of the whole list in order as of the same position.
+ */
+export interface TasksSnapshot { position?: string; tasks: TaskRow[]; head?: string[] }
+export interface TasksSlice {
+  rev: number;
+  /** The position at which the list's order, and so which work is on it, was last read. */
+  cursor: StorePosition | null;
+  rows: Record<string, TaskRow>;
+  /** For each id read, the position its row (or its absence) was true at. */
+  at: Record<string, number>;
+  order: string[];
+  /** Work an event named since its row was read: the position of the newest such event. A read at or after it settles it. */
+  dirty: Record<string, number>;
+  /** The newest position the stream could not be followed across; a read from before it cannot be completed. */
+  lost: number;
+  /** The rows in order, built once for each `rev`. */
+  list: TaskRow[] | null;
+}
 export interface PageStore {
   /** The stream the page is on, and the last position applied from it. */
   epoch: string; seq: number;
   /** Streams the page has left behind (the host restarted): a read from one of them is old, whenever it arrives. */
   past: Record<string, true>;
   flight: FlightSlice;
+  tasks: TasksSlice;
   /**
    * The person asked to stop the turn in this conversation: by conversation, with the turn it was pressed on (""
    * when the page did not know it yet) and which press it was. Kept here and not on the live turn's own object,
@@ -77,13 +105,14 @@ export interface PageStore {
   reads: Record<string, { asked: number; held: number; timer?: unknown; loading?: boolean; again?: boolean }>;
   ui: { conversationAsked: number; deliveredPreviews: { panel: Record<string, unknown>; review: Record<string, unknown> }; skillLoad: { agent: string; skills: unknown[] } | null };
 }
-export interface StoreChange { duplicate: boolean; reset: boolean; flight: boolean; expired: boolean }
+export interface StoreChange { duplicate: boolean; reset: boolean; flight: boolean; expired: boolean; /** Work was named whose row is now to be read. */ tasks: boolean }
 
 function storeNew(): PageStore {
   return {
     epoch: "", seq: 0, past: {}, stops: {}, presses: 0, expired: {}, reads: {},
     ui: { conversationAsked: 0, deliveredPreviews: { panel: {}, review: {} }, skillLoad: null },
-    flight: { rev: 0, cursor: null, turns: {}, ended: {}, stalled: {}, started: {}, log: [], lost: -1 } };
+    flight: { rev: 0, cursor: null, turns: {}, ended: {}, stalled: {}, started: {}, log: [], lost: -1 },
+    tasks: { rev: 0, cursor: null, rows: {}, at: {}, order: [], dirty: {}, lost: -1, list: null } };
 }
 
 /** A stream position, `epoch:seq`, or null when the text is not one. */
@@ -149,7 +178,7 @@ function storeFlightType(type: string): boolean {
  * as it comes. Says what changed, so the caller draws only that.
  */
 function storeApply(store: PageStore, event: StoreEvent, id?: string | null): StoreChange {
-  const change: StoreChange = { duplicate: false, reset: false, flight: false, expired: false };
+  const change: StoreChange = { duplicate: false, reset: false, flight: false, expired: false, tasks: false };
   if (!event || typeof event.type !== "string") return change;
   const at = storePosition(id), flight = store.flight;
   if (at && store.epoch === at.epoch && at.seq <= store.seq) { change.duplicate = true; return change; }
@@ -161,8 +190,10 @@ function storeApply(store: PageStore, event: StoreEvent, id?: string | null): St
     flight.lost = at ? at.seq : store.seq;
     if (restarted) store.past[store.epoch] = true;
     if (flight.cursor && at && flight.cursor.epoch !== at.epoch) flight.cursor = null;
+    storeTasksLost(store.tasks, at, at ? at.seq : store.seq, restarted);
   }
   if (at) { store.epoch = at.epoch; store.seq = at.seq; }
+  if (event.type === "task_changed" && event.taskId) { change.tasks = storeTaskEvent(store.tasks, event.taskId, at ? at.seq : store.seq); return change; }
   if (event.type === "question_expired" && event.agentId) {
     storeExpiredKeys(event.agentId, event.conversation || "main", event).forEach(function (key) { if (!store.expired[key]) { store.expired[key] = true; change.expired = true; } });
     return change;
@@ -179,6 +210,97 @@ function storeApply(store: PageStore, event: StoreEvent, id?: string | null): St
   }
   if (storeFlightEvent(flight, event, seq)) { flight.rev++; change.flight = true; }
   return change;
+}
+
+/**
+ * An event named a piece of work: its row is to be read, unless what is held of it was read at or after the event. True
+ * when it is now to be read and was not before. Repeating it, or giving two of them in either order, ends in the same place.
+ */
+function storeTaskEvent(tasks: TasksSlice, taskId: string, seq: number): boolean {
+  const read = tasks.at[taskId], known = read !== undefined ? read : tasks.rows[taskId] === undefined && tasks.cursor ? tasks.cursor.seq : -1;
+  if (known >= seq) return false; // the row held, or the list that does not have it, already says what this event did
+  const before = tasks.dirty[taskId];
+  if (before !== undefined && before >= seq) return false;
+  tasks.dirty[taskId] = seq;
+  return before === undefined;
+}
+
+/** The stream could not be followed across `seq` (a reset, a gap, another life of the host): reads from before it cannot be completed. */
+function storeTasksLost(tasks: TasksSlice, at: StorePosition | null, seq: number, restarted: boolean): void {
+  tasks.lost = seq;
+  // Positions of another life of the host say nothing about this one's: what is shown stays, and is nobody's truth until read again.
+  if (restarted || (tasks.cursor && at && tasks.cursor.epoch !== at.epoch)) { tasks.cursor = null; tasks.at = {}; tasks.dirty = {}; }
+}
+
+/** The ids whose rows are to be read. */
+function storeTasksDirty(store: PageStore): string[] {
+  return Object.keys(store.tasks.dirty);
+}
+
+/** The work, in the list's order. The same array until the slice changes. */
+function storeTaskRows(store: PageStore): TaskRow[] {
+  const tasks = store.tasks;
+  if (!tasks.list) tasks.list = tasks.order.filter(function (id) { return !!tasks.rows[id]; }).map(function (id) { return tasks.rows[id]!; });
+  return tasks.list;
+}
+
+/**
+ * Installs a read of the whole list. "installed": it is the list held now; a row read by id at a later position than
+ * the list stays as it is, and work an event named after the list's position is still to be read (storeTasksDirty).
+ * "stale": older than what is held, or of a life of the host the page has left. "again": the stream was lost between
+ * it and now, so what it missed cannot be known.
+ */
+function storeInstallTasks(store: PageStore, snapshot: TasksSnapshot): "installed" | "stale" | "again" {
+  const tasks = store.tasks, at = storePosition(snapshot && snapshot.position);
+  const sameStream = !!at && (store.epoch === "" || store.epoch === at.epoch);
+  if (at && (store.past[at.epoch] || (tasks.cursor && tasks.cursor.epoch === at.epoch && at.seq < tasks.cursor.seq))) return "stale";
+  if (at && sameStream && at.seq < tasks.lost) return "again";
+  const fresh = !at || !sameStream || (!!tasks.cursor && tasks.cursor.epoch !== at.epoch);
+  const rows: Record<string, TaskRow> = {}, read: Record<string, number> = {}, dirty: Record<string, number> = {};
+  (snapshot.tasks || []).forEach(function (row) {
+    const held = fresh ? undefined : tasks.at[row.id];
+    if (at && held !== undefined && held > at.seq && tasks.rows[row.id]) { rows[row.id] = tasks.rows[row.id]!; read[row.id] = held; }
+    else { rows[row.id] = row; if (at) read[row.id] = at.seq; }
+  });
+  if (!fresh && at) Object.keys(tasks.dirty).forEach(function (id) { if (tasks.dirty[id]! > at.seq) dirty[id] = tasks.dirty[id]!; });
+  tasks.rows = rows; tasks.at = read; tasks.dirty = dirty; tasks.order = (snapshot.tasks || []).map(function (row) { return row.id; });
+  tasks.cursor = at;
+  if (at && !sameStream) tasks.lost = -1; // another life of the host: what was lost in the old one is not this one's
+  tasks.rev++; tasks.list = null;
+  return "installed";
+}
+
+/**
+ * Installs rows that were asked for by id (`asked`). Each is taken unless what is held of it was read later; one asked
+ * for and not answered is no longer on the list. The list's order as of the same read is taken by the same rule, and
+ * work it names that is not held is to be read. "stale" when the read is of another life of the host, or from before
+ * the stream was lost: what it was asked for stays to be read.
+ */
+function storeInstallTaskRows(store: PageStore, snapshot: TasksSnapshot, asked: string[]): "installed" | "stale" {
+  const tasks = store.tasks, at = storePosition(snapshot && snapshot.position);
+  if (!at || store.past[at.epoch] || (store.epoch !== "" && store.epoch !== at.epoch) || (tasks.cursor && tasks.cursor.epoch !== at.epoch) || at.seq < tasks.lost) return "stale";
+  const got: Record<string, TaskRow> = {};
+  (snapshot.tasks || []).forEach(function (row) { got[row.id] = row; });
+  asked.forEach(function (id) {
+    const held = tasks.at[id];
+    if (held === undefined || held <= at.seq) {
+      if (got[id]) tasks.rows[id] = got[id]!; else delete tasks.rows[id];
+      tasks.at[id] = at.seq;
+    }
+    if (tasks.dirty[id] !== undefined && tasks.dirty[id]! <= at.seq) delete tasks.dirty[id];
+  });
+  if (snapshot.head && (!tasks.cursor || tasks.cursor.seq <= at.seq)) {
+    const listed: Record<string, true> = {};
+    snapshot.head.forEach(function (id) {
+      listed[id] = true;
+      // On the list and not held: its row is to be read, by a read at least as late as this one.
+      if (!tasks.rows[id] && (tasks.dirty[id] === undefined || tasks.dirty[id]! < at.seq) && (tasks.at[id] === undefined || tasks.at[id]! < at.seq)) tasks.dirty[id] = at.seq;
+    });
+    Object.keys(tasks.rows).forEach(function (id) { if (!listed[id] && (tasks.at[id] === undefined || tasks.at[id]! <= at.seq)) delete tasks.rows[id]; });
+    tasks.order = snapshot.head.slice(); tasks.cursor = at;
+  }
+  tasks.rev++; tasks.list = null;
+  return "installed";
 }
 
 /** One of the page's lists, by name: made the first time it is asked for. */
@@ -211,8 +333,8 @@ function storeCheckpoint(store: PageStore, id: string | null | undefined): "firs
   if (!at) return "same";
   if (store.epoch === "") {
     // A read already installed from before this position may have missed what happened in between.
-    if (flight.cursor && (flight.cursor.epoch !== at.epoch || flight.cursor.seq < at.seq)) return "gap";
-    store.epoch = at.epoch; store.seq = at.seq; flight.lost = Math.max(flight.lost, at.seq);
+    if ([flight.cursor, store.tasks.cursor].some(function (read) { return !!read && (read.epoch !== at.epoch || read.seq < at.seq); })) return "gap";
+    store.epoch = at.epoch; store.seq = at.seq; flight.lost = Math.max(flight.lost, at.seq); store.tasks.lost = Math.max(store.tasks.lost, at.seq);
     return "first";
   }
   return store.epoch !== at.epoch || at.seq > store.seq ? "gap" : "same";
@@ -316,6 +438,7 @@ function storeNotStarted(store: PageStore, agentId: string, conversation: string
 }
 
 export const pageStore = { storeNew, storePosition, storeKey, storeRecordEvent, storeFlightEvent, storeFlightType, storeApply,
+  storeTaskEvent, storeTasksLost, storeTasksDirty, storeTaskRows, storeInstallTasks, storeInstallTaskRows,
   storeRead, storeAsk, storeTake, storeCheckpoint, storeInstallFlight, storeAgentRunning, storeRunningIn, storeStalled, storeNotStarted,
   storeStop, storeStopRefused, storeStopOver, storeStopping, storeExpiredKeys, storeExpired, storeExpiredOver };
 

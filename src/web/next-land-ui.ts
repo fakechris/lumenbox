@@ -27,7 +27,7 @@ function landingFor(ref) {
  * Whose conversation an item under "Needs you" is in (INV-2871): the agent its work is with, else the one that asked or holds
  * it, and the topic it was put in. The pill's count and what the sidebar opens read it, so an item is on both or on neither.
  */
-function itemRow(item) { return isTask(item.ref) ? next.rows.filter(function (row) { return row.id === item.ref; })[0] || null : null; }
+function itemRow(item) { return isTask(item.ref) ? taskRows().filter(function (row) { return row.id === item.ref; })[0] || null : null; }
 function itemAgent(item) {
   var row = itemRow(item);
   return (row && row.assigneeId) || item.agentId || (item.at && item.at.agentId) || (item.answer && item.answer.agentId) || "";
@@ -152,7 +152,7 @@ function landedAct() {
   var id = chat.landed, agent = next.agents[chat.agentId];
   if (!id || !agent) return null;
   var waits = dockEntries(agent).some(function (entry) { return entry.id === id; });
-  if (!waits && !next.rows.some(function (row) { return row.id === id; })) return null;
+  if (!waits && !taskRows().some(function (row) { return row.id === id; })) return null;
   var row = el("div", "land-acts"), go = el("button", "act", t(waits ? "ui.next.land.answer" : "ui.next.land.open"));
   go.type = "button"; go.classList.add("land-open");
   go.addEventListener("click", function () { if (waits) openFocusNeed(id); else openPanel(id); });

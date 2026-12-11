@@ -42,7 +42,7 @@ function agentDrawerApprovals(agentId) {
 }
 
 function agentDrawerRows(agentId) {
-  var rows = (typeof next !== "undefined" && next.rows) || [];
+  var rows = typeof taskRows === "function" ? taskRows() : [];
   return rows.filter(function (row) { return row.assigneeId === agentId; }).slice(0, 12);
 }
 

@@ -7,7 +7,7 @@
  * `unread`: what is only to read, each with its default; the work list is `/api/tasks/list?records=user`.
  */
 export const NEXT_VIEWS_JS = `
-var next = { view: "chat", layout: "list", agents: {}, mine: [], unread: [], rows: [], loading: false, refreshAgain: false, records: "user", system: null, systemEnded: false };
+var next = { view: "chat", layout: "list", agents: {}, mine: [], unread: [], loading: false, refreshAgain: false, records: "user", system: null, systemEnded: false };
 
 function agentName(id) { return next.agents[id] ? next.agents[id].name : (id || ""); }
 function initial(name) { return (name || "?").trim().slice(0, 1).toUpperCase(); }
@@ -36,7 +36,7 @@ function ignoredLine(ignored) {
 function owedText(item) {
   if (item.kind === "review") {
     // Why it waits for the person, in what their word changes (INV-1904); the plain phrase where the row is not loaded.
-    var row = next.rows.filter(function (candidate) { return candidate.id === item.ref; })[0], because = row ? signOffLines(row) : [];
+    var row = taskRows().filter(function (candidate) { return candidate.id === item.ref; })[0], because = row ? signOffLines(row) : [];
     return because.length ? because[0].textContent : t("ui.next.chat.review");
   }
   // Said plainly when silence archives it, and when (INV-2680): the chat's nudge says so, and this row is the same ask.
@@ -191,7 +191,7 @@ function renderWork(view) {
     view.appendChild(hits);
     return;
   }
-  var rows = system ? next.system || [] : next.rows;
+  var rows = system ? next.system || [] : taskRows();
   // "Waiting on you" is what waits on this person, as /api/v1's waitsOnMe says (INV-2773): read off what needs them.
   var groups = nextWorkGroups(rows, next.mine);
   if (!system) groups.done = groups.done.slice(0, 10);
@@ -376,7 +376,7 @@ function inboxRow(item, readOnly) {
   if (item.deadline) node.appendChild(el("span", "when", agoText(item.deadline)));
   // Work that waits on the person is answered on its row with the buttons its card has, and the line saying what each
   // does (INV-2189): it had none here, and its card sat one page of several above a conversation.
-  var work = !acts.childNodes.length && item.kind !== "nudged" && isTask(item.ref) ? next.rows.filter(function (row) { return row.id === item.ref; })[0] : null, family = work ? nextNeedOf(work) : "";
+  var work = !acts.childNodes.length && item.kind !== "nudged" && isTask(item.ref) ? taskRows().filter(function (row) { return row.id === item.ref; })[0] : null, family = work ? nextNeedOf(work) : "";
   var answer = el("div", "decide");
   if (family === "delivery") resultActs(answer, work);
   else if (family) needActs(answer, work);
@@ -576,7 +576,15 @@ function installState(got) {
   if (got.flight && storeInstallFlight(store, got.flight) === "again") sliceSoon("state");
 }
 function installAttention(got) { next.mine = stillWaiting(got.mine || []); next.unread = got.unread || []; next.readOnly = got.readOnly === true; }
-function installTasks(got) { next.rows = got.tasks || []; comeBackWhenDue(); }
+/**
+ * The work is held by id (page-store.ts): this read of the whole list is installed unless a later one is held, and what
+ * an event named since the position it was true at is then read by id (taskRowsSoon).
+ */
+function installTasks(got) {
+  var how = storeInstallTasks(store, got);
+  if (how === "again") sliceSoon("tasks");
+  if (how === "installed") { comeBackWhenDue(); taskRowsSoon(); }
+}
 function installBoxes(got) { boxes.list = got[0].boxes || []; boxes.own = got[0].own || ""; settings.setup = got[1]; boxes.personal = got[2]; }
 
 /** Reads one list and installs the answer, unless a newer one for it is already held. */
@@ -613,7 +621,8 @@ function sliceSoon(name) {
 function pageEventSlices(event) {
   var kind = event && event.type;
   if (kind === "box_status" || kind === "activation_progress") return ["boxes", "state"];
-  if (kind === "task_changed") return ["tasks", "attention", "state"];
+  // Work that changed is read by its id (taskRowsSoon); what it makes wait on the person, and its agent's row, are these two.
+  if (kind === "task_changed") return ["attention", "state"];
   // What waits on a person, and so what each agent's row says it is waiting for. prompt: a reply may answer what waited (INV-2398);
   // wait_settled: a secret request, a handover or a question ended (INV-2849); error: a host notice may be about something that waits now (INV-2646).
   var waits = ["approval_pending", "approval_settled", "wait_settled", "reply_mark", "secret_requested", "question", "handover_pending", "credentials_needed", "credentials_covered",
@@ -668,7 +677,7 @@ function needsCovered(task) {
 
 /** Work put off comes back to "needs you" when its time is up (INV-2398): no event says so, so the page reads again then. */
 function comeBackWhenDue() {
-  var waits = next.rows.map(function (row) { return Date.parse(row.snoozeUntil || "") - Date.now(); }).filter(function (ms) { return ms > 0; });
+  var waits = taskRows().map(function (row) { return Date.parse(row.snoozeUntil || "") - Date.now(); }).filter(function (ms) { return ms > 0; });
   clearTimeout(dueTimer);
   if (waits.length) dueTimer = setTimeout(refreshSoon, Math.min(Math.min.apply(null, waits) + 1000, 2147483000));
 }
@@ -817,6 +826,7 @@ function pageEvent(event, id) {
     // Under a topic of the agent on screen, the line that it is being answered; on a message, that no turn could be started on it.
     if (next.view === "chat" && event.agentId === chat.agentId && (kind === "turn_failed" || (event.conversation || "main") !== chat.conversation)) render();
   }
+  if (held.tasks) taskRowsSoon(); // work an event named: its row is read, not the list
   if (held.expired && next.view === "chat" && event.agentId === chat.agentId) render(); // a question lapsed, in whichever of its conversations
   if (held.reset && kind !== "reset") refreshSoon(); // the stream is another's (the host restarted) and said so only by its ids
   if (kind === "template_staged") invalidateAgentTemplate(event.agentId);

@@ -580,7 +580,8 @@ function chatComposerTest() {
   context.loadThread = () => loaded.push(chat.agentId);
   context.openChat = open;
   const press = () => vm.runInContext("sendMessage()", context) as Promise<void>;
-  const withCard = (id = "card", assigneeId = "ada") => rows.push({ id, assigneeId });
+  // The work is what the page's store holds (INV-2853): a card is installed there, as a read of the list installs it.
+  const withCard = (id = "card", assigneeId = "ada") => { rows.push({ id, assigneeId }); context.work = rows; vm.runInContext("storeInstallTasks(store, { tasks: work })", context); };
   const replyTarget = () => vm.runInContext("replyTarget()", context) as { id: string } | null;
   go("ada");
   return { input, status, send, navigator, posts, chat, go, press, settle, loaded, withCard, need, replyTarget, context, menu, typed, picker, main, uploads, sandbox, attachRow, attachNote };
@@ -1098,7 +1099,16 @@ function pageFunction(name: string, globals: Record<string, unknown>, locale: "z
     if (script[i] === "{") depth++;
     if (script[i] === "}" && --depth === 0) { end = i + 1; break; }
   }
-  return vm.runInNewContext(`(${script.slice(start, end)})`, globals) as (...args: unknown[]) => unknown;
+  return vm.runInNewContext(`(${script.slice(start, end)})`, withWork(globals)) as (...args: unknown[]) => unknown;
+}
+
+/**
+ * The work as a page function reads it since it is held in the page's store (`taskRows`, INV-2853): for a test that hands
+ * a function its work as `next.rows`, those rows, read when asked for so a test that changes them is seen.
+ */
+function withWork(globals: Record<string, unknown>): Record<string, unknown> {
+  if (!("taskRows" in globals) && "next" in globals) Object.defineProperty(globals, "taskRows", { value: () => (globals.next as { rows?: unknown[] } | undefined)?.rows ?? [], enumerable: true });
+  return globals;
 }
 
 /** The page's own `itemTitle` (INV-2883), worded from the real messages of `locale`; `stallTitle` is what a stalled routine's title is. */
@@ -1516,8 +1526,8 @@ test("Agent right drawer renders Activity, Approvals with count badge, Identity 
     next: {
       agents: { ada: { id: "ada", name: "Ada", title: "Research lead", description: "Careful analyst", boxId: "own", tools: ["read_file", "bash"], running: true } },
       mine: [{ id: "a1", agentId: "ada", kind: "approval", title: "Run deploy" }],
-      rows: [{ id: "t1", assigneeId: "ada", title: "Draft memo" }],
     },
+    taskRows: () => [{ id: "t1", assigneeId: "ada", title: "Draft memo" }],
     member: { id: "ada", creating: false, paused: {}, allTools: ["read_file", "bash", "web"], open: "" },
     boxById: () => ({ id: "own", name: "Your sandbox", yours: true }),
     sandboxTitle: () => "Your sandbox",
@@ -4425,7 +4435,7 @@ test("inline parallel worker pills, idle background summary bar, and right-pane 
     section: (title: string) => makeEl("section", "", title), agoText: () => "2 min ago", MSG: { "ui.next.fork.step.reported": "said" },
     showConversation: (agent: string, conversation: string) => went.push(`chat ${agent}/${conversation}`), openPanel: (id: string) => went.push("panel " + id),
   });
-  (sandbox.next as { rows?: unknown[] }).rows = [];
+  sandbox.taskRows = () => [];
   runInNewContext(NEXT_PANEL_MORE_JS, sandbox);
   const forksBlock = sandbox.forksBlock as (task: unknown) => Fake | null;
   const sentOut = { id: "pw-9", agentId: "mia", parent: "topic-3", child: "fork/topic-3-1", brief: "Run it", title: "Simulator run", status: "done", lastAt: "2026-12-03T10:00:00Z" };

@@ -46,7 +46,8 @@ function page(role: "admin" | "driver") {
   const context = vm.createContext({
     el: (tag: string, cls?: string, text?: string) => new Node(tag, cls, text ?? ""), t, numberField,
     document: { createTextNode: (text: string) => new Node("#text", "", text) },
-    next: { view: "settings", agents: { a1: { id: "a1", name: "Ada" }, a2: { id: "a2", name: "Bob" } }, rows: [{ id: "t1", title: "Quarterly report" }, { id: "t2", title: "sub", origin: { parentId: "t1" } }] },
+    next: { view: "settings", agents: { a1: { id: "a1", name: "Ada" }, a2: { id: "a2", name: "Bob" } } },
+    taskRows: () => [{ id: "t1", title: "Quarterly report" }, { id: "t2", title: "sub", origin: { parentId: "t1" } }], // the work the page's store holds
     team: { people: [{ id: "ann", name: "Ann" }, { id: "dee", name: "Dee" }] },
     canOperateInstallation: () => role === "admin", render() {}, toast: (words: string) => toasts.push(words), failed: (error: Error) => { throw error; },
     signInAgainNotice: (words: string) => new Node("div", "needbox", words),

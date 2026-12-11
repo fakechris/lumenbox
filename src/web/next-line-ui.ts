@@ -39,7 +39,7 @@ function nowLine(agent) {
 /** A member row's line: what it asks of the person, else what it says it is doing, else what it is. */
 function memberLine(agent) {
   var work = owedWork(next.mine);
-  var owed = next.rows.filter(function (row) { return row.assigneeId === agent.id && waitsOnPerson(row) && work.some(function (item) { return item.ref === row.id; }); })
+  var owed = taskRows().filter(function (row) { return row.assigneeId === agent.id && waitsOnPerson(row) && work.some(function (item) { return item.ref === row.id; }); })
     .sort(function (a, b) { return String(a.updatedAt).localeCompare(String(b.updatedAt)); })[0];
   if (owed) return askLine(owed);
   var awaiting = agent.facts && agent.facts.awaiting;
@@ -65,7 +65,7 @@ function nowOnRow(row) {
   var now = nowLine(next.agents[row.assigneeId]);
   if (!now || row.status !== "doing") return "";
   if (now.taskId) return now.taskId === row.id ? now.text : "";
-  var doing = next.rows.filter(function (other) { return other.assigneeId === row.assigneeId && other.status === "doing" && (other.conversation || "main") === now.conversation; });
+  var doing = taskRows().filter(function (other) { return other.assigneeId === row.assigneeId && other.status === "doing" && (other.conversation || "main") === now.conversation; });
   return doing.length === 1 && doing[0].id === row.id ? now.text : "";
 }
 

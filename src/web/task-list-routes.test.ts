@@ -64,3 +64,28 @@ test("audience filtering precedes pagination and never prevents authorized direc
  read("/api/tasks/list?records=internal");assert.equal(body.total,2,"ended records are still kept and listed when asked for");
  read("/api/tasks/list?records=internal&open=1");assert.deepEqual(body.tasks.map(task=>task.id),[probe.id],"only what is not finished");
 });
+
+test("every answer says the stream position it is true at, and rows asked for by id come with the list's order as long as the limit (INV-2853)", () => {
+  const tasks = new TaskStore(null), pages = new TaskListPages();
+  // A stream as the server keeps it: the store changes first, then the position moves (server.ts broadcast).
+  let seq = 0;
+  tasks.onChange(() => { seq++; });
+  for (let n = 0; n < 60; n++) tasks.create({ title: `Task ${n}`, requester: "p", assigneeId: "a" });
+  const read = (query: string) => {
+    let answer: { position?: string; tasks: { id: string; title: string }[]; head?: string[]; total: number } | undefined;
+    taskListRoute("GET /api/tasks/list", new URL(`http://localhost/api/tasks/list?${query}`), {} as never, { pages, tasks: () => tasks.list(), position: () => `e1:${seq}`, allowed: () => true, detail: task => task, summary: taskBoardRecord,
+      send: (_res, _status, body) => { answer = body as typeof answer; } });
+    return answer!;
+  };
+  const whole = read("limit=100");
+  assert.equal(whole.position, `e1:${seq}`);
+  const before = seq;
+  tasks.update("t7", { title: "Renamed" }, "a");
+  assert.ok(seq > before, "the change moved the stream");
+  const row = read("limit=100&ids=t7,t-none");
+  assert.equal(row.position, `e1:${seq}`, "the answer is true at the position after the change");
+  assert.deepEqual(row.tasks.map(task => `${task.id} ${task.title}`), ["t7 Renamed"], "and holds the change; an id that is not listed is not answered");
+  assert.equal(row.head!.length, 60, "the order of the whole list the page holds, not of its first fifty");
+  assert.deepEqual(row.head, read("limit=100").tasks.map(task => task.id));
+  assert.equal(read("ids=t7").head!.length, 50, "as it was for a reader that names no limit");
+});
