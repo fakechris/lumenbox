@@ -466,9 +466,9 @@ test("a card press resolves the pending approval and answers in its room", async
   };
 
   // Delivery would record the mapping; simulate a live one directly.
-  const map = (state.adapter as unknown as { cardApprovals: Map<string, { approvalId: string }> })
+  const map = (state.adapter as unknown as { cardApprovals: Map<string, { approvalId: string; chatKey: string }> })
     .cardApprovals;
-  map.set("lumenbox-1-a", { approvalId: "appr-9" });
+  map.set("lumenbox-1-a", { approvalId: "appr-9", chatKey: "dingtalk:cid7" });
 
   const frame = JSON.stringify({
     userId: "staff9",
@@ -503,13 +503,15 @@ test("a card press resolves the pending approval and answers in its room", async
 
   // The same person last spoke in a group, but the instance they pressed was direct.
   (state.adapter as unknown as { identities: Map<string, string> }).identities.set("dingtalk:staff9", "cid7");
-  map.set("lumenbox-1-private", { approvalId: "appr-private" });
+  (state.adapter as unknown as { conversations: Map<string, { conversationType: string; userId: string }> })
+    .conversations.set("cid_private", { conversationType: "1", userId: "staff9" });
+  map.set("lumenbox-1-private", { approvalId: "appr-private", chatKey: "dingtalk:cid_private" });
   await state.adapter.receive(JSON.stringify({
     type: "CALLBACK",
     headers: { topic: CARD_CALLBACK_TOPIC, messageId: "tr-private" },
     data: JSON.stringify({ userId: "staff9", outTrackId: "lumenbox-1-private", content: '{"action":"once"}', spaceType: "IM_ROBOT" }),
   }), { respond: () => {} }, async () => "");
-  assert.deepEqual(state.pushes.at(-1), { target: { route: "direct", conversationId: "", userId: "staff9" }, kind: "text", body: "once recorded" });
+  assert.deepEqual(state.pushes.at(-1), { target: { route: "direct", conversationId: "cid_private", userId: "staff9" }, kind: "text", body: "once recorded" });
 });
 
 test("a press is named by the same function as a message, staff or not (INV-2929)", async () => {
@@ -522,10 +524,10 @@ test("a press is named by the same function as a message, staff or not (INV-2929
     decisions.push({ approvalId: press.approvalId, identity: press.identity });
     return undefined;
   };
-  const map = (state.adapter as unknown as { cardApprovals: Map<string, { approvalId: string }> })
+  const map = (state.adapter as unknown as { cardApprovals: Map<string, { approvalId: string; chatKey: string }> })
     .cardApprovals;
   const press = async (fields: Record<string, string>, card: string, approvalId: string) => {
-    map.set(card, { approvalId });
+    map.set(card, { approvalId, chatKey: "dingtalk:cid7" });
     await state.adapter.receive(
       JSON.stringify({
         type: "CALLBACK",

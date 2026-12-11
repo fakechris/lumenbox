@@ -66,7 +66,7 @@ import { StreamConnection } from "./stream-connection.ts";
 import type { SocketLine } from "./status-line.ts";
 import { roomFactsOf, type RoomFacts } from "./dingtalk-room.ts";
 import { identityOf, senderOf, staffIdOf } from "./dingtalk-sender.ts";
-import { personChatKey, personOfChatKey, writingFirst } from "./person-chat.ts";
+import { personOfChatKey, writingFirst } from "./person-chat.ts";
 
 /**
  * The callback topic a bot's messages arrive on, and its REST twin's path.
@@ -504,7 +504,7 @@ export class DingTalkChannel implements ChannelAdapter {
    * map is the bridge back to what was being decided. Pruned by count; a stale
    * entry merely answers "no longer waiting", which is already a safe verdict.
    */
-  private readonly cardApprovals = new Map<string, { approvalId: string }>();
+  private readonly cardApprovals = new Map<string, { approvalId: string; chatKey: string }>();
   private cardCounter = 0;
 
   /**
@@ -1240,7 +1240,7 @@ export class DingTalkChannel implements ChannelAdapter {
    *
    * The frame says who pressed and which static value the button carries; this map
    * through the instance id back to the pending approval is what makes it a
-   * decision. Replies land in the card's group or go directly to the presser.
+   * decision. Replies go back to the original chat, using its session webhook when available.
    */
   private async handleCardCallback(
     raw: string,
@@ -1276,13 +1276,7 @@ export class DingTalkChannel implements ChannelAdapter {
         reply: press.reply,
         identity,
       });
-      if (line === undefined) return;
-      if (press.spaceType === "IM_GROUP" && typeof press.spaceId === "string" && press.spaceId !== "") {
-        await this.sendToChat(`${this.name}:${press.spaceId}`, line);
-      } else {
-        const direct = personChatKey(identity);
-        if (direct !== undefined) await this.sendToChat(direct, line);
-      }
+      if (line !== undefined) await this.sendToChat(pending.chatKey, line);
     } catch (error) {
       const detail = error instanceof Error ? error.message : String(error);
       this.log(`channel ${this.name}: card press handling failed (${detail})`);
@@ -1354,7 +1348,7 @@ export class DingTalkChannel implements ChannelAdapter {
       approvalVarsFor(card)
     );
     if (instanceId === undefined) return undefined;
-    this.cardApprovals.set(instanceId, { approvalId });
+    this.cardApprovals.set(instanceId, { approvalId, chatKey: `${this.name}:${conversationId}` });
     if (this.cardApprovals.size > 512) {
       for (const key of this.cardApprovals.keys()) {
         this.cardApprovals.delete(key);
