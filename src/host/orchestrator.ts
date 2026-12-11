@@ -25,6 +25,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { bindingsOf, CommitmentLedger, describeGaps, parseCommitments, priorCommitmentsPrompt, reconcileCommitments } from "./commitments.ts";
 import { PendingAttachments, RoutineResultLedger, routineResolveMode, type DeliveryOutcome } from "./routine-resolve.ts";
 import { runRoutine, runRoutineAndSay, type RoutineRunHost } from "./routine-run.ts";
+import { owedWorldOf } from "./work-owed.ts";
 import { BoxGenerations } from "./box-generation.ts";
 import { writeEvalCase } from "./eval-cases.ts";
 import { closedAs } from "./routine-end.ts";
@@ -698,8 +699,7 @@ export class Orchestrator {
     lostDesktop: (skill, agent, before) => desktopLostNote({ exceptions: this.exceptions, hasDesktop: name => desktopIndexOn(this.registry.boxOf(this.registry.resolve(name).id), () => 1) !== undefined })(skill, agent, before),
     stalled: (stall, over) => noteRoutineStall(this.exceptions, { ...stall, slug: this.scheduler.keyOf(stall) }, id => this.registry.tryGet(id)?.profile.name ?? id, over),
     priorCommitments: slug => priorCommitmentsPrompt(this.commitments.lastFor(slug), this.tasks?.list() ?? []),
-    // One run, in the routine's own conversation, and what it said to whoever it reports to (routine-run.ts, INV-2641).
-    run: (agent, prompt, deliver, slug, toolScope, deliverWhen, identity, origin, urgency) => runRoutine(this.routineHost(), { agent, prompt, deliver, slug, toolScope, deliverWhen, identity, origin, urgency }),
+    run: (agent, prompt, deliver, slug, toolScope, deliverWhen, identity, origin, urgency, run) => runRoutine(this.routineHost(), { agent, prompt, deliver, slug, toolScope, deliverWhen, identity, origin, urgency, run }),
     runAndSay: (agent, prompt, toolScope, slug) => runRoutineAndSay(this.routineHost(), { agent, prompt, toolScope, slug }),
     // A skill runs on the box its file is in, as that box's first agent; the installation's first agent only when the box has none.
     defaultAgent: boxId =>
@@ -1863,6 +1863,7 @@ export class Orchestrator {
       client: runtime.client, fallbacks: this.fallbackRuntimes.for(fallbackNames(agent.profile.fallbackProviders, loadConfig(() => {}).fallbackProviders, runtime.provider)),
       registry: this.registry,
       files: this.files,
+      routineRunIdOf: c => this.scheduler.liveRunIn(c)?.id,
       claims: this.claims,
       bus: this.bus,
       box: this.boxFor(agent.id),
@@ -2367,6 +2368,7 @@ export class Orchestrator {
       ...(options.onAdmitted !== undefined ? { onAdmitted: (_messageId: string, at: string) => { receivedAt = at; } } : {}),
       ...(options.addressed === false ? { addressed: false } : {}),
       ...(options.toolScope !== undefined ? { toolScope: options.toolScope } : {}),
+      ...(options.routineRunId !== undefined ? { routineRunId: options.routineRunId } : {}),
     });
     if (typeof refused === "object") return refused;
     options.onAdmitted?.(receivedAt);
@@ -2463,7 +2465,7 @@ export class Orchestrator {
 
   private routineHost(): RoutineRunHost {
     return {
-      registry: this.registry, bus: this.bus, turns: this.turns, usage: this.usage, generations: this.generations, desktops: this.borrowed, log: line => console.error(`[routine] ${line}`),
+      registry: this.registry, bus: this.bus, turns: this.turns, usage: this.usage, generations: this.generations, desktops: this.borrowed, owed: owedWorldOf(this), log: line => console.error(`[routine] ${line}`),
       prompt: (agent, text, options) => this.prompt(agent, text, undefined, options), settleIn: (agentId, conversation) => this.settleIn(agentId, conversation),
       forks: agentId => this.pendingWork?.forks?.children(agentId) ?? [], ...(this.options.routineChat !== undefined ? { chatOf: this.options.routineChat } : {}),
       reconcile: (slug, agent, agentId, conversation, said) => this.reconcileRoutineCommitments(slug, agent, agentId, conversation, said),

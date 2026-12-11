@@ -47,6 +47,8 @@ export interface Run {
   readonly id: string;
   readonly key: string;
   readonly trigger: RunTrigger;
+  /** The routine's own conversation while this run is live (INV-2958). */
+  conversation?: string;
   state: "taken" | "ended";
   /** How it ended, once it has: absent for a run that was taken and given back without starting. */
   outcome?: Outcome;
@@ -192,6 +194,12 @@ export class LiveRuns {
   }
 
   running(key: string): boolean { return this.going.has(key); }
+
+  /** The live Run executing in `conversation`, if any (INV-2958). */
+  activeIn(conversation: string): Run | undefined {
+    for (const run of this.going.values()) if (run.conversation === conversation) return run;
+    return undefined;
+  }
 
   /**
    * The moment the scheduler looks at what is due. Returns the gap when it has not looked for more than two ticks — the

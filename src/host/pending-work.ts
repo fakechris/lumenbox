@@ -228,7 +228,7 @@ export class PendingWork {
    * Calls `listener` with each record as it is settled, committed or dropped (INV-2851): whoever keeps a piece of work
    * waiting on what the ledger owes looks again when one of its records ends. Told after the record is written.
    */
-  onSettled(listener: (item: OpenFork) => void): void { this.settled.on(listener); }
+  onSettled(listener: (item: OpenFork) => void): () => void { return this.settled.on(listener); }
   private settling(ids: readonly string[]): OpenFork[] {
     return this.settled.size === 0 ? [] : this.open().filter(item => ids.includes(item.id));
   }

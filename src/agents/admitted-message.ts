@@ -108,6 +108,8 @@ export interface InboundMessage {
    * message so a routine resumed after a restart is held to the same list.
    */
   toolScope?: readonly string[];
+  /** Live routine Run id so derived background forks share one owed-work identity (INV-2958). */
+  routineRunId?: string;
   /**
    * A goal continuation (INV-770): the host woke the agent to keep working toward a pursuit.
    * The turn reads it for the workId it shares, writes its inbound entry as the host's, and

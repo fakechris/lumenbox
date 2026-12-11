@@ -66,6 +66,8 @@ test("each of the five sources enters the list under its task, and a success res
     noteTurnEnd(f.ledger, "ada", "c1", [{ lane: "user" }]);
     noteDelivery(f.ledger, "sent", { chatKey: "feishu:oc_room" }, () => undefined);
     noteRoutineEnd(f.ledger, "morning-brief", "ada", "partial", undefined);
+    assert.equal(f.ledger.list().find(entry => entry.kind === "routine")?.resolution, undefined, "partial does not clear a historical routine exception (INV-2958)");
+    noteRoutineEnd(f.ledger, "morning-brief", "ada", "done", undefined);
     f.ledger.succeeded({ kind: "box", subject: "box-1" });
     assert.ok(f.ledger.list().every(entry => entry.resolution === "succeeded"));
   } finally {

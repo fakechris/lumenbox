@@ -126,10 +126,10 @@ export function reportedLine(said: string, silent?: { reason: string }): string 
  * not repeated here — the note about skipped windows says those once (routine-stall.ts).
  */
 export function runRecord(runs: readonly RoutineRun[]): string {
-  const ended = runs.filter(run => run.outcome === "done" || run.outcome === "partial" || run.outcome === "failed" || run.outcome === "interrupted").slice(0, RECORD_RUNS);
+  const ended = runs.filter(run => run.outcome !== "running" && run.outcome !== "skipped").slice(0, RECORD_RUNS);
   const lines = ended.map(run => {
     const how = run.outcome === "interrupted" ? "interrupted by a restart" : run.outcome;
-    const why = run.outcome !== "done" && run.reason !== undefined ? ` (${run.reason.replace(/\s+/g, " ").slice(0, REPORTED_CHARS)})` : "";
+    const why = run.outcome !== "done" && run.outcome !== "noop" && run.reason !== undefined ? ` (${run.reason.replace(/\s+/g, " ").slice(0, REPORTED_CHARS)})` : "";
     return `- ${run.at.slice(0, 16).replace("T", " ")}Z: ${how}${why}${run.said !== undefined ? ` — reported: ${run.said}` : ""}`;
   });
   return [

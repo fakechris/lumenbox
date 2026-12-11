@@ -22,6 +22,8 @@ export const ALL_TOOLS: readonly string[] = [
   "Checkpoint",
   // Deliberate silence on a turn nobody is waiting on (INV-775); every role may need it.
   "NothingToSay",
+  // Structured outcome declaration on routine turns (INV-2958); offered only in routine/* conversations.
+  "ReportRoutineOutcome",
   "WaitForControl",
   "browser_fill_secret",
   "browser_verify_write",

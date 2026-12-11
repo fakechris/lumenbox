@@ -498,7 +498,7 @@ export class AgentBus {
       ...(options.conversation !== undefined ? { conversation: options.conversation } : {}),
       ...(options.steerable === false ? { steerable: false } : {}),
       ...(options.lane !== undefined ? { lane: options.lane } : {}),
-      ...(options.toolScope !== undefined ? { toolScope: options.toolScope } : {}),
+      ...(options.toolScope !== undefined ? { toolScope: options.toolScope } : {}), ...(options.routineRunId !== undefined ? { routineRunId: options.routineRunId } : {}),
       ...(options.goal !== undefined ? { goal: options.goal } : {}),
       ...(options.taskBinding !== undefined ? { taskBinding: options.taskBinding } : {}),
     }, options.onQueued, options.onAdmitted);

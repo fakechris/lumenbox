@@ -136,7 +136,11 @@ test("the sales brief, installed from the team template and turned on, fires at 
   let setupCue = "";
   const f = host(true, ({ index, params }) => {
     const said = lastText(params);
-    if (said.includes("[scheduled]")) { seen.push(said); return message([text(BRIEF)]); }
+    if (JSON.stringify(params.messages.at(-1)).includes("Routine outcome recorded")) return message([text(BRIEF)]);
+    if (said.includes("[scheduled]")) {
+      seen.push(said);
+      return message([{ type: "tool_use", id: "ro-1", name: "ReportRoutineOutcome", input: { outcome: "done", reason: "brief prepared" } } as never], "tool_use");
+    }
     if (index === 0) { setupCue = said; return message(setupWrites(), "tool_use"); }
     return message([text("I am Shang. The morning brief is installed and paused; turn it on in Automations.")]);
   });

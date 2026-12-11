@@ -18,12 +18,15 @@ import type { BoxGenerations } from "./box-generation.ts";
 import { SUPERSEDED, type Urgency } from "./event-urgency.ts";
 import type { PromptOptions } from "./prompt-options.ts";
 import { replyAfter, replyForMessage, silenceAfter } from "./reply.ts";
-import { type DeliverWhen, type DeliveryOutcome, finishRoutineRun, type RoutineDeliveryDeps } from "./routine-resolve.ts";
+import { type DeliverWhen, type DeliveryOutcome, finishRoutineRun, recordRoutineResult, type RoutineDeliveryDeps } from "./routine-resolve.ts";
+import { resolveRoutineOutcome, ROUTINE_OUTCOME_TOOL, routineOutcomeAfter } from "./routine-outcome.ts";
 import { openRoutineSession, reportedLine, routineConversation } from "./routine-session.ts";
+import type { Run } from "./routine-runs-live.ts";
 import { routineNotStarted } from "./routine-start.ts";
 import type { BorrowedDesktops } from "./borrowed-desktop.ts";
 import { NOT_STARTED } from "./routine-runs.ts";
 import { forkedFrom, ownRun, type RunResult } from "./run-result.ts";
+import { type LiveOwedWorld, settleWork, workOfRun } from "./work-owed.ts";
 
 /** `found`: what the run told a person — its report as its chat got it, or with no chat what it said — for the event it is (event-intake.ts). */
 export type RoutineEnd = { result: RunResult; reason?: string; code?: string; tokens?: number; said?: string; found?: string };
@@ -54,6 +57,8 @@ export interface RoutineRunHost {
   reconcile?: (slug: string, agent: string, agentId: string, conversation: string, said: string) => Promise<string | undefined>;
   /** A desktop of its own for a run that declares one, given back when the run is over however it ended (borrowed-desktop.ts, INV-2684). */
   desktops?: Pick<BorrowedDesktops, "wants" | "borrow" | "giveBack">;
+  /** Owed-work world shared with work-owed.ts so a routine Run waits for derived background forks before settling (INV-2958). */
+  owed?: LiveOwedWorld;
   log?: (line: string) => void;
 }
 
@@ -74,6 +79,8 @@ export interface RoutineRunInput {
   origin?: string | undefined;
   /** `urgent`: what the run reports needs a person (event-urgency.ts, INV-2643). */
   urgency?: Urgency | undefined;
+  /** Live Run handle from routine-runs-live.ts so derived forks share its owed-work identity (INV-2958). */
+  run?: Run | undefined;
 }
 
 async function execute(host: RoutineRunHost, run: RoutineRunInput) {
@@ -99,7 +106,7 @@ async function during(host: RoutineRunHost, run: RoutineRunInput, record: AgentR
     if (run.deliver !== undefined) host.chatOf?.(conversation, run.deliver);
   }
   // The run is the turns its own message set off (INV-2153): their ends and their tokens, never "this agent since then".
-  const messageId = randomUUID(), sinceMs = Date.now();
+  const messageId = randomUUID(), runId = run.run?.id ?? messageId, sinceMs = Date.now();
   const stamp = host.generations?.stamp(host.registry.boxOf(agentId).id);
   // Taken before the turn: "what it said" is everything past this point, and why a reply survives a restart.
   const before = host.registry.readTranscript(agentId, conversation).length;
@@ -109,11 +116,22 @@ async function during(host: RoutineRunHost, run: RoutineRunInput, record: AgentR
     synthetic: true, // model-text: routine
     conversation,
     messageId,
+    ...(routine !== undefined ? { routineRunId: runId } : {}),
     // Its notes for next time are the host's own mechanism, so a routine that named its tools keeps the one that writes them.
-    ...(run.toolScope !== undefined ? { toolScope: routine !== undefined ? [...run.toolScope, "Checkpoint"] : run.toolScope } : {}),
+    ...(run.toolScope !== undefined ? { toolScope: routine !== undefined ? [...run.toolScope, "Checkpoint", ROUTINE_OUTCOME_TOOL] : run.toolScope } : {}),
     ...(run.origin !== undefined ? { origin: run.origin } : {}),
   });
-  await host.settleIn(agentId, conversation);
+  if (routine !== undefined && host.owed !== undefined) {
+    // Reuse the Run identity and work-owed counter so derived background forks finish and report back before the run settles (INV-2958).
+    await settleWork(host.owed, workOfRun(runId, agentId, conversation), () => host.settleIn(agentId, conversation), {
+      ...(host.owed.onSettled !== undefined ? { onSettled: host.owed.onSettled } : {}),
+      ...(host.owed.pollMs !== undefined ? { pollMs: host.owed.pollMs } : {}),
+      ...(host.owed.timeoutMs !== undefined ? { timeoutMs: host.owed.timeoutMs } : {}),
+      stop: () => madeWay(host.bus.outcomeOf?.(messageId), host.bus.cutOffUntil?.(agentId, conversation) !== undefined) || run.run?.state === "ended",
+    });
+  } else {
+    await host.settleIn(agentId, conversation);
+  }
   const unstarted = run.origin !== undefined ? undefined : routineNotStarted(host.bus, agentId, conversation, run.prompt, record.profile.name);
   const entries = host.registry.readTranscript(agentId, conversation);
   const ended = (): RoutineEnd => ownRun(host.turns, host.usage, messageId, { agentId, conversations: forkedFrom(host.forks?.(agentId) ?? [], conversation, sinceMs), sinceMs });
@@ -135,19 +153,37 @@ export async function runRoutine(host: RoutineRunHost, run: RoutineRunInput): Pr
   const cut = madeWay(host.bus.outcomeOf?.(messageId), host.bus.cutOffUntil?.(agentId, conversation) !== undefined);
   if (cut) return { ...ended(), result: "failed", code: SUPERSEDED, reason: "an urgent event took the agent's attention; it runs again at its next window" };
   const said = replyAfter(entries, before).trim(), silent = silenceAfter(entries, before);
+  const declared = routine !== undefined ? routineOutcomeAfter(entries, before) : undefined;
+  const resolvedEnd = routine !== undefined ? resolveRoutineOutcome(ended(), declared, silent?.silent) : ended();
   const reported = routine !== undefined ? reportedLine(said, silent?.silent) : undefined;
-  const end: RoutineEnd = { ...ended(), ...(reported !== undefined ? { said: reported } : {}) };
+  const end: RoutineEnd = { ...resolvedEnd, ...(reported !== undefined ? { said: reported } : {}) };
   // The box was reconnected under the run (INV-1476): its result is the old incarnation's and is not delivered.
   if (stale()) return end;
+  const slug = run.slug ?? run.identity ?? "ad-hoc";
   const reconcile = run.slug === undefined || host.reconcile === undefined ? undefined : async () => host.reconcile!(run.slug!, run.agent, agentId, conversation, said);
-  if (run.deliver === undefined || host.delivery === undefined) {
-    // No chat to tell, but what it committed to is still written down and opens its next run (INV-528, INV-2641).
+  if (host.delivery === undefined) {
+    // No ledger doors configured, but what it committed to is still written down and opens its next run (INV-528, INV-2641).
     if (run.deliver === undefined) await reconcile?.();
     return said !== "" && run.deliver === undefined ? { ...end, found: said } : end;
   }
-  // Execute is over. What it said is written down and a resolve step decides whether the chat hears it (INV-776).
-  const slug = run.slug ?? run.identity ?? "ad-hoc", deliver = run.deliver;
   const doors = host.delivery(record), door = doors.deliverToChat, urgent = run.urgency === "urgent";
+  if (run.deliver === undefined) {
+    // No external chat target: still reconcile commitments and persist the run to routine-results.jsonl (INV-2958).
+    const gapsNote = await reconcile?.();
+    recordRoutineResult(doors.ledger, {
+      slug,
+      result: end.result,
+      ...(end.reason !== undefined ? { outcomeReason: end.reason } : {}),
+      agentId,
+      agentName: record.profile.name,
+      said,
+      ...(silent ?? {}),
+      ...(gapsNote !== undefined ? { gapsNote } : {}),
+    });
+    return said !== "" ? { ...end, found: said } : end;
+  }
+  // Execute is over. What it said is written down and a resolve step decides whether the chat hears it (INV-776).
+  const deliver = run.deliver;
   const resolved = await finishRoutineRun(
     { slug, result: end.result, agentId, agentName: record.profile.name, deliver, ...(run.deliverWhen !== undefined ? { deliverWhen: run.deliverWhen } : {}), said, ...(silent ?? {}) },
     {
@@ -160,9 +196,12 @@ export async function runRoutine(host: RoutineRunHost, run: RoutineRunInput): Pr
 }
 
 /** A waiting webhook's run: the same turn, and the caller is told what came of it — its own reply (INV-2153). */
-export async function runRoutineAndSay(host: RoutineRunHost, run: Pick<RoutineRunInput, "agent" | "prompt" | "toolScope" | "slug">): Promise<(RoutineEnd & { said: string }) | Unstarted> {
-  const { agentId, conversation, messageId, unstarted, ended } = await execute(host, run);
+export async function runRoutineAndSay(host: RoutineRunHost, run: Pick<RoutineRunInput, "agent" | "prompt" | "toolScope" | "slug" | "run">): Promise<(RoutineEnd & { said: string }) | Unstarted> {
+  const { agentId, routine, conversation, messageId, before, entries, unstarted, ended } = await execute(host, run);
   if (unstarted !== undefined) return unstarted;
-  const said = replyForMessage(host.registry.readTranscript(agentId, conversation), messageId, host.bus.heard === undefined ? undefined : turn => host.bus.heard!.saidIn(agentId, turn)).trim();
-  return { ...ended(), said };
+  const said = replyForMessage(entries, messageId, host.bus.heard === undefined ? undefined : turn => host.bus.heard!.saidIn(agentId, turn)).trim();
+  const silent = silenceAfter(entries, before);
+  const declared = routine !== undefined ? routineOutcomeAfter(entries, before) : undefined;
+  const resolvedEnd = routine !== undefined ? resolveRoutineOutcome(ended(), declared, silent?.silent) : ended();
+  return { ...resolvedEnd, said };
 }

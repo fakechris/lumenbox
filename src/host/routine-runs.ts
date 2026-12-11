@@ -23,7 +23,7 @@
 
 import { existsSync, readFileSync } from "node:fs";
 import { SUPERSEDED } from "./event-urgency.ts";
-import type { RunResult } from "./run-result.ts";
+import { isRoutineSuccess, type RunResult } from "./run-result.ts";
 
 /** Why a routine did not run, or was stopped. `code` is for machines and tests; `text` is the line a person reads. */
 export interface RoutineReason {
@@ -222,10 +222,11 @@ export class RoutineHolds {
    */
   noteFinished(slug: string, result: RunResult | undefined, reason: string | undefined, at: string, live = true, code?: string): RoutineHold | undefined {
     if (tookNothing(code) || code === INTERRUPTED) return undefined;
-    if (result !== "failed") {
+    if (isRoutineSuccess(result)) {
       this.streaks.delete(slug);
       return undefined;
     }
+    if (result !== "failed") return undefined;
     const streak = { count: (this.streaks.get(slug)?.count ?? 0) + 1, ...(reason !== undefined ? { last: reason } : {}) };
     this.streaks.set(slug, streak);
     if (!live || this.pauseAfter <= 0 || streak.count < this.pauseAfter || this.holds.has(slug)) return undefined;
