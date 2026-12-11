@@ -74,17 +74,23 @@ function needBlock(task) {
     box.appendChild(el("div", "why", t("ui.next.chat.reviewHint", { name: agentName(task.assigneeId) })));
     var accept = el("button", "act-primary", t("ui.next.act.accept")), changes = el("button", "act", t("ui.next.act.changes"));
     accept.addEventListener("click", function () { updateTask(task.id, { status: "done" }, t("ui.next.done.accepted")); });
-    changes.addEventListener("click", function () {
+    // Asking for changes opens a box for them; that it is open is held in the store, so a redraw keeps it and what is typed (04-F5).
+    var changesForm = function () {
       var input = el("textarea"), send = el("button", "act-primary", t("ui.next.act.send"));
-      input.placeholder = t("ui.next.panel.changesPlaceholder");
+      store.ui.forms["changes:" + task.id] = true;
+      input.placeholder = t("ui.next.panel.changesPlaceholder"); input.dataset.editKey = "panel:" + task.id + ":changes";
       send.addEventListener("click", function () {
         if (!input.value.trim()) return;
+        delete store.ui.forms["changes:" + task.id];
         updateTask(task.id, { status: "doing", note: input.value.trim() }, t("ui.next.done.sent", { name: agentName(task.assigneeId) }));
       });
-      acts.replaceChildren(send); box.insertBefore(input, acts); input.focus();
-    });
+      acts.replaceChildren(send); box.insertBefore(input, acts);
+      return input;
+    };
+    changes.addEventListener("click", function () { changesForm().focus(); });
     if (task.mayAccept !== false) acts.appendChild(accept); // only for whom the press would be taken (INV-2941)
     acts.appendChild(changes);
+    if (store.ui.forms["changes:" + task.id]) { if (acts.childNodes.length) box.appendChild(acts); changesForm(); return box; }
   } else if (nextNeedOf(task)) {
     // The agent's request and its buttons, drawn by the same code as the card in the conversation (next-need-ui.ts).
     if (task.ask) box.appendChild(el("b", "", task.ask.title));
@@ -237,17 +243,22 @@ function stopBlock(task) {
     // request above already offers it, once is enough.
     var later = Date.parse(task.snoozeUntil || "") > Date.now(), asked = !later && !!nextNeedOf(task);
     var snooze = el("button", "act", later ? t("ui.next.act.unsnooze", { when: new Date(task.snoozeUntil).toLocaleDateString() }) : t("ui.next.act.snooze"));
-    snooze.addEventListener("click", function () {
-      if (later) { updateTask(task.id, { snoozeUntil: "" }, t("ui.next.done.unsnoozed")); return; }
+    // The days to put it off to open in place of the button; held in the store, so a redraw keeps them open (04-F5).
+    var laterPick = function () {
       var pick = el("span", "acts");
+      store.ui.forms["later:" + task.id] = true;
       nextLaterTimes(new Date()).forEach(function (time) {
         var day = el("button", "act", t("ui.next.later." + time.key));
-        day.addEventListener("click", function () { updateTask(task.id, { snoozeUntil: time.at }, t("ui.next.done.snoozed", { when: new Date(time.at).toLocaleDateString() })); });
+        day.addEventListener("click", function () { delete store.ui.forms["later:" + task.id]; updateTask(task.id, { snoozeUntil: time.at }, t("ui.next.done.snoozed", { when: new Date(time.at).toLocaleDateString() })); });
         pick.appendChild(day);
       });
-      snooze.replaceWith(pick);
+      return pick;
+    };
+    snooze.addEventListener("click", function () {
+      if (later) { updateTask(task.id, { snoozeUntil: "" }, t("ui.next.done.unsnoozed")); return; }
+      snooze.replaceWith(laterPick());
     });
-    if (!asked) acts.appendChild(snooze);
+    if (!asked) acts.appendChild(!later && store.ui.forms["later:" + task.id] ? laterPick() : snooze);
   } else {
     foot.appendChild(el("div", "why", t("ui.next.inbox.requesterSignIn")));
   }
@@ -259,6 +270,7 @@ function stopBlock(task) {
   // Stop is in the "…" menu, and says what it cuts off before it does (next-stop-work-ui.ts, INV-2741).
   var mayStop = mayStopWork(task);
   if (mayStop) acts.appendChild(stopWorkMenu(task, acts));
+  if (mayStop) stopWorkHeld(task, acts); // a confirmation the person has open is drawn again, not closed (04-F5)
   foot.appendChild(acts);
   if (!needsRequester) foot.appendChild(el("div", "why", t("ui.next.panel.footHint", { name: agentName(task.assigneeId) })));
   if (!mayStop && canDriveAgents()) foot.appendChild(el("div", "why", t("ui.next.stopWork.notYours")));
@@ -272,10 +284,13 @@ function renderPanel() {
   // The agent's name with the time of its own last move: the newest change may be the person's, and was read as the agent's (INV-2379).
   var moved = (task.history || []).filter(function (change) { return change.by === task.assigneeId; }).pop();
   $("panel-who").textContent = agentName(task.assigneeId) + " · " + agoText(moved ? moved.at : task.updatedAt);
+  // What the person typed in this work's panel, and which folds were open, are kept across the redraw (04-F5); never carried to another work's panel.
+  var kept = inner.dataset.task === task.id ? keepEdits(inner) : null;
+  inner.dataset.task = task.id;
   inner.replaceChildren();
   document.querySelectorAll("[data-tab]").forEach(function (button) { button.setAttribute("aria-pressed", String(button.dataset.tab === panel.tab)); });
   inner.appendChild(el("h3", "", task.title));
-  if (panel.tab === "diagnostics") { renderDiagnostics(inner, task); inner.appendChild(adjustBlock(task)); inner.appendChild(gateBlock(task)); return; }
+  if (panel.tab === "diagnostics") { renderDiagnostics(inner, task); inner.appendChild(adjustBlock(task)); inner.appendChild(gateBlock(task)); restoreEdits(inner, kept); return; }
   var from = el("p", "why", originOf(task));
   if (task.assigneeId && task.conversation && task.conversation !== "main") {
     var there = el("button", "elsewhere", t("ui.next.panel.where", { where: conversationLabel(task.conversation) }));
@@ -292,6 +307,7 @@ function renderPanel() {
   }
   [modelAuthBlock(task), resumeGoalBlock(task), needBlock(task), resultBlock(task), progressBlock(task), forksBlock(task), processBlock(task),
     dependsBlock(task), stopBlock(task)].forEach(function (block) { if (block) inner.appendChild(block); });
+  restoreEdits(inner, kept);
 }
 
 /**
@@ -325,7 +341,13 @@ function openPanel(taskId) {
   $("panel").hidden = false; $("scrim").hidden = false;
   loadPanel();
 }
-function closePanel() { panel.taskId = ""; $("panel").hidden = true; $("scrim").hidden = true; }
+/** The panel is closed: the forms the person had open in it close with it. */
+function closePanel() {
+  var id = panel.taskId;
+  Object.keys(store.ui.forms).forEach(function (key) { if (key.slice(key.indexOf(":") + 1) === id) delete store.ui.forms[key]; });
+  panel.taskId = ""; $("panel").hidden = true; $("scrim").hidden = true;
+}
+
 var panelTimer = 0;
 function panelChanged(taskId) { if (panel.taskId === taskId) { clearTimeout(panelTimer); panelTimer = setTimeout(loadPanel, 500); } }
 function panelStart() {

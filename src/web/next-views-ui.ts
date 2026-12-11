@@ -314,25 +314,37 @@ function inboxRow(item, readOnly) {
   }
   if (item.kind === "outbox") {
     var send = el("button", "act-primary", t("ui.next.act.approve")), change = el("button", "act", t("ui.next.act.editDraft")), refuse = el("button", "act", t("ui.next.act.deny"));
-    var decide = function (body, done) { postJson("/api/outbox/decide", Object.assign({ id: item.ref }, body)).then(function () { settle(node, done); }, failed); };
+    // Changing or refusing a draft opens a form under its row; which one is held in the store, so a redraw draws it open again (04-F5).
+    var formKey = "outbox:" + item.ref, held = store.ui.forms[formKey];
+    var decide = function (body, done) { postJson("/api/outbox/decide", Object.assign({ id: item.ref }, body)).then(function () { delete store.ui.forms[formKey]; settle(node, done); }, failed); };
+    var editForm = function (body) {
+      var text = el("textarea"), go = el("button", "act-primary", t("ui.next.act.sendEdited"));
+      store.ui.forms[formKey] = { form: "edit", body: body };
+      text.value = body; text.dataset.editKey = formKey + ":body";
+      go.addEventListener("click", function () { if (text.value.trim()) decide({ decision: "edit", body: text.value }, t("ui.next.done.approved")); });
+      under.replaceChildren(text, go);
+      return text;
+    };
+    var refuseForm = function () {
+      var why = el("input"), go = el("button", "act-danger", t("ui.next.act.deny"));
+      store.ui.forms[formKey] = { form: "refuse" };
+      why.placeholder = t("ui.next.outbox.why"); why.dataset.editKey = formKey + ":why";
+      go.addEventListener("click", function () { if (why.value.trim()) decide({ decision: "reject", reason: why.value.trim() }, t("ui.next.done.denied")); });
+      under.replaceChildren(why, go);
+      return why;
+    };
     send.addEventListener("click", function () { decide({ decision: "approve" }, t("ui.next.done.approved")); });
     // The whole draft is read when it is to be changed: the row carries only its first line.
     change.addEventListener("click", function () {
       getJson("/api/outbox").then(function (got) {
-        var draft = (got.drafts || []).filter(function (row) { return row.id === item.ref; })[0], text = el("textarea"), go = el("button", "act-primary", t("ui.next.act.sendEdited"));
-        if (!draft) { settle(node, t("ui.next.done.gone")); return; }
-        text.value = draft.body;
-        go.addEventListener("click", function () { if (text.value.trim()) decide({ decision: "edit", body: text.value }, t("ui.next.done.approved")); });
-        under.replaceChildren(text, go); text.focus();
+        var draft = (got.drafts || []).filter(function (row) { return row.id === item.ref; })[0];
+        if (!draft) { delete store.ui.forms[formKey]; settle(node, t("ui.next.done.gone")); return; }
+        editForm(draft.body).focus();
       }, failed);
     });
-    refuse.addEventListener("click", function () {
-      var why = el("input"), go = el("button", "act-danger", t("ui.next.act.deny"));
-      why.placeholder = t("ui.next.outbox.why");
-      go.addEventListener("click", function () { if (why.value.trim()) decide({ decision: "reject", reason: why.value.trim() }, t("ui.next.done.denied")); });
-      under.replaceChildren(why, go); why.focus();
-    });
+    refuse.addEventListener("click", function () { refuseForm().focus(); });
     acts.appendChild(send); acts.appendChild(change); acts.appendChild(refuse);
+    if (held && held.form === "edit") editForm(held.body); else if (held && held.form === "refuse") refuseForm();
   }
   // Credentials a started task lacks are put in Settings → Team, as the card says (INV-2880); this row is all there is after a reload, when the card's event is gone.
   if (item.kind === "credentials" && canOperateInstallation()) {
@@ -411,6 +423,7 @@ function sendQuestionAnswer(item, text, controls, onSent) {
 function questionAnswerForm(item, onSent) {
   var form = el("div", "question-answer"), input = el("textarea"), send = el("button", "act-primary", t("ui.next.act.send"));
   input.placeholder = t("ui.next.teach.answerPlaceholder"); input.setAttribute("aria-label", input.placeholder);
+  if (item.answer && item.answer.questionId) input.dataset.editKey = "question:" + item.answer.questionId;
   send.type = "button";
   send.addEventListener("click", function () { sendQuestionAnswer(item, input.value, [input, send], onSent); });
   form.appendChild(input); form.appendChild(send);
@@ -447,9 +460,16 @@ function editName(node) {
   var label = node.closest("label");
   return node.tagName + ":" + (node.type || "") + ":" + (label ? label.textContent.slice(0, 60) : node.placeholder || node.getAttribute("aria-label") || "");
 }
+/**
+ * Each field of a view with the name its edit is kept under. A field built for one thing carries that thing's id
+ * (\`data-edit-key\`: a question's, a draft's, a piece of work's) and is known by it alone, so what was typed for one
+ * question is never put in another's box when the list above it changes, and an edit whose thing is gone is dropped
+ * (04-F4). Any other field is known by its label and its place among fields with the same label.
+ */
 function eachField(view, visit) {
   var seen = {};
   view.querySelectorAll("input, textarea, select").forEach(function (node) {
+    if (node.dataset && node.dataset.editKey) { visit(node, "key:" + node.dataset.editKey); return; }
     var name = editName(node);
     seen[name] = (seen[name] || 0) + 1;
     visit(node, name + "#" + seen[name]);
@@ -730,7 +750,7 @@ function nextStart() {
   panelStart();
   // A field the person touched is theirs until it is sent or the view changes.
   ["input", "change"].forEach(function (kind) {
-    [$("view"), $("dock"), $("need-focus")].forEach(function (root) { if (root) root.addEventListener(kind, function (event) { if (event.target && event.target.dataset) event.target.dataset.edited = "1"; }, true); });
+    [$("view"), $("dock"), $("need-focus"), $("panel-inner")].forEach(function (root) { if (root) root.addEventListener(kind, function (event) { if (event.target && event.target.dataset) event.target.dataset.edited = "1"; }, true); });
   });
   dockStart();
   composerStart(); // first: its Enter, with the menu open, is not the composer's

@@ -1,0 +1,150 @@
+/**
+ * What a person typed, and the small forms they opened, survive a redraw (INV-2853, 04-F4, 04-F5). The page's own
+ * functions over a stand-in for the DOM: enough of it for fields, labels, folds and the buttons a test presses.
+ */
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { pageFunctions } from "./testing/first-screen-page.ts";
+
+interface Node {
+  tagName: string; type: string; cls: string; text: string; value: string; placeholder: string; hidden: boolean; disabled: boolean; open: boolean;
+  dataset: Record<string, string>; kids: Node[]; parentNode: Node | null; press?: (event?: unknown) => void;
+  appendChild(kid: Node): Node; replaceChildren(...kids: Node[]): void; insertBefore(kid: Node, before: Node): void; remove(): void; replaceWith(other: Node): void;
+  querySelectorAll(selector: string): Node[]; closest(selector: string): Node | null; contains(other: Node): boolean;
+  addEventListener(name: string, run: (event?: unknown) => void): void; setAttribute(name: string, value: string): void; getAttribute(name: string): string | null; focus(): void;
+  readonly textContent: string; readonly childNodes: Node[]; classList: { add(name: string): void }; style: Record<string, string>; selectionStart: number;
+}
+const all = (node: Node): Node[] => [node, ...node.kids.flatMap(all)];
+function el(tag: string, cls = "", text?: unknown): Node {
+  const attributes: Record<string, string> = {};
+  const node: Node = {
+    tagName: tag.toUpperCase(), type: tag === "input" ? "text" : "", cls, text: text === undefined || text === null ? "" : String(text), value: "", placeholder: "", hidden: false, disabled: false, open: false,
+    dataset: {}, kids: [], parentNode: null, style: {}, selectionStart: 0, classList: { add(name) { node.cls += ` ${name}`; } },
+    appendChild(kid) { kid.parentNode = node; node.kids.push(kid); return kid; },
+    replaceChildren(...kids) { node.kids = []; for (const kid of kids) node.appendChild(kid); },
+    insertBefore(kid, before) { kid.parentNode = node; node.kids.splice(Math.max(0, node.kids.indexOf(before)), 0, kid); },
+    remove() { if (node.parentNode) node.parentNode.kids = node.parentNode.kids.filter(kid => kid !== node); },
+    replaceWith(other) { const parent = node.parentNode!; other.parentNode = parent; parent.kids[parent.kids.indexOf(node)] = other; },
+    querySelectorAll(selector) {
+      const below = all(node).slice(1);
+      if (selector === "input, textarea, select") return below.filter(kid => ["INPUT", "TEXTAREA", "SELECT"].includes(kid.tagName));
+      if (selector === "details[open] > summary") return below.filter(kid => kid.tagName === "SUMMARY" && kid.parentNode!.open);
+      if (selector === "details > summary") return below.filter(kid => kid.tagName === "SUMMARY");
+      if (selector.startsWith("[data-")) { const name = selector.slice(6, -1).replace(/-(\w)/g, (_m, c: string) => c.toUpperCase()); return below.filter(kid => name in kid.dataset); }
+      return [];
+    },
+    closest(selector) { let at: Node | null = node; while (at && at.tagName !== selector.toUpperCase()) at = at.parentNode; return at; },
+    contains(other) { return all(node).includes(other); },
+    addEventListener(_name, run) { node.press = run; }, setAttribute(name, value) { attributes[name] = value; }, getAttribute(name) { return attributes[name] ?? null; }, focus() {},
+    get textContent() { return [node.text, ...node.kids.map(kid => kid.textContent)].join(""); },
+    get childNodes() { return node.kids; },
+  };
+  return node;
+}
+const fields = (root: Node) => root.querySelectorAll("input, textarea, select");
+const type = (field: Node, words: string) => { field.value = words; field.dataset.edited = "1"; };
+const EDITS = ["editName", "eachField", "foldKey", "keepEdits", "restoreEdits"];
+
+/** A card asking one question, with the page's own answer box in it. */
+function questionCard(page: Record<string, (...args: any[]) => any>, questionId: string): Node {
+  const card = el("div", "ask");
+  card.appendChild(page.questionAnswerForm!({ answer: { agentId: "ada", conversation: "main", questionId } }, () => {}));
+  return card;
+}
+
+test("what was typed for one question stays with that question when the list above it changes, and is dropped when its question is gone (04-F4)", () => {
+  const globals: Record<string, unknown> = { document: { activeElement: null }, el, t: (key: string) => key, sendQuestionAnswer: () => {} };
+  const page = pageFunctions([...EDITS, "questionAnswerForm"], globals);
+  const draw = (...ids: string[]) => { const view = el("div"); for (const id of ids) view.appendChild(questionCard(page, id)); return view; };
+  // Two questions with the same box; the person typed into the second.
+  let view = draw("q1", "q2");
+  type(fields(view)[1]!, "Europe");
+  // The first is answered elsewhere and leaves: the second is now the only box. Its words stay its own.
+  let after = draw("q2");
+  page.restoreEdits!(after, page.keepEdits!(view));
+  assert.deepEqual(fields(after).map(field => field.value), ["Europe"]);
+  // The person typed into the first; it leaves: its words are not put in the box of the question now in its place.
+  view = draw("q1", "q2");
+  type(fields(view)[0]!, "for q1 only");
+  after = draw("q2", "q3");
+  page.restoreEdits!(after, page.keepEdits!(view));
+  assert.deepEqual(fields(after).map(field => field.value), ["", ""], "what was typed for a question that is gone is dropped, not moved");
+  // A field that names nothing is still known by its label and place.
+  const plain = (n: number) => { const root = el("div"); for (let i = 0; i < n; i++) { const box = el("input"); box.placeholder = "Name"; root.appendChild(box); } return root; };
+  const before = plain(2); type(fields(before)[1]!, "Ada");
+  const redrawn = plain(2); page.restoreEdits!(redrawn, page.keepEdits!(before));
+  assert.deepEqual(fields(redrawn).map(field => field.value), ["", "Ada"]);
+});
+
+/** An Outbox draft's row, drawn by the page's own inboxRow, over a store of the test's own. */
+function outboxPage() {
+  const posts: unknown[] = [], store = { ui: { forms: {} as Record<string, unknown> } };
+  const globals: Record<string, unknown> = {
+    document: { activeElement: null }, el, t: (key: string) => key, store, posts,
+    itemTitle: (item: { title: string }) => item.title, owedText: () => "", ignoredLine: () => "", initial: () => "A", inboxPlace: () => null, isTask: () => false,
+    openPanel() {}, openChat() {}, landOn() {}, canOperateInstallation: () => false, unsentReplyActs() {}, failed(error: Error) { throw error; },
+    nextNeedOf: () => null, needActs() {}, resultActs() {}, laterButton: () => el("button"), taskRows: () => [], readAgain() {}, render() {},
+    postJson: (path: string, body: unknown) => { posts.push([path, body]); return Promise.resolve({}); },
+    getJson: () => Promise.resolve({ drafts: [{ id: "d1", body: "Dear Ann, the invoice is attached." }] }),
+  };
+  const page = pageFunctions([...EDITS, "inboxRow", "settle"], globals);
+  const item = { kind: "outbox", ref: "d1", title: "Reply to Ann" };
+  const draw = () => { const view = el("div"); view.appendChild(page.inboxRow!(item, false)); return view; };
+  const button = (view: Node, label: string) => all(view).find(node => node.tagName === "BUTTON" && node.text === label)!;
+  return { page, store, draw, button, posts };
+}
+
+test("a reason being typed to refuse a draft, and a draft being changed, are still open with their words after the list is drawn again (04-F5)", async () => {
+  const p = outboxPage();
+  let view = p.draw();
+  p.button(view, "ui.next.act.deny").press!();
+  type(fields(view)[0]!, "Not before Friday");
+  // Something else arrives and the inbox is drawn again from nothing.
+  let again = p.draw();
+  p.page.restoreEdits!(again, p.page.keepEdits!(view));
+  assert.deepEqual(fields(again).map(field => [field.placeholder, field.value]), [["ui.next.outbox.why", "Not before Friday"]], "the form is open, with what was typed");
+  // Its button still refuses with those words.
+  p.button(again, "ui.next.act.deny").press!(); // the row's own Refuse opens the form again; the form's is the last
+  const go = all(again).filter(node => node.tagName === "BUTTON" && node.text === "ui.next.act.deny").at(-1)!;
+  type(fields(again)[0]!, "Not before Friday"); go.press!();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(JSON.parse(JSON.stringify(p.posts.at(-1))), ["/api/outbox/decide", { id: "d1", decision: "reject", reason: "Not before Friday" }]);
+  assert.deepEqual(Object.keys(p.store.ui.forms), [], "a decided draft's form is closed for good");
+  // Changing the draft: the whole draft is read, and the box with the person's changes survives a redraw.
+  view = p.draw();
+  p.button(view, "ui.next.act.editDraft").press!();
+  await new Promise(resolve => setImmediate(resolve));
+  type(fields(view)[0]!, "Dear Ann, the invoice follows on Friday.");
+  again = p.draw();
+  p.page.restoreEdits!(again, p.page.keepEdits!(view));
+  assert.deepEqual(fields(again).map(field => field.value), ["Dear Ann, the invoice follows on Friday."]);
+});
+
+test("the work's \"…\" menu and the stop confirmation stay open when the panel is drawn again, and close when the person says so (04-F5)", async () => {
+  const store = { ui: { forms: {} as Record<string, unknown> } };
+  const preview = { token: "tok", resources: [{ kind: "fork", id: "f1" }, { kind: "pause", id: "a1" }], participants: [] };
+  const globals: Record<string, unknown> = {
+    el, t: (key: string) => key, tCount: (key: string, n: number) => `${key}:${n}`, store, agentName: () => "Ada", renderPanel() {}, loadPanel() {}, readAgain() {}, toast() {}, failed(error: Error) { throw error; },
+    getJson: () => Promise.resolve(preview), postJson: () => Promise.resolve({}), updateTask() {},
+  };
+  const page = pageFunctions(["stopWorkGroup", "stopWorkCuts", "stopWorkKeeps", "stopWorkMenu", "stopWorkStart", "stopWorkHeld", "stopWorkConfirm", "stopWorkSend"], globals);
+  (globals as { STOP_WORK_GROUPS: unknown }).STOP_WORK_GROUPS = { pause: "approval" };
+  (globals as { STOP_WORK_ORDER: unknown }).STOP_WORK_ORDER = ["fork", "approval", "other"];
+  const task = { id: "t1", title: "Quarterly report" };
+  const foot = () => { const acts = el("div", "acts"); acts.appendChild(page.stopWorkMenu!(task, acts)); page.stopWorkHeld!(task, acts); return acts; };
+  let acts = foot();
+  const menu = (root: Node) => all(root).find(node => node.cls === "split-menu")!;
+  assert.equal(menu(acts).hidden, true);
+  all(acts).find(node => node.text === "…")!.press!({ stopPropagation() {} });
+  assert.equal(menu(foot()).hidden, false, "the menu pressed open is open in the panel drawn again");
+  // Stop is chosen; what it cuts off is the confirmation, in place of the buttons; the panel is drawn again.
+  acts = foot();
+  all(acts).find(node => node.text === "ui.next.stopWork.item")!.press!();
+  await new Promise(resolve => setImmediate(resolve));
+  acts = foot();
+  assert.equal(all(acts).some(node => node.getAttribute("data-stop-work") === "t1"), true, "the confirmation is still there after the redraw");
+  assert.equal(menu(acts) === undefined || menu(acts).hidden, true, "and the menu that led to it is closed");
+  // Keep it: the confirmation goes, and stays gone.
+  all(acts).find(node => node.text === "ui.next.stopWork.keep")!.press!();
+  assert.equal(all(foot()).some(node => node.getAttribute("data-stop-work") === "t1"), false);
+});

@@ -278,6 +278,7 @@ function cardsEvent(event) {
 
 function closeSplitMenus() {
   cards.splitOpen = "";
+  Object.keys(store.ui.forms).forEach(function (key) { if (key.indexOf("more:") === 0) delete store.ui.forms[key]; }); // the work's "…" menu (next-stop-work-ui.ts)
   if (typeof localUi !== "undefined") localUi.always = "";
   document.querySelectorAll(".split-menu").forEach(function (node) { node.hidden = true; });
   document.querySelectorAll(".split-caret").forEach(function (node) { node.setAttribute("aria-expanded", "false"); });
