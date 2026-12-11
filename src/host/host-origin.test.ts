@@ -291,8 +291,10 @@ test("restart retires new and legacy result checks; neither recovery queue nor m
     orch.resultChecks.grant(tasks.get(task.id)!, { mode: "model", reason: "Check the installed skill", acceptance: "Approved skill exists", paths: [], reviewers: 1, maxRounds: 1, maxDispatches: 1, maxCalls: 2, maxMs: 60000, maxCost: 1 }, "operator");
     const plan = orch.resultChecks.begin(tasks.get(task.id)!, [reviewer.id]).plan!;
     const audit = { taskId: task.id, digest: evidenceDigest(tasks.get(task.id)!), reviewerId: reviewer.id, planId: plan.id };
-    turns.begin({ id: "new-check", agentId: reviewer.id, about: "Inspect evidence", audit, conversation: auditConversation(audit) });
-    turns.begin({ id: "legacy-check", agentId: reviewer.id, about: "Old audit", conversation: "audit-legacy" });
+    // Begun by the run that stopped: another ledger on the same file, as a restart finds them (INV-2852).
+    const stopped = new TurnLedger(path);
+    stopped.begin({ id: "new-check", agentId: reviewer.id, about: "Inspect evidence", audit, conversation: auditConversation(audit) });
+    stopped.begin({ id: "legacy-check", agentId: reviewer.id, about: "Old audit", conversation: "audit-legacy" });
     assert.deepEqual(new TurnLedger(path).interrupted().find(row => row.id === "new-check")!.audit, audit);
     assert.deepEqual(orch.resumeInterrupted(), { resumed: 0, abandoned: 2 });
     await orch.prompt(reviewer.id, "Replay of an old queued continuation", undefined, { conversation: "audit-legacy", synthetic: true });

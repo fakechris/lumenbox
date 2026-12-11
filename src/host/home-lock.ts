@@ -15,9 +15,8 @@
  * A lock file, not a lock call: it has to be readable by the next process after its holder is
  * dead, and no coordination service is wanted for one machine's home.
  */
-import { closeSync, mkdirSync, openSync, readFileSync, rmSync, writeSync } from "node:fs";
+import { closeSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync, writeSync } from "node:fs";
 import { join } from "node:path";
-import { writeSnapshot } from "../snapshot-file.ts";
 
 export const HOME_LOCK_FILE = "HOST.lock";
 
@@ -92,7 +91,15 @@ export function holdHome(home: string, options: HomeLockOptions = {}): HomeHold 
       rmSync(path, { force: true });
     }
   }
-  const write = () => writeSnapshot(path, `${JSON.stringify(mine)}\n`, 0o600);
+  // Over the file it already holds, in place: each record is longer than the one before it, and a stop must create nothing —
+  // it runs in a signal handler, often while whoever stopped the process is already removing the home.
+  const write = () => {
+    try {
+      writeFileSync(path, `${JSON.stringify(mine)}\n`, { flag: "r+" });
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    }
+  };
   return {
     last,
     name: boot => { if (boot !== undefined && read(path)?.pid === pid) { mine = { ...mine, boot }; write(); } },
