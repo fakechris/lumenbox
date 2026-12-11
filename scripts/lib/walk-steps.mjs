@@ -37,11 +37,29 @@ export const STEPS = [
       }, path);
       const pending = async () => (await read("/api/attention")).mine.some(item => item.reply && inc(item.title, unsentReply.chatKey));
       const sidebarWait = async () => (await read("/api/state")).agents.find(agent => agent.id === c.meta.agent)?.facts?.awaiting?.kind;
+      const pin = title => c.page.locator(".thread button.pin").filter({ has: c.page.getByText(title, { exact: true }) });
+      const pinCopy = async title => (await pin(title).allTextContents()).join(" | ");
       await c.page.setExtraHTTPHeaders({ "x-agentbox-user": linkedSignIn, "x-agentbox-role": "viewer" });
       await c.open();
       c.viewerAskedToSettle = await pending();
       c.viewerSidebarWait = await sidebarWait();
+      c.viewerNeedsBadge = await c.page.locator("#needs, #agents .chip-need").evaluateAll(nodes => nodes.some(node => node.getClientRects().length > 0));
+      c.viewerFailurePin = await pinCopy(unsentReply.failedWork);
+      c.viewerQuestionPin = await pinCopy(unsentReply.question.title);
+      await c.page.locator("#needs-meta .side-to-read").click();
+      const viewerQuestion = c.page.locator("#view .row[data-to-read]").filter({ hasText: "Approve the draft?" }).first();
+      await viewerQuestion.waitFor({ state: "visible" });
+      c.viewerQuestionControls = await viewerQuestion.locator("button:not(.open), input, textarea").count();
+      c.viewerQuestionCopy = await viewerQuestion.innerText();
+      await c.addOtherPerson();
+      await c.page.setExtraHTTPHeaders({ "x-agentbox-user": "web:other" });
+      await c.open();
+      c.nonOwnerQuestionPin = await pinCopy(unsentReply.question.title);
       await c.page.setExtraHTTPHeaders({ "x-agentbox-user": linkedSignIn });
+      await c.open();
+      c.ownerPinAsks = await pin(unsentReply.question.title).getByText(c.t("ui.next.state.answer"), { exact: true }).isVisible();
+      c.ownerFailurePin = await pinCopy(unsentReply.failedWork);
+      await c.api("/api/tasks/update", { id: unsentReply.question.id, status: "dropped" });
       await c.open();
       c.driverSidebarWait = await sidebarWait();
       await c.page.locator("#needs").click();
@@ -50,12 +68,25 @@ export const STEPS = [
       await row.waitFor({ state: "hidden" });
       await c.page.reload();
       c.replyStillOwed = await pending();
+      await c.open();
+      c.discardedWorkPin = await pinCopy(unsentReply.failedWork);
     },
     expect: async c => [
       ...want(!c.viewerAskedToSettle, "a read-only owner is asked to settle a reply"),
+      ...want(!c.viewerSidebarWait && !c.viewerNeedsBadge, "a read-only owner received an actionable inbox or sidebar badge"),
+      ...want(c.viewerQuestionControls === 0, "a question shown for information gives the read-only reader an answer control"),
+      ...want(inc(c.viewerQuestionCopy, c.t("ui.next.ignored.work-waits")), "a read-only question does not explain the wait in neutral language"),
       ...want(c.viewerSidebarWait !== "undeliverable" && c.driverSidebarWait === "undeliverable",
         "the sidebar must count the pending reply only for the writable owner"),
+      ...[["read-only question", c.viewerQuestionPin], ["non-owner question", c.nonOwnerQuestionPin]].flatMap(([label, text]) =>
+        want(inc(text, c.t("ui.next.state.waiting")) && inc(text, c.t("ui.next.line.waiting-for-response")),
+          `${label} pin must be readable but not ask the reader for an answer: "${text}"`)),
+      ...[c.viewerFailurePin, c.ownerFailurePin].flatMap(text => want(text && !inc(text, c.t("ui.next.state.answer")),
+        `a failed reply's task must not ask for an answer: "${text}"`)),
+      ...want(c.ownerPinAsks, "the question waiting on the writable owner must ask them for an answer"),
       ...want(!c.replyStillOwed, "the discarded reply still waits after reloading"),
+      ...want(inc(c.discardedWorkPin, c.t("ui.next.state.stuck")) && inc(c.discardedWorkPin, c.t("ui.next.line.blocker.failed")),
+        `the discarded reply's work should explain the failure rather than wait on somebody: "${c.discardedWorkPin}"`),
     ],
     needs: 0,
   },

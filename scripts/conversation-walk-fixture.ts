@@ -37,21 +37,27 @@ const linkedSignIn = "web:chris-linked";
 new Principals().save([{ id: "chris", name: "Chris", role: "admin", identities: ["web:chris", linkedSignIn] }]);
 const registry = new AgentRegistry(join(agentboxHome(), "agents"));
 const ada = registry.create({ name: "Ada" });
-let unsentReply: { chatKey: string } | undefined;
+let unsentReply: { chatKey: string; failedWork: string; question: { id: string; title: string } } | undefined;
 if (process.env.WALK_REPLY_FIXTURE === "1" && existsSync(join(root, "src/web/unsent-replies.ts"))) {
   const { Deliveries, deliveriesPath } = await from("src/host/deliveries.ts");
   const { DeliveryRecovery } = await from("src/host/delivery-recovery.ts");
   const { Outbox } = await from("src/host/outbox.ts");
+  const { TaskStore } = await from("src/host/tasks.ts");
   const home = agentboxHome(), deliveries = new Deliveries(deliveriesPath(home));
   const chatKey = "feishu:oc_walk_unsent", id = "walk-unsent-reply";
+  const tasks = new TaskStore(), common = { requester: "web:chris", assigneeId: ada.id, origin: { kind: "user" as const } };
+  const failed = tasks.create({ ...common, title: lang === "zh" ? "未送达的回复" : "Undelivered reply", conversation: "walk-unsent" })!;
+  const question = tasks.create({ ...common, title: lang === "zh" ? "确认草稿" : "Confirm the draft", conversation: "walk-question" })!;
+  tasks.turnFailed(failed.id, "Walk fixture: original send failed");
+  tasks.update(question.id, { status: "blocked", note: "Approve the draft?", options: ["Yes", "No"] }, ada.id);
   const recovery = new DeliveryRecovery({
     deliveries, outbox: new Outbox(join(home, "outbox.jsonl")), decisionsPath: join(home, "delivery-dispositions.jsonl"),
-    task: () => undefined, isWorking: () => false, reply: () => "", send: async () => { throw new Error("This reply must not be sent"); },
+    task: taskId => tasks.get(taskId), isWorking: () => false, reply: () => "", send: async () => { throw new Error("This reply must not be sent"); },
   });
-  deliveries.open({ id, recoveryVersion: 1, kind: "request", agentId: ada.id, conversation: "walk-unsent", chatKey, identity: "web:chris", at: new Date().toISOString(), before: 0 });
+  deliveries.open({ id, recoveryVersion: 1, kind: "request", agentId: ada.id, conversation: "walk-unsent", taskId: failed.id, chatKey, identity: "web:chris", at: new Date().toISOString(), before: 0 });
   recovery.claimOriginal(id);
   recovery.settleOriginal(id, { sent: false, reason: "Walk fixture: original send failed" });
-  unsentReply = { chatKey };
+  unsentReply = { chatKey, failedWork: failed.title, question: { id: question.id, title: question.title } };
 }
 // A second sandbox, attached and not running, with its own agent (INV-2420): the new-agent panel opened beside that agent
 // must still make the new one in the person's own sandbox. Skipped where the tree cannot attach one this way.

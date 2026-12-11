@@ -58,7 +58,7 @@ function world(asker = "feishu:ou_dee") {
     undeliverable: () => [], unanswered: () => [], nameOf: id => (id === "agent" ? "Ada" : id), personIds: () => new Set(ROSTER.map(person => person.id)), agentIds: () => new Set(["agent"]), chatKeyOf: () => undefined,
     active: () => false, checkPending: () => false, workOf: () => "/home/box/work", defaultBoxId: () => "box", unsentReplies: views.listFor,
   };
-  const needsYou = async (who: string, replyRole?: Role) => (await decisionsFor(records, { principalId: who, identities: [], sees: { box: () => true, agent: () => true, task: () => true }, all: false, replyRole }, NOW)).mine;
+  const needsYou = async (who: string, role?: Role) => (await decisionsFor(records, { principalId: who, identities: [], sees: { box: () => true, agent: () => true, task: () => true }, all: false, role }, NOW)).mine;
   return { recovery, deliveries, views, acts, sent, marks, route, needsYou, task };
 }
 

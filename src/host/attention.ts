@@ -219,7 +219,7 @@ export const IGNORED_WORDS = {
   "secret-waits": "{who} goes on without it; nothing is saved until you do.",
   "handover-waits": "{who} stays where it is until you hand the desktop back.",
   "credentials-wait": "The work stays stopped until the credentials it needs are in place.",
-  "work-waits": "The work stays stopped until you answer.",
+  "work-waits": "The work stays stopped until the question is answered.",
   "stays-stopped": "It stays stopped; nothing runs on the old authority.",
   "review-lapses": "It closes unreviewed at {at}, not counted as accepted.",
   "review-waits": "Other work waits on it, so it waits for your word.",

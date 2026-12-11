@@ -284,11 +284,11 @@ function undeliveredMark(mark) {
   return line;
 }
 
-function inboxRow(item) {
+function inboxRow(item, readOnly) {
   var node = el("div", "row"), open = el("button", "open"), body = el("span", "body"), acts = el("span", "acts"), under = el("div", "under");
   if (item.kind === "question" && item.answer && item.answer.questionId) node.dataset.questionId = item.answer.questionId;
   body.appendChild(el("div", "title", itemTitle(item)));
-  body.appendChild(el("div", "why", owedText(item)));
+  body.appendChild(el("div", "why", readOnly ? item.detail : owedText(item)));
   if (item.ignored) body.appendChild(el("div", "ignored", ignoredLine(item.ignored))); // what silence does: every item says it (docs/121 §4)
   open.appendChild(el("span", "who", initial(item.with || itemTitle(item))));
   open.appendChild(body);
@@ -299,12 +299,13 @@ function inboxRow(item) {
   else if (place) open.addEventListener("click", place.go);
   else if (isTask(item.ref)) open.addEventListener("click", function () { openPanel(item.ref); });
   else if (item.answer) open.addEventListener("click", function () { openChat(item.answer.agentId); });
+  node.appendChild(open);
+  if (readOnly) return node;
   if (place) {
     var go = el("button", "act-primary", place.label);
     go.addEventListener("click", place.go);
     acts.appendChild(go);
   }
-  node.appendChild(open);
   if (item.kind === "approval") {
     var approve = el("button", "act-primary", t("ui.next.act.approve")), deny = el("button", "act", t("ui.next.act.deny"));
     approve.addEventListener("click", function () { postJson("/api/approve", { id: item.ref, scope: "once" }).then(function () { settle(node, t("ui.next.done.approved")); }, failed); });
@@ -430,7 +431,7 @@ function renderInbox(view) {
     var told = el("h2", "group", t("ui.next.inbox.toRead"));
     told.dataset.toRead = "1";
     list.appendChild(told);
-    next.unread.forEach(function (item) { var row = inboxRow(item); row.dataset.toRead = "1"; list.appendChild(row); });
+    next.unread.forEach(function (item) { var row = inboxRow(item, next.readOnly); row.dataset.toRead = "1"; list.appendChild(row); });
   }
   if (list.childNodes.length) view.appendChild(list);
 }
@@ -569,7 +570,7 @@ function refresh() {
     var first = Object.keys(next.agents).length === 0;
     next.agents = {}; member.allTools = got[0].allTools || [];
     (got[0].agents || []).forEach(function (agent) { next.agents[agent.id] = agent; });
-    next.mine = stillWaiting(got[1].mine || []); next.unread = got[1].unread || [];
+    next.mine = stillWaiting(got[1].mine || []); next.unread = got[1].unread || []; next.readOnly = got[1].readOnly === true;
     next.rows = got[2].tasks || [];
     comeBackWhenDue();
     // An agent named in the address, or remembered, decides which computer is shown; one this person can no

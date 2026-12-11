@@ -1,6 +1,7 @@
 /** One read contract for user work. It explains existing facts; it grants no execution authority. */
 import type { Task } from "./tasks.ts";
 import { taskStage, type StageWorld } from "./task-stage.ts";
+import { blockedFor } from "./task-meaning.ts";
 import type { CheckSnapshot } from "./result-check-policy.ts";
 import { evidenceDigest, type VerificationRecord } from "./review-dispatch.ts";
 import { MODEL_AUTH_REJECTED, type WorkWait } from "../agents/work-attention.ts";
@@ -126,6 +127,8 @@ export function workReading(
     reservedCost: world.checks.reservedCost,
   };
   const stage = taskStage(task, { ...world.stage, checkPending: checks.state === "running" });
+  const wait = workWait(task, world.stage);
+  const channelFailed = wait === undefined && stage === "person/blocked" && blockedFor(task) === "channel-failure";
   const phase = task.proposedBy
     ? "proposal"
     : task.status === "dropped"
@@ -140,13 +143,13 @@ export function workReading(
               ? "checking"
               : stage === "person/review"
                 ? "review"
-                : stage.startsWith("person/")
+                : stage.startsWith("person/") && !channelFailed
                   ? "needs"
                   : "waiting";
   const boundary = task.workRoot?.state.unresolved ? "unverified" : task.workRoot ? "linked" : "historical";
   const reason = phase === "waiting" && boundary !== "linked" ? "historicalWaiting" : phase;
   const references = world.references ?? [];
-  const blocker = workWait(task, world.stage);
+  const blocker: WorkWaitReading | undefined = channelFailed ? { kind: "failed", tools: [], endsWhen: WAIT_ENDS.failed } : wait;
   const pausedReason = task.pursuit?.status === "paused" ? task.pursuit.pausedReason : undefined;
   return {
     ...(blocker ? { blocker } : {}),

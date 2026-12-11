@@ -395,13 +395,14 @@ function fold(summary, lines, key) {
   return box;
 }
 /** A question the agent put to the person, answerable where it was asked. */
-function askCard(tool, agent, agentId, conversation) {
+function askCard(tool, agent, agentId, conversation, readOnly) {
   var marked = typeof chat !== "undefined" && !!chat.markQuestion && chat.markQuestion === tool.question.questionId; // landed on (next-land-ui.ts)
   var card = el("div", "ask"), acts = el("div", "acts"), choices = [];
   if (marked && card.classList) card.classList.add("landed");
   if (tool.question.questionId) card.dataset.questionId = tool.question.questionId;
-  card.appendChild(el("div", "why", t("ui.next.chat.asked", { name: agent ? agent.name : "" })));
+  card.appendChild(el("div", "why", readOnly ? t("ui.next.line.waiting-for-response") : t("ui.next.chat.asked", { name: agent ? agent.name : "" })));
   card.appendChild(el("div", "", tool.question.question));
+  if (readOnly) return card;
   (tool.question.options || []).forEach(function (option) {
     var pick = el("button", "act", option);
     pick.addEventListener("click", function () {
@@ -421,8 +422,9 @@ function askCard(tool, agent, agentId, conversation) {
 }
 
 /** Whether this agent's question in this conversation still waits on the person: the inbox lists it until it is answered or lapses. */
-function questionWaits(questionId, agentId, conversation) {
-  return next.mine.some(function (item) {
+function questionWaits(questionId, agentId, conversation, includeReadOnly) {
+  var items = includeReadOnly ? next.mine.concat(next.unread || []) : next.mine;
+  return items.some(function (item) {
     return item.kind === "question" && item.answer && item.answer.agentId === (agentId || chat.agentId)
       && (item.answer.conversation || "main") === (conversation || chat.conversation)
       && (!questionId || item.answer.questionId === questionId);
@@ -490,8 +492,9 @@ function drawEntries(target, entries, between, conversation) {
       (entry.tools || []).forEach(function (tool) {
         if (!tool.question || tool.isError) return;
         lastAsk = tool;
-        if (tool.question.questionId && questionWaits(tool.question.questionId, chat.agentId, conversation || chat.conversation)) {
-          flush(); target.appendChild(askCard(tool, next.agents[chat.agentId], chat.agentId, conversation || chat.conversation));
+        if (tool.question.questionId && questionWaits(tool.question.questionId, chat.agentId, convKey, true)) {
+          var readOnly = !questionWaits(tool.question.questionId, chat.agentId, convKey);
+          flush(); target.appendChild(askCard(tool, next.agents[chat.agentId], chat.agentId, convKey, readOnly));
         }
       });
       // A colleague asked for a result is a line of its own, not a folded step: whom it waits on, and whether they answered.
@@ -569,10 +572,12 @@ function renderThread(view) {
   var asking = mine.filter(function (row) { return row.status === "blocked" && nextNeedOf(row) && !putOff(row) && (row.conversation || "main") === chat.conversation; });
   // Waiting items show via the top floating pill + centered focus popover (next-focus-ui.ts, INV-2546).
   var settled = receiptsAmong(); placeDock(agent ? needDock(agent) : null, agent);
+  var owed = new Set(owedWork(next.mine).map(function (item) { return item.ref; }));
   mine.filter(function (row) { return nextGroupOf(nextStateOf(row).key) !== "done" && delivered.indexOf(row) < 0 && asking.indexOf(row) < 0; }).forEach(function (row) {
-    var pin = el("button", "pin"), body = el("span", "body");
-    body.appendChild(el("div", "title", row.title)); body.appendChild(lineNode("why", reasonOf(row)));
-    pin.appendChild(chip(nextStateOf(row))); pin.appendChild(body);
+    var pin = el("button", "pin"), body = el("span", "body"), notMine = !owed.has(row.id);
+    var reason = notMine && nextStateOf(row).key === "answer" ? t("ui.next.line.waiting-for-response") : reasonOf(row, notMine);
+    body.appendChild(el("div", "title", row.title)); body.appendChild(lineNode("why", reason));
+    pin.appendChild(chip(workState(row, notMine))); pin.appendChild(body);
     pin.addEventListener("click", function () { openPanel(row.id); });
     thread.appendChild(pin);
   });

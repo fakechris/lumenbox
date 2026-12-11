@@ -11,6 +11,7 @@ import markdownit from "markdown-it";
 import { NEXT_PAGE } from "./page-locale.ts";
 import { MESSAGES } from "../i18n/messages.ts";
 import { nextLogic } from "./next-logic-ui.ts";
+import { owedWork } from "./decisions.ts";
 import { DELIVERY_BRIEF, DELIVERY_SECTIONS, deliveryLabel } from "../host/delivery-report.ts";
 import { ASK_SENTENCES, askProse, askShown, splitAsk } from "../host/person-ask.ts";
 import { deliveredFiles } from "../host/delivered-files.ts";
@@ -2019,11 +2020,22 @@ test("workedFor and split folds around teammate replies", () => {
   const afterOtherPerson = activeDraw(activeTarget, [{ kind: "tools", tools: [activeQuestion] }, { kind: "text", role: "user", text: "somebody else's later message" }]);
   assert.equal(afterOtherPerson.lastAsk, null);
   assert.equal(activeTarget.kids.includes(activeCard), true, "another person's later message does not hide the original pending question");
+  const reader = { mine: [], unread: [{ ...pending, decision: false }], agents: { ada: { name: "Ada" } } };
+  const chat = { agentId: "ada", conversation: "main", focus: "" };
+  const readDraw = pageFunction("drawEntries", {
+    ...shared, next: reader, chat, fold: pageFunction("fold", shared),
+    askCard: pageFunction("askCard", { chat, el: fakeEl, t }),
+    questionWaits: pageFunction("questionWaits", { next: reader, chat }),
+  }) as typeof activeDraw;
+  const readingTarget = fakeEl("div", "thread");
+  readDraw(readingTarget, [{ kind: "tools", tools: [{ ...activeQuestion, question: { ...activeQuestion.question, options: ["Yes", "No"] } }] }]);
+  assert.deepEqual(readingTarget.kids.map(node => [node.dataset.questionId, node.kids.map(kid => kid.text)]),
+    [["q-template", ["ui.next.line.waiting-for-response", "Which template?"]]], "the read-only transcript shows the anchor and question, never the answer controls");
 });
 
 test("opening an Inbox question selects its agent, conversation and exact question; a failed answer can be retried", async () => {
   const item = { kind: "question", ref: "feishu-oc_7", answer: { agentId: "ada", conversation: "feishu-oc_7", questionId: "q-7" }, at: { agentId: "ada", conversation: "feishu-oc_7", question: "q-7" } };
-  const next = { view: "inbox", mine: [item] }, chat = { agentId: "ada", anchor: null as unknown, landed: "", markQuestion: "", tail: 20, loading: "", loadedFor: "ada", entries: ["old"], conversation: "feishu-oc_7", focus: "", focusAsked: "", topics: { "feishu-oc_7": { entries: ["stale"] } } };
+  const next = { view: "inbox", mine: [item], unread: [] as (typeof item)[] }, chat = { agentId: "ada", anchor: null as unknown, landed: "", markQuestion: "", tail: 20, loading: "", loadedFor: "ada", entries: ["old"], conversation: "feishu-oc_7", focus: "", focusAsked: "", topics: { "feishu-oc_7": { entries: ["stale"] } } };
   const opened: string[] = [], focusAtOpen: string[] = [], failed: unknown[] = [], posts: unknown[] = [];
   // An AskUser question is one case of landing on an item's message (next-land-ui.ts, INV-2739).
   const landOn = pageFunction("landOn", {
@@ -2040,6 +2052,11 @@ test("opening an Inbox question selects its agent, conversation and exact questi
   assert.deepEqual(JSON.parse(JSON.stringify(chat.anchor)), { question: "q-7" });
   assert.equal((pageFunction("anchorQuery", { chat, encodeURIComponent }) as () => string)(), "&questionId=q-7", "the read is centred on the question, as before");
   assert.equal(chat.tail, 0); assert.equal(chat.loading, ""); assert.equal(chat.loadedFor, ""); assert.equal(chat.entries.length, 0);
+  next.mine = []; next.unread = [item];
+  landOn(item);
+  assert.deepEqual(JSON.parse(JSON.stringify(chat.anchor)), { question: "q-7" }, "the same question still lands from the informational Inbox");
+  assert.equal(failed.length, 0, "an existing read-only question is not reported gone");
+  next.mine = [item]; next.unread = [];
   chat.loadedFor = "ada"; chat.entries = ["old"];
   let loads = 0, refreshes = 0; const topicReads: [string, boolean][] = [];
   const sendQuestionAnswer = pageFunction("sendQuestionAnswer", {
@@ -3345,7 +3362,7 @@ test("a row's one line: what the member asks of the person, else what it says it
   const t = (key: string, values?: Record<string, unknown>) => key + (values ? `(${Object.values(values).join("|")})` : "");
   const { MESSAGES } = await import("../i18n/messages.ts");
   const MSG = MESSAGES.en, page: { rows: Record<string, unknown>[]; mine: unknown[]; agents: Record<string, unknown> } = { rows: [], mine: [], agents: {} };
-  const base = { t, MSG, next: page, putOff: pageFunction("putOff", {}), nextNeedOf: nextLogic.nextNeedOf, nextStateOf: nextLogic.nextStateOf, goalPauseOf: pageFunction("goalPauseOf", {}), NOW_FRESH_MS: 15 * 60_000, owedText: () => "" };
+  const base = { t, MSG, next: page, owedWork, putOff: pageFunction("putOff", {}), nextNeedOf: nextLogic.nextNeedOf, nextStateOf: nextLogic.nextStateOf, goalPauseOf: pageFunction("goalPauseOf", {}), NOW_FRESH_MS: 15 * 60_000, owedText: () => "" };
   const waitsOnPerson = pageFunction("waitsOnPerson", base), askLine = pageFunction("askLine", base), nowLine = pageFunction("nowLine", base);
   const memberLine = pageFunction("memberLine", { ...base, waitsOnPerson, askLine, nowLine, roleOf: pageFunction("roleOf", base) }), reasonOf = pageFunction("reasonOf", { ...base, nowOnRow: pageFunction("nowOnRow", { ...base, nowLine }) });
   const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString(), said = "Matching the October statement against the ledger";
@@ -3358,10 +3375,13 @@ test("a row's one line: what the member asks of the person, else what it says it
   // It needs the person: what it asks comes first, on its row and on the work.
   const asking = { ...working, id: "t2", status: "blocked", updatedAt: ago(10), reading: { phase: "needs", reason: "needs" }, ask: splitAsk("Please do: Sign in to the vendor portal\nWhy you: The code goes to your phone.").ask };
   page.rows = [working, other, asking];
+  assert.equal(memberLine(mia), said, "a readable request alone does not ask this reader");
+  page.mine = [{ ref: "question:q1", tasks: [asking.id] }];
   assert.deepEqual([memberLine(mia), reasonOf(asking)], ["Sign in to the vendor portal", "Sign in to the vendor portal"]);
   page.rows = [working, other, { ...asking, snoozeUntil: "2999-01-01T00:00:00.000Z" }];
   assert.equal(memberLine(mia), said, "put off: it asks nothing until then");
   page.rows = [{ ...working, id: "t3", status: "review", reading: { phase: "review", reason: "review" } }];
+  page.mine = [{ ref: "t3" }];
   assert.equal(memberLine(mia), "ui.next.line.reason.review", "a result with no title of its own: delivered, waiting for you to confirm");
   // Stale: words written twenty minutes ago are not what it is doing now; an idle member has no words from the server at all.
   page.rows = [working, other]; mia.facts.now.at = ago(20);
@@ -4868,10 +4888,15 @@ for (const locale of ["en", "zh"] as const) {
 
 for (const [what, state] of [["a failure", "unknown"], ["a resend", "sent"], ["a discard", "discarded"]] as const) {
   test(`${what} while the conversation is on screen: the bubble's mark changes at once, by reading the thread through the chat's own sync (INV-2849)`, () => {
-    let reads = 0, topics = 0;
+    let reads = 0;
+    const topics: string[] = [];
+    const topicEvent = pageFunction("topicEvent", {
+      chat: { topics: { "external-chat": { entries: [] }, "other-open-chat": { entries: [] } } },
+      openTopic: (id: string) => topics.push(id),
+    });
     const world = (view: string, conversation = "main") => {
       const chat = { agentId: "ada", conversation, live: null, unread: [], entries: [], expired: {}, pendingSendNow: new Map() };
-      return pageFunction("applyChatEvent", { chat, next: { view }, loadThread: () => { reads += 1; }, topicEvent: () => { topics += 1; }, render: () => {}, noteSent: () => {}, chatTarget: () => "ada/main", expiredKey: () => "" });
+      return pageFunction("applyChatEvent", { chat, next: { view }, loadThread: () => { reads += 1; }, topicEvent, render: () => {}, noteSent: () => {}, chatTarget: () => "ada/main", expiredKey: () => "" });
     };
     const event = { type: "reply_mark", id: "owed", agentId: "ada", conversation: "main", state };
     world("chat")(event);
@@ -4879,8 +4904,9 @@ for (const [what, state] of [["a failure", "unknown"], ["a resend", "sent"], ["a
     world("chat")({ ...event, agentId: "vic" });
     world("mine")(event);
     assert.equal(reads, 1, "another agent's is not this thread's; with another view shown it is read on the way back (enterChat)");
-    world("chat", "another-topic")(event);
-    assert.deepEqual([reads, topics], [1, 1], "another conversation's goes to its topic, as every event does");
+    world("chat")({ ...event, conversation: "closed-chat" });
+    world("chat")({ ...event, conversation: "external-chat" });
+    assert.deepEqual([reads, topics], [1, ["external-chat"]], "only the matching open topic is read again");
   });
 }
 

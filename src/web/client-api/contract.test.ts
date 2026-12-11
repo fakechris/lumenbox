@@ -612,17 +612,14 @@ test("decisions from a phone: the page's own inbox, an outside action allowed on
   // Paging: a cursor names the item it stopped at; answered meanwhile, the cursor is refused rather than the list restarting.
   const first = await read<{ items: Item[]; nextCursor?: string }>(box.call(op("listInbox"), { token: phone.token, query: "?limit=1" }));
   assert.equal(first.items[0]!.id, "outbox:dr-1", "what stops work comes first");
-  // A viewer sees what waits in the boxes they are in, and answers none of it.
-  assert.ok((await inbox(viewer)).every(item => item.actions.length === 0 || item.actions.join() === "open-on-page"));
+  assert.deepEqual(await inbox(viewer), [], "the decision inbox asks nothing of read-only viewers");
   // A push's words carry what the inbox says to act on the item and where it opens, field for field and absent where the inbox's
   // is, for each caller (INV-2704): the phone needs no second request. Pat's item is no more Dee's here than there.
   const acting = ["actions", "stepUpRequired", "agentId", "agentName", "conversationId", "workId"] as const;
-  for (const token of [phone.token, viewer]) {
-    for (const item of await inbox(token)) {
-      const words = await read<Record<string, unknown>>(box.call(op("getNotification"), { token, id: String(await box.inboxSeq(token, item.id)) }));
-      const listed = item as unknown as Record<string, unknown>;
-      assert.deepEqual(acting.map(field => words[field]), acting.map(field => listed[field]), `${item.id}: as the inbox says`);
-    }
+  for (const item of items) {
+    const words = await read<Record<string, unknown>>(box.call(op("getNotification"), { token: phone.token, id: String(await box.inboxSeq(phone.token, item.id)) }));
+    const listed = item as unknown as Record<string, unknown>;
+    assert.deepEqual(acting.map(field => words[field]), acting.map(field => listed[field]), `${item.id}: as the inbox says`);
   }
 
   // An outside action: a script cannot allow it, `always` is never granted, a wrong proof is refused, the right one allows it.
@@ -731,4 +728,21 @@ test("the page and /api/v1 say the same of where each piece of work stands, for 
   const dee = (await box.mint({ principalId: "dee", label: "stages", scopes: SCOPE_NAMES })).token;
   const stages = ((await (await box.call(box.op("listWork"), { token: dee })).json()) as { items: Standing[] }).items.map(item => [item.id, item.stage]).sort();
   assert.deepEqual(stages, [[box.ids.t1, "person/answer"], [box.ids.t2, "person/blocked"], [box.ids.t4, "working/queued"]].sort());
+  const inbox = async (query = "") => (await (await box.call(box.op("listInbox"), { token: dee, query })).json() as { items: { id: string; decision: boolean; actions: string[] }[] }).items;
+  const question = `question:${box.questionId}`;
+  assert.ok((await inbox()).some(item => item.id === question), "the driver can answer the same question from their inbox");
+  const seq = await box.inboxSeq(dee, question);
+  new box.Principals().save(box.roster.map(person => person.id === "dee" ? { ...person, role: "viewer" } : person));
+  const downgraded = await (await fetch(`${box.base}/api/attention`, { headers: { cookie: box.session("ding:dee-staff") } })).json() as { mine: AttentionItem[]; unread: AttentionItem[] };
+  assert.deepEqual(downgraded.mine, [], "the same question no longer asks a read-only requester to act");
+  const owedToViewer = await (await box.call(box.op("listWork"), { token: dee, query: "?waitsOnMe=true" })).json() as { items: Standing[] };
+  assert.deepEqual(owedToViewer.items, []);
+  assert.deepEqual(await inbox(), [], "the viewer is not asked to decide in the client inbox either");
+  const info = (await inbox("?include=information")).find(item => item.id === question);
+  assert.deepEqual([info?.decision, info?.actions], [false, []], "the existing question is still readable, not answerable");
+  assert.equal(downgraded.unread.find(item => itemIdOf(item) === question)?.decision, false);
+  const notice = await (await box.call(box.op("getNotification"), { token: dee, id: String(seq) })).json() as { itemId: string; actions: string[] };
+  assert.deepEqual([notice.itemId, notice.actions], [question, []], "existing notifications still open without answer actions");
+  const viewerWork = (await (await box.call(box.op("listWork"), { token: dee })).json() as { items: Standing[] }).items.find(item => item.id === box.ids.t1);
+  assert.deepEqual([viewerWork?.stage, viewerWork?.waitsOnMe, viewerWork?.waitKind], ["person/answer", false, undefined], "the underlying wait is still readable");
 });
