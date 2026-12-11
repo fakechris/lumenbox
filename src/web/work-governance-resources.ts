@@ -21,7 +21,11 @@ interface Dependencies {
   mayReadAgent: (id: string) => boolean;
   mayReadTask: (task: Task) => boolean;
   mayReadBox: (id: string) => boolean;
+  mayTakeReply?: (id: string) => boolean;
+  mayTakeOutbound?: (chatKey: string) => boolean;
+  hideWorkContents?: boolean;
 }
+const contentRows = new Set(["work", "record", "goal", "execution", "job", "message", "recovery", "pending", "reminder"]);
 const version = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 async function bounded<T>(promise: Promise<T>): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -41,7 +45,8 @@ export function governanceResources(deps: Dependencies): GovernanceAdapter {
   const read = (row: GovernedResource): boolean =>
     row.kind === "operation"
       ? !!host.governance.operation(row.target.id!)?.selections.every(selection => read(selection.row))
-      : (row.kind !== "outbound" || host.registry.listBoxes().every(box => deps.mayReadBox(box.id))) &&
+      : (row.kind !== "outbound" || (deps.mayTakeOutbound?.(row.target.chatKey!) ?? host.registry.listBoxes().every(box => deps.mayReadBox(box.id)))) &&
+        (row.kind !== "reply" || (deps.mayTakeReply?.(row.target.id!) ?? true)) &&
         (!row.agentId || deps.mayReadAgent(row.agentId)) &&
         (!row.boxId || deps.mayReadBox(row.boxId)) &&
         (!row.taskId || !host.tasks?.get(row.taskId) || deps.mayReadTask(host.tasks.get(row.taskId)!));
@@ -94,7 +99,7 @@ export function governanceResources(deps: Dependencies): GovernanceAdapter {
       const add = (row: Omit<GovernedResource, "version">, identity: unknown = row) =>
         rows.push({
           ...row,
-          title: redactText(row.title).slice(0, 200),
+          title: deps.hideWorkContents && contentRows.has(row.kind) ? (row.agentId ?? row.key) : redactText(row.title).slice(0, 200),
           version: version(identity),
         });
       const tasks = host.tasks?.list() ?? [],

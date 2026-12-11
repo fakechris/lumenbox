@@ -11,7 +11,7 @@ import { join } from "node:path";
 import { PersonWaits } from "../host/person-waits.ts";
 import { Vault } from "../host/vault.ts";
 import type { SecretAsk } from "../host/ask-secret-tool.ts";
-import type { SecretRequest } from "./secret-requests.ts";
+import { answerSecret, type SecretRequest } from "./secret-requests.ts";
 import { secretAsker, secretRequestRoute } from "./secret-routes.ts";
 
 import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
@@ -19,6 +19,23 @@ import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
 useTempDirCleanup();
 
 const FAKE = "FAKE-KEY-0123456789abcdef";
+
+test("a saved sandbox credential wakes the requesting principal without opening the grant to another member", () => {
+  const w = world();
+  try {
+    w.ask({ agentId: "ada", agentName: "Ada", group: "ask-1", principalId: "dee", items: [{ id: "SERVICE_KEY", kind: "secret", description: "key" }] });
+    let resumed: string | undefined;
+    const result = answerSecret({ pending: w.pending, vault: w.vault, scoped: () => true,
+      ownerOf: request => request.principalId,
+      grantFor: request => ({ holder: `principal:${request.principalId}`, sandbox: true }),
+      deliverSystem: (_id, _text, _room, _work, person) => { resumed = person; }, log() {},
+    }, "SERVICE_KEY", FAKE, "dee", "ada", "sandbox", "ask-1");
+    assert.equal(result, "saved");
+    assert.equal(resumed, "dee");
+    assert.equal(w.vault.resolve("SERVICE_KEY", { agentId: "ada", principalId: resumed, where: "sandbox" }), FAKE);
+    assert.equal(w.vault.resolve("SERVICE_KEY", { agentId: "ada", principalId: "another", where: "sandbox" }), undefined);
+  } finally { w.cleanup(); }
+});
 
 function world() {
   const dir = tempDir("agentbox-secret-routes-");

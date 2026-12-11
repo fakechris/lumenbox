@@ -8,10 +8,13 @@
  */
 
 import type { Task } from "../../host/tasks.ts";
-import type { ChangeLine } from "./change-ledger.ts";
+import { mayReadWait, organisationWaitStanding } from "../member-waits.ts";
+import { type ChangeLine, isSecretInboxChange } from "./change-ledger.ts";
 import type { Call } from "./frame.ts";
 import { refuse } from "./frame.ts";
 import { EMPTY_VIEW } from "./schema.ts";
+
+type ChangeRoute = Pick<ChangeLine, "type" | "id" | "requester" | "assigneeId" | "boxId" | "workId" | "secretOwner">;
 
 export interface Sight {
   agent(agentId: string): boolean;
@@ -26,7 +29,7 @@ export interface Sight {
    * thing now — or, when it is gone, could have read it by what the ledger kept of it. A service token is
    * not told of work that is gone unless its view takes all work: what top-level work it was under is gone with it.
    */
-  change(line: Pick<ChangeLine, "type" | "id" | "requester" | "assigneeId" | "boxId" | "workId">): boolean;
+  change(line: ChangeRoute): boolean;
 }
 
 export function sightOf(call: Call): Sight {
@@ -52,7 +55,7 @@ export function sightOf(call: Call): Sight {
     return view.workIds.includes(topLevelOf(row).id) || (view.allWork && row.assigneeId !== undefined && agent(row.assigneeId));
   };
   const scopes = credential.scopes;
-  const change = (line: Pick<ChangeLine, "type" | "id" | "requester" | "assigneeId" | "boxId" | "workId">): boolean => {
+  const change = (line: ChangeRoute): boolean => {
     if (line.type === "push-test") return false; // only the device that asked is woken for it, and nobody is told of it
     if (line.type === "agent") {
       if (!scopes.includes("agents:read")) return false;
@@ -63,6 +66,11 @@ export function sightOf(call: Call): Sight {
       // That something waits on somebody, told to those who could be the one: the agent's box, the person who asked, or —
       // with neither (a held routine, an undelivered message) — everyone who decides. What it is comes from /inbox, filtered there.
       if (!scopes.includes("work:decide") || service) return false;
+      if (isSecretInboxChange(line) && call.deps.installationMode() === "organisation") {
+        // A pre-upgrade record contains the name but no proof of ownership, even if the name is in use again.
+        return line.secretOwner !== undefined && line.assigneeId !== undefined &&
+          mayReadWait(organisationWaitStanding(line.assigneeId, line.secretOwner ?? undefined, { principalId: person.id, role: person.role, sees: reach }));
+      }
       if (line.assigneeId !== undefined) return reach.agent(line.assigneeId);
       return line.requester === undefined || line.requester === person.id;
     }

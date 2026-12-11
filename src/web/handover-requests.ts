@@ -44,7 +44,7 @@ function desktopPathOf(registry: HandOverDeps["registry"], agentId: string): str
 }
 
 /** The host's side of HandOverDesktop: the handover waits, and the page is told. */
-export function handOverFor(deps: HandOverDeps): (input: { agentId: string; agentName: string; instruction: string; reason: string; conversation?: string; work?: WorkStamp | undefined }) => string {
+export function handOverFor(deps: HandOverDeps): (input: { agentId: string; agentName: string; instruction: string; reason: string; conversation?: string; work?: WorkStamp | undefined; principalId?: string }) => string {
   return input => {
     const id = deps.waits.newId("ho"), desktopPath = desktopPathOf(deps.registry, input.agentId);
     const { work, ...asked } = input;
@@ -61,10 +61,10 @@ export function handOverFor(deps: HandOverDeps): (input: { agentId: string; agen
  */
 export function handBack(
   waits: HandoverWaits,
-  input: { agentId: string; handoverId: unknown; by: string; note?: unknown },
+  input: { agentId: string; handoverId: unknown; by: string; note?: unknown; mayAnswer?: (wait: Handover) => boolean },
   deliver: (agentId: string, text: string, conversation: string, work?: WorkStamp) => void
 ): "missing" | "changed" | "returned" {
-  const theirs = waits.list().filter(handover => handover.agentId === input.agentId);
+  const theirs = waits.list().filter(handover => handover.agentId === input.agentId && (input.mayAnswer?.(handover) ?? true));
   if (theirs.length === 0) return "missing";
   const current = typeof input.handoverId === "string" ? theirs.find(handover => handover.id === input.handoverId) : theirs.length === 1 ? theirs[0] : undefined;
   if (current === undefined || waits.end(current.waitId, { how: "answered", by: input.by }) === undefined) return "changed";

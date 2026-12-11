@@ -29,6 +29,7 @@ import type { RECEIPT_OUTCOMES } from "./schema-receipts.ts";
 /** What the receipts read beyond the board (mount.ts wires it): the gate's answered consents, and who an id in either record is. */
 export interface ReceiptAccess {
   consents(): readonly ConsentDecided[];
+  consentVisible?(row: ConsentDecided, person: NonNullable<Call["caller"]>["person"]): boolean;
   /** Who answered a consent, as the conversation's line names them for the reader `me` (consent-in-thread.ts `whoAnswered`). */
   whoAnswered(row: Pick<ConsentDecided, "by">, me: string): ConsentBy;
   /** The roster person a roster id or a chat identity is. */
@@ -142,7 +143,7 @@ async function readable(call: Call) {
   const byId = new Map(answeredOf(call.deps.world.tasks(), receipts?.consents() ?? [], isAgent).map(entry => [entry.id, entry]));
   const sight = sightOf(call);
   const words = sight.text && call.caller!.credential.scopes.includes("chat:read");
-  const visible = (entry: Answered) => sight.change(receiptLine(entry));
+  const visible = (entry: Answered) => sight.change(receiptLine(entry)) && (entry.consent === undefined || (receipts?.consentVisible?.(entry.consent, call.caller!.person) ?? true));
   return { receipts, byId, visible, words };
 }
 

@@ -37,7 +37,7 @@ export type PolicyEvent =
   | { at: string; kind: "resume"; agentId: string; by: string }
   | ({
       at: string; kind: "approval-requested"; returnTo?: WorkReturn; grantFingerprint?: string; id: string; fingerprint: string; agentId: string; description: string;
-      runLater?: RunLaterFinding; harnessResumes?: boolean; tier?: SideEffectTier;
+      runLater?: RunLaterFinding; harnessResumes?: boolean; tier?: SideEffectTier; principalId?: string;
     } & Card) // the card survives a restart (INV-1651)
   | { at: string; kind: "approval-granted"; id: string; by: string; note?: string } // note: what came of it, for its line (a folder's name, INV-2394)
   | { at: string; kind: "approval-granted-session"; id: string; by: string }
@@ -51,6 +51,7 @@ export type PolicyEvent =
       fingerprint: string;
       description: string;
       agentId: string;
+      principalId?: string;
       rule?: LocalRule; // a rule about this computer rather than one exact text (INV-2394)
     }
   | { at: string; kind: "approval-revoked"; fingerprint: string; by: string }
@@ -63,10 +64,35 @@ export interface StandingGrant {
   fingerprint: string;
   description: string;
   agentId: string;
+  principalId?: string;
   grantedAt: string;
   id: string;
   /** A rule about this computer (INV-2394): a command prefix or a whole folder, in place of one exact text. */
   rule?: LocalRule;
+}
+
+type Granted = Extract<PolicyEvent, { kind: "approval-granted-always" }>;
+
+export function standingGrantEvent({ grantedAt: at, ...grant }: StandingGrant, by: string): Granted {
+  return { ...grant, at, by, kind: "approval-granted-always" };
+}
+
+export function standingGrantOf({ fingerprint, description, agentId, at, id, principalId }: Granted, rule?: LocalRule): StandingGrant {
+  return { fingerprint, description, agentId, grantedAt: at, id, ...(rule !== undefined ? { rule } : {}), ...(principalId !== undefined ? { principalId } : {}) };
+}
+
+export function shadowSummary(asks: readonly { at: string; tool: string; agentId: string; request: string }[],
+  since: string, include: (agentId: string) => boolean, includeText: boolean) {
+  const tools = new Map<string, { count: number; recent: string[] }>();
+  for (const ask of asks) {
+    if (ask.at < since || !include(ask.agentId)) continue;
+    const entry = tools.get(ask.tool) ?? { count: 0, recent: [] };
+    entry.count++;
+    if (includeText) entry.recent = [ask.request, ...entry.recent].slice(0, 3);
+    tools.set(ask.tool, entry);
+  }
+  const list = [...tools.entries()].map(([tool, entry]) => ({ tool, ...entry })).sort((a, b) => b.count - a.count);
+  return { since, total: list.reduce((sum, entry) => sum + entry.count, 0), tools: list };
 }
 
 /** A waiting approval as its request row recorded it, for the replay at start. The agent's name is not on the row. */
@@ -75,6 +101,7 @@ export function approvalOfRow(event: Extract<PolicyEvent, { kind: "approval-requ
     id: event.id,
     fingerprint: event.fingerprint,
     agentId: event.agentId,
+    ...(event.principalId !== undefined ? { principalId: event.principalId } : {}),
     ...(event.returnTo ? { returnTo: event.returnTo, grantFingerprint: event.grantFingerprint } : {}),
     agentName: "",
     description: event.description,
@@ -83,5 +110,18 @@ export function approvalOfRow(event: Extract<PolicyEvent, { kind: "approval-requ
     ...cardOf(event),
     ...(event.harnessResumes === true ? { harnessResumes: true } : {}),
     requestedAt: event.at,
+  };
+}
+
+export function approvalRequested(approval: PendingApproval): Extract<PolicyEvent, { kind: "approval-requested" }> {
+  const { agentId, id, fingerprint, description, requestedAt, returnTo, grantFingerprint, principalId, runLater, tier, harnessResumes } = approval;
+  return {
+    at: requestedAt, kind: "approval-requested", agentId, id, fingerprint, description,
+    ...(returnTo !== undefined ? { returnTo, grantFingerprint } : {}),
+    ...(principalId !== undefined ? { principalId } : {}),
+    ...(runLater !== undefined ? { runLater } : {}),
+    ...(tier !== undefined ? { tier } : {}),
+    ...(harnessResumes === true ? { harnessResumes } : {}),
+    ...cardOf(approval),
   };
 }

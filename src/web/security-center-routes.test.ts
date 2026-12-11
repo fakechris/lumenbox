@@ -359,7 +359,7 @@ test("INV-2793: offline clear returns 503 & keeps records, members cannot touch 
         neededBy: () => ({}),
         prefs,
         connectors: () => [],
-        browserSites: () => [],
+        browserSites: () => ["mail.example.com", "admin.example.com"],
         browserSessions: () => sessions.list(),
         revokeBrowserSession: r => revokeStoredBrowserSession(
           r,
@@ -397,6 +397,10 @@ test("INV-2793: offline clear returns 503 & keeps records, members cannot touch 
   // 2. Driver without personalBoxId cannot see or clear team sandbox sessions
   const permNoPersonal = await runRoute("GET /api/permissions", "driver", { personalBoxId: undefined });
   assert.equal(permNoPersonal.body.counts.websites, 0);
+  const adminInventory = await runRoute("GET /api/permissions", "admin", { visibleBoxIds: ["box-team"] });
+  assert.deepEqual(adminInventory.body.items.websites.map((row: { kind: string; domain: string }) => [row.kind, row.domain]), [
+    ["session", ""], ["session", "admin.example.com"], ["allowlist", "mail.example.com"],
+  ], "a private session does not change which allowlist entries the administrator receives");
   const clearNoPersonal = await runRoute("POST /api/permissions/clear-browser", "driver", { personalBoxId: undefined });
   assert.equal(clearNoPersonal.status, 200);
   assert.equal(clearNoPersonal.body.clearedCount, 0);
