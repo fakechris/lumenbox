@@ -71,7 +71,7 @@ import { goalCommand, isGoalCommand } from "../host/goal-mode.ts";
 import { isStandingName, readStanding, STANDING_BYTE_CAP, STANDING_FILES, writeStanding } from "../host/standing.ts";
 import { isRecoveryCommand, recoverTask } from "../host/task-recovery.ts";
 import { isRetryCommand, retryLastAnswer } from "../host/retry-recovery.ts";
-import { missingIds, type PageEvent } from "./page-protocol.ts"; import { goalResumable } from "./goal-resume.ts";
+import { missingIds, type PageEvent } from "./page-protocol.ts"; import { ConversationStalls, flightSnapshot } from "./conversation-stalls.ts"; import { goalResumable } from "./goal-resume.ts";
 import { BoxManager, defaultBoxConfig, dockerEnvironment, readBoxToken, uiToken, type DockerEnvironmentState } from "../box/docker.ts";
 import { managesLocalDocker, resolveBoxProvisioner, type BoxProvisioner } from "../box/provisioner.ts";
 import { boxHeldDown, releaseBoxDown } from "../box/held-down.ts";
@@ -565,12 +565,12 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
   };
 
   let tellClients: (event: PageEvent) => void = () => {}; // /api/v1: a conversation's live stream and its change records (client-api/chat-access.ts)
-  const conversationLive = new ConversationLive();
+  const conversationLive = new ConversationLive(), stalls = new ConversationStalls();
   const unnamed = new Set<string>(); // event types already reported as leaving an id out: once each
   const broadcast = (event: PageEvent) => {
     const missing = unnamed.has(event.type) ? [] : missingIds(event);
     if (missing.length > 0) { unnamed.add(event.type); log(`events: a ${event.type} event went out naming no ${missing.join(", ")} (page-protocol.ts)`); }
-    conversationLive.event(event);
+    conversationLive.event(event); stalls.event(event);
     remember(event);
     events.publish(event);
     tellClients(event);
@@ -5646,6 +5646,8 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
                 running: orchestrator.bus.anyTurnOf(record.id), facts: orchestrator.agentFacts.forAgent(record.id, waits), // the four facts the row is drawn from (INV-1625)
               };
             }),
+            // The turns in flight by id, with the stream position they are true at: what the page's store installs (page-store.ts, INV-2853).
+            flight: flightSnapshot(events.cursor, orchestrator.bus.flight.all(), stalls, mayReadAgent),
           });
           return;
         }

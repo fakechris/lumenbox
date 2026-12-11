@@ -1,5 +1,6 @@
 import { CHAT_SYNC_JS } from "./next-chat-sync.ts";
 import { NEXT_CHAT_LIVE_JS } from "./next-chat-live-ui.ts";
+import { NEXT_STORE_JS } from "./next-store-ui.ts";
 /**
  * The conversation with one agent — the page's main line (INV-1825).
  *
@@ -9,12 +10,13 @@ import { NEXT_CHAT_LIVE_JS } from "./next-chat-live-ui.ts";
  * between agents are one folded line each, opened on demand; the host's own notes are not shown.
  */
 export const NEXT_CHAT_JS = `
+${NEXT_STORE_JS}
 ${CHAT_SYNC_JS}
 ${NEXT_CHAT_LIVE_JS}
 var chat = { sent: [], agentId: "", conversation: "main", conversations: [], forks: [], plan: null, box: "", entries: [], live: null,
   loading: "", loadedFor: "", request: 0, jump: false, liveSurfaces: {}, expired: {}, find: "", changing: "", tail: 0,
   pendingSendNow: new Map(),
-  topicsFor: "", topics: {}, topicLive: {}, topicSeen: {}, topicExtra: [], topicAsked: 0, olderPending: false, focus: "", focusAsked: "",
+  topicsFor: "", topics: {}, topicSeen: {}, topicExtra: [], topicAsked: 0, olderPending: false, focus: "", focusAsked: "",
   unread: [], expandedMsgs: {}, anchor: null, landed: "", markQuestion: "" }; // what the server's queue says the agent has not read yet (INV-2386), and unfolded long user messages (INV-2545)
 var chatComposer = { key: "", drafts: new Map(), quotes: new Map(), pending: new Set(), notices: new Map() };
 var markdown = window.markdownit ? window.markdownit({ html: false, linkify: true, breaks: true }) : null;
@@ -120,7 +122,7 @@ function agentRow(agent) {
   row.appendChild(body);
   if (member.paused[agent.id]) row.appendChild(el("span", "chip", t("ui.next.agent.paused")));
   else if (owes) row.appendChild(el("span", "chip-need", t("ui.next.agent.needs")));
-  else if (agent.running) row.appendChild(el("span", "dot"));
+  else if (agentRunning(agent)) row.appendChild(el("span", "dot"));
   else if (agent.facts && agent.facts.unreadCount) row.appendChild(el("span", "count", agent.facts.unreadCount));
   row.addEventListener("click", function () { openChat(agent.id); });
   return row;
@@ -139,7 +141,7 @@ function renderSide() {
   renderTeams(everyone);
   // The agent being talked to stays the one talked to when the list is narrowed to another team.
   // Before the agents are read there is nobody to compare with: a link that names an agent keeps naming it until then.
-  if (Object.keys(next.agents).length && !everyone.some(function (agent) { return agent.id === chat.agentId; })) chat.agentId = here[0] ? here[0].id : "";
+  if (Object.keys(next.agents).length && !everyone.some(function (agent) { return agent.id === chat.agentId; })) setChatTarget(here[0] ? here[0].id : "");
   list.replaceChildren();
   var all = rowOrder(Object.keys(next.agents).map(function (id) { return next.agents[id]; }), "recent");
   sandboxes.forEach(function (box) {
@@ -159,14 +161,7 @@ function renderSide() {
 
 function openChat(agentId) {
   chat.find = ""; $("find").hidden = true; $("find-text").value = "";
-  // Another agent's half-written words and its thread are not this one's.
-  if (agentId !== chat.agentId) {
-    chat.live = null; chat.forks = []; chat.loadedFor = ""; chat.entries = []; chat.unread = []; chat.conversation = "main"; chat.plan = null; chat.liveSurfaces = {};
-    chat.landed = ""; chat.markQuestion = ""; // what a press on "Needs you" landed on was this agent's (next-land-ui.ts)
-    if (typeof need !== "undefined") need.focusOpen = false;
-    if (typeof clearChatJump === "function") clearChatJump();
-  }
-  chat.agentId = agentId;
+  setChatTarget(agentId); // another agent's half-written words and its thread are not this one's
   // Out of another view, the address leaves it too: else ?view=settings stayed and a reload went back to Settings (INV-2324).
   if (next.view !== "chat") { selectView("chat"); writeViewAddress("chat"); }
   document.body.dataset.open = "1";
@@ -318,6 +313,9 @@ function bubble(entry, bare) {
   if (entry.lost) node.appendChild(el("div", "why", t("ui.next.chat.notDelivered", { name: (next.agents[chat.agentId] || {}).name || "" })));
   // A reply that did not reach its chat says so on itself (INV-2849): the server marks the entry by the reply's own id (next-views-ui.ts).
   if (entry.undelivered && typeof undeliveredMark === "function") { node.dataset.undelivered = entry.undelivered.id; node.appendChild(undeliveredMark(entry.undelivered)); }
+  // A message no turn could be started on says so on itself too, in the conversation it was sent in (next-store-ui.ts).
+  var unstarted = typeof notStartedMark === "function" ? notStartedMark(entry, entry.conversation || chat.conversation) : null;
+  if (unstarted) node.appendChild(unstarted);
   return node;
 }
 
@@ -343,7 +341,7 @@ function unreadBubbles(thread, agent) {
   chat.unread.forEach(function (entry) {
     var said = bubble(entry);
     if (entry.unread) {
-      var mark = el("div", "unread-mark", agent && agent.running ? t("ui.next.chat.notReadYetBusy", { name: agent.name }) : t("ui.next.chat.notReadYet"));
+      var mark = el("div", "unread-mark", agentRunning(agent) ? t("ui.next.chat.notReadYetBusy", { name: agent.name }) : t("ui.next.chat.notReadYet"));
       if (entry.canSendNow && !watchOnly()) {
         var send = el("button", "send-now", t(action));
         send.type = "button"; send.disabled = !chat.live || chat.live.stopping || chat.live.interrupting;
@@ -747,8 +745,10 @@ function loadThread() {
   getJson("/api/transcript?sent=1&requests=1&unread=1&sync=1" + question + (chat.tail ? "&tail=" + chat.tail : "") + "&agent=" + encodeURIComponent(id) + "&conversation=" + encodeURIComponent(chat.conversation)).then(function (snapshot) {
     if (!chatReadCurrent(read)) return;
     chatReadFinish(read, snapshot, function (entries) {
-    if (chat.loadedFor !== id) { chat.jump = true; chat.live = next.agents[id] && next.agents[id].running ? { text: "", doing: doingNow(next.agents[id]) } : null; }
-    var merged = withSent(entries, chat.sent, id, chat.conversation, next.agents[id] && next.agents[id].running); chat.sent = merged.sent; // INV-2367
+    // Whether a turn is in flight is asked of this conversation, not of the agent: a turn in one of its topics is not one here (INV-2853).
+    var busy = !!storeRunningIn(store, id, chat.conversation);
+    if (chat.loadedFor !== id) { chat.jump = true; chat.live = busy && next.agents[id] ? { text: "", doing: doingNow(next.agents[id]) } : null; }
+    var merged = withSent(entries, chat.sent, id, chat.conversation, busy); chat.sent = merged.sent; // INV-2367
     // What the record does not hold yet waits at the end, below what the agent is saying now, whatever the record holds above it (INV-2495).
     chat.entries = merged.entries.filter(function (entry) { return !entry.unread && !entry.sending; }); chat.unread = merged.entries.filter(function (entry) { return entry.unread || entry.sending; });
     chat.loadedFor = id; chat.loading = "";

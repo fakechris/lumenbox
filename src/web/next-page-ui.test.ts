@@ -23,6 +23,7 @@ import { NEXT_SIDEBAR_COLLAPSE_JS } from "./next-sidebar-collapse-ui.ts";
 import { NEXT_AGENT_DRAWER_JS } from "./next-agent-drawer-ui.ts";
 import { NEXT_FILE_ICONS_JS } from "./next-file-icons-ui.ts";
 import { NEXT_CHAT_JS } from "./next-chat-ui.ts";
+import { NEXT_STORE_JS } from "./next-store-ui.ts";
 import { NEXT_DOCK_JS } from "./next-dock-ui.ts";
 import { NEXT_STOP_JS } from "./next-stop-ui.ts";
 import { NEXT_ATTACH_JS } from "./next-attach-ui.ts";
@@ -867,7 +868,10 @@ test("a message the agent has not taken in says so until the queue lets it go, e
   const bubble = pageFunction("bubble", { el, t, markdown: null, messageTime: () => null }) as (entry: unknown, bare?: boolean) => Node;
   const drawn = (unread: unknown[], running: boolean) => {
     const thread = el("div", "thread");
-    (pageFunction("unreadBubbles", { chat: { unread }, t, el, bubble: (entry: unknown) => bubble(entry, true) }) as (thread: unknown, agent: unknown) => void)(thread, { name: "Ada", running });
+    // Whether Ada is working is asked of the store: a turn of hers in flight, or none.
+    const held = storeFunctions();
+    if (running) held.storeApply(held.store, { type: "turn_started", agentId: "ada", conversation: "main", turnId: "t1" });
+    (pageFunction("unreadBubbles", { chat: { unread }, t, el, bubble: (entry: unknown) => bubble(entry, true), agentRunning: held.agentRunning }) as (thread: unknown, agent: unknown) => void)(thread, { id: "ada", name: "Ada" });
     return thread.kids.map(node => [node.cls, node.kids.at(-1)?.text]);
   };
   const two = [{ kind: "text", role: "user", text: "a", unread: true }, { kind: "text", role: "user", text: "b", unread: true }];
@@ -966,7 +970,7 @@ test("a look clears the count: a fresh read on screen, a click on the loaded con
   // The click on the agent whose conversation is already loaded.
   const looked: unknown[] = [];
   const openChat = pageFunction("openChat", {
-    chat: { agentId: "ada", find: "" }, next: { view: "chat", agents: { ada: { id: "ada" } } }, $: () => ({ hidden: false, value: "" }), document: { body: { dataset: {} } },
+    setChatTarget: storeFunctions({ chat: { agentId: "ada" } }).setChatTarget, chat: { agentId: "ada", find: "" }, next: { view: "chat", agents: { ada: { id: "ada" } } }, $: () => ({ hidden: false, value: "" }), document: { body: { dataset: {} } },
     selectView: () => {}, writeViewAddress: () => {}, firstScreenSee: () => {}, render: () => {}, seeChat: (force: boolean) => looked.push(force),
   }) as (id: string) => void;
   openChat("ada");
@@ -1069,6 +1073,17 @@ test("the panel offers to pick a paused goal up when the server says this person
   assert.equal(offered(held), null);
 });
 
+/**
+ * The page's store and the conversation's way into it (next-store-ui.ts): the real functions, over a store of the test's
+ * own, for a test that runs other page functions by name. `world` is what they read: the test's `chat`, above all.
+ */
+function storeFunctions(world: Record<string, unknown> = {}): Record<string, any> {
+  const context = vm.createContext({ el: fakeEl, t: (key: string) => key, chat: {}, ...world });
+  vm.runInContext(NEXT_STORE_JS, context);
+  const names = ["store", "storeApply", "storeInstallFlight", "storeAgentRunning", "storeRunningIn", "storeStalled", "storeRecordEvent", "agentRunning", "setChatTarget", "stallLine"];
+  return Object.fromEntries(names.map(name => [name, context[name]]));
+}
+
 /** One function out of the page's own script, run with the globals it reads. */
 function pageFunction(name: string, globals: Record<string, unknown>, locale: "zh" | "en" = "en"): (...args: unknown[]) => unknown {
   const script = pageScripts(NEXT_PAGE(locale)).sort((a, b) => b.length - a.length)[0]!;
@@ -1134,7 +1149,9 @@ test("staging refreshes an open same-agent template panel without switching deta
   const eventStream: { onmessage?: (message: { data: string; lastEventId: string }) => void } = {};
   const next = { view: "chat", agents: {} };
   const root = { addEventListener() {} };
+  const told = { next, chat: { agentId: "", conversation: "main" }, renderSide() {}, refreshSoon() {}, panelChanged() {}, chatEvent() {}, cardsEvent() {}, boxSetupEvent() {}, directoryEvent() {}, render() {}, invalidateAgentTemplate, ...storeFunctions() };
   const nextStart = pageFunction("nextStart", {
+    pageEvent: pageFunction("pageEvent", told), // the stream's one way in (INV-2853): the page's own
     getJson: () => new Promise(() => {}),
     document: { querySelectorAll: () => [], body: { classList: { add() {} } } },
     window: { addEventListener() {} },
@@ -1486,6 +1503,7 @@ test("Agent right drawer renders Activity, Approvals with count badge, Identity 
   const memberPanel = { hidden: false };
   const openedSettings: string[] = [];
   const ctx = vm.createContext({
+    ...storeFunctions(),
     el: fakeEl, t: (key: string, vars?: { n?: number }) => key + (vars?.n !== undefined ? ":" + vars.n : ""),
     tCount: (key: string, n: number) => key + ":" + n,
     initial: (s: string) => s.slice(0, 1).toUpperCase(),
@@ -1653,7 +1671,7 @@ test("creating a personal box from chat clears the previous transcript before re
   };
   let refreshed = false;
   const create = pageFunction("createSetupBox", {
-    chat, settings: {}, crypto: { randomUUID: () => "request" }, render: () => {},
+    setChatTarget: storeFunctions({ chat }).setChatTarget, chat, settings: {}, crypto: { randomUUID: () => "request" }, render: () => {},
     postJson: async () => ({ boxId: "personal", boxes: [{ id: "personal", status: "ready" }] }),
     failed: (error: unknown) => { throw error; }, refresh: () => { refreshed = true; },
   });
@@ -3388,7 +3406,8 @@ test("a row's one line: what the member asks of the person, else what it says it
   const t = (key: string, values?: Record<string, unknown>) => key + (values ? `(${Object.values(values).join("|")})` : "");
   const { MESSAGES } = await import("../i18n/messages.ts");
   const MSG = MESSAGES.en, page: { rows: Record<string, unknown>[]; mine: unknown[]; agents: Record<string, unknown> } = { rows: [], mine: [], agents: {} };
-  const base = { t, MSG, next: page, owedWork, putOff: pageFunction("putOff", {}), nextNeedOf: nextLogic.nextNeedOf, nextStateOf: nextLogic.nextStateOf, goalPauseOf: pageFunction("goalPauseOf", {}), NOW_FRESH_MS: 15 * 60_000, owedText: () => "" };
+  // Whether a member is working is asked of the store (agentRunning); here each row says it for itself.
+  const base = { agentRunning: (agent: { running?: boolean }) => agent.running === true, t, MSG, next: page, owedWork, putOff: pageFunction("putOff", {}), nextNeedOf: nextLogic.nextNeedOf, nextStateOf: nextLogic.nextStateOf, goalPauseOf: pageFunction("goalPauseOf", {}), NOW_FRESH_MS: 15 * 60_000, owedText: () => "" };
   const waitsOnPerson = pageFunction("waitsOnPerson", base), askLine = pageFunction("askLine", base), nowLine = pageFunction("nowLine", base);
   const memberLine = pageFunction("memberLine", { ...base, waitsOnPerson, askLine, nowLine, roleOf: pageFunction("roleOf", base) }), reasonOf = pageFunction("reasonOf", { ...base, nowOnRow: pageFunction("nowOnRow", { ...base, nowLine }) });
   const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString(), said = "Matching the October statement against the ledger";
@@ -4917,6 +4936,7 @@ for (const [what, state] of [["a failure", "unknown"], ["a resend", "sent"], ["a
     let reads = 0;
     const topics: string[] = [];
     const topicEvent = pageFunction("topicEvent", {
+      storeRecordEvent: storeFunctions().storeRecordEvent,
       chat: { topics: { "external-chat": { entries: [] }, "other-open-chat": { entries: [] } } },
       openTopic: (id: string) => topics.push(id),
     });
