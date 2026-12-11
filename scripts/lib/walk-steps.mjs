@@ -68,6 +68,8 @@ export const STEPS = [
       await row.waitFor({ state: "hidden" });
       await c.page.reload();
       c.replyStillOwed = await pending();
+      await c.open();
+      c.discardedWorkPin = await pinCopy(unsentReply.failedWork);
     },
     expect: async c => [
       ...want(!c.viewerAskedToSettle, "a read-only owner is asked to settle a reply"),
@@ -76,12 +78,15 @@ export const STEPS = [
       ...want(inc(c.viewerQuestionCopy, c.t("ui.next.ignored.work-waits")), "a read-only question does not explain the wait in neutral language"),
       ...want(c.viewerSidebarWait !== "undeliverable" && c.driverSidebarWait === "undeliverable",
         "the sidebar must count the pending reply only for the writable owner"),
-      ...[["read-only failed reply", c.viewerFailurePin], ["read-only question", c.viewerQuestionPin],
-        ["non-owner question", c.nonOwnerQuestionPin], ["writable failed reply", c.ownerFailurePin]].flatMap(([label, text]) =>
+      ...[["read-only question", c.viewerQuestionPin], ["non-owner question", c.nonOwnerQuestionPin]].flatMap(([label, text]) =>
         want(inc(text, c.t("ui.next.state.waiting")) && inc(text, c.t("ui.next.line.waiting-for-response")),
           `${label} pin must be readable but not ask the reader for an answer: "${text}"`)),
+      ...[c.viewerFailurePin, c.ownerFailurePin].flatMap(text => want(text && !inc(text, c.t("ui.next.state.answer")),
+        `a failed reply's task must not ask for an answer: "${text}"`)),
       ...want(c.ownerPinAsks, "the question waiting on the writable owner must ask them for an answer"),
       ...want(!c.replyStillOwed, "the discarded reply still waits after reloading"),
+      ...want(inc(c.discardedWorkPin, c.t("ui.next.state.stuck")) && inc(c.discardedWorkPin, c.t("ui.next.line.blocker.failed")),
+        `the discarded reply's work should explain the failure rather than wait on somebody: "${c.discardedWorkPin}"`),
     ],
     needs: 0,
   },

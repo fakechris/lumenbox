@@ -44,6 +44,21 @@ test("unreadable and removed references have the same non-leaking boundary; read
   assert.equal(readable.title, privateTask.title); assert.equal(readable.id, privateTask.id);
 });
 
+test("a channel failure with no remaining recovery or question is stuck, not waiting on somebody", () => {
+  const store = new TaskStore(null), checks = new ResultChecks();
+  const original = store.create({ title: "Reply in chat", requester: "person", assigneeId: "worker" })!;
+  store.turnFailed(original.id, "reply not delivered");
+  const task = store.get(original.id)!;
+  const read = (undelivered: boolean, questionPending: boolean) =>
+    workReading(task, { checks: checks.snapshot(task), stage: { active: false, undelivered, questionPending } });
+  assert.equal(task.status, "blocked");
+  const reading = read(false, false);
+  assert.equal(reading.phase, "waiting");
+  assert.deepEqual(reading.blocker, { kind: "failed", tools: [], endsWhen: "person-decides" });
+  assert.equal(read(true, false).phase, "needs", "an outstanding delivery still needs recovery");
+  assert.equal(read(false, true).phase, "needs", "an independent question still needs an answer");
+});
+
 test("collaboration references are bounded while retaining the original goal and evidence version", () => {
   const store = new TaskStore(null), task = store.create({ title: "Original user goal", requester: "person" })!, checks = new ResultChecks();
   const reading = workReading(task, { checks: checks.snapshot(task), stage: { active: false, questionPending: false, undelivered: false }, references: Array.from({ length: 1600 }, (_, n) => ({ title: "Related activity " + n, id: "child-" + n, availability: "available", relation: "collaboration" })) });
