@@ -69,7 +69,6 @@ import {
   STOPPING,
   ackQueued,
   ackWorking,
-  consentFallbackText,
   accepted,
   filesSaved,
   guestsClosed, viewerOnly,

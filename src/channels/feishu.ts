@@ -17,13 +17,10 @@
 
 import {
   CARD_STATUS,
-  CONSENT_BUTTONS,
   OPEN_WORKSHOP,
   TEAM,
   cardFootnote,
-  consentTitle,
   fileFetchFailed,
-  questionTitle,
   surfaceTitle,
 } from "./strings.ts";
 import type { SurfaceButton, SurfaceCardState } from "./surface-card.ts";

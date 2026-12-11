@@ -59,6 +59,14 @@ export function resultView(task: Task, by: string, world: { board: TaskStore; is
   const { board } = world;
   return {
     signOffBecause: signOffView(task, board, world.isAgent, world.checks),
-    mayAccept: task.status === "review" && board.mayDeliver(task, by, "accept") && reaches(board, task, by, world.mayReadAgent),
+    mayAccept: mayAcceptResult(task, by, world),
   };
+}
+
+/**
+ * Whether this person's acceptance of a delivered result would be taken: the one rule, read by the page's Confirm
+ * (`resultView`) and by a chat's word of acceptance (chat-accept.ts), so no door keeps a copy of it (INV-2931).
+ */
+export function mayAcceptResult(task: Task, by: string, world: { board: TaskStore; mayReadAgent: (agentId: string) => boolean }): boolean {
+  return task.status === "review" && world.board.mayDeliver(task, by, "accept") && reaches(world.board, task, by, world.mayReadAgent);
 }
