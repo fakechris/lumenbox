@@ -870,7 +870,7 @@ export class AgentBus {
    */
   async runExclusive(
     agentId: string,
-    options: { userDriven?: boolean; conversation?: string; unattended?: { told: boolean } } = {}
+    options: { userDriven?: boolean; conversation?: string; unattended?: { told: boolean; took?: string[] } } = {}
   ): Promise<void> {
     const agent = this.registry.tryGet(agentId);
     if (!agent) throw new AgentNotFoundError(agentId);
@@ -896,7 +896,7 @@ export class AgentBus {
       if (outcome.how === "failed") this.failures.set(key, outcome.error);
       if (turn.started !== undefined) this.exits.ended(turn.started, outcome, turn.custody!.settled(), options.unattended ? this.queuedCount(agentId, conversation) : undefined);
       if (outcome.how !== "failed") return;
-      if (turn.started !== undefined && options.unattended) options.unattended.told = true;
+      if (options.unattended) { options.unattended.told = turn.started !== undefined; options.unattended.took = turn.inbound.map(message => message.id); }
       throw cause ?? causeOf(outcome);
     })();
 
@@ -939,7 +939,7 @@ export class AgentBus {
           try {
             // A paused agent's queue waits for a person, not for this loop (INV-1554): spinning on it would never end.
             while (this.readyCount(agentId, conversation) > 0 && this.pauseOf(agentId) === undefined) {
-              const unattended = { told: false };
+              const unattended: { told: boolean; took?: string[] } = { told: false };
               try {
                 await this.runExclusive(agentId, { userDriven: false, conversation, unattended });
               } catch (error) {
@@ -950,7 +950,7 @@ export class AgentBus {
                 // otherwise retry forever; stopping and forgetting are not the same thing. A started turn's failure
                 // was told with its end (turn-exit.ts); only a failure to start any turn is told from here.
                 const said = error instanceof Error ? error.message : String(error); // of no turn: the conversation's own failure, and it says so (INV-2853)
-                if (!unattended.told) this.onEvent({ type: "turn_failed", agentId, conversation, scope: "conversation", error: said, waiting: this.queuedCount(agentId, conversation) });
+                if (!unattended.told) this.onEvent({ type: "turn_failed", agentId, conversation, scope: "conversation", messageIds: unattended.took ?? [], error: said, waiting: this.queuedCount(agentId, conversation) });
                 return;
               }
             }

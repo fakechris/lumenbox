@@ -10,7 +10,8 @@
  * Three kinds of event:
  *   - a turn's: it names `agentId`, `conversation` and `turnId` (host/turn-events.ts `InTurnEvent`, and the bus's);
  *   - a conversation's with no turn: it says so itself with `scope: "conversation"` — a notice the host wrote, a
- *     message that waited for the conversation to go quiet, a failure to start any turn — and an agent's with no
+ *     message that waited for the conversation to go quiet, a failure to start any turn (which names the messages
+ *     it could not be started on) — and an agent's with no
  *     conversation says `scope: "agent"`;
  *   - a thing's: a task, a wait, a card, a computer, by that thing's own id.
  *

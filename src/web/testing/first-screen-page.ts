@@ -7,6 +7,7 @@ import assert from "node:assert/strict";
 import vm from "node:vm";
 import { NEXT_PAGE } from "../page-locale.ts";
 import { FIRST_SCREEN_LOGIC_JS } from "../first-screen.ts";
+import { NEXT_STORE_JS } from "../next-store-ui.ts";
 
 /** The page's own functions, by name, run together in one context with the globals given. */
 export function pageFunctions(names: readonly string[], globals: Record<string, unknown>): Record<string, (...args: any[]) => any> {
@@ -77,6 +78,7 @@ export function drawFirstScreen(input: FirstScreenInput) {
   };
   vm.createContext(globals);
   vm.runInContext(FIRST_SCREEN_LOGIC_JS, globals);
+  vm.runInContext(NEXT_STORE_JS, globals); // the page's store, and the one way the agent talked to changes (next-store-ui.ts)
   const page = pageFunctions(DRAWING, globals);
   page.renderSide!();
   const side = nodes.agents!.kids, card = page.setupCard!() as Fake | null;

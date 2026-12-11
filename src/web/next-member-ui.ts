@@ -134,7 +134,7 @@ function renderMember() {
   remove.addEventListener("click", function () {
     var confirm = el("button", "act-danger", t("ui.next.member.deleteConfirm"));
     confirm.addEventListener("click", function () {
-      postJson("/api/agents/delete", { id: member.id }).then(function () { toast(t("ui.next.member.deleted")); chat.agentId = ""; closeMember(); refresh(); }, failed);
+      postJson("/api/agents/delete", { id: member.id }).then(function () { toast(t("ui.next.member.deleted")); setChatTarget(""); closeMember(); refresh(); }, failed);
     });
     acts.replaceChildren(el("span", "", t("ui.next.member.deleteNote")), confirm);
   });

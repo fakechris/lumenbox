@@ -575,7 +575,9 @@ function refresh() {
     comeBackWhenDue();
     // An agent named in the address, or remembered, decides which computer is shown; one this person can no
     // longer see is not where they are (INV-2064).
-    if (chat.agentId && !next.agents[chat.agentId]) chat.agentId = "";
+    if (chat.agentId && !next.agents[chat.agentId]) setChatTarget("");
+    // The turns in flight, as of the stream position the server read them at; one that cannot be brought up to date is read again (page-store.ts).
+    if (got[0].flight && storeInstallFlight(store, got[0].flight) === "again") next.refreshAgain = true;
     if (chat.agentId && next.agents[chat.agentId]) chat.box = next.agents[chat.agentId].boxId || chat.box;
     render();
     if (next.records === "system" && next.view === "work") loadSystemWork(); // what was stopped from its panel leaves this list too
@@ -715,25 +717,40 @@ function nextStart() {
   var events = new EventSource("/api/events");
   events.onmessage = function (message) {
     var event; try { event = JSON.parse(message.data); } catch (error) { return; }
-    var kind = event && event.type;
-    if (kind === "template_staged") invalidateAgentTemplate(event.agentId);
-    // prompt: a reply may answer what waited (INV-2398); wait_settled: a secret request, a handover or a question ended (INV-2849).
-    var changes = ["box_status", "task_changed", "approval_pending", "approval_settled", "wait_settled", "reply_mark", "secret_requested", "question", "prompt", "told", "turn_finished", "turn_failed", "reset"];
-    if (changes.includes(kind)) refreshSoon();
-    if (kind === "handover_pending" || kind === "credentials_needed" || kind === "credentials_covered") refreshSoon(); // a desktop handed over, work stopped for credentials: both are listed under "Needs you" now (INV-2880)
-    if (kind === "error") refreshSoon(); // a host notice may be about something that waits on the person now: a routine that stopped running (INV-2646)
-    if (kind === "tool_end" && event.tool === "SetTodos") refreshSoon(); // a member moved through its list: its row's line is what it marked doing
-    if (next.view === "files" && (kind === "turn_finished" || kind === "box_status") && workFiles.box === (event.boxId || next.agents[event.agentId]?.boxId)) {
-      readWorkFiles(workFiles.box, workFiles.dir); render();
-    }
-    if ((kind === "task_changed" || kind === "task_execution") && event.taskId) panelChanged(event.taskId);
-    if (kind === "turn_started" || kind === "turn_finished" || kind === "turn_failed") { var who = next.agents[event.agentId]; if (who) who.running = kind === "turn_started"; }
-    chatEvent(event, message.lastEventId);
-    cardsEvent(event);
-    boxSetupEvent(event);
-    directoryEvent(event); // a computer an activation asked for moved (INV-2220)
-    // The system page is a snapshot: what can change it re-reads it while it is the page being looked at.
-    if (next.view === "system" && (kind === "turn_failed" || kind === "turn_finished" || kind === "error" || kind === "reset")) loadSystem();
+    pageEvent(event, message.lastEventId);
   };
+}
+
+/**
+ * One event from the stream, with its position in it. The store takes it first (page-store.ts, INV-2853): an event
+ * already applied goes no further, and what the store holds is drawn from the store. The rest are told as before.
+ */
+function pageEvent(event, id) {
+  var kind = event && event.type, held = storeApply(store, event || {}, id);
+  if (held.duplicate) return;
+  // What the store says changed is what is drawn again, and no more: a whole redraw would close what the person has open.
+  if (held.flight) {
+    renderSide(); // who is working: the dot beside each agent
+    // Under a topic of the agent on screen, the line that it is being answered; on a message, that no turn could be started on it.
+    if (next.view === "chat" && event.agentId === chat.agentId && (kind === "turn_failed" || (event.conversation || "main") !== chat.conversation)) render();
+  }
+  if (held.reset && kind !== "reset") refreshSoon(); // the stream is another's (the host restarted) and said so only by its ids
+  if (kind === "template_staged") invalidateAgentTemplate(event.agentId);
+  // prompt: a reply may answer what waited (INV-2398); wait_settled: a secret request, a handover or a question ended (INV-2849).
+  var changes = ["box_status", "task_changed", "approval_pending", "approval_settled", "wait_settled", "reply_mark", "secret_requested", "question", "prompt", "told", "turn_finished", "turn_failed", "reset"];
+  if (changes.includes(kind)) refreshSoon();
+  if (kind === "handover_pending" || kind === "credentials_needed" || kind === "credentials_covered") refreshSoon(); // a desktop handed over, work stopped for credentials: both are listed under "Needs you" now (INV-2880)
+  if (kind === "error") refreshSoon(); // a host notice may be about something that waits on the person now: a routine that stopped running (INV-2646)
+  if (kind === "tool_end" && event.tool === "SetTodos") refreshSoon(); // a member moved through its list: its row's line is what it marked doing
+  if (next.view === "files" && (kind === "turn_finished" || kind === "box_status") && workFiles.box === (event.boxId || next.agents[event.agentId]?.boxId)) {
+    readWorkFiles(workFiles.box, workFiles.dir); render();
+  }
+  if ((kind === "task_changed" || kind === "task_execution") && event.taskId) panelChanged(event.taskId);
+  chatEvent(event, id);
+  cardsEvent(event);
+  boxSetupEvent(event);
+  directoryEvent(event); // a computer an activation asked for moved (INV-2220)
+  // The system page is a snapshot: what can change it re-reads it while it is the page being looked at.
+  if (next.view === "system" && (kind === "turn_failed" || kind === "turn_finished" || kind === "error" || kind === "reset")) loadSystem();
 }
 `;
