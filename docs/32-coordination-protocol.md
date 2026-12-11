@@ -80,8 +80,11 @@ honest about what it does not fence. The evidence behind the choices is
   inbox's own contract.
 - `dropped` is written by the startup sweep.
 
-**Startup order** (`server.ts` after `connectBox`): pending-work sweep, then `bus.recover()`,
-then `resumeInterrupted()`. The sweep, for each open record:
+**Startup order** (`start-recovery.ts`, run by `server.ts` after `connectBox`): stopped work, the
+pending-work sweep, effects and plans, then `bus.recover()`, then `resumeInterrupted()`, forks, goals
+and last the rescue of tasks nothing will finish. The start gate (`start-gate.ts`) opens after the
+last step: until then the bus runs no turn and a chat door keeps what arrives, and the page's port,
+the scheduler, the personal-box recovery and the second look at open events all wait for it. The sweep, for each open record:
 
 1. `inbox.drop(seq)` for its `admitted` sequence — a new inbox event, treated by `pending()` like
    `started`: the message is not replayed.
