@@ -4724,7 +4724,7 @@ test("streaming text deltas and tool_start status updates patch live bubble/bar 
     chatScroll: scrollState,
     ownTurn: () => true,
     t: (k: string) => k,
-    stoppingLine: () => "Stopping...",
+    stoppingLine: () => "Stopping...", chatStopping: () => false, // nobody pressed Stop in this test (the press is the store's, next-store-ui.ts)
     bubble: (e: { text: string }) => makeNode("msg", e.text),
     scrollToEnd: () => { scrollEnds++; },
     renderChatJump: () => { jumpUpdates++; },

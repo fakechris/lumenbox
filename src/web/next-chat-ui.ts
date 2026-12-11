@@ -344,7 +344,7 @@ function unreadBubbles(thread, agent) {
       var mark = el("div", "unread-mark", agentRunning(agent) ? t("ui.next.chat.notReadYetBusy", { name: agent.name }) : t("ui.next.chat.notReadYet"));
       if (entry.canSendNow && !watchOnly()) {
         var send = el("button", "send-now", t(action));
-        send.type = "button"; send.disabled = !chat.live || chat.live.stopping || chat.live.interrupting;
+        send.type = "button"; send.disabled = !chat.live || chatStopping() || chat.live.interrupting;
         send.addEventListener("click", function () { sendQueuedNow(entry.causedBy[0]); });
         mark.appendChild(send);
       }
@@ -355,7 +355,7 @@ function unreadBubbles(thread, agent) {
 }
 function sendQueuedNow(messageId) {
   var live = chat.live;
-  if (!live || live.stopping || live.interrupting || watchOnly()) return;
+  if (!live || chatStopping() || live.interrupting || watchOnly()) return;
   var pending = { key: chatTarget(), agentId: chat.agentId, conversation: chat.conversation, messageId: messageId, executionId: live.executionId };
   chat.pendingSendNow.set(pending.key, pending);
   live.interrupting = true; render();
@@ -876,7 +876,7 @@ function applyChatEvent(event) {
   if ((event.conversation || "main") !== chat.conversation) { topicEvent(event); return; }
   if (next.view !== "chat") return;
   if (event.type === "prompt") noteSent(event.agentId, event.conversation, event.messageId, event.text, event.handed, event.at); // from another page of the person's too
-  if (event.type === "turn_started") { chat.live = { text: "", doing: "" }; render(); if (chat.unread.length) loadThread(); } // a turn opened on what was queued
+  if (event.type === "turn_started") { storeStopOver(store, chat.agentId, chat.conversation); chat.live = { text: "", doing: "" }; render(); if (chat.unread.length) loadThread(); } // a turn opened on what was queued
   else if (event.type === "steered") {
     var pending = chat.pendingSendNow.get(chatTarget());
     if (chat.live && chat.live.interrupting && (!pending || !Array.isArray(event.messageIds) || event.messageIds.indexOf(pending.messageId) >= 0)) {
@@ -919,11 +919,11 @@ function applyChatEvent(event) {
   }
   else if (event.type === "compacted" && chat.live) { chat.live.doing = t("ui.next.chat.compacted"); if (!patchLiveInPlace()) render(); }
   else if (event.type === "turn_budget_hit" && chat.live) { chat.live.doing = t("ui.next.chat.budget", { n: event.limit }); if (!patchLiveInPlace()) render(); }
-  else if (event.type === "turn_interrupted" && chat.live && chat.live.stopping) { if (!patchLiveInPlace()) render(); } // stopping: the line stays until it has ended
+  else if (event.type === "turn_interrupted" && chatStopping()) { if (!patchLiveInPlace()) render(); } // stopping: the line stays until it has ended
   else if (event.type === "turn_finished" || event.type === "turn_failed" || event.type === "turn_interrupted") {
     // What it was saying stays where it is until the record holding it is read, which puts the record's copy in its place (INV-2767).
     if (chat.live && chat.live.text.trim() && ownTurn()) chat.entries = chat.entries.concat([{ kind: "text", role: "assistant", text: chat.live.text, messageAt: chat.live.at }]);
-    chat.live = null; chat.liveSurfaces = {}; render(); loadThread();
+    storeStopOver(store, chat.agentId, chat.conversation); chat.live = null; chat.liveSurfaces = {}; render(); loadThread();
   }
   else if (event.type === "question_expired") { chat.expired[expiredKey(event)] = true; render(); }
   // What a reply's bubble says changed — it did not reach its chat, or was sent again or given up (INV-2849): the thread is read again,

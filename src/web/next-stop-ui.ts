@@ -5,7 +5,8 @@
  * the button and the working line in the same task, before the server answers, and the working line then names the
  * step it is waiting for: the model stream and a wait end at once, a step that cannot be cut short ends on its own.
  *
- * The state rides on the live turn (chat.live.stopping): a new turn starts unstopped, and an ended one takes it away.
+ * That it was pressed is kept in the page's store, by conversation and turn (page-store.ts storeStop): a new turn starts
+ * unstopped, an ended one takes it away, and a read of the thread, which replaces the live turn's object, changes neither.
  */
 export const NEXT_STOP_JS = `
 /** Whether the send button is Stop now: the agent is working here and there is nothing to send — no words, no files (INV-2492). */
@@ -14,7 +15,7 @@ function stopShown() {
 }
 
 function renderStopSend() {
-  var button = $("composer-send"), input = $("composer-text"), stop = stopShown(), pressed = stop && !!chat.live.stopping, agent = next.agents[chat.agentId];
+  var button = $("composer-send"), input = $("composer-text"), stop = stopShown(), pressed = stop && chatStopping(), agent = next.agents[chat.agentId];
   var isMac = /Mac/i.test((typeof navigator !== "undefined" && navigator.platform) || "");
   if (agent && input) {
     input.placeholder = chat.live
@@ -32,10 +33,11 @@ function renderStopSend() {
 
 /** The press: shown at once, then asked of the server. A refusal puts the button back and says why. */
 function stopNow() {
-  var live = chat.live;
-  if (!stopShown() || live.stopping) return;
-  live.stopping = true; render();
-  postJson("/api/stop", { agent: chat.agentId }).catch(function (error) { if (chat.live === live) { live.stopping = false; render(); } failed(error); });
+  if (!stopShown() || chatStopping()) return;
+  // Whose turn it was is captured at the press: the answer is for that agent and conversation, whoever is on screen when it comes.
+  var agentId = chat.agentId, conversation = chat.conversation, press = storeStop(store, agentId, conversation);
+  render();
+  postJson("/api/stop", { agent: agentId }).catch(function (error) { if (storeStopRefused(store, agentId, conversation, press)) render(); failed(error); });
 }
 
 /** Esc in the box: it closes the skill menu first, then leaves a reply to a card, as × does; in an empty box while it works, it stops. */

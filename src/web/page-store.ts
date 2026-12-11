@@ -53,11 +53,18 @@ export interface PageStore {
   /** Streams the page has left behind (the host restarted): a read from one of them is old, whenever it arrives. */
   past: Record<string, true>;
   flight: FlightSlice;
+  /**
+   * The person asked to stop the turn in this conversation: by conversation, with the turn it was pressed on (""
+   * when the page did not know it yet) and which press it was. Kept here and not on the live turn's own object,
+   * which every read of the thread replaces (04-F9).
+   */
+  stops: Record<string, { turnId: string; press: number }>;
+  presses: number;
 }
 export interface StoreChange { duplicate: boolean; reset: boolean; flight: boolean }
 
 function storeNew(): PageStore {
-  return { epoch: "", seq: 0, past: {}, flight: { rev: 0, cursor: null, turns: {}, ended: {}, stalled: {}, started: {}, log: [], lost: -1 } };
+  return { epoch: "", seq: 0, past: {}, stops: {}, presses: 0, flight: { rev: 0, cursor: null, turns: {}, ended: {}, stalled: {}, started: {}, log: [], lost: -1 } };
 }
 
 /** A stream position, `epoch:seq`, or null when the text is not one. */
@@ -141,6 +148,8 @@ function storeApply(store: PageStore, event: StoreEvent, id?: string | null): St
   // The read that is installed was true at a later position: it already holds whatever this event says.
   if (at && flight.cursor && flight.cursor.epoch === at.epoch && at.seq <= flight.cursor.seq) return change;
   const seq = at ? at.seq : store.seq;
+  // A turn started or ended in a conversation: whatever was asked of the turn before is over.
+  if (event.agentId && event.conversation && event.type !== "turn_failed") storeStopOver(store, event.agentId, event.conversation);
   if (at) {
     flight.log.push({ seq: seq, event: event });
     if (flight.log.length > 256) flight.lost = Math.max(flight.lost, flight.log.shift()!.seq);
@@ -169,6 +178,11 @@ function storeInstallFlight(store: PageStore, snapshot: FlightSnapshot): "instal
   flight.log = replay;
   flight.cursor = at;
   if (at && !sameStream) flight.lost = -1; // another life of the host: what was lost in the old one is not this one's
+  // A stop asked of a turn that the read no longer holds is over with it.
+  Object.keys(store.stops).forEach(function (key) {
+    const asked = store.stops[key]!;
+    if (!Object.keys(flight.turns).some(function (id) { const turn = flight.turns[id]!; return storeKey(turn.agentId, turn.conversation) === key && turn.turnId === asked.turnId; })) delete store.stops[key];
+  });
   flight.rev++;
   return "installed";
 }
@@ -187,6 +201,32 @@ function storeRunningIn(store: PageStore, agentId: string, conversation: string)
   return id === undefined ? undefined : store.flight.turns[id];
 }
 
+/** The person pressed Stop on the turn in this conversation. Says which press it was, for the one that may have to take it back. */
+function storeStop(store: PageStore, agentId: string, conversation: string): number {
+  const running = storeRunningIn(store, agentId, conversation);
+  store.stops[storeKey(agentId, conversation)] = { turnId: running ? running.turnId : "", press: ++store.presses };
+  return store.presses;
+}
+
+/** The server refused that press: it is taken back, unless the turn ended or another press was made since. True when it was. */
+function storeStopRefused(store: PageStore, agentId: string, conversation: string, press: number): boolean {
+  const key = storeKey(agentId, conversation), asked = store.stops[key];
+  if (!asked || asked.press !== press) return false;
+  delete store.stops[key];
+  return true;
+}
+
+/** A turn started or ended in this conversation: a stop asked before it is over. */
+function storeStopOver(store: PageStore, agentId: string, conversation: string): void {
+  delete store.stops[storeKey(agentId, conversation)];
+}
+
+/** Whether the turn now in this conversation is one the person asked to stop: the press was on it, or on a turn the page could not name and none has started since. */
+function storeStopping(store: PageStore, agentId: string, conversation: string): boolean {
+  const asked = store.stops[storeKey(agentId, conversation)], running = storeRunningIn(store, agentId, conversation);
+  return !!asked && (!running || asked.turnId === "" || asked.turnId === running.turnId);
+}
+
 /** Why no turn could be started on what was sent in this conversation, while that is still so. */
 function storeStalled(store: PageStore, agentId: string, conversation: string): Stall | undefined {
   return store.flight.stalled[storeKey(agentId, conversation)];
@@ -198,7 +238,8 @@ function storeNotStarted(store: PageStore, agentId: string, conversation: string
   return stall && (messageIds || []).some(function (id) { return stall.messageIds.indexOf(id) >= 0; }) ? stall : undefined;
 }
 
-export const pageStore = { storeNew, storePosition, storeKey, storeRecordEvent, storeFlightEvent, storeFlightType, storeApply, storeInstallFlight, storeAgentRunning, storeRunningIn, storeStalled, storeNotStarted };
+export const pageStore = { storeNew, storePosition, storeKey, storeRecordEvent, storeFlightEvent, storeFlightType, storeApply, storeInstallFlight, storeAgentRunning, storeRunningIn, storeStalled, storeNotStarted,
+  storeStop, storeStopRefused, storeStopOver, storeStopping };
 
 /** The store's functions as the page runs them, and the page's one store. */
 export const PAGE_STORE_JS = `${Object.values(pageStore).map(fn => fn.toString()).join("\n")}

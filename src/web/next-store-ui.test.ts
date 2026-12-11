@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import vm from "node:vm";
 import { NEXT_CHAT_JS } from "./next-chat-ui.ts";
+import { NEXT_STOP_JS } from "./next-stop-ui.ts";
 import { NEXT_TOPICS_JS } from "./next-topics-ui.ts";
 import { NEXT_VIEWS_JS } from "./next-views-ui.ts";
 import { fakeEl, type Fake } from "./testing/first-screen-page.ts";
@@ -27,10 +28,12 @@ function sourceOf(script: string, name: string): string {
 function page(view = "chat") {
   const reads: { url: string; resolve: (got: unknown) => void; reject: (error: Error) => void }[] = [];
   const told = { cards: [] as string[], refreshes: 0, renders: 0, sides: 0 };
+  const posts: { path: string; body: unknown; resolve: (got: unknown) => void; reject: (error: Error) => void }[] = [];
   const c = vm.createContext({
     window: {}, next: { view, agents: { ada: { id: "ada", name: "Ada" }, bob: { id: "bob", name: "Bob" } } },
     getJson: (url: string) => new Promise((resolve, reject) => reads.push({ url, resolve, reject })),
-    postJson: () => new Promise(() => {}),
+    postJson: (path: string, body: unknown) => new Promise((resolve, reject) => posts.push({ path, body: JSON.parse(JSON.stringify(body)), resolve, reject })),
+    $: () => ({ value: "", hidden: true }), watchOnly: () => false, attachCount: () => 0,
     setTimeout: () => 0, clearTimeout() {},
     // A bubble is built with a few more of an element's ways than the shared stand-in has.
     el: (tag: string, cls?: string, text?: unknown) => Object.assign(fakeEl(tag, cls, text), { querySelectorAll: () => [], insertBefore() {} }),
@@ -38,7 +41,7 @@ function page(view = "chat") {
     render() { told.renders++; }, failed() {}, refreshSoon() { told.refreshes++; }, panelChanged() {}, boxSetupEvent() {}, directoryEvent() {},
     cardsEvent(event: { type: string }) { told.cards.push(event.type); }, anchorQuery: () => "", invalidateAgentTemplate() {},
   });
-  vm.runInContext(NEXT_CHAT_JS + NEXT_TOPICS_JS + sourceOf(NEXT_VIEWS_JS, "pageEvent"), c);
+  vm.runInContext(NEXT_CHAT_JS + NEXT_TOPICS_JS + NEXT_STOP_JS + sourceOf(NEXT_VIEWS_JS, "pageEvent"), c);
   c.seeChat = () => {}; c.ownTurn = () => true; c.renderSide = () => { told.sides++; };
   Object.assign(c.chat, { agentId: "ada", loadedFor: "ada", entries: [] });
   let seq = 0;
@@ -48,7 +51,7 @@ function page(view = "chat") {
   const turn = (type: string, turnId: string, conversation = "main", agentId = "ada") => ({ type, agentId, conversation, turnId });
   const topicReads = (id: string) => reads.filter(read => read.url.startsWith("/api/transcript") && read.url.includes(`conversation=${encodeURIComponent(id)}`));
   const answer = async (read: { resolve: (got: unknown) => void }, got: unknown) => { read.resolve(got); await tick(); };
-  return { c, run, reads, told, event, turn, topicReads, answer, cursor: () => `e1:${seq}` };
+  return { c, run, reads, posts, told, event, turn, topicReads, answer, cursor: () => `e1:${seq}` };
 }
 
 test("an agent is shown working while any of its conversations has a turn in flight: a topic's turn ending does not clear the dot (04-F8)", () => {
@@ -161,4 +164,32 @@ test("a message no turn could be started on says so on its own bubble, with the 
   assert.equal((later.run(`bubble(${JSON.stringify(mine)}, true)`) as Fake).kids.some(kid => kid.cls === "msg-unsent"), true);
   p.event(p.turn("turn_started", "t1"));
   assert.deepEqual(draw(mine), [], "a turn started there: it is no longer so");
+});
+
+test("Stop stays pressed through a read of the thread, even before any step named the turn; a refusal un-presses it whatever was read meanwhile; the next turn starts unpressed (04-F9)", async () => {
+  const p = page();
+  const thread = () => p.reads.filter(read => read.url.includes("conversation=main"));
+  const live = { text: "", doing: "", executionId: "x1" };
+  p.event(p.turn("turn_started", "t1")); // no step yet: nothing on the live turn names it
+  assert.equal(p.run("chat.live.executionId"), undefined);
+  p.run("loadThread()"); // a read is out when the person presses
+  p.run("stopNow()");
+  assert.equal(p.run("chatStopping()"), true);
+  assert.deepEqual(p.posts.map(post => [post.path, post.body]), [["/api/stop", { agent: "ada" }]]);
+  await p.answer(thread().at(-1)!, { entries: [], cursor: p.cursor(), live });
+  assert.equal(p.run("chatStopping()"), true, "the read replaced the live turn's object, and the press is still a press");
+  p.run("stopNow()");
+  assert.equal(p.posts.length, 1, "pressed once: the button is not offered again for the same turn");
+  // The server refuses, after yet another read.
+  p.run("loadThread()"); await p.answer(thread().at(-1)!, { entries: [], cursor: p.cursor(), live });
+  p.posts[0]!.reject(new Error("refused")); await tick();
+  assert.equal(p.run("chatStopping()"), false, "not left saying Stopping… for a turn nobody is stopping");
+  // Pressed again and taken; the turn ends; the one after it is not being stopped.
+  p.run("stopNow()");
+  assert.equal(p.run("chatStopping()"), true);
+  for (const type of ["turn_ended", "turn_interrupted", "turn_finished"]) p.event(p.turn(type, "t1"));
+  p.event(p.turn("turn_started", "t2"));
+  assert.equal(p.run("chatStopping()"), false);
+  p.posts[1]!.reject(new Error("too late")); await tick();
+  assert.equal(p.run("chatStopping()"), false, "a late refusal of the old press touches nothing of the new turn");
 });

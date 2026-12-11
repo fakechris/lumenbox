@@ -23,6 +23,8 @@ function setChatTarget(agentId) {
   chat.agentId = agentId; chat.request++;
   return true;
 }
+/** Whether the person asked to stop the turn shown here: the store's, so no read of the thread can un-press it or leave it pressed (04-F9). */
+function chatStopping() { return !!chat.live && storeStopping(store, chat.agentId, chat.conversation); }
 /**
  * The mark on a message no turn could be started on (INV-2853): on the message itself, as a reply that did not reach its
  * chat is marked on its own bubble (undeliveredMark), with the reason, until a turn does start in its conversation.

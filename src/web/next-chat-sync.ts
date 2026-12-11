@@ -38,7 +38,6 @@ function chatReadBegin() {
   if (chatSync.retryTimer) clearTimeout(chatSync.retryTimer);
   chatSync.retryTimer = null;
   chatSync.phase = "reading"; chatSync.pending = [];
-  chatSync.live = chat.live ? Object.assign({}, chat.live) : null;
   var read = { key: chatSync.key, generation: ++chatSync.generation };
   if (typeof setTimeout === "function") chatSync.timer = setTimeout(function () {
     if (chatReadCurrent(read)) { chat.loading = ""; chatReadFailed(read); if (next.view === "chat") render(); }
@@ -73,7 +72,7 @@ function chatSyncSchedule() {
 function chatReadFinish(read, snapshot, install) {
   if (!chatReadCurrent(read)) return false;
   if (chatSync.timer) clearTimeout(chatSync.timer);
-  var pending = chatSync.pending, live = chatSync.live;
+  var pending = chatSync.pending;
   chatSync.pending = []; chatSync.phase = "ready";
   // An older server has no cross-connection boundary. Retain compatibility, but never invent a cursor.
   var entries = Array.isArray(snapshot) ? snapshot : snapshot.entries;
@@ -84,7 +83,6 @@ function chatReadFinish(read, snapshot, install) {
     chat.live = snapshot.live ? Object.assign({}, snapshot.live) : null;
     if (Array.isArray(snapshot.forks)) chat.forks = snapshot.forks;
     if (chat.live && typeof chat.live.doing === "object") chat.live.doing = chat.live.doing["{{@locale}}"] || chat.live.doing.en || "";
-    if (chat.live && live && chat.live.executionId && chat.live.executionId === live.executionId && live.stopping) chat.live.stopping = true;
     var sendNow = chat.pendingSendNow.get(chatSync.key);
     if (sendNow) {
       if (!chat.live || (sendNow.executionId && chat.live.executionId && sendNow.executionId !== chat.live.executionId)) chat.pendingSendNow.delete(chatSync.key);
