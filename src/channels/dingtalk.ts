@@ -549,7 +549,7 @@ export class DingTalkChannel implements ChannelAdapter {
   ) {
     this.name = channelId;
     if (cardTemplateId !== undefined && cardTemplateId !== "") {
-      this.postApprovalCard = (identity, card) => this.deliverApprovalCard(identity, card);
+      this.postApprovalCard = (identity, card, chatKey) => this.deliverApprovalCard(identity, card, chatKey);
       this.endWaitCard = (handle, ended) => this.rewriteCard(handle, endedVarsFor(ended));
     }
     if (taskCardTemplateId !== undefined && taskCardTemplateId !== "") {
@@ -566,7 +566,7 @@ export class DingTalkChannel implements ChannelAdapter {
    * between buttons and text verbs, so an unconfigured installation honestly reads
    * as "no buttons here".
    */
-  postApprovalCard?: (identity: string, card: ApprovalCardState) => Promise<string | undefined>;
+  postApprovalCard?: ChannelAdapter["postApprovalCard"];
 
   /**
    * Rewrites a consent card as ended (INV-2931): the same instance, its title and description carrying how it ended,
@@ -1342,22 +1342,12 @@ export class DingTalkChannel implements ChannelAdapter {
     if (!delivered.ok) throw new Error(`card deliver failed: ${await describeFailure(delivered)}`);
     return outTrackId;
   }
-  /**
-   * The consent card, into wherever this identity speaks — bound at construction
-   * time only when a template exists (see constructor).
-   */
-  private async deliverApprovalCard(identity: string, card: ApprovalCardState): Promise<string | undefined> {
-    const conversationId = this.identities.get(identity);
-    const conversation =
-      conversationId !== undefined ? (this.conversations.get(conversationId) ?? {}) : {};
-    const route = outboundRoute(conversation.conversationType);
-    // A direct session carries no room: the card addresses the person, which the
-    // robot space expresses as their user id rather than any conversation id.
-    const target = {
-      route,
-      conversationId: conversationId ?? "",
-      ...staffIdOf(this.name, identity),
-    };
+  /** An explicit chat might be private even if the person last spoke in a group. */
+  private async deliverApprovalCard(identity: string, card: ApprovalCardState, chatKey?: string): Promise<string | undefined> {
+    const conversationId = chatKey === undefined ? this.identities.get(identity) ?? "" : parseChatKey(chatKey).conversationId;
+    const type = this.conversations.get(conversationId)?.conversationType;
+    if (type === undefined) return undefined;
+    const target = { route: outboundRoute(type), conversationId, ...staffIdOf(this.name, identity) };
     const approvalId = card.approvalId;
     const instanceId = await this.createAndDeliverCard(
       target,

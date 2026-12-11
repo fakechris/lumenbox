@@ -907,12 +907,18 @@ test("a consent card that ended is rewritten by its instance id: the ending in t
   recordedFetch(t, recorder, url => (url.includes("oauth2/accessToken") ? TOKEN_ANSWER : { status: 200, payload: {} }));
   const adapter = new DingTalkChannel("d1", "s", () => {}, undefined, "tpl.schema");
   const internals = adapter as unknown as { conversations: Map<string, { conversationType?: string }>; identities: Map<string, string> };
+  internals.conversations.set("cid_private", { conversationType: "1" });
   internals.conversations.set("cid7", { conversationType: "2" });
   internals.identities.set("dingtalk:staff9", "cid7");
   const card = { approvalId: "appr-9", agentName: "Ada", description: "rm -rf build", stakes: "停着，直到有人回复。", action: "在这台电脑上运行命令" };
 
-  const handle = await adapter.postApprovalCard!("dingtalk:staff9", card);
+  assert.equal(await adapter.postApprovalCard!("dingtalk:staff9", card, "dingtalk:unknown"), undefined);
+  const handle = await adapter.postApprovalCard!("dingtalk:staff9", card, "dingtalk:cid_private");
   assert.match(handle ?? "", /^lumenbox-/, "the instance id is handed back: it is what a later rewrite names");
+  const delivered = () => recorder.calls.filter(call => call.url.endsWith("/deliver")).map(call => (call.body as { openSpaceId: string }).openSpaceId);
+  assert.deepEqual(delivered(), ["dtv1.card//IM_ROBOT.staff9"], "the private card never follows the person's last group");
+  await adapter.postApprovalCard!("dingtalk:staff9", card, "dingtalk:cid7");
+  assert.deepEqual(delivered(), ["dtv1.card//IM_ROBOT.staff9", "dtv1.card//IM_GROUP.cid7"], "an approval addressed to a group still goes there");
 
   await adapter.endWaitCard!(handle!, { kind: "approval", card, how: "expired", mark: "已过期:没有人在时限内回复(没有人拒绝)" });
   const rewrite = recorder.calls.filter(call => call.method === "PUT");
