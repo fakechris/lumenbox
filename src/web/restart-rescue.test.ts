@@ -5,7 +5,8 @@
  * owed, and the rescue reopens tasks nobody is working on. The rescue used to be told that
  * nothing was live, so a task the other two were about to finish was reopened and its chat
  * told "I lost track of it" — and then sent the answer. These scenarios run the recoveries
- * in the order the server does, on real stores, and count what the chat receives.
+ * through the function the server runs them with (start-recovery.ts), on real stores, and count
+ * what the chat receives.
  */
 
 import { test } from "node:test";
@@ -15,10 +16,12 @@ import type Anthropic from "@anthropic-ai/sdk";
 import { rescueAfterRestart, settleAnsweredCard } from "./restart-rescue.ts";
 import { AgentRegistry } from "../agents/registry.ts";
 import { Deliveries } from "../host/deliveries.ts";
-import { DeliveryRecovery, replyExecutionKey } from "../host/delivery-recovery.ts";
+import { DeliveryRecovery } from "../host/delivery-recovery.ts";
 import { Orchestrator } from "../host/orchestrator.ts";
 import { Outbox } from "../host/outbox.ts";
 import { StepLedger, TurnLedger } from "../host/resume.ts";
+import { StartGate } from "../host/start-gate.ts";
+import { inHandFor, recoverThenOpen, type Recovered } from "../host/start-recovery.ts";
 import { TaskStore } from "../host/tasks.ts";
 import { fakeModel } from "../host/testing/fake-model.ts";
 import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
@@ -51,32 +54,36 @@ function installation() {
     ledger: () => new TurnLedger(ledgerPath),
     steps: () => new StepLedger(stepsPath),
     /** One process: the stores are read again from disk and the recoveries run in the server's order. */
-    start: async (answer = "unused") => {
+    start: async (answer = "unused", sweepAtWorstMoment = false) => {
       const tasks = new TaskStore(tasksPath);
       const orchestrator = new Orchestrator({ registry, useBox: false, inbox: null, tasks, turns: new TurnLedger(ledgerPath), steps: new StepLedger(stepsPath), client: fakeModel(() => say(answer)) });
+      const gate = new StartGate<Recovered>();
+      orchestrator.bus.holdUntil = gate.opened;
+      const inHand = inHandFor(orchestrator, () => deliveries.pending());
       const replies = new DeliveryRecovery({
         deliveries, outbox: new Outbox(join(home, "outbox.jsonl")), decisionsPath: join(home, "delivery-dispositions.jsonl"),
-        workingSnapshot: () => new Set((orchestrator.turns?.interrupted() ?? []).map(turn => replyExecutionKey(turn.agentId, turn.conversation))),
-        task: id => tasks.get(id), isWorking: row => orchestrator.hasOpenTurn(row.agentId, row.conversation),
+        workingSnapshot: inHand.turns, task: id => tasks.get(id), isWorking: row => inHand.turn(row.agentId, row.conversation),
         reply: row => row.messageId !== undefined ? orchestrator.replyForMessage(row.agentId, row.messageId, row.conversation) : orchestrator.replySince(row.agentId, row.before, row.conversation),
         send: async (row, text) => { chat.push(text); settleAnsweredCard(tasks, row, orchestrator.jobWatch.openJobs(row.agentId, row.conversation).length > 0); },
       });
       const firstSweep = replies.sweep();
-      orchestrator.bus.recover();
-      const picked = orchestrator.resumeInterrupted();
-      await firstSweep;
-      const rescued = rescueAfterRestart({
-        tasks,
-        behind: {
-          openTurns: () => orchestrator.turns?.interrupted({ includeForks: true }) ?? [],
-          working: (agentId, conversation) => orchestrator.bus.isActive(agentId, conversation) || orchestrator.bus.queuedCount(agentId, conversation) > 0 || orchestrator.jobWatch.openJobs(agentId, conversation).length > 0,
-          owed: () => deliveries.pending(),
+      let worstMoment: Promise<void> | undefined;
+      const { turns: picked, rescued } = await recoverThenOpen({
+        host: orchestrator, gate, inHand, log: () => {},
+        rescue: behind => {
+          // The periodic sweep, arriving when every interrupted turn has been closed and its continuation has not begun.
+          if (sweepAtWorstMoment) worstMoment = replies.sweep();
+          return rescueAfterRestart({
+            tasks, behind,
+            chatKeyFor: conversation => (conversation === ROOM ? CHAT : undefined),
+            push: async (_chatKey, message) => { chat.push(message); },
+            announce: (_taskId, message) => { page.push(message); },
+            log: () => {},
+          });
         },
-        chatKeyFor: conversation => (conversation === ROOM ? CHAT : undefined),
-        push: async (_chatKey, message) => { chat.push(message); },
-        announce: (_taskId, message) => { page.push(message); },
-        log: () => {},
       });
+      await firstSweep;
+      await worstMoment;
       await orchestrator.settle();
       await replies.sweep(); // the periodic sweep, once the resumed turn has ended
       return { tasks, picked, rescued };
@@ -150,4 +157,29 @@ test("a task whose reply is owed and held for a person is not called lost", asyn
   assert.deepEqual(first.rescued, []);
   assert.deepEqual(f.chat, []);
   assert.equal(first.tasks.get(task.id)!.status, "doing");
+});
+
+test("a sweep after the continuation is queued and before it begins does not send the interrupted turn's opening words (INV-2852)", async () => {
+  const f = installation();
+  const task = f.board().create({
+    title: "Check the logs", requester: "p-chris", assigneeId: f.ada.id, conversation: ROOM, sourceMessageId: "m1",
+    workRoot: { state: { id: "w1", owner: f.ada.id, conversation: ROOM, generation: 1, epoch: 0, status: "answered", messages: ["m1"], peers: [], awaiting: [] } },
+  })!;
+  f.board().update(task.id, { status: "doing" }, "channel");
+  // The turn that was cut had said what it was about to do, and made one call.
+  const at = new Date().toISOString();
+  f.registry.appendTranscript(f.ada.id, { role: "user", text: "check the logs", at, fromPerson: true, turnId: "t1", causedBy: ["m1"] }, ROOM);
+  f.registry.appendTranscript(f.ada.id, { role: "assistant", text: "I'll check the logs now.", at, turnId: "t1" }, ROOM);
+  f.registry.appendTranscript(f.ada.id, { role: "assistant", kind: "blocks", blocks: [{ type: "tool_use", id: "c1", name: "read_file", input: { path: "app.log" } }], at, turnId: "t1" }, ROOM);
+  f.registry.appendTranscript(f.ada.id, { role: "user", kind: "results", blocks: [{ type: "tool_result", tool_use_id: "c1", content: [{ type: "text", text: "ok" }] }], at, turnId: "t1" }, ROOM);
+  f.ledger().begin({ id: "t1", agentId: f.ada.id, about: "check the logs", conversation: ROOM, causedBy: ["m1"], taskBinding: { taskId: task.id, role: "executor" } });
+  f.steps().pending("t1", "c1", "read_file");
+  f.steps().settled("t1", "c1");
+  f.deliveries.open({ id: "d1", recoveryVersion: 1, kind: "request", messageId: "m1", chatKey: CHAT, conversation: ROOM, agentId: f.ada.id, before: 0, taskId: task.id, at: new Date().toISOString() });
+
+  const first = await f.start("The logs are clean.", true);
+
+  assert.deepEqual(first.picked, { resumed: 1, abandoned: 0 });
+  assert.deepEqual(f.chat, ["The logs are clean."], "the answer, once — not what the turn said before it was cut");
+  assert.equal(f.deliveries.pending().length, 0);
 });

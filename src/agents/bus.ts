@@ -148,6 +148,7 @@ export class AgentBus {
   snapshot() { return { running: [...this.active.entries()].map(([key, row]) => ({ agentId: agentOfKey(key), conversation: key.slice(key.indexOf("\0") + 1), workId: row.workId })), queued: [...this.pending.entries()].flatMap(([agentId, rows]) => rows.map(message => ({ agentId, message }))) }; }
   discardRevoked(): void { for (const id of this.pending.keys()) this.dropStaleWork(id); }
   private ownFrom: number | undefined; // the first admission this process made
+  /** Set by a host that is still recovering (start-gate.ts, INV-2852): no turn runs before it resolves, and what is admitted meanwhile stays queued. */ holdUntil?: Promise<unknown>;
   private inboxReplayed = false;
   recover(): number {
     const pending = this.inbox?.pending() ?? [];
@@ -878,7 +879,7 @@ export class AgentBus {
 
     // Every caller chains onto the current tail *for this conversation*: turns for one agent-and-conversation run in
     // arrival order, exactly one in flight, while a different conversation of the same agent runs concurrently.
-    const previous = this.chains.get(key) ?? Promise.resolve();
+    const previous = this.chains.get(key) ?? this.holdUntil ?? Promise.resolve();
 
     const run = (async () => {
       await previous;

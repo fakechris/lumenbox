@@ -339,6 +339,8 @@ export type { ChannelStatus } from "./status-line.ts";
 export type AskReply = string | { silent: { reason: string } } | { refused: NotStarted };
 
 export interface ChannelManagerDeps extends ReplyOutcomeDeps {
+  /** Keeps a message that arrives while the host is still recovering, and handles it once it has (start-gate.ts `admit`, INV-2852). */
+  whenStarted?: <T>(run: () => Promise<T>) => Promise<T>;
   newContext?: (input: { agentName: string | undefined; identity: string; conversationKey: string; operationId: string; privateChat: boolean; blockers: string[]; mode: "normal" | "clean" }) => string;
   /** A private chat's task delivered and settled; the host may prepare a handoff (INV-1190). */
   contextIdle?: (input: { agentName: string | undefined; identity: string; conversationKey: string; chatKey: string }) => void;
@@ -808,7 +810,7 @@ export class ChannelManager {
       );
     });
     adapter
-      .start(message => this.handle(adapter, message))
+      .start(message => this.deps.whenStarted?.(() => this.handle(adapter, message)) ?? this.handle(adapter, message))
       .then(() => {
         this.setStatus(adapter.name, { running: true, line: CONNECTED });
         this.deps.log(`channel ${adapter.name}: connected`);
