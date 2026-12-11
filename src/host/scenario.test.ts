@@ -7359,7 +7359,7 @@ test("an agent in its sandbox needs an address and a key: one card asks for both
   const episode = await runEpisode({
     team: [{ name: "Security operations" }], says: [], script, vault, askSecret, shell,
     drive: async ({ bus, frontId }) => {
-      const answer = (input: Parameters<typeof answerSecrets>[1]) => answerSecrets({ pending, vault, deliverSystem: (...args) => bus.deliverSystem(...args), log: line => logs.push(line) }, input, "chris");
+      const answer = (input: Parameters<typeof answerSecrets>[1]) => answerSecrets({ pending, vault, deliverSystem: (id, text, room, work) => bus.deliverSystem(id, text, room, work), log: line => logs.push(line) }, input, "chris");
       bus.sendFromUser(frontId, "aimdr 装好了，帮我把 aimdr 配好。");
       await bus.wake(frontId); await bus.idle();
       // One card: both items wait under the same card; the chat is told where to fill it in and offered nothing to reply with.

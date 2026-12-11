@@ -646,8 +646,7 @@ export class AgentBus {
       priority: false,
       receivedAt: new Date().toISOString(),
       ...(conversation !== MAIN_CONVERSATION ? { conversation } : {}), ...(asked === true ? { asked: true as const } : {}), // the card's standing (INV-1844)
-      ...(wordOf !== undefined ? { wordOf } : {}), // whose words these are, when a person's (INV-2387)
-      ...(principalId !== undefined ? { principalId } : {}),
+      ...(wordOf !== undefined ? { wordOf } : {}), ...(principalId !== undefined ? { principalId } : {}),
     });
     void this.wake(agentId);
     return { how: "queued", seq };
