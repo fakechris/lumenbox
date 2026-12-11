@@ -301,7 +301,7 @@ test("a goal continuation turn: the pursuit's workId, a host inbound entry, unde
     assert.equal(reports.at(-1)?.finalText, "做完了 1 和 2；3 还差数据。", "the report carries the words the loop will deliver");
 
     registry.appendTranscript(ada.id, { role: "user", text: "Keep working on this request.", at: new Date().toISOString(), fromPerson: true });
-    const waiting = stubClient([message([toolUseBlock("AskUser", { question: "Which data should I use?" })], "tool_use"), message([])], { params: [] });
+    const waiting = stubClient([message([toolUseBlock("AskUser", { question: "Which data should I use?", default: "Use the latest snapshot." })], "tool_use"), message([])], { params: [] });
     const { box } = stubBox();
     let asked = false;
     await runTurn(ada, inbound({ ...marker, seq: 3 }, "continue"), new AbortController().signal, {
@@ -4646,6 +4646,92 @@ test("a Stop in the middle of a tool batch: every call gets one result, the ones
       assert.equal(block.is_error, true);
     }
     assert.deepEqual(events.filter(type => type === "aborted"), ["aborted"], "and the turn says it was aborted, once");
+  } finally {
+    cleanup();
+  }
+});
+test("missing required tool_use fields skip execution, legitimate zero-arg tools run, single miss recovers, and consecutive misses fail with wire_protocol_error (INV-2959)", async () => {
+  const { WireProtocolError } = await import("./tool-schema-guard.ts");
+  const { registry, cleanup } = fixture();
+  try {
+    const ada = registry.create({ name: "Ada" });
+    const bus = new TestBus(registry, async () => {});
+
+    // 1) Legitimate zero-arg tool (Teammates has no required fields) runs normally with {}.
+    {
+      const { box } = stubBox();
+      const { client } = stubClient([
+        message([toolUseBlock("Teammates", {}, "zero-1")], "tool_use"),
+        message([textBlock("Listed teammates.")], "end_turn"),
+      ], { params: [] });
+      const ac = new AbortController();
+      const outcome = await runForOutcome(
+        ac.signal,
+        onEnd => runTurn(ada, [{ id: "m-zero", fromId: "user", fromName: "user", text: "who is on the team", priority: false, receivedAt: "" }], ac.signal,
+          { client, registry, bus, box, resolution: undefined, displayIndex: 1, onEnd }),
+        () => {}
+      );
+      assert.equal(outcome.how, "completed");
+    }
+
+    // 2) Single occasional missing-required-field call does NOT execute the tool and recovers when the next call supplies required fields.
+    {
+      const { box, calls } = stubBox();
+      const { client } = stubClient([
+        message([toolUseBlock("bash", {}, "miss-1")], "tool_use"),
+        message([toolUseBlock("bash", { command: "echo ok" }, "ok-2")], "tool_use"),
+        message([textBlock("Recovered and ran echo ok.")], "end_turn"),
+      ], { params: [] });
+      const ac = new AbortController();
+      const outcome = await runForOutcome(
+        ac.signal,
+        onEnd => runTurn(ada, [{ id: "m-recover", fromId: "user", fromName: "user", text: "run echo ok", priority: false, receivedAt: "" }], ac.signal,
+          { client, registry, bus, box, resolution: undefined, displayIndex: 1, onEnd }),
+        () => {}
+      );
+      assert.equal(outcome.how, "completed", "single occasional missing-arg call is not killed");
+      assert.deepEqual(calls.filter(c => c.kind === "exec").map(c => c.detail), ["echo ok"], "missing-arg call never reached box.exec");
+    }
+
+    // 3) Consecutive missing-required-field calls (typical streaming wire mismatch -> {}) fail the turn as wire_protocol_error in both foreground and routine turns.
+    for (const [label, conversation] of [["foreground", "main"], ["routine", "routine/check-status"]] as const) {
+      const { box, calls } = stubBox();
+      const turns = new TurnLedger(join(tempDir(`wire-err-${label}-`), "turns.jsonl"));
+      const { client } = stubClient([
+        message([toolUseBlock("bash", {}, `${label}-1`)], "tool_use"),
+        message([toolUseBlock("read_file", {}, `${label}-2`)], "tool_use"),
+        // Model would otherwise politely apologize and finish normally if not circuit-broken!
+        message([textBlock("Sorry, I could not run the tools.")], "end_turn"),
+      ], { params: [] });
+      let caught: unknown;
+      const ac = new AbortController();
+      const outcome = await runForOutcome(
+        ac.signal,
+        async onEnd => {
+          try {
+            return await runTurn(
+              ada,
+              [{ id: `m-wire-${label}`, fromId: "user", fromName: "user", text: "check status", priority: false, receivedAt: "", ...(conversation !== "main" ? { lane: "background" as const, synthetic: true } : {}) }],
+              ac.signal,
+              { client, registry, bus, box, resolution: undefined, displayIndex: 1, conversation, turns, onEnd }
+            );
+          } catch (error) {
+            caught = error;
+            throw error;
+          }
+        },
+        () => {}
+      );
+      assert.equal(outcome.how, "failed", `${label}: consecutive empty tool inputs must fail the turn`);
+      if (outcome.how === "failed") {
+        assert.equal(outcome.class, "wire_protocol_error", `${label}: failure class must be wire_protocol_error`);
+      }
+      assert.ok(caught instanceof WireProtocolError, `${label}: throws WireProtocolError`);
+      assert.equal(calls.length, 0, `${label}: box tools were never invoked with missing required args`);
+      const ledgerEnds = turns.turnsOf(`m-wire-${label}`).ends;
+      assert.equal(ledgerEnds[0]?.how, "failed");
+      assert.equal(ledgerEnds[0]?.category, "wire_protocol_error");
+    }
   } finally {
     cleanup();
   }

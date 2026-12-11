@@ -64,6 +64,8 @@ export interface AgentboxConfig {
   upgradeHour?: number;
   /** Base URL for the `custom` preset, applied only when `AGENTBOX_BASE_URL` is not set. */
   baseUrl?: string;
+  /** Wire protocol for the `custom` preset (`anthropic` or `openai`), applied when `AGENTBOX_WIRE` is not set (INV-2959). */
+  wire?: "anthropic" | "openai";
   /** Maximum single-member boxes per person; absent means no limit. */
   personalBoxQuota?: number;
   /** Overrides keyed by canonical principal id. */
@@ -369,6 +371,8 @@ export function loadConfig(onWarn: (message: string) => void = () => {}): Agentb
   const { boxRegion, boxTimezone } = raw;
   if (boxRegion !== undefined && !isBoxRegion(boxRegion)) onWarn('config: boxRegion must be "cn" or "global", ignoring it');
   if (boxTimezone !== undefined && !isBoxTimezone(boxTimezone)) onWarn("config: boxTimezone must be an IANA timezone, ignoring it");
+  const wireRaw = typeof raw.wire === "string" ? raw.wire.trim().toLowerCase() : undefined;
+  if (raw.wire !== undefined && wireRaw !== "anthropic" && wireRaw !== "openai") onWarn('config: wire must be "anthropic" or "openai", ignoring it');
   return {
     activityLimit: readInteger(raw.activityLimit, DEFAULT_CONFIG.activityLimit, { min: 1, max: MAX_ACTIVITY_LIMIT }, "activityLimit", onWarn),
     ...(raw.tellGapMinutes !== undefined ? { tellGapMinutes: readInteger(raw.tellGapMinutes, 2, { min: 0, max: 720 }, "tellGapMinutes", onWarn) } : {}),
@@ -382,9 +386,8 @@ export function loadConfig(onWarn: (message: string) => void = () => {}): Agentb
     ...(readString(raw.model, "model", onWarn) !== undefined
       ? { model: readString(raw.model, "model", onWarn) }
       : {}),
-    ...(readString(raw.baseUrl, "baseUrl", onWarn) !== undefined
-      ? { baseUrl: readString(raw.baseUrl, "baseUrl", onWarn) }
-      : {}),
+    ...(readString(raw.baseUrl, "baseUrl", onWarn) !== undefined ? { baseUrl: readString(raw.baseUrl, "baseUrl", onWarn) } : {}),
+    ...(wireRaw === "anthropic" || wireRaw === "openai" ? { wire: wireRaw as "anthropic" | "openai" } : {}),
     ...(readString(raw.boxImage, "boxImage", onWarn) !== undefined
       ? { boxImage: readString(raw.boxImage, "boxImage", onWarn) }
       : {}),
@@ -747,6 +750,7 @@ function configEnvEntries(config: AgentboxConfig): [string, string][] {
   const entries: [string, string][] = Object.entries(config.env ?? {});
   if (config.model !== undefined) entries.push(["AGENTBOX_MODEL", config.model]);
   if (config.baseUrl !== undefined) entries.push(["AGENTBOX_BASE_URL", config.baseUrl]);
+  if (config.wire !== undefined) entries.push(["AGENTBOX_WIRE", config.wire]);
   return entries;
 }
 
@@ -822,6 +826,7 @@ export function saveConfig(
     personalBoxQuota?: number | null; longWork?: AgentboxConfig["longWork"] | null; effort?: AgentboxConfig["effort"] | null; // the unattended ceiling (INV-1823), and the level it follows (INV-1844)
     personBoxQuotas?: Record<string, number | null>;
     departmentBoxQuotas?: Record<string, number | null>;
+    wire?: AgentboxConfig["wire"] | null;
     boxRegion?: AgentboxConfig["boxRegion"] | null;
     boxTimezone?: string | null;
   }
@@ -833,7 +838,7 @@ export function saveConfig(
   if (stored === "unreadable") setAside(path, message => console.error(`config: ${message}`));
   const raw: Record<string, unknown> = typeof stored === "string" ? { ...DEFAULT_CONFIG } : stored;
 
-  for (const key of ["provider", "model", "baseUrl", "boxImage", "boxCpus", "boxRegion", "boxTimezone"] as const) {
+  for (const key of ["provider", "model", "baseUrl", "wire", "boxImage", "boxCpus", "boxRegion", "boxTimezone"] as const) {
     const value = changes[key];
     if (value === undefined) continue;
     if (value === null) delete raw[key];

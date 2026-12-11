@@ -318,3 +318,62 @@ test("every client speaks the pinned Messages API version, not the SDK's default
     server.close();
   }
 });
+test("custom model wire protocol persists in config.json across restarts without AGENTBOX_WIRE (INV-2959)", async () => {
+  const { applyConfigEnv, loadConfig, resetConfigEnvForTests, saveConfig } = await import("../config.ts");
+  const dir = tempDir("agentbox-wire-persist-");
+  const prevHome = process.env.AGENTBOX_HOME;
+  const prevWire = process.env.AGENTBOX_WIRE;
+  const prevBase = process.env.AGENTBOX_BASE_URL;
+  const prevProvider = process.env.AGENTBOX_PROVIDER;
+  const prevModel = process.env.AGENTBOX_MODEL;
+  try {
+    process.env.AGENTBOX_HOME = dir;
+    delete process.env.AGENTBOX_WIRE;
+    delete process.env.AGENTBOX_BASE_URL;
+    delete process.env.AGENTBOX_PROVIDER;
+    delete process.env.AGENTBOX_MODEL;
+    resetConfigEnvForTests();
+
+    saveConfig({ provider: "custom", baseUrl: "https://relay.example.test/v1", model: "qwen3-coder", wire: "openai" });
+
+    // Simulate a fresh process restart with no shell AGENTBOX_WIRE set.
+    delete process.env.AGENTBOX_WIRE;
+    delete process.env.AGENTBOX_BASE_URL;
+    delete process.env.AGENTBOX_MODEL;
+    resetConfigEnvForTests();
+
+    const loaded = loadConfig();
+    assert.equal(loaded.wire, "openai");
+    applyConfigEnv(loaded);
+    const profile = resolveProvider(undefined, loaded.provider);
+    assert.equal(profile.wire, "openai", "saved wire protocol survives restart without shell AGENTBOX_WIRE");
+    assert.equal(profile.baseUrl, "https://relay.example.test/v1");
+
+    // Switching back to anthropic persists across another restart.
+    saveConfig({ wire: "anthropic" });
+    delete process.env.AGENTBOX_WIRE;
+    resetConfigEnvForTests();
+    const reloaded = loadConfig();
+    assert.equal(reloaded.wire, "anthropic");
+    applyConfigEnv(reloaded);
+    assert.equal(resolveProvider(undefined, reloaded.provider).wire, "anthropic");
+
+    // Compatibility fallback: when config has no wire, shell AGENTBOX_WIRE still works.
+    saveConfig({ wire: null });
+    delete process.env.AGENTBOX_WIRE;
+    resetConfigEnvForTests();
+    process.env.AGENTBOX_WIRE = "openai";
+    const fallback = loadConfig();
+    assert.equal(fallback.wire, undefined);
+    applyConfigEnv(fallback);
+    assert.equal(resolveProvider(undefined, fallback.provider).wire, "openai");
+  } finally {
+    if (prevHome === undefined) delete process.env.AGENTBOX_HOME; else process.env.AGENTBOX_HOME = prevHome;
+    if (prevWire === undefined) delete process.env.AGENTBOX_WIRE; else process.env.AGENTBOX_WIRE = prevWire;
+    if (prevBase === undefined) delete process.env.AGENTBOX_BASE_URL; else process.env.AGENTBOX_BASE_URL = prevBase;
+    if (prevProvider === undefined) delete process.env.AGENTBOX_PROVIDER; else process.env.AGENTBOX_PROVIDER = prevProvider;
+    if (prevModel === undefined) delete process.env.AGENTBOX_MODEL; else process.env.AGENTBOX_MODEL = prevModel;
+    resetConfigEnvForTests();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
