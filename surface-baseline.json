@@ -3104,6 +3104,7 @@
   "skill/frontmatter/mode": "key",
   "skill/frontmatter/name": "key",
   "skill/frontmatter/on_boot": "key",
+  "skill/frontmatter/outbound": "key",
   "skill/frontmatter/owner": "key",
   "skill/frontmatter/paused": "key",
   "skill/frontmatter/restart": "key",

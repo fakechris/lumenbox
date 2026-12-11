@@ -10,6 +10,7 @@ import { setupDueLines } from "./skill-setup-due.ts";
 import { residenceFrom, type Residence } from "./skill-residence.ts";
 import { routineCheckFrom } from "./routine-check.ts";
 import { type RoutineEnd, routineEndFrom } from "./routine-end.ts";
+import { type RoutineOutboundDeclaration, routineOutboundFrom } from "./routine-grants.ts";
 import { declaredTools } from "./side-effects.ts";
 import { declaresDesktop } from "./desktop-tools.ts";
 import { engineToolNames } from "./engine-tools.ts";
@@ -145,6 +146,8 @@ export interface Skill {
   end?: RoutineEnd;
   /** `check: check.sh` — a script in this skill's folder the host runs before each timed window; nothing new, no turn (routine-check.ts, INV-2653). */
   check?: string;
+  /** Structured outbound declarations (`outbound:`): declaration only, never a grant (routine-grants.ts, INV-2961). */
+  outbound?: readonly RoutineOutboundDeclaration[];
   /**
    * The tools this skill says it needs (`allowed-tools:`), in this installation's names (INV-691).
    *
@@ -317,6 +320,7 @@ export const SKILL_FRONTMATTER_KEYS: ReadonlySet<string> = new Set([
   "allowed-tools",
   "connectors",
   "secrets",
+  "outbound",
   "install",
   "installed",
   "sign_in",
@@ -553,6 +557,8 @@ export function skillFrom(
   if ("problem" in checking) return { problem: checking.problem };
   const living = residenceFrom(slug, parsed.meta);
   if ("problem" in living) return { problem: living.problem };
+  const outbound = routineOutboundFrom(slug, parsed.meta.outbound);
+  if ("problem" in outbound) return { problem: outbound.problem };
 
   return {
     skill: {
@@ -578,6 +584,7 @@ export function skillFrom(
       ...(urgency === "urgent" ? { urgency } : {}),
       ...(ending.end !== undefined ? { end: ending.end } : {}),
       ...(checking.check !== undefined ? { check: checking.check } : {}),
+      ...(outbound.outbound !== undefined ? { outbound: outbound.outbound } : {}),
       ...(allowed !== undefined ? { allowedTools: allowed.tools } : {}),
       ...(skillNeedsFrom(parsed.meta) !== undefined ? { needs: skillNeedsFrom(parsed.meta)! } : {}),
       ...(setup.setup !== undefined ? { setup: setup.setup } : {}),

@@ -1,0 +1,417 @@
+/**
+ * Host-side hash-bound outbound authorization for routines (INV-2961).
+ *
+ * `SKILL.md` lives inside the box work volume where an agent can edit it, so prose or frontmatter
+ * inside the box can only *declare* intended outbound actions — never grant them. A grant exists
+ * only as a human-approved proof stored on the host ledger (`routine-grants.jsonl`) and bound to
+ * the SHA-256 content hash of `SKILL.md` plus every associated helper/check script. Editing any
+ * byte of the routine or its scripts changes the hash and invalidates the grant automatically.
+ */
+
+import { createHash, randomUUID } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { agentboxHome } from "../config.ts";
+import { appendLineDurably, type LedgerKind } from "./jsonl.ts";
+
+export const LEDGER_KIND: LedgerKind = "record";
+
+export const ROUTINE_OUTBOUND_ACTIONS = [
+  "send_message",
+  "send_alert",
+  "post_update",
+  "deliver_report",
+] as const;
+
+export type RoutineOutboundAction = (typeof ROUTINE_OUTBOUND_ACTIONS)[number];
+
+const ACTION_SET: ReadonlySet<string> = new Set(ROUTINE_OUTBOUND_ACTIONS);
+const WILDCARD_TOKENS: ReadonlySet<string> = new Set(["*", "all", "any", "everyone", "broadcast"]);
+const CHANNEL_PATTERN = /^[a-z][a-z0-9._-]{0,39}$/;
+const TARGET_PATTERN = /^[^\s,;]+$/;
+
+export interface RoutineOutboundDeclaration {
+  /** Structured outbound action kind (never free-form prose). */
+  action: RoutineOutboundAction;
+  /** Destination channel family (e.g. `dingtalk`, `feishu`, `telegram`, `slack`, `email`, `webhook`). */
+  channel: string;
+  /** Exact channel destination identifier (chatKey, group id, recipient, or endpoint). Never a wildcard. */
+  target: string;
+}
+
+export interface RoutineGrantProof {
+  id: string;
+  slug: string;
+  agentId?: string;
+  contentHash: string;
+  grants: readonly RoutineOutboundDeclaration[];
+  by: string;
+  approvedAt: string;
+}
+
+export type RoutineGrantVerdict =
+  | { allowed: true; proof: RoutineGrantProof; grant: RoutineOutboundDeclaration }
+  | {
+      allowed: false;
+      reason: "no_grant" | "hash_mismatch" | "target_not_declared";
+      message: string;
+      expectedHash?: string;
+      actualHash?: string;
+    };
+
+type RoutineGrantEvent =
+  | {
+      at: string;
+      kind: "routine-grant-approved";
+      id: string;
+      slug: string;
+      agentId?: string;
+      contentHash: string;
+      grants: RoutineOutboundDeclaration[];
+      by: string;
+    }
+  | {
+      at: string;
+      kind: "routine-grant-revoked";
+      slug: string;
+      agentId?: string;
+      by: string;
+      reason?: string;
+    };
+
+function declarationKey(d: RoutineOutboundDeclaration): string {
+  return `${d.action}\0${d.channel}\0${d.target}`;
+}
+
+function validateDeclaration(entry: RoutineOutboundDeclaration): string | undefined {
+  const action = entry.action.trim().toLowerCase();
+  if (!ACTION_SET.has(action)) {
+    return `unsupported outbound action "${entry.action}" (expected one of: ${ROUTINE_OUTBOUND_ACTIONS.join(", ")})`;
+  }
+  const channel = entry.channel.trim().toLowerCase();
+  if (!channel || WILDCARD_TOKENS.has(channel) || !CHANNEL_PATTERN.test(channel)) {
+    return `invalid outbound channel "${entry.channel}" (must be an exact channel name, never a wildcard)`;
+  }
+  const target = entry.target.trim();
+  if (!target || WILDCARD_TOKENS.has(target.toLowerCase()) || target.includes("*") || !TARGET_PATTERN.test(target)) {
+    return `invalid outbound target "${entry.target}" (must be an exact target identifier, never a wildcard or prose)`;
+  }
+  return undefined;
+}
+
+function canonicalizeDeclarations(entries: readonly RoutineOutboundDeclaration[]): RoutineOutboundDeclaration[] {
+  const seen = new Map<string, RoutineOutboundDeclaration>();
+  for (const raw of entries) {
+    const item: RoutineOutboundDeclaration = {
+      action: raw.action.trim().toLowerCase() as RoutineOutboundAction,
+      channel: raw.channel.trim().toLowerCase(),
+      target: raw.target.trim(),
+    };
+    const problem = validateDeclaration(item);
+    if (problem !== undefined) throw new Error(problem);
+    seen.set(declarationKey(item), item);
+  }
+  return [...seen.values()].sort((a, b) => declarationKey(a).localeCompare(declarationKey(b)));
+}
+
+/**
+ * Parses `outbound:` frontmatter into structured `<action>:<channel>:<target>` declarations.
+ * Rejects prose, wildcards, and unknown action types so free-form text can never stand in for a grant.
+ */
+export function routineOutboundFrom(
+  slug: string,
+  raw: string | undefined
+): { outbound?: readonly RoutineOutboundDeclaration[] } | { problem: string } {
+  const trimmed = raw?.trim() ?? "";
+  if (trimmed === "") return {};
+  const unwrapped = trimmed.startsWith("[") && trimmed.endsWith("]") ? trimmed.slice(1, -1).trim() : trimmed;
+  if (unwrapped === "") return {};
+
+  const parts = unwrapped.split(/[;,]+/).map(part => part.trim()).filter(Boolean);
+  const parsed: RoutineOutboundDeclaration[] = [];
+  for (const part of parts) {
+    if (/\s/.test(part)) {
+      return {
+        problem: `${slug}: outbound entry "${part}" must be structured as <action>:<channel>:<target> without spaces (prose is not accepted).`,
+      };
+    }
+    const first = part.indexOf(":");
+    const second = first > 0 ? part.indexOf(":", first + 1) : -1;
+    if (first <= 0 || second <= first + 1 || second >= part.length - 1) {
+      return {
+        problem: `${slug}: outbound entry "${part}" must have the form <action>:<channel>:<target>.`,
+      };
+    }
+    const candidate: RoutineOutboundDeclaration = {
+      action: part.slice(0, first).toLowerCase() as RoutineOutboundAction,
+      channel: part.slice(first + 1, second).toLowerCase(),
+      target: part.slice(second + 1),
+    };
+    const problem = validateDeclaration(candidate);
+    if (problem !== undefined) return { problem: `${slug}: ${problem}.` };
+    parsed.push(candidate);
+  }
+
+  return { outbound: canonicalizeDeclarations(parsed) };
+}
+
+/**
+ * Computes a deterministic SHA-256 digest covering `SKILL.md` and every associated script/asset
+ * belonging to a routine. Changing any byte of any file changes the hash.
+ */
+export function routineContentHash(files: Readonly<Record<string, string | Uint8Array>>): string {
+  const hash = createHash("sha256");
+  const names = Object.keys(files).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  for (const name of names) {
+    const normalized = name.replace(/\\/g, "/");
+    const raw = files[name]!;
+    const buf = typeof raw === "string" ? Buffer.from(raw, "utf8") : Buffer.from(raw);
+    hash.update(normalized, "utf8");
+    hash.update("\0");
+    hash.update(String(buf.byteLength), "utf8");
+    hash.update("\0");
+    hash.update(buf);
+    hash.update("\n");
+  }
+  return hash.digest("hex");
+}
+
+function ledgerScopeKey(slug: string, agentId?: string): string {
+  return agentId === undefined || agentId === "" ? slug : `${agentId}\0${slug}`;
+}
+
+function isNonHumanApprover(by: string): boolean {
+  const lower = by.trim().toLowerCase();
+  return lower === "" || lower.startsWith("agent:") || lower.startsWith("routine:") || lower.startsWith("system:");
+}
+
+export interface RoutineOutboundCheck {
+  slug: string;
+  agentId?: string;
+  contentHash: string;
+  action: RoutineOutboundAction;
+  channel: string;
+  target: string;
+}
+
+/** Verifies a routine outbound call against an optional host ledger, failing closed when absent. */
+export function verifyRoutineOutbound(
+  ledger: RoutineGrantLedger | undefined,
+  check: RoutineOutboundCheck
+): RoutineGrantVerdict {
+  if (ledger === undefined) {
+    return {
+      allowed: false,
+      reason: "no_grant",
+      message: `Routine "${check.slug}" has not been approved by a person for outbound actions.`,
+    };
+  }
+  return ledger.verify(check);
+}
+
+export interface RoutineGrantLedgerOptions {
+  path?: string;
+  now?: () => Date;
+  log?: (line: string) => void;
+}
+
+/**
+ * Append-only host ledger of human-approved routine outbound grants (`routine-grants.jsonl`).
+ * Stored on the host (never inside the writable box) and replayed on startup.
+ */
+export class RoutineGrantLedger {
+  readonly path: string;
+  private readonly now: () => Date;
+  private readonly log: (line: string) => void;
+  private readonly active = new Map<string, RoutineGrantProof>();
+
+  constructor(options: RoutineGrantLedgerOptions = {}) {
+    this.path = options.path ?? join(agentboxHome(), "routine-grants.jsonl");
+    this.now = options.now ?? (() => new Date());
+    this.log = options.log ?? (() => {});
+    this.replay();
+  }
+
+  approve(input: {
+    slug: string;
+    agentId?: string;
+    contentHash: string;
+    grants: readonly RoutineOutboundDeclaration[];
+    by: string;
+  }): RoutineGrantProof {
+    const slug = input.slug.trim();
+    if (!slug) throw new Error("Routine slug is required.");
+    if (isNonHumanApprover(input.by)) {
+      throw new Error(`Routine outbound grants must be approved by a person, not "${input.by}".`);
+    }
+    const contentHash = input.contentHash.trim().toLowerCase();
+    if (!/^[a-f0-9]{64}$/.test(contentHash)) {
+      throw new Error("Routine grant contentHash must be a 64-character SHA-256 hex digest.");
+    }
+    if (input.grants.length === 0) {
+      throw new Error("At least one structured outbound declaration is required for approval.");
+    }
+    const grants = canonicalizeDeclarations(input.grants);
+    const id = `rg-${randomUUID().slice(0, 8)}`;
+    const at = this.now().toISOString();
+    const event: RoutineGrantEvent = {
+      at,
+      kind: "routine-grant-approved",
+      id,
+      slug,
+      ...(input.agentId !== undefined && input.agentId !== "" ? { agentId: input.agentId } : {}),
+      contentHash,
+      grants,
+      by: input.by.trim(),
+    };
+    this.append(event);
+    const proof: RoutineGrantProof = {
+      id,
+      slug,
+      ...(event.agentId !== undefined ? { agentId: event.agentId } : {}),
+      contentHash,
+      grants,
+      by: event.by,
+      approvedAt: at,
+    };
+    this.active.set(ledgerScopeKey(slug, event.agentId), proof);
+    return proof;
+  }
+
+  revoke(slug: string, by: string, reason?: string, agentId?: string): boolean {
+    const key = ledgerScopeKey(slug, agentId);
+    if (!this.active.has(key)) return false;
+    this.append({
+      at: this.now().toISOString(),
+      kind: "routine-grant-revoked",
+      slug,
+      ...(agentId !== undefined && agentId !== "" ? { agentId } : {}),
+      by: by.trim() || "person",
+      ...(reason !== undefined && reason !== "" ? { reason } : {}),
+    });
+    this.active.delete(key);
+    return true;
+  }
+
+  activeProof(slug: string, agentId?: string): RoutineGrantProof | undefined {
+    if (agentId !== undefined && agentId !== "") {
+      const scoped = this.active.get(ledgerScopeKey(slug, agentId));
+      if (scoped !== undefined) return scoped;
+    }
+    return this.active.get(ledgerScopeKey(slug));
+  }
+
+  list(): RoutineGrantProof[] {
+    return [...this.active.values()];
+  }
+
+  verify(check: {
+    slug: string;
+    agentId?: string;
+    contentHash: string;
+    action: RoutineOutboundAction;
+    channel: string;
+    target: string;
+  }): RoutineGrantVerdict {
+    const proof = this.activeProof(check.slug, check.agentId);
+    if (proof === undefined) {
+      return {
+        allowed: false,
+        reason: "no_grant",
+        message:
+          `Routine "${check.slug}" has not been approved by a person for outbound actions. ` +
+          `Recommend this send instead of performing it until a person approves its structured outbound declaration.`,
+      };
+    }
+    const actualHash = check.contentHash.trim().toLowerCase();
+    if (proof.contentHash !== actualHash) {
+      return {
+        allowed: false,
+        reason: "hash_mismatch",
+        expectedHash: proof.contentHash,
+        actualHash,
+        message:
+          `Routine "${check.slug}" changed since approval (expected hash ${proof.contentHash.slice(0, 12)}, ` +
+          `got ${actualHash.slice(0, 12)}). Its previous outbound grant is no longer valid; a person must re-approve the current version.`,
+      };
+    }
+    const want: RoutineOutboundDeclaration = {
+      action: check.action.trim().toLowerCase() as RoutineOutboundAction,
+      channel: check.channel.trim().toLowerCase(),
+      target: check.target.trim(),
+    };
+    const match = proof.grants.find(
+      grant => grant.action === want.action && grant.channel === want.channel && grant.target === want.target
+    );
+    if (match === undefined) {
+      return {
+        allowed: false,
+        reason: "target_not_declared",
+        message:
+          `Outbound action ${want.action}:${want.channel}:${want.target} is not covered by the approved ` +
+          `structured declarations for routine "${check.slug}". Recommend this send instead of performing it.`,
+      };
+    }
+    return { allowed: true, proof, grant: match };
+  }
+
+  private append(event: RoutineGrantEvent): void {
+    try {
+      mkdirSync(dirname(this.path), { recursive: true });
+      appendLineDurably(this.path, JSON.stringify(event));
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error);
+      this.log(`routine-grants: cannot write ${this.path} (${detail})`);
+    }
+  }
+
+  private replay(): void {
+    if (!existsSync(this.path)) return;
+    let raw = "";
+    try {
+      raw = readFileSync(this.path, "utf8");
+    } catch {
+      return;
+    }
+    for (const line of raw.split("\n")) {
+      if (line.trim() === "") continue;
+      let event: Partial<RoutineGrantEvent>;
+      try {
+        event = JSON.parse(line) as Partial<RoutineGrantEvent>;
+      } catch {
+        continue;
+      }
+      if (event.kind === "routine-grant-approved") {
+        if (
+          typeof event.id !== "string" ||
+          typeof event.slug !== "string" ||
+          typeof event.contentHash !== "string" ||
+          typeof event.by !== "string" ||
+          !Array.isArray(event.grants) ||
+          isNonHumanApprover(event.by)
+        ) {
+          continue;
+        }
+        try {
+          const grants = canonicalizeDeclarations(event.grants as RoutineOutboundDeclaration[]);
+          if (grants.length === 0) continue;
+          const proof: RoutineGrantProof = {
+            id: event.id,
+            slug: event.slug,
+            ...(typeof event.agentId === "string" && event.agentId !== "" ? { agentId: event.agentId } : {}),
+            contentHash: event.contentHash.toLowerCase(),
+            grants,
+            by: event.by,
+            approvedAt: typeof event.at === "string" ? event.at : "",
+          };
+          this.active.set(ledgerScopeKey(proof.slug, proof.agentId), proof);
+        } catch {
+          continue;
+        }
+      } else if (event.kind === "routine-grant-revoked" && typeof event.slug === "string") {
+        const agentId = typeof event.agentId === "string" && event.agentId !== "" ? event.agentId : undefined;
+        this.active.delete(ledgerScopeKey(event.slug, agentId));
+      }
+    }
+  }
+}
