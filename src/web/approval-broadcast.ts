@@ -9,6 +9,15 @@
 
 import { type ApprovalEnding, type ApprovalSettlement, unreachable } from "../host/approval-ending.ts";
 import type { PolicyGate } from "../host/policy.ts";
+import type { ApprovalPendingEvent } from "./page-protocol.ts";
+import type { PendingApproval } from "../host/policy.ts";
+
+export function pendingEvent(approval: PendingApproval): ApprovalPendingEvent {
+  const { id, agentId, agentName, description, runLater, action, why, taskLevel } = approval;
+  return { type: "approval_pending", id, agentId, agentName, description,
+    ...(runLater !== undefined ? { runLater } : {}), ...(action !== undefined ? { action } : {}),
+    ...(why !== undefined ? { why } : {}), ...(taskLevel !== undefined ? { taskLevel } : {}) };
+}
 
 export interface ApprovalSettledEvent {
   type: "approval_settled";

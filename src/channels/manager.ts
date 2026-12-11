@@ -36,7 +36,7 @@ import { type AskedInChat, AskedQuestions } from "./asked-questions.ts";
 import { type ReplyOutcomeDeps, replied } from "./reply-outcome.ts";
 import { PersonWaits } from "../host/person-waits.ts";
 import { PushedApprovals } from "./pushed-approvals.ts";
-import { type EndedWaitCard, type SentWaitCard, WaitCards } from "./wait-cards.ts";
+import { type Addressed, type EndedWaitCard, type SentWaitCard, WaitCards } from "./wait-cards.ts";
 import { claimsReference, contextMode, isContextCommand, isGoalCommand, isPlainRetry, isRecoveryCommand, isRetryCommand, parseAcceptance, parseAddress, parseApprovalReply, parseBind, parseBoardRequest, parseContinuation, parseDesktopRequest, parseDigestRequest, parseHelpRequest, parseMeetingJoinRequest, parseRecoveryCommand, parseRosterRequest, parseSchedulesRequest, parseScopeRequest, parseScreenRequest, parseStopRequest, parseUpgradeApproval, renderHelp, chatCommand } from "./commands.ts";
 export { parseAcceptance, parseAddress, parseApprovalReply, parseBind, parseBoardRequest, parseDesktopRequest, parseDigestRequest, parseMeetingJoinRequest, parseRosterRequest, parseSchedulesRequest, parseScopeRequest, parseScreenRequest, parseStopRequest, parseUpgradeApproval, type ApprovalReply, type DigestRequest, type ScopeRequest } from "./commands.ts";
 import type { ApprovalReply } from "./commands.ts";
@@ -909,9 +909,15 @@ export class ChannelManager {
   }
 
   /** An agent nobody wrote to from a chat reaches its own person (INV-2221): by words in their direct chat, so no card method is offered. */
-  private ownersChat(agentId: string): { adapter: ChannelAdapter; identity: string; chatKey?: string } | undefined {
-    const at = this.deps.personFor?.(agentId), door = at === undefined ? undefined : this.adapters.find(a => a.name === at.adapterName);
-    if (at === undefined || door?.sendToChat === undefined) return undefined;
+  private ownersChat(agentId: string): Addressed | undefined {
+    return this.directChat(this.deps.personFor?.(agentId));
+  }
+
+  private directChat(at?: { adapterName: string; identity: string; chatKey: string; known?: true }): Addressed | undefined {
+    const door = this.adapters.find(a => a.name === at?.adapterName);
+    if (!at || !door) return;
+    if (at.known) return { adapter: door, identity: at.identity, ...(door.sendToChat && { chatKey: at.chatKey }) };
+    if (!door.sendToChat) return;
     return { adapter: { name: door.name, start: async () => {}, stop() {}, send: (identity, text) => door.send(identity, text), sendToChat: (key, text) => door.sendToChat!(key, text) }, identity: at.identity, chatKey: at.chatKey };
   }
 
@@ -995,8 +1001,9 @@ export class ChannelManager {
    * remembers it so a one-word reply from them answers it. Nothing when the agent was
    * not driven from a channel — the web page covers that.
    */
-  notifyApproval(agentId: string, approvalId: string, agentName: string, description: string, action?: string, agentCase?: string): void { // agentCase (INV-1651): the agent's labelled claim, shown apart from the verbatim action
-    const asker = this.lastAsker.get(agentId) ?? this.ownersChat(agentId);
+  notifyApproval(agentId: string, approvalId: string, agentName: string, description: string, action?: string, agentCase?: string,
+    direct?: Parameters<ChannelManager["directChat"]>[0] | null): void {
+    const asker = direct === undefined ? (this.lastAsker.get(agentId) ?? this.ownersChat(agentId)) : this.directChat(direct ?? undefined);
     if (asker === undefined) return;
     this.awaitingApproval.pushed(approvalId, asker.identity, asker.chatKey);
     this.waitCards.approval(asker, { approvalId, agentId, agentName, description, stakes: APPROVAL_STAKES, ...(action !== undefined ? { action } : {}), ...(agentCase !== undefined ? { agentCase } : {}) });

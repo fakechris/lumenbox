@@ -20,6 +20,10 @@ import { startWebServer } from "./server.ts";
 import { AgentRegistry } from "../agents/registry.ts";
 import { defaultLimits, PolicyGate } from "../host/policy.ts";
 import { Principals } from "../host/principals.ts";
+import { OutboxDrafts, OUTBOX_FILE } from "../host/outbox-drafts.ts";
+import { PersonWaits } from "../host/person-waits.ts";
+import type { Handover } from "./handover-requests.ts";
+import type { SecretRequest } from "./secret-requests.ts";
 import { heartbeatSlug, seedStanding, standingDir } from "../host/standing.ts";
 
 import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
@@ -244,12 +248,24 @@ test("approvals, grants, tokens and the restart answer to the boxes a person may
     }) as [string, string];
     // One question waiting and one standing grant per box, on the gate the server replays at start.
     const gate = new PolicyGate({ path: join(home, "policy.jsonl"), boxOf: id => registry.boxOf(id).id, limits: { ...defaultLimits(), approvalRequiredTools: ["bash"] } });
-    const ask = (agentId: string, command: string) => {
-      const decision = gate.check({ kind: "tool", agentId, agentName: agentId, tool: "bash", input: { command } });
+    const ask = (agentId: string, command: string, principalId?: string) => {
+      const decision = gate.check({ kind: "tool", agentId, agentName: agentId, tool: "bash", input: { command }, ...(principalId ? { principalId } : {}) });
       assert.ok(!decision.allow && decision.approval);
       return decision.approval;
     };
-    for (const agentId of [one, two]) { ask(agentId, `deploy waiting ${agentId}`); assert.ok(gate.grant(ask(agentId, `deploy granted ${agentId}`).id, "user", "always")); }
+    const shared = registry.create({ name: "Shared agent" }).id;
+    const adas = ask(one, "deploy waiting Ada", "ada"), bobs = ask(two, "deploy waiting Bob", "bob"), unclaimed = ask(shared, "deploy waiting unclaimed");
+    const sharedAda = ask(shared, "deploy confidential Ada", "ada");
+    const draftConsent = gate.requestConfirmation({ principalId: "ada", agentId: shared, agentName: "Shared agent", description: "private draft request" });
+    new OutboxDrafts(join(home, OUTBOX_FILE)).record({ id: "draft", approvalId: draftConsent.id,
+      agentId: shared, agentName: "Shared agent", principalId: "ada", conversation: "main", kind: "message",
+      target: "here", body: "private draft body", why: "share an update" });
+    const wait = { agentId: shared, agentName: "Shared agent", principalId: "ada", at: new Date().toISOString() };
+    new PersonWaits<SecretRequest>(join(home, "secret-requests.jsonl")).ask({ ...wait, id: "TEST_TOKEN", waitId: "secret", group: "card", kind: "secret", description: "private credential instructions" });
+    new PersonWaits<Handover>(join(home, "handovers.jsonl")).ask({ ...wait, id: "desktop", waitId: "desktop", instruction: "private desktop instructions", reason: "auth" });
+    for (const [agentId, who] of [[one, "ada"], [two, "bob"]] as const) {
+      assert.ok(gate.grant(ask(agentId, `deploy granted ${who}`, who).id, "user", "always"));
+    }
     // A routine per box: each agent's heartbeat, which needs no box to be listed (INV-2094).
     for (const agentId of [one, two]) { seedStanding(registry.dirFor(agentId), agentId); writeFileSync(join(standingDir(registry.dirFor(agentId)), "HEARTBEAT.md"), "- [ ] check in\n"); }
     let base = "";
@@ -269,21 +285,54 @@ test("approvals, grants, tokens and the restart answer to the boxes a person may
 
     for (const who of ["ada", "vic"] as const) {
       const seen = await policy(who);
-      assert.deepEqual(seen.pending, [one], `${who} sees only box one's waiting approval`);
+      assert.deepEqual(seen.pending, who === "ada" ? [one, shared, shared] : [], `${who} sees only their waiting approvals`);
       assert.deepEqual(seen.standing.map(grant => grant.agentId), [one], `${who} sees only box one's grants`);
     }
     const all = await policy("olga");
-    assert.deepEqual([...all.pending].sort(), [one, two].sort(), "an admin sees across boxes");
+    assert.deepEqual(all.pending, [shared], "an admin can read the unclaimed approval only");
+    const facts = (await call("olga", "/api/policy")).data;
+    assert.deepEqual((facts.operationalWaits as { kind: string }[]).map(item => item.kind).sort(), ["approval", "approval", "approval", "approval", "draft", "handover", "secret"]);
+    assert.doesNotMatch(JSON.stringify(facts), /deploy confidential Ada|deploy granted bob|deploy waiting Bob|private /);
+    for (const [path, key, words, answer, body] of [
+      ["/api/outbox", "drafts", "private draft body", "/api/outbox/decide", { id: "draft", decision: "reject", reason: "not this" }],
+      ["/api/secrets/requests", "requests", "private credential instructions", "/api/secrets/requests/answer", { id: "TEST_TOKEN", group: "card", value: "synthetic-test-value" }],
+      ["/api/handover", "pending", "private desktop instructions", "/api/handover/back", { agent: shared, id: "desktop" }],
+    ] as const) {
+      assert.match(JSON.stringify((await call("ada", path)).data[key]), new RegExp(words));
+      for (const who of ["bob", "olga", "vic"] as const) {
+        assert.deepEqual((await call(who, path)).data[key], []);
+        assert.notEqual((await call(who, answer, body)).status, 200, answer);
+      }
+      assert.equal((await call("ada", answer, body)).status, 200, answer);
+    }
+    const vault = await call("olga", "/api/vault");
+    assert.match(JSON.stringify(vault.data), /TEST_TOKEN/);
+    assert.doesNotMatch(JSON.stringify(vault.data), /private credential instructions|synthetic-test-value/);
+    assert.equal((await call("olga", "/api/vault", { id: "TEST_TOKEN", value: "not-mine" })).status, 403);
+    assert.equal((await call("olga", "/api/vault/remove", { id: "TEST_TOKEN" })).status, 200, "security revocation remains global");
+    const made = await call("ada", "/api/tasks", { title: "Ada's private task", assigneeId: one });
+    assert.equal(made.status, 200);
+    const task = made.data.task as { id: string };
+    for (const who of ["olga", "bob"] as const) {
+      assert.doesNotMatch(JSON.stringify((await call(who, "/api/tasks")).data), /Ada's private task/);
+      assert.equal((await call(who, "/api/tasks/update", { id: task.id, title: "rewritten" })).status, 404);
+      assert.equal((await call(who, "/api/tasks/commit", { id: task.id })).status, 404);
+    }
+    assert.equal((await call("ada", "/api/tasks/update", { id: task.id, title: "Ada's updated task" })).status, 200);
     const theirs = all.standing.find(grant => grant.agentId === two)!, ours = all.standing.find(grant => grant.agentId === one)!;
 
     assert.equal((await call("ada", "/api/policy/revoke", { fingerprint: theirs.fingerprint })).status, 403, "a driver does not revoke another box's grant");
     assert.equal((await call("vic", "/api/policy/revoke", { fingerprint: ours.fingerprint })).status, 403, "a viewer revokes nothing");
-    const waitingTwo = (await call("olga", "/api/policy")).data.pending as Item[];
-    assert.equal((await call("ada", "/api/approve", { id: waitingTwo.find(item => item.agentId === two)!.id })).status, 403, "nor answers its approvals");
+    assert.equal((await call("ada", "/api/approve", { id: bobs.id })).status, 404, "nor answers its approvals");
+    for (const who of ["bob", "olga", "vic"] as const) {
+      assert.notEqual((await call(who, "/api/approve", { id: sharedAda.id })).status, 200, "membership in the same box is not ownership");
+    }
+    assert.equal((await call("ada", "/api/deny", { id: sharedAda.id })).status, 200);
+    assert.equal((await call("ada", "/api/deny", { id: adas.id })).status, 200);
+    assert.equal((await call("olga", "/api/deny", { id: unclaimed.id })).status, 200);
     // An approval answered through the API names who answered it (R8, INV-2204), not only that a person did.
-    const bobs = waitingTwo.find(item => item.agentId === two)!.id;
-    assert.equal((await call("bob", "/api/deny", { id: bobs, reason: "not today" })).status, 200);
-    assert.ok(readFileSync(join(home, "policy.jsonl"), "utf8").split("\n").some(line => line.includes(`"id":"${bobs}"`) && line.includes('"by":"user:web:bob"') && line.includes("approval-denied")));
+    assert.equal((await call("bob", "/api/deny", { id: bobs.id, reason: "not today" })).status, 200);
+    assert.ok(readFileSync(join(home, "policy.jsonl"), "utf8").split("\n").some(line => line.includes(`"id":"${bobs.id}"`) && line.includes('"by":"user:web:bob"') && line.includes("approval-denied")));
     assert.equal((await call("ada", "/api/policy/revoke", { fingerprint: ours.fingerprint })).status, 200, "her own box's grant is hers to end");
     assert.equal((await call("olga", "/api/policy/revoke", { fingerprint: theirs.fingerprint })).status, 200, "an admin's reach is the installation");
     assert.deepEqual((await policy("olga")).standing, [], "both ended, and only those two");

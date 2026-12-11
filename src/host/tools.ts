@@ -198,7 +198,7 @@ export interface ToolContext extends TellContext {
     agentName: string;
     instruction: string;
     reason: "auth" | "captcha" | "payment" | "other";
-    conversation?: string; work?: import("../agents/work-attention.ts").WorkStamp;
+    conversation?: string; work?: import("../agents/work-attention.ts").WorkStamp; principalId?: string;
   }) => string | undefined;
   /**
    * Shows the person a card the agent composed (docs/79). The host checks the
@@ -2811,7 +2811,7 @@ export async function dispatchTool(
         agentId: context.agent.id,
         agentName: context.agent.profile.name,
         parent: context.conversation ?? MAIN_CONVERSATION,
-        plan: parsed.plan, workId: context.workId, taskId:context.taskBinding?.taskId,
+        plan: parsed.plan, workId: context.workId, taskId:context.taskBinding?.taskId, principalId: context.caller?.userId,
       });
       return { text: submitted.text };
     }
@@ -3213,6 +3213,7 @@ export async function dispatchTool(
       }
       const where = context.handOver({
         agentId: context.agent.id, work: context.work,
+        ...(context.caller?.userId !== undefined ? { principalId: context.caller.userId } : {}),
         agentName: context.agent.profile.name,
         instruction,
         reason: reason === "auth" || reason === "captcha" || reason === "payment" ? reason : "other",

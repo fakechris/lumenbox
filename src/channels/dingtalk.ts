@@ -504,7 +504,7 @@ export class DingTalkChannel implements ChannelAdapter {
    * map is the bridge back to what was being decided. Pruned by count; a stale
    * entry merely answers "no longer waiting", which is already a safe verdict.
    */
-  private readonly cardApprovals = new Map<string, { approvalId: string }>();
+  private readonly cardApprovals = new Map<string, { approvalId: string; chatKey: string }>();
   private cardCounter = 0;
 
   /**
@@ -549,7 +549,7 @@ export class DingTalkChannel implements ChannelAdapter {
   ) {
     this.name = channelId;
     if (cardTemplateId !== undefined && cardTemplateId !== "") {
-      this.postApprovalCard = (identity, card) => this.deliverApprovalCard(identity, card);
+      this.postApprovalCard = (identity, card, chatKey) => this.deliverApprovalCard(identity, card, chatKey);
       this.endWaitCard = (handle, ended) => this.rewriteCard(handle, endedVarsFor(ended));
     }
     if (taskCardTemplateId !== undefined && taskCardTemplateId !== "") {
@@ -566,7 +566,7 @@ export class DingTalkChannel implements ChannelAdapter {
    * between buttons and text verbs, so an unconfigured installation honestly reads
    * as "no buttons here".
    */
-  postApprovalCard?: (identity: string, card: ApprovalCardState) => Promise<string | undefined>;
+  postApprovalCard?: ChannelAdapter["postApprovalCard"];
 
   /**
    * Rewrites a consent card as ended (INV-2931): the same instance, its title and description carrying how it ended,
@@ -1240,9 +1240,7 @@ export class DingTalkChannel implements ChannelAdapter {
    *
    * The frame says who pressed and which static value the button carries; this map
    * through the instance id back to the pending approval is what makes it a
-   * decision. Replies land in the room the card was delivered to when it was a
-   * group, and in the sender's conversation otherwise — mirroring how the Feishu
-   * adapter routes a pressed answer.
+   * decision. Replies go back to the original chat, using its session webhook when available.
    */
   private async handleCardCallback(
     raw: string,
@@ -1278,12 +1276,7 @@ export class DingTalkChannel implements ChannelAdapter {
         reply: press.reply,
         identity,
       });
-      if (line === undefined) return;
-      if (press.spaceType === "IM_GROUP" && typeof press.spaceId === "string" && press.spaceId !== "") {
-        await this.sendToChat(`${this.name}:${press.spaceId}`, line);
-      } else {
-        await this.send(identity, line);
-      }
+      if (line !== undefined) await this.sendToChat(pending.chatKey, line);
     } catch (error) {
       const detail = error instanceof Error ? error.message : String(error);
       this.log(`channel ${this.name}: card press handling failed (${detail})`);
@@ -1342,22 +1335,12 @@ export class DingTalkChannel implements ChannelAdapter {
     if (!delivered.ok) throw new Error(`card deliver failed: ${await describeFailure(delivered)}`);
     return outTrackId;
   }
-  /**
-   * The consent card, into wherever this identity speaks — bound at construction
-   * time only when a template exists (see constructor).
-   */
-  private async deliverApprovalCard(identity: string, card: ApprovalCardState): Promise<string | undefined> {
-    const conversationId = this.identities.get(identity);
-    const conversation =
-      conversationId !== undefined ? (this.conversations.get(conversationId) ?? {}) : {};
-    const route = outboundRoute(conversation.conversationType);
-    // A direct session carries no room: the card addresses the person, which the
-    // robot space expresses as their user id rather than any conversation id.
-    const target = {
-      route,
-      conversationId: conversationId ?? "",
-      ...staffIdOf(this.name, identity),
-    };
+  /** An explicit chat might be private even if the person last spoke in a group. */
+  private async deliverApprovalCard(identity: string, card: ApprovalCardState, chatKey?: string): Promise<string | undefined> {
+    const conversationId = chatKey === undefined ? this.identities.get(identity) ?? "" : parseChatKey(chatKey).conversationId;
+    const conversation = this.conversations.get(conversationId);
+    if (conversation === undefined) throw new Error("no known chat for approval card");
+    const target = { route: outboundRoute(conversation.conversationType), conversationId, ...staffIdOf(this.name, identity) };
     const approvalId = card.approvalId;
     const instanceId = await this.createAndDeliverCard(
       target,
@@ -1365,7 +1348,7 @@ export class DingTalkChannel implements ChannelAdapter {
       approvalVarsFor(card)
     );
     if (instanceId === undefined) return undefined;
-    this.cardApprovals.set(instanceId, { approvalId });
+    this.cardApprovals.set(instanceId, { approvalId, chatKey: `${this.name}:${conversationId}` });
     if (this.cardApprovals.size > 512) {
       for (const key of this.cardApprovals.keys()) {
         this.cardApprovals.delete(key);

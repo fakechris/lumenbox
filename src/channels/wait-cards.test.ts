@@ -96,16 +96,29 @@ async function host(can: Parameters<typeof door>[0], ledgerPath: string | null =
   const adapter = door(can);
   const manager = manage(adapter);
   await tick();
-  const ask = async (command: string, on: ChannelManager = manager): Promise<string> => {
+  const ask = async (command: string, on: ChannelManager = manager, direct?: "room" | "identity"): Promise<string> => {
     const decision = gate.check({ kind: "tool", agentId: "agent-1", agentName: "Bob", tool: "bash", input: { command } });
     const id = (!decision.allow && decision.approval?.id) as string;
     on.remember("agent-1", "feishu", "feishu:driver", "feishu:oc_room");
-    on.notifyApproval("agent-1", id, "Bob", command);
+    on.notifyApproval("agent-1", id, "Bob", command, undefined, undefined,
+      direct === undefined ? undefined : { adapterName: "feishu", identity: "feishu:driver", chatKey: direct === "room" ? "feishu:oc_direct" : "feishu:driver", known: true });
     await tick();
     return id;
   };
   return { gate, manager, adapter, logged, questions, ask, manage };
 }
+
+test("owner-directed approval keeps the direct door's buttons or its identity-only reply path", async () => {
+  const cards = await host({ cards: true, edits: true });
+  await cards.ask("check the list", cards.manager, "room");
+  assert.deepEqual(cards.adapter.posted, [{ handle: "om_1", kind: "approval" }]);
+  const plain = await host({ cards: false, edits: false });
+  delete plain.adapter.sendToChat;
+  const id = await plain.ask("check the list", plain.manager, "identity");
+  assert.equal(plain.adapter.said[0]?.to, "feishu:driver");
+  await plain.adapter.inject({ identity: "feishu:driver", privateChat: true, senderLabel: "Ada", text: "deny" });
+  assert.equal(plain.gate.pending().some(wait => wait.id === id), false);
+});
 
 const ELSEWHERE: [string, (gate: PolicyGate, id: string) => boolean, EndedWaitCard["how"], RegExp][] = [
   ["allowed in the app", (gate, id) => gate.grant(id, "user:p-ada"), "allowed", /^已允许 · Ada Lovelace · 在应用里$/],

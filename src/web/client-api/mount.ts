@@ -31,7 +31,7 @@ import type { Attempt, SignInDoor, SignInGuard } from "../sign-in-limits.ts";
 import type { TokenRecord } from "../token-ledger.ts";
 import type { DeviceAuth } from "./auth.ts";
 import { type ApprovalAnswerDeps, answerApproval } from "../approval-answer.ts";
-import { type DecisionWorld, decisionsFor, questionsFor, viewerOf } from "../decisions.ts";
+import { type DecisionWorld, decisionsFor, questionsFor, seesWait, viewerOf } from "../decisions.ts";
 import { type OutboxAnswerDeps, answerDraft } from "../outbox-answer.ts";
 import { type SecretAnswerDeps, answerSecret, dismissSecret } from "../secret-requests.ts";
 import { type DecisionAccess, inboxChanges, inboxRouting } from "./inbox.ts";
@@ -244,19 +244,21 @@ export function mountClientApi(server: {
     askedWords: locale => tr("device.asked-to-join", locale),
   };
   const { decisions } = server;
+  const membersAnswerSecrets = () => principals.installation().mode === "organisation";
   const inboxOf = async (person: ClientPerson) => {
     const reach = world.reachOf(person), roster = principals.byId(person.id);
     const viewer = viewerOf({ id: person.id, identities: roster?.identities ?? [] }, reach, person.role);
     const found = await decisionsFor(decisions.world, viewer);
     return {
       items: [...found.mine, ...found.unread], approvals: decisions.world.approvals(), drafts: decisions.world.drafts(), tasks: decisions.world.tasks(),
-      secrets: decisions.secrets.pending.list().filter(request => reach.agent(request.agentId)), paused: decisions.world.paused(),
+      secrets: decisions.secrets.pending.list().filter(request => seesWait(decisions.world, viewer, request)), paused: decisions.world.paused(),
     };
   };
   // What became of what waited: the gate's record of consents, read by the conversation's lines too, and the board (receipts.ts).
   const consents = consentRecordAt(decisions.approvals.policy.path);
   const receipts: ReceiptAccess = {
     consents: () => consents.all(),
+    consentVisible: (row, person) => seesWait(decisions.world, viewerOf({ id: person.id, identities: [] }, world.reachOf(person), person.role), row),
     whoAnswered: (row, me) => whoAnswered(row, principals, me),
     personOf: id => { const person = principals.byId(id) ?? principals.personOf(id); return person === undefined ? undefined : { id: person.id, name: person.name }; },
   };
@@ -266,7 +268,8 @@ export function mountClientApi(server: {
     const everyone = { principalId: "", identities: [], all: true, sees: { agent: () => true, box: () => true, task: () => true } };
     const all = await decisionsFor(decisions.world, everyone);
     const found = { items: [...all.mine, ...all.unread], approvals: decisions.world.approvals(), drafts: decisions.world.drafts(), tasks: decisions.world.tasks(), secrets: decisions.secrets.pending.list() };
-    for (const line of inboxChanges(changes.lastOf("inbox"), inboxRouting(found))) changes.append(line);
+    const ownerOfSecret = membersAnswerSecrets() ? decisions.secrets.ownerOf : undefined;
+    for (const line of inboxChanges(changes.lastOf("inbox"), inboxRouting(found, ownerOfSecret))) changes.append(line);
     // And what was answered: a record per receipt not yet told of, oldest first (receipts.ts). One the ledger has let go of is not told again.
     const answered = answeredOf(decisions.world.tasks(), receipts.consents(), id => registry.has(id));
     const horizon = Date.now() - (RETAIN_DAYS - 1) * 24 * 3_600_000;
@@ -279,8 +282,9 @@ export function mountClientApi(server: {
     answerApproval: input => answerApproval(decisions.approvals, input),
     answerDraft: (id, answer, by, decider) => answerDraft(decisions.drafts, id, answer, by, decider),
     say: (person, agentId, conversation, text, questionId) => decisions.say(person.id, agentId, conversation, text, questionId),
-    saveSecret: (id, value, by, forAgent) => answerSecret(decisions.secrets, id, value, by, forAgent),
-    dismissSecret: (id, by, forAgent) => dismissSecret(decisions.secrets, id, by, { agentId: forAgent }),
+    membersAnswerSecrets,
+    saveSecret: (id, value, by, forAgent, group) => answerSecret(decisions.secrets, id, value, by, forAgent, undefined, group),
+    dismissSecret: (id, by, forAgent, group) => dismissSecret(decisions.secrets, id, by, { agentId: forAgent, group }),
     work: (person, taskId, decision, until, note) => decisions.work(person.id, taskId, decision, until, note),
     stepUpKeyOf: id => devices.stepUpKeyOf(id),
     noteInbox,

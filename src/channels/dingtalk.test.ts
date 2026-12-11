@@ -466,9 +466,9 @@ test("a card press resolves the pending approval and answers in its room", async
   };
 
   // Delivery would record the mapping; simulate a live one directly.
-  const map = (state.adapter as unknown as { cardApprovals: Map<string, { approvalId: string }> })
+  const map = (state.adapter as unknown as { cardApprovals: Map<string, { approvalId: string; chatKey: string }> })
     .cardApprovals;
-  map.set("lumenbox-1-a", { approvalId: "appr-9" });
+  map.set("lumenbox-1-a", { approvalId: "appr-9", chatKey: "dingtalk:cid7" });
 
   const frame = JSON.stringify({
     userId: "staff9",
@@ -500,6 +500,18 @@ test("a card press resolves the pending approval and answers in its room", async
     async () => ""
   );
   assert.equal(decisions.length, 1);
+
+  // The same person last spoke in a group, but the instance they pressed was direct.
+  (state.adapter as unknown as { identities: Map<string, string> }).identities.set("dingtalk:staff9", "cid7");
+  (state.adapter as unknown as { conversations: Map<string, { conversationType: string; userId: string }> })
+    .conversations.set("cid_private", { conversationType: "1", userId: "staff9" });
+  map.set("lumenbox-1-private", { approvalId: "appr-private", chatKey: "dingtalk:cid_private" });
+  await state.adapter.receive(JSON.stringify({
+    type: "CALLBACK",
+    headers: { topic: CARD_CALLBACK_TOPIC, messageId: "tr-private" },
+    data: JSON.stringify({ userId: "staff9", outTrackId: "lumenbox-1-private", content: '{"action":"once"}', spaceType: "IM_ROBOT" }),
+  }), { respond: () => {} }, async () => "");
+  assert.deepEqual(state.pushes.at(-1), { target: { route: "direct", conversationId: "cid_private", userId: "staff9" }, kind: "text", body: "once recorded" });
 });
 
 test("a press is named by the same function as a message, staff or not (INV-2929)", async () => {
@@ -512,10 +524,10 @@ test("a press is named by the same function as a message, staff or not (INV-2929
     decisions.push({ approvalId: press.approvalId, identity: press.identity });
     return undefined;
   };
-  const map = (state.adapter as unknown as { cardApprovals: Map<string, { approvalId: string }> })
+  const map = (state.adapter as unknown as { cardApprovals: Map<string, { approvalId: string; chatKey: string }> })
     .cardApprovals;
   const press = async (fields: Record<string, string>, card: string, approvalId: string) => {
-    map.set(card, { approvalId });
+    map.set(card, { approvalId, chatKey: "dingtalk:cid7" });
     await state.adapter.receive(
       JSON.stringify({
         type: "CALLBACK",
@@ -907,12 +919,18 @@ test("a consent card that ended is rewritten by its instance id: the ending in t
   recordedFetch(t, recorder, url => (url.includes("oauth2/accessToken") ? TOKEN_ANSWER : { status: 200, payload: {} }));
   const adapter = new DingTalkChannel("d1", "s", () => {}, undefined, "tpl.schema");
   const internals = adapter as unknown as { conversations: Map<string, { conversationType?: string }>; identities: Map<string, string> };
-  internals.conversations.set("cid7", { conversationType: "2" });
+  internals.conversations.set("cid_private", { conversationType: "1" });
+  internals.conversations.set("cid7", {});
   internals.identities.set("dingtalk:staff9", "cid7");
   const card = { approvalId: "appr-9", agentName: "Ada", description: "rm -rf build", stakes: "停着，直到有人回复。", action: "在这台电脑上运行命令" };
 
-  const handle = await adapter.postApprovalCard!("dingtalk:staff9", card);
+  await assert.rejects(adapter.postApprovalCard!("dingtalk:staff9", card, "dingtalk:unknown"), /no known chat/);
+  const handle = await adapter.postApprovalCard!("dingtalk:staff9", card, "dingtalk:cid_private");
   assert.match(handle ?? "", /^lumenbox-/, "the instance id is handed back: it is what a later rewrite names");
+  const delivered = () => recorder.calls.filter(call => call.url.endsWith("/deliver")).map(call => (call.body as { openSpaceId: string }).openSpaceId);
+  assert.deepEqual(delivered(), ["dtv1.card//IM_ROBOT.staff9"], "the private card never follows the person's last group");
+  await adapter.postApprovalCard!("dingtalk:staff9", card, "dingtalk:cid7");
+  assert.deepEqual(delivered(), ["dtv1.card//IM_ROBOT.staff9", "dtv1.card//IM_GROUP.cid7"], "a known group still works when the frame had no type");
 
   await adapter.endWaitCard!(handle!, { kind: "approval", card, how: "expired", mark: "已过期:没有人在时限内回复(没有人拒绝)" });
   const rewrite = recorder.calls.filter(call => call.method === "PUT");

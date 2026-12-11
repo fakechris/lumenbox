@@ -270,13 +270,13 @@ export function clientApi(deps: ClientApiDeps, table: { operations: readonly Ope
     return { credential: found.credential, person };
   }
 
-  /** The same credential, judged again without counting a try: still issued, still in time, its person still there. */
+  /** The same credential and role, judged again without counting a try. A role change requires a fresh stream. */
   function recheck(req: IncomingMessage, caller: Caller): boolean {
     const bearer = /^Bearer\s+(\S+)\s*$/i.exec(req.headers.authorization ?? "")?.[1];
     const found = deps.tokens.clientFor(bearer, now());
     if ("refused" in found || found.credential.id !== caller.credential.id) return false;
     const person = deps.person(found.credential.principalId);
-    return person !== undefined && !(found.credential.kind === "service" && person.role !== "admin");
+    return person?.role === caller.person.role;
   }
 
   function limited(key: string, limit: number): void {

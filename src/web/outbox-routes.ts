@@ -5,7 +5,7 @@
  * agent — the same path a click on the chat card takes.
  */
 
-import type { Decision, OutboxDrafts } from "../host/outbox-drafts.ts";
+import type { Decision, Draft, OutboxDrafts } from "../host/outbox-drafts.ts";
 import type { PolicyGate } from "../host/policy.ts";
 import { apiError } from "./api-error.ts";
 import { answerDraft } from "./outbox-answer.ts";
@@ -17,18 +17,18 @@ export async function outboxRoute(
     policy: Pick<PolicyGate, "pending" | "grant" | "deny">;
     readJson: () => Promise<Record<string, unknown>>;
     /** Whether this caller may answer for the agent that drafted it; driving, like any consent. */
-    mayAnswer: (agentId: string) => boolean;
+    mayAnswer: (draft: Draft) => boolean;
     /** The name the draft is answered under. */
     by: () => string;
     /** Who answered, as the consent record names them: `user:<principal>` (auth.ts `deciderOf`), as the API approvals do (docs/106 §5 R8). */
     decider: () => string;
   }
 ): Promise<{ status: number; body: unknown } | undefined> {
-  if (route === "GET /api/outbox") return { status: 200, body: { drafts: deps.drafts.waiting().filter(draft => deps.mayAnswer(draft.agentId)) } };
+  if (route === "GET /api/outbox") return { status: 200, body: { drafts: deps.drafts.waiting().filter(deps.mayAnswer) } };
   if (route !== "POST /api/outbox/decide") return undefined;
   const body = await deps.readJson();
   const draft = deps.drafts.get(String(body.id ?? ""));
-  if (draft === undefined || !deps.mayAnswer(draft.agentId)) return { status: 404, body: apiError("outbox-unknown") };
+  if (draft === undefined || !deps.mayAnswer(draft)) return { status: 404, body: apiError("outbox-unknown") };
   const answer: Decision | undefined =
     body.decision === "approve" ? { decision: "approve" }
       : body.decision === "edit" ? { decision: "edit", body: String(body.body ?? "") }

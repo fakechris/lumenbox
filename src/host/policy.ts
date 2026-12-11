@@ -141,6 +141,7 @@ export type PolicyDecision =
 
 /** An action waiting for a person. Survives a restart, because the person's answer is worth keeping. */
 export interface PendingApproval {
+  principalId?: string;
   id: string; returnTo?: WorkReturn; grantFingerprint?: string; runLater?: RunLaterFinding; // runLater (INV-1861): the file is run later, and by whom — the card says so
   /**
    * A hash of the exact action as it was described to the person.
@@ -236,7 +237,8 @@ const SHADOW_KEEP = 2_000;
 
 // ── the record ────────────────────────────────────────────────────────────────────────
 
-export type { PolicyEvent, StandingGrant } from "./policy-events.ts"; import { approvalOfRow, type PolicyEvent, type StandingGrant } from "./policy-events.ts";
+export type { PolicyEvent, StandingGrant } from "./policy-events.ts";
+import { approvalOfRow, approvalRequested, shadowSummary, standingGrantEvent, standingGrantOf, type PolicyEvent, type StandingGrant } from "./policy-events.ts";
 
 /**
  * A decision, plus the one row that records what the decision set in motion.
@@ -332,6 +334,7 @@ export class PolicyGate {
    * waiting on you" while the window is closed.
    */
   onApprovalRequested: ((approval: PendingApproval) => void) | undefined;
+  scopeConsent?: () => boolean;
   /** Every approval's ending, told once and from here alone (INV-2849). */
   readonly settlements = new ApprovalSettlements(line => this.log(line));
 
@@ -650,8 +653,9 @@ export class PolicyGate {
     const reused = inputKey === undefined ? undefined : this.turnInputs.get(inputKey);
     // A process-local nonce also bounds unused/session/standing approvals: replay or expiry
     // cannot resurrect consent for the exact original field, not just for a second field.
-    const actionFingerprint = fingerprintOf(this.subjectOf(request.agentId), description + (inputKey === undefined ? "" : `\0${inputKey}\0${reused!.nonce}`));
-    const fingerprint = request.returnTo ? fingerprintOf(this.subjectOf(request.agentId), actionFingerprint + "\0" + JSON.stringify(request.returnTo)) : actionFingerprint;
+    const subject = this.consentSubject(request.agentId, request.principalId);
+    const actionFingerprint = fingerprintOf(subject, description + (inputKey === undefined ? "" : `\0${inputKey}\0${reused!.nonce}`));
+    const fingerprint = request.returnTo ? fingerprintOf(subject, actionFingerprint + "\0" + JSON.stringify(request.returnTo)) : actionFingerprint;
     const inputGrant = inputKey === undefined ? undefined : { key: inputKey, fingerprint };
     // Operator rules and configured per-call approvals continue to take precedence.
     if (reused?.id !== undefined && reused.fingerprint !== undefined && rule?.effect !== "ask" && !this.needsApproval({ ...request, irreversible: undefined }) &&
@@ -711,6 +715,7 @@ export class PolicyGate {
       fingerprint,
       agentId: request.agentId,
       agentName: request.agentName, ...(request.returnTo ? {returnTo:request.returnTo,grantFingerprint:actionFingerprint} : {}),
+      ...(request.principalId !== undefined ? { principalId: request.principalId } : {}),
       description,
       ...(later !== undefined ? { action: runLaterAction(later), runLater: later } : effect.action !== undefined ? { action: effect.action } : {}),
       requestedAt: this.now().toISOString(), tier, ...cardOf({ why: request.why, taskLevel: request.taskLevel, phrase: consentPhrases(request.tool, request.input), local: request.local }),
@@ -727,16 +732,7 @@ export class PolicyGate {
     }
     return {
       decision: { allow: false, reason: approvalReason(description), approval },
-      consequence: {
-        at: approval.requestedAt,
-        kind: "approval-requested",
-        id: approval.id,
-        fingerprint,
-        agentId: approval.agentId, ...(approval.returnTo ? {returnTo:approval.returnTo,grantFingerprint:approval.grantFingerprint} : {}),
-        description, ...(approval.runLater !== undefined ? { runLater: approval.runLater } : {}), ...(approval.tier !== undefined ? { tier: approval.tier } : {}),
-        ...(approval.harnessResumes === true ? { harnessResumes: true } : {}),
-        ...cardOf(approval),
-      },
+      consequence: approvalRequested(approval),
     };
   }
 
@@ -747,10 +743,10 @@ export class PolicyGate {
    * agent, continues once it is answered (`harnessResumes`). Asking twice for the same text
    * returns the one already waiting.
    */
-  requestConfirmation(input: { returnTo?: WorkReturn; agentId: string; agentName: string; description: string; action?: string; why?: string; taskLevel?: 1 | 2 | 3 | 4 | 5; local?: LocalAsk; phrase?: Phrase }): PendingApproval { // why/taskLevel: an Outbox draft's case and its task (INV-1739)
+  requestConfirmation(input: { returnTo?: WorkReturn; principalId?: string | undefined; agentId: string; agentName: string; description: string; action?: string; why?: string; taskLevel?: 1 | 2 | 3 | 4 | 5; local?: LocalAsk; phrase?: Phrase }): PendingApproval {
     // Its own fingerprint space: an extension's reason that happens to read like a gated call's
     // description must neither answer that call's grant nor borrow its approval.
-    const fingerprint = fingerprintOf(this.subjectOf(input.agentId), `extension-confirmation\0${input.description}${input.returnTo ? "\0" + JSON.stringify(input.returnTo) : ""}`);
+    const fingerprint = fingerprintOf(this.consentSubject(input.agentId, input.principalId), `extension-confirmation\0${input.description}${input.returnTo ? "\0" + JSON.stringify(input.returnTo) : ""}`);
     const existing = this.awaiting.get(fingerprint);
     if (existing?.harnessResumes === true) return existing;
     const approval: PendingApproval = {
@@ -762,18 +758,10 @@ export class PolicyGate {
       ...cardOf(input),
       requestedAt: this.now().toISOString(),
       harnessResumes: true, ...(input.returnTo ? {returnTo:input.returnTo} : {}),
+      ...(input.principalId !== undefined ? { principalId: input.principalId } : {}),
     };
     this.awaiting.set(fingerprint, approval);
-    this.append({
-      at: approval.requestedAt,
-      kind: "approval-requested",
-      id: approval.id,
-      fingerprint,
-      agentId: approval.agentId,
-      description: approval.description,
-      ...cardOf(approval),
-      harnessResumes: true, ...(input.returnTo ? {returnTo:input.returnTo} : {}),
-    });
+    this.append(approvalRequested(approval));
     this.log(`waiting for a person to confirm: ${input.description}`);
     try {
       this.onApprovalRequested?.(approval);
@@ -827,18 +815,14 @@ export class PolicyGate {
    * person deciding whether to turn enforcement on can see what it would have cost them: how
    * often they would have been asked, and about what.
    */
-  tierShadow(windowDays = 7, include: (agentId: string) => boolean = () => true): { mode: TierGateMode; since: string; total: number; tools: { tool: string; count: number; recent: string[] }[] } {
+  tierShadow(windowDays = 7, include: (agentId: string) => boolean = () => true, includeText = true) {
     const since = new Date(this.now().getTime() - windowDays * 24 * 60 * 60_000).toISOString();
-    const tools = new Map<string, { count: number; recent: string[] }>();
-    for (const ask of this.shadowAsks) {
-      if (ask.at < since || !include(ask.agentId)) continue; // a person is shown only the asks of agents they may see (INV-2083)
-      const entry = tools.get(ask.tool) ?? { count: 0, recent: [] };
-      entry.count += 1;
-      entry.recent = [ask.request, ...entry.recent].slice(0, 3);
-      tools.set(ask.tool, entry);
-    }
-    const list = [...tools.entries()].map(([tool, entry]) => ({ tool, ...entry })).sort((a, b) => b.count - a.count);
-    return { mode: this.limits.tierGate ?? "shadow", since, total: list.reduce((sum, entry) => sum + entry.count, 0), tools: list };
+    return { mode: this.limits.tierGate ?? "shadow", ...shadowSummary(this.shadowAsks, since, include, includeText) };
+  }
+
+  private consentSubject(agentId: string, principalId?: string): string {
+    const box = this.subjectOf(agentId);
+    return principalId === undefined || !this.scopeConsent?.() ? box : JSON.stringify([box, principalId]);
   }
 
   private noteShadowAsk(ask: { at: string; tool: string; agentId: string; request: string }): void {
@@ -881,22 +865,16 @@ export class PolicyGate {
     }
 
     if (scope === "always") {
-      this.always.set(found.grantFingerprint ?? found.fingerprint, {
+      const grant: StandingGrant = {
         fingerprint: found.grantFingerprint ?? found.fingerprint,
         description: found.description,
         agentId: found.agentId,
         grantedAt: at,
         id,
-      });
-      this.append({
-        at,
-        kind: "approval-granted-always",
-        id,
-        by,
-        fingerprint: found.grantFingerprint ?? found.fingerprint,
-        description: found.description,
-        agentId: found.agentId,
-      });
+        ...(found.principalId !== undefined ? { principalId: found.principalId } : {}),
+      };
+      this.always.set(grant.fingerprint, grant);
+      this.append(standingGrantEvent(grant, by));
       this.log(`${by} approved, standing until revoked: ${found.description}`);
       this.settled(found, { how: "allowed", by, scope });
       return true;
@@ -1058,7 +1036,7 @@ export class PolicyGate {
           this.verdicts.settle(event.id, "allowed");
           this.awaiting.delete(byId.get(event.id)?.fingerprint ?? event.fingerprint);
           const rule = event.rule === undefined ? undefined : localRuleOf(event.rule);
-          this.always.set(event.fingerprint, { fingerprint: event.fingerprint, description: event.description, agentId: event.agentId, grantedAt: event.at, id: event.id, ...(rule !== undefined ? { rule } : {}) });
+          this.always.set(event.fingerprint, standingGrantOf(event, rule));
           break;
         }
         case "approval-revoked":
