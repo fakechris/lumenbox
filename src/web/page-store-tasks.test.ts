@@ -117,7 +117,7 @@ test("a row read by id later than the list was true is not replaced by that list
   const slowList = h.list(), slowRow = h.rows(["t1"]);
   apply(store, h.set("t1", "newer"));
   settle(store, h);
-  // The list asked before the change lands after the row that holds it: same order position as what is held, so it is taken, but not over the newer row.
+  // The list and the row asked before the change land after the row that holds it.
   assert.equal(storeInstallTasks(store, slowList), "stale", "the order held was read later");
   assert.equal(storeInstallTaskRows(store, slowRow, ["t1"]), "installed");
   assert.deepEqual(shown(store), ["t2 two", "t1 newer"], "the older row changed nothing");
