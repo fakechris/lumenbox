@@ -33,7 +33,7 @@ async function world(t: Parameters<typeof server>[0]) {
   const all = async (token: string) => (await page(token, 0, 100)).items;
   /** Writes into the gate's own record, as a chat door's answer and the host's expiry write it (approval-answer.ts, approval-wait.ts). */
   const gate = (...lines: Record<string, unknown>[]) => appendFileSync(join(box.home, "policy.jsonl"), lines.map(line => `${JSON.stringify(line)}\n`).join(""));
-  const asked = (id: string, description: string, at = new Date()) => ({ at: at.toISOString(), kind: "approval-requested", id, fingerprint: `fp-${id}`, agentId: box.ids.writer, description });
+  const asked = (id: string, description: string, at = new Date()) => ({ at: at.toISOString(), kind: "approval-requested", id, fingerprint: `fp-${id}`, agentId: box.ids.writer, principalId: "dee", description });
   return { box, page, all, gate, asked };
 }
 
@@ -98,7 +98,7 @@ test("an answer from a phone, the page, a chat and the host reads as the dock re
   assert.equal(told.find(item => item.id === later[1]!.id)!.workId, ids.t2);
 });
 
-test("a receipt is seen by whoever reaches its item, and the person's words only with conversation text", async t => {
+test("an approval receipt is private to its owner and its words require conversation text", async t => {
   const { box, all } = await world(t);
   const { ids } = box;
   // Pat refuses PatBot's deploy with a reason; Dee refuses the Writer's rename with one.
@@ -114,9 +114,9 @@ test("a receipt is seen by whoever reaches its item, and the person's words only
   assert.ok((await all(pat)).some(receipt => receipt.id === pats), "Pat reads his own");
   assert.ok(!(await all(dee)).some(receipt => receipt.id === pats), "another member does not list it");
   await assertRefusal(await box.call(box.op("getInboxReceipt"), { token: dee, id: pats }), "api-not-found", "nor read it: as one that does not exist");
-  // A viewer reads what is in reach — the Writer's, in everyone's box — and not Pat's.
+  // Reaching a shared agent does not grant access to a member's receipt.
   const vic = (await box.mint({ principalId: "vic", label: "vic", scopes: ["work:read", "chat:read"] })).token;
-  assert.ok((await all(vic)).some(receipt => receipt.id === dees));
+  assert.ok(!(await all(vic)).some(receipt => receipt.id === dees));
   await assertRefusal(await box.call(box.op("getInboxReceipt"), { token: vic, id: pats }), "api-not-found", "a viewer, out of reach");
   // Without `work:read`, nothing.
   const chatOnly = (await box.mint({ principalId: "dee", label: "chat", scopes: ["chat:read"] })).token;
@@ -128,15 +128,12 @@ test("a receipt is seen by whoever reaches its item, and the person's words only
   const workOnly = (await box.mint({ principalId: "dee", label: "work", scopes: ["work:read"] })).token;
   const blind = await box.mint({ kind: "service", principalId: "ann", label: "board", scopes: ["work:read", "chat:read"], view: { allAgents: true, allWork: true } });
   const reading = await box.mint({ kind: "service", principalId: "ann", label: "reader", scopes: ["work:read", "chat:read"], view: { allAgents: true, allWork: true, conversationText: true } });
-  for (const [token, what] of [[workOnly, "without chat:read"], [blind.token, "a service token whose view has no conversation text"]] as const) {
-    const seen = (await all(token)).find(receipt => receipt.id === dees)!;
-    assert.ok(seen !== undefined, what);
-    assert.deepEqual([seen.outcome, seen.approval!.decision, seen.approval!.reason, seen.approval!.detail, seen.text], ["denied", "refused", undefined, undefined, undefined], what);
-  }
-  assert.equal((await all(reading.token)).find(receipt => receipt.id === dees)!.approval!.reason, "Not this week.", "a view with the text reads the words");
+  const seen = (await all(workOnly)).find(receipt => receipt.id === dees)!;
+  assert.deepEqual([seen.outcome, seen.approval!.decision, seen.approval!.reason, seen.approval!.detail, seen.text], ["denied", "refused", undefined, undefined, undefined]);
+  for (const admin of [blind, reading]) assert.ok(!(await all(admin.token)).some(receipt => receipt.id === dees), "an Admin cannot delegate reading a member’s private receipt");
   // A service token's view narrows: one naming only the hidden agent reads its receipt and not the Writer's.
   const narrow = (await box.mint({ kind: "service", principalId: "ann", label: "quiet", scopes: ["work:read"], view: { agentIds: [ids.hidden] } })).token;
-  assert.deepEqual((await all(narrow)).map(receipt => receipt.approval?.id), ["ap-done"]);
+  assert.deepEqual((await all(narrow)).map(receipt => receipt.approval?.id), []);
 });
 
 test("since pages each receipt once, and one recorded late with an earlier time comes after what was read", async t => {

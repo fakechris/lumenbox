@@ -45,6 +45,8 @@ export interface ChangeLine {
   /** Work: who asked and who holds it, as of this change. */
   requester?: string;
   assigneeId?: string;
+  /** Organisation secret request: its resolved owner, or null if unclaimed. Absent on older records with no ownership proof. */
+  secretOwner?: string | null;
   /** Agent: its box, and a fingerprint of what a client shows of it, so a restart does not announce what did not change. */
   boxId?: string;
   print?: string;
@@ -56,6 +58,10 @@ export interface ChangeLine {
 }
 
 export type ChangeInput = Omit<ChangeLine, "seq" | "at">;
+
+export function isSecretInboxChange(line: Pick<ChangeLine, "type" | "id">): boolean {
+  return line.type === "inbox" && line.id.startsWith("secret:");
+}
 
 export class ChangeLedger {
   private lines: ChangeLine[] = [];

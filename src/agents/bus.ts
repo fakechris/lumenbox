@@ -148,6 +148,7 @@ export class AgentBus {
   snapshot() { return { running: [...this.active.entries()].map(([key, row]) => ({ agentId: agentOfKey(key), conversation: key.slice(key.indexOf("\0") + 1), workId: row.workId })), queued: [...this.pending.entries()].flatMap(([agentId, rows]) => rows.map(message => ({ agentId, message }))) }; }
   discardRevoked(): void { for (const id of this.pending.keys()) this.dropStaleWork(id); }
   private ownFrom: number | undefined; // the first admission this process made
+  /** Set by a host that is still recovering (start-gate.ts, INV-2852): no turn runs before it resolves, and what is admitted meanwhile stays queued. */ holdUntil?: Promise<unknown>;
   private inboxReplayed = false;
   recover(): number {
     const pending = this.inbox?.pending() ?? [];
@@ -629,7 +630,7 @@ export class AgentBus {
    * so it opens a turn of its own once the conversation is free, where the agent reads it
    * as what it is: a late report, not an instruction.
    */
-  deliverSystem(agentId: string, text: string, conversation: string = MAIN_CONVERSATION, related?: WorkStamp | string, asked?: boolean, wordOf?: string): Delivery {
+  deliverSystem(agentId: string, text: string, conversation: string = MAIN_CONVERSATION, related?: WorkStamp | string, asked?: boolean, wordOf?: string, principalId?: string): Delivery {
     const work = typeof related === "string" ? this.workAttention?.forId(agentId, conversation, related) : related;
     if (related && this.workAttention && (!work || !this.workAttention.valid(work, agentId))) {
       // Retain a late result for diagnosis, drop it at once, and never reinterpret it as new work. Said as what it is: no sequence (INV-2850).
@@ -645,7 +646,7 @@ export class AgentBus {
       priority: false,
       receivedAt: new Date().toISOString(),
       ...(conversation !== MAIN_CONVERSATION ? { conversation } : {}), ...(asked === true ? { asked: true as const } : {}), // the card's standing (INV-1844)
-      ...(wordOf !== undefined ? { wordOf } : {}), // whose words these are, when a person's (INV-2387)
+      ...(wordOf !== undefined ? { wordOf } : {}), ...(principalId !== undefined ? { principalId } : {}),
     });
     void this.wake(agentId);
     return { how: "queued", seq };
@@ -878,7 +879,7 @@ export class AgentBus {
 
     // Every caller chains onto the current tail *for this conversation*: turns for one agent-and-conversation run in
     // arrival order, exactly one in flight, while a different conversation of the same agent runs concurrently.
-    const previous = this.chains.get(key) ?? Promise.resolve();
+    const previous = this.chains.get(key) ?? this.holdUntil ?? Promise.resolve();
 
     const run = (async () => {
       await previous;
