@@ -3,7 +3,7 @@
      family: spec
      status: current
      domain: dingtalk-wire
-     updated: 2026-12-10
+     updated: 2026-12-11
 -->
 # The DingTalk wire
 
@@ -50,6 +50,26 @@ last sender on record. When neither exists the manager falls back to the text ac
 line; in practice that line is nearly unreachable, because a card is always a
 reaction to a message that just refreshed the record — the fallback is defensive,
 not a path a person normally sees.
+
+## Outside contacts in group chats
+
+A consent card sent to an outside contact without a staff ID uses
+[DingTalk's union-ID mode](https://open.dingtalk.com/document/orgapp/interface-for-creating-a-card-instance).
+The button callback's [`userId`](https://open.dingtalk.com/document/orgapp/event-callback-card)
+then carries a union ID, not a staff ID. LumenBox matches it to the same
+`sid:` identity as the person's messages, using the optional
+[`senderUnionId`](https://open.dingtalk.com/document/development/receive-message)
+on an earlier bot message. It remembers that match across restarts for the same
+DingTalk door and app. A match does not grant permission to answer.
+
+If the bot has not seen that ID, the press does not answer the request. The card
+also explains how to @mention the bot and reply with `/consent <审批编号> 允许`,
+`/consent <审批编号> 一直允许`, or `/consent <审批编号> 拒绝`. The number binds the
+reply to that card, even if another request arrived or the host restarted.
+Staff cards, including those already sent, keep using staff IDs. Questions
+on DingTalk still go out as text, not as cards.
+The external-account flow is based on the documented fields and isolated tests;
+it has not yet been verified in a live DingTalk group.
 
 ## The consent card after its request has ended
 

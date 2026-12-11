@@ -10,7 +10,10 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { PersonWaits } from "../host/person-waits.ts";
 import {
   CARD_CALLBACK_TOPIC,
   CHUNK_CHARS,
@@ -36,6 +39,7 @@ import {
 import { roomFactsOf } from "./dingtalk-room.ts";
 import { looksLikeMarkdown as fromShared } from "./markdown.ts";
 import { looksLikeMarkdown as fromFeishu } from "./feishu.ts";
+import type { SentWaitCard } from "./wait-cards.ts";
 
 const TEXT_FRAME = (payload: Partial<BotMessage>): string =>
   JSON.stringify({
@@ -420,8 +424,8 @@ test("a card press parses into a decision or refuses to", () => {
   const deny = approvalPressFrom({ ...base, content: "not json at all" });
   assert.equal(deny, undefined);
   assert.equal(approvalPressFrom({ ...base, content: '{"action":"agree"}' }), undefined);
-  assert.equal(approvalPressFrom({ content: '{"action":"once"}' }), undefined,
-    "no user id — nobody to attribute the decision to");
+  assert.equal(approvalPressFrom({ outTrackId: base.outTrackId, content: '{"action":"once"}' })?.userId, "",
+    "a press with no id can get text guidance but cannot name a person");
   assert.equal(approvalPressFrom({ userId: "s", outTrackId: "", content: '{"action":"deny"}' }),
     undefined, "no instance id — no approval this could answer");
 });
@@ -560,7 +564,7 @@ test("dingtalk.ts spells no identity by hand: dingtalk-sender.ts is the only pro
   // one outside contact two ways. Chat keys name rooms and stay here; anything else is a person.
   const source = readFileSync(new URL("./dingtalk.ts", import.meta.url), "utf8");
   const built = [...source.matchAll(/`\$\{this\.name\}:\$\{\s*([\w.]+)/g)].map(match => match[1]);
-  const chatKeys = ["payload.conversationId", "conversationId", "press.spaceId"];
+  const chatKeys = ["payload.conversationId", "conversationId"];
   assert.deepEqual(built.filter(expression => !chatKeys.includes(expression!)), []);
 });
 
@@ -656,6 +660,113 @@ function recordedFetch(
 }
 
 const TOKEN_ANSWER = { status: 200, payload: { accessToken: "tok-1", expireIn: 7200 } };
+
+test("an outside contact can answer their own group consent by union ID after a restart, not somebody else's", async t => {
+  const home = mkdtempSync(join(tmpdir(), "ding-card-senders-"));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const card = { approvalId: "appr-external", agentName: "Ada", description: "Read the report", stakes: "Waiting for consent." };
+  const path = join(home, "waits.jsonl");
+  const open = (app = "robot-a") => {
+    const waitCards = new PersonWaits<SentWaitCard>(path);
+    return { waitCards, adapter: new DingTalkChannel(app, "secret", () => {}, undefined, "tpl.schema", undefined, "dingtalk", { home, waitCards }) };
+  };
+  const recorder: { calls: { method: string; url: string; body: unknown }[] } = { calls: [] };
+  recordedFetch(t, recorder, url => url.includes("oauth2/accessToken") ? TOKEN_ANSWER : { status: 200, payload: {} });
+  const noReply = async () => undefined;
+  const wire = { respond: () => {} };
+  const original = open();
+  const external = { ...GROUP_TEXT, senderStaffId: "", senderId: "ext-1" };
+  const identities: string[] = [];
+  await original.adapter.receive(TEXT_FRAME({ ...external, senderUnionId: "union-ext" }), wire, async msg => {
+    identities.push(msg.identity);
+    return undefined;
+  });
+  await original.adapter.receive(TEXT_FRAME({ ...external, msgId: "msg-other", senderId: "ext-2", senderUnionId: "union-other" }), wire, noReply);
+  assert.deepEqual(identities, ["dingtalk:sid:ext-1"], "normal bot messages still use the existing identity");
+  const handle = await original.adapter.postApprovalCard!(identities[0]!, card, "dingtalk:cid7");
+  assert.ok(handle);
+  const created = recorder.calls.find(call => call.method === "POST" && call.url.endsWith("/card/instances"));
+  assert.ok(created);
+  const body = created.body as { userIdType: number; cardData: { cardParamMap: { description: string } } };
+  assert.equal(body.userIdType, 2);
+  assert.match(body.cardData.cardParamMap.description, /\/consent appr-external 允许/);
+  original.waitCards.ask({ waitId: card.approvalId, agentId: "ada", at: new Date().toISOString(), kind: "approval",
+    adapter: "dingtalk", handle, identity: identities[0]!, chatKey: "dingtalk:cid7", card });
+
+  const restarted = open();
+  const decisions: unknown[] = [];
+  restarted.adapter.onApprovalAction(async decision => {
+    decisions.push(decision);
+    restarted.waitCards.end(decision.approvalId, { how: "answered", by: decision.identity });
+    return "Consent recorded.";
+  });
+  const press = (adapter: DingTalkChannel, userId?: string) => adapter.receive(JSON.stringify({
+    type: "CALLBACK", headers: { topic: CARD_CALLBACK_TOPIC, messageId: "card-press" },
+    data: JSON.stringify({ userId, outTrackId: handle, content: '{"cardPrivateData":{"params":{"action":"once"}}}' }),
+  }), wire, noReply);
+  const otherApp = open("robot-b");
+  otherApp.adapter.onApprovalAction(async decision => { decisions.push(decision); return "Wrong app"; });
+  await press(otherApp.adapter, "union-ext");
+  await press(restarted.adapter, "ext-1");
+  await press(restarted.adapter, "union-other");
+  await press(restarted.adapter);
+  assert.deepEqual(decisions, [], "only the recipient's observed union ID can reach approval authorization");
+  assert.equal(restarted.waitCards.get(card.approvalId)?.waitId, card.approvalId, "unidentified presses don't consume the wait");
+  const replies = () => recorder.calls.filter(call => call.url.endsWith("/robot/groupMessages/send"))
+    .map(call => call.body as { openConversationId: string; msgParam: string });
+  assert.equal(replies().length, 4);
+  assert.ok(replies().every(reply => reply.openConversationId === "cid7" && reply.msgParam.includes("/consent appr-external 允许")));
+
+  await press(restarted.adapter, "union-ext");
+  await press(restarted.adapter, "union-ext");
+  assert.deepEqual(decisions, [{ approvalId: "appr-external", reply: "once", identity: "dingtalk:sid:ext-1" }]);
+  assert.match(replies().at(-1)!.msgParam, /Consent recorded/);
+});
+
+test("internal cards keep staff ID mode and an already-posted card still accepts a staff press", async t => {
+  const home = mkdtempSync(join(tmpdir(), "ding-legacy-card-"));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const waitCards = new PersonWaits<SentWaitCard>(null);
+  const adapter = new DingTalkChannel("robot", "s", () => {}, undefined, "tpl.schema", undefined, "dingtalk", { home, waitCards });
+  const recorder: { calls: { method: string; url: string; body: unknown }[] } = { calls: [] };
+  recordedFetch(t, recorder, url => url.includes("oauth2/accessToken") ? TOKEN_ANSWER : { status: 200, payload: {} });
+  const card = { approvalId: "appr-staff", agentName: "Ada", description: "Read the report", stakes: "Waiting for consent." };
+  const wire = { respond: () => {} };
+  const noReply = async () => undefined;
+  await adapter.receive(TEXT_FRAME({ ...GROUP_TEXT, senderUnionId: "union-staff9" }), wire, noReply);
+  await adapter.postApprovalCard!("dingtalk:staff9", card, "dingtalk:cid7");
+  const created = recorder.calls.find(call => call.method === "POST" && call.url.endsWith("/card/instances"));
+  assert.ok(created);
+  assert.equal((created.body as { userIdType?: number }).userIdType, undefined, "DingTalk's default is staff ID mode");
+
+  const handle = "lumenbox-1730000000000-0";
+  waitCards.ask({ waitId: card.approvalId, agentId: "ada", at: new Date().toISOString(), kind: "approval", adapter: "dingtalk", handle,
+    identity: "dingtalk:staff9", chatKey: "dingtalk:cid7", card });
+  const decisions: unknown[] = [];
+  adapter.onApprovalAction(async decision => { decisions.push(decision); return "Consent recorded."; });
+  const press = (userId: string, door = adapter, instanceId = handle) => door.receive(JSON.stringify({
+    type: "CALLBACK", headers: { topic: CARD_CALLBACK_TOPIC, messageId: "card-press" },
+    data: JSON.stringify({ userId, outTrackId: instanceId, content: '{"action":"deny"}' }),
+  }), wire, noReply);
+  await press("sid:ext-1");
+  await press("staff9");
+  assert.deepEqual(decisions, [{ approvalId: "appr-staff", reply: "deny", identity: "dingtalk:staff9" }]);
+
+  const dmHandle = "lumenbox-1730000000001-0";
+  waitCards.ask({ waitId: "appr-dm", agentId: "ada", at: new Date().toISOString(), kind: "approval", adapter: "dingtalk",
+    handle: dmHandle, identity: "dingtalk:staff9", chatKey: "dingtalk:dm7", card: { ...card, approvalId: "appr-dm" } });
+  const cold = new DingTalkChannel("robot", "s", () => {}, undefined, "tpl.schema", undefined, "dingtalk", { home, waitCards });
+  cold.onApprovalAction(async decision => { decisions.push(decision); return "Consent recorded."; });
+  const beforeColdPress = recorder.calls.length;
+  await press("staff9", cold, dmHandle);
+  assert.equal(decisions.length, 1, "do not settle a legacy card without knowing its confirmation route");
+  assert.ok(recorder.calls.slice(beforeColdPress).some(call => call.url.endsWith("/robot/oToMessages/batchSend")));
+  assert.ok(!recorder.calls.slice(beforeColdPress).some(call => call.url.endsWith("/robot/groupMessages/send")));
+  await cold.receive(TEXT_FRAME({ ...GROUP_TEXT, conversationId: "dm7", conversationType: "1", sessionWebhookExpiredTime: 0 }), wire, noReply);
+  await press("staff9", cold, dmHandle);
+  assert.deepEqual(decisions.at(-1), { approvalId: "appr-dm", reply: "deny", identity: "dingtalk:staff9" });
+  assert.ok(recorder.calls.at(-1)?.url.endsWith("/robot/oToMessages/batchSend"), "a known private confirmation goes to the staff member");
+});
 
 test("a task card is created into the room's space and rewritten by its handle", async t => {
   const recorder: { calls: { method: string; url: string; body: unknown }[] } = { calls: [] };
