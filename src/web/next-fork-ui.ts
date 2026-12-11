@@ -376,7 +376,7 @@ function forkInspectorBlock(agent) {
   if (metaRow.childNodes.length) head.appendChild(metaRow);
   if (fork.taskId) {
     // Which work it was sent out for, and the way back to it (INV-2676): a run is read here, the work on its panel.
-    var ofWork = next.rows.filter(function (row) { return row.id === fork.taskId; })[0];
+    var ofWork = taskRows().filter(function (row) { return row.id === fork.taskId; })[0];
     var back = el("button", "elsewhere", t("ui.next.fork.ofWork", { work: (ofWork && ofWork.title) || forkUi.workTitles[fork.taskId] || fork.taskId }));
     back.type = "button";
     back.dataset.forkWork = fork.taskId;

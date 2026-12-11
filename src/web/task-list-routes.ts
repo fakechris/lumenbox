@@ -1,4 +1,10 @@
-/** Paged board projection. Snapshots retain ids, never task bodies or authorization. */
+/**
+ * Paged board projection. Snapshots retain ids, never task bodies or authorization.
+ *
+ * Every answer says the stream position it is true at (`position`, INV-2853): the work is read and the position taken
+ * in one synchronous step, so a page that holds rows by id can tell which of two answers is the later, and which
+ * events an answer already contains. With `ids`, `head` is the list's order as of the same position, as long as `limit`.
+ */
 import { randomUUID } from "node:crypto";
 import type { ServerResponse } from "node:http";
 import type { Task } from "../host/tasks.ts";
@@ -36,12 +42,15 @@ export class TaskListPages {
 }
 
 export function taskListRoute(route: string, url: URL, res: ServerResponse, deps: {
+  /** The event stream's position now. */
+  position?: () => string;
   pages: TaskListPages; tasks: () => readonly Task[]; allowed: (task: Task) => boolean; detail: (task: Task) => unknown; summary?: (task: Task) => unknown; audience?: (task: Task) => string;
   send: (res: ServerResponse, status: number, body: unknown) => void;
 }): boolean {
   if (route !== "GET /api/tasks/list" && route !== "GET /api/tasks/item") return false;
   const search = (url.searchParams.get("search") ?? "").trim().slice(0, 200).toLocaleLowerCase();
   const other = url.searchParams.get("other") === "1";
+  const position = deps.position?.();
   const available = deps.tasks().filter(deps.allowed).filter(task => !url.searchParams.has("agent") || task.assigneeId === url.searchParams.get("agent")).filter(task => !url.searchParams.has("conversation") || (task.conversation === url.searchParams.get("conversation")) !== other);
   if (route.endsWith("/item")) {
     const task = available.find(task => task.id === url.searchParams.get("task"));
@@ -61,17 +70,17 @@ export function taskListRoute(route: string, url: URL, res: ServerResponse, deps
   });
   const project = deps.summary ?? deps.detail;
   const ids = url.searchParams.get("ids");
+  const limit = Math.min(100, Math.max(1, Math.trunc(Number(url.searchParams.get("limit") ?? 50))));
   if (ids !== null) {
     const requested = ids.split(",").slice(0, 100), byId = new Map(rows.map(task => [task.id, task]));
-    deps.send(res, 200, { tasks: requested.flatMap(id => byId.has(id) ? [project(byId.get(id)!)] : []),
-      head: rows.slice(0, 50).map(task => task.id), total: rows.length }); return true;
+    deps.send(res, 200, { position, tasks: requested.flatMap(id => byId.has(id) ? [project(byId.get(id)!)] : []),
+      head: rows.slice(0, Number.isFinite(limit) ? limit : 50).map(task => task.id), total: rows.length }); return true;
   }
-  const limit = Math.min(100, Math.max(1, Math.trunc(Number(url.searchParams.get("limit") ?? 50))));
   try {
     if (!Number.isFinite(limit)) throw new Error("invalid limit");
     const query = [search, scope, inbox, priority, other, url.searchParams.get("agent"), url.searchParams.get("conversation"), unfinished];
     const page = deps.pages.read(rows, JSON.stringify(query), url.searchParams.get("cursor"), limit);
-    deps.send(res, 200, { ...page, tasks: page.tasks.map(project) });
+    deps.send(res, 200, { position, ...page, tasks: page.tasks.map(project) });
   } catch {
     deps.send(res, 409, { reset: true, ...apiError("task-execution-reset") });
   }

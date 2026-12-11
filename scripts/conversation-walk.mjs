@@ -60,10 +60,15 @@ async function walk(lang, browser, words, steps, env) {
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, extraHTTPHeaders: headers });
   const page = await context.newPage(), errors = [];
   page.on("pageerror", error => errors.push(error.message));
+  // What the page asks the host for, as it asks: a step counts the reads between two of its moments (INV-2853).
+  const asked = [];
+  page.on("request", request => { const url = new URL(request.url()); if (url.pathname.startsWith("/api/") && request.method() === "GET") asked.push(url.pathname + url.search); });
   const c = {
     page, lang, meta: fixture.meta, w: WORDS[lang], s: SAYS[lang], said: [],
     t: (key, vars) => (words[lang][key] === undefined ? `«${key}»` : fill(words[lang][key], vars)),
     seen: () => read(page),
+    /** The reads the page has asked for since `from` (a length of this same list, taken earlier). */
+    asked: (from = 0) => asked.slice(from),
     send: async (text, recorded = text) => { if (await page.locator("#need-focus").isVisible()) await page.keyboard.press("Escape"); await page.fill("#composer-text", text); await page.keyboard.press("Enter"); c.said.push(recorded); await page.waitForTimeout(250); },
     idle: async () => { await settle(page, c.quiet); await page.waitForTimeout(500); },
     /** No turn runs in the conversation the page has open, and nothing the person sent there waits to be read: the server's word. */

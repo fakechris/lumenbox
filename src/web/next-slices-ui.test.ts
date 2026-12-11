@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import vm from "node:vm";
 import { NEXT_VIEWS_JS } from "./next-views-ui.ts";
-import { PAGE_STORE_JS } from "./page-store.ts";
+import { NEXT_STORE_JS } from "./next-store-ui.ts";
 
 const tick = () => new Promise<void>(resolve => setImmediate(resolve));
 
@@ -30,7 +30,7 @@ function page() {
   const line = { hidden: true, textContent: "" };
   let drawn = 0, timer = 0;
   const c = vm.createContext({
-    next: { view: "chat", agents: {}, mine: [], unread: [], rows: [], loading: false }, boxes: {}, settings: {}, member: {}, panel: {}, chat: { agentId: "", conversation: "main" }, workFiles: {},
+    next: { view: "chat", agents: {}, mine: [], unread: [], loading: false }, boxes: {}, settings: {}, member: {}, panel: {}, chat: { agentId: "", conversation: "main" }, workFiles: {},
     getJson: (url: string) => new Promise((resolve, reject) => reads.push({ url, resolve, reject })),
     setTimeout(fn: () => void, delay: number) { timers.push({ fn, delay, id: ++timer }); return timer; },
     clearTimeout(id: number) { const at = timers.findIndex(row => row.id === id); if (at >= 0) timers.splice(at, 1); },
@@ -39,7 +39,7 @@ function page() {
     render() { drawn++; }, renderSide() {}, failed() {}, stillWaiting: (rows: unknown[]) => rows, comeBackWhenDue() {}, setChatTarget() {}, rereadRole() {}, loadSystemWork() {}, renderPanel() {},
     chatEvent() {}, cardsEvent() {}, boxSetupEvent() {}, directoryEvent() {}, panelChanged() {}, invalidateAgentTemplate() {}, loadSystem() {},
   });
-  vm.runInContext(`${PAGE_STORE_JS}\nvar refreshTimer = 0, stream = { source: null, state: "", tries: 0, timer: 0 };\n${NAMES.map(name => sourceOf(NEXT_VIEWS_JS, name)).join("\n")}`, c);
+  vm.runInContext(`${NEXT_STORE_JS}\nvar refreshTimer = 0, stream = { source: null, state: "", tries: 0, timer: 0 };\n${NAMES.map(name => sourceOf(NEXT_VIEWS_JS, name)).join("\n")}`, c);
   /** Every timer that is due runs: the page's own delays, not the test's. */
   const elapse = async () => { for (const row of timers.splice(0)) row.fn(); await tick(); };
   const asked = () => reads.map(read => read.url.replace(/[?].*$/, ""));
@@ -143,4 +143,91 @@ test("the stream is kept open: its state is said while it is down, a connection 
   assert.equal(p.run("storeAgentRunning(store, 'ada')"), false, "and the dot does not outlive the host that was running the turn");
   first.onerror!();
   assert.equal(p.sources.length, 3, "an old connection's late error opens nothing");
+});
+
+/** The work a stand-in host holds, read whole or by id, each answer with the stream position it is true at. */
+function work(p: ReturnType<typeof page>) {
+  const rows: { id: string; title: string }[] = [];
+  const answer = (url: string) => {
+    const ids = new URL(url, "http://page").searchParams.get("ids");
+    return ids === null ? { position: p.position(), tasks: rows.map(row => ({ ...row })) }
+      : { position: p.position(), tasks: rows.filter(row => ids.split(",").includes(row.id)).map(row => ({ ...row })), head: rows.map(row => row.id) };
+  };
+  return {
+    rows, answer,
+    set(id: string, title: string) { const row = rows.find(row => row.id === id); if (row) row.title = title; else rows.unshift({ id, title }); p.event({ type: "task_changed", taskId: id, revision: title }); },
+    shown: () => JSON.parse(JSON.stringify(p.run("taskRows()"))) as { id: string; title: string }[],
+    /** The reads of work that are out, oldest first. */
+    out: () => p.reads.filter(read => read.url.startsWith("/api/tasks/list")),
+  };
+}
+
+test("work that changed is read by its id: a burst of events about three pieces of work is one read naming the three, and never the list", async () => {
+  const p = page(), w = work(p);
+  w.rows.push({ id: "t1", title: "one" }, { id: "t2", title: "two" }, { id: "t3", title: "three" }, { id: "t4", title: "four" });
+  p.run(`installTasks(${JSON.stringify(w.answer("/api/tasks/list?records=user&limit=100"))})`);
+  const untouched = p.run("taskRows()[3]");
+  for (let n = 0; n < 4; n++) for (const id of ["t1", "t2", "t3"]) w.set(id, `${id} v${n}`);
+  await p.elapse();
+  const reads = w.out().map(read => new URL(read.url, "http://page").searchParams.get("ids"));
+  assert.deepEqual(reads, ["t1,t2,t3"], "twelve events: one read, of three rows");
+  const read = w.out()[0]!;
+  p.reads.splice(p.reads.indexOf(read), 1); read.resolve(w.answer(read.url)); await tick(); await p.elapse();
+  assert.deepEqual(w.shown(), w.rows);
+  assert.equal(p.run("taskRows()[3]"), untouched, "a row no event named is the object it was");
+  assert.deepEqual(w.out(), [], "and nothing more is asked");
+});
+
+test("work that changes while its row is being read is read once more when the read lands; the row shown is never the older of the two", async () => {
+  const p = page(), w = work(p);
+  w.rows.push({ id: "t1", title: "one" });
+  p.run(`installTasks(${JSON.stringify(w.answer("/api/tasks/list"))})`);
+  w.set("t1", "second"); await p.elapse();
+  const first = w.out()[0]!, early = w.answer(first.url); // answered now, delivered late
+  w.set("t1", "third"); await p.elapse();
+  assert.equal(w.out().length, 1, "one read of rows at a time");
+  p.reads.splice(p.reads.indexOf(first), 1); first.resolve(early); await tick();
+  assert.deepEqual(w.shown(), [{ id: "t1", title: "second" }]);
+  await p.elapse();
+  const again = w.out()[0]!;
+  assert.ok(again, "what was named meanwhile is asked for");
+  p.reads.splice(p.reads.indexOf(again), 1); again.resolve(w.answer(again.url)); await tick(); await p.elapse();
+  assert.deepEqual(w.shown(), [{ id: "t1", title: "third" }]);
+  assert.deepEqual(w.out(), []);
+});
+
+test("the list read after the person did something, answered after a row that changed since: the row is not put back as it was", async () => {
+  const p = page(), w = work(p);
+  w.rows.push({ id: "t1", title: "one" }, { id: "t2", title: "two" });
+  p.run(`installTasks(${JSON.stringify(w.answer("/api/tasks/list"))})`);
+  p.run("sliceRead('tasks')");                       // asked now…
+  const list = w.out()[0]!, old = w.answer(list.url);
+  w.set("t2", "two, changed"); await p.elapse();     // …the work changes, and its row is read and answered first
+  const row = w.out().find(read => read.url.includes("ids="))!;
+  p.reads.splice(p.reads.indexOf(row), 1); row.resolve(w.answer(row.url)); await tick();
+  p.reads.splice(p.reads.indexOf(list), 1); list.resolve(old); await tick(); await p.elapse();
+  assert.deepEqual(w.shown(), w.rows, "the list from before the change, arriving last, changed nothing");
+});
+
+test("events missed while the connection was down: the list is read whole, once, and a row read from before the gap is not installed", async () => {
+  const p = page(), w = work(p);
+  p.run("streamOpen()");
+  const source = p.sources[0]!;
+  source.onopen!(); source.listeners.checkpoint!({ lastEventId: p.position() });
+  w.rows.push({ id: "t1", title: "one" });
+  p.run(`installTasks(${JSON.stringify(w.answer("/api/tasks/list"))})`);
+  w.set("t1", "seen"); await p.elapse();
+  const row = w.out()[0]!, early = w.answer(row.url);
+  // The connection drops; the host goes on; the stream comes back ahead of the page with nothing replayed.
+  w.rows[0]!.title = "changed unseen"; w.rows.unshift({ id: "t9", title: "new, unseen" });
+  source.listeners.checkpoint!({ lastEventId: "e1:99" });
+  p.reads.splice(p.reads.indexOf(row), 1); row.resolve(early); await tick();
+  assert.deepEqual(w.shown(), [{ id: "t1", title: "one" }], "a row from before the gap is not what is true after it");
+  await p.elapse();
+  const lists = w.out().filter(read => !read.url.includes("ids="));
+  assert.equal(lists.length, 1, "the list is read again, once");
+  for (const read of p.reads.splice(0)) read.resolve(read.url.startsWith("/api/tasks") ? { ...w.answer(read.url), position: "e1:99" } : read.url.startsWith("/api/state") ? { agents: [], box: {} } : read.url.startsWith("/api/attention") ? { mine: [] } : {});
+  await tick(); await p.elapse();
+  assert.deepEqual(w.shown(), w.rows);
+  assert.deepEqual(w.out(), [], "and no row is asked for again");
 });

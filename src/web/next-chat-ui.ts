@@ -44,7 +44,7 @@ function boxesKnown() {
 function agentOwes(agent) {
   if (agent.facts && agent.facts.awaiting) return true;
   return next.mine.some(function (item) {
-    var row = next.rows.filter(function (candidate) { return candidate.id === item.ref; })[0];
+    var row = taskRows().filter(function (candidate) { return candidate.id === item.ref; })[0];
     return row && row.assigneeId === agent.id;
   });
 }
@@ -107,7 +107,7 @@ function agentRow(agent) {
   var title = el("div", "title-row"); title.appendChild(el("span", "title", agent.name));
   // The one that answers this person's direct messages in a chat channel (INV-2221).
   if (settings.me && settings.me.homeAgentId === agent.id) { var mark = el("span", "home-mark", t("ui.next.agent.home")); mark.title = t("ui.next.member.isHome"); title.appendChild(mark); }
-  var deliverables = (next.rows || []).filter(function (row) { return row.assigneeId === agent.id && typeof nextStateOf === "function" && nextGroupOf(nextStateOf(row).key) !== "done"; })
+  var deliverables = taskRows().filter(function (row) { return row.assigneeId === agent.id && typeof nextStateOf === "function" && nextGroupOf(nextStateOf(row).key) !== "done"; })
     .reduce(function (sum, row) { return sum + ((row.deliverables && row.deliverables.length) || 0); }, 0);
   if (deliverables > 0) {
     var badge = el("span", "deliver-mark", "📎" + deliverables);
@@ -566,7 +566,7 @@ function renderThread(view) {
     return;
   }
   // What waits on the person is a card: a result to look at, or a request the agent wrote. One the person put off is a pin again until then.
-  var mine = next.rows.filter(function (row) { return row.assigneeId === chat.agentId; }), delivered = mine.filter(function (row) { return nextStateOf(row).key === "review" && !putOff(row); });
+  var mine = taskRows().filter(function (row) { return row.assigneeId === chat.agentId; }), delivered = mine.filter(function (row) { return nextStateOf(row).key === "review" && !putOff(row); });
   var asking = mine.filter(function (row) { return row.status === "blocked" && nextNeedOf(row) && !putOff(row) && (row.conversation || "main") === chat.conversation; });
   // Waiting items show via the top floating pill + centered focus popover (next-focus-ui.ts, INV-2546).
   var settled = receiptsAmong(); placeDock(agent ? needDock(agent) : null, agent);

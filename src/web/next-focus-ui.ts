@@ -145,7 +145,7 @@ function renderFocusNeed(agent) {
  */
 function renderDecisionCheckpoints(node, decisions) {
   if (!decisions || !decisions.length) return;
-  var rows = (typeof next !== "undefined" && next && next.rows) ? next.rows.filter(function (r) { return !chat.agentId || r.assigneeId === chat.agentId; }) : [];
+  var rows = (typeof taskRows === "function") ? taskRows().filter(function (r) { return !chat.agentId || r.assigneeId === chat.agentId; }) : [];
   var resolved = decisions.map(function (item) {
     var taskId = item.taskId || "", addressed = !!item.addressed;
     if (!taskId && rows.length) {
@@ -212,9 +212,9 @@ function renderSideNeeds() {
   var count = next.mine.length, toRead = (next.unread || []).length; // only what needs the person is counted (docs/121 §3)
   needs.hidden = count === 0;
   needs.textContent = t("ui.next.side.needs", { n: count });
-  var snoozed = next.rows.filter(function (row) { return putOff(row); }).length;
+  var snoozed = taskRows().filter(function (row) { return putOff(row); }).length;
   var todayStart = new Date(); todayStart.setHours(0, 0, 0, 0);
-  var resolvedToday = next.rows.filter(function (row) { return row.receipt && Date.parse(row.receipt.at || "") >= todayStart.getTime(); }).length;
+  var resolvedToday = taskRows().filter(function (row) { return row.receipt && Date.parse(row.receipt.at || "") >= todayStart.getTime(); }).length;
   if (box) box.hidden = count === 0 && snoozed === 0 && resolvedToday === 0 && toRead === 0;
   if (list) {
     list.replaceChildren();
