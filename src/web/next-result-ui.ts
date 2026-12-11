@@ -240,7 +240,7 @@ function resultActs(box, row, card) {
   accept.title = t("ui.next.need.title.accept"); changes.title = t("ui.next.need.title.changes", { name: maker });
   box.dataset.result = row.id;
   accept.addEventListener("click", function () {
-    postJson("/api/tasks/update", { id: row.id, status: "done" }).then(function () { toast(t("ui.next.done.accepted")); refreshSoon(); }, failed);
+    postJson("/api/tasks/update", { id: row.id, status: "done" }).then(function () { toast(t("ui.next.done.accepted")); readAgain(["attention", "state"], row.id); }, failed);
   });
   open.addEventListener("click", function () { openPanel(row.id); });
   if (chat.changing === row.id) {
@@ -249,7 +249,7 @@ function resultActs(box, row, card) {
     input.placeholder = t("ui.next.panel.changesPlaceholder");
     send.addEventListener("click", function () {
       if (!input.value.trim()) return;
-      postJson("/api/tasks/update", { id: row.id, status: "doing", note: input.value.trim() }).then(function () { chat.changing = ""; toast(t("ui.next.done.sent", { name: maker })); refreshSoon(); }, failed);
+      postJson("/api/tasks/update", { id: row.id, status: "doing", note: input.value.trim() }).then(function () { chat.changing = ""; toast(t("ui.next.done.sent", { name: maker })); readAgain(["attention", "state"], row.id); }, failed);
     });
     back.addEventListener("click", function () { chat.changing = ""; render(); });
     box.appendChild(input); acts.appendChild(send); acts.appendChild(back); box.appendChild(acts);

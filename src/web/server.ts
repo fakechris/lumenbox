@@ -71,7 +71,7 @@ import { goalCommand, isGoalCommand } from "../host/goal-mode.ts";
 import { isStandingName, readStanding, STANDING_BYTE_CAP, STANDING_FILES, writeStanding } from "../host/standing.ts";
 import { isRecoveryCommand, recoverTask } from "../host/task-recovery.ts";
 import { isRetryCommand, retryLastAnswer } from "../host/retry-recovery.ts";
-import { missingIds, type PageEvent } from "./page-protocol.ts"; import { ConversationStalls, flightSnapshot } from "./conversation-stalls.ts"; import { goalResumable } from "./goal-resume.ts";
+import { missingIds, type PageEvent } from "./page-protocol.ts"; import { ConversationStalls, flightSnapshot } from "./conversation-stalls.ts"; import { goalResumable } from "./goal-resume.ts"; import { cardsRoute } from "./card-routes.ts"; import { attentionAnswer } from "./attention-answer.ts";
 import { BoxManager, defaultBoxConfig, dockerEnvironment, readBoxToken, uiToken, type DockerEnvironmentState } from "../box/docker.ts";
 import { managesLocalDocker, resolveBoxProvisioner, type BoxProvisioner } from "../box/provisioner.ts";
 import { boxHeldDown, releaseBoxDown } from "../box/held-down.ts"; import { containerIntent } from "../box/container-intent.ts"; import { connectorsFollowVault } from "./connector-secrets.ts";
@@ -4118,10 +4118,8 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
           } })) return;
 
         // Desktops handed to the person (HandOverDesktop), and the hand-back.
-        if (route === "GET /api/handover") {
-          send(res, 200, { pending: pendingHandovers.list().filter(seesWait) });
-          return;
-        }
+        if (cardsRoute(route, body => send(res, 200, body), { position: events.cursor, approvals: orchestrator.policy.pending(), secrets: pendingSecrets.list(), handovers: pendingHandovers.list(),
+          wait: organisation() ? seesWait : undefined, seesWait, seesAgent, mayReadAgent })) return; // GET /api/handover and /api/cards (INV-2853)
         if (route === "POST /api/handover/back") {
           if (refused()) return;
           const body = await readJson(req);
@@ -5774,16 +5772,9 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
           send(res, 200, { part: partIn(view, localeOf(req, url)) }); return;
         }
         if (route === "GET /api/attention") {
-          const me = caller.userId === undefined ? undefined : principals.resolve(caller.userId), board = orchestrator.tasks;
-          const answer = await decisionsFor(decisionWorld, viewerOf(me, readable, callerRole));
-          const shown = (item: AttentionItem) => {
-            const task = board?.get(item.ref);
-            const needsRequester = task && item.kind === "nudged" && !board?.mayDeliver(task, caller.userId ?? "web", "accept");
-            return { ...item, ...(task && mayReadTask(task) ? { reading: readingFor(task) } : {}), level: task?.level,
-              ...(needsRequester ? { requesterSignInRequired: true } : {}) };
-          };
-          const first = (a: AttentionItem, b: AttentionItem) => Number(b.urgent === true) - Number(a.urgent === true) || urgencyOf(a.kind) - urgencyOf(b.kind);
-          send(res, 200, { ...answer, mine: [...answer.mine].sort(first).map(shown), unread: [...answer.unread].sort(first).map(shown), who: me?.name ?? "this installation" });
+          const me = caller.userId === undefined ? undefined : principals.resolve(caller.userId), board = orchestrator.tasks, position = events.cursor;
+          send(res, 200, attentionAnswer(await decisionsFor(decisionWorld, viewerOf(me, readable, callerRole)), { position, who: me?.name ?? "this installation", task: ref => board?.get(ref),
+            mayRead: mayReadTask, reading: readingFor, mayAccept: task => board!.mayDeliver(task, caller.userId ?? "web", "accept") }));
           return;
         }
 

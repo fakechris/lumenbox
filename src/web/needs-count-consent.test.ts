@@ -36,7 +36,8 @@ function page() {
     answer("/api/state", { agents: [{ id: "ada", name: "Ada" }] }); answer("/api/attention", attention); answer("/api/tasks/list", { tasks: [] });
     answer("/api/boxes", { boxes: [] }); answer("/api/setup", {}); answer("/api/personal-boxes/panel", {});
   };
-  const cardsAnswer = (pending: unknown) => { answer("/api/policy", pending); answer("/api/secrets/requests", { requests: [] }); answer("/api/handover", { pending: [] }); };
+  // The three card lists are one read since INV-2853 (`GET /api/cards`); a gate list that failed to read is an answer with no lists.
+  const cardsAnswer = (got: { pending?: unknown[] }) => answer("/api/cards", Array.isArray(got.pending) ? { approvals: got.pending, secrets: [], handovers: [] } : {});
   return { context, draws, refreshAnswers, cardsAnswer, run: (code: string) => vm.runInContext(code, context) };
 }
 

@@ -24,6 +24,8 @@ export function pageFunctions(names: readonly string[], globals: Record<string, 
   });
   // The work is read from the page's store (`taskRows`, INV-2853): a test that hands its work as `next.rows` is read those rows.
   if (!("taskRows" in globals) && "next" in globals) Object.defineProperty(globals, "taskRows", { value: () => (globals.next as { rows?: unknown[] } | undefined)?.rows ?? [], enumerable: true });
+  // A person's action reads again only the lists it changes (`readAgain`): a test that stands in for the read with `refreshSoon` is asked the same.
+  if (!("readAgain" in globals) && typeof globals.refreshSoon === "function") Object.defineProperty(globals, "readAgain", { value: () => (globals.refreshSoon as () => void)(), enumerable: true });
   const context = vm.createContext(globals);
   vm.runInContext(sources.join("\n"), context);
   return Object.fromEntries(names.map(name => [name, context[name] as (...args: any[]) => any]));
@@ -73,7 +75,7 @@ export function drawFirstScreen(input: FirstScreenInput) {
     teams: {}, member: { paused: {} }, $: (id: string) => (nodes[id] ??= fakeEl("div")), el: fakeEl, t: input.t ?? ((key: string) => key),
     localStorage: { getItem: (key: string) => stored.get(key) ?? null, setItem: (key: string, value: string) => { stored.set(key, value); } },
     firstScreenReadyBefore: null, SETTING_PANES: ["model", "boxes", "doors", "team", "mine", "memory", "supervision", "guests"], shellPanes: () => [],
-    inTeam: (list: unknown) => list, renderTeams() {}, lineNode: () => fakeEl("span"), memberLine: () => "", initial: String, agentOwes: () => false, boxNotice() {}, render() {}, refreshSoon() {}, comeBackWhenDue() {}, failed() {},
+    inTeam: (list: unknown) => list, renderTeams() {}, lineNode: () => fakeEl("span"), memberLine: () => "", initial: String, agentOwes: () => false, boxNotice() {}, render() {}, refreshSoon() {}, sliceSoon() {}, comeBackWhenDue() {}, failed() {},
     openSettingsPane: (pane: string) => pressed.push({ pane }), openChat: (chat: string) => pressed.push({ chat }), startBox: () => pressed.push({ start: true }),
     postJson: (path: string, body: { id?: string }) => { pressed.push(path === "/api/personal-boxes/retry" ? { retry: String(body.id) } : { post: path }); return Promise.resolve({}); },
     window: { open: (url: string) => pressed.push({ url }) }, openMember: () => pressed.push({ newAgent: true }), createSetupBox: () => pressed.push({ create: true }),

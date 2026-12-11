@@ -128,7 +128,7 @@ function renderMember() {
   var acts = el("div", "foot-links"), isPaused = !!member.paused[member.id];
   var pause = el("button", "", t(isPaused ? "ui.next.member.resume" : "ui.next.member.pause"));
   pause.addEventListener("click", function () {
-    postJson(isPaused ? "/api/agents/resume" : "/api/agents/pause", { id: member.id }).then(function () { loadPauses(); refreshSoon(); }, failed);
+    postJson(isPaused ? "/api/agents/resume" : "/api/agents/pause", { id: member.id }).then(function () { loadPauses(); readAgain(["state"]); }, failed);
   });
   var remove = el("button", "", t("ui.next.member.delete"));
   remove.addEventListener("click", function () {

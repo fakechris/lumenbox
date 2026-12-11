@@ -48,7 +48,7 @@ function managePending() {
     go.disabled = true;
     var operationId = window.crypto && crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random().toString(16).slice(2);
     postJson("/api/work-management/apply", { token: manage.pending.token, operationId: operationId }).then(function (got) {
-      manage.pending = null; manage.result = got; managePastForget(); loadManage(); refreshSoon();
+      manage.pending = null; manage.result = got; managePastForget(); loadManage(); readAgain(["attention", "state"]);
     }, function (error) { manage.pending = null; failed(error); render(); });
   });
   no.addEventListener("click", function () { manage.pending = null; render(); });

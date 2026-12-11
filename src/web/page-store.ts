@@ -25,6 +25,14 @@
  * it was true at, so a row read earlier never replaces one read later, and an event from before a row's position does
  * not ask for it again. What is to be read is kept by id, not as a log, so nothing can fall off its end.
  *
+ * Three more are lists the server computes for the reader and no event can rebuild: what waits on the person
+ * (`attention`), who is here (`state`: the agents and what each is doing), and the cards an agent put in front of them
+ * (`cards`: consents, secrets asked for, desktops handed over). Each is read whole with its position and installed by
+ * the same rule; an event that may have changed one marks it (`stale`, with the event's position) unless the read held
+ * is from at or after it, and the list is read again while it is marked. What an event does say by id is applied by
+ * id, at once: an approval or a handover that ended leaves the cards and "Needs you" in that step, and is kept out of
+ * any read from before its end (`gone`), so nothing a person answered comes back.
+ *
  * These are plain functions shipped to the page as their own source (as next-logic-ui.ts is), so the tests and the page
  * run the same code. They name each other as globals: nothing here may close over an import.
  */
@@ -35,7 +43,10 @@ export interface FlightTurn { turnId: string; agentId: string; conversation: str
 export interface Stall { agentId: string; conversation: string; /** The messages no turn could be started on: the mark goes on them. */ messageIds: string[]; error: string; seq?: number }
 /** What `GET /api/state` says of the turns in flight, with the stream position it was true at. */
 export interface FlightSnapshot { cursor: string; turns: FlightTurn[]; stalled: Stall[] }
-export interface StoreEvent { type: string; taskId?: string; questionId?: string; question?: string; agentId?: string; conversation?: string; turnId?: string; executionId?: string; scope?: string; messageIds?: string[]; error?: string }
+export interface StoreEvent {
+  type: string; id?: string; kind?: string; key?: string; tool?: string; taskId?: string;
+  questionId?: string; question?: string; agentId?: string; conversation?: string; turnId?: string; executionId?: string; scope?: string; messageIds?: string[]; error?: string
+}
 export interface FlightSlice {
   /** Counts every change, so a view can tell whether what it drew is still what is held. */
   rev: number;
@@ -74,6 +85,27 @@ export interface TasksSlice {
   /** The rows in order, built once for each `rev`. */
   list: TaskRow[] | null;
 }
+/** A list read whole: where the read held was true, whether an event has outdated it, and what ended since by id. */
+export interface ListSlice {
+  rev: number;
+  cursor: StorePosition | null;
+  /** The newest position the stream could not be followed across; a read from before it cannot be completed. */
+  lost: number;
+  /** The position of the newest event that may have changed the list since the read held; -1 when none has. */
+  stale: number;
+  /**
+   * What an event said is over, by `kind:id`, with the event's position: a read from before it still lists the thing,
+   * and it is taken out. Infinity for an id that is never used again (an approval's, a handover's): out of every read.
+   */
+  gone: Record<string, number>;
+}
+/** One thing that waits on the person, as `GET /api/attention` lists it. */
+export interface NeedRow { kind: string; ref: string; [field: string]: unknown }
+export interface AttentionSnapshot { position?: string; mine?: NeedRow[]; unread?: NeedRow[]; readOnly?: boolean }
+export interface AgentRow { id: string; [field: string]: unknown }
+export interface StateSnapshot { agents?: AgentRow[]; flight?: FlightSnapshot }
+export interface CardRow { id: string; waitId?: string; agentId?: string; [field: string]: unknown }
+export interface CardsSnapshot { position?: string; approvals?: CardRow[]; secrets?: CardRow[]; handovers?: CardRow[] }
 export interface PageStore {
   /** The stream the page is on, and the last position applied from it. */
   epoch: string; seq: number;
@@ -81,6 +113,11 @@ export interface PageStore {
   past: Record<string, true>;
   flight: FlightSlice;
   tasks: TasksSlice;
+  /** The lists read whole, by name: "attention", "state", "cards". */
+  lists: Record<string, ListSlice>;
+  attention: { mine: NeedRow[]; unread: NeedRow[]; readOnly: boolean };
+  agents: Record<string, AgentRow>;
+  cards: { approvals: CardRow[]; secrets: CardRow[]; handovers: CardRow[] };
   /**
    * The person asked to stop the turn in this conversation: by conversation, with the turn it was pressed on (""
    * when the page did not know it yet) and which press it was. Kept here and not on the live turn's own object,
@@ -105,14 +142,24 @@ export interface PageStore {
   reads: Record<string, { asked: number; held: number; timer?: unknown; loading?: boolean; again?: boolean }>;
   ui: { conversationAsked: number; deliveredPreviews: { panel: Record<string, unknown>; review: Record<string, unknown> }; skillLoad: { agent: string; skills: unknown[] } | null };
 }
-export interface StoreChange { duplicate: boolean; reset: boolean; flight: boolean; expired: boolean; /** Work was named whose row is now to be read. */ tasks: boolean }
+export interface StoreChange {
+  duplicate: boolean; reset: boolean; flight: boolean; expired: boolean;
+  /** Work was named whose row is now to be read. */
+  tasks: boolean;
+  /** The lists this event outdated, by name: each is to be read again. */
+  lists: string[];
+  /** Something left "Needs you", or the cards, by its id. */
+  attention: boolean; cards: boolean;
+}
 
 function storeNew(): PageStore {
   return {
     epoch: "", seq: 0, past: {}, stops: {}, presses: 0, expired: {}, reads: {},
     ui: { conversationAsked: 0, deliveredPreviews: { panel: {}, review: {} }, skillLoad: null },
     flight: { rev: 0, cursor: null, turns: {}, ended: {}, stalled: {}, started: {}, log: [], lost: -1 },
-    tasks: { rev: 0, cursor: null, rows: {}, at: {}, order: [], dirty: {}, lost: -1, list: null } };
+    tasks: { rev: 0, cursor: null, rows: {}, at: {}, order: [], dirty: {}, lost: -1, list: null },
+    lists: { attention: storeListNew(), state: storeListNew(), cards: storeListNew() },
+    attention: { mine: [], unread: [], readOnly: false }, agents: {}, cards: { approvals: [], secrets: [], handovers: [] } };
 }
 
 /** A stream position, `epoch:seq`, or null when the text is not one. */
@@ -178,7 +225,7 @@ function storeFlightType(type: string): boolean {
  * as it comes. Says what changed, so the caller draws only that.
  */
 function storeApply(store: PageStore, event: StoreEvent, id?: string | null): StoreChange {
-  const change: StoreChange = { duplicate: false, reset: false, flight: false, expired: false, tasks: false };
+  const change: StoreChange = { duplicate: false, reset: false, flight: false, expired: false, tasks: false, lists: [], attention: false, cards: false };
   if (!event || typeof event.type !== "string") return change;
   const at = storePosition(id), flight = store.flight;
   if (at && store.epoch === at.epoch && at.seq <= store.seq) { change.duplicate = true; return change; }
@@ -191,8 +238,10 @@ function storeApply(store: PageStore, event: StoreEvent, id?: string | null): St
     if (restarted) store.past[store.epoch] = true;
     if (flight.cursor && at && flight.cursor.epoch !== at.epoch) flight.cursor = null;
     storeTasksLost(store.tasks, at, at ? at.seq : store.seq, restarted);
+    Object.keys(store.lists).forEach(function (name) { storeListLost(store.lists[name]!, at, at ? at.seq : store.seq, restarted); });
   }
   if (at) { store.epoch = at.epoch; store.seq = at.seq; }
+  storeListsEvent(store, event, at ? at.seq : store.seq, change);
   if (event.type === "task_changed" && event.taskId) { change.tasks = storeTaskEvent(store.tasks, event.taskId, at ? at.seq : store.seq); return change; }
   if (event.type === "question_expired" && event.agentId) {
     storeExpiredKeys(event.agentId, event.conversation || "main", event).forEach(function (key) { if (!store.expired[key]) { store.expired[key] = true; change.expired = true; } });
@@ -230,6 +279,12 @@ function storeTasksLost(tasks: TasksSlice, at: StorePosition | null, seq: number
   tasks.lost = seq;
   // Positions of another life of the host say nothing about this one's: what is shown stays, and is nobody's truth until read again.
   if (restarted || (tasks.cursor && at && tasks.cursor.epoch !== at.epoch)) { tasks.cursor = null; tasks.at = {}; tasks.dirty = {}; }
+}
+
+/** The person changed this piece of work: its row is to be read by a read from now on, whatever is held of it. */
+function storeTaskAsk(store: PageStore, taskId: string): void {
+  const before = store.tasks.dirty[taskId];
+  if (before === undefined || before < store.seq) store.tasks.dirty[taskId] = store.seq;
 }
 
 /** The ids whose rows are to be read. */
@@ -303,6 +358,143 @@ function storeInstallTaskRows(store: PageStore, snapshot: TasksSnapshot, asked: 
   return "installed";
 }
 
+function storeListNew(): ListSlice {
+  return { rev: 0, cursor: null, lost: -1, stale: -1, gone: {} };
+}
+
+/**
+ * The lists an event may have changed. What waits on a person, and so what each agent's row says it is waiting for, are
+ * two lists; the cards a third, read only when something new was put in front of the person (what ended is taken out
+ * by its id). prompt: a reply may answer what waited (INV-2398); wait_settled: a secret request, a handover or a
+ * question ended (INV-2849); error: a host notice may be about something that waits now (INV-2646).
+ */
+function storeEventLists(event: StoreEvent): string[] {
+  const kind = event.type;
+  if (kind === "box_status" || kind === "activation_progress") return ["state"];
+  if (kind === "approval_pending" || kind === "secret_requested" || kind === "handover_pending") return ["attention", "state", "cards"];
+  if (["task_changed", "approval_settled", "wait_settled", "reply_mark", "question", "credentials_needed", "credentials_covered", "prompt", "told", "turn_finished", "turn_failed",
+    "error"].indexOf(kind) >= 0) return ["attention", "state"];
+  if (kind === "tool_end" && event.tool === "SetTodos") return ["state"]; // a member moved through its list: its row's line is what it marked doing
+  return [];
+}
+
+/** An event at `seq` may have changed the list: it is to be read again, unless the read held is from at or after it. True when it is. */
+function storeListTouch(list: ListSlice, seq: number): boolean {
+  if (list.cursor && list.cursor.seq >= seq) return false;
+  if (list.stale < seq) list.stale = seq;
+  return true;
+}
+
+/** The stream could not be followed across `seq`: a read from before it cannot be completed. */
+function storeListLost(list: ListSlice, at: StorePosition | null, seq: number, restarted: boolean): void {
+  list.lost = seq;
+  if (restarted || (list.cursor && at && list.cursor.epoch !== at.epoch)) {
+    list.cursor = null; list.stale = -1;
+    Object.keys(list.gone).forEach(function (key) { if (list.gone[key] !== Infinity) delete list.gone[key]; });
+  }
+}
+
+/** Whether the list is to be read again: an event after the read held may have changed it. */
+function storeListStale(store: PageStore, name: string): boolean {
+  const list = store.lists[name];
+  return !!list && list.stale >= 0;
+}
+
+/**
+ * A read of a list asks to be installed. "installed": it is the one held now; the caller puts its rows in. "stale":
+ * older than the one held, or of a life of the host the page has left. "again": the stream was lost between it and now.
+ * The list stays marked when an event after the read's position may have changed it.
+ */
+function storeListAdmit(store: PageStore, list: ListSlice, position: string | null | undefined): "installed" | "stale" | "again" {
+  const at = storePosition(position), sameStream = !!at && (store.epoch === "" || store.epoch === at.epoch);
+  if (at && (store.past[at.epoch] || (list.cursor && list.cursor.epoch === at.epoch && at.seq < list.cursor.seq))) return "stale";
+  if (at && sameStream && at.seq < list.lost) return "again";
+  // What ended at or before the read is already out of it; what ended after is still taken out of it.
+  Object.keys(list.gone).forEach(function (key) { if (list.gone[key] !== Infinity && (!at || !sameStream || list.gone[key]! <= at.seq)) delete list.gone[key]; });
+  if (!at || !sameStream || list.stale <= at.seq) list.stale = -1;
+  list.cursor = at;
+  if (at && !sameStream) list.lost = -1; // another life of the host: what was lost in the old one is not this one's
+  list.rev++;
+  return "installed";
+}
+
+/** Something that waited on the person is over: out of "Needs you" now, and out of any read from before `until`. True when it was listed. */
+function storeNeedGone(store: PageStore, kind: string, ref: string, until: number): boolean {
+  const list = store.lists.attention!, before = store.attention.mine.length;
+  if (list.gone[kind + ":" + ref] === undefined || list.gone[kind + ":" + ref]! < until) list.gone[kind + ":" + ref] = until;
+  store.attention.mine = store.attention.mine.filter(function (item) { return !(item.kind === kind && item.ref === ref); });
+  if (store.attention.mine.length === before) return false;
+  list.rev++;
+  return true;
+}
+
+/** A card's wait is over (its id is never used again): out of the cards now and out of every read. True when it was shown. */
+function storeCardGone(store: PageStore, kind: "approvals" | "secrets" | "handovers", id: string): boolean {
+  const list = store.lists.cards!, before = store.cards[kind].length;
+  list.gone[kind + ":" + id] = Infinity;
+  store.cards[kind] = store.cards[kind].filter(function (row) { return (kind === "secrets" ? row.waitId : row.id) !== id; });
+  if (store.cards[kind].length === before) return false;
+  list.rev++;
+  return true;
+}
+
+/** Secret requests the person answered here: off the cards now, and, by their wait's id where they carry one, out of every later read. */
+function storeSecretsAnswered(store: PageStore, answered: (row: CardRow) => boolean): void {
+  const list = store.lists.cards!;
+  store.cards.secrets = store.cards.secrets.filter(function (row) { if (!answered(row)) return true; if (row.waitId) list.gone["secrets:" + row.waitId] = Infinity; return false; });
+  list.rev++;
+}
+
+/** One event applied to the lists read whole: those it may have changed are marked, and what it says is over leaves by its id. */
+function storeListsEvent(store: PageStore, event: StoreEvent, seq: number, change: StoreChange): void {
+  storeEventLists(event).forEach(function (name) { if (storeListTouch(store.lists[name]!, seq)) change.lists.push(name); });
+  const id = event.id;
+  if (event.type === "approval_settled" && id) {
+    if (storeCardGone(store, "approvals", id)) change.cards = true;
+    if (storeNeedGone(store, "approval", id, Infinity)) change.attention = true;
+  }
+  if (event.type === "wait_settled" && id && event.kind === "handover") {
+    if (storeCardGone(store, "handovers", id)) change.cards = true;
+    if (storeNeedGone(store, "handover", id, Infinity)) change.attention = true;
+  }
+  if (event.type === "wait_settled" && id && event.kind === "secret" && storeCardGone(store, "secrets", id)) change.cards = true;
+  // Credentials that came in: the work starts by itself. It can wait on credentials again, so only reads from before this are corrected.
+  if (event.type === "credentials_covered" && event.key && event.key.indexOf("task:") === 0 && storeNeedGone(store, "credentials", event.key.slice(5), seq)) change.attention = true;
+}
+
+/** Installs a read of what waits on the person. */
+function storeInstallAttention(store: PageStore, snapshot: AttentionSnapshot): "installed" | "stale" | "again" {
+  const list = store.lists.attention!, how = storeListAdmit(store, list, snapshot && snapshot.position);
+  if (how !== "installed") return how;
+  store.attention = { mine: (snapshot.mine || []).filter(function (item) { return list.gone[item.kind + ":" + item.ref] === undefined; }), unread: snapshot.unread || [], readOnly: snapshot.readOnly === true };
+  return how;
+}
+
+/** Installs a read of who is here; its position is that of the turns in flight read with it. */
+function storeInstallState(store: PageStore, snapshot: StateSnapshot): "installed" | "stale" | "again" {
+  const how = storeListAdmit(store, store.lists.state!, snapshot && snapshot.flight && snapshot.flight.cursor);
+  if (how !== "installed") return how;
+  store.agents = {};
+  (snapshot.agents || []).forEach(function (agent) { store.agents[agent.id] = agent; });
+  return how;
+}
+
+/**
+ * Installs a read of the cards. An approval or a handover that was shown and is not in a later read has ended, whoever
+ * ended it: it leaves "Needs you" in the same step as its card (INV-2749, INV-2880), and stays out.
+ */
+function storeInstallCards(store: PageStore, snapshot: CardsSnapshot): "installed" | "stale" | "again" {
+  const list = store.lists.cards!, how = storeListAdmit(store, list, snapshot && snapshot.position), was = store.cards;
+  if (how !== "installed") return how;
+  const kept = function (kind: string, rows: CardRow[] | undefined, key: "id" | "waitId") { return (rows || []).filter(function (row) { return list.gone[kind + ":" + row[key]] === undefined; }); };
+  store.cards = { approvals: kept("approvals", snapshot.approvals, "id"), secrets: kept("secrets", snapshot.secrets, "waitId"), handovers: kept("handovers", snapshot.handovers, "id") };
+  const left = function (before: CardRow[], now: CardRow[], kind: string) {
+    before.forEach(function (row) { if (!now.some(function (still) { return still.id === row.id; })) storeNeedGone(store, kind, row.id, Infinity); });
+  };
+  left(was.approvals, store.cards.approvals, "approval"); left(was.handovers, store.cards.handovers, "handover");
+  return how;
+}
+
 /** One of the page's lists, by name: made the first time it is asked for. */
 function storeRead(store: PageStore, name: string): { asked: number; held: number; timer?: unknown; loading?: boolean; again?: boolean } {
   if (!store.reads[name]) store.reads[name] = { asked: 0, held: 0 };
@@ -333,8 +525,10 @@ function storeCheckpoint(store: PageStore, id: string | null | undefined): "firs
   if (!at) return "same";
   if (store.epoch === "") {
     // A read already installed from before this position may have missed what happened in between.
-    if ([flight.cursor, store.tasks.cursor].some(function (read) { return !!read && (read.epoch !== at.epoch || read.seq < at.seq); })) return "gap";
+    const held = [flight.cursor, store.tasks.cursor].concat(Object.keys(store.lists).map(function (name) { return store.lists[name]!.cursor; }));
+    if (held.some(function (read) { return !!read && (read.epoch !== at.epoch || read.seq < at.seq); })) return "gap";
     store.epoch = at.epoch; store.seq = at.seq; flight.lost = Math.max(flight.lost, at.seq); store.tasks.lost = Math.max(store.tasks.lost, at.seq);
+    Object.keys(store.lists).forEach(function (name) { store.lists[name]!.lost = Math.max(store.lists[name]!.lost, at.seq); });
     return "first";
   }
   return store.epoch !== at.epoch || at.seq > store.seq ? "gap" : "same";
@@ -438,7 +632,9 @@ function storeNotStarted(store: PageStore, agentId: string, conversation: string
 }
 
 export const pageStore = { storeNew, storePosition, storeKey, storeRecordEvent, storeFlightEvent, storeFlightType, storeApply,
-  storeTaskEvent, storeTasksLost, storeTasksDirty, storeTaskRows, storeInstallTasks, storeInstallTaskRows,
+  storeTaskEvent, storeTaskAsk, storeTasksLost, storeTasksDirty, storeTaskRows, storeInstallTasks, storeInstallTaskRows,
+  storeListNew, storeEventLists, storeListTouch, storeListLost, storeListStale, storeListAdmit, storeNeedGone, storeCardGone, storeSecretsAnswered, storeListsEvent,
+  storeInstallAttention, storeInstallState, storeInstallCards,
   storeRead, storeAsk, storeTake, storeCheckpoint, storeInstallFlight, storeAgentRunning, storeRunningIn, storeStalled, storeNotStarted,
   storeStop, storeStopRefused, storeStopOver, storeStopping, storeExpiredKeys, storeExpired, storeExpiredOver };
 

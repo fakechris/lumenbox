@@ -3,8 +3,10 @@
  * the secrets and settings it asked for (next-ask-ui.ts), its desktop handed over, credentials a job is missing, and the cards it draws itself.
  *
  * Each is something only the person can settle, shown where they are already talking to the agent
- * that asked. The state is read from the same endpoints the classic page polls, because two of
- * these — an approval answered in a chat, one that expired — end without any event.
+ * that asked. The consents, secrets and handovers are a list of the page's store (page-store.ts, INV-2853): read in one
+ * answer with the stream position it is true at (`GET /api/cards`), again when an event puts something new in front of
+ * the person, and changed by id when an event says one ended — every ending sends one (approval-broadcast.ts,
+ * wait-events.ts), so nothing polls for them.
  */
 export const NEXT_CARDS_CSS = `
 .card-inline-approval { max-width: 82%; width: 100%; background: var(--surface); border: 1px solid var(--blue); border-left: 3px solid var(--blue); }
@@ -23,51 +25,44 @@ html[data-theme="dark"] .split-act .split-caret { border-left-color: rgba(15,18,
 `;
 
 export const NEXT_CARDS_JS = `
-var cards = { approvals: [], secrets: [], handovers: [], credentials: {}, surfaces: {}, vendor: "idle", waiting: [], splitOpen: "" };
-var secretListSequence = 0, secretListError = false;
-var cardRefreshInFlight = false, cardRefreshQueued = false;
+var cards = storeShowsCards({ credentials: {}, surfaces: {}, vendor: "idle", waiting: [], splitOpen: "" });
+var secretListError = false;
 
-function loadCards(invalidate) {
-  if (cardRefreshInFlight) {
-    if (invalidate) secretListSequence++;
-    cardRefreshQueued = true;
-    if (next.view === "chat" && localAvailable()) loadThisComputer(); // the chips: a folder connected, changed or offline since
-    return;
-  }
-  var sequence = ++secretListSequence, none = function () { return {}; };
-  cardRefreshInFlight = true;
-  var secrets = getJson("/api/secrets/requests").then(function (value) { return { value: value }; }, function () { return { failed: true }; });
-  Promise.all([getJson("/api/policy").catch(none), secrets, getJson("/api/handover").catch(none)]).then(function (got) {
-    if (sequence !== secretListSequence) return;
-    var before = JSON.stringify([cards.approvals, cards.secrets, cards.handovers, secretListError]), previousSecrets = cards.secrets, now = got[0].pending || [];
-    // One answered or ended, here, in a chat or by the host, leaves a line in its conversation (INV-2385): the thread is read again.
-    var gone = cards.approvals.filter(function (row) { return !now.some(function (still) { return still.id === row.id; }); });
-    var settled = gone.some(function (row) { return row.agentId === chat.agentId; });
-    // What left the gate's list leaves "Needs you" in this same draw, not a debounced re-read later (INV-2749). A failed read is no answer.
-    var counted = Array.isArray(got[0].pending) && typeof needsAnswered === "function" && needsAnswered(gone.map(function (row) { return row.id; }));
-    // A desktop handed back leaves it in the same draw too, from here or from another page (INV-2880). A desk that did not answer says nothing.
-    var handed = Array.isArray(got[2].pending) ? got[2].pending : null;
-    var back = handed ? cards.handovers.filter(function (row) { return !handed.some(function (still) { return still.id === row.id; }); }) : [];
-    if (back.length && typeof needsAnswered === "function" && needsAnswered(back.map(function (row) { return row.id; }))) counted = true;
-    // A desk that did not answer leaves the last list as it was: the next answer is compared with it, so a desktop handed back meanwhile is still seen leaving.
-    cards.approvals = now; cards.handovers = handed || cards.handovers;
-    if (got[1].failed || !got[1].value || !Array.isArray(got[1].value.requests)) {
-      secretListError = true;
-      if (typeof secretAskDiscardPreserved === "function") secretAskDiscardPreserved();
-    } else {
-      cards.secrets = got[1].value.requests.filter(function (row) { return typeof secretAskWasCompleted !== "function" || !secretAskWasCompleted(row); });
-      secretListError = false;
-      if (typeof secretAskForgetGone === "function") secretAskForgetGone(previousSecrets, cards.secrets);
-      if (typeof secretAskClearCompleted === "function") secretAskClearCompleted();
-    }
-    if (typeof secretAskRefreshStatus === "function") secretAskRefreshStatus();
-    if ((before !== JSON.stringify([cards.approvals, cards.secrets, cards.handovers, secretListError]) && next.view === "chat") || counted) render();
-    if (settled && next.view === "chat") loadThread();
-  }).finally(function () {
-    cardRefreshInFlight = false;
-    if (cardRefreshQueued) { cardRefreshQueued = false; loadCards(); }
-  });
+/** The cards read again: once at a time, and once more for what was asked while a read was out. */
+function loadCards() {
+  var read = storeRead(store, "cards");
+  if (read.loading) { read.again = true; return; }
+  read.loading = true;
+  var asked = storeAsk(store, "cards"), ok = false;
+  getJson("/api/cards").then(function (got) { ok = true; if (storeTake(store, "cards", asked)) installCards(got); }, function () { secretListError = true; cardsChanged(); })
+    .finally(function () { read.loading = false; if (read.again || (ok && storeListStale(store, "cards"))) { read.again = false; loadCards(); } });
   if (next.view === "chat" && localAvailable()) loadThisComputer(); // the chips: a folder connected, changed or offline since
+}
+
+/**
+ * Installs a read of the cards. An approval of this conversation's agent that is no longer listed ended, here, in a chat
+ * or by the host, and left a line in its conversation (INV-2385): the thread is read again.
+ */
+function installCards(got) {
+  if (!got || !Array.isArray(got.approvals) || !Array.isArray(got.secrets) || !Array.isArray(got.handovers)) { secretListError = true; cardsChanged(); return; } // no answer
+  var before = JSON.stringify([cards.approvals, cards.secrets, cards.handovers, store.attention.mine.length]), was = cards.approvals, previousSecrets = cards.secrets;
+  var how = storeInstallCards(store, { position: got.position, approvals: got.approvals, handovers: got.handovers,
+    secrets: got.secrets.filter(function (row) { return typeof secretAskWasCompleted !== "function" || !secretAskWasCompleted(row); }) });
+  if (how === "again") { loadCards(); return; }
+  if (how !== "installed") return;
+  secretListError = false;
+  var settled = was.some(function (row) { return row.agentId === chat.agentId && !cards.approvals.some(function (still) { return still.id === row.id; }); });
+  cardsChanged(previousSecrets, before !== JSON.stringify([cards.approvals, cards.secrets, cards.handovers, store.attention.mine.length]));
+  if (settled && next.view === "chat") loadThread();
+}
+
+/** What the cards changed is drawn: the secret cards' own state first, then the page when something it shows moved. */
+function cardsChanged(previousSecrets, moved) {
+  if (previousSecrets && typeof secretAskForgetGone === "function") secretAskForgetGone(previousSecrets, cards.secrets);
+  if (!secretListError && typeof secretAskClearCompleted === "function") secretAskClearCompleted();
+  if (secretListError && typeof secretAskDiscardPreserved === "function") secretAskDiscardPreserved();
+  if (typeof secretAskRefreshStatus === "function") secretAskRefreshStatus();
+  if (moved !== false) render();
 }
 
 /**
@@ -101,7 +96,7 @@ function approvalCard(approval, agent) {
   more.appendChild(exact);
   var approveScope = function (scope) {
     if (typeof cards !== "undefined") cards.splitOpen = "";
-    postJson("/api/approve", { id: approval.id, scope: scope }).then(function () { toast(t("ui.next.done.approved")); loadCards(true); refreshSoon(); }, failed);
+    postJson("/api/approve", { id: approval.id, scope: scope }).then(function () { toast(t("ui.next.done.approved")); readAgain(["cards", "attention", "state"]); }, failed);
   };
   if (approval.onceOnly) {
     var once = el("button", "act-primary", t("ui.next.card.allow.once"));
@@ -136,7 +131,7 @@ function approvalCard(approval, agent) {
   refuse.type = "button";
   refuse.addEventListener("click", function () {
     if (typeof cards !== "undefined") cards.splitOpen = "";
-    postJson("/api/deny", { id: approval.id }).then(function () { toast(t("ui.next.done.denied")); loadCards(true); refreshSoon(); }, failed);
+    postJson("/api/deny", { id: approval.id }).then(function () { toast(t("ui.next.done.denied")); readAgain(["cards", "attention", "state"]); }, failed);
   });
   acts.appendChild(refuse);
   box.appendChild(acts);
@@ -150,8 +145,8 @@ function handoverCard(handover, agent) {
   var open = el("a", "act-primary", t("ui.next.card.openComputer")), back = el("button", "act", t("ui.next.card.handBack")), more = cardMore(box);
   open.href = handover.desktopPath || agent.desktopUrl || "#"; open.target = "_blank"; open.rel = "noopener";
   back.addEventListener("click", function () {
-    postJson("/api/handover/back", { agent: agent.id, id: handover.id }).then(function () { loadCards(true); refreshSoon(); }, function (error) {
-      if (error && error.status === 409) { toast(t("ui.next.ask.requestChanged")); loadCards(true); }
+    postJson("/api/handover/back", { agent: agent.id, id: handover.id }).then(function () { readAgain(["cards", "attention", "state"]); }, function (error) {
+      if (error && error.status === 409) { toast(t("ui.next.ask.requestChanged")); loadCards(); }
       else failed(error);
     });
   });
@@ -265,13 +260,13 @@ function feedSurface(id, title, messages, whole, conversation) {
 
 function cardsEvent(event) {
   var kind = event.type;
-  // wait_settled: a secret request or a handover ended, whichever way (INV-2849).
-  if (kind === "approval_pending" || kind === "approval_settled" || kind === "secret_requested" || kind === "handover_pending" || kind === "wait_settled") loadCards(true);
+  // What was put in front of the person is read (pageEvent, by the store's marks); what ended left by its id. An approval of
+  // this conversation's agent that ended left a line in its thread (INV-2385).
+  if (kind === "approval_settled" && event.agentId === chat.agentId && next.view === "chat") loadThread();
   else if (kind === "credentials_needed") { cards.credentials[event.key] = event; if (next.view === "chat") render(); }
   else if (kind === "credentials_covered") {
+    // The task starts by itself: the store took its item out of "Needs you" (page-store.ts); the card goes in the same draw (INV-2880).
     delete cards.credentials[event.key];
-    // The task starts by itself: its item leaves "Needs you" in the draw that drops its card, as a handed-back desktop's does (INV-2880).
-    if (event.key.indexOf("task:") === 0 && typeof needsCovered === "function") needsCovered(event.key.slice(5));
     if (next.view === "chat") render();
   }
   else if (kind === "surface" && event.agentId === chat.agentId && (event.conversation || "main") === chat.conversation) {
@@ -292,7 +287,8 @@ function cardsStart() {
   loadCards();
   document.addEventListener("click", closeSplitMenus);
   document.addEventListener("keydown", function (event) { if (event.key === "Escape") closeSplitMenus(); });
-  // An approval answered in a chat, or one that expired, ends without an event: the poll is how its card goes away.
-  setInterval(function () { if (document.visibilityState === "visible") loadCards(); }, 5000);
+  // The folders of this computer send no event when one connects or goes offline: their chips are read while they are on screen.
+  // This is not a read of the cards; every card's ending is an event (INV-2853).
+  setInterval(function () { if (document.visibilityState === "visible" && next.view === "chat" && localAvailable()) loadThisComputer(); }, 5000);
 }
 `;

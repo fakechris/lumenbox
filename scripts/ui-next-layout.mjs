@@ -317,6 +317,7 @@ try {
     const page = await context.newPage(), errors = [], seen = new Set();
     page.on("pageerror", error => errors.push(error.message));
     await page.route("**/api/policy", route => route.fulfill({ json: { pending } }));
+    await page.route("**/api/cards", route => route.fulfill({ json: { approvals: pending, secrets: [], handovers: [] } })); // the conversation's cards are one read (INV-2853)
     await page.goto(`${waiting.meta.base}/?ui=next&lang=${lang}&agent=${agentId}`);
     await page.locator("#need-pill .need-pill").waitFor(); await page.waitForTimeout(300);
     assert.equal(await page.locator("#dock").isHidden(), true, `waiting ${lang} ${width}×${height}: bottom dock stays hidden`);
@@ -368,6 +369,7 @@ try {
     page.on("pageerror", error => errors.push(error.message));
     await page.route("**/api/policy", route => route.fulfill({ json: { pending: [] } }));
     await page.route("**/api/secrets/requests", route => route.fulfill({ json: { requests } }));
+    await page.route("**/api/cards", route => route.fulfill({ json: { approvals: [], secrets: requests, handovers: [] } })); // one read (INV-2853)
     await page.goto(`${waiting.meta.base}/?ui=next&lang=${lang}&agent=${agentAsk}`);
     await page.locator("#need-pill .need-pill").waitFor(); await page.waitForTimeout(300);
     await page.locator("#need-pill .need-pill").click();

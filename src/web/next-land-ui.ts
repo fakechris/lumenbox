@@ -65,7 +65,7 @@ function landOn(item) {
   chat.landed = mark && !at.question && isTask(item.ref) ? item.ref : ""; chat.markQuestion = "";
   if (conversation !== "main") showConversation(at.agentId, conversation);
   else render();
-  if (gone) { failed(new Error(t("ui.next.done.gone"))); refreshSoon(); }
+  if (gone) { failed(new Error(t("ui.next.done.gone"))); readAgain(["attention", "state"]); }
 }
 
 /** What the transcript read is centred on, as its query. */
@@ -106,7 +106,7 @@ function showEnd(view, target) {
 function focusAnchor(view) {
   var anchor = chat.anchor;
   if (!anchor) return false;
-  if (anchor.question && !questionWaits(anchor.question, chat.agentId, chat.focus || chat.conversation, true)) { chat.anchor = null; refreshSoon(); return false; }
+  if (anchor.question && !questionWaits(anchor.question, chat.agentId, chat.focus || chat.conversation, true)) { chat.anchor = null; readAgain(["attention"]); return false; }
   var target = Array.prototype.filter.call(view.querySelectorAll(anchor.question ? "[data-question-id]" : "[data-anchored]"), function (node) {
     return !anchor.question || node.dataset.questionId === anchor.question;
   })[0];

@@ -165,7 +165,7 @@ function attachBlock() {
       detach.disabled = (machine.agents || 0) > 0; detach.title = detach.disabled ? t("ui.next.boxset.detachBusy") : "";
       detach.addEventListener("click", function () {
         var sure = el("button", "act-danger", t("ui.next.boxset.detachSure"));
-        sure.addEventListener("click", function () { postJson("/api/boxes/detach", { name: machine.name }).then(function () { loadBoxSet(); refreshSoon(); }, failed); });
+        sure.addEventListener("click", function () { postJson("/api/boxes/detach", { name: machine.name }).then(function () { loadBoxSet(); readAgain(["boxes", "state"]); }, failed); });
         detach.replaceWith(sure);
       });
       acts.appendChild(detach);
@@ -180,7 +180,7 @@ function attachBlock() {
     if (missing) { missing.focus(); return; }
     go.disabled = true;
     postJson("/api/boxes/attach", { name: name.value.trim(), baseUrl: url.value.trim(), token: token.value.trim(), displayFloor: 1 }).then(function () {
-      token.value = ""; toast(t("ui.next.boxset.attachedOk")); loadBoxSet(); refreshSoon();
+      token.value = ""; toast(t("ui.next.boxset.attachedOk")); loadBoxSet(); readAgain(["boxes", "state"]);
     }, function (error) { token.value = ""; go.disabled = false; failed(error); });
   });
   [el("p", "why", t("ui.next.boxset.attachNote")), labelled(t("ui.next.member.name"), name), labelled(t("ui.next.boxset.url"), url), labelled(t("ui.next.boxset.token"), token), go].forEach(function (node) { body.appendChild(node); });
@@ -218,7 +218,7 @@ function strandedBlock() {
     var sure = el("button", "act-danger", t("ui.personal.strandedSure"));
     sure.addEventListener("click", function () {
       sure.disabled = true;
-      postJson("/api/boxes/stranded/delete", { agentIds: agents.map(function (agent) { return agent.id; }) }).then(function () { boxSet.stranded = []; loadBoxSet(); refreshSoon(); }, failed);
+      postJson("/api/boxes/stranded/delete", { agentIds: agents.map(function (agent) { return agent.id; }) }).then(function () { boxSet.stranded = []; loadBoxSet(); readAgain(["boxes", "state"]); }, failed);
     });
     remove.replaceWith(sure);
   });
@@ -245,7 +245,7 @@ function regionBlock() {
     postJson("/api/config", body).then(function (got) {
       toast(t(got.recreateNeeded ? "ui.next.boxset.regionSaved" : "ui.next.settings.saved2"));
       loadBoxSet();
-      refreshSoon();
+      readAgain(["boxes", "state"]);
     }, failed);
   });
   box.appendChild(save);
