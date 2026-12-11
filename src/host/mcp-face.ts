@@ -18,6 +18,7 @@ import { mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { agentboxHome } from "../config.ts";
 import type { HookRunner } from "./hooks.ts";
+import type { ConversationEvent } from "./turn-events.ts";
 import { appendLine } from "./jsonl.ts";
 import { redactDeep } from "./secret-redaction.ts";
 import { MCP_SEPARATOR, type McpTool } from "./mcp.ts";
@@ -95,7 +96,8 @@ export interface McpFaceDeps {
   now?: () => number;
   /** How often a waiting permission prompt looks for its answer; a test shortens it. */
   pollMs?: number;
-  onEvent?: (event: { type: "delegate_call"; agentId: string; agentName: string; conversation: string; tool: string; ok: boolean; ms: number }) => void;
+  /** A delegate's call is told with the conversation it serves and no turn: the engine runs between turns too. */
+  onEvent?: (event: Extract<ConversationEvent, { type: "delegate_call" }>) => void;
 }
 
 function sameSecret(a: string, b: string): boolean {
@@ -451,6 +453,7 @@ export class McpFace {
         agentId: route.agentId,
         agentName: route.agentName,
         conversation: route.conversation,
+        scope: "conversation",
         tool: name,
         ok,
         ms,

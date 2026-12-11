@@ -107,6 +107,17 @@ test("a Tell reaches the page; from a chat's turn it reaches that chat first, wi
   assert.deepEqual(room.page.map(event => event.type === "told" && event.files), [[{ name: "march.csv", path: "/home/box/work/march.csv" }]], "the page shows the same words with the file as a card");
 });
 
+test("what is told names its turn, or says that it has none (INV-2853)", async () => {
+  const web = desk();
+  await web.teller.tell(web.request({ text: "From a turn." }));
+  await web.teller.tell(web.request({ text: "From no turn.", turnId: undefined }));
+  const told = web.page.map(event => event.type === "told" && { text: event.text, turnId: event.turnId, scope: "scope" in event ? event.scope : undefined });
+  assert.deepEqual(told, [
+    { text: "From a turn.", turnId: "turn-1", scope: undefined },
+    { text: "From no turn.", turnId: undefined, scope: "conversation" },
+  ]);
+});
+
 test("what was not delivered is not counted: against the turn's three, or against the day", async () => {
   const dead = desk({ chat: "feishu:oc_room", fails: "could not send to feishu:oc_room — timeout" });
   for (let attempt = 0; attempt < TELLS_PER_TURN + 1; attempt++) {

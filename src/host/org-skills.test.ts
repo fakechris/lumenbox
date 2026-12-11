@@ -338,7 +338,7 @@ test("a required skill's install and sign-in run only after the box's person agr
     assert.deepEqual(setupWarnings(helloSkill()), [], "it installs into the work volume: nothing to warn of");
     const index = async () => renderSkills((await loadSkills(box, [], `${DOCKER_WORK}/skills`, host.orgSkillRoot("b1"))).skills);
     const say = (text: string, more: Partial<InboundMessage> = {}) => host.turnOpening("a1", [{ fromId: "user", text, principalId: "p-ann", ...more } as InboundMessage]);
-    const personTurn = () => { lastSaid = { role: "user", text: "hi", fromPerson: true }; host.busNoted({ type: "turn_finished", agentId: "a1" }); };
+    const personTurn = () => { lastSaid = { role: "user", text: "hi", fromPerson: true }; host.busNoted({ type: "turn_finished", agentId: "a1", conversation: "main", turnId: "t1" }); };
 
     // Not required: placed and listed, and nothing is asked of the box.
     await sync.syncDue();
@@ -363,7 +363,7 @@ test("a required skill's install and sign-in run only after the box's person agr
     assert.deepEqual(setupRan(), []);
 
     // Asked once: a turn nobody opened has asked nobody; a person's turn has. Then not asked again, and still nothing runs.
-    host.busNoted({ type: "turn_finished", agentId: "a1" });
+    host.busNoted({ type: "turn_finished", agentId: "a1", conversation: "main", turnId: "t1" });
     assert.match(await index(), /nothing of it runs here until the person agrees/);
     personTurn();
     assert.doesNotMatch(await index(), /Set-up the organisation asks for/, "asked once per version, not in every turn");

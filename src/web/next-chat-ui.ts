@@ -373,7 +373,7 @@ function sendQueuedNow(messageId) {
   });
 }
 function chatSendNowEvent(event) {
-  if ((event.type === "turn_failed" || event.type === "turn_interrupted") && event.conversation === undefined) return;
+  if ((event.type === "turn_failed" || event.type === "turn_interrupted") && (event.scope || event.conversation === undefined)) return;
   var key = JSON.stringify([event.agentId, event.conversation || "main"]), pending = chat.pendingSendNow.get(key);
   if (!pending) return;
   if (event.type === "steered") {

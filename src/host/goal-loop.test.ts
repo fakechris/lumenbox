@@ -88,9 +88,44 @@ test("a Goal notice masks a held value in the transcript, live event and externa
   } finally { h.cleanup(); }
 });
 
+test("a Goal notice is told for its conversation and says no turn said it (INV-2853)", async () => {
+  const h = harness();
+  try {
+    const told: unknown[] = [];
+    const registry = { tryGet: () => ({ id: "nova", profile: { name: "Nova" } }), appendTranscript: () => {} } as unknown as AgentRegistry;
+    await notifyGoal(h.task, "The goal is paused.", registry, { onTurnEvent: event => { told.push({ ...event, at: "" }); } });
+    assert.deepEqual(told, [{ type: "told", agentId: "nova", agentName: "Nova", conversation: h.task.conversation, scope: "conversation", text: "The goal is paused.", at: "" }]);
+  } finally { h.cleanup(); }
+});
+
 const CONV = "feishu-private";
 /** A continuation wake as the bus hands it to the turn. */
 const inbound = (goal: GoalMarker) => ({ id: `g${goal.seq}`, fromId: "user", fromName: "user", text: "", priority: false, receivedAt: "", synthetic: true as const, goal });
+
+test("whether a paused Goal can be picked up is asked without changing it, and is the answer the press gets (INV-2853)", () => {
+  let stopped = false;
+  const focus = new WorkAttention();
+  const h = harness({ isStopped: () => stopped }, focus);
+  try {
+    const pursuit = newPursuit({ objective: "saved work", workId: "original-work", completion: "answer", limits: { continuations: 5, activeMs: 1000 } });
+    const task = h.tasks.create({ title: "saved work", requester: "principal-user", assigneeId: "nova", conversation: CONV, pursuit: { ...pursuit, status: "paused", pausedReason: "error" } })!;
+    const asked = (who = task.requester) => h.loop.resumeProblem(task.id, who);
+    assert.equal(asked("somebody-else"), "not-for-you");
+    stopped = true; assert.equal(asked(), "stopped"); stopped = false;
+    h.tasks.setPursuit(task.id, p => ({ ...p, pausedReason: "needs_person" }), "waits on its person");
+    assert.equal(asked(), "not-resumable");
+    h.tasks.setPursuit(task.id, p => ({ ...p, pausedReason: "error", spent: { ...p.spent, continuations: 5 } }), "at its limit");
+    assert.equal(asked(), "continuations");
+    h.tasks.setPursuit(task.id, p => ({ ...p, spent: { ...p.spent, continuations: 1 } }), "under it again");
+    const before = JSON.stringify(h.tasks.get(task.id));
+    assert.equal(asked(), undefined, "it can be picked up");
+    assert.equal(asked(), undefined, "and asking again says the same");
+    assert.equal(JSON.stringify(h.tasks.get(task.id)), before, "asking changed nothing");
+    assert.equal(h.fire(), 0, "and arranged no wake");
+    assert.equal(h.loop.resumeAnswerGoal(task.id, task.requester), undefined, "the press is taken");
+    assert.equal(asked(), "not-resumable", "a goal that is running is not offered again");
+  } finally { h.cleanup(); }
+});
 
 test("only the original authorized requester can resume the same saved answer Goal, within its existing limits", () => {
   let stopped = false, authorized = true;

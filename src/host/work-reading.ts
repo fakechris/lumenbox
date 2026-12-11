@@ -24,6 +24,8 @@ export interface WorkReading {
   evidenceVersion: string;
   blocker?: WorkWaitReading;
   pausedReason?: PausedReason;
+  /** Whoever this was read for can pick the paused goal up again now (INV-2853). The server's answer, by the rule the press is held to; a reader shows a button for it and keeps no rule of its own. */
+  resumable?: true;
   boundary: "linked" | "historical" | "unverified";
   conversation?: { agentId: string; id: string };
   references: WorkReference[];
@@ -95,7 +97,7 @@ export function workWait(task: Pick<Task, "workRoot">, stage: Pick<StageWorld, "
 
 export function workReading(
   task: Task,
-  world: { stage: StageWorld; checks: CheckSnapshot; references?: WorkReference[]; verdicts?: VerificationRecord[] },
+  world: { stage: StageWorld; checks: CheckSnapshot; references?: WorkReference[]; verdicts?: VerificationRecord[]; /** Whether the reader may resume its paused goal (goal-loop.ts `resumeProblem`). */ resumable?: boolean },
 ): WorkReading {
   const latest = world.checks.plans.filter(plan => plan.taskId === task.id).at(-1);
   const current = latest?.digest === evidenceDigest(task) ? latest : undefined;
@@ -154,6 +156,7 @@ export function workReading(
   return {
     ...(blocker ? { blocker } : {}),
     ...(pausedReason ? { pausedReason } : {}),
+    ...(pausedReason && world.resumable === true && phase !== "dropped" && phase !== "ended" ? { resumable: true as const } : {}),
     id: task.id,
     title: task.title,
     phase,

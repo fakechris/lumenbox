@@ -116,7 +116,7 @@ import type { ResolutionConfig, DesktopResources } from "../protocol/index.ts";
 import { stopAgent } from "./stop.ts";
 import type { ApprovalEnding } from "./approval-ending.ts";
 import { HeldAnswers, parkedNext, settleHarnessWaits, withdrawParkedOf } from "./approval-parties.ts";
-import { runTurn, type TurnDeps, type TurnEvent } from "./turn.ts"; import { runForOutcome } from "./turn-run.ts"; import { told } from "./system-delivery.ts";
+import { runTurn, type TurnDeps } from "./turn.ts"; import type { HostSink } from "./turn-events.ts"; import { runForOutcome } from "./turn-run.ts"; import { told } from "./system-delivery.ts";
 import { orThrow, type NotStarted, type TurnOutcome } from "../agents/turn-outcome.ts";
 import { readHandoff, type ToolContext } from "./tools.ts";
 import { createJobWatch } from "./job-watch-host.ts"; import { ConversationState } from "./conversation-state.ts"; import { AgentFacts } from "../web/agent-facts.ts"; import { memberNow } from "../web/member-now.ts";
@@ -189,7 +189,7 @@ export interface OrchestratorOptions {
   boxClient?: BoxClient;
   /** A client for an attached box, instead of dialling its endpoint. For tests with two fake boxes. */
   boxClientFor?: (entry: BoxEntry) => BoxClient | undefined;
-  onTurnEvent?: (event: TurnEvent) => void;
+  onTurnEvent?: HostSink;
   /**
    * Where LLM-call spans go. `null` keeps none even when AGENTBOX_TRACE_URL is set;
    * omitted reads the environment, which unset means no tracing at all.
@@ -1451,7 +1451,7 @@ export class Orchestrator {
       } catch (error) {
         this.options.onBusEvent?.({
           type: "turn_failed",
-          agentId: agent.id,
+          agentId: agent.id, scope: "agent",
           error:
             `could not start desktop ${index} for ${agent.profile.name}: ` +
             (error instanceof Error ? error.message : String(error)),

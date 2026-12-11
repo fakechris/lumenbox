@@ -33,10 +33,9 @@ function modelAuthBlock(task) {
   return box;
 }
 
+/** The offer to pick a paused goal up again. Whether this person can is the server's answer (reading.resumable, INV-2853): the page keeps no rule of its own for it. */
 function resumeGoalBlock(task) {
-  var reason = goalPauseOf(task), me = (settings.me && settings.me.identity) || "web";
-  if (!reason || task.pursuit?.completion !== "answer" || (task.requester !== me && task.requester !== settings.me?.principalId) || !canDriveAgents() ||
-      task.mandate?.withdrawn || task.workRoot?.cancellation || ["person", "continuations", "deadline", "budget"].includes(reason)) return null;
+  if (!task.reading?.resumable) return null;
   var box = el("div", "needbox"), button = el("button", "act-primary", t("ui.next.act.resumeTask"));
   var status = el("div", "why", t("ui.next.panel.resumeTask"));
   status.setAttribute("aria-live", "polite");
