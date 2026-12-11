@@ -146,6 +146,11 @@ async function walk(lang, browser, words, steps, env) {
       if (known) { console.log(`  KNOWN ${lang} ${step.name}: ${known}`); knownSeen.push(`${lang}: ${step.name}: ${known}`); continue; }
       if (ok) console.log(`  ok   ${lang} ${step.name}${step.reload ? ` · reloaded ${step.reload}` : ""}${step.note ? ` · ${step.note(c)}` : ""} (${((Date.now() - at) / 1000).toFixed(1)} s)`);
     }
+    // Every event of the whole walk named what it was about: its agent, conversation and turn, its task, its wait (INV-2853).
+    if (fixture.unnamed().length) {
+      failures.push({ step: "every event names what it is about", problems: fixture.unnamed() });
+      console.log(`  FAIL ${lang} every event names what it is about\n       ${fixture.unnamed().join("\n       ")}`);
+    }
   } finally {
     await context.close();
     if (failures.length) writeFileSync(join(outDir(), `${lang}-server.log`), fixture.log());

@@ -30,7 +30,9 @@ export async function startFixture({ root, lang, fixture, env }) {
   const orphan = () => { if (child.exitCode === null) child.kill("SIGKILL"); rmSync(home, { recursive: true, force: true }); };
   process.once("exit", orphan);
   let log = "";
-  child.stderr.on("data", data => { log = (log + data).slice(-20000); });
+  // Kept whole, whatever the rest of the log grows to: each event type the server sent without the id of what it is about (page-protocol.ts, INV-2853).
+  const unnamed = [];
+  child.stderr.on("data", data => { log = (log + data).slice(-20000); unnamed.push(...String(data).split("\n").filter(line => line.includes("event went out naming no"))); });
   const stop = async () => {
     if (child.exitCode === null) {
       const gone = new Promise(resolve => child.once("exit", resolve));
@@ -51,7 +53,7 @@ export async function startFixture({ root, lang, fixture, env }) {
         if (line) { clearTimeout(timer); resolve(JSON.parse(line)); }
       });
     });
-    return { meta, stop, log: () => log, home };
+    return { meta, stop, log: () => log, unnamed: () => unnamed, home };
   } catch (error) {
     await stop();
     throw error;
