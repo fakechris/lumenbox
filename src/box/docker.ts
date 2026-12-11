@@ -18,6 +18,7 @@ import { BOXD_PORT, UI_PORT } from "../protocol/index.ts";
 import { boxNetworkArguments, describeOutbound, gateNameFor, networkNameFor, outboundPlan, prepareBoxNetwork, removeGate, startGate, stopGate, type OutboundPlan } from "./box-network.ts";
 import { BoxClient } from "./client.ts"; import { ensureCpuLimit } from "./box-cpus.ts"; import { redactSecretAssignments, secretsOutOfArgs } from "./secret-env.ts"; import { runContainer } from "./run-container.ts";
 import { DockerError, RecreateRefusedError } from "./docker-error.ts";
+import { withContainerIntent } from "./container-intent.ts";
 import { ensureLocalImage } from "./ensure-image.ts";
 import { inspectImagePlatformProblem, serverPlatform } from "./image-platform.ts";
 import { packageVersion } from "../host/build-info.ts";
@@ -669,9 +670,11 @@ export class BoxManager {
    *
    * Idempotent: an already-running container is reused, a stopped one is started.
    */
-  async up(
-    options: { recreate?: boolean; onOutput?: (line: string) => void } = {}
-  ): Promise<{ client: BoxClient; status: BoxStatus }> {
+  /** As the one actor on this container (container-intent.ts, INV-2852): from the image pull to the health check, nobody else starts, stops or re-creates it. */
+  up(options: { recreate?: boolean; onOutput?: (line: string) => void } = {}): Promise<{ client: BoxClient; status: BoxStatus }> {
+    return withContainerIntent(this.config.containerName, options.recreate ? "re-create" : "start", { dir: agentboxHome() }, () => this.upNow(options));
+  }
+  private async upNow(options: { recreate?: boolean; onOutput?: (line: string) => void }): Promise<{ client: BoxClient; status: BoxStatus }> {
     const { onOutput } = options;
 
     if (!this.config.token) {
@@ -840,7 +843,8 @@ export class BoxManager {
     );
   }
 
-  async down(options: { remove?: boolean } = {}): Promise<void> {
+  down(options: { remove?: boolean } = {}): Promise<void> { return withContainerIntent(this.config.containerName, "stop", { dir: agentboxHome() }, () => this.downNow(options)); }
+  private async downNow(options: { remove?: boolean }): Promise<void> {
     const state = await this.state();
     if (state === "missing") return;
     if (state === "running" || state === "paused" || state === "restarting") {

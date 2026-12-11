@@ -74,7 +74,7 @@ import { isRetryCommand, retryLastAnswer } from "../host/retry-recovery.ts";
 import { missingIds, type PageEvent } from "./page-protocol.ts"; import { goalResumable } from "./goal-resume.ts";
 import { BoxManager, defaultBoxConfig, dockerEnvironment, readBoxToken, uiToken, type DockerEnvironmentState } from "../box/docker.ts";
 import { managesLocalDocker, resolveBoxProvisioner, type BoxProvisioner } from "../box/provisioner.ts";
-import { boxHeldDown, releaseBoxDown } from "../box/held-down.ts";
+import { boxHeldDown, releaseBoxDown } from "../box/held-down.ts"; import { containerIntent } from "../box/container-intent.ts";
 import { classifyBox, auditNotice } from "../box/access.ts";
 import { boxBackendFromEnvironment, configPath, envNumber } from "../config.ts";
 import { SharedBoxStart } from "./shared-box-start.ts";
@@ -2431,7 +2431,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
 
   // The local box's half of the watch (INV-1550): reconnect, tell admins, stop turns that can only fail, start a box nobody meant to stop.
   const ownDocker = !kubernetes && options.useBox !== false && managesLocalDocker(), ownManager = () => new BoxManager(defaultBoxConfig());
-  const keeper = new BoxKeeper({ client: () => orchestrator.boxClient(), connect: () => orchestrator.connectBox(), log, recreating: () => boxUpdate.view().running === true, observe: (state, detail) => { if (state === "down") orchestrator.exceptions.failed({ kind: "box", subject: registry.box.id, reason: detail }); else orchestrator.exceptions.succeeded({ kind: "box", subject: registry.box.id }); }, // INV-1741
+  const keeper = new BoxKeeper({ client: () => orchestrator.boxClient(), connect: () => orchestrator.connectBox(), log, recreating: () => boxUpdate.view().running === true || containerIntent(defaultBoxConfig().containerName, { dir: agentboxHome() }) !== undefined, observe: (state, detail) => { if (state === "down") orchestrator.exceptions.failed({ kind: "box", subject: registry.box.id, reason: detail }); else orchestrator.exceptions.succeeded({ kind: "box", subject: registry.box.id }); }, // INV-1741
     ...(ownDocker ? { container: { name: defaultBoxConfig().containerName, status: () => ownManager().status(), start: async () => { await ownManager().up({ onOutput: () => {} }); } } } : {}),
     heldDown: () => boxHeldDown(defaultBoxConfig().containerName), agentsOnBox: () => registry.list().filter(agent => registry.boxOf(agent.id).id === registry.box.id).map(agent => agent.id),
     interrupt: (ids, reason) => orchestrator.bus.interruptAgents(ids, reason), wake: (id, text) => { void orchestrator.prompt(id, text, undefined, { lane: "background", synthetic: true, origin: "host:pause", steerable: false }).catch(() => {}); },
