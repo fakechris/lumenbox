@@ -127,6 +127,11 @@ test("INV-3007: an unrelated webhook and partial recovery leave the outstanding 
     w.plans.push(handled(["C"], false));
     await w.windows(1, 14 * 60_000);
     assert.deepEqual(open(), ["A", "C"], "no ID cannot settle a mixed backlog");
+    assert.match(w.openings.at(-1)!, /Outstanding alert IDs.*A.*C.*alertIds/);
+    w.plans.push(handled(["A"], false));
+    await w.windows(1);
+    assert.deepEqual(open(), ["A", "C"], "the next unqualified success still settles nothing");
+    assert.match(w.openings.at(-1)!, /Outstanding alert IDs.*A.*C.*alertIds/);
     w.plans.push([{ call: "ReportRoutineOutcome", input: { outcome: "done", alertIds: ["C"] } }, { say: "Done." }]);
     await w.windows(1);
     assert.deepEqual(open(), ["A"]);
@@ -139,14 +144,14 @@ test("INV-3007: an unrelated webhook and partial recovery leave the outstanding 
   });
 });
 
-test("INV-3007: a webhook help request without an alert ID belongs to that run", async () => {
+test("INV-3007: unscoped webhook help can be resolved by a subsequent success", async () => {
   await withAlertLoop(async w => {
     w.plans.push(needsCredential);
     await w.webhook("A missing credential");
     w.plans.push(handled(["B"], false));
     await w.webhook("B handled");
     await w.settle();
-    assert.deepEqual(events(w).map(e => e.type), ["run.needs_human"]);
-    assert.ok(routineEntries(w).some(e => e.help && !e.resolvedAt));
+    assert.deepEqual(events(w).map(e => e.type), ["run.needs_human", "run.needs_human.resolved"]);
+    assert.ok(!routineEntries(w).some(e => e.help && !e.resolvedAt));
   });
 });

@@ -18,7 +18,7 @@ that uses this skill says where alerts come from and how far this agent may go
 - The host may also say an earlier run did not finish its alerts. Those are yours too.
 - Read `/home/box/work/alert-loop/state.md`. Every alert listed there with a final
   verdict is done: do not handle it again.
-- In read-only mode use read_file on the configured feed. In act mode run the source.
+- In read-only mode read the host snapshot named by the routine for timed checks, or the incoming webhook alert. In act mode run the source.
 
 ## 2. Judge
 

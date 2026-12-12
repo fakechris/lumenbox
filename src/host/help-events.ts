@@ -34,7 +34,7 @@ export const APPROVAL_WAIT_NOTICE_MS = 15 * 60_000;
 
 /** Something that needs a person, as the host sees it: from an exception episode or a condition it watches. */
 export interface HelpCondition {
-  /** Spend alerts from before window tracking have only their original subject. */
+  /** Deadline of a spend alert window. */
   expires?: number;
   /** Stable for the whole failure window: the exception episode's id, or the condition's own. */
   key: string;
@@ -121,7 +121,7 @@ export function helpEvent(condition: HelpCondition, phase: "open" | { resolved: 
     eventId: `evt_${createHash("sha256").update(`${window}\u0000${resolved ? "resolved" : "open"}`).digest("hex").slice(0, 24)}`,
     type: resolved ? `${condition.kind}.resolved` : condition.kind,
     occurredAt: resolved ? at : condition.since,
-    subject: condition.kind === "spend.alert" && condition.expires !== undefined ? condition.key + "@" + condition.since : condition.key,
+    subject: condition.kind === "spend.alert" ? condition.key + "@" + condition.since : condition.key,
     ...(agent !== undefined ? { agent } : {}),
     ...(condition.routine !== undefined ? { routine: { slug: condition.routine } } : {}),
     ...(condition.approval !== undefined ? { approval: { id: condition.approval } } : {}),

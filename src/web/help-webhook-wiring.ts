@@ -7,7 +7,6 @@
  * becomes that address, with a signing secret the host makes. An Admin reads the secret by rotating it.
  */
 
-import { defaultLimits } from "../host/policy.ts";
 import type { PausedChain } from "../agents/bus-event.ts";
 import type { Sender } from "../channels/outbox-sender.ts";
 import type { ExceptionLedger } from "../host/exceptions.ts";
@@ -89,12 +88,8 @@ export function startHelpWebhook(input: HelpWebhookStart) {
    * both from the declaration, so a window already open says nothing to either.
    */
   const spendPath = (tellAdmins: (text: string) => void) => ({
-    openAlerts: () => hook.openIn("spend").map((item): [string, number] => {
-      const key = item.key.slice("spend:".length);
-      // Legacy entries did not store expiry. Recover the original start and the configured duration.
-      const hours = key.startsWith("ceiling ") ? defaultLimits().budgetWindowHours : key.startsWith("spend wake ") ? 1 : 24;
-      return [key, item.expires ?? Date.parse(item.since) + Math.max(1, hours) * 3_600_000];
-    }),
+    openAlerts: () => hook.openIn("spend").flatMap((item): [string, number][] =>
+      item.expires === undefined ? [] : [[item.key.slice("spend:".length), item.expires]]),
     raise: (key: string, agent: string | undefined, text: string, expires: number) => {
       hook.declare("spend", { key: "spend:" + key, kind: "spend.alert", since: now().toISOString(), expires, ...(agent !== undefined ? { agent } : {}) });
       tellAdmins(text);

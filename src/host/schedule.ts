@@ -449,30 +449,29 @@ export class Scheduler {
     start: () => Promise<void | RunEnd>,
     started: Pick<RunRecord, "deliver" | "manual" | "retry" | "retryOf" | "check" | "checkSaid"> = {}
   ): Promise<Partial<RunEnd>> {
-    const key = this.key(skill);
     if (this.deps.allowed?.(skill) === false) { this.live.end(run); return Promise.resolve({}); }
     const startedAt = this.now();
     let outcome: Partial<RunEnd> = {};
-    const ended = this.stalls.of(key);
+    const ended = this.stalls.of(run.key);
     const conversation = routineConversation(skill.slug);
     run.conversation = conversation;
-    const assigned = this.checks.assigned(key, started);
-    const helpScope = skill.slug === "alert-loop-watch" && !assigned.length ? ["run:" + run.id] : assigned;
-    if (this.deps.requestHelp) run.requestHelp = (kind, ids) => this.deps.requestHelp!(key, agent, kind, ids ?? helpScope);
-    this.record(key, "started", { run: run.id, agent, conversation, ...started });
+    const assigned = this.checks.assigned(run.key, started);
+    if (this.deps.requestHelp) run.requestHelp = (kind, ids) => this.deps.requestHelp!(run.key, agent, kind, ids ?? assigned);
+    this.record(run.key, "started", { run: run.id, agent, conversation, ...started });
     this.stalled({ ...skill, ...started }, agent, "started", ended);
     return start()
       .then(result => { if (result) outcome = result; })
       .catch(error => {
+        // Reported. A run that failed comes round again; only a passing cause is retried before that (below).
         const reason = error instanceof Error ? error.message : String(error);
         this.log(`${skill.name}: run failed — ${reason}`);
         outcome = { result: "failed", reason };
       })
       .finally(() => {
         if (!this.live.end(run, outcome)) return; // one ending for a run (INV-2850)
-        const retrying = this.live.retryOwed(key, outcome, started.retry);
+        const retrying = this.live.retryOwed(run.key, outcome, started.retry);
         const ids = this.checks.covered(started, assigned, outcome.result, run.declared?.alertIds);
-        this.record(key, "finished", {
+        this.record(run.key, "finished", {
           ...(assigned.length || ids.length ? { outcomeAlerts: ids } : {}),
           run: run.id, ...(retrying !== undefined ? { retrying } : {}),
           agent,
@@ -480,6 +479,7 @@ export class Scheduler {
           ...(outcome.code !== undefined ? { code: outcome.code } : {}), ...(outcome.reason !== undefined ? { reason: outcome.reason.slice(0, 300) } : {}),
           ...(outcome.said !== undefined ? { said: outcome.said } : {}),
           ms: this.now().getTime() - startedAt.getTime(),
+          // The run's own turns' tokens when it says (INV-2153); the agent's since the start only for a runner that cannot.
           ...(outcome.tokens !== undefined ? { tokens: outcome.tokens } : this.deps.spentSinceAgent !== undefined ? { tokens: this.deps.spentSinceAgent(startedAt.getTime(), agent) } : {}),
         });
         // A turn that never started is not the routine failing: no issue and no Retry, as it is no pause either.
@@ -487,7 +487,7 @@ export class Scheduler {
           try { this.deps.finished?.(skill, agent, outcome.result, outcome.reason, outcome.code, ids); } catch (error) { this.log(`${skill.name}: could not note the end (${error instanceof Error ? error.message : String(error)})`); }
         }
         // A failure that is retried is counted and said when its retry is over, or cannot start (routine-runs-live.ts, INV-2843).
-        if (retrying !== undefined) this.live.retryLater(skill, key); else this.live.settle(skill, key, agent, outcome, started.deliver);
+        if (retrying !== undefined) this.live.retryLater(skill, run.key); else this.live.settle(skill, run.key, agent, outcome, started.deliver);
       })
       .then(() => outcome);
   }

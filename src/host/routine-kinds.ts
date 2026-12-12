@@ -54,7 +54,7 @@ export interface Scheduled {
   urgency?: Urgency;
   /** The script asked before each timed window whether anything changed (routine-check.ts, INV-2653). */
   check?: string;
-  observationFile?: string;
+  handling?: "read-only" | "act";
 }
 
 /** A skill that fires on a matching message. Same runner rules as a schedule. */
@@ -149,7 +149,7 @@ export function routinesOf(boxId: string, skills: readonly Skill[]): { scheduled
       ...(skill.timezone !== undefined ? { timezone: skill.timezone } : {}),
       ...(skill.whenIdle !== undefined ? { whenIdle: skill.whenIdle } : {}),
       ...(skill.end !== undefined ? { end: skill.end } : {}),
-      ...(skill.observationFile ? { observationFile: skill.observationFile } : {}),
+      ...(skill.handling ? { handling: skill.handling } : {}),
       ...(skill.check !== undefined ? { check: skill.check } : {}),
     })),
     hooked: skills.filter(skill => skill.webhook === true).map(skill => ({ ...shared(boxId, skill), ...reported(skill) })),

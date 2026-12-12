@@ -164,7 +164,7 @@ import { imageRefusalOf, replaceRefusedImages } from "./image-refusal.ts";
 import { budgetReport, budgetWarning, replayNote, TurnBudget, type TurnBudgetConfig } from "./turn-budget.ts";
 import { writePathKey, writePaths } from "./write-path.ts";
 import { outboundRedactor, redactEvent, redactResult } from "./redact-outbound.ts";
-import { executionTarget, lookupPair, splitRoster } from "./tool-roster.ts";
+import { executionTarget, lookupPair, splitRoster, sharedRoutineScope } from "./tool-roster.ts";
 import { narrowTools, toolAllowed } from "./scopes.ts";
 import { conversationIdFor, MAIN_CONVERSATION } from "../agents/registry.ts";
 import { effortConfig, summaryRuntimeFor, type Effort, type ProviderProfile } from "./provider.ts";
@@ -2038,9 +2038,10 @@ ${outcome.text}`;
   } satisfies TranscriptEntry, conversation);
 
   const unattended = !personOpened && inbound.length > 0 && inbound.every(m => m.fromId === "user" && m.synthetic === true && laneOf(m) === "background");
-  const routineScope = inbound.every(message => message.toolScope !== undefined)
-    ? new Set(inbound.map(message => message.toolScope!).reduce((kept, scope) => kept.filter(name => scope.includes(name))))
-    : undefined;
+  // Narrowed only when every message opening this turn came from a routine that declared its
+  // tools. A person's message carries no scope, so a turn a person drives is never narrowed, and
+  // two routines batched into one turn get only what both named.
+  const routineScope = sharedRoutineScope(inbound);
   // MCP tools of this box (INV-2806) narrowed by bundles + allowlist (INV-439, INV-2720).
   const boxServers = deps.bundles?.forBox(registry.boxOf(agent.id))?.mcpServers, mcp = deps.mcp?.forBox(registry.boxOf(agent.id).id);
   const currentAllowedMcp = () => (deps.templateSetup !== undefined ? [] : (mcp?.toolsFor(boxServers) ?? [])).filter(tool => toolAllowed(effectiveTools, tool.name) && (!routineScope || routineScope.has(tool.name)));
@@ -3291,6 +3292,9 @@ ${outcome.text}`;
         if (raw !== "") messagedThisTurn.add(raw.toLowerCase());
       }
 
+      // Auto-review, for the binding class only. Shadow mode classifies beside the call and
+      // records the verdict; enforce mode waits for it and hands a BLOCK back to the model as the
+      // tool's answer, with the reason, so the agent can ask rather than guess.
       const toolInput = (toolUse.input ?? {}) as Record<string, unknown>;
       const calledTool = executionTarget(toolUse.name, toolInput);
       const offeredCapability = tools.some(tool => tool.name === calledTool) || deferred.some(tool => tool.name === calledTool);

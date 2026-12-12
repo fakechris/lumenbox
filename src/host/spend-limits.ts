@@ -216,11 +216,13 @@ export class SpendLimits {
     if ((this.rolling.get(scope) ?? 0) > now) return;
     this.settleExpired();
     const duration = Math.max(1, hours) * 3_600_000;
+    try {
+      if (this.deps.raise) this.deps.raise(scope, agentId, text, now + duration);
+      else this.deps.notify(text);
+    } catch { this.deps.log("Spend alert could not be declared"); return; }
     this.rolling.set(scope, now + duration);
     try { this.write({ kind: "alert", scope, at: new Date(now).toISOString(), expires: now + duration }); }
     catch { this.deps.log("Spend window could not be persisted"); }
-    if (this.deps.raise === undefined) { this.alert(text); return; }
-    try { this.deps.raise(scope, agentId, text, now + duration); } catch { this.deps.log("Spend alert could not be declared"); }
   }
 
   /** Windows that have ended are said to be over: the recovery notice on the path. Also run by `sweep`. */
@@ -450,7 +452,7 @@ export class SpendLimits {
       try {
         const line = JSON.parse(text) as LedgerLine;
         if (line.kind === "limits") { if (line.limits === null) this.limits.delete(line.agentId); else this.limits.set(line.agentId, line.limits); }
-        else if (line.kind === "alert" && Number.isFinite(line.expires)) this.rolling.set(line.scope, line.expires);
+        else if (line.kind === "alert" && Number.isFinite(line.expires)) this.rolling.set(line.scope, Math.max(this.rolling.get(line.scope) ?? 0, line.expires));
         else if (line.kind === "ceiling") this.emergency = line.ceiling ?? {};
         else if (line.kind === "operating") { if (line.mode === null) this.operating.delete(line.agentId); else this.operating.set(line.agentId, line.mode); }
         else if (line.kind === "paused") this.pausedByUs.set(line.agentId, line.day);

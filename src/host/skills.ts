@@ -159,7 +159,7 @@ export interface Skill {
    * is worth holding it to. A turn a person drives is not narrowed. Absent means no narrowing.
    */
   allowedTools?: readonly string[];
-  observationFile?: string;
+  handling?: "read-only" | "act";
   /**
    * The credentials this skill's work needs (INV-1666): connectors by name (`github`, `mcp:notion`)
    * and vault secrets by id. Read before a run starts so a missing one is asked for then, not
@@ -515,14 +515,9 @@ export function skillFrom(
   // What the skill says it needs. Unknown names are said, not refused: a hub skill written for
   // another harness still loads, and the note tells whoever reads the skills page why a name
   // did nothing.
-  // Older installations recorded the choice only in the template body. A conflict always narrows access.
   const handling = parsed.meta.handling;
-  const legacy = /^- How far you may go: ([\w-]+)\./m.exec(parsed.body)?.[1];
-  const observe = (handling !== undefined || legacy !== undefined || slug === "alert-loop-watch") &&
-    ((handling ?? legacy) !== "act" || (legacy !== undefined && legacy !== "act"));
-  const observationFile = observe ? /^  per line, the alert id first\. It runs: \x60cat (\/[a-zA-Z0-9._/@+-]+)\x60$/m.exec(parsed.body)?.[1] : undefined;
-  if (observe && (!observationFile || observationFile.split("/").includes(".."))) {
-    return { problem: slug + ": read-only observation needs a file source: cat /absolute/path/to/feed" };
+  if (handling !== undefined && handling !== "read-only" && handling !== "act") {
+    return { problem: slug + ": handling must be read-only or act." };
   }
   const allowedRaw = parsed.meta["allowed-tools"]?.trim();
   const allowed = allowedRaw !== undefined && allowedRaw !== "" ? allowedToolsFrom(allowedRaw, KNOWN_TOOL_NAMES) : undefined;
@@ -600,8 +595,8 @@ export function skillFrom(
       ...(checking.check !== undefined ? { check: checking.check } : {}),
       ...(outbound.outbound !== undefined ? { outbound: outbound.outbound } : {}),
       ...(parsed.meta.escalate !== undefined && parsed.meta.escalate.trim() !== "" ? { escalate: parsed.meta.escalate.trim() } : {}),
-      ...(observationFile ? {
-        observationFile,
+      ...(handling ? { handling } : {}),
+      ...(handling === "read-only" ? {
         allowedTools: ["read_file", "list_dir", "NothingToSay", "ReportRoutineOutcome"].filter(name => !allowed || allowed.tools.includes(name)),
       } : allowed !== undefined ? { allowedTools: allowed.tools } : {}),
       ...(skillNeedsFrom(parsed.meta) !== undefined ? { needs: skillNeedsFrom(parsed.meta)! } : {}),

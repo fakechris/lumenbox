@@ -38,7 +38,7 @@
       "slug": "alert-loop-watch",
       "fillIns": [
         { "id": "timezone", "label": "Timezone, for example Asia/Shanghai" },
-        { "id": "alert_source", "label": "Open alerts, one per line with ID first. For read-only use cat /absolute/path/to/feed. For act enter the source command" },
+        { "id": "alert_source", "label": "The command that prints the open alerts, one per line, the alert id first" },
         { "id": "handling", "label": "How far it may go: read-only (recommend only) or act (fix inside its own computer)" }
       ]
     }

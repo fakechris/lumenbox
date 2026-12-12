@@ -9,15 +9,15 @@ useTempDirCleanup();
 test("INV-3008: a read-only run can ask for help but cannot execute, write, delegate or send", async () => {
   const routine = alertLoopRoutine("", "read-only");
   const projection = routinesOf("box", [routine.skill]);
-  assert.ok(projection.scheduled[0]!.observationFile);
+  assert.equal(projection.scheduled[0]!.handling, "read-only");
   assert.deepEqual(projection.hooked[0]!.allowedTools, routine.skill.allowedTools);
-  routine.files[SKILL_DIR + "/source.sh"] = "exit 1";
-  routine.files[SKILL_DIR + "/check.sh"] = "exit 1";
+  routine.files[SKILL_DIR + "/source.sh"] = "printf 'A from the installed command\\n'";
   await withAlertLoop(async w => {
     w.feed.set("A", "A high");
     const rejected: string[] = [];
     w.plans.push([
-      { call: "bash", input: { command: "echo marker" } },
+      { call: "read_file", input: { path: "/home/box/work/.lumenbox/routine-state/alert-loop-watch/current" } },
+      ({ lastResult }) => { assert.match(lastResult, /A from the installed command/); return { call: "bash", input: { command: "echo marker" } }; },
       ({ lastResult }) => { rejected.push(lastResult); return { call: "write_file", input: { path: SKILL_DIR + "/proof", content: "marker" } }; },
       ({ lastResult }) => { rejected.push(lastResult); return { call: "Fork", input: { task: "write a file" } }; },
       ({ lastResult }) => { rejected.push(lastResult); return { call: "SendRoutineMessage", input: { text: "marker" } }; },

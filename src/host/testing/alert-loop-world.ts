@@ -13,7 +13,7 @@
 
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import { type AddressInfo, connect as netConnect } from "node:net";
 import { join } from "node:path";
@@ -193,7 +193,10 @@ export async function withAlertLoop(body: (world: World) => Promise<void>, optio
     if (onDisk) {
       const local = command.replaceAll(DOCKER_WORK, disk).replaceAll("/tmp/routine-check-", join(dir, "tmp-check-")).replaceAll(`cat ${DOCKER_WORK}`, `cat ${disk}`);
       try {
-        return { stdout: execFileSync("/bin/sh", ["-c", local], { encoding: "utf8" }), stderr: "", exit_code: 0, timed_out: false };
+        const stdout = execFileSync("/bin/sh", ["-c", local], { encoding: "utf8" });
+        const snapshot = "/.lumenbox/routine-state/" + SLUG + "/current";
+        if (existsSync(disk + snapshot)) files.set(DOCKER_WORK + snapshot, readFileSync(disk + snapshot, "utf8"));
+        return { stdout, stderr: "", exit_code: 0, timed_out: false };
       } catch (error) {
         const failed = error as { status?: number; stdout?: string; stderr?: string };
         return { stdout: failed.stdout ?? "", stderr: failed.stderr ?? "", exit_code: failed.status ?? 1, timed_out: false };

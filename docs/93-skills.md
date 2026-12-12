@@ -151,7 +151,7 @@ refused, because the description is the only thing read when choosing a skill.
 | `max_runs` | How many timed runs a scheduled routine has before it is ended (§4). | It never ends by count. | Not a whole number from 1; set without a `schedule`. |
 | `for` | The id of the task a scheduled routine serves (`t12`); the routine is ended when that task is done or dropped (§4). | It serves no task. | More than one id; set without a `schedule`. |
 | `check` | A script in the skill's own folder (`check.sh`, `scripts/check.sh`) the host runs in the box before each timed window; when it says nothing changed, no turn starts (§4). | Every window runs. | A path outside the skill's folder, or one that would need quoting; set without a `schedule`. |
-| `handling` | Alert loop mode. `read-only` observes a collector file via `cat /absolute/path`, permits reading and outcome reporting only, and uses the host check. `act` uses the declared tools. | Older alert loops use their recorded choice. | Read-only without a plain absolute feed path. |
+| `handling` | `read-only` limits the model to read_file, list_dir, NothingToSay and ReportRoutineOutcome, intersected with the declared tools. The host can still execute the installed check. | `act` keeps the declared scope. | Any other value. |
 | `authored_by` | Who wrote it, when an agent did. Provenance, not a permission; turns on the authoring hints. | — | — |
 | `because` | Why it exists, in the author's words. Shown wherever the routine is listed. | — | — |
 | `allowed-tools` | The tools the skill needs, comma- or space-separated, optionally in `[…]`. Claude Code names map through `engine-tools.ts`; `mcp__server__tool` is our `server__tool`. When the skill runs unattended, the turn is offered only tools the agent already had **and** the skill named — a narrowing, never a grant. A turn a person drives is not narrowed. | No narrowing. | — (an unknown name is reported in a note and contributes nothing). |
@@ -353,13 +353,18 @@ Two switches, for two different reasons:
   the routine's box as `sh <script> <dir>` (an executable file runs itself), from the skill's
   folder, with 30 seconds to finish. `<dir>` is `<work>/.lumenbox/routine-state/<slug>`: the
   script's own, under the work directory, so what it saw last time outlives a rebuild of the
-  box. Its last line of output is the answer:
+  box. During a trial the host sets `LUMENBOX_CHECK_TRIAL=1` and uses a scratch directory.
+  Its last line of output is the answer:
   - `skip`, or `skip: <note>` — nothing changed. One `unchanged` line on the run ledger and no
     turn. It is not a skip, so it is no stall; not a failure, so it is not in the failure streak;
     and not a run, so it is not one of `max_runs`.
   - `run`, or `run: <what is new>` — the turn starts, and its opening carries the line as the
     host's note, cut to one line of 300 characters and marked as the script's output, not an
     instruction.
+  - The alert convention is `run: N new alerts: <ids>`. N counts space-separated IDs.
+    The host tracks these until handled. Include the handled IDs in `alertIds` when reporting
+    an outcome. With several overdue IDs, an unqualified success leaves the entire backlog due.
+    The alert loop skips IDs over 269 bytes and saves the current source output at `$1/current`.
   - anything else — a non-zero exit, a timeout, another last line, a box that is not connected, a
     refusal by the gate — is the check failing. **A failing check runs the turn**, and both the
     turn and its line on the run list say the check failed and why: a broken script is never the
@@ -389,7 +394,7 @@ Two switches, for two different reasons:
   It has the routine's authority and no more. It runs as the agent the routine runs as, in that
   agent's box and under its sandbox, after the policy gate has been asked for that agent's `bash`
   with the exact line (so a rule that refuses or asks for the agent's shell refuses or asks here,
-  and each check is a row on the policy ledger); for a custom script, only where the routine’s `allowed-tools` name
+  and each check is a row on the policy ledger); for a custom script outside `handling: read-only`, only where the routine’s `allowed-tools` name
   `bash` or name nothing; and never on a box that is the person's own machine. It has no tools,
   no model and none of the turn's granted secrets. A host that cannot run it treats it as failing.
 

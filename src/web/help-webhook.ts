@@ -112,7 +112,10 @@ export function helpWebhook(deps: HelpWebhookDeps) {
       deps.log(`help webhook: ${condition.key} not announced — ${error instanceof Error ? error.message : String(error)}`);
       return;
     }
-    if (phase === "open") { told.set(condition.key, { family, condition }); save(); }
+    if (phase === "open") {
+      told.set(condition.key, { family, condition });
+      try { save(); } catch (error) { told.delete(condition.key); throw error; }
+    }
     void deliver(event, condition.agent).catch(error => deps.log(`help webhook: ${event.eventId} not queued — ${error instanceof Error ? error.message : String(error)}`));
   }
 
@@ -150,8 +153,8 @@ export function helpWebhook(deps: HelpWebhookDeps) {
       const open = families.get(family) ?? new Map<string, HelpCondition>();
       families.set(family, open);
       if (open.has(condition.key)) return;
-      open.set(condition.key, condition);
       announce(condition, "open", family);
+      open.set(condition.key, condition);
     },
     clear(family: string, match: (condition: HelpCondition) => boolean): void {
       const open = families.get(family);

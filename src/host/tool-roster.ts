@@ -164,3 +164,9 @@ export function lookupPair(externalCount: number, deferred: readonly Anthropic.T
 export function executionTarget(name: string, input: Record<string, unknown>): string {
   return name === "UseMcpTool" ? String(input.tool ?? "") : name;
 }
+
+export function sharedRoutineScope(messages: readonly { toolScope?: readonly string[] }[]): Set<string> | undefined {
+  const first = messages[0]?.toolScope;
+  if (!first || messages.some(message => message.toolScope === undefined)) return undefined;
+  return new Set(first.filter(name => messages.every(message => message.toolScope?.includes(name))));
+}
