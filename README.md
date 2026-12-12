@@ -98,8 +98,8 @@ The whole argument, with the layers, the decisions and the paths refused:
 
 1. **Install.** Download the Apple Silicon `.dmg` from the
    [latest release](https://github.com/fakechris/lumenbox/releases/latest) and drag LumenBox
-   to Applications. The app is not notarized yet, so the first time either right-click →
-   *Open*, or run `xattr -dr com.apple.quarantine /Applications/LumenBox.app`.
+   to Applications. Public builds are ad-hoc signed, not notarized, so Gatekeeper can block
+   first open. See [installation on personal and managed Macs](docs/37-onboarding.md#1-install-the-app).
 2. **Say what this machine is for, and give it a key.** The first run asks whether this is a
    personal machine, personal + organisation, or an organisation node; most people want the
    first. Then Settings opens by itself: pick a model provider and paste a key (Anthropic,
