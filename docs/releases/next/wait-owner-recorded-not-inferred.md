@@ -1,0 +1,4 @@
+section: Organisation administration
+inv: INV-2976
+
+Who may answer an approval, a draft, a secret request or a desktop hand-over in an organisation is now only what was recorded when it was asked, and no longer changes with who is in the box. Before, a request a routine raised belonged to whoever happened to be the box's only member at the moment someone looked, so a member who replaced another could answer their predecessor's approval, and adding a second member took it away from the first. A request nobody is recorded as asking for now goes to an Admin, who answers it as the operator: its row under Needs you and its chat card say so, and it is carded to an Admin in a chat instead of reaching no chat at all. A member taken out of a box no longer acts on their own pending requests or unsent replies there, and the page, the Client API and chat cards apply the same rule.

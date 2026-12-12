@@ -374,6 +374,7 @@ function inboxRow(item, readOnly) {
     acts.appendChild(fill);
   }
   if (item.reply) unsentReplyActs(item, node, acts, under);
+  if (item.unowned) under.appendChild(el("div", "why", t("ui.next.wait.unowned"))); // nobody is recorded as asking: an Admin's, as the operator (INV-2976)
   if (item.kind === "close-proposal") {
     var keep = el("button", "act", t("ui.next.act.keepOpen"));
     keep.addEventListener("click", function () { postJson("/api/tasks/oppose-close", { id: item.ref }).then(function () { settle(node, t("ui.next.done.kept")); }, failed); });

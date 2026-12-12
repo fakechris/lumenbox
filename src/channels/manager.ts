@@ -999,14 +999,16 @@ export class ChannelManager {
   /**
    * Pushes a pending approval to whoever last drove this agent from a chat, and
    * remembers it so a one-word reply from them answers it. Nothing when the agent was
-   * not driven from a channel — the web page covers that.
+   * not driven from a channel — the web page covers that. False when it reached no chat.
    */
   notifyApproval(agentId: string, approvalId: string, agentName: string, description: string, action?: string, agentCase?: string,
-    direct?: Parameters<ChannelManager["directChat"]>[0] | null): void {
-    const asker = direct === undefined ? (this.lastAsker.get(agentId) ?? this.ownersChat(agentId)) : this.directChat(direct ?? undefined);
-    if (asker === undefined) return;
+    direct?: Parameters<ChannelManager["directChat"]>[0] | null, askedHere?: (identity: string) => boolean): boolean {
+    const last = this.lastAsker.get(agentId);
+    const asker = direct === undefined ? (last ?? this.ownersChat(agentId)) : (this.directChat(direct ?? undefined) ?? (last && askedHere?.(last.identity) ? last : undefined));
+    if (asker === undefined) return false;
     this.awaitingApproval.pushed(approvalId, asker.identity, asker.chatKey);
     this.waitCards.approval(asker, { approvalId, agentId, agentName, description, stakes: APPROVAL_STAKES, ...(action !== undefined ? { action } : {}), ...(agentCase !== undefined ? { agentCase } : {}) });
+    return true;
   }
 
   private setStatus(name: string, patch: { running: boolean; line: StatusLine | string }): void {

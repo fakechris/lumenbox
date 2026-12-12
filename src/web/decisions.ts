@@ -108,6 +108,11 @@ export function seesWait(world: DecisionWorld, viewer: Viewer, wait: MemberWait)
   return world.waitStanding ? mayReadWait(world.waitStanding(wait, viewer)) : viewer.all || viewer.sees.agent(wait.agentId);
 }
 
+/** The waits a viewer reads, each nobody is recorded as asking for marked so: it fell to them as the operator (INV-2976). */
+function waitsSeen<T extends MemberWait>(world: DecisionWorld, viewer: Viewer, waits: readonly T[]): (T & { unowned?: true })[] {
+  return waits.filter(wait => seesWait(world, viewer, wait)).map(wait => (world.waitStanding?.(wait, viewer) === "unowned" ? { ...wait, unowned: true as const } : wait));
+}
+
 /** `now`: the moment the list is read at; the clock's, unless a caller that must not depend on it (a test) says. */
 export async function decisionsFor(world: DecisionWorld, viewer: Viewer, now?: Date): Promise<Attention & { readOnly?: true }> {
   const { sees, all } = viewer;
@@ -124,10 +129,10 @@ export async function decisionsFor(world: DecisionWorld, viewer: Viewer, now?: D
     // A chain is shown to whoever reaches either of its two agents: names and turns of agents nobody may see stay unseen.
     paused: world.paused().filter(chain => all || sees.agent(chain.fromId) || sees.agent(chain.toId)),
     agentIds: world.agentIds(),
-    approvals: world.approvals().filter(item => seesWait(world, viewer, item)),
-    secrets: (world.secrets?.() ?? []).filter(item => seesWait(world, viewer, item)),
-    handovers: (world.handovers?.() ?? []).filter(item => seesWait(world, viewer, item)),
-    outbox: world.drafts().filter(item => seesWait(world, viewer, item)),
+    approvals: waitsSeen(world, viewer, world.approvals()),
+    secrets: waitsSeen(world, viewer, world.secrets?.() ?? []),
+    handovers: waitsSeen(world, viewer, world.handovers?.() ?? []),
+    outbox: waitsSeen(world, viewer, world.drafts()),
     undeliverable: world.undeliverable(),
     unsentReplies: world.unsentReplies?.(viewer.principalId, viewer.role) ?? [],
     exceptionsHanded: world.exceptions().filter(entry => entry.handedAt !== undefined && entry.skip === undefined && entry.urgent !== true && entry.notice !== true && entry.resolvedAt === undefined && agentOk(entry.agent)),

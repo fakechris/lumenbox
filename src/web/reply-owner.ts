@@ -13,6 +13,7 @@
 
 import { waitsOn } from "../host/person-word.ts";
 import type { Task } from "../host/tasks.ts";
+import { ownerStanding } from "./member-waits.ts";
 
 /** What of the roster and the board the rule reads. */
 export interface ReplyOwnerWorld {
@@ -38,12 +39,18 @@ export function replyOwner(reply: { taskId?: string | undefined; identity?: stri
  */
 export type ReplyStanding = "owner" | "unowned" | "operational" | "none";
 
-/** `viewer.id` undefined: nobody signed in whom the roster knows. */
-export function standingOn(reply: { taskId?: string | undefined; identity?: string | undefined }, viewer: { id: string | undefined; admin: boolean }, world: ReplyOwnerWorld): ReplyStanding {
-  const owner = replyOwner(reply, world);
-  if (owner !== undefined && owner.id === viewer.id) return "owner";
-  if (!viewer.admin) return "none";
-  return owner === undefined ? "unowned" : "operational";
+/**
+ * `viewer.id` undefined: nobody signed in whom the roster knows. `viewer.reaches`: whether they may still enter the box of the
+ * reply's agent. The rule is a wait's (member-waits.ts `ownerStanding`), so a member taken out of a box loses their reply there
+ * exactly as they lose their approval there (INV-2976).
+ */
+export function standingOn(
+  reply: { agentId: string; taskId?: string | undefined; identity?: string | undefined },
+  viewer: { id: string | undefined; admin: boolean; reaches(agentId: string): boolean },
+  world: ReplyOwnerWorld,
+): ReplyStanding {
+  const standing = ownerStanding(reply.agentId, replyOwner(reply, world)?.id, { principalId: viewer.id, role: viewer.admin ? "admin" : undefined, sees: { agent: viewer.reaches } });
+  return standing === "owned" ? "owner" : standing;
 }
 
 /** May read the reply's words and send or discard it. */

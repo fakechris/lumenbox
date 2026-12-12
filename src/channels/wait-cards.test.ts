@@ -320,3 +320,20 @@ test("the mark names who and where for an answer, and nobody for an expiry or a 
   assert.equal(endingMark({ how: "withdrawn", why: "asker-withdrew", by: "agent:a1" }, { personName }), "已撤回:提出它的智能体收回了");
   assert.equal(endingMark({ how: "expired", by: "host" }, {}, "en"), "Expired: nobody answered in time (nobody refused it)");
 });
+
+test("an organisation's approval with no direct door goes to the chat its answerer drove the agent from, and to nobody else (INV-2976)", async () => {
+  const { gate, manager, adapter } = await host({ cards: true, edits: true });
+  const raise = (command: string) => {
+    const decision = gate.check({ kind: "tool", agentId: "agent-1", agentName: "Bob", tool: "bash", input: { command } });
+    return (!decision.allow && decision.approval?.id) as string;
+  };
+  manager.remember("agent-1", "feishu", "feishu:driver", "feishu:oc_room");
+  // The one who may answer last drove the agent from the room: the card goes there, though the bot cannot write to them directly.
+  assert.equal(manager.notifyApproval("agent-1", raise("theirs"), "Bob", "theirs", undefined, undefined, null, identity => identity === "feishu:driver"), true);
+  await tick();
+  assert.equal(adapter.posted.length, 1);
+  // The last asker may not answer it, and nobody who may has a door: no card in the room, and the caller is told so (it logs it).
+  assert.equal(manager.notifyApproval("agent-1", raise("nobody's"), "Bob", "nobody's", undefined, undefined, null, () => false), false);
+  await tick();
+  assert.equal(adapter.posted.length, 1);
+});

@@ -43,7 +43,7 @@ function world(asker = "feishu:ou_dee") {
   deliveries.open(delivery);
   recovery.claimOriginal("owed");
   recovery.settleOriginal("owed", { sent: false, reason: "the door answered 502" });
-  const views = replyViewsOf({ recovery, principals, registry: { has: id => id === "agent" }, tasks: () => tasks });
+  const views = replyViewsOf({ recovery, principals, registry: { has: id => id === "agent" }, tasks: () => tasks, reaches: () => true });
   const acts: AdminAct[] = [];
   /** The recovery routes, as one signed-in person calls them. */
   const route = async (who: string, method: "GET" | "POST", action?: "send" | "discard", list = false, role: Role = principals.personOf(who)?.role === "admin" ? "admin" : "driver") => {
@@ -68,10 +68,10 @@ test("the rule: a reply is the person's its work waits on, else the roster perso
   assert.equal(replyOwner({ taskId: w.task.id, identity: "feishu:ou_eve" }, rosterWorld)?.id, "dee", "the work's person, before the chat identity");
   assert.equal(replyOwner({ identity: "feishu:ou_eve" }, { ...rosterWorld, task: () => undefined })?.id, "eve", "with no work on record, whoever holds the identity that asked");
   assert.equal(replyOwner({ identity: "feishu:ou_stranger" }, { ...rosterWorld, task: () => undefined }), undefined, "an identity nobody on the roster holds is nobody's");
-  const reply = { taskId: w.task.id, identity: "feishu:ou_dee" };
-  assert.deepEqual(["dee", "eve", "chris"].map(id => standingOn(reply, { id, admin: id === "chris" }, rosterWorld)), ["owner", "none", "operational"]);
-  assert.equal(standingOn({ identity: "feishu:ou_stranger" }, { id: "chris", admin: true }, { ...rosterWorld, task: () => undefined }), "unowned");
-  assert.equal(standingOn({ identity: "feishu:ou_stranger" }, { id: "eve", admin: false }, { ...rosterWorld, task: () => undefined }), "none");
+  const reply = { agentId: "agent", taskId: w.task.id, identity: "feishu:ou_dee" }, reaches = () => true;
+  assert.deepEqual(["dee", "eve", "chris"].map(id => standingOn(reply, { id, admin: id === "chris", reaches }, rosterWorld)), ["owner", "none", "operational"]);
+  assert.equal(standingOn({ agentId: "agent", identity: "feishu:ou_stranger" }, { id: "chris", admin: true, reaches }, { ...rosterWorld, task: () => undefined }), "unowned");
+  assert.equal(standingOn({ agentId: "agent", identity: "feishu:ou_stranger" }, { id: "eve", admin: false, reaches }, { ...rosterWorld, task: () => undefined }), "none");
 });
 
 test("the member it answers, who is no Admin, has it under Needs you, reads it, and sends it again; it is their own act, not an administration act", async () => {
