@@ -1,6 +1,9 @@
-import { test } from "node:test";
+import { after, test } from "node:test";
 import assert from "node:assert/strict";
+import { createServer, type Server } from "node:http";
+import { connect as netConnect, type AddressInfo } from "node:net";
 import { join } from "node:path";
+import type { DialTarget, OutboundDeps } from "../egress/outbound.ts";
 import { OutboxSender } from "../channels/outbox-sender.ts";
 import { attentionFor } from "../host/attention.ts";
 import { ExceptionLedger, noteRoutineEnd, noteRoutineHelp } from "../host/exceptions.ts";
@@ -15,32 +18,65 @@ import type { TurnEvent } from "../host/turn-events.ts";
 import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
 
 useTempDirCleanup();
-const settle = async () => { for (let n = 0; n < 20; n++) await new Promise<void>(resolve => setImmediate(resolve)); };
+/** Real sockets to a local receiver: a few short waits let each request and its answer finish. */
+const settle = async () => { for (let n = 0; n < 40; n++) await new Promise<void>(resolve => setTimeout(resolve, 3)); };
+const servers: Server[] = [];
+after(() => { for (const server of servers) { server.closeAllConnections(); server.close(); } });
+
+/**
+ * A receiver on this machine, reached the way the host reaches any address: through the guarded request, whose lookup
+ * is answered here and whose socket to the judged address is pointed at the receiver. Every dialled target is recorded.
+ */
+async function receiver(answer: () => number, lookup: (host: string) => Promise<readonly string[]>) {
+  const received: { url: string; headers: Headers; body: string }[] = [];
+  const dialled: DialTarget[] = [];
+  const server = createServer((req, res) => {
+    let body = "";
+    req.on("data", chunk => { body += chunk; });
+    req.on("end", () => {
+      const headers = new Headers();
+      for (const [name, value] of Object.entries(req.headers)) if (typeof value === "string") headers.set(name, value);
+      received.push({ url: `https://${req.headers.host}${req.url}`, headers, body });
+      res.statusCode = answer();
+      res.end();
+    });
+  });
+  servers.push(server);
+  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+  const port = (server.address() as AddressInfo).port;
+  const outbound: OutboundDeps = {
+    lookup,
+    dial: target => {
+      dialled.push(target);
+      const socket = netConnect(port, "127.0.0.1");
+      socket.once("connect", () => socket.emit("secureConnect")); // the TLS handshake is the network's; the bytes after it are what is tested
+      return socket;
+    },
+  };
+  return { received, dialled, outbound };
+}
 const START = Date.parse("2026-12-11T09:00:00.000Z");
 let tick = 0;
 /** A clock that moves a second each read: a new window after a resolution is a new episode, as it is in time. */
 const NOW_FN = () => new Date(START + 1000 * tick++);
 
 /** The host's real ledger, outbox and sender, a receiver that answers what `answer` says, and no clock or network. */
-function world(answer: () => number = () => 204, options: { enabled?: boolean; resolve?: (host: string) => Promise<string[]> } = {}) {
-  const dir = tempDir("help-webhook-");
+async function world(answer: () => number = () => 204, options: { enabled?: boolean; lookup?: (host: string) => Promise<readonly string[]>; statePath?: string; dir?: string } = {}) {
+  const dir = options.dir ?? tempDir("help-webhook-");
   const ledger = new ExceptionLedger(join(dir, "exceptions.jsonl"), { now: NOW_FN });
+
   const outbox = new Outbox(join(dir, "outbox.jsonl"), NOW_FN);
   const targets = new NotifyTargets(join(dir, "notify-webhook.json"), NOW_FN);
-  const received: { url: string; headers: Headers; body: string }[] = [];
-  const post = (async (url: URL, init: RequestInit) => {
-    received.push({ url: String(url), headers: new Headers(init.headers), body: String(init.body) });
-    return new Response(null, { status: answer() });
-  }) as unknown as typeof fetch;
+  const { received, dialled, outbound } = await receiver(answer, options.lookup ?? (async () => ["93.184.216.34"]));
   const waits: number[] = [];
   const sender = new OutboxSender(outbox, () => {}, async ms => { waits.push(ms); }, NOW_FN, (event, detail) => noteDelivery(ledger, event, detail, () => undefined));
   const hook = helpWebhook({ ledger, targets, sender, outbox, enabled: () => options.enabled ?? true, nameOf: id => (id === "ada" ? "Ada" : id), origin: () => "https://team.example/",
-    log: () => {}, now: NOW_FN, post, resolve: options.resolve ?? (async () => ["93.184.216.34"]) });
-  return { waits, dir, ledger, outbox, targets, received, sender, hook, events: () => received.map(request => JSON.parse(request.body) as Record<string, unknown>) };
+    log: () => {}, now: NOW_FN, outbound, ...(options.statePath !== undefined ? { statePath: options.statePath } : {}) });
+  return { dialled, outbound, waits, dir, ledger, outbox, targets, received, sender, hook, events: () => received.map(request => JSON.parse(request.body) as Record<string, unknown>) };
 }
 
 test("a routine that ends needing a person reaches the receiver once, signed, and its resolution follows (INV-3000)", async () => {
-  const w = world();
+  const w = await world();
   const { secret } = w.targets.set(ORG_SCOPE, "https://hooks.example/lumenbox") as { ok: true; secret: string };
   noteRoutineHelp(w.ledger, "daily", "ada", "credential", "chris");
   noteRoutineHelp(w.ledger, "daily", "ada", "credential", "chris"); // the same window: counted, not sent again
@@ -75,7 +111,7 @@ test("a routine that ends needing a person reaches the receiver once, signed, an
 });
 
 test("blocked, unreported and failed runs and a chat that cannot be reached are their own event types; a turn failing is not", async () => {
-  const w = world();
+  const w = await world();
   w.targets.set(ORG_SCOPE, "https://hooks.example/");
   noteRoutineEnd(w.ledger, "a", "ada", "blocked", "model words that must not leave");
   noteRoutineEnd(w.ledger, "b", "ada", "unreported", undefined);
@@ -90,7 +126,7 @@ test("blocked, unreported and failed runs and a chat that cannot be reached are 
 });
 
 test("the same event delivered twice keeps its id; a person's dismissal is sent as the resolution", async () => {
-  const w = world();
+  const w = await world();
   w.targets.set(ORG_SCOPE, "https://hooks.example/");
   noteRoutineEnd(w.ledger, "a", "ada", "failed", undefined);
   await settle();
@@ -109,7 +145,7 @@ test("the same event delivered twice keeps its id; a person's dismissal is sent 
 
 test("a receiver answering 500 is retried with backoff to the limit, said once under Needs you, and cleared when it answers again", async () => {
   let status = 500;
-  const w = world(() => status);
+  const w = await world(() => status);
   w.targets.set(ORG_SCOPE, "https://hooks.example/");
   noteRoutineEnd(w.ledger, "a", "ada", "failed", undefined);
   noteRoutineEnd(w.ledger, "b", "ada", "failed", undefined);
@@ -136,11 +172,10 @@ test("a receiver answering 500 is retried with backoff to the limit, said once u
 
 test("what was still on its way when the host stopped goes after a restart, through the same door", async () => {
   let status = 500;
-  const w = world(() => status);
+  const w = await world(() => status);
   w.targets.set(ORG_SCOPE, "https://hooks.example/");
   const stalled = new OutboxSender(w.outbox, () => {}, () => new Promise<void>(() => {}), NOW_FN);
-  const before = helpWebhook({ ledger: w.ledger, targets: w.targets, sender: stalled, outbox: w.outbox, enabled: () => true, nameOf: id => id, log: () => {}, now: NOW_FN,
-    post: (async () => new Response(null, { status })) as unknown as typeof fetch, resolve: async () => ["93.184.216.34"] });
+  const before = helpWebhook({ ledger: w.ledger, targets: w.targets, sender: stalled, outbox: w.outbox, enabled: () => true, nameOf: id => id, log: () => {}, now: NOW_FN, outbound: w.outbound });
   w.hook.stop();
   noteRoutineEnd(w.ledger, "a", "ada", "failed", undefined);
   await settle();
@@ -155,17 +190,17 @@ test("what was still on its way when the host stopped goes after a restart, thro
 });
 
 test("a private or metadata address is refused before any request, and counts as the webhook failing", async () => {
-  const w = world(() => 204, { resolve: async () => ["10.0.0.7"] });
+  const w = await world(() => 204, { lookup: async () => ["10.0.0.7"] });
   w.targets.set(ORG_SCOPE, "https://intranet.example/");
   noteRoutineEnd(w.ledger, "a", "ada", "failed", undefined);
   await settle();
-  assert.equal(w.received.length, 0);
-  assert.match(w.outbox.pending()[0]?.lastError ?? "", /refused/);
+  assert.equal(w.received.length + w.dialled.length, 0);
+  assert.match(w.outbox.pending()[0]?.lastError ?? "", /10\.0\.0\.7/);
   assert.match(w.targets.set(ORG_SCOPE, "http://hooks.example/").ok ? "" : "refused", /refused/, "HTTPS only");
 });
 
 test("an agent's own address takes its events; a rotation makes the old secret fail; no target or a personal install sends nothing", async () => {
-  const w = world();
+  const w = await world();
   const org = (w.targets.set(ORG_SCOPE, "https://org.example/") as { secret: string }).secret;
   const own = (w.targets.set("ada", "https://ada.example/") as { secret: string }).secret;
   noteRoutineEnd(w.ledger, "a", "ada", "failed", undefined);
@@ -182,10 +217,10 @@ test("an agent's own address takes its events; a rotation makes the old secret f
   assert.ok(verifyHelpEvent(rotated, last.headers.get("X-Lumenbox-Timestamp")!, last.body, last.headers.get("X-Lumenbox-Signature")!));
   assert.deepEqual(w.hook.deliveries().map(row => [row.type, row.status]).slice(0, 1), [["webhook.test", "sent"]]);
 
-  const personal = world(() => 204, { enabled: false });
+  const personal = await world(() => 204, { enabled: false });
   personal.targets.set(ORG_SCOPE, "https://org.example/");
   noteRoutineEnd(personal.ledger, "a", "ada", "failed", undefined);
-  const none = world();
+  const none = await world();
   noteRoutineEnd(none.ledger, "a", "ada", "failed", undefined);
   await settle();
   assert.equal(personal.received.length + none.received.length, 0);
@@ -193,7 +228,7 @@ test("an agent's own address takes its events; a rotation makes the old secret f
 });
 
 test("conditions the host watches open once, resolve when gone, and a declared one is told once until cleared", async () => {
-  const w = world();
+  const w = await world();
   w.targets.set(ORG_SCOPE, "https://hooks.example/");
   const waiting = { key: "approval:a1", kind: "approval.waiting" as const, since: new Date(START).toISOString(), agent: "ada", approval: "a1" };
   w.hook.observe("approvals", [waiting]);
@@ -261,4 +296,46 @@ test("Settings: an address is HTTPS, its secret is shown when set and when rotat
   admin = false;
   assert.equal((await helpWebhookRoute("GET /api/help-webhook", deps({})))?.status, 0);
   assert.equal(await helpWebhookRoute("GET /api/spend", deps({})), undefined);
+});
+
+test("the address that passed the check is the one dialled: a second, private answer never reaches a socket (INV-3000)", async () => {
+  const answers = [["93.184.216.34"], ["10.0.0.7"], ["10.0.0.7"], ["10.0.0.7"]];
+  let lookups = 0;
+  const w = await world(() => 204, { lookup: async () => answers[Math.min(lookups++, answers.length - 1)]! });
+  w.targets.set(ORG_SCOPE, "https://rebind.example/hook");
+  noteRoutineEnd(w.ledger, "a", "ada", "failed", undefined);
+  await settle();
+  assert.equal(lookups, 1, "one lookup per request: what is dialled is what was judged");
+  assert.deepEqual(w.dialled, [{ address: "93.184.216.34", port: 443, tls: true, servername: "rebind.example" }]);
+  assert.equal(w.received.length, 1);
+  assert.equal(w.received[0]!.headers.get("host"), "rebind.example", "the original name for Host and TLS");
+  noteRoutineEnd(w.ledger, "b", "ada", "failed", undefined); // the next request is judged again, and now refused
+  await settle();
+  assert.equal(w.dialled.length, 1);
+  assert.match(w.outbox.pending()[0]?.lastError ?? "", /10\.0\.0\.7/);
+});
+
+test("after a restart: what cleared while the host was down is told cleared once; what is still open is not told again", async () => {
+  const dir = tempDir("help-restart-");
+  const statePath = join(dir, "help-webhook-told.json");
+  const first = await world(() => 204, { dir, statePath });
+  first.targets.set(ORG_SCOPE, "https://hooks.example/");
+  noteRoutineEnd(first.ledger, "gone", "ada", "failed", undefined);
+  noteRoutineEnd(first.ledger, "stays", "ada", "failed", undefined);
+  first.hook.observe("approvals", [{ key: "approval:a1", kind: "approval.waiting", since: new Date(START).toISOString(), agent: "ada", approval: "a1" },
+    { key: "approval:a2", kind: "approval.waiting", since: new Date(START).toISOString(), agent: "ada", approval: "a2" }]);
+  await settle();
+  first.hook.stop(); // the host stops
+  assert.equal(first.received.length, 4);
+  // While it is down, one routine runs well again (its entry closes) and one approval is answered.
+  noteRoutineEnd(first.ledger, "gone", "ada", "done", undefined);
+
+  const second = await world(() => 204, { dir, statePath });
+  second.hook.reconcile();
+  second.hook.observe("approvals", [{ key: "approval:a2", kind: "approval.waiting", since: new Date(START).toISOString(), agent: "ada", approval: "a2" }]);
+  second.hook.reconcile(); // twice: still once
+  await settle();
+  const told = second.events().map(event => `${event.type} ${(event.routine as { slug: string } | undefined)?.slug ?? (event.approval as { id: string }).id}`);
+  assert.deepEqual(told.sort(), ["approval.waiting.resolved a1", "run.failed.resolved gone"]);
+  for (const event of second.events()) assert.deepEqual(helpEventProblems(event), []);
 });

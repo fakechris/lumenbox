@@ -18,7 +18,9 @@ when it is over. No agent posts these itself, and no routine needs a script for 
 There is one list of what is wrong: the exception list (`src/host/exceptions.ts`, Issues on the
 page). Each entry there is one failure window: the same thing failing again counts on the same entry,
 and the entry closes when the same thing works again or a person dismisses it. An event is an entry
-opening, and its resolution is the entry closing. So a routine failing ten times in a row is one
+opening, and its resolution is the entry closing. What was told as open is kept on disk (`help-webhook-told.json`):
+after a restart, once the host has started, an entry or condition that cleared while it was down is
+told cleared once, and one still open is not told again. So a routine failing ten times in a row is one
 `run.failed` and, when it next succeeds, one `run.failed.resolved`.
 
 Three things need a person without failing, and the host watches them itself: an approval still
@@ -46,7 +48,7 @@ its secret is the host's, and an Admin reads it by rotating it.
 
 Only `https://` addresses are taken, without a user name, password or `#fragment`. Before each
 request the name is resolved and refused when it points at a private, loopback, link-local or cloud
-metadata address — the same rule the sandbox's browser is held to. Redirects are refused. A personal
+metadata address — the same rule the sandbox's browser is held to. The request is resolved once and opened to the address that was checked, with the name kept for TLS and the Host header, so a second DNS answer never reaches a socket. A redirect is not followed: it counts as a failed try. A personal
 installation sends nothing.
 
 ## The request

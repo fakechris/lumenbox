@@ -11,6 +11,7 @@ import type { PausedChain } from "../agents/bus-event.ts";
 import type { Sender } from "../channels/outbox-sender.ts";
 import type { ExceptionLedger } from "../host/exceptions.ts";
 import { APPROVAL_WAIT_NOTICE_MS, channelConditions, type HelpCondition } from "../host/help-events.ts";
+import { join } from "node:path";
 import { NotifyTargets, notifyTargetsPath, ORG_SCOPE } from "../host/notify-targets.ts";
 import type { Outbox } from "../host/outbox.ts";
 import type { TurnEvent } from "../host/turn-events.ts";
@@ -32,6 +33,8 @@ export interface HelpWebhookStart {
   chatDoor: (chatKey: string) => { sendToChat?: (chatKey: string, text: string) => Promise<void> } | undefined;
   log: (line: string) => void;
   now?: () => Date;
+  /** The host's start gate (INV-2852): what was told before a restart is reconciled, and conditions first looked at, once it opens. */
+  started?: Promise<unknown>;
 }
 
 /** Approvals past their notice time and stopped chains, as conditions: what `observe` compares with what it saw last. */
@@ -52,7 +55,8 @@ export function startHelpWebhook(input: HelpWebhookStart) {
     if (!set.ok) input.log(`help webhook: AGENTBOX_ROUTINE_HELP_WEBHOOK is not used — ${set.reason}`);
   }
   const nameOf = (id: string) => input.registry.tryGet(id)?.profile.name ?? id;
-  const hook = helpWebhook({ ledger: input.host.exceptions, targets, sender: input.sender, outbox: input.outbox, enabled: input.enabled, nameOf, log: input.log, now, origin: input.origin });
+  const hook = helpWebhook({ ledger: input.host.exceptions, targets, sender: input.sender, outbox: input.outbox, enabled: input.enabled, nameOf, log: input.log, now, origin: input.origin,
+    statePath: join(input.home, "help-webhook-told.json") });
   const sweep = () => {
     const seen = watchedConditions({ approvals: () => input.host.policy.pending(), chains: () => input.host.bus.pausedChains() }, now());
     hook.observe("approvals", seen.approvals);
@@ -61,8 +65,9 @@ export function startHelpWebhook(input: HelpWebhookStart) {
   };
   const timer = setInterval(sweep, 60_000);
   timer.unref();
-  // A turn that gave up in a loop is one event until the agent starts its next turn.
-  const stuck = new Set<string>();
+  void (input.started ?? Promise.resolve()).then(() => { hook.reconcile(); sweep(); }, () => {});
+  // A turn that gave up in a loop is one event until the agent starts its next turn, across a restart too.
+  const stuck = new Set<string>(hook.openIn("stuck").flatMap(condition => (condition.agent !== undefined ? [condition.agent] : [])));
   const onTurn = (event: TurnEvent) => {
     if (event.type === "stuck" && !stuck.has(event.agentId)) {
       stuck.add(event.agentId);

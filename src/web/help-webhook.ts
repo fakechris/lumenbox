@@ -13,16 +13,17 @@
  * refused, and the body is signed with the target's secret (notify-targets.ts).
  */
 
-import { lookup as dnsLookup } from "node:dns/promises";
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { dirname } from "node:path";
 import type { Sender, SendOutcome } from "../channels/outbox-sender.ts";
-import { browserDenied } from "../egress/hard-deny.ts";
+import { guardedFetch, type OutboundDeps } from "../egress/outbound.ts";
 import type { EpisodeChange, ExceptionEntry, ExceptionLedger } from "../host/exceptions.ts";
 import { exceptionCondition, type HelpCondition, type HelpEvent, helpEvent, signHelpEvent, testEvent, WEBHOOK_KEY_PREFIX } from "../host/help-events.ts";
 import type { NotifyTargets } from "../host/notify-targets.ts";
 import { OUTBOX_MAX_ATTEMPTS, type Outbox, type Receipt } from "../host/outbox.ts";
 
 export interface HelpWebhookDeps {
-  ledger: Pick<ExceptionLedger, "watch">;
+  ledger: Pick<ExceptionLedger, "watch" | "get">;
   targets: Pick<NotifyTargets, "targetFor" | "byScope">;
   /** The host's one outbound sender, the one chat messages go through. */
   sender: { send(input: { adapter: Sender; chatKey: string; text: string; purpose: { kind: "notice"; about: string } }): Promise<SendOutcome>; retry(chatKey: string, adapter: Sender): Promise<unknown> };
@@ -34,18 +35,24 @@ export interface HelpWebhookDeps {
   origin?: () => string | undefined;
   log: (line: string) => void;
   now?: () => Date;
-  post?: typeof fetch;
-  /** Every address a name resolves to. */
-  resolve?: (host: string) => Promise<string[]>;
+  /** How a request leaves: the host's one guarded request (egress/outbound.ts); tests answer the lookup and stand in the socket. */
+  outbound?: OutboundDeps;
+  /** Where what was told as open is kept, so a restart neither tells it again nor forgets to tell it cleared. */
+  statePath?: string;
 }
+
+/** A condition told as open, and which source it came from: `episodes` for the exception list. */
+type Told = { family: string; condition: HelpCondition };
 
 const PURPOSE = "help event ";
 
 export function helpWebhook(deps: HelpWebhookDeps) {
   const now = () => (deps.now ?? (() => new Date()))();
-  const post = deps.post ?? fetch;
-  const resolve = deps.resolve ?? (async (host: string) => (await dnsLookup(host, { all: true })).map(answer => answer.address));
+  const told = new Map<string, Told>(load(deps.statePath).map(item => [item.condition.key, item]));
+  const save = () => { if (deps.statePath !== undefined) store(deps.statePath, [...told.values()]); };
+  // What was told before a restart is what each source is compared with now: still there, nothing is said; gone, it is told cleared.
   const families = new Map<string, Map<string, HelpCondition>>();
+  for (const { family, condition } of told.values()) if (family !== "episodes") families.set(family, (families.get(family) ?? new Map()).set(condition.key, condition));
 
   /** The door for a `webhook:<scope>` key: what the outbox sends through, on the first try and on every retry after. */
   const door = (chatKey: string): Sender | undefined => {
@@ -55,21 +62,18 @@ export function helpWebhook(deps: HelpWebhookDeps) {
       sendToChat: async (_key, body) => {
         const target = deps.targets.byScope(scope);
         if (target === undefined) throw new Error("no webhook address is set for this target any more");
-        const url = new URL(target.url);
-        const refused = browserDenied(url.hostname, await resolve(url.hostname.replace(/^\[|\]$/g, "")));
-        if (refused !== undefined) throw new Error(`the webhook address is refused: ${refused}`);
         const event = JSON.parse(body) as Pick<HelpEvent, "eventId" | "type">;
         const timestamp = String(Math.floor(now().getTime() / 1000));
-        const response = await post(url, {
-          method: "POST", redirect: "error", signal: AbortSignal.timeout(10_000),
+        // Resolved once, judged, and the socket opened to the judged address with the name kept for TLS: no second answer is dialled.
+        const response = await guardedFetch(target.url, {
+          method: "POST", timeoutMs: 10_000, maxBytes: 64_000, noRedirects: true,
           headers: {
             "Content-Type": "application/json", "Idempotency-Key": event.eventId, "X-Lumenbox-Event-Id": event.eventId, "X-Lumenbox-Event-Type": event.type,
             "X-Lumenbox-Timestamp": timestamp, "X-Lumenbox-Signature": signHelpEvent(target.secret, timestamp, body),
           },
           body,
-        });
-        await response.body?.cancel().catch(() => {});
-        if (!response.ok) throw new Error(`the webhook answered ${response.status}`);
+        }, deps.outbound);
+        if (response.status < 200 || response.status > 299) throw new Error(`the webhook answered ${response.status}`);
       },
     };
   };
@@ -84,7 +88,8 @@ export function helpWebhook(deps: HelpWebhookDeps) {
     return outcome;
   }
 
-  function announce(condition: HelpCondition, phase: "open" | { resolved: "cleared" | "dismissed" }): void {
+  function announce(condition: HelpCondition, phase: "open" | { resolved: "cleared" | "dismissed" }, family: string): void {
+    if (phase !== "open" && told.delete(condition.key)) save();
     let event: HelpEvent;
     try {
       if (!deps.enabled() || deps.targets.targetFor(condition.agent) === undefined) return;
@@ -94,29 +99,38 @@ export function helpWebhook(deps: HelpWebhookDeps) {
       deps.log(`help webhook: ${condition.key} not announced — ${error instanceof Error ? error.message : String(error)}`);
       return;
     }
+    if (phase === "open") { told.set(condition.key, { family, condition }); save(); }
     void deliver(event, condition.agent).catch(error => deps.log(`help webhook: ${event.eventId} not queued — ${error instanceof Error ? error.message : String(error)}`));
   }
 
   const onEpisode = (entry: ExceptionEntry, change: EpisodeChange) => {
     const condition = exceptionCondition(entry);
     if (condition === undefined) return;
-    announce(condition, change === "opened" ? "open" : { resolved: entry.resolution === "dismissed" ? "dismissed" : "cleared" });
+    announce(condition, change === "opened" ? "open" : { resolved: entry.resolution === "dismissed" ? "dismissed" : "cleared" }, "episodes");
   };
   const unwatch = deps.ledger.watch(onEpisode);
 
   return {
     door,
     /**
-     * What one source of conditions sees now, whole: what is new opens, what is gone resolves. Kept in memory, so a
-     * condition that clears while the host is down is not told as cleared; one still there after a restart is told
-     * again under the same event id, which the receiver deduplicates on.
+     * After a restart, once the host has started: an episode told as open that closed while the host was down — or that
+     * the list no longer holds — is told cleared now, once. One still open keeps its window: nothing is said again.
      */
+    reconcile(): void {
+      for (const { family, condition } of [...told.values()]) {
+        if (family !== "episodes") continue;
+        const entry = deps.ledger.get(condition.key);
+        if (entry?.resolvedAt === undefined && entry !== undefined) continue;
+        announce(condition, { resolved: entry?.resolution === "dismissed" ? "dismissed" : "cleared" }, family);
+      }
+    },
+    /** What one source of conditions sees now, whole: what is new opens, what is gone resolves; compared with what was told, across restarts. */
     observe(family: string, conditions: readonly HelpCondition[]): void {
       const open = families.get(family) ?? new Map<string, HelpCondition>();
       families.set(family, open);
       const seen = new Set(conditions.map(condition => condition.key));
-      for (const condition of conditions) if (!open.has(condition.key)) { open.set(condition.key, condition); announce(condition, "open"); }
-      for (const [key, condition] of open) if (!seen.has(key)) { open.delete(key); announce(condition, { resolved: "cleared" }); }
+      for (const condition of conditions) if (!open.has(condition.key)) { open.set(condition.key, condition); announce(condition, "open", family); }
+      for (const [key, condition] of open) if (!seen.has(key)) { open.delete(key); announce(condition, { resolved: "cleared" }, family); }
     },
     /** A condition declared by the host where it happens (a spend alert, a turn that gave up in a loop); `clear` closes it. */
     declare(family: string, condition: HelpCondition): void {
@@ -124,11 +138,11 @@ export function helpWebhook(deps: HelpWebhookDeps) {
       families.set(family, open);
       if (open.has(condition.key)) return;
       open.set(condition.key, condition);
-      announce(condition, "open");
+      announce(condition, "open", family);
     },
     clear(family: string, match: (condition: HelpCondition) => boolean): void {
       const open = families.get(family);
-      for (const [key, condition] of open ?? []) if (match(condition)) { open!.delete(key); announce(condition, { resolved: "cleared" }); }
+      for (const [key, condition] of open ?? []) if (match(condition)) { open!.delete(key); announce(condition, { resolved: "cleared" }, family); }
     },
     /** The Admin's test: one event through the same door and receipts, to the target named. */
     async test(scope: string): Promise<SendOutcome | undefined> {
@@ -144,8 +158,27 @@ export function helpWebhook(deps: HelpWebhookDeps) {
           status: receipt.status, attempts: receipt.attempts, ...(receipt.lastError !== undefined ? { lastError: receipt.lastError } : {}), at: receipt.at };
       });
     },
+    /** What is open now in one source, as told: the stuck agents a restart still holds, say. */
+    openIn: (family: string): HelpCondition[] => [...(families.get(family)?.values() ?? [])],
     stop: unwatch,
   };
+}
+
+function load(path: string | undefined): Told[] {
+  if (path === undefined || !existsSync(path)) return [];
+  try {
+    const parsed = JSON.parse(readFileSync(path, "utf8")) as { told?: Told[] };
+    return Array.isArray(parsed.told) ? parsed.told.filter(item => typeof item?.family === "string" && typeof item.condition?.key === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+function store(path: string, told: Told[]): void {
+  mkdirSync(dirname(path), { recursive: true });
+  const temporary = `${path}.tmp`;
+  writeFileSync(temporary, `${JSON.stringify({ told })}\n`, { mode: 0o600 });
+  renameSync(temporary, path);
 }
 
 /** A webhook that keeps failing is one line under "Needs you", however many events wait behind it: its latest receipt. */
