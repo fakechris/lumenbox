@@ -165,7 +165,7 @@ import {
   createClient, effortConfig,
   describeProvider,
   summaryRuntimeFor,
-  resolveProvider,
+  fixedProvider,
   effectiveProviderFor,
   type Effort,
   type ProviderProfile,
@@ -175,7 +175,7 @@ export interface OrchestratorOptions {
   registry?: AgentRegistry;
   mandateWorld?: () => MandateWorld; // What a task's mandate is checked against before a goal continuation (INV-1457).
   client?: Anthropic;
-  /** Which endpoint to talk to. Defaults to whatever the environment selects. */
+  /** Which endpoint. Defaults to fixedProvider(), never one the shell's keys pick (INV-3006). */
   provider?: ProviderProfile;
   effort?: Effort;
   /** Connect to a running box. When false, agents run without box tools. */
@@ -908,7 +908,7 @@ export class Orchestrator {
     });
     this.registry.onMemoryChanged = agentId => void this.memoryMirror.sync(agentId).catch((error: unknown) => console.error(`[memory-mirror] ${agentId}: ${error instanceof Error ? error.message : String(error)}`)); // nobody awaits it: a log line, never the process (INV-1542)
     if (this.tasks !== undefined) this.tasks.agents = { has: id => this.registry.tryGet(id) !== undefined };
-    this.defaultProvider = options.provider ?? resolveProvider();
+    this.defaultProvider = options.provider ?? fixedProvider();
     // `null` is how a test says "no tracer even if the environment names one";
     // omitted reads AGENTBOX_TRACE_URL, which unset means the feature does not exist.
     this.tracer = options.tracer === null ? undefined : (options.tracer ?? tracerFromEnv());
