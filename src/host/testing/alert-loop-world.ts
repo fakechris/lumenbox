@@ -314,8 +314,7 @@ export async function withAlertLoop(body: (world: World) => Promise<void>, optio
           settle,
         };
         try {
-          // A person tries the check once, against an alert that is there only for the trial, before turning the routine on.
-          feed.set("T0", "T0 low the trial alert");
+          // A new installation normally has no alerts during the trial.
           const tried = await scheduler.checks.try(SLUG);
           feed.clear();
           writeFeed();

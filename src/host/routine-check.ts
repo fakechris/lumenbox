@@ -143,9 +143,11 @@ export function boxCheck(host: CheckBoxHost): RunCheck {
       if (box === undefined) return { verdict: "failed", said: "its box is not connected" };
       const state = routineStateDir(place, skill.slug);
       const cursor = trial === undefined ? state : "/tmp/routine-check-" + posix.basename(state);
-      const command = skill.observationFile
+      const raw = skill.observationFile
         ? observationCommand(skill.observationFile, cursor, trial === "fresh")
         : checkCommand(skill.path, skill.check, cursor, trial === "fresh");
+      const command = trial && raw && (skill.slug === "alert-loop-watch" || skill.observationFile)
+        ? "export LUMENBOX_ALERT_TRIAL=1 && " + raw : raw;
       if (command === undefined) return { verdict: "failed", said: "its skill's folder cannot be named on a shell line" };
       const decision = host.policy.check({ kind: "tool", agentId: record.id, agentName: record.profile.name, tool: "bash", input: { command } });
       if (!decision.allow) return { verdict: "failed", said: oneLine(decision.approval !== undefined ? "its command waits for a person's approval; approve it always and the check runs" : `it was refused: ${decision.reason}`) };

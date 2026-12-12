@@ -28,3 +28,13 @@ test("INV-3008: a read-only run can ask for help but cannot execute, write, dele
     assert.ok(!w.files.has(SKILL_DIR + "/proof"));
   }, { routine });
 });
+
+test("INV-3009: a cold trial never consumes a real alert, even with the trial ID", async () => {
+  await withAlertLoop(async w => {
+    await w.windows(1);
+    w.feed.set("trial-only", "trial-only first real alert");
+    w.plans.push([{ call: "ReportRoutineOutcome", input: { outcome: "done" } }, { say: "Done." }]);
+    await w.windows(2);
+    assert.deepEqual(w.runs().map(run => run.outcome), ["unchanged", "done", "unchanged"]);
+  });
+});
