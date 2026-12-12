@@ -24,3 +24,7 @@ This is the alert loop. Follow the skill "Alert loop", steps 1 to 5, and the ski
   back, and the outcome is declared here, never in the fork.
 
 Before declaring `done`, run `sh ./source.sh` again: an alert you fixed must be gone.
+
+Include `alertIds` in ReportRoutineOutcome. Name only the IDs you verified as
+handled, or, when asking for help, only the blocked IDs. Never close another
+alert just because it arrived in the same window.

@@ -196,7 +196,14 @@ export type Checkpointed =
   | { stop?: undefined; note?: string; started: Pick<RunRecord, "check" | "checkSaid"> }
   | { stop: [] | ["started", RoutineStall | undefined] };
 
-interface Folded { owed?: string; failures: number; triedChanged?: string; triedUnchanged?: string }
+// The alert-loop check's counted ID list. Never infer identity from the model's reason.
+export function checkedAlerts(said?: string): string[] {
+  const match = /^(\d+) new alerts: (.+)$/.exec(said ?? "");
+  const ids = match?.[2]?.split(" ") ?? [];
+  return ids.length === Number(match?.[1]) ? ids : [];
+}
+
+interface Folded { alerts?: Set<string>; owed?: string; failures: number; triedChanged?: string; triedUnchanged?: string }
 
 /** One more change not yet handled: added to what is owed already, never in its place, and once however often it is noted. */
 function owe(state: Folded, said = ""): void {
@@ -234,15 +241,32 @@ export class RoutineChecks {
     } else if (record.event === "started" && record.check !== undefined) {
       const state = this.of(record.slug);
       state.failures = record.check === "failed" ? state.failures + 1 : 0;
-      if (record.check === "changed") owe(state, record.checkSaid);
+      if (record.check === "changed") {
+        for (const id of checkedAlerts(record.checkSaid)) (state.alerts ??= new Set()).add(id);
+        owe(state, record.checkSaid);
+      }
     } else if (record.event === "finished" && isRoutineSuccess(record.result)) {
       // Only a run that ended done or noop has dealt with what its check found (INV-3004). One that failed, was blocked, ended
       // without saying how it went, stopped part-way, never started or was cut off has not: the change stays owed.
-      if (this.folded.has(record.slug)) delete this.of(record.slug).owed;
+      const state = this.folded.get(record.slug);
+      if (!state) return;
+      if (state.alerts?.size) {
+        for (const id of record.settledAlerts ?? []) state.alerts.delete(id);
+        if (state.alerts.size) {
+          state.owed = [...state.alerts].map(id => "1 new alerts: " + id).join("; ");
+          return;
+        }
+      }
+      delete state.owed;
     }
   }
 
   /** What a run not started by a window is told: the change still owed, if any. */
+  assigned(key: string, start: Pick<RunRecord, "check" | "checkSaid">): string[] {
+    if (start.check === "changed") return checkedAlerts(start.checkSaid);
+    return start.check === "owed" ? [...(this.folded.get(key)?.alerts ?? [])] : [];
+  }
+
   owed(key: string): string {
     return owedNote(this.folded.get(key)?.owed);
   }

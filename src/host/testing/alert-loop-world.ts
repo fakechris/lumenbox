@@ -268,8 +268,8 @@ export async function withAlertLoop(body: (world: World) => Promise<void>, optio
           },
           defaultAgent: () => frontId,
           path: join(dir, "schedules.jsonl"),
-          finished: (skill, agent, outcome, reason, code) => noteRoutineEnd(ledger, scheduler.keyOf(skill), agent, outcome, reason, code),
-          requestHelp: (key, agent, kind) => noteRoutineHelp(ledger, key, agent, kind, "chris"),
+          finished: (skill, agent, outcome, reason, code, ids) => noteRoutineEnd(ledger, scheduler.keyOf(skill), agent, outcome, reason, code, ids),
+          requestHelp: (key, agent, kind, ids) => noteRoutineHelp(ledger, key, agent, kind, "chris", ids),
           idle: { lastPersonAt: () => undefined, continuous: () => continuous },
         });
         const outbox = new Outbox(join(dir, "outbox.jsonl"), () => new Date());

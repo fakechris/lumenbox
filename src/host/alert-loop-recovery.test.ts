@@ -112,3 +112,26 @@ test("失败恢复 · 下一轮自动运行: failures in a row never pause the r
     assert.equal(w.told.length, 2, "no more notices");
   });
 });
+
+test("INV-3007: an unrelated webhook and partial recovery leave the outstanding alert due", async () => {
+  await withAlertLoop(async w => {
+    for (const id of ["A", "C"]) w.feed.set(id, id + " missing credential");
+    w.plans.push(needsCredential);
+    await w.windows(1);
+    w.plans.push(handled(["B"]));
+    w.down(60_000);
+    await w.webhook("B repaired");
+    await w.settle();
+    const open = () => routineEntries(w).filter(e => e.help && !e.resolvedAt).map(e => e.help!.alertId).sort();
+    assert.deepEqual(open(), ["A", "C"]);
+    w.plans.push([{ call: "ReportRoutineOutcome", input: { outcome: "done", alertIds: ["C"] } }, { say: "Done." }]);
+    await w.windows(1, 14 * 60_000);
+    assert.deepEqual(open(), ["A"]);
+    w.plans.push(handled(["A"]));
+    await w.windows(1);
+    await w.settle();
+    assert.match(w.openings.at(-1)!, /1 new alerts: A/);
+    assert.deepEqual(open(), []);
+    assert.equal(events(w).filter(e => e.type.endsWith(".resolved")).length, 2);
+  });
+});

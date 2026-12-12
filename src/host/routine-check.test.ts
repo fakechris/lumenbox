@@ -284,3 +284,15 @@ test("only a timed window waits on the check: an urgent call, a run by hand and 
   assert.ok(plain.prompts.every(prompt => !prompt.includes("routine's check")), "and its turn is told nothing about one");
   assert.equal((await plain.scheduler.status())[0]?.check, undefined);
 });
+
+import { RoutineChecks } from "./routine-check.ts";
+
+test("INV-3007: journal replay retains only the unhandled alert after a partial recovery", () => {
+  const checks = new RoutineChecks(() => { throw new Error("replay should not run checks"); });
+  const row = { slug: "watch", at: new Date().toISOString() };
+  checks.note({ ...row, event: "started", check: "changed", checkSaid: "2 new alerts: A B" });
+  checks.note({ ...row, event: "finished", result: "blocked" });
+  checks.note({ ...row, event: "finished", result: "done", settledAlerts: ["B"] });
+  checks.note({ ...row, event: "finished", result: "done" });
+  assert.deepEqual(checks.assigned("watch", { check: "owed" }), ["A"]);
+});

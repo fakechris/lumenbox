@@ -92,6 +92,7 @@ export interface RunRecord {
    */
   check?: "changed" | "unchanged" | "failed" | "owed";
   checkSaid?: string;
+  settledAlerts?: string[];
 }
 
 /**
