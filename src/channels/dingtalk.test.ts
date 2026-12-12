@@ -470,9 +470,9 @@ test("a card press resolves the pending approval and answers in its room", async
   };
 
   // Delivery would record the mapping; simulate a live one directly.
-  const map = (state.adapter as unknown as { cardApprovals: Map<string, { approvalId: string; chatKey: string }> })
+  const map = (state.adapter as unknown as { cardApprovals: Map<string, { approvalId: string; chatKey: string; identity: string }> })
     .cardApprovals;
-  map.set("lumenbox-1-a", { approvalId: "appr-9", chatKey: "dingtalk:cid7" });
+  map.set("lumenbox-1-a", { approvalId: "appr-9", chatKey: "dingtalk:cid7", identity: "dingtalk:staff9" });
 
   const frame = JSON.stringify({
     userId: "staff9",
@@ -509,7 +509,7 @@ test("a card press resolves the pending approval and answers in its room", async
   (state.adapter as unknown as { identities: Map<string, string> }).identities.set("dingtalk:staff9", "cid7");
   (state.adapter as unknown as { conversations: Map<string, { conversationType: string; userId: string }> })
     .conversations.set("cid_private", { conversationType: "1", userId: "staff9" });
-  map.set("lumenbox-1-private", { approvalId: "appr-private", chatKey: "dingtalk:cid_private" });
+  map.set("lumenbox-1-private", { approvalId: "appr-private", chatKey: "dingtalk:cid_private", identity: "dingtalk:staff9" });
   await state.adapter.receive(JSON.stringify({
     type: "CALLBACK",
     headers: { topic: CARD_CALLBACK_TOPIC, messageId: "tr-private" },
@@ -528,10 +528,10 @@ test("a press is named by the same function as a message, staff or not (INV-2929
     decisions.push({ approvalId: press.approvalId, identity: press.identity });
     return undefined;
   };
-  const map = (state.adapter as unknown as { cardApprovals: Map<string, { approvalId: string; chatKey: string }> })
+  const map = (state.adapter as unknown as { cardApprovals: Map<string, { approvalId: string; chatKey: string; identity: string }> })
     .cardApprovals;
   const press = async (fields: Record<string, string>, card: string, approvalId: string) => {
-    map.set(card, { approvalId, chatKey: "dingtalk:cid7" });
+    map.set(card, { approvalId, chatKey: "dingtalk:cid7", identity: "dingtalk:staff9" });
     await state.adapter.receive(
       JSON.stringify({
         type: "CALLBACK",
@@ -714,13 +714,58 @@ test("an outside contact can answer their own group consent by union ID after a 
   assert.equal(restarted.waitCards.get(card.approvalId)?.waitId, card.approvalId, "unidentified presses don't consume the wait");
   const replies = () => recorder.calls.filter(call => call.url.endsWith("/robot/groupMessages/send"))
     .map(call => call.body as { openConversationId: string; msgParam: string });
-  assert.equal(replies().length, 4);
-  assert.ok(replies().every(reply => reply.openConversationId === "cid7" && reply.msgParam.includes("/consent appr-external 允许")));
+  // Four refused presses, one line per door in the group (INV-2977): a press nobody could identify may be the addressee's, so its
+  // line offers the typed fallback to the addressee alone; the known non-addressee and the repeat add nothing.
+  assert.equal(replies().length, 2);
+  assert.ok(replies().every(reply => reply.openConversationId === "cid7" && /如果你就是收到这张卡的人.*\/consent appr-external 允许/s.test(reply.msgParam)));
 
   await press(restarted.adapter, "union-ext");
   await press(restarted.adapter, "union-ext");
   assert.deepEqual(decisions, [{ approvalId: "appr-external", reply: "once", identity: "dingtalk:sid:ext-1" }]);
   assert.match(replies().at(-1)!.msgParam, /Consent recorded/);
+});
+
+test("a press by somebody the card was not put to is told so, privately where the robot can, and the group is told once (INV-2977)", async t => {
+  const home = mkdtempSync(join(tmpdir(), "ding-card-not-yours-"));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const waitCards = new PersonWaits<SentWaitCard>(null);
+  const adapter = new DingTalkChannel("robot", "s", () => {}, undefined, "tpl.schema", undefined, "dingtalk", { home, waitCards });
+  const recorder: { calls: { method: string; url: string; body: unknown }[] } = { calls: [] };
+  recordedFetch(t, recorder, url => url.includes("oauth2/accessToken") ? TOKEN_ANSWER : { status: 200, payload: {} });
+  const wire = { respond: () => {} };
+  const noReply = async () => undefined;
+  const card = { approvalId: "appr-x", agentName: "Ada", description: "Read the report", stakes: "Waiting for consent." };
+  // The addressees — chris (staff9) and Xia, an outside contact — and a second outside contact wrote in the group, so the robot knows them.
+  await adapter.receive(TEXT_FRAME({ ...GROUP_TEXT, senderStaffId: "", senderId: "ext-1", senderNick: "Xia", senderUnionId: "union-ext" }), wire, noReply);
+  await adapter.receive(TEXT_FRAME({ ...GROUP_TEXT, msgId: "m2", senderStaffId: "", senderId: "ext-2", senderNick: "Yan", senderUnionId: "union-other" }), wire, noReply);
+  await adapter.receive(TEXT_FRAME({ ...GROUP_TEXT, msgId: "m3", text: { content: "me too" } }), wire, noReply);
+  const union = await adapter.postApprovalCard!("dingtalk:sid:ext-1", card, "dingtalk:cid7");
+  const staff = await adapter.postApprovalCard!("dingtalk:staff9", { ...card, approvalId: "appr-s" }, "dingtalk:cid7");
+  const decisions: unknown[] = [];
+  adapter.onApprovalAction(async decision => { decisions.push(decision); return "Consent recorded."; });
+  const press = (userId: string, instanceId: string) => adapter.receive(JSON.stringify({
+    type: "CALLBACK", headers: { topic: CARD_CALLBACK_TOPIC, messageId: "card-press" },
+    data: JSON.stringify({ userId, outTrackId: instanceId, content: '{"cardPrivateData":{"params":{"action":"once"}}}' }),
+  }), wire, noReply);
+  const sent = (suffix: string) => recorder.calls.filter(call => call.url.includes(suffix)).map(call => JSON.stringify(call.body));
+  const group = () => [...sent("/robot/groupMessages/send"), ...sent("sendBySession")];
+  for (let i = 0; i < 3; i++) await press("union-other", union!);
+  assert.deepEqual(decisions, []);
+  assert.equal(group().length, 1, "an outside contact cannot be written to alone: one line in the group, however often they press");
+  assert.match(group()[0]!, /只能由\s*Xia\s*回答/);
+  assert.doesNotMatch(group()[0]!, /consent/, "nobody is told to type a command that would not work for them");
+  // The same rule on a member's card: staff8 pressing staff9's card is told privately, the group nothing.
+  await press("staff8", staff!);
+  await press("staff8", staff!);
+  assert.deepEqual(decisions, []);
+  assert.equal(group().length, 1);
+  const privately = sent("/robot/oToMessages/batchSend");
+  assert.equal(privately.length, 2);
+  assert.ok(privately.every(body => body.includes("staff8") && /只能由\s*chris\s*回答/.test(body)), privately.join("\n"));
+  // The addressees answer their own.
+  await press("union-ext", union!);
+  await press("staff9", staff!);
+  assert.deepEqual(decisions.map(decision => (decision as { identity: string }).identity), ["dingtalk:sid:ext-1", "dingtalk:staff9"]);
 });
 
 test("internal cards keep staff ID mode and an already-posted card still accepts a staff press", async t => {

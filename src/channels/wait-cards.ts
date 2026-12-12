@@ -84,6 +84,14 @@ export function endedLine(ended: EndedWaitCard, locale: Locale = DEFAULT_LOCALE)
   return tr("wait.ended.line", locale, { title, what: first.length > 60 ? `${first.slice(0, 60)}…` : first, mark: ended.mark });
 }
 
+/**
+ * Who may answer a wait's card in a chat, by its buttons or by `/consent <id>`: the person it was put to, and nobody else
+ * (INV-2977). Whether that person may answer the wait at all is the host's rule, applied after this (web/member-waits.ts).
+ */
+export function mayAnswerCard(addressee: string, presser: string | undefined): boolean {
+  return presser !== undefined && presser === addressee;
+}
+
 export class WaitCards {
   private opened: PersonWaits<SentWaitCard> | undefined;
   /** Waits answered in the chat they were pushed to: the reply there has said so, so no second line follows. */
@@ -178,10 +186,10 @@ export class WaitCards {
     if (targeted !== undefined) {
       const { id } = targeted;
       const sent = this.ledger.get(id);
-      if (sent?.kind !== "approval" || sent.adapter !== adapter || sent.identity !== message.identity ||
-          sent.chatKey === undefined || sent.chatKey !== (message.threadKey ?? message.chatKey) || !this.deps.waits("approval", id)) {
-        return CONSENT_GONE;
-      }
+      if (sent?.kind !== "approval" || sent.adapter !== adapter || !this.deps.waits("approval", id)) return CONSENT_GONE;
+      // It still waits, for somebody else: said so, not that it ended (INV-2977).
+      if (!mayAnswerCard(sent.identity, message.identity)) return tr("card.notYours", DEFAULT_LOCALE, { who: this.deps.personName?.(sent.identity) ?? tr("card.addressee") });
+      if (sent.chatKey === undefined || sent.chatKey !== (message.threadKey ?? message.chatKey)) return CONSENT_GONE;
       pending = { approvalId: id, ended: false };
     }
     if (pending === undefined) return undefined;
