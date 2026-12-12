@@ -14,7 +14,7 @@ export const helpText = {
   },
 };
 export type HelpKind = keyof typeof helpText;
-export type RoutineHelp = { kind: HelpKind; owner?: string };
+export type RoutineHelp = { kind: HelpKind; owner?: string; alertId?: string };
 
 export function isHelpKind(value: unknown): value is HelpKind {
   return typeof value === "string" && Object.hasOwn(helpText, value);

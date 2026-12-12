@@ -27,6 +27,7 @@ export const DECLARED_ROUTINE_OUTCOMES: ReadonlySet<DeclaredRoutineOutcome> = ne
 export interface RoutineOutcomeDeclaration {
   outcome: DeclaredRoutineOutcome;
   needsHuman?: HelpKind;
+  alertIds?: string[];
   reason?: string;
 }
 
@@ -48,6 +49,7 @@ export function routineOutcomeToolDefinition(): Anthropic.Tool {
           enum: ["done", "noop", "blocked", "failed"],
           description: "Final structured outcome of this routine run.",
         },
+        alertIds: { type: "array", items: { type: "string" }, description: "Alert IDs covered by this outcome only. For partial work name only those handled, or only those needing help." },
         needsHuman: { type: "string", enum: Object.keys(helpText), description: "Only for blocked. Omit reason. Never ask for credentials in chat." },
         reason: {
           type: "string",
@@ -70,9 +72,14 @@ export function parseRoutineOutcomeInput(
     };
   }
   const outcome = rawOutcome as DeclaredRoutineOutcome;
+  const ids = input.alertIds;
+  if (ids !== undefined && (!Array.isArray(ids) || !ids.length || ids.some(id => typeof id !== "string" || !id || /\s/.test(id)))) {
+    return { ok: false, error: "Provide a nonempty list of alert IDs." };
+  }
+  const scope = ids ? { alertIds: [...new Set<string>(ids)] } : {};
   if (input.needsHuman !== undefined) {
     if (outcome !== "blocked" || !isHelpKind(input.needsHuman)) return { ok: false, error: "Use blocked with needsHuman credential, risk or input." };
-    return { ok: true, declaration: { outcome, needsHuman: input.needsHuman, reason: helpText[input.needsHuman].en } };
+    return { ok: true, declaration: { outcome, ...scope, needsHuman: input.needsHuman, reason: helpText[input.needsHuman].en } };
   }
   const reason = typeof input.reason === "string" ? input.reason.trim() : "";
   if ((outcome === "blocked" || outcome === "failed") && reason === "") {
@@ -83,7 +90,7 @@ export function parseRoutineOutcomeInput(
   }
   return {
     ok: true,
-    declaration: { outcome, ...(reason !== "" ? { reason } : {}) },
+    declaration: { outcome, ...scope, ...(reason !== "" ? { reason } : {}) },
   };
 }
 
@@ -94,7 +101,7 @@ export function parseRoutineOutcomeInput(
  */
 export interface RoutineRunMarks {
   state: "taken" | "ended";
-  requestHelp?: (kind: HelpKind) => void;
+  requestHelp?: (kind: HelpKind, ids?: string[]) => void;
   declared?: RoutineOutcomeDeclaration;
   /** A send the host held back: parked in the Outbox (`draftId`), or a shell send the outbound gate refused (INV-2973). */
   parked?: { draftId?: string; reason: string };
@@ -131,7 +138,7 @@ export function dispatchRoutineOutcome(
   if (run.declared?.needsHuman !== undefined) return { text: "This run has already requested help. Stop here." };
   if (parsed.declaration.needsHuman) {
     if (!run.requestHelp) return { text: "The host cannot record help for this run.", isError: true };
-    run.requestHelp(parsed.declaration.needsHuman);
+    run.requestHelp(parsed.declaration.needsHuman, parsed.declaration.alertIds);
   }
   run.declared = parsed.declaration;
   return {

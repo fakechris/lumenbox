@@ -119,7 +119,7 @@ const cut = (text: string, n = 300) => text.replace(/\s+/g, " ").trim().slice(0,
 /** What makes two failures the same one: the kind, whose, for which task or conversation, on what, and the kind of reason. */
 export function exceptionKey(failure: Omit<Failure, "reason"> & { reason: string }): string {
   // A routine's skipped windows are one entry whatever stood in the way of each: the reason is where it stands now.
-  const sort = failure.help ? JSON.stringify(["help", failure.help.kind, failure.help.owner])
+  const sort = failure.help ? JSON.stringify(["help", failure.help.kind, failure.help.owner, ...(failure.help.alertId ? [failure.help.alertId] : [])])
     : failure.skip !== undefined ? "skipped" : failure.ended === true ? "ended" : failure.urgent === true ? "urgent" : failure.notice === true ? "notice" : classifyFailure(failure.reason);
   return [failure.kind, failure.agent ?? "", failure.task ?? failure.conversation ?? "", failure.subject, sort].join("\u0000");
 }
@@ -190,10 +190,10 @@ export class ExceptionLedger {
    * The same thing worked: every open entry it matches is resolved. A job matches by its command
    * in its conversation; a turn by its conversation; a delivery by its chat; a routine by its slug.
    */
-  succeeded(match: { includeHelp?: boolean; kind: ExceptionKind; subject: string; agent?: string; conversation?: string; skipped?: true; note?: string }): ExceptionEntry[] {
+  succeeded(match: { alertIds?: string[]; includeHelp?: boolean; kind: ExceptionKind; subject: string; agent?: string; conversation?: string; skipped?: true; note?: string }): ExceptionEntry[] {
     const open = this.list().filter(entry =>
       // An urgent event is a person's to close: the routine running well afterwards does not take it off the list.
-      (!entry.help || match.includeHelp === true) && (entry.urgent !== true || entry.skip !== undefined) &&
+      (!entry.help || match.includeHelp === true && (!entry.help.alertId || match.alertIds?.includes(entry.help.alertId))) && (entry.urgent !== true || entry.skip !== undefined) &&
       entry.resolvedAt === undefined && entry.kind === match.kind && entry.subject === match.subject && (match.skipped !== true || entry.skip !== undefined) &&
       (match.agent === undefined || entry.agent === match.agent) && (match.conversation === undefined || entry.conversation === match.conversation)
     );
@@ -377,11 +377,13 @@ export function noteUnheldPromise(ledger: ExceptionLedger, agentId: string, conv
  * A run that ended without saying how it went is the owner's to look at too (INV-2973): it may have done nothing and said so
  * in prose only. One entry per failure window, as any failure: the next silent run counts on it.
  */
-export function noteRoutineHelp(ledger: ExceptionLedger, slug: string, agent: string, kind: HelpKind, owner?: string): void {
-  ledger.failed({ kind: "routine", agent, subject: slug, notice: true, help: { kind, ...(owner ? { owner } : {}) }, reason: slug + " — " + helpText[kind].en });
+export function noteRoutineHelp(ledger: ExceptionLedger, slug: string, agent: string, kind: HelpKind, owner?: string, alertIds?: string[]): void {
+  for (const alertId of alertIds?.length ? alertIds : [undefined]) {
+    ledger.failed({ kind: "routine", agent, subject: slug, notice: true, help: { kind, ...(alertId ? { alertId } : {}), ...(owner ? { owner } : {}) }, reason: slug + " — " + helpText[kind].en });
+  }
 }
 
-export function noteRoutineEnd(ledger: ExceptionLedger, slug: string, agent: string, result: string | undefined, reason: string | undefined, code?: string): void {
+export function noteRoutineEnd(ledger: ExceptionLedger, slug: string, agent: string, result: string | undefined, reason: string | undefined, code?: string, alertIds?: string[]): void {
   const kind = code?.startsWith("help_") ? code.slice(5) : undefined;
   if (result === "blocked" && isHelpKind(kind)) return; // persisted synchronously before the tool acknowledged it
   if (result === "unreported") {
@@ -390,7 +392,7 @@ export function noteRoutineEnd(ledger: ExceptionLedger, slug: string, agent: str
   } else if (result === "failed" || result === "blocked") {
     ledger.failed({ kind: "routine", agent, subject: slug, reason: reason ?? (result === "blocked" ? "the run was blocked" : "the run failed"), outcome: result });
   } else if (isRoutineSuccess(result)) {
-    ledger.succeeded({ kind: "routine", subject: slug, agent, includeHelp: result === "done" });
+    ledger.succeeded({ kind: "routine", subject: slug, agent, ...(alertIds ? { alertIds } : {}), includeHelp: result === "done" });
   }
 }
 

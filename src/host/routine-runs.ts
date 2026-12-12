@@ -92,6 +92,8 @@ export interface RunRecord {
    */
   check?: "changed" | "unchanged" | "failed" | "owed";
   checkSaid?: string;
+  /** IDs covered by this outcome. An empty list discharges nothing, even on a successful run. */
+  outcomeAlerts?: string[];
 }
 
 /**

@@ -51,6 +51,10 @@ test("check: names a script inside the skill's own folder, and only on a schedul
     const refused = skill(`schedule: @every 10m\ncheck: ${bad}\n`);
     assert.ok("problem" in refused && /check must be a script in this skill's own folder/.test(refused.problem), bad);
   }
+  const readOnly = skill("schedule: @every 10m\nhandling: read-only\nallowed-tools: bash, Fork, read_file, ReportRoutineOutcome\n");
+  assert.ok("skill" in readOnly);
+  assert.deepEqual(readOnly.skill.allowedTools, ["read_file", "ReportRoutineOutcome"]);
+  assert.ok("problem" in skill("handling: readonly\n"));
   const unscheduled = skill("check: check.sh\n");
   assert.ok("problem" in unscheduled && /no schedule/.test(unscheduled.problem));
 });
@@ -121,6 +125,7 @@ test("a check runs in the routine's box as its agent, through that agent's gate,
   await check(skill, "Ada", "fresh"); await check(skill, "Ada", "again"); await check(skill, "Ada", "fresh");
   const trials = calls.slice(2).map(call => call.command);
   assert.ok(trials[0]!.startsWith("rm -rf /tmp/routine-check-orders && mkdir -p /tmp/routine-check-orders && ") && trials[1]!.startsWith("mkdir -p /tmp/routine-check-orders && "), "a trial runs in a scratch directory, never the routine's");
+  assert.ok(trials.every(command => command.includes("export LUMENBOX_CHECK_TRIAL=1")));
   assert.equal(trials[2], trials[0], "and its lines are the same at every trial, so an approval given always covers the next one");
   const failing = boxCheck({ registry: { resolve: () => { throw new Error("no such agent"); }, boxOwnerTokenFor: () => undefined }, boxFor: () => undefined, boxEntryOf: () => ({ kind: "docker" }), policy });
   assert.equal((await failing(skill, "Nobody")).verdict, "failed", "and it answers, never throws: a check that cannot run must not stop the window");
@@ -283,4 +288,46 @@ test("only a timed window waits on the check: an urgent call, a run by hand and 
   assert.deepEqual([plain.prompts.length, plain.asked.length, plain.outcomes()], [3, 0, ["done", "done", "done"]], "a routine without the key runs every window, as it always did");
   assert.ok(plain.prompts.every(prompt => !prompt.includes("routine's check")), "and its turn is told nothing about one");
   assert.equal((await plain.scheduler.status())[0]?.check, undefined);
+});
+
+import { RoutineChecks } from "./routine-check.ts";
+
+test("INV-3007: journal replay retains only the unhandled alert after a partial recovery", () => {
+  const checks = new RoutineChecks(() => { throw new Error("replay should not run checks"); });
+  const row = { slug: "watch", at: new Date().toISOString() };
+  checks.note({ ...row, event: "started", check: "changed", checkSaid: "2 new alerts: A B" });
+  checks.note({ ...row, event: "finished", result: "blocked" });
+  checks.note({ ...row, event: "finished", result: "done", outcomeAlerts: ["B"] });
+  checks.note({ ...row, event: "finished", result: "done" });
+  assert.deepEqual(checks.assigned("watch", { check: "owed" }), ["A"]);
+});
+
+test("INV-3007: upgrading a journal preserves completed batches, pending help and ordinary noop recovery", () => {
+  const checks = new RoutineChecks(() => { throw new Error("journal replay must stay local"); });
+  const row = { slug: "watch", at: new Date().toISOString() };
+  const start = (run: string) => checks.note({ ...row, event: "started", run, check: "changed", checkSaid: "1 new alerts: " + run });
+  start("old");
+  checks.note({ ...row, event: "finished", run: "old", result: "done" });
+  assert.equal(checks.owed("watch"), "");
+  start("A");
+  checks.note({ ...row, event: "finished", run: "A", result: "blocked", code: "help_credential" });
+  checks.note({ ...row, event: "started", run: "webhook" });
+  checks.note({ ...row, event: "finished", run: "webhook", result: "done" });
+  start("B");
+  checks.note({ ...row, event: "finished", run: "B", result: "failed" });
+  checks.note({ ...row, event: "started", run: "again", check: "owed" });
+  checks.note({ ...row, event: "finished", run: "again", result: "noop", outcomeAlerts: ["A", "B"] });
+  assert.deepEqual(checks.assigned("watch", { check: "owed" }), ["A"]);
+});
+
+test("INV-3007: early webhook help survives a timed noop and a single owed ID follows manual runs and retries", () => {
+  const checks = new RoutineChecks(() => { throw new Error("not needed"); });
+  const row = { slug: "watch", at: new Date().toISOString() };
+  checks.note({ ...row, event: "finished", result: "blocked", code: "help_credential", outcomeAlerts: ["A"] });
+  checks.note({ ...row, event: "started", check: "changed", checkSaid: "1 new alerts: A" });
+  checks.note({ ...row, event: "finished", result: "noop", outcomeAlerts: ["A"] });
+  for (const start of [{ manual: true }, { retry: 1 }]) {
+    assert.deepEqual(checks.covered({}, checks.assigned("watch", start), "done"), ["A"]);
+  }
+  assert.deepEqual(checks.assigned("watch", {}), []);
 });

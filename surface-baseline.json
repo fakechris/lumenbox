@@ -3099,6 +3099,7 @@
   "skill/frontmatter/description": "key",
   "skill/frontmatter/escalate": "key",
   "skill/frontmatter/for": "key",
+  "skill/frontmatter/handling": "key",
   "skill/frontmatter/install": "key",
   "skill/frontmatter/installed": "key",
   "skill/frontmatter/match": "key",

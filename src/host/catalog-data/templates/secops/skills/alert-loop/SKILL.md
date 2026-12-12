@@ -18,7 +18,7 @@ that uses this skill says where alerts come from and how far this agent may go
 - The host may also say an earlier run did not finish its alerts. Those are yours too.
 - Read `/home/box/work/alert-loop/state.md`. Every alert listed there with a final
   verdict is done: do not handle it again.
-- Run the routine's source once yourself to see the alerts as they are now.
+- In read-only mode read the host snapshot named by the routine for timed checks, or the incoming webhook alert. In act mode run the source.
 
 ## 2. Judge
 
@@ -55,8 +55,7 @@ A fix that did not hold is not done: try once more or give the alert the verdict
 
 ## 5. Declare how the run ended
 
-Write each alert, its verdict, what was done and whether the check held into
-`state.md`. Then call `ReportRoutineOutcome` once:
+In act mode write each alert and verified result into `state.md`. In read-only mode give recommendations in the outcome without writing files. Then call `ReportRoutineOutcome` once:
 
 - `done`: every new alert has a final verdict, and every fix was seen to hold.
 - `noop`: nothing new, or only noise and known alerts. `NothingToSay` is the same.

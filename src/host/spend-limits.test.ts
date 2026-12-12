@@ -29,7 +29,7 @@ function harness(options: { alertsOnly?: boolean; ledger?: SpendRow[]; path?: st
     log: () => {},
     now: () => clock.now,
   };
-  return { limits: new SpendLimits(deps, options.path), calls, paused, clock };
+  return { limits: new SpendLimits(deps, options.path), calls, paused, clock, deps };
 }
 
 test("spend accumulates with the ledger's prices; the morning's rows are read once and not counted twice; a day's total is per agent", () => {
@@ -307,4 +307,22 @@ test("each alert window is declared once on the notification path and settled wh
   clock.now = new Date(clock.now.getTime() + 23 * 3_600_000);
   await limits.sweep();
   assert.deepEqual(settled.sort(), ["ceiling agent vic", "spend day vic 2026-11-04", "spend wake vic t1"]);
+});
+
+test("INV-3011: a failed declaration stays retryable and a newer webhook expiry wins on restart", async () => {
+  const path = join(tempDir("spend-restart-"), "limits.jsonl");
+  const { deps, clock } = harness();
+  const raised: string[] = [], settled: string[] = [];
+  const key = "long run ada";
+  new SpendLimits({ ...deps, raise: () => { throw new Error("save failed"); } }, path).alertOnce(key, 1, "alert");
+  const live = { ...deps, raise: (scope: string) => { raised.push(scope); }, settle: (scope: string) => { settled.push(scope); } };
+  new SpendLimits(live, path).alertOnce(key, 1, "alert");
+  new SpendLimits(live, path).alertOnce(key, 1, "alert");
+  assert.deepEqual(raised, [key]);
+  clock.now = new Date(clock.now.getTime() + 3_600_000);
+  const newer = new SpendLimits({ ...live, openAlerts: () => [[key, clock.now.getTime() + 3_600_000]] }, path);
+  await newer.sweep();
+  newer.alertOnce(key, 1, "alert");
+  assert.deepEqual(settled, []);
+  assert.deepEqual(raised, [key]);
 });

@@ -123,8 +123,8 @@ export interface SchedulerDeps {
   /** When a person last wrote to a box, so a routine nobody is around for pauses (INV-741, routine-idle.ts). Absent: never. */
   idle?: IdleOwner;
   /** Every run's end (INV-1741): the exception list counts a failed one and resolves on a success. */
-  requestHelp?: (key: string, agent: string, kind: import("./routine-help.ts").HelpKind) => void;
-  finished?: (skill: { slug: string; name: string }, agent: string, result: RunResult | undefined, reason: string | undefined, code?: string) => void;
+  requestHelp?: (key: string, agent: string, kind: import("./routine-help.ts").HelpKind, ids?: string[]) => void;
+  finished?: (skill: { slug: string; name: string }, agent: string, result: RunResult | undefined, reason: string | undefined, code?: string, ids?: string[]) => void;
   /** A due window did not run and the routine's stall stands at this (INV-2646): the exception list's one entry. `over`: a run started and ended it, or the routine was switched off or removed. */
   stalled?: (stall: NamedStall, over?: "started" | "off" | "missed") => void;
   /** A routine reached the end its file declares (routine-end.ts, INV-2654): once, when the host first sees it. */
@@ -449,15 +449,15 @@ export class Scheduler {
     start: () => Promise<void | RunEnd>,
     started: Pick<RunRecord, "deliver" | "manual" | "retry" | "retryOf" | "check" | "checkSaid"> = {}
   ): Promise<Partial<RunEnd>> {
-    const key = this.key(skill);
     if (this.deps.allowed?.(skill) === false) { this.live.end(run); return Promise.resolve({}); }
     const startedAt = this.now();
     let outcome: Partial<RunEnd> = {};
-    const ended = this.stalls.of(key);
+    const ended = this.stalls.of(run.key);
     const conversation = routineConversation(skill.slug);
     run.conversation = conversation;
-    if (this.deps.requestHelp) run.requestHelp = kind => this.deps.requestHelp!(key, agent, kind);
-    this.record(key, "started", { run: run.id, agent, conversation, ...started });
+    const assigned = this.checks.assigned(run.key, started);
+    if (this.deps.requestHelp) run.requestHelp = (kind, ids) => this.deps.requestHelp!(run.key, agent, kind, ids ?? assigned);
+    this.record(run.key, "started", { run: run.id, agent, conversation, ...started });
     this.stalled({ ...skill, ...started }, agent, "started", ended);
     return start()
       .then(result => { if (result) outcome = result; })
@@ -469,8 +469,10 @@ export class Scheduler {
       })
       .finally(() => {
         if (!this.live.end(run, outcome)) return; // one ending for a run (INV-2850)
-        const retrying = this.live.retryOwed(key, outcome, started.retry);
-        this.record(key, "finished", {
+        const retrying = this.live.retryOwed(run.key, outcome, started.retry);
+        const ids = this.checks.covered(started, assigned, outcome.result, run.declared?.alertIds);
+        this.record(run.key, "finished", {
+          ...(assigned.length || ids.length ? { outcomeAlerts: ids } : {}),
           run: run.id, ...(retrying !== undefined ? { retrying } : {}),
           agent,
           ...(outcome.result !== undefined ? { result: outcome.result } : {}),
@@ -482,10 +484,10 @@ export class Scheduler {
         });
         // A turn that never started is not the routine failing: no issue and no Retry, as it is no pause either.
         if (!tookNothing(outcome.code)) {
-          try { this.deps.finished?.(skill, agent, outcome.result, outcome.reason, outcome.code); } catch (error) { this.log(`${skill.name}: could not note the end (${error instanceof Error ? error.message : String(error)})`); }
+          try { this.deps.finished?.(skill, agent, outcome.result, outcome.reason, outcome.code, ids); } catch (error) { this.log(`${skill.name}: could not note the end (${error instanceof Error ? error.message : String(error)})`); }
         }
         // A failure that is retried is counted and said when its retry is over, or cannot start (routine-runs-live.ts, INV-2843).
-        if (retrying !== undefined) this.live.retryLater(skill, key); else this.live.settle(skill, key, agent, outcome, started.deliver);
+        if (retrying !== undefined) this.live.retryLater(skill, run.key); else this.live.settle(skill, run.key, agent, outcome, started.deliver);
       })
       .then(() => outcome);
   }

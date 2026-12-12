@@ -22,7 +22,7 @@
  * (policy-limits.ts) and the repeat replay in turn-budget.ts.
  */
 
-import type { RoundRecord } from "./progress.ts";
+import { MAX_CONTINUATIONS, type RoundRecord } from "./progress.ts";
 import type { SpendLimits } from "./spend-limits.ts";
 
 type Lines = Pick<SpendLimits, "alertsOnly" | "alertOnce">;
@@ -34,9 +34,7 @@ const GOAL_ALERT_HOURS = 24;
 export const FLAT_SLICES = 3;
 /** The admins hear about one agent's long run at most once in this many hours; the count is in the conversation. */
 export const LONG_RUN_ALERT_HOURS = 24;
-/** Fresh turns past which a run is longer than a personal install allows, and worth one alert. */
-const PERSONAL_CONTINUATIONS = 3;
-/** How many distinct calls and results a run remembers when judging what is new. */
+/** How many recent calls and results a run remembers when judging what is new. */
 const SEEN_LIMIT = 50_000;
 
 /** Whether this agent runs continuously: an organisation's, not put back on stopping lines. */
@@ -58,7 +56,9 @@ export function runsContinuously(lines: Pick<SpendLimits, "alertsOnly"> | undefi
 export class ContinuousRun {
   private flat = 0;
   private lastState: string | undefined;
-  private readonly seen = new Set<string>();
+  private readonly recent: string[] = [];
+  private readonly seen = new Map<string, number>();
+  private cursor = 0;
   constructor(private readonly lines: Lines | undefined, private readonly agentId: string, private readonly name: string) {}
 
   /**
@@ -75,9 +75,13 @@ export class ContinuousRun {
     let fresh = false;
     for (const round of rounds) {
       for (const mark of [...round.signatures.map(signature => `call ${signature}`), ...(round.resultHash !== undefined ? [`result ${round.resultHash}`] : [])]) {
-        if (this.seen.has(mark)) continue;
-        fresh = true;
-        if (this.seen.size < SEEN_LIMIT) this.seen.add(mark);
+        if (!this.seen.has(mark)) fresh = true;
+        // Evict only the last copy of a mark. Repeated observations stay recent.
+        const old = this.recent[this.cursor];
+        if (old !== undefined && this.seen.get(old) === this.cursor) this.seen.delete(old);
+        this.recent[this.cursor] = mark;
+        this.seen.set(mark, this.cursor);
+        this.cursor = (this.cursor + 1) % SEEN_LIMIT;
       }
     }
     const states = new Set(rounds.map(round => round.stateHash));
@@ -99,8 +103,8 @@ export class ContinuousRun {
         + "and left the plan and todo list as they were, so nothing new is happening. Say what is left and what is in the way.";
       return { cap: 0, note, stuck: true };
     }
-    if (next > PERSONAL_CONTINUATIONS) {
-      this.lines?.alertOnce(`long run ${this.agentId}`, LONG_RUN_ALERT_HOURS, `${this.name} has been working on one piece of work for more than ${PERSONAL_CONTINUATIONS * maxRounds} rounds `
+    if (next > MAX_CONTINUATIONS) {
+      this.lines?.alertOnce(`long run ${this.agentId}`, LONG_RUN_ALERT_HOURS, `${this.name} has been working on one piece of work for more than ${MAX_CONTINUATIONS * maxRounds} rounds `
         + "and is still bringing back new results. On this organisation it continues; stop it from the agent's page if it should not.", this.agentId);
     }
     return { cap: Number.POSITIVE_INFINITY, note: `Used all ${maxRounds} rounds and was still making progress; continuing in a fresh turn (continuation ${next}).` };

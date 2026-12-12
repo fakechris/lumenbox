@@ -88,9 +88,10 @@ export function startHelpWebhook(input: HelpWebhookStart) {
    * both from the declaration, so a window already open says nothing to either.
    */
   const spendPath = (tellAdmins: (text: string) => void) => ({
-    raise: (key: string, agent: string | undefined, text: string) => {
-      if (hook.openIn("spend").some(condition => condition.key === `spend:${key}`)) return;
-      hook.declare("spend", { key: `spend:${key}`, kind: "spend.alert", since: now().toISOString(), ...(agent !== undefined ? { agent } : {}) });
+    openAlerts: () => hook.openIn("spend").flatMap((item): [string, number][] =>
+      item.expires === undefined ? [] : [[item.key.slice("spend:".length), item.expires]]),
+    raise: (key: string, agent: string | undefined, text: string, expires: number) => {
+      hook.declare("spend", { key: "spend:" + key, kind: "spend.alert", since: now().toISOString(), expires, ...(agent !== undefined ? { agent } : {}) });
       tellAdmins(text);
     },
     settle: (key: string) => { hook.clear("spend", condition => condition.key === `spend:${key}`); },

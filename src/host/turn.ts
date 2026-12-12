@@ -164,7 +164,7 @@ import { imageRefusalOf, replaceRefusedImages } from "./image-refusal.ts";
 import { budgetReport, budgetWarning, replayNote, TurnBudget, type TurnBudgetConfig } from "./turn-budget.ts";
 import { writePathKey, writePaths } from "./write-path.ts";
 import { outboundRedactor, redactEvent, redactResult } from "./redact-outbound.ts";
-import { executionTarget, lookupPair, splitRoster } from "./tool-roster.ts";
+import { executionTarget, lookupPair, splitRoster, sharedRoutineScope } from "./tool-roster.ts";
 import { narrowTools, toolAllowed } from "./scopes.ts";
 import { conversationIdFor, MAIN_CONVERSATION } from "../agents/registry.ts";
 import { effortConfig, summaryRuntimeFor, type Effort, type ProviderProfile } from "./provider.ts";
@@ -2037,9 +2037,14 @@ ${outcome.text}`;
     turnId,
   } satisfies TranscriptEntry, conversation);
 
+  const unattended = !personOpened && inbound.length > 0 && inbound.every(m => m.fromId === "user" && m.synthetic === true && laneOf(m) === "background");
+  // Narrowed only when every message opening this turn came from a routine that declared its
+  // tools. A person's message carries no scope, so a turn a person drives is never narrowed, and
+  // two routines batched into one turn get only what both named.
+  const routineScope = sharedRoutineScope(inbound);
   // MCP tools of this box (INV-2806) narrowed by bundles + allowlist (INV-439, INV-2720).
   const boxServers = deps.bundles?.forBox(registry.boxOf(agent.id))?.mcpServers, mcp = deps.mcp?.forBox(registry.boxOf(agent.id).id);
-  const currentAllowedMcp = () => (deps.templateSetup !== undefined ? [] : (mcp?.toolsFor(boxServers) ?? [])).filter(tool => toolAllowed(effectiveTools, tool.name));
+  const currentAllowedMcp = () => (deps.templateSetup !== undefined ? [] : (mcp?.toolsFor(boxServers) ?? [])).filter(tool => toolAllowed(effectiveTools, tool.name) && (!routineScope || routineScope.has(tool.name)));
   const allowedMcp = currentAllowedMcp();
   // Past a certain number they stop being a list and start being a document every turn pays
   // for; then they go behind the lookup pair (tool-roster.ts), which is also where the less-used
@@ -2054,13 +2059,6 @@ ${outcome.text}`;
       }));
   const gatewayTools = (deferred: readonly Anthropic.Tool[]) => lookupPair(mcpOverBudget ? allowedMcp.length : 0, deferred);
 
-  // Narrowed only when every message opening this turn came from a routine that declared its
-  // tools. A person's message carries no scope, so a turn a person drives is never narrowed, and
-  // two routines batched into one turn get only what both named.
-  const unattended = !personOpened && inbound.length > 0 && inbound.every(m => m.fromId === "user" && m.synthetic === true && laneOf(m) === "background");
-  const routineScope = inbound.every(message => message.toolScope !== undefined)
-    ? new Set(inbound.map(message => message.toolScope!).reduce((kept, scope) => kept.filter(name => scope.includes(name))))
-    : undefined;
   if (routineScope !== undefined) {
     console.error(`[tools] ${agent.profile.name}: routine declared its tools; offering only ${[...routineScope].join(", ") || "none"}`);
   }
@@ -3301,8 +3299,8 @@ ${outcome.text}`;
       const calledTool = executionTarget(toolUse.name, toolInput);
       const offeredCapability = tools.some(tool => tool.name === calledTool) || deferred.some(tool => tool.name === calledTool);
       const requiredComputerTool = needsComputer(calledTool);
-      const offeredHere = tools.some(tool => tool.name === toolUse.name) || deferred.some(tool => tool.name === toolUse.name) || allowedMcp.some(tool => tool.name === toolUse.name && (routineScope === undefined || routineScope.has(tool.name)));
-      const canDispatch = offeredHere && (!work || !requiredComputerTool || offeredCapability);
+      const offeredHere = tools.some(tool => tool.name === toolUse.name) || deferred.some(tool => tool.name === toolUse.name) || allowedMcp.some(tool => tool.name === toolUse.name);
+      const canDispatch = offeredHere && (routineScope === undefined || calledTool === toolUse.name || routineScope.has(calledTool)) && (!work || !requiredComputerTool || offeredCapability);
       const reviewWhy =
         isolated || deps.autoReview === undefined
           ? undefined
@@ -3352,7 +3350,7 @@ ${outcome.text}`;
       if (blockedCapability) outcome = { text: "Not executed: this user work is waiting for its required tool. No unrelated work may replace it.", isError: true };
       else if (audit && (!auditValid() || !auditToolAllowed(audit, toolUse.name, toolInput))) {
         outcome = { text: "Review refused: this audit may only read its current evidence. It cannot create probe tasks, change work, send messages or write memory.", isError: true };
-      } else if (isolated || missing.known(calledTool) || ((effectiveTools !== undefined || PERSON_FACING_TOOLS.has(toolUse.name) || (deps.evalMode === true && EVAL_WITHHELD_TOOLS.has(toolUse.name))) && !offeredHere || !!work && requiredComputerTool && !offeredCapability)) {
+      } else if (isolated || (routineScope !== undefined && !canDispatch) || missing.known(calledTool) || ((effectiveTools !== undefined || PERSON_FACING_TOOLS.has(toolUse.name) || (deps.evalMode === true && EVAL_WITHHELD_TOOLS.has(toolUse.name))) && !offeredHere || !!work && requiredComputerTool && !offeredCapability)) {
         if (work && !isolated && requiredComputerTool) { bus.workAttention?.capability(work, agent.id, calledTool, false); if (!missing.note(calledTool, "not offered in this run")) blockedCapability = calledTool; }
         outcome = { text: isolated ? `Tools are disabled in ${contextMode} context.` : missing.known(calledTool) ? missing.answer(calledTool) : calledTool === "RunOnHost" && !deps.hostRunner?.enabled ? HOST_EXECUTION_UNAVAILABLE : "This tool is unavailable in the current execution context.", isError: true };
       } else if (goal?.verify !== undefined && toolUse.name === "bash" && !commandIsConfirmed(goal, String((toolInput as { command?: unknown }).command ?? ""))) {

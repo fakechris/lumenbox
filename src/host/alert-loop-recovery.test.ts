@@ -23,10 +23,10 @@ const needsCredential: Step[] = [
 ];
 
 /** Reads the source, writes down every alert it names as handled, declares done. */
-const handled = (alerts: string[]): Step[] => [
+const handled = (alerts: string[], identify = true): Step[] => [
   { call: "bash", input: { command: SOURCE } },
   { call: "write_file", input: { path: STATE_FILE, content: alerts.map(alert => `${alert}: act — handled`).join("\n") } },
-  { call: "ReportRoutineOutcome", input: { outcome: "done", reason: `handled ${alerts.join(", ")}` } },
+  { call: "ReportRoutineOutcome", input: { outcome: "done", ...(identify ? { alertIds: alerts } : {}), reason: `handled ${alerts.join(", ")}` } },
   { say: "Handled." },
 ];
 
@@ -110,5 +110,48 @@ test("失败恢复 · 下一轮自动运行: failures in a row never pause the r
     await w.windows(1);
     assert.deepEqual([w.last().outcome, Date.parse(w.last().at) - at], ["done", 30 * 60_000]);
     assert.equal(w.told.length, 2, "no more notices");
+  });
+});
+
+test("INV-3007: an unrelated webhook and partial recovery leave the outstanding alert due", async () => {
+  await withAlertLoop(async w => {
+    for (const id of ["A", "C"]) w.feed.set(id, id + " missing credential");
+    w.plans.push(needsCredential);
+    await w.windows(1);
+    w.plans.push(handled(["B"], false));
+    w.down(60_000);
+    await w.webhook("B repaired");
+    await w.settle();
+    const open = () => routineEntries(w).filter(e => e.help && !e.resolvedAt).map(e => e.help!.alertId).sort();
+    assert.deepEqual(open(), ["A", "C"]);
+    w.plans.push(handled(["C"], false));
+    await w.windows(1, 14 * 60_000);
+    assert.deepEqual(open(), ["A", "C"], "no ID cannot settle a mixed backlog");
+    assert.match(w.openings.at(-1)!, /Outstanding alert IDs.*A.*C.*alertIds/);
+    w.plans.push(handled(["A"], false));
+    await w.windows(1);
+    assert.deepEqual(open(), ["A", "C"], "the next unqualified success still settles nothing");
+    assert.match(w.openings.at(-1)!, /Outstanding alert IDs.*A.*C.*alertIds/);
+    w.plans.push([{ call: "ReportRoutineOutcome", input: { outcome: "done", alertIds: ["C"] } }, { say: "Done." }]);
+    await w.windows(1);
+    assert.deepEqual(open(), ["A"]);
+    w.plans.push(handled(["A"]));
+    await w.windows(1);
+    await w.settle();
+    assert.match(w.openings.at(-1)!, /1 new alerts: A/);
+    assert.deepEqual(open(), []);
+    assert.equal(events(w).filter(e => e.type.endsWith(".resolved")).length, 2);
+  });
+});
+
+test("INV-3007: unscoped webhook help can be resolved by a subsequent success", async () => {
+  await withAlertLoop(async w => {
+    w.plans.push(needsCredential);
+    await w.webhook("A missing credential");
+    w.plans.push(handled(["B"], false));
+    await w.webhook("B handled");
+    await w.settle();
+    assert.deepEqual(events(w).map(e => e.type), ["run.needs_human", "run.needs_human.resolved"]);
+    assert.ok(!routineEntries(w).some(e => e.help && !e.resolvedAt));
   });
 });

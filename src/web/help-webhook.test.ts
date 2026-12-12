@@ -368,3 +368,70 @@ test("after a restart: what cleared while the host was down is told cleared once
   assert.deepEqual(told.sort(), ["approval.waiting.resolved a1", "run.failed.resolved gone"]);
   for (const event of second.events()) assert.deepEqual(helpEventProblems(event), []);
 });
+
+test("INV-3010: recovery supersedes only the matching open, including after restart and operator retry", async () => {
+  const dir = tempDir("hook-order-"), statePath = join(dir, "state.json");
+  const before = await world(() => 500, { dir, statePath });
+  before.targets.set(ORG_SCOPE, "https://hooks.example/");
+  for (const slug of ["a", "b"]) noteRoutineHelp(before.ledger, slug, "ada", "credential", "chris");
+  await settle();
+  const pending = before.outbox.pending();
+  assert.equal(pending.length, 2);
+  before.hook.stop();
+  const w = await world(() => 204, { dir, statePath });
+  noteRoutineEnd(w.ledger, "a", "ada", "done", undefined);
+  const key = pending[0]!.chatKey;
+  await w.sender.retry(key, w.hook.door(key)!);
+  await settle();
+  assert.deepEqual(w.events().map(e => [e.subject, e.type]), [
+    [before.events()[0]!.subject, "run.needs_human.resolved"],
+    [before.events().at(-1)!.subject, "run.needs_human"],
+  ]);
+  assert.equal(w.outbox.get(pending[0]!.id)?.status, "dropped");
+  assert.equal(w.outbox.pending().length, 0);
+});
+
+test("INV-3011: spend windows survive restarts and distinguish both phases from later windows", async () => {
+  const { SpendLimits } = await import("../host/spend-limits.ts");
+  const dir = tempDir("repeat-spend-"), events: { type: string; eventId: string; subject: string }[] = [], told: string[] = [];
+  for (const hours of [0, 1, 24, 25, 48]) {
+    const now = () => new Date(START + hours * 3_600_000);
+    const live = startHelpWebhook({ home: dir, envUrl: "https://hooks.example/org", origin: () => undefined,
+      outbox: new Outbox(join(dir, "outbox"), now), enabled: () => true, turns: new Set(), chatDoor: () => undefined, log: () => {}, now,
+      host: { exceptions: new ExceptionLedger(join(dir, "exceptions.jsonl")), policy: { pending: () => [] }, bus: { pausedChains: () => [] } },
+      registry: { tryGet: () => ({ profile: { name: "Ada" } }) },
+      sender: { send: async input => { events.push(JSON.parse(input.text)); return { delivered: true }; }, retry: async () => {} } });
+    const limits = new SpendLimits({ ...live.spendPath(text => told.push(text)), now, ledger: () => [], rates: () => ({}),
+      pause: async () => {}, resume: async () => {}, isPaused: () => false, notify: () => {}, nameOf: id => id, log: () => {} }, join(dir, "limits.jsonl"));
+    if (hours < 48) limits.alertOnce("ceiling agent ada", 24, "threshold", "ada");
+    await limits.sweep();
+    live.stop();
+  }
+  assert.deepEqual(told, ["threshold", "threshold"]);
+  assert.deepEqual(events.map(e => e.type), ["spend.alert", "spend.alert.resolved", "spend.alert", "spend.alert.resolved"]);
+  assert.equal(new Set(events.map(e => e.eventId)).size, 4);
+  assert.equal(events[0]!.subject, events[1]!.subject);
+  assert.equal(events[2]!.subject, events[3]!.subject);
+  assert.notEqual(events[0]!.subject, events[2]!.subject);
+});
+
+test("INV-3011: a delayed spend recovery pairs with its original window after another opens", async () => {
+  let status = 204;
+  const w = await world(() => status);
+  w.targets.set(ORG_SCOPE, "https://hooks.example/");
+  const raise = (at: number) => w.hook.declare("spend", { key: "spend:long run ada", kind: "spend.alert",
+    since: new Date(at).toISOString(), expires: at + 86_400_000 });
+  raise(START);
+  await settle();
+  status = 500;
+  w.hook.clear("spend", () => true);
+  await settle();
+  status = 204;
+  raise(START + 86_400_000);
+  await settle();
+  assert.equal(w.outbox.pending().length, 0);
+  const events = w.events();
+  assert.equal(events.at(-1)!.type, "spend.alert.resolved");
+  assert.equal(events.at(-1)!.subject, events[0]!.subject);
+  assert.notEqual(events.at(-2)!.subject, events[0]!.subject);
+});

@@ -3923,11 +3923,11 @@ test("an allowlist names an MCP service with server__* or every service with mcp
       call: async (name: string) => { calls.push(name); return "ok"; },
       callDetailed: async (name: string) => { calls.push(name); return { text: "ok" }; },
     };
-    const offered = async (tools: string[], script: Anthropic.Message[] = [message([textBlock("Finished.")])]) => {
+    const offered = async (tools: string[], script: Anthropic.Message[] = [message([textBlock("Finished.")])], toolScope?: string[]) => {
       const capture: Capture = { params: [] };
       const { client } = stubClient(script, capture);
       await runTurn(registry.create({ name: `A${registry.list().length}`, tools }),
-        [{ id: "m", fromId: "user", fromName: "user", text: "go", priority: false, receivedAt: "" }],
+        [{ id: "m", fromId: "user", fromName: "user", text: "go", priority: false, receivedAt: "", ...(toolScope ? { toolScope } : {}) }],
         new AbortController().signal, {
           client, registry, bus: new TestBus(registry, async () => {}), box: undefined, resolution: undefined,
           mcp: fakeMcp as unknown as NonNullable<Parameters<typeof runTurn>[3]["mcp"]>,
@@ -3943,6 +3943,13 @@ test("an allowlist names an MCP service with server__* or every service with mcp
     const all = await offered(["read_file", "mcp:*"]);
     assert.deepEqual(all.names.filter(name => name.includes("__")), ["notion__search", "notion__create_page", "slack__post"]);
     assert.ok(!all.names.includes("bash"));
+
+    const readOnly = await offered(["read_file", "mcp:*"], [
+      message([toolUseBlock("slack__post", {})], "tool_use"),
+      message([textBlock("Finished.")]),
+    ], ["read_file"]);
+    assert.ok(!readOnly.names.includes("slack__post"));
+    assert.deepEqual(calls, []);
 
     // Withheld is also refused: a call to a service the list does not name never runs.
     const refused = await offered(["notion__*"], [

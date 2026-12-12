@@ -34,6 +34,8 @@ export const APPROVAL_WAIT_NOTICE_MS = 15 * 60_000;
 
 /** Something that needs a person, as the host sees it: from an exception episode or a condition it watches. */
 export interface HelpCondition {
+  /** Deadline of a spend alert window. */
+  expires?: number;
   /** Stable for the whole failure window: the exception episode's id, or the condition's own. */
   key: string;
   kind: HelpEventKind;
@@ -113,12 +115,13 @@ export function helpEvent(condition: HelpCondition, phase: "open" | { resolved: 
   const agent = condition.agent !== undefined ? { id: condition.agent, name: ctx.nameOf(condition.agent) } : undefined;
   const say = (text: string) => text.replace("{agent}", agent?.name ?? "An agent");
   const resolved = phase !== "open";
+  const window = condition.kind === "spend.alert" ? condition.key + "\u0000" + condition.since : condition.key;
   return {
     schemaVersion: HELP_EVENT_SCHEMA_VERSION,
-    eventId: `evt_${createHash("sha256").update(`${condition.key}\u0000${resolved ? "resolved" : "open"}`).digest("hex").slice(0, 24)}`,
+    eventId: `evt_${createHash("sha256").update(`${window}\u0000${resolved ? "resolved" : "open"}`).digest("hex").slice(0, 24)}`,
     type: resolved ? `${condition.kind}.resolved` : condition.kind,
     occurredAt: resolved ? at : condition.since,
-    subject: condition.key,
+    subject: condition.kind === "spend.alert" ? condition.key + "@" + condition.since : condition.key,
     ...(agent !== undefined ? { agent } : {}),
     ...(condition.routine !== undefined ? { routine: { slug: condition.routine } } : {}),
     ...(condition.approval !== undefined ? { approval: { id: condition.approval } } : {}),

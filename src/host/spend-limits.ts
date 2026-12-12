@@ -114,7 +114,8 @@ export interface SpendLimitDeps {
    * one event, which the path delivers to the admins' chats and the webhook alike; `settle` is its end.
    * Present, an alert is said only through it; `notify` stays for the stopping lines' own notices.
    */
-  raise?: (key: string, agentId: string | undefined, text: string) => void;
+  openAlerts?: () => Iterable<[string, number]>;
+  raise?: (key: string, agentId: string | undefined, text: string, expires: number) => void;
   settle?: (key: string) => void;
   nameOf: (agentId: string) => string;
   log: (line: string) => void;
@@ -122,6 +123,7 @@ export interface SpendLimitDeps {
 }
 
 type LedgerLine =
+  | { kind: "alert"; at: string; scope: string; expires: number }
   | { kind: "limits"; at: string; agentId: string; limits: Partial<SpendLimitConfig> | null }
   | { kind: "operating"; at: string; agentId: string; mode: OperatingMode | null }
   | { kind: "ceiling"; at: string; ceiling: EmergencyCeiling }
@@ -157,6 +159,7 @@ export class SpendLimits {
   private loadedDay: string | undefined;
 
   constructor(private readonly deps: SpendLimitDeps, private readonly path?: string) {
+    for (const [key, expires] of deps.openAlerts?.() ?? []) this.rolling.set(key, expires);
     if (path !== undefined) this.restore(path);
   }
 
@@ -212,9 +215,14 @@ export class SpendLimits {
     const now = this.now().getTime();
     if ((this.rolling.get(scope) ?? 0) > now) return;
     this.settleExpired();
-    this.rolling.set(scope, now + Math.max(1, hours) * 3_600_000);
-    if (this.deps.raise === undefined) { this.alert(text); return; }
-    try { this.deps.raise(scope, agentId, text); } catch { this.deps.log("Spend alert could not be declared"); }
+    const duration = Math.max(1, hours) * 3_600_000;
+    try {
+      if (this.deps.raise) this.deps.raise(scope, agentId, text, now + duration);
+      else this.deps.notify(text);
+    } catch { this.deps.log("Spend alert could not be declared"); return; }
+    this.rolling.set(scope, now + duration);
+    try { this.write({ kind: "alert", scope, at: new Date(now).toISOString(), expires: now + duration }); }
+    catch { this.deps.log("Spend window could not be persisted"); }
   }
 
   /** Windows that have ended are said to be over: the recovery notice on the path. Also run by `sweep`. */
@@ -444,6 +452,7 @@ export class SpendLimits {
       try {
         const line = JSON.parse(text) as LedgerLine;
         if (line.kind === "limits") { if (line.limits === null) this.limits.delete(line.agentId); else this.limits.set(line.agentId, line.limits); }
+        else if (line.kind === "alert" && Number.isFinite(line.expires)) this.rolling.set(line.scope, Math.max(this.rolling.get(line.scope) ?? 0, line.expires));
         else if (line.kind === "ceiling") this.emergency = line.ceiling ?? {};
         else if (line.kind === "operating") { if (line.mode === null) this.operating.delete(line.agentId); else this.operating.set(line.agentId, line.mode); }
         else if (line.kind === "paused") this.pausedByUs.set(line.agentId, line.day);

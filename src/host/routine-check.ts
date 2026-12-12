@@ -69,6 +69,7 @@ export interface Checked {
   check?: string;
   boxId?: string;
   allowedTools?: readonly string[];
+  handling?: "read-only" | "act";
 }
 
 const PLAIN_PATH = /^\/[A-Za-z0-9._/@+-]*$/;
@@ -98,10 +99,11 @@ export function readVerdict(result: { stdout: string; stderr?: string; exit_code
 }
 
 /** The line the box runs: the script from its skill's folder, its own directory as the first argument. An executable runs itself; anything else is `sh`. */
-export function checkCommand(skillPath: string, check: string, state: string, emptied = false): string | undefined {
+export function checkCommand(skillPath: string, check: string, state: string, emptied = false, trial = false): string | undefined {
   const dir = posix.dirname(skillPath);
   if (!PLAIN_PATH.test(dir) || !PLAIN_PATH.test(state)) return undefined;
-  return `${emptied ? `rm -rf ${state} && ` : ""}mkdir -p ${state} && cd ${dir} && if [ -x ./${check} ]; then ./${check} ${state}; else sh ./${check} ${state}; fi`;
+  const flag = trial ? "export LUMENBOX_CHECK_TRIAL=1 && " : "";
+  return `${emptied ? `rm -rf ${state} && ` : ""}mkdir -p ${state} && ${flag}cd ${dir} && if [ -x ./${check} ]; then ./${check} ${state}; else sh ./${check} ${state}; fi`;
 }
 
 /** What running a check needs from the installation, narrowed so a test can stand in for the orchestrator. */
@@ -127,12 +129,13 @@ export function boxCheck(host: CheckBoxHost): RunCheck {
   return async (skill, agent, trial) => {
     try {
       if (skill.check === undefined) return { verdict: "failed", said: "its file names no check" };
-      if (skill.allowedTools !== undefined && !skill.allowedTools.includes("bash")) return { verdict: "failed", said: "the routine's allowed-tools leave out bash, and a check is a shell command" };
+      if (skill.handling !== "read-only" && skill.allowedTools !== undefined && !skill.allowedTools.includes("bash")) return { verdict: "failed", said: "the routine's allowed-tools leave out bash, and a check is a shell command" };
       const record = host.registry.resolve(agent), place = host.boxEntryOf(record.id), box = host.boxFor(record.id);
       if (place.kind === "host") return { verdict: "failed", said: "its box is the person's own machine, where a check is not run" };
       if (box === undefined) return { verdict: "failed", said: "its box is not connected" };
       const state = routineStateDir(place, skill.slug);
-      const command = trial === undefined ? checkCommand(skill.path, skill.check, state) : checkCommand(skill.path, skill.check, `/tmp/routine-check-${posix.basename(state)}`, trial === "fresh");
+      const cursor = trial === undefined ? state : "/tmp/routine-check-" + posix.basename(state);
+      const command = checkCommand(skill.path, skill.check, cursor, trial === "fresh", trial !== undefined);
       if (command === undefined) return { verdict: "failed", said: "its skill's folder cannot be named on a shell line" };
       const decision = host.policy.check({ kind: "tool", agentId: record.id, agentName: record.profile.name, tool: "bash", input: { command } });
       if (!decision.allow) return { verdict: "failed", said: oneLine(decision.approval !== undefined ? "its command waits for a person's approval; approve it always and the check runs" : `it was refused: ${decision.reason}`) };
@@ -159,10 +162,12 @@ export function failedNote(check: string | undefined, said: string): string {
 }
 
 /** What a run is told of a change an earlier run was started for and did not finish. Empty when nothing is owed. */
-export function owedNote(owed: string | undefined): string {
+export function owedNote(owed: string | undefined, alerts?: Set<string>): string {
   if (owed === undefined) return "";
   return `\n\n[host] An earlier run of this routine was started because its check found something new${owed !== "" ? ` (it said: ${owed})` : ""}, and that run did not finish. ` +
-    "The check has moved past that change and will not report it again: this run is for it too.";
+    "The check has moved past that change and will not report it again: this run is for it too." +
+    (alerts?.size ? " Outstanding alert IDs: " + JSON.stringify([...alerts]) +
+      ". In ReportRoutineOutcome include alertIds for the IDs you handled or need help with. With several outstanding, omitting IDs leaves them all due." : "");
 }
 
 /** Where a routine's check stands, for the page. */
@@ -196,7 +201,17 @@ export type Checkpointed =
   | { stop?: undefined; note?: string; started: Pick<RunRecord, "check" | "checkSaid"> }
   | { stop: [] | ["started", RoutineStall | undefined] };
 
-interface Folded { owed?: string; failures: number; triedChanged?: string; triedUnchanged?: string }
+// The alert-loop check's counted ID list. Never infer identity from the model's reason.
+export function checkedAlerts(said?: string): string[] {
+  const match = /^(\d+) new alerts: (.+)$/.exec(said ?? "");
+  const ids = match?.[2]?.split(" ") ?? [];
+  return ids.length === Number(match?.[1]) ? ids : [];
+}
+
+interface Folded {
+  active?: { run: string; ids: string[] };
+  needsHelp?: Set<string>;
+  alerts?: Set<string>; owed?: string; failures: number; triedChanged?: string; triedUnchanged?: string }
 
 /** One more change not yet handled: added to what is owed already, never in its place, and once however often it is noted. */
 function owe(state: Folded, said = ""): void {
@@ -233,18 +248,57 @@ export class RoutineChecks {
       if (this.folded.has(record.slug)) this.of(record.slug).failures = 0;
     } else if (record.event === "started" && record.check !== undefined) {
       const state = this.of(record.slug);
+      if (record.run) state.active = { run: record.run, ids: this.assigned(record.slug, record) };
       state.failures = record.check === "failed" ? state.failures + 1 : 0;
-      if (record.check === "changed") owe(state, record.checkSaid);
-    } else if (record.event === "finished" && isRoutineSuccess(record.result)) {
-      // Only a run that ended done or noop has dealt with what its check found (INV-3004). One that failed, was blocked, ended
-      // without saying how it went, stopped part-way, never started or was cut off has not: the change stays owed.
-      if (this.folded.has(record.slug)) delete this.of(record.slug).owed;
+      if (record.check === "changed") {
+        state.alerts ??= new Set();
+        for (const id of checkedAlerts(record.checkSaid)) state.alerts.add(id);
+        owe(state, record.checkSaid);
+      }
+    } else if (record.event === "finished") {
+      const help = record.code?.startsWith("help_");
+      const state = help && record.outcomeAlerts?.length ? this.of(record.slug) : this.folded.get(record.slug);
+      if (!state) return;
+      // Old journals have no explicit scope. Only the corresponding checked run can discharge its own batch.
+      const active = state.active;
+      const matched = active && active.run === record.run ? active.ids : [];
+      if (active?.run === record.run) delete state.active;
+      const ids = record.outcomeAlerts ?? matched;
+      if (help) {
+        state.needsHelp ??= new Set();
+        for (const id of ids) state.needsHelp.add(id);
+      }
+      if (!isRoutineSuccess(record.result)) return;
+      if (record.result === "done") for (const id of ids) state.needsHelp?.delete(id);
+      if (state.alerts?.size) {
+        for (const id of ids) {
+          if (record.result === "noop" && state.needsHelp?.has(id)) continue;
+          state.alerts.delete(id);
+        }
+        if (state.alerts.size) {
+          state.owed = [...state.alerts].map(id => "1 new alerts: " + id).join("; ");
+          return;
+        }
+      }
+      delete state.owed;
     }
   }
 
-  /** What a run not started by a window is told: the change still owed, if any. */
+  /** An unqualified success can cover a fresh batch, but cannot disambiguate earlier outstanding requests. */
+  assigned(key: string, start: Pick<RunRecord, "check" | "checkSaid" | "manual" | "retry">): string[] {
+    if (start.check === "changed") return checkedAlerts(start.checkSaid);
+    return start.check === "owed" || start.manual || start.retry !== undefined ? [...(this.folded.get(key)?.alerts ?? [])] : [];
+  }
+
+  covered(start: Pick<RunRecord, "check">, assigned: string[], result?: string, explicit?: string[]): string[] {
+    if (result !== "done" && result !== "noop") return explicit ?? assigned;
+    if (explicit) return explicit;
+    return start.check !== "changed" && assigned.length > 1 ? [] : assigned;
+  }
+
   owed(key: string): string {
-    return owedNote(this.folded.get(key)?.owed);
+    const state = this.folded.get(key);
+    return owedNote(state?.owed, state?.alerts);
   }
 
   status(skill: { slug: string; boxId?: string; check?: string }): { check?: CheckStatus } {
@@ -282,12 +336,12 @@ export class RoutineChecks {
         return { stop: [] };
       }
       doors.log(`${skill.name}: its check failed (${answer.said}); running anyway`);
-      return { note: owedNote(owed) + failedNote(skill.check, answer.said), started: { check: "failed", checkSaid: answer.said } };
+      return { note: owedNote(owed, state.alerts) + failedNote(skill.check, answer.said), started: { check: "failed", checkSaid: answer.said } };
     }
     // Owed from this moment, not from the run's first line on the ledger: the script's cursor is already past it.
     if (answer.verdict === "changed") owe(state, answer.said);
-    if (answer.verdict === "unchanged") return { note: owedNote(owed), started: { check: "owed", ...(owed !== undefined && owed !== "" ? { checkSaid: owed } : {}) } };
-    return { note: owedNote(owed) + changedNote(skill.check, answer.said), started: { check: "changed", ...(answer.said !== undefined ? { checkSaid: answer.said } : {}) } };
+    if (answer.verdict === "unchanged") return { note: owedNote(owed, state.alerts), started: { check: "owed", ...(owed !== undefined && owed !== "" ? { checkSaid: owed } : {}) } };
+    return { note: owedNote(owed, state.alerts) + changedNote(skill.check, answer.said), started: { check: "changed", ...(answer.said !== undefined ? { checkSaid: answer.said } : {}) } };
   }
 
   /**

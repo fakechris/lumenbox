@@ -8,7 +8,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { routineStateDir } from "./box-paths.ts";
 import { readVerdict } from "./routine-check.ts";
@@ -81,6 +81,19 @@ test("the alert loop's check says what is new once, keeps its cursor in its own 
   assert.deepEqual(check(), { verdict: "changed", said: "1 new alerts: A3" });
   writeFileSync(feed, "");
   assert.deepEqual(check(), { verdict: "unchanged" }, "an empty source is nothing new");
+  writeFileSync(feed, "界".repeat(90) + " oversized\nA4 valid\n");
+  assert.deepEqual(check(), { verdict: "changed", said: "1 new alerts: A4" });
+  assert.equal(check().verdict, "unchanged");
+  assert.match(readFileSync(join(state, "current"), "utf8"), /A4 valid/);
+  const trial = join(dir, "trial");
+  mkdirSync(trial);
+  const tryFeed = () => execFileSync("/bin/sh", ["./check.sh", trial], { cwd: skill, encoding: "utf8", env: { ...process.env, LUMENBOX_CHECK_TRIAL: "1" } }).trim();
+  writeFileSync(feed, "a".repeat(140) + " one\n" + "b".repeat(140) + " two\n");
+  assert.match(tryFeed(), /^run:/);
+  assert.equal(tryFeed(), "skip");
+  assert.equal(check().verdict, "changed");
+  assert.equal(check().verdict, "changed");
+  assert.equal(check().verdict, "unchanged");
   writeFileSync(join(skill, "source.sh"), "exit 7\n");
   const broken = check();
   assert.equal(broken.verdict, "failed", "a source that fails is the check failing, which runs the turn and says so");

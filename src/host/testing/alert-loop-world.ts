@@ -13,7 +13,7 @@
 
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import { type AddressInfo, connect as netConnect } from "node:net";
 import { join } from "node:path";
@@ -104,9 +104,9 @@ async function receiver(servers: Server[]) {
 }
 
 /** The routine as the template writes it, filled in by an organisation that chose `act`, and turned on. */
-export function alertLoopRoutine(extraFrontmatter = ""): { skill: Skill; files: Record<string, string> } {
+export function alertLoopRoutine(extraFrontmatter = "", handling = "act"): { skill: Skill; files: Record<string, string> } {
   const dir = join(catalogDataDir(), "templates", "secops", "routines", SLUG);
-  const values = { timezone: "UTC", alert_source: `cat ${DOCKER_WORK}/alerts/feed.txt`, handling: "act" };
+  const values = { timezone: "UTC", alert_source: `cat ${DOCKER_WORK}/alerts/feed.txt`, handling };
   const read = (name: string) => resolvePlaceholders(execFileSync("cat", [join(dir, name)], { encoding: "utf8" }), values, "Ada");
   const text = read("SKILL.md").replace(/^paused: true\n/m, extraFrontmatter);
   const parsed = skillFrom(SLUG, parseSkillFile(text));
@@ -193,7 +193,10 @@ export async function withAlertLoop(body: (world: World) => Promise<void>, optio
     if (onDisk) {
       const local = command.replaceAll(DOCKER_WORK, disk).replaceAll("/tmp/routine-check-", join(dir, "tmp-check-")).replaceAll(`cat ${DOCKER_WORK}`, `cat ${disk}`);
       try {
-        return { stdout: execFileSync("/bin/sh", ["-c", local], { encoding: "utf8" }), stderr: "", exit_code: 0, timed_out: false };
+        const stdout = execFileSync("/bin/sh", ["-c", local], { encoding: "utf8" });
+        const snapshot = "/.lumenbox/routine-state/" + SLUG + "/current";
+        if (existsSync(disk + snapshot)) files.set(DOCKER_WORK + snapshot, readFileSync(disk + snapshot, "utf8"));
+        return { stdout, stderr: "", exit_code: 0, timed_out: false };
       } catch (error) {
         const failed = error as { status?: number; stdout?: string; stderr?: string };
         return { stdout: failed.stdout ?? "", stderr: failed.stderr ?? "", exit_code: failed.status ?? 1, timed_out: false };
@@ -268,8 +271,8 @@ export async function withAlertLoop(body: (world: World) => Promise<void>, optio
           },
           defaultAgent: () => frontId,
           path: join(dir, "schedules.jsonl"),
-          finished: (skill, agent, outcome, reason, code) => noteRoutineEnd(ledger, scheduler.keyOf(skill), agent, outcome, reason, code),
-          requestHelp: (key, agent, kind) => noteRoutineHelp(ledger, key, agent, kind, "chris"),
+          finished: (skill, agent, outcome, reason, code, ids) => noteRoutineEnd(ledger, scheduler.keyOf(skill), agent, outcome, reason, code, ids),
+          requestHelp: (key, agent, kind, ids) => noteRoutineHelp(ledger, key, agent, kind, "chris", ids),
           idle: { lastPersonAt: () => undefined, continuous: () => continuous },
         });
         const outbox = new Outbox(join(dir, "outbox.jsonl"), () => new Date());
@@ -314,8 +317,7 @@ export async function withAlertLoop(body: (world: World) => Promise<void>, optio
           settle,
         };
         try {
-          // A person tries the check once, against an alert that is there only for the trial, before turning the routine on.
-          feed.set("T0", "T0 low the trial alert");
+          // A new installation normally has no alerts during the trial.
           const tried = await scheduler.checks.try(SLUG);
           feed.clear();
           writeFeed();

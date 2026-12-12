@@ -105,8 +105,8 @@ the runs cost a turn each.
 2. Apply the template to one agent with `read-only`, fill in the real alert command, press
    **Try the check**, and turn the routine on. Watch an hour of windows in Automations: quiet
    windows are one "unchanged" line each.
-3. Raise a harmless test alert in the platform. Check the next run's verdict, the case notes in
-   `/home/box/work/alert-loop/state.md`, and that its outcome is done or noop.
+3. Raise a harmless test alert in the platform. Check the next run's verdict, the recommendation in
+   the run history, and that its outcome is done or noop.
 4. Remove the platform's credential from the agent's sandbox for one window. Check exactly one webhook event
    and one item under "Needs you", and no message in any business chat; restore it and check the
    resolution event.

@@ -159,6 +159,7 @@ export interface Skill {
    * is worth holding it to. A turn a person drives is not narrowed. Absent means no narrowing.
    */
   allowedTools?: readonly string[];
+  handling?: "read-only" | "act";
   /**
    * The credentials this skill's work needs (INV-1666): connectors by name (`github`, `mcp:notion`)
    * and vault secrets by id. Read before a run starts so a missing one is asked for then, not
@@ -319,6 +320,7 @@ export const SKILL_FRONTMATTER_KEYS: ReadonlySet<string> = new Set([
   "max_runs",
   "for",
   "check",
+  "handling",
   "allowed-tools",
   "connectors",
   "secrets",
@@ -513,6 +515,10 @@ export function skillFrom(
   // What the skill says it needs. Unknown names are said, not refused: a hub skill written for
   // another harness still loads, and the note tells whoever reads the skills page why a name
   // did nothing.
+  const handling = parsed.meta.handling;
+  if (handling !== undefined && handling !== "read-only" && handling !== "act") {
+    return { problem: slug + ": handling must be read-only or act." };
+  }
   const allowedRaw = parsed.meta["allowed-tools"]?.trim();
   const allowed = allowedRaw !== undefined && allowedRaw !== "" ? allowedToolsFrom(allowedRaw, KNOWN_TOOL_NAMES) : undefined;
   const toolNote =
@@ -589,7 +595,10 @@ export function skillFrom(
       ...(checking.check !== undefined ? { check: checking.check } : {}),
       ...(outbound.outbound !== undefined ? { outbound: outbound.outbound } : {}),
       ...(parsed.meta.escalate !== undefined && parsed.meta.escalate.trim() !== "" ? { escalate: parsed.meta.escalate.trim() } : {}),
-      ...(allowed !== undefined ? { allowedTools: allowed.tools } : {}),
+      ...(handling ? { handling } : {}),
+      ...(handling === "read-only" ? {
+        allowedTools: ["read_file", "list_dir", "NothingToSay", "ReportRoutineOutcome"].filter(name => !allowed || allowed.tools.includes(name)),
+      } : allowed !== undefined ? { allowedTools: allowed.tools } : {}),
       ...(skillNeedsFrom(parsed.meta) !== undefined ? { needs: skillNeedsFrom(parsed.meta)! } : {}),
       ...(setup.setup !== undefined ? { setup: setup.setup } : {}),
       ...(living.residence !== undefined ? { residence: living.residence } : {}),
