@@ -14,8 +14,6 @@ export type RoutineLifecycleEvent =
   | { kind: "idle"; routines: readonly IdledRoutine[]; days: number }
   | { kind: "stalled"; stall: NamedStall }
   | { kind: "ended"; ended: NamedEnd }
-  | { kind: "failed"; failure: NamedFailure }
-  /** A continuous agent's routine ran well after a failure window (INV-3003). */
-  | { kind: "recovered"; recovered: { slug: string; name: string; agent?: string; escalate?: string; failures: number; since?: string } };
+  | { kind: "failed"; failure: NamedFailure };
 
 export type RoutineLifecycleListener = (event: RoutineLifecycleEvent) => void;

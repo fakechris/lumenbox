@@ -188,8 +188,7 @@ export class Scheduler {
    */
   private readonly live: LiveRuns = new LiveRuns({ holds: this.holds, now: () => this.now(), log: line => this.log(line), record: (key, event, extra) => this.record(key, event, extra),
     failed: failure => { this.failExplain?.(failure); this.onLifecycle?.({ kind: "failed", failure }); }, retry: (skill, n, of) => this.runNow(skill.slug, skill.boxId, n, of),
-    noted: (skill, agent, outcome) => this.deps.finished?.(skill, agent, outcome.result, outcome.reason, outcome.code), continuous: agent => this.continuous(agent),
-    recovered: (skill, agent, failures, since) => this.onLifecycle?.({ kind: "recovered", recovered: { slug: skill.slug, name: skill.name, agent, failures, ...(since ? { since } : {}), ...(skill.escalate ? { escalate: skill.escalate } : {}) } }) });
+    noted: (skill, agent, outcome) => this.deps.finished?.(skill, agent, outcome.result, outcome.reason, outcome.code), continuous: agent => this.continuous(agent) });
   /** When each routine was last turned back on: a person doing that by hand is somebody around (INV-741). */
   private readonly resumedAt = new Map<string, Date>();
   /** Routine lifecycle notification hooks (legacy per-kind hooks + unified `onLifecycle`). */

@@ -32,6 +32,8 @@ export interface IntakeHost {
   settleIn(agentId: string, conversation?: string): Promise<void>;
   replyForMessage(agentId: string, messageId: string, conversation?: string): string;
   eventIntake?: EventIntake;
+  /** Whether an agent runs continuously (an organisation's, INV-3001): its failing routine is said from its exception episode (INV-3003). */
+  spendLimits?: { alertsOnly?(agentId?: string): boolean } | undefined;
 }
 
 export interface IntakeDoors {

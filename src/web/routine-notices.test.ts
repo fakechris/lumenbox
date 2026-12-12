@@ -143,3 +143,50 @@ test("a routine run that fails (or gets paused after repeated failures) notifies
   assert.equal(urgent.pushed[0]!.chatKey, "feishu:oc_ops");
   assert.deepEqual(urgent.told.map(row => row.to), ["chris"], "urgent routine failure notifies owner in addition to escalate room");
 });
+
+test("an organisation's failing routine is said from its exception episode: three failures then a success are one episode, one chat failure line with one run.failed, then one recovery line with one run.failed.resolved, agreeing on when (INV-3003)", async () => {
+  const { join } = await import("node:path");
+  const { ExceptionLedger, noteRoutineEnd } = await import("../host/exceptions.ts");
+  const { Outbox } = await import("../host/outbox.ts");
+  const { startHelpWebhook } = await import("./help-webhook-wiring.ts");
+  const { tempDir } = await import("../testing/temp-dir.ts");
+  const dir = tempDir("routine-episode-");
+  let clock = new Date("2026-12-11T09:00:00.000Z");
+  const ledger = new ExceptionLedger(join(dir, "exceptions.jsonl"), { now: () => clock });
+  const told: string[] = [], hooked: { type: string; occurredAt?: string }[] = [];
+  const scheduler: Parameters<typeof routineNotices>[0] = { onLifecycle: undefined };
+  const orchestrator = {
+    exceptions: ledger, spendLimits: { alertsOnly: () => true }, scheduler: { intake: undefined }, bus: {}, registry: { tryGet: () => ({ profile: { name: "Ada" } }), box: { id: "box-1" }, readTranscript: () => [] },
+    settleIn: async () => {}, replyForMessage: () => "",
+  };
+  routineNotices(scheduler, {
+    followUps: { compose: () => undefined, reserve: () => {}, release: () => {}, record: () => {} }, pushBudget: new PushBudget(),
+    channels: { tryPushToChat: async () => ({ delivered: true }) },
+    reach: { ownerOf: () => ({ id: "chris" }), tell: async (_to: string, text: string) => { told.push(text); return { delivered: true }; } },
+    principals: { list: () => [{ id: "chris" }], roleOf: () => "admin" }, registry: { tryGet: () => ({ profile: { name: "Ada" } }), box: { id: "box-1" } },
+    broadcast: () => {}, localeOfPerson: () => "en", log: () => {}, orchestrator,
+  } as unknown as RoutineNoticeDeps);
+  const help = startHelpWebhook({ home: dir, envUrl: "https://hooks.example/", origin: () => undefined, outbox: new Outbox(join(dir, "outbox.jsonl")), enabled: () => true, turns: new Set(),
+    chatDoor: () => undefined, log: () => {}, now: () => clock, host: { exceptions: ledger, policy: { pending: () => [] }, bus: { pausedChains: () => [] } }, registry: { tryGet: () => ({ profile: { name: "Ada" } }) },
+    sender: { send: async input => { const event = JSON.parse(input.text) as { type: string; occurredAt?: string }; hooked.push(event); return { delivered: true }; }, retry: async () => {} } });
+  const settle = () => new Promise(resolve => setImmediate(resolve));
+  const failure: NamedFailure = { slug: "watch", name: "Inbox watch", agent: "ada", reason: "the API said 500", continuing: true };
+  const opened = clock.toISOString();
+  for (let n = 0; n < 3; n++) {
+    noteRoutineEnd(ledger, "watch", "ada", "failed", "the API said 500");
+    scheduler.onLifecycle!({ kind: "failed", failure });
+    await settle();
+    clock = new Date(clock.getTime() + 10 * 60_000);
+  }
+  noteRoutineEnd(ledger, "watch", "ada", "done", undefined);
+  await settle(); await settle();
+  assert.equal(ledger.list().filter(entry => entry.kind === "routine").length, 1, "one episode");
+  assert.equal(told.length, 2, "one failure line and one recovery line");
+  assert.match(told[0]!, /Inbox watch failed: the API said 500\. It is not paused/);
+  assert.match(told[1]!, /Inbox watch is running well again: after 3 failed runs in a row since 2026-12-11 09:00/);
+  assert.deepEqual(hooked.map(event => event.type), ["run.failed", "run.failed.resolved"]);
+  assert.equal(hooked[0]!.occurredAt, opened, "the webhook's window opened when the episode did");
+  assert.match(told[1]!, new RegExp(`since ${opened.slice(0, 16).replace("T", " ")}`), "and the chat says the same opening");
+  assert.equal(hooked[1]!.occurredAt, clock.toISOString(), "and closed at the success");
+  help.stop();
+});
