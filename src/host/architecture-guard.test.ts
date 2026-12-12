@@ -500,6 +500,10 @@ const ADMIN_ROUTES: Record<string, AdminRouteRecord> = {
   "POST /api/agents/push-budget": { acts: ["spend.push-budget"] },
   "POST /api/long-work": { acts: ["spend.long-work"] },
   "POST /api/agents/pause": { acts: ["agent.pause"] },
+  "POST /api/help-webhook": { acts: ["notify.webhook-set"] },
+  "POST /api/help-webhook/rotate": { acts: ["notify.webhook-rotate"] },
+  "POST /api/help-webhook/remove": { acts: ["notify.webhook-remove"] },
+  "POST /api/help-webhook/test": { not: "sends one test event to an address already set; changes nothing" },
   "POST /api/agents/resume": { acts: ["agent.resume"] },
   // Policy, the vault, what agents are told
   "POST /api/scopes": { acts: ["policy.scope-save", "policy.scope-remove"], via: "web/admin-act.ts" },

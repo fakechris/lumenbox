@@ -174,6 +174,8 @@ export const SERVER_ERRORS = {
   "err.spend-operating-invalid": ["operating 只能是 \"continuous\" 或 \"stops\"", "operating must be \"continuous\" or \"stops\""],
   "err.exception-unknown": ["异常列表里没有{id}", "No entry {id} on the exception list"],
   "err.exception-resolved": ["{id}已经解决或被忽略", "{id} is already resolved or dismissed"],
+  "err.help-webhook-url": ["这个通知地址不能用：{reason}", "This webhook address cannot be used: {reason}"],
+  "err.help-webhook-unknown": ["{scope}没有设置通知地址", "No webhook address is set for {scope}"],
   "err.guests-personal": ["个人安装不回答访客，也没有这个设置。要让智能体回答访客，请在组织里设置。", "A personal installation answers no guests and has no such setting. Set this up in an organisation."],
   "err.guests-mode-unknown": ["回答范围只能是 members 或 guests。", "Who it answers is members or guests."],
   "err.guests-cap-invalid": ["每群每日访客回合数必须是不小于 1 的整数。", "Guest turns per group chat per day must be a whole number of at least 1."],

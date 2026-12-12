@@ -2,16 +2,19 @@ import type { ExceptionLedger } from "../host/exceptions.ts";
 import { helpText } from "../host/routine-help.ts";
 import type { RoutineNoticeDeps } from "./routine-notices.ts";
 
-type HelpDeps = Pick<RoutineNoticeDeps, "reach" | "principals" | "localeOfPerson" | "log" | "webhook">;
+type HelpDeps = Pick<RoutineNoticeDeps, "reach" | "principals" | "localeOfPerson" | "log">;
 
-/** Acknowledgements are per destination. Neither an inbox receipt nor a webhook resolves the request. */
+/**
+ * The private reminder for a routine's request for help; an inbox receipt does not resolve the request. The organisation's
+ * webhook hears the same request as its exception episode opening, through the outbox (help-webhook.ts, INV-3000).
+ */
 export function watchRoutineHelp(ledger: ExceptionLedger, deps: HelpDeps) {
   const controller = new AbortController();
   const { signal } = controller;
   const busy = new Set<string>();
   const retries = new Map<string, NodeJS.Timeout>();
-  async function send(id: string, route: "private" | "webhook", delay = 30_000): Promise<void> {
-    const key = route + id;
+  async function send(id: string, delay = 30_000): Promise<void> {
+    const key = id;
     if (signal.aborted || busy.has(key) || retries.has(key)) return;
     busy.add(key);
     let retry = true;
@@ -22,14 +25,6 @@ export function watchRoutineHelp(ledger: ExceptionLedger, deps: HelpDeps) {
         return;
       }
       const { owner, kind } = entry.help;
-      if (route === "webhook") {
-        if (entry.webhookAt || !deps.webhook) { retry = false; return; }
-        if (await deps.webhook({ id, kind, agent: entry.agent, firstAt: entry.firstAt }, signal)) {
-          ledger.webhookDelivered(id);
-          retry = false;
-        } else deps.log("Routine help webhook unconfirmed for " + id);
-        return;
-      }
       if (entry.notifiedAt) { retry = false; return; }
       // Never redirect a personal request to the next owner, a business destination or a group.
       if (owner && deps.reach.ownerOf(entry.agent)?.id !== owner) return;
@@ -47,18 +42,17 @@ export function watchRoutineHelp(ledger: ExceptionLedger, deps: HelpDeps) {
         }
       }
     } catch {
-      if (!signal.aborted) deps.log("Could not confirm " + route + " routine help delivery for " + id);
+      if (!signal.aborted) deps.log(`Could not confirm private routine help delivery for ${id}`);
     } finally {
       busy.delete(key);
       if (!signal.aborted && retry) retries.set(key, setTimeout(() => {
         retries.delete(key);
-        void send(id, route, Math.min(30 * 60_000, delay * 2));
+        void send(id, Math.min(30 * 60_000, delay * 2));
       }, delay).unref());
     }
   }
   ledger.onHelp = entry => {
-    if (!entry.notifiedAt) void send(entry.id, "private");
-    if (deps.webhook && !entry.webhookAt) void send(entry.id, "webhook");
+    if (!entry.notifiedAt) void send(entry.id);
   };
   for (const entry of ledger.list()) if (entry.help && !entry.resolvedAt) ledger.onHelp(entry);
   return () => {

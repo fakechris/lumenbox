@@ -377,21 +377,14 @@ written to the administration ledger as `spend.operating`. `agentbox doctor`
 prints which lines alert, which stop, the ceiling and the agents on stopping
 lines.
 
-Set `AGENTBOX_ROUTINE_HELP_WEBHOOK` on the host to an HTTPS endpoint operated
-by the organisation, then restart the host. Leave it unset to disable this
-integration. Treat the URL as a secret. Each unresolved request for credentials,
-human input or risk review can produce a JSON POST like this one.
-
-```json
-{"event":"routine.needs_human","id":"x123456789abc","agent":"ada","kind":"credential","firstAt":"2026-12-11T09:00:00.000Z"}
-```
-
-The receiving service should deduplicate on the `Idempotency-Key` header
-(the request id) and return a 2xx response after accepting the event. Timeouts
-and other responses trigger retries starting at 30 seconds and backing off to
-30 minutes. Redirects are refused. Open requests without a webhook acknowledgement
-are retried on restart. Private reminders have independent receipts. Acknowledging
-the webhook grants no permission and leaves the request in Needs you.
+An Admin can give the organisation an HTTPS address for what needs a person (Settings → Team, or
+`AGENTBOX_ROUTINE_HELP_WEBHOOK` at start). The host posts a signed, versioned event when a routine
+run ends blocked, failed, unreported or needing a person, an approval waits past fifteen minutes,
+an agent is stuck, a chat cannot be reached or a spend alert is raised, and again when it clears.
+It is one more channel of the exception list and the outbox, with their dedupe, receipts and
+retries; the payload, the headers and how to check the signature are in
+[docs/127](127-help-webhooks.md). Acknowledging an event grants no permission and leaves the
+request in Needs you until it is dealt with.
 
 ## 7. What must hold
 
