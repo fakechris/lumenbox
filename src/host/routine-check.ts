@@ -18,10 +18,10 @@
  *     Failing as many times in a row as pause a routine (routine-runs.ts) pauses it, said like any
  *     other pause, because a broken check costs the full turn at every window again.
  *
- * What the check found is owed until a run ends without failing. A turn that never started, was cut
- * off by something urgent or failed has not handled the change, and the script has already moved its
- * cursor past it — so the next run, whatever starts it, is told, and the next window runs whatever
- * the check says then.
+ * What the check found is owed until a run ends done or noop (INV-3004). A turn that never started,
+ * was cut off by something urgent, failed, was blocked, stopped part-way or ended without saying how it
+ * went has not handled the change, and the script has already moved its cursor past it — so the next
+ * run, whatever starts it, is told, and the next window runs whatever the check says then.
  *
  * The check stands before a timed window only. A call to the routine's URL, a matching message, a
  * run by hand and the host's own retry are each their own reason to run and never wait on it — so
@@ -47,6 +47,7 @@ import { type BoxPlace, routineStateDir } from "./box-paths.ts";
 import type { PolicyGate } from "./policy.ts";
 import type { RoutineStall } from "./routine-stall.ts";
 import type { RoutineReason, RunRecord } from "./routine-runs.ts";
+import { isRoutineSuccess } from "./run-result.ts";
 
 /** How long a check may take. It answers "is there anything new", and a window waits on it. */
 export const CHECK_TIMEOUT_MS = 30_000;
@@ -234,8 +235,9 @@ export class RoutineChecks {
       const state = this.of(record.slug);
       state.failures = record.check === "failed" ? state.failures + 1 : 0;
       if (record.check === "changed") owe(state, record.checkSaid);
-    } else if (record.event === "finished" && record.result !== "failed") {
-      // A run that ended without failing has dealt with what its check found. One that failed, never started or was cut off has not.
+    } else if (record.event === "finished" && isRoutineSuccess(record.result)) {
+      // Only a run that ended done or noop has dealt with what its check found (INV-3004). One that failed, was blocked, ended
+      // without saying how it went, stopped part-way, never started or was cut off has not: the change stays owed.
       if (this.folded.has(record.slug)) delete this.of(record.slug).owed;
     }
   }

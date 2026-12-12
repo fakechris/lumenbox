@@ -53,3 +53,12 @@ test("a Goal past its continuation count or active time goes on for a continuous
   assert.equal(told.length, 2);
   assert.match(told[0]!, /past its usual number of continuations/);
 });
+
+test("a continuous agent's own work keeps its tools on a turn's last round, so it goes on in a fresh turn; a Goal and a personal agent's last round is for saying where it is (INV-3004)", async () => {
+  const { ContinuousRun } = await import("./continuous-work.ts");
+  const told: string[] = [];
+  assert.equal(new ContinuousRun(lines(true, told), "ada", "Ada").lastRoundForDelivery(false), false);
+  assert.equal(new ContinuousRun(lines(true, told), "ada", "Ada").lastRoundForDelivery(true), true, "a Goal's continuation is the loop's, not the turn's");
+  assert.equal(new ContinuousRun(lines(false, told), "ada", "Ada").lastRoundForDelivery(false), true);
+  assert.equal(new ContinuousRun(undefined, "ada", "Ada").lastRoundForDelivery(false), true);
+});

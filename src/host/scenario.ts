@@ -370,6 +370,8 @@ export interface EpisodeOptions {
   tasks?: TaskStore; resultChecks?: import("./result-check-policy.ts").ResultChecks;
   /** Where an Outbox draft waits for the person (INV-1739). */
   outbox?: OutboxDrafts;
+  /** A routine's declared sends and the gate on them (routine-outbound.ts, INV-2972): absent, a routine declares none. */
+  routineOutbound?: import("./tools.ts").ToolContext["routineOutbound"];
   /** Where a Tell goes (INV-1853): the real teller over a page and a chat door's double. Absent: nobody is reachable. */
   tell?: Pick<import("./tell.ts").Teller, "tell">;
   /**
@@ -578,6 +580,7 @@ export async function runEpisode(options: EpisodeOptions): Promise<EpisodeResult
       ...(options.mcp !== undefined ? { mcp: options.mcp } : {}),
       ...(options.tasks !== undefined ? { tasks: options.tasks } : {}), ...(options.resultChecks ? { resultChecks: options.resultChecks } : {}),
       ...(options.outbox !== undefined ? { outbox: options.outbox } : {}), ...(options.tell !== undefined ? { tell: options.tell } : {}),
+      ...(options.routineOutbound !== undefined ? { routineOutbound: options.routineOutbound } : {}),
       ...(options.pendingWork !== undefined ? { pendingWork: options.pendingWork } : {}), ...(options.unheldPromise !== undefined ? { unheldPromise: options.unheldPromise } : {}),
       ...(acpDelegates !== undefined ? { acpDelegates } : {}),
       ...(options.spendLimits !== undefined ? { spendLimits: options.spendLimits } : {}),

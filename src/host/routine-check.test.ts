@@ -128,7 +128,7 @@ test("a check runs in the routine's box as its agent, through that agent's gate,
 
 // ── what the scheduler does with each answer ──────────────────────────────────────────────────
 
-function world(options: { answers: (CheckVerdict | Error)[]; routine?: Partial<Scheduled>; hooked?: Hooked[]; runs?: (() => Promise<void | { result: "done" | "failed"; code?: string; reason?: string }>)[]; path?: string; noRunner?: boolean }) {
+function world(options: { answers: (CheckVerdict | Error)[]; routine?: Partial<Scheduled>; hooked?: Hooked[]; runs?: (() => Promise<void | { result: import("./run-result.ts").RunResult; code?: string; reason?: string }>)[]; path?: string; noRunner?: boolean }) {
   let clock = new Date("2026-12-07T09:00:00Z");
   const parsed = parseSchedule("@every 10m");
   assert.ok("schedule" in parsed);
@@ -247,6 +247,19 @@ test("what a check found is owed until a run ends without failing: a turn that n
   await two.scheduler.checks.try("orders");
   for (let n = 0; n < 3; n++) await two.window();
   assert.match(two.prompts[2] ?? "", /found something new \(it said: order 4417 arrived; order 4418 arrived\), and that run did not finish/);
+});
+
+test("only done or noop moves past what a check found: a blocked, unreported or part-way run leaves it owed (INV-3004)", async () => {
+  const ended = (result: "blocked" | "unreported" | "partial") => async () => ({ result, reason: `it ended ${result}` });
+  const w = world({ answers: [...TRIED, { verdict: "changed", said: "alert A4" }, { verdict: "unchanged" }, { verdict: "unchanged" }, { verdict: "unchanged" }, { verdict: "unchanged" }],
+    runs: [ended("blocked"), ended("unreported"), ended("partial")] });
+  await w.scheduler.checks.try("orders");
+  for (let n = 0; n < 4; n++) await w.window();
+  assert.equal(w.prompts.length, 4, "each of the three left alert A4 owed, so each next window ran for it");
+  for (const prompt of w.prompts.slice(1)) assert.match(prompt, /found something new \(it said: alert A4\), and that run did not finish/);
+  assert.deepEqual(w.outcomes().slice(-4), ["blocked", "unreported", "partial", "done"]);
+  await w.window();
+  assert.deepEqual([w.prompts.length, w.outcomes().at(-1)], [4, "unchanged"], "the done one handled it: nothing is owed now");
 });
 
 test("only a timed window waits on the check: an urgent call, a run by hand and a routine with no check go straight to the turn", async () => {

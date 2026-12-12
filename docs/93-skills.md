@@ -366,10 +366,10 @@ Two switches, for two different reasons:
     that window and holds the routine with `check_failing`, said like any other hold, because a
     broken check costs the whole turn at every window again.
 
-  What a check found is owed until a run of the routine ends without failing. A turn that never
-  started, was cut off by an urgent event or failed has not handled the change, and the script's
-  cursor is already past it: the next run, whatever starts it, is told, and the next window runs
-  whatever the check answers then.
+  What a check found is owed until a run of the routine ends done or noop (INV-3004). A turn that
+  never started, was cut off by an urgent event, failed, was blocked, stopped part-way or ended
+  without saying how it went has not handled the change, and the script's cursor is already past it:
+  the next run, whatever starts it, is told, and the next window runs whatever the check answers then.
 
   The check stands before a timed window only. A call to the routine's URL, a matching message,
   "Run now" and the host's retry are each their own reason to run, so an urgent event (docs/118)

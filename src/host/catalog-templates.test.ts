@@ -23,6 +23,9 @@ const HAN = /\p{Script=Han}/u;
 /** Other agent products, and the marks a ported template carries. A service an agent connects to is not one of these. */
 const NOT_OURS = /\bgrok\b|\bxai\b|team bots|ported from|marketplace/i;
 
+/** Built-in routines that declare Fork on purpose; every other one leaves it out (INV-2957). */
+const FORK_ON_PURPOSE: ReadonlySet<string> = new Set(["secops/alert-loop-watch"]);
+
 /** The text a person or the agent reads from a template: everything but the format marker. */
 function words(template: BotTemplate): string {
   const files = [...template.skills, ...template.routines].flatMap(entry => Object.values(entry.files));
@@ -48,6 +51,11 @@ function wellMade(slug: string, template: BotTemplate): void {
     assert.deepEqual(parsed.unknown, [], `${slug}/${routine.slug}: allowed-tools contains only known tools`);
     assert.ok(parsed.tools.length > 0, `${slug}/${routine.slug}: allowed-tools names at least one tool`);
     for (const forbidden of ["Fork", "Orchestrate", "Delegate"]) {
+      // The alert loop hands a long analysis to a fork on purpose (INV-3004), and says in its body that the run waits for it.
+      if (forbidden === "Fork" && FORK_ON_PURPOSE.has(`${slug}/${routine.slug}`)) {
+        assert.ok(parsed.tools.includes("Fork") && /not over until the fork has reported/.test(text), `${slug}/${routine.slug}: a routine that declares Fork says the run waits for it`);
+        continue;
+      }
       assert.ok(ROUTINE_DEFAULT_WITHHELD_TOOLS.has(forbidden) && !parsed.tools.includes(forbidden), `${slug}/${routine.slug}: built-in routine does not declare ${forbidden}`);
     }
     const blanks = [...new Set([...text.matchAll(/\{([a-z_]+)\}/g)].map(match => match[1]!))].sort();
