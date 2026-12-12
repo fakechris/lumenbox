@@ -144,17 +144,19 @@ export function classifyLimit(rounds: readonly RoundRecord[]): LimitOutcome {
 export const MAX_CONTINUATIONS = envNumber("AGENTBOX_MAX_CONTINUATIONS", 3);
 
 /** What the agent is told when its turn is continued rather than ended. */
-export function continuationPrompt(round: number, continuation: number): string {
+export function continuationPrompt(round: number, continuation: number, uncounted = false): string {
   return [
     `You have used ${round} tool rounds, which is the limit for one turn, and you were still making`,
     `progress — so this is a fresh turn rather than a failure. This is continuation ${continuation}`,
-    `of at most ${MAX_CONTINUATIONS}.`,
+    uncounted ? "; the work goes on while it makes progress." : `of at most ${MAX_CONTINUATIONS}.`,
     "",
     "Your plan and todo list are in your instructions above and are unchanged; the earlier part of",
     "the conversation may have been summarised. Pick up from the first item that is not done.",
     "",
-    "If the work will not fit in the remaining continuations, stop and say what is left instead of",
-    "starting something you cannot finish.",
+    uncounted
+      ? "Keep the plan and todo list current as you go: fresh turns that change neither are taken as stuck."
+      : "If the work will not fit in the remaining continuations, stop and say what is left instead of",
+    ...(uncounted ? [] : ["starting something you cannot finish."]),
   ].join("\n");
 }
 

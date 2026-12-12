@@ -62,6 +62,13 @@ export const OPEN_WAKES = 256;
  */
 export type OperatingMode = "continuous" | "stops";
 
+/**
+ * The emergency ceiling an Admin sets in Settings (INV-3002), in tokens over the policy's window:
+ * the one spend line that stops an organisation's work. Off unless set; beside the host's own
+ * `AGENTBOX_BUDGET_TOKENS` / `AGENTBOX_AGENT_BUDGET_TOKENS`, the lower of the two applies.
+ */
+export interface EmergencyCeiling { budgetTokens?: number; perAgentBudgetTokens?: number }
+
 export interface SpendRow extends Priceable {
   agentId: string;
   agentName: string;
@@ -110,6 +117,7 @@ export interface SpendLimitDeps {
 type LedgerLine =
   | { kind: "limits"; at: string; agentId: string; limits: Partial<SpendLimitConfig> | null }
   | { kind: "operating"; at: string; agentId: string; mode: OperatingMode | null }
+  | { kind: "ceiling"; at: string; ceiling: EmergencyCeiling }
   | { kind: "paused"; at: string; agentId: string; day: string }
   | { kind: "resumed"; at: string; agentId: string; day: string }
   | { kind: "reservation"; at: string; row: SpendRow };
@@ -164,6 +172,25 @@ export class SpendLimits {
     if (mode === null) this.operating.delete(agentId);
     else this.operating.set(agentId, mode);
     this.write({ kind: "operating", at: this.now().toISOString(), agentId, mode });
+  }
+
+  private emergency: EmergencyCeiling = {};
+
+  ceiling(): EmergencyCeiling { return { ...this.emergency }; }
+
+  /** An Admin sets or clears (null) either line; who did is written to the administration ledger by the route first. */
+  setCeiling(next: { budgetTokens?: number | null; perAgentBudgetTokens?: number | null }): EmergencyCeiling {
+    const ceiling = { ...this.emergency };
+    for (const key of ["budgetTokens", "perAgentBudgetTokens"] as const) {
+      const value = next[key];
+      if (value === undefined) continue;
+      if (value === null) { delete ceiling[key]; continue; }
+      if (!Number.isInteger(value) || value <= 0) throw new Error(`${key} must be a whole number of tokens above 0`);
+      ceiling[key] = value;
+    }
+    this.emergency = ceiling;
+    this.write({ kind: "ceiling", at: this.now().toISOString(), ceiling });
+    return this.ceiling();
   }
 
   private readonly rolling = new Map<string, number>();
@@ -398,6 +425,7 @@ export class SpendLimits {
       try {
         const line = JSON.parse(text) as LedgerLine;
         if (line.kind === "limits") { if (line.limits === null) this.limits.delete(line.agentId); else this.limits.set(line.agentId, line.limits); }
+        else if (line.kind === "ceiling") this.emergency = line.ceiling ?? {};
         else if (line.kind === "operating") { if (line.mode === null) this.operating.delete(line.agentId); else this.operating.set(line.agentId, line.mode); }
         else if (line.kind === "paused") this.pausedByUs.set(line.agentId, line.day);
         else if (line.kind === "resumed") this.pausedByUs.delete(line.agentId);

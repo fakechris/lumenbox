@@ -274,3 +274,16 @@ test("the emergency ceiling's alert is said once per scope per window and names 
   limits.rollingAlert("agent vic", 24);
   assert.equal(calls.notify.length, 2, "a new window says it again");
 });
+
+test("an Admin's emergency ceiling is off by default, kept across a restart, cleared by null and refuses nonsense (INV-3002)", () => {
+  const path = join(tempDir("spend-ceiling-"), "spend-limits.jsonl");
+  const { limits } = harness({ alertsOnly: true, path });
+  assert.deepEqual(limits.ceiling(), {});
+  assert.deepEqual(limits.setCeiling({ perAgentBudgetTokens: 5_000_000 }), { perAgentBudgetTokens: 5_000_000 });
+  limits.setCeiling({ budgetTokens: 40_000_000 });
+  assert.deepEqual(harness({ path }).limits.ceiling(), { perAgentBudgetTokens: 5_000_000, budgetTokens: 40_000_000 });
+  limits.setCeiling({ perAgentBudgetTokens: null });
+  assert.deepEqual(harness({ path }).limits.ceiling(), { budgetTokens: 40_000_000 });
+  assert.throws(() => limits.setCeiling({ budgetTokens: -1 }), /whole number/);
+  assert.throws(() => limits.setCeiling({ budgetTokens: 1.5 }), /whole number/);
+});

@@ -548,12 +548,12 @@ test("cost accrues from every continuation's report, and a spent budget ends wit
 
 test("on an organisation a Goal over its budget goes on, and the admins are told once (INV-3001)", async () => {
   const { SpendLimits } = await import("./spend-limits.ts");
-  const { goalBudgetOnlyAlerts } = await import("./continuous-work.ts");
+  const { goalLimitAlerts } = await import("./continuous-work.ts");
   const alerts: string[] = [];
   const lines = new SpendLimits({ alertsOnly: () => true, ledger: () => [], rates: () => ({}), nameOf: id => id, notify: text => alerts.push(text), log: () => {},
     isPaused: () => false, pause: async () => assert.fail("no pause"), resume: async () => {} });
   let step = 0; // each round moves the plan on: real progress, so the stall check stays quiet
-  const h = harness({ durableState: () => ({ plan: `step ${step++}`, todos: [] }), budgetOnlyAlerts: (task, budget) => goalBudgetOnlyAlerts(lines, task.assigneeId, task.id, budget) });
+  const h = harness({ durableState: () => ({ plan: `step ${step++}`, todos: [] }), onlyAlerts: goalLimitAlerts(() => lines) });
   try {
     h.tasks.setPursuit(h.task.id, p => ({ ...p, limits: { ...p.limits, budget: 100 } }), "budget");
     for (let n = 0; n < 3; n++) {
@@ -570,6 +570,33 @@ test("on an organisation a Goal over its budget goes on, and the admins are told
     lines.setOperating("nova", "stops");
     h.loop.onTurnFinished("nova"); h.fire();
     assert.equal(h.wakes.at(-1)?.goal?.reason, "budget", "an agent an Admin put on stopping lines stops at it");
+  } finally { h.cleanup(); }
+});
+
+test("on an organisation a Goal goes past its count of continuations while it makes progress, and its stall check still stops it (INV-3002)", async () => {
+  const { SpendLimits } = await import("./spend-limits.ts");
+  const { goalLimitAlerts } = await import("./continuous-work.ts");
+  const alerts: string[] = [];
+  const lines = new SpendLimits({ alertsOnly: () => true, ledger: () => [], rates: () => ({}), nameOf: id => id, notify: text => alerts.push(text), log: () => {},
+    isPaused: () => false, pause: async () => {}, resume: async () => {} });
+  let step = 0, moving = true;
+  const h = harness({ durableState: () => ({ plan: moving ? `step ${step++}` : "same", todos: [] }), onlyAlerts: goalLimitAlerts(() => lines) });
+  try {
+    h.tasks.setPursuit(h.task.id, p => ({ ...p, limits: { ...p.limits, continuations: 2 } }), "a small allowance");
+    const run = async (n: number) => {
+      h.loop.onTurnFinished("nova"); h.fire();
+      const wake = h.wakes.at(-1)!;
+      h.loop.turnStarting("nova", CONV, [{ id: `c${n}`, fromId: "user", fromName: "user", text: wake.text, priority: false, receivedAt: "", synthetic: true, goal: wake.goal }]);
+      await h.loop.turnEnded({ marker: wake.goal!, how: "done", worked: true });
+      return wake;
+    };
+    for (let n = 0; n < 5; n++) assert.equal((await run(n)).goal?.finishOnly, undefined, `continuation ${n + 1} is a full one`);
+    assert.equal(h.pursuit().spent.continuations, 5);
+    assert.equal(h.pursuit().status, "active");
+    assert.equal(alerts.length, 1, "told once that it went past its usual count");
+    moving = false;
+    for (let n = 5; n < 5 + STALL_LIMIT + 1 && h.pursuit().status === "active"; n++) await run(n);
+    assert.equal(h.pursuit().pausedReason, "stalled", "no progress still stops it");
   } finally { h.cleanup(); }
 });
 

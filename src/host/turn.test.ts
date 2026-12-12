@@ -4823,3 +4823,58 @@ test("organisation routines and their forks finish work past the call threshold"
     cleanup();
   }
 });
+
+test("a continuous agent's own request goes past the call count and past three fresh turns while its todo list moves, then finishes (INV-3002)", async () => {
+  const { SpendLimits } = await import("./spend-limits.ts");
+  const { registry, cleanup } = fixture();
+  try {
+    const ada = registry.create({ name: "Ada" });
+    const bus = new TestBus(registry, async () => {});
+    const { box } = stubBox();
+    const capture: Capture = { params: [] };
+    const alerts: string[] = [];
+    const spendLimits = new SpendLimits({
+      alertsOnly: () => true, ledger: () => [], rates: () => ({}), nameOf: id => id, notify: text => alerts.push(text), log: () => {},
+      isPaused: () => false, pause: async () => assert.fail("unexpected pause"), resume: async () => {},
+    });
+    // 2,100 rounds of varied work with a todo ticked every 100 rounds: five fresh turns, then done.
+    const client = fakeModel(({ index }) => {
+      if (index % 100 === 0) registry.writeTodos(ada.id, [{ text: `step ${index / 100}`, status: "doing" }]);
+      return index >= 2_100 ? message([textBlock("all done")], "end_turn") : message([toolUseBlock("bash", { command: `echo ${index}` }, `toolu_${index}`)], "tool_use");
+    }, { capture });
+    await runTurn(ada, [{ id: "m-long", fromId: "user", fromName: "user", text: "do the long job", priority: false, receivedAt: "" }], new AbortController().signal,
+      { client, registry, bus, box, spendLimits, resolution: undefined, turnBudget: { calls: 60, repeats: 3 }, displayIndex: 1 });
+    assert.equal(capture.params.length, 2_101, "past 60 calls and past 1,600 rounds, to the end");
+    const text = JSON.stringify(registry.readTranscript(ada.id));
+    assert.match(text, /continuing in a fresh turn \(continuation 4\)/);
+    assert.match(text, /continuing in a fresh turn \(continuation 5\)/);
+    assert.doesNotMatch(text, /Stopped after 3 continuations/);
+    assert.doesNotMatch(text, /of at most 3/);
+  } finally {
+    cleanup();
+  }
+});
+
+test("a continuous agent whose fresh turns never move its plan or todos is stopped as stuck after three, and says so (INV-3002)", async () => {
+  const { SpendLimits } = await import("./spend-limits.ts");
+  const { registry, cleanup } = fixture();
+  try {
+    const ada = registry.create({ name: "Ada" });
+    const events: { type: string }[] = [];
+    const bus = new TestBus(registry, async () => {});
+    const { box } = stubBox();
+    const capture: Capture = { params: [] };
+    const spendLimits = new SpendLimits({
+      alertsOnly: () => true, ledger: () => [], rates: () => ({}), nameOf: id => id, notify: () => {}, log: () => {},
+      isPaused: () => false, pause: async () => {}, resume: async () => {},
+    });
+    registry.writeTodos(ada.id, [{ text: "keep going", status: "doing" }]);
+    const client = fakeModel(({ index }) => message([toolUseBlock("bash", { command: `echo ${index}` }, `toolu_${index}`)], "tool_use"), { capture });
+    await assert.rejects(runTurn(ada, [{ id: "m-flat", fromId: "user", fromName: "user", text: "work", priority: false, receivedAt: "" }], new AbortController().signal,
+      { client, registry, bus, box, spendLimits, resolution: undefined, turnBudget: { calls: 60, repeats: 3 }, displayIndex: 1, onEvent: event => events.push(event) }), /3 fresh turns in a row/);
+    assert.equal(capture.params.length, 1_200, "three fresh turns of four hundred rounds");
+    assert.ok(events.some(event => event.type === "stuck"), "said as an event as well as in the conversation");
+  } finally {
+    cleanup();
+  }
+});
