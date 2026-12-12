@@ -31,4 +31,7 @@ type EventsResult struct {
 	Events  []Event `json:"events"`
 	NextSeq int64   `json:"next_seq"`
 	HasMore bool    `json:"has_more"`
+	// Epoch names the sequence space NextSeq belongs to; a reader whose cursor came from another
+	// epoch starts over from the tail (INV-2952).
+	Epoch string `json:"epoch,omitempty"`
 }

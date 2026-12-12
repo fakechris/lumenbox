@@ -71,7 +71,36 @@ export class XWatchdogService {
   /**
    * Queries events via the native Go xwatchdog daemon or falls back to reading files.
    */
-  async events(since = 0, limit = 100, tail = false): Promise<XWatchdogEventsResult> {
+  async events(since = 0, limit = 100, tail = false, epoch?: string): Promise<XWatchdogEventsResult> {
+    const answer = await this.read(since, limit, tail);
+    // A cursor from another sequence space (a rebuilt box, an events file that was lost) names
+    // nothing here: the reader gets this space's tail to start over from, not silence (INV-2952).
+    if (!tail && epoch !== undefined && epoch !== "" && answer.epoch !== undefined && answer.epoch !== epoch) {
+      return { ...(await this.read(0, limit, true)), reset: true };
+    }
+    return answer;
+  }
+
+  /**
+   * Everything from `from` (an ISO time) on, oldest first: the tail, then earlier pages read back
+   * until one starts before `from`. What a teaching session ran, on a box busy enough that the
+   * session's first commands are no longer in the last 500 events (INV-2952).
+   */
+  async eventsFrom(from: string, pages = 40): Promise<XWatchdogEvent[]> {
+    const tail = await this.events(0, 500, true);
+    let read = tail.events;
+    for (let page = 0; page < pages; page++) {
+      const oldest = read[0];
+      if (oldest === undefined || oldest.time < from || oldest.seq <= 1) break;
+      const earlier = await this.events(Math.max(0, oldest.seq - 501), 500, false, tail.epoch);
+      const before = earlier.reset === true ? [] : earlier.events.filter(event => event.seq < oldest.seq);
+      if (before.length === 0) break;
+      read = [...before, ...read];
+    }
+    return read.filter(event => event.time >= from);
+  }
+
+  private async read(since: number, limit: number, tail: boolean): Promise<XWatchdogEventsResult> {
     const boundedLimit = Math.max(1, Math.min(limit, 500));
 
     // 1. Try the native daemon via loopback. If it answers, it is up.
@@ -264,37 +293,11 @@ export class XWatchdogService {
    */
   eventsFromFiles(since = 0, limit = 100, tail = false): XWatchdogEventsResult {
     const boundedLimit = Math.max(1, Math.min(limit, 500));
-    const allParsed: Omit<XWatchdogEvent, "seq">[] = [];
-    const maxBytes = tail ? 2 * 1024 * 1024 : undefined;
-
-    // 1. If persistent events.jsonl exists, read directly
-    if (existsSync(this.eventsLogPath)) {
-      for (const line of this.readLines(this.eventsLogPath, maxBytes)) {
-        const parsed = this.parseGuiLine(line);
-        if (parsed) allParsed.push(parsed);
-      }
-    } else {
-      // Otherwise merge exec.log and gui.log
-      for (const line of this.readLines(this.execLogPath, maxBytes)) {
-        const parsed = this.parseExecLine(line);
-        if (parsed) allParsed.push(parsed);
-      }
-      for (const line of this.readLines(this.guiLogPath, maxBytes)) {
-        const parsed = this.parseGuiLine(line);
-        if (parsed) allParsed.push(parsed);
-      }
-    }
-
-    // Sort chronologically
-    allParsed.sort((a, b) => {
-      const ta = Date.parse(a.time) || 0;
-      const tb = Date.parse(b.time) || 0;
-      return ta - tb;
-    });
+    const { events: sequenced, epoch } = this.sequencedFromFiles(tail);
 
     // Refine process lineage: children of agent shells inherit "agent" source
     const agentPids = new Set<number>();
-    for (const ev of allParsed) {
+    for (const ev of sequenced) {
       if (ev.type === "exec") {
         const cmd = String(ev.detail.cmd || "");
         const pid = typeof ev.detail.pid === "number" ? ev.detail.pid : undefined;
@@ -309,20 +312,10 @@ export class XWatchdogService {
       }
     }
 
-    // Assign monotonic sequence
-    const sequenced: XWatchdogEvent[] = allParsed.map((ev, index) => ({
-      ...ev,
-      seq: index + 1,
-    }));
-
     if (tail) {
       const slice = sequenced.slice(-boundedLimit);
-      const nextSeq = slice.length > 0 ? (slice[slice.length - 1]?.seq ?? sequenced.length) : sequenced.length;
-      return {
-        events: slice,
-        next_seq: nextSeq,
-        has_more: false,
-      };
+      const nextSeq = slice.length > 0 ? (slice[slice.length - 1]?.seq ?? 0) : (sequenced.at(-1)?.seq ?? 0);
+      return { events: slice, next_seq: nextSeq, has_more: false, epoch };
     }
 
     const filtered = sequenced.filter(e => e.seq > since);
@@ -330,10 +323,72 @@ export class XWatchdogService {
     const hasMore = filtered.length > boundedLimit;
     const nextSeq = slice.length > 0 ? (slice[slice.length - 1]?.seq ?? since) : since;
 
-    return {
-      events: slice,
-      next_seq: nextSeq,
-      has_more: hasMore,
-    };
+    return { events: slice, next_seq: nextSeq, has_more: hasMore, epoch };
+  }
+
+  /**
+   * The events on disk, numbered in one sequence space whichever way they are read (INV-2952).
+   *
+   * The daemon's own file carries each event's seq and, beside it, the epoch: read so, a tail read of
+   * the last 2 MB and a full read number the same event the same way, and both agree with the daemon.
+   * Only the latest increasing run counts — a file from before the sequence was kept restarts at 1
+   * once per daemon start. Without seqs (the raw logs, before the daemon ever ran) an event's number
+   * is its position, so the whole of each file is read every time and the epoch says it is a
+   * position, which a reader's cursor from the daemon never matches.
+   */
+  private sequencedFromFiles(tail: boolean): { events: XWatchdogEvent[]; epoch: string } {
+    if (existsSync(this.eventsLogPath)) {
+      const lines = this.readLines(this.eventsLogPath, tail ? 2 * 1024 * 1024 : undefined);
+      const numbered: XWatchdogEvent[] = [];
+      for (const line of lines) {
+        const parsed = this.parseGuiLine(line);
+        const seq = seqOf(line);
+        if (parsed !== undefined && seq !== undefined) numbered.push({ ...parsed, seq });
+      }
+      if (numbered.length > 0 && numbered.length === lines.filter(line => this.parseGuiLine(line) !== undefined).length) {
+        let start = numbered.length - 1;
+        while (start > 0 && numbered[start - 1]!.seq < numbered[start]!.seq) start -= 1;
+        return { events: numbered.slice(start), epoch: this.keptEpoch() ?? "file-events" };
+      }
+    }
+    const allParsed: Omit<XWatchdogEvent, "seq">[] = [];
+    if (existsSync(this.eventsLogPath)) {
+      for (const line of this.readLines(this.eventsLogPath)) {
+        const parsed = this.parseGuiLine(line);
+        if (parsed) allParsed.push(parsed);
+      }
+    } else {
+      // Otherwise merge exec.log and gui.log
+      for (const line of this.readLines(this.execLogPath)) {
+        const parsed = this.parseExecLine(line);
+        if (parsed) allParsed.push(parsed);
+      }
+      for (const line of this.readLines(this.guiLogPath)) {
+        const parsed = this.parseGuiLine(line);
+        if (parsed) allParsed.push(parsed);
+      }
+    }
+    allParsed.sort((a, b) => (Date.parse(a.time) || 0) - (Date.parse(b.time) || 0));
+    return { events: allParsed.map((ev, index) => ({ ...ev, seq: index + 1 })), epoch: "file-positions" };
+  }
+
+  /** The daemon's epoch, kept beside its events file (src/xwatchdog/sequence.go). */
+  private keptEpoch(): string | undefined {
+    try {
+      const kept = readFileSync(`${this.eventsLogPath}.epoch`, "utf8").trim();
+      return kept === "" ? undefined : kept;
+    } catch {
+      return undefined;
+    }
+  }
+}
+
+/** The seq the daemon wrote on a line of its events file, if it wrote one. */
+function seqOf(line: string): number | undefined {
+  try {
+    const seq = (JSON.parse(line) as { seq?: unknown }).seq;
+    return typeof seq === "number" && Number.isInteger(seq) && seq > 0 ? seq : undefined;
+  } catch {
+    return undefined;
   }
 }

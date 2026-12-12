@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -160,5 +161,77 @@ func TestEventStoreSeedsFromExistingFile(t *testing.T) {
 	}
 	if fiAfter.Size() >= fiBefore.Size() {
 		t.Fatalf("expected file to shrink from %d, got %d", fiBefore.Size(), fiAfter.Size())
+	}
+}
+
+// A restarted daemon keeps numbering where the last one stopped, in the same epoch, so a reader
+// holding a cursor from before the restart sees the next events and nothing twice (INV-2952).
+func TestEventStoreContinuesItsSequenceAcrossARestart(t *testing.T) {
+	persistPath := filepath.Join(t.TempDir(), "events.jsonl")
+	first := NewEventStore(10, persistPath)
+	for i := 0; i < 3; i++ {
+		first.Append(Event{Type: TypeExec, Time: "2026-12-12T03:00:00Z", Detail: map[string]any{"cmd": "a"}})
+	}
+	before := first.Query(0, 10)
+	first.Close()
+
+	second := NewEventStore(10, persistPath)
+	defer second.Close()
+	got := second.Append(Event{Type: TypeExec, Time: "2026-12-12T03:01:00Z", Detail: map[string]any{"cmd": "b"}})
+	if got.Seq != 4 {
+		t.Fatalf("expected the restarted daemon to number from 4, got %d", got.Seq)
+	}
+	after := second.Query(before.NextSeq, 10)
+	if len(after.Events) != 1 || after.Events[0].Seq != 4 {
+		t.Fatalf("expected the event after the old cursor, got %+v", after.Events)
+	}
+	if before.Epoch == "" || after.Epoch != before.Epoch {
+		t.Fatalf("expected one epoch across the restart, got %q then %q", before.Epoch, after.Epoch)
+	}
+}
+
+// A daemon that starts on no history begins a new space, and says so with a new epoch: a reader's
+// old cursor means nothing there (INV-2952).
+func TestEventStoreStartsANewEpochWhenItsHistoryIsGone(t *testing.T) {
+	dir := t.TempDir()
+	persistPath := filepath.Join(dir, "events.jsonl")
+	first := NewEventStore(10, persistPath)
+	first.Append(Event{Type: TypeExec, Time: "2026-12-12T03:00:00Z", Detail: map[string]any{"cmd": "a"}})
+	old := first.QueryTail(10).Epoch
+	first.Close()
+	if err := os.Remove(persistPath); err != nil {
+		t.Fatal(err)
+	}
+
+	second := NewEventStore(10, persistPath)
+	defer second.Close()
+	got := second.Append(Event{Type: TypeExec, Time: "2026-12-12T03:01:00Z", Detail: map[string]any{"cmd": "b"}})
+	if got.Seq != 1 {
+		t.Fatalf("expected a new space to number from 1, got %d", got.Seq)
+	}
+	if now := second.QueryTail(10).Epoch; now == "" || now == old {
+		t.Fatalf("expected a new epoch, had %q, got %q", old, now)
+	}
+	written, err := os.ReadFile(EpochPath(persistPath))
+	if err != nil || strings.TrimSpace(string(written)) != second.QueryTail(10).Epoch {
+		t.Fatalf("expected the epoch beside the events file for the file reader, got %q (%v)", written, err)
+	}
+}
+
+// A file written by daemons from before the sequence was kept holds several runs that each start
+// at 1. The next number is above all of them (INV-2952).
+func TestEventStoreNumbersAboveEveryRunInAnOlderFile(t *testing.T) {
+	persistPath := filepath.Join(t.TempDir(), "events.jsonl")
+	lines := `{"seq":1,"type":"exec","time":"t","detail":{}}
+{"seq":2,"type":"exec","time":"t","detail":{}}
+{"seq":1,"type":"exec","time":"t","detail":{}}
+`
+	if err := os.WriteFile(persistPath, []byte(lines), 0644); err != nil {
+		t.Fatal(err)
+	}
+	store := NewEventStore(10, persistPath)
+	defer store.Close()
+	if got := store.Append(Event{Type: TypeExec, Time: "t", Detail: map[string]any{}}); got.Seq != 3 {
+		t.Fatalf("expected 3, got %d", got.Seq)
 	}
 }

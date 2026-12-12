@@ -19,13 +19,14 @@ export async function xwatchdogEventsRoute(
   const since = Number(url.searchParams.get("since") ?? 0);
   const limit = Math.min(Number(url.searchParams.get("limit") ?? 100) || 100, 500);
   const tail = url.searchParams.get("tail") === "1" || url.searchParams.get("tail") === "true";
+  const epoch = url.searchParams.get("epoch") ?? undefined; // the sequence space `since` came from (INV-2952)
   const client = deps.client(boxId);
   if (!client) {
     deps.send(404, apiError("box-client-missing"));
     return true;
   }
   try {
-    const result = await client.xwatchdogEvents(since, limit, tail);
+    const result = await client.xwatchdogEvents(since, limit, tail, epoch);
     // A killed or unreachable auditor on a session that can sudo is the thing an operator
     // must not miss. Logged here (the host, which the box user does not control) and
     // flagged in the payload so the audit view can show the session red.

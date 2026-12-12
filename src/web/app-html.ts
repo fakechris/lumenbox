@@ -10,7 +10,7 @@ import { TASK_BOARD_JS, TASK_BOARD_STYLE } from "./task-board-ui.ts";
 import { TASK_FOCUS_JS, TASK_FOCUS_STYLE } from "./task-focus-ui.ts";
 import { EVENT_RECOVERY_JS } from "./event-recovery.ts";
 import { LIVE_TOOLS_JS } from "./live-tools.ts";
-import { MCP_TOKEN_JS } from "./mcp-token-ui.ts";
+import { MCP_TOKEN_JS } from "./mcp-token-ui.ts"; import { AUDIT_CURSOR_JS } from "./audit-cursor-ui.ts";
 import { SIGN_IN_AGAIN_JS, STRIP_TOKEN_JS } from "./token-url-ui.ts";
 import { PERSONAL_BOX_DIALOG_JS } from "./personal-box-dialog-ui.ts";
 import { PERSONAL_BOX_CLASSIC_JS } from "./personal-box-classic-ui.ts";
@@ -5021,7 +5021,8 @@ document.getElementById("audithideprobes").addEventListener("change", function (
 // the windows they focused, newest last, with a red bar the moment the auditor stops answering on
 // a session that can sudo. Admin only — the endpoint refuses anyone lower, and this shows why.
 
-var auditSince = 0;
+${AUDIT_CURSOR_JS}
+var auditCursor = { next: 0, epoch: "" }; // audit-cursor-ui.ts (INV-2952)
 var auditBox = null;
 var auditTimer = null;
 
@@ -5118,13 +5119,11 @@ function pollAudit() {
   var box = currentBox;
   if (box !== auditBox) {
     auditBox = box;
-    auditSince = 0;
+    auditCursor = { next: 0, epoch: "" };
     $("auditlist").innerHTML = "";
     updateAuditProbeCount();
   }
-  var url = auditSince === 0
-    ? "/api/xwatchdog/events?tail=1&limit=200" + (box ? "&boxId=" + encodeURIComponent(box) : "")
-    : "/api/xwatchdog/events?since=" + auditSince + "&limit=500" + (box ? "&boxId=" + encodeURIComponent(box) : "");
+  var url = "/api/xwatchdog/events?" + auditQuery(auditCursor, 500) + (box ? "&boxId=" + encodeURIComponent(box) : "");
   fetch(url).then(function (r) {
     if (r.status === 403) { renderAuditState({ forbidden: true }); stopAudit(); return null; }
     return r.json();
@@ -5132,6 +5131,7 @@ function pollAudit() {
     if (!data) return;
     renderAuditState({ atRisk: data.at_risk === true, heartbeatAgeMs: data.heartbeat_age_ms });
     var list = $("auditlist");
+    if (auditAdvance(auditCursor, data)) list.innerHTML = "";
     var stick = list.scrollTop + list.clientHeight >= list.scrollHeight - 40;
     var html = "";
     (data.events || []).forEach(function (e) { html += auditRow(e); });
@@ -5139,7 +5139,6 @@ function pollAudit() {
       list.insertAdjacentHTML("beforeend", html);
       updateAuditProbeCount();
     }
-    if (typeof data.next_seq === "number" && data.next_seq > auditSince) auditSince = data.next_seq;
     // Cap the DOM so a long session does not grow without bound.
     while (list.children.length > 1000) list.removeChild(list.firstChild);
     if (stick) list.scrollTop = list.scrollHeight;

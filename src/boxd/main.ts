@@ -476,9 +476,9 @@ const teach = new TeachService({
     return stopped === undefined ? undefined : { path: stopped.path };
   },
   execsBetween: async (from, to) => {
-    const result = await xwatchdog.events(0, 500, true);
-    return result.events
-      .filter(event => event.type === "exec" && event.time >= from && event.time <= to)
+    const events = await xwatchdog.eventsFrom(from); // read back to the start, not only the last 500 (INV-2952)
+    return events
+      .filter(event => event.type === "exec" && event.time <= to)
       .map(event => ({ at: event.time, cmd: String(event.detail.cmd ?? ""), ...(typeof event.detail.user === "string" ? { user: event.detail.user } : {}) }));
   },
   log: line => log(line),
@@ -924,7 +924,7 @@ const routes: Record<string, Handler> = {
   "POST /fs/list": (body: ListDirRequest): Promise<ListDirResult> =>
     listDir(body),
   "POST /xwatchdog/events": (body: XWatchdogQuery): Promise<XWatchdogEventsResult> =>
-    xwatchdog.events(body.since, body.limit, body.tail),
+    xwatchdog.events(body.since, body.limit, body.tail, body.epoch),
   // The demonstrations waiting for a teaching turn (INV-405). Claim is atomic and leased.
   "GET /teach/sessions": async (): Promise<TeachQueueList> => ({
     ...teach.queue.list(),
@@ -1038,7 +1038,7 @@ const server = createServer((req, res) => {
         const since = Number(parsedUrl.searchParams.get("since") ?? 0);
         const limit = Number(parsedUrl.searchParams.get("limit") ?? 100);
         const tail = parsedUrl.searchParams.get("tail") === "1" || parsedUrl.searchParams.get("tail") === "true";
-        send(res, 200, await xwatchdog.events(since, limit, tail));
+        send(res, 200, await xwatchdog.events(since, limit, tail, parsedUrl.searchParams.get("epoch") ?? undefined));
         return;
       }
 
