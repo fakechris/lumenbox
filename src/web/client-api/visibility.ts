@@ -8,7 +8,7 @@
  */
 
 import type { Task } from "../../host/tasks.ts";
-import { mayReadWait, organisationWaitStanding } from "../member-waits.ts";
+import { mayReadWait, ownerStanding } from "../member-waits.ts";
 import { type ChangeLine, isSecretInboxChange, replyIdOf } from "./change-ledger.ts";
 import type { Call } from "./frame.ts";
 import { refuse } from "./frame.ts";
@@ -71,7 +71,7 @@ export function sightOf(call: Call): Sight {
       if (isSecretInboxChange(line) && call.deps.installationMode() === "organisation") {
         // A pre-upgrade record contains the name but no proof of ownership, even if the name is in use again.
         return line.secretOwner !== undefined && line.assigneeId !== undefined &&
-          mayReadWait(organisationWaitStanding(line.assigneeId, line.secretOwner ?? undefined, { principalId: person.id, role: person.role, sees: reach }));
+          mayReadWait(ownerStanding(line.assigneeId, line.secretOwner ?? undefined, { principalId: person.id, role: person.role, sees: reach }));
       }
       if (line.assigneeId !== undefined) return reach.agent(line.assigneeId);
       return line.requester === undefined || line.requester === person.id;

@@ -361,3 +361,47 @@ test("approvals, grants, tokens and the restart answer to the boxes a person may
     rmSync(home, { recursive: true, force: true });
   }
 });
+
+test("a wait nobody is recorded as asking for is the Admin's as the operator, whoever is in its box now (INV-2976)", async () => {
+  const home = tempDir("agentbox-roles-unowned-");
+  const previous = process.env.AGENTBOX_HOME;
+  process.env.AGENTBOX_HOME = home;
+  let stop: (() => void) | undefined;
+  try {
+    new Principals().save([
+      { id: "bob", name: "Bob", role: "driver", identities: ["web:bob"] },
+      { id: "olga", name: "Olga", role: "admin", identities: ["web:olga"] },
+    ]);
+    const registry = new AgentRegistry(join(home, "agents"));
+    // Bob is the box's only member today. The approval was raised by a routine (no caller), possibly under whoever was its member then.
+    registry.attachBox({ id: "solo", name: "solo", kind: "attached", endpoint: { baseUrl: "http://127.0.0.1:1", tokenFile: join(home, "solo.token") },
+      members: ["bob"], displayFloor: 1, workDir: "/home/box/work", createdAt: new Date().toISOString() });
+    const agentId = registry.create({ name: "Solo agent", boxId: "solo" }).id;
+    const gate = new PolicyGate({ path: join(home, "policy.jsonl"), boxOf: id => registry.boxOf(id).id, limits: { ...defaultLimits(), approvalRequiredTools: ["bash"] } });
+    const routine = gate.check({ kind: "tool", agentId, agentName: "Solo agent", tool: "bash", input: { command: "nightly cleanup" } });
+    const bobs = gate.check({ kind: "tool", agentId, agentName: "Solo agent", tool: "bash", input: { command: "bob's deploy" }, principalId: "bob" });
+    assert.ok(!routine.allow && routine.approval && !bobs.allow && bobs.approval);
+    let base = "";
+    stop = await startWebServer({ port: 0, host: "127.0.0.1", token: "t0k", useBox: false, onLog: () => {}, onReady: url => { base = url; } });
+    const gateway = { bob: "member", olga: "owner" } as const;
+    const call = async (who: keyof typeof gateway, path: string, body?: unknown) => {
+      const response = await fetch(base + path, { method: body === undefined ? "GET" : "POST", body: body === undefined ? undefined : JSON.stringify(body),
+        headers: { "content-type": "application/json", authorization: "Bearer t0k", "x-agentbox-user": `web:${who}`, "x-agentbox-role": gateway[who] } });
+      return { status: response.status, data: (await response.json()) as Record<string, unknown> };
+    };
+    const pending = async (who: keyof typeof gateway) => ((await call(who, "/api/policy")).data.pending as { id: string }[]).map(item => item.id);
+    assert.deepEqual(await pending("bob"), [bobs.approval.id], "being the box's only member today does not make a routine's approval Bob's");
+    assert.equal((await call("bob", "/api/approve", { id: routine.approval.id })).status, 404);
+    assert.deepEqual(await pending("olga"), [routine.approval.id], "the Admin reads the one nobody asked for, and not Bob's");
+    const needs = (await call("olga", "/api/attention")).data as { mine: { ref: string; unowned?: true }[] };
+    assert.deepEqual(needs.mine.filter(item => item.ref === routine.approval!.id).map(item => item.unowned), [true], "its row says it fell to the Admin as the operator");
+    assert.equal((await call("olga", "/api/deny", { id: routine.approval.id })).status, 200);
+    assert.equal((await call("olga", "/api/deny", { id: bobs.approval.id })).status, 404, "an Admin does not answer a member's own");
+    assert.equal((await call("bob", "/api/deny", { id: bobs.approval.id })).status, 200);
+  } finally {
+    stop?.();
+    if (previous === undefined) delete process.env.AGENTBOX_HOME;
+    else process.env.AGENTBOX_HOME = previous;
+    rmSync(home, { recursive: true, force: true });
+  }
+});

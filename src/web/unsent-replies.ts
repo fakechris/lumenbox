@@ -100,6 +100,8 @@ export interface ReplyViewsDeps {
   recovery: Pick<DeliveryRecovery, "unsent" | "marks" | "asked">;
   principals: { list(): People; personOf(identity: string): { id: string; name?: string; role: string } | undefined };
   registry: { has(agentId: string): boolean };
+  /** Whether a roster person may still enter the box of this agent (box/membership.ts): an owner who may not has no say on its reply. */
+  reaches(personId: string, agentId: string): boolean;
   tasks(): { get(id: string): Task | undefined } | undefined;
 }
 
@@ -114,11 +116,11 @@ export function replyViewsOf(deps: ReplyViewsDeps) {
   const world: ReplyOwnerWorld = { task: id => deps.tasks()?.get(id), isAgent: id => deps.registry.has(id), personOf: id => deps.principals.personOf(id) };
   /** Nobody signed in is the installation's own credential: its sole Admin, as elsewhere on the page. */
   const viewerOf = (principalId: string | undefined, adminAllowed: boolean) => {
-    if (!principalId) return { id: soleAdmin(deps.principals.list()), admin: adminAllowed };
-    const person = deps.principals.personOf(principalId);
-    return { id: person?.id, admin: adminAllowed && person?.role === "admin" };
+    const id = principalId ? deps.principals.personOf(principalId)?.id : soleAdmin(deps.principals.list());
+    const admin = adminAllowed && (!principalId || deps.principals.personOf(principalId)?.role === "admin");
+    return { id, admin, reaches: (agentId: string) => id !== undefined && deps.reaches(id, agentId) };
   };
-  const standingOf = (reply: { taskId?: string | undefined; identity?: string | undefined }, principalId: string | undefined, role?: Role): ReplyStanding =>
+  const standingOf = (reply: { agentId: string; taskId?: string | undefined; identity?: string | undefined }, principalId: string | undefined, role?: Role): ReplyStanding =>
     role === "viewer" ? "none" : standingOn(reply, viewerOf(principalId, role === undefined || role === "admin"), world);
   return {
     ownerOf: (reply: { taskId?: string | undefined; identity?: string | undefined }) => replyOwner(reply, world),
@@ -151,7 +153,7 @@ export function replyViewsOf(deps: ReplyViewsDeps) {
       for (const mark of marks) {
         const turns = new Set(entries.filter(entry => entry.role === "user" && entry.turnId !== undefined && entry.causedBy?.includes(mark.messageId!)).map(entry => entry.turnId));
         const last = entries.findLastIndex(entry => entry.kind === "text" && entry.role === "assistant" && entry.turnId !== undefined && turns.has(entry.turnId));
-        if (last >= 0) at.set(last, { id: mark.id, where: mark.chatKey, state: mark.state, at: mark.at, error: mark.reason, may: mayActOn(standingOf(mark, principalId, role)) });
+        if (last >= 0) at.set(last, { id: mark.id, where: mark.chatKey, state: mark.state, at: mark.at, error: mark.reason, may: mayActOn(standingOf({ ...mark, agentId }, principalId, role)) });
       }
       return entries.map((entry, index) => (at.has(index) ? { ...entry, undelivered: at.get(index)! } : entry));
     },

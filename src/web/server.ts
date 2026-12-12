@@ -378,7 +378,8 @@ import { provisionedBoxDriver } from "../box/kubernetes-box.ts";
 import { personalAllocationRefusal, personalBoxesOf, personalQuotaFor } from "../host/box-quota.ts";
 import { mayEnterBox, membershipOf, refusalToEnter } from "../box/membership.ts";
 import { policyFor } from "./policy-scope.ts";
-import { mayReadWait, memberWaitsOf, operationalWaits, waitForEvent, waitOwner, type MemberWait } from "./member-waits.ts";
+import { approvalChatTarget } from "./approval-chat.ts";
+import { mayAnswerInChat, mayReadWait, memberWaitsOf, operationalWaits, waitForEvent, waitOwner, type MemberWait } from "./member-waits.ts";
 import { isOrgSecretId } from "../host/org-connectors.ts";
 import { waitsOn } from "../host/task-meaning.ts";
 import { type AttentionItem, nudgeListed, urgencyOf } from "../host/attention.ts"; import { listedFor } from "./listed-items.ts";
@@ -1148,7 +1149,8 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
     },
   });
   const owedBlockers = owedBlockersOf(deliveries, replyRecovery), replyClaims = replyClaimsOf(replyRecovery, deliveries);
-  const replyViews = replyViewsOf({ recovery: replyRecovery, principals, registry, tasks: () => orchestrator.tasks }); // whose a reply that did not go out is (reply-owner.ts)
+  const replyViews = replyViewsOf({ recovery: replyRecovery, principals, registry, tasks: () => orchestrator.tasks,
+    reaches: (person, agent) => registry.has(agent) && mayEnterBox(registry.boxOf(agent), person) }); // whose a reply that did not go out is (reply-owner.ts)
   const outboxSender = new OutboxSender(outbox, log, undefined, undefined, (event, detail) => noteDelivery(orchestrator.exceptions, event, detail, chatKey => orchestrator.tasks?.list().find(task => task.conversation !== undefined && task.status !== "done" && task.status !== "dropped" && conversations.chatKeyFor(task.conversation) === chatKey)?.id), receipt => orchestrator.governance.revoked(resourceKey("outbox", receipt.id!)) ? {allow:false,terminal:true,reason:"Revoked by operator"} : replyRecovery.authorizeReceipt(receipt)); const sentLedger = new SentLedger(join(agentboxHome(), "sent"), log, undefined, text => outboundRedactor(vault.heldValues())(text)); // each try onto the exception list (INV-1741); a line for everything a door sends (INV-1841)
   const credentialWaits = new CredentialWaits({ tasks: () => orchestrator.tasks, check: (agentId, principalId) => orchestrator.credentials.forAgent(agentId, [], principalId), announce: event => broadcast(taskCredentialEvent(event)), log }); connectorsFollowVault(vault, () => orchestrator.reloadMcp(), log); vault.onChange(() => { void credentialWaits.recheck(); }); // a credential that lands releases the work waiting on it (INV-1666)
   const guestDesk = new GuestDesk({ settings: join(agentboxHome(), "guests.jsonl"), turns: join(agentboxHome(), "guest-turns.jsonl"), reviews: join(agentboxHome(), "guest-reviews.jsonl") }); // who answers guests, what is public to them, their turns and the reviews of their answers (INV-1708, INV-1713, docs/97)
@@ -1164,20 +1166,15 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
   const agentGone = (id: string, by = "host") => agentRemoved({ policy: orchestrator.policy, questions, secrets: pendingSecrets, handovers: pendingHandovers }, id, by); // what waits on a person ends with its agent (INV-2849)
   const approvalAnswers: ApprovalAnswerDeps = { policy: orchestrator.policy, parked: id => orchestrator.approvalIsParked(id), deliverSystem: (...args) => { orchestrator.bus.deliverSystem(...args); } };
   const organisation = () => principals.installation().mode === "organisation";
-  const soleBoxMember = (id: string) => {
-    const members = registry.has(id) ? registry.boxOf(id).members : "everyone";
-    return members !== "everyone" && members.length === 1 ? members[0] : undefined;
-  };
   const waitWorld = { organisation, personId: (id: string) => principals.personOf(id)?.id ?? (principals.list().length === 0 && (trustsGatewayIdentity() || gatewayIdentityKey() !== undefined) ? id : undefined),
-    workPrincipal: (id: string) => orchestrator.bus.workAttention?.byId(id)?.principal, taskPrincipal: (id: string) => { const task = orchestrator.tasks?.get(id); return task && waitsOn(task, agent => registry.has(agent)); }, soleBoxMember };
+    workPrincipal: (id: string) => orchestrator.bus.workAttention?.byId(id)?.principal, taskPrincipal: (id: string) => { const task = orchestrator.tasks?.get(id); return task && waitsOn(task, agent => registry.has(agent)); } };
   const waitStanding = memberWaitsOf(waitWorld);
   const ownedWait = (wait: MemberWait) => organisation() ? waitOwner(wait, waitWorld) : undefined;
   orchestrator.policy.scopeConsent = organisation;
   const chatApprovals: ChatAnswerDeps = { ...approvalAnswers, rosterRequired: organisation, mayDrive: identity => roleAtLeast(principals.roleOf(identity), "driver"), personOf: identity => principals.personOf(identity),
     mayAnswer: (approval, principalId) => {
-      const role = principals.byId(principalId)?.role;
-      const agent = (id: string) => registry.has(id) && mayEnterBox(registry.boxOf(id), principalId);
-      return role !== undefined && role !== "viewer" && (organisation() ? mayReadWait(waitStanding(approval, { principalId, role, all: false, sees: { agent } })) : role === "admin" || agent(approval.agentId));
+      const role = principals.byId(principalId)?.role, agent = (id: string) => registry.has(id) && mayEnterBox(registry.boxOf(id), principalId);
+      return mayAnswerInChat(waitStanding, approval, principalId, role, { agent }); // the page's rule (INV-2976)
     } };
   const cardState = { home: agentboxHome(), waitCards: new PersonWaits<SentWaitCard>(join(agentboxHome(), "chat-wait-cards.jsonl"), log) };
   const channels = new ChannelManager({ whenStarted: run => startGate.admit(run),
@@ -2368,15 +2365,12 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
   channels.waitCards.follow(orchestrator.policy.settlements, questions.endings); // a chat's card says how its wait ended (INV-2931)
   orchestrator.policy.onApprovalRequested = approval => {
     broadcast(pendingEvent(approval));
-    const owner = ownedWait(approval);
-    channels.notifyApproval(
-      approval.agentId,
-      approval.id,
-      approval.agentName,
-      approval.description,
-      approval.runLater !== undefined ? runLaterWords(approval.runLater) : approval.action, agentCaseText(approval.agentName, approval.why),
-      organisation() ? (owner && chatApprovals.mayAnswer(approval, owner) ? reach.addressOf(owner, true) ?? null : null) : undefined,
-    );
+    const to = organisation() ? approvalChatTarget(approval, { owner: ownedWait, mayAnswer: chatApprovals.mayAnswer, personOf: id => principals.personOf(id)?.id,
+      admins: () => principals.list().filter(person => person.role === "admin").map(person => person.id), addressOf: id => reach.addressOf(id, true) }) : undefined;
+    const why = [agentCaseText(approval.agentName, approval.why), to?.unowned ? tr("wait.unowned.card", to.direct ? doorLocale(to.direct.adapterName) : undefined) : undefined].filter(Boolean).join("\n");
+    const carded = channels.notifyApproval(approval.agentId, approval.id, approval.agentName, approval.description,
+      approval.runLater !== undefined ? runLaterWords(approval.runLater) : approval.action, why || undefined, to?.direct, to?.askedHere);
+    if (!carded && to !== undefined) log(`approval ${approval.id}: nobody who may answer it can be reached in a chat; it waits on the page`);
   };
 
   // The box dying is exactly the event nobody is looking at the page for. A light

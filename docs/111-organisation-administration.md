@@ -77,9 +77,13 @@ Three rules follow, and every capability in §2 is checked against them:
 Use this table for the page, HTTP APIs, client API and channel actions. A Member below is a
 driver; a Viewer has no answer or mutation right. An Admin who owns a wait uses the same
 actions as a Member. Box membership alone does not confer ownership of another person's wait,
-even in a Shared box. Ownership is the recorded principal, then the originating work principal
-or task requester, then the legacy sole box member if the record has no claimant. Without a
-resolvable owner, the Admin can settle the wait; they cannot declare a wait unclaimed themselves.
+even in a Shared box. Ownership is what was recorded when the wait was made: the person whose
+message started the turn that asked (a turn never carries two people's messages), else the
+person of the work or task it was made for. Who is in the box later never changes it. A wait
+with no recorded owner — a routine's or a heartbeat's, or a record from before owners were kept
+— is answered by an Admin as the operator; its row under Needs you and its chat card say so, and
+the card goes to an Admin. They cannot declare a wait unclaimed themselves. The page, the Client
+API, a reply that did not go out and a chat card read one rule (`src/web/member-waits.ts`).
 
 | Entrance (surface and authority) | Belongs to | What an Admin reads and does | What a Member reads and does |
 |---|---|---|---|

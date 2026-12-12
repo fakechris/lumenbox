@@ -56,6 +56,8 @@ export interface AttentionItem {
    * names; when; and whether it is known not to have gone (`not-sent`) or may have arrived (`unknown`). `error`: the host's sentence.
    */
   reply?: { id: string; at: string; fate: "not-sent" | "unknown"; where: string; error: string; standing: UnsentStanding };
+  /** On a wait nobody is recorded as asking for (member-waits.ts `waitOwner`, INV-2976): it fell to the Admin reading it, as the operator, and the row says so. */
+  unowned?: true;
   /**
    * Whether it needs the person (docs/121 §3): silence is not safe — the work cannot go on without them, or what happens next leaves
    * the box, cannot be undone, costs money or changes a permission. Set here, at the source, for every item (`classify`); one that is
@@ -146,13 +148,13 @@ export interface AttentionInput {
   /** The agents (INV-1647): a task an agent reviews is the team's to settle, not the person's. */
   agentIds?: ReadonlySet<string>; personIds?: ReadonlySet<string>;
   /** Pending approvals, the most common block (INV-1622/1627): one item each, answered from the strip. */
-  approvals?: readonly { id: string; agentId: string; agentName: string; description: string; action?: string; phrase?: Phrase; requestedAt: string; why?: string; taskLevel?: number; returnTo?: { conversation: string } }[];
+  approvals?: readonly { unowned?: true; id: string; agentId: string; agentName: string; description: string; action?: string; phrase?: Phrase; requestedAt: string; why?: string; taskLevel?: number; returnTo?: { conversation: string } }[];
   /** Secrets and settings an agent asked for with AskSecret (web/secret-requests.ts): only the person has them (docs/121 §8a row 3). */
-  secrets?: readonly SecretAsked[];
+  secrets?: readonly (SecretAsked & { unowned?: true })[];
   /** Desktops an agent handed to the person (HandOverDesktop, INV-2880): the agent waits, mid-task, until they hand it back. */
-  handovers?: readonly { id: string; agentId: string; agentName: string; instruction: string; reason: string; conversation?: string }[];
+  handovers?: readonly { unowned?: true; id: string; agentId: string; agentName: string; instruction: string; reason: string; conversation?: string }[];
   /** Outbox drafts waiting for a person (INV-1739); each is listed once, as itself, never again as its consent record. */
-  outbox?: readonly Draft[];
+  outbox?: readonly (Draft & { unowned?: true })[];
   /** Teammate chains the bus stopped (INV-1277): no person is in them, so anyone who reaches either agent may restart one (web/decisions.ts filters by reach). */
   paused?: readonly { fromName: string; toName: string; hops: number; at: string; fromId: string }[];
   /** Failures a person took on with Hand to me (INV-1741): theirs to settle — retry, fix or dismiss — from the Issues view. */
@@ -343,7 +345,7 @@ export function attentionFor(input: AttentionInput): Attention {
       ...said("outbox", { who: draft.agentName || input.nameOf(draft.agentId), kind: draft.kind, where: draft.target }),
       ...(refusedAt !== undefined ? { deadline: refusedAt, ignored: { code: "refused-at" as const, at: refusedAt } } : {}),
       detail: `${draft.body.replace(/\s+/g, " ").slice(0, 120)}${draft.level !== undefined ? ` · task L${draft.level}` : ""}${draft.routine !== undefined ? ` · routine ${draft.routine.slug} (${draft.routine.reason})` : ""}`,
-      with: draft.agentName || input.nameOf(draft.agentId), agentId: draft.agentId,
+      with: draft.agentName || input.nameOf(draft.agentId), agentId: draft.agentId, ...(draft.unowned ? { unowned: true as const } : {}),
       at: { agentId: draft.agentId, conversation: draft.conversation },
       ...(draft.routine !== undefined ? { routine: { slug: draft.routine.slug, ...(draft.routine.boxId !== undefined ? { boxId: draft.routine.boxId } : {}) } } : {}),
       draft: { id: draft.id, kind: draft.kind, target: draft.target, body: draft.body, why: draft.why, agentName: draft.agentName, createdAt: draft.createdAt, ...(draft.background !== undefined ? { background: draft.background } : {}), ...(draft.taskId !== undefined ? { taskId: draft.taskId } : {}), ...(draft.level !== undefined ? { level: draft.level } : {}), ...(draft.routine !== undefined ? { routine: draft.routine } : {}) },
@@ -361,7 +363,7 @@ export function attentionFor(input: AttentionInput): Attention {
         : said("approval-consent", { who: approval.agentName || input.nameOf(approval.agentId) })),
       ...(refusedAt !== undefined ? { deadline: refusedAt, ignored: { code: "refused-at" as const, at: refusedAt } } : {}),
       detail: `${approval.description.replace(/\s+/g, " ").slice(0, 160)} · asked ${describeAge(approval.requestedAt, now)}${approval.taskLevel !== undefined ? ` · task L${approval.taskLevel}` : ""}${agentCaseText(approval.agentName || input.nameOf(approval.agentId), approval.why) !== undefined ? ` · ${agentCaseText(approval.agentName || input.nameOf(approval.agentId), approval.why)}` : ""}`, // the background and the agent's claim (INV-1651)
-      with: approval.agentName || input.nameOf(approval.agentId), agentId: approval.agentId,
+      with: approval.agentName || input.nameOf(approval.agentId), agentId: approval.agentId, ...(approval.unowned ? { unowned: true as const } : {}),
       at: { agentId: approval.agentId, conversation: approval.returnTo?.conversation ?? "main" },
     });
   }
@@ -369,7 +371,7 @@ export function attentionFor(input: AttentionInput): Attention {
   // A secret or a setting an agent asked for: nobody else has it. It waits in the conversation it was asked in, on its card.
   for (const request of input.secrets ?? []) {
     mine.push({
-      kind: "secret", ref: secretRefOf(request), ...said(request.kind === "value" ? "setting" : "secret", { who: request.agentName, id: request.id }), detail: request.description,
+      kind: "secret", ref: secretRefOf(request), ...(request.unowned ? { unowned: true as const } : {}), ...said(request.kind === "value" ? "setting" : "secret", { who: request.agentName, id: request.id }), detail: request.description,
       with: request.agentName, agentId: request.agentId, at: { agentId: request.agentId, conversation: request.conversation ?? "main" }, ignored: { code: "secret-waits", who: request.agentName },
     });
   }
@@ -379,7 +381,8 @@ export function attentionFor(input: AttentionInput): Attention {
   for (const handover of input.handovers ?? []) {
     mine.push({
       kind: "handover", ref: handover.id, ...(handover.reason !== "" ? said("handover-reason", { who: handover.agentName, reason: handover.reason }) : said("handover", { who: handover.agentName })), detail: handover.instruction,
-      with: handover.agentName, agentId: handover.agentId, at: { agentId: handover.agentId, conversation: handover.conversation ?? "main" }, ignored: { code: "handover-waits", who: handover.agentName },
+      with: handover.agentName, agentId: handover.agentId, ...(handover.unowned ? { unowned: true as const } : {}),
+      at: { agentId: handover.agentId, conversation: handover.conversation ?? "main" }, ignored: { code: "handover-waits", who: handover.agentName },
     });
   }
 
