@@ -44,8 +44,10 @@ function modelKeySource(preset) {
 
 /** Which wire protocol the custom provider uses now and what decided it (INV-2963); a variable of the shell wins over a saved choice, and says so. */
 function wireNote(preset) {
-  var key = { saved: "ui.next.model.wireSaved", environment: "ui.next.model.wireEnvironment", "default": "ui.next.model.wireDefault" }[preset.wireSource];
-  return key ? t(key, { wire: preset.wire === "openai" ? t("ui.next.model.wire.openai") : t("ui.next.model.wire.anthropic") }) : "";
+  var vars = { wire: preset.wire === "openai" ? t("ui.next.model.wire.openai") : t("ui.next.model.wire.anthropic") };
+  if (preset.wireSource === "saved") return t("ui.next.model.wireSaved", vars);
+  if (preset.wireSource === "environment") return t("ui.next.model.wireEnvironment", vars);
+  return preset.wireSource === "default" ? t("ui.next.model.wireDefault", vars) : "";
 }
 
 function modelForm() {
