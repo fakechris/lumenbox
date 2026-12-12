@@ -13,7 +13,7 @@ import { mayActOn, standingOn } from "./reply-owner.ts";
 const ROSTER: Record<string, Role> = { ada: "driver", bob: "driver", olga: "admin" };
 
 function world(organisation = true) {
-  return memberWaitsOf({ organisation: () => organisation, personId: id => (id in ROSTER ? id : undefined), workPrincipal: () => undefined, taskPrincipal: () => undefined, soleAdmin: () => "olga" });
+  return memberWaitsOf({ organisation: () => organisation, personId: id => (id in ROSTER ? id : undefined), workPrincipal: () => undefined, taskPrincipal: () => undefined });
 }
 
 test("a wait's owner is what was recorded on it; who is in the box now never makes it somebody's", () => {
@@ -24,9 +24,6 @@ test("a wait's owner is what was recorded on it; who is in the box now never mak
   assert.equal(standing(wait, reader("olga", false)), "unowned", "the Admin answers it as the operator");
   assert.equal(standing({ ...wait, principalId: "ada" }, reader("ada", true)), "owned");
   assert.equal(standing({ ...wait, principalId: "ada" }, reader("olga", true)), "operational");
-  // Nobody signed in, in an organisation: the installation's sole Admin, as for a reply, not somebody who owns every wait.
-  assert.equal(standing({ ...wait, principalId: "ada" }, { principalId: "", all: true, sees: { agent: () => true } }), "operational");
-  assert.equal(standing(wait, { principalId: "", all: true, sees: { agent: () => true } }), "unowned");
 });
 
 test("the page, a reply and a chat card give the same answer for the same person and thing", () => {

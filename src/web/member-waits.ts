@@ -22,10 +22,7 @@ export function waitForEvent(event: PageEvent, waits: {
   return undefined;
 }
 
-/**
- * Who reads a wait. `all`: nobody signed in — the installation's own credential. In an organisation that is its sole Admin, as
- * everywhere else on the page (unsent-replies.ts), not somebody who owns every wait.
- */
+/** Who reads a wait. `all`: the installation's own credential, and the host itself working out where a change goes: it reads every wait. */
 export interface WaitReader {
   principalId: string;
   all: boolean;
@@ -41,8 +38,6 @@ interface OwnerWorld {
   personId(identity: string): string | undefined;
   workPrincipal(workId: string): string | undefined;
   taskPrincipal(taskId: string): string | undefined;
-  /** The installation's sole Admin, whom a reader with nobody signed in stands for; undefined with none or several. */
-  soleAdmin(): string | undefined;
 }
 
 /**
@@ -60,9 +55,9 @@ export function waitOwner(wait: MemberWait, world: Pick<OwnerWorld, "personId" |
 
 export function memberWaitsOf(world: OwnerWorld) {
   return (wait: MemberWait, reader: WaitReader): WaitStanding => {
-    if (!world.organisation()) return reader.all || reader.role === "admin" || reader.sees.agent(wait.agentId) ? "owned" : "none";
-    const who = reader.all ? { principalId: world.soleAdmin(), role: "admin" as const, sees: reader.sees } : reader;
-    return ownerStanding(wait.agentId, waitOwner(wait, world), who);
+    if (reader.all) return "owned";
+    if (!world.organisation()) return reader.role === "admin" || reader.sees.agent(wait.agentId) ? "owned" : "none";
+    return ownerStanding(wait.agentId, waitOwner(wait, world), reader);
   };
 }
 

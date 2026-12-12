@@ -1167,8 +1167,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
   const approvalAnswers: ApprovalAnswerDeps = { policy: orchestrator.policy, parked: id => orchestrator.approvalIsParked(id), deliverSystem: (...args) => { orchestrator.bus.deliverSystem(...args); } };
   const organisation = () => principals.installation().mode === "organisation";
   const waitWorld = { organisation, personId: (id: string) => principals.personOf(id)?.id ?? (principals.list().length === 0 && (trustsGatewayIdentity() || gatewayIdentityKey() !== undefined) ? id : undefined),
-    workPrincipal: (id: string) => orchestrator.bus.workAttention?.byId(id)?.principal, taskPrincipal: (id: string) => { const task = orchestrator.tasks?.get(id); return task && waitsOn(task, agent => registry.has(agent)); },
-    soleAdmin: () => soleAdmin(principals.list()) };
+    workPrincipal: (id: string) => orchestrator.bus.workAttention?.byId(id)?.principal, taskPrincipal: (id: string) => { const task = orchestrator.tasks?.get(id); return task && waitsOn(task, agent => registry.has(agent)); } };
   const waitStanding = memberWaitsOf(waitWorld);
   const ownedWait = (wait: MemberWait) => organisation() ? waitOwner(wait, waitWorld) : undefined;
   orchestrator.policy.scopeConsent = organisation;
