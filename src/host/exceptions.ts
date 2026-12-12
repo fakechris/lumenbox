@@ -28,6 +28,7 @@
  */
 
 import { createHash } from "node:crypto";
+import { helpText, isHelpKind, type RoutineHelp, type HelpKind } from "./routine-help.ts";
 import { isRoutineSuccess } from "./run-result.ts";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
@@ -66,6 +67,7 @@ export interface ExceptionEntry {
   resolution?: "succeeded" | "dismissed";
   resolvedBy?: string;
   /** Handed to a person (Hand to me): a decision on the attention strip until resolved. */
+  notifiedAt?: string;
   handedAt?: string;
   handedBy?: string;
   retriedAt?: string;
@@ -76,6 +78,7 @@ export interface ExceptionEntry {
   urgent?: true;
   /** A notice for a person that no chat door could carry (INV-2680): listed under "Needs you" until somebody dismisses it. */
   notice?: true;
+  help?: RoutineHelp;
 }
 
 export interface Failure {
@@ -91,6 +94,7 @@ export interface Failure {
   /** An urgent event (INV-2643): an entry of its own, which only a person closes; on a stall, the routine's own urgency. */
   urgent?: true;
   notice?: true;
+  help?: RoutineHelp;
   /** What the open entry already counted, in new words (INV-2855): an urgent event first listed as being worked on, then as not taken. It rewords the entry and counts nothing. */
   again?: true;
 }
@@ -98,6 +102,7 @@ export interface Failure {
 type Line =
   | ({ e: "failed"; key: string; at: string } & Failure)
   | { e: "resolved"; key: string; at: string; how: "succeeded" | "dismissed"; by?: string; reason?: string }
+  | { e: "notified"; key: string; at: string }
   | { e: "handed" | "retried"; key: string; at: string; by: string };
 
 const cut = (text: string, n = 300) => text.replace(/\s+/g, " ").trim().slice(0, n);
@@ -105,7 +110,8 @@ const cut = (text: string, n = 300) => text.replace(/\s+/g, " ").trim().slice(0,
 /** What makes two failures the same one: the kind, whose, for which task or conversation, on what, and the kind of reason. */
 export function exceptionKey(failure: Omit<Failure, "reason"> & { reason: string }): string {
   // A routine's skipped windows are one entry whatever stood in the way of each: the reason is where it stands now.
-  const sort = failure.skip !== undefined ? "skipped" : failure.ended === true ? "ended" : failure.urgent === true ? "urgent" : failure.notice === true ? "notice" : classifyFailure(failure.reason);
+  const sort = failure.help ? JSON.stringify(["help", failure.help.kind, failure.help.owner])
+    : failure.skip !== undefined ? "skipped" : failure.ended === true ? "ended" : failure.urgent === true ? "urgent" : failure.notice === true ? "notice" : classifyFailure(failure.reason);
   return [failure.kind, failure.agent ?? "", failure.task ?? failure.conversation ?? "", failure.subject, sort].join("\u0000");
 }
 
@@ -113,6 +119,11 @@ const episodeId = (key: string, at: string) => `x${createHash("sha256").update(`
 
 export class ExceptionLedger {
   private lines = 0;
+  onHelp?: (entry: ExceptionEntry) => void;
+
+  notified(id: string): void {
+    this.act(id, key => ({ e: "notified", key, at: this.now().toISOString() }));
+  }
 
   constructor(
     private readonly path: string,
@@ -135,7 +146,9 @@ export class ExceptionLedger {
     const line = { ...failure, ...(task !== undefined ? { task } : {}), reason: cut(failure.reason) };
     const key = exceptionKey(line);
     this.append({ e: "failed", key, at: this.now().toISOString(), ...line });
-    return this.byKey(key)!;
+    const entry = this.byKey(key)!;
+    if (entry.help && !entry.notifiedAt) this.onHelp?.(entry);
+    return entry;
   }
 
   /** The same entry failed again — a Retry that did not work counts on it, whatever its reason now says. */
@@ -151,10 +164,10 @@ export class ExceptionLedger {
    * The same thing worked: every open entry it matches is resolved. A job matches by its command
    * in its conversation; a turn by its conversation; a delivery by its chat; a routine by its slug.
    */
-  succeeded(match: { kind: ExceptionKind; subject: string; agent?: string; conversation?: string; skipped?: true; note?: string }): ExceptionEntry[] {
+  succeeded(match: { includeHelp?: boolean; kind: ExceptionKind; subject: string; agent?: string; conversation?: string; skipped?: true; note?: string }): ExceptionEntry[] {
     const open = this.list().filter(entry =>
       // An urgent event is a person's to close: the routine running well afterwards does not take it off the list.
-      (entry.urgent !== true || entry.skip !== undefined) &&
+      (!entry.help || match.includeHelp === true) && (entry.urgent !== true || entry.skip !== undefined) &&
       entry.resolvedAt === undefined && entry.kind === match.kind && entry.subject === match.subject && (match.skipped !== true || entry.skip !== undefined) &&
       (match.agent === undefined || entry.agent === match.agent) && (match.conversation === undefined || entry.conversation === match.conversation)
     );
@@ -237,6 +250,7 @@ export class ExceptionLedger {
           ...(line.task !== undefined ? { task: line.task } : {}),
           ...(line.skip !== undefined ? { attempt: line.skip.count, skip: line.skip } : {}),
           ...(line.urgent === true ? { urgent: true as const } : {}),
+          ...(line.help ? { help: line.help } : {}),
           ...(line.notice === true ? { notice: true as const } : {}),
         };
         episodes.push(entry);
@@ -246,6 +260,7 @@ export class ExceptionLedger {
       }
       if (open === undefined || open.resolvedAt !== undefined) continue;
       if (line.e === "resolved") Object.assign(open, { resolvedAt: line.at, resolution: line.how, ...(line.by !== undefined ? { resolvedBy: line.by } : {}), ...(line.reason !== undefined ? { reason: line.reason } : {}) });
+      else if (line.e === "notified") open.notifiedAt = line.at;
       else if (line.e === "handed") Object.assign(open, { handedAt: line.at, handedBy: line.by });
       else Object.assign(open, { retriedAt: line.at, retriedBy: line.by });
     }
@@ -269,9 +284,10 @@ export class ExceptionLedger {
       const key = keyOf.get(entry.id)!;
       const failure = { kind: entry.kind, subject: entry.subject, reason: entry.reason, ...(entry.agent !== undefined ? { agent: entry.agent } : {}), ...(entry.conversation !== undefined ? { conversation: entry.conversation } : {}), ...(entry.task !== undefined ? { task: entry.task } : {}) };
       // The count survives as that many failed lines; the first keeps the episode's id. Skipped windows carry their own count: two lines, the first and the latest.
-      const skip = { ...(entry.skip !== undefined ? { skip: entry.skip } : {}), ...(entry.urgent === true ? { urgent: true } : {}), ...(entry.notice === true ? { notice: true } : {}) };
+      const skip = { ...(entry.help ? { help: entry.help } : {}), ...(entry.skip !== undefined ? { skip: entry.skip } : {}), ...(entry.urgent === true ? { urgent: true } : {}), ...(entry.notice === true ? { notice: true } : {}) };
       kept.push(JSON.stringify({ e: "failed", key, at: entry.firstAt, ...failure, ...skip }));
       for (let n = 1; n < (entry.skip !== undefined ? Math.min(entry.attempt, 2) : entry.attempt); n++) kept.push(JSON.stringify({ e: "failed", key, at: entry.at, ...failure, ...skip }));
+      if (entry.notifiedAt !== undefined) kept.push(JSON.stringify({ e: "notified", key, at: entry.notifiedAt }));
       if (entry.handedAt !== undefined) kept.push(JSON.stringify({ e: "handed", key, at: entry.handedAt, by: entry.handedBy }));
       if (entry.retriedAt !== undefined) kept.push(JSON.stringify({ e: "retried", key, at: entry.retriedAt, by: entry.retriedBy }));
       if (entry.resolvedAt !== undefined) kept.push(JSON.stringify({ e: "resolved", key, at: entry.resolvedAt, how: entry.resolution, ...(entry.resolvedBy !== undefined ? { by: entry.resolvedBy } : {}) }));
@@ -321,12 +337,25 @@ export function noteUnheldPromise(ledger: ExceptionLedger, agentId: string, conv
   }
 }
 
-/** A routine run ended (schedule.ts): failed/blocked counts, only real success (`done`/`noop`) resolves open issues (INV-2958). */
-export function noteRoutineEnd(ledger: ExceptionLedger, slug: string, agent: string, result: string | undefined, reason: string | undefined): void {
-  if (result === "failed" || result === "blocked") {
+/**
+ * A routine run ended (schedule.ts): failed/blocked counts, only real success (`done`/`noop`) resolves open issues (INV-2958).
+ * A run that ended without saying how it went is the owner's to look at too (INV-2973): it may have done nothing and said so
+ * in prose only. One entry per failure window, as any failure: the next silent run counts on it.
+ */
+export function noteRoutineHelp(ledger: ExceptionLedger, slug: string, agent: string, kind: HelpKind, owner?: string): void {
+  ledger.failed({ kind: "routine", agent, subject: slug, notice: true, help: { kind, ...(owner ? { owner } : {}) }, reason: slug + " — " + helpText[kind].en });
+}
+
+export function noteRoutineEnd(ledger: ExceptionLedger, slug: string, agent: string, result: string | undefined, reason: string | undefined, code?: string): void {
+  const kind = code?.startsWith("help_") ? code.slice(5) : undefined;
+  if (result === "blocked" && isHelpKind(kind)) return; // persisted synchronously before the tool acknowledged it
+  if (result === "unreported") {
+    const entry = ledger.failed({ kind: "routine", agent, subject: slug, reason: reason ?? "the run ended without saying how it went" });
+    if (!entry.handedAt) ledger.hand(entry.id, "host");
+  } else if (result === "failed" || result === "blocked") {
     ledger.failed({ kind: "routine", agent, subject: slug, reason: reason ?? (result === "blocked" ? "the run was blocked" : "the run failed") });
   } else if (isRoutineSuccess(result)) {
-    ledger.succeeded({ kind: "routine", subject: slug });
+    ledger.succeeded({ kind: "routine", subject: slug, agent, includeHelp: result === "done" });
   }
 }
 

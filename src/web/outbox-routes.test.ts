@@ -62,8 +62,9 @@ test("approve_and_grant approves a routine draft and records a hash-bound grant 
         routine: { slug: "brief", boxId: "box-1", contentHash: hash, declaration: { action: "send_message", channel: "feishu", target }, reason },
       });
     };
+    let version = hash, person = "user:chris";
     const call = (body: Record<string, unknown>) =>
-      outboxRoute("POST /api/outbox/decide", { drafts, policy, routineGrants, readJson: async () => body, mayAnswer: () => true, by: () => "Chris", decider: () => "user:chris" });
+      outboxRoute("POST /api/outbox/decide", { drafts, policy, routineGrants, resolveRoutine: async slug => ({ slug, boxId: "box-1", contentHash: version, dir: "/", files: {}, declared: [{ action: "send_message", channel: "feishu", target: "oc_vip" }] }), readJson: async () => body, mayAnswer: () => true, by: () => "Chris", decider: () => person });
 
     // Non-routine draft cannot use approve_and_grant
     const plainApproval = policy.requestConfirmation({ agentId: "a1", agentName: "Ada", description: "plain" });
@@ -77,6 +78,14 @@ test("approve_and_grant approves a routine draft and records a hash-bound grant 
 
     // Declared routine draft approves & grants current contentHash
     const rDraft = makeRoutineDraft("no_grant", "oc_vip");
+    person = "user";
+    assert.equal((await call({ id: rDraft.id, decision: "approve_and_grant", by: "user:chris" }))!.status, 403);
+    person = "user:chris";
+    version = "0".repeat(64);
+    assert.equal((await call({ id: rDraft.id, decision: "approve_and_grant" }))!.status, 400);
+    assert.equal(drafts.get(rDraft.id)?.status, "waiting");
+    assert.equal(routineGrants.activeProof("brief", "a1"), undefined);
+    version = hash;
     const res = await call({ id: rDraft.id, decision: "approve_and_grant" });
     assert.equal(res!.status, 200);
     const body = res!.body as { id: string; status: string; routineGrant?: { id: string; contentHash: string } };

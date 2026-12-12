@@ -63,10 +63,10 @@ function other(t: { after(fn: () => void | Promise<void>): void }, home: string)
     const home = tempDir("agentbox-home-lock-reused-");
     // After a crash or a power loss: the file names a pid, and that pid is alive — it is the test runner, not a host.
     // What the file says about when its holder started is not when that process started.
-    assert.notEqual(processStart(process.ppid), undefined, "the system says when the other process started");
+    const startOf = (pid: number) => processStart(pid) ?? (pid === process.ppid ? "a different start" : undefined);
     writeFileSync(join(home, HOME_LOCK_FILE), `${JSON.stringify({ pid: process.ppid, at: "2026-12-01T00:00:00.000Z", started: "Thu Jan  1 00:00:00 1970", boot: "an-earlier-run" })}\n`);
 
-    const next = holdHome(home);
+    const next = holdHome(home, { startOf });
 
     assert.equal(next.last, "died", "the earlier run is read as having died");
     assert.equal(lock(home).pid, process.pid);
@@ -89,19 +89,37 @@ function other(t: { after(fn: () => void | Promise<void>): void }, home: string)
     clock += HEARTBEAT_STALE_MS - 1_000;
     assert.throws(() => holdHome(home, { pid: 202, alive: () => true, ...unknown }), HomeHeldError, "a holder heard from recently is obeyed");
     clock += 2_000;
-    assert.equal(holdHome(home, { pid: 202, alive: () => true, ...unknown }).last, "died", "one not heard from since is not, though its pid is some live process");
-    first.stopped("over"); // takes its heartbeat timer off
+    assert.throws(() => holdHome(home, { pid: 202, ...unknown }), HomeHeldError, "a paused process still owns its reservation");
+    first.stopped("over");
+    writeFileSync(join(home, HOME_LOCK_FILE), JSON.stringify({ pid: 101, beat: new Date(0).toISOString() }));
+    const next = holdHome(home, { pid: 202, alive: () => true, ...unknown });
+    assert.equal(next.last, "died", "legacy abandoned heartbeat");
+    next.stopped("over");
   });
 
-  test("the same process starting a host again is a stop, not a death, and a holder that lost the home does not mark the new one", () => {
+  test("two processes racing for a torn record cannot both enter", async t => {
+    const home = tempDir("agentbox-race-");
+    writeFileSync(join(home, HOME_LOCK_FILE), "{");
+    const children = [other(t, home), other(t, home)];
+    const lines = await Promise.all(children.map(child => child.first));
+    assert.equal(lines.filter(line => line.startsWith("held")).length, 1);
+    assert.equal(lines.filter(line => line.startsWith("refused")).length, 1);
+    children[lines.findIndex(line => line.startsWith("held"))]!.tell("stop");
+    await Promise.all(children.map(child => child.closed));
+  });
+
+  test("an old handle cannot stop or rename a restarted host even with the same PID", () => {
     const home = tempDir("agentbox-home-lock-again-");
-    const first = holdHome(home, { pid: 101, alive: () => true });
-    assert.equal(holdHome(home, { pid: 101, alive: () => true }).last, "stopped");
-    // Another process takes over a holder whose process is gone; the old handle is then nobody's.
-    const taker = holdHome(home, { pid: 202, alive: pid => pid === 202 });
-    assert.equal(taker.last, "died");
+    const first = holdHome(home);
+    assert.throws(() => holdHome(home), HomeHeldError);
+    first.stopped("restart");
+    const next = holdHome(home);
+    assert.equal(next.last, "stopped");
+    next.name("new");
+    first.name("old");
     first.stopped("late");
-    assert.equal((JSON.parse(readFileSync(join(home, HOME_LOCK_FILE), "utf8")) as { pid: number; stopped?: unknown }).stopped, undefined);
-    assert.throws(() => holdHome(home, { pid: 303, alive: pid => pid === 202 }), HomeHeldError);
+    assert.equal((lock(home) as { boot?: string }).boot, "new");
+    assert.throws(() => holdHome(home), HomeHeldError);
+    next.stopped("over");
   });
 }

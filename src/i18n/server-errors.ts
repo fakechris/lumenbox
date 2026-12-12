@@ -35,6 +35,7 @@ export const SERVER_ERRORS = {
   "err.task-execution-reset": ["任务过程快照已过期或不可用，请重新加载任务概览。", "Execution snapshot unavailable; reload the task overview."],
   "err.fork-cancel-fields": ["需要指定智能体和后台运行 ID。", "agent and forkId are required."],
   "err.fork-cancel-forbidden": ["你无权停止这个智能体的后台运行。", "You cannot stop background runs for this agent."],
+  "err.routine-window-required": ["请刷新后确认要补跑的时间段。", "Refresh and confirm the missed windows to run."],
   "err.routine-check-forbidden": ["这个例行任务以你无权查看的智能体运行。", "This routine runs as an agent you cannot read."],
   "err.fork-cancel-failed": ["未能停止该后台运行：{reason}", "Could not stop that background run: {reason}"],
   "err.browser-session-domain-invalid": ["站点域名无效，请填写单个主机名（例如 app.example.com）。", "Invalid site domain. Provide a single hostname such as app.example.com."],

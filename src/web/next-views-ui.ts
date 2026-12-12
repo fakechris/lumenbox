@@ -357,11 +357,11 @@ function inboxRow(item, readOnly) {
     acts.appendChild(change); acts.appendChild(refuse);
     if (held && held.form === "edit") editForm(held.body); else if (held && held.form === "refuse") refuseForm();
   }
-  if (item.routine && item.kind !== "outbox") {
+  if (item.routine && item.routine.since && item.routine.missed > 0) {
     var rerun = el("button", "act", t("ui.next.act.rerunMissed"));
     rerun.addEventListener("click", function () {
       rerun.disabled = true;
-      postJson("/api/schedules/rerun-missed", { slug: item.routine.slug, boxId: item.routine.boxId }).then(function () {
+      postJson("/api/schedules/rerun-missed", { slug: item.routine.slug, boxId: item.routine.boxId, since: item.routine.since, count: item.routine.missed }).then(function () {
         settle(node, t("ui.next.done.reran"));
       }, function (error) { rerun.disabled = false; failed(error); });
     });
@@ -611,12 +611,12 @@ function renderView(view) {
 
 /** Who is here and what each is doing: the agents, this computer's sandbox, and the turns in flight as of the stream position they were read at. */
 function installState(got) {
-  boxes.state = got.box || null;
-  boxes.starting = !!(boxes.state && boxes.state.starting);
-  member.allTools = got.allTools || [];
   var how = storeInstallState(store, got);
   if (how === "again") sliceSoon("state");
   if (how !== "installed") return;
+  boxes.state = got.box || null;
+  boxes.starting = !!(boxes.state && boxes.state.starting);
+  member.allTools = got.allTools || [];
   // An agent named in the address, or remembered, decides which computer is shown; one this person can no
   // longer see is not where they are (INV-2064).
   if (chat.agentId && !next.agents[chat.agentId]) setChatTarget("");

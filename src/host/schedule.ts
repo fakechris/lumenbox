@@ -41,6 +41,7 @@ import type { RunResult } from "./run-result.ts";
 /** How one run ended, as its runner tells it: the result, why, a code, its own turns' tokens (INV-2153), and what it reported in one line (INV-2641). */
 type RunEnd = { result: RunResult; reason?: string; code?: string; tokens?: number; said?: string; found?: string };
 import { RunLedger, type RoutinePlace } from "./routine-ledger.ts";
+import { MISSING_CREDENTIALS } from "./credential-coverage.ts";
 import { RoutineHolds, runsOf, tookNothing, type RoutineHold, type RoutineReason, type RoutineRun, type RunRecord } from "./routine-runs.ts";
 import { upcomingFires } from "./schedule-time.ts";
 import { IDLE_OWNER, idleDays, idleReason, type IdledRoutine, type IdleOwner } from "./routine-idle.ts";
@@ -95,7 +96,7 @@ export interface SchedulerDeps {
    * point of waiting is to hand back the answer. Everything else fires and forgets.
    */
   /** What the turn said, with its own result and tokens when known (INV-2153); a failed `code` when it never started. */
-  runAndSay?: (agent: string, prompt: string, toolScope?: readonly string[], slug?: string) => Promise<string | (RunEnd & { said: string }) | { result: "failed"; code: string; reason: string }>;
+  runAndSay?: (agent: string, prompt: string, toolScope?: readonly string[], slug?: string, run?: RunToken) => Promise<string | (RunEnd & { said: string }) | { result: "failed"; code: string; reason: string }>;
   /**
    * Starts a turn. Rejecting is fine: the next window is the retry.
    *
@@ -121,7 +122,8 @@ export interface SchedulerDeps {
   /** When a person last wrote to a box, so a routine nobody is around for pauses (INV-741, routine-idle.ts). Absent: never. */
   idle?: IdleOwner;
   /** Every run's end (INV-1741): the exception list counts a failed one and resolves on a success. */
-  finished?: (skill: { slug: string; name: string }, agent: string, result: RunResult | undefined, reason: string | undefined) => void;
+  requestHelp?: (key: string, agent: string, kind: import("./routine-help.ts").HelpKind) => void;
+  finished?: (skill: { slug: string; name: string }, agent: string, result: RunResult | undefined, reason: string | undefined, code?: string) => void;
   /** A due window did not run and the routine's stall stands at this (INV-2646): the exception list's one entry. `over`: a run started and ended it, or the routine was switched off or removed. */
   stalled?: (stall: NamedStall, over?: "started" | "off" | "missed") => void;
   /** A routine reached the end its file declares (routine-end.ts, INV-2654): once, when the host first sees it. */
@@ -185,7 +187,7 @@ export class Scheduler {
    */
   private readonly live: LiveRuns = new LiveRuns({ holds: this.holds, now: () => this.now(), log: line => this.log(line), record: (key, event, extra) => this.record(key, event, extra),
     failed: failure => { this.failExplain?.(failure); this.onLifecycle?.({ kind: "failed", failure }); }, retry: (skill, n, of) => this.runNow(skill.slug, skill.boxId, n, of),
-    noted: (skill, agent, outcome) => this.deps.finished?.(skill, agent, outcome.result, outcome.reason) });
+    noted: (skill, agent, outcome) => this.deps.finished?.(skill, agent, outcome.result, outcome.reason, outcome.code) });
   /** When each routine was last turned back on: a person doing that by hand is somebody around (INV-741). */
   private readonly resumedAt = new Map<string, Date>();
   /** Routine lifecycle notification hooks (legacy per-kind hooks + unified `onLifecycle`). */
@@ -382,7 +384,10 @@ export class Scheduler {
     }
     if (reason === undefined) return undefined;
     this.skip(skill, reason, undefined, manual);
-    if (this.holds.holdOf(this.key(skill)) === undefined) this.hold(skill, reason);
+    if (this.holds.holdOf(this.key(skill)) === undefined) {
+      this.hold(skill, reason);
+      if (reason.code === MISSING_CREDENTIALS) this.deps.requestHelp?.(this.key(skill), agent, "credential");
+    }
     return standsDown({}, this.holds.holdOf(this.key(skill))) ?? reason;
   }
 
@@ -442,6 +447,7 @@ export class Scheduler {
     const ended = this.stalls.of(key);
     const conversation = routineConversation(skill.slug);
     run.conversation = conversation;
+    if (this.deps.requestHelp) run.requestHelp = kind => this.deps.requestHelp!(key, agent, kind);
     this.record(key, "started", { run: run.id, agent, conversation, ...started });
     this.stalled({ ...skill, ...started }, agent, "started", ended);
     return start()
@@ -467,7 +473,7 @@ export class Scheduler {
         });
         // A turn that never started is not the routine failing: no issue and no Retry, as it is no pause either.
         if (!tookNothing(outcome.code)) {
-          try { this.deps.finished?.(skill, agent, outcome.result, outcome.reason); } catch (error) { this.log(`${skill.name}: could not note the end (${error instanceof Error ? error.message : String(error)})`); }
+          try { this.deps.finished?.(skill, agent, outcome.result, outcome.reason, outcome.code); } catch (error) { this.log(`${skill.name}: could not note the end (${error instanceof Error ? error.message : String(error)})`); }
         }
         // A failure that is retried is counted and said when its retry is over, or cannot start (routine-runs-live.ts, INV-2843).
         if (retrying !== undefined) this.live.retryLater(skill, key); else this.live.settle(skill, key, agent, outcome, started.deliver);
@@ -874,8 +880,9 @@ export class Scheduler {
       let failure: string | undefined;
       const run = this.launch(skill, agent, taken, async () => {
         try {
-          const got = await runAndSay(agent, prompt, skill.allowedTools, skill.slug);
+          const got = await runAndSay(agent, prompt, skill.allowedTools, skill.slug, taken);
           if (typeof got === "string") { said = got; return; }
+          if ("code" in got && got.code?.startsWith("help_")) { failure = got.reason ?? "This routine needs your help."; return got; }
           if ("code" in got) { failure = `${skill.name} did not run: its agent is busy with an earlier request; send it again later.`; return got; }
           said = got.said;
           const { said: _said, ...ended } = got;
@@ -897,6 +904,11 @@ export class Scheduler {
   /** By hand, the routine a key names (`keyOf`): what the exception list's Retry holds (INV-2784). */
   runKey(key: string): ReturnType<Scheduler["runNow"]> { const { slug, boxId } = this.ledger.place(key); return this.runNow(slug, boxId ?? this.deps.homeBox?.()); }
 
+  /** The page identifies the exact series of skipped windows it saw. A catch-up never resumes a paused schedule. */
+  rerunMissed(slug: string, boxId: string | undefined, window: Pick<RoutineStall, "since" | "count">) {
+    return this.runNow(slug, boxId, undefined, undefined, window);
+  }
+
   /**
    * Fires one automation now, as if its window had come round.
    *
@@ -907,20 +919,7 @@ export class Scheduler {
    * By hand, or (`retry`) the host's automatic retry of a run that failed on a passing cause. `boxId` says which box's
    * routine of the slug (INV-2756); without it, the one of that slug, and two are refused rather than one of them guessed.
    */
-  /** Resumes a held routine if needed and runs its missed/blocked catch-up window immediately (INV-2960). */
-  async rerunMissed(slug: string, boxId?: string, by = "user"): Promise<{ ok: true; resumed?: boolean } | { ok: false; reason: string }> {
-    const skills = (await this.deps.due().catch(() => [])).filter(candidate => candidate.slug === slug && (boxId === undefined || this.keyOf(candidate) === this.keyOf({ slug, boxId })));
-    if (skills.length > 1) return { ok: false, reason: `More than one box has a routine "${slug}"; say which box.` };
-    const skill = skills[0];
-    if (skill === undefined) return { ok: false, reason: `No scheduled skill "${slug}".` };
-    const key = this.key({ slug, boxId: skill.boxId });
-    const resumed = this.holds.holdOf(key) !== undefined ? this.resume(key, by) : false;
-    const ran = await this.runNow(slug, skill.boxId);
-    if (!ran.ok) return ran;
-    return resumed ? { ok: true, resumed: true } : { ok: true };
-  }
-
-  async runNow(slug: string, boxId?: string, retry?: number, retryOf?: string): Promise<{ ok: true } | { ok: false; reason: string }> {
+  async runNow(slug: string, boxId?: string, retry?: number, retryOf?: string, window?: Pick<RoutineStall, "since" | "count">): Promise<{ ok: true } | { ok: false; reason: string }> {
     const skills = (await this.deps.due().catch(() => [])).filter(candidate => candidate.slug === slug && (boxId === undefined || this.keyOf(candidate) === this.keyOf({ slug, boxId })));
     if (skills.length > 1) return { ok: false, reason: `More than one box has a routine "${slug}"; say which box.` };
     const skill = skills[0], key = this.key({ slug, boxId: skill?.boxId });
@@ -944,6 +943,12 @@ export class Scheduler {
     // Taken here, with nothing awaited before the start: a window that was waiting for its check has it, or this run does.
     // A retry is its failed run's (INV-2850): one whose run another run has replaced while this waited starts nothing.
     if (retryOf !== undefined && !this.live.awaits(key, retryOf)) return { ok: false, reason: `${skill.name} has run again since; this retry is no longer its own.` };
+    if (window !== undefined) {
+      const stall = this.stalls.of(key);
+      if (!stall || window.since !== stall.since || window.count !== stall.count || this.holds.holdOf(key) || skill.mode === "off") {
+        return { ok: false, reason: "This missed window is no longer available. Check the schedule before running it." };
+      }
+    }
     const run = this.live.begin(key, retry === undefined ? "manual" : "retry");
     if (run === undefined) return going;
     this.log(`${skill.name}: firing now, ${retry !== undefined ? `retry ${retry}` : "by hand"}`);

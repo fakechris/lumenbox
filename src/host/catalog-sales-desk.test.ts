@@ -219,6 +219,7 @@ test("with the CRM connector not connected, the import says the brief waits for 
     assert.equal(run?.outcome, "skipped", `the run: ${JSON.stringify(run)}`);
     assert.match(run?.reason ?? "", /mcp:crm|crm/i, "the reason names the connector");
     assert.equal(f.orchestrator.scheduler.holds.holdOf(ROUTINE)?.code, "missing_credentials", "held until a person connects it and resumes");
+    assert.ok(f.orchestrator.exceptions.list().some(entry => entry.subject === ROUTINE && entry.help?.kind === "credential" && !entry.resolvedAt));
     assert.equal(routineTurns, 0, "no turn ran, so no brief was written from nothing");
     assert.deepEqual(f.delivered, [], "and nothing reached the chat");
   } finally {

@@ -134,7 +134,7 @@ const HAND_IN = new Set(["update", "submit", "request_check", "handoff", "propos
  * asking them a question. L1 and L2 end in exactly that, so the task's level does not refuse it; every other call is still asked.
  */
 export function handsBack(tool: string, input: Record<string, unknown>, taskId: string | undefined): boolean {
-  if (tool === "ShowUI" || tool === "Tell" || tool === "AskUser") return true; // each speaks to the person and changes nothing
+  if (tool === "ReportRoutineOutcome" || tool === "ShowUI" || tool === "Tell" || tool === "AskUser") return true; // each speaks to the person and changes nothing
   if (tool !== "Tasks") return false;
   const action = String(input.action ?? "");
   if (action === "read" || action === "list") return true;

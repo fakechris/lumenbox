@@ -800,14 +800,10 @@ export class ChannelManager {
     // outlives the moment it was posted.
     adapter.onApprovalAction?.(async press => {
       if (!this.deps.mayDrive(press.identity)) return undefined;
-      this.waitCards.answeringHere(press.approvalId);
-      const result = this.deps.answerApproval?.(press.approvalId, press.reply, press.identity);
-      // However it was answered, nobody's one-word reply should now hit something else.
-      this.awaitingApproval.delete(press.approvalId);
-      return (
-        result ??
-        CONSENT_GONE
-      );
+      const result = this.waitCards.tryApproval(press.approvalId, this.awaitingApproval,
+        () => this.deps.answerApproval?.(press.approvalId, press.reply, press.identity),
+        () => this.deps.approvalWaiting?.(press.approvalId) === true);
+      return result.settled ? result.line ?? CONSENT_GONE : undefined;
     });
     adapter
       .start(message => this.deps.whenStarted?.(() => this.handle(adapter, message)) ?? this.handle(adapter, message))

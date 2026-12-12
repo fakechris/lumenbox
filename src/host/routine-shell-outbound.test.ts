@@ -83,7 +83,7 @@ function world(agentId = "agent-ada", extra: Record<string, string> = {}) {
   const bash = (command: string) => dispatchTool("bash", { command }, context);
   /** A person signed in on the page answers a parked draft with "approve and grant this version". */
   const approveOnPage = async (draftId: string, body: Record<string, unknown> = {}) => outboxRoute("POST /api/outbox/decide", {
-    drafts: outbox, policy, routineGrants, readJson: async () => ({ id: draftId, decision: "approve_and_grant", ...body }),
+    drafts: outbox, policy, routineGrants, resolveRoutine: bridge.resolve, readJson: async () => ({ id: draftId, decision: "approve_and_grant", ...body }),
     mayAnswer: () => true, by: () => "Chris", decider: () => "user:chris",
   });
   return { files, ran, bash, context, routineGrants, outbox, approveOnPage, box };

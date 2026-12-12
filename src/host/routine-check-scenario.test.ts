@@ -46,7 +46,7 @@ function orderCheck(files: Map<string, string>, shell: { calls: string[]; broken
 test("a routine whose check finds nothing new starts no turn: every idle window is one 'unchanged' line, a change is one run, a failing check runs the turn and says so, and a restart keeps what the script saw (INV-2653)", { timeout: 120_000 }, async () => {
   const { mock } = await import("node:test");
   const { parseSchedule, Scheduler } = await import("./schedule.ts");
-  const { runRoutine } = await import("./routine-run.ts");
+  const { runRoutine } = await import("./scenario-routine.ts");
   const { boxCheck } = await import("./routine-check.ts");
   const { PolicyGate } = await import("./policy.ts");
   const dir = tempDir("agentbox-routine-check-");
@@ -76,7 +76,7 @@ test("a routine whose check finds nothing new starts no turn: every idle window 
         const host = () => new Scheduler({
           due: async () => [routine] as never,
           check,
-          run: (agent, prompt, deliver, slug, toolScope, deliverWhen, identity, origin) => {
+          run: (agent, prompt, deliver, slug, toolScope, deliverWhen, identity, origin, _urgency, token) => {
             const run = runRoutine({
               registry, bus, usage: { spentByTurns: () => 0 },
               prompt: (who, text, options) => registry.withContext(who, options.conversation ?? "main", async () => {
@@ -84,7 +84,7 @@ test("a routine whose check finds nothing new starts no turn: every idle window 
                 await bus.runExclusive(who, { userDriven: true, conversation: options.conversation ?? "main" });
               }),
               settleIn: (agentId, conversation) => conversationIdle(bus, agentId, conversation),
-            }, { agent, prompt, deliver, slug, toolScope, deliverWhen, identity, origin });
+            }, { agent, prompt, deliver, slug, toolScope, deliverWhen, identity, origin, run: token });
             pending.push(run.catch(() => {}));
             return run;
           },

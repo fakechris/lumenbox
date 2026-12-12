@@ -67,7 +67,7 @@ function terminal(dir: string): Promise<string> {
     await recreate;
     assert.deepEqual(steps, ["pull", "stop", "run"], "one actor did every step, and nobody else did any");
     assert.equal(containerIntent(BOX, { dir }), undefined);
-    assert.deepEqual(readdirSync(dir), [], "the record is gone when the work is");
+    assert.deepEqual(readdirSync(dir).filter(name => !name.endsWith(".lock.sqlite")), [], "the record is gone when the work is");
     assert.equal(await terminal(dir), "acted", "and the terminal's turn comes after");
     await keeper.tick();
     assert.equal(starts, 1, "as does the keeper's");
@@ -77,9 +77,9 @@ function terminal(dir: string): Promise<string> {
     const dir = tempDir("agentbox-container-intent-dead-");
     // A terminal killed half way through a re-create: its record names a pid that is this test runner's now.
     writeFileSync(join(dir, `container-intent-${BOX}.json`), `${JSON.stringify({ action: "re-create", pid: process.ppid, started: "Thu Jan  1 00:00:00 1970", at: "2026-12-01T00:00:00.000Z" })}\n`);
-    assert.equal(containerIntent(BOX, { dir }), undefined);
+    assert.equal(containerIntent(BOX, { dir, startOf: () => "later" }), undefined);
     let acted = false;
-    await withContainerIntent(BOX, "start", { dir }, async () => { acted = true; });
+    await withContainerIntent(BOX, "start", { dir, startOf: () => "later" }, async () => { acted = true; });
     assert.equal(acted, true);
 
     await assert.rejects(withContainerIntent(BOX, "start", { dir }, async () => { throw new Error("docker run failed"); }), /docker run failed/);

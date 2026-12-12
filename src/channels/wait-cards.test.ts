@@ -226,6 +226,17 @@ test("an approval that ends after a restart still finds its card, from the ledge
   assert.deepEqual(third.redrawn, []);
 });
 
+test("a refused button press leaves the original one-word answer usable", async () => {
+  const { adapter, ask, gate, manager } = await host({ cards: true, edits: true });
+  const id = await ask("check the list");
+  assert.equal(await adapter.press(id, "always", "feishu:unlinked"), undefined);
+  assert.equal(gate.pending()[0]?.id, id);
+  const reply = await adapter.inject({ identity: "feishu:driver", chatKey: "feishu:oc_room", senderLabel: "Ada", text: "允许" });
+  assert.match(reply ?? "", /已允许/);
+  assert.equal(gate.pending().length, 0);
+  manager.stop();
+});
+
 test("an explicit consent reply reaches only the card's recipient and original chat, even across restart", async () => {
   const path = join(tempDir("agentbox-wait-card-reply-"), "chat-wait-cards.jsonl");
   const first = await host({ cards: true, edits: true }, path);

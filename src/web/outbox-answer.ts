@@ -7,9 +7,12 @@
 
 import type { Decision, Draft, OutboxDrafts } from "../host/outbox-drafts.ts";
 import type { PolicyGate } from "../host/policy.ts";
-import type { RoutineGrantLedger, RoutineGrantProof } from "../host/routine-grants.ts";
+import { isSignedInPerson, type RoutineGrantLedger, type RoutineGrantProof } from "../host/routine-grants.ts";
+
+import { declaresSend, type RoutineOutboundResolution } from "../host/routine-outbound.ts";
 
 export interface OutboxAnswerDeps {
+  verifiedRoutine?: RoutineOutboundResolution;
   drafts: Pick<OutboxDrafts, "get" | "decide">;
   policy: Pick<PolicyGate, "pending" | "grant" | "deny">;
   routineGrants?: Pick<RoutineGrantLedger, "approve" | "activeProof">;
@@ -29,7 +32,10 @@ export function answerDraft(deps: OutboxAnswerDeps, id: string, answer: OutboxAn
   if (draft.status !== "waiting" || !deps.policy.pending().some(approval => approval.id === draft.approvalId)) return { ok: false, why: "settled" };
   if (answer.decision === "approve_and_grant") {
     if (draft.routine === undefined || deps.routineGrants === undefined) return { ok: false, why: "not-routine" };
-    if (draft.routine.reason === "target_not_declared") return { ok: false, why: "undeclared-target" };
+    const verified = deps.verifiedRoutine;
+    if (!isSignedInPerson(decider) || !verified || verified.unverified !== undefined || verified.slug !== draft.routine.slug ||
+        verified.boxId !== draft.routine.boxId || verified.contentHash !== draft.routine.contentHash ||
+        !declaresSend(verified, draft.routine.declaration) || draft.routine.reason === "target_not_declared") return { ok: false, why: "undeclared-target" };
     const decided = deps.drafts.decide(draft.id, { decision: "approve" }, by);
     if (!decided.ok) return { ok: false, why: "settled" };
     const existing = deps.routineGrants.activeProof(draft.routine.slug, draft.agentId);

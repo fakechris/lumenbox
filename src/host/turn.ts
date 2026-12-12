@@ -591,7 +591,7 @@ export interface TurnDeps {
   /** The template this turn installs, when it is an imported bot's setup turn (docs/29). */
   templateSetup?: string;
   templates?: ToolContext["templates"];
-  routineRunIdOf?: (conversation: string) => string | undefined;
+  routineRunOf?: (conversation: string) => (import("./routine-outcome.ts").RoutineRunMarks & { id: string }) | undefined;
   /** Lifecycle hooks in Claude Code's dialect (hooks.ts). Absent means none are configured. */
   hooks?: HookRunner;
   resolution: ResolutionConfig | undefined;
@@ -1802,7 +1802,7 @@ async function runContextTurn(agent: AgentRecord, inbound: readonly InboundMessa
           files: deps.files,
           claims: deps.claims,
           policy: deps.policy,
-          caller: deps.caller, ...hostExtrasForTurn(deps, isolated),
+          caller: deps.caller, ...hostExtrasForTurn(deps, isolated, workId),
           ...(deps.callerName !== undefined ? { callerName: deps.callerName } : {}),
           ...(deps.callerIdentities !== undefined ? { callerIdentities: deps.callerIdentities } : {}),
           displayIndex: deps.displayIndex,
@@ -1900,7 +1900,7 @@ async function runContextTurn(agent: AgentRecord, inbound: readonly InboundMessa
             files: deps.files,
             claims: deps.claims,
             policy: deps.policy,
-            caller: deps.caller, ...hostExtrasForTurn(deps, isolated),
+            caller: deps.caller, ...hostExtrasForTurn(deps, isolated, workId),
             ...(deps.callerName !== undefined ? { callerName: deps.callerName } : {}),
             displayIndex: deps.displayIndex,
             ensureDesktop: deps.ensureDesktop,
@@ -2104,7 +2104,7 @@ ${outcome.text}`;
     .filter(tool => !audit || AUDIT_READ_TOOLS.has(tool.name));
   const routineOutcomeOffered = isRoutineConversation(conversation) && !isForkConversation(conversation) && !audit;
   const baseRoster = applyRoutineOutcomeRoster(splitRoster(toolsInBox(delegateIn(offered, deps.boxEngines), { kind: deps.boxKind, workDir: deps.boxWorkDir }), silenceOffered), routineOutcomeOffered);
-  const roster = applyRoutineOutboundRoster(baseRoster, routineOutcomeOffered);
+  const roster = applyRoutineOutboundRoster(baseRoster, routineOutcomeOffered && (routineScope === undefined || routineScope.has(ROUTINE_OUTBOUND_TOOL)));
   const deferred = roster.deferred;
   const tools: Anthropic.Tool[] = [...roster.resident, ...directMcp, ...gatewayTools(deferred)]
     .filter(tool => routineAllowsGatewayTool(tool.name, routineScope, deferred))
@@ -3407,7 +3407,7 @@ ${outcome.text}`;
             files: deps.files,
             claims: deps.claims,
             policy: deps.policy, ...(reviewAsks !== undefined ? { reviewAsks } : {}),
-            caller: deps.caller, ...hostExtrasForTurn(deps, isolated),
+            caller: deps.caller, ...hostExtrasForTurn(deps, isolated, workId),
           ...(deps.callerName !== undefined ? { callerName: deps.callerName } : {}),
           ...(deps.callerIdentities !== undefined ? { callerIdentities: deps.callerIdentities } : {}),
             display: deps.display,
