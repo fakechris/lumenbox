@@ -33,6 +33,14 @@ export const ROUTINE_OUTBOUND_TOOL = "SendRoutineMessage";
 /** Transcript marker prefix emitted when the host intercepts a routine send into Outbox. */
 export const ROUTINE_OUTBOUND_BLOCKED_PREFIX = "Outcome: blocked — ";
 
+export interface RoutineDelivery {
+  slug: string;
+  agentId: string;
+  grantId: string;
+  boxId?: string;
+  declaration: RoutineOutboundDeclaration;
+}
+
 export interface RoutineOutboundResolution {
   slug: string;
   boxId?: string;
@@ -53,14 +61,7 @@ export interface RoutineOutboundBridge {
   /** Resolves the routine's host-computed version hash, box identity, and owner principal. */
   resolve(slug: string, agentId: string): Promise<RoutineOutboundResolution | undefined>;
   /** Carries an authorized routine message through the host's outbound door. */
-  deliver(input: {
-    chatKey: string;
-    body: string;
-    slug: string;
-    agentId: string;
-    grantId: string;
-    declaration: RoutineOutboundDeclaration;
-  }): Promise<{ delivered: boolean; why?: string }>;
+  deliver(input: RoutineDelivery & { chatKey: string; body: string }): Promise<{ delivered: boolean; why?: string }>;
 }
 
 
@@ -329,6 +330,7 @@ export async function dispatchRoutineOutbound(
       slug: resolved.slug,
       agentId: context.agent.id,
       grantId: grantVerdict.proof.id,
+      ...(resolved.boxId ? { boxId: resolved.boxId } : {}),
       declaration,
     });
     if (sent.delivered) {
@@ -394,7 +396,7 @@ export function routineOutboundForHost(
   },
   options: {
     ownerOfAgent?: (agentId: string) => string | undefined;
-    deliverRoutineOutbound?: (chatKey: string, text: string, meta: { slug: string; agentId: string; grantId: string }) => Promise<{ delivered: boolean; why?: string }>;
+    deliverRoutineOutbound?: (chatKey: string, text: string, meta: RoutineDelivery) => Promise<{ delivered: boolean; why?: string }>;
   }
 ): RoutineOutboundBridge {
   return createRoutineOutboundBridge({
@@ -412,7 +414,7 @@ export function createRoutineOutboundBridge(deps: {
   skillsFor: (agentId: string) => Promise<{ boxId?: string; skills: readonly Skill[] }>;
   boxFor: (agentId: string) => BoxClient | undefined;
   ownerOf?: (agentId: string) => string | undefined;
-  deliver?: (chatKey: string, text: string, meta: { slug: string; agentId: string; grantId: string }) => Promise<{ delivered: boolean; why?: string }>;
+  deliver?: (chatKey: string, text: string, meta: RoutineDelivery) => Promise<{ delivered: boolean; why?: string }>;
 }): RoutineOutboundBridge {
   return {
     async declared(slug, agentId) {
@@ -442,11 +444,11 @@ export function createRoutineOutboundBridge(deps: {
         ...(ownerPrincipalId !== undefined ? { ownerPrincipalId } : {}),
       };
     },
-    async deliver({ chatKey, body, slug, agentId, grantId }) {
+    async deliver({ chatKey, body, ...meta }) {
       if (deps.deliver === undefined) {
         return { delivered: false, why: "no chat door is configured for routine outbound delivery" };
       }
-      return deps.deliver(chatKey, body, { slug, agentId, grantId });
+      return deps.deliver(chatKey, body, meta);
     },
   };
 }

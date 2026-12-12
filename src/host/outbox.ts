@@ -30,6 +30,8 @@ export interface Receipt {
   chatKey: string;
   /** The purpose as `describePurpose` words it; the gate already judged it. */
   purpose: string;
+  routine?: import("./routine-outbound.ts").RoutineDelivery;
+  help?: { id: string; person: string };
   text: string;
   status: "pending" | "sent" | "dropped";
   attempts: number;
@@ -75,7 +77,7 @@ export class Outbox {
   }
 
   /** Notes the message before it goes; `duplicate` when this id was already sent or is still on its way. */
-  enqueue(receipt: { id: string; chatKey: string; purpose: string; text: string }): "queued" | "duplicate" {
+  enqueue(receipt: Pick<Receipt, "id" | "chatKey" | "purpose" | "text" | "routine" | "help">): "queued" | "duplicate" {
     if (this.replay().has(receipt.id)) return "duplicate";
     this.append({ event: "open", receipt: { ...receipt, at: this.now().toISOString() } });
     return "queued";
@@ -144,7 +146,8 @@ export class Outbox {
     // Pending receipts are rewritten whole, with their failures counted into one line each;
     // what went or was dropped is of no further interest here.
     const kept = this.pending().flatMap(receipt => [
-      JSON.stringify({ event: "open", receipt: { id: receipt.id, chatKey: receipt.chatKey, purpose: receipt.purpose, text: receipt.text, at: receipt.at } }),
+      JSON.stringify({ event: "open", receipt: { id: receipt.id, chatKey: receipt.chatKey, purpose: receipt.purpose, text: receipt.text, at: receipt.at,
+        ...(receipt.routine ? { routine: receipt.routine } : {}), ...(receipt.help ? { help: receipt.help } : {}) } }),
       ...Array.from({ length: receipt.attempts }, () => JSON.stringify({ event: "failed", id: receipt.id, error: receipt.lastError ?? "", at: receipt.at })),
     ]);
     const temporary = `${this.path}.tmp`;
