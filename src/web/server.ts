@@ -2781,41 +2781,18 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
       return;
     }
 
-    // `?wait=20` holds the connection until the routine finishes and hands back what it said, for
-    // a caller that can show an answer — a shortcut that wants to display the result rather than
-    // trust that something happened. Capped below the timeouts a phone and a proxy impose.
     const waitSeconds = waitSecondsOf(query.get("wait")), from = webhookCaller(req.headers);
-    const remaining = waitSeconds * 1000 - (performance.now() - waitingSince);
-    if (remaining > 0) {
-      const timeout = new Promise<"timeout">(resolve => setTimeout(() => resolve("timeout"), remaining).unref());
-      const run = orchestrator.scheduler.fireWebhook(record, body, from, { wait: true });
-      const outcome = await Promise.race([run, timeout]);
-      if (outcome === "timeout") {
-        // Still running. Said plainly rather than answering with a half-result: the work is not
-        // cancelled, and the caller can look in the app.
-        webhooks.record(id, "ran");
-        send(res, 202, { accepted: true, routine: record.slug, waited: waitSeconds, done: false });
-        return;
-      }
-      webhooks.record(id, outcome.ok ? "ran" : "refused");
-      if (!outcome.ok) {
-        send(res, 409, notStarted(outcome));
-        return;
-      }
-      log(`webhook ${id}: ${record.slug} finished`);
-      send(res, 200, { accepted: true, routine: record.slug, done: true, said: outcome.said ?? "" });
-      return;
-    }
-
-    const fired = await orchestrator.scheduler.fireWebhook(record, body, from);
+    const fired = await orchestrator.scheduler.fireWebhook(record, body, from, waitSeconds > 0 ? { wait: waitingSince + waitSeconds * 1000 } : {});
     webhooks.record(id, fired.ok ? "ran" : "refused");
     if (!fired.ok) {
       log(`webhook ${id} (${record.slug}): ${fired.reason}`);
       send(res, 409, notStarted(fired));
       return;
     }
-    log(`webhook ${id}: ${record.slug} started`);
-    send(res, 202, { accepted: true, routine: record.slug, done: false });
+    const done = waitSeconds > 0 && fired.pending !== true;
+    log(`webhook ${id}: ${record.slug} ${done ? "finished" : "started"}`);
+    send(res, done ? 200 : 202, { accepted: true, routine: record.slug, done,
+      ...(done ? { said: fired.said ?? "" } : fired.pending === true ? { waited: waitSeconds } : {}) });
   }
 
   function send(res: ServerResponse, status: number, body: unknown, type = "application/json") {

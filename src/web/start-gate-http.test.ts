@@ -7,7 +7,7 @@ import { AgentRegistry } from "../agents/registry.ts";
 import type { BoxClient } from "../box/client.ts";
 import type { BoxProvisioner } from "../box/provisioner.ts";
 import { skillsDir } from "../host/box-paths.ts";
-import { Webhooks, webhooksPath } from "../host/webhooks.ts";
+import { Webhooks, webhooksPath, type WebhookRecord } from "../host/webhooks.ts";
 import { startRelayServer } from "../mobile-relay/index.ts";
 import { startWebServer } from "./server.ts";
 import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
@@ -41,8 +41,9 @@ test("one authenticated webhook waits through a slow start; other writes are not
   process.env.AGENTBOX_MOBILE_RELAY = relay.url;
   const relayIdentity = join(home, "relay-host-key.json");
   const slug = "startup-hook", root = skillsDir(undefined);
-  const hook = new Webhooks(webhooksPath(home)).ensure(registry.box.id, slug);
-  const post = (secret: string, wait = 0) => fetch(`${base}/hooks/${hook.id}?wait=${wait}`, {
+  const hooks = new Webhooks(webhooksPath(home));
+  const hook = hooks.ensure(registry.box.id, slug), missing = hooks.ensure(registry.box.id, "removed-hook");
+  const post = (secret: string, wait = 0, target: WebhookRecord = hook) => fetch(`${base}/hooks/${target.id}?wait=${wait}`, {
     method: "POST", headers: { authorization: `Bearer ${secret}` }, body: "A test event",
   });
   const dialling = signal(), connected = signal();
@@ -71,8 +72,10 @@ test("one authenticated webhook waits through a slow start; other writes are not
       method: "POST", headers: { authorization: "Bearer t0k" }, body: JSON.stringify({ agent: agent.id, text: "must not run" }),
     })).status, 503);
     let answered = false;
-    const early = post(hook.secret, 0.01).then(reply => { answered = true; return reply; });
+    const early = post(hook.secret).then(reply => { answered = true; return reply; });
+    const refused = post(missing.secret, 0.01, missing);
     void early.catch(() => {});
+    void refused.catch(() => {});
     await new Promise(resolve => setTimeout(resolve, 80));
     assert.equal(answered, false);
     assert.equal(ready, false);
@@ -83,6 +86,7 @@ test("one authenticated webhook waits through a slow start; other writes are not
     assert.equal(existsSync(relayIdentity), true, "a recovered personal installation starts its phone connector");
     assert.equal((await fetch(base + "/readyz")).status, 200);
     assert.equal((await early).status, 202, "the original request succeeds without resending");
+    assert.equal((await refused).status, 409, "an expired result wait cannot turn a refusal into acceptance");
     assert.equal(logs.filter(line => line.includes(`webhook ${hook.id}: ${slug} started`)).length, 1);
     assert.equal((await post(hook.secret, 1)).status, 200, "a ready host can still return a waited-for result");
   } finally {

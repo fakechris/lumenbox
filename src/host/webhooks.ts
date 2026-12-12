@@ -270,6 +270,18 @@ export function waitSecondsOf(asked: string | null): number {
   return Number.isFinite(seconds) ? Math.min(Math.max(seconds, 0), 55) : 0;
 }
 
+export async function waitForWebhookRun<T>(run: Promise<T>, deadline: number): Promise<T | { ok: true; pending: true }> {
+  const pending = { ok: true, pending: true } as const;
+  const remaining = deadline - performance.now();
+  if (remaining <= 0) return Promise.race([pending, run]);
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    return await Promise.race([run, new Promise<typeof pending>(resolve => {
+      timer = setTimeout(resolve, remaining, pending).unref();
+    })]);
+  } finally { clearTimeout(timer); }
+}
+
 /**
  * What a caller is told, with a 409, when its call started nothing. 409 rather than 500: "already running" and "paused"
  * are states the caller can act on, and a shortcut that retries into a 500 forever is worse than one that is told why.

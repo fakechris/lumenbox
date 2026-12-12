@@ -107,7 +107,8 @@ POST /hooks/<id>?wait=30
 A shortcut can then show the result instead of trusting that something happened. If the routine
 outlives the wait the answer is `202 {"done":false}` — the work is not cancelled, and the run is
 in the app. Time spent waiting for Host recovery uses this budget too. If it uses up the budget,
-the accepted request returns `202` after starting the routine, without waiting for its answer.
+the request can still start the routine and return `202` without waiting for its answer.
+The timeout doesn't turn a refused start into acceptance or send the result to the routine's chat.
 Omit `wait` if you only need the acceptance response.
 
 ## Signed bodies
