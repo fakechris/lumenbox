@@ -24,7 +24,7 @@ import type { PersonReach } from "../host/reach-person.ts";
 import { outboundRedactor } from "../host/redact-outbound.ts";
 import { explainEnd } from "../host/routine-end.ts";
 import { explainIdlePause } from "../host/routine-idle.ts";
-import { explainFailure } from "../host/routine-retry.ts";
+import { explainFailure, explainRecovery } from "../host/routine-retry.ts";
 import { explainStall } from "../host/routine-stall.ts";
 import type { Scheduler } from "../host/schedule.ts";
 import { routineConversation } from "../host/routine-session.ts";
@@ -161,6 +161,12 @@ export function routineNotices(scheduler: Pick<Scheduler, "onLifecycle">, deps: 
           raised: raise(failure.slug, failure.name, failure.agent, escalateChat),
           localeOf, onPage: onPage(failure.agent), log,
         }, failure);
+        return;
+      }
+      case "recovered": {
+        const { recovered } = event, about = `routine running again: ${recovered.slug}`;
+        void explainRecovery({ toChat: (chatKey, text, agentId) => channels.tryPushToChat(chatKey, text, { kind: "notice", about, ...(agentId !== undefined ? { from: agentId } : {}) }),
+          toPeople: toPeople(about, false), localeOf, onPage: onPage(recovered.agent), log }, recovered);
         return;
       }
       default: {

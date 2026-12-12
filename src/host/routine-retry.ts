@@ -38,6 +38,8 @@ export interface NamedFailure {
   reason: string;
   held?: RoutineHold;
   urgency?: Urgency;
+  /** An organisation's routine that keeps its schedule and backs off (INV-3003): said so, once per failure window. */
+  continuing?: true;
 }
 
 export function buildNamedFailure(
@@ -75,7 +77,7 @@ export async function explainFailure(
   },
   failure: NamedFailure
 ): Promise<void> {
-  const key = failure.held !== undefined ? "routine.failed.held" : "routine.failed";
+  const key = failure.held !== undefined ? "routine.failed.held" : failure.continuing ? "routine.failed.continuing" : "routine.failed";
   const text = (locale: Locale): string => tr(key, locale, { routine: failure.name, reason: failure.reason });
   deps.onPage?.(text);
   // Decouple failure escalation from business deliver (INV-2960): route to explicit escalate chat or owner/admins, never business deliver.
@@ -86,4 +88,21 @@ export async function explainFailure(
   if (failure.urgency !== "urgent") return;
   if (escalateChat !== undefined) await deps.toPeople(failure.agent, text).catch(() => undefined);
   deps.raised?.(text("en"));
+}
+
+/**
+ * A continuous agent's routine ran well again after a failure window (INV-3003): said once, the
+ * same way its first failure was (the escalation chat, or its person or the admins), with how many
+ * runs failed and since when.
+ */
+export async function explainRecovery(
+  deps: Pick<Parameters<typeof explainFailure>[0], "toChat" | "toPeople" | "localeOf" | "log" | "onPage">,
+  recovered: { name: string; agent?: string; escalate?: string; failures: number; since?: string }
+): Promise<void> {
+  const text = (locale: Locale): string => tr("routine.recovered", locale, { routine: recovered.name, failures: String(recovered.failures), since: recovered.since?.slice(0, 16).replace("T", " ") ?? "?" });
+  deps.onPage?.(text);
+  const chat = recovered.escalate !== undefined && recovered.escalate.includes(":") ? recovered.escalate : undefined;
+  const sent = await (chat !== undefined ? deps.toChat(chat, text(deps.localeOf(chat)), recovered.agent) : deps.toPeople(recovered.agent, text))
+    .catch((error: unknown) => ({ delivered: false, why: error instanceof Error ? error.message : String(error) }));
+  if (!sent.delivered) deps.log(`${recovered.name}: running again, and nobody was told (${sent.why ?? "no reason given"})`);
 }

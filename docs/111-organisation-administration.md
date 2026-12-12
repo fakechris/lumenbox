@@ -356,7 +356,9 @@ that made only calls already made, got back only results already seen and left
 the plan and todos as they were (a todo list left alone never stops work on its
 own); or, for a Goal, its stall,
 spin and repeat checks. Each of these says why in the conversation and as a
-stuck event. Routines are not held when nobody writes to the box; only a
+stuck event. A failing routine is not paused unless an Admin set the failures-before-pause
+number; it backs off up to an hour between scheduled windows and is said once
+per failure window and once when it runs well again (INV-3003). Routines are not held when nobody writes to the box; only a
 routine whose file says `when_idle: pause` is. Personal installations keep
 their stopping lines.
 

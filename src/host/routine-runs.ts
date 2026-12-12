@@ -204,13 +204,23 @@ function pick<K extends keyof RunRecord>(record: RunRecord, keys: readonly K[]):
  * fresh tries rather than being stopped again by the first failure.
  */
 export class RoutineHolds {
-  private readonly streaks = new Map<string, { count: number; last?: string }>();
+  private readonly streaks = new Map<string, { count: number; last?: string; since?: string }>();
   private readonly holds = new Map<string, RoutineHold>();
   pauseAfter = DEFAULT_PAUSE_AFTER;
+  /** Whether a person chose `pauseAfter` (Settings): then it holds on an organisation too (INV-3003). */
+  pauseAfterChosen = false;
+
+  /**
+   * K for one run: an organisation's agent (continuous) is not held for failing unless a person chose a
+   * number; its routine backs off instead (routine-backoff.ts). Otherwise the installation's K.
+   */
+  pauseAfterFor(continuous: boolean): number {
+    return continuous && !this.pauseAfterChosen ? 0 : this.pauseAfter;
+  }
 
   /** Replays one ledger line; the same rules as live, so a restart lands where the process left off. */
   replay(record: RunRecord): void {
-    if (record.event === "pause-after" && record.pauseAfter !== undefined) this.pauseAfter = record.pauseAfter;
+    if (record.event === "pause-after" && record.pauseAfter !== undefined) { this.pauseAfter = record.pauseAfter; this.pauseAfterChosen = true; }
     else if (record.event === "finished" && record.retrying === undefined) this.noteFinished(record.slug, record.result, record.reason, record.at, false, record.code);
     else if (record.event === "held") this.holds.set(record.slug, { at: record.at, by: record.by ?? "host", code: record.code ?? "held", reason: record.reason ?? "" });
     else if (record.event === "resumed") this.release(record.slug);
@@ -220,16 +230,18 @@ export class RoutineHolds {
    * A run finished. Returns the hold it caused, when this failure was the K-th in a row and the
    * routine is not already held — the caller writes it down and says it.
    */
-  noteFinished(slug: string, result: RunResult | undefined, reason: string | undefined, at: string, live = true, code?: string): RoutineHold | undefined {
+  noteFinished(slug: string, result: RunResult | undefined, reason: string | undefined, at: string, live = true, code?: string, continuous = false): RoutineHold | undefined {
     if (tookNothing(code) || code === INTERRUPTED) return undefined;
     if (isRoutineSuccess(result)) {
       this.streaks.delete(slug);
       return undefined;
     }
     if (result !== "failed") return undefined;
-    const streak = { count: (this.streaks.get(slug)?.count ?? 0) + 1, ...(reason !== undefined ? { last: reason } : {}) };
+    const was = this.streaks.get(slug);
+    const streak = { count: (was?.count ?? 0) + 1, since: was?.since ?? at, ...(reason !== undefined ? { last: reason } : {}) };
     this.streaks.set(slug, streak);
-    if (!live || this.pauseAfter <= 0 || streak.count < this.pauseAfter || this.holds.has(slug)) return undefined;
+    const pauseAfter = this.pauseAfterFor(continuous);
+    if (!live || pauseAfter <= 0 || streak.count < pauseAfter || this.holds.has(slug)) return undefined;
     const hold: RoutineHold = {
       at,
       by: "host",
@@ -259,6 +271,11 @@ export class RoutineHolds {
 
   streakOf(slug: string): number {
     return this.streaks.get(slug)?.count ?? 0;
+  }
+
+  /** When the current failure window began; undefined when the routine is not failing. */
+  streakSince(slug: string): string | undefined {
+    return this.streaks.get(slug)?.since;
   }
 
   all(): { slug: string; hold: RoutineHold }[] {
