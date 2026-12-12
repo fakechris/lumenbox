@@ -55,26 +55,49 @@ export function workOfRun(runId: string, agentId: string, conversation: string):
   return { id: runId, owner: agentId, conversation, generation: 0, epoch: 0, awaiting: [] };
 }
 
+/**
+ * The upper bound on a routine Run's wait for what it is owed (INV-2973). Not a correctness rule: a fork that runs
+ * longer is not a failure. A run still owed something at this point ends as `interrupted` — not counted toward pausing
+ * the routine — and its owner is told what it was still waiting for; what arrives later lands in the routine's
+ * conversation as its own turn.
+ */
+export const ROUTINE_OWED_BOUND_MS = 4 * 60 * 60_000;
+
+/** Arms the bound: calls `fire` once when it is reached, unless the function it returns is called first. */
+export type Bound = (fire: () => void) => () => void;
+
 export interface LiveOwedWorld extends OwedWorld {
+  /** Something a work may have been owed has ended: a ledger record settled, a consent answered. */
   onSettled?: (listener: () => void) => () => void;
-  pollMs?: number;
-  timeoutMs?: number;
+  bound?: Bound;
 }
+
+/** The bound in production: one timer for the whole wait, never a poll. */
+export const routineOwedBound: Bound = fire => {
+  const timer = setTimeout(fire, ROUTINE_OWED_BOUND_MS);
+  timer.unref?.();
+  return () => clearTimeout(timer);
+};
 
 /** One OwedWorld builder shared by the orchestrator's routine runs and tests (INV-2958). */
 export function owedWorldOf(host: {
-  policy?: { pending(): readonly { returnTo?: { work: { id: string } } }[] };
+  policy?: { pending(): readonly { returnTo?: { work: { id: string } } }[]; settlements?: { on(listener: () => unknown): () => void } };
   bus?: { relatedPending?(agentId: string, work: WorkStamp): number };
   pendingWork?: { open(): readonly Pick<OpenFork, "id" | "kind" | "workId">[]; onSettled?(listener: (item: OpenFork) => void): (() => void) | void };
 }): LiveOwedWorld {
+  const sources = [
+    ...(host.pendingWork?.onSettled !== undefined ? [(listener: () => void) => host.pendingWork!.onSettled!(() => listener())] : []),
+    ...(host.policy?.settlements !== undefined ? [(listener: () => void) => host.policy!.settlements!.on(() => listener())] : []),
+  ];
   return {
     approvals: () => host.policy?.pending() ?? [],
     queued: (agentId, work) => host.bus?.relatedPending?.(agentId, work) ?? 0,
     ledger: () => host.pendingWork?.open() ?? [],
-    ...(host.pendingWork?.onSettled !== undefined ? {
+    bound: routineOwedBound,
+    ...(sources.length > 0 ? {
       onSettled: listener => {
-        const off = host.pendingWork!.onSettled!(() => listener());
-        return typeof off === "function" ? off : () => {};
+        const offs = sources.map(source => source(listener));
+        return () => { for (const off of offs) if (typeof off === "function") off(); };
       },
     } : {}),
   };
@@ -83,27 +106,34 @@ export function owedWorldOf(host: {
 /**
  * Waits until the conversation is idle AND nothing remains owed to `work` (`owedTo` / `owedCount`),
  * re-settling after each owed item finishes so a derived background Fork's wake turn completes first (INV-2958).
+ *
+ * Looked at again only when something it may be owed ends (`onSettled`), never on a timer (INV-2973): with no such
+ * event there is nothing new to see. `stop` is asked at each look; `bound`, when given, ends the wait as `bounded`.
  */
 export async function settleWork(
   world: OwedWorld,
   work: OwedSubject,
   settle: () => Promise<void>,
-  options: { onSettled?: (listener: () => void) => () => void; pollMs?: number; timeoutMs?: number; stop?: () => boolean } = {}
-): Promise<void> {
-  const deadline = Date.now() + (options.timeoutMs ?? 10 * 60_000);
-  const pollMs = options.pollMs ?? 25;
-  for (;;) {
-    await settle();
-    if (options.stop?.() === true) return;
-    if (owedCount(owedTo(world, work)) === 0) return;
-    if (Date.now() >= deadline) throw new Error(`${work.conversation} still had owed work after ${(options.timeoutMs ?? 10 * 60_000) / 1000}s`);
-    await new Promise<void>(resolve => {
-      let done = false;
-      const finish = () => { if (done) return; done = true; clearTimeout(timer); off?.(); resolve(); };
-      const off = options.onSettled?.(finish);
-      const timer = setTimeout(finish, pollMs);
-      timer.unref?.();
-    });
+  options: { onSettled?: (listener: () => void) => () => void; bound?: Bound; stop?: () => boolean } = {}
+): Promise<"settled" | "stopped" | "bounded"> {
+  let bounded = false, wake: (() => void) | undefined, changed = false;
+  const poke = () => { changed = true; wake?.(); };
+  // Listened to before the first look, so an ending between a look and the wait is not missed.
+  const off = options.onSettled?.(poke);
+  const unbound = options.bound?.(() => { bounded = true; poke(); });
+  try {
+    for (;;) {
+      changed = false;
+      await settle();
+      if (options.stop?.() === true) return "stopped";
+      if (owedCount(owedTo(world, work)) === 0) return "settled";
+      if (bounded) return "bounded";
+      if (!changed) await new Promise<void>(resolve => { wake = resolve; });
+      wake = undefined;
+    }
+  } finally {
+    off?.();
+    unbound?.();
   }
 }
 

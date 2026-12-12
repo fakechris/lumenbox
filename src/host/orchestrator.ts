@@ -700,7 +700,7 @@ export class Orchestrator {
     stalled: (stall, over) => noteRoutineStall(this.exceptions, { ...stall, slug: this.scheduler.keyOf(stall) }, id => this.registry.tryGet(id)?.profile.name ?? id, over),
     priorCommitments: slug => priorCommitmentsPrompt(this.commitments.lastFor(slug), this.tasks?.list() ?? []),
     run: (agent, prompt, deliver, slug, toolScope, deliverWhen, identity, origin, urgency, run) => runRoutine(this.routineHost(), { agent, prompt, deliver, slug, toolScope, deliverWhen, identity, origin, urgency, run }),
-    runAndSay: (agent, prompt, toolScope, slug) => runRoutineAndSay(this.routineHost(), { agent, prompt, toolScope, slug }),
+    runAndSay: (agent, prompt, toolScope, slug, run) => runRoutineAndSay(this.routineHost(), { agent, prompt, toolScope, slug, run }),
     // A skill runs on the box its file is in, as that box's first agent; the installation's first agent only when the box has none.
     defaultAgent: boxId =>
       (boxId !== undefined ? this.registry.agentsIn(boxId)[0]?.id : undefined) ?? this.registry.list()[0]?.id,
@@ -1863,7 +1863,7 @@ export class Orchestrator {
       client: runtime.client, fallbacks: this.fallbackRuntimes.for(fallbackNames(agent.profile.fallbackProviders, loadConfig(() => {}).fallbackProviders, runtime.provider)),
       registry: this.registry,
       files: this.files,
-      routineRunIdOf: c => this.scheduler.liveRunIn(c)?.id,
+      routineRunOf: c => this.scheduler.liveRunIn(c),
       claims: this.claims,
       bus: this.bus,
       box: this.boxFor(agent.id),

@@ -22,6 +22,7 @@ import {
   routineOutboundFrom,
 } from "./routine-grants.ts";
 import { isRoutineConversation, routineOfConversation } from "./routine-session.ts";
+import { markRoutineParked } from "./routine-outcome.ts";
 import type { BoxClient } from "../box/client.ts";
 import type { Skill } from "./skills.ts";
 import type { ToolContext } from "./tools.ts";
@@ -60,11 +61,6 @@ export interface RoutineOutboundBridge {
     grantId: string;
     declaration: RoutineOutboundDeclaration;
   }): Promise<{ delivered: boolean; why?: string }>;
-}
-
-export interface RoutineOutboundBlocked {
-  draftId: string;
-  reason: string;
 }
 
 export function routineOutboundToolDefinition(): Anthropic.Tool {
@@ -168,12 +164,15 @@ export async function computeRoutineContentHash(box: RoutineFiles, skill: { path
  * on ordinary person-to-agent turns), mirroring `applyRoutineOutcomeRoster` (INV-2958).
  */
 /** Shared non-isolated host tool deps spread into each ToolContext in turn.ts. */
-export function hostExtrasForTurn<T extends { orgKnowledge?: unknown; outbox?: unknown; routineOutbound?: unknown }>(
+export function hostExtrasForTurn<T extends { orgKnowledge?: unknown; outbox?: unknown; routineOutbound?: unknown; routineRunOf?: unknown }>(
   deps: T,
   isolated: boolean
-): Pick<T, "orgKnowledge" | "outbox" | "routineOutbound"> {
-  if (isolated) return {};
+): Pick<T, "orgKnowledge" | "outbox" | "routineOutbound" | "routineRunOf"> {
+  // The live routine Run, so the outcome and Outbox tools record on it as they are called (INV-2973).
+  const run = deps.routineRunOf !== undefined ? { routineRunOf: deps.routineRunOf } : {};
+  if (isolated) return run;
   return {
+    ...run,
     ...(deps.orgKnowledge !== undefined ? { orgKnowledge: deps.orgKnowledge } : {}),
     ...(deps.outbox !== undefined ? { outbox: deps.outbox } : {}),
     ...(deps.routineOutbound !== undefined ? { routineOutbound: deps.routineOutbound } : {}),
@@ -373,6 +372,8 @@ export async function dispatchRoutineOutbound(
   if ("error" in parked) {
     return { text: `Outcome: refused — ${parked.error}.`, isError: true };
   }
+  // On the Run, as it happens: even if the model omits ReportRoutineOutcome or reports `done`, the run is blocked (INV-2973).
+  markRoutineParked(context.routineRunOf, conversation, { draftId: parked.id, reason: `outbound send intercepted into Outbox (${parked.id}: ${reason})` });
   const detail = !grantVerdict.allowed ? grantVerdict.message : "policy requires human confirmation for this outbound send";
   const prefix = parked.deduplicated
     ? `${ROUTINE_OUTBOUND_BLOCKED_PREFIX}already parked in Outbox as ${parked.id} (${reason})`
@@ -382,11 +383,6 @@ export async function dispatchRoutineOutbound(
   };
 }
 
-/**
- * Inspects a routine run's transcript slice to detect whether the host intercepted an outbound send
- * into Outbox (`SendRoutineMessage` blocked or `Outbox` drafted). This is host-authoritative: even
- * if the model omits `ReportRoutineOutcome` or falsely reports `done`, the host knows the run blocked.
- */
 /** Builds the host's RoutineOutboundBridge over the box skill catalog and outbound delivery door. */
 /** Builds the routine outbound bridge directly from an Orchestrator-like host, keeping orchestrator.ts compact. */
 export function routineOutboundForHost(
@@ -449,50 +445,4 @@ export function createRoutineOutboundBridge(deps: {
       return deps.deliver(chatKey, body, { slug, agentId, grantId });
     },
   };
-}
-
-export function routineOutboundBlockedAfter(
-  entries: readonly unknown[],
-  afterIndex: number
-): RoutineOutboundBlocked | undefined {
-  let blocked: RoutineOutboundBlocked | undefined;
-  const toolNames = new Map<string, string>();
-  for (let i = Math.max(0, afterIndex); i < entries.length; i += 1) {
-    const entry = entries[i] as {
-      role?: string;
-      kind?: string;
-      blocks?: Array<{ type?: string; id?: string; name?: string; tool_use_id?: string; content?: unknown; is_error?: boolean }>;
-    };
-    if (entry.role === "assistant" && entry.kind === "blocks" && Array.isArray(entry.blocks)) {
-      for (const block of entry.blocks) {
-        if (block.type === "tool_use" && typeof block.id === "string" && typeof block.name === "string") {
-          toolNames.set(block.id, block.name);
-        }
-      }
-      continue;
-    }
-    if (entry.role !== "user" || entry.kind !== "results" || !Array.isArray(entry.blocks)) continue;
-    for (const block of entry.blocks) {
-      if (block.type !== "tool_result" || block.is_error === true || typeof block.tool_use_id !== "string") continue;
-      const toolName = toolNames.get(block.tool_use_id);
-      if (toolName !== ROUTINE_OUTBOUND_TOOL && toolName !== "Outbox") continue;
-      const content = typeof block.content === "string" ? block.content : "";
-      const routineMatch = /^Outcome: blocked — (?:already )?parked in Outbox as (ob-[a-f0-9]+) \(([^)]+)\)/.exec(content);
-      if (routineMatch !== null) {
-        blocked = {
-          draftId: routineMatch[1]!,
-          reason: `outbound send intercepted into Outbox (${routineMatch[1]}: ${routineMatch[2]})`,
-        };
-        continue;
-      }
-      const outboxMatch = /^Outcome: in the Outbox as (ob-[a-f0-9]+),/.exec(content);
-      if (outboxMatch !== null) {
-        blocked = {
-          draftId: outboxMatch[1]!,
-          reason: `outbound draft parked in Outbox (${outboxMatch[1]}) waiting for approval`,
-        };
-      }
-    }
-  }
-  return blocked;
 }

@@ -591,7 +591,7 @@ export interface TurnDeps {
   /** The template this turn installs, when it is an imported bot's setup turn (docs/29). */
   templateSetup?: string;
   templates?: ToolContext["templates"];
-  routineRunIdOf?: (conversation: string) => string | undefined;
+  routineRunOf?: (conversation: string) => (import("./routine-outcome.ts").RoutineRunMarks & { id: string }) | undefined;
   /** Lifecycle hooks in Claude Code's dialect (hooks.ts). Absent means none are configured. */
   hooks?: HookRunner;
   resolution: ResolutionConfig | undefined;

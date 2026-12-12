@@ -17,9 +17,9 @@ import {
   createRoutineOutboundBridge,
   dispatchRoutineOutbound,
   normalizeRoutineOutboundTarget,
-  routineOutboundBlockedAfter,
 } from "./routine-outbound.ts";
 import { finishRoutineRun, RoutineResultLedger } from "./routine-resolve.ts";
+import { dispatchRoutineOutcome, type RoutineRunMarks, routineRunEnd } from "./routine-outcome.ts";
 import type { Skill } from "./skills.ts";
 import type { ToolContext } from "./tools.ts";
 import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
@@ -261,16 +261,19 @@ test("hard policy deny stays refused and does NOT park in Outbox", async () => {
   }
 });
 
-test("routineOutboundBlockedAfter detects intercepted outbound tool result in transcript", () => {
-  const transcript = [
-    { role: "user", text: "Run daily brief" },
-    { role: "assistant", kind: "blocks", blocks: [{ type: "tool_use", id: "tc-1", name: ROUTINE_OUTBOUND_TOOL }] },
-    { role: "user", kind: "results", blocks: [{ type: "tool_result", tool_use_id: "tc-1", content: "Outcome: blocked — parked in Outbox as ob-12345678 (no_grant). Nothing was sent." }] },
-  ];
-  const hit = routineOutboundBlockedAfter(transcript, 1);
-  assert.equal(hit?.draftId, "ob-12345678");
-  assert.match(hit?.reason ?? "", /ob-12345678: no_grant/);
-  assert.equal(routineOutboundBlockedAfter(transcript, 3), undefined);
+test("a send held in the Outbox is recorded on the live Run as it happens, so the run is blocked whatever it declares (INV-2973)", async () => {
+  const h = makeHarness({});
+  try {
+    const run: RoutineRunMarks = { state: "taken" };
+    const context = { ...h.context, routineRunOf: () => run } as ToolContext;
+    await dispatchRoutineOutbound(context, { action: "send_message", channel: "feishu", target: "oc_customer", body: "hi", why: "daily" });
+    assert.match(run.parked?.draftId ?? "", /^ob-/);
+    assert.match(run.parked?.reason ?? "", /intercepted into Outbox/);
+    dispatchRoutineOutcome({ outcome: "done" }, "routine/daily-brief", () => run);
+    assert.equal(routineRunEnd({ result: "done" as const }, run, undefined).result, "blocked");
+  } finally {
+    h.cleanup();
+  }
 });
 
 test("finishRoutineRun suppresses business deliver chat push on blocked/failed/partial runs (INV-2960)", async () => {

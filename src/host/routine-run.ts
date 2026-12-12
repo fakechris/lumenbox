@@ -19,15 +19,16 @@ import { SUPERSEDED, type Urgency } from "./event-urgency.ts";
 import type { PromptOptions } from "./prompt-options.ts";
 import { replyAfter, replyForMessage, silenceAfter } from "./reply.ts";
 import { type DeliverWhen, type DeliveryOutcome, finishRoutineRun, recordRoutineResult, type RoutineDeliveryDeps, routineResolveMode } from "./routine-resolve.ts";
-import { resolveRoutineOutcome, ROUTINE_OUTCOME_TOOL, routineOutcomeAfter } from "./routine-outcome.ts";
-import { ROUTINE_OUTBOUND_TOOL, routineOutboundBlockedAfter } from "./routine-outbound.ts";
+import { ROUTINE_OUTCOME_TOOL, routineRunEnd } from "./routine-outcome.ts";
+import { ROUTINE_OUTBOUND_TOOL } from "./routine-outbound.ts";
 import { openRoutineSession, reportedLine, routineConversation } from "./routine-session.ts";
 import type { Run } from "./routine-runs-live.ts";
 import { routineNotStarted } from "./routine-start.ts";
 import type { BorrowedDesktops } from "./borrowed-desktop.ts";
 import { NOT_STARTED } from "./routine-runs.ts";
 import { forkedFrom, ownRun, type RunResult } from "./run-result.ts";
-import { type LiveOwedWorld, settleWork, workOfRun } from "./work-owed.ts";
+import { type LiveOwedWorld, owedTo, settleWork, workOfRun } from "./work-owed.ts";
+import { boundedEnd, stillOwedWords } from "./routine-run-bound.ts";
 
 /** `found`: what the run told a person — its report as its chat got it, or with no chat what it said — for the event it is (event-intake.ts). */
 export type RoutineEnd = { result: RunResult; reason?: string; code?: string; tokens?: number; said?: string; found?: string };
@@ -135,7 +136,7 @@ async function execute(host: RoutineRunHost, run: RoutineRunInput) {
     const got = await lent;
     if (!("refused" in got)) return await during(host, run, record, routine, conversation);
     const unstarted: Unstarted = { result: "failed", code: got.busy === true ? NOT_STARTED : "desktop_unavailable", reason: `it drives a desktop and could not borrow one: ${got.refused}` };
-    return { record, agentId, routine, conversation, messageId: "", before: 0, entries: [], unstarted, ended: (): RoutineEnd => ({ result: "failed" }), stale: () => false };
+    return { record, agentId, routine, conversation, messageId: "", before: 0, entries: [], unstarted, ended: (): RoutineEnd => ({ result: "failed" }), stale: () => false, bounded: undefined };
   } finally { await host.desktops.giveBack(agentId, conversation); }
 }
 
@@ -162,14 +163,17 @@ async function during(host: RoutineRunHost, run: RoutineRunInput, record: AgentR
     ...(run.toolScope !== undefined ? { toolScope: routine !== undefined ? [...run.toolScope, "Checkpoint", ROUTINE_OUTCOME_TOOL, ROUTINE_OUTBOUND_TOOL] : run.toolScope } : {}),
     ...(run.origin !== undefined ? { origin: run.origin } : {}),
   });
+  let bounded: string | undefined;
   if (routine !== undefined && host.owed !== undefined) {
-    // Reuse the Run identity and work-owed counter so derived background forks finish and report back before the run settles (INV-2958).
-    await settleWork(host.owed, workOfRun(runId, agentId, conversation), () => host.settleIn(agentId, conversation), {
-      ...(host.owed.onSettled !== undefined ? { onSettled: host.owed.onSettled } : {}),
-      ...(host.owed.pollMs !== undefined ? { pollMs: host.owed.pollMs } : {}),
-      ...(host.owed.timeoutMs !== undefined ? { timeoutMs: host.owed.timeoutMs } : {}),
+    // Reuse the Run identity and work-owed counter so derived background forks finish and report back before the run settles (INV-2958),
+    // looked at again on each work-owed event (INV-2973). Past the bound the run is over, interrupted; what it still waited for is said.
+    const owed = host.owed, work = workOfRun(runId, agentId, conversation);
+    const how = await settleWork(owed, work, () => host.settleIn(agentId, conversation), {
+      ...(owed.onSettled !== undefined ? { onSettled: owed.onSettled } : {}),
+      ...(owed.bound !== undefined ? { bound: owed.bound } : {}),
       stop: () => madeWay(host.bus.outcomeOf?.(messageId), host.bus.cutOffUntil?.(agentId, conversation) !== undefined) || run.run?.state === "ended",
     });
+    if (how === "bounded") bounded = stillOwedWords(owedTo(owed, work));
   } else {
     await host.settleIn(agentId, conversation);
   }
@@ -177,7 +181,7 @@ async function during(host: RoutineRunHost, run: RoutineRunInput, record: AgentR
   const entries = host.registry.readTranscript(agentId, conversation);
   const ended = (): RoutineEnd => ownRun(host.turns, host.usage, messageId, { agentId, conversations: forkedFrom(host.forks?.(agentId) ?? [], conversation, sinceMs), sinceMs });
   const stale = (): boolean => stamp !== undefined && host.generations!.stale(stamp, `routine ${run.slug ?? run.identity ?? "ad-hoc"} delivery`);
-  return { record, agentId, routine, conversation, messageId, before, entries, unstarted, ended, stale };
+  return { record, agentId, routine, conversation, messageId, before, entries, unstarted, ended, stale, bounded };
 }
 
 /** Whether a run made way for an urgent event: its own turn was ended by one. `marked`, the conversation's cut-off mark, is read only when no ending of its turn is known. */
@@ -187,19 +191,16 @@ export function madeWay(own: TurnOutcome | undefined, marked: boolean): boolean 
 
 /** A routine's run, or a reminder's: the turn, then what it said to whoever it reports to. */
 export async function runRoutine(host: RoutineRunHost, run: RoutineRunInput): Promise<RoutineEnd> {
-  const { record, agentId, routine, conversation, messageId, before, entries, unstarted, ended, stale } = await execute(host, run);
+  const { record, agentId, routine, conversation, messageId, before, entries, unstarted, ended, stale, bounded } = await execute(host, run);
   if (unstarted !== undefined) return unstarted;
+  if (bounded !== undefined) return boundedEnd(ended(), bounded);
   // An urgent event took the agent's attention in the middle of this run (INV-2643): nothing is reported for it, and it is not the routine failing.
   // Asked of this run's own turn (INV-2850): the conversation's mark stands as long as the urgent work lasts.
   const cut = madeWay(host.bus.outcomeOf?.(messageId), host.bus.cutOffUntil?.(agentId, conversation) !== undefined);
   if (cut) return { ...ended(), result: "failed", code: SUPERSEDED, reason: "an urgent event took the agent's attention; it runs again at its next window" };
   const said = replyAfter(entries, before).trim(), silent = silenceAfter(entries, before);
-  const declared = routine !== undefined ? routineOutcomeAfter(entries, before) : undefined;
-  const parked = routine !== undefined ? routineOutboundBlockedAfter(entries, before) : undefined;
-  const baseEnd = routine !== undefined ? resolveRoutineOutcome(ended(), declared, silent?.silent) : ended();
-  const resolvedEnd = parked !== undefined && baseEnd.result !== "failed" && baseEnd.result !== "blocked"
-    ? { ...baseEnd, result: "blocked" as const, reason: parked.reason }
-    : baseEnd;
+  // What the run declared and what the host held were recorded on the Run as the tools were called (INV-2973).
+  const resolvedEnd = routine !== undefined ? routineRunEnd(ended(), run.run, silent?.silent) : ended();
   const reported = routine !== undefined ? reportedLine(said, silent?.silent) : undefined;
   const end: RoutineEnd = { ...resolvedEnd, ...(reported !== undefined ? { said: reported } : {}) };
   // The box was reconnected under the run (INV-1476): its result is the old incarnation's and is not delivered.
@@ -242,15 +243,11 @@ export async function runRoutine(host: RoutineRunHost, run: RoutineRunInput): Pr
 
 /** A waiting webhook's run: the same turn, and the caller is told what came of it — its own reply (INV-2153). */
 export async function runRoutineAndSay(host: RoutineRunHost, run: Pick<RoutineRunInput, "agent" | "prompt" | "toolScope" | "slug" | "run">): Promise<(RoutineEnd & { said: string }) | Unstarted> {
-  const { agentId, routine, conversation, messageId, before, entries, unstarted, ended } = await execute(host, run);
+  const { agentId, routine, messageId, before, entries, unstarted, ended, bounded } = await execute(host, run);
   if (unstarted !== undefined) return unstarted;
+  if (bounded !== undefined) return { ...boundedEnd(ended(), bounded), said: "" };
   const said = replyForMessage(entries, messageId, host.bus.heard === undefined ? undefined : turn => host.bus.heard!.saidIn(agentId, turn)).trim();
   const silent = silenceAfter(entries, before);
-  const declared = routine !== undefined ? routineOutcomeAfter(entries, before) : undefined;
-  const parked = routine !== undefined ? routineOutboundBlockedAfter(entries, before) : undefined;
-  const baseEnd = routine !== undefined ? resolveRoutineOutcome(ended(), declared, silent?.silent) : ended();
-  const resolvedEnd = parked !== undefined && baseEnd.result !== "failed" && baseEnd.result !== "blocked"
-    ? { ...baseEnd, result: "blocked" as const, reason: parked.reason }
-    : baseEnd;
+  const resolvedEnd = routine !== undefined ? routineRunEnd(ended(), run.run, silent?.silent) : ended();
   return { ...resolvedEnd, said };
 }

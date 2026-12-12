@@ -2,7 +2,7 @@ import { deliveryTool, reviewerInspectionRefusal } from "./task-delivery-tools.t
 import { isDeliveryAction } from "./task-delivery.ts"; import { evidenceDigest } from "./review-dispatch.ts";
 import { executionTarget } from "./tool-roster.ts"; import { resolveAllowedMcpTools, type AllowedMcpTools } from "./mcp-view.ts";
 import { TASK_PROGRESS_TOOL, runTaskProgressTool } from "./task-progress-tool.ts";
-import { ROUTINE_OUTCOME_TOOL, dispatchRoutineOutcome, routineOutcomeToolDefinition } from "./routine-outcome.ts";
+import { ROUTINE_OUTCOME_TOOL, type RoutineRunOf, dispatchRoutineOutcome, routineOutcomeToolDefinition } from "./routine-outcome.ts";
 import { ROUTINE_OUTBOUND_TOOL, type RoutineOutboundBridge, dispatchRoutineOutbound, routineOutboundToolDefinition } from "./routine-outbound.ts"; import { routineShellGate } from "./routine-shell-outbound.ts";
 import type { ToolOutcome } from "./tool-outcome.ts";
 import { parseBrowserBatch, runBrowserActBatch } from "./browser-batch.ts";
@@ -296,7 +296,7 @@ export interface ToolContext extends TellContext {
   /** Durable inbound message ids this turn derives memory from. */
   memorySources?: readonly string[];
   /** The team's task board. Absent means the Tasks tool answers that there is none. */
-  tasks?: TaskStore; outbox?: Pick<OutboxDrafts, "newId" | "record" | "waitingRoutine">; routineOutbound?: RoutineOutboundBridge; verifications?: VerificationLedger; reviewersPerClaim?: number; // outbox: where a draft waits for the person (INV-1739); // what reviewers found about each claim (INV-1614): shown beside a task so nobody re-checks a settled one
+  tasks?: TaskStore; outbox?: Pick<OutboxDrafts, "newId" | "record" | "waitingRoutine">; routineOutbound?: RoutineOutboundBridge; routineRunOf?: RoutineRunOf; verifications?: VerificationLedger; reviewersPerClaim?: number; // outbox: where a draft waits for the person (INV-1739); // what reviewers found about each claim (INV-1614): shown beside a task so nobody re-checks a settled one
   /** The completion gate (INV-771), where a goal's claim_complete goes. */
   goalGate?: GoalGate;
   /** The scopes registry, so a secret granted by the caller's scope resolves. */
@@ -2582,7 +2582,7 @@ export async function dispatchTool(
     // a forged or replayed call on a turn a person is waiting on. The engine ends the turn
     // itself when the tool was offered (turn.ts), so this is the refusal, never the success.
     case ROUTINE_OUTCOME_TOOL:
-      return dispatchRoutineOutcome(input, context.conversation ?? MAIN_CONVERSATION);
+      return dispatchRoutineOutcome(input, context.conversation ?? MAIN_CONVERSATION, context.routineRunOf);
 
     case ROUTINE_OUTBOUND_TOOL:
       return dispatchRoutineOutbound(context, input);

@@ -95,7 +95,7 @@ export interface SchedulerDeps {
    * point of waiting is to hand back the answer. Everything else fires and forgets.
    */
   /** What the turn said, with its own result and tokens when known (INV-2153); a failed `code` when it never started. */
-  runAndSay?: (agent: string, prompt: string, toolScope?: readonly string[], slug?: string) => Promise<string | (RunEnd & { said: string }) | { result: "failed"; code: string; reason: string }>;
+  runAndSay?: (agent: string, prompt: string, toolScope?: readonly string[], slug?: string, run?: RunToken) => Promise<string | (RunEnd & { said: string }) | { result: "failed"; code: string; reason: string }>;
   /**
    * Starts a turn. Rejecting is fine: the next window is the retry.
    *
@@ -874,7 +874,7 @@ export class Scheduler {
       let failure: string | undefined;
       const run = this.launch(skill, agent, taken, async () => {
         try {
-          const got = await runAndSay(agent, prompt, skill.allowedTools, skill.slug);
+          const got = await runAndSay(agent, prompt, skill.allowedTools, skill.slug, taken);
           if (typeof got === "string") { said = got; return; }
           if ("code" in got) { failure = `${skill.name} did not run: its agent is busy with an earlier request; send it again later.`; return got; }
           said = got.said;

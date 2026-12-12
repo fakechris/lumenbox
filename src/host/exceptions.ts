@@ -321,10 +321,14 @@ export function noteUnheldPromise(ledger: ExceptionLedger, agentId: string, conv
   }
 }
 
-/** A routine run ended (schedule.ts): failed/blocked counts, only real success (`done`/`noop`) resolves open issues (INV-2958). */
+/**
+ * A routine run ended (schedule.ts): failed/blocked counts, only real success (`done`/`noop`) resolves open issues (INV-2958).
+ * A run that ended without saying how it went is the owner's to look at too (INV-2973): it may have done nothing and said so
+ * in prose only. One entry per failure window, as any failure: the next silent run counts on it.
+ */
 export function noteRoutineEnd(ledger: ExceptionLedger, slug: string, agent: string, result: string | undefined, reason: string | undefined): void {
-  if (result === "failed" || result === "blocked") {
-    ledger.failed({ kind: "routine", agent, subject: slug, reason: reason ?? (result === "blocked" ? "the run was blocked" : "the run failed") });
+  if (result === "failed" || result === "blocked" || result === "unreported") {
+    ledger.failed({ kind: "routine", agent, subject: slug, reason: reason ?? (result === "blocked" ? "the run was blocked" : result === "unreported" ? "the run ended without saying how it went" : "the run failed") });
   } else if (isRoutineSuccess(result)) {
     ledger.succeeded({ kind: "routine", subject: slug });
   }
