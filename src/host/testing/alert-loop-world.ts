@@ -30,6 +30,7 @@ import { noteDelivery } from "../../web/exception-routes.ts";
 import { helpWebhook } from "../../web/help-webhook.ts";
 import { type RoutineNoticeDeps, routineNotices } from "../../web/routine-notices.ts";
 import { PushBudget } from "../push-budget.ts";
+import { DOCKER_WORK } from "../box-paths.ts";
 import { catalogDataDir } from "../catalog.ts";
 import { ExceptionLedger, noteRoutineEnd, noteRoutineHelp } from "../exceptions.ts";
 import { NotifyTargets, ORG_SCOPE } from "../notify-targets.ts";
@@ -48,9 +49,9 @@ import { SpendLimits } from "../spend-limits.ts";
 import { resolvePlaceholders } from "../template.ts";
 
 export const SLUG = "alert-loop-watch";
-export const SKILL_DIR = `/home/box/work/skills/${SLUG}`;
-export const PROGRAMS = "/home/box/work/alert-loop/scripts";
-export const STATE_FILE = "/home/box/work/alert-loop/state.md";
+export const SKILL_DIR = `${DOCKER_WORK}/skills/${SLUG}`;
+export const PROGRAMS = `${DOCKER_WORK}/alert-loop/scripts`;
+export const STATE_FILE = `${DOCKER_WORK}/alert-loop/state.md`;
 export const CADENCE_MS = 15 * 60_000;
 export const START = Date.parse("2026-12-11T00:00:00Z");
 /** What the agent runs to read the alert source as it is now, in its routine's folder. */
@@ -105,7 +106,7 @@ async function receiver(servers: Server[]) {
 /** The routine as the template writes it, filled in by an organisation that chose `act`, and turned on. */
 export function alertLoopRoutine(extraFrontmatter = ""): { skill: Skill; files: Record<string, string> } {
   const dir = join(catalogDataDir(), "templates", "secops", "routines", SLUG);
-  const values = { timezone: "UTC", alert_source: "cat /home/box/work/alerts/feed.txt", handling: "act" };
+  const values = { timezone: "UTC", alert_source: `cat ${DOCKER_WORK}/alerts/feed.txt`, handling: "act" };
   const read = (name: string) => resolvePlaceholders(execFileSync("cat", [join(dir, name)], { encoding: "utf8" }), values, "Ada");
   const text = read("SKILL.md").replace(/^paused: true\n/m, extraFrontmatter);
   const parsed = skillFrom(SLUG, parseSkillFile(text));
@@ -162,7 +163,7 @@ export async function withAlertLoop(body: (world: World) => Promise<void>, optio
   const fixHolds = { value: true }, modelDown = { value: false }, told: string[] = [], chat: string[] = [];
   mkdirSync(join(disk, "skills", SLUG), { recursive: true });
   mkdirSync(join(disk, "alerts"), { recursive: true });
-  for (const [path, content] of Object.entries(routine.files)) writeFileSync(path.replace("/home/box/work", disk), content.replaceAll("/home/box/work", disk));
+  for (const [path, content] of Object.entries(routine.files)) writeFileSync(path.replace(DOCKER_WORK, disk), content.replaceAll(DOCKER_WORK, disk));
   const writeFeed = () => writeFileSync(join(disk, "alerts", "feed.txt"), [...feed.values()].map(line => `${line}\n`).join(""));
   writeFeed();
   mock.timers.enable({ apis: ["Date"], now: START });
@@ -188,9 +189,9 @@ export async function withAlertLoop(body: (world: World) => Promise<void>, optio
   const shell = (files: Map<string, string>) => async (command: string) => {
     commands.push(command);
     writeFeed();
-    const onDisk = command.includes(SKILL_DIR) || command.includes("/tmp/routine-check-") || command.includes("/home/box/work/.lumenbox/");
+    const onDisk = command.includes(SKILL_DIR) || command.includes("/tmp/routine-check-") || command.includes(`${DOCKER_WORK}/.lumenbox/`);
     if (onDisk) {
-      const local = command.replaceAll("/home/box/work", disk).replaceAll("/tmp/routine-check-", join(dir, "tmp-check-")).replaceAll("cat /home/box/work", `cat ${disk}`);
+      const local = command.replaceAll(DOCKER_WORK, disk).replaceAll("/tmp/routine-check-", join(dir, "tmp-check-")).replaceAll(`cat ${DOCKER_WORK}`, `cat ${disk}`);
       try {
         return { stdout: execFileSync("/bin/sh", ["-c", local], { encoding: "utf8" }), stderr: "", exit_code: 0, timed_out: false };
       } catch (error) {

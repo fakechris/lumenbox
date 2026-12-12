@@ -94,8 +94,8 @@ the runs cost a turn each.
 - **No real webhook receiver.** The receiver is a server on the test machine; a real one's
   TLS, network path, slowness and answers are not.
 - **No real chat.** The business chat and the people's in-app reminders are recorded, not
-  delivered; a chat door's own failures are not part of this.
-- **No real box.** The agent's program is recorded and its effect on the source simulated; only
+  delivered; a chat channel's own failures are not part of this.
+- **No real sandbox.** The agent's program is recorded and its effect on the source simulated; only
   the routine's `check.sh` and `source.sh` run in a real shell.
 
 ## Checks a person should make in a real organisation
@@ -107,7 +107,7 @@ the runs cost a turn each.
    windows are one "unchanged" line each.
 3. Raise a harmless test alert in the platform. Check the next run's verdict, the case notes in
    `/home/box/work/alert-loop/state.md`, and that its outcome is done or noop.
-4. Remove the platform's credential from the box for one window. Check exactly one webhook event
+4. Remove the platform's credential from the agent's sandbox for one window. Check exactly one webhook event
    and one item under "Needs you", and no message in any business chat; restore it and check the
    resolution event.
 5. Switch the model to a wrong endpoint for two windows. Check the routine is not paused, the
