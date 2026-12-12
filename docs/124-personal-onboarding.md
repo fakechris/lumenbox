@@ -16,16 +16,15 @@
 
 开始前准备一台 Apple 芯片 Mac、一枚自己有权使用的模型 API 密钥，以及 [Docker Desktop](https://www.docker.com/products/docker-desktop/) 或 [OrbStack](https://orbstack.dev/)。这个版本没有 Intel Mac 安装包。
 
-1. 在[发布页](https://github.com/fakechris/lumenbox/releases/tag/v0.4.28)下载 `LumenBox-0.4.28-arm64.dmg`。
+这个版本使用 ad-hoc 签名，未经过 Apple 公证，Gatekeeper 可能拦住首次打开。个人 Mac 只有在系统提供对此应用的授权选项时，才参考
+[Apple 官方说明](https://support.apple.com/zh-cn/102445)；如果提示文件已损坏或包含恶意软件，不要打开。
+单位受管 Mac 如被策略拦截，请联系 IT 获取批准的安装方式，不要修改安全设置或移除隔离属性。
+
+1. 在[发布页](https://github.com/fakechris/lumenbox/releases/tag/v0.4.28)下载 `LumenBox-0.4.28-arm64.dmg`，用同一发布页的 `SHA256SUMS` 核对下载文件。
 2. 打开磁盘映像。
 3. 把 **LumenBox** 拖到 **应用程序**。
 4. 从 **应用程序** 打开 LumenBox。
 5. 首次打开时，选择 **个人的机器**（*Personal machine*）。
-
-如果 macOS 拦住了第 4 步，先确认安装包来自上面的官方发布页。这个版本未经过 Apple 公证：
-
-- macOS 15 或更新版本：先尝试打开一次，再到 **系统设置 → 隐私与安全性**点 **仍要打开**（*Open Anyway*）。
-- macOS 14 或更早版本：在 **应用程序**中按住 Control 点击 LumenBox，选择 **打开**，再确认打开。
 
 ## 2. 连接模型
 
