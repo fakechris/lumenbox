@@ -297,6 +297,8 @@ export const SERVER_ERRORS = {
   "err.provider-unknown": ["没有 provider \"{provider}\"。", "Unknown provider \"{provider}\"."],
   "err.wire-unknown": ["不支持的协议 \"{wire}\"。可选：anthropic、openai。", "Unknown wire protocol \"{wire}\". Choose anthropic or openai."],
   "err.model-test-parameter": ["此模型不接受请求中的参数。请更新 LumenBox 或在设置 → 模型中选择其他模型后重试。", "This model does not accept a request parameter. Update LumenBox or choose another model in Settings → Model, then test again."],
+  "err.model-test-wire-mismatch": ["连接正常，但工具调用的参数没有传回来：接口协议很可能与这个地址不匹配。请换另一种协议后再测试。", "The connection works, but the tool call came back without its argument: the wire protocol most likely does not match this address. Choose the other protocol and test again."],
+  "err.model-test-no-tool-call": ["连接正常，但模型没有调用测试用的工具，而是用文字回答。协议是否匹配无法确认；这个模型可能不支持工具调用。", "The connection works, but the model did not call the test tool: it answered in words. Whether the protocol matches is not known; this model may not support tool calls."],
   "err.model-test-region": ["供应商拒绝了密钥。请核对密钥；如果密钥来自另一区域，请选择{provider}后重新测试。", "The provider rejected the key. Check the key, or if it came from the other region, select {provider} and test again."],
   "err.host-exec-needs-dir": ["开启本机执行命令需要一个工作目录。", "Turning host execution on needs a working directory for its commands."],
   "err.box-region-invalid": ["区域请选择中国大陆或海外，或清除选择。", "Choose China mainland or Overseas, or clear the selection."],

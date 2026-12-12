@@ -1,5 +1,6 @@
 import { configCredentialSource } from "../config.ts";
 import { OpenAIWireError } from "../host/openai-wire.ts";
+import { WireProbeError } from "../host/wire-probe.ts";
 import { defaultUserAgent, PRESET_MODELS, providerForChoice, providerNames, resolveProviderPreset, userAgentProblem, type ProviderProfile } from "../host/provider.ts";
 import { SEARCH_PROVIDERS } from "../host/web.ts";
 import { apiError, type ApiError } from "./api-error.ts";
@@ -61,11 +62,21 @@ export function userAgentSettings(env: Record<string, string> | undefined): { us
 
 export function modelPresets(active: ProviderProfile) {
   return providerNames().map(name => {
-    const { label, model, keyEnv } = providerForChoice(name, active);
+    const choice = providerForChoice(name, active), { label, model, keyEnv } = choice;
     const keySource = configCredentialSource(keyEnv) ??
       (keyEnv === "ANTHROPIC_API_KEY" ? configCredentialSource("ANTHROPIC_AUTH_TOKEN") : null);
-    return { name, label, model, keyEnv, keySource, keyPresent: keySource !== null, models: PRESET_MODELS[name] ?? [] };
+    return { name, label, model, keyEnv, keySource, keyPresent: keySource !== null, models: PRESET_MODELS[name] ?? [], ...(name === "custom" ? customWire(choice) : {}) };
   });
+}
+
+/**
+ * The custom provider's wire protocol in effect and what decided it (INV-2963): the saved setting, the
+ * AGENTBOX_WIRE variable of the shell that started LumenBox (which wins over a saved one), or the
+ * default, the Anthropic Messages API, when neither names a protocol.
+ */
+export function customWire(profile: ProviderProfile): { wire: "anthropic" | "openai"; wireSource: "saved" | "environment" | "default" } {
+  const source = profile.wire === undefined ? null : configCredentialSource("AGENTBOX_WIRE");
+  return { wire: profile.wire ?? "anthropic", wireSource: source ?? "default" };
 }
 
 export function modelTestError(provider: string, error: unknown) {
@@ -77,5 +88,7 @@ export function modelTestError(provider: string, error: unknown) {
   if (error instanceof OpenAIWireError && error.parameterError) {
     return apiError("model-test-parameter");
   }
+  // The plain request worked and the tool call did not prove the protocol (INV-2963).
+  if (error instanceof WireProbeError) return apiError(error.reason === "wire-mismatch" ? "model-test-wire-mismatch" : "model-test-no-tool-call");
   return { error: error instanceof Error ? error.message : String(error) };
 }

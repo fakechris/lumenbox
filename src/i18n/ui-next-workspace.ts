@@ -125,6 +125,9 @@ export const UI_NEXT_WORKSPACE: Record<string, readonly [zh: string, en: string]
   "ui.next.model.wire": ["接口协议", "Wire protocol"],
   "ui.next.model.wire.anthropic": ["Anthropic Messages API", "Anthropic Messages API"],
   "ui.next.model.wire.openai": ["OpenAI Chat Completions", "OpenAI Chat Completions"],
+  "ui.next.model.wireSaved": ["当前使用：{wire}，来自已保存的设置。", "In effect: {wire}, from the saved setting."],
+  "ui.next.model.wireEnvironment": ["当前使用：{wire}，由启动 LumenBox 时的环境变量 AGENTBOX_WIRE 决定，优先于这里保存的设置。要让这里的选择生效，请去掉该变量后重启。", "In effect: {wire}, set by the environment variable AGENTBOX_WIRE that LumenBox was started with. It overrides what is saved here; remove the variable and restart for this choice to apply."],
+  "ui.next.model.wireDefault": ["当前使用：{wire}，这是默认协议，因为还没有保存任何协议。", "In effect: {wire}, the default, because no protocol has been saved."],
   "ui.next.devices.pairPhone": ["+ 配对新手机", "+ Pair new phone"],
   "ui.next.devices.advancedAdmin": ["高级沙盒运维、镜像与网络设置（管理员）", "Advanced sandbox ops, image & network settings (Admin)"],
   // ── Decoupled Chat Channels minimal wizard (INV-2779) ────────────────────────────────────────
