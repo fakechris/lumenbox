@@ -41,7 +41,7 @@ const SEEN_LIMIT = 50_000;
 
 /** Whether this agent runs continuously: an organisation's, not put back on stopping lines. */
 export function runsContinuously(lines: Pick<SpendLimits, "alertsOnly"> | undefined, agentId: string | undefined): boolean {
-  return agentId !== undefined && lines?.alertsOnly(agentId) === true;
+  return agentId !== undefined && lines?.alertsOnly?.(agentId) === true;
 }
 
 /**
@@ -103,8 +103,8 @@ export class ContinuousRun {
  * once a day and the Goal goes on (true); otherwise false, and the caller stops as it always did.
  */
 export function goalBudgetOnlyAlerts(lines: Lines | undefined, agentId: string | undefined, taskId: string, budget: number): boolean {
-  if (agentId === undefined || lines?.alertsOnly(agentId) !== true) return false;
-  lines.alertOnce(`goal ${taskId}`, GOAL_ALERT_HOURS, `Goal ${taskId} has reached its budget (${budget}). On this organisation the work continues; /goal pause stops it, /goal budget raises the line.`, agentId);
+  if (!runsContinuously(lines, agentId)) return false;
+  lines!.alertOnce(`goal ${taskId}`, GOAL_ALERT_HOURS, `Goal ${taskId} has reached its budget (${budget}). On this organisation the work continues; /goal pause stops it, /goal budget raises the line.`, agentId);
   return true;
 }
 

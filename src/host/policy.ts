@@ -472,8 +472,8 @@ export class PolicyGate {
 
   private decideSpend(principalId?: string, agentId?: string): PolicyDecision {
     const lines = this.spendLines?.();
-    return evaluateSpendBudget({ ...(lines?.alertsOnly() ? { alert: (scope: string, hours: number) => lines.rollingAlert(scope, hours) } : {}),
-      limits: withCeiling(this.limits, lines?.ceiling()), nowMs: this.now().getTime(), spentSince: this.spentSince,
+    return evaluateSpendBudget({ ...(lines?.alertsOnly?.() ? { alert: (scope: string, hours: number) => lines.rollingAlert(scope, hours) } : {}),
+      limits: withCeiling(this.limits, lines?.ceiling?.()), nowMs: this.now().getTime(), spentSince: this.spentSince,
       spentSincePrincipal: this.spentSincePrincipal, spentSinceAgent: this.spentSinceAgent, spendUnavailable: this.spendUnavailable,
     }, principalId, agentId);
   }
