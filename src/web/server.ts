@@ -5411,13 +5411,13 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
             }
             if (typeof body.baseUrl === "string" && body.baseUrl.trim() !== "") profile.baseUrl = body.baseUrl.trim();
             const testWire = parseWireSetting(body.wire);
-            if ("wire" in testWire && (testWire.wire === "openai" || testWire.wire === "anthropic")) profile.wire = testWire.wire;
+            if ("wire" in testWire && testWire.wire) profile.wire = testWire.wire;
             const key =
               typeof body.key === "string" && body.key.trim() !== ""
                 ? body.key.trim()
                 : undefined;
-            const result = await testProvider(profile, key);
-            send(res, 200, result);
+            // The custom provider's protocol is a choice, so its test also makes one streamed tool call (INV-2963).
+            send(res, 200, await testProvider(profile, key, { toolCall: name === "custom" }));
           } catch (error) {
             send(res, 200, { ok: false, ...modelTestError(name, error) });
           }

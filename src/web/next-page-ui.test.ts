@@ -9,7 +9,7 @@ import assert from "node:assert/strict";
 import vm from "node:vm";
 import markdownit from "markdown-it";
 import { NEXT_PAGE } from "./page-locale.ts";
-import { MESSAGES } from "../i18n/messages.ts";
+import { MESSAGES, tr } from "../i18n/messages.ts";
 import { nextLogic } from "./next-logic-ui.ts";
 import { owedWork } from "./decisions.ts";
 import { DELIVERY_BRIEF, DELIVERY_SECTIONS, deliveryLabel } from "../host/delivery-report.ts";
@@ -1333,7 +1333,7 @@ test("saving a model key takes the model step off Getting started without reload
     getJson: (path: string) => Promise.resolve(path === "/api/setup" ? { installationId: "fresh", edition: "personal", key: saved }
       : path.startsWith("/api/boxes") ? { boxes: [{ id: "b1", name: "Default", connected: true }], own: "b1" } : { agents: [{ id: "ada", name: "Ada", boxId: "b1" }], box: {} }),
   });
-  const page = pageFunctions(["modelForm", "modelBody", "selectOf", "labelled", "modelKeySource", "refresh", ...LIST_READS], screen.globals);
+  const page = pageFunctions(["modelForm", "modelBody", "selectOf", "labelled", "modelKeySource", "wireNote", "refresh", ...LIST_READS], screen.globals);
   const all = (node: PageFake): PageFake[] => [node, ...node.kids.flatMap(all)];
   const form = all(page.modelForm!() as PageFake) as (PageFake & { id?: string; value?: string })[];
   for (const input of form) if (input.value === undefined) input.value = "";
@@ -1342,6 +1342,20 @@ test("saving a model key takes the model step off Getting started without reload
   for (let i = 0; i < 5; i++) await new Promise(resolve => setImmediate(resolve));
   assert.equal(saved, true);
   assert.deepEqual(modelStep(), [], "back in the conversation, the list no longer asks for a model");
+});
+
+test("the model form shows the custom provider's protocol source under its choice, and the choice starts at the protocol in effect (INV-2963)", () => {
+  const screen = drawFirstScreen({ state: { agents: [], box: {} }, computers: { boxes: [], own: "" }, setup: { installationId: "i", edition: "personal", key: true }, me: { role: "admin", identity: null } });
+  const presets = [{ name: "deepseek", label: "DeepSeek", model: "d", keyPresent: true }, { name: "custom", label: "custom", model: "unknown", keyPresent: true, wire: "openai", wireSource: "environment" }];
+  Object.assign(screen.globals, { model: { config: { presets, config: { provider: "custom" }, settings: {}, effective: { wire: "anthropic" } } }, panel: {}, loadModel() {}, toast() {}, failed() {} });
+  const page = pageFunctions(["modelForm", "modelBody", "selectOf", "labelled", "modelKeySource", "wireNote", "refresh", ...LIST_READS], screen.globals);
+  const all = (node: PageFake): PageFake[] => [node, ...node.kids.flatMap(all)];
+  const nodes = all(page.modelForm!() as PageFake) as (PageFake & { hidden?: boolean; selected?: boolean; value?: string; textContent?: string })[];
+  const why = nodes.find(node => texts(node).includes("ui.next.model.wireEnvironment"));
+  assert.ok(why, "the environment variable is named as what decides the protocol");
+  assert.notEqual(why.hidden, true, "shown while custom is chosen");
+  const chosen = nodes.filter(node => node.selected === true).map(node => node.value);
+  assert.ok(chosen.includes("openai"), "the protocol choice starts at the custom provider's protocol, not the live model's");
 });
 
 test("reopening Boxes settings refreshes its status and preserves the settings route", () => {
@@ -2864,6 +2878,18 @@ test("saving the model sends a key only when one was typed, clears what was empt
   assert.equal(plain(modelBody({ ...form, userAgent: "acme/1", userAgentWas: "acme/1" })).userAgent, undefined);
   assert.equal(plain(modelBody({ ...form, userAgent: " acme/2 ", userAgentWas: "acme/1" })).userAgent, "acme/2");
   assert.equal(plain(modelBody({ ...form, userAgent: "", userAgentWas: "acme/1" })).userAgent, null);
+});
+
+test("the custom provider's settings say which wire protocol is in effect and what decided it, and say so plainly when the environment does (INV-2963)", () => {
+  const note = (locale: "zh" | "en") => pageFunction("wireNote", { t: (key: string, vars?: Record<string, string>) => tr(key, locale, vars) }, locale);
+  const en = note("en"), zh = note("zh");
+  assert.equal(en({ wire: "openai", wireSource: "saved" }), "In effect: OpenAI Chat Completions, from the saved setting.");
+  assert.match(String(en({ wire: "openai", wireSource: "environment" })), /^In effect: OpenAI Chat Completions, set by the environment variable AGENTBOX_WIRE .*overrides what is saved here/);
+  assert.equal(en({ wire: "anthropic", wireSource: "default" }), "In effect: Anthropic Messages API, the default, because no protocol has been saved.");
+  assert.match(String(zh({ wire: "anthropic", wireSource: "environment" })), /Anthropic Messages API.*环境变量 AGENTBOX_WIRE.*优先于这里保存的设置/);
+  assert.match(String(zh({ wire: "openai", wireSource: "saved" })), /已保存的设置/);
+  assert.match(String(zh({ wire: "anthropic", wireSource: "default" })), /默认协议/);
+  assert.equal(en({}), "", "a preset that is not custom has no protocol to explain");
 });
 
 test("a saved channel says what happens next: it is connecting, or it needs a restart", () => {

@@ -377,3 +377,134 @@ test("custom model wire protocol persists in config.json across restarts without
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+/**
+ * The connection test makes the call a turn makes (INV-2963): one streamed tool call whose argument
+ * must come back. A wrong wire protocol answers "Reply ok" perfectly well and loses only the
+ * streamed argument deltas, so a plain round trip passed while every tool call arrived as `{}`.
+ * The endpoint below speaks both protocols; each case decides what its stream carries.
+ */
+type ProbeStream = "tool" | "tool-without-arguments" | "text";
+const sse = (frames: [string, unknown][]) => frames.map(([event, data]) => `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`).join("");
+const MESSAGE_SHELL = { id: "msg_p", type: "message", role: "assistant", model: "m", content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: 1, output_tokens: 1 } };
+function anthropicProbeStream(kind: ProbeStream): string {
+  const block: [string, unknown][] = kind === "text"
+    ? [["content_block_start", { type: "content_block_start", index: 0, content_block: { type: "text", text: "" } }],
+      ["content_block_delta", { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "ok" } }]]
+    : [["content_block_start", { type: "content_block_start", index: 0, content_block: { type: "tool_use", id: "toolu_1", name: "report_word", input: {} } }],
+      // The deltas a mismatched relay drops: the block opens and closes with nothing in between.
+      ...(kind === "tool" ? [["content_block_delta", { type: "content_block_delta", index: 0, delta: { type: "input_json_delta", partial_json: "{\"word\": " } }],
+        ["content_block_delta", { type: "content_block_delta", index: 0, delta: { type: "input_json_delta", partial_json: "\"ok\"}" } }]] as [string, unknown][] : [])];
+  return sse([
+    ["message_start", { type: "message_start", message: MESSAGE_SHELL }],
+    ...block,
+    ["content_block_stop", { type: "content_block_stop", index: 0 }],
+    ["message_delta", { type: "message_delta", delta: { stop_reason: kind === "text" ? "end_turn" : "tool_use", stop_sequence: null }, usage: { output_tokens: 3 } }],
+    ["message_stop", { type: "message_stop" }],
+  ]);
+}
+function openaiProbeStream(kind: ProbeStream): string {
+  const chunk = (delta: unknown, finish: string | null = null) => `data: ${JSON.stringify({ id: "c1", model: "m", choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`;
+  if (kind === "text") return `${chunk({ content: "ok" }, "stop")}data: [DONE]\n\n`;
+  const open = chunk({ tool_calls: [{ index: 0, id: "call_1", type: "function", function: { name: "report_word", arguments: "" } }] });
+  const args = kind === "tool" ? chunk({ tool_calls: [{ index: 0, function: { arguments: "{\"word\":" } }] }) + chunk({ tool_calls: [{ index: 0, function: { arguments: "\"ok\"}" } }] }) : "";
+  return `${open}${args}${chunk({}, "tool_calls")}data: [DONE]\n\n`;
+}
+
+async function probeEndpoint(stream: ProbeStream, plainStatus = 200): Promise<{ base: string; requests: { path: string; body: Record<string, unknown> }[]; close: () => Promise<void> }> {
+  const { createServer } = await import("node:http");
+  const requests: { path: string; body: Record<string, unknown> }[] = [];
+  const server = createServer((req, res) => {
+    let raw = "";
+    req.on("data", chunk => { raw += chunk; });
+    req.on("end", () => {
+      const body = JSON.parse(raw || "{}") as Record<string, unknown>;
+      requests.push({ path: req.url ?? "", body });
+      const openai = req.url?.endsWith("/chat/completions") === true;
+      if (plainStatus !== 200) {
+        res.writeHead(plainStatus, { "content-type": "application/json" });
+        res.end(JSON.stringify({ type: "error", error: { type: "authentication_error", message: "invalid api key" } }));
+        return;
+      }
+      if (body.stream === true) {
+        res.writeHead(200, { "content-type": "text/event-stream" });
+        res.end(openai ? openaiProbeStream(stream) : anthropicProbeStream(stream));
+        return;
+      }
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify(openai
+        ? { id: "c0", object: "chat.completion", model: "m", choices: [{ index: 0, message: { role: "assistant", content: "ok" }, finish_reason: "stop" }], usage: { prompt_tokens: 1, completion_tokens: 1 } }
+        : { ...MESSAGE_SHELL, content: [{ type: "text", text: "ok" }], stop_reason: "end_turn" }));
+    });
+  });
+  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+  const base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+  return { base, requests, close: () => new Promise(resolve => server.close(() => resolve())) };
+}
+
+async function probe(wire: "anthropic" | "openai", stream: ProbeStream, plainStatus = 200) {
+  const { testProvider } = await import("./provider.ts");
+  const endpoint = await probeEndpoint(stream, plainStatus);
+  const profile: ProviderProfile = { ...resolveProviderPreset("custom")!, model: "m", baseUrl: endpoint.base, wire, keyEnv: "AGENTBOX_TEST_PROBE_KEY" };
+  try {
+    const outcome = await testProvider(profile, "k-probe", { toolCall: true }).then(value => ({ ok: value }), (error: unknown) => ({ error }));
+    return { outcome, requests: endpoint.requests };
+  } finally {
+    await endpoint.close();
+  }
+}
+
+test("the connection test passes only when a streamed tool call brings its argument back, on either protocol (INV-2963)", async () => {
+  for (const wire of ["anthropic", "openai"] as const) {
+    const { outcome, requests } = await probe(wire, "tool");
+    assert.ok("ok" in outcome, `${wire}: ${String((outcome as { error?: unknown }).error)}`);
+    const streamed = requests.find(request => request.body.stream === true);
+    assert.ok(streamed, `${wire}: the test streams, as a turn does`);
+    const tools = streamed.body.tools as { name?: string; function?: { name: string; parameters: { required: string[] } }; input_schema?: { required: string[] } }[];
+    assert.equal(tools.length, 1);
+    assert.deepEqual(tools[0]!.input_schema?.required ?? tools[0]!.function?.parameters.required, ["word"], `${wire}: the one tool has a required argument`);
+    assert.ok(streamed.body.tool_choice !== undefined, `${wire}: the tool is forced`);
+  }
+});
+
+test("a stream that drops the tool argument fails the test as a protocol mismatch, in both directions (INV-2963)", async () => {
+  const { WireProbeError } = await import("./wire-probe.ts");
+  // Saved as Anthropic in front of a relay that really speaks OpenAI, and the other way round.
+  for (const wire of ["anthropic", "openai"] as const) {
+    const { outcome } = await probe(wire, "tool-without-arguments");
+    assert.ok("error" in outcome, `${wire}: an empty {} is not a pass`);
+    assert.ok(outcome.error instanceof WireProbeError);
+    assert.equal(outcome.error.reason, "wire-mismatch");
+  }
+});
+
+test("a model that answers in words is told apart from a mismatch, and is not a pass (INV-2963)", async () => {
+  const { WireProbeError } = await import("./wire-probe.ts");
+  for (const wire of ["anthropic", "openai"] as const) {
+    const { outcome } = await probe(wire, "text");
+    assert.ok("error" in outcome && outcome.error instanceof WireProbeError, wire);
+    assert.equal(outcome.error.reason, "no-tool-call");
+  }
+});
+
+test("a refused key fails on the plain request with the vendor's words, before any tool call is tried (INV-2963)", async () => {
+  const { WireProbeError } = await import("./wire-probe.ts");
+  for (const wire of ["anthropic", "openai"] as const) {
+    const { outcome, requests } = await probe(wire, "tool", 401);
+    assert.ok("error" in outcome && !(outcome.error instanceof WireProbeError), wire);
+    assert.match(String((outcome.error as Error).message), /invalid api key/);
+    assert.equal(requests.length, 1, `${wire}: one request, the plain one`);
+  }
+});
+
+test("a preset's connection test stays the one plain request (INV-2963)", async () => {
+  const { testProvider } = await import("./provider.ts");
+  const endpoint = await probeEndpoint("text");
+  try {
+    const profile: ProviderProfile = { ...resolveProviderPreset("custom")!, model: "m", baseUrl: endpoint.base, keyEnv: "AGENTBOX_TEST_PROBE_KEY" };
+    await testProvider(profile, "k-probe");
+    assert.equal(endpoint.requests.length, 1);
+  } finally {
+    await endpoint.close();
+  }
+});

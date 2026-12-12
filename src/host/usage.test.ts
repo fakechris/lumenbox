@@ -215,6 +215,7 @@ const MODEL_CALLS: Record<string, string> = {
   "orchestrator.ts:askBounded": "usage.recordAside(request.kind): steward or handoff (INV-1190)",
   "orchestrator.ts:generateTeachingDraft": "usage.recordAside('review'), with explicit caller and agent",
   "provider.ts:testProvider": "unmetered on purpose: an operator's connectivity probe, 16 tokens, no owner",
+  "provider.ts:toolRoundTrip": "unmetered on purpose: the same probe's one streamed tool call (INV-2963), no owner",
 };
 
 /**
