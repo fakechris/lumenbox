@@ -5,7 +5,7 @@ schedule: "0 2 * * *"
 timezone: {timezone}
 deliver: {chat}
 paused: true
-allowed-tools: bash, read_file, write_file, edit_file, list_dir
+allowed-tools: bash, read_file, write_file, edit_file, list_dir, NothingToSay
 ---
 
 Repository: {repo}

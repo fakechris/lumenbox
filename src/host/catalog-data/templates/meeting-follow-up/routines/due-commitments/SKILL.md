@@ -5,7 +5,7 @@ schedule: "30 8 * * 1-5"
 timezone: {timezone}
 deliver: {chat}
 paused: true
-allowed-tools: read_file
+allowed-tools: read_file, NothingToSay
 ---
 
 Read the ledger at `/home/box/work/meetings/commitments.md` and report what is due today or late.

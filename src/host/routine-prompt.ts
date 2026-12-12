@@ -3,6 +3,21 @@
  */
 
 import { DOCKER_WORK } from "./box-paths.ts";
+import { ROUTINE_OUTBOUND_TOOL } from "./routine-outbound.ts";
+import { ROUTINE_OUTCOME_TOOL } from "./routine-outcome.ts";
+
+/**
+ * The tools the host offers a routine whatever its `allowed-tools` says: its notes for next time, how it reports how the
+ * run went, how a declared message is sent, and how it stays silent when there is nothing to report — every tool these
+ * prompts tell it to call, so a prompt and an offer cannot disagree (INV-2974). Without NothingToSay a run with nothing
+ * to say ended in prose, and the prose was delivered to the chat.
+ */
+export const ROUTINE_HOST_TOOLS: readonly string[] = ["Checkpoint", ROUTINE_OUTCOME_TOOL, ROUTINE_OUTBOUND_TOOL, "NothingToSay"];
+
+/** What a routine that declares `allowed-tools` is offered: those, and the host's own (INV-2974). */
+export function routineToolScope(declared: readonly string[]): string[] {
+  return [...new Set([...declared, ...ROUTINE_HOST_TOOLS])];
+}
 
 /**
  * What a scheduled turn is told.
