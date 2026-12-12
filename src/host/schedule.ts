@@ -35,7 +35,7 @@
 import { describeSchedule, nextFire, type Schedule } from "./schedule-time.ts";
 import { RoutineOnce } from "./routine-once.ts";
 import { envNumber } from "../config.ts";
-import { webhookPrompt } from "./webhooks.ts";
+import { waitForWebhookRun, webhookPrompt } from "./webhooks.ts";
 import type { DeliverWhen } from "./routine-resolve.ts";
 import type { RunResult } from "./run-result.ts";
 /** How one run ended, as its runner tells it: the result, why, a code, its own turns' tokens (INV-2153), and what it reported in one line (INV-2641). */
@@ -840,11 +840,11 @@ export class Scheduler {
    *
    * Same bookkeeping as every other run — the pause switch, the "already running" guard, the
    * records the automations page reads — because to a person this is the same object as a timer,
-   * differing only in what starts it. It does not wait for the turn: whatever called the URL is a
-   * phone on a train, and it gets its answer in milliseconds either way. Its URL is one box's routine of the slug (webhooks.ts
-   * keeps a URL per box and slug, INV-2784): that box's runs; none named and two boxes with one, refused rather than one guessed.
+   * differing only in what starts it. The URL names one box's routine (INV-2784).
+   * `wait` asks for the caller's own reply, optionally until a monotonic deadline; refusal
+   * checks must still finish before telling the caller that a run was accepted.
    */
-  async fireWebhook({ slug, boxId }: RoutinePlace, body: string, from?: string, options: { wait?: boolean } = {}): Promise<{ ok: true; said?: string } | { ok: false; reason: string; recorded?: true }> {
+  async fireWebhook({ slug, boxId }: RoutinePlace, body: string, from?: string, options: { wait?: true | number } = {}): Promise<{ ok: true; said?: string; pending?: true } | { ok: false; reason: string; recorded?: true }> {
     const hooked = (this.deps.hooked === undefined ? [] : await this.deps.hooked().catch(() => [])).filter(candidate => candidate.slug === slug && (boxId === undefined || this.keyOf(candidate) === this.keyOf({ slug, boxId })));
     if (hooked.length > 1) return { ok: false, reason: `More than one box has a webhook routine "${slug}"; its URL must name the box.` };
     const skill = hooked[0];
@@ -887,7 +887,7 @@ export class Scheduler {
 
     // The caller asked to be told what happened, and is holding a connection open for it. Awaited
     // here rather than fired and forgotten, and the bookkeeping is the same either way.
-    if (options.wait === true && this.deps.runAndSay !== undefined) {
+    if (options.wait !== undefined && this.deps.runAndSay !== undefined) {
       const runAndSay = this.deps.runAndSay;
       let said: string | undefined;
       let failure: string | undefined;
@@ -906,8 +906,8 @@ export class Scheduler {
         }
       }, deliver);
       this.event(called, run);
-      await run;
-      return failure === undefined ? { ok: true, ...(said !== undefined ? { said } : {}) } : { ok: false, reason: failure };
+      const result = run.then(() => failure === undefined ? { ok: true as const, ...(said !== undefined ? { said } : {}) } : { ok: false as const, reason: failure });
+      return typeof options.wait === "number" ? waitForWebhookRun(result, options.wait) : result;
     }
 
     this.event(called, this.launch(skill, agent, taken, () => this.deps.run(agent, prompt, skill.deliver, skill.slug, skill.allowedTools, skill.deliverWhen, undefined, undefined, skill.urgency, taken), deliver));

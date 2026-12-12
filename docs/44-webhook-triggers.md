@@ -80,6 +80,13 @@ must not start work.
 the policy gate, the budget, the pause switch, the automations list, the same records. A webhook
 routine that is paused does not fire, and a box over budget stops rather than draining.
 
+**During a Host restart**, once the port is listening, an authenticated request can wait up to
+25 seconds for recovery before it starts. A full queue or an expired wait returns HTTP 503 and
+doesn't run the routine; retry after the delay in the `Retry-After` header. A disconnected request
+that was still waiting is discarded. If your proxy or sender times out sooner, configure retries
+for periods when the Host is down or still recovering. In Kubernetes, the Service routes only
+to ready Pods, so a sender using that Service still needs retries across a restart.
+
 ## Reaching it from a phone
 
 The URL points at whatever this installation is reachable at. On a laptop that is
@@ -99,8 +106,10 @@ POST /hooks/<id>?wait=30
 
 A shortcut can then show the result instead of trusting that something happened. If the routine
 outlives the wait the answer is `202 {"done":false}` — the work is not cancelled, and the run is
-in the app. Without the parameter nothing changes: `202` immediately, which is right for a phone
-on a train.
+in the app. Time spent waiting for Host recovery uses this budget too. If it uses up the budget,
+the request can still start the routine and return `202` without waiting for its answer.
+The timeout doesn't turn a refused start into acceptance or send the result to the routine's chat.
+Omit `wait` if you only need the acceptance response.
 
 ## Signed bodies
 

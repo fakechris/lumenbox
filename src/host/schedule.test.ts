@@ -998,13 +998,19 @@ test("an organisation's routines run with nobody writing for eight days; one tha
 test("a waiting webhook whose turn never started is told it did not run, and three of them do not pause it", async () => {
   const dir = tempDir("webhook-unstarted-");
   try {
-    let started = false;
-    const hook = { slug: "intake", name: "Intake", path: "/p", webhook: true };
+    let started = false, outbound = 0, direct = 0, slowLookup = false;
+    const hook = { slug: "intake", name: "Intake", path: "/p", webhook: true, deliver: "test:chat" };
     const ended: string[] = [];
     const scheduler = new Scheduler({
-      due: async () => [], hooked: async () => [hook], defaultAgent: () => "ada",
-      run: async () => {}, path: join(dir, "schedules.jsonl"), log: () => {},
-      runAndSay: async () => started ? { said: "Filed.", result: "done", tokens: 100 } : { result: "failed", code: NOT_STARTED, reason: "its turn did not start: Ada is waiting on an earlier request in this chat (secret plan)" },
+      due: async () => [], hooked: async () => {
+        if (slowLookup) await new Promise(resolve => setTimeout(resolve, 30));
+        return [hook];
+      }, defaultAgent: () => "ada",
+      run: async () => { outbound += 1; }, path: join(dir, "schedules.jsonl"), log: () => {},
+      runAndSay: async () => {
+        direct += 1;
+        return started ? { said: "Filed.", result: "done", tokens: 100 } : { result: "failed", code: NOT_STARTED, reason: "its turn did not start: Ada is waiting on an earlier request in this chat (secret plan)" };
+      },
       spentSinceAgent: () => 150, // the agent's other chat billed meanwhile: not this run's (INV-2153)
       finished: skill => { ended.push(skill.slug); },
     });
@@ -1022,6 +1028,11 @@ test("a waiting webhook whose turn never started is told it did not run, and thr
     assert.deepEqual(await scheduler.fireWebhook({ slug: hook.slug }, "payload", undefined, { wait: true }), { ok: true, said: "Filed." });
     assert.equal(scheduler.runs(hook.slug)[0]?.outcome, "done");
     assert.equal(scheduler.runs(hook.slug)[0]?.tokens, 100, "a run that started is billed its own turn's tokens");
+    assert.deepEqual(await scheduler.fireWebhook({ slug: hook.slug }, "payload", undefined, { wait: performance.now() }), { ok: true, pending: true });
+    assert.deepEqual({ direct, outbound }, { direct: 5, outbound: 0 }, "an expired wait does not send the result to the chat");
+    slowLookup = true;
+    assert.deepEqual(await scheduler.fireWebhook({ slug: "missing" }, "payload", undefined, { wait: performance.now() + 10 }),
+      { ok: false, reason: 'No webhook routine "missing".' }, "the deadline cannot hide a slow refusal");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
