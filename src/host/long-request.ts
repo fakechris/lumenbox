@@ -11,7 +11,8 @@
  * One function, called from the turn at the budget line. It decides; the loop does the rest.
  */
 import { DEFAULT_PURSUIT_LIMITS, newPursuit } from "./goal-mode.ts";
-import type { TaskStore } from "./tasks.ts";
+import { SYSTEM_SENDER } from "../agents/senders.ts";
+import type { TaskChangeOrigin, TaskStore } from "./tasks.ts";
 
 export interface LongRequestLimits { continuations: number; activeMs: number }
 
@@ -50,7 +51,13 @@ export interface BudgetSlice {
   conversation: string;
   /** Whether any tool that is work ran in the slice. A slice that only talked is not continued. */
   worked: boolean;
+  /** Whose word the slice carried out: a person who opened or steered the turn, another agent, or the host's own wake. */
+  origin: TaskChangeOrigin;
 }
+
+/** Whose word a turn's messages are: a person's (`fromId: "user"`, not synthetic), another agent's, or the host's. */
+export const sliceOrigin = (personSpoke: boolean, inbound: readonly { fromId: string }[]): TaskChangeOrigin =>
+  personSpoke ? "person" : inbound.some(message => message.fromId !== "user" && message.fromId !== SYSTEM_SENDER) ? "agent" : "system";
 
 /** True when the host will continue this request itself; the turn then says so instead of handing back. */
 export function continueAcrossBudget(tasks: TaskStore, slice: BudgetSlice, limits: LongRequestLimits): boolean {
@@ -66,10 +73,11 @@ export function continueAcrossBudget(tasks: TaskStore, slice: BudgetSlice, limit
     const pursuit = newPursuit({ objective: task.description ?? task.title, workId: slice.workId, completion: "answer", limits });
     return tasks.setPursuit(task.id, current => current, "the request reached its turn budget with work done; the host continues it", undefined, undefined, pursuit) !== undefined;
   }
-  // A request that was answered, taken up again by the person, and ran long a second time: the same
-  // allowance, not a fresh one.
+  // A request that was answered, taken up again, and ran long a second time: the same allowance, not a fresh one.
+  // A card that ended is reopened only when the person's own word started the slice; the host's or an agent's
+  // continuation is refused by the board (ended-card-stays-ended) and the turn hands back as it always did.
   const pursuit = task.pursuit;
   if (pursuit.completion !== "answer" || pursuit.status !== "complete") return false;
   if (pursuit.spent.continuations >= pursuit.limits.continuations || pursuit.spent.activeMs >= pursuit.limits.activeMs) return false;
-  return tasks.setPursuit(task.id, current => ({ ...current, status: "active" }), "taken up again and reached its turn budget; the host continues it") !== undefined;
+  return tasks.setPursuit(task.id, current => ({ ...current, status: "active" }), "taken up again and reached its turn budget; the host continues it", undefined, undefined, undefined, slice.origin) !== undefined;
 }

@@ -23,6 +23,14 @@ import { dependencyView } from "./task-deps.ts";
 import { reviewOf } from "./task-meaning.ts";
 import type { Task, TaskStore } from "./tasks.ts";
 
+/** Why a task is not closed by its turn ending, or undefined for the one-shot ask that is (INV-817): a due date, a wait or acceptance criteria mean a check was promised. */
+export function heldForReview(task: Pick<Task, "due" | "waitingOn" | "contract" | "signOff">): string | undefined {
+  if (task.contract?.acceptance !== undefined) return "it has acceptance criteria"; if (task.signOff === true) return "the person asked to see it first"; // INV-1904
+  if (task.due !== undefined) return `it is due ${task.due}`;
+  if (task.waitingOn !== undefined) return `it is waiting on ${task.waitingOn}`;
+  return undefined;
+}
+
 /** The harness actor that ends a review nobody needs to answer. */
 export { BOOKKEEPERS, SETTLE_ACTOR };
 /** A review unanswered this long ends, unless other work waits on it. */

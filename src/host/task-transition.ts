@@ -18,9 +18,6 @@
  * (what a recovery and a work root do to each status), and `DOORS` (what each door does to every
  * dimension). `transitionTable` prints them; task-transition.test.ts runs every door over every
  * state and holds the result to them.
- *
- * A cell marked `undecided` is today's behaviour kept because the right rule is a product decision
- * that neither a document nor a test states.
  */
 import { envNumber } from "../config.ts";
 import { type Pursuit, taskStatusFor } from "./goal-mode.ts";
@@ -34,7 +31,7 @@ import { notReady } from "./task-deps.ts";
 import { clampDescription, dueOf } from "./task-fields.ts";
 import { type NewTaskChange, withChange } from "./task-history.ts";
 import type { Level } from "./autonomy-level.ts";
-import { type BlockedFor, keepMeaning } from "./task-meaning.ts";
+import { type BlockedFor, blockedFor, keepMeaning } from "./task-meaning.ts";
 import type { Task, TaskChange, TaskRecovery, TaskStatus } from "./tasks.ts";
 
 /** Kept on each task so a snapshot stays one line, not a graph; a note holds a delivery and a request to the person in full (INV-1923). */
@@ -80,7 +77,8 @@ export interface TaskUpdate {
 export type TaskMove =
   | { door: "update"; changes: TaskUpdate; run?: string }
   /** A write to the goal; `initial` is the host's pursuit for a live task that has none (INV-1823). */
-  | { door: "pursuit"; change: (pursuit: Pursuit) => Pursuit; note: string; initial?: Pursuit }
+  /** `origin`: whose word the write carries out, when that is not who writes it (a continuation the person's message started). */
+  | { door: "pursuit"; change: (pursuit: Pursuit) => Pursuit; note: string; initial?: Pursuit; origin?: TaskChangeOrigin }
   | { door: "recovery"; operationId: string; status: TaskRecovery["status"] }
   /** The card follows its work root: `phase` is where the root now stands. */
   | { door: "root"; phase: string | undefined }
@@ -298,7 +296,14 @@ export type PursuitVerdict = "refuses" | "keeps" | "follows";
  * What a write to a pursuit does to the card, by where the goal and the card stand; the first row that matches decides.
  * `background` is a write by the host's own bookkeeping, a harness actor or an agent: not a person's word.
  */
-export const PURSUIT_RULES: readonly { rule: string; says: string; verdict: PursuitVerdict; undecided?: true; matches: (write: PursuitWrite) => boolean }[] = [
+export const PURSUIT_RULES: readonly { rule: string; says: string; verdict: PursuitVerdict; matches: (write: PursuitWrite) => boolean }[] = [
+  {
+    // Checked before bookkeeping: paused → paused leaves the status where it was, and the reason is the person's.
+    rule: "a-persons-pause-keeps-its-reason",
+    says: "a pause a person set keeps its reason until a person changes it",
+    verdict: "refuses",
+    matches: ({ before, after, background }) => before?.status === "paused" && before.pausedReason === "person" && after.status === "paused" && after.pausedReason !== "person" && background,
+  },
   {
     // A cost line, a counter, a checklist item: the goal is where it was, so the card is too. This is what moved an
     // accepted goal from done back to review when its executor's turn ended late.
@@ -328,12 +333,11 @@ export const PURSUIT_RULES: readonly { rule: string; says: string; verdict: Purs
     matches: ({ task, after }) => ended(task.status) && after.status === "cleared",
   },
   {
-    // The host continuing a request that was answered and taken up again (long-request.ts).
+    // A request that was answered and taken up again (long-request.ts): only the person's own word reopens what ended.
     rule: "answered-request-taken-up-again",
-    says: "an answered request whose card ended, made active again, has its card follow (doing)",
+    says: "an answered request whose card ended, made active again on the person's own word, has its card follow (doing)",
     verdict: "follows",
-    undecided: true,
-    matches: ({ task, before, after }) => ended(task.status) && before?.completion === "answer" && before.status === "complete" && after.status === "active",
+    matches: ({ task, before, after, background }) => ended(task.status) && before?.completion === "answer" && before.status === "complete" && after.status === "active" && !background,
   },
   {
     rule: "ended-card-stays-ended",
@@ -355,7 +359,7 @@ function pursue(task: Task, move: Extract<TaskMove, { door: "pursuit" }>, by: st
   const before = task.pursuit ?? (ended(task.status) ? undefined : move.initial);
   if (before === undefined) return refuse("no-pursuit", `${task.id} has no goal to change.`);
   const after = move.change(before);
-  const background = resolveOrigin(by, task.assigneeId, world.agents?.has(by) === true) !== "person";
+  const background = (move.origin ?? resolveOrigin(by, task.assigneeId, world.agents?.has(by) === true)) !== "person";
   const rule = PURSUIT_RULES.find(row => row.matches({ task, before: task.pursuit, after, background }))!;
   if (rule.verdict === "refuses") return refuse(rule.rule, `${task.id} is ${task.status} and its goal is ${before.status}; ${rule.says}. Nothing changed.`);
   const status = rule.verdict === "keeps" ? task.status : taskStatusFor(after);
@@ -366,20 +370,25 @@ function pursue(task: Task, move: Extract<TaskMove, { door: "pursuit" }>, by: st
 
 // ── recovery, the work root, withdrawal ────────────────────────────────────────────────────────────────────────────
 
+/** Where a card stands for a recovery: a blocked card is either one whose turn failed or one that waits (on a person, a sign-in, other work). */
+export type RecoveryCard = Exclude<TaskStatus, "blocked"> | "blocked, turn failed" | "blocked, waiting";
+export const recoveryCard = (task: Task): RecoveryCard =>
+  task.status !== "blocked" ? task.status : blockedFor(task) === "channel-failure" ? "blocked, turn failed" : "blocked, waiting";
+
 /**
- * What a recovery attempt that starts running does to a card without a goal, by its status. Work that ended stays
- * ended and a delivered result stays delivered: redoing the request is not reopening the card. A goal's card follows
- * its pursuit and work whose root was cancelled is not revived, whatever this says.
+ * What a recovery attempt that starts running does to a card without a goal. Work that ended stays ended and a
+ * delivered result stays delivered: redoing the request is not reopening the card. A card blocked because its turn
+ * failed is what a recovery is for; one parked on a person still waits for their answer (INV-2851). A goal's card
+ * follows its pursuit and work whose root was cancelled is not revived, whatever this says.
  */
-export const RECOVERY_START: Record<TaskStatus, { to: TaskStatus; undecided?: true }> = {
-  open: { to: "doing" },
-  doing: { to: "doing" },
-  // A card blocked because its turn failed is what a recovery is for, and one parked on a person is not; until that
-  // difference is a field, both are started as before.
-  blocked: { to: "doing", undecided: true },
-  review: { to: "review" },
-  done: { to: "done" },
-  dropped: { to: "dropped" },
+export const RECOVERY_START: Record<RecoveryCard, TaskStatus> = {
+  open: "doing",
+  doing: "doing",
+  "blocked, turn failed": "doing",
+  "blocked, waiting": "blocked",
+  review: "review",
+  done: "done",
+  dropped: "dropped",
 };
 
 const RECOVERY_NEXT: Record<TaskRecovery["status"], readonly TaskRecovery["status"][]> = { prepared: ["running", "failed"], running: ["completed", "failed"], completed: [], failed: [] };
@@ -390,7 +399,7 @@ function recover(task: Task, move: Extract<TaskMove, { door: "recovery" }>, by: 
   if (current.status === move.status) return refuse("recovery-unchanged", `Recovery attempt ${current.attempt} is already ${move.status}.`);
   if (!RECOVERY_NEXT[current.status].includes(move.status)) return refuse("recovery-order", `Recovery attempt ${current.attempt} is ${current.status}; it cannot become ${move.status}.`);
   const holds = move.status !== "running" || task.pursuit !== undefined || task.workRoot?.state.status === "cancelled";
-  const status = holds ? task.status : RECOVERY_START[task.status].to;
+  const status = holds ? task.status : RECOVERY_START[recoveryCard(task)];
   const at = now.toISOString();
   const line: NewTaskChange = { at, by, origin: "system", ...(status !== task.status ? { status } : {}), note: `recovery attempt ${current.attempt} ${move.status}` };
   const recoveries = task.recoveries!.map(item => item.operationId === move.operationId ? { ...current, status: move.status } : item);
@@ -513,7 +522,28 @@ export function transition(task: Task, move: TaskMove, by: string, now: Date, wo
   const moved = through(task, move, by, now, world);
   if ("refused" in moved) return moved;
   const blocked = move.door === "update" && moved.task.status === "blocked" && move.changes.status === "blocked" ? move.changes.blockedFor : undefined;
-  return { ...moved, task: keepMeaning(task, moved.task, id => world.agents?.has(id) === true, blocked) };
+  return { ...moved, task: keepMeaning(task, settle(task, moved.task), id => world.agents?.has(id) === true, blocked) };
+}
+
+/** What a move that changed the status took off the card, kept on the line that moved it (INV-2851). */
+export interface TaskCleared { waitingOn?: string; blockedBy?: string[]; snoozeUntil?: string; closeProposal?: Task["closeProposal"] }
+const ENDING_CLEARS = ["waitingOn", "blockedBy", "snoozeUntil"] as const;
+
+/**
+ * Whatever the door, a move of the status answers a close proposal: it was about the card as it stood. A card that
+ * ends (done, dropped) waits on nothing and is put off until nothing, so nobody is nudged or told about work that is
+ * over. signOff stays: it is the person's condition on the work, read only while a result is in review, not a request
+ * still pending. The line that moved the card keeps what was taken, so the history still says it.
+ */
+function settle(before: Task, after: Task): Task {
+  if (after.status === before.status) return after;
+  const proposal = after.closeProposal ?? before.closeProposal;
+  const cleared: TaskCleared = { ...(proposal !== undefined ? { closeProposal: proposal } : {}) };
+  for (const name of ended(after.status) ? ENDING_CLEARS : []) if (after[name] !== undefined) Object.assign(cleared, { [name]: after[name] });
+  if (Object.keys(cleared).length === 0) return after;
+  const next: Task = { ...after, history: after.history.map((line, index) => index === after.history.length - 1 ? { ...line, cleared } : line) };
+  for (const name of Object.keys(cleared) as (keyof TaskCleared)[]) delete next[name];
+  return next;
 }
 
 /** A line or a record added beside the status: the status and the goal are as they were, or it is refused. */
@@ -555,65 +585,58 @@ export interface DoorRules {
   /** Who may, and from which status to which. */
   gates: string;
   does: Record<Dimension, DimensionRule>;
-  /** Cells kept as they were because the rule is a product decision nobody has written down. */
-  undecided?: string[];
 }
 
 const KEPT: Record<Dimension, DimensionRule> = { ...(Object.fromEntries(DIMENSIONS.map(name => [name, "kept"])) as Record<Dimension, DimensionRule>), flag: "kept; marked moved once the status moves" };
+/** What every door that moves the status does beside it (`settle`): a close proposal lapses, and a card that ends waits on nothing. */
+const ENDS = "kept; cleared when the card ends", LAPSES = "lapses when the status moves; otherwise kept";
+const MOVES: Partial<Record<Dimension, DimensionRule>> = { waitingOn: ENDS, blockedBy: ENDS, snoozeUntil: ENDS, closeProposal: LAPSES };
 
 export const DOORS: Record<Door, DoorRules> = {
   update: {
     writers: "TaskStore.update; through it turnFinished, deliveryCommand (submit, request_check, accept, handoff), age (archive), review-settle, the task tools and routes",
     reads: "status, pursuit, proposedBy, reviewerId, blockedBy, workRoot, temporary, aging, closeProposal",
-    gates: "any status → any status; who and which status: STATUS_GATES, the first refusal wins",
+    gates: "any status → any status; who and which status: STATUS_GATES, the first refusal wins. Whether the people a task is put to can reach its box is " +
+      "checked before, at the web route (updateRefusal): it needs to look at the box, and transition is pure",
     does: {
       ...KEPT,
       status: "the status asked for, once every gate passes; a temporary card ended by whoever made it is dropped",
       pursuit: "cleared when the requester drops the card; otherwise kept",
-      waitingOn: "named", blockedBy: "named", snoozeUntil: "named", delivery: "named", signOff: "named",
-      closeProposal: "cleared by any change its requester makes; otherwise kept",
+      waitingOn: "named; cleared when the card ends", blockedBy: "named; cleared when the card ends", snoozeUntil: "named; cleared when the card ends", delivery: "named",
+      signOff: "named; kept when the card ends (a condition on the work, read only in review)",
+      closeProposal: "cleared by any change its requester makes, and when anyone moves the status; otherwise kept",
       aging: "count and clock start over, unless the ageing sweep wrote it or the change only puts a nudged task off",
     },
-    undecided: [
-      "waitingOn, blockedBy, snoozeUntil, signOff and a close proposal stay on a card that ends (done, dropped)",
-      "a close proposal survives a status change made by anyone but the requester",
-      "whether the people a task is put to can reach its box is asked at the web route (updateRefusal), not here",
-    ],
   },
   pursuit: {
     writers: "TaskStore.setPursuit: goal loop, goal gate, /goal commands, the side door, long requests, work control, the Goal tool",
     reads: "status, pursuit (status, pausedReason, completion), assigneeId",
     gates: "PURSUIT_RULES, the first row that matches",
-    does: { ...KEPT, status: "kept or follows the pursuit, by PURSUIT_RULES", pursuit: "written, unless the write is refused" },
-    undecided: [
-      "an answered request whose card ended is reopened (doing) when the host continues it again",
-      "a background write may relabel a person's pause with another reason (paused → paused)",
-    ],
+    does: { ...KEPT, ...MOVES, status: "kept or follows the pursuit, by PURSUIT_RULES", pursuit: "written, unless the write is refused" },
   },
   recovery: {
     writers: "TaskStore.setRecoveryStatus (/recover started and finished)",
     reads: "status, pursuit, workRoot, recoveries",
     gates: "prepared → running or failed; running → completed or failed. Running moves the card by RECOVERY_START; a goal's card and cancelled work stay",
-    does: { ...KEPT, status: "RECOVERY_START when the attempt starts running; otherwise kept", recoveries: "the attempt's status" },
-    undecided: ["a blocked card is set doing when its recovery starts, whether it was blocked by a failed turn or parked on a person"],
+    does: { ...KEPT, closeProposal: LAPSES, status: "RECOVERY_START when the attempt starts running; otherwise kept", recoveries: "the attempt's status" },
   },
   root: {
     writers: "followRoot (work-root-store.ts), on every write of a work root",
     reads: "status, pursuit",
     gates: "ROOT_FOLLOWS: open → doing when the root runs or waits, open or doing → dropped when it is cancelled; a goal's card and every other status stay",
-    does: { ...KEPT, status: "ROOT_FOLLOWS" },
+    does: { ...KEPT, ...MOVES, status: "ROOT_FOLLOWS" },
   },
   release: {
     writers: "TaskWorkRoots.release (a stranded plan, at start)",
     reads: "status",
     gates: "open or doing → done; every other status stays",
-    does: { ...KEPT, status: "done from open or doing" },
+    does: { ...KEPT, ...MOVES, status: "done from open or doing" },
   },
   withdraw: {
     writers: "TaskStore.withdraw (a person's stop from the chat or the work panel)",
     reads: "status, pursuit, mandate",
     gates: "once: a mandate already withdrawn refuses. Live work is dropped, a goal too",
-    does: { ...KEPT, status: "dropped when live; kept when ended", pursuit: "cleared when the card is dropped", mandate: "withdrawn" },
+    does: { ...KEPT, ...MOVES, status: "dropped when live; kept when ended", pursuit: "cleared when the card is dropped", mandate: "withdrawn" },
   },
   nudge: {
     writers: "TaskStore.recordNudge (a nudge that reached somebody)",
@@ -645,6 +668,7 @@ export const DOORS: Record<Door, DoorRules> = {
     gates: "a live task whose proposal's window passed",
     does: {
       ...KEPT,
+      ...MOVES,
       status: "dropped when nobody objected; kept when the task changed since or is a goal",
       closeProposal: "cleared",
     },
@@ -677,15 +701,14 @@ export function transitionTable(): string {
   lines.push("", `| Door | ${DIMENSIONS.join(" | ")} |`, `|---|${DIMENSIONS.map(() => "---").join("|")}|`);
   for (const [door, rules] of Object.entries(DOORS)) lines.push(`| ${door} | ${DIMENSIONS.map(name => rules.does[name]).join(" | ")} |`);
   lines.push("", "| update gate, in order | Rule |", "|---|---|", ...STATUS_GATES.map(gate => `| ${gate.rule} | ${gate.says} |`));
-  lines.push("", "| pursuit rule, first match | Card | Rule |", "|---|---|---|", ...PURSUIT_RULES.map(row => `| ${row.rule} | ${row.verdict}${row.undecided ? " (undecided)" : ""} | ${row.says} |`));
+  lines.push("", "| pursuit rule, first match | Card | Rule |", "|---|---|---|", ...PURSUIT_RULES.map(row => `| ${row.rule} | ${row.verdict} | ${row.says} |`));
   lines.push("", `| status | recovery starts | ${["running", "waiting", "interrupted", "cancelled"].map(phase => `root ${phase}`).join(" | ")} |`, "|---|---|---|---|---|---|");
-  for (const status of Object.keys(RECOVERY_START) as TaskStatus[]) {
-    const start = RECOVERY_START[status];
+  for (const card of Object.keys(RECOVERY_START) as RecoveryCard[]) {
+    const status = card.split(",")[0] as TaskStatus, start = RECOVERY_START[card];
     const roots = ["running", "waiting", "interrupted", "cancelled"].map(phase => ROOT_FOLLOWS[status]?.[phase] ?? "stays");
-    lines.push(`| ${status} | ${start.to === status ? "stays" : start.to}${start.undecided ? " (undecided)" : ""} | ${roots.join(" | ")} |`);
+    lines.push(`| ${card} | ${start === status ? "stays" : start} | ${roots.join(" | ")} |`);
   }
-  const undecided = Object.entries(DOORS).flatMap(([door, rules]) => (rules.undecided ?? []).map(text => `- ${door}: ${text}`));
   lines.push("", "| Field | Written when | Ends | Legacy fallback (task-legacy.ts) |", "|---|---|---|---|", ...FIELDS.map(row => `| ${row.field} | ${row.written} | ${row.ends} | ${row.legacy} |`));
-  lines.push("", "As today, undecided:", ...undecided, "", `Through the record door (a line or a record, no status): ${NOTE_ONLY_WRITERS.join("; ")}.`);
+  lines.push("", `Through the record door (a line or a record, no status): ${NOTE_ONLY_WRITERS.join("; ")}.`);
   return lines.join("\n");
 }

@@ -175,7 +175,7 @@ test("a request that only talked at the budget line, or a card somebody made by 
   const tasks = new TaskStore(null);
   const byHand = tasks.create({ title: "A card made by hand", requester: "person", assigneeId: "a1", conversation: "main" })!;
   const limits = longRequestLimits();
-  assert.equal(continueAcrossBudget(tasks, { taskId: byHand.id, workId: "w", agentId: "a1", conversation: "main", worked: true }, limits), false);
-  assert.equal(continueAcrossBudget(tasks, { taskId: undefined, workId: "w", agentId: "a1", conversation: "main", worked: true }, limits), false);
+  assert.equal(continueAcrossBudget(tasks, { taskId: byHand.id, workId: "w", agentId: "a1", conversation: "main", worked: true, origin: "person" }, limits), false);
+  assert.equal(continueAcrossBudget(tasks, { taskId: undefined, workId: "w", agentId: "a1", conversation: "main", worked: true, origin: "person" }, limits), false);
   assert.equal(tasks.get(byHand.id)!.pursuit, undefined);
 });

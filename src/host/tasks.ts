@@ -26,8 +26,8 @@ import { agentboxHome, envNumber } from "../config.ts";
 import { deliveredFollowUp, type FollowUp, type HandBackResult, handBack as handBackFollowUp } from "./follow-up.ts";
 import { conversationOfTask, type Pursuit, taskStatusFor } from "./goal-mode.ts";
 import { AGING_ACTOR, GOAL_GATE_ACTOR, mayDeliverOn, type TaskChangeOrigin } from "./task-actors.ts";
-import { blockedFor, type TaskMeaning } from "./task-meaning.ts";
-import { HISTORY_LIMIT, type Refusal, type TaskMove, type TaskUpdate, transition } from "./task-transition.ts";
+import { blockedFor, type TaskMeaning } from "./task-meaning.ts"; import { heldForReview } from "./review-settle.ts";
+import { HISTORY_LIMIT, type Refusal, type TaskCleared, type TaskMove, type TaskUpdate, transition } from "./task-transition.ts";
 import { appendLine, appendLineDurably, type LedgerKind } from "./jsonl.ts"; import { withChange } from "./task-history.ts";
 import { applyFlag, type FlagOutcome, type TaskFlag } from "./task-flag.ts"; import { applyDeliverable, type TaskDeliverable } from "./task-deliverables.ts"; import { applyReply } from "./task-reply.ts";
 import { applyRevalidation, grantMandate, type Mandate, type MandateWorld, type RevalidationResult } from "./mandate.ts";
@@ -59,14 +59,6 @@ export function isTaskStatus(value: string): value is TaskStatus {
   return (TASK_STATUSES as readonly string[]).includes(value);
 }
 
-/** Why a task is not closed by its turn ending, or undefined for the one-shot ask that is (INV-817): a due date, a wait or acceptance criteria mean a check was promised. */
-export function heldForReview(task: Pick<Task, "due" | "waitingOn" | "contract" | "signOff">): string | undefined {
-  if (task.contract?.acceptance !== undefined) return "it has acceptance criteria"; if (task.signOff === true) return "the person asked to see it first"; // INV-1904
-  if (task.due !== undefined) return `it is due ${task.due}`;
-  if (task.waitingOn !== undefined) return `it is waiting on ${task.waitingOn}`;
-  return undefined;
-}
-
 export function isLive(status: TaskStatus): boolean {
   return status !== "done" && status !== "dropped";
 }
@@ -94,6 +86,7 @@ export interface TaskChange {
   closed?: "delivery" | "lapsed"; decide?: true; // INV-1904, review-settle.ts: ended without a person's word (never an acceptance); a check that could not settle it, so a person decides
   heard?: true; // the note is what the person typed in the conversation: the member has it (INV-2384)
   putOff?: true; // the person put the work off until later (snoozeUntil): a decision about when, never an answer (INV-2398)
+  cleared?: TaskCleared; // what this move took off the task as its status moved: a lapsed close proposal, an ended card's waits (INV-2851)
   /**
    * The review gate redirected this move: the assignee tried to accept its own work.
    *
@@ -689,9 +682,10 @@ export class TaskStore {
     note: string,
     by: string = GOAL_GATE_ACTOR,
     now: Date = new Date(),
-    initial?: Pursuit // for a live task that has none: the host's, when a request outgrows its turn (INV-1823)
+    initial?: Pursuit, // for a live task that has none: the host's, when a request outgrows its turn (INV-1823)
+    origin?: TaskChangeOrigin // whose word the write carries out, when not who writes it (INV-2851)
   ): { task: Task } | undefined {
-    const moved = this.move(id, { door: "pursuit", change, note, ...(initial !== undefined ? { initial } : {}) }, by, now);
+    const moved = this.move(id, { door: "pursuit", change, note, ...(initial !== undefined ? { initial } : {}), ...(origin !== undefined ? { origin } : {}) }, by, now);
     // A write the rules refuse (a cleared goal, a person's pause, a card that ended) changes nothing and is said in the log, not thrown at a background caller.
     if (moved !== undefined && "refused" in moved) this.onWarn(`tasks: goal write refused (${moved.rule}): ${moved.refused} [${note.trim().slice(0, 120)}]`);
     return moved === undefined || "refused" in moved ? undefined : { task: this.get(id)! };
