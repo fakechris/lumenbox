@@ -30,7 +30,6 @@ export interface Handoff {
   body: string;
 }
 
-import { ROUTINE_TRIGGERS } from "./legacy-host-prompts.ts";
 import type { ForkIsolation, ForkMode } from "./worktree-isolation.ts";
 
 /** One child specification accepted by Fork (plain string or structured contract, INV-2603/2605). */
@@ -166,6 +165,8 @@ interface ForwardableMessage {
   synthetic?: boolean;
   kind?: string;
   attachments?: readonly { path?: string; name?: string }[];
+  /** The routine Run this message opened, as the host stamped it (INV-2958): what makes it a routine's delegation. */
+  routineRunId?: string;
 }
 
 function formatAttachments(attachments?: readonly { path?: string; name?: string }[]): string {
@@ -180,9 +181,15 @@ function formatAttachments(attachments?: readonly { path?: string; name?: string
  * Extracts the verbatim triggering user request (plus any uploaded file/image paths) from the
  * parent turn's inbound messages, falling back to the latest non-synthetic user entry in history.
  */
-/** True when text is the host's routine trigger opening (schedule, listener, or webhook). */
-export function isRoutineTriggerText(text: string | undefined): boolean {
-  return typeof text === "string" && text.trim() !== "" && ROUTINE_TRIGGERS.some(pattern => pattern.test(text));
+/**
+ * What a fork is handed of the turn that forked it: the request, and the routine Run when a routine's message opened
+ * that turn. Known by the Run id the host stamped on the message, never by its first words (INV-2974): a routine's
+ * prompt may be reworded, and a fork would lose its assignment without anyone noticing.
+ */
+export function forwardedFor(inbound: readonly ForwardableMessage[], history: readonly ForwardableMessage[] = []): { forwardedRequest?: string; routineRunId?: string } {
+  const forwardedRequest = extractForwardedRequest(inbound, history);
+  const routineRunId = inbound.find(msg => msg.routineRunId !== undefined)?.routineRunId;
+  return { ...(forwardedRequest !== undefined ? { forwardedRequest } : {}), ...(routineRunId !== undefined ? { routineRunId } : {}) };
 }
 
 /**
@@ -218,7 +225,7 @@ export function extractForwardedRequest(
       .join("\n\n");
   }
   const routineTriggers = inbound.filter(
-    msg => msg.fromId === "user" && isRoutineTriggerText(msg.text)
+    msg => msg.fromId === "user" && msg.routineRunId !== undefined && typeof msg.text === "string" && msg.text.trim() !== ""
   );
   if (routineTriggers.length > 0) {
     return routineTriggers
