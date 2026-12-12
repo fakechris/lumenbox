@@ -707,8 +707,8 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
   const pendingHandovers = new PersonWaits<Handover>(join(agentboxHome(), "handovers.jsonl"), log);
 
   let probeKeeper: ProbeKeeper | undefined; // set once the pauses exist; a probe before that is only broadcast (INV-1553)
-  const orchestrator = new Orchestrator({ local: lateReach(() => thisComputer.reach),
   const routineDoors = routineChatDeliveries({ registry, pushBudget, chats: () => chats, log });
+  const orchestrator = new Orchestrator({ local: lateReach(() => thisComputer.reach),
     mandateWorld: () => mandateWorld(),
     pendingQuestions: (agentId, conversation) => questions.list().filter(item => item.agentId === agentId && item.conversation === conversation && item.expiresAt > Date.now()).length,
     registry,
