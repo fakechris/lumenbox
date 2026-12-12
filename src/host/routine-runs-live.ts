@@ -57,7 +57,7 @@ export interface Run {
   /** What its tools recorded of its ending as they were called: the declared outcome, a send held in the Outbox (INV-2973). */
   requestHelp?: (kind: import("./routine-help.ts").HelpKind) => void;
   declared?: RoutineOutcomeDeclaration;
-  parked?: { draftId: string; reason: string };
+  parked?: { draftId?: string; reason: string };
 }
 /** What set a run off: its schedule's window, a person's "run now", an event that called it (a webhook, a message), or the host's own retry of a failed run. */
 export type RunTrigger = "window" | "manual" | "event" | "retry";

@@ -11,6 +11,7 @@ import { join } from "node:path";
 import { OutboxDrafts } from "./outbox-drafts.ts";
 import { PolicyGate } from "./policy.ts";
 import { RoutineGrantLedger } from "./routine-grants.ts";
+import { dispatchRoutineOutcome, type RoutineRunMarks, routineRunEnd } from "./routine-outcome.ts";
 import { computeRoutineContentHash, createRoutineOutboundBridge, dispatchRoutineOutbound } from "./routine-outbound.ts";
 import type { Skill } from "./skills.ts";
 import { dispatchTool, type ToolContext } from "./tools.ts";
@@ -159,4 +160,19 @@ test("a grant approved for one agent's routine does not cover another agent's ro
   assert.equal(a.routineGrants.activeProof("ops-watch", "agent-bob"), undefined);
   const forBob = a.routineGrants.verify({ slug: "ops-watch", agentId: "agent-bob", contentHash: proof.contentHash, action: "send_alert", channel: "dingtalk", target: "cid_ops" });
   assert.equal(forBob.allowed, false);
+});
+
+test("a shell send refused by the outbound gate blocks its run, and a later declared `done` in the same run cannot overwrite it (INV-2973)", async () => {
+  const w = world();
+  const run: RoutineRunMarks = { state: "taken" };
+  const context = { ...w.context, routineRunOf: () => run } as ToolContext;
+  const refused = await dispatchTool("bash", { command: SEND }, context);
+  assert.equal(refused.isError, true);
+  assert.deepEqual(w.ran, [], "nothing was sent");
+  assert.match(run.parked?.reason ?? "", /shell send to a declared chat was refused/);
+  assert.equal(run.parked?.draftId, undefined, "a refusal parks no draft");
+  dispatchRoutineOutcome({ outcome: "done" }, "routine/ops-watch", () => run);
+  const end = routineRunEnd<{ result: "done" | "blocked"; reason?: string }>({ result: "done" }, run, undefined);
+  assert.equal(end.result, "blocked");
+  assert.match(end.reason ?? "", /shell send to a declared chat was refused/);
 });

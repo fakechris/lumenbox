@@ -243,7 +243,8 @@ test("an explicit consent reply reaches only the card's recipient and original c
   const older = await first.ask("check the list");
   const newer = await first.ask("read the report");
   const olderReply = { identity: "feishu:driver", chatKey: "feishu:oc_room", senderLabel: "Ada", text: `/consent ${older} 拒绝` };
-  assert.equal(await first.adapter.inject({ ...olderReply, identity: "feishu:someone-else" }), CONSENT_GONE);
+  // Somebody else is told the truth, that it waits for another person, not that it ended (INV-2977).
+  assert.match(await first.adapter.inject({ ...olderReply, identity: "feishu:someone-else" }) ?? "", /只能由\s*收到这张卡的人\s*回答/);
   assert.equal(await first.adapter.inject({ ...olderReply, chatKey: "feishu:other_room" }), CONSENT_GONE);
   assert.match(await first.adapter.inject(olderReply) ?? "", /已拒绝/);
   assert.deepEqual(first.gate.pending().map(wait => wait.id), [newer]);
@@ -253,6 +254,7 @@ test("an explicit consent reply reaches only the card's recipient and original c
   const manager = first.manage(restarted);
   await tick();
   assert.equal(await restarted.inject(olderReply), CONSENT_GONE, "an ended ID must not fall through to the remaining wait");
+  assert.equal(await restarted.inject({ ...olderReply, identity: "feishu:someone-else" }), CONSENT_GONE, "one that ended has ended, whoever asks");
   assert.match(await restarted.inject({ ...olderReply, text: `/consent ${newer} 允许` }) ?? "", /已允许/);
   assert.deepEqual(first.gate.pending(), []);
   manager.stop();
