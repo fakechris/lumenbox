@@ -1236,6 +1236,7 @@ async function cmdWeb(argv: string[]): Promise<number> {
   // After applyConfigEnv, so a key set in config counts as present.
   for (const line of describeAbsences()) out(dim(line));
 
+  let stopped: Promise<void> | undefined;
   try {
     await startWebServer({
       port,
@@ -1246,6 +1247,7 @@ async function cmdWeb(argv: string[]): Promise<number> {
       shellToken: shellTokenFrom(process.env), // the desktop app's, on a pipe, never in the environment (INV-2393)
       onLog: line => out(dim(line)),
       onReady: url => {
+        stopped = untilStopped();
         out("");
         out(`${bold("agentbox web")} on ${url}`);
         out(dim("Open it in a browser. Ctrl-C to stop."));
@@ -1256,8 +1258,7 @@ async function cmdWeb(argv: string[]): Promise<number> {
     return 1;
   }
 
-  // Hold the process open; the server owns the lifetime from here.
-  await untilStopped();
+  await stopped;
   out("\nstopped");
   return 0;
 }
