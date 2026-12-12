@@ -42,6 +42,14 @@ function modelKeySource(preset) {
     preset.keySource === "saved" ? "ui.next.config.keySaved" : "ui.next.config.noKey");
 }
 
+/** Which wire protocol the custom provider uses now and what decided it (INV-2963); a variable of the shell wins over a saved choice, and says so. */
+function wireNote(preset) {
+  var vars = { wire: preset.wire === "openai" ? t("ui.next.model.wire.openai") : t("ui.next.model.wire.anthropic") };
+  if (preset.wireSource === "saved") return t("ui.next.model.wireSaved", vars);
+  if (preset.wireSource === "environment") return t("ui.next.model.wireEnvironment", vars);
+  return preset.wireSource === "default" ? t("ui.next.model.wireDefault", vars) : "";
+}
+
 function modelForm() {
   var config = model.config, presets = config.presets || [], saved = config.config || {}, search = (config.search || {}).providers || [];
   var box = el("section", "setting"), admin = settings.me && settings.me.role === "admin", effective = config.effective || {};
@@ -53,7 +61,9 @@ function modelForm() {
   var name = el("input"), address = el("input"), key = el("input"), keyNote = el("p", "why"), summary = el("input"), searchKey = el("input"), list = el("datalist");
   var userAgent = el("input"); userAgent.id = "set-user-agent"; userAgent.spellcheck = false; userAgent.maxLength = 200;
   userAgent.value = (config.settings || {}).userAgent || ""; userAgent.placeholder = (config.settings || {}).userAgentDefault || "";
-  var wire = selectOf([["anthropic", t("ui.next.model.wire.anthropic")], ["openai", t("ui.next.model.wire.openai")]], saved.wire || effective.wire || "anthropic");
+  // The protocol the custom provider runs on now, not the live model's: a preset's own protocol says nothing about the custom one (INV-2963).
+  var custom = presets.filter(function (row) { return row.name === "custom"; })[0] || {}, wireWhy = el("p", "why", wireNote(custom));
+  var wire = selectOf([["anthropic", t("ui.next.model.wire.anthropic")], ["openai", t("ui.next.model.wire.openai")]], saved.wire || custom.wire || "anthropic");
   var vision = selectOf([["auto", t("ui.next.model.vision.auto")], ["on", t("ui.next.model.vision.on")], ["off", t("ui.next.model.vision.off")]], (config.settings || {}).vision || "auto");
   var searchProvider = selectOf([["", t("ui.next.model.noSearch")]].concat(search.map(function (row) { return [row.name, row.name]; })), searchWas);
   name.value = saved.model || ""; address.value = saved.baseUrl || ""; summary.value = (config.settings || {}).summaryModel || "";
@@ -62,6 +72,7 @@ function modelForm() {
     var preset = presets.filter(function (row) { return row.name === provider.value; })[0] || {};
     addressLabel.hidden = provider.value !== "custom";
     wireLabel.hidden = provider.value !== "custom";
+    wireWhy.hidden = wireLabel.hidden;
     name.placeholder = preset.model || "";
     keyNote.textContent = preset.keyPresent ? modelKeySource(preset) : t("ui.next.model.keyMissing");
     list.replaceChildren();
@@ -87,7 +98,7 @@ function modelForm() {
       userAgent: userAgent.value, userAgentWas: (config.settings || {}).userAgent || "",
     };
   };
-  [labelled(t("ui.next.config.provider"), provider), labelled(t("ui.next.model.name"), name), addressLabel, wireLabel, labelled(t("ui.next.model.key"), key), keyNote,
+  [labelled(t("ui.next.config.provider"), provider), labelled(t("ui.next.model.name"), name), addressLabel, wireLabel, wireWhy, labelled(t("ui.next.model.key"), key), keyNote,
     labelled(t("ui.next.model.vision"), vision), labelled(t("ui.next.model.summary"), summary), labelled(t("ui.next.model.search"), searchProvider),
     labelled(t("ui.next.model.searchKey"), searchKey), labelled(t("ui.next.model.userAgent"), userAgent), el("p", "why", t("ui.next.model.userAgentNote")), list].forEach(function (node) { box.appendChild(node); });
   var acts = el("div", "acts"), save = el("button", "act-primary", t("ui.next.settings.save")), test = el("button", "act", t("ui.next.model.test"));
