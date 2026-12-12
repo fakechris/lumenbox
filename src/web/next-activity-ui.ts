@@ -3,8 +3,10 @@
  * for an admin — the audit record of commands and windows on a computer. Both are folds in the
  * system view, read when opened; the audit record keeps reading while it is open.
  */
-export const NEXT_ACTIVITY_JS = `
-var activity = { open: "", events: null, error: "", audit: [], auditError: "", next: 0, risk: false, box: "", timer: 0, probes: false };
+import { AUDIT_CURSOR_JS } from "./audit-cursor-ui.ts";
+
+export const NEXT_ACTIVITY_JS = `${AUDIT_CURSOR_JS}
+var activity = { open: "", events: null, error: "", audit: [], auditError: "", next: 0, epoch: "", risk: false, box: "", timer: 0, probes: false };
 
 /** One activity event as a line: who, what, and whether it went wrong. Null for what the feed does not show. */
 function activityLine(event, locale, nameOf, words) {
@@ -46,11 +48,13 @@ function systemFold(title, key, draw) {
 function readAudit() {
   clearTimeout(activity.timer);
   if (activity.open !== "audit" || next.view !== "system" || !activity.box) return;
-  var first = activity.next === 0, query = "boxId=" + encodeURIComponent(activity.box) + (first ? "&tail=1&limit=200" : "&since=" + activity.next + "&limit=200");
+  var first = activity.next === 0 && !activity.epoch, query = "boxId=" + encodeURIComponent(activity.box) + "&" + auditQuery(activity, 200);
   getJson("/api/xwatchdog/events?" + query).then(function (got) {
-    activity.audit = activity.audit.concat(got.events || []).slice(-400); activity.next = got.next_seq || activity.next;
+    var reset = auditAdvance(activity, got); // another sequence space: its tail replaces the list (INV-2952)
+    if (reset) activity.audit = [];
+    activity.audit = activity.audit.concat(got.events || []).slice(-400);
     activity.risk = !!got.at_risk; activity.auditError = "";
-    if ((got.events || []).length || first) render();
+    if ((got.events || []).length || first || reset) render();
     activity.timer = setTimeout(readAudit, 4000);
   }, function (error) { activity.auditError = error.message; render(); });
 }
@@ -84,7 +88,7 @@ function activityBlock() {
     if (places.length > 1) {
       var pick = el("select");
       places.forEach(function (place) { var node = el("option", "", place.name); node.value = place.id; node.selected = place.id === activity.box; pick.appendChild(node); });
-      pick.addEventListener("change", function () { activity.box = pick.value; activity.audit = []; activity.next = 0; readAudit(); });
+      pick.addEventListener("change", function () { activity.box = pick.value; activity.audit = []; activity.next = 0; activity.epoch = ""; readAudit(); });
       body.appendChild(pick);
     }
     if (activity.next === 0 && !activity.auditError && !activity.timer) readAudit();

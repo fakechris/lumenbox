@@ -26,6 +26,7 @@ type EventStore struct {
 	events     []Event
 	maxSize    int
 	currentSeq int64
+	epoch      string // names the sequence space (sequence.go, INV-2952)
 	filePath   string
 	fileHandle *os.File
 	maxBytes   int64
@@ -44,6 +45,7 @@ func NewEventStoreWithLimit(maxSize int, persistFilePath string, maxBytes int64)
 		maxBytes = DefaultEventsMaxBytes
 	}
 
+	currentSeq, epoch := loadSequence(persistFilePath)
 	var f *os.File
 	var initialBytes int64 = 0
 	if persistFilePath != "" {
@@ -59,6 +61,8 @@ func NewEventStoreWithLimit(maxSize int, persistFilePath string, maxBytes int64)
 	return &EventStore{
 		events:     make([]Event, 0, 1024),
 		maxSize:    maxSize,
+		currentSeq: currentSeq,
+		epoch:      epoch,
 		filePath:   persistFilePath,
 		fileHandle: f,
 		maxBytes:   maxBytes,
@@ -227,6 +231,7 @@ func (s *EventStore) Query(sinceSeq int64, limit int) EventsResult {
 		Events:  matched,
 		NextSeq: nextSeq,
 		HasMore: hasMore,
+		Epoch:   s.epoch,
 	}
 }
 
@@ -248,6 +253,7 @@ func (s *EventStore) QueryTail(limit int) EventsResult {
 			Events:  []Event{},
 			NextSeq: s.currentSeq,
 			HasMore: false,
+			Epoch:   s.epoch,
 		}
 	}
 
@@ -263,6 +269,7 @@ func (s *EventStore) QueryTail(limit int) EventsResult {
 		Events:  matched,
 		NextSeq: s.currentSeq,
 		HasMore: false,
+		Epoch:   s.epoch,
 	}
 }
 

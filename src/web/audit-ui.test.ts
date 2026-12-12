@@ -168,9 +168,10 @@ test("CSS rules include hide-probes rule and audit state elements exist in templ
 });
 
 test("pollAudit queries tail=1&limit=200 on initial load to prevent lag", () => {
-  assert.match(
-    APP_HTML,
-    /auditSince === 0\s*\?\s*["']\/api\/xwatchdog\/events\?tail=1&limit=200["']/,
-    "pollAudit must request recent tail on initial load when auditSince is 0"
-  );
+  // The query comes from the shared cursor (audit-cursor-ui.ts, INV-2952); a fresh cursor asks for the recent tail.
+  assert.match(APP_HTML, /["']\/api\/xwatchdog\/events\?["'] \+ auditQuery\(auditCursor, 500\)/, "pollAudit asks with the shared cursor");
+  assert.match(APP_HTML, /var auditCursor = \{ next: 0, epoch: "" \}/, "pollAudit starts from a fresh cursor");
+  const start = APP_HTML.indexOf("function auditQuery(cursor, limit)");
+  const auditQuery = new Function(`${APP_HTML.slice(start, APP_HTML.indexOf("\n}\n", start) + 2)}; return auditQuery;`)() as (cursor: { next: number; epoch: string }, limit: number) => string;
+  assert.equal(auditQuery({ next: 0, epoch: "" }, 500), "tail=1&limit=200", "pollAudit must request recent tail on initial load");
 });

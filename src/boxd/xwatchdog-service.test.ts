@@ -273,3 +273,98 @@ test("XWatchdogService queries tail from daemon and fallback files", async () =>
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+// ── one sequence space (INV-2952) ──
+
+/** An events file as the daemon writes it: each line with its seq, and the epoch beside the file. */
+function daemonFile(dir: string, seqs: number[], epoch = "e1", pad = ""): string {
+  const path = join(dir, "events.jsonl");
+  const at = (seq: number) => new Date(Date.UTC(2026, 11, 12, 3, 0, 0) + seq * 1000).toISOString();
+  writeFileSync(path, seqs.map(seq => JSON.stringify({ seq, type: "exec", time: at(seq), source: "agent", detail: { cmd: `cmd-${seq}${pad}` } })).join("\n") + "\n");
+  writeFileSync(`${path}.epoch`, `${epoch}\n`);
+  return path;
+}
+const range = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, index) => from + index);
+const seqsOf = (result: { events: { seq: number }[] }) => result.events.map(event => event.seq);
+
+test("the file reader answers in the daemon's sequence space: its seqs and its epoch", async () => {
+  const path = daemonFile(tempDir("xwatchdog-space-"), range(101, 105));
+  const service = new XWatchdogService({ eventsLogPath: path, daemonUrl: "http://127.0.0.1:49995" });
+  const tail = await service.events(0, 3, true);
+  assert.deepEqual(seqsOf(tail), [103, 104, 105]);
+  assert.equal(tail.next_seq, 105);
+  assert.equal(tail.epoch, "e1");
+  const after = await service.events(103, 10, false, "e1");
+  assert.deepEqual(seqsOf(after), [104, 105], "a cursor from the daemon goes on in the file");
+  assert.equal(after.reset, undefined);
+});
+
+test("over 2 MB with the daemon down, the tail read and the reads after it share one space", async () => {
+  const path = daemonFile(tempDir("xwatchdog-big-"), range(1, 12_000), "e1", "x".repeat(200));
+  const service = new XWatchdogService({ eventsLogPath: path, daemonUrl: "http://127.0.0.1:49994" });
+  const tail = await service.events(0, 5, true);
+  assert.deepEqual(seqsOf(tail), range(11_996, 12_000));
+  const next = await service.events(11_998, 500, false, "e1");
+  assert.deepEqual(seqsOf(next), [11_999, 12_000], "not a position in the whole file read as one in the last 2 MB");
+  assert.equal(next.has_more, false);
+});
+
+test("a daemon slow once does not make the next read replay old events after the new ones", async () => {
+  const dir = tempDir("xwatchdog-slow-");
+  const path = daemonFile(dir, range(101, 105));
+  const ring = range(1, 106).map(seq => ({ seq, type: "exec", time: new Date(seq * 1000).toISOString(), detail: { cmd: `cmd-${seq}` } }));
+  let calls = 0;
+  const daemon = createServer((req, res) => {
+    calls += 1;
+    if (calls === 1) return; // too slow: the reader falls back to the file
+    const since = Number(new URL(req.url ?? "", "http://d").searchParams.get("since") ?? 0);
+    const events = ring.filter(event => event.seq > since).slice(0, 500);
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(JSON.stringify({ events, next_seq: events.at(-1)?.seq ?? since, has_more: false, epoch: "e1" }));
+  });
+  await new Promise<void>(resolve => daemon.listen(0, "127.0.0.1", resolve));
+  try {
+    const service = new XWatchdogService({ eventsLogPath: path, daemonUrl: `http://127.0.0.1:${(daemon.address() as { port: number }).port}` });
+    const tail = await service.events(0, 200, true);
+    assert.equal(tail.daemon_up, false);
+    assert.equal(tail.next_seq, 105);
+    const next = await service.events(tail.next_seq, 200, false, tail.epoch);
+    assert.equal(next.daemon_up, true);
+    assert.deepEqual(seqsOf(next), [106]);
+  } finally {
+    daemon.closeAllConnections();
+    daemon.close();
+  }
+});
+
+test("a cursor from another epoch is answered with the tail of this one, marked reset", async () => {
+  const path = daemonFile(tempDir("xwatchdog-epoch-"), range(1, 4), "e2");
+  const service = new XWatchdogService({ eventsLogPath: path, daemonUrl: "http://127.0.0.1:49993" });
+  const answer = await service.events(48_211, 200, false, "e1");
+  assert.equal(answer.reset, true);
+  assert.equal(answer.epoch, "e2");
+  assert.deepEqual(seqsOf(answer), [1, 2, 3, 4]);
+  assert.equal(answer.next_seq, 4);
+  const same = await service.events(2, 200, false, "e2");
+  assert.equal(same.reset, undefined);
+  assert.deepEqual(seqsOf(same), [3, 4]);
+});
+
+test("a file from before the sequence was kept is read from its latest run", async () => {
+  const dir = tempDir("xwatchdog-legacy-");
+  const path = join(dir, "events.jsonl");
+  const line = (seq: number, cmd: string) => JSON.stringify({ seq, type: "exec", time: "2026-12-12T03:00:00Z", detail: { cmd } });
+  writeFileSync(path, [line(1, "old-1"), line(2, "old-2"), line(1, "new-1"), line(2, "new-2"), line(3, "new-3")].join("\n") + "\n");
+  const service = new XWatchdogService({ eventsLogPath: path, daemonUrl: "http://127.0.0.1:49992" });
+  const all = await service.events(0, 50);
+  assert.deepEqual(all.events.map(event => event.detail["cmd"]), ["new-1", "new-2", "new-3"]);
+  assert.equal(all.epoch, "file-events");
+});
+
+test("what a teaching session ran is read back to its start, past the last 500 events", async () => {
+  const path = daemonFile(tempDir("xwatchdog-teach-"), range(1, 1_400));
+  const service = new XWatchdogService({ eventsLogPath: path, daemonUrl: "http://127.0.0.1:49991" });
+  const from = new Date(Date.UTC(2026, 11, 12, 3, 0, 0) + 200 * 1000).toISOString();
+  const read = await service.eventsFrom(from);
+  assert.deepEqual(read.map(event => event.seq), range(200, 1_400), "every event from the session's start, in order, once");
+});
