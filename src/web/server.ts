@@ -340,7 +340,7 @@ import { FollowUpBudget } from "../host/follow-up-budget.ts";
 import { agentMaker, sweepTaskAging } from "../host/task-aging-sweep.ts"; import { noteForPeople } from "../host/exceptions.ts";
 import { liveWorkOf, sweepTaskWakes, TaskWakeMarks } from "../host/task-wakes.ts";
 import { quietWiring } from "./quiet-wiring.ts";
-import { routineNotices } from "./routine-notices.ts"; import { answerEvent } from "../host/event-intake.ts";
+import { routineChatDeliveries, routineNotices } from "./routine-notices.ts"; import { answerEvent } from "../host/event-intake.ts";
 import { SessionEpochs } from "./session-epochs.ts";
 import { OpenDesktops } from "./open-desktops.ts";
 import { type DecisionWorld, decisionNames, decisionsFor, viewerOf } from "./decisions.ts";
@@ -801,39 +801,8 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
     // A scheduled skill that named a chat reports into it. Without this a morning brief ran every morning into the main conversation, which no chat reads — the automation worked and nobody ever saw it.
     routineChat: (conversation, chatKey) => conversations.record(conversation, chatKey),
     chatKeyFor: conversation => conversations.chatKeyFor(conversation),
-    deliverToChat: async (chatKey, text, fromAgentId, exempt) => {
-      // A routine reports into its own box's rooms (INV-541). A chat nobody has driven is
-      // nobody's — a skill file may name a room the bot has never been messaged in, and
-      // that is an ordinary setup, so it is allowed. A chat that *another box's* agents
-      // have been talked to in is that box's room, and a routine over here delivering
-      // into it is the cross-box leak Octop refuses on session ownership and we had no
-      // check for at all.
-      const owner = fromAgentId === undefined ? undefined : registry.tryGet(fromAgentId);
-      if (owner !== undefined) {
-        const myBox = registry.boxOf(owner.id).id;
-        const conversation = conversationIdFor(chatKey);
-        const elsewhere = registry
-          .listBoxes()
-          .filter(box => box.id !== myBox)
-          .some(box => registry.agentsIn(box.id).some(agent => registry.readTranscript(agent.id, conversation).length > 0));
-        const here = registry.agentsIn(myBox).some(agent => registry.readTranscript(agent.id, conversation).length > 0);
-        if (elsewhere && !here) {
-          const why = `refused: ${owner.profile.name} (box ${registry.boxOf(owner.id).name}) tried to report into ${chatKey}, which is another box's room`;
-          log(why);
-          return { delivered: false, why };
-        }
-      }
-      log(`scheduled report → ${chatKey}`);
-      // The receipt, not the swallowing door (INV-802): a vendor failure here must read as
-      // undelivered, or the next identical result is silenced against a send nobody got.
-      if (chats === undefined) return { delivered: false, why: "no channels are configured" };
-      // Past the agent's daily allowance the push waits for the chat's digest; what needs a person is never held (INV-1576).
-      if (pushBudget.admit({ ...(fromAgentId !== undefined ? { agentId: fromAgentId } : {}), chatKey, text, exempt: exempt === true }) === "hold") {
-        log(`push from ${fromAgentId} held for ${chatKey}'s digest: past its ${pushBudget.perDayOf(fromAgentId!)}-a-day allowance`);
-        return { delivered: true, why: "held for today's digest: past the agent's daily allowance" };
-      }
-      return chats.tryPushToChat(chatKey, text, { kind: "notice", about: `report from ${fromAgentId ?? "a routine"}`, urgent: exempt === true, ...(fromAgentId !== undefined ? { from: fromAgentId } : {}) });
-    },
+    ...routineChatDeliveries({ registry, pushBudget, chats: () => chats, log }),
+    ownerOfAgent: agentId => reach.ownerOf(agentId)?.id,
     onTurnEvent: event => {
       // An edit_file call goes to the page with its diff attached, computed here once, so
       // the live row and the replayed row read the same way (INV-112). The host's event
@@ -1221,7 +1190,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
       const verdict = outboundVerdict(purpose, {
         taskStatus: id => orchestrator.tasks?.get(id)?.status,
         pendingQuestion: ref => questions.list().find(item => item.id === ref)?.question ?? blockedQuestion(orchestrator.tasks?.get(ref)),
-        answerOwed: id => deliveries.pending().some(item => item.id === id), draftApproved: id => orchestrator.outboxDrafts.get(id)?.status === "approved", // an Outbox draft goes only once a person approved it (INV-1739)
+        answerOwed: id => deliveries.pending().some(item => item.id === id), draftApproved: id => orchestrator.outboxDrafts.get(id)?.status === "approved", routineGrantValid: (slug, grantId) => orchestrator.routineGrants.list().some(grant => grant.slug === slug && grant.id === grantId),
       }, acked);
       if (!verdict.allow) orchestrator.policy.notifyReplyRefused(describePurpose(purpose), chatKey, verdict.reason);
       return verdict;
@@ -3921,7 +3890,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
 
         // Every result a routine's runs produced, newest first — delivered or not (INV-776).
         // Read like the list above: what a routine found is no more secret than that it ran.
-        const runsRoute = await routineRunsRoute(route, url, orchestrator.scheduler, { readJson: () => readJson(req) as Promise<Record<string, unknown>>, refused: () => refused(), ...runLookup(registry), mayReadAgent, mayReadBox: box => mayReadBox(box ?? registry.box.id) }) ?? eventLedgerRoute(route, url, orchestrator.eventIntake, mayReadAgent, vault) ?? await reminderRoute(route, orchestrator.pendingWork, { readJson: () => readJson(req) as Promise<Record<string, unknown>>, refused: () => refused(), agentName: id => registry.tryGet(id)?.profile.name, mayReadAgent }); if (runsRoute !== undefined) { if (runsRoute.status !== 0) send(res, runsRoute.status, runsRoute.body); return; } /* INV-1665 */ if (route === "GET /api/schedules/results") {
+        const runsRoute = await routineRunsRoute(route, url, orchestrator.scheduler, { readJson: () => readJson(req) as Promise<Record<string, unknown>>, refused: () => refused(), by: () => (caller.userId !== undefined ? principals.resolve(caller.userId).name ?? caller.userId : "the operator"), ...runLookup(registry), mayReadAgent, mayReadBox: box => mayReadBox(box ?? registry.box.id) }) ?? eventLedgerRoute(route, url, orchestrator.eventIntake, mayReadAgent, vault) ?? await reminderRoute(route, orchestrator.pendingWork, { readJson: () => readJson(req) as Promise<Record<string, unknown>>, refused: () => refused(), agentName: id => registry.tryGet(id)?.profile.name, mayReadAgent }); if (runsRoute !== undefined) { if (runsRoute.status !== 0) send(res, runsRoute.status, runsRoute.body); return; } /* INV-1665 */ if (route === "GET /api/schedules/results") {
           const slug = url.searchParams.get("slug") ?? undefined;
           const limit = Math.max(1, Math.min(200, Number(url.searchParams.get("limit") ?? 50) || 50));
           send(res, 200, { results: orchestrator.routineResults.list({ ...(slug !== undefined ? { slug } : {}), limit }).filter(entry => mayReadAgent(entry.agentId)) });
@@ -5393,7 +5362,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
         if (boxUpdated !== undefined) { if (boxUpdated.status !== 0) send(res, boxUpdated.status, boxUpdated.body); return; }
         const pushRoute = await pushBudgetRoute(route, pushBudget, { record: adminAct, readJson: () => readJson(req) as Promise<Record<string, unknown>>, refusedAdmin: () => refusedRole("admin"), agentIds: () => registry.list().map(agent => agent.id) }); if (pushRoute !== undefined) { if (pushRoute.status !== 0) send(res, pushRoute.status, pushRoute.body); return; } // INV-1576
         const teamReview = await teamMemoryReviewRoute(route, { record: adminAct, registry, readJson: () => readJson(req) as Promise<Record<string, unknown>>, refusedAdmin: () => refusedRole("admin"), by: () => (caller.userId !== undefined ? principals.resolve(caller.userId).name ?? caller.userId : "the operator"), log, mayReadAgent }); if (teamReview !== undefined) { if (teamReview.status !== 0) send(res, teamReview.status, teamReview.body); return; } // INV-1581
-        if (route === "POST /api/outbox/decide" && refused()) return; const outboxAnswer = await outboxRoute(route, { drafts: orchestrator.outboxDrafts, policy: orchestrator.policy, readJson: () => readJson(req), mayAnswer: seesWait, decider: () => deciderOf(caller), by: () => (caller.userId !== undefined ? principals.resolve(caller.userId).name ?? caller.userId : "the operator") }); if (outboxAnswer !== undefined) { send(res, outboxAnswer.status, outboxAnswer.body); return; }
+        if (route === "POST /api/outbox/decide" && refused()) return; const outboxAnswer = await outboxRoute(route, { drafts: orchestrator.outboxDrafts, policy: orchestrator.policy, routineGrants: orchestrator.routineGrants, readJson: () => readJson(req), mayAnswer: seesWait, decider: () => deciderOf(caller), by: () => (caller.userId !== undefined ? principals.resolve(caller.userId).name ?? caller.userId : "the operator") }); if (outboxAnswer !== undefined) { send(res, outboxAnswer.status, outboxAnswer.body); return; }
         const orgReview = await orgKnowledgeRoute(route, { ledger: orchestrator.orgKnowledge, registry, tasks: () => orchestrator.tasks, receipts: orchestrator.receipts, readJson: () => readJson(req) as Promise<Record<string, unknown>>, params: url.searchParams, refusedAdmin: () => refusedRole("admin"), by: () => caller.userId ?? orchestrator.people.operator, nameOf: id => (principals.byId(id) ?? principals.resolve(id)).name ?? id, log, mayReadAgent, mayReadTask }); if (orgReview !== undefined) { if (orgReview.status !== 0) send(res, orgReview.status, orgReview.body); return; } // promotion and review of the organisation's knowledge (INV-1729)
         const orgSkillAnswer = await orgSkillRoute(route, {
           ...orgSkills, box: id => orchestrator.boxClientById(id), readJson: () => readJson(req) as Promise<Record<string, unknown>>, params: url.searchParams,

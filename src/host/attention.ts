@@ -81,7 +81,9 @@ export interface AttentionItem {
   /** An Outbox draft (INV-1739), whole: the page shows the words, the target, the background and the case. */
   /** The member's own request, read from its note (INV-1923): what is in the way, the action, the sentences. */
   ask?: PersonAsk;
-  draft?: Pick<Draft, "id" | "kind" | "target" | "body" | "why" | "background" | "taskId" | "level" | "agentName" | "createdAt">;
+  draft?: Pick<Draft, "id" | "kind" | "target" | "body" | "why" | "background" | "taskId" | "level" | "agentName" | "createdAt" | "routine">;
+  /** Routine identity when this item can rerun a missed/blocked routine window from Needs you (INV-2960). */
+  routine?: { slug: string; boxId?: string; missed?: number };
   /** A routine's skipped windows (INV-2646), whole: the page words the count, the cause and the way out in its own language. */
   stall?: StallFacts;
   /** An urgent event, or an urgent routine's stall (INV-2643): listed before everything else. */
@@ -340,10 +342,11 @@ export function attentionFor(input: AttentionInput): Attention {
       ref: draft.id,
       ...said("outbox", { who: draft.agentName || input.nameOf(draft.agentId), kind: draft.kind, where: draft.target }),
       ...(refusedAt !== undefined ? { deadline: refusedAt, ignored: { code: "refused-at" as const, at: refusedAt } } : {}),
-      detail: `${draft.body.replace(/\s+/g, " ").slice(0, 120)}${draft.level !== undefined ? ` · task L${draft.level}` : ""}`,
+      detail: `${draft.body.replace(/\s+/g, " ").slice(0, 120)}${draft.level !== undefined ? ` · task L${draft.level}` : ""}${draft.routine !== undefined ? ` · routine ${draft.routine.slug} (${draft.routine.reason})` : ""}`,
       with: draft.agentName || input.nameOf(draft.agentId), agentId: draft.agentId,
       at: { agentId: draft.agentId, conversation: draft.conversation },
-      draft: { id: draft.id, kind: draft.kind, target: draft.target, body: draft.body, why: draft.why, agentName: draft.agentName, createdAt: draft.createdAt, ...(draft.background !== undefined ? { background: draft.background } : {}), ...(draft.taskId !== undefined ? { taskId: draft.taskId } : {}), ...(draft.level !== undefined ? { level: draft.level } : {}) },
+      ...(draft.routine !== undefined ? { routine: { slug: draft.routine.slug, ...(draft.routine.boxId !== undefined ? { boxId: draft.routine.boxId } : {}) } } : {}),
+      draft: { id: draft.id, kind: draft.kind, target: draft.target, body: draft.body, why: draft.why, agentName: draft.agentName, createdAt: draft.createdAt, ...(draft.background !== undefined ? { background: draft.background } : {}), ...(draft.taskId !== undefined ? { taskId: draft.taskId } : {}), ...(draft.level !== undefined ? { level: draft.level } : {}), ...(draft.routine !== undefined ? { routine: draft.routine } : {}) },
     });
   }
   for (const approval of input.approvals ?? []) {
@@ -426,7 +429,7 @@ export function attentionFor(input: AttentionInput): Attention {
       // What ends it is the cause's own (INV-2646): nobody writing is not a failure to fix, and its count is not a failure count.
       detail: held.code === "consecutive_failures" ? `${when}; fix the cause, then resume it — its failure count starts again.` : `${when}. ${wayOut({ ...held, held: true }, who)}`,
       // Its box goes with it, so Turn on reaches this routine and not another box's of the slug (INV-2756).
-      ...(held.agentId !== undefined ? { agentId: held.agentId } : {}), place: { view: "auto", routine: held.slug, ...(held.boxId !== undefined ? { boxId: held.boxId } : {}) },
+      ...(held.agentId !== undefined ? { agentId: held.agentId } : {}), routine: { slug: held.slug, ...(held.boxId !== undefined ? { boxId: held.boxId } : {}) }, place: { view: "auto", routine: held.slug, ...(held.boxId !== undefined ? { boxId: held.boxId } : {}) },
     });
   }
 
@@ -441,6 +444,7 @@ export function attentionFor(input: AttentionInput): Attention {
     // agent's chat, which is where a person who pressed it already was, and nothing happened.
     const routine = routineOfKey(entry.subject);
     mine.push({ kind: "exception", ref: entry.id, ...stallWords(entry.skip, who), stall: entry.skip, ignored: { code: "routine-skips" },
+      routine: { slug: routine.slug, ...(routine.boxId !== undefined ? { boxId: routine.boxId } : {}), missed: entry.skip.count },
       ...(entry.agent !== undefined ? { agentId: entry.agent, with: who } : {}), ...(entry.urgent === true ? { urgent: true as const } : {}),
       ...(endsInAutomations(entry.skip) ? { place: { view: "auto" as const, routine: routine.slug, ...(routine.boxId !== undefined ? { boxId: routine.boxId } : {}) } } : {}) });
   }
@@ -460,8 +464,10 @@ export function attentionFor(input: AttentionInput): Attention {
 
   // A failure handed to a person (INV-1741): one decision each, retried or dismissed from where it is listed.
   for (const entry of input.exceptionsHanded ?? []) {
+    const routine = entry.kind === "routine" ? routineOfKey(entry.subject) : undefined;
     mine.push({ kind: "exception", ref: entry.id, ignored: { code: "failure-stays" },
       ...said(entry.task !== undefined ? "retry-task" : "retry", { kind: entry.kind, n: entry.attempt, what: entry.subject.slice(0, 80), ...(entry.task !== undefined ? { id: entry.task } : {}) }), detail: `${entry.reason}${entry.handedBy !== undefined ? ` · handed to ${entry.handedBy}` : ""}; retry it or dismiss it in Issues`,
+      ...(routine !== undefined ? { routine: { slug: routine.slug, ...(routine.boxId !== undefined ? { boxId: routine.boxId } : {}) } } : {}),
       ...(entry.agent !== undefined ? { agentId: entry.agent } : {}), place: { view: "system" } });
   }
 

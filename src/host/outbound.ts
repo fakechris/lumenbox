@@ -28,7 +28,8 @@ export type OutboundPurpose =
   | { kind: "ack"; messageId: string }
   /** `urgent`: it does not wait for the conversation to be quiet (quiet-delivery.ts); `from`: the member whose message it is. */
   | { kind: "notice"; about?: string; urgent?: boolean; from?: string }
-  | { kind: "draft"; id: string };
+  | { kind: "draft"; id: string }
+  | { kind: "routine"; slug: string; grantId: string; from?: string };
 
 /** What the gate reads; each answers one purpose's claim. */
 export interface OutboundWorld {
@@ -40,6 +41,8 @@ export interface OutboundWorld {
   answerOwed: (deliveryId: string) => boolean;
   /** Whether a person approved this Outbox draft (outbox-drafts.ts); absent means no draft is. */
   draftApproved?: (id: string) => boolean;
+  /** Whether a host-verified routine outbound grant is currently active (routine-grants.ts, INV-2960). */
+  routineGrantValid?: (slug: string, grantId: string) => boolean;
 }
 
 export type OutboundVerdict = { allow: true } | { allow: false; reason: string };
@@ -74,6 +77,10 @@ export function outboundVerdict(purpose: OutboundPurpose, world: OutboundWorld, 
       return { allow: true };
     case "draft":
       return world.draftApproved?.(purpose.id) === true ? { allow: true } : { allow: false, reason: `draft refused: ${purpose.id} is not approved by a person — it waits in the Outbox` };
+    case "routine":
+      return world.routineGrantValid?.(purpose.slug, purpose.grantId) === true
+        ? { allow: true }
+        : { allow: false, reason: `routine send refused: grant ${purpose.grantId} for ${purpose.slug} is not active` };
   }
 }
 
@@ -90,6 +97,7 @@ export function describePurpose(purpose: OutboundPurpose): string {
     case "ack": return `ack of ${purpose.messageId}`;
     case "notice": return purpose.about === undefined ? "notice" : `notice: ${purpose.about}`;
     case "draft": return `outbox draft ${purpose.id}`;
+    case "routine": return `routine ${purpose.slug} (grant ${purpose.grantId})`;
   }
 }
 

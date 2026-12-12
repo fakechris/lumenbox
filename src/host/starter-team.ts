@@ -24,6 +24,7 @@ export const ALL_TOOLS: readonly string[] = [
   "NothingToSay",
   // Structured outcome declaration on routine turns (INV-2958); offered only in routine/* conversations.
   "ReportRoutineOutcome",
+  "SendRoutineMessage",
   "WaitForControl",
   "browser_fill_secret",
   "browser_verify_write",

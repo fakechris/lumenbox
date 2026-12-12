@@ -5,16 +5,18 @@
  * agent — the same path a click on the chat card takes.
  */
 
-import type { Decision, Draft, OutboxDrafts } from "../host/outbox-drafts.ts";
+import type { Draft, OutboxDrafts } from "../host/outbox-drafts.ts";
 import type { PolicyGate } from "../host/policy.ts";
+import type { RoutineGrantLedger } from "../host/routine-grants.ts";
 import { apiError } from "./api-error.ts";
-import { answerDraft } from "./outbox-answer.ts";
+import { type OutboxAnswerChoice, answerDraft } from "./outbox-answer.ts";
 
 export async function outboxRoute(
   route: string,
   deps: {
     drafts: Pick<OutboxDrafts, "get" | "decide" | "waiting">;
     policy: Pick<PolicyGate, "pending" | "grant" | "deny">;
+    routineGrants?: Pick<RoutineGrantLedger, "approve" | "activeProof">;
     readJson: () => Promise<Record<string, unknown>>;
     /** Whether this caller may answer for the agent that drafted it; driving, like any consent. */
     mayAnswer: (draft: Draft) => boolean;
@@ -29,14 +31,21 @@ export async function outboxRoute(
   const body = await deps.readJson();
   const draft = deps.drafts.get(String(body.id ?? ""));
   if (draft === undefined || !deps.mayAnswer(draft)) return { status: 404, body: apiError("outbox-unknown") };
-  const answer: Decision | undefined =
+  const answer: OutboxAnswerChoice | undefined =
     body.decision === "approve" ? { decision: "approve" }
-      : body.decision === "edit" ? { decision: "edit", body: String(body.body ?? "") }
-        : body.decision === "reject" ? { decision: "reject", reason: String(body.reason ?? "") }
-          : undefined;
+      : body.decision === "approve_and_grant" ? { decision: "approve_and_grant" }
+        : body.decision === "edit" ? { decision: "edit", body: String(body.body ?? "") }
+          : body.decision === "reject" ? { decision: "reject", reason: String(body.reason ?? "") }
+            : undefined;
   if (answer === undefined) return { status: 400, body: apiError("outbox-decision") };
   // The same path as an answer from a phone (outbox-answer.ts).
   const decided = answerDraft(deps, draft.id, answer, deps.by(), deps.decider());
-  if (!decided.ok) return { status: decided.why === "settled" ? 409 : 400, body: apiError(decided.why === "empty-body" ? "outbox-empty-body" : decided.why === "no-reason" ? "outbox-no-reason" : "outbox-settled") };
-  return { status: 200, body: { id: draft.id, status: decided.draft.status } };
+  if (!decided.ok) {
+    const code = decided.why === "empty-body" ? "outbox-empty-body"
+      : decided.why === "no-reason" ? "outbox-no-reason"
+        : decided.why === "settled" ? "outbox-settled"
+          : "outbox-decision";
+    return { status: decided.why === "settled" ? 409 : 400, body: apiError(code) };
+  }
+  return { status: 200, body: { id: draft.id, status: decided.draft.status, ...(decided.routineGrant !== undefined ? { routineGrant: decided.routineGrant } : {}) } };
 }

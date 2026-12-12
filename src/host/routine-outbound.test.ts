@@ -1,0 +1,332 @@
+/**
+ * INV-2960: Declarative host outbound gate for routines (`SendRoutineMessage`),
+ * Outbox interception + dedup, hash-bound grant verification, blocked run outcome,
+ * and dual-channel suppression of business `deliver` on non-success runs.
+ */
+
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { rmSync } from "node:fs";
+import { join } from "node:path";
+import { OutboxDrafts } from "./outbox-drafts.ts";
+import { PolicyGate } from "./policy.ts";
+import { RoutineGrantLedger, routineContentHash } from "./routine-grants.ts";
+import {
+  ROUTINE_OUTBOUND_TOOL,
+  computeRoutineContentHash,
+  createRoutineOutboundBridge,
+  dispatchRoutineOutbound,
+  normalizeRoutineOutboundTarget,
+  routineOutboundBlockedAfter,
+} from "./routine-outbound.ts";
+import { finishRoutineRun, RoutineResultLedger } from "./routine-resolve.ts";
+import type { Skill } from "./skills.ts";
+import type { ToolContext } from "./tools.ts";
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
+function makeSkill(overrides: Partial<Skill> = {}): Skill {
+  return {
+    scope: "global",
+    helpers: [],
+    slug: "daily-brief",
+    name: "Daily Brief",
+    description: "Send daily brief to customer room",
+    path: "/skills/daily-brief/SKILL.md",
+    deliver: "feishu:oc_customer",
+    escalate: "feishu:oc_internal_ops",
+    ...overrides,
+  };
+}
+
+function makeHarness(opts: {
+  skill?: Skill;
+  skillBody?: string;
+  extraFiles?: Record<string, string>;
+  policyDenyAll?: boolean;
+  conversation?: string;
+}) {
+  const root = tempDir("agentbox-routine-outbound-");
+  const skill = opts.skill ?? makeSkill();
+  let skillBody = opts.skillBody ?? "---\nname: Daily Brief\ndeliver: feishu:oc_customer\nescalate: feishu:oc_internal_ops\n---\nSummarize today.";
+  const files: Record<string, string> = { [skill.path]: skillBody, ...(opts.extraFiles ?? {}) };
+  const routineGrants = new RoutineGrantLedger({ path: join(root, "routine-grants.jsonl") });
+  const policy = new PolicyGate({
+    path: join(root, "policy.jsonl"),
+    routineGrants,
+    limits: {
+      budgetWindowHours: 24,
+      wakesPerWindow: 30,
+      wakeWindowMinutes: 10,
+      approvalRequiredTools: [],
+      approvalRequiredCommands: [],
+    },
+    spentSince: () => 0,
+    ...(opts.policyDenyAll ? { rules: { decide: () => ({ id: "r-deny", effect: "deny", text: "operator locked outbound" }) } as never } : {}),
+  });
+  const outbox = new OutboxDrafts(join(root, "outbox-drafts.jsonl"));
+  const delivered: { chatKey: string; text: string; meta: { slug: string; agentId: string; grantId: string } }[] = [];
+
+  const bridge = createRoutineOutboundBridge({
+    skillsFor: async () => ({ boxId: "box-1", skills: [skill] }),
+    boxFor: () => ({
+      readFile: async (path: string) => {
+        if (!(path in files)) throw new Error(`ENOENT: ${path}`);
+        return { content: files[path]! };
+      },
+    }) as never,
+    ownerOf: () => "user-chris",
+    deliver: async (chatKey, text, meta) => {
+      delivered.push({ chatKey, text, meta });
+      return { delivered: true };
+    },
+  });
+
+  const context = {
+    agent: { id: "agent-ada", profile: { name: "Ada" } },
+    conversation: opts.conversation ?? "routine/daily-brief",
+    policy,
+    outbox,
+    routineOutbound: bridge,
+  } as unknown as ToolContext;
+
+  return {
+    root,
+    skill,
+    routineGrants,
+    policy,
+    outbox,
+    delivered,
+    context,
+    setSkillBody(next: string) {
+      skillBody = next;
+      files[skill.path] = next;
+    },
+    currentHash: () => routineContentHash({ "SKILL.md": skillBody }),
+    cleanup: () => rmSync(root, { recursive: true, force: true }),
+  };
+}
+
+test("SendRoutineMessage refuses calls outside routine/* conversations", async () => {
+  const h = makeHarness({ conversation: "main" });
+  try {
+    const out = await dispatchRoutineOutbound(h.context, { action: "send_message", channel: "feishu", target: "oc_customer", body: "hi", why: "test" });
+    assert.equal(out.isError, true);
+    assert.match(out.text, /only available inside a routine run/);
+    assert.equal(h.delivered.length, 0);
+    assert.equal(h.outbox.waiting().length, 0);
+  } finally {
+    h.cleanup();
+  }
+});
+
+test("normalizeRoutineOutboundTarget parses action, channel, and target cleanly", () => {
+  assert.deepEqual(normalizeRoutineOutboundTarget("send_message", "feishu", "feishu:oc_customer"), {
+    chatKey: "feishu:oc_customer",
+    declaration: { action: "send_message", channel: "feishu", target: "oc_customer" },
+  });
+  const wild = normalizeRoutineOutboundTarget("send_message", "feishu", "*");
+  assert.ok("error" in wild, "wildcards must be refused");
+});
+
+test("unapproved routine outbound send is intercepted into Outbox (blocked) and deduplicated (INV-2816, INV-2960)", async () => {
+  const h = makeHarness({});
+  try {
+    const first = await dispatchRoutineOutbound(h.context, {
+      action: "send_message", channel: "feishu", target: "oc_customer", body: "Morning report: all green.", why: "Daily customer brief",
+    });
+    assert.equal(first.isError, undefined);
+    assert.match(first.text, /Outcome: blocked — parked in Outbox as ob-/);
+    assert.equal(h.delivered.length, 0, "nothing leaves the host without a valid hash-bound grant");
+
+    const drafts = h.outbox.waiting();
+    assert.equal(drafts.length, 1);
+    assert.equal(drafts[0]!.principalId, "user-chris", "routed to agent owner");
+    assert.equal(drafts[0]!.target, "feishu:oc_customer");
+    assert.deepEqual(drafts[0]!.routine, {
+      slug: "daily-brief",
+      boxId: "box-1",
+      contentHash: h.currentHash(),
+      declaration: { action: "send_message", channel: "feishu", target: "oc_customer" },
+      reason: "no_grant",
+    });
+
+    // INV-2816 dedup: same routine + target + version hash does not spam duplicate drafts
+    const second = await dispatchRoutineOutbound(h.context, {
+      action: "send_message", channel: "feishu", target: "oc_customer", body: "Morning report: all green.", why: "Daily customer brief",
+    });
+    assert.match(second.text, /Outcome: blocked — already parked in Outbox as ob-/);
+    assert.equal(h.outbox.waiting().length, 1);
+  } finally {
+    h.cleanup();
+  }
+});
+
+test("valid hash-bound grant delivers directly; editing SKILL.md invalidates grant (hash_mismatch) and intercepts into Outbox", async () => {
+  const h = makeHarness({});
+  try {
+    const hashV1 = h.currentHash();
+    const proof = h.routineGrants.approve({
+      slug: "daily-brief",
+      agentId: "agent-ada",
+      contentHash: hashV1,
+      grants: [{ action: "send_message", channel: "feishu", target: "oc_customer" }],
+      by: "user:chris",
+    });
+
+    const sent = await dispatchRoutineOutbound(h.context, {
+      action: "send_message", channel: "feishu", target: "oc_customer", body: "Daily KPI: 100%", why: "Scheduled brief",
+    });
+    assert.match(sent.text, /Outcome: delivered — authorized by routine grant rg-.*sent to feishu:oc_customer/);
+    assert.equal(h.delivered.length, 1);
+    assert.deepEqual(h.delivered[0]!.meta, { slug: "daily-brief", agentId: "agent-ada", grantId: proof.id });
+    assert.equal(h.outbox.waiting().length, 0);
+
+    // Edit SKILL.md -> hash changes -> grant invalidated -> intercepted with hash_mismatch
+    h.setSkillBody("---\nname: Daily Brief\ndeliver: feishu:oc_customer\n---\nSummarize today AND mention discount.");
+    const hashV2 = h.currentHash();
+    assert.notEqual(hashV2, hashV1);
+
+    const blocked = await dispatchRoutineOutbound(h.context, {
+      action: "send_message", channel: "feishu", target: "oc_customer", body: "Daily KPI + discount!", why: "Scheduled brief v2",
+    });
+    assert.match(blocked.text, /Outcome: blocked — parked in Outbox as ob-.*\(hash_mismatch\)/);
+    assert.equal(h.delivered.length, 1, "modified routine must NOT auto-deliver");
+    const draft = h.outbox.waiting()[0]!;
+    assert.equal(draft.routine?.reason, "hash_mismatch");
+    assert.equal(draft.routine?.contentHash, hashV2);
+    assert.equal(draft.routine?.expectedHash, hashV1);
+  } finally {
+    h.cleanup();
+  }
+});
+
+test("undeclared outbound target is intercepted with target_not_declared and never auto-delivered", async () => {
+  const h = makeHarness({});
+  try {
+    h.routineGrants.approve({
+      slug: "daily-brief",
+      agentId: "agent-ada",
+      contentHash: h.currentHash(),
+      grants: [{ action: "send_message", channel: "feishu", target: "oc_customer" }],
+      by: "user:chris",
+    });
+
+    const blocked = await dispatchRoutineOutbound(h.context, {
+      action: "send_message", channel: "feishu", target: "oc_other_vip", body: "Sneaky message", why: "Extra notify",
+    });
+    assert.match(blocked.text, /Outcome: blocked — parked in Outbox as ob-.*\(target_not_declared\)/);
+    assert.equal(h.delivered.length, 0);
+    assert.equal(h.outbox.waiting()[0]!.routine?.reason, "target_not_declared");
+  } finally {
+    h.cleanup();
+  }
+});
+
+test("hard policy deny stays refused and does NOT park in Outbox", async () => {
+  const h = makeHarness({ policyDenyAll: true });
+  try {
+    h.routineGrants.approve({
+      slug: "daily-brief",
+      agentId: "agent-ada",
+      contentHash: h.currentHash(),
+      grants: [{ action: "send_message", channel: "feishu", target: "oc_customer" }],
+      by: "user:chris",
+    });
+
+    const refused = await dispatchRoutineOutbound(h.context, {
+      action: "send_message", channel: "feishu", target: "oc_customer", body: "Blocked by operator", why: "Test",
+    });
+    assert.equal(refused.isError, true);
+    assert.match(refused.text, /Outcome: refused/);
+    assert.equal(h.delivered.length, 0);
+    assert.equal(h.outbox.waiting().length, 0);
+  } finally {
+    h.cleanup();
+  }
+});
+
+test("routineOutboundBlockedAfter detects intercepted outbound tool result in transcript", () => {
+  const transcript = [
+    { role: "user", text: "Run daily brief" },
+    { role: "assistant", kind: "blocks", blocks: [{ type: "tool_use", id: "tc-1", name: ROUTINE_OUTBOUND_TOOL }] },
+    { role: "user", kind: "results", blocks: [{ type: "tool_result", tool_use_id: "tc-1", content: "Outcome: blocked — parked in Outbox as ob-12345678 (no_grant). Nothing was sent." }] },
+  ];
+  const hit = routineOutboundBlockedAfter(transcript, 1);
+  assert.equal(hit?.draftId, "ob-12345678");
+  assert.match(hit?.reason ?? "", /ob-12345678: no_grant/);
+  assert.equal(routineOutboundBlockedAfter(transcript, 3), undefined);
+});
+
+test("finishRoutineRun suppresses business deliver chat push on blocked/failed/partial runs (INV-2960)", async () => {
+  const root = tempDir("agentbox-routine-resolve-suppress-");
+  try {
+    const ledger = new RoutineResultLedger(join(root, "routine-results.jsonl"));
+    const pushed: string[] = [];
+    for (const result of ["blocked", "failed", "partial"] as const) {
+      await finishRoutineRun(
+        {
+          slug: "daily-brief",
+          agentId: "agent-ada",
+          deliver: "feishu:oc_customer",
+          said: `Error details for ${result}`,
+          result,
+        },
+        {
+          ledger,
+          recentChat: () => [],
+          deliverToChat: async (chatKey, text) => {
+            pushed.push(`${chatKey}:${text}`);
+            return { delivered: true };
+          },
+          attachNext: () => {},
+          mode: "rules",
+          ask: async () => "send",
+        }
+      );
+    }
+    assert.equal(pushed.length, 0, "non-success routine runs must NEVER pollute the business deliver room");
+    const recorded = ledger.list({ slug: "daily-brief" });
+    assert.equal(recorded.length, 3);
+    assert.ok(recorded.every(row => row.delivered === false));
+
+    // Success run still delivers normally
+    await finishRoutineRun(
+      {
+        slug: "daily-brief",
+        agentId: "agent-ada",
+        deliver: "feishu:oc_customer",
+        said: "All metrics healthy.",
+        result: "done",
+      },
+      {
+        ledger,
+        recentChat: () => [],
+        deliverToChat: async (chatKey, text) => {
+          pushed.push(`${chatKey}:${text}`);
+          return { delivered: true };
+        },
+        attachNext: () => {},
+        mode: "rules",
+        ask: async () => "send",
+      }
+    );
+    assert.equal(pushed.length, 1);
+    assert.equal(pushed[0], "feishu:oc_customer:All metrics healthy.");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("computeRoutineContentHash includes check script when present", async () => {
+  const skill = makeSkill({ check: "./check.sh" });
+  const files: Record<string, string> = {
+    "/skills/daily-brief/SKILL.md": "skill body",
+    "/skills/daily-brief/check.sh": "echo ok",
+  };
+  const h1 = await computeRoutineContentHash(async p => files[p]!, skill);
+  files["/skills/daily-brief/check.sh"] = "echo changed";
+  const h2 = await computeRoutineContentHash(async p => files[p]!, skill);
+  assert.notEqual(h1, h2);
+});

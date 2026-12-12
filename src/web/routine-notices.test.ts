@@ -38,17 +38,24 @@ function wired(owner?: string) {
   return { pushed, told, logged, shown, pushBudget, explain, ended, failed };
 }
 
-test("a stalled routine that reports to a chat tells that chat, in its language, as what needs a person: counted, never held for the digest (INV-2646)", async () => {
+test("a stalled routine never pollutes its business deliver chat; it escalates to an explicit escalate room or its owner (INV-2646, INV-2960)", async () => {
+  const noEscalate = wired("chris");
+  await noEscalate.explain(stall({ deliver: "feishu:oc_customer" }));
+  assert.deepEqual(noEscalate.pushed, [], "business deliver chat must NEVER receive stall errors");
+  assert.deepEqual(noEscalate.told.map(row => row.to), ["chris"], "owner receives the stall alert instead");
+  assert.match(noEscalate.shown.join(), /^ada: .*Inbox watch/, "and the open page is given the notice");
+
   const w = wired("chris");
   for (let n = 0; n < PUSHES_PER_DAY; n++) w.pushBudget.admit({ agentId: "ada", chatKey: "feishu:oc_ops", text: "report" });
   assert.equal(w.pushBudget.admit({ agentId: "ada", chatKey: "feishu:oc_ops", text: "one more" }), "hold", "the agent's allowance for today is spent");
-  await w.explain(stall({ deliver: "feishu:oc_ops" }));
-  assert.equal(w.pushed.length, 1, "it goes anyway");
+  await w.explain(stall({ deliver: "feishu:oc_customer", escalate: "feishu:oc_ops" }));
+  assert.equal(w.pushed.length, 1, "explicit escalate room receives the alert even past daily budget");
+  assert.equal(w.pushed[0]!.chatKey, "feishu:oc_ops", "sent to escalate room, never to deliver room");
   assert.deepEqual(w.pushed[0]!.purpose, { kind: "notice", about: "routine not running: watch", urgent: true, from: "ada" }, "marked as what cannot wait for a quiet conversation");
   assert.match(w.pushed[0]!.text, /例行任务「Inbox watch」没有在运行：Ada 在这个任务的对话里还在等 t12 "Host work: 39b1a312"/, "in the language of the door, naming the card that is in the way");
   assert.match(w.pushed[0]!.text, /从 2026-12-03 11:54Z 起.*回答它或者停止它/, "since when, and what ends it");
   assert.equal(w.pushBudget.counts("ada").exempt, 1, "and counted on the agent's day as that");
-  assert.deepEqual(w.told, [], "the chat was told; nobody is told twice");
+  assert.deepEqual(w.told, [], "the escalate room was told; nobody is told twice");
   assert.match(w.shown.join(), /^ada: .*Inbox watch/, "and the open page is given the notice, which is what makes it read Needs you again");
 });
 
@@ -89,27 +96,34 @@ test("a routine that ended is said in the chat it reports to, or to its agent's 
   assert.equal(person.told[0]!.text, "Routine Remind was to run once at 2026-12-08 09:00Z and could not run then or in the day after. It was missed and will not run. If it is still wanted, run it by hand in Automations, or give it a new time in its file.");
 });
 
-test("the stall of a routine that says its events are urgent is told to its agent's person as well as its chat; one that says nothing is told as before (INV-2643, from INV-2646)", async () => {
+test("the stall of an urgent routine notifies both its explicit escalate room and its owner, never its business deliver chat (INV-2643, INV-2960)", async () => {
   const urgent = wired("chris");
-  await urgent.explain(stall({ deliver: "feishu:oc_ops", urgency: "urgent" }));
-  assert.deepEqual(urgent.pushed.map(row => [row.chatKey, row.purpose]), [["feishu:oc_ops", { kind: "notice", about: "routine not running: watch", urgent: true, from: "ada" }]], "its chat, as what cannot wait");
-  assert.deepEqual(urgent.told.map(row => [row.to, row.why]), [["chris", { about: "routine not running: watch", exempt: true, from: "ada" }]], "and its agent's own person: a monitor that went quiet is theirs to know, whoever reads the room");
+  await urgent.explain(stall({ deliver: "feishu:oc_customer", escalate: "feishu:oc_ops", urgency: "urgent" }));
+  assert.deepEqual(urgent.pushed.map(row => [row.chatKey, row.purpose]), [["feishu:oc_ops", { kind: "notice", about: "routine not running: watch", urgent: true, from: "ada" }]], "escalate room, never deliver room");
+  assert.deepEqual(urgent.told.map(row => [row.to, row.why]), [["chris", { about: "routine not running: watch", exempt: true, from: "ada" }]], "and its agent's own person");
   assert.match(urgent.told[0]!.text, /Routine Inbox watch is not running: Ada is waiting on t12/);
 
   const ordinary = wired("chris");
-  await ordinary.explain(stall({ deliver: "feishu:oc_ops" }));
+  await ordinary.explain(stall({ deliver: "feishu:oc_customer", escalate: "feishu:oc_ops" }));
   assert.equal(ordinary.pushed.length, 1);
-  assert.deepEqual(ordinary.told, [], "undeclared: the chat is told and nobody else, as it was");
+  assert.deepEqual(ordinary.told, [], "non-urgent with explicit escalate room tells that room once");
 
-  const noChat = wired("chris");
-  await noChat.explain(stall({ urgency: "urgent" }));
-  assert.deepEqual(noChat.told.map(row => row.to), ["chris"], "with no chat the person is told once, not twice");
+  const noEscalate = wired("chris");
+  await noEscalate.explain(stall({ deliver: "feishu:oc_customer", urgency: "urgent" }));
+  assert.deepEqual(noEscalate.pushed, [], "no escalate room -> business deliver chat stays clean");
+  assert.deepEqual(noEscalate.told.map(row => row.to), ["chris"], "owner is told once, not twice");
 });
 
-test("a routine run that fails (or gets paused after repeated failures) notifies its chat or owner urgently", async () => {
+test("a routine run that fails (or gets paused after repeated failures) notifies its explicit escalate room or owner, never its business deliver chat (INV-2960)", async () => {
+  const deliverOnly = wired("chris");
+  await deliverOnly.failed({ slug: "morning-brief", name: "钉钉晨报", agent: "ada", deliver: "dingtalk:cid_customer", reason: "dws binary missing after rebuild" });
+  assert.deepEqual(deliverOnly.pushed, [], "business deliver chat must NEVER receive failure noise");
+  assert.deepEqual(deliverOnly.told.map(row => row.to), ["chris"]);
+
   const chat = wired("chris");
-  await chat.failed({ slug: "morning-brief", name: "钉钉晨报", agent: "ada", deliver: "dingtalk:cid_ops", reason: "dws binary missing after rebuild" });
+  await chat.failed({ slug: "morning-brief", name: "钉钉晨报", agent: "ada", deliver: "dingtalk:cid_customer", escalate: "dingtalk:cid_ops", reason: "dws binary missing after rebuild" });
   assert.equal(chat.pushed.length, 1);
+  assert.equal(chat.pushed[0]!.chatKey, "dingtalk:cid_ops");
   assert.deepEqual(chat.pushed[0]!.purpose, { kind: "notice", about: "routine failed: morning-brief", urgent: true, from: "ada" });
   assert.match(chat.pushed[0]!.text, /例行任务「钉钉晨报」本次运行失败：dws binary missing after rebuild。/);
   assert.equal(chat.pushBudget.counts("ada").exempt, 1, "counted as exempt so daily budget never silences a failure");
@@ -124,7 +138,8 @@ test("a routine run that fails (or gets paused after repeated failures) notifies
   assert.match(held.told[0]!.text, /Routine Morning brief failed and has been paused: 3 consecutive failures\. Fix the cause, then turn it on again in Automations\./);
 
   const urgent = wired("chris");
-  await urgent.failed({ slug: "monitor", name: "Monitor", agent: "ada", deliver: "feishu:oc_ops", reason: "timeout", urgency: "urgent" });
+  await urgent.failed({ slug: "monitor", name: "Monitor", agent: "ada", deliver: "feishu:oc_customer", escalate: "feishu:oc_ops", reason: "timeout", urgency: "urgent" });
   assert.equal(urgent.pushed.length, 1);
-  assert.deepEqual(urgent.told.map(row => row.to), ["chris"], "urgent routine failure notifies owner in addition to chat");
+  assert.equal(urgent.pushed[0]!.chatKey, "feishu:oc_ops");
+  assert.deepEqual(urgent.told.map(row => row.to), ["chris"], "urgent routine failure notifies owner in addition to escalate room");
 });
