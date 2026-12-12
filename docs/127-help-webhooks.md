@@ -26,7 +26,11 @@ told cleared once, and one still open is not told again. So a routine failing te
 Three things need a person without failing, and the host watches them itself: an approval still
 waiting fifteen minutes after it was asked (it expires at sixty), a chain of agents the bus stopped,
 and a turn that stopped because it was going in circles. A spend alert arrives on the same path as
-the other declared reasons.
+the other declared reasons (INV-3002). On an organisation it is sent once per window for a daily or
+per-wake spend line, for the emergency ceiling refusing calls, for a Goal past its budget,
+continuations or active time, and for a run that has gone past what a personal install allows. A
+`spend.alert.resolved` follows when the window ends. The ending of a run that gave up because three
+fresh turns brought nothing new is an `agent.stuck`, like any other stuck turn.
 
 Events go out through the outbox, the same receipts the host's chat messages go out under
 (`src/host/outbox.ts`): each is written down before it is tried, tried three times with a backoff

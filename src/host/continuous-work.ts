@@ -92,7 +92,7 @@ export class ContinuousRun {
     }
     if (next > PERSONAL_CONTINUATIONS) {
       this.lines?.alertOnce(`long run ${this.agentId}`, LONG_RUN_ALERT_HOURS, `${this.name} has been working on one piece of work for more than ${PERSONAL_CONTINUATIONS * maxRounds} rounds `
-        + "and is still bringing back new results. On this organisation it continues; stop it from the agent's page if it should not.");
+        + "and is still bringing back new results. On this organisation it continues; stop it from the agent's page if it should not.", this.agentId);
     }
     return { cap: Number.POSITIVE_INFINITY, note: `Used all ${maxRounds} rounds and was still making progress; continuing in a fresh turn (continuation ${next}).` };
   }
@@ -104,7 +104,7 @@ export class ContinuousRun {
  */
 export function goalBudgetOnlyAlerts(lines: Lines | undefined, agentId: string | undefined, taskId: string, budget: number): boolean {
   if (agentId === undefined || lines?.alertsOnly(agentId) !== true) return false;
-  lines.alertOnce(`goal ${taskId}`, GOAL_ALERT_HOURS, `Goal ${taskId} has reached its budget (${budget}). On this organisation the work continues; /goal pause stops it, /goal budget raises the line.`);
+  lines.alertOnce(`goal ${taskId}`, GOAL_ALERT_HOURS, `Goal ${taskId} has reached its budget (${budget}). On this organisation the work continues; /goal pause stops it, /goal budget raises the line.`, agentId);
   return true;
 }
 
@@ -115,7 +115,7 @@ export function goalBudgetOnlyAlerts(lines: Lines | undefined, agentId: string |
 export function goalRunOnlyAlerts(lines: Lines | undefined, agentId: string | undefined, taskId: string, limit: "continuations" | "deadline"): boolean {
   if (!runsContinuously(lines, agentId)) return false;
   const what = limit === "continuations" ? "number of continuations" : "active time";
-  lines!.alertOnce(`goal ${taskId} ${limit}`, GOAL_ALERT_HOURS, `Goal ${taskId} has gone past its usual ${what} and is still making progress. On this organisation it continues; /goal pause stops it.`);
+  lines!.alertOnce(`goal ${taskId} ${limit}`, GOAL_ALERT_HOURS, `Goal ${taskId} has gone past its usual ${what} and is still making progress. On this organisation it continues; /goal pause stops it.`, agentId);
   return true;
 }
 

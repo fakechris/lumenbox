@@ -277,6 +277,29 @@ test("an approval is news after fifteen minutes, a stopped chain while it is sto
   live.stop();
 });
 
+test("an organisation's spend alerts, emergency ceiling and long runs reach the path as one spend.alert per window, resolved when it ends (INV-3002)", async () => {
+  const { SpendLimits } = await import("../host/spend-limits.ts");
+  let at = new Date("2026-12-11T09:00:00.000Z");
+  const dir = tempDir("help-spend-");
+  const received: string[] = [];
+  const outbox = new Outbox(join(dir, "outbox.jsonl"), NOW_FN);
+  const live = startHelpWebhook({ home: dir, envUrl: "https://hooks.example/", origin: () => undefined, outbox, enabled: () => true, turns: new Set(), chatDoor: () => undefined, log: () => {}, now: () => at,
+    host: { exceptions: new ExceptionLedger(join(dir, "exceptions.jsonl")), policy: { pending: () => [] }, bus: { pausedChains: () => [] } },
+    registry: { tryGet: () => ({ profile: { name: "Ada" } }) },
+    sender: { send: async input => { received.push((JSON.parse(input.text) as { type: string }).type); return { delivered: true }; }, retry: async () => {} } });
+  const lines = new SpendLimits({ ...live.spend, alertsOnly: () => true, ledger: () => [], rates: () => ({}), nameOf: id => id, notify: () => {}, log: () => {},
+    isPaused: () => false, pause: async () => {}, resume: async () => {}, now: () => at });
+  lines.rollingAlert("agent ada", 24);
+  lines.rollingAlert("agent ada", 24);
+  await settle();
+  assert.deepEqual(received, ["spend.alert"], "once per window");
+  at = new Date(at.getTime() + 25 * 3_600_000);
+  await lines.sweep();
+  await settle();
+  assert.deepEqual(received, ["spend.alert", "spend.alert.resolved"]);
+  live.stop();
+});
+
 test("Settings: an address is HTTPS, its secret is shown when set and when rotated and never when read; a member is refused", async () => {
   const dir = tempDir("help-routes-");
   const targets = new NotifyTargets(join(dir, "notify-webhook.json"));

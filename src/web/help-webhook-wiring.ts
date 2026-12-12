@@ -82,8 +82,13 @@ export function startHelpWebhook(input: HelpWebhookStart) {
     const chat = input.chatDoor(chatKey);
     return chat?.sendToChat === undefined ? undefined : { sendToChat: (key, text) => chat.sendToChat!(key, text) };
   };
+  /** The spend alerts (INV-3002): SpendLimits declares each window as one `spend.alert`, and settles it when the window ends. */
+  const spend = {
+    raise: (key: string, agent: string | undefined) => { hook.declare("spend", { key: `spend:${key}`, kind: "spend.alert", since: now().toISOString(), ...(agent !== undefined ? { agent } : {}) }); },
+    settle: (key: string) => { hook.clear("spend", condition => condition.key === `spend:${key}`); },
+  };
   return {
-    targets, hook, sweep, door,
+    targets, hook, sweep, door, spend,
     mustDoor: (chatKey: string): Sender => {
       const found = door(chatKey);
       if (found === undefined) throw new Error(`no door can send to ${chatKey}`);

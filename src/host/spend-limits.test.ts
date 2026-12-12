@@ -287,3 +287,24 @@ test("an Admin's emergency ceiling is off by default, kept across a restart, cle
   assert.throws(() => limits.setCeiling({ budgetTokens: -1 }), /whole number/);
   assert.throws(() => limits.setCeiling({ budgetTokens: 1.5 }), /whole number/);
 });
+
+test("each alert window is declared once on the notification path and settled when it ends (INV-3002)", async () => {
+  const raised: string[] = [], settled: string[] = [];
+  const clock = { now: new Date(2026, 10, 4, 9, 0, 0) };
+  const limits = new SpendLimits({
+    alertsOnly: () => true, ledger: () => [], rates: () => RATES, nameOf: id => id, notify: () => {}, log: () => {},
+    isPaused: () => false, pause: async () => {}, resume: async () => {}, now: () => clock.now,
+    raise: (key, agent) => { raised.push(`${key} @${agent}`); }, settle: key => { settled.push(key); },
+  });
+  limits.setLimits("vic", { perWake: 1, perDay: 2 });
+  for (let n = 0; n < 4; n++) limits.note(row("vic", "t1", 1_000));
+  limits.rollingAlert("agent vic", 24);
+  limits.rollingAlert("agent vic", 24);
+  assert.deepEqual(raised, ["spend wake vic t1 @vic", "spend day vic 2026-11-04 @vic", "ceiling agent vic @vic"]);
+  clock.now = new Date(clock.now.getTime() + 2 * 3_600_000);
+  await limits.sweep();
+  assert.deepEqual(settled, ["spend wake vic t1"], "the wake's window is over; the day's is not");
+  clock.now = new Date(clock.now.getTime() + 23 * 3_600_000);
+  await limits.sweep();
+  assert.deepEqual(settled.sort(), ["ceiling agent vic", "spend day vic 2026-11-04", "spend wake vic t1"]);
+});
