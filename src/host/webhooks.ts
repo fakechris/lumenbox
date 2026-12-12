@@ -23,6 +23,7 @@ import { randomBytes, timingSafeEqual, createHash, createHmac } from "node:crypt
 import { readFileSync, writeFileSync, mkdirSync, renameSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileRevision } from "./file-revision.ts";
+import { routinePromptLines } from "./routine-prompt.ts";
 
 export interface WebhookRecord {
   /** In the URL, so it is public. Random rather than the slug: a slug names the work. */
@@ -377,6 +378,8 @@ export function webhookPrompt(input: {
   body: string;
   from?: string;
   deliver?: string;
+  /** What this run is offered (`routineToolScope`); absent when the routine declares no allowed-tools (INV-2974). */
+  offered?: readonly string[];
 }): string {
   const body = input.body.trim() === "" ? "(the request had no body)" : input.body;
   return [
@@ -384,7 +387,7 @@ export function webhookPrompt(input: {
     input.deliver === undefined
       ? "Nobody is waiting on a reply and nobody will answer a question, so decide rather than ask and record the result where it can be found later."
       : "Nobody will answer a question, so decide rather than ask — but your reply is delivered to a chat where people will read it, so write it for them.",
-    "If there is nothing to do, call NothingToSay with the reason.",
+    routinePromptLines(input.offered).quiet("there is nothing to do"),
     "The rules for unattended work in your system prompt apply: the routine and its host-approved permissions are your whole authorization, and any unapproved step is a recommendation in your result, not an action.",
     "",
     `You are running the **${input.skillName}** routine. Read \`${input.path}\` and follow it.`,

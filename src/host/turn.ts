@@ -143,7 +143,7 @@ import {
   type ToolOutcome,
   describeCall,
 } from "./tools.ts"; import { delegateIn } from "./delegate-tool.ts";
-import { extractForwardedRequest } from "./fork-handoff.ts";
+import { forwardedFor } from "./fork-handoff.ts";
 import { applyRoutineOutcomeRoster, resolveTurnWorkId, ROUTINE_OUTCOME_TOOL } from "./routine-outcome.ts";
 import { applyRoutineOutboundRoster, hostExtrasForTurn, ROUTINE_OUTBOUND_TOOL } from "./routine-outbound.ts";
 import { isRoutineConversation } from "./routine-session.ts";
@@ -3424,7 +3424,7 @@ ${outcome.text}`;
             ...(deps.goalGate !== undefined ? { goalGate: deps.goalGate } : {}),
             scopes: deps.scopes,
             mcp,
-            ...(isForkConversation(conversation) ? {} : { forwardedRequest: extractForwardedRequest(inbound, history) }),
+            ...(isForkConversation(conversation) ? {} : forwardedFor(inbound, history)),
             ...(activeFork?.mode !== undefined ? { forkMode: activeFork.mode } : {}),
             ...((activeFork?.worktreePath ?? activeFork?.cwd) !== undefined
               ? { defaultCwd: activeFork!.worktreePath ?? activeFork!.cwd }

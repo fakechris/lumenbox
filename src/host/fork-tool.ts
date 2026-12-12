@@ -11,7 +11,7 @@ import type Anthropic from "@anthropic-ai/sdk";
 import { MAIN_CONVERSATION } from "../agents/registry.ts";
 import { ASYNC_CONTRACT } from "./async-contract.ts";
 import { stopAndConfirmJob } from "./job-watch.ts";
-import { formatForkPrompt, formatForkSteerPrompt, type Handoff, isRoutineTriggerText, parseForkSpecs, readHandoff } from "./fork-handoff.ts";
+import { formatForkPrompt, formatForkSteerPrompt, type Handoff, parseForkSpecs, readHandoff } from "./fork-handoff.ts";
 import { isRoutineConversation } from "./routine-session.ts";
 import { holdThroughPause, pausedJoinText } from "./fork-pause.ts";
 import { type CommitHow, forkTag } from "./pending-work.ts";
@@ -568,7 +568,7 @@ export async function runForkTool(input: Record<string, unknown>, context: ToolC
       SEEN_STEERS.get(target.id)?.delete(message.replace(/\s+/g, " ").trim());
       return { text: `${target.id}: could not record the fork before resuming it (${error instanceof Error ? error.message : String(error)}), so nothing was started.`, isError: true };
     }
-    const steerRoutine = isRoutineConversation(target.parent) || isRoutineTriggerText(known?.forwardedRequest);
+    const steerRoutine = isRoutineConversation(target.parent) || known?.routineRunId !== undefined; // the Run its parent was opened by (INV-2974)
     const steerText = formatForkSteerPrompt(message, known?.forwardedRequest, context.agent.profile.name, steerRoutine);
     const seq = context.bus.sendFromUser(context.agent.id, steerText, {
       conversation: target.child,
@@ -734,7 +734,7 @@ export async function runForkTool(input: Record<string, unknown>, context: ToolC
     const conversation = children[index]!;
     const forkId = ids[index];
     const meta = provisioned[index]!;
-    const parentIsRoutine = isRoutineConversation(parent) || isRoutineTriggerText(forwardedRequest);
+    const parentIsRoutine = isRoutineConversation(parent) || context.routineRunId !== undefined; // the Run the turn was opened by, not its words (INV-2974)
     const promptText = formatForkPrompt(spec, forwardedRequest, context.agent.profile.name, {
       ...(meta.mode !== undefined ? { mode: meta.mode } : {}),
       ...(meta.worktree !== undefined ? { worktreePath: meta.worktree.path, worktreeBranch: meta.worktree.branch } : {}),
@@ -775,7 +775,7 @@ export async function runForkTool(input: Record<string, unknown>, context: ToolC
           ...(spec.structured ? { scope: spec.scope } : {}),
           ...(spec.doNotTouch !== undefined ? { doNotTouch: spec.doNotTouch } : {}),
           ...(spec.doneWhen !== undefined ? { doneWhen: spec.doneWhen } : {}),
-          ...(forwardedRequest !== undefined ? { forwardedRequest } : {}),
+          ...(forwardedRequest !== undefined ? { forwardedRequest } : {}), ...(context.routineRunId !== undefined ? { routineRunId: context.routineRunId } : {}),
           ...(meta.mode !== undefined ? { mode: meta.mode } : {}),
           ...(meta.cwd !== undefined ? { cwd: meta.cwd } : {}),
           ...(meta.worktree !== undefined ? {

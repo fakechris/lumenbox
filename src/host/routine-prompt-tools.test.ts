@@ -1,0 +1,95 @@
+/**
+ * A routine is offered every tool its own prompt tells it to call (INV-2974).
+ *
+ * The prompt a run opens with says "call NothingToSay" when there is nothing to report and "use SendRoutineMessage" for
+ * a message; a routine that declares `allowed-tools` is offered only those, plus what the host adds. The two must agree,
+ * or a run with nothing to say ends in prose that is delivered to the chat instead of in a deliberate silence.
+ */
+
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync, readdirSync } from "node:fs";
+import { join } from "node:path";
+import { AgentRegistry } from "../agents/registry.ts";
+import { catalogDataDir } from "./catalog.ts";
+import { listenerPrompt, routineToolScope, triggerPrompt } from "./routine-prompt.ts";
+import { runRoutine, type RoutineRunHost } from "./routine-run.ts";
+import { allowedToolsFrom, KNOWN_TOOL_NAMES } from "./skills.ts";
+import { webhookPrompt } from "./webhooks.ts";
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
+/** Every built-in routine on the list or in a team (not the kept legacy ones), with its frontmatter. */
+function builtInRoutines(): { name: string; head: string }[] {
+  const root = join(catalogDataDir(), "templates");
+  return readdirSync(root, { recursive: true, encoding: "utf8" })
+    .filter(path => /(^|\/)routines\/[^/]+\/SKILL\.md$/.test(path) && !path.startsWith("legacy/"))
+    .map(path => ({ name: path, head: /^---\n([\s\S]*?)\n---/.exec(readFileSync(join(root, path), "utf8"))?.[1] ?? "" }));
+}
+
+const field = (head: string, key: string) => new RegExp(`^${key}:\\s*(.+)$`, "m").exec(head)?.[1]?.trim();
+
+/** The prompt a routine opens with, as the host writes it for what starts it, from what it is offered (`undefined`: everything). */
+function openingPrompt(head: string, offered: readonly string[] | undefined): string {
+  const deliver = field(head, "deliver"), when = field(head, "deliver_when") as "always" | "changed" | undefined;
+  if (field(head, "schedule") !== undefined) return triggerPrompt("X", "/skills/x/SKILL.md", "daily", deliver, undefined, when, offered);
+  return [listenerPrompt("X", "/skills/x/SKILL.md", { text: "hi", sender: "a", chatKey: "c" }, offered), webhookPrompt({ skillName: "X", path: "/skills/x/SKILL.md", body: "{}", ...(offered !== undefined ? { offered } : {}) })].join("\n");
+}
+
+/** The tools a prompt tells the routine to call or use, by name. */
+function toldToCall(prompt: string): string[] {
+  return [...new Set([...prompt.matchAll(/\b(?:call|use|through)\s+`?([A-Z][A-Za-z]+)`?/g)].map(match => match[1]!))].filter(name => KNOWN_TOOL_NAMES.has(name));
+}
+
+/** Tools a routine is offered only when its own allowed-tools names them: the prompt may promise them only then. */
+const ONLY_WHEN_DECLARED = ["NothingToSay", "SendRoutineMessage"];
+
+test("a routine's prompt names exactly the tools it is offered: everything it is told to call is offered, and a tool it was not given is never promised (INV-2974)", () => {
+  const routines = builtInRoutines();
+  assert.ok(routines.length >= 10);
+  const silent: string[] = [];
+  for (const routine of routines) {
+    const line = field(routine.head, "allowed-tools");
+    const offered = line === undefined ? undefined : routineToolScope(allowedToolsFrom(line, KNOWN_TOOL_NAMES).tools);
+    const prompt = openingPrompt(routine.head, offered);
+    const told = toldToCall(prompt);
+    for (const tool of told) assert.ok(offered === undefined || offered.includes(tool), `${routine.name}: its prompt tells it to call ${tool}, which it is not offered`);
+    for (const tool of ONLY_WHEN_DECLARED) {
+      if (offered !== undefined && !offered.includes(tool)) assert.ok(!prompt.includes(tool), `${routine.name}: ${tool} is not offered, so the prompt does not name it`);
+    }
+    if (told.includes("NothingToSay")) silent.push(routine.name.split("/").at(-2)!);
+  }
+  // The seven the bug named declare NothingToSay and are told to use it; morning-affairs reports every run.
+  for (const slug of ["morning-brief", "mention-check", "due-commitments", "daily-security-posture", "nightly-audit", "morning-sales-brief", "friday-report"]) {
+    assert.ok(silent.includes(slug), `${slug} is offered NothingToSay and told to use it`);
+  }
+  assert.ok(!silent.includes("morning-affairs"));
+});
+
+test("a routine that restricts its tools can always report how it went and ask a person for help, and is never handed SendRoutineMessage it did not declare (INV-2974)", () => {
+  const scope = routineToolScope(["read_file"]);
+  assert.ok(scope.includes("ReportRoutineOutcome"), "its outcome, and needsHuman for help");
+  assert.ok(scope.includes("Checkpoint"));
+  assert.ok(!scope.includes("SendRoutineMessage"), "business sending only by its own declaration");
+  assert.ok(!scope.includes("NothingToSay"), "silence only by its own declaration");
+  assert.ok(routineToolScope(["read_file", "SendRoutineMessage"]).includes("SendRoutineMessage"));
+  const prompt = triggerPrompt("X", "/p", "daily", "dingtalk:c", undefined, undefined, scope);
+  assert.ok(!prompt.includes("SendRoutineMessage") && !prompt.includes("NothingToSay"));
+  assert.match(prompt, /ReportRoutineOutcome/);
+});
+
+test("a run of a routine that declares allowed-tools is offered what it declared plus the host's own tools (INV-2974)", async () => {
+  const registry = new AgentRegistry(join(tempDir("routine-scope-"), "agents"));
+  const mia = registry.create({ name: "Mia" });
+  let offered: readonly string[] | undefined;
+  const host: RoutineRunHost = {
+    registry,
+    usage: { spentByTurns: () => 0 },
+    bus: { workAttention: undefined, pauseOf: () => undefined, dropAdmissionsWhere: () => 0, isActive: () => false, heard: undefined } as never,
+    prompt: async (_agent, _text, options) => { offered = options.toolScope; },
+    settleIn: async () => {},
+  };
+  await runRoutine(host, { agent: mia.id, prompt: "[scheduled] brief", slug: "morning-brief", deliver: "dingtalk:c", toolScope: ["WebSearch", "read_file", "NothingToSay"] });
+  assert.deepEqual([...(offered ?? [])].sort(), ["Checkpoint", "NothingToSay", "ReportRoutineOutcome", "WebSearch", "read_file"]);
+});
