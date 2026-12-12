@@ -580,7 +580,8 @@ test("on an organisation a Goal goes past its count of continuations while it ma
   const lines = new SpendLimits({ alertsOnly: () => true, ledger: () => [], rates: () => ({}), nameOf: id => id, notify: text => alerts.push(text), log: () => {},
     isPaused: () => false, pause: async () => {}, resume: async () => {} });
   let step = 0, moving = true;
-  const h = harness({ durableState: () => ({ plan: moving ? `step ${step++}` : "same", todos: [] }), onlyAlerts: goalLimitAlerts(() => lines) });
+  const stuck: { agentId: string; reason: string }[] = [];
+  const h = harness({ durableState: () => ({ plan: moving ? `step ${step++}` : "same", todos: [] }), onlyAlerts: goalLimitAlerts(() => lines), stuck: event => { stuck.push(event); } });
   try {
     h.tasks.setPursuit(h.task.id, p => ({ ...p, limits: { ...p.limits, continuations: 2 } }), "a small allowance");
     const run = async (n: number) => {
@@ -597,6 +598,9 @@ test("on an organisation a Goal goes past its count of continuations while it ma
     moving = false;
     for (let n = 5; n < 5 + STALL_LIMIT + 1 && h.pursuit().status === "active"; n++) await run(n);
     assert.equal(h.pursuit().pausedReason, "stalled", "no progress still stops it");
+    assert.equal(stuck.length, 1, "and goes out as the host's stuck event, once");
+    assert.equal(stuck[0]!.agentId, "nova");
+    assert.equal(stuck[0]!.reason, h.told.at(-1), "the same words the person was told");
   } finally { h.cleanup(); }
 });
 

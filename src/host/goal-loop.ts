@@ -135,6 +135,8 @@ export interface GoalLoopDeps {
   progress?: (task: Task) => string[];
   /** Tell the person, in their chat. */
   notify: (task: Task, text: string) => Promise<void>;
+  /** A Goal paused for making no progress, as the host's `stuck` event: on the notification path like any stuck turn. */
+  stuck?: (event: { agentId: string; conversation: string; turnId: string; reason: string }) => void;
   /** The cheap profile, for the one experiment question a continuation gets (INV-1475). Absent: no ledger, the hash stall stands. */
   judgeExperiment?: (prompt: string, agentId: string) => Promise<string | undefined>;
   log: (line: string) => void;
@@ -563,7 +565,10 @@ export class GoalLoop {
     );
     if (stop !== undefined) {
       this.deps.log(`goal ${task.id}: paused (${stop}) after ${pursuit.spent.continuations} continuations`);
-      await this.tell(task, stopNotice(this.deps.tasks.get(task.id)!, stop));
+      const said = stopNotice(this.deps.tasks.get(task.id)!, stop);
+      // The same agent.stuck as a stuck turn (INV-3002), attributed to the turn that ended the Goal's progress.
+      if (task.assigneeId !== undefined) this.deps.stuck?.({ agentId: task.assigneeId, conversation: report.conversation ?? task.conversation ?? "main", turnId: report.turnId ?? `goal:${task.id}`, reason: said });
+      await this.tell(task, said);
       return;
     }
     // The next continuation is considered by the turn_finished fact that follows this report.

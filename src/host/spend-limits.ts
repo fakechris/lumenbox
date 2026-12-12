@@ -109,8 +109,12 @@ export interface SpendLimitDeps {
   alertsOnly?: () => boolean;
   /** Tells the admins when a threshold is crossed. */
   notify: (text: string) => void;
-  /** Declares an alert on the host's notification path (INV-3000's `spend.alert`), keyed so a window is one event; `settle` is its end. */
-  raise?: (key: string, agentId: string | undefined) => void;
+  /**
+   * Declares an alert on the host's notification path (INV-3000's `spend.alert`), keyed so a window is
+   * one event, which the path delivers to the admins' chats and the webhook alike; `settle` is its end.
+   * Present, an alert is said only through it; `notify` stays for the stopping lines' own notices.
+   */
+  raise?: (key: string, agentId: string | undefined, text: string) => void;
   settle?: (key: string) => void;
   nameOf: (agentId: string) => string;
   log: (line: string) => void;
@@ -209,8 +213,8 @@ export class SpendLimits {
     if ((this.rolling.get(scope) ?? 0) > now) return;
     this.settleExpired();
     this.rolling.set(scope, now + Math.max(1, hours) * 3_600_000);
-    this.alert(text);
-    try { this.deps.raise?.(scope, agentId); } catch { this.deps.log("Spend alert could not be declared"); }
+    if (this.deps.raise === undefined) { this.alert(text); return; }
+    try { this.deps.raise(scope, agentId, text); } catch { this.deps.log("Spend alert could not be declared"); }
   }
 
   /** Windows that have ended are said to be over: the recovery notice on the path. Also run by `sweep`. */

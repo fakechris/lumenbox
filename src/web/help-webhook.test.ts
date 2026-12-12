@@ -277,26 +277,32 @@ test("an approval is news after fifteen minutes, a stopped chain while it is sto
   live.stop();
 });
 
-test("an organisation's spend alerts, emergency ceiling and long runs reach the path as one spend.alert per window, resolved when it ends (INV-3002)", async () => {
+test("an organisation's spend line crossed is one event with two outputs, one admin chat line and one webhook delivery, resolved when its window ends (INV-3002)", async () => {
   const { SpendLimits } = await import("../host/spend-limits.ts");
   let at = new Date("2026-12-11T09:00:00.000Z");
   const dir = tempDir("help-spend-");
-  const received: string[] = [];
+  const received: string[] = [], adminLines: string[] = [], separate: string[] = [];
   const outbox = new Outbox(join(dir, "outbox.jsonl"), NOW_FN);
   const live = startHelpWebhook({ home: dir, envUrl: "https://hooks.example/", origin: () => undefined, outbox, enabled: () => true, turns: new Set(), chatDoor: () => undefined, log: () => {}, now: () => at,
     host: { exceptions: new ExceptionLedger(join(dir, "exceptions.jsonl")), policy: { pending: () => [] }, bus: { pausedChains: () => [] } },
     registry: { tryGet: () => ({ profile: { name: "Ada" } }) },
     sender: { send: async input => { received.push((JSON.parse(input.text) as { type: string }).type); return { delivered: true }; }, retry: async () => {} } });
-  const lines = new SpendLimits({ ...live.spend, alertsOnly: () => true, ledger: () => [], rates: () => ({}), nameOf: id => id, notify: () => {}, log: () => {},
-    isPaused: () => false, pause: async () => {}, resume: async () => {}, now: () => at });
-  lines.rollingAlert("agent ada", 24);
-  lines.rollingAlert("agent ada", 24);
+  const lines = new SpendLimits({ ...live.spendPath(text => adminLines.push(text)), alertsOnly: () => true, ledger: () => [], rates: () => ({ m: { inputPerM: 1_000, outputPerM: 1_000 } }),
+    nameOf: id => id, notify: text => separate.push(text), log: () => {}, isPaused: () => false, pause: async () => {}, resume: async () => {}, now: () => at });
+  lines.setLimits("ada", { perDay: 1, perWake: 100 });
+  const row = { agentId: "ada", agentName: "Ada", turnId: "t1", model: "m", inputTokens: 1_000, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 };
+  for (let n = 0; n < 3; n++) lines.note(row);
   await settle();
-  assert.deepEqual(received, ["spend.alert"], "once per window");
+  assert.equal(live.hook.openIn("spend").length, 1, "one event");
+  assert.equal(adminLines.length, 1, "one admin chat line");
+  assert.match(adminLines[0]!, /daily spend line/);
+  assert.deepEqual(received, ["spend.alert"], "one webhook delivery");
+  assert.deepEqual(separate, [], "no second notice raised on its own");
   at = new Date(at.getTime() + 25 * 3_600_000);
   await lines.sweep();
   await settle();
   assert.deepEqual(received, ["spend.alert", "spend.alert.resolved"]);
+  assert.equal(adminLines.length, 1);
   live.stop();
 });
 
