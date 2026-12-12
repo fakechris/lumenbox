@@ -368,3 +368,25 @@ test("after a restart: what cleared while the host was down is told cleared once
   assert.deepEqual(told.sort(), ["approval.waiting.resolved a1", "run.failed.resolved gone"]);
   for (const event of second.events()) assert.deepEqual(helpEventProblems(event), []);
 });
+
+test("INV-3010: recovery supersedes only the matching open, including after restart and operator retry", async () => {
+  const dir = tempDir("hook-order-"), statePath = join(dir, "state.json");
+  const before = await world(() => 500, { dir, statePath });
+  before.targets.set(ORG_SCOPE, "https://hooks.example/");
+  for (const slug of ["a", "b"]) noteRoutineHelp(before.ledger, slug, "ada", "credential", "chris");
+  await settle();
+  const pending = before.outbox.pending();
+  assert.equal(pending.length, 2);
+  before.hook.stop();
+  const w = await world(() => 204, { dir, statePath });
+  noteRoutineEnd(w.ledger, "a", "ada", "done", undefined);
+  const key = pending[0]!.chatKey;
+  await w.sender.retry(key, w.hook.door(key)!);
+  await settle();
+  assert.deepEqual(w.events().map(e => [e.subject, e.type]), [
+    [before.events()[0]!.subject, "run.needs_human.resolved"],
+    [before.events().at(-1)!.subject, "run.needs_human"],
+  ]);
+  assert.equal(w.outbox.get(pending[0]!.id)?.status, "dropped");
+  assert.equal(w.outbox.pending().length, 0);
+});

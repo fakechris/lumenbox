@@ -27,7 +27,7 @@ export interface HelpWebhookDeps {
   targets: Pick<NotifyTargets, "targetFor" | "byScope">;
   /** The host's one outbound sender, the one chat messages go through. */
   sender: { send(input: { adapter: Sender; chatKey: string; text: string; purpose: { kind: "notice"; about: string } }): Promise<SendOutcome>; retry(chatKey: string, adapter: Sender): Promise<unknown> };
-  outbox: Pick<Outbox, "pending" | "entries">;
+  outbox: Pick<Outbox, "pending" | "entries" | "dropped">;
   /** An organisation installation; a personal one sends nothing. */
   enabled: () => boolean;
   nameOf: (agent: string) => string;
@@ -62,7 +62,20 @@ export function helpWebhook(deps: HelpWebhookDeps) {
       sendToChat: async (_key, body) => {
         const target = deps.targets.byScope(scope);
         if (target === undefined) throw new Error("no webhook address is set for this target any more");
-        const event = JSON.parse(body) as Pick<HelpEvent, "eventId" | "type">;
+        const event = JSON.parse(body) as Pick<HelpEvent, "eventId" | "type" | "subject">;
+        // The sender serializes this destination. Retire earlier opens before the first
+        // resolution attempt, including replay after restart or an ambiguous HTTP failure.
+        if (event.type.endsWith(".resolved")) {
+          for (const receipt of deps.outbox.pending()) {
+            if (!receipt.chatKey.startsWith(WEBHOOK_KEY_PREFIX)) continue;
+            if (receipt.chatKey === chatKey && receipt.text === body) break;
+            if (!receipt.purpose.startsWith("notice: " + PURPOSE)) continue;
+            const prior = JSON.parse(receipt.text) as HelpEvent;
+            if (prior.subject === event.subject && prior.type + ".resolved" === event.type) {
+              deps.outbox.dropped(receipt.id, "Superseded by " + event.eventId);
+            }
+          }
+        }
         const timestamp = String(Math.floor(now().getTime() / 1000));
         // Resolved once, judged, and the socket opened to the judged address with the name kept for TLS: no second answer is dialled.
         const response = await guardedFetch(target.url, {
