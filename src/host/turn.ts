@@ -25,7 +25,7 @@ import { actsOnTheBox, needsFreshObservation } from "./tool-freshness.ts";
 import { reserveFailedModelSpend } from "./failed-model-spend.ts";
 import { ModelRetries } from "./model-retries.ts";
 import { watchModelStream, waitForRetry } from "./model-stream.ts";
-import { SEND_NOW, stepInterrupt } from "../agents/step-interrupt.ts";
+import { PERSON_STOP, SEND_NOW, stepInterrupt } from "../agents/step-interrupt.ts";
 import { notRun, runToolBatch, type BatchCut } from "./tool-batch.ts";
 import { hostBoxWrite } from "./host-box.ts"; import { workDir } from "./box-paths.ts";
 import { randomUUID } from "node:crypto";
@@ -1512,10 +1512,7 @@ async function runContextTurn(agent: AgentRecord, inbound: readonly InboundMessa
   let taskBinding = admittedTaskBinding({ agentId: agent.id, conversation, inbound, tasks: deps.tasks, goal, resume: deps.resumeOf });
   const workId = resolveTurnWorkId(deps, inbound, conversation, work, goal, taskBinding, randomUUID);
   const executionId = deps.executionId ?? randomUUID(), attempt = deps.resumeOf?.attempt ?? 1;
-  // A person's Stop aborts the signal right after it sets the flag (orchestrator.stopAgent): noted at that instant,
-  // because a stop pressed while the turn was opening is cleared from the flag by resume() below (INV-2421).
-  let personStopped = false;
-  signal.addEventListener("abort", () => { personStopped ||= deps.policy?.isStopped(agent.id) === true; }, { once: true });
+  const personStopped = () => signal.reason === PERSON_STOP || step.stepSignal.reason === PERSON_STOP || step.request?.by === "person";
   if (deps.tasks && !taskBinding && hasAdmittedTask({ agentId: agent.id, conversation, inbound, tasks: deps.tasks, goal, resume: deps.resumeOf }))
     throw new Error("The admitted task binding is no longer valid; no task tool was dispatched.");
   const progressAccess = { agent: (id: string) => registry.has(id) && registry.boxOf(id).id === registry.boxOf(agent.id).id, box: (id: string) => id === registry.boxOf(agent.id).id };
@@ -2281,7 +2278,7 @@ ${outcome.text}`;
   } catch (error) {
     const at = new Date().toISOString();
     if (error instanceof TurnAborted) emit({ type: "aborted", agentId: agent.id }); // every abort exit (INV-2850)
-    const person = error instanceof TurnAborted && personStopped;
+    const person = error instanceof TurnAborted && personStopped();
     const category = error instanceof TurnAborted ? undefined : noteFailureClass(error);
     if (person) stoppedBy = "person";
     try {

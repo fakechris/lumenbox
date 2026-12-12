@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { runInNewContext } from "node:vm";
+import { CLASSIC_STOP_JS } from "./classic-stop-ui.ts";
 import { APP_PAGE } from "./page-locale.ts";
 import { toDisplayEntries } from "./transcript.ts";
 
@@ -9,15 +10,17 @@ function page(batchDrawing = false) {
   const html = APP_PAGE("en");
   const handler = html.slice(html.indexOf("stream.onmessage = function"), html.indexOf("stream.onerror"));
   const helpers = /\/\* Live tool calls \*\/([\s\S]+?)\/\* End live tool calls \*\//.exec(html)?.[1] ?? "";
+  const stop = { dataset: { turnId: "", executionId: "" }, style: { display: "none" }, addEventListener: () => {} };
   const scope = {
     window: {},
-    stream: {} as { onmessage: (raw: { data: string }) => void },
+    document: { getElementById: () => stop },
+    stream: {} as { onmessage: (raw: { data: string; lastEventId?: string }) => void },
     current: "a", currentConversation: "main", openAgent: null, openWork: null,
     openCall: new Map(), thread: [] as { kind: string; done?: boolean; calls: { result: string; isError?: boolean }[] }[],
     inView(e: { agentId: string; conversation?: string }) { return e.agentId === scope.current && (e.conversation || "main") === scope.currentConversation; },
     activityLine: () => null, toolDetail: (_: string, input: unknown) => JSON.stringify(input),
     markViewed: () => {}, requestAnimationFrame: () => {},
-    $: () => ({ style: {} }), busy: new Set(), live: new Map(),
+    $: (id: string) => id === "stop" ? stop : { style: {} }, busy: new Set(), live: new Map(), showWorking: () => {},
     closeOpen: () => { if (scope.openWork) (scope.openWork as { done: boolean }).done = true; },
     dropWorking: () => {}, renderAgents: () => {}, refresh: () => {},
     redrawItem: () => {}, nearBottom: () => false,
@@ -27,9 +30,10 @@ function page(batchDrawing = false) {
   };
   const replay = html.slice(html.indexOf("function replayEntry("), html.indexOf("function agentById("));
   const rendering = batchDrawing ? html.slice(html.indexOf("var historyDraws = null;"), html.indexOf("function whoLine(")) : "";
-  runInNewContext(rendering + helpers + replay + handler, scope);
-  return { scope, event: (event: object) => scope.stream.onmessage({ data: JSON.stringify(event) }),
+  runInNewContext(rendering + helpers + replay + CLASSIC_STOP_JS + handler, scope);
+  return { scope, stop, event: (event: object, lastEventId?: string) => scope.stream.onmessage({ data: JSON.stringify(event), lastEventId }),
     begin: () => runInNewContext("beginLiveReplay()", scope),
+    installStop: (turn: object | null, cursor: string) => runInNewContext(`installClassicStop(${JSON.stringify(turn)}, ${JSON.stringify(cursor)})`, scope),
     replay: (entries: unknown[]) => { for (const entry of entries) runInNewContext("replayEntry(current, " + JSON.stringify(entry) + ", 0, false)", scope); },
     finish: () => runInNewContext("finishLiveReplay(liveReplay)", scope),
   };
@@ -42,6 +46,24 @@ test("background conversation completion does not consume the foreground tool re
   event({ type: "tool_end", agentId: "a", conversation: "fork/1", turnId: "f", toolUseId: "child-call", summary: "child result" });
   event({ type: "tool_end", agentId: "a", conversation: "main", turnId: "t", toolUseId: "main-call", summary: "main result" });
   assert.equal(scope.thread[0]!.calls[0]!.result, "main result");
+});
+
+test("Classic keeps the Stop target from the loaded topic instead of replaying older turn state", () => {
+  const view = page();
+  const turn = { agentId: "a", conversation: "main", turnId: "t", executionId: "current" };
+  view.begin();
+  view.event({ ...turn, type: "turn_started", executionId: "old" }, "host:8");
+  view.event({ ...turn, type: "turn_finished" }, "host:9");
+  view.installStop(turn, "host:10");
+  view.finish();
+  view.event({ ...turn, type: "turn_finished", conversation: "peer" }, "host:11");
+  assert.equal(view.stop.style.display, "");
+  assert.equal(view.stop.dataset.executionId, "current");
+  view.event({ ...turn, type: "turn_finished" }, "host:12");
+  assert.equal(view.stop.style.display, "none");
+  view.event({ ...turn, type: "turn_started", executionId: "next" }, "host:13");
+  assert.equal(view.stop.style.display, "");
+  assert.equal(view.stop.dataset.executionId, "next");
 });
 
 test("history loading preserves tools before the following final answer", () => {

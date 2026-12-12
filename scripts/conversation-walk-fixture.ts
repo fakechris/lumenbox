@@ -251,11 +251,16 @@ function latestUserText(body: { messages?: { role?: string; content?: unknown }[
   return "";
 }
 
+let releaseStopPeer!: () => void;
+const stopPeer = new Promise<void>(resolve => { releaseStopPeer = resolve; });
 const model = createServer((req, res) => {
   const chunks: Buffer[] = []; req.on("data", c => { chunks.push(Buffer.isBuffer(c) ? c : Buffer.from(c)); });
   req.on("end", () => {
     const raw = Buffer.concat(chunks).toString("utf8");
     if (req.url?.startsWith("/walk/turns")) { res.writeHead(200, { "content-type": "application/json" }); res.end(JSON.stringify([...turns])); return; }
+    if (req.url === "/walk/release-stop-peer" && req.method === "POST") {
+      releaseStopPeer(); res.writeHead(204); res.end(); return;
+    }
     if (req.url === "/walk/short-budget" && req.method === "POST") {
       const config = JSON.parse(readFileSync(configFile, "utf8"));
       writeFileSync(configFile, JSON.stringify({ ...config, turnBudget: { calls: 5 }, longWork: { continuations: 1 } }));
@@ -315,7 +320,8 @@ const model = createServer((req, res) => {
     const body = JSON.parse(raw || "{}");
     // Only the newest user message. The phrase stays in history after the turn, and a later turn must still be answered.
     if (latestUserText(body).includes(WORDS[lang].modelConnect)) { res.destroy(); return; }
-    answer(body).then(blocks => respond(res, body, blocks), error => { res.writeHead(500); res.end(String(error)); });
+    const ready = latestUserText(body).includes(WORDS[lang].stopPeer) ? stopPeer : Promise.resolve();
+    ready.then(() => answer(body)).then(blocks => { if (!res.destroyed) respond(res, body, blocks); }, error => { res.writeHead(500); res.end(String(error)); });
   });
 });
 await new Promise<void>(r => model.listen(0, "127.0.0.1", r));

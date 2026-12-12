@@ -64,7 +64,7 @@ async function walk(lang, browser, words, steps, env) {
   const asked = [];
   page.on("request", request => { const url = new URL(request.url()); if (url.pathname.startsWith("/api/") && request.method() === "GET") asked.push(url.pathname + url.search); });
   const c = {
-    page, lang, meta: fixture.meta, w: WORDS[lang], s: SAYS[lang], said: [],
+    page, lang, meta: fixture.meta, w: WORDS[lang], s: SAYS[lang], said: [], independentTopics: new Set(),
     t: (key, vars) => (words[lang][key] === undefined ? `«${key}»` : fill(words[lang][key], vars)),
     seen: () => read(page),
     /** The reads the page has asked for since `from` (a length of this same list, taken earlier). */
@@ -108,6 +108,7 @@ async function walk(lang, browser, words, steps, env) {
     },
     turns: () => c.lastTurns,
     fetchTurns: async () => (await fetch(fixture.meta.model + "/walk/turns")).json(),
+    releaseStopPeer: async () => { await fetch(fixture.meta.model + "/walk/release-stop-peer", { method: "POST" }); },
     open: async () => {
       await page.goto(`${fixture.meta.base}/?ui=next&lang=${lang}&agent=${fixture.meta.agent}`);
       await page.waitForSelector(".agent"); await page.locator(".agent .title").getByText("Ada", { exact: true }).first().click(); await page.waitForTimeout(900);
@@ -116,7 +117,8 @@ async function walk(lang, browser, words, steps, env) {
   const check = async (step, when) => {
     c.lastTurns = await (await fetch(fixture.meta.model + "/walk/turns")).json();
     const seen = await read(page);
-    const problems = [...invariants(seen, { said: c.said, lang, needs: step.needs, allowEnglish: ALLOW_ENGLISH }), ...(await step.expect(c, seen)), ...errors.splice(0).map(e => `page error: ${e}`)];
+    const main = { ...seen, bubbles: seen.bubbles.filter(bubble => !c.independentTopics.has(bubble.topic)) };
+    const problems = [...invariants(main, { said: c.said, lang, needs: step.needs, allowEnglish: ALLOW_ENGLISH }), ...(await step.expect(c, seen)), ...errors.splice(0).map(e => `page error: ${e}`)];
     if (problems.length === 0) return true;
     const slug = `${lang}-${String(failures.length + 1).padStart(2, "0")}`;
     await page.screenshot({ path: join(outDir(), `${slug}.png`) }).catch(() => {});

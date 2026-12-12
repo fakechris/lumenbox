@@ -36,7 +36,7 @@ function beginLiveReplay() {
 function finishLiveReplay(replay) {
   if (liveReplay !== replay) return;
   liveReplay = null;
-  replay.events.forEach(function (e) { stream.onmessage({ data: JSON.stringify(e) }); });
+  replay.events.forEach(function (raw) { stream.onmessage({ data: raw.data, replayedEventId: raw.lastEventId }); });
 }
 function handleLiveTool(e) {
   if (e.type !== "tool_start" && e.type !== "tool_end") return false;

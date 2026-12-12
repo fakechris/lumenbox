@@ -736,7 +736,7 @@ test("a person's bubble draws what it carried: a picture as a thumbnail, a file 
 // INV-2421: the only way to stop was "Stop this turn" beside the working line, and a press changed nothing until the turn
 // ended on its own. Stop is where Send is, as in every chat product, and the press shows before the server answers.
 test("while it works an empty box's button is Stop, a press shows at once and holds until the turn ends, and Esc stops after a reply mark (INV-2421)", () => {
-  const f = chatComposerTest(), say = (type: string, extra = {}) => vm.runInContext("chatEvent", f.context)({ agentId: "ada", conversation: "main", type, ...extra });
+  const f = chatComposerTest(), say = (type: string, extra = {}) => vm.runInContext("chatEvent", f.context)({ agentId: "ada", conversation: "main", type, turnId: "t1", executionId: "x1", ...extra });
   f.context.render = () => vm.runInContext("syncChatComposer(chatTarget())", f.context);
   f.context.loadThread = f.context.render; // the re-read a turn's end asks for draws the page again
   vm.runInContext("stopStart()", f.context);
@@ -749,14 +749,14 @@ test("while it works an empty box's button is Stop, a press shows at once and ho
   f.send.press!.call(f.send, { preventDefault() {} });
   assert.deepEqual([f.send.text, f.send.disabled], ["ui.next.chat.stopping", true], "in the same task as the press, before any answer");
   assert.equal(vm.runInContext("stoppingLine()", f.context), "ui.next.chat.stoppingStep", "and the working line names the step it waits on");
-  assert.equal(JSON.stringify(f.posts.map(post => [post.path, post.body])), JSON.stringify([["/api/stop", { agent: "ada" }]]));
+  assert.equal(JSON.stringify(f.posts.map(post => [post.path, post.body])), JSON.stringify([["/api/stop", { agent: "ada", conversation: "main", turnId: "t1", executionId: "x1" }]]));
   f.send.press!.call(f.send, { preventDefault() {} });
   assert.equal(f.posts.length, 1, "a second press asks nothing more");
   say("turn_interrupted");
   assert.equal(f.send.text, "ui.next.chat.stopping", "interrupted is not over: the step it waits on may still be running");
   say("turn_finished");
   assert.deepEqual([f.send.text, f.send.disabled], ["ui.next.act.send", false], "ended: Send again");
-  say("turn_started");
+  say("turn_started", { turnId: "t2", executionId: "x2" });
   assert.equal(f.send.text, "ui.next.chat.stop", "the next turn starts unstopped");
   f.need.replying = "card"; f.menu.hidden = false;
   assert.equal(vm.runInContext("composerEscape()", f.context), true);

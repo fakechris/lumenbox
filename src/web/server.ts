@@ -88,6 +88,7 @@ import { gatewayIdentityKey } from "../config.ts"; // who a signing gateway says
 import { JEV_SETTINGS_JS, jevSettings, jevSettingsChange } from "./jev-settings.ts";
 import { defaultSupervisionLog, supervisionRoute } from "./supervision-routes.ts";
 import { calibrationRoute } from "./calibration-routes.ts"; // Settings → Supervision → calibration (INV-1773)
+import { stopTurnRoute } from "./stop-turn-route.ts";
 import { desktopRunner } from "../host/operation-desktop.ts";
 import { buildInfo } from "../host/build-info.ts";
 import { faceBaseUrl, RENEW_EVERY_MS, ROUTE_PATH } from "../host/mcp-face.ts";
@@ -5112,17 +5113,10 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
         }
 
         if (route === "POST /api/stop") {
-          const body = await readJson(req);
-          const agentId = String(body.agent ?? "");
+          const body = await readJson(req), agentId = String(body.agent ?? "");
           if (refused(agentId)) return;
-          if (!orchestrator.registry.has(agentId)) {
-            send(res, 404, apiError("agent-unknown", { agent: agentId }));
-            return;
-          }
-          // Stop is per turn; persistent work cancellation is handled by workControlRoute.
-          orchestrator.stopAgent(agentId);
-          send(res, 202, { stopped: agentId });
-          return;
+          const answer = stopTurnRoute(orchestrator, agentId, body);
+          return send(res, answer.status, answer.body);
         }
 
         if (route === "POST /api/send-now") {

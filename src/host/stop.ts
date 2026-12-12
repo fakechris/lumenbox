@@ -1,5 +1,5 @@
 import type { AgentBus } from "../agents/bus.ts";
-import { SEND_NOW } from "../agents/step-interrupt.ts";
+import { PERSON_STOP, SEND_NOW } from "../agents/step-interrupt.ts";
 import type { PolicyGate } from "./policy.ts";
 
 /**
@@ -26,7 +26,7 @@ export function stopAgent(policy: PolicyGate, bus: AgentBus, agentId: string, by
  */
 export function unlessStopped<T>(work: Promise<T>, signal: AbortSignal | undefined, stopped: () => boolean): Promise<T | undefined> {
   if (signal === undefined) return work;
-  const interrupted = () => signal.reason === SEND_NOW || stopped();
+  const interrupted = () => signal.reason === PERSON_STOP || signal.reason === SEND_NOW || stopped();
   if (signal.aborted && interrupted()) return Promise.resolve(undefined);
   return new Promise<T | undefined>((resolve, reject) => {
     const onAbort = () => { if (interrupted()) resolve(undefined); };

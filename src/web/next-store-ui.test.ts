@@ -168,16 +168,15 @@ test("a message no turn could be started on says so on its own bubble, with the 
   assert.deepEqual(draw(mine), [], "a turn started there: it is no longer so");
 });
 
-test("Stop stays pressed through a read of the thread, even before any step named the turn; a refusal un-presses it whatever was read meanwhile; the next turn starts unpressed (04-F9)", async () => {
+test("Stop asks for the rendered turn even before its first step; refresh and refusal do not stop another turn", async () => {
   const p = page();
   const thread = () => p.reads.filter(read => read.url.includes("conversation=main"));
-  const live = { text: "", doing: "", executionId: "x1" };
-  p.event(p.turn("turn_started", "t1")); // no step yet: nothing on the live turn names it
-  assert.equal(p.run("chat.live.executionId"), undefined);
+  const live = { text: "", doing: "", turnId: "t1", executionId: "x1" };
+  p.event({ ...p.turn("turn_started", "t1"), executionId: "x1" });
   p.run("loadThread()"); // a read is out when the person presses
   p.run("stopNow()");
   assert.equal(p.run("chatStopping()"), true);
-  assert.deepEqual(p.posts.map(post => [post.path, post.body]), [["/api/stop", { agent: "ada" }]]);
+  assert.deepEqual(p.posts.map(post => [post.path, post.body]), [["/api/stop", { agent: "ada", conversation: "main", turnId: "t1", executionId: "x1" }]]);
   await p.answer(thread().at(-1)!, { entries: [], cursor: p.cursor(), live });
   assert.equal(p.run("chatStopping()"), true, "the read replaced the live turn's object, and the press is still a press");
   p.run("stopNow()");
@@ -190,7 +189,7 @@ test("Stop stays pressed through a read of the thread, even before any step name
   p.run("stopNow()");
   assert.equal(p.run("chatStopping()"), true);
   for (const type of ["turn_ended", "turn_interrupted", "turn_finished"]) p.event(p.turn(type, "t1"));
-  p.event(p.turn("turn_started", "t2"));
+  p.event({ ...p.turn("turn_started", "t2"), executionId: "x2" });
   assert.equal(p.run("chatStopping()"), false);
   p.posts[1]!.reject(new Error("too late")); await tick();
   assert.equal(p.run("chatStopping()"), false, "a late refusal of the old press touches nothing of the new turn");

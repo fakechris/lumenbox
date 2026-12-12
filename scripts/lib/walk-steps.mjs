@@ -14,6 +14,7 @@ const sq = text => String(text ?? "").replace(/\s+/g, "");
 const inc = (text, words) => sq(text).includes(sq(words));
 const has = (list, words) => list.some(line => inc(line, words));
 const want = (ok, sentence) => (ok ? [] : [sentence]);
+const stopPeerTopic = "walk-stop-peer";
 /** The ledger refs of what the fixture made to read: the close proposal and the inactivity reminders (the host adds others). */
 const ownToRead = c => [c.meta.closing.id, ...(c.meta.nudged ?? []).map(task => task.id)];
 /** The order the agent's two streamed lines (A, B) and the person's message (P) stand in on the page; "-" for one not shown. */
@@ -387,6 +388,9 @@ export const STEPS = [
   {
     name: "while it works with the box empty the send button is Stop; with words typed it is Send",
     act: async c => {
+      c.independentTopics.add(stopPeerTopic);
+      await c.api("/api/prompt", { agent: c.meta.agent, conversation: stopPeerTopic, text: c.lang === "zh" ? "准备另一个话题" : "Set up the other topic" });
+      await c.page.locator(`[data-topic="${stopPeerTopic}"]`).getByText(c.s.ok, { exact: true }).waitFor({ timeout: 10000 });
       await c.send(c.w.essay); await until(c.page, async () => (await c.seen()).live.length > 0, 10000);
       c.stopLabel = (await c.seen()).send;
       await c.page.fill("#composer-text", "x"); await c.page.waitForTimeout(150); c.typedLabel = (await c.seen()).send;
@@ -397,18 +401,83 @@ export const STEPS = [
     needs: 0,
   },
   {
-    name: "Stop pressed mid-stream: \"Stopping…\" at once, the turn ends within a second or two, a stopped line stays",
+    name: "Stop pressed mid-stream: only the selected turn ends, also after switching topics in Classic",
     act: async c => {
+      const topic = stopPeerTopic, agent = c.meta.agent;
+      const read = conversation => c.get(`/api/transcript?sync=1&agent=${encodeURIComponent(agent)}&conversation=${conversation}`);
+      const peerTopic = c.page.locator(`[data-topic="${topic}"]`);
+      const working = async () => has(await peerTopic.locator(".topic-foot").allTextContents(), c.t("ui.next.chat.working", { name: "Ada" }));
+      await c.api("/api/prompt", { agent, conversation: topic, text: c.w.stopPeer });
+      if (!await until(c.page, working, 10000, 50)) throw new Error("the other topic never showed a running marker");
+      const main = (await read("main")).live, peer = (await read(topic)).live;
+      c.twoTurns = !!main?.executionId && !!peer?.executionId && main.executionId !== peer.executionId;
+      const requested = c.page.waitForRequest(req => new URL(req.url()).pathname === "/api/stop");
       c.pressed = await c.page.evaluate(() => { const button = document.getElementById("composer-send"); button.click(); return button.innerText.trim(); });
+      const stop = await requested;
+      const payload = stop.postDataJSON();
+      c.stopTarget = payload.agent === agent && payload.conversation === "main" && payload.turnId === main.turnId && payload.executionId === main.executionId;
       const at = Date.now(); c.ended = await until(c.page, async () => (await c.seen()).live.length === 0, 8000, 50); c.endedIn = Date.now() - at;
-      await c.page.waitForTimeout(600);
+      c.peerStillRunning = (await read(topic)).live?.executionId === peer.executionId &&
+        await working();
+      c.stopIds = { main: [main.turnId, main.executionId], peer: [peer.turnId, peer.executionId] };
+
+      await c.send(c.w.essay + (c.lang === "zh" ? "（再次）" : " (again)"));
+      if (!await until(c.page, async () => (await read("main")).live?.executionId, 10000, 50)) throw new Error("replacement turn never started");
+      const replacement = (await read("main")).live;
+      c.stopIds.replacement = [replacement.turnId, replacement.executionId];
+      const button = c.page.locator("#composer-send.stop"), stopPath = "**/api/stop";
+      // Deliver the old target with a real click so the page has to unwind its press on refusal.
+      await c.page.route(stopPath, async route => {
+        await route.fulfill({ response: await route.fetch({ postData: payload }) });
+      }, { times: 1 });
+      const [stale] = await Promise.all([
+        c.page.waitForResponse(response => new URL(response.url()).pathname === "/api/stop"),
+        button.click(),
+      ]);
+      const refusal = await stale.json();
+      c.staleRefused = stale.status() === 409 && refusal.code === "turn-stop-stale" && (await read("main")).live?.executionId === replacement.executionId;
+      if (c.staleRefused) {
+        c.stopRestored = await until(c.page, async () =>
+          await button.isEnabled() && await c.page.locator("#toast").isVisible() &&
+          inc(await c.page.locator("#toast").textContent(), refusal.error), 2000, 50);
+        const classic = await c.page.context().newPage();
+        try {
+          await classic.goto(`${c.meta.base}/?ui=classic&lang=${c.lang}&agent=${encodeURIComponent(agent)}&conversation=${topic}`);
+          const stop = classic.locator("#stop");
+          await stop.waitFor({ state: "visible", timeout: 5000 });
+          const peerTarget = await stop.getAttribute("data-execution-id");
+          await classic.locator("#convbtn").click({ timeout: 5000 });
+          await classic.locator('#convlist [data-conv="main"]').click({ timeout: 5000 });
+          await until(classic, async () => await stop.isVisible() &&
+            (await stop.getAttribute("data-execution-id")) === replacement.executionId, 5000, 50);
+          const [response] = await Promise.all([
+            classic.waitForResponse(res => new URL(res.url()).pathname === "/api/stop"),
+            stop.click({ timeout: 5000 }),
+          ]);
+          const body = response.request().postDataJSON();
+          c.classicStop = peerTarget === peer.executionId && response.status() === 202 &&
+            body.conversation === "main" && body.turnId === replacement.turnId && body.executionId === replacement.executionId;
+        } finally { await classic.close(); }
+      }
+      await c.idle();
+      await c.releaseStopPeer();
+      c.peerFinished = await until(c.page, async () => {
+        const record = await read(topic);
+        return !record.live && record.entries.some(entry => entry.role === "assistant" && inc(entry.text, c.s.stopPeerDone)) &&
+          !await working() && await peerTopic.getByText(c.s.stopPeerDone, { exact: true }).isVisible();
+      }, 10000, 50);
     },
     expect: async (c, seen) => [...want(c.pressed.startsWith(c.t("ui.next.chat.stopping").replace("…", "")), `right after the press the button says "${c.pressed}"`),
       ...want(c.ended && c.endedIn < 2500, `the turn ${c.ended ? `took ${c.endedIn} ms` : "did not end in 8 s"} after Stop`),
+      ...want(c.twoTurns && c.stopTarget, "the browser did not address the running turn it showed while the other topic was also running"),
+      ...want(c.staleRefused, "a stale Stop did not leave the replacement execution running"),
+      ...want(c.stopRestored, "a stale Stop did not show the refusal and restore the Stop button"),
+      ...want(c.classicStop, "Classic did not restore the exact Stop target when switching into an already-running conversation"),
+      ...want(c.peerStillRunning && c.peerFinished, "the other topic did not keep running and finish with its answer"),
       ...want(has(seen.receipts, c.t("ui.next.chat.ended.stopped")) && has(seen.receipts, c.t("ui.next.consent.you")), `no "${c.t("ui.next.chat.ended.stopped")} · ${c.t("ui.next.consent.you")}" line: ${JSON.stringify(seen.receipts)}`),
       ...want(!inc(seen.visible, c.s.essay), "the stopped answer was still written")],
     needs: 0,
-    note: c => `ended ${c.endedIn} ms after the press`,
+    note: c => `ended ${c.endedIn} ms after the press; turn/execution IDs ${JSON.stringify(c.stopIds)}`,
   },
   {
     name: "a dropped model connection: the conversation says to send it again, with a mark, and the line stays",

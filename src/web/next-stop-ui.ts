@@ -11,7 +11,7 @@
 export const NEXT_STOP_JS = `
 /** Whether the send button is Stop now: the agent is working here and there is nothing to send — no words, no files (INV-2492). */
 function stopShown() {
-  return !!chat.live && !!chat.agentId && !watchOnly() && !$("composer-text").value.trim() && !chatComposer.quotes.has(chatComposer.key) && !attachCount();
+  return !!chat.live?.turnId && !!chat.live.executionId && !watchOnly() && !$("composer-text").value.trim() && !chatComposer.quotes.has(chatComposer.key) && !attachCount();
 }
 
 function renderStopSend() {
@@ -36,8 +36,12 @@ function stopNow() {
   if (!stopShown() || chatStopping()) return;
   // Whose turn it was is captured at the press: the answer is for that agent and conversation, whoever is on screen when it comes.
   var agentId = chat.agentId, conversation = chat.conversation, press = storeStop(store, agentId, conversation);
+  var turn = chat.live;
   render();
-  postJson("/api/stop", { agent: agentId }).catch(function (error) { if (storeStopRefused(store, agentId, conversation, press)) render(); failed(error); });
+  postJson("/api/stop", { agent: agentId, conversation: conversation, turnId: turn.turnId, executionId: turn.executionId }).catch(function (error) {
+    if (storeStopRefused(store, agentId, conversation, press)) render();
+    failed(error);
+  });
 }
 
 /** Esc in the box: it closes the skill menu first, then leaves a reply to a card, as × does; in an empty box while it works, it stops. */

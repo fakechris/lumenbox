@@ -18,6 +18,7 @@
  *   - `of(agent)`: every turn of the agent, for whoever means "any conversation".
  */
 import type { TurnInterrupt } from "./step-interrupt.ts";
+import { requestInterrupt } from "./active-turn.ts";
 
 /** What a turn is for, as the bus knows it from what it was started on. */
 export type TurnFor =
@@ -96,6 +97,13 @@ export class InFlight {
   /** The turn writing in this conversation, if one is. */
   runningIn(agentId: string, conversation: string): InFlightTurn | undefined {
     return this.all().find(turn => turn.agentId === agentId && turn.conversation === conversation);
+  }
+
+  stopTurn(agentId: string, conversation: string, turnId: string, executionId: string): boolean {
+    const turn = this.runningIn(agentId, conversation);
+    if (!turn || turn.turnId !== turnId || turn.executionId !== executionId) return false;
+    requestInterrupt(turn, { by: "person", reason: "stopped" });
+    return true;
   }
 
   /** A turn that holds this conversation: taken from its queue, or running in it. */

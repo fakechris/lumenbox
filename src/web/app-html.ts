@@ -15,6 +15,7 @@ import { SIGN_IN_AGAIN_JS, STRIP_TOKEN_JS } from "./token-url-ui.ts";
 import { PERSONAL_BOX_DIALOG_JS } from "./personal-box-dialog-ui.ts";
 import { PERSONAL_BOX_CLASSIC_JS } from "./personal-box-classic-ui.ts";
 import { CLASSIC_AUTO_COMPUTER_HTML, CLASSIC_AUTO_COMPUTER_JS } from "./classic-auto-computer.ts";
+import { CLASSIC_STOP_JS } from "./classic-stop-ui.ts";
 
 /**
  * The web UI, as a single inlined document.
@@ -3850,6 +3851,7 @@ var workingItem = null;   // the "on it" row shown between turn start and the fi
 var surfaces = new Map(); // cards the agent composed (docs/79), by surface id, for the thread on screen
 
 function resetThread() {
+  installClassicStop(null);
   resetCommunications(); progressRequest++;
   thread = []; openAgent = null; openWork = null; openCall.clear(); replayedText.clear(); replayedMessages.clear(); openQuestion = null; workingItem = null; cards.clear(); surfaces.clear();
   $("chat").innerHTML = "";
@@ -4391,11 +4393,13 @@ function select(id, conversation) {
   live.delete(id); markViewed(id, currentConversation); if (window.configVersionChip) window.configVersionChip(id, currentConversation); // the configuration version this conversation runs on (INV-1669)
 
   return fetch("/api/transcript?agent=" + encodeURIComponent(id) +
-      "&conversation=" + encodeURIComponent(currentConversation))
+      "&conversation=" + encodeURIComponent(currentConversation) + "&sync=1")
     .then(function (r) { return r.json(); })
-    .then(function (entries) {
+    .then(function (snapshot) {
       if (liveReplay !== replay || current !== id || currentConversation !== selectedConversation) return;
       if (window.taskFocusVisible) { window.taskConversationDirty = true; finishLiveReplay(replay); return; }
+      var entries = snapshot.entries;
+      installClassicStop(snapshot.live, snapshot.cursor);
       var seenKey = "lumen-seen:" + id + ":" + currentConversation;
       var lastSeen = -1;
       try { lastSeen = Number(localStorage.getItem(seenKey) || "-1"); } catch (error) {}
@@ -4726,18 +4730,7 @@ function reconcileCards(pending, secretRequests, handovers) {
   });
 }
 
-document.getElementById("stop").addEventListener("click", function () {
-  if (!current) return;
-  $("stop").disabled = true;
-  fetch("/api/stop", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ agent: current })
-  }).then(function () {
-    // Now (INV-2421): the stream is cut and a wait ends; a step that cannot be cut short finishes first.
-    feed("{{ui.app.stopping-2}} " + esc(nameOf(current)) + " {{ui.app.at-the-end-of-this}}", "warn");
-  }).finally(function () { $("stop").disabled = false; });
-});
+${CLASSIC_STOP_JS}
 
 /** The selected agent's plan and todo list, which is what a long task's progress looks like. */
 var progressRequest = 0;
@@ -6027,7 +6020,7 @@ ${LIVE_TOOLS_JS}
 stream.onmessage = function (raw) {
   var e = JSON.parse(raw.data);
   if (window.taskFocusEvent) window.taskFocusEvent(e);
-  if (liveReplay && (inView(e) || (e.type === "message_sent" && currentConversation === "main" && (e.fromId === current || e.toId === current)))) { liveReplay.events.push(e); return; }
+  if (liveReplay && (inView(e) || (e.type === "message_sent" && currentConversation === "main" && (e.fromId === current || e.toId === current)))) { liveReplay.events.push(raw); return; }
   if (inView(e) && !unseenLiveText(e)) return;
   var line = !raw.skipFeed && activityLine(e); if (line && e.taskId) line.html += ' <a href="?task=' + encodeURIComponent(e.taskId) + '" data-wr-work="' + esc(e.taskId) + '">{{ui.wr.openRelated}}</a>';
   if (line && !window.taskFocusVisible) feed(line.html, line.cls);
@@ -6077,7 +6070,7 @@ stream.onmessage = function (raw) {
 
   if (e.type === "turn_started") {
     busy.add(e.agentId); renderAgents();
-    if (inView(e)) { showWorking(); if (window.configVersionChip) window.configVersionChip(e.agentId, currentConversation); } // a new turn may run a newer version (INV-1669)
+    if (inView(e)) { updateClassicStop(e, raw); showWorking(); if (window.configVersionChip) window.configVersionChip(e.agentId, currentConversation); }
     return;
   }
 
@@ -6121,8 +6114,7 @@ stream.onmessage = function (raw) {
 
   if (e.type === "turn_finished") {
     // No longer running, so the stop button goes away rather than staying to be clicked at nothing.
-    if (e.agentId === current) $("stop").style.display = "none";
-    if (inView(e)) { closeOpen(); dropWorking(); }
+    if (inView(e)) { updateClassicStop(e, raw); closeOpen(); dropWorking(); }
     busy.delete(e.agentId); live.delete(e.agentId); renderAgents();
     // A teammate that just worked may be new to this page, or have new history.
     refresh();
@@ -6137,8 +6129,6 @@ stream.onmessage = function (raw) {
 
   if (e.type === "round") {
     if (inView(e)) {
-      // A round starting is the clearest signal a turn is live, and the only one that is not a guess.
-      $("stop").style.display = "";
       roundLabel = "{{ui.app.round}} " + (e.round + 1);
       $("round").textContent = spendLabel ? roundLabel + " · " + spendLabel : roundLabel;
     }

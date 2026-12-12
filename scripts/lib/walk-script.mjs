@@ -9,7 +9,7 @@
 
 export const WORDS = {
   zh: {
-    report: "生成季度报告", essay: "写一段很长的总结",
+    report: "生成季度报告", essay: "写一段很长的总结", stopPeer: "继续另一个话题的工作",
     offlineHintFalse: "浏览器显示离线时仍然发送", failedRequestDraft: "请求失败后重试这条草稿",
     quoteDraft: "保留这段虚构草稿", quoteReply: "再补充一个虚构细节",
     ask: "问我一个问题", askAnswer: "欧洲", askInboxTopic: "在独立话题里提个问题", askTopic: "在话题里再问我一个问题", askTopicAnswer: "话题里回答：欧洲", crossPerson: "我不是 Chris，这个问题还在等他。",
@@ -28,7 +28,7 @@ export const WORDS = {
     multiStep: "按最新方法论正常重做一次",
   },
   en: {
-    report: "Generate the quarterly report", essay: "Write a very long summary",
+    report: "Generate the quarterly report", essay: "Write a very long summary", stopPeer: "Carry on the work in the other topic",
     offlineHintFalse: "Send this while the browser says offline", failedRequestDraft: "Keep this draft after request failure",
     quoteDraft: "Keep this fictional draft", quoteReply: "Add one fictional detail",
     ask: "Ask me something", askAnswer: "Europe", askInboxTopic: "Ask a separate question in this topic", askTopic: "Ask me another question in the topic", askTopicAnswer: "Topic answer: Europe", crossPerson: "I am not Chris; this question is still waiting for them.",
@@ -62,7 +62,7 @@ export const SAYS = {
   zh: {
     longEnd: LONG_END.zh, longWait: longReport("zh", n => `第 ${n} 段：十一月的账单明细，等发票到了再往下走。`),
     longNote: "请你做：登录供应商后台，下载十一月发票\n为什么是你：验证码只发到你的手机。",
-    reportDone: "季度报告生成好了。", essay: "这是一段很长的总结。", region: "用哪个区域：欧洲还是美国？", askWait: "等你回答。", regionDone: "好，用欧洲。", topicRegionDone: "话题里的答案收到了。", crossPersonDone: "我会等 Chris 回答这个问题。",
+    reportDone: "季度报告生成好了。", essay: "这是一段很长的总结。", stopPeerDone: "另一个话题的工作已完成。", region: "用哪个区域：欧洲还是美国？", askWait: "等你回答。", regionDone: "好，用欧洲。", topicRegionDone: "话题里的答案收到了。", crossPersonDone: "我会等 Chris 回答这个问题。",
     parkNote: "请你做：登录供应商后台，下载十月发票\n为什么是你：验证码只发到你的手机。", parkWait: "发票要你来下。",
     aside: "发到财务的那个邮箱。", parkDone: "收到，接着对账。", asideConsent: "它负责运维清单。", asideResult: "一页。",
     tellNote: "请告诉我：新 agent 叫什么名字，模板在哪里\n发生了什么：工作区里没有找到模板。\n为什么是你：名字和模板都在你那里。",
@@ -82,7 +82,7 @@ export const SAYS = {
   en: {
     longEnd: LONG_END.en, longWait: longReport("en", n => `Part ${n}: the November statement lines, waiting for the invoice.`),
     longNote: "Please do: Sign in to the vendor portal and download the November invoice\nWhy you: The code goes to your phone.",
-    reportDone: "The quarterly report is ready.", essay: "Here is a very long summary.", region: "Which region: Europe or the US?", askWait: "Waiting for your answer.", regionDone: "Europe it is.", topicRegionDone: "I got the answer in the topic.", crossPersonDone: "I will wait for Chris to answer this question.",
+    reportDone: "The quarterly report is ready.", essay: "Here is a very long summary.", stopPeerDone: "The work in the other topic is complete.", region: "Which region: Europe or the US?", askWait: "Waiting for your answer.", regionDone: "Europe it is.", topicRegionDone: "I got the answer in the topic.", crossPersonDone: "I will wait for Chris to answer this question.",
     parkNote: "Please do: Sign in to the vendor portal and download the October invoice\nWhy you: The code goes to your phone.",
     parkWait: "The invoice needs you.", aside: "To the finance mailbox.", parkDone: "Got it, reconciling now.", asideConsent: "It runs the ops checklist.", asideResult: "One page.",
     tellNote: "Please tell me: what to call the new agent, and where the template is\nWhat happened: There is no template in the workspace.\nWhy you: The name and the template are yours.",
@@ -197,6 +197,7 @@ export function reply(lang, said, turn) {
     : [text(s.ok, { wait: 6000 })];
   if (has(w.report)) return rounds < 3 ? [call("bash", { command: `python report.py --step ${rounds + 1}` })] : [text(s.reportDone)];
   if (has(w.essay)) return [text(s.essay, { wait: 60000 })];
+  if (has(w.stopPeer)) return [text(s.stopPeerDone)];
   if (has(w.crossPerson)) return [text(s.crossPersonDone)];
   if (has(w.askTopicAnswer)) return [text(s.topicRegionDone)];
   if (has(w.askAnswer)) return [text(s.regionDone)];
