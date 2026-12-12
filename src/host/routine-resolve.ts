@@ -393,6 +393,13 @@ export async function finishRoutineRun(run: RoutineRun, deps: RoutineDeliveryDep
     ...(run.result !== undefined ? { result: run.result } : {}),
   };
   deps.ledger.record({ ...base, verdict: "pending", reason: "written before resolve" });
+  // Business delivery separation (INV-2960): failed, blocked, or partial runs never pollute customer/business deliver chats.
+  if (run.result === "failed" || run.result === "blocked" || run.result === "partial") {
+    const suppressed: RoutineResolution = { verdict: "silent", reason: `business delivery suppressed: routine run ended ${run.result}` };
+    deps.log?.(`${run.slug}: ${suppressed.verdict} — ${suppressed.reason}`);
+    deps.ledger.record({ ...base, ...suppressed, delivered: false });
+    return suppressed;
+  }
   const resolution = await resolveRoutineResult(
     {
       slug: run.slug,

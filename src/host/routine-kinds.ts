@@ -34,6 +34,8 @@ export interface Scheduled {
   deliver?: string;
   /** Whether every run reaches that chat, or only one that changed something (INV-776). */
   deliverWhen?: DeliverWhen;
+  /** Where failures/stalls escalate (owner/admins/internal chatKey), separate from business `deliver` (INV-2960). */
+  escalate?: string;
   /** The agent that wrote it, when one did. Provenance, not permission — see skills.ts. */
   authoredBy?: string;
   /** Why it exists, in the author's words. */
@@ -64,6 +66,7 @@ export interface Hooked {
   runAs?: string;
   deliver?: string;
   deliverWhen?: DeliverWhen;
+  escalate?: string;
   paused?: boolean;
   boxId?: string;
   authoredBy?: string;
@@ -132,6 +135,7 @@ const shared = (boxId: string, skill: Skill) => ({
 const reported = (skill: Skill) => ({
   ...(skill.deliver !== undefined ? { deliver: skill.deliver } : {}),
   ...(skill.deliverWhen !== undefined ? { deliverWhen: skill.deliverWhen } : {}),
+  ...(skill.escalate !== undefined ? { escalate: skill.escalate } : {}),
   ...(skill.authoredBy !== undefined ? { authoredBy: skill.authoredBy } : {}),
   ...(skill.because !== undefined ? { because: skill.because } : {}),
 });

@@ -522,3 +522,28 @@ test("a producer that puts a consent to the person with an action says it in bot
   // The Outbox tool's approval always has its draft (the ledger lists the draft, with its own kind and target words, never the approval).
   assert.deepEqual(bare, ["host/outbox-tool.ts"], "a requestConfirmation with an action also carries a { en, zh } phrase");
 });
+
+test("routine Outbox drafts and paused/stalled routines expose routine metadata for Needs you actions (INV-2960)", () => {
+  const hash = "a".repeat(64);
+  const { mine } = attentionFor({
+    principalId: "chris", identities: [], all: true, tasks: [], questions: [], nameOf: id => id,
+    approvals: [{ id: "ap-1", agentId: "a1", agentName: "Ada", description: "Outbox ob-1", requestedAt: "2026-12-10T08:00:00Z" }],
+    outbox: [{
+      id: "ob-1", agentId: "a1", agentName: "Ada", conversation: "routine/daily-brief", kind: "message",
+      target: "feishu:oc_customer", body: "KPI report", why: "daily", approvalId: "ap-1",
+      createdAt: "2026-12-10T08:00:00Z", status: "waiting", principalId: "chris",
+      routine: {
+        slug: "daily-brief", boxId: "box-1", contentHash: hash,
+        declaration: { action: "send_message", channel: "feishu", target: "oc_customer" },
+        reason: "no_grant",
+      },
+    }],
+    routinesHeld: [{ slug: "nightly", key: "nightly@box-1", boxId: "box-1", name: "Nightly", at: "2026-12-10T07:00:00Z", by: "host", code: "consecutive_failures", reason: "3 consecutive failures" }],
+  });
+  const outboxItem = mine.find(item => item.kind === "outbox");
+  assert.equal(outboxItem?.draft?.routine?.slug, "daily-brief");
+  assert.equal(outboxItem?.draft?.routine?.reason, "no_grant");
+  assert.deepEqual(outboxItem?.routine, { slug: "daily-brief", boxId: "box-1" });
+  const pausedItem = mine.find(item => item.kind === "routine-paused");
+  assert.deepEqual(pausedItem?.routine, { slug: "nightly", boxId: "box-1" });
+});

@@ -25,6 +25,7 @@ export async function routineRunsRoute(
   deps: {
     readJson: () => Promise<Record<string, unknown>>;
     refused: () => boolean;
+    by?: () => string;
   } & RunLook
 ): Promise<{ status: number; body: unknown } | undefined> {
   if (route === "GET /api/schedules/runs") {
@@ -43,6 +44,19 @@ export async function routineRunsRoute(
     if (runner !== undefined && !deps.mayReadAgent(deps.agentOf(runner)?.id ?? runner)) return { status: 403, body: apiError("routine-check-forbidden") };
     const tried = await scheduler.checks.try(slug, boxId ?? entry?.boxId);
     return tried.ok ? { status: 200, body: tried } : { status: 409, body: { error: tried.reason } };
+  }
+  if (route === "POST /api/schedules/rerun-missed") {
+    if (deps.refused()) return { status: 0, body: null };
+    const body = await deps.readJson(), slug = String(body.slug ?? ""), boxId = typeof body.boxId === "string" && body.boxId !== "" ? body.boxId : undefined;
+    const entry = (await scheduler.status({ includeListeners: true })).find(row => row.slug === slug && (boxId === undefined || scheduler.keyOf(row) === scheduler.keyOf({ slug, boxId })));
+    if (entry !== undefined) {
+      const runner = scheduler.runnerDecision({ slug, ...(entry.agent !== undefined ? { runAs: entry.agent } : {}), ...(entry.boxId !== undefined ? { boxId: entry.boxId } : {}) }).agent;
+      if (runner !== undefined ? !deps.mayReadAgent(deps.agentOf(runner)?.id ?? runner) : !deps.mayReadBox(entry.boxId)) {
+        return { status: 403, body: apiError("box-not-yours") };
+      }
+    }
+    const reran = await scheduler.rerunMissed(slug, boxId ?? entry?.boxId, deps.by?.() ?? "the operator");
+    return reran.ok ? { status: 200, body: { ok: true, resumed: reran.resumed } } : { status: 400, body: { error: reran.reason } };
   }
   if (route === "GET /api/schedules/pause-after") return { status: 200, body: { pauseAfter: scheduler.holds.pauseAfter } };
   if (route !== "POST /api/schedules/pause-after") return undefined;

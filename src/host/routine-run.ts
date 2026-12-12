@@ -18,8 +18,9 @@ import type { BoxGenerations } from "./box-generation.ts";
 import { SUPERSEDED, type Urgency } from "./event-urgency.ts";
 import type { PromptOptions } from "./prompt-options.ts";
 import { replyAfter, replyForMessage, silenceAfter } from "./reply.ts";
-import { type DeliverWhen, type DeliveryOutcome, finishRoutineRun, recordRoutineResult, type RoutineDeliveryDeps } from "./routine-resolve.ts";
+import { type DeliverWhen, type DeliveryOutcome, finishRoutineRun, recordRoutineResult, type RoutineDeliveryDeps, routineResolveMode } from "./routine-resolve.ts";
 import { resolveRoutineOutcome, ROUTINE_OUTCOME_TOOL, routineOutcomeAfter } from "./routine-outcome.ts";
+import { ROUTINE_OUTBOUND_TOOL, routineOutboundBlockedAfter } from "./routine-outbound.ts";
 import { openRoutineSession, reportedLine, routineConversation } from "./routine-session.ts";
 import type { Run } from "./routine-runs-live.ts";
 import { routineNotStarted } from "./routine-start.ts";
@@ -32,6 +33,46 @@ import { type LiveOwedWorld, settleWork, workOfRun } from "./work-owed.ts";
 export type RoutineEnd = { result: RunResult; reason?: string; code?: string; tokens?: number; said?: string; found?: string };
 
 /** What a run needs from the host around it, narrowed so an episode on the real stack can stand in for the orchestrator. */
+/** The last lines a chat's conversation holds, oldest first: what the routine judge reads (INV-776). */
+/** Builds the RoutineRunHost facade for Orchestrator. */
+export function buildRoutineHost(host: {
+  registry: RoutineRunHost["registry"];
+  bus: RoutineRunHost["bus"];
+  turns: RoutineRunHost["turns"];
+  usage: RoutineRunHost["usage"];
+  generations: RoutineRunHost["generations"];
+  borrowed: RoutineRunHost["desktops"];
+  owed: RoutineRunHost["owed"];
+  prompt: RoutineRunHost["prompt"];
+  settleIn: RoutineRunHost["settleIn"];
+  forks: RoutineRunHost["forks"];
+  chatOf?: RoutineRunHost["chatOf"];
+  reconcile: RoutineRunHost["reconcile"];
+  routineResults: ReturnType<NonNullable<RoutineRunHost["delivery"]>>["ledger"];
+  recentChatLines: (agentId: string, conversation: string, count: number) => string[];
+  deliverToChat?: ReturnType<NonNullable<RoutineRunHost["delivery"]>>["deliverToChat"];
+  routineAttachments: { add: (chatKey: string, text: string) => void };
+  askCheaply: (record: AgentRecord, question: string) => Promise<string | undefined>;
+}): RoutineRunHost {
+  const log = (line: string) => console.error(`[routine] ${line}`);
+  return {
+    registry: host.registry, bus: host.bus, turns: host.turns, usage: host.usage, generations: host.generations, desktops: host.borrowed, owed: host.owed, log,
+    prompt: host.prompt, settleIn: host.settleIn, forks: host.forks, ...(host.chatOf !== undefined ? { chatOf: host.chatOf } : {}), reconcile: host.reconcile,
+    delivery: record => ({
+      ledger: host.routineResults, recentChat: (chatKey, count) => host.recentChatLines(record.id, conversationIdFor(chatKey), count),
+      deliverToChat: host.deliverToChat,
+      attachNext: (chatKey, text) => host.routineAttachments.add(chatKey, text), mode: routineResolveMode(), ask: question => host.askCheaply(record, question), log,
+    }),
+  };
+}
+
+export function readRecentChatLines(entries: readonly { role?: string; kind?: string; text?: string; host?: true }[], count: number): string[] {
+  return entries
+    .filter(entry => entry.kind === undefined && entry.host !== true && typeof entry.text === "string" && entry.text.trim() !== "")
+    .slice(-count)
+    .map(entry => `${entry.role === "assistant" ? "assistant" : "person"}: ${(entry.text as string).trim().slice(0, 400)}`);
+}
+
 export interface RoutineRunHost {
   registry: Pick<AgentRegistry, "resolve" | "boxOf" | "readTranscript" | "contextStore" | "readDurableState" | "writeCheckpoints">;
   bus: Pick<AgentBus, "workAttention" | "pauseOf" | "dropAdmissionsWhere" | "isActive" | "heard"> & Partial<Pick<AgentBus, "cutOffUntil" | "outcomeOf">>;
@@ -118,7 +159,7 @@ async function during(host: RoutineRunHost, run: RoutineRunInput, record: AgentR
     messageId,
     ...(routine !== undefined ? { routineRunId: runId } : {}),
     // Its notes for next time are the host's own mechanism, so a routine that named its tools keeps the one that writes them.
-    ...(run.toolScope !== undefined ? { toolScope: routine !== undefined ? [...run.toolScope, "Checkpoint", ROUTINE_OUTCOME_TOOL] : run.toolScope } : {}),
+    ...(run.toolScope !== undefined ? { toolScope: routine !== undefined ? [...run.toolScope, "Checkpoint", ROUTINE_OUTCOME_TOOL, ROUTINE_OUTBOUND_TOOL] : run.toolScope } : {}),
     ...(run.origin !== undefined ? { origin: run.origin } : {}),
   });
   if (routine !== undefined && host.owed !== undefined) {
@@ -154,7 +195,11 @@ export async function runRoutine(host: RoutineRunHost, run: RoutineRunInput): Pr
   if (cut) return { ...ended(), result: "failed", code: SUPERSEDED, reason: "an urgent event took the agent's attention; it runs again at its next window" };
   const said = replyAfter(entries, before).trim(), silent = silenceAfter(entries, before);
   const declared = routine !== undefined ? routineOutcomeAfter(entries, before) : undefined;
-  const resolvedEnd = routine !== undefined ? resolveRoutineOutcome(ended(), declared, silent?.silent) : ended();
+  const parked = routine !== undefined ? routineOutboundBlockedAfter(entries, before) : undefined;
+  const baseEnd = routine !== undefined ? resolveRoutineOutcome(ended(), declared, silent?.silent) : ended();
+  const resolvedEnd = parked !== undefined && baseEnd.result !== "failed" && baseEnd.result !== "blocked"
+    ? { ...baseEnd, result: "blocked" as const, reason: parked.reason }
+    : baseEnd;
   const reported = routine !== undefined ? reportedLine(said, silent?.silent) : undefined;
   const end: RoutineEnd = { ...resolvedEnd, ...(reported !== undefined ? { said: reported } : {}) };
   // The box was reconnected under the run (INV-1476): its result is the old incarnation's and is not delivered.
@@ -202,6 +247,10 @@ export async function runRoutineAndSay(host: RoutineRunHost, run: Pick<RoutineRu
   const said = replyForMessage(entries, messageId, host.bus.heard === undefined ? undefined : turn => host.bus.heard!.saidIn(agentId, turn)).trim();
   const silent = silenceAfter(entries, before);
   const declared = routine !== undefined ? routineOutcomeAfter(entries, before) : undefined;
-  const resolvedEnd = routine !== undefined ? resolveRoutineOutcome(ended(), declared, silent?.silent) : ended();
+  const parked = routine !== undefined ? routineOutboundBlockedAfter(entries, before) : undefined;
+  const baseEnd = routine !== undefined ? resolveRoutineOutcome(ended(), declared, silent?.silent) : ended();
+  const resolvedEnd = parked !== undefined && baseEnd.result !== "failed" && baseEnd.result !== "blocked"
+    ? { ...baseEnd, result: "blocked" as const, reason: parked.reason }
+    : baseEnd;
   return { ...resolvedEnd, said };
 }

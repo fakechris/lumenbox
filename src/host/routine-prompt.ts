@@ -26,7 +26,7 @@ export function triggerPrompt(
         ? "Nobody is waiting on a reply and no one will answer a question, so do the work and record the result where it can be found later."
         : "Nobody will answer a question, so decide rather than ask — but your reply is delivered to a chat where people will read it, so write it for them."
     } The rules for unattended work in your system prompt apply: the routine and its host-approved permissions are your whole authorization, and any unapproved step ` +
-      "is a recommendation in your result, not an action. " +
+      "is a recommendation in your result, not an action. For external messages, use SendRoutineMessage (never raw shell IM CLIs) so the host verifies grants or parks unapproved sends in Outbox. " +
       (deliver && deliverWhen === "always" ? "Report every run, including a brief all-clear when nothing changed." :
         "If there is nothing to do this time, call NothingToSay with the reason."),
     "",

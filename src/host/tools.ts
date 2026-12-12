@@ -3,6 +3,7 @@ import { isDeliveryAction } from "./task-delivery.ts"; import { evidenceDigest }
 import { executionTarget } from "./tool-roster.ts"; import { resolveAllowedMcpTools, type AllowedMcpTools } from "./mcp-view.ts";
 import { TASK_PROGRESS_TOOL, runTaskProgressTool } from "./task-progress-tool.ts";
 import { ROUTINE_OUTCOME_TOOL, dispatchRoutineOutcome, routineOutcomeToolDefinition } from "./routine-outcome.ts";
+import { ROUTINE_OUTBOUND_TOOL, type RoutineOutboundBridge, dispatchRoutineOutbound, routineOutboundToolDefinition } from "./routine-outbound.ts";
 import type { ToolOutcome } from "./tool-outcome.ts";
 import { parseBrowserBatch, runBrowserActBatch } from "./browser-batch.ts";
 export type { ToolOutcome } from "./tool-outcome.ts";
@@ -295,7 +296,7 @@ export interface ToolContext extends TellContext {
   /** Durable inbound message ids this turn derives memory from. */
   memorySources?: readonly string[];
   /** The team's task board. Absent means the Tasks tool answers that there is none. */
-  tasks?: TaskStore; outbox?: Pick<OutboxDrafts, "newId" | "record">; verifications?: VerificationLedger; reviewersPerClaim?: number; // outbox: where a draft waits for the person (INV-1739); // what reviewers found about each claim (INV-1614): shown beside a task so nobody re-checks a settled one
+  tasks?: TaskStore; outbox?: Pick<OutboxDrafts, "newId" | "record" | "waitingRoutine">; routineOutbound?: RoutineOutboundBridge; verifications?: VerificationLedger; reviewersPerClaim?: number; // outbox: where a draft waits for the person (INV-1739); // what reviewers found about each claim (INV-1614): shown beside a task so nobody re-checks a settled one
   /** The completion gate (INV-771), where a goal's claim_complete goes. */
   goalGate?: GoalGate;
   /** The scopes registry, so a secret granted by the caller's scope resolves. */
@@ -478,6 +479,7 @@ export const FORK_WITHHELD_TOOLS: ReadonlySet<string> = new Set([
   // A fork's one channel is its final message with its handoff line; silence would read as `unstated`.
   SILENCE_TOOL,
   ROUTINE_OUTCOME_TOOL,
+  ROUTINE_OUTBOUND_TOOL,
 ]);
 
 /** Whether a conversation name is a fork child's. */
@@ -2273,6 +2275,7 @@ evidence: {
   });
 
   tools.push(routineOutcomeToolDefinition());
+  tools.push(routineOutboundToolDefinition());
   tools.push(...poppyToolDefinitions()); // withheld by the turn where Poppy is off (docs/poppy.md)
 
   const offered = withheldFrom(allowed, tools);
@@ -2580,6 +2583,9 @@ export async function dispatchTool(
     // itself when the tool was offered (turn.ts), so this is the refusal, never the success.
     case ROUTINE_OUTCOME_TOOL:
       return dispatchRoutineOutcome(input, context.conversation ?? MAIN_CONVERSATION);
+
+    case ROUTINE_OUTBOUND_TOOL:
+      return dispatchRoutineOutbound(context, input);
 
     case SILENCE_TOOL:
       return {

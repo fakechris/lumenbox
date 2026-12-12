@@ -159,7 +159,7 @@ test("a run with no chat still has its commitments written down; a routine that 
 
     const quiet = await runRoutine(host, { agent: mia.id, prompt: "[scheduled] weekly retro", slug: "weekly-retro", toolScope: ["read_file"] });
     assert.deepEqual(reconciled, ["weekly-retro in routine/weekly-retro: Next week: send the invoice."], "what it committed to is checked and kept though no chat hears it, so its next run opens with it");
-    assert.deepEqual(prompted[0], { conversation: "routine/weekly-retro", toolScope: ["read_file", "Checkpoint", "ReportRoutineOutcome"] }, "its declared tools, and the host tools for notes and structured outcome");
+    assert.deepEqual(prompted[0], { conversation: "routine/weekly-retro", toolScope: ["read_file", "Checkpoint", "ReportRoutineOutcome", "SendRoutineMessage"] }, "its declared tools, and the host tools for notes, structured outcome, and outbound gate");
     assert.deepEqual([quiet.result, quiet.said, delivered], ["unreported", "Next week: send the invoice.", []], "an undeclared routine turn is recorded as unreported; nothing was sent anywhere");
 
     await runRoutine(host, { agent: mia.id, prompt: "Remind them about the invoice.", deliver: "feishu:oc_ops", identity: "reminder:1", origin: "host:reminder" });

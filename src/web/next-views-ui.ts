@@ -343,8 +343,29 @@ function inboxRow(item, readOnly) {
       }, failed);
     });
     refuse.addEventListener("click", function () { refuseForm().focus(); });
-    acts.appendChild(send); acts.appendChild(change); acts.appendChild(refuse);
+    acts.appendChild(send);
+    if (item.draft && item.draft.routine) {
+      var r = item.draft.routine;
+      var noteKey = "ui.next.outbox.routine." + r.reason;
+      under.appendChild(el("div", "why", t(noteKey, { slug: r.slug, hash: (r.contentHash || "").slice(0, 8) })));
+      if (r.reason !== "target_not_declared") {
+        var grant = el("button", "act", t("ui.next.act.approveAndGrantRoutine"));
+        grant.addEventListener("click", function () { decide({ decision: "approve_and_grant" }, t("ui.next.done.approvedAndGranted")); });
+        acts.appendChild(grant);
+      }
+    }
+    acts.appendChild(change); acts.appendChild(refuse);
     if (held && held.form === "edit") editForm(held.body); else if (held && held.form === "refuse") refuseForm();
+  }
+  if (item.routine && item.kind !== "outbox") {
+    var rerun = el("button", "act", t("ui.next.act.rerunMissed"));
+    rerun.addEventListener("click", function () {
+      rerun.disabled = true;
+      postJson("/api/schedules/rerun-missed", { slug: item.routine.slug, boxId: item.routine.boxId }).then(function () {
+        settle(node, t("ui.next.done.reran"));
+      }, function (error) { rerun.disabled = false; failed(error); });
+    });
+    acts.appendChild(rerun);
   }
   // Credentials a started task lacks are put in Settings → Team, as the card says (INV-2880); this row is all there is after a reload, when the card's event is gone.
   if (item.kind === "credentials" && canOperateInstallation()) {

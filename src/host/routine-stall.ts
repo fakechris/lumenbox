@@ -73,7 +73,7 @@ export interface RoutineStall {
 }
 
 /** A stall with what its routine is called, where it reports, and whether the host paused the routine for it: what a list and a message need. */
-export type NamedStall = RoutineStall & { name: string; deliver?: string; boxId?: string; held?: true; urgency?: Urgency };
+export type NamedStall = RoutineStall & { name: string; deliver?: string; escalate?: string; boxId?: string; held?: true; urgency?: Urgency };
 /** The part of a stall an entry keeps, whole, so a page can say it in its own language. */
 export type StallFacts = Pick<NamedStall, "name" | "code" | "count" | "since" | "reason" | "card" | "by" | "held">;
 
@@ -290,12 +290,12 @@ export async function explainStall(
     });
   };
   deps.onPage?.(text);
-  const sent = await (stall.deliver !== undefined ? deps.toChat(stall.deliver, text(deps.localeOf(stall.deliver)), stall.agent) : deps.toPeople(stall.agent, text))
+  // Decouple stall escalation from business deliver (INV-2960): route to explicit escalate chat or owner/admins, never business deliver.
+  const escalateChat = stall.escalate !== undefined && stall.escalate.includes(":") ? stall.escalate : undefined;
+  const sent = await (escalateChat !== undefined ? deps.toChat(escalateChat, text(deps.localeOf(escalateChat)), stall.agent) : deps.toPeople(stall.agent, text))
     .catch((error: unknown) => ({ delivered: false, why: error instanceof Error ? error.message : String(error) }));
   if (!sent.delivered) deps.log(`${stall.name}: not running (${stall.code}), and nobody was told (${sent.why ?? "no reason given"})`);
-  // A routine that calls its own events urgent (`urgency: urgent`, INV-2643) stopping is one: its agent's person is told as
-  // well as its chat — a monitor that went quiet is theirs to know, whoever reads the room — and it is raised, not just said.
   if (stall.urgency !== "urgent") return;
-  if (stall.deliver !== undefined) await deps.toPeople(stall.agent, text).catch(() => undefined);
+  if (escalateChat !== undefined) await deps.toPeople(stall.agent, text).catch(() => undefined);
   deps.raised?.(text("en"));
 }

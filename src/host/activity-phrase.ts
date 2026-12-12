@@ -115,6 +115,7 @@ const TEMPLATES: Record<string, Template> = {
   PackTemplate: { en: "packing a template", zh: "打包模板" },
   NothingToSay: { en: "nothing to add", zh: "无需回复" },
   ReportRoutineOutcome: { en: "recording routine outcome", zh: "申报例行任务结局" },
+  SendRoutineMessage: { en: "sending a routine message through the host gate", zh: "通过宿主发送门外发例行消息" },
 };
 
 const GENERIC: Template = { en: "using {detail}", zh: "使用 {detail}" };

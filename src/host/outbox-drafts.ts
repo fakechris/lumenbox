@@ -33,6 +33,7 @@ import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { type ApprovalEnding, unreachable } from "./approval-ending.ts";
 import { appendLine, type LedgerKind } from "./jsonl.ts";
+import type { RoutineOutboundDeclaration } from "./routine-grants.ts";
 
 export const LEDGER_KIND: LedgerKind = "record";
 
@@ -43,6 +44,18 @@ export const DRAFT_RESUME_MS = 60 * 60_000;
 
 export const DRAFT_KINDS = ["message", "publish", "submit", "email", "other"] as const;
 export type DraftKind = (typeof DRAFT_KINDS)[number];
+
+export type DraftRoutineReason = "no_grant" | "hash_mismatch" | "target_not_declared" | "policy_ask";
+
+/** Host-verified routine metadata attached when a routine outbound send is intercepted into Outbox (INV-2960). */
+export interface DraftRoutine {
+  slug: string;
+  boxId?: string;
+  contentHash: string;
+  declaration: RoutineOutboundDeclaration;
+  reason: DraftRoutineReason;
+  expectedHash?: string;
+}
 
 export interface Delivery {
   delivered: boolean;
@@ -81,6 +94,8 @@ export interface Draft {
   /** The person changed the words before approving. */
   edited?: boolean;
   delivery?: Delivery;
+  /** Present when the host intercepted an unapproved or modified routine outbound send (INV-2960). */
+  routine?: DraftRoutine;
 }
 
 type Line =
@@ -138,6 +153,25 @@ export class OutboxDrafts {
   /** Every draft still waiting for a person, oldest first. */
   waiting(): Draft[] {
     return this.list().filter(draft => draft.status === "waiting");
+  }
+
+  /** Finds an existing waiting routine outbound draft matching the same target and version hash (INV-2816 dedup). */
+  waitingRoutine(
+    agentId: string,
+    slug: string,
+    declaration: RoutineOutboundDeclaration,
+    contentHash: string
+  ): Draft | undefined {
+    return this.waiting().find(
+      draft =>
+        draft.agentId === agentId &&
+        draft.routine !== undefined &&
+        draft.routine.slug === slug &&
+        draft.routine.contentHash === contentHash &&
+        draft.routine.declaration.action === declaration.action &&
+        draft.routine.declaration.channel === declaration.channel &&
+        draft.routine.declaration.target === declaration.target
+    );
   }
 
   list(): Draft[] {

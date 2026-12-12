@@ -3097,6 +3097,7 @@
   "skill/frontmatter/deliver": "key",
   "skill/frontmatter/deliver_when": "key",
   "skill/frontmatter/description": "key",
+  "skill/frontmatter/escalate": "key",
   "skill/frontmatter/for": "key",
   "skill/frontmatter/install": "key",
   "skill/frontmatter/installed": "key",
