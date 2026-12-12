@@ -5,7 +5,7 @@ schedule: "0 9 * * *"
 timezone: {timezone}
 deliver: {chat}
 paused: true
-allowed-tools: bash, read_file, write_file, list_dir
+allowed-tools: bash, read_file, write_file, list_dir, NothingToSay
 ---
 
 Run this morning's check with the skill "Security posture check", from step 1 to the end.
