@@ -26,21 +26,21 @@ For the personal edition, see the [step-by-step Chinese walkthrough](124-persona
 
 ## 1. Install the app
 
-Download `LumenBox-<version>-<arch>.dmg` from the
-[releases page](https://github.com/fakechris/lumenbox/releases), open it, drag LumenBox to
-Applications.
+On an Apple Silicon Mac, download the arm64 DMG (or ZIP) and `SHA256SUMS` from the same
+[official GitHub release](https://github.com/fakechris/lumenbox/releases). Check the download's
+SHA-256 against the published value before opening it. A match checks the file, not whether
+Apple trusts the developer. Open the DMG or extract the ZIP, then drag LumenBox to Applications.
 
-**The first launch on macOS.** If your release is ad-hoc signed, the app is not signed by an
-Apple-identified developer, so Gatekeeper blocks the first open. To open the copy you downloaded
-from the official releases page:
+**First open.** The public packages are ad-hoc signed and not notarized. Gatekeeper can block
+a browser-downloaded copy, including a newly downloaded upgrade.
 
-- **macOS 14 and earlier:** Control-click (or right-click) LumenBox in Applications, choose
-  **Open**, then confirm with **Open**.
-- **macOS 15 and later:** Try opening LumenBox once. Then open **System Settings → Privacy & Security**
-  and click **Open Anyway**. Right-click **Open** no longer overrides Gatekeeper.
+- **Personal Mac:** If macOS offers approval for this app, see [Apple's guidance on opening apps safely](https://support.apple.com/en-us/102445).
+  Approval is not guaranteed. If macOS reports damage or malware, do not open the app.
+- **Managed Mac:** Check with your IT administrator for an approved installation. If device policy
+  blocks LumenBox, stop; do not change security settings or remove quarantine attributes.
 
-Then open it normally. It shows a window on `http://127.0.0.1:7777` and sits in the menu bar;
-quitting the window keeps the sandbox running.
+When LumenBox opens, it shows a window on `http://127.0.0.1:7777` and sits in the menu bar;
+closing the window keeps the sandbox running.
 
 ## 2. First run: what this machine is for, then the two things it asks for
 

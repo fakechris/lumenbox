@@ -22,7 +22,7 @@ This page is the runbook for the agent that runs it.
 | preflight | macOS; ports free; no run dir or container of that name; the key variable set; ≥ 8 GB free. Records whether `fakechris/lumenbox:<version>` is already on the machine — if it is, the run is not a first pull and the report says so |
 | download | the DMG from the GitHub release matches the release's `SHA256SUMS` |
 | install | the app copied out of the DMG passes `codesign --verify --deep --strict` and its packaged `package.json` says the version asked for |
-| gatekeeper opens a downloaded copy | the dmg and the installed app both pass `xcrun stapler validate` and `spctl --assess`: notarized, with the ticket stapled so they open offline too. Releases through 0.3.8 were not notarized and fail here; `--allow-unnotarized` turns the step into a note for checking them. A failure here does not stop the rest of the walk |
+| gatekeeper opens a downloaded copy | the DMG and installed app pass `xcrun stapler validate` and `spctl --assess`. For an ad-hoc package, `--allow-unnotarized` records a refusal as a note; that is not a Gatekeeper pass. A refusal does not stop the rest of the walk |
 | nodocker: app starts | the app, launched with a Docker socket that does not exist, serves its page and opens its window |
 | nodocker: Settings says what to do | `/api/state` diagnoses `no-binary` (Docker is not installed) or `no-engine` (Docker is not running); the sandbox sidebar explains why |
 | full: first launch shows the set-up card | a fresh home has no key and no box, and the set-up card is on screen |
@@ -72,7 +72,8 @@ from the app on its own). Run only `--phases nodocker` on a machine without Dock
 with `--sums FILE` it is checked against a local `SHA256SUMS`, which is how a candidate is
 walked before it is published. A new machine is first asked what it is for: the script answers
 "personal", as a person setting up their own computer does.
-`--allow-unnotarized` is for releases from before notarization (0.3.8 and earlier).
+`--allow-unnotarized` lets the walk check an ad-hoc build without treating the launch steps or
+upgrade continuity as evidence that a fresh browser download passes Gatekeeper.
 `--keep-box` skips the automatic box removal at the end of the run so you can inspect the container.
 Expect 10–40 minutes, most of it the first pull.
 

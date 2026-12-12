@@ -92,18 +92,15 @@ and skips only the notarization check. The public workflow always uses
 ad-hoc signing and has no Developer ID or notarization option. **Never use the company
 Developer ID (team `A69VRB2X6U`) for public releases, on GitHub or on a local Mac.**
 
-An ad-hoc build is not signed by an Apple-identified developer, so Gatekeeper blocks its first
-open. After copying LumenBox to Applications:
+Ad-hoc signature verification and upgrade continuity do not prove Gatekeeper acceptance for
+a browser download. Publish the [installation limits for personal and managed Macs](37-onboarding.md#1-install-the-app)
+with the release.
 
-- **macOS 14 and earlier:** Control-click (or right-click) LumenBox, choose **Open**, then **Open** again.
-- **macOS 15 and later:** Try opening LumenBox once, then go to **System Settings → Privacy & Security**
-  and click **Open Anyway**. Right-click **Open** no longer overrides Gatekeeper.
-
-The release includes both DMGs, both ZIPs, their `SHA256SUMS` (after stapling if notarized),
-and `third-party-licenses.txt`. Use the draft
-assets for the upgrade/downgrade acceptance run (step 4), then publish the draft. Set
-**publish** only if intentionally publishing immediately after the automated checks; it does
-not run the upgrade/downgrade acceptance run.
+The release includes one Apple Silicon DMG, one ZIP, their `SHA256SUMS`, and
+`third-party-licenses.txt`. Use a non-publishing candidate build for upgrade/downgrade
+acceptance (step 4); do not use the release workflow as a dry run. Set **publish** only if
+intentionally publishing immediately after the automated checks; it does not run the
+upgrade/downgrade acceptance run.
 
 One-time setup in **fakechris/lumenbox → Settings → Secrets and variables → Actions → Secrets →
 New repository secret**:
