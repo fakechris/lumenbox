@@ -1,4 +1,0 @@
-section: Templates
-inv: INV-3004
-
-The Security operations template now brings an alert loop an organisation can give each agent: every 15 minutes, and whenever an alert is sent to its address, it judges the new alerts, fixes what it can in its own computer when you choose "act" (writing a program when that is the way), checks the fix held, and says how the run ended. Needing a person is something it declares, and the host tells the help webhook and "Needs you" once. An alert a run did not finish — blocked, or ended without saying how it went — is now looked at again by the next run instead of being skipped. On an organisation, a long run is no longer ended at a turn's 400th round when the model obeys the last round's "no tools"; it goes on in a fresh turn while it makes progress. docs/128 lists what was tested and what a person should check in a real organisation.

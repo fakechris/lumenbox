@@ -187,6 +187,12 @@ export function summarize(steps) {
   return { passed: failed.length === 0 && steps.length > 0, failed: failed.map(step => step.name) };
 }
 
+export function noDockerResult(state, text) {
+  if (state !== "no-binary" && state !== "no-engine") throw new Error(`diagnosis is ${state}, expected no-binary or no-engine`);
+  if (!/docker|orbstack/i.test(text ?? "")) throw new Error(`the Box section does not mention Docker: "${text}"`);
+  return `${state}; Box says: ${text.replace(/\s+/g, " ").slice(0, 160)}`;
+}
+
 // ── machine parts ─────────────────────────────────────────────────────────────────────
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -586,9 +592,7 @@ async function phaseNoDocker(run) {
       // The page says it under the sandbox's heading in the sidebar (INV-2311): why it failed, in plain words.
       const text = await app.waitFor("the sandbox's reason", () => app.inPage("(function(){ var n = document.querySelector('.sandbox-why[data-state=\"failed\"]'); return n && n.innerText.length > 0 ? n.innerText : undefined; })()"), 30_000);
       await app.shot("02-box-without-docker");
-      if (state.state !== "no-engine") throw new Error(`diagnosis is ${state.state}, expected no-engine`);
-      if (!/docker|orbstack/i.test(text ?? "")) throw new Error(`the Box section does not mention Docker: "${text}"`);
-      return `no-engine; Box says: ${(text ?? "").replace(/\s+/g, " ").slice(0, 160)}`;
+      return noDockerResult(state.state, text);
     });
   } finally {
     await app.stop();

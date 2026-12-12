@@ -7,7 +7,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { once } from "node:events";
 import { test } from "node:test";
-import { appEnv, boxResources, cleanup, disturbed, dmgName, expectedDigest, ownProcess, parseArgs, removeBoxResources, runBundles, summarize } from "./onboarding-e2e.mjs";
+import { appEnv, boxResources, cleanup, disturbed, dmgName, expectedDigest, noDockerResult, ownProcess, parseArgs, removeBoxResources, runBundles, summarize } from "./onboarding-e2e.mjs";
+
+test("first launch without Docker accepts a missing CLI or a stopped engine, with guidance", () => {
+  assert.match(noDockerResult("no-binary", "Docker is not installed on this computer."), /^no-binary;/);
+  assert.match(noDockerResult("no-engine", "Start Docker Desktop or OrbStack."), /^no-engine;/);
+  assert.throws(() => noDockerResult("ok", "Docker"), /expected no-binary or no-engine/);
+  assert.throws(() => noDockerResult("no-binary", "Could not start."), /does not mention Docker/);
+});
 
 test("arguments: a version is required, the default app's port is refused, and cleanup needs no version", () => {
   const run = parseArgs(["--version", "0.3.8", "--key-env", "MINIMAX_API_KEY"]);

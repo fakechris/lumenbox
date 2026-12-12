@@ -1,4 +1,0 @@
-section: Security
-inv: INV-2972
-
-A routine that sends to a chat it declares with a plain shell command, or by running one of its own scripts that names that chat, is now held to the same approval as `SendRoutineMessage`: without a person's approval of this version of the routine the command does not run. An approval now covers every file in the routine's folder, subfolders included, and a routine whose files cannot all be read in full sends nothing. Only a person signed in to the page or the phone can approve a routine's sends, and the approval covers that one agent's routine. An approval no longer lets a send past anything else that asks: the task's level, a command or change on this computer, or a reviewer's question. The agent's instructions no longer say that every outbound step is checked by the app; they say what is.

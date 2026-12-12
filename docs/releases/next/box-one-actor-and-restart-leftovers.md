@@ -1,4 +1,0 @@
-section: Fixed
-inv: INV-2852
-
-Only one thing changes a box's container at a time. Re-creating or updating the box from a terminal while the app is running no longer has the app start the old container in the middle, or remove the new one: whoever arrives second is told who is at work and waits, and this holds through a long image download. A box update that fails after it replaced the container now reconnects the app to the box that is there, instead of the app announcing a box down that was up. A desktop that failed to start is started again the next time it is needed, without restarting the box. Rotating a box's token works again after a rotation whose last step did not arrive, and the replaced token stops working. A changed secret in the vault reaches the connectors that use it at once, and a connector whose sandbox settings were tightened is restarted with them. After a restart, a request that was answered just before the stop is not answered a second time.
