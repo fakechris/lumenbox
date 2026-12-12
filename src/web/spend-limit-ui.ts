@@ -10,7 +10,7 @@ export const SPEND_LIMIT_JS = `(function () {
       .then(function (r) { return r.json().then(function (d) { if (!r.ok) throw new Error(d.error || ("HTTP " + r.status)); return d; }); });
   }
   function money(n) { return n >= 100 ? n.toFixed(0) : n.toFixed(2); }
-  var list, note, today = {};
+  var list, note, explanation, alerts, today = {};
   function render() {
     if (!list) return;
     list.textContent = "";
@@ -31,20 +31,21 @@ export const SPEND_LIMIT_JS = `(function () {
         return input;
       }
       row.appendChild(el("span", { class: "dim" }, "{{ui.spend-limit.day}}"));
-      row.appendChild(field("perDay", "{{ui.spend-limit.daily-spend-line}}", "1"));
+      row.appendChild(field("perDay", alerts ? "{{ui.next.limits.dayAlert}}" : "{{ui.spend-limit.daily-spend-line}}", "1"));
       row.appendChild(el("span", { class: "dim" }, "{{ui.spend-limit.wake}}"));
-      row.appendChild(field("perWake", "{{ui.spend-limit.spend-line-for-one-wake}}", "0.5"));
+      row.appendChild(field("perWake", alerts ? "{{ui.next.limits.wakeAlert}}" : "{{ui.spend-limit.spend-line-for-one-wake}}", "0.5"));
       list.appendChild(row);
     });
   }
-  function refresh() { return call("GET", "/api/agents/spend-limits").then(function (d) { today = d.agents || {}; render(); }).catch(function () {}); }
+  function refresh() { return call("GET", "/api/agents/spend-limits").then(function (d) { today = d.agents || {}; alerts = d.alertsOnly;
+    explanation.textContent = alerts ? "{{ui.next.limits.alerts}}" : "{{ui.spend-limit.what-each-agent-may-spend}}"; render(); }).catch(function () {}); }
   function mount() {
     var modal = document.querySelector("#settingswrap .modal");
     if (!modal || document.getElementById("spendlimits")) return false;
     var actions = modal.querySelector(".actions");
     var field = el("div", { class: "field settab-off", "data-settab": "team", id: "spendlimits" });
     field.appendChild(el("label", {}, "{{ui.spend-limit.spend}}"));
-    field.appendChild(el("div", { class: "fieldnote" }, "{{ui.spend-limit.what-each-agent-may-spend}}"));
+    explanation = el("div", { class: "fieldnote" }, ""); field.appendChild(explanation);
     list = el("div", { id: "spendlimitlist", class: "ui-gap" });
     note = el("div", { class: "fieldnote", id: "spendlimitnote" }, "");
     field.appendChild(list); field.appendChild(note);

@@ -60,6 +60,7 @@ export interface PolicyLimits {
 
 export interface SpendBudgetReaders {
   limits: PolicyLimits;
+  alert?: (scope: string, hours: number) => void;
   nowMs: number;
   spentSince: (sinceMs: number) => number;
   spentSincePrincipal: (sinceMs: number, principalId: string) => number;
@@ -78,7 +79,8 @@ export function evaluateSpendBudget(
   if (limits.perAgentBudgetTokens !== undefined && agentId !== undefined) {
     const mine = readers.spentSinceAgent(nowMs - windowMs, agentId);
     if (mine >= limits.perAgentBudgetTokens) {
-      return {
+      if (readers.alert) readers.alert("agent " + agentId, limits.budgetWindowHours);
+      else return {
         allow: false,
         reason:
           `You have spent ${mine} tokens in the last ${limits.budgetWindowHours}h, at or ` +
@@ -91,7 +93,8 @@ export function evaluateSpendBudget(
   if (limits.perPrincipalBudgetTokens !== undefined && principalId !== undefined) {
     const theirs = readers.spentSincePrincipal(nowMs - windowMs, principalId);
     if (theirs >= limits.perPrincipalBudgetTokens) {
-      return {
+      if (readers.alert) readers.alert("person " + principalId, limits.budgetWindowHours);
+      else return {
         allow: false,
         reason:
           `This person has spent ${theirs} tokens in the last ${limits.budgetWindowHours}h, ` +
@@ -104,6 +107,10 @@ export function evaluateSpendBudget(
   if (budget === undefined) return { allow: true };
   const unavailable = readers.spendUnavailable();
   if (unavailable !== undefined) {
+    if (readers.alert) {
+      readers.alert("the installation (usage unavailable)", limits.budgetWindowHours);
+      return { allow: true };
+    }
     return {
       allow: false,
       reason:
@@ -115,6 +122,10 @@ export function evaluateSpendBudget(
   }
   const spent = readers.spentSince(nowMs - windowMs);
   if (spent < budget) return { allow: true };
+  if (readers.alert) {
+    readers.alert("the installation", limits.budgetWindowHours);
+    return { allow: true };
+  }
   return {
     allow: false,
     reason:

@@ -49,6 +49,7 @@ export interface RoutineNoticeDeps {
   vault?: { heldValues(): Parameters<typeof outboundRedactor>[0] };
   /** The start gate's opening, when the host has one: open events are looked at again after it (event-intake-wiring.ts). */
   started?: Promise<unknown>;
+  webhook?: ReturnType<typeof import("./routine-help-webhook.ts").helpWebhook>;
 }
 
 /** Host-side chat delivery helpers for routines: cross-box room guard, daily push budget, and grant-bound outbound pushes (INV-541, INV-1576, INV-2960). */

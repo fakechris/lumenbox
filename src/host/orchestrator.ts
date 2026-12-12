@@ -407,16 +407,9 @@ export class Orchestrator {
    */
   readonly usage = new UsageLog(); spendLimits?: SpendLimits; // each agent's spend lines, set by the web server that owns the pauses (INV-1615)
 
-  /**
-   * Decides whether a turn may spend, continue, or run a given action.
-   *
-   * One per process, like the usage log, and for a related reason: its record is append-only and a
-   * second instance would interleave two views of the same state. Given the usage log as its
-   * spend source, so the budget is measured against what was actually billed rather than an
-   * estimate.
-   */
   readonly permissionsPrefs = new PermissionsPrefsStore(agentboxHome());
   readonly routineGrants = new RoutineGrantLedger({ path: join(agentboxHome(), "routine-grants.jsonl"), log: line => console.error(`[routine-grants] ${line}`) });
+  /** One gate per process, with the append-only usage log as its spend source. */
   readonly policy = new PolicyGate({
     routineGrants: this.routineGrants,
     approvalDefaultMode: principalId => this.permissionsPrefs.get(principalId).defaultMode,
@@ -427,6 +420,7 @@ export class Orchestrator {
         return agentId;
       }
     },
+    spendAlerts: () => this.spendLimits?.alertsOnly?.() ? this.spendLimits.rollingAlert.bind(this.spendLimits) : undefined,
     spendUnavailable: () => this.usage.unavailable(),
     egressAllow: agentId => { try { return this.bundles.forBox(this.registry.boxOf(agentId))?.egressHosts ?? []; } catch { return []; } },
     spentSince: sinceMs => {

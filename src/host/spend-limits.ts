@@ -7,6 +7,8 @@
  * (INV-1354), the installation's forecast line (INV-1612). None was "this agent has spent enough
  * today". So every agent has two lines, in the currency the configured rates use:
  *
+ * Organisation servers alert admins at the lines and continue. On personal installations:
+ *
  *   - **per wake**: at 80% the next tool result says so; at 100% the turn ends at the round
  *     boundary and hands its progress back, the way the call budget does.
  *   - **per day**: at 80% the same reminder; at 100% the agent is paused — the durable pause a
@@ -88,7 +90,8 @@ export interface SpendLimitDeps {
   resume: (agentId: string, by: string) => Promise<unknown>;
   /** Whether a person has since resumed the agent: then the day's end is not ours to act on. */
   isPaused: (agentId: string) => boolean;
-  /** Tells the admins, once per pause. */
+  alertsOnly?: () => boolean;
+  /** Tells the admins when a threshold is crossed. */
   notify: (text: string) => void;
   nameOf: (agentId: string) => string;
   log: (line: string) => void;
@@ -130,6 +133,22 @@ export class SpendLimits {
 
   constructor(private readonly deps: SpendLimitDeps, private readonly path?: string) {
     if (path !== undefined) this.restore(path);
+  }
+
+  alertsOnly(): boolean { return this.deps.alertsOnly?.() === true; }
+
+  private readonly rolling = new Map<string, number>();
+
+  rollingAlert(scope: string, hours: number): void {
+    const now = this.now().getTime();
+    if ((this.rolling.get(scope) ?? 0) > now) return;
+    for (const [key, expires] of this.rolling) if (expires <= now) this.rolling.delete(key);
+    this.rolling.set(scope, now + Math.max(1, hours) * 3_600_000);
+    this.alert("Check token usage for " + scope + " over the last " + hours + "h. Work continues.");
+  }
+
+  private alert(text: string): void {
+    try { this.deps.notify(text); } catch { this.deps.log("Spend alert delivery failed"); }
   }
 
   private now(): Date {
@@ -197,6 +216,19 @@ export class SpendLimits {
     const name = this.deps.nameOf(row.agentId);
     const dayHit = (tally.spent + tally.reserved) >= limits.perDay || tally.unpricedTokens >= limits.perDayTokens;
     const wakeHit = (wake.spent + wake.reserved) >= limits.perWake || wake.unpricedTokens >= limits.perWakeTokens;
+    if (this.alertsOnly()) {
+      const lines: string[] = [];
+      if (dayHit && !tally.warnedDay) {
+        tally.warnedDay = true;
+        lines.push("today " + this.lineText("day", tally, limits));
+      }
+      if (wakeHit && !wake.warned) {
+        wake.warned = true;
+        lines.push("this wake " + this.lineText("wake", wake, limits));
+      }
+      if (lines.length) this.alert(name + " reached a spend threshold (" + lines.join(", ") + "). Work continues.");
+      return { kind: "ok" };
+    }
     if (dayHit && tally.pausedAt === undefined) {
       tally.pausedAt = this.now().toISOString();
       const report = this.report("day", name, tally, limits);
