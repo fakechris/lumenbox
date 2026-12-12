@@ -294,6 +294,7 @@ test("an unsuccessful reinspection never clears the partial-stop safety fence", 
 });
 
 test("a desktop whose start failed is tried again at the next call for it, after a pause; one whose stop went half way still is not (INV-2852)", async () => {
+  // This suite uses 30. The parallel ownership suite writes a persistent lease for 31 under /tmp.
   const dir = tempDir("desktop-start-retry-");
   let clock = 1_000_000, creates = 0;
   const manager = new DisplayManager(() => {}, dir, {
@@ -307,15 +308,15 @@ test("a desktop whose start failed is tried again at the next call for it, after
     stop: async () => ({ stopped: true }),
   });
   try {
-    await assert.rejects(manager.ensure(31), /Xvfb did not come up/);
-    assert.equal(manager.resources().desktops.find(d => d.index === 31)!.state, "failed");
+    await assert.rejects(manager.ensure(30), /Xvfb did not come up/);
+    assert.equal(manager.resources().desktops.find(d => d.index === 30)!.state, "failed");
     // At once: the same failure is not hammered, and the answer says when it will be tried.
-    await assert.rejects(manager.ensure(31), /Desktop 31 did not start \(start-display exited 1: Xvfb did not come up\); it is tried again in \d+ s/);
+    await assert.rejects(manager.ensure(30), /Desktop 30 did not start \(start-display exited 1: Xvfb did not come up\); it is tried again in \d+ s/);
     assert.equal(creates, 1);
     clock += START_RETRY_MS;
-    const desktop = await manager.ensure(31);
-    assert.equal(desktop.index, 31);
+    const desktop = await manager.ensure(30);
+    assert.equal(desktop.index, 30);
     assert.equal(creates, 2);
-    assert.equal(manager.resources().desktops.find(d => d.index === 31)!.state, "ready", "it is a desktop again, without boxd restarting");
+    assert.equal(manager.resources().desktops.find(d => d.index === 30)!.state, "ready", "it is a desktop again, without boxd restarting");
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
