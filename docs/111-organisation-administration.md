@@ -344,17 +344,28 @@ machine — the export is the way out.
 An organisation runs continuously by default. On an organisation server the
 daily and per-wake spend lines and a Goal's budget notify admins, once per line
 per window, while the work continues. Usage and reservations are still counted.
-Background routines and their direct forks can continue past the ordinary turn
-call threshold. Routines are not held when nobody writes to the box; only a
+How long work runs is decided by progress, not by counts (INV-3002). An
+organisation agent's turn is not cut at its call count. Past the round limit it
+continues in fresh turns with no cap on how many, and admins are told every
+tenth one. A Goal goes past its count of continuations and its active time, and
+admins are told once a day. Work stops when it is stuck: the same single call
+four rounds running with the plan and todos unchanged; a turn that used every
+round without varying its calls or moving its plan; three fresh turns in a row
+that never changed the plan or todo list; or, for a Goal, its stall,
+spin and repeat checks. Each of these says why in the conversation and as a
+stuck event. Routines are not held when nobody writes to the box; only a
 routine whose file says `when_idle: pause` is. Personal installations keep
 their stopping lines.
 
 What still stops work on an organisation: a person's stop or pause, approvals
 and policy gates, an agent found stuck repeating itself or looping, provider
-limits, and the emergency token ceiling. The ceiling is the rolling budgets set
-in the host's environment (`AGENTBOX_BUDGET_TOKENS`,
-`AGENTBOX_AGENT_BUDGET_TOKENS`, `AGENTBOX_PRINCIPAL_BUDGET_TOKENS`). It is off
-unless the operator sets one. When it is reached, model calls are refused and the
+limits, and the emergency token ceiling. An Admin sets the ceiling in Settings →
+Team → each agent's ceilings, for the whole installation and for each agent, in
+tokens over the rolling window. Each change is written to the administration
+ledger as `spend.ceiling`. The host can also set it in its environment
+(`AGENTBOX_BUDGET_TOKENS`, `AGENTBOX_AGENT_BUDGET_TOKENS`,
+`AGENTBOX_PRINCIPAL_BUDGET_TOKENS`); of two lines set, the lower applies. It is
+off unless one is set. When it is reached, model calls are refused and the
 admins are told once per window.
 
 An Admin can put one agent back on stopping lines, as a personal install has, in

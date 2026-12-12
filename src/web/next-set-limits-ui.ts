@@ -63,7 +63,7 @@ function limitsBlock() {
   if (limits.spend) {
     var ceiling = limits.spend.ceiling || {};
     box.appendChild(el("p", "why", t("ui.next.limits.ceilingNote")));
-    [["budgetTokens", "ui.next.limits.ceilingAll"], ["perAgentBudgetTokens", "ui.next.limits.ceilingAgent"]].forEach(function (pair) {
+    [["budgetTokens", t("ui.next.limits.ceilingAll")], ["perAgentBudgetTokens", t("ui.next.limits.ceilingAgent")]].forEach(function (pair) {
       var input = el("input");
       input.value = ceiling[pair[0]] === undefined ? "" : String(ceiling[pair[0]]); input.inputMode = "numeric";
       input.addEventListener("change", function () {
@@ -72,7 +72,7 @@ function limitsBlock() {
         asked[pair[0]] = read.value;
         postJson("/api/agents/spend-limits", { ceiling: asked }).then(function () { toast(t("ui.next.settings.saved2")); loadLimits(); }, function (error) { failed(error); loadLimits(); });
       });
-      box.appendChild(labelled(t(pair[1]), input));
+      box.appendChild(labelled(pair[1], input));
     });
   }
   if (limits.pauseAfter !== null) {
