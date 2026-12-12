@@ -124,7 +124,7 @@ import { emptySectionFaults, buildSystemPromptParts, buildTurnPrompt,
 import { closingNudge, guardsEnabled, readsAsChinese } from "./guards.ts"; import { TurnGuards } from "./turn-guards.ts";
 import { malformedNudge, malformedOutput, sanitizeHistoryText } from "./output-integrity.ts";
 import { type GoalTurnReport, isWorkingTool } from "./goal-loop.ts";
-import type { BudgetSlice } from "./long-request.ts";
+import { type BudgetSlice, sliceOrigin } from "./long-request.ts";
 import { isReadTool, readLoadNudge, readLoadNudgeDue } from "./read-load.ts";
 import { commandIsConfirmed, type GoalGate } from "./goal-gate.ts"; import { recordedEndsNote } from "./job-end.ts";
 import { DEFAULT_TOKEN_WEIGHTS, weightedCost } from "./goal-mode.ts";
@@ -2380,7 +2380,7 @@ ${outcome.text}`;
     if (spend === "hit" || spendHit !== undefined || goalCap) {
       const continued = goal !== undefined || (spendHit === undefined && work !== undefined && deps.continueAcrossBudget?.({
         taskId: taskBinding?.taskId ?? work.taskId, workId, agentId: agent.id, conversation,
-        worked: [...toolsUsedThisTurn].some(isWorkingTool),
+        worked: [...toolsUsedThisTurn].some(isWorkingTool), origin: sliceOrigin(personOpened, inbound),
       }) === true);
       const note = spendHit?.report ?? (goalCap ? "The Goal budget has been reached. Progress is saved; only a final progress report can still run." : budgetReport(budget, callsThisTurn, chinese, continued));
       const report = withCheckpoints(note, registry.readDurableState(agent.id, conversation));
