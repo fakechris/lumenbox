@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { OutboxSender } from "../channels/outbox-sender.ts";
 import { attentionFor } from "../host/attention.ts";
 import { ExceptionLedger, noteRoutineEnd, noteRoutineHelp } from "../host/exceptions.ts";
-import { exceptionCondition, helpEvent, helpEventProblems, verifyHelpEvent } from "../host/help-events.ts";
+import { channelConditions, exceptionCondition, helpEvent, helpEventProblems, verifyHelpEvent } from "../host/help-events.ts";
 import { NotifyTargets, ORG_SCOPE } from "../host/notify-targets.ts";
 import { Outbox } from "../host/outbox.ts";
 import { noteDelivery } from "./exception-routes.ts";
@@ -80,12 +80,13 @@ test("blocked, unreported and failed runs and a chat that cannot be reached are 
   noteRoutineEnd(w.ledger, "a", "ada", "blocked", "model words that must not leave");
   noteRoutineEnd(w.ledger, "b", "ada", "unreported", undefined);
   noteRoutineEnd(w.ledger, "c", "ada", "failed", "a tool's output");
-  noteDelivery(w.ledger, "failed", { chatKey: "feishu:oc_1", error: "timeout" }, () => undefined);
+  noteDelivery(w.ledger, "failed", { chatKey: "feishu:oc_1", error: "timeout" }, () => undefined); // one missed try is not news
+  w.hook.observe("channels", channelConditions([{ chatKey: "feishu:oc_1", at: "2026-12-11T08:00:00.000Z" }, { chatKey: "webhook:org", at: "2026-12-11T08:00:00.000Z" }]));
   w.ledger.failed({ kind: "turn", agent: "ada", conversation: "c1", subject: "c1", reason: "provider down" });
   await settle();
   assert.deepEqual(w.events().map(event => event.type), ["run.blocked", "run.unreported", "run.failed", "channel.down"]);
   for (const event of w.events()) assert.deepEqual(helpEventProblems(event), []);
-  assert.doesNotMatch(w.received.map(request => request.body).join(""), /model words|tool's output|timeout/);
+  assert.doesNotMatch(w.received.map(request => request.body).join(""), /model words|tool's output|timeout|oc_1/);
 });
 
 test("the same event delivered twice keeps its id; a person's dismissal is sent as the resolution", async () => {
@@ -250,7 +251,7 @@ test("Settings: an address is HTTPS, its secret is shown when set and when rotat
     agentIds: () => ["ada"], record: (...lines: { act: string }[]) => { acts.push(...lines.map(line => line.act)); } }) as unknown as HelpWebhookRouteDeps;
   assert.equal((await helpWebhookRoute("POST /api/help-webhook", deps({ url: "http://hooks.example/" })))?.status, 400);
   const set = await helpWebhookRoute("POST /api/help-webhook", deps({ url: "https://hooks.example/" }));
-  const secret = (set?.body as { secret: string }).secret;
+  const secret = (set!.body as { secret: string }).secret;
   assert.match(secret, /^whsec_/);
   assert.doesNotMatch(JSON.stringify((await helpWebhookRoute("GET /api/help-webhook", deps({})))?.body), /whsec_/);
   const rotated = (await helpWebhookRoute("POST /api/help-webhook/rotate", deps({})))?.body as { secret: string };

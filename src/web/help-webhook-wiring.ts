@@ -1,7 +1,7 @@
 /**
  * The help webhook as the server starts it (INV-3000): the targets file, the exception list it hears,
- * and the three conditions the host watches that are not failures — an approval left waiting, a chain
- * of agents the bus stopped, a turn that gave up going in circles.
+ * and the conditions the host watches that are not one failure — an approval left waiting, a chain of
+ * agents the bus stopped, a turn that gave up going in circles, a chat the outbox gave up on.
  *
  * `AGENTBOX_ROUTINE_HELP_WEBHOOK` (INV-2999) still works: when no organisation address is set, it
  * becomes that address, with a signing secret the host makes. An Admin reads the secret by rotating it.
@@ -10,7 +10,7 @@
 import type { PausedChain } from "../agents/bus-event.ts";
 import type { Sender } from "../channels/outbox-sender.ts";
 import type { ExceptionLedger } from "../host/exceptions.ts";
-import { APPROVAL_WAIT_NOTICE_MS, type HelpCondition } from "../host/help-events.ts";
+import { APPROVAL_WAIT_NOTICE_MS, channelConditions, type HelpCondition } from "../host/help-events.ts";
 import { NotifyTargets, notifyTargetsPath, ORG_SCOPE } from "../host/notify-targets.ts";
 import type { Outbox } from "../host/outbox.ts";
 import type { TurnEvent } from "../host/turn-events.ts";
@@ -57,6 +57,7 @@ export function startHelpWebhook(input: HelpWebhookStart) {
     const seen = watchedConditions({ approvals: () => input.host.policy.pending(), chains: () => input.host.bus.pausedChains() }, now());
     hook.observe("approvals", seen.approvals);
     hook.observe("chains", seen.chains);
+    hook.observe("channels", channelConditions(input.outbox.problems()));
   };
   const timer = setInterval(sweep, 60_000);
   timer.unref();

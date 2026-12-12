@@ -67,8 +67,7 @@ export function exceptionHelpKind(entry: ExceptionEntry): HelpEventKind | undefi
     if (entry.help) return "run.needs_human";
     return entry.outcome === undefined || entry.skip !== undefined ? undefined : `run.${entry.outcome}`;
   }
-  // A failing webhook is said in Needs you, never sent to the webhook that is failing.
-  if (entry.kind === "delivery" && entry.notice !== true && !entry.subject.startsWith(WEBHOOK_KEY_PREFIX)) return "channel.down";
+  // A chat that missed one try is not news: `channel.down` is the outbox giving up on it (channelConditions).
   return undefined;
 }
 
@@ -80,6 +79,21 @@ export function exceptionCondition(entry: ExceptionEntry): HelpCondition | undef
 
 /** The outbox chat key a webhook target is delivered under: `webhook:org`, or `webhook:<agent id>`. */
 export const WEBHOOK_KEY_PREFIX = "webhook:";
+
+/**
+ * Chats the outbox gave up on (past its attempt limit, the "Needs you" line): one condition per chat, opened by its oldest
+ * message still waiting. The chat's address never leaves: the key is a digest. A failing webhook is said in Needs you,
+ * never sent to the webhook that is failing.
+ */
+export function channelConditions(problems: readonly { chatKey: string; at: string }[]): HelpCondition[] {
+  const oldest = new Map<string, string>();
+  for (const receipt of problems) {
+    if (receipt.chatKey.startsWith(WEBHOOK_KEY_PREFIX)) continue;
+    const seen = oldest.get(receipt.chatKey);
+    if (seen === undefined || receipt.at < seen) oldest.set(receipt.chatKey, receipt.at);
+  }
+  return [...oldest].map(([chatKey, since]) => ({ key: `channel:${createHash("sha256").update(`${chatKey}\u0000${since}`).digest("hex").slice(0, 12)}`, kind: "channel.down" as const, since }));
+}
 
 const WORDS: Record<HelpEventKind, { en: string; zh: string; place: "inbox" | "system" }> = {
   "run.blocked": { en: "A routine run of {agent} ended blocked.", zh: "{agent} 的例行任务运行受阻。", place: "system" },
