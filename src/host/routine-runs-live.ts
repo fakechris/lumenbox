@@ -32,6 +32,7 @@ import { randomUUID } from "node:crypto";
 import { CUT_BY_RESTART, INTERRUPTED, type RoutineHolds, type RunRecord, tookNothing } from "./routine-runs.ts";
 import { HOST_DOWN } from "./routine-stall.ts";
 import type { RunResult } from "./run-result.ts";
+import type { RoutineOutcomeDeclaration } from "./routine-outcome.ts";
 
 type Routine = { slug: string; name: string; boxId?: string; urgency?: Urgency; escalate?: string };
 type Outcome = { result?: RunResult | undefined; reason?: string | undefined; code?: string | undefined };
@@ -53,6 +54,10 @@ export interface Run {
   /** How it ended, once it has: absent for a run that was taken and given back without starting. */
   outcome?: Outcome;
   missed?: MissedEvents;
+  /** What its tools recorded of its ending as they were called: the declared outcome, a send held in the Outbox (INV-2973). */
+  requestHelp?: (kind: import("./routine-help.ts").HelpKind) => void;
+  declared?: RoutineOutcomeDeclaration;
+  parked?: { draftId: string; reason: string };
 }
 /** What set a run off: its schedule's window, a person's "run now", an event that called it (a webhook, a message), or the host's own retry of a failed run. */
 export type RunTrigger = "window" | "manual" | "event" | "retry";

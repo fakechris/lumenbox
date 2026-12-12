@@ -124,9 +124,9 @@ test("the host restarted: a read from its new life is taken whichever of the rea
     const one = old.send(started("t1")); storeApply(store, one.event, one.id);
     const late = old.read();
     const fresh = server("e2"); // nothing in flight after the restart
-    if (order === "read first") assert.equal(storeInstallFlight(store, fresh.read()), "installed");
+    if (order === "read first") assert.equal(storeInstallFlight(store, fresh.read()), "stale", "only the stream establishes the new epoch");
     assert.equal(storeApply(store, { type: "reset" }, "e2:0").reset, true);
-    if (order === "reset first") assert.equal(storeInstallFlight(store, fresh.read()), "installed");
+    assert.equal(storeInstallFlight(store, fresh.read()), "installed", "reset requests a fresh read");
     assert.deepEqual(shown(store), { turns: [], stalled: [] }, order);
     assert.equal(storeInstallFlight(store, late), "stale", `${order}: the old life's answer, arriving last`);
     assert.deepEqual(shown(store), { turns: [], stalled: [] }, order);
@@ -207,4 +207,18 @@ test("where the stream stands as a connection begins: the first is taken; the sa
   storeInstallFlight(late, { cursor: "e1:3", turns: [], stalled: [] }); // the page read before its stream opened
   assert.equal(storeCheckpoint(late, "e1:5"), "gap", "and the stream began later than that read: what lay between was never sent");
   assert.equal(storeCheckpoint(storeNew(), "not a position"), "same");
+});
+
+test("a first checkpoint protects every slice from a previous host never seen by this page", () => {
+  const store = storeNew();
+  assert.equal(pageStore.storeCheckpoint(store, "B:1"), "first");
+  assert.equal(pageStore.storeInstallTasks(store, { position: "A:5", tasks: [] }), "stale");
+  assert.equal(pageStore.storeInstallAttention(store, { position: "A:5", mine: [] }), "stale");
+  assert.equal(pageStore.storeInstallCards(store, { position: "A:5" }), "stale");
+  assert.equal(storeInstallFlight(store, { cursor: "A:5", turns: [], stalled: [] }), "stale");
+  assert.deepEqual(storeApply(store, { type: "approval_pending" }, "B:2").lists, ["attention", "state", "cards"]);
+  assert.equal(pageStore.storeInstallAttention(store, { position: "B:2", mine: [] }), "installed");
+  assert.equal(storeApply(store, { type: "reset" }, "C:0").reset, true);
+  assert.equal(storeApply(store, { type: "reset" }, "B:3").duplicate, true);
+  assert.equal(store.epoch, "C");
 });

@@ -85,7 +85,7 @@ export interface AttentionItem {
   ask?: PersonAsk;
   draft?: Pick<Draft, "id" | "kind" | "target" | "body" | "why" | "background" | "taskId" | "level" | "agentName" | "createdAt" | "routine">;
   /** Routine identity when this item can rerun a missed/blocked routine window from Needs you (INV-2960). */
-  routine?: { slug: string; boxId?: string; missed?: number };
+  routine?: { slug: string; boxId?: string; missed?: number; since?: string };
   /** A routine's skipped windows (INV-2646), whole: the page words the count, the cause and the way out in its own language. */
   stall?: StallFacts;
   /** An urgent event, or an urgent routine's stall (INV-2643): listed before everything else. */
@@ -166,7 +166,7 @@ export interface AttentionInput {
   /** Urgent events nobody has dismissed (exceptions.ts `noteUrgentEvent`, INV-2643): the host's own sentence about each. */
   urgentEvents?: readonly { id: string; reason: string; attempt: number; agent?: string }[];
   /** Notices no chat door could carry to a person (exceptions.ts `noteForPeople`, INV-2680): the host's sentence about each, until dismissed. */
-  notices?: readonly { id: string; reason: string; attempt: number; agent?: string }[];
+  notices?: readonly { id: string; reason: string; attempt: number; agent?: string; subject?: string; help?: import("./routine-help.ts").RoutineHelp }[];
   /**
    * No person: the installation's own credential, which is the operator. They get
    * everything with a clock on it rather than nothing — an empty page for the one caller
@@ -447,7 +447,7 @@ export function attentionFor(input: AttentionInput): Attention {
     // agent's chat, which is where a person who pressed it already was, and nothing happened.
     const routine = routineOfKey(entry.subject);
     mine.push({ kind: "exception", ref: entry.id, ...stallWords(entry.skip, who), stall: entry.skip, ignored: { code: "routine-skips" },
-      routine: { slug: routine.slug, ...(routine.boxId !== undefined ? { boxId: routine.boxId } : {}), missed: entry.skip.count },
+      routine: { slug: routine.slug, ...(routine.boxId !== undefined ? { boxId: routine.boxId } : {}), missed: entry.skip.count, since: entry.skip.since },
       ...(entry.agent !== undefined ? { agentId: entry.agent, with: who } : {}), ...(entry.urgent === true ? { urgent: true as const } : {}),
       ...(endsInAutomations(entry.skip) ? { place: { view: "auto" as const, routine: routine.slug, ...(routine.boxId !== undefined ? { boxId: routine.boxId } : {}) } } : {}) });
   }
@@ -456,11 +456,18 @@ export function attentionFor(input: AttentionInput): Attention {
   // Information, not something to decide (docs/121 §8a rows 16-17): an urgent one is told at once, past quiet hours; what the event's
   // own work asks of the person is listed as that ask.
   const urgent = new Set(input.urgentEvents ?? []);
-  for (const entry of [...urgent, ...(input.notices ?? [])]) {
+  const messages: NonNullable<AttentionInput["notices"]> = [...urgent, ...(input.notices ?? [])];
+  for (const entry of messages) {
+    const key = entry.help ? entry.subject : undefined;
+    if (key && entry.help?.kind === "credential" && input.routinesHeld?.some(h => (h.key ?? h.slug) === key && h.code === "missing_credentials")) continue;
+    const routine = key ? routineOfKey(key) : undefined;
     const who = entry.agent !== undefined ? input.nameOf(entry.agent) : undefined;
     mine.push({
-      kind: "exception", ref: entry.id, title: entry.reason, ...(urgent.has(entry) ? { urgent: true as const } : {}), place: { view: "system" }, decision: false, ignored: { code: "nothing" },
-      detail: `${entry.attempt > 1 ? `${entry.attempt} such events since this was last dismissed; this is the latest. ` : ""}Dismiss it once you have seen it.`,
+      kind: "exception", ref: entry.id, title: entry.reason, ...(urgent.has(entry) ? { urgent: true as const } : {}), decision: !!entry.help, ignored: entry.help ? { code: "failure-stays" } : { code: "nothing" },
+      ...(entry.help?.owner ? { for: entry.help.owner } : {}),
+      place: routine ? { view: "auto", routine: routine.slug, ...(routine.boxId ? { boxId: routine.boxId } : {}) } : { view: "system" },
+      detail: entry.help ? "Review the routine in Automations. Retry when ready. Dismissing this message does not approve any action."
+        : `${entry.attempt > 1 ? `${entry.attempt} such events since this was last dismissed; this is the latest. ` : ""}Dismiss it once you have seen it.`,
       ...(entry.agent !== undefined ? { agentId: entry.agent, with: who! } : {}),
     });
   }

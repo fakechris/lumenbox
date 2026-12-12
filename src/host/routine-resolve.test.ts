@@ -84,6 +84,9 @@ test("the result is written before the verdict is asked for, and written again w
     assert.equal(listed.length, 1, "pending and resolved read as one run");
     assert.equal(listed[0]!.verdict, "attach_next");
     assert.equal(listed[0]!.reason, "not urgent");
+    assert.equal(listed[0]!.queued, true);
+    assert.equal(listed[0]!.delivered, false);
+    assert.equal(ledger.lastFor(listed[0]!.slug, { deliveredOnly: true }), undefined);
   } finally { cleanup(); }
 });
 

@@ -1695,7 +1695,7 @@ test("a run cut by a restart gets one ending: on the record, on the exception li
   }
 });
 
-test("rerunMissed resumes a host-held routine and triggers an immediate catch-up run (INV-2960)", async () => {
+test("rerunMissed never resumes a hold and consumes only the missed window shown (INV-2960)", async () => {
   const dir = tempDir("agentbox-schedule-rerun-");
   try {
     const path = join(dir, "routine-runs.jsonl");
@@ -1713,14 +1713,17 @@ test("rerunMissed resumes a host-held routine and triggers an immediate catch-up
     scheduler.holds.hold("morning-brief", { code: "consecutive_failures", text: "3 consecutive failures" }, "2026-08-20T09:00:00.000Z", "host");
     assert.ok(scheduler.holds.holdOf("morning-brief"), "routine starts host-held");
 
-    const first = await scheduler.rerunMissed("morning-brief", undefined, "Chris");
-    assert.deepEqual(first, { ok: true, resumed: true });
-    assert.equal(scheduler.holds.holdOf("morning-brief"), undefined, "hold is cleared");
-    assert.equal(runs, 1, "catch-up run fired immediately");
-
-    const second = await scheduler.rerunMissed("morning-brief", undefined, "Chris");
-    assert.deepEqual(second, { ok: true });
-    assert.equal(runs, 2);
+    const stale = { since: "2026-08-20T09:00:00.000Z", count: 1 };
+    assert.equal((await scheduler.rerunMissed(skill.slug, undefined, stale)).ok, false);
+    assert.ok(scheduler.holds.holdOf(skill.slug), "a refused catch-up did not turn the schedule on");
+    scheduler.resume(skill.slug, "Chris");
+    assert.equal((await scheduler.rerunMissed(skill.slug, undefined, stale)).ok, false);
+    scheduler.skip(skill, { code: "host_down", text: "the host was away" });
+    const current = scheduler.stalls.of(skill.slug)!;
+    assert.equal((await scheduler.rerunMissed(skill.slug, undefined, { ...current, count: 2 })).ok, false);
+    assert.equal((await scheduler.rerunMissed(skill.slug, undefined, current)).ok, true);
+    assert.equal((await scheduler.rerunMissed(skill.slug, undefined, current)).ok, false);
+    assert.equal(runs, 1);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

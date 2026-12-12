@@ -35,7 +35,7 @@ import { boxCheck } from "./routine-check.ts";
 import { routinesOf } from "./routine-kinds.ts";
 import { BorrowedDesktops, turnDesktop } from "./borrowed-desktop.ts";
 import { desktopLostNote } from "./routine-desktop.ts";
-import { routineBusy } from "./routine-start.ts"; import { ExceptionLedger, noteRoutineEnd, noteRoutineEnded, noteRoutineStall, noteTurnEnd, noteUnheldPromise } from "./exceptions.ts";
+import { routineBusy } from "./routine-start.ts"; import { ExceptionLedger, noteRoutineHelp, noteRoutineEnd, noteRoutineEnded, noteRoutineStall, noteTurnEnd, noteUnheldPromise } from "./exceptions.ts";
 import { learningsDir } from "./learnings.ts";
 import { boxLearningsDir } from "./site-learnings.ts";
 import { replyAfter, replyForMessage, silenceAfter, silenceForMessage } from "./reply.ts";
@@ -694,13 +694,14 @@ export class Orchestrator {
     // A routine reached the end its file declares (routine-end.ts, INV-2654).
     ended: ended => noteRoutineEnded(this.exceptions, { ...ended, slug: this.scheduler.keyOf(ended) }), // its list entry under the routine's key, so a Retry reaches its box (INV-2784)
     taskOver: id => closedAs(this.tasks?.get(id)),
-    observed: (slug, would) => this.policy.notifyObserved(slug, would), finished: (skill, agent, result, reason) => noteRoutineEnd(this.exceptions, this.scheduler.keyOf(skill), agent, result, reason), // The observe-mode audit row (INV-1458); every run's end on the exception list (INV-1741).
+    requestHelp: (key, agent, kind) => noteRoutineHelp(this.exceptions, key, agent, kind, this.options.ownerOfAgent?.(agent)),
+    observed: (slug, would) => this.policy.notifyObserved(slug, would), finished: (skill, agent, result, reason, code) => noteRoutineEnd(this.exceptions, this.scheduler.keyOf(skill), agent, result, reason, code), // The observe-mode audit row (INV-1458); every run's end on the exception list (INV-1741).
     busy: (skill, agent) => routineBusy(this.bus, this.registry, id => this.tasks?.get(id)?.title)(skill, agent) ?? this.borrowed.unavailable(skill, agent),
     lostDesktop: (skill, agent, before) => desktopLostNote({ exceptions: this.exceptions, hasDesktop: name => desktopIndexOn(this.registry.boxOf(this.registry.resolve(name).id), () => 1) !== undefined })(skill, agent, before),
     stalled: (stall, over) => noteRoutineStall(this.exceptions, { ...stall, slug: this.scheduler.keyOf(stall) }, id => this.registry.tryGet(id)?.profile.name ?? id, over),
     priorCommitments: slug => priorCommitmentsPrompt(this.commitments.lastFor(slug), this.tasks?.list() ?? []),
     run: (agent, prompt, deliver, slug, toolScope, deliverWhen, identity, origin, urgency, run) => runRoutine(this.routineHost(), { agent, prompt, deliver, slug, toolScope, deliverWhen, identity, origin, urgency, run }),
-    runAndSay: (agent, prompt, toolScope, slug) => runRoutineAndSay(this.routineHost(), { agent, prompt, toolScope, slug }),
+    runAndSay: (agent, prompt, toolScope, slug, run) => runRoutineAndSay(this.routineHost(), { agent, prompt, toolScope, slug, run }),
     // A skill runs on the box its file is in, as that box's first agent; the installation's first agent only when the box has none.
     defaultAgent: boxId =>
       (boxId !== undefined ? this.registry.agentsIn(boxId)[0]?.id : undefined) ?? this.registry.list()[0]?.id,
@@ -1863,7 +1864,7 @@ export class Orchestrator {
       client: runtime.client, fallbacks: this.fallbackRuntimes.for(fallbackNames(agent.profile.fallbackProviders, loadConfig(() => {}).fallbackProviders, runtime.provider)),
       registry: this.registry,
       files: this.files,
-      routineRunIdOf: c => this.scheduler.liveRunIn(c)?.id,
+      routineRunOf: c => this.scheduler.liveRunIn(c),
       claims: this.claims,
       bus: this.bus,
       box: this.boxFor(agent.id),

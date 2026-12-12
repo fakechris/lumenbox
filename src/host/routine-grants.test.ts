@@ -122,8 +122,8 @@ test("only a signed-in person approves a routine grant, and only for one agent's
     const ledger = new RoutineGrantLedger({ path });
     const contentHash = routineContentHash({ "SKILL.md": "v1" });
     const grants = [{ action: "send_alert" as const, channel: "dingtalk", target: "cid_ops" }];
-    // A name typed into a request is not a person: the approver is who the page or phone authenticated (`user` or `user:<id>`).
-    for (const by of ["chris", "Chris", "the operator", "agent:ada", "routine:x", "system", ""]) {
+    // A name typed into a request is not a person: the approver is who the page or phone authenticated (`user:<id>`).
+    for (const by of ["user", "user:", "chris", "Chris", "the operator", "agent:ada", "routine:x", "system", ""]) {
       assert.throws(() => ledger.approve({ slug: "x", agentId: "agent-a", contentHash, grants, by }), /signed-in person/, by);
     }
     // A grant names the agent whose routine it is: one without would cover any agent's copy of the folder.

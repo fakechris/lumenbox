@@ -139,7 +139,7 @@ export type PolicyDecision =
    * Refused. `reason` is written for the model to read: it is returned as the tool result or as the
    * turn's ending, so it has to say what would make the difference.
    */
-  | { allow: false; reason: string; approval?: PendingApproval }
+  | { allow: false; reason: string; outboxAsk?: true; approval?: PendingApproval }
   ;
 
 /** An action waiting for a person. Survives a restart, because the person's answer is worth keeping. */
@@ -554,17 +554,16 @@ export class PolicyGate {
         };
       }
     }
-    // A routine's declared send (INV-2961): without a person's grant for this version it is refused. A grant answers
-    // only that question — it stands in for the operator's approval list and the tier gate below, never for the task's
-    // level, a command or change on this computer, a reviewer's question or a delegated engine (INV-2972).
+    // A grant satisfies only the routine-specific requirement. Independent policy checks still apply.
     const routineGrant = request.routineOutbound === undefined ? undefined : this.checkRoutineOutbound({ ...request.routineOutbound, agentId: request.agentId });
-    if (routineGrant !== undefined && !routineGrant.allowed) return { decision: { allow: false, reason: routineGrant.message } };
     // The tier gate is the operator's list by another name: enforcing, it asks like
     // AGENTBOX_APPROVAL_TOOLS would, and an operator's allow rule lifts it the same way.
-    const tierWouldAsk = gate !== "off" && tierAsks(tier); const byLevel = request.taskLevel !== undefined ? levelAllows(request.taskLevel, tier) : "allow"; /* the task's own level (INV-1650): a refusal says where the task stops; an ask joins the card below */ if (byLevel === "deny") return { decision: { allow: false, reason: `This task is at L${request.taskLevel}: it stops before acting on the world — hand back what you have (a summary at L1, a plan at L2) and say what the next step would be.` } };
+    const coveredSend = routineGrant?.allowed === true && request.tool === "SendRoutineMessage" && tier === "reach";
+    const tierWouldAsk = !coveredSend && gate !== "off" && tierAsks(tier); const byLevel = request.taskLevel !== undefined ? levelAllows(request.taskLevel, tier) : "allow"; /* the task's own level (INV-1650): a refusal says where the task stops; an ask joins the card below */ if (byLevel === "deny") return { decision: { allow: false, reason: `This task is at L${request.taskLevel}: it stops before acting on the world — hand back what you have (a summary at L1, a plan at L2) and say what the next step would be.` } };
+    if (routineGrant !== undefined && !routineGrant.allowed) return { decision: { allow: false, reason: routineGrant.message } };
     const hostBoxAsk = request.onHostBox === true ? hostBoxWrite(request.tool, request.input) : undefined;
     const defaultAlwaysAsk = this.approvalDefaultMode(request.principalId) === "always_ask" && !handsBack(request.tool, request.input, undefined);
-    const configuredAsk = (routineGrant === undefined && (this.needsApproval(request) || (gate === "enforce" && tierWouldAsk) || defaultAlwaysAsk)) || byLevel === "ask" || hostBoxAsk !== undefined || later !== undefined;
+    const configuredAsk = this.needsApproval(request) || (gate === "enforce" && tierWouldAsk) || defaultAlwaysAsk || byLevel === "ask" || hostBoxAsk !== undefined || later !== undefined;
     const mustAsk = isHostCommand(request.tool) || request.local !== undefined || request.irreversible !== undefined || this.lastTaint !== undefined || request.reviewAsks !== undefined;
     const asks = rule?.effect === "ask" || mustAsk || (configuredAsk && rule?.effect !== "allow");
     this.lastAsks = askReasons({ ...(rule !== undefined ? { rule } : {}), hostCommand: isHostCommand(request.tool), ...(request.irreversible !== undefined ? { irreversible: request.irreversible } : {}), tainted: this.lastTaint !== undefined, ...(request.reviewAsks !== undefined ? { reviewAsks: request.reviewAsks } : {}),
@@ -572,7 +571,7 @@ export class PolicyGate {
     if (!asks) {
       if (routineGrant !== undefined) this.lastRule = `routine-grant:${routineGrant.proof.id}`;
       // Shadow: allowed as before, and the row says a person would have been asked.
-      this.lastWouldAsk = gate === "shadow" && tierWouldAsk && rule?.effect !== "allow" && routineGrant === undefined;
+      this.lastWouldAsk = gate === "shadow" && tierWouldAsk && rule?.effect !== "allow";
       return { decision: { allow: true } };
     }
     if (request.delegated !== undefined && request.delegated.ask !== true) {
@@ -659,6 +658,8 @@ export class PolicyGate {
       return { decision: { allow: true }, inputGrant, consequence: { at: this.now().toISOString(), kind: "approval-used", id: waited ?? grant!.id } };
     }
 
+    // The Outbox creates the one consent for this exact draft, with its body and recipient.
+    if (routineGrant && request.tool === "SendRoutineMessage") return { decision: { allow: false, reason: approvalReason(description), outboxAsk: true } };
     const existing = this.awaiting.get(fingerprint);
     if (existing !== undefined) {
       return {

@@ -96,7 +96,11 @@ die()  { log "FAILED: $*"; exit 1; }
 run()  { if [ "$DRY" = 1 ]; then log "would run: $*"; else "$@"; fi; }
 remote() { ssh -o BatchMode=yes -o ConnectTimeout=20 "$HOST" "$@"; }
 # Predicates for wait_until: each runs on the server, never on this machine.
-pod_gone() { ! remote "$KUBECTL -n $NAMESPACE get pod $1 >/dev/null 2>&1"; }
+pod_gone() {
+  local remaining
+  remaining="$(remote "$KUBECTL -n $NAMESPACE get pod $1 --ignore-not-found -o name")" || return 1
+  [ -z "$remaining" ]
+}
 box_pod_ready() {
   local pod; pod="$(box_pod)"
   [ -n "$pod" ] && remote "$KUBECTL -n $NAMESPACE get pod $pod -o jsonpath='{.status.containerStatuses[0].ready}'" | grep -qx true
@@ -205,17 +209,18 @@ fi
 rollback() {
   local why="$1" back="$2"
   log "ROLLING BACK to $back: $why"
-  remote "cp $MANIFEST.bak-$VERSION $MANIFEST"
-  remote "$KUBECTL apply -f $MANIFEST" >/dev/null
-  remote "$KUBECTL -n $NAMESPACE rollout status deploy/$DEPLOYMENT --timeout=300s" >/dev/null || true
-  recreate_box "$back" || log "rollback: the box did not come back on $back"
+  if ! remote "cp $MANIFEST.bak-$VERSION $MANIFEST" ||
+     ! remote "$KUBECTL apply -f $MANIFEST" >/dev/null ||
+     ! remote "$KUBECTL -n $NAMESPACE rollout status deploy/$DEPLOYMENT --timeout=300s" >/dev/null ||
+     ! verify_org "$back" || ! recreate_box "$back" || ! verify_org "$back"; then
+    die "rollback unconfirmed for $back; inspect the deployment, box and $MANIFEST.bak-$VERSION"
+  fi
   log "rollback finished; the cluster is on $back"
 }
 
 pin_manifest() { # pin_manifest <version>
-  remote "cp $MANIFEST $MANIFEST.bak-$VERSION"
-  remote "sed -i 's|$REPO:[0-9][0-9.]*|$REPO:$1|g' $MANIFEST"
-  remote "grep -q '$REPO:$1' $MANIFEST" || die "the manifest still does not name $REPO:$1"
+  remote "sed -i 's|$REPO:[0-9][0-9.]*|$REPO:$1|g' $MANIFEST" || return 1
+  remote "grep -q '$REPO:$1' $MANIFEST"
 }
 
 verify_org() { # verify_org <version>
@@ -224,12 +229,53 @@ verify_org() { # verify_org <version>
   [ "$got" = "$1" ] || { log "organisation reports '$got', expected '$1'"; return 1; }
 }
 
+# ── recreate the box on the new image ──────────────────────────────────────────────────────────
+box_pod() { remote "$KUBECTL -n $NAMESPACE get pods -l app.kubernetes.io/managed-by=agentbox -o jsonpath='{.items[*].metadata.name}'" | tr -d '\r'; }
+box_pod_exists() { [ -n "$(box_pod)" ]; }
+
+# What the sandbox page reads: the personal-box record, not the pod. A rebuild that left the old
+# image there made an upgraded installation look un-upgraded (INV-2903).
+box_record_image() {
+  remote "$KUBECTL -n $NAMESPACE exec deploy/$DEPLOYMENT -- node -e 'const{DatabaseSync}=require(\"node:sqlite\");const d=new DatabaseSync(\"/state/personal-boxes/personal-boxes.sqlite\",{readOnly:true});const r=d.prepare(\"SELECT data FROM boxes WHERE (SELECT count(*) FROM boxes) = 1\").get();process.stdout.write(r?JSON.parse(r.data).image||\"\":\"\")' 2>/dev/null" | tr -d '\r'
+}
+
+recreate_box() { # recreate_box <version>
+  local want="$1" pod
+  pod="$(box_pod)" || return 1
+  [[ "$pod" != *" "* ]] || { log "ambiguous box pods: $pod"; return 1; }
+  if [ -n "$pod" ]; then
+    remote "$KUBECTL -n $NAMESPACE delete pod $pod --wait=false" >/dev/null || return 1
+    # INV-2895: recovery reads a Terminating pod as "running (drifted)" and refuses to rebuild, so
+    # the old pod has to be gone before the organisation looks — not merely asked to go.
+    wait_until 180 "the old box pod to be gone" pod_gone "$pod" || return 1
+  fi
+  remote "$KUBECTL -n $NAMESPACE rollout restart deploy/$DEPLOYMENT" >/dev/null || return 1
+  remote "$KUBECTL -n $NAMESPACE rollout status deploy/$DEPLOYMENT --timeout=300s" >/dev/null || return 1
+  # A restart that began before the pod was fully gone can still miss it once (INV-2895).
+  if ! wait_until 300 "the box pod to come back" box_pod_exists; then
+    log "no box pod after the restart; restarting the organisation once more"
+    remote "$KUBECTL -n $NAMESPACE rollout restart deploy/$DEPLOYMENT" >/dev/null || return 1
+    remote "$KUBECTL -n $NAMESPACE rollout status deploy/$DEPLOYMENT --timeout=300s" >/dev/null || return 1
+    wait_until 300 "the box pod to come back" box_pod_exists || return 1
+  fi
+  wait_until 300 "the box pod to be ready" box_pod_ready || return 1
+  pod="$(box_pod)" || return 1
+  [[ -n "$pod" && "$pod" != *" "* ]] || return 1
+  local got
+  got="$(remote "$KUBECTL -n $NAMESPACE exec $pod -- node -e 'const p=require(\"/opt/hostd/package.json\");process.stdout.write(p.version)'" | tr -d '\r')"
+  [ "$got" = "$want" ] || { log "the box reports '$got', expected '$want'"; return 1; }
+  local recorded; recorded="$(box_record_image)"
+  [ "$recorded" = "$REPO:$want" ] || { log "the box record says '$recorded', expected '$REPO:$want'"; return 1; }
+  remote "$KUBECTL -n $NAMESPACE exec $pod -- sh -c 'test -n \"\$LUMENBOX_TOOLS\"'" || return 1
+  log "box is $want ($pod), and the record says so"
+}
+
 step "pin $VERSION and roll the organisation"
 if [ "$DRY" = 1 ]; then
   log "would back up $MANIFEST, move both pins to $VERSION, apply and wait for the rollout"
 else
-  pin_manifest "$VERSION"
-  if ! remote "$KUBECTL apply -f $MANIFEST" >/dev/null \
+  remote "cp $MANIFEST $MANIFEST.bak-$VERSION" || die "manifest backup failed"
+  if ! pin_manifest "$VERSION" || ! remote "$KUBECTL apply -f $MANIFEST" >/dev/null \
      || ! remote "$KUBECTL -n $NAMESPACE rollout status deploy/$DEPLOYMENT --timeout=300s" >/dev/null \
      || ! verify_org "$VERSION"; then
     rollback "the organisation did not come up on $VERSION" "$PREVIOUS_VERSION"
@@ -238,49 +284,11 @@ else
   log "organisation is $VERSION"
 fi
 
-# ── recreate the box on the new image ──────────────────────────────────────────────────────────
-box_pod() { remote "$KUBECTL -n $NAMESPACE get pods -l app.kubernetes.io/managed-by=agentbox -o jsonpath='{.items[0].metadata.name}'" | tr -d '\r'; }
-box_pod_exists() { [ -n "$(box_pod)" ]; }
-
-# What the sandbox page reads: the personal-box record, not the pod. A rebuild that left the old
-# image there made an upgraded installation look un-upgraded (INV-2903).
-box_record_image() {
-  remote "$KUBECTL -n $NAMESPACE exec deploy/$DEPLOYMENT -- node -e 'const{DatabaseSync}=require(\"node:sqlite\");const d=new DatabaseSync(\"/state/personal-boxes/personal-boxes.sqlite\",{readOnly:true});const r=d.prepare(\"SELECT data FROM boxes LIMIT 1\").get();process.stdout.write(r?JSON.parse(r.data).image||\"\":\"\")' 2>/dev/null" | tr -d '\r'
-}
-
-recreate_box() { # recreate_box <version>
-  local want="$1" pod
-  pod="$(box_pod)"
-  if [ -n "$pod" ]; then
-    remote "$KUBECTL -n $NAMESPACE delete pod $pod --wait=false" >/dev/null
-    # INV-2895: recovery reads a Terminating pod as "running (drifted)" and refuses to rebuild, so
-    # the old pod has to be gone before the organisation looks — not merely asked to go.
-    wait_until 180 "the old box pod to be gone" pod_gone "$pod" \
-      || remote "$KUBECTL -n $NAMESPACE delete pod $pod --force --grace-period=0" >/dev/null 2>&1 || true
-  fi
-  remote "$KUBECTL -n $NAMESPACE rollout restart deploy/$DEPLOYMENT" >/dev/null
-  remote "$KUBECTL -n $NAMESPACE rollout status deploy/$DEPLOYMENT --timeout=300s" >/dev/null
-  # A restart that began before the pod was fully gone can still miss it once (INV-2895).
-  if ! wait_until 300 "the box pod to come back" box_pod_exists; then
-    log "no box pod after the restart; restarting the organisation once more"
-    remote "$KUBECTL -n $NAMESPACE rollout restart deploy/$DEPLOYMENT" >/dev/null
-    remote "$KUBECTL -n $NAMESPACE rollout status deploy/$DEPLOYMENT --timeout=300s" >/dev/null
-    wait_until 300 "the box pod to come back" box_pod_exists || return 1
-  fi
-  wait_until 300 "the box pod to be ready" box_pod_ready || return 1
-  local got
-  got="$(remote "$KUBECTL -n $NAMESPACE exec $pod -- node -e 'const p=require(\"/opt/hostd/package.json\");process.stdout.write(p.version)'" | tr -d '\r')"
-  [ "$got" = "$want" ] || { log "the box reports '$got', expected '$want'"; return 1; }
-  local recorded; recorded="$(box_record_image)"
-  [ "$recorded" = "$REPO:$want" ] || { log "the box record says '$recorded', expected '$REPO:$want'"; return 1; }
-  log "box is $want ($pod), and the record says so"
-}
-
 step "recreate the box on $VERSION"
 if [ "$DRY" = 1 ]; then
   log "would delete the box pod, wait for it to be gone, restart the organisation and verify the box"
 else
-  if ! recreate_box "$VERSION"; then
+  if ! recreate_box "$VERSION" || ! verify_org "$VERSION"; then
     rollback "the box did not come up on $VERSION" "$PREVIOUS_VERSION"
     die "upgrade failed; rolled back to $PREVIOUS_VERSION"
   fi
@@ -289,13 +297,15 @@ fi
 # ── report ──────────────────────────────────────────────────────────────────────────────────────
 step "verify"
 if [ "$DRY" = 0 ]; then
-  BOX_POD="$(box_pod)"
-  TOOLS="$(remote "$KUBECTL -n $NAMESPACE exec $BOX_POD -- sh -c 'echo \$LUMENBOX_TOOLS'" | tr -d '\r')"
+  if ! BOX_POD="$(box_pod)" || [[ -z "$BOX_POD" || "$BOX_POD" == *" "* ]] ||
+     ! TOOLS="$(remote "$KUBECTL -n $NAMESPACE exec $BOX_POD -- sh -c 'echo \$LUMENBOX_TOOLS'" | tr -d '\r')" || [ -z "$TOOLS" ]; then
+    rollback "box tools unconfirmed" "$PREVIOUS_VERSION"
+    die "upgrade failed; rolled back to $PREVIOUS_VERSION"
+  fi
   SKILLS="$(remote "$KUBECTL -n $NAMESPACE exec $BOX_POD -- sh -c 'ls /home/box/work/skills 2>/dev/null | wc -l'" | tr -d '\r')"
   CLIP="$(remote "$KUBECTL -n $NAMESPACE exec $BOX_POD -- sh -c 'pgrep -af autocutsel | head -n1'" | tr -d '\r')"
   log "box tools: $TOOLS; skills: $SKILLS"
   log "clipboard: $CLIP"
-  [ -n "$TOOLS" ] || die "LUMENBOX_TOOLS is not set in the new box"
 fi
 
 if [ "$WRITE_DOC" = 1 ] && [ "$DRY" = 0 ]; then

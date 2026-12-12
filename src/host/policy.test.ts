@@ -1226,7 +1226,10 @@ test("PolicyGate enforces host-side hash-bound routine outbound grants and inval
       grants: [{ action: "send_alert", channel: "dingtalk", target: "cid_ops" }],
       by: "user:chris",
     });
-    assert.equal(gate.check(req(v1Hash)).allow, true, "approved version and exact target pass");
+    const enforced = gate.check(req(v1Hash));
+    assert.ok(!enforced.allow && enforced.approval, "the enforced tier still asks");
+    const ordinary = new PolicyGate({ path, limits: { ...limits, tierGate: "off" }, routineGrants });
+    assert.equal(ordinary.check(req(v1Hash)).allow, true, "approved version and exact target pass when no other check asks");
 
     // Modifying SKILL.md or an associated script changes the hash -> grant automatically invalidated.
     const modified = gate.check(req(v2Hash));
@@ -1263,8 +1266,11 @@ test("a routine grant answers only whether the send may go: the task's level, a 
       kind: "tool", agentId: "agent-1", agentName: "Ada", tool: "bash", input: { command: "dws chat message send --cid cid_ops --text hi" },
       routineOutbound: { slug: "ops-watch", contentHash, action: "send_alert", channel: "dingtalk", target: "cid_ops" }, ...extra,
     });
-    // The grant lifts the operator's own approval list for this send: that is the outbound question.
-    assert.equal(gate.check(send()).allow, true);
+    assert.equal(gate.check(send()).allow, false, "the operator's command list still applies");
+    const enforced = new PolicyGate({ path, routineGrants, limits: { budgetWindowHours: 24, wakesPerWindow: 30, wakeWindowMinutes: 10, approvalRequiredTools: [], approvalRequiredCommands: [], tierGate: "enforce" } });
+    for (let run = 0; run < 2; run++) assert.equal(enforced.check(send({ tool: "SendRoutineMessage" })).allow, true);
+    const ask = enforced.check(send({ tool: "SendRoutineMessage", reviewAsks: "New risk" }));
+    assert.ok(!ask.allow && ask.outboxAsk, "a new risk still asks once through the Outbox");
     const level = gate.check(send({ taskLevel: 1 }));
     assert.equal(level.allow, false);
     assert.match(!level.allow ? level.reason : "", /This task is at L1/);

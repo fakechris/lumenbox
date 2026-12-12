@@ -183,11 +183,11 @@ function ledgerScopeKey(slug: string, agentId: string): string {
 
 /**
  * Whether `by` names a person the page or a phone authenticated, in the form the consent record
- * uses (`user` for the installation's own credential, `user:<id>` for a signed-in person; see
+ * uses for a signed-in person (`user:<id>`, excluding installation credentials; see
  * web/auth.ts deciderOf). A name typed into a request — "chris" — is not one (INV-2972).
  */
-function isSignedInPerson(by: string): boolean {
-  return by === "user" || /^user:\S/.test(by);
+export function isSignedInPerson(by: string): boolean {
+  return /^user:\S+$/.test(by);
 }
 
 export interface RoutineOutboundCheck {

@@ -29,6 +29,7 @@ import { explainStall } from "../host/routine-stall.ts";
 import type { Scheduler } from "../host/schedule.ts";
 import { routineConversation } from "../host/routine-session.ts";
 import { type Locale, resolveLocale } from "../i18n/locale.ts";
+import { watchRoutineHelp } from "./routine-help.ts";
 import { type IntakeHost, wireEventIntake } from "./event-intake-wiring.ts";
 
 export interface RoutineNoticeDeps {
@@ -78,7 +79,7 @@ export function routineChatDeliveries(deps: {
       if (door === undefined) return { delivered: false, why: "no channels are configured" };
       if (deps.pushBudget.admit({ ...(fromAgentId !== undefined ? { agentId: fromAgentId } : {}), chatKey, text, exempt: exempt === true }) === "hold") {
         deps.log(`push from ${fromAgentId} held for ${chatKey}'s digest: past its ${deps.pushBudget.perDayOf(fromAgentId!)}-a-day allowance`);
-        return { delivered: true, why: "held for today's digest: past the agent's daily allowance" };
+        return { delivered: false, queued: true, why: "held for today's digest: past the agent's daily allowance" };
       }
       return door.tryPushToChat(chatKey, text, { kind: "notice", about: `report from ${fromAgentId ?? "a routine"}`, urgent: exempt === true, ...(fromAgentId !== undefined ? { from: fromAgentId } : {}) });
     },
@@ -92,7 +93,7 @@ export function routineChatDeliveries(deps: {
   };
 }
 
-export function routineNotices(scheduler: Pick<Scheduler, "onLifecycle">, deps: RoutineNoticeDeps): void {
+export function routineNotices(scheduler: Pick<Scheduler, "onLifecycle">, deps: RoutineNoticeDeps): () => void {
   const { followUps, channels, log } = deps;
   /** The agent's own person, or the admins, each in their own language: where a notice goes when its routine reports to no chat. */
   const toPeople = (about: string, exempt: boolean) => async (agentId: string | undefined, text: (locale: Locale) => string) => {
@@ -101,6 +102,11 @@ export function routineNotices(scheduler: Pick<Scheduler, "onLifecycle">, deps: 
     const sent = await Promise.all(people.map(id => deps.reach.tell(id, text(deps.localeOfPerson(id)), { about, ...(exempt ? { exempt } : {}), ...(agentId !== undefined ? { from: agentId } : {}) })));
     return sent.find(result => result.delivered) ?? sent[0] ?? { delivered: false, why: "its agent is no one person's and there is no admin to tell" };
   };
+  const ledger = deps.orchestrator?.exceptions;
+  let stopped = false, stopHelp: (() => void) | undefined;
+  if (ledger) void Promise.resolve(deps.started).then(() => {
+    if (!stopped) stopHelp = watchRoutineHelp(ledger, deps);
+  }).catch(() => log("Could not start routine help delivery"));
   const intake = deps.orchestrator === undefined ? undefined : wireEventIntake(deps.orchestrator, {
     pushBudget: deps.pushBudget, channels, broadcast: deps.broadcast, log, ...(deps.started !== undefined ? { started: deps.started } : {}),
     toPeople: (agentId, text, about) => toPeople(about, true)(agentId, text),
@@ -162,4 +168,5 @@ export function routineNotices(scheduler: Pick<Scheduler, "onLifecycle">, deps: 
       }
     }
   };
+  return () => { stopped = true; stopHelp?.(); };
 }

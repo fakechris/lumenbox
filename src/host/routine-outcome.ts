@@ -3,11 +3,12 @@
  *
  * A routine run used to fall back to `done` whenever its turn ended without crashing, so a run
  * that hit missing credentials or could not act still read as `done` and cleared open exceptions.
- * This module owns the single structured declaration tool (`ReportRoutineOutcome`), reads the
- * final valid declaration from a run's transcript slice, and resolves undeclared clean turns to
+ * This module owns the single structured declaration tool (`ReportRoutineOutcome`), records the
+ * declaration on the live Run when it is made (INV-2973), and resolves undeclared clean turns to
  * `unreported` rather than `done` — never by parsing model prose or guessing from tool errors.
  */
 
+import { helpText, isHelpKind, type HelpKind } from "./routine-help.ts";
 import type Anthropic from "@anthropic-ai/sdk";
 import { isRoutineConversation } from "./routine-session.ts";
 import type { RunResult } from "./run-result.ts";
@@ -25,6 +26,7 @@ export const DECLARED_ROUTINE_OUTCOMES: ReadonlySet<DeclaredRoutineOutcome> = ne
 
 export interface RoutineOutcomeDeclaration {
   outcome: DeclaredRoutineOutcome;
+  needsHuman?: HelpKind;
   reason?: string;
 }
 
@@ -35,7 +37,9 @@ export function routineOutcomeToolDefinition(): Anthropic.Tool {
       "Declare the structured final outcome of this routine run before ending the turn: " +
       "`done` (completed the routine's work), `noop` (checked and found nothing to act on), " +
       "`blocked` (cannot finish without external input, permission, or dependency), or " +
-      "`failed` (could not complete the work). Provide a concise `reason` (required for `blocked` and `failed`).",
+      "`failed` (could not complete the work). Provide a concise reason unless requesting help. Recover routine problems yourself. " +
+      "For serious risk or missing credentials or information only a person can supply, stop and report blocked with needsHuman. " +
+      "The host contacts the owner even without messaging tools. Never put secrets in tool arguments.",
     input_schema: {
       type: "object",
       properties: {
@@ -44,9 +48,10 @@ export function routineOutcomeToolDefinition(): Anthropic.Tool {
           enum: ["done", "noop", "blocked", "failed"],
           description: "Final structured outcome of this routine run.",
         },
+        needsHuman: { type: "string", enum: Object.keys(helpText), description: "Only for blocked. Omit reason. Never ask for credentials in chat." },
         reason: {
           type: "string",
-          description: "Short explanation of the outcome (required when outcome is `blocked` or `failed`).",
+          description: "Short explanation of the outcome (required for failures and blocks without needsHuman).",
         },
       },
       required: ["outcome"],
@@ -65,6 +70,10 @@ export function parseRoutineOutcomeInput(
     };
   }
   const outcome = rawOutcome as DeclaredRoutineOutcome;
+  if (input.needsHuman !== undefined) {
+    if (outcome !== "blocked" || !isHelpKind(input.needsHuman)) return { ok: false, error: "Use blocked with needsHuman credential, risk or input." };
+    return { ok: true, declaration: { outcome, needsHuman: input.needsHuman, reason: helpText[input.needsHuman].en } };
+  }
   const reason = typeof input.reason === "string" ? input.reason.trim() : "";
   if ((outcome === "blocked" || outcome === "failed") && reason === "") {
     return {
@@ -78,9 +87,31 @@ export function parseRoutineOutcomeInput(
   };
 }
 
+/**
+ * What a live routine Run holds of its own ending, set by the tools as they are called (INV-2973): the outcome it
+ * declared, and a send the host held in the Outbox. Read when the run settles; never read back from the transcript,
+ * whose indices a compaction or a rollover in the middle of the run moves.
+ */
+export interface RoutineRunMarks {
+  state: "taken" | "ended";
+  requestHelp?: (kind: HelpKind) => void;
+  declared?: RoutineOutcomeDeclaration;
+  parked?: { draftId: string; reason: string };
+}
+
+/** The Run going now in a routine's conversation, if any (schedule.ts `liveRunIn`). */
+export type RoutineRunOf = (conversation: string) => RoutineRunMarks | undefined;
+
+/** Notes on the live Run that a send was held in the Outbox: the run is blocked, whatever it declares (INV-2960). */
+export function markRoutineParked(runOf: RoutineRunOf | undefined, conversation: string, parked: { draftId: string; reason: string }): void {
+  const run = runOf?.(conversation);
+  if (run?.state === "taken") run.parked = parked;
+}
+
 export function dispatchRoutineOutcome(
   input: Record<string, unknown>,
-  conversation: string
+  conversation: string,
+  runOf?: RoutineRunOf
 ): { text: string; isError?: true } {
   if (!isRoutineConversation(conversation)) {
     return {
@@ -91,51 +122,22 @@ export function dispatchRoutineOutcome(
   const parsed = parseRoutineOutcomeInput(input);
   if (!parsed.ok) return { text: parsed.error, isError: true };
   const { outcome, reason } = parsed.declaration;
+  const run = runOf?.(conversation);
+  if (run?.state !== "taken") {
+    // A turn after its run ended (a fork's result that came back late): counted for no run, and the model is told so.
+    return { text: `No run of this routine is going now: the outcome ${outcome} counts for no run. Say it plainly in your reply.` };
+  }
+  if (run.declared?.needsHuman !== undefined) return { text: "This run has already requested help. Stop here." };
+  if (parsed.declaration.needsHuman) {
+    if (!run.requestHelp) return { text: "The host cannot record help for this run.", isError: true };
+    run.requestHelp(parsed.declaration.needsHuman);
+  }
+  run.declared = parsed.declaration;
   return {
     text: reason !== undefined
       ? `Routine outcome recorded: ${outcome} (${reason}).`
       : `Routine outcome recorded: ${outcome}.`,
   };
-}
-
-interface BlockLike {
-  type?: string;
-  id?: string;
-  name?: string;
-  input?: unknown;
-  tool_use_id?: string;
-  is_error?: boolean;
-}
-
-/**
- * The last valid, non-error `ReportRoutineOutcome` declaration made in `entries.slice(from)`.
- */
-export function routineOutcomeAfter(
-  entries: readonly unknown[],
-  from: number
-): RoutineOutcomeDeclaration | undefined {
-  const slice = (entries as readonly { kind?: string; blocks?: readonly BlockLike[] }[]).slice(from);
-  const errored = new Set<string>();
-  for (const entry of slice) {
-    if (entry.kind !== "results" || !Array.isArray(entry.blocks)) continue;
-    for (const block of entry.blocks) {
-      if (block.type === "tool_result" && block.is_error === true && typeof block.tool_use_id === "string") {
-        errored.add(block.tool_use_id);
-      }
-    }
-  }
-  let found: RoutineOutcomeDeclaration | undefined;
-  for (const entry of slice) {
-    if (entry.kind !== "blocks" || !Array.isArray(entry.blocks)) continue;
-    for (const block of entry.blocks) {
-      if (block.type !== "tool_use" || block.name !== ROUTINE_OUTCOME_TOOL) continue;
-      if (typeof block.id === "string" && errored.has(block.id)) continue;
-      if (block.input === null || typeof block.input !== "object") continue;
-      const parsed = parseRoutineOutcomeInput(block.input as Record<string, unknown>);
-      if (parsed.ok) found = parsed.declaration;
-    }
-  }
-  return found;
 }
 
 export const UNREPORTED_REASON = `routine ended without calling ${ROUTINE_OUTCOME_TOOL}`;
@@ -153,6 +155,7 @@ export function resolveRoutineOutcome<T extends { result: RunResult; reason?: st
   if (base.result === "failed") return base;
   // A local-computer refusal keeps its dedicated code and partial outcome.
   if (base.code !== undefined) return base;
+  if (declared?.needsHuman !== undefined) return { ...base, result: "blocked", code: "help_" + declared.needsHuman, reason: helpText[declared.needsHuman].en };
   // If the turn hit a budget/loop limit, honor an explicit blocked/failed declaration, else keep partial.
   if (base.result === "partial") {
     if (declared !== undefined && (declared.outcome === "blocked" || declared.outcome === "failed")) {
@@ -171,6 +174,12 @@ export function resolveRoutineOutcome<T extends { result: RunResult; reason?: st
     return { ...base, result: "noop", reason: silent.reason };
   }
   return { ...base, result: "unreported", reason: UNREPORTED_REASON };
+}
+
+/** A routine run's end from what its Run holds: its declaration, and a held send, which makes it blocked (INV-2960, INV-2973). */
+export function routineRunEnd<T extends { result: RunResult; reason?: string; code?: string }>(base: T, marks: RoutineRunMarks | undefined, silent: { reason: string } | undefined): T {
+  const end = resolveRoutineOutcome(base, marks?.declared, silent);
+  return marks?.parked !== undefined && end.result !== "failed" && end.result !== "blocked" ? { ...end, result: "blocked", reason: marks.parked.reason } : end;
 }
 
 /**
@@ -195,7 +204,7 @@ export function applyRoutineOutcomeRoster(
 
 /** Resolves the turn's workId, inheriting the active routine Run.id when in a routine conversation (INV-2958). */
 export function resolveTurnWorkId(
-  deps: { resumeOf?: { workId?: string } | undefined; routineRunIdOf?: ((conversation: string) => string | undefined) | undefined },
+  deps: { resumeOf?: { workId?: string } | undefined; routineRunOf?: ((conversation: string) => { id: string } | undefined) | undefined },
   inbound: readonly { routineRunId?: string | undefined }[],
   conversation: string,
   work: { id: string } | undefined,
@@ -208,7 +217,7 @@ export function resolveTurnWorkId(
     goal?.workId ??
     work?.id ??
     inbound.find(m => m.routineRunId !== undefined)?.routineRunId ??
-    deps.routineRunIdOf?.(conversation) ??
+    deps.routineRunOf?.(conversation)?.id ??
     (taskBinding?.role === "executor" ? taskBinding.progressAdmission?.rootWorkId : undefined) ??
     fallback()
   );

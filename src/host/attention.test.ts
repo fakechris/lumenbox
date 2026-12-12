@@ -547,3 +547,13 @@ test("routine Outbox drafts and paused/stalled routines expose routine metadata 
   const pausedItem = mine.find(item => item.kind === "routine-paused");
   assert.deepEqual(pausedItem?.routine, { slug: "nightly", boxId: "box-1" });
 });
+
+test("a credential hold and its private reminder lead to one item for the same automation only", () => {
+  const { mine } = attentionFor({
+    principalId: "p", identities: [], tasks: [], questions: [], nameOf: id => id,
+    routinesHeld: [{ slug: "sync", key: "sync@one", name: "Sync", at: "2026-12-03T04:00:00.000Z", by: "host", code: "missing_credentials", reason: "connect CRM" }],
+    notices: ["one", "two"].map(box => ({ id: box, subject: "sync@" + box, reason: "credential", help: { kind: "credential" }, attempt: 1 })),
+  });
+  assert.equal(mine.length, 2);
+  assert.deepEqual(mine.find(item => item.ref === "two")?.place, { view: "auto", routine: "sync", boxId: "two" });
+});

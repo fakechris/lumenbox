@@ -5,6 +5,8 @@
  * Nothing is sent from here.
  */
 
+import { markRoutineParked } from "./routine-outcome.ts";
+import { isRoutineConversation } from "./routine-session.ts";
 import { currentTaskOf } from "./autonomy-level.ts";
 import { DRAFT_KINDS, type DraftKind, draftDescription } from "./outbox-drafts.ts";
 import type { ToolContext } from "./tools.ts";
@@ -64,5 +66,7 @@ export function runOutboxTool(context: ToolContext, input: Record<string, unknow
     ...(task !== undefined ? { taskId: task.id } : {}), ...(task?.level !== undefined ? { level: task.level } : {}),
     kind, target, body, why, ...(background !== undefined ? { background } : {}), approvalId: approval.id,
   });
+  // A routine's run is blocked on it, recorded on the Run now rather than read back later (INV-2973).
+  if (isRoutineConversation(context.conversation ?? "")) markRoutineParked(context.routineRunOf, context.conversation!, { draftId: id, reason: `outbound draft parked in Outbox (${id}) waiting for approval` });
   return { text: `Outcome: in the Outbox as ${id}, waiting for the person. Nothing has been sent. You will be woken with their answer — end this turn now.` };
 }

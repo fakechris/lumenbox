@@ -11,6 +11,7 @@
  * agent (the box, a delivery the host sent) needs an admin.
  */
 
+import { maySeeHelp } from "../host/routine-help.ts";
 import type { BoxClient } from "../box/client.ts";
 import { type ExceptionLedger, groupExceptions, retryException, type RetryDeps } from "../host/exceptions.ts";
 import type { WatchedJob } from "../host/job-watch.ts";
@@ -21,6 +22,7 @@ const FOREGROUND_MS = 10_000;
 
 export interface ExceptionRouteDeps {
   ledger: ExceptionLedger;
+  viewer?: { person: string | undefined; admin: boolean };
   readJson: () => Promise<Record<string, unknown>>;
   /** Whether the caller may read this agent's entries; undefined is the installation's own. */
   mayRead: (agentId: string | undefined) => boolean;
@@ -33,7 +35,7 @@ export interface ExceptionRouteDeps {
 
 export async function exceptionRoute(route: string, deps: ExceptionRouteDeps): Promise<{ status: number; body: unknown } | undefined> {
   if (route === "GET /api/exceptions") {
-    const entries = deps.ledger.list().filter(entry => deps.mayRead(entry.agent));
+    const entries = deps.ledger.list().filter(entry => deps.mayRead(entry.agent) && maySeeHelp(entry.help, deps.viewer?.person, deps.viewer?.admin));
     // The newest open entry of each task, for the Retry on its card.
     const byTask: Record<string, string> = {};
     // A task still blocked (INV-1740) gets none: its card says what it waits on, and a Retry would be refused.
@@ -45,7 +47,7 @@ export async function exceptionRoute(route: string, deps: ExceptionRouteDeps): P
   const body = await deps.readJson();
   const id = String(body.id ?? "");
   const entry = deps.ledger.get(id);
-  if (entry === undefined || !deps.mayRead(entry.agent)) return { status: 404, body: apiError("exception-unknown", { id }) };
+  if (entry === undefined || !deps.mayRead(entry.agent) || !maySeeHelp(entry.help, deps.viewer?.person, deps.viewer?.admin)) return { status: 404, body: apiError("exception-unknown", { id }) };
   if (deps.refused(entry.agent)) return { status: 0, body: null };
   if (entry.resolvedAt !== undefined) return { status: 409, body: apiError("exception-resolved", { id }) };
   if (action === "hand") return { status: 200, body: { entry: deps.ledger.hand(id, deps.by()) } };
@@ -57,6 +59,7 @@ export async function exceptionRoute(route: string, deps: ExceptionRouteDeps): P
 /** The five Retry paths, from what the server already holds: the orchestrator, the outbox, the box watch. */
 export function exceptionRetryDeps(input: {
   ledger: ExceptionLedger;
+  viewer?: { person: string | undefined; admin: boolean };
   prompt: (agentId: string, text: string, conversation: string) => Promise<unknown>;
   boxFor: (agentId: string) => BoxClient | undefined;
   ownerOf: (agentId: string) => string | undefined;

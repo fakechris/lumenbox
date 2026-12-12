@@ -72,12 +72,12 @@ export interface RoutineResultRecord {
   /** Present when commitments were checked and something was left unheld. */
   gapsNote?: string;
   /**
-   * The delivery receipt (INV-802): `true` once the chat door reported the text sent (or
-   * queued to ride the next reply), `false` when the send failed — the record stays on the
+   * The delivery receipt (INV-802): `true` once the chat door reported the text sent, `false` when the send failed — the record stays on the
    * ledger with its verdict, and the next identical result is not compared against it.
    * Absent on the pending line and on a silent run.
    */
   delivered?: boolean;
+  queued?: boolean;
   /** Why the send failed, when `delivered` is false. */
   deliveryError?: string;
   /** How the run itself came out (INV-1404): done, partial (the turn stopped itself) or failed. */
@@ -352,6 +352,7 @@ export interface RoutineDeliveryDeps {
 
 /** What the chat door answers to "did anybody get it" — the shape `ChannelManager.tryPushToChat` returns. */
 export interface DeliveryOutcome {
+  queued?: boolean;
   delivered: boolean;
   why?: string;
 }
@@ -359,7 +360,8 @@ export interface DeliveryOutcome {
 export interface RoutineDelivery {
   verdict: RoutineVerdict;
   reason: string;
-  /** What went to the chat, or was queued for it. Absent when silent or when the send failed. */
+  queued?: boolean;
+  /** What went to the chat. Absent when silent or when the send failed. */
   delivered?: string;
   /** Why the send failed. The result stays retryable: the next identical run is delivered again. */
   deliveryError?: string;
@@ -394,7 +396,7 @@ export async function finishRoutineRun(run: RoutineRun, deps: RoutineDeliveryDep
   };
   deps.ledger.record({ ...base, verdict: "pending", reason: "written before resolve" });
   // Business delivery separation (INV-2960): failed, blocked, or partial runs never pollute customer/business deliver chats.
-  if (run.result === "failed" || run.result === "blocked" || run.result === "partial") {
+  if (run.result !== undefined && run.result !== "done") {
     const suppressed: RoutineResolution = { verdict: "silent", reason: `business delivery suppressed: routine run ended ${run.result}` };
     deps.log?.(`${run.slug}: ${suppressed.verdict} — ${suppressed.reason}`);
     deps.ledger.record({ ...base, ...suppressed, delivered: false });
@@ -424,15 +426,19 @@ export async function finishRoutineRun(run: RoutineRun, deps: RoutineDeliveryDep
   // leaves a retryable record rather than a receipt; written once more with the outcome.
   deps.ledger.record({ ...resolved, delivered: false });
   let outcome: DeliveryOutcome;
-  if (resolution.verdict === "attach_next" && deps.attachNext !== undefined) {
-    deps.attachNext(run.deliver, delivered, run.agentId);
-    outcome = { delivered: true };
-  } else {
-    try {
+  try {
+    if (resolution.verdict === "attach_next" && deps.attachNext !== undefined) {
+      deps.attachNext(run.deliver, delivered, run.agentId);
+      outcome = { delivered: false, queued: true };
+    } else {
       outcome = await deps.deliverToChat(run.deliver, delivered, run.agentId);
-    } catch (error) {
-      outcome = { delivered: false, why: error instanceof Error ? error.message : String(error) };
     }
+  } catch (error) {
+    outcome = { delivered: false, why: error instanceof Error ? error.message : String(error) };
+  }
+  if (outcome.queued) {
+    deps.ledger.record({ ...resolved, delivered: false, queued: true });
+    return { ...resolution, queued: true };
   }
   if (outcome.delivered) {
     deps.ledger.record({ ...resolved, delivered: true });

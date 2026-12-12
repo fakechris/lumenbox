@@ -19,8 +19,7 @@ import { SUPERSEDED, type Urgency } from "./event-urgency.ts";
 import type { PromptOptions } from "./prompt-options.ts";
 import { replyAfter, replyForMessage, silenceAfter } from "./reply.ts";
 import { type DeliverWhen, type DeliveryOutcome, finishRoutineRun, recordRoutineResult, type RoutineDeliveryDeps, routineResolveMode } from "./routine-resolve.ts";
-import { resolveRoutineOutcome, ROUTINE_OUTCOME_TOOL, routineOutcomeAfter } from "./routine-outcome.ts";
-import { ROUTINE_OUTBOUND_TOOL, routineOutboundBlockedAfter } from "./routine-outbound.ts";
+import { ROUTINE_OUTCOME_TOOL, routineRunEnd } from "./routine-outcome.ts";
 import { openRoutineSession, reportedLine, routineConversation } from "./routine-session.ts";
 import type { Run } from "./routine-runs-live.ts";
 import { routineNotStarted } from "./routine-start.ts";
@@ -159,15 +158,15 @@ async function during(host: RoutineRunHost, run: RoutineRunInput, record: AgentR
     messageId,
     ...(routine !== undefined ? { routineRunId: runId } : {}),
     // Its notes for next time are the host's own mechanism, so a routine that named its tools keeps the one that writes them.
-    ...(run.toolScope !== undefined ? { toolScope: routine !== undefined ? [...run.toolScope, "Checkpoint", ROUTINE_OUTCOME_TOOL, ROUTINE_OUTBOUND_TOOL] : run.toolScope } : {}),
+    ...(run.toolScope !== undefined ? { toolScope: routine !== undefined ? [...run.toolScope, "Checkpoint", ROUTINE_OUTCOME_TOOL] : run.toolScope } : {}),
     ...(run.origin !== undefined ? { origin: run.origin } : {}),
   });
   if (routine !== undefined && host.owed !== undefined) {
-    // Reuse the Run identity and work-owed counter so derived background forks finish and report back before the run settles (INV-2958).
-    await settleWork(host.owed, workOfRun(runId, agentId, conversation), () => host.settleIn(agentId, conversation), {
-      ...(host.owed.onSettled !== undefined ? { onSettled: host.owed.onSettled } : {}),
-      ...(host.owed.pollMs !== undefined ? { pollMs: host.owed.pollMs } : {}),
-      ...(host.owed.timeoutMs !== undefined ? { timeoutMs: host.owed.timeoutMs } : {}),
+    // Reuse the Run identity and work-owed counter so derived background forks finish and report back before the run settles (INV-2958),
+    // looked at again on each work-owed event (INV-2973).
+    const owed = host.owed, work = workOfRun(runId, agentId, conversation);
+    await settleWork(owed, work, () => host.settleIn(agentId, conversation), {
+      ...(owed.onSettled !== undefined ? { onSettled: owed.onSettled } : {}),
       stop: () => madeWay(host.bus.outcomeOf?.(messageId), host.bus.cutOffUntil?.(agentId, conversation) !== undefined) || run.run?.state === "ended",
     });
   } else {
@@ -194,12 +193,9 @@ export async function runRoutine(host: RoutineRunHost, run: RoutineRunInput): Pr
   const cut = madeWay(host.bus.outcomeOf?.(messageId), host.bus.cutOffUntil?.(agentId, conversation) !== undefined);
   if (cut) return { ...ended(), result: "failed", code: SUPERSEDED, reason: "an urgent event took the agent's attention; it runs again at its next window" };
   const said = replyAfter(entries, before).trim(), silent = silenceAfter(entries, before);
-  const declared = routine !== undefined ? routineOutcomeAfter(entries, before) : undefined;
-  const parked = routine !== undefined ? routineOutboundBlockedAfter(entries, before) : undefined;
-  const baseEnd = routine !== undefined ? resolveRoutineOutcome(ended(), declared, silent?.silent) : ended();
-  const resolvedEnd = parked !== undefined && baseEnd.result !== "failed" && baseEnd.result !== "blocked"
-    ? { ...baseEnd, result: "blocked" as const, reason: parked.reason }
-    : baseEnd;
+  // What the run declared and what the host held were recorded on the Run as the tools were called (INV-2973).
+  const resolvedEnd = routine !== undefined ? routineRunEnd(ended(), run.run, silent?.silent) : ended();
+  if (resolvedEnd.code?.startsWith("help_")) return resolvedEnd;
   const reported = routine !== undefined ? reportedLine(said, silent?.silent) : undefined;
   const end: RoutineEnd = { ...resolvedEnd, ...(reported !== undefined ? { said: reported } : {}) };
   // The box was reconnected under the run (INV-1476): its result is the old incarnation's and is not delivered.
@@ -237,20 +233,18 @@ export async function runRoutine(host: RoutineRunHost, run: RoutineRunInput): Pr
       deliverToChat: async (chatKey, text, fromAgentId) => door === undefined ? { delivered: false, why: "no chat door is configured" } : door(chatKey, text, fromAgentId, urgent),
     }
   );
+  // The result ledger retains execution success. The schedule owes delivery, not another execution.
+  if (resolved.deliveryError !== undefined) return { ...end, result: "blocked", code: "delivery_unconfirmed", reason: resolved.deliveryError };
+  if (resolved.queued) return { ...end, result: "partial", code: "delivery_queued", reason: "Queued for delivery" };
   return "delivered" in resolved && resolved.delivered !== undefined ? { ...end, found: resolved.delivered } : end;
 }
 
 /** A waiting webhook's run: the same turn, and the caller is told what came of it — its own reply (INV-2153). */
 export async function runRoutineAndSay(host: RoutineRunHost, run: Pick<RoutineRunInput, "agent" | "prompt" | "toolScope" | "slug" | "run">): Promise<(RoutineEnd & { said: string }) | Unstarted> {
-  const { agentId, routine, conversation, messageId, before, entries, unstarted, ended } = await execute(host, run);
+  const { agentId, routine, messageId, before, entries, unstarted, ended } = await execute(host, run);
   if (unstarted !== undefined) return unstarted;
   const said = replyForMessage(entries, messageId, host.bus.heard === undefined ? undefined : turn => host.bus.heard!.saidIn(agentId, turn)).trim();
   const silent = silenceAfter(entries, before);
-  const declared = routine !== undefined ? routineOutcomeAfter(entries, before) : undefined;
-  const parked = routine !== undefined ? routineOutboundBlockedAfter(entries, before) : undefined;
-  const baseEnd = routine !== undefined ? resolveRoutineOutcome(ended(), declared, silent?.silent) : ended();
-  const resolvedEnd = parked !== undefined && baseEnd.result !== "failed" && baseEnd.result !== "blocked"
-    ? { ...baseEnd, result: "blocked" as const, reason: parked.reason }
-    : baseEnd;
-  return { ...resolvedEnd, said };
+  const resolvedEnd = routine !== undefined ? routineRunEnd(ended(), run.run, silent?.silent) : ended();
+  return { ...resolvedEnd, said: resolvedEnd.code?.startsWith("help_") ? "" : said };
 }
