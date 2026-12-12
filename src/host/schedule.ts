@@ -44,6 +44,7 @@ import { RunLedger, type RoutinePlace } from "./routine-ledger.ts";
 import { MISSING_CREDENTIALS } from "./credential-coverage.ts";
 import { RoutineHolds, runsOf, tookNothing, type RoutineHold, type RoutineReason, type RoutineRun, type RunRecord } from "./routine-runs.ts";
 import { upcomingFires } from "./schedule-time.ts";
+import { backedOffUntil, laterOf } from "./routine-backoff.ts";
 import { IDLE_OWNER, idleDays, idleReason, type IdledRoutine, type IdleOwner } from "./routine-idle.ts";
 import { hostDown, missedWindows, type NamedStall, type RoutineStall, RoutineStalls, skippedNote, stallListed, tellNow } from "./routine-stall.ts";
 import { listenerPrompt, routineOffered, routineToolScope, triggerPrompt } from "./routine-prompt.ts";
@@ -187,7 +188,7 @@ export class Scheduler {
    */
   private readonly live: LiveRuns = new LiveRuns({ holds: this.holds, now: () => this.now(), log: line => this.log(line), record: (key, event, extra) => this.record(key, event, extra),
     failed: failure => { this.failExplain?.(failure); this.onLifecycle?.({ kind: "failed", failure }); }, retry: (skill, n, of) => this.runNow(skill.slug, skill.boxId, n, of),
-    noted: (skill, agent, outcome) => this.deps.finished?.(skill, agent, outcome.result, outcome.reason, outcome.code) });
+    noted: (skill, agent, outcome) => this.deps.finished?.(skill, agent, outcome.result, outcome.reason, outcome.code), continuous: agent => this.continuous(agent) });
   /** When each routine was last turned back on: a person doing that by hand is somebody around (INV-741). */
   private readonly resumedAt = new Map<string, Date>();
   /** Routine lifecycle notification hooks (legacy per-kind hooks + unified `onLifecycle`). */
@@ -203,7 +204,7 @@ export class Scheduler {
   /** Each routine's timed runs and whether its end was said, folded from the ledger like the stalls (routine-end.ts, INV-2654). */
   readonly ends = new RoutineEnds(this.oneTime);
   /** Each routine's own check — what it owes, its failures, whether it was tried — folded from the ledger like the stalls (routine-check.ts, INV-2653). */
-  readonly checks = new RoutineChecks(() => ({ run: this.deps.check, due: this.deps.due, runner: skill => this.runnerDecision(skill), pauseAfter: this.holds.pauseAfter, log: this.log,
+  readonly checks = new RoutineChecks(() => ({ run: this.deps.check, due: this.deps.due, runner: skill => this.runnerDecision(skill), pauseAfter: agent => this.holds.pauseAfterFor(this.continuous(agent)), log: this.log,
     key: skill => this.key(skill), record: (key, event, extra) => this.record(key, event, extra), skip: (skill, reason, agent) => this.skip(skill, reason, agent), hold: (skill, reason) => void this.hold(skill, reason) }));
   /** Where every routine event goes: the one intake (event-intake.ts, INV-2643). Set by whoever owns the doors, like `stallExplain`. */
   intake: ((event: RoutineEvent, work?: Promise<unknown>) => void) | undefined;
@@ -402,6 +403,12 @@ export class Scheduler {
    * Why a routine due now is not run for want of anybody around (INV-741), or undefined. Somebody is
    * around when a person wrote to its box, or turned this routine back on, within the limit.
    */
+  /** A continuous agent's failing routine waits longer between scheduled windows (routine-backoff.ts, INV-3003); undefined when nothing holds it back. */
+  private backedOff(skill: Scheduled, key: string): Date | undefined {
+    return this.continuous(this.runnerDecision(skill).agent) ? backedOffUntil(skill.schedule, this.live.lastRun(key), this.holds.streakOf(key), skill.timezone) : undefined;
+  }
+  private continuous(agent: string | undefined): boolean { return this.deps.idle?.continuous?.(agent) === true; } // an organisation's agent (INV-3001, INV-3003)
+
   private nobodyAround(skill: Scheduled): RoutineReason | undefined {
     const idle = this.deps.idle;
     if (idle === undefined || skill.whenIdle === "run") return undefined;
@@ -421,7 +428,7 @@ export class Scheduler {
   /** K: how many failures in a row pause a routine. 0 turns automatic pausing off. */
   setPauseAfter(pauseAfter: number): void {
     if (!Number.isInteger(pauseAfter) || pauseAfter < 0 || pauseAfter > 100) throw new Error("pauseAfter must be a whole number from 0 to 100");
-    this.holds.pauseAfter = pauseAfter;
+    this.holds.pauseAfter = pauseAfter; this.holds.pauseAfterChosen = true;
     this.record("*", "pause-after", { pauseAfter });
   }
 
@@ -622,6 +629,7 @@ export class Scheduler {
       if (skill.paused === true || skill.mode === "off") this.stalled(skill, undefined, "off");
       if (this.deps.allowed?.(skill) === false || skill.paused === true || skill.mode === "off" || this.holds.holdOf(key) !== undefined || this.over(skill)) continue;
       if (!this.oneTime.due(key, skill.schedule, this.now(), this.live.lastRun(key), skill.timezone)) continue;
+      if ((this.backedOff(skill, key)?.getTime() ?? 0) > this.now().getTime()) continue; // failing: its next window waits (INV-3003)
 
       if (this.live.running(key)) { overlapped(skill); continue; }
 
@@ -738,7 +746,7 @@ export class Scheduler {
       authoredBy: skill.authoredBy,
       because: skill.because,
       lastRun: this.live.lastRun(k(skill))?.toISOString(),
-      nextRun: skill.paused === true || this.holds.holdOf(k(skill)) !== undefined || this.ended(skill) !== undefined ? undefined : nextFire(skill.schedule, this.now(), last(skill), skill.timezone)?.toISOString(),
+      nextRun: skill.paused === true || this.holds.holdOf(k(skill)) !== undefined || this.ended(skill) !== undefined ? undefined : laterOf(nextFire(skill.schedule, this.now(), last(skill), skill.timezone), this.backedOff(skill, k(skill)))?.toISOString(),
       running: this.live.running(k(skill)),
       paused: skill.paused === true || this.holds.holdOf(k(skill)) !== undefined,
       upcoming: skill.paused === true || this.holds.holdOf(k(skill)) !== undefined || this.ended(skill) !== undefined ? [] : upcomingFires(skill.schedule, this.now(), last(skill), skill.timezone).map(at => at.toISOString()),

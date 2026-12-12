@@ -278,3 +278,48 @@ test("a retry is held by the run that failed: once another run of the routine is
   assert.deepEqual(said, ["brief"]);
   assert.equal(live.awaits("brief", "run-b"), false);
 });
+
+test("on an organisation a failing @every 5m routine is not paused: it backs off 5, 10, 20, 40, 60, 60 minutes, each failure is lent to the episode as continuing, then it keeps its 5 minutes (INV-3003)", async () => {
+  let clock = new Date("2026-11-05T09:00:00Z");
+  const fired: number[] = [], events: string[] = [];
+  let failing = true;
+  const skill: Scheduled = { slug: "watch", name: "Watch", path: "/p", schedule: scheduleOf("@every 5m") };
+  const make = () => {
+    const scheduler = new Scheduler({
+      due: async () => [skill], defaultAgent: () => "agent-ada", now: () => clock, path: null,
+      idle: { lastPersonAt: () => undefined, continuous: () => true },
+      run: async () => { fired.push(clock.getTime()); return failing ? { result: "failed" as const, reason: "the API said 500" } : { result: "done" as const }; },
+    });
+    scheduler.onLifecycle = event => { events.push(event.kind === "failed" ? `failed${event.failure.continuing ? " continuing" : ""}` : event.kind); };
+    return scheduler;
+  };
+  const scheduler = make();
+  const minutes = async (n: number) => { for (let m = 0; m < n; m++) { await scheduler.tick(); await settle(); clock = new Date(clock.getTime() + 60_000); } };
+  await minutes(200);
+  const gaps = fired.slice(1).map((at, i) => (at - fired[i]!) / 60_000);
+  assert.deepEqual(gaps.slice(0, 6), [5, 10, 20, 40, 60, 60]);
+  assert.equal(scheduler.holds.holdOf("watch"), undefined, "never paused");
+  assert.ok(events.length === fired.length && events.every(event => event === "failed continuing"), "what is said is the episode's (routine-notices.ts); the run lends its words");
+  const [status] = await scheduler.status();
+  assert.equal(status?.failures, fired.length);
+  assert.ok(Date.parse(status?.nextRun ?? "") - fired.at(-1)! === 60 * 60_000, "the page shows the backed-off next run");
+  failing = false;
+  await minutes(61);
+  const recovered = fired.length;
+  await minutes(11);
+  assert.equal(fired.length, recovered + 2, "after one success, every 5 minutes again");
+  assert.equal(scheduler.holds.streakOf("watch"), 0);
+});
+
+test("on an organisation an explicit failures-before-pause still pauses at its count (INV-3003)", async () => {
+  let clock = new Date("2026-11-05T09:00:00Z");
+  const skill: Scheduled = { slug: "watch", name: "Watch", path: "/p", schedule: scheduleOf("@every 1h") };
+  const scheduler = new Scheduler({
+    due: async () => [skill], defaultAgent: () => "agent-ada", now: () => clock, path: null,
+    idle: { lastPersonAt: () => undefined, continuous: () => true },
+    run: async () => ({ result: "failed" as const, reason: "the API said 500" }),
+  });
+  scheduler.setPauseAfter(3);
+  for (let hour = 0; hour < 12 && scheduler.holds.holdOf("watch") === undefined; hour++) { await scheduler.tick(); await settle(); clock = new Date(clock.getTime() + 3_600_000); }
+  assert.match(scheduler.holds.holdOf("watch")?.reason ?? "", /failed 3 times in a row/);
+});
