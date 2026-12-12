@@ -471,9 +471,9 @@ export class Scheduler {
       .finally(() => {
         if (!this.live.end(run, outcome)) return; // one ending for a run (INV-2850)
         const retrying = this.live.retryOwed(key, outcome, started.retry);
-        const ids = this.checks.settled(started, assigned, outcome.result, run.declared?.alertIds);
+        const ids = this.checks.covered(started, assigned, outcome.result, run.declared?.alertIds);
         this.record(key, "finished", {
-          ...(ids.length ? { settledAlerts: ids } : {}),
+          ...(assigned.length || ids.length ? { outcomeAlerts: ids } : {}),
           run: run.id, ...(retrying !== undefined ? { retrying } : {}),
           agent,
           ...(outcome.result !== undefined ? { result: outcome.result } : {}),

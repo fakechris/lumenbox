@@ -292,7 +292,25 @@ test("INV-3007: journal replay retains only the unhandled alert after a partial 
   const row = { slug: "watch", at: new Date().toISOString() };
   checks.note({ ...row, event: "started", check: "changed", checkSaid: "2 new alerts: A B" });
   checks.note({ ...row, event: "finished", result: "blocked" });
-  checks.note({ ...row, event: "finished", result: "done", settledAlerts: ["B"] });
+  checks.note({ ...row, event: "finished", result: "done", outcomeAlerts: ["B"] });
   checks.note({ ...row, event: "finished", result: "done" });
+  assert.deepEqual(checks.assigned("watch", { check: "owed" }), ["A"]);
+});
+
+test("INV-3007: upgrading a journal preserves completed batches, pending help and ordinary noop recovery", () => {
+  const checks = new RoutineChecks(() => { throw new Error("journal replay must stay local"); });
+  const row = { slug: "watch", at: new Date().toISOString() };
+  const start = (run: string) => checks.note({ ...row, event: "started", run, check: "changed", checkSaid: "1 new alerts: " + run });
+  start("old");
+  checks.note({ ...row, event: "finished", run: "old", result: "done" });
+  assert.equal(checks.owed("watch"), "");
+  start("A");
+  checks.note({ ...row, event: "finished", run: "A", result: "blocked", code: "help_credential" });
+  checks.note({ ...row, event: "started", run: "webhook" });
+  checks.note({ ...row, event: "finished", run: "webhook", result: "done" });
+  start("B");
+  checks.note({ ...row, event: "finished", run: "B", result: "failed" });
+  checks.note({ ...row, event: "started", run: "again", check: "owed" });
+  checks.note({ ...row, event: "finished", run: "again", result: "noop", outcomeAlerts: ["A", "B"] });
   assert.deepEqual(checks.assigned("watch", { check: "owed" }), ["A"]);
 });

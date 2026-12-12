@@ -219,7 +219,10 @@ export function checkedAlerts(said?: string): string[] {
   return ids.length === Number(match?.[1]) ? ids : [];
 }
 
-interface Folded { alerts?: Set<string>; owed?: string; failures: number; triedChanged?: string; triedUnchanged?: string }
+interface Folded {
+  active?: { run: string; ids: string[] };
+  needsHelp?: Set<string>;
+  alerts?: Set<string>; owed?: string; failures: number; triedChanged?: string; triedUnchanged?: string }
 
 /** One more change not yet handled: added to what is owed already, never in its place, and once however often it is noted. */
 function owe(state: Folded, said = ""): void {
@@ -256,19 +259,32 @@ export class RoutineChecks {
       if (this.folded.has(record.slug)) this.of(record.slug).failures = 0;
     } else if (record.event === "started" && record.check !== undefined) {
       const state = this.of(record.slug);
+      if (record.run) state.active = { run: record.run, ids: this.assigned(record.slug, record) };
       state.failures = record.check === "failed" ? state.failures + 1 : 0;
       if (record.check === "changed") {
         state.alerts ??= new Set();
         for (const id of checkedAlerts(record.checkSaid)) state.alerts.add(id);
         owe(state, record.checkSaid);
       }
-    } else if (record.event === "finished" && isRoutineSuccess(record.result)) {
-      // Only a run that ended done or noop has dealt with what its check found (INV-3004). One that failed, was blocked, ended
-      // without saying how it went, stopped part-way, never started or was cut off has not: the change stays owed.
+    } else if (record.event === "finished") {
       const state = this.folded.get(record.slug);
       if (!state) return;
+      // Old journals have no explicit scope. Only the corresponding checked run can discharge its own batch.
+      const active = state.active;
+      const matched = active && active.run === record.run ? active.ids : [];
+      if (active?.run === record.run) delete state.active;
+      const ids = record.outcomeAlerts ?? matched;
+      if (record.code?.startsWith("help_")) {
+        state.needsHelp ??= new Set();
+        for (const id of ids) if (state.alerts?.has(id)) state.needsHelp.add(id);
+      }
+      if (!isRoutineSuccess(record.result)) return;
       if (state.alerts?.size) {
-        for (const id of record.settledAlerts ?? []) state.alerts.delete(id);
+        for (const id of ids) {
+          if (record.result === "noop" && state.needsHelp?.has(id)) continue;
+          state.needsHelp?.delete(id);
+          state.alerts.delete(id);
+        }
         if (state.alerts.size) {
           state.owed = [...state.alerts].map(id => "1 new alerts: " + id).join("; ");
           return;
@@ -284,9 +300,8 @@ export class RoutineChecks {
     return start.check === "owed" ? [...(this.folded.get(key)?.alerts ?? [])] : [];
   }
 
-  settled(start: Pick<RunRecord, "check">, assigned: string[], result?: string, explicit?: string[]): string[] {
-    if (result !== "done" && result !== "noop") return [];
-    if (start.check === "owed" && result === "noop") return [];
+  covered(start: Pick<RunRecord, "check">, assigned: string[], result?: string, explicit?: string[]): string[] {
+    if (result !== "done" && result !== "noop") return explicit ?? assigned;
     if (explicit) return explicit;
     return start.check === "owed" && assigned.length > 1 ? [] : assigned;
   }
