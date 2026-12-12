@@ -21,6 +21,7 @@ export const SERVER_ERRORS = {
   "err.goal-resume-not-resumable": ["此任务当前不能继续，请刷新查看状态。", "This task cannot be resumed in its current state. Refresh to check its status."],
   "err.goal-resume-not-authorized": ["任务的授权已失效。恢复原授权后才能继续。", "The task's authorization is no longer valid. Restore it before resuming."],
   "err.goal-resume-stopped": ["任务或执行者已停止，未继续。", "This work or its agent was stopped. The task was not resumed."],
+  "err.turn-stop-stale": ["这次运行已结束或已切换，未停止其他运行。", "That turn has ended or changed. No other turn was stopped."],
   "err.goal-resume-continuations": ["此任务已达总续跑次数上限，不能继续。", "This task has reached its continuation limit and cannot resume."],
   "err.goal-resume-deadline": ["此任务已达总活跃时长上限，不能继续。", "This task has reached its active time limit and cannot resume."],
   "err.goal-resume-budget": ["此任务已达总预算上限，不能继续。", "This task has reached its total budget and cannot resume."],

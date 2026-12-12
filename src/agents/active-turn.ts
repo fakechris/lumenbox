@@ -1,4 +1,4 @@
-import type { InterruptRequest, TurnInterrupt } from "./step-interrupt.ts";
+import { PERSON_STOP, type InterruptRequest } from "./step-interrupt.ts";
 import type { InFlightTurn } from "./in-flight.ts";
 
 /** A turn in flight, as the bus holds it (in-flight.ts). */
@@ -19,5 +19,5 @@ export function requestInterrupt(turn: ActiveTurn | undefined, request: Interrup
   if (turn === undefined) return;
   turn.controller.request ??= request;
   if (request.by === "priority_message") turn.controller.preempt();
-  else turn.controller.abort();
+  else turn.controller.abort(undefined, request.by === "person" ? PERSON_STOP : undefined);
 }

@@ -4,11 +4,11 @@
  */
 import type { DisplayEntry } from "./transcript.ts";
 export interface ConversationLiveState {
-  text: string; doing: string | Record<string, string>; executionId?: string; textEnd?: number; at?: string;
+  text: string; doing: string | Record<string, string>; turnId?: string; executionId?: string; textEnd?: number; at?: string;
   interrupting?: boolean;
 }
 interface LiveEvent {
-  type: string; agentId?: string; conversation?: string; executionId?: string;
+  type: string; agentId?: string; conversation?: string; turnId?: string; executionId?: string;
   delta?: string; textEnd?: number; at?: string; phrase?: string | Record<string, string>; tool?: string; discardPartial?: boolean;
 }
 export class ConversationLive {
@@ -19,7 +19,7 @@ export class ConversationLive {
     const key = this.key(event.agentId, event.conversation);
     if (event.type === "turn_finished" || (event.type === "reset" && event.conversation !== undefined)) { this.active.delete(key); return; }
     if (event.type === "turn_started") {
-      this.active.set(key, { text: "", doing: "", ...(event.executionId ? { executionId: event.executionId } : {}) }); return;
+      this.active.set(key, { text: "", doing: "", ...(event.turnId ? { turnId: event.turnId } : {}), ...(event.executionId ? { executionId: event.executionId } : {}) }); return;
     }
     const live = this.active.get(key);
     if (!live || (event.executionId && live.executionId && event.executionId !== live.executionId)) return;

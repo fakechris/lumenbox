@@ -9,6 +9,7 @@ import { join } from "node:path";
 import type { BusEvent } from "./bus.ts";
 import { AgentRegistry } from "./registry.ts";
 import { TestBus } from "./testing/bus.ts";
+import { PERSON_STOP, TurnInterrupt } from "./step-interrupt.ts";
 import { WorkAttention } from "./work-attention.ts";
 import { ConversationLive } from "../web/conversation-live.ts";
 import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
@@ -114,5 +115,28 @@ test("a turn continued in place is started under the id it began with: the ledge
     w.open(); await running;
     const ended = w.events.find(event => event.type === "turn_ended");
     assert.equal(ended?.type === "turn_ended" && ended.turnId, "turn-from-before");
+  } finally { w.cleanup(); }
+});
+
+test("Stop addresses the running conversation and execution, not its queue or a resumed execution of the same turn", () => {
+  const w = world();
+  try {
+    const start = (conversation: string, turnId: string, executionId: string, queueConversation = conversation) => {
+      const run = { agentId: w.mia.id, conversation, queueConversation, turnId, executionId,
+        controller: new TurnInterrupt(), startedAt: "", inboundCount: 1, for: "person" as const, userDriven: true };
+      w.bus.flight.start(run);
+      return run;
+    };
+    const main = start("main", "main-turn", "main-execution");
+    const original = start("topic", "topic-turn", "original", "topic-queue");
+    assert.equal(w.bus.flight.stopTurn(w.mia.id, "topic-queue", "topic-turn", "original"), false);
+    assert.equal(w.bus.flight.stopTurn(w.mia.id, "topic", "topic-turn", "original"), true);
+    assert.equal(original.controller.signal.reason, PERSON_STOP);
+    assert.equal(original.controller.stepSignal.reason, PERSON_STOP, "waits and model streams see the same stop");
+    assert.equal(main.controller.signal.aborted, false);
+    w.bus.flight.end(original);
+    const replacement = start("topic", "topic-turn", "replacement");
+    assert.equal(w.bus.flight.stopTurn(w.mia.id, "topic", "topic-turn", "original"), false);
+    assert.equal(replacement.controller.signal.aborted, false, "the continued turn has a new execution");
   } finally { w.cleanup(); }
 });

@@ -50,7 +50,7 @@ function chatApplyEvent(event, cursor) {
   if (position && bound && position.epoch === bound.epoch && position.seq <= bound.seq) return;
   if (chatMissedAway()) return; // a read that answers while another view is shown replays what it buffered into here
   applyChatEvent(event);
-  if (chat.live && event.executionId) chat.live.executionId = event.executionId;
+  if (chat.live && !chat.live.executionId && event.executionId && (!chat.live.turnId || chat.live.turnId === event.turnId)) chat.live.executionId = event.executionId;
 }
 function chatSyncNeedsRead() {
   if (next.view !== "chat" || chatSync.key !== chatTarget()) return false;

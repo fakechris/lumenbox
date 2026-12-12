@@ -872,7 +872,11 @@ function applyChatEvent(event) {
   if ((event.conversation || "main") !== chat.conversation) { topicEvent(event); return; }
   if (next.view !== "chat") return;
   if (event.type === "prompt") noteSent(event.agentId, event.conversation, event.messageId, event.text, event.handed, event.at); // from another page of the person's too
-  if (event.type === "turn_started") { storeStopOver(store, chat.agentId, chat.conversation); chat.live = { text: "", doing: "" }; render(); if (chat.unread.length) loadThread(); } // a turn opened on what was queued
+  if (event.type === "turn_started") {
+    storeStopOver(store, chat.agentId, chat.conversation);
+    chat.live = { text: "", doing: "", turnId: event.turnId, executionId: event.executionId };
+    render(); if (chat.unread.length) loadThread();
+  }
   else if (event.type === "steered") {
     var pending = chat.pendingSendNow.get(chatTarget());
     if (chat.live && chat.live.interrupting && (!pending || !Array.isArray(event.messageIds) || event.messageIds.indexOf(pending.messageId) >= 0)) {

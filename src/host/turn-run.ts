@@ -17,6 +17,8 @@ export interface TurnEnd { how: string; category?: string }
 const AS_COMPLETED = new Set(["done", "silent", "waiting_confirmation", "empty_output"] as const);
 const BUDGETS = new Set(["turn_budget", "goal_budget", "spend_limit", "rounds"] as const);
 const among = <T extends string>(set: ReadonlySet<T>, value: string | undefined): value is T => (set as ReadonlySet<string | undefined>).has(value);
+const aborted = (signal: AbortSignal, category?: string): TurnOutcome =>
+  interrupted(stepInterrupt(signal).request ?? (category === "person" ? { by: "person", reason: "stopped" } : undefined));
 
 /** The outcome of a turn that returned, from how it said it closed. */
 export function outcomeOfEnd(end: TurnEnd | undefined, signal: AbortSignal): TurnOutcome {
@@ -31,7 +33,7 @@ export function outcomeOfEnd(end: TurnEnd | undefined, signal: AbortSignal): Tur
     if (end.category === "tool_unavailable") return { how: "completed", as: "tool_unavailable" };
   }
   // The loop closed as aborted or failed and then returned instead of throwing: read as what it said.
-  if (end.how === "aborted") return end.category === "person" ? { how: "interrupted", by: "person" } : interrupted(stepInterrupt(signal).request);
+  if (end.how === "aborted") return aborted(signal, end.category);
   return { how: "failed", class: end.category ?? "unknown", error: `the turn closed as ${end.how}` };
 }
 
@@ -45,10 +47,7 @@ export async function runForOutcome(signal: AbortSignal, run: (onEnd: (end: Turn
     await run(said => { end = said; });
   } catch (error) {
     const closed = end as TurnEnd | undefined;
-    if (error instanceof TurnAborted) {
-      // A person's Stop is known to the loop itself (it saw the flag when the signal aborted); any other interruption by who asked.
-      return closed?.category === "person" ? { how: "interrupted", by: "person" } : interrupted(stepInterrupt(signal).request);
-    }
+    if (error instanceof TurnAborted) return aborted(signal, closed?.category);
     note(error);
     return failed(error, closed?.category ?? classifyFailureOf(error));
   }

@@ -1,6 +1,7 @@
 import type { InterruptedBy } from "./turn-outcome.ts";
 
 export const SEND_NOW = "send_now";
+export const PERSON_STOP = "person_stop";
 
 /** Who asked a running turn to end, and the word they gave. `user_work`: a person's work is moving and this errand gives way. */
 export interface InterruptRequest { by: InterruptedBy | "user_work"; reason: string }
@@ -18,10 +19,10 @@ export class TurnInterrupt {
     turns.set(this.signal, this);
   }
 
-  abort(sendNow?: "steer" | "yield"): void {
-    if (sendNow === undefined) { this.pending = undefined; this.lifetime.abort(); }
+  abort(sendNow?: "steer" | "yield", reason?: typeof PERSON_STOP): void {
+    if (sendNow === undefined) { this.pending = undefined; this.lifetime.abort(reason); }
     else if (this.pending !== "yield") this.pending = sendNow;
-    this.step.abort(sendNow === undefined ? undefined : SEND_NOW);
+    this.step.abort(sendNow === undefined ? reason : SEND_NOW);
   }
 
   preempt(): void { this.lifetime.abort(PRIORITY_MESSAGE); }

@@ -46,6 +46,7 @@ export function read(page) {
     const own = node => { const copy = node.cloneNode(true); for (const n of copy.querySelectorAll(".quote, .unread-mark, .why, .msg-tools, .msg-time, button, .handed")) n.remove(); return (copy.textContent || "").replace(/\s+/g, " ").trim(); };
     const thread = document.querySelector(".thread");
     const bubbles = [...(thread ? thread.querySelectorAll(".msg-me") : [])].map(node => ({
+      topic: node.closest("[data-topic]")?.dataset.topic,
       text: own(node), quote: textOf(node.querySelector(".quote")), unread: node.classList.contains("unread"), files: [...node.querySelectorAll(".handed a")].map(textOf), // what it carried (INV-2492)
     }));
     const needs = document.getElementById("needs");

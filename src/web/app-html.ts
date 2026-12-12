@@ -15,6 +15,7 @@ import { SIGN_IN_AGAIN_JS, STRIP_TOKEN_JS } from "./token-url-ui.ts";
 import { PERSONAL_BOX_DIALOG_JS } from "./personal-box-dialog-ui.ts";
 import { PERSONAL_BOX_CLASSIC_JS } from "./personal-box-classic-ui.ts";
 import { CLASSIC_AUTO_COMPUTER_HTML, CLASSIC_AUTO_COMPUTER_JS } from "./classic-auto-computer.ts";
+import { CLASSIC_STOP_JS } from "./classic-stop-ui.ts";
 
 /**
  * The web UI, as a single inlined document.
@@ -3850,6 +3851,7 @@ var workingItem = null;   // the "on it" row shown between turn start and the fi
 var surfaces = new Map(); // cards the agent composed (docs/79), by surface id, for the thread on screen
 
 function resetThread() {
+  $("stop").style.display = "none";
   resetCommunications(); progressRequest++;
   thread = []; openAgent = null; openWork = null; openCall.clear(); replayedText.clear(); replayedMessages.clear(); openQuestion = null; workingItem = null; cards.clear(); surfaces.clear();
   $("chat").innerHTML = "";
@@ -4726,18 +4728,7 @@ function reconcileCards(pending, secretRequests, handovers) {
   });
 }
 
-document.getElementById("stop").addEventListener("click", function () {
-  if (!current) return;
-  $("stop").disabled = true;
-  fetch("/api/stop", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ agent: current })
-  }).then(function () {
-    // Now (INV-2421): the stream is cut and a wait ends; a step that cannot be cut short finishes first.
-    feed("{{ui.app.stopping-2}} " + esc(nameOf(current)) + " {{ui.app.at-the-end-of-this}}", "warn");
-  }).finally(function () { $("stop").disabled = false; });
-});
+${CLASSIC_STOP_JS}
 
 /** The selected agent's plan and todo list, which is what a long task's progress looks like. */
 var progressRequest = 0;
@@ -6121,8 +6112,7 @@ stream.onmessage = function (raw) {
 
   if (e.type === "turn_finished") {
     // No longer running, so the stop button goes away rather than staying to be clicked at nothing.
-    if (e.agentId === current) $("stop").style.display = "none";
-    if (inView(e)) { closeOpen(); dropWorking(); }
+    if (inView(e)) { $("stop").style.display = "none"; closeOpen(); dropWorking(); }
     busy.delete(e.agentId); live.delete(e.agentId); renderAgents();
     // A teammate that just worked may be new to this page, or have new history.
     refresh();
@@ -6137,8 +6127,8 @@ stream.onmessage = function (raw) {
 
   if (e.type === "round") {
     if (inView(e)) {
-      // A round starting is the clearest signal a turn is live, and the only one that is not a guess.
-      $("stop").style.display = "";
+      Object.assign($("stop").dataset, { turnId: e.turnId || "", executionId: e.executionId || "" });
+      $("stop").style.display = e.turnId && e.executionId ? "" : "none";
       roundLabel = "{{ui.app.round}} " + (e.round + 1);
       $("round").textContent = spendLabel ? roundLabel + " · " + spendLabel : roundLabel;
     }
