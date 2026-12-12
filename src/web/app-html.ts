@@ -3851,7 +3851,7 @@ var workingItem = null;   // the "on it" row shown between turn start and the fi
 var surfaces = new Map(); // cards the agent composed (docs/79), by surface id, for the thread on screen
 
 function resetThread() {
-  $("stop").style.display = "none";
+  installClassicStop(null);
   resetCommunications(); progressRequest++;
   thread = []; openAgent = null; openWork = null; openCall.clear(); replayedText.clear(); replayedMessages.clear(); openQuestion = null; workingItem = null; cards.clear(); surfaces.clear();
   $("chat").innerHTML = "";
@@ -4393,11 +4393,13 @@ function select(id, conversation) {
   live.delete(id); markViewed(id, currentConversation); if (window.configVersionChip) window.configVersionChip(id, currentConversation); // the configuration version this conversation runs on (INV-1669)
 
   return fetch("/api/transcript?agent=" + encodeURIComponent(id) +
-      "&conversation=" + encodeURIComponent(currentConversation))
+      "&conversation=" + encodeURIComponent(currentConversation) + "&sync=1")
     .then(function (r) { return r.json(); })
-    .then(function (entries) {
+    .then(function (snapshot) {
       if (liveReplay !== replay || current !== id || currentConversation !== selectedConversation) return;
       if (window.taskFocusVisible) { window.taskConversationDirty = true; finishLiveReplay(replay); return; }
+      var entries = snapshot.entries;
+      installClassicStop(snapshot.live, snapshot.cursor);
       var seenKey = "lumen-seen:" + id + ":" + currentConversation;
       var lastSeen = -1;
       try { lastSeen = Number(localStorage.getItem(seenKey) || "-1"); } catch (error) {}
@@ -6018,7 +6020,7 @@ ${LIVE_TOOLS_JS}
 stream.onmessage = function (raw) {
   var e = JSON.parse(raw.data);
   if (window.taskFocusEvent) window.taskFocusEvent(e);
-  if (liveReplay && (inView(e) || (e.type === "message_sent" && currentConversation === "main" && (e.fromId === current || e.toId === current)))) { liveReplay.events.push(e); return; }
+  if (liveReplay && (inView(e) || (e.type === "message_sent" && currentConversation === "main" && (e.fromId === current || e.toId === current)))) { liveReplay.events.push(raw); return; }
   if (inView(e) && !unseenLiveText(e)) return;
   var line = !raw.skipFeed && activityLine(e); if (line && e.taskId) line.html += ' <a href="?task=' + encodeURIComponent(e.taskId) + '" data-wr-work="' + esc(e.taskId) + '">{{ui.wr.openRelated}}</a>';
   if (line && !window.taskFocusVisible) feed(line.html, line.cls);
@@ -6068,7 +6070,7 @@ stream.onmessage = function (raw) {
 
   if (e.type === "turn_started") {
     busy.add(e.agentId); renderAgents();
-    if (inView(e)) { showWorking(); if (window.configVersionChip) window.configVersionChip(e.agentId, currentConversation); } // a new turn may run a newer version (INV-1669)
+    if (inView(e)) { updateClassicStop(e, raw); showWorking(); if (window.configVersionChip) window.configVersionChip(e.agentId, currentConversation); }
     return;
   }
 
@@ -6112,7 +6114,7 @@ stream.onmessage = function (raw) {
 
   if (e.type === "turn_finished") {
     // No longer running, so the stop button goes away rather than staying to be clicked at nothing.
-    if (inView(e)) { $("stop").style.display = "none"; closeOpen(); dropWorking(); }
+    if (inView(e)) { updateClassicStop(e, raw); closeOpen(); dropWorking(); }
     busy.delete(e.agentId); live.delete(e.agentId); renderAgents();
     // A teammate that just worked may be new to this page, or have new history.
     refresh();
@@ -6127,8 +6129,6 @@ stream.onmessage = function (raw) {
 
   if (e.type === "round") {
     if (inView(e)) {
-      Object.assign($("stop").dataset, { turnId: e.turnId || "", executionId: e.executionId || "" });
-      $("stop").style.display = e.turnId && e.executionId ? "" : "none";
       roundLabel = "{{ui.app.round}} " + (e.round + 1);
       $("round").textContent = spendLabel ? roundLabel + " · " + spendLabel : roundLabel;
     }
