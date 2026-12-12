@@ -17,6 +17,7 @@
 import type { PolicyRequest } from "./policy.ts";
 import type { RoutineOutboundAction, RoutineOutboundDeclaration } from "./routine-grants.ts";
 import { ROUTINE_OUTBOUND_TOOL } from "./routine-outbound.ts";
+import { markRoutineBlocked } from "./routine-outcome.ts";
 import { isRoutineConversation, routineOfConversation } from "./routine-session.ts";
 import type { ToolContext } from "./tools.ts";
 
@@ -68,13 +69,15 @@ export async function routineShellGate(request: ToolRequest, context: ToolContex
   const reached = declarationsReached(command, declared, resolved);
   if (reached.length === 0) return { request };
   const sendInstead = `Send it with ${ROUTINE_OUTBOUND_TOOL}: the host holds it in the Outbox for a person to approve this version of the routine. Nothing was sent.`;
+  // A refused send blocks the run, recorded on the Run now: even a model that then reports `done` ends blocked (INV-2973).
+  const refuse = (refused: string) => { markRoutineBlocked(context.routineRunOf, conversation, { reason: `a shell send to a declared chat was refused: ${refused.replace(/^Outcome: refused — /, "").slice(0, 200)}` }); return { refused }; };
   if (resolved.unverified !== undefined) {
-    return { refused: `Outcome: refused — this command sends to a chat routine "${slug}" declares, and the routine could not be verified on disk (${resolved.unverified}). ${sendInstead}` };
+    return refuse(`Outcome: refused — this command sends to a chat routine "${slug}" declares, and the routine could not be verified on disk (${resolved.unverified}). ${sendInstead}`);
   }
   const checks = reached.map(item => ({ slug: resolved.slug, contentHash: resolved.contentHash, action: item.action as RoutineOutboundAction, channel: item.channel, target: item.target }));
   for (const check of checks) {
     const verdict = policy.checkRoutineOutbound({ ...check, agentId: context.agent.id });
-    if (!verdict.allowed) return { refused: `Outcome: refused — ${verdict.message} ${sendInstead}` };
+    if (!verdict.allowed) return refuse(`Outcome: refused — ${verdict.message} ${sendInstead}`);
   }
   // Every target it reaches is granted; the gate re-checks the first and asks everything else it asks of a command.
   return { request: { ...request, routineOutbound: checks[0]! } };

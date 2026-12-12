@@ -22,7 +22,7 @@ import {
   routineOutboundFrom,
 } from "./routine-grants.ts";
 import { isRoutineConversation, routineOfConversation } from "./routine-session.ts";
-import { markRoutineParked } from "./routine-outcome.ts";
+import { markRoutineBlocked } from "./routine-outcome.ts";
 import type { BoxClient } from "../box/client.ts";
 import type { Skill } from "./skills.ts";
 import type { ToolContext } from "./tools.ts";
@@ -373,7 +373,7 @@ export async function dispatchRoutineOutbound(
     return { text: `Outcome: refused — ${parked.error}.`, isError: true };
   }
   // On the Run, as it happens: even if the model omits ReportRoutineOutcome or reports `done`, the run is blocked (INV-2973).
-  markRoutineParked(context.routineRunOf, conversation, { draftId: parked.id, reason: `outbound send intercepted into Outbox (${parked.id}: ${reason})` });
+  markRoutineBlocked(context.routineRunOf, conversation, { draftId: parked.id, reason: `outbound send intercepted into Outbox (${parked.id}: ${reason})` });
   const detail = !grantVerdict.allowed ? grantVerdict.message : "policy requires human confirmation for this outbound send";
   const prefix = parked.deduplicated
     ? `${ROUTINE_OUTBOUND_BLOCKED_PREFIX}already parked in Outbox as ${parked.id} (${reason})`

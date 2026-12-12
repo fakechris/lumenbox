@@ -80,22 +80,22 @@ export function parseRoutineOutcomeInput(
 
 /**
  * What a live routine Run holds of its own ending, set by the tools as they are called (INV-2973): the outcome it
- * declared, and a send the host held in the Outbox. Read when the run settles; never read back from the transcript,
+ * declared, and a send the host held back — parked in the Outbox, or a shell send refused for want of a grant. Read when the run settles; never read back from the transcript,
  * whose indices a compaction or a rollover in the middle of the run moves.
  */
 export interface RoutineRunMarks {
   state: "taken" | "ended";
   declared?: RoutineOutcomeDeclaration;
-  parked?: { draftId: string; reason: string };
+  blocked?: { reason: string; draftId?: string };
 }
 
 /** The Run going now in a routine's conversation, if any (schedule.ts `liveRunIn`). */
 export type RoutineRunOf = (conversation: string) => RoutineRunMarks | undefined;
 
-/** Notes on the live Run that a send was held in the Outbox: the run is blocked, whatever it declares (INV-2960). */
-export function markRoutineParked(runOf: RoutineRunOf | undefined, conversation: string, parked: { draftId: string; reason: string }): void {
+/** Notes on the live Run that the host held a send back: the run is blocked, whatever it declares (INV-2960, INV-2972). */
+export function markRoutineBlocked(runOf: RoutineRunOf | undefined, conversation: string, blocked: { reason: string; draftId?: string }): void {
   const run = runOf?.(conversation);
-  if (run?.state === "taken") run.parked = parked;
+  if (run?.state === "taken") run.blocked = blocked;
 }
 
 export function dispatchRoutineOutcome(
@@ -163,7 +163,7 @@ export function resolveRoutineOutcome<T extends { result: RunResult; reason?: st
 /** A routine run's end from what its Run holds: its declaration, and a held send, which makes it blocked (INV-2960, INV-2973). */
 export function routineRunEnd<T extends { result: RunResult; reason?: string; code?: string }>(base: T, marks: RoutineRunMarks | undefined, silent: { reason: string } | undefined): T {
   const end = resolveRoutineOutcome(base, marks?.declared, silent);
-  return marks?.parked !== undefined && end.result !== "failed" && end.result !== "blocked" ? { ...end, result: "blocked", reason: marks.parked.reason } : end;
+  return marks?.blocked !== undefined && end.result !== "failed" && end.result !== "blocked" ? { ...end, result: "blocked", reason: marks.blocked.reason } : end;
 }
 
 /**

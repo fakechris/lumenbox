@@ -267,8 +267,8 @@ test("a send held in the Outbox is recorded on the live Run as it happens, so th
     const run: RoutineRunMarks = { state: "taken" };
     const context = { ...h.context, routineRunOf: () => run } as ToolContext;
     await dispatchRoutineOutbound(context, { action: "send_message", channel: "feishu", target: "oc_customer", body: "hi", why: "daily" });
-    assert.match(run.parked?.draftId ?? "", /^ob-/);
-    assert.match(run.parked?.reason ?? "", /intercepted into Outbox/);
+    assert.match(run.blocked?.draftId ?? "", /^ob-/);
+    assert.match(run.blocked?.reason ?? "", /intercepted into Outbox/);
     dispatchRoutineOutcome({ outcome: "done" }, "routine/daily-brief", () => run);
     assert.equal(routineRunEnd({ result: "done" as const }, run, undefined).result, "blocked");
   } finally {

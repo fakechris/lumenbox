@@ -54,9 +54,9 @@ export interface Run {
   /** How it ended, once it has: absent for a run that was taken and given back without starting. */
   outcome?: Outcome;
   missed?: MissedEvents;
-  /** What its tools recorded of its ending as they were called: the declared outcome, a send held in the Outbox (INV-2973). */
+  /** What its tools recorded of its ending as they were called: the declared outcome, a send the host held back (INV-2973). */
   declared?: RoutineOutcomeDeclaration;
-  parked?: { draftId: string; reason: string };
+  blocked?: { reason: string; draftId?: string };
 }
 /** What set a run off: its schedule's window, a person's "run now", an event that called it (a webhook, a message), or the host's own retry of a failed run. */
 export type RunTrigger = "window" | "manual" | "event" | "retry";
