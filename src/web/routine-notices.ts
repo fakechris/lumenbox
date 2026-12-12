@@ -71,6 +71,7 @@ export function routineChatDeliveries(deps: {
     return why;
   };
   return {
+    crossBoxRefusal,
     deliverToChat: async (chatKey: string, text: string, fromAgentId?: string, exempt?: boolean) => {
       const refused = crossBoxRefusal(chatKey, fromAgentId);
       if (refused !== undefined) return { delivered: false, why: refused };
@@ -83,12 +84,12 @@ export function routineChatDeliveries(deps: {
       }
       return door.tryPushToChat(chatKey, text, { kind: "notice", about: `report from ${fromAgentId ?? "a routine"}`, urgent: exempt === true, ...(fromAgentId !== undefined ? { from: fromAgentId } : {}) });
     },
-    deliverRoutineOutbound: async (chatKey: string, text: string, meta: { slug: string; agentId: string; grantId: string }) => {
+    deliverRoutineOutbound: async (chatKey: string, text: string, meta: import("../host/routine-outbound.ts").RoutineDelivery) => {
       const refused = crossBoxRefusal(chatKey, meta.agentId);
       if (refused !== undefined) return { delivered: false, why: refused };
       const door = deps.chats();
       if (door === undefined) return { delivered: false, why: "no channels are configured" };
-      return door.tryPushToChat(chatKey, text, { kind: "routine", slug: meta.slug, grantId: meta.grantId, from: meta.agentId });
+      return door.tryPushToChat(chatKey, text, { kind: "routine", slug: meta.slug, grantId: meta.grantId, from: meta.agentId, delivery: meta });
     },
   };
 }

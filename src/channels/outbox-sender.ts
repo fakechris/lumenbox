@@ -23,7 +23,7 @@ export interface SendOutcome {
   duplicate?: boolean;
 }
 
-type SendAuthorization = boolean | { allow: boolean; terminal?: boolean; reason?: string };
+export type SendAuthorization = boolean | { allow: boolean; terminal?: boolean; reason?: string };
 
 export class OutboxSender {
   private readonly chains = new Map<string, Promise<unknown>>();
@@ -35,8 +35,8 @@ export class OutboxSender {
     private readonly wait: (ms: number) => Promise<void> = ms => new Promise(resolve => setTimeout(resolve, ms)),
     private readonly now: () => Date = () => new Date(),
     /** Each try's outcome (INV-1741): the exception list counts a failure and resolves when the chat takes one. */
-    private readonly observe?: (event: "sent" | "failed" | "dropped", detail: { id: string; chatKey: string; attempts: number; error?: string }) => void,
-    private readonly maySend: (receipt: Receipt) => SendAuthorization = () => true
+    private readonly observe?: (event: "sent" | "failed" | "dropped", detail: { id: string; chatKey: string; attempts: number; helpId?: string; error?: string }) => void,
+    private readonly maySend: (receipt: Receipt) => SendAuthorization | Promise<SendAuthorization> = () => true
   ) {}
 
   /**
@@ -53,7 +53,7 @@ export class OutboxSender {
     return { tried: pending.length, sent };
   }
 
-  private noted(event: "sent" | "failed" | "dropped", detail: { id: string; chatKey: string; attempts: number; error?: string }): void {
+  private noted(event: "sent" | "failed" | "dropped", detail: { id: string; chatKey: string; attempts: number; helpId?: string; error?: string }): void {
     try { this.observe?.(event, detail); } catch (error) { this.log(`outbox: could not note ${detail.id} — ${error instanceof Error ? error.message : String(error)}`); }
   }
 
@@ -63,9 +63,11 @@ export class OutboxSender {
    */
   send(input: { adapter: Sender; chatKey: string; text: string; purpose: OutboundPurpose }, after?: () => Promise<void>): Promise<SendOutcome> {
     const purpose = describePurpose(input.purpose);
-    const day = input.purpose.kind === "notice" ? this.now().toISOString().slice(0, 10) : undefined;
-    const id = outboundId(input.chatKey, purpose, input.text, day);
-    if (this.outbox.enqueue({ id, chatKey: input.chatKey, purpose, text: input.text }) === "duplicate") {
+    const help = input.purpose.kind === "notice" ? input.purpose.help : undefined;
+    const routine = input.purpose.kind === "routine" ? input.purpose.delivery : undefined;
+    const day = input.purpose.kind === "notice" && !help ? this.now().toISOString().slice(0, 10) : undefined;
+    const id = outboundId(input.chatKey, purpose, help?.person ?? input.text, day);
+    if (this.outbox.enqueue({ id, chatKey: input.chatKey, purpose, text: input.text, ...(routine ? { routine } : {}), ...(help ? { help } : {}) }) === "duplicate") {
       const receipt = this.outbox.get(id);
       if (receipt?.status === "sent") return Promise.resolve({ delivered: true, duplicate: true });
       if (receipt?.status !== "pending") return Promise.resolve({ delivered: false, why: "The receipt was dropped or is unavailable" });
@@ -78,6 +80,7 @@ export class OutboxSender {
   async resume(adapterFor: (chatKey: string) => Sender | undefined): Promise<number> {
     let resumed = 0;
     for (const receipt of this.outbox.pending()) {
+      if (receipt.help) continue; // The exception ledger resumes this request through its current private address.
       if (receipt.attempts >= OUTBOX_MAX_ATTEMPTS) continue; // A problem for a person, not for a retry.
       const adapter = adapterFor(receipt.chatKey);
       if (adapter === undefined) continue;
@@ -101,7 +104,13 @@ export class OutboxSender {
       if (receipt?.status === "sent") return { delivered: true, duplicate: true };
       if (!receipt || receipt.status !== "pending") return { delivered: false, why: "The receipt is no longer pending" };
       let verdict: SendAuthorization;
-      try { verdict = this.maySend(receipt); } catch { return { delivered: false, why: "Delivery authority is unavailable; the message is held" }; }
+      try {
+        const decision = this.maySend(receipt);
+        if (decision instanceof Promise) {
+          verdict = await decision;
+          if (this.outbox.get(id)?.status !== "pending") return { delivered: false, why: "Receipt settled during verification" };
+        } else verdict = decision;
+      } catch { return { delivered: false, why: "Delivery authority is unavailable; the message is held" }; }
       const allow = typeof verdict === "boolean" ? verdict : verdict.allow;
       if (!allow) {
         const why = typeof verdict === "boolean" ? "Delivery authority requires inspection" : verdict.reason ?? "Delivery authority requires inspection";
@@ -109,9 +118,9 @@ export class OutboxSender {
         return { delivered: false, why };
       }
       try {
-        await input.adapter.sendToChat(input.chatKey, input.text);
+        await input.adapter.sendToChat(receipt.chatKey, receipt.text);
         this.outbox.sent(id);
-        this.noted("sent", { id, chatKey: input.chatKey, attempts: tried + 1 });
+        this.noted("sent", { id, ...(receipt.help ? { helpId: receipt.help.id } : {}), chatKey: input.chatKey, attempts: tried + 1 });
         try { await after?.(); } catch (error) { this.log(`outbox: ${id} sent, but its files did not follow — ${error instanceof Error ? error.message : String(error)}`); }
         return { delivered: true };
       } catch (error) {

@@ -197,7 +197,10 @@ test("valid hash-bound grant delivers directly; editing SKILL.md invalidates gra
     });
     assert.match(sent.text, /Outcome: delivered — authorized by routine grant rg-.*sent to feishu:oc_customer/);
     assert.equal(h.delivered.length, 1);
-    assert.deepEqual(h.delivered[0]!.meta, { slug: "daily-brief", agentId: "agent-ada", grantId: proof.id });
+    assert.deepEqual(h.delivered[0]!.meta, {
+      slug: "daily-brief", agentId: "agent-ada", grantId: proof.id, boxId: "box-1",
+      declaration: { action: "send_message", channel: "feishu", target: "oc_customer" },
+    });
     assert.equal(h.outbox.waiting().length, 0);
 
     const stopped = await dispatchRoutineOutbound({ ...h.context, routineRunOf: () => ({

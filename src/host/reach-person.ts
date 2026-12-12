@@ -94,7 +94,7 @@ export class PersonReach {
    * chat's digest like any other. `exempt`: it needs the person (a decision, their agent being
    * ready) and is never held.
    */
-  async tell(principalId: string, text: string, why: { about: string; from?: string; exempt?: boolean }): Promise<Reached> {
+  async tell(principalId: string, text: string, why: { helpId?: string; about: string; from?: string; exempt?: boolean }): Promise<Reached> {
     const address = this.addressOf(principalId);
     if (address === undefined) return { delivered: false, why: `${principalId} holds no identity on a channel whose bot can write to them` };
     const { chatKey } = address;
@@ -102,7 +102,8 @@ export class PersonReach {
       this.deps.log(`message from ${why.from} to ${principalId} held for today's digest: past its ${this.deps.budget.perDayOf(why.from!)}-a-day allowance`);
       return { delivered: true, why: "held for today's digest: past the agent's daily allowance" };
     }
-    const sent = await (this.deps.push(chatKey, text, { kind: "notice", about: why.about, ...(why.exempt === true ? { urgent: true } : {}), ...(why.from !== undefined ? { from: why.from } : {}) })
+    const sent = await (this.deps.push(chatKey, text, { kind: "notice", about: why.about,
+      ...(why.helpId ? { help: { id: why.helpId, person: principalId } } : {}), ...(why.exempt === true ? { urgent: true } : {}), ...(why.from !== undefined ? { from: why.from } : {}) })
       ?? Promise.resolve({ delivered: false, why: "no channels are configured" }));
     if (!sent.delivered) this.deps.log(`message to ${principalId} through ${address.adapterName} not delivered: ${sent.why ?? "no reason given"}`);
     return sent;

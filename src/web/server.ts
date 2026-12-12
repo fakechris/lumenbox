@@ -340,6 +340,7 @@ import { FollowUpBudget } from "../host/follow-up-budget.ts";
 import { agentMaker, sweepTaskAging } from "../host/task-aging-sweep.ts"; import { noteForPeople } from "../host/exceptions.ts";
 import { liveWorkOf, sweepTaskWakes, TaskWakeMarks } from "../host/task-wakes.ts";
 import { quietWiring } from "./quiet-wiring.ts";
+import { receiptChecks } from "./routine-receipts.ts";
 import { routineChatDeliveries, routineNotices } from "./routine-notices.ts"; import { answerEvent } from "../host/event-intake.ts";
 import { SessionEpochs } from "./session-epochs.ts";
 import { OpenDesktops } from "./open-desktops.ts";
@@ -1155,7 +1156,21 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
   const owedBlockers = owedBlockersOf(deliveries, replyRecovery), replyClaims = replyClaimsOf(replyRecovery, deliveries);
   const replyViews = replyViewsOf({ recovery: replyRecovery, principals, registry, tasks: () => orchestrator.tasks,
     reaches: (person, agent) => registry.has(agent) && mayEnterBox(registry.boxOf(agent), person) }); // whose a reply that did not go out is (reply-owner.ts)
-  const outboxSender = new OutboxSender(outbox, log, undefined, undefined, (event, detail) => noteDelivery(orchestrator.exceptions, event, detail, chatKey => orchestrator.tasks?.list().find(task => task.conversation !== undefined && task.status !== "done" && task.status !== "dropped" && conversations.chatKeyFor(task.conversation) === chatKey)?.id), receipt => orchestrator.governance.revoked(resourceKey("outbox", receipt.id!)) ? {allow:false,terminal:true,reason:"Revoked by operator"} : replyRecovery.authorizeReceipt(receipt)); const sentLedger = new SentLedger(join(agentboxHome(), "sent"), log, undefined, text => outboundRedactor(vault.heldValues())(text)); // each try onto the exception list (INV-1741); a line for everything a door sends (INV-1841)
+  const maySend = receiptChecks({
+    ordinary: receipt => orchestrator.governance.revoked(resourceKey("outbox", receipt.id))
+      ? { allow: false, terminal: true, reason: "Revoked by operator" } : replyRecovery.authorizeReceipt(receipt),
+    resolve: routineOutboundForHost(orchestrator, {}).resolve, grants: orchestrator.routineGrants,
+    stopped: agent => orchestrator.policy.isStopped(agent), box: agent => registry.tryGet(agent) && registry.boxOf(agent).id,
+    refused: routineChatDeliveries({ registry, pushBudget, chats: () => chats, log }).crossBoxRefusal,
+    exceptions: orchestrator.exceptions, owner: agent => reach.ownerOf(agent)?.id,
+    address: person => reach.addressOf(person)?.chatKey, admin: person => principals.roleOf(person) === "admin",
+  });
+  const outboxSender = new OutboxSender(outbox, log, undefined, undefined, (event, detail) => {
+    noteDelivery(orchestrator.exceptions, event, detail, chatKey => orchestrator.tasks?.list().find(task =>
+      task.conversation !== undefined && task.status !== "done" && task.status !== "dropped" && conversations.chatKeyFor(task.conversation) === chatKey)?.id);
+    if (event === "sent" && detail.helpId) orchestrator.exceptions.notified(detail.helpId);
+  }, maySend);
+  const sentLedger = new SentLedger(join(agentboxHome(), "sent"), log, undefined, text => outboundRedactor(vault.heldValues())(text)); // each try onto the exception list (INV-1741); a line for everything a door sends (INV-1841)
   const credentialWaits = new CredentialWaits({ tasks: () => orchestrator.tasks, check: (agentId, principalId) => orchestrator.credentials.forAgent(agentId, [], principalId), announce: event => broadcast(taskCredentialEvent(event)), log }); connectorsFollowVault(vault, () => orchestrator.reloadMcp(), log); vault.onChange(() => { void credentialWaits.recheck(); }); // a credential that lands releases the work waiting on it (INV-1666)
   const guestDesk = new GuestDesk({ settings: join(agentboxHome(), "guests.jsonl"), turns: join(agentboxHome(), "guest-turns.jsonl"), reviews: join(agentboxHome(), "guest-reviews.jsonl") }); // who answers guests, what is public to them, their turns and the reviews of their answers (INV-1708, INV-1713, docs/97)
   // Who a chat message reaches, by who wrote it (INV-2221, docs/109 §4): the one place that decides it.
