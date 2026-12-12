@@ -171,6 +171,7 @@ export const SERVER_ERRORS = {
   "err.department-quota-entry": ["请从当前完整的通讯录里选一个部门，限额为 0–99 或 null。", "Choose a department from a current complete directory and a quota 0–99 or null."],
   // ── agents ───────────────────────────────────────────────────────────────────────────────────
   "err.agent-unknown": ["没有智能体{agent}", "No agent {agent}"],
+  "err.spend-operating-invalid": ["operating 只能是 \"continuous\" 或 \"stops\"", "operating must be \"continuous\" or \"stops\""],
   "err.exception-unknown": ["异常列表里没有{id}", "No entry {id} on the exception list"],
   "err.exception-resolved": ["{id}已经解决或被忽略", "{id} is already resolved or dismissed"],
   "err.guests-personal": ["个人安装不回答访客，也没有这个设置。要让智能体回答访客，请在组织里设置。", "A personal installation answers no guests and has no such setting. Set this up in an organisation."],

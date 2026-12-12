@@ -333,8 +333,8 @@ export interface ToolContext extends TellContext {
   workId?: string;
   /** The fork ledger (docs/32). Absent means forks are not recorded — tests, or nobody. */
   pendingWork?: PendingWork;
-  /** Verbatim triggering user request forwarded by the host to spawned forks (INV-2603). */
-  forwardedRequest?: string;
+  /** Verbatim triggering user request forwarded by the host to spawned forks (INV-2603); the routine Run that opened the turn, if one did (INV-2974). */
+  forwardedRequest?: string; routineRunId?: string;
   /** Optional poll/wait overrides for fork approval bubbling tests (INV-2603). */
   forkConsentOptions?: { pollMs?: number; waitMs?: number };
   /** Execution mode (`explore` read-only vs `execute`) and bound working dir for a fork child (INV-2605). */

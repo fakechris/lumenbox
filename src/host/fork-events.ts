@@ -55,6 +55,8 @@ export interface ForkEvent {
   doNotTouch?: string[];
   doneWhen?: string;
   forwardedRequest?: string;
+  /** The routine Run whose turn spawned it (INV-2974): a steer is framed as the routine's delegation by this. */
+  routineRunId?: string;
   mode?: ForkMode;
   cwd?: string;
   worktreePath?: string;
@@ -82,6 +84,8 @@ export interface ForkChild {
   doNotTouch?: string[];
   doneWhen?: string;
   forwardedRequest?: string;
+  /** The routine Run whose turn spawned it (INV-2974): a steer is framed as the routine's delegation by this. */
+  routineRunId?: string;
   mode?: ForkMode;
   cwd?: string;
   worktreePath?: string;
@@ -199,6 +203,7 @@ export class ForkEvents {
       doNotTouch?: string[];
       doneWhen?: string;
       forwardedRequest?: string;
+      routineRunId?: string;
       mode?: ForkMode;
       cwd?: string;
       worktreePath?: string;
@@ -221,6 +226,7 @@ export class ForkEvents {
       ...(input.doNotTouch !== undefined && input.doNotTouch.length > 0 ? { doNotTouch: input.doNotTouch.slice(0, 20) } : {}),
       ...(input.doneWhen !== undefined && input.doneWhen !== "" ? { doneWhen: input.doneWhen.slice(0, 400) } : {}),
       ...(input.forwardedRequest !== undefined && input.forwardedRequest !== "" ? { forwardedRequest: input.forwardedRequest } : {}),
+      ...(input.routineRunId !== undefined ? { routineRunId: input.routineRunId } : {}),
       ...(input.mode !== undefined ? { mode: input.mode } : {}),
       ...(input.cwd !== undefined && input.cwd !== "" ? { cwd: input.cwd.slice(0, 400) } : {}),
       ...(input.worktreePath !== undefined && input.worktreePath !== "" ? { worktreePath: input.worktreePath.slice(0, 400) } : {}),
@@ -363,6 +369,7 @@ export class ForkEvents {
         ...(event.doNotTouch !== undefined ? { doNotTouch: event.doNotTouch } : {}),
         ...(event.doneWhen !== undefined ? { doneWhen: event.doneWhen } : {}),
         ...(event.forwardedRequest !== undefined ? { forwardedRequest: event.forwardedRequest } : {}),
+        ...(event.routineRunId !== undefined ? { routineRunId: event.routineRunId } : {}),
         ...(event.mode !== undefined ? { mode: event.mode } : {}),
         ...(event.cwd !== undefined ? { cwd: event.cwd } : {}),
         ...(event.worktreePath !== undefined ? { worktreePath: event.worktreePath } : {}),
@@ -425,6 +432,7 @@ export class ForkEvents {
             ...(fork.doNotTouch !== undefined ? { doNotTouch: fork.doNotTouch } : {}),
             ...(fork.doneWhen !== undefined ? { doneWhen: fork.doneWhen } : {}),
             ...(fork.forwardedRequest !== undefined ? { forwardedRequest: fork.forwardedRequest } : {}),
+            ...(fork.routineRunId !== undefined ? { routineRunId: fork.routineRunId } : {}),
             ...(fork.mode !== undefined ? { mode: fork.mode } : {}),
             ...(fork.cwd !== undefined ? { cwd: fork.cwd } : {}),
             ...(fork.worktreePath !== undefined ? { worktreePath: fork.worktreePath } : {}),
