@@ -755,7 +755,7 @@ test("the image work directory (/home/box/work) is defined in box-paths.ts and n
     "host/standing.ts",
     "host/starter-team.ts",
     // Eval harnesses, fixtures, and scenarios
-    "host/crash-sweep.sweep.ts",
+    "host/testing/crash-sweep-kit.ts",
     "host/golden.ts",
     "host/journeys.ts",
     "host/memory-fixtures.ts",

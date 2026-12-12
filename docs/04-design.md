@@ -426,11 +426,14 @@ that a person needs to look.
 Ordering at startup: accepted-but-unstarted work first, then interrupted turns — a turn already
 running is further along than a message only accepted, and they run in the order they are queued.
 
-**Swept, not assumed (INV-1332).** `src/host/crash-sweep.sweep.ts` runs one turn of three calls
+**Swept, not assumed (INV-1332).** The crash sweep (`src/host/crash-sweep*.sweep.ts`, four files
+sharing `src/host/testing/crash-sweep-kit.ts`) runs one turn of three calls
 (`bash`, `read_file`, `write_file`, then a reply) in a child process that kills itself at each
 boundary below, then opens the same directory in the test process and checks the rules. It is part
 of `npm test`, run after the parallel suite on its own (`*.sweep.ts`): seventeen hosts started
-beside a hundred test files is load enough to push either over the per-test clock. The step
+beside a hundred test files is load enough to push either over the per-test clock. The seventeen
+cuts are split over four files so that no file comes near the 30-second limit for a whole file
+(INV-3005). The step
 ledger's own writes are not separate cuts: `pending` is written just before the effect, so a kill
 after it is the effect's "before"; `settled` just after the results, so a kill after it is the next
 model call.
