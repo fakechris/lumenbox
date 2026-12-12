@@ -26,7 +26,7 @@ export function watchRoutineHelp(ledger: ExceptionLedger, deps: Pick<RoutineNoti
       for (const person of people) {
         const locale = deps.localeOfPerson(person);
         const text = (locale === "zh" ? "请查看「需要你」。" : "Open Needs you. ") + helpText[kind][locale];
-        const result = await deps.reach.tell(person, text, { about: "routine help " + id, exempt: true, from: entry.agent });
+        const result = await deps.reach.tell(person, text, { about: "routine help " + id, helpId: id, exempt: true, from: entry.agent });
         if (stopped) return;
         if (result.delivered) {
           ledger.notified(id);

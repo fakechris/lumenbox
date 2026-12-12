@@ -122,6 +122,7 @@ export class ExceptionLedger {
   onHelp?: (entry: ExceptionEntry) => void;
 
   notified(id: string): void {
+    if (this.get(id)?.notifiedAt) return;
     this.act(id, key => ({ e: "notified", key, at: this.now().toISOString() }));
   }
 

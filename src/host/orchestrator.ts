@@ -26,7 +26,7 @@ import { bindingsOf, CommitmentLedger, describeGaps, parseCommitments, priorComm
 import { PendingAttachments, RoutineResultLedger, routineResolveMode, type DeliveryOutcome } from "./routine-resolve.ts";
 import { buildRoutineHost, readRecentChatLines, runRoutine, runRoutineAndSay, type RoutineRunHost } from "./routine-run.ts";
 import { RoutineGrantLedger } from "./routine-grants.ts";
-import { routineOutboundForHost } from "./routine-outbound.ts";
+import { type RoutineDelivery, routineOutboundForHost } from "./routine-outbound.ts";
 import { owedWorldOf } from "./work-owed.ts";
 import { BoxGenerations } from "./box-generation.ts";
 import { writeEvalCase } from "./eval-cases.ts";
@@ -273,7 +273,7 @@ export interface OrchestratorOptions {
    */
   /** Sends a routine's result into a chat and says whether anybody got it (INV-802). */
   deliverToChat?: (chatKey: string, text: string, fromAgentId?: string, exempt?: boolean) => Promise<DeliveryOutcome>; // exempt: needs a person, never held by the push budget (INV-1576)
-  deliverRoutineOutbound?: (chatKey: string, text: string, meta: { slug: string; agentId: string; grantId: string }) => Promise<DeliveryOutcome>;
+  deliverRoutineOutbound?: (chatKey: string, text: string, meta: RoutineDelivery) => Promise<DeliveryOutcome>;
   ownerOfAgent?: (agentId: string) => string | undefined;
   chatKeyFor?: (conversation: string) => string | undefined;
   routineChat?: (conversation: string, chatKey: string) => void;
