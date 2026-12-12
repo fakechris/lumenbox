@@ -59,7 +59,7 @@ import type {
 } from "./manager.ts";
 import { acquireConsumerLock } from "./single-consumer.ts";
 import {
-  approvalPressFrom, approvalVarsFor, cardReplyWords, endedVarsFor,
+  approvalPressFrom, approvalVarsFor, endedVarsFor,
   restoreApprovalCard, UNION_CARD_PREFIX, type CardCallbackFrame, type PendingApprovalCard,
 } from "./dingtalk-wait-card.ts";
 import type { PersonWaits } from "../host/person-waits.ts";
@@ -69,6 +69,7 @@ import { GatewayRefused, openStream, streamStatus } from "./dingtalk-stream.ts";
 import { StreamConnection } from "./stream-connection.ts";
 import type { SocketLine } from "./status-line.ts";
 import { roomFactsOf, type RoomFacts } from "./dingtalk-room.ts";
+import { CardNames, CardPresses, unknownCardWords } from "./dingtalk-press.ts";
 import { ExternalCardSenders, identityOf, isExternalIdentity, senderOf, staffIdOf, SENDER_ID_PREFIX } from "./dingtalk-sender.ts";
 import { personOfChatKey, writingFirst } from "./person-chat.ts";
 
@@ -468,6 +469,8 @@ export class DingTalkChannel implements ChannelAdapter {
    */
   private readonly cardApprovals = new Map<string, PendingApprovalCard>();
   private readonly externalCardSenders: ExternalCardSenders;
+  private readonly cardNames = new CardNames();
+  private readonly cardPresses: CardPresses;
   private cardCounter = 0;
 
   /**
@@ -512,6 +515,7 @@ export class DingTalkChannel implements ChannelAdapter {
     private readonly state?: { home: string; waitCards: PersonWaits<SentWaitCard> }
   ) {
     this.name = channelId;
+    this.cardPresses = new CardPresses(channelId, this.cardNames);
     this.externalCardSenders = new ExternalCardSenders(state?.home, channelId, clientId, log);
     if (cardTemplateId !== undefined && cardTemplateId !== "") {
       this.postApprovalCard = (identity, card, chatKey) => this.deliverApprovalCard(identity, card, chatKey);
@@ -976,6 +980,7 @@ export class DingTalkChannel implements ChannelAdapter {
     room: RoomFacts,
     onMessage: (message: InboundMessage) => Promise<string | undefined>
   ): Promise<void> {
+    this.cardNames.remember(identity, label);
     try {
       const reply = await onMessage({
         identity,
@@ -1231,21 +1236,18 @@ export class DingTalkChannel implements ChannelAdapter {
       : identityOf(this.name, { senderStaffId: press.userId });
     if (pending === undefined) {
       this.log(`channel ${this.name}: press on unknown card ${press.instanceId}`);
-      if (identity !== undefined) await this.send(identity, restored === undefined
-        ? "That consent is no longer waiting — it may have been answered from the app, or the turn moved on."
-        : "请先在审批卡所在的会话给机器人发一条消息再重试，或在应用中处理审批。").catch(() => {});
+      if (identity !== undefined) await this.send(identity, unknownCardWords(restored !== undefined)).catch(() => {});
       return;
     }
     if (this.approvalHandler === undefined) return;
     try {
-      const line = identity === undefined || (unionMode && identity !== pending.identity) ? undefined
-        : await this.approvalHandler({ approvalId: pending.approvalId, reply: press.reply, identity });
+      const by = this.cardPresses.decide({ instanceId: press.instanceId, presser: identity }, pending); // only its addressee answers it (INV-2977)
+      const line = by.answer && identity !== undefined ? await this.approvalHandler({ approvalId: pending.approvalId, reply: press.reply, identity }) : undefined;
       if (line !== undefined) {
         this.cardApprovals.delete(press.instanceId);
         await this.sendToChat(pending.chatKey, line);
-      } else if (unionMode || isExternalIdentity(this.name, pending.identity)) {
-        await this.sendToChat(pending.chatKey, `按钮未能提交审批。${cardReplyWords(pending.approvalId)}`);
-      }
+      } else if ("toPresser" in by) await this.transmit({ route: "direct", conversationId: "", ...by.toPresser }, "text", by.text);
+      else if ("toGroup" in by) await this.sendToChat(pending.chatKey, by.toGroup);
     } catch (error) {
       const detail = error instanceof Error ? error.message : String(error);
       this.log(`channel ${this.name}: card press handling failed (${detail})`);
