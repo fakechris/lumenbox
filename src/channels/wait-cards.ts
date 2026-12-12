@@ -153,6 +153,19 @@ export class WaitCards {
     if (this.ledger.get(waitId) !== undefined || this.posting.has(waitId)) this.here.add(waitId);
   }
 
+  /** A refusal can be a line of text too. Only a settled consent consumes its reply address. */
+  tryApproval(id: string, pushed: PushedApprovals, answer: () => string | undefined, stillWaiting: () => boolean) {
+    this.answeringHere(id);
+    try {
+      const line = answer();
+      if (stillWaiting()) return { settled: false, line };
+      pushed.delete(id);
+      return { settled: true, line };
+    } finally {
+      if (stillWaiting()) this.here.delete(id);
+    }
+  }
+
   answerApprovalText(
     adapter: string,
     message: WrittenAt & { text: string },
@@ -175,9 +188,10 @@ export class WaitCards {
     pushed.forgetEnded(message);
     const reply = targeted?.reply ?? parseApprovalReply(message.text);
     if (reply === undefined) return undefined;
-    pushed.delete(pending.approvalId);
-    this.answeringHere(pending.approvalId);
-    return (pending.ended ? undefined : answer?.(pending.approvalId, reply, message.identity)) ??
+    const { approvalId, ended } = pending;
+    const result = this.tryApproval(approvalId, pushed, () => ended ? undefined : answer?.(approvalId, reply, message.identity),
+      () => !ended && this.deps.waits("approval", approvalId));
+    return result.line ??
       (targeted !== undefined ? CONSENT_GONE : "That consent is no longer waiting — it may have been answered from the app, or the turn moved on. Send the request again if it still needs doing.");
   }
 

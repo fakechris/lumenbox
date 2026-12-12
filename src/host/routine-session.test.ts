@@ -159,12 +159,21 @@ test("a run with no chat still has its commitments written down; a routine that 
 
     const quiet = await runRoutine(host, { agent: mia.id, prompt: "[scheduled] weekly retro", slug: "weekly-retro", toolScope: ["read_file"] });
     assert.deepEqual(reconciled, ["weekly-retro in routine/weekly-retro: Next week: send the invoice."], "what it committed to is checked and kept though no chat hears it, so its next run opens with it");
-    assert.deepEqual(prompted[0], { conversation: "routine/weekly-retro", toolScope: ["read_file", "Checkpoint", "ReportRoutineOutcome", "SendRoutineMessage"] }, "its declared tools, and the host tools for notes, structured outcome, and outbound gate");
+    assert.deepEqual(prompted[0], { conversation: "routine/weekly-retro", toolScope: ["read_file", "Checkpoint", "ReportRoutineOutcome"] }, "its declared tools, and the host tools for notes, structured outcome only");
     assert.deepEqual([quiet.result, quiet.said, delivered], ["unreported", "Next week: send the invoice.", []], "an undeclared routine turn is recorded as unreported; nothing was sent anywhere");
 
     await runRoutine(host, { agent: mia.id, prompt: "Remind them about the invoice.", deliver: "feishu:oc_ops", identity: "reminder:1", origin: "host:reminder" });
     assert.deepEqual(prompted[1], { conversation: conversationIdFor("feishu:oc_ops"), origin: "host:reminder" }, "a member's reminder is said in the chat it was set in, with that chat's history");
     assert.deepEqual(delivered, ["feishu:oc_ops: Next week: send the invoice."]);
+    const failed = await runRoutine({ ...host, delivery: () => ({
+      ledger: new RoutineResultLedger(join(dir, "results.jsonl")), recentChat: () => [],
+      deliverToChat: async () => { throw new Error("network timeout"); },
+    }) }, { agent: mia.id, prompt: "Reminder", deliver: "feishu:oc_other", identity: "reminder:2", origin: "host:reminder" });
+    assert.equal(failed.result, "blocked");
+    assert.equal(failed.code, "delivery_unconfirmed");
+    const receipt = new RoutineResultLedger(join(dir, "results.jsonl")).lastFor("reminder:2");
+    assert.equal(receipt?.result, "done");
+    assert.equal(receipt?.deliveryError, "network timeout");
     assert.deepEqual(routineConversations(registry, mia.id), ["routine/weekly-retro"], "and is given no conversation of its own");
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });

@@ -928,14 +928,12 @@ export class SkillCache {
         }
       } catch {
         // Same reasoning for anything loadSkills did not catch itself.
-      } finally {
-        // Armed when the read *finishes*, however it finished. At the start it would
-        // gate the callers who arrive during it; never, and a failing box is re-listed
-        // on every turn.
-        this.attemptAt = this.now();
-        this.inFlight = undefined;
       }
-    })();
+    })().finally(() => {
+      // Even a synchronous error obtaining roots must clear the slot *after* assignment.
+      this.inFlight = undefined;
+      this.attemptAt = this.now();
+    });
     await this.inFlight;
     return this.loaded;
   }

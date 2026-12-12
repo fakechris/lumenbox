@@ -7,7 +7,8 @@
 
 import type { Draft, OutboxDrafts } from "../host/outbox-drafts.ts";
 import type { PolicyGate } from "../host/policy.ts";
-import type { RoutineGrantLedger } from "../host/routine-grants.ts";
+import type { RoutineOutboundBridge } from "../host/routine-outbound.ts";
+import { isSignedInPerson, type RoutineGrantLedger } from "../host/routine-grants.ts";
 import { apiError } from "./api-error.ts";
 import { type OutboxAnswerChoice, answerDraft } from "./outbox-answer.ts";
 
@@ -16,6 +17,7 @@ export async function outboxRoute(
   deps: {
     drafts: Pick<OutboxDrafts, "get" | "decide" | "waiting">;
     policy: Pick<PolicyGate, "pending" | "grant" | "deny">;
+    resolveRoutine?: RoutineOutboundBridge["resolve"];
     routineGrants?: Pick<RoutineGrantLedger, "approve" | "activeProof">;
     readJson: () => Promise<Record<string, unknown>>;
     /** Whether this caller may answer for the agent that drafted it; driving, like any consent. */
@@ -39,7 +41,12 @@ export async function outboxRoute(
             : undefined;
   if (answer === undefined) return { status: 400, body: apiError("outbox-decision") };
   // The same path as an answer from a phone (outbox-answer.ts).
-  const decided = answerDraft(deps, draft.id, answer, deps.by(), deps.decider());
+  const decider = deps.decider();
+  const grant = answer.decision === "approve_and_grant";
+  if (grant && !isSignedInPerson(decider)) return { status: 403, body: apiError("outbox-decision") };
+  const verifiedRoutine = grant && draft.routine ? await deps.resolveRoutine?.(draft.routine.slug, draft.agentId).catch(() => undefined) : undefined;
+  if (grant && !deps.mayAnswer(draft)) return { status: 403, body: apiError("outbox-decision") };
+  const decided = answerDraft({ ...deps, ...(verifiedRoutine ? { verifiedRoutine } : {}) }, draft.id, answer, deps.by(), decider);
   if (!decided.ok) {
     const code = decided.why === "empty-body" ? "outbox-empty-body"
       : decided.why === "no-reason" ? "outbox-no-reason"

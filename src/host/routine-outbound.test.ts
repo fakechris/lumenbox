@@ -17,9 +17,9 @@ import {
   createRoutineOutboundBridge,
   dispatchRoutineOutbound,
   normalizeRoutineOutboundTarget,
-  routineOutboundBlockedAfter,
 } from "./routine-outbound.ts";
 import { finishRoutineRun, RoutineResultLedger } from "./routine-resolve.ts";
+import { dispatchRoutineOutcome, type RoutineRunMarks, routineRunEnd } from "./routine-outcome.ts";
 import type { Skill } from "./skills.ts";
 import type { ToolContext } from "./tools.ts";
 import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
@@ -30,6 +30,7 @@ function makeSkill(overrides: Partial<Skill> = {}): Skill {
   return {
     scope: "global",
     helpers: [],
+    outbound: [{ action: "send_message", channel: "feishu", target: "oc_customer" }],
     slug: "daily-brief",
     name: "Daily Brief",
     description: "Send daily brief to customer room",
@@ -64,11 +65,12 @@ function makeHarness(opts: {
   skillBody?: string;
   extraFiles?: Record<string, string>;
   policyDenyAll?: boolean;
+  enforce?: boolean;
   conversation?: string;
 }) {
   const root = tempDir("agentbox-routine-outbound-");
   const skill = opts.skill ?? makeSkill();
-  let skillBody = opts.skillBody ?? "---\nname: Daily Brief\ndeliver: feishu:oc_customer\nescalate: feishu:oc_internal_ops\n---\nSummarize today.";
+  let skillBody = opts.skillBody ?? "---\nname: Daily Brief\noutbound: send_message:feishu:oc_customer\ndeliver: feishu:oc_customer\nescalate: feishu:oc_internal_ops\n---\nSummarize today.";
   const files: Record<string, string> = { [skill.path]: skillBody, ...(opts.extraFiles ?? {}) };
   const routineGrants = new RoutineGrantLedger({ path: join(root, "routine-grants.jsonl") });
   const policy = new PolicyGate({
@@ -80,6 +82,7 @@ function makeHarness(opts: {
       wakeWindowMinutes: 10,
       approvalRequiredTools: [],
       approvalRequiredCommands: [],
+      ...(opts.enforce ? { tierGate: "enforce" as const } : {}),
     },
     spentSince: () => 0,
     ...(opts.policyDenyAll ? { rules: { decide: () => ({ id: "r-deny", effect: "deny", text: "operator locked outbound" }) } as never } : {}),
@@ -197,8 +200,15 @@ test("valid hash-bound grant delivers directly; editing SKILL.md invalidates gra
     assert.deepEqual(h.delivered[0]!.meta, { slug: "daily-brief", agentId: "agent-ada", grantId: proof.id });
     assert.equal(h.outbox.waiting().length, 0);
 
+    const stopped = await dispatchRoutineOutbound({ ...h.context, routineRunOf: () => ({
+      state: "taken", declared: { outcome: "blocked", needsHuman: "risk" },
+    }) }, { action: "send_message", channel: "feishu", target: "oc_customer", body: "stop", why: "risk" });
+    assert.equal(stopped.isError, true);
+    assert.equal(h.delivered.length, 1);
+    assert.equal(h.outbox.waiting().length, 0);
+
     // Edit SKILL.md -> hash changes -> grant invalidated -> intercepted with hash_mismatch
-    h.setSkillBody("---\nname: Daily Brief\ndeliver: feishu:oc_customer\n---\nSummarize today AND mention discount.");
+    h.setSkillBody("---\nname: Daily Brief\noutbound: send_message:feishu:oc_customer\ndeliver: feishu:oc_customer\n---\nSummarize today AND mention discount.");
     const hashV2 = h.currentHash();
     assert.notEqual(hashV2, hashV1);
 
@@ -238,6 +248,17 @@ test("undeclared outbound target is intercepted with target_not_declared and nev
   }
 });
 
+test("an old proof never substitutes for a missing declaration", async () => {
+  const h = makeHarness({ skillBody: "---\nname: Daily Brief\n---\nNo declaration" });
+  try {
+    const send = { action: "send_message" as const, channel: "feishu", target: "oc_customer" };
+    h.routineGrants.approve({ slug: h.skill.slug, agentId: "agent-ada", contentHash: h.currentHash(), grants: [send], by: "user:ada" });
+    await dispatchRoutineOutbound(h.context, { ...send, body: "report", why: "daily" });
+    assert.equal(h.delivered.length, 0);
+    assert.equal(h.outbox.waiting()[0]?.routine?.reason, "target_not_declared");
+  } finally { h.cleanup(); }
+});
+
 test("hard policy deny stays refused and does NOT park in Outbox", async () => {
   const h = makeHarness({ policyDenyAll: true });
   try {
@@ -261,16 +282,19 @@ test("hard policy deny stays refused and does NOT park in Outbox", async () => {
   }
 });
 
-test("routineOutboundBlockedAfter detects intercepted outbound tool result in transcript", () => {
-  const transcript = [
-    { role: "user", text: "Run daily brief" },
-    { role: "assistant", kind: "blocks", blocks: [{ type: "tool_use", id: "tc-1", name: ROUTINE_OUTBOUND_TOOL }] },
-    { role: "user", kind: "results", blocks: [{ type: "tool_result", tool_use_id: "tc-1", content: "Outcome: blocked — parked in Outbox as ob-12345678 (no_grant). Nothing was sent." }] },
-  ];
-  const hit = routineOutboundBlockedAfter(transcript, 1);
-  assert.equal(hit?.draftId, "ob-12345678");
-  assert.match(hit?.reason ?? "", /ob-12345678: no_grant/);
-  assert.equal(routineOutboundBlockedAfter(transcript, 3), undefined);
+test("a send held in the Outbox is recorded on the live Run as it happens, so the run is blocked whatever it declares (INV-2973)", async () => {
+  const h = makeHarness({});
+  try {
+    const run: RoutineRunMarks = { state: "taken" };
+    const context = { ...h.context, routineRunOf: () => run } as ToolContext;
+    await dispatchRoutineOutbound(context, { action: "send_message", channel: "feishu", target: "oc_customer", body: "hi", why: "daily" });
+    assert.match(run.parked?.draftId ?? "", /^ob-/);
+    assert.match(run.parked?.reason ?? "", /intercepted into Outbox/);
+    dispatchRoutineOutcome({ outcome: "done" }, "routine/daily-brief", () => run);
+    assert.equal(routineRunEnd({ result: "done" as const }, run, undefined).result, "blocked");
+  } finally {
+    h.cleanup();
+  }
 });
 
 test("finishRoutineRun suppresses business deliver chat push on blocked/failed/partial runs (INV-2960)", async () => {
@@ -278,7 +302,7 @@ test("finishRoutineRun suppresses business deliver chat push on blocked/failed/p
   try {
     const ledger = new RoutineResultLedger(join(root, "routine-results.jsonl"));
     const pushed: string[] = [];
-    for (const result of ["blocked", "failed", "partial"] as const) {
+    for (const result of ["blocked", "failed", "partial", "unreported", "noop"] as const) {
       await finishRoutineRun(
         {
           slug: "daily-brief",
@@ -302,7 +326,7 @@ test("finishRoutineRun suppresses business deliver chat push on blocked/failed/p
     }
     assert.equal(pushed.length, 0, "non-success routine runs must NEVER pollute the business deliver room");
     const recorded = ledger.list({ slug: "daily-brief" });
-    assert.equal(recorded.length, 3);
+    assert.equal(recorded.length, 5);
     assert.ok(recorded.every(row => row.delivered === false));
 
     // Success run still delivers normally
@@ -343,4 +367,25 @@ test("computeRoutineContentHash includes check script when present", async () =>
   files["/skills/daily-brief/check.sh"] = "echo changed";
   const h2 = await computeRoutineContentHash(boxOver(files), skill);
   assert.notEqual(h1, h2);
+});
+
+test("real dispatch checks a repeated send once and makes one Outbox consent for a new risk", async () => {
+  const { dispatchTool } = await import("./tools.ts");
+  const h = makeHarness({ enforce: true });
+  try {
+    const declaration = { action: "send_message" as const, channel: "feishu", target: "oc_customer" };
+    h.routineGrants.approve({ slug: "daily-brief", agentId: "agent-ada", contentHash: h.currentHash(), grants: [declaration], by: "user:chris" });
+    const input = { ...declaration, body: "Daily KPI", why: "Scheduled brief" };
+    for (let n = 0; n < 2; n++) {
+      const result = await dispatchTool(ROUTINE_OUTBOUND_TOOL, input, h.context);
+      assert.match(result.text, /Outcome: delivered/);
+    }
+    assert.equal(h.policy.pending().length, 0);
+    await dispatchTool(ROUTINE_OUTBOUND_TOOL, input, { ...h.context, reviewAsks: "New risk" });
+    assert.equal(h.delivered.length, 2);
+    assert.equal(h.outbox.waiting().length, 1);
+    assert.deepEqual(h.policy.pending().map(p => p.id), [h.outbox.waiting()[0]?.approvalId]);
+  } finally {
+    h.cleanup();
+  }
 });

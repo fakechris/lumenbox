@@ -58,7 +58,7 @@ interface Pushed { chat: string; text: string; purpose?: OutboundPurpose; reply?
  */
 async function hostOver(world: { bus: AgentBus; registry: AgentRegistry; frontId: string }, dir: string, pendingWork: PendingWork, routines: () => { scheduled: readonly Record<string, unknown>[]; hooked: readonly Record<string, unknown>[] }) {
   const { Scheduler } = await import("./schedule.ts");
-  const { runRoutine } = await import("./routine-run.ts");
+  const { runRoutine } = await import("./scenario-routine.ts");
   const { RoutineResultLedger } = await import("./routine-resolve.ts");
   const { bus, registry, frontId } = world;
   const sent: Pushed[] = [], told: { to: string; text: string }[] = [], pending: Promise<unknown>[] = [];
@@ -72,7 +72,7 @@ async function hostOver(world: { bus: AgentBus; registry: AgentRegistry; frontId
     const scheduler = new Scheduler({
       due: async () => routines().scheduled as never,
       hooked: async () => routines().hooked as never,
-      run: (agent, prompt, deliver, slug, toolScope, deliverWhen, identity, origin, urgency) => {
+      run: (agent, prompt, deliver, slug, toolScope, deliverWhen, identity, origin, urgency, token) => {
         const run = runRoutine({
           registry, bus, usage: { spentByTurns: () => 0 },
           prompt: (who, text, options) => registry.withContext(who, options.conversation ?? "main", async () => {
@@ -89,7 +89,7 @@ async function hostOver(world: { bus: AgentBus; registry: AgentRegistry; frontId
               return { delivered: true };
             },
           }),
-        }, { agent, prompt, deliver, slug, toolScope, deliverWhen, identity, origin, urgency });
+        }, { agent, prompt, deliver, slug, toolScope, deliverWhen, identity, origin, urgency, run: token });
         pending.push(run.catch(() => {}));
         return run;
       },
@@ -273,7 +273,9 @@ test("an urgent call while a routine is mid-run: the run makes way within one ro
       if (!seen.includes("something urgent took the agent")) { await fork.held; return { call: "bash", input: { command: "echo auditing" } }; }
       return { say: 'The audit found 3 stale invoices.\nHANDOFF: {"status":"done","reason":"audited"}' };
     }
-    if (opened.includes("Disk alert")) { alertAtWork = true; await alert.held; return { say: "db-1 was at 97%. I cleared the temp files; it is at 61% now." }; }
+    if (opened.includes("Disk alert")) { alertAtWork = true; await alert.held;
+      if (!JSON.stringify(messages.at(-1)).includes("Routine outcome recorded")) return { call: "ReportRoutineOutcome", input: { outcome: "done" } };
+      return { say: "db-1 was at 97%. I cleared the temp files; it is at 61% now." }; }
     if (opened.includes("Queue check")) {
       routineRounds += 1;
       if (routineRounds === 1) return { call: "bash", input: { command: "echo checking the queue" } };
@@ -381,7 +383,8 @@ test("urgent alerts while the agent is paused at its spend line: each is on the 
   const script: Script = async ({ opened, messages }) => {
     // What the run was sent: the newest thing in its conversation, which keeps the runs before it.
     const sent = messages.findLast(message => message.role === "user")?.content ?? "";
-    if (opened.includes("Disk alert")) { alertRuns.push(typeof sent === "string" ? sent : JSON.stringify(sent)); return { say: "db-1 is at 61% now. Nothing to clear." }; }
+    if (opened.includes("Disk alert")) { if (JSON.stringify(sent).includes("Routine outcome recorded")) return { say: "db-1 is at 61% now. Nothing to clear." };
+      alertRuns.push(typeof sent === "string" ? sent : JSON.stringify(sent)); return { call: "ReportRoutineOutcome", input: { outcome: "done" } }; }
     return { say: "?" };
   };
   const episode = await runEpisode({

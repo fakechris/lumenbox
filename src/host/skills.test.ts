@@ -660,3 +660,20 @@ test("structured outbound declarations parse cleanly and prose or wildcards are 
   );
   assert.ok("problem" in prose, "prose outbound declaration is refused");
 });
+
+test("a synchronous root lookup failure leaves the next forced discovery free to read", async () => {
+  let attempts = 0, reads = 0;
+  const source: SkillSource = {
+    async listDir() { reads++; return { entries: [] }; },
+    async readFile() { throw new Error("empty directory"); },
+  };
+  const cache = new SkillCache(() => source, () => {
+    if (++attempts === 1) throw new Error("box disconnected");
+    return [];
+  });
+  await cache.refresh();
+  assert.equal(reads, 0);
+  await Promise.all([cache.refresh(true), cache.refresh()]);
+  assert.equal(attempts, 2);
+  assert.equal(reads, 1);
+});

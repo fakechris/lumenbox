@@ -30,7 +30,7 @@ useTempDirCleanup();
 /** The orchestrator's routine runner over an episode's bus and registry: the real `runRoutine`, the real scheduler, a chat door that records. */
 async function routineWorld(world: { bus: AgentBus; registry: AgentRegistry; frontId: string }, dir: string, routines: () => readonly Record<string, unknown>[]) {
   const { Scheduler } = await import("./schedule.ts");
-  const { runRoutine } = await import("./routine-run.ts");
+  const { runRoutine } = await import("./scenario-routine.ts");
   const { RoutineResultLedger } = await import("./routine-resolve.ts");
   const ledger = new RoutineResultLedger(join(dir, "routine-results.jsonl")), pushed: { chat: string; text: string }[] = [], pending: Promise<unknown>[] = [];
   const host = (registry: AgentRegistry): import("./routine-run.ts").RoutineRunHost => ({
@@ -43,10 +43,12 @@ async function routineWorld(world: { bus: AgentBus; registry: AgentRegistry; fro
     delivery: () => ({ ledger, recentChat: () => [], deliverToChat: async (chat, text) => { pushed.push({ chat, text }); return { delivered: true }; } }),
   });
   /** A host process: the scheduler reads the run list back from disk, and nothing in memory is carried over. */
+  const help: string[] = [];
   const start = (registry: AgentRegistry = world.registry) => new Scheduler({
+    requestHelp: (key, agent, kind) => { help.push([key, agent, kind].join("/")); },
     due: async () => routines() as never,
-    run: (agent, prompt, deliver, slug, toolScope, deliverWhen, identity, origin) => {
-      const run = runRoutine(host(registry), { agent, prompt, deliver, slug, toolScope, deliverWhen, identity, origin });
+    run: (agent, prompt, deliver, slug, toolScope, deliverWhen, identity, origin, _urgency, token) => {
+      const run = runRoutine(host(registry), { agent, prompt, deliver, slug, toolScope, deliverWhen, identity, origin, run: token });
       pending.push(run.catch(() => {}));
       return run;
     },
@@ -55,7 +57,7 @@ async function routineWorld(world: { bus: AgentBus; registry: AgentRegistry; fro
   });
   /** Everything a tick started has ended and is on the run list. */
   const settled = async () => { while (pending.length > 0) await Promise.all(pending.splice(0)); await new Promise(resolve => setImmediate(resolve)); };
-  return { start, settled, pushed };
+  return { start, settled, pushed, help };
 }
 
 const DAYS = Number(process.env.ROUTINE_SCENARIO_DAYS ?? 1);
@@ -192,4 +194,32 @@ test("a routine that reports to a chat runs in its own conversation: the chat is
     },
   });
   try { assert.deepEqual(result.score.refusals, []); } finally { result.cleanup(); rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("a read-only delegation can reach a human without any chat or approval tools", async () => {
+  const dir = tempDir("routine-help-");
+  await runEpisode({
+    team: [{ name: "Nova" }], says: [],
+    script: ({ offered, messages }) => {
+      assert.ok(offered.includes("ReportRoutineOutcome"));
+      for (const name of ["AskUser", "AskSecret", "SendRoutineMessage", "Tell"]) assert.ok(!offered.includes(name));
+      if (JSON.stringify(messages.at(-1)).includes("Routine outcome recorded")) return { say: "private diagnostic" };
+      return { call: "ReportRoutineOutcome", input: { outcome: "blocked", needsHuman: "credential" } };
+    },
+    drive: async ({ bus, registry, frontId }) => {
+      const { parseSchedule } = await import("./schedule.ts");
+      const parsed = parseSchedule("@every 1d");
+      assert.ok("schedule" in parsed);
+      const world = await routineWorld({ bus, registry, frontId }, dir, () => [{
+        slug: "sync", name: "Sync", path: "/home/box/work/skills/sync/SKILL.md", schedule: parsed.schedule,
+        deliver: "feishu:oc_customer", deliverWhen: "always", allowedTools: ["read_file"], whenIdle: "run",
+      }]);
+      const scheduler = world.start();
+      assert.deepEqual(await scheduler.runNow("sync"), { ok: true });
+      await world.settled();
+      assert.deepEqual(world.help, ["sync/" + frontId + "/credential"]);
+      assert.deepEqual(world.pushed, []);
+      assert.equal(scheduler.runs("sync")[0]?.outcome, "blocked");
+    },
+  });
 });

@@ -12,7 +12,7 @@ import { ExceptionLedger, noteRoutineEnd } from "./exceptions.ts";
 import { PendingWork } from "./pending-work.ts";
 import { RoutineResultLedger } from "./routine-resolve.ts";
 import { runRoutine, type RoutineRunHost } from "./routine-run.ts";
-import { ROUTINE_OUTCOME_TOOL, dispatchRoutineOutcome, routineOutcomeAfter, routineOutcomeToolDefinition } from "./routine-outcome.ts";
+import { ROUTINE_OUTCOME_TOOL, type RoutineRunMarks, dispatchRoutineOutcome, routineOutcomeToolDefinition } from "./routine-outcome.ts";
 import { routineConversation } from "./routine-session.ts";
 import { isRoutineSuccess } from "./run-result.ts";
 import { Scheduler } from "./schedule.ts";
@@ -35,16 +35,17 @@ test("ReportRoutineOutcome validates outcomes, requires reasons on blocked/faile
   assert.equal(dispatchRoutineOutcome({ outcome: "partial" }, "routine/daily").isError, true, "unknown outcome refused");
 });
 
-test("routineOutcomeAfter reads the last valid non-error declaration in the slice", () => {
-  const entries = [
-    { role: "assistant", kind: "blocks", blocks: [{ type: "tool_use", id: "t1", name: ROUTINE_OUTCOME_TOOL, input: { outcome: "blocked" } }] },
-    { role: "user", kind: "results", blocks: [{ type: "tool_result", tool_use_id: "t1", content: "error", is_error: true }] },
-    { role: "assistant", kind: "blocks", blocks: [{ type: "tool_use", id: "t2", name: ROUTINE_OUTCOME_TOOL, input: { outcome: "blocked", reason: "auth expired" } }] },
-    { role: "user", kind: "results", blocks: [{ type: "tool_result", tool_use_id: "t2", content: "recorded" }] },
-  ];
-  assert.deepEqual(routineOutcomeAfter(entries, 0), { outcome: "blocked", reason: "auth expired" });
-  assert.equal(routineOutcomeAfter(entries, 0)?.outcome, "blocked");
-  assert.equal(routineOutcomeAfter(entries.slice(0, 2), 0), undefined, "errored tool call is ignored");
+test("the last valid declaration made while the run is going is the one its Run keeps; a refused call records nothing (INV-2973)", () => {
+  const run: RoutineRunMarks = { state: "taken" };
+  const runOf = () => run;
+  assert.equal(dispatchRoutineOutcome({ outcome: "blocked" }, "routine/daily", runOf).isError, true);
+  assert.equal(run.declared, undefined, "a refused call is no declaration");
+  dispatchRoutineOutcome({ outcome: "blocked", reason: "auth expired" }, "routine/daily", runOf);
+  assert.deepEqual(run.declared, { outcome: "blocked", reason: "auth expired" });
+  run.state = "ended";
+  const late = dispatchRoutineOutcome({ outcome: "done" }, "routine/daily", runOf);
+  assert.match(late.text, /counts for no run/);
+  assert.deepEqual(run.declared, { outcome: "blocked", reason: "auth expired" }, "a run that ended keeps its ending");
 });
 
 test("runRoutine marks undeclared turns as unreported, honors structured outcomes, and writes routine-results.jsonl when deliver is omitted", async () => {
@@ -55,6 +56,8 @@ test("runRoutine marks undeclared turns as unreported, honors structured outcome
     const results = new RoutineResultLedger(join(dir, "routine-results.jsonl"));
     const delivered: string[] = [];
 
+    let live: RoutineRunMarks = { state: "taken" };
+    const fresh = () => { live = { state: "taken" }; return live as never; };
     const makeHost = (onPrompt: (agent: string, conversation: string) => void): RoutineRunHost => ({
       registry,
       usage: { spentByTurns: () => 0 },
@@ -77,7 +80,7 @@ test("runRoutine marks undeclared turns as unreported, honors structured outcome
       makeHost((agent, conv) => {
         registry.appendTranscript(agent, { role: "assistant", text: "Blocked by missing credentials.", at: new Date().toISOString() }, conv);
       }),
-      { agent: mia.id, prompt: "[scheduled] check alerts", slug: "alerts-check" }
+      { agent: mia.id, prompt: "[scheduled] check alerts", slug: "alerts-check", run: fresh() }
     );
     assert.equal(unreported.result, "unreported");
     assert.deepEqual(delivered, [], "no external chat delivery when deliver is undefined");
@@ -90,19 +93,10 @@ test("runRoutine marks undeclared turns as unreported, honors structured outcome
     // 2. Explicit ReportRoutineOutcome(blocked) -> blocked with declared reason, recorded in routine-results.jsonl.
     const blocked = await runRoutine(
       makeHost((agent, conv) => {
-        registry.appendTranscript(agent, {
-          role: "assistant", kind: "blocks",
-          blocks: [{ type: "tool_use", id: "o1", name: ROUTINE_OUTCOME_TOOL, input: { outcome: "blocked", reason: "Feishu token expired" } }],
-          at: new Date().toISOString(),
-        }, conv);
-        registry.appendTranscript(agent, {
-          role: "user", kind: "results",
-          blocks: [{ type: "tool_result", tool_use_id: "o1", content: "Routine outcome recorded: blocked" }],
-          at: new Date().toISOString(),
-        }, conv);
+        dispatchRoutineOutcome({ outcome: "blocked", reason: "Feishu token expired" }, conv, () => live);
         registry.appendTranscript(agent, { role: "assistant", text: "Cannot reach Feishu.", at: new Date().toISOString() }, conv);
       }),
-      { agent: mia.id, prompt: "[scheduled] check alerts", slug: "alerts-check" }
+      { agent: mia.id, prompt: "[scheduled] check alerts", slug: "alerts-check", run: fresh() }
     );
     assert.equal(blocked.result, "blocked");
     assert.equal(blocked.reason, "Feishu token expired");
@@ -111,19 +105,10 @@ test("runRoutine marks undeclared turns as unreported, honors structured outcome
     // 3. Explicit ReportRoutineOutcome(done) -> done.
     const done = await runRoutine(
       makeHost((agent, conv) => {
-        registry.appendTranscript(agent, {
-          role: "assistant", kind: "blocks",
-          blocks: [{ type: "tool_use", id: "o2", name: ROUTINE_OUTCOME_TOOL, input: { outcome: "done", reason: "all 3 services healthy" } }],
-          at: new Date().toISOString(),
-        }, conv);
-        registry.appendTranscript(agent, {
-          role: "user", kind: "results",
-          blocks: [{ type: "tool_result", tool_use_id: "o2", content: "Routine outcome recorded: done" }],
-          at: new Date().toISOString(),
-        }, conv);
+        dispatchRoutineOutcome({ outcome: "done", reason: "all 3 services healthy" }, conv, () => live);
         registry.appendTranscript(agent, { role: "assistant", text: "All green.", at: new Date().toISOString() }, conv);
       }),
-      { agent: mia.id, prompt: "[scheduled] check alerts", slug: "alerts-check" }
+      { agent: mia.id, prompt: "[scheduled] check alerts", slug: "alerts-check", run: fresh() }
     );
     assert.equal(done.result, "done");
     assert.equal(results.lastFor("alerts-check")?.result, "done");
@@ -146,14 +131,15 @@ test("noteRoutineEnd clears historical exceptions only on real success outcomes 
     noteRoutineEnd(ledger, "sync-job", "ada", "failed", "provider 503");
     assert.equal(ledger.list().filter(e => e.resolvedAt === undefined).length, 1);
 
+    // Unreported is the owner's to look at too (INV-2973): its own entry, and it clears nothing.
     noteRoutineEnd(ledger, "sync-job", "ada", "unreported", "routine ended without calling ReportRoutineOutcome");
-    assert.equal(ledger.list().filter(e => e.resolvedAt === undefined).length, 1, "unreported must not clear open exception");
+    assert.equal(ledger.list().filter(e => e.resolvedAt === undefined).length, 2, "unreported must not clear open exception");
 
     noteRoutineEnd(ledger, "sync-job", "ada", "partial", "turn budget");
-    assert.equal(ledger.list().filter(e => e.resolvedAt === undefined).length, 1, "partial must not clear open exception");
+    assert.equal(ledger.list().filter(e => e.resolvedAt === undefined).length, 2, "partial must not clear open exception");
 
     noteRoutineEnd(ledger, "sync-job", "ada", "blocked", "missing credential");
-    assert.equal(ledger.list().filter(e => e.resolvedAt === undefined).length, 2, "blocked records an issue and leaves prior open");
+    assert.equal(ledger.list().filter(e => e.resolvedAt === undefined).length, 3, "blocked records an issue and leaves prior open");
 
     noteRoutineEnd(ledger, "sync-job", "ada", "noop", "nothing to sync");
     assert.equal(ledger.list().filter(e => e.resolvedAt === undefined).length, 0, "noop is a real success and resolves open routine exceptions");
@@ -227,16 +213,7 @@ test("a routine Run waits for its derived background Fork via work-owed before s
     const conv = routineConversation("deep-check");
     activeWake = (async () => {
       await new Promise(r => setTimeout(r, 20));
-      registry.appendTranscript(mia.id, {
-        role: "assistant", kind: "blocks",
-        blocks: [{ type: "tool_use", id: "o-final", name: ROUTINE_OUTCOME_TOOL, input: { outcome: "done", reason: "fork diagnostics complete" } }],
-        at: new Date().toISOString(),
-      }, conv);
-      registry.appendTranscript(mia.id, {
-        role: "user", kind: "results",
-        blocks: [{ type: "tool_result", tool_use_id: "o-final", content: "Routine outcome recorded: done" }],
-        at: new Date().toISOString(),
-      }, conv);
+      dispatchRoutineOutcome({ outcome: "done", reason: "fork diagnostics complete" }, conv, c => scheduler.liveRunIn(c));
       registry.appendTranscript(mia.id, { role: "assistant", text: "Diagnostics complete: 0 errors.", at: new Date().toISOString() }, conv);
       wakeTurnDone = true;
     })();
@@ -262,7 +239,7 @@ test("settleWork uses owedTo/owedCount to wait until owed ledger items settle", 
     const world = owedWorldOf({ pendingWork: ledger });
     let settles = 0;
     let done = false;
-    const p = settleWork(world, workOfRun("run-42", "mia", "routine/check"), async () => { settles += 1; }, { onSettled: world.onSettled, pollMs: 15 }).then(() => { done = true; });
+    const p = settleWork(world, workOfRun("run-42", "mia", "routine/check"), async () => { settles += 1; }, { ...(world.onSettled !== undefined ? { onSettled: world.onSettled } : {}) }).then(() => { done = true; });
     await new Promise(r => setTimeout(r, 35));
     assert.equal(done, false);
     ledger.commit([{ id, how: "done" }]);

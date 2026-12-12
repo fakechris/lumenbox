@@ -46,7 +46,7 @@ function loggedIn(home: string, index: number): string {
 test("a routine that declares a desktop borrows one per run with the login copied in, the person keeps the agent's own, and every loan is given back (INV-2684)", { timeout: 120_000 }, async () => {
   const { mock } = await import("node:test");
   const { Scheduler } = await import("./schedule.ts");
-  const { runRoutine } = await import("./routine-run.ts");
+  const { runRoutine } = await import("./scenario-routine.ts");
   const { routineBusy } = await import("./routine-start.ts");
   const { desktopLostNote } = await import("./routine-desktop.ts");
   const { BorrowedDesktops } = await import("./borrowed-desktop.ts");
@@ -135,7 +135,7 @@ test("a routine that declares a desktop borrows one per run with the login copie
         appendFileSync(ledgerPath, `${JSON.stringify({ slug: "old-brief", at: "2026-12-01T10:00:00.000Z", event: "started", agent: frontId })}\n${JSON.stringify({ slug: "old-brief", at: "2026-12-01T10:01:00.000Z", event: "finished", agent: frontId, result: "done" })}\n`);
         const scheduler = new Scheduler({
           due: async () => routines(),
-          run: (agent, prompt, deliver, slug, toolScope, deliverWhen, identity, origin) => {
+          run: (agent, prompt, deliver, slug, toolScope, deliverWhen, identity, origin, _urgency, token) => {
             const run = runRoutine({
               registry, bus, usage: { spentByTurns: () => 0 }, desktops,
               prompt: (id, text, options) => registry.withContext(id, options.conversation ?? "main", async () => {
@@ -145,7 +145,7 @@ test("a routine that declares a desktop borrows one per run with the login copie
               }),
               settleIn: (agentId, conversation) => conversationIdle(bus, agentId, conversation),
               delivery: () => ({ ledger: results, recentChat: () => [], deliverToChat: async () => ({ delivered: true }) }),
-            }, { agent, prompt, deliver, slug, toolScope, deliverWhen, identity, origin });
+            }, { agent, prompt, deliver, slug, toolScope, deliverWhen, identity, origin, run: token });
             pending.push(run.catch(() => {}));
             return run;
           },

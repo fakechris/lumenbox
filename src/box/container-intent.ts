@@ -19,13 +19,15 @@
  * the holder does inside is its own business: a re-create stops and starts under one intent.
  */
 import { AsyncLocalStorage } from "node:async_hooks";
-import { closeSync, mkdirSync, openSync, readFileSync, rmSync, writeSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
+import { reserveWriter } from "../process-lock.ts";
+import { join } from "node:path";
 import { processStart } from "../host/home-lock.ts";
 
 export type ContainerAction = "start" | "re-create" | "stop";
 
 export interface ContainerIntent {
+  reserved?: true;
   action: ContainerAction;
   pid: number;
   /** When the holder's process started, where the system can say. */
@@ -95,26 +97,20 @@ export async function withContainerIntent<T>(containerName: string, action: Cont
   const path = fileFor(options.dir, containerName);
   if (inside.getStore()?.has(path)) return run();
   const pid = options.pid ?? process.pid, started = (options.startOf ?? processStart)(pid);
-  const mine: ContainerIntent = { action, pid, ...(started !== undefined ? { started } : {}), at: (options.now?.() ?? new Date()).toISOString() };
-  mkdirSync(dirname(path), { recursive: true });
-  for (let attempt = 0; ; attempt++) {
-    try {
-      // Exclusive create: of two actors arriving together, one gets the file and the other reads it.
-      const fd = openSync(path, "wx", 0o600);
-      writeSync(fd, `${JSON.stringify(mine)}\n`);
-      closeSync(fd);
-      break;
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-      const held = read(path);
-      if (held !== undefined && holds(held, options)) throw new ContainerBusyError(containerName, held);
-      if (attempt >= 2) throw new Error(`${path} could not be taken. Remove it if no LumenBox process is changing the box, then try again.`);
-      rmSync(path, { force: true }); // its holder died half way: the container is whatever it left, which the caller reads next
-    }
-  }
+  const mine: ContainerIntent = { reserved: true, action, pid, ...(started !== undefined ? { started } : {}), at: (options.now?.() ?? new Date()).toISOString() };
+  const release = reserveWriter(path, () => {
+    const held = read(path);
+    return held ? new ContainerBusyError(containerName, held) : new Error(`Container ${containerName} is busy. Try again shortly.`);
+  });
   try {
-    return await inside.run(new Set([...(inside.getStore() ?? []), path]), run);
-  } finally {
-    if (read(path)?.pid === pid) rmSync(path, { force: true });
-  }
+    const held = read(path);
+    if (held && !held.reserved && holds(held, options)) throw new ContainerBusyError(containerName, held);
+    writeFileSync(path, JSON.stringify(mine) + "\n", { mode: 0o600 });
+    const active = new Set([...(inside.getStore() ?? []), path]);
+    try { return await inside.run(active, run); }
+    finally {
+      active.delete(path);
+      rmSync(path, { force: true });
+    }
+  } finally { release(); }
 }

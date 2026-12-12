@@ -55,6 +55,7 @@ import type { SpendLimits } from "./spend-limits.ts"; import type { PersonRecord
 import type { TaskStore } from "./tasks.ts"; import { watchDependencies } from "./task-deps.ts";
 import type { OutboxDrafts } from "./outbox-drafts.ts";
 import { fakeModel } from "./testing/fake-model.ts";
+import { scenarioRunOf } from "./scenario-routine.ts";
 import { runTurn, type TurnEvent } from "./turn.ts";
 import { runForOutcome } from "./turn-run.ts";
 import type { ToolPermissions } from "./tool-permissions.ts"; import { permissionsInEffect } from "../agents/config-versions.ts";
@@ -563,6 +564,7 @@ export async function runEpisode(options: EpisodeOptions): Promise<EpisodeResult
     }
     observations.push({ at: clock++, agent: record.profile.name, kind: "turn", text: conversation });
     await runTurn(record, inbound, signal, {
+      routineRunOf: (c: string) => scenarioRunOf(bus, c),
       onEnd, turnId, executionId,
       client,
       ...(inbound[0]?.resumeOf !== undefined ? { resumeOf: inbound[0].resumeOf } : {}), // as the orchestrator hands a resumed turn its marker

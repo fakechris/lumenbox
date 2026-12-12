@@ -12,18 +12,12 @@
  * ended: marked `stopped` by a run that left on purpose, left unmarked by one that died. The
  * recovery reads that as part of what the last run left.
  *
- * "Alive" is a comparison of identity, not of a number. A pid is reused: after a crash or a power
- * loss the file names a pid that may by now belong to some other program, and a lock that obeyed
- * it would refuse every start until a person deleted a file. So the record also carries when its
- * holder's process started, as the system reports it, and a pid whose process started at another
- * time is not the holder. Where the system cannot be asked (Windows), the holder refreshes a
- * heartbeat in the file instead, and a holder whose heartbeat has gone quiet is gone.
- *
- * A lock file, not a lock call: it has to be readable by the next process after its holder is
- * dead, and no coordination service is wanted for one machine's home.
+ * The SQLite reservation guards the whole run. PID and heartbeat checks are for older hosts
+ * that wrote only the JSON record. A stale heartbeat cannot evict a writer holding a reservation.
  */
 import { execFileSync } from "node:child_process";
-import { closeSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync, writeSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
+import { reserveWriter } from "../process-lock.ts";
 import { join } from "node:path";
 
 export const HOME_LOCK_FILE = "HOST.lock";
@@ -32,6 +26,7 @@ export const HOME_LOCK_FILE = "HOST.lock";
 export type LastStop = "none" | "stopped" | "died";
 
 interface LockRecord {
+  reserved?: true;
   pid: number;
   at: string;
   /** When the holder's process started, in the system's own words; absent where it cannot be asked. */
@@ -107,33 +102,25 @@ function read(path: string): LockRecord | undefined {
 export function holdHome(home: string, options: HomeLockOptions = {}): HomeHold {
   const path = join(home, HOME_LOCK_FILE), pid = options.pid ?? process.pid, alive = options.alive ?? there, now = options.now ?? (() => new Date());
   const startOf = options.startOf ?? processStart, started = startOf(pid);
-  let mine: LockRecord = { pid, at: now().toISOString(), ...(started !== undefined ? { started } : { beat: now().toISOString() }) };
+  let mine: LockRecord = { reserved: true, pid, at: now().toISOString(), ...(started !== undefined ? { started } : { beat: now().toISOString() }) };
   /** Whether the process the record names is the one that wrote it, and still there. */
   const holds = (held: LockRecord): boolean => {
     if (!alive(held.pid)) return false;
     if (held.started !== undefined) { const seen = startOf(held.pid); return seen === undefined || seen === held.started; } // cannot be asked now: obeyed, not displaced
     return held.beat === undefined || now().getTime() - Date.parse(held.beat) < HEARTBEAT_STALE_MS;
   };
-  let last: LastStop = "none";
-  mkdirSync(home, { recursive: true });
-  for (let attempt = 0; ; attempt++) {
-    try {
-      // Exclusive create: of two processes starting at once, one gets the file and the other reads it.
-      const fd = openSync(path, "wx", 0o600);
-      writeSync(fd, `${JSON.stringify(mine)}\n`);
-      closeSync(fd);
-      break;
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-      const held = read(path);
-      // A holder that said it stopped is leaving or gone; one that did not is displaced only when its process is.
-      if (held !== undefined && held.pid !== pid && held.stopped === undefined && holds(held)) throw new HomeHeldError(home, held.pid);
-      if (attempt >= 2) throw new Error(`${path} could not be taken. Remove it if no LumenBox process is running, then start again.`);
-      // The same process starting a host again (an embedded restart) has not died: that is a stop.
-      if (held !== undefined) last = held.stopped !== undefined || held.pid === pid ? "stopped" : "died";
-      rmSync(path, { force: true });
-    }
+  const release = reserveWriter(path, () => new HomeHeldError(home, read(path)?.pid ?? 0));
+  let last: LastStop;
+  try {
+    const held = read(path);
+    if (held && !held.reserved && held.pid !== pid && !held.stopped && holds(held)) throw new HomeHeldError(home, held.pid);
+    last = !held ? "none" : held.stopped || (!held.reserved && held.pid === pid) ? "stopped" : "died";
+    writeFileSync(path, JSON.stringify(mine) + "\n", { mode: 0o600 });
+  } catch (error) {
+    release();
+    throw error;
   }
+  let closed = false;
   // Over the file it already holds, in place: each record is longer than the one before it, and a stop must create nothing —
   // it runs in a signal handler, often while whoever stopped the process is already removing the home.
   const write = () => {
@@ -148,13 +135,14 @@ export function holdHome(home: string, options: HomeLockOptions = {}): HomeHold 
   beating?.unref();
   return {
     last,
-    name: boot => { if (boot !== undefined && read(path)?.pid === pid) { mine = { ...mine, boot }; write(); } },
+    name: boot => { if (!closed && boot !== undefined && read(path)?.pid === pid) { mine = { ...mine, boot }; write(); } },
     stopped: how => {
       // Only its own record: a process that lost the home to another must not mark that one as stopped.
       if (beating !== undefined) clearInterval(beating);
-      if (mine.stopped !== undefined || read(path)?.pid !== pid) return;
+      if (closed) return;
+      closed = true;
       mine = { ...mine, stopped: { at: now().toISOString(), how } };
-      write();
+      try { if (read(path)?.pid === pid) write(); } finally { release(); }
     },
   };
 }

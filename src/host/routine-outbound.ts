@@ -22,8 +22,9 @@ import {
   routineOutboundFrom,
 } from "./routine-grants.ts";
 import { isRoutineConversation, routineOfConversation } from "./routine-session.ts";
+import { markRoutineParked } from "./routine-outcome.ts";
 import type { BoxClient } from "../box/client.ts";
-import type { Skill } from "./skills.ts";
+import { parseSkillFile, type Skill } from "./skills.ts";
 import type { ToolContext } from "./tools.ts";
 import type { ToolOutcome } from "./tool-outcome.ts";
 
@@ -62,9 +63,9 @@ export interface RoutineOutboundBridge {
   }): Promise<{ delivered: boolean; why?: string }>;
 }
 
-export interface RoutineOutboundBlocked {
-  draftId: string;
-  reason: string;
+
+export function declaresSend(resolved: RoutineOutboundResolution, send: RoutineOutboundDeclaration): boolean {
+  return resolved.declared?.some(item => item.action === send.action && item.channel === send.channel && item.target === send.target) === true;
 }
 
 export function routineOutboundToolDefinition(): Anthropic.Tool {
@@ -128,11 +129,12 @@ export type RoutineFiles = {
  */
 export async function readRoutineFiles(box: RoutineFiles, skill: { path: string; check?: string }): Promise<{ dir: string; files: Record<string, string> }> {
   const dir = posix.dirname(skill.path);
-  const files: Record<string, string> = {};
+  const files: Record<string, string> = Object.create(null);
   const readWhole = async (abs: string, name: string) => {
     const read = await box.readFile(abs);
     if (read.truncated === true) throw new Error(`${name} is too large for the host to read in full`);
-    files[name] = read.content ?? "";
+    if (read.content === undefined) throw new Error(`${name} has no readable content`);
+    files[name] = read.content;
   };
   const walk = async (rel: string, depth: number): Promise<void> => {
     if (depth > MAX_ROUTINE_DEPTH) throw new Error(`its folder is nested deeper than ${MAX_ROUTINE_DEPTH} levels`);
@@ -142,18 +144,17 @@ export async function readRoutineFiles(box: RoutineFiles, skill: { path: string;
       if (Object.keys(files).length >= MAX_ROUTINE_FILES) throw new Error(`its folder holds more than ${MAX_ROUTINE_FILES} files`);
       if (entry.type === "directory") await walk(name, depth + 1);
       else if (entry.type === "file" || (entry.type === "symlink" && entry.target_type === "file")) await readWhole(posix.join(dir, name), name);
-      // A link to a folder or anything else is part of the routine by its name; it is not followed.
-      else files[name] = `\0${entry.type}:${entry.target_type ?? ""}`;
+      else throw new Error(`Cannot verify ${name} (${entry.type})`);
     }
   };
   await walk("", 0);
+  if (files["SKILL.md"] === undefined) throw new Error("Missing SKILL.md");
   const check = skill.check?.trim() ?? "";
   const checkPath = check === "" ? undefined : check.startsWith("/") ? check : posix.join(dir, check);
-  if (checkPath !== undefined && !checkPath.startsWith(`${dir}/`)) {
-    // A check script that does not exist yet is left out; creating it later changes the hash.
-    await readWhole(checkPath, checkPath).catch((error: unknown) => {
-      if (!/ENOENT|not found|no such file/i.test(error instanceof Error ? error.message : String(error))) throw error;
-    });
+  if (checkPath !== undefined) {
+    const relative = posix.relative(dir, checkPath);
+    if (relative.startsWith("../")) await readWhole(checkPath, checkPath);
+    else if (files[relative] === undefined) throw new Error(`Missing check script: ${check}`);
   }
   return { dir, files };
 }
@@ -168,12 +169,18 @@ export async function computeRoutineContentHash(box: RoutineFiles, skill: { path
  * on ordinary person-to-agent turns), mirroring `applyRoutineOutcomeRoster` (INV-2958).
  */
 /** Shared non-isolated host tool deps spread into each ToolContext in turn.ts. */
-export function hostExtrasForTurn<T extends { orgKnowledge?: unknown; outbox?: unknown; routineOutbound?: unknown }>(
+export function hostExtrasForTurn<T extends { orgKnowledge?: unknown; outbox?: unknown; routineOutbound?: unknown; routineRunOf?: (conversation: string) => { id: string } | undefined }>(
   deps: T,
-  isolated: boolean
-): Pick<T, "orgKnowledge" | "outbox" | "routineOutbound"> {
-  if (isolated) return {};
+  isolated: boolean, workId?: string
+): Pick<T, "orgKnowledge" | "outbox" | "routineOutbound" | "routineRunOf"> {
+  // The live routine Run, so the outcome and Outbox tools record on it as they are called (INV-2973).
+  const run = deps.routineRunOf === undefined ? {} : { routineRunOf: ((conversation: string) => {
+    const active = deps.routineRunOf?.(conversation);
+    return workId === undefined || active?.id === workId ? active : undefined;
+  }) as T["routineRunOf"] };
+  if (isolated) return run;
   return {
+    ...run,
     ...(deps.orgKnowledge !== undefined ? { orgKnowledge: deps.orgKnowledge } : {}),
     ...(deps.outbox !== undefined ? { outbox: deps.outbox } : {}),
     ...(deps.routineOutbound !== undefined ? { routineOutbound: deps.routineOutbound } : {}),
@@ -288,7 +295,14 @@ export async function dispatchRoutineOutbound(
     return { text: "Outcome: refused — this agent is stopped by a person.", isError: true };
   }
 
+  const { toolGateRequest } = await import("./run-later-gate.ts");
   const resolved = await bridge.resolve(slug, context.agent.id);
+  if (context.routineRunOf) {
+    const run = context.routineRunOf(conversation);
+    if (run?.state !== "taken" || run.declared?.needsHuman) {
+      return { text: "Outcome: refused — the run ended or requested help. Nothing was sent.", isError: true };
+    }
+  }
   if (resolved === undefined || resolved.unverified !== undefined) {
     const why = resolved?.unverified === undefined ? "" : ` (${resolved.unverified})`;
     return { text: `Outcome: refused — routine "${slug}" could not be verified on disk${why}; nothing was sent.`, isError: true };
@@ -301,20 +315,14 @@ export async function dispatchRoutineOutbound(
     channel: declaration.channel,
     target: declaration.target,
   };
+  const declaredMatch = declaresSend(resolved, declaration);
   const grantVerdict = context.policy.checkRoutineOutbound({ ...checkPayload, agentId: context.agent.id });
   const decision = context.policy.check({
-    kind: "tool",
-    agentId: context.agent.id,
-    agentName: context.agent.profile.name,
-    ...(context.turnId !== undefined ? { turnId: context.turnId } : {}),
-    ...(context.toolUseId !== undefined ? { callId: context.toolUseId } : {}),
-    ...(context.caller?.userId !== undefined ? { principalId: context.caller.userId } : {}),
-    tool: ROUTINE_OUTBOUND_TOOL,
-    input: { action: declaration.action, channel: declaration.channel, target: declaration.target },
+    ...toolGateRequest(ROUTINE_OUTBOUND_TOOL, { ...input, ...declaration }, context),
     routineOutbound: checkPayload,
   });
 
-  if (decision.allow && grantVerdict.allowed) {
+  if (declaredMatch && decision.allow && grantVerdict.allowed) {
     const sent = await bridge.deliver({
       chatKey,
       body,
@@ -335,20 +343,12 @@ export async function dispatchRoutineOutbound(
   }
 
   // Hard operator deny (rules.yaml deny, spend/stop, etc.) stays refused and does NOT park in Outbox.
-  if (!decision.allow && decision.approval === undefined) {
+  if (!decision.allow && !decision.outboxAsk && decision.approval === undefined) {
     if (grantVerdict.allowed || decision.reason !== grantVerdict.message) {
       return { text: `Outcome: refused — ${decision.reason}`, isError: true };
     }
   }
 
-  const declaredMatch =
-    resolved.declared === undefined ||
-    resolved.declared.some(
-      item =>
-        item.action === declaration.action &&
-        item.channel === declaration.channel &&
-        item.target === declaration.target
-    );
   // Unapproved routine, changed content hash, undeclared target, or taint/ask: intercept into Outbox.
   const reason: DraftRoutineReason = !declaredMatch
     ? "target_not_declared"
@@ -373,6 +373,8 @@ export async function dispatchRoutineOutbound(
   if ("error" in parked) {
     return { text: `Outcome: refused — ${parked.error}.`, isError: true };
   }
+  // On the Run, as it happens: even if the model omits ReportRoutineOutcome or reports `done`, the run is blocked (INV-2973).
+  markRoutineParked(context.routineRunOf, conversation, { draftId: parked.id, reason: `outbound send intercepted into Outbox (${parked.id}: ${reason})` });
   const detail = !grantVerdict.allowed ? grantVerdict.message : "policy requires human confirmation for this outbound send";
   const prefix = parked.deduplicated
     ? `${ROUTINE_OUTBOUND_BLOCKED_PREFIX}already parked in Outbox as ${parked.id} (${reason})`
@@ -382,11 +384,6 @@ export async function dispatchRoutineOutbound(
   };
 }
 
-/**
- * Inspects a routine run's transcript slice to detect whether the host intercepted an outbound send
- * into Outbox (`SendRoutineMessage` blocked or `Outbox` drafted). This is host-authoritative: even
- * if the model omits `ReportRoutineOutcome` or falsely reports `done`, the host knows the run blocked.
- */
 /** Builds the host's RoutineOutboundBridge over the box skill catalog and outbound delivery door. */
 /** Builds the routine outbound bridge directly from an Orchestrator-like host, keeping orchestrator.ts compact. */
 export function routineOutboundForHost(
@@ -431,14 +428,17 @@ export function createRoutineOutboundBridge(deps: {
       if (skill === undefined) return undefined;
       const read = await readRoutineFiles(box, skill).then(
         got => ({ ...got, contentHash: routineContentHash(got.files) }),
-        (error: unknown) => ({ dir: posix.dirname(skill.path), files: {}, contentHash: "", unverified: error instanceof Error ? error.message : String(error) })
+        (error: unknown) => ({ dir: posix.dirname(skill.path), files: {} as Record<string, string>, contentHash: "", unverified: error instanceof Error ? error.message : String(error) })
       );
+      const meta = parseSkillFile(read.files["SKILL.md"] ?? "").meta;
+      const declaration = routineOutboundFrom(skill.slug, meta.outbound);
+      if ("problem" in declaration || (meta.check?.trim() ?? "") !== (skill.check?.trim() ?? "")) return undefined;
       const ownerPrincipalId = deps.ownerOf?.(agentId);
       return {
         slug: skill.slug,
         ...(boxId !== undefined ? { boxId } : {}),
         ...read,
-        ...(skill.outbound !== undefined ? { declared: skill.outbound } : {}),
+        ...(declaration.outbound !== undefined ? { declared: declaration.outbound } : {}),
         ...(ownerPrincipalId !== undefined ? { ownerPrincipalId } : {}),
       };
     },
@@ -449,50 +449,4 @@ export function createRoutineOutboundBridge(deps: {
       return deps.deliver(chatKey, body, { slug, agentId, grantId });
     },
   };
-}
-
-export function routineOutboundBlockedAfter(
-  entries: readonly unknown[],
-  afterIndex: number
-): RoutineOutboundBlocked | undefined {
-  let blocked: RoutineOutboundBlocked | undefined;
-  const toolNames = new Map<string, string>();
-  for (let i = Math.max(0, afterIndex); i < entries.length; i += 1) {
-    const entry = entries[i] as {
-      role?: string;
-      kind?: string;
-      blocks?: Array<{ type?: string; id?: string; name?: string; tool_use_id?: string; content?: unknown; is_error?: boolean }>;
-    };
-    if (entry.role === "assistant" && entry.kind === "blocks" && Array.isArray(entry.blocks)) {
-      for (const block of entry.blocks) {
-        if (block.type === "tool_use" && typeof block.id === "string" && typeof block.name === "string") {
-          toolNames.set(block.id, block.name);
-        }
-      }
-      continue;
-    }
-    if (entry.role !== "user" || entry.kind !== "results" || !Array.isArray(entry.blocks)) continue;
-    for (const block of entry.blocks) {
-      if (block.type !== "tool_result" || block.is_error === true || typeof block.tool_use_id !== "string") continue;
-      const toolName = toolNames.get(block.tool_use_id);
-      if (toolName !== ROUTINE_OUTBOUND_TOOL && toolName !== "Outbox") continue;
-      const content = typeof block.content === "string" ? block.content : "";
-      const routineMatch = /^Outcome: blocked — (?:already )?parked in Outbox as (ob-[a-f0-9]+) \(([^)]+)\)/.exec(content);
-      if (routineMatch !== null) {
-        blocked = {
-          draftId: routineMatch[1]!,
-          reason: `outbound send intercepted into Outbox (${routineMatch[1]}: ${routineMatch[2]})`,
-        };
-        continue;
-      }
-      const outboxMatch = /^Outcome: in the Outbox as (ob-[a-f0-9]+),/.exec(content);
-      if (outboxMatch !== null) {
-        blocked = {
-          draftId: outboxMatch[1]!,
-          reason: `outbound draft parked in Outbox (${outboxMatch[1]}) waiting for approval`,
-        };
-      }
-    }
-  }
-  return blocked;
 }

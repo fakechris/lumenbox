@@ -24,7 +24,7 @@ export function triggerPrompt(
     `[scheduled] This turn was started by a timer, not by a person. ${
       deliver === undefined
         ? "Nobody is waiting on a reply and no one will answer a question, so do the work and record the result where it can be found later."
-        : "Nobody will answer a question, so decide rather than ask — but your reply is delivered to a chat where people will read it, so write it for them."
+        : "Nobody will answer a question in the delivery chat, so handle ordinary decisions yourself — but your reply is delivered to a chat where people will read it, so write it for them."
     } The rules for unattended work in your system prompt apply: the routine and its host-approved permissions are your whole authorization, and any unapproved step ` +
       "is a recommendation in your result, not an action. For external messages, use SendRoutineMessage (never raw shell IM CLIs) so the host verifies grants or parks unapproved sends in Outbox. " +
       (deliver && deliverWhen === "always" ? "Report every run, including a brief all-clear when nothing changed." :
@@ -36,7 +36,7 @@ export function triggerPrompt(
       ? `If it produces something, write it under ${work} and say the path — that is how anyone sees it. ` +
         "If it cannot run, say why in one line rather than retrying: this will come round again."
       : "Your final message is what the chat receives, so make it the thing itself — the brief, the summary, the numbers — not a report that a brief was written. " +
-        `Keep routine checks backstage unless the reader needs them. Keep it short enough to read on a phone; put the long version under ${work} and name the file. If it could not run, say so in one line: this comes round again.`,
+        `Keep routine checks backstage unless the reader needs them. Keep it short enough to read on a phone; put the long version under ${work} and name the file. Report blocked runs privately through ReportRoutineOutcome.`,
   ].join("\n");
 }
 
@@ -49,7 +49,7 @@ export function listenerPrompt(
   return [
     `[listener] This turn was started because a message matched the **${skillName}** routine, not because ` +
       "someone addressed you. Your reply is delivered to the chat it was said in, where people will read it; " +
-      "nobody will answer a question, so decide rather than ask. The rules for unattended work in your " +
+      "use ReportRoutineOutcome for human help, never the delivery chat. The rules for unattended work in your " +
       "system prompt apply: the routine and its host-approved permissions are your whole authorization, and any unapproved step " +
       "is a recommendation in your result, not an action.",
     "",

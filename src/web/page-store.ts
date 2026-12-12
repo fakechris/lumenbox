@@ -171,6 +171,14 @@ function storeNew(): PageStore {
 }
 
 /** A stream position, `epoch:seq`, or null when the text is not one. */
+// Only the event stream establishes a host generation. A response from an unknown
+// generation can be older OR newer. The stream reset requests fresh snapshots.
+function storeStaleRead(store: PageStore, at: StorePosition | null, cursor: StorePosition | null): boolean {
+  if (!at) return false;
+  return !!store.past[at.epoch] || (store.epoch !== "" && store.epoch !== at.epoch)
+    || (!!cursor && cursor.epoch === at.epoch && at.seq < cursor.seq);
+}
+
 function storePosition(id: string | null | undefined): StorePosition | null {
   const match = /^(.*):(\d+)$/.exec(id || "");
   return match ? { epoch: match[1]!, seq: Number(match[2]) } : null;
@@ -236,9 +244,11 @@ function storeApply(store: PageStore, event: StoreEvent, id?: string | null): St
   const change: StoreChange = { duplicate: false, reset: false, flight: false, expired: false, tasks: false, lists: [], attention: false, cards: false };
   if (!event || typeof event.type !== "string") return change;
   const at = storePosition(id), flight = store.flight;
-  if (at && store.epoch === at.epoch && at.seq <= store.seq) { change.duplicate = true; return change; }
+  if (at && (store.past[at.epoch] || (store.epoch === at.epoch && at.seq <= store.seq))) { change.duplicate = true; return change; }
   const restarted = !!at && store.epoch !== "" && store.epoch !== at.epoch;
-  if (event.type === "reset" || restarted) {
+  const crossed = at && store.epoch === "" && [flight.cursor, store.tasks.cursor, ...Object.values(store.lists).map(list => list.cursor)]
+    .some(cursor => cursor && cursor.epoch !== at.epoch);
+  if (event.type === "reset" || restarted || crossed) {
     // Nothing held can be replayed across the gap. A read already installed from the new epoch stays the truth.
     change.reset = true;
     flight.log = [];
@@ -315,10 +325,9 @@ function storeTaskRows(store: PageStore): TaskRow[] {
  */
 function storeInstallTasks(store: PageStore, snapshot: TasksSnapshot): "installed" | "stale" | "again" {
   const tasks = store.tasks, at = storePosition(snapshot && snapshot.position);
-  const sameStream = !!at && (store.epoch === "" || store.epoch === at.epoch);
-  if (at && (store.past[at.epoch] || (tasks.cursor && tasks.cursor.epoch === at.epoch && at.seq < tasks.cursor.seq))) return "stale";
-  if (at && sameStream && at.seq < tasks.lost) return "again";
-  const fresh = !at || !sameStream || (!!tasks.cursor && tasks.cursor.epoch !== at.epoch);
+  if (storeStaleRead(store, at, tasks.cursor)) return "stale";
+  if (at && at.seq < tasks.lost) return "again";
+  const fresh = !at || (!!tasks.cursor && tasks.cursor.epoch !== at.epoch);
   const rows: Record<string, TaskRow> = {}, read: Record<string, number> = {}, dirty: Record<string, number> = {};
   (snapshot.tasks || []).forEach(function (row) {
     const held = fresh ? undefined : tasks.at[row.id];
@@ -328,7 +337,6 @@ function storeInstallTasks(store: PageStore, snapshot: TasksSnapshot): "installe
   if (!fresh && at) Object.keys(tasks.dirty).forEach(function (id) { if (tasks.dirty[id]! > at.seq) dirty[id] = tasks.dirty[id]!; });
   tasks.rows = rows; tasks.at = read; tasks.dirty = dirty; tasks.order = (snapshot.tasks || []).map(function (row) { return row.id; });
   tasks.cursor = at;
-  if (at && !sameStream) tasks.lost = -1; // another life of the host: what was lost in the old one is not this one's
   tasks.rev++; tasks.list = null;
   return "installed";
 }
@@ -414,14 +422,13 @@ function storeListStale(store: PageStore, name: string): boolean {
  * The list stays marked when an event after the read's position may have changed it.
  */
 function storeListAdmit(store: PageStore, list: ListSlice, position: string | null | undefined): "installed" | "stale" | "again" {
-  const at = storePosition(position), sameStream = !!at && (store.epoch === "" || store.epoch === at.epoch);
-  if (at && (store.past[at.epoch] || (list.cursor && list.cursor.epoch === at.epoch && at.seq < list.cursor.seq))) return "stale";
-  if (at && sameStream && at.seq < list.lost) return "again";
+  const at = storePosition(position);
+  if (storeStaleRead(store, at, list.cursor)) return "stale";
+  if (at && at.seq < list.lost) return "again";
   // What ended at or before the read is already out of it; what ended after is still taken out of it.
-  Object.keys(list.gone).forEach(function (key) { if (list.gone[key] !== Infinity && (!at || !sameStream || list.gone[key]! <= at.seq)) delete list.gone[key]; });
-  if (!at || !sameStream || list.stale <= at.seq) list.stale = -1;
+  Object.keys(list.gone).forEach(function (key) { if (list.gone[key] !== Infinity && (!at || list.gone[key]! <= at.seq)) delete list.gone[key]; });
+  if (!at || list.stale <= at.seq) list.stale = -1;
   list.cursor = at;
-  if (at && !sameStream) list.lost = -1; // another life of the host: what was lost in the old one is not this one's
   list.rev++;
   return "installed";
 }
@@ -530,7 +537,7 @@ function storeTake(store: PageStore, name: string, asked: number): boolean {
  */
 function storeCheckpoint(store: PageStore, id: string | null | undefined): "first" | "same" | "gap" {
   const at = storePosition(id), flight = store.flight;
-  if (!at) return "same";
+  if (!at || store.past[at.epoch]) return "same";
   if (store.epoch === "") {
     // A read already installed from before this position may have missed what happened in between.
     const held = [flight.cursor, store.tasks.cursor].concat(Object.keys(store.lists).map(function (name) { return store.lists[name]!.cursor; }));
@@ -549,10 +556,9 @@ function storeCheckpoint(store: PageStore, id: string | null | undefined): "firs
  */
 function storeInstallFlight(store: PageStore, snapshot: FlightSnapshot): "installed" | "stale" | "again" {
   const flight = store.flight, at = storePosition(snapshot && snapshot.cursor);
-  const sameStream = !!at && (store.epoch === "" || store.epoch === at.epoch);
-  if (at && (store.past[at.epoch] || (flight.cursor && flight.cursor.epoch === at.epoch && at.seq < flight.cursor.seq))) return "stale";
-  if (at && sameStream && at.seq < flight.lost) return "again";
-  const replay = at && sameStream ? flight.log.filter(function (row) { return row.seq > at.seq; }) : [];
+  if (storeStaleRead(store, at, flight.cursor)) return "stale";
+  if (at && at.seq < flight.lost) return "again";
+  const replay = at ? flight.log.filter(function (row) { return row.seq > at.seq; }) : [];
   flight.turns = {}; flight.ended = {}; flight.stalled = {}; flight.started = {};
   (snapshot.turns || []).forEach(function (turn) { flight.turns[turn.turnId] = { turnId: turn.turnId, agentId: turn.agentId, conversation: turn.conversation, executionId: turn.executionId }; });
   (snapshot.stalled || []).forEach(function (stall) {
@@ -561,7 +567,6 @@ function storeInstallFlight(store: PageStore, snapshot: FlightSnapshot): "instal
   replay.forEach(function (row) { storeFlightEvent(flight, row.event, row.seq); });
   flight.log = replay;
   flight.cursor = at;
-  if (at && !sameStream) flight.lost = -1; // another life of the host: what was lost in the old one is not this one's
   // A stop asked of a turn that the read no longer holds is over with it.
   Object.keys(store.stops).forEach(function (key) {
     const asked = store.stops[key]!;
@@ -639,7 +644,7 @@ function storeNotStarted(store: PageStore, agentId: string, conversation: string
   return stall && (messageIds || []).some(function (id) { return stall.messageIds.indexOf(id) >= 0; }) ? stall : undefined;
 }
 
-export const pageStore = { storeNew, storePosition, storeKey, storeRecordEvent, storeFlightEvent, storeFlightType, storeApply,
+export const pageStore = { storeNew, storeStaleRead, storePosition, storeKey, storeRecordEvent, storeFlightEvent, storeFlightType, storeApply,
   storeTaskEvent, storeTaskAsk, storeTasksLost, storeTasksDirty, storeTaskRows, storeInstallTasks, storeInstallTaskRows,
   storeListNew, storeEventLists, storeListTouch, storeListLost, storeListStale, storeListAdmit, storeNeedGone, storeCardGone, storeSecretsAnswered, storeListsEvent,
   storeInstallAttention, storeInstallState, storeInstallCards,
