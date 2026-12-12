@@ -42,7 +42,7 @@ test("one authenticated webhook waits through a slow start; other writes are not
   const relayIdentity = join(home, "relay-host-key.json");
   const slug = "startup-hook", root = skillsDir(undefined);
   const hook = new Webhooks(webhooksPath(home)).ensure(registry.box.id, slug);
-  const post = (secret: string) => fetch(`${base}/hooks/${hook.id}`, {
+  const post = (secret: string, wait = 0) => fetch(`${base}/hooks/${hook.id}?wait=${wait}`, {
     method: "POST", headers: { authorization: `Bearer ${secret}` }, body: "A test event",
   });
   const dialling = signal(), connected = signal();
@@ -71,7 +71,7 @@ test("one authenticated webhook waits through a slow start; other writes are not
       method: "POST", headers: { authorization: "Bearer t0k" }, body: JSON.stringify({ agent: agent.id, text: "must not run" }),
     })).status, 503);
     let answered = false;
-    const early = post(hook.secret).then(reply => { answered = true; return reply; });
+    const early = post(hook.secret, 0.01).then(reply => { answered = true; return reply; });
     void early.catch(() => {});
     await new Promise(resolve => setTimeout(resolve, 80));
     assert.equal(answered, false);
@@ -84,6 +84,7 @@ test("one authenticated webhook waits through a slow start; other writes are not
     assert.equal((await fetch(base + "/readyz")).status, 200);
     assert.equal((await early).status, 202, "the original request succeeds without resending");
     assert.equal(logs.filter(line => line.includes(`webhook ${hook.id}: ${slug} started`)).length, 1);
+    assert.equal((await post(hook.secret, 1)).status, 200, "a ready host can still return a waited-for result");
   } finally {
     connected.resolve();
     (await starting?.catch(() => undefined))?.();

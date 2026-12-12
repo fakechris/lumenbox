@@ -106,8 +106,9 @@ POST /hooks/<id>?wait=30
 
 A shortcut can then show the result instead of trusting that something happened. If the routine
 outlives the wait the answer is `202 {"done":false}` — the work is not cancelled, and the run is
-in the app. Without the parameter nothing changes: `202` immediately, which is right for a phone
-on a train.
+in the app. Time spent waiting for Host recovery uses this budget too. If it uses up the budget,
+the accepted request returns `202` after starting the routine, without waiting for its answer.
+Omit `wait` if you only need the acceptance response.
 
 ## Signed bodies
 

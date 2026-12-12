@@ -2775,6 +2775,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
       return;
     }
 
+    const waitingSince = performance.now();
     if (!(await webhookStartup.wait(res))) {
       if (!res.destroyed) startingResponse(res);
       return;
@@ -2784,8 +2785,9 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
     // a caller that can show an answer — a shortcut that wants to display the result rather than
     // trust that something happened. Capped below the timeouts a phone and a proxy impose.
     const waitSeconds = waitSecondsOf(query.get("wait")), from = webhookCaller(req.headers);
-    if (waitSeconds > 0) {
-      const timeout = new Promise<"timeout">(resolve => setTimeout(() => resolve("timeout"), waitSeconds * 1000));
+    const remaining = waitSeconds * 1000 - (performance.now() - waitingSince);
+    if (remaining > 0) {
+      const timeout = new Promise<"timeout">(resolve => setTimeout(() => resolve("timeout"), remaining).unref());
       const run = orchestrator.scheduler.fireWebhook(record, body, from, { wait: true });
       const outcome = await Promise.race([run, timeout]);
       if (outcome === "timeout") {
