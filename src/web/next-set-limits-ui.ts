@@ -27,10 +27,11 @@ function limitsBlock() {
   if (limits.push === null && limits.spend === null) return null;
   var box = el("section", "setting"), spend = (limits.spend && limits.spend.agents) || {}, push = limits.push || {};
   box.appendChild(el("h2", "group", t("ui.next.limits.title")));
-  var alerts = limits.spend && limits.spend.alertsOnly;
-  box.appendChild(el("p", "why", t(alerts ? "ui.next.limits.alerts" : "ui.next.limits.note")));
+  var server = !!(limits.spend && limits.spend.alertsOnly);
+  box.appendChild(el("p", "why", t(server ? "ui.next.limits.alerts" : "ui.next.limits.note")));
   Object.keys(next.agents).map(function (id) { return next.agents[id]; }).forEach(function (agent) {
     var fold = el("details", "fold"), body = el("div", "fold-body"), mine = spend[agent.id] || {}, sent = push[agent.id] || {}, caps = mine.limits || {};
+    var alerts = server && mine.operating !== "stops";
     var said = t("ui.next.limits.today", { spent: (mine.spent || 0).toFixed(2), sent: sent.sent || 0 }) + (mine.pausedAt ? " · " + t("ui.next.limits.paused") : "");
     fold.appendChild(el("summary", "", agent.name + " · " + said));
     var field2 = function (said, value, send) {
@@ -45,6 +46,15 @@ function limitsBlock() {
     };
     field2(t(alerts ? "ui.next.limits.dayAlert" : "ui.next.limits.perDay"), caps.perDay, function (value) { return postJson("/api/agents/spend-limits", { id: agent.id, perDay: value }); });
     field2(t(alerts ? "ui.next.limits.wakeAlert" : "ui.next.limits.perWake"), caps.perWake, function (value) { return postJson("/api/agents/spend-limits", { id: agent.id, perWake: value }); });
+    if (server) { // an organisation runs continuously; an Admin can put one agent back on stopping lines (INV-3001)
+      var stops = el("input"), stopLabel = el("label", "tool");
+      stops.type = "checkbox"; stops.checked = mine.operating === "stops";
+      stops.addEventListener("change", function () {
+        postJson("/api/agents/spend-limits", { id: agent.id, operating: stops.checked ? "stops" : null })
+          .then(function () { toast(t("ui.next.settings.saved2")); loadLimits(); }, function (error) { failed(error); loadLimits(); });
+      });
+      stopLabel.appendChild(stops); stopLabel.appendChild(document.createTextNode(" " + t("ui.next.limits.stops"))); body.appendChild(stopLabel);
+    }
     field2(t("ui.next.limits.pushes"), sent.perDay, function (value) { return postJson("/api/agents/push-budget", { id: agent.id, perDay: value }); });
     if ((mine.unpricedModels || []).length) body.appendChild(el("p", "why", t("ui.next.spend.unpriced", { models: mine.unpricedModels.join(", ") })));
     fold.appendChild(body); box.appendChild(fold);

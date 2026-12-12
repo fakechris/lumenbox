@@ -546,6 +546,33 @@ test("cost accrues from every continuation's report, and a spent budget ends wit
 });
 
 
+test("on an organisation a Goal over its budget goes on, and the admins are told once (INV-3001)", async () => {
+  const { SpendLimits } = await import("./spend-limits.ts");
+  const { goalBudgetOnlyAlerts } = await import("./continuous-work.ts");
+  const alerts: string[] = [];
+  const lines = new SpendLimits({ alertsOnly: () => true, ledger: () => [], rates: () => ({}), nameOf: id => id, notify: text => alerts.push(text), log: () => {},
+    isPaused: () => false, pause: async () => assert.fail("no pause"), resume: async () => {} });
+  let step = 0; // each round moves the plan on: real progress, so the stall check stays quiet
+  const h = harness({ durableState: () => ({ plan: `step ${step++}`, todos: [] }), budgetOnlyAlerts: (task, budget) => goalBudgetOnlyAlerts(lines, task.assigneeId, task.id, budget) });
+  try {
+    h.tasks.setPursuit(h.task.id, p => ({ ...p, limits: { ...p.limits, budget: 100 } }), "budget");
+    for (let n = 0; n < 3; n++) {
+      h.loop.onTurnFinished("nova"); h.fire();
+      const wake = h.wakes.at(-1)!;
+      assert.equal(wake.goal?.finishOnly, undefined, `continuation ${n + 1} is a full one`);
+      h.loop.turnStarting("nova", CONV, [{ id: `g${n}`, fromId: "user", fromName: "user", text: wake.text, priority: false, receivedAt: "", synthetic: true, goal: wake.goal }]);
+      await h.loop.turnEnded({ marker: wake.goal!, how: "done", worked: true, cost: 80 });
+    }
+    assert.equal(h.pursuit().spent.cost, 240, "three times past the budget's middle");
+    assert.equal(h.pursuit().status, "active");
+    assert.equal(alerts.length, 1, "told once");
+    assert.match(alerts[0]!, /reached its budget \(100\)[\s\S]*continues/);
+    lines.setOperating("nova", "stops");
+    h.loop.onTurnFinished("nova"); h.fire();
+    assert.equal(h.wakes.at(-1)?.goal?.reason, "budget", "an agent an Admin put on stopping lines stops at it");
+  } finally { h.cleanup(); }
+});
+
 test("each continuation leaves one experiment on the ledger; two rounds repeating an old hypothesis pause the goal, and the next notice carries the ledger (INV-1475)", async () => {
   const answers: string[] = [];
   const prompts: string[] = [];

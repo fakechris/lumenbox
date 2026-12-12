@@ -341,11 +341,27 @@ machine — the export is the way out.
 
 ### Organisation spend alerts and routine help
 
-On an organisation server, daily and per-wake spend settings and rolling token
-thresholds notify admins while the work continues. Usage and reservations are
-still counted. Background routines and their direct forks can continue past the
-ordinary turn call threshold. Explicit stops, repeated-action checks, provider
-limits and approval rules still apply. Personal installations retain spend limits.
+An organisation runs continuously by default. On an organisation server the
+daily and per-wake spend lines and a Goal's budget notify admins, once per line
+per window, while the work continues. Usage and reservations are still counted.
+Background routines and their direct forks can continue past the ordinary turn
+call threshold. Routines are not held when nobody writes to the box; only a
+routine whose file says `when_idle: pause` is. Personal installations keep
+their stopping lines.
+
+What still stops work on an organisation: a person's stop or pause, approvals
+and policy gates, an agent found stuck repeating itself or looping, provider
+limits, and the emergency token ceiling. The ceiling is the rolling budgets set
+in the host's environment (`AGENTBOX_BUDGET_TOKENS`,
+`AGENTBOX_AGENT_BUDGET_TOKENS`, `AGENTBOX_PRINCIPAL_BUDGET_TOKENS`). It is off
+unless the operator sets one. When it is reached, model calls are refused and the
+admins are told once per window.
+
+An Admin can put one agent back on stopping lines, as a personal install has, in
+Settings → Team → each agent's ceilings ("Stop at its lines"). The choice is
+written to the administration ledger as `spend.operating`. `agentbox doctor`
+prints which lines alert, which stop, the ceiling and the agents on stopping
+lines.
 
 Set `AGENTBOX_ROUTINE_HELP_WEBHOOK` on the host to an HTTPS endpoint operated
 by the organisation, then restart the host. Leave it unset to disable this

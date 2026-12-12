@@ -2,7 +2,7 @@
 
 import type { WriteAdminAct } from "../host/admin-ledger.ts";
 import { unrecorded } from "./admin-act.ts";
-import type { SpendLimitConfig, SpendLimits, SpendToday } from "../host/spend-limits.ts";
+import type { OperatingMode, SpendLimitConfig, SpendLimits, SpendToday } from "../host/spend-limits.ts";
 import { apiError } from "./api-error.ts";
 
 export async function spendLimitRoute(
@@ -12,7 +12,11 @@ export async function spendLimitRoute(
 ): Promise<{ status: number; body: unknown } | undefined> {
   if (route === "GET /api/agents/spend-limits") {
     if (deps.refusedAdmin()) return { status: 0, body: null };
-    const agents: Record<string, SpendToday> = Object.fromEntries(deps.agentIds().map(id => [id, limits.today(id)]));
+    const row = (id: string): SpendToday & { operating?: OperatingMode } => {
+      const operating = limits.operatingOf(id);
+      return { ...limits.today(id), ...(operating !== undefined ? { operating } : {}) };
+    };
+    const agents = Object.fromEntries(deps.agentIds().map(id => [id, row(id)]));
     return { status: 200, body: { agents, ...(limits.alertsOnly() ? { alertsOnly: true } : {}), pausedForSpend: limits.pausedForSpend() } };
   }
   if (route !== "POST /api/agents/spend-limits") return undefined;
@@ -20,6 +24,14 @@ export async function spendLimitRoute(
   const body = await deps.readJson();
   const id = String(body.id ?? "");
   if (!deps.agentIds().includes(id)) return { status: 404, body: apiError("agent-unknown", { agent: id }) };
+  // An organisation agent's operating mode (INV-3001): "stops" puts it back on stopping lines, null back on the organisation default.
+  if (body.operating !== undefined) {
+    const mode = body.operating === null || body.operating === "" ? null : body.operating;
+    if (mode !== null && mode !== "continuous" && mode !== "stops") return { status: 400, body: { error: `operating must be "continuous" or "stops"` } };
+    const refused = unrecorded(deps.record, { act: "spend.operating", subject: id, after: mode ?? "default" }); if (refused) return refused;
+    limits.setOperating(id, mode);
+    return { status: 200, body: { ...limits.today(id), ...(mode !== null ? { operating: mode } : {}) } };
+  }
   // null, or an empty object, puts the agent back on the defaults; a number sets that one line.
   const asked: Partial<SpendLimitConfig> = {};
   for (const key of ["perDay", "perWake", "perDayTokens", "perWakeTokens"] as const) {

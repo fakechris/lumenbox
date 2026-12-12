@@ -154,7 +154,7 @@ import type { HistoryEntry } from "./compaction.ts";
 import { memoryRef } from "./memory.ts";
 import type { PitfallSource } from "./pitfalls.ts";
 import { type OrgSkillRoot, SkillCache } from "./skills.ts";
-import { parseSchedule, type Schedule, type Scheduled, Scheduler } from "./schedule.ts"; import { lastPersonMessage } from "./routine-idle.ts";
+import { parseSchedule, type Schedule, type Scheduled, Scheduler } from "./schedule.ts"; import { lastPersonMessage } from "./routine-idle.ts"; import { goalBudgetAlerts } from "./continuous-work.ts";
 import { heartbeatAgentOf, heartbeatItems, heartbeatSlug, readStanding, standingBoxDir } from "./standing.ts";
 import { UsageLog } from "./usage.ts"; import type { SpendLimits } from "./spend-limits.ts"; import { PersonRecords } from "./person.ts"; import { ORG_KNOWLEDGE_FILE, OrgKnowledge } from "./org-knowledge.ts"; import { MEMORY_CONFLICTS_FILE, MemoryConflicts } from "./memory-conflicts.ts"; import { boxRegistrationModeAt } from "./installation.ts"; import { principalsPath } from "./principals.ts";
 import { AcpDelegates } from "./acp-delegate.ts";
@@ -394,8 +394,7 @@ export class Orchestrator {
   private readonly borrowed: BorrowedDesktops;
   /** Poppy (docs/poppy.md), when this host has it on: its manager, and the WebFetch that carries its headers. */
   readonly poppy = poppyFor(process.env, agentboxHome(), line => console.error(`[poppy] ${line}`));
-  /** Desktops already brought up, so each is started once per process. */
-  /** `boxId:index` — two boxes each have a desktop 1. */
+  /** Desktops already brought up, once per process, by `boxId:index` (two boxes each have a desktop 1). */
   private readonly startingDisplays = new Map<string, Promise<number | undefined>>();
   private desktopStarts = 0;
   private readonly desktopStartWaiters: (() => void)[] = [];
@@ -405,7 +404,7 @@ export class Orchestrator {
    * One per process rather than per turn: the sequence numbers a collector reads by have to be
    * monotonic across the whole file, and two logs would produce two sequences.
    */
-  readonly usage = new UsageLog(); spendLimits?: SpendLimits; // each agent's spend lines, set by the web server that owns the pauses (INV-1615)
+  readonly usage = new UsageLog(); spendLimits?: SpendLimits; // each agent's spend lines, set by the web server (INV-1615)
 
   readonly permissionsPrefs = new PermissionsPrefsStore(agentboxHome());
   readonly routineGrants = new RoutineGrantLedger({ path: join(agentboxHome(), "routine-grants.jsonl"), log: line => console.error(`[routine-grants] ${line}`) });
@@ -681,7 +680,7 @@ export class Orchestrator {
     homeBox: () => this.registry.box.id, // its routines keep their bare slug in the run ledger; another box's are told apart (INV-2756)
     precheck: async (skill, agent) => this.credentials.forRoutine(skill, agent), // skipped and held with missing_credentials (INV-1666)
     check: boxCheck(this), // its own check before a window, in its box and as its agent (routine-check.ts, INV-2653)
-    idle: { lastPersonAt: boxId => lastPersonMessage(this.bus.heard, this.registry.agentsIn(boxId ?? this.registry.box.id).map(agent => agent.id)) }, spentSinceAgent: (sinceMs, agentId) => this.usage.spentSinceAgent(sinceMs, agentId), workDirOf: agent => workDir(this.registry.tryGet(agent) !== undefined ? this.boxEntryOf(agent) : undefined), // the run's prompt names its box's (INV-1737)
+    idle: { lastPersonAt: boxId => lastPersonMessage(this.bus.heard, this.registry.agentsIn(boxId ?? this.registry.box.id).map(agent => agent.id)), continuous: id => this.spendLimits?.alertsOnly(id) === true }, spentSinceAgent: (sinceMs, agentId) => this.usage.spentSinceAgent(sinceMs, agentId), workDirOf: agent => workDir(this.registry.tryGet(agent) !== undefined ? this.boxEntryOf(agent) : undefined), // the run's prompt names its box's (INV-1737)
     due: async () => [...this.heartbeats(), ...(await this.skillsEverywhere()).flatMap(({ boxId, skills }) => routinesOf(boxId, skills).scheduled)],
     hooked: async () => (await this.skillsEverywhere()).flatMap(({ boxId, skills }) => routinesOf(boxId, skills).hooked),
     listeners: async () => (await this.skillsEverywhere()).flatMap(({ boxId, skills }) => routinesOf(boxId, skills).listening),
@@ -1041,7 +1040,7 @@ export class Orchestrator {
       ],
       wakeGate: id => goalWakeGate(this.policy, id, this.registry.tryGet(id)?.profile.name ?? id, !!this.bus.pauseOf(id)),
       durableState: (agentId, conversation) => this.registry.readDurableState(agentId, workStateConversation(this.bus.workAttention?.get(agentId, conversation), conversation)),
-      isStopped: agentId => this.policy.isStopped(agentId),
+      isStopped: agentId => this.policy.isStopped(agentId), budgetOnlyAlerts: goalBudgetAlerts(() => this.spendLimits),
       manifest: () => this.workspaceManifest(),
       notify: (task, text) => notifyGoal(task, text, this.registry, this.options),
       revalidate: task => this.options.mandateWorld === undefined || this.tasks!.revalidate(task.id, task.requester, this.options.mandateWorld()).status === "ok",

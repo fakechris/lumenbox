@@ -42,8 +42,8 @@ export interface Scheduled {
   because?: string;
   /** Off until a person turns it on. Skipped by the tick, refused by runNow, shown in status. */
   paused?: boolean;
-  /** Runs however long nobody has written to its box (INV-741); absent, it pauses with the rest. */
-  whenIdle?: "run";
+  /** Runs however long nobody has written to its box (INV-741); absent, it pauses with the rest, except on an organisation (INV-3001); `pause` always holds. */
+  whenIdle?: "run" | "pause";
   /** Which box the file lives in (docs/30); the run goes to an agent of that box. */
   boxId?: string;
   /** The tools the skill says it needs (INV-691); an unattended run is narrowed to them. */

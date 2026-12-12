@@ -966,6 +966,34 @@ test("nobody writing pauses a due routine across a restart; turning it on by han
   }
 });
 
+test("an organisation's routines run with nobody writing for eight days; one that says when_idle: pause is still held (INV-3001)", async () => {
+  const dir = tempDir("agentbox-idle-org-");
+  try {
+    const DAY = 86_400_000;
+    let clock = new Date("2026-11-01T09:00:00Z");
+    const runs: string[] = [];
+    const skills: Scheduled[] = [
+      { slug: "watch", name: "watch", path: "/p", schedule: scheduleOf("@every 1d") },
+      { slug: "weekly", name: "weekly", path: "/p", schedule: scheduleOf("@every 1d"), whenIdle: "pause" },
+    ];
+    const scheduler = new Scheduler({
+      due: async () => skills,
+      run: async (_agent, _prompt, _deliver, slug) => { runs.push(slug ?? "?"); },
+      defaultAgent: () => "agent-ada",
+      writerOf: () => ({ agentId: "agent-ada", agentName: "Ada" }),
+      idle: { lastPersonAt: () => new Date("2026-11-01T08:00:00Z"), days: () => 7, continuous: agent => agent === "agent-ada" },
+      now: () => clock,
+      path: join(dir, "schedules.jsonl"),
+    });
+    const at = async (day: number) => { clock = new Date(Date.parse("2026-11-01T09:00:00Z") + day * DAY); await scheduler.tick(); await new Promise(resolve => setImmediate(resolve)); return runs.splice(0).sort(); };
+    assert.deepEqual(await at(0), ["watch", "weekly"]);
+    assert.deepEqual(await at(8), ["watch"], "nobody writing is a monitor's normal state");
+    assert.deepEqual(scheduler.held().map(entry => [entry.slug, entry.hold.code]), [["weekly", "idle_owner"]]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 // INV-2036 review: a caller waiting on a webhook whose turn never started was told {ok:true} with no text.
 test("a waiting webhook whose turn never started is told it did not run, and three of them do not pause it", async () => {
   const dir = tempDir("webhook-unstarted-");

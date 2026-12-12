@@ -7,7 +7,9 @@
  * (INV-1354), the installation's forecast line (INV-1612). None was "this agent has spent enough
  * today". So every agent has two lines, in the currency the configured rates use:
  *
- * Organisation servers alert admins at the lines and continue. On personal installations:
+ * Organisation servers run continuously by default (INV-3001): they alert admins once per line per
+ * window and continue. An Admin can put one agent back on stopping lines (`setOperating`), kept in
+ * the same ledger as the lines. On personal installations, and for such an agent:
  *
  *   - **per wake**: at 80% the next tool result says so; at 100% the turn ends at the round
  *     boundary and hands its progress back, the way the call budget does.
@@ -54,6 +56,12 @@ const WARN_AT = 0.8;
 /** How many turns' totals are kept at once, across agents; the least recently charged goes first. */
 export const OPEN_WAKES = 256;
 
+/**
+ * How an organisation agent treats its ordinary lines (INV-3001): `continuous` alerts and keeps
+ * working, the organisation default; `stops` is the personal behaviour, chosen per agent by an Admin.
+ */
+export type OperatingMode = "continuous" | "stops";
+
 export interface SpendRow extends Priceable {
   agentId: string;
   agentName: string;
@@ -90,6 +98,7 @@ export interface SpendLimitDeps {
   resume: (agentId: string, by: string) => Promise<unknown>;
   /** Whether a person has since resumed the agent: then the day's end is not ours to act on. */
   isPaused: (agentId: string) => boolean;
+  /** Whether this is an organisation server, where lines alert instead of stopping (INV-2999). */
   alertsOnly?: () => boolean;
   /** Tells the admins when a threshold is crossed. */
   notify: (text: string) => void;
@@ -100,6 +109,7 @@ export interface SpendLimitDeps {
 
 type LedgerLine =
   | { kind: "limits"; at: string; agentId: string; limits: Partial<SpendLimitConfig> | null }
+  | { kind: "operating"; at: string; agentId: string; mode: OperatingMode | null }
   | { kind: "paused"; at: string; agentId: string; day: string }
   | { kind: "resumed"; at: string; agentId: string; day: string }
   | { kind: "reservation"; at: string; row: SpendRow };
@@ -135,16 +145,45 @@ export class SpendLimits {
     if (path !== undefined) this.restore(path);
   }
 
-  alertsOnly(): boolean { return this.deps.alertsOnly?.() === true; }
+  private readonly operating = new Map<string, OperatingMode>();
+
+  /**
+   * Whether ordinary lines only alert: an organisation server, for an agent an Admin did not put
+   * back on stopping lines. Without an agent, whether the server runs continuously at all.
+   */
+  alertsOnly(agentId?: string): boolean {
+    return this.deps.alertsOnly?.() === true && (agentId === undefined || this.operating.get(agentId) !== "stops");
+  }
+
+  /** The Admin's choice for one agent; null goes back to the organisation default. */
+  operatingOf(agentId: string): OperatingMode | undefined { return this.operating.get(agentId); }
+
+  /** Who chose is written by the Admin route to the administration ledger before this runs. */
+  setOperating(agentId: string, mode: OperatingMode | null): void {
+    if (mode !== null && mode !== "continuous" && mode !== "stops") throw new Error(`operating must be "continuous" or "stops"`);
+    if (mode === null) this.operating.delete(agentId);
+    else this.operating.set(agentId, mode);
+    this.write({ kind: "operating", at: this.now().toISOString(), agentId, mode });
+  }
 
   private readonly rolling = new Map<string, number>();
 
-  rollingAlert(scope: string, hours: number): void {
+  /**
+   * Says `text` to the admins once per `scope` per `hours` (INV-2999, INV-3001). The emergency
+   * ceiling, a Goal's budget and the call and continuation counts of a continuous agent all speak
+   * through here, so a line crossed on every call is still said once.
+   */
+  alertOnce(scope: string, hours: number, text: string): void {
     const now = this.now().getTime();
     if ((this.rolling.get(scope) ?? 0) > now) return;
     for (const [key, expires] of this.rolling) if (expires <= now) this.rolling.delete(key);
     this.rolling.set(scope, now + Math.max(1, hours) * 3_600_000);
-    this.alert("Check token usage for " + scope + " over the last " + hours + "h. Work continues.");
+    this.alert(text);
+  }
+
+  /** The emergency ceiling (policy-limits.ts) was reached: model calls for `scope` are refused. */
+  rollingAlert(scope: string, hours: number): void {
+    this.alertOnce(scope, hours, `The emergency token ceiling for ${scope} over the last ${hours}h is reached: model calls are refused until the window rolls over or the operator raises it.`);
   }
 
   private alert(text: string): void {
@@ -216,7 +255,7 @@ export class SpendLimits {
     const name = this.deps.nameOf(row.agentId);
     const dayHit = (tally.spent + tally.reserved) >= limits.perDay || tally.unpricedTokens >= limits.perDayTokens;
     const wakeHit = (wake.spent + wake.reserved) >= limits.perWake || wake.unpricedTokens >= limits.perWakeTokens;
-    if (this.alertsOnly()) {
+    if (this.alertsOnly(row.agentId)) {
       const lines: string[] = [];
       if (dayHit && !tally.warnedDay) {
         tally.warnedDay = true;
@@ -359,6 +398,7 @@ export class SpendLimits {
       try {
         const line = JSON.parse(text) as LedgerLine;
         if (line.kind === "limits") { if (line.limits === null) this.limits.delete(line.agentId); else this.limits.set(line.agentId, line.limits); }
+        else if (line.kind === "operating") { if (line.mode === null) this.operating.delete(line.agentId); else this.operating.set(line.agentId, line.mode); }
         else if (line.kind === "paused") this.pausedByUs.set(line.agentId, line.day);
         else if (line.kind === "resumed") this.pausedByUs.delete(line.agentId);
         else if (line.kind === "reservation") this.reservations.push({ at: line.at, row: line.row });

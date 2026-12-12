@@ -136,8 +136,8 @@ export interface Skill {
    * store — the same reason a schedule is a line and not an object.
    */
   paused?: boolean;
-  /** `when_idle: run` — it runs however long nobody has written to the box (INV-741); a weekly report, say. */
-  whenIdle?: "run";
+  /** `when_idle: run` — it runs however long nobody has written to the box (INV-741); a weekly report, say. `pause` is said explicitly, which holds an organisation's routine too (INV-3001). */
+  whenIdle?: "run" | "pause";
   /** How the routine may act (INV-1458); absent means auto. */
   mode?: "off" | "observe" | "auto";
   /** `urgency: urgent` — what this routine is fired by, finds, or stops for takes attention (event-intake.ts, INV-2643). */
@@ -582,7 +582,7 @@ export function skillFrom(
       ...(parsed.meta.authored_by ? { authoredBy: parsed.meta.authored_by.trim() } : {}),
       ...(parsed.meta.because ? { because: parsed.meta.because.trim() } : {}),
       ...(parsed.meta.paused?.trim() === "true" ? { paused: true } : {}),
-      ...(whenIdle === "run" ? { whenIdle: "run" as const } : {}),
+      ...(whenIdle === "run" || whenIdle === "pause" ? { whenIdle } : {}),
       ...(mode !== undefined ? { mode } : {}),
       ...(urgency === "urgent" ? { urgency } : {}),
       ...(ending.end !== undefined ? { end: ending.end } : {}),

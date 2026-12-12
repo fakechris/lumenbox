@@ -60,6 +60,11 @@ export interface PolicyLimits {
 
 export interface SpendBudgetReaders {
   limits: PolicyLimits;
+  /**
+   * Tells the admins a ceiling refused a call, once per scope per window (INV-3001). These rolling
+   * budgets are the emergency ceiling: unset by default, set only by the operator in the host's
+   * environment, and the one spend line that still stops an organisation's work.
+   */
   alert?: (scope: string, hours: number) => void;
   nowMs: number;
   spentSince: (sinceMs: number) => number;
@@ -79,8 +84,8 @@ export function evaluateSpendBudget(
   if (limits.perAgentBudgetTokens !== undefined && agentId !== undefined) {
     const mine = readers.spentSinceAgent(nowMs - windowMs, agentId);
     if (mine >= limits.perAgentBudgetTokens) {
-      if (readers.alert) readers.alert("agent " + agentId, limits.budgetWindowHours);
-      else return {
+      readers.alert?.(`agent ${agentId}`, limits.budgetWindowHours);
+      return {
         allow: false,
         reason:
           `You have spent ${mine} tokens in the last ${limits.budgetWindowHours}h, at or ` +
@@ -93,8 +98,8 @@ export function evaluateSpendBudget(
   if (limits.perPrincipalBudgetTokens !== undefined && principalId !== undefined) {
     const theirs = readers.spentSincePrincipal(nowMs - windowMs, principalId);
     if (theirs >= limits.perPrincipalBudgetTokens) {
-      if (readers.alert) readers.alert("person " + principalId, limits.budgetWindowHours);
-      else return {
+      readers.alert?.(`person ${principalId}`, limits.budgetWindowHours);
+      return {
         allow: false,
         reason:
           `This person has spent ${theirs} tokens in the last ${limits.budgetWindowHours}h, ` +
@@ -107,10 +112,7 @@ export function evaluateSpendBudget(
   if (budget === undefined) return { allow: true };
   const unavailable = readers.spendUnavailable();
   if (unavailable !== undefined) {
-    if (readers.alert) {
-      readers.alert("the installation (usage unavailable)", limits.budgetWindowHours);
-      return { allow: true };
-    }
+    readers.alert?.("the installation (usage unavailable)", limits.budgetWindowHours);
     return {
       allow: false,
       reason:
@@ -122,10 +124,7 @@ export function evaluateSpendBudget(
   }
   const spent = readers.spentSince(nowMs - windowMs);
   if (spent < budget) return { allow: true };
-  if (readers.alert) {
-    readers.alert("the installation", limits.budgetWindowHours);
-    return { allow: true };
-  }
+  readers.alert?.("the installation", limits.budgetWindowHours);
   return {
     allow: false,
     reason:

@@ -144,7 +144,9 @@ with a valid secret. Turn it on and resend the POST. A call that finds the routi
   writes to an agent in that sandbox, in the app or in any chat; *Turn on* also restarts it, for
   another 7 days. A routine you paused yourself stays paused. Write `when_idle: run` in a
   routine's file to keep it running regardless — a weekly report, or a monitor, for which nobody
-  writing is the normal state. `AGENTBOX_ROUTINE_IDLE_DAYS` changes the 7; 0 never pauses.
+  writing is the normal state. `AGENTBOX_ROUTINE_IDLE_DAYS` changes the 7; 0 never pauses. On an
+  organisation server this rule does not apply: agents there run continuously, and only a routine
+  whose file says `when_idle: pause` is held.
 - A window that comes due and cannot run is skipped, and each one is a line in the routine's run
   history. The windows a routine has not run since it last ran are also one entry under *Needs
   you* and in the list of what went wrong: how many, since when, what is in the way and what ends

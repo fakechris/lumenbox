@@ -1,0 +1,47 @@
+/**
+ * The `agentbox doctor` lines on how this installation treats its lines (INV-3001): which only
+ * alert and which stop work. Read only, from the roster's mode, the policy's emergency ceiling and
+ * the Admin's per-agent choices in the spend ledger.
+ */
+
+import { existsSync, readFileSync } from "node:fs";
+import type { PolicyLimits } from "./policy-limits.ts";
+
+/** The agents an Admin put back on stopping lines, as the spend ledger last says. */
+export function stoppingAgents(ledgerPath: string): string[] {
+  const modes = new Map<string, string | null>();
+  if (!existsSync(ledgerPath)) return [];
+  for (const text of readFileSync(ledgerPath, "utf8").split("\n")) {
+    try {
+      const line = JSON.parse(text) as { kind?: string; agentId?: string; mode?: string | null };
+      if (line.kind === "operating" && typeof line.agentId === "string") modes.set(line.agentId, line.mode ?? null);
+    } catch { /* a torn or empty line says nothing */ }
+  }
+  return [...modes].filter(([, mode]) => mode === "stops").map(([agentId]) => agentId).sort();
+}
+
+function ceiling(limits: Pick<PolicyLimits, "budgetTokens" | "perAgentBudgetTokens" | "perPrincipalBudgetTokens" | "budgetWindowHours">): string {
+  const set = [
+    ...(limits.budgetTokens !== undefined ? [`installation ${limits.budgetTokens}`] : []),
+    ...(limits.perAgentBudgetTokens !== undefined ? [`each agent ${limits.perAgentBudgetTokens}`] : []),
+    ...(limits.perPrincipalBudgetTokens !== undefined ? [`each person ${limits.perPrincipalBudgetTokens}`] : []),
+  ];
+  return set.length === 0 ? "off (AGENTBOX_BUDGET_TOKENS, AGENTBOX_AGENT_BUDGET_TOKENS, AGENTBOX_PRINCIPAL_BUDGET_TOKENS unset)" : `${set.join(", ")} tokens per ${limits.budgetWindowHours}h`;
+}
+
+export function operatingReport(organisation: boolean, limits: Pick<PolicyLimits, "budgetTokens" | "perAgentBudgetTokens" | "perPrincipalBudgetTokens" | "budgetWindowHours">, stopping: readonly string[]): string[] {
+  if (!organisation) {
+    return [
+      "operating: personal — spend lines stop work",
+      "  stop: the wake line ends the turn, the day line pauses the agent until tomorrow, a Goal's budget ends the Goal",
+      `  emergency token ceiling: ${ceiling(limits)}`,
+    ];
+  }
+  return [
+    "operating: organisation — agents run continuously",
+    "  alert only (admins told once per line per window): spend per wake and per day, a Goal's budget",
+    "  stop: a person's stop or pause, approvals and policy gates, an agent found stuck repeating itself or looping",
+    `  emergency token ceiling (stops, set by the operator): ${ceiling(limits)}`,
+    `  agents an Admin put back on stopping lines: ${stopping.length === 0 ? "none" : stopping.join(", ")}`,
+  ];
+}
