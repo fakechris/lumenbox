@@ -111,6 +111,7 @@ function observationCommand(file: string, state: string, fresh: boolean): string
   if (!PLAIN_PATH.test(file) || !PLAIN_PATH.test(state) || file.split("/").includes("..")) return undefined;
   const script = readFileSync(new URL("./catalog-data/templates/secops/routines/alert-loop-watch/check.sh", import.meta.url), "utf8")
     .replace("sh ./source.sh", "cat " + file);
+  if (!script.includes("current=$(cat " + file + ")")) return undefined;
   return (fresh ? "rm -rf " + state + " && " : "") + "mkdir -p " + state + " && sh -s -- " + state + " <<'CHECK'\n" + script + "\nCHECK";
 }
 
@@ -257,7 +258,8 @@ export class RoutineChecks {
       const state = this.of(record.slug);
       state.failures = record.check === "failed" ? state.failures + 1 : 0;
       if (record.check === "changed") {
-        for (const id of checkedAlerts(record.checkSaid)) (state.alerts ??= new Set()).add(id);
+        state.alerts ??= new Set();
+        for (const id of checkedAlerts(record.checkSaid)) state.alerts.add(id);
         owe(state, record.checkSaid);
       }
     } else if (record.event === "finished" && isRoutineSuccess(record.result)) {
@@ -276,10 +278,17 @@ export class RoutineChecks {
     }
   }
 
-  /** What a run not started by a window is told: the change still owed, if any. */
+  /** An unqualified success can cover a fresh batch, but cannot disambiguate earlier outstanding requests. */
   assigned(key: string, start: Pick<RunRecord, "check" | "checkSaid">): string[] {
     if (start.check === "changed") return checkedAlerts(start.checkSaid);
     return start.check === "owed" ? [...(this.folded.get(key)?.alerts ?? [])] : [];
+  }
+
+  settled(start: Pick<RunRecord, "check">, assigned: string[], result?: string, explicit?: string[]): string[] {
+    if (result !== "done" && result !== "noop") return [];
+    if (start.check === "owed" && result === "noop") return [];
+    if (explicit) return explicit;
+    return start.check === "owed" && assigned.length > 1 ? [] : assigned;
   }
 
   owed(key: string): string {

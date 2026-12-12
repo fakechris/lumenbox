@@ -114,7 +114,8 @@ export interface SpendLimitDeps {
    * one event, which the path delivers to the admins' chats and the webhook alike; `settle` is its end.
    * Present, an alert is said only through it; `notify` stays for the stopping lines' own notices.
    */
-  raise?: (key: string, agentId: string | undefined, text: string, duration: number) => void;
+  openAlerts?: () => Iterable<[string, number]>;
+  raise?: (key: string, agentId: string | undefined, text: string, expires: number) => void;
   settle?: (key: string) => void;
   nameOf: (agentId: string) => string;
   log: (line: string) => void;
@@ -158,6 +159,7 @@ export class SpendLimits {
   private loadedDay: string | undefined;
 
   constructor(private readonly deps: SpendLimitDeps, private readonly path?: string) {
+    for (const [key, expires] of deps.openAlerts?.() ?? []) this.rolling.set(key, expires);
     if (path !== undefined) this.restore(path);
   }
 
@@ -218,7 +220,7 @@ export class SpendLimits {
     try { this.write({ kind: "alert", scope, at: new Date(now).toISOString(), expires: now + duration }); }
     catch { this.deps.log("Spend window could not be persisted"); }
     if (this.deps.raise === undefined) { this.alert(text); return; }
-    try { this.deps.raise(scope, agentId, text, duration); } catch { this.deps.log("Spend alert could not be declared"); }
+    try { this.deps.raise(scope, agentId, text, now + duration); } catch { this.deps.log("Spend alert could not be declared"); }
   }
 
   /** Windows that have ended are said to be over: the recovery notice on the path. Also run by `sweep`. */

@@ -378,8 +378,9 @@ export function noteUnheldPromise(ledger: ExceptionLedger, agentId: string, conv
  * in prose only. One entry per failure window, as any failure: the next silent run counts on it.
  */
 export function noteRoutineHelp(ledger: ExceptionLedger, slug: string, agent: string, kind: HelpKind, owner?: string, alertIds?: string[]): void {
-  for (const alertId of alertIds?.length ? alertIds : [undefined])
-  ledger.failed({ kind: "routine", agent, subject: slug, notice: true, help: { kind, ...(alertId ? { alertId } : {}), ...(owner ? { owner } : {}) }, reason: slug + " — " + helpText[kind].en });
+  for (const alertId of alertIds?.length ? alertIds : [undefined]) {
+    ledger.failed({ kind: "routine", agent, subject: slug, notice: true, help: { kind, ...(alertId ? { alertId } : {}), ...(owner ? { owner } : {}) }, reason: slug + " — " + helpText[kind].en });
+  }
 }
 
 export function noteRoutineEnd(ledger: ExceptionLedger, slug: string, agent: string, result: string | undefined, reason: string | undefined, code?: string, alertIds?: string[]): void {

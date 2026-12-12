@@ -457,7 +457,8 @@ export class Scheduler {
     const conversation = routineConversation(skill.slug);
     run.conversation = conversation;
     const assigned = this.checks.assigned(key, started);
-    if (this.deps.requestHelp) run.requestHelp = (kind, ids) => this.deps.requestHelp!(key, agent, kind, ids ?? assigned);
+    const helpScope = skill.slug === "alert-loop-watch" && !assigned.length ? ["run:" + run.id] : assigned;
+    if (this.deps.requestHelp) run.requestHelp = (kind, ids) => this.deps.requestHelp!(key, agent, kind, ids ?? helpScope);
     this.record(key, "started", { run: run.id, agent, conversation, ...started });
     this.stalled({ ...skill, ...started }, agent, "started", ended);
     return start()
@@ -470,7 +471,7 @@ export class Scheduler {
       .finally(() => {
         if (!this.live.end(run, outcome)) return; // one ending for a run (INV-2850)
         const retrying = this.live.retryOwed(key, outcome, started.retry);
-        const ids = run.declared?.alertIds ?? assigned;
+        const ids = this.checks.settled(started, assigned, outcome.result, run.declared?.alertIds);
         this.record(key, "finished", {
           ...(ids.length ? { settledAlerts: ids } : {}),
           run: run.id, ...(retrying !== undefined ? { retrying } : {}),

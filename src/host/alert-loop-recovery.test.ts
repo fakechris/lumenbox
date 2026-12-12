@@ -23,10 +23,10 @@ const needsCredential: Step[] = [
 ];
 
 /** Reads the source, writes down every alert it names as handled, declares done. */
-const handled = (alerts: string[]): Step[] => [
+const handled = (alerts: string[], identify = true): Step[] => [
   { call: "bash", input: { command: SOURCE } },
   { call: "write_file", input: { path: STATE_FILE, content: alerts.map(alert => `${alert}: act — handled`).join("\n") } },
-  { call: "ReportRoutineOutcome", input: { outcome: "done", reason: `handled ${alerts.join(", ")}` } },
+  { call: "ReportRoutineOutcome", input: { outcome: "done", ...(identify ? { alertIds: alerts } : {}), reason: `handled ${alerts.join(", ")}` } },
   { say: "Handled." },
 ];
 
@@ -118,14 +118,17 @@ test("INV-3007: an unrelated webhook and partial recovery leave the outstanding 
     for (const id of ["A", "C"]) w.feed.set(id, id + " missing credential");
     w.plans.push(needsCredential);
     await w.windows(1);
-    w.plans.push(handled(["B"]));
+    w.plans.push(handled(["B"], false));
     w.down(60_000);
     await w.webhook("B repaired");
     await w.settle();
     const open = () => routineEntries(w).filter(e => e.help && !e.resolvedAt).map(e => e.help!.alertId).sort();
     assert.deepEqual(open(), ["A", "C"]);
-    w.plans.push([{ call: "ReportRoutineOutcome", input: { outcome: "done", alertIds: ["C"] } }, { say: "Done." }]);
+    w.plans.push(handled(["C"], false));
     await w.windows(1, 14 * 60_000);
+    assert.deepEqual(open(), ["A", "C"], "no ID cannot settle a mixed backlog");
+    w.plans.push([{ call: "ReportRoutineOutcome", input: { outcome: "done", alertIds: ["C"] } }, { say: "Done." }]);
+    await w.windows(1);
     assert.deepEqual(open(), ["A"]);
     w.plans.push(handled(["A"]));
     await w.windows(1);
@@ -133,5 +136,17 @@ test("INV-3007: an unrelated webhook and partial recovery leave the outstanding 
     assert.match(w.openings.at(-1)!, /1 new alerts: A/);
     assert.deepEqual(open(), []);
     assert.equal(events(w).filter(e => e.type.endsWith(".resolved")).length, 2);
+  });
+});
+
+test("INV-3007: a webhook help request without an alert ID belongs to that run", async () => {
+  await withAlertLoop(async w => {
+    w.plans.push(needsCredential);
+    await w.webhook("A missing credential");
+    w.plans.push(handled(["B"], false));
+    await w.webhook("B handled");
+    await w.settle();
+    assert.deepEqual(events(w).map(e => e.type), ["run.needs_human"]);
+    assert.ok(routineEntries(w).some(e => e.help && !e.resolvedAt));
   });
 });

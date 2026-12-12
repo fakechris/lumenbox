@@ -2037,9 +2037,13 @@ ${outcome.text}`;
     turnId,
   } satisfies TranscriptEntry, conversation);
 
+  const unattended = !personOpened && inbound.length > 0 && inbound.every(m => m.fromId === "user" && m.synthetic === true && laneOf(m) === "background");
+  const routineScope = inbound.every(message => message.toolScope !== undefined)
+    ? new Set(inbound.map(message => message.toolScope!).reduce((kept, scope) => kept.filter(name => scope.includes(name))))
+    : undefined;
   // MCP tools of this box (INV-2806) narrowed by bundles + allowlist (INV-439, INV-2720).
   const boxServers = deps.bundles?.forBox(registry.boxOf(agent.id))?.mcpServers, mcp = deps.mcp?.forBox(registry.boxOf(agent.id).id);
-  const currentAllowedMcp = () => (deps.templateSetup !== undefined ? [] : (mcp?.toolsFor(boxServers) ?? [])).filter(tool => toolAllowed(effectiveTools, tool.name));
+  const currentAllowedMcp = () => (deps.templateSetup !== undefined ? [] : (mcp?.toolsFor(boxServers) ?? [])).filter(tool => toolAllowed(effectiveTools, tool.name) && (!routineScope || routineScope.has(tool.name)));
   const allowedMcp = currentAllowedMcp();
   // Past a certain number they stop being a list and start being a document every turn pays
   // for; then they go behind the lookup pair (tool-roster.ts), which is also where the less-used
@@ -2054,13 +2058,6 @@ ${outcome.text}`;
       }));
   const gatewayTools = (deferred: readonly Anthropic.Tool[]) => lookupPair(mcpOverBudget ? allowedMcp.length : 0, deferred);
 
-  // Narrowed only when every message opening this turn came from a routine that declared its
-  // tools. A person's message carries no scope, so a turn a person drives is never narrowed, and
-  // two routines batched into one turn get only what both named.
-  const unattended = !personOpened && inbound.length > 0 && inbound.every(m => m.fromId === "user" && m.synthetic === true && laneOf(m) === "background");
-  const routineScope = inbound.every(message => message.toolScope !== undefined)
-    ? new Set(inbound.map(message => message.toolScope!).reduce((kept, scope) => kept.filter(name => scope.includes(name))))
-    : undefined;
   if (routineScope !== undefined) {
     console.error(`[tools] ${agent.profile.name}: routine declared its tools; offering only ${[...routineScope].join(", ") || "none"}`);
   }
@@ -3298,7 +3295,7 @@ ${outcome.text}`;
       const calledTool = executionTarget(toolUse.name, toolInput);
       const offeredCapability = tools.some(tool => tool.name === calledTool) || deferred.some(tool => tool.name === calledTool);
       const requiredComputerTool = needsComputer(calledTool);
-      const offeredHere = tools.some(tool => tool.name === toolUse.name) || deferred.some(tool => tool.name === toolUse.name) || allowedMcp.some(tool => tool.name === toolUse.name && (routineScope === undefined || routineScope.has(tool.name)));
+      const offeredHere = tools.some(tool => tool.name === toolUse.name) || deferred.some(tool => tool.name === toolUse.name) || allowedMcp.some(tool => tool.name === toolUse.name);
       const canDispatch = offeredHere && (routineScope === undefined || calledTool === toolUse.name || routineScope.has(calledTool)) && (!work || !requiredComputerTool || offeredCapability);
       const reviewWhy =
         isolated || deps.autoReview === undefined

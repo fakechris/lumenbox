@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { routinesOf } from "./routine-kinds.ts";
 import { test } from "node:test";
 import { useTempDirCleanup } from "../testing/temp-dir.ts";
 import { alertLoopRoutine, SKILL_DIR, withAlertLoop } from "./testing/alert-loop-world.ts";
@@ -7,6 +8,9 @@ useTempDirCleanup();
 
 test("INV-3008: a read-only run can ask for help but cannot execute, write, delegate or send", async () => {
   const routine = alertLoopRoutine("", "read-only");
+  const projection = routinesOf("box", [routine.skill]);
+  assert.ok(projection.scheduled[0]!.observationFile);
+  assert.deepEqual(projection.hooked[0]!.allowedTools, routine.skill.allowedTools);
   routine.files[SKILL_DIR + "/source.sh"] = "exit 1";
   routine.files[SKILL_DIR + "/check.sh"] = "exit 1";
   await withAlertLoop(async w => {

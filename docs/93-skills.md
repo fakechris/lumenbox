@@ -151,6 +151,7 @@ refused, because the description is the only thing read when choosing a skill.
 | `max_runs` | How many timed runs a scheduled routine has before it is ended (§4). | It never ends by count. | Not a whole number from 1; set without a `schedule`. |
 | `for` | The id of the task a scheduled routine serves (`t12`); the routine is ended when that task is done or dropped (§4). | It serves no task. | More than one id; set without a `schedule`. |
 | `check` | A script in the skill's own folder (`check.sh`, `scripts/check.sh`) the host runs in the box before each timed window; when it says nothing changed, no turn starts (§4). | Every window runs. | A path outside the skill's folder, or one that would need quoting; set without a `schedule`. |
+| `handling` | Alert loop mode. `read-only` observes a collector file via `cat /absolute/path`, permits reading and outcome reporting only, and uses the host check. `act` uses the declared tools. | Older alert loops use their recorded choice. | Read-only without a plain absolute feed path. |
 | `authored_by` | Who wrote it, when an agent did. Provenance, not a permission; turns on the authoring hints. | — | — |
 | `because` | Why it exists, in the author's words. Shown wherever the routine is listed. | — | — |
 | `allowed-tools` | The tools the skill needs, comma- or space-separated, optionally in `[…]`. Claude Code names map through `engine-tools.ts`; `mcp__server__tool` is our `server__tool`. When the skill runs unattended, the turn is offered only tools the agent already had **and** the skill named — a narrowing, never a grant. A turn a person drives is not narrowed. | No narrowing. | — (an unknown name is reported in a note and contributes nothing). |
@@ -388,7 +389,7 @@ Two switches, for two different reasons:
   It has the routine's authority and no more. It runs as the agent the routine runs as, in that
   agent's box and under its sandbox, after the policy gate has been asked for that agent's `bash`
   with the exact line (so a rule that refuses or asks for the agent's shell refuses or asks here,
-  and each check is a row on the policy ledger); only where the routine's `allowed-tools` name
+  and each check is a row on the policy ledger); for a custom script, only where the routine’s `allowed-tools` name
   `bash` or name nothing; and never on a box that is the person's own machine. It has no tools,
   no model and none of the turn's granted secrets. A host that cannot run it treats it as failing.
 

@@ -393,7 +393,7 @@ test("INV-3010: recovery supersedes only the matching open, including after rest
 
 test("INV-3011: spend windows survive restarts and distinguish both phases from later windows", async () => {
   const { SpendLimits } = await import("../host/spend-limits.ts");
-  const dir = tempDir("repeat-spend-"), events: { type: string; eventId: string }[] = [], told: string[] = [];
+  const dir = tempDir("repeat-spend-"), events: { type: string; eventId: string; subject: string }[] = [], told: string[] = [];
   for (const hours of [0, 1, 24, 25, 48]) {
     const now = () => new Date(START + hours * 3_600_000);
     const live = startHelpWebhook({ home: dir, envUrl: "https://hooks.example/org", origin: () => undefined,
@@ -410,4 +410,28 @@ test("INV-3011: spend windows survive restarts and distinguish both phases from 
   assert.deepEqual(told, ["threshold", "threshold"]);
   assert.deepEqual(events.map(e => e.type), ["spend.alert", "spend.alert.resolved", "spend.alert", "spend.alert.resolved"]);
   assert.equal(new Set(events.map(e => e.eventId)).size, 4);
+  assert.equal(events[0]!.subject, events[1]!.subject);
+  assert.equal(events[2]!.subject, events[3]!.subject);
+  assert.notEqual(events[0]!.subject, events[2]!.subject);
+});
+
+test("INV-3011: a delayed spend recovery pairs with its original window after another opens", async () => {
+  let status = 204;
+  const w = await world(() => status);
+  w.targets.set(ORG_SCOPE, "https://hooks.example/");
+  const raise = (at: number) => w.hook.declare("spend", { key: "spend:long run ada", kind: "spend.alert",
+    since: new Date(at).toISOString(), expires: at + 86_400_000 });
+  raise(START);
+  await settle();
+  status = 500;
+  w.hook.clear("spend", () => true);
+  await settle();
+  status = 204;
+  raise(START + 86_400_000);
+  await settle();
+  assert.equal(w.outbox.pending().length, 0);
+  const events = w.events();
+  assert.equal(events.at(-1)!.type, "spend.alert.resolved");
+  assert.equal(events.at(-1)!.subject, events[0]!.subject);
+  assert.notEqual(events.at(-2)!.subject, events[0]!.subject);
 });
