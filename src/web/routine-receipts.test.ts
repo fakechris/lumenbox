@@ -17,13 +17,13 @@ function setup() {
   const grants = new RoutineGrantLedger({ path: join(dir, "grants") });
   const declaration = { action: "send_message", channel: "feishu", target: "room" } as const;
   const slug = "daily", agentId = "ada", boxId = "home", chatKey = "feishu:room";
-  const state = { hash: "a".repeat(64), owner: "chris", address: "feishu:private", stopped: false, online: false, reads: true, calls: 0, day: 1 };
+  const state = { incarnation: 1, hash: "a".repeat(64), owner: "chris", address: "feishu:private", stopped: false, online: false, reads: true, calls: 0, day: 1 };
   const approve = () => grants.approve({ slug, agentId, grants: [declaration], contentHash: state.hash, by: "user:chris" });
   const grantId = approve().id;
   const adapter = { async sendToChat() { state.calls++; if (!state.online) throw new Error("offline"); } };
   const input = { adapter, chatKey, text: "report", purpose: { kind: "routine", slug, grantId, delivery: { declaration, slug, agentId, grantId, boxId } } } as const;
   const check = receiptChecks({
-    grants, exceptions, ordinary: () => ({ allow: true }), box: () => boxId, stopped: () => state.stopped, refused: () => undefined,
+    incarnationOf: () => state.incarnation, grants, exceptions, ordinary: () => ({ allow: true }), box: () => boxId, stopped: () => state.stopped, refused: () => undefined,
     owner: () => state.owner, address: () => state.address, admin: () => false,
     resolve: async () => state.reads ? { slug, boxId, contentHash: state.hash, declared: [declaration], dir, files: {} } : undefined,
   });
@@ -32,10 +32,11 @@ function setup() {
 }
 
 test("a retry after backoff needs the exact grant and current files", async () => {
-  for (const change of ["edit", "revoke", "replace"]) {
+  for (const change of ["edit", "revoke", "replace", "channel"]) {
     const h = setup();
     const result = await h.sender(async () => {
       h.state.online = true;
+      if (change === "channel") h.state.incarnation++;
       if (change === "edit") h.state.hash = "b".repeat(64);
       if (change === "revoke") h.grants.revoke("daily", "user:chris", undefined, "ada");
       if (change === "replace") h.approve();
@@ -81,4 +82,21 @@ test("private reminders recheck recipient, address and resolution, and do not re
     await h.sender().retry(input.chatKey, input.adapter);
     assert.equal(h.state.calls, change === "none" ? 2 : 1, change);
   }
+});
+
+test("manual replay rejects legacy unbound sends while ordinary notices retain daily deduplication", async () => {
+  const h = setup();
+  h.state.online = true;
+  const { chatKey, adapter } = h.input;
+  h.outbox.enqueue({ id: "old", chatKey, text: "legacy", purpose: "routine daily (grant old)" });
+  h.outbox.enqueue({ id: "private", chatKey, text: "legacy", purpose: "notice: routine help old" });
+  assert.deepEqual(await h.sender().retry(chatKey, adapter), { tried: 2, sent: 0 });
+  assert.equal(h.outbox.pending().length, 0);
+  const ordinary = { adapter, chatKey, text: "healthy", purpose: { kind: "notice", about: "health" } } as const;
+  await h.sender().send(ordinary);
+  await h.sender().send(ordinary);
+  assert.equal(h.state.calls, 1);
+  h.state.day++;
+  await h.sender().send(ordinary);
+  assert.equal(h.state.calls, 2);
 });

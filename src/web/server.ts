@@ -708,6 +708,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
 
   let probeKeeper: ProbeKeeper | undefined; // set once the pauses exist; a probe before that is only broadcast (INV-1553)
   const orchestrator = new Orchestrator({ local: lateReach(() => thisComputer.reach),
+  const routineDoors = routineChatDeliveries({ registry, pushBudget, chats: () => chats, log });
     mandateWorld: () => mandateWorld(),
     pendingQuestions: (agentId, conversation) => questions.list().filter(item => item.agentId === agentId && item.conversation === conversation && item.expiresAt > Date.now()).length,
     registry,
@@ -807,7 +808,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
     // A scheduled skill that named a chat reports into it. Without this a morning brief ran every morning into the main conversation, which no chat reads — the automation worked and nobody ever saw it.
     routineChat: (conversation, chatKey) => conversations.record(conversation, chatKey),
     chatKeyFor: conversation => conversations.chatKeyFor(conversation),
-    ...routineChatDeliveries({ registry, pushBudget, chats: () => chats, log }),
+    ...routineDoors,
     ownerOfAgent: agentId => reach.ownerOf(agentId)?.id,
     onTurnEvent: event => {
       // An edit_file call goes to the page with its diff attached, computed here once, so
@@ -1156,12 +1157,12 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
   const owedBlockers = owedBlockersOf(deliveries, replyRecovery), replyClaims = replyClaimsOf(replyRecovery, deliveries);
   const replyViews = replyViewsOf({ recovery: replyRecovery, principals, registry, tasks: () => orchestrator.tasks,
     reaches: (person, agent) => registry.has(agent) && mayEnterBox(registry.boxOf(agent), person) }); // whose a reply that did not go out is (reply-owner.ts)
-  const maySend = receiptChecks({
+  const maySend = receiptChecks({ incarnationOf,
     ordinary: receipt => orchestrator.governance.revoked(resourceKey("outbox", receipt.id))
       ? { allow: false, terminal: true, reason: "Revoked by operator" } : replyRecovery.authorizeReceipt(receipt),
     resolve: routineOutboundForHost(orchestrator, {}).resolve, grants: orchestrator.routineGrants,
     stopped: agent => orchestrator.policy.isStopped(agent), box: agent => registry.tryGet(agent) && registry.boxOf(agent).id,
-    refused: routineChatDeliveries({ registry, pushBudget, chats: () => chats, log }).crossBoxRefusal,
+    refused: routineDoors.crossBoxRefusal,
     exceptions: orchestrator.exceptions, owner: agent => reach.ownerOf(agent)?.id,
     address: person => reach.addressOf(person)?.chatKey, admin: person => principals.roleOf(person) === "admin",
   });
@@ -1170,7 +1171,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
       task.conversation !== undefined && task.status !== "done" && task.status !== "dropped" && conversations.chatKeyFor(task.conversation) === chatKey)?.id);
     if (event === "sent" && detail.helpId) orchestrator.exceptions.notified(detail.helpId);
   }, maySend);
-  const sentLedger = new SentLedger(join(agentboxHome(), "sent"), log, undefined, text => outboundRedactor(vault.heldValues())(text)); // each try onto the exception list (INV-1741); a line for everything a door sends (INV-1841)
+  const sentLedger = new SentLedger(join(agentboxHome(), "sent"), log, undefined, text => outboundRedactor(vault.heldValues())(text)); // INV-1741, INV-1841
   const credentialWaits = new CredentialWaits({ tasks: () => orchestrator.tasks, check: (agentId, principalId) => orchestrator.credentials.forAgent(agentId, [], principalId), announce: event => broadcast(taskCredentialEvent(event)), log }); connectorsFollowVault(vault, () => orchestrator.reloadMcp(), log); vault.onChange(() => { void credentialWaits.recheck(); }); // a credential that lands releases the work waiting on it (INV-1666)
   const guestDesk = new GuestDesk({ settings: join(agentboxHome(), "guests.jsonl"), turns: join(agentboxHome(), "guest-turns.jsonl"), reviews: join(agentboxHome(), "guest-reviews.jsonl") }); // who answers guests, what is public to them, their turns and the reviews of their answers (INV-1708, INV-1713, docs/97)
   // Who a chat message reaches, by who wrote it (INV-2221, docs/109 §4): the one place that decides it.

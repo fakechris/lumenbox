@@ -7,6 +7,7 @@ import { maySeeHelp } from "../host/routine-help.ts";
 import { declaresSend, type RoutineOutboundBridge } from "../host/routine-outbound.ts";
 
 interface Checks {
+  incarnationOf: (chatKey: string) => number;
   ordinary: (receipt: Receipt) => { allow: boolean; terminal?: boolean; reason?: string };
   resolve: RoutineOutboundBridge["resolve"];
   grants: Pick<RoutineGrantLedger, "verify">;
@@ -28,6 +29,7 @@ export function receiptChecks(check: Checks) {
     const ordinary = check.ordinary(receipt);
     if (!ordinary.allow) return ordinary;
     const { routine, help, chatKey, purpose } = receipt;
+    if ((routine || help) && check.incarnationOf(chatKey) !== 1) return drop("This channel has been replaced");
     if (help) {
       const entry = check.exceptions.get(help.id);
       if (routine || purpose !== "notice: routine help " + help.id || !entry?.help || !entry.agent || entry.resolvedAt || entry.notifiedAt) {
@@ -49,6 +51,7 @@ export function receiptChecks(check: Checks) {
     }
     return check.resolve(slug, agentId).then(current => {
       if (!current || current.unverified !== undefined) return hold("Cannot read the complete routine");
+      if (check.incarnationOf(chatKey) !== 1) return drop("This channel has been replaced");
       if (current.slug !== slug || current.boxId !== boxId || check.box(agentId) !== boxId || !declaresSend(current, declaration)) {
         return drop("The original routine no longer declares this delivery");
       }
