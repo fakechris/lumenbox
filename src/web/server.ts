@@ -3023,7 +3023,6 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
     },
   });
 
-  let ready = false;
   const server = createServer((req, res) => {
     void (async () => {
       const url = new URL(req.url ?? "/", "http://localhost");
@@ -3035,7 +3034,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
       if (originRefusal(req, exposure?.publicOrigin, false, exposure?.hsts === true) !== undefined) { send(res, 403, apiError("cross-origin")); return; }
       const boxSide = boxSideRefusal(req.headers.host, url.pathname); if (boxSide !== undefined) { send(res, 403, { error: boxSide }); return; } // INV-1543
       if (route === "GET /readyz") {
-        if (ready) send(res, 200, { ready: true }); else startingResponse(res);
+        if (startGate.isOpen()) send(res, 200, { ready: true }); else startingResponse(res);
         return;
       }
       const webhook = /^\/hooks\/([A-Za-z0-9_-]{6,64})\/?$/.exec(url.pathname);
@@ -3048,7 +3047,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
         }
         return;
       }
-      if (!ready) { startingResponse(res); return; }
+      if (!startGate.isOpen()) { startingResponse(res); return; }
 
       const poppyAnswer = await poppyRoute(route, url, orchestrator.poppy?.poppyManager); if (poppyAnswer !== undefined) { send(res, poppyAnswer.status, poppyAnswer.body, poppyAnswer.type); return; } // docs/poppy.md
       const decision = admit({
@@ -6415,7 +6414,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
    * everything after it is framed RFB rather than HTTP.
    */
   server.on("upgrade", (req, clientSocket: Socket, head: Buffer) => {
-    if (!ready) { clientSocket.end("HTTP/1.1 503 Service Unavailable\r\n\r\n"); return; }
+    if (!startGate.isOpen()) { clientSocket.end("HTTP/1.1 503 Service Unavailable\r\n\r\n"); return; }
     const [pathname, rawQuery] = (req.url ?? "").split("?");
     // Off local the socket's address carries its ticket: read here, and in no address that goes further (desktop-streams.ts).
     const ticket = ticketsRequired() ? ticketIn(rawQuery ? `?${rawQuery}` : "") : undefined;
@@ -6663,7 +6662,6 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
 
   options.onReady?.(`http://${host}:${port}`);
 
-  ready = true;
   // Every way out: a stop signal leaves the clean-stop record, a rejection nobody awaited is logged and survived (clean-exit.ts).
   const unwatchExits = watchExits(orchestrator, log, run);
 

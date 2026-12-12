@@ -43,7 +43,7 @@ export const SERVER_ERRORS = {
   "err.browser-session-empty": ["没有匹配域名{domain}的有效 Cookie 或存储项。", "No valid cookies or storage entries matched domain {domain}."],
   // ── hooks and webhooks ───────────────────────────────────────────────────────────────────────
   "err.hook-refused": ["没有这个 hook，或者密钥不对。", "Unknown hook, or the secret is wrong."],
-  "err.host-starting": ["宿主仍在恢复，未接受请求。请稍后重试。", "The host is still recovering and did not accept the request. Try again shortly."],
+  "err.host-starting": ["机器仍在恢复，未接受请求。请稍后重试。", "The host is still recovering and did not accept the request. Try again shortly."],
   "err.hook-failed": ["无法处理此 webhook 请求。", "Could not process this webhook request."],
   "err.hook-post-only": ["请用 POST 把内容发到这个地址。", "POST the content to this URL."],
   "err.hook-body-too-large": ["请求体最多{max}字节。请改发链接或路径。", "The body may be {max} bytes. Send a link or a path instead."],
