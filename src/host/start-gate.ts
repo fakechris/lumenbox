@@ -11,8 +11,8 @@
  *
  *   - a door that already holds the request (a chat message a vendor has handed over) keeps it with
  *     `admit` and runs it when the gate opens, in the order it arrived;
- *   - a door that is not open yet stays shut: the page's port is bound, and the scheduler started,
- *     only after `opened`;
+ *   - HTTP accepts authenticated webhooks during startup, but holds them at this gate. The page,
+ *     the rest of the HTTP API and the scheduler do not start work until the gate opens;
  *   - a recovery that takes long and holds nothing back (a box brought back, an open event looked
  *     at again) starts on `opened` rather than beside the steps it could race;
  *   - the message bus runs no turn before `opened` resolves, so whatever was admitted meanwhile —

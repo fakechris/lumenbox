@@ -49,6 +49,8 @@ import { taskExportRoute } from "./task-export-routes.ts";
  */
 
 import { randomBytes, randomUUID } from "node:crypto";
+import { once } from "node:events";
+import { WebhookStartup } from "./webhook-startup.ts";
 import { NetworkEventLog, networkEventsPath, summariseEvents } from "../egress/events.ts";
 import { request as httpsRequest } from "node:https";
 import { boxPins, boxRequestOptions, connectToBox } from "../box/box-tls.ts";
@@ -839,6 +841,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
   // The screens already open, asked again whenever the roster or a sign-in generation changes (INV-2071).
   // A start is `recovering` until what the last process left is dealt with: the bus runs no turn, and a door keeps what arrives, until then (start-gate.ts, INV-2852).
   const startGate = new StartGate<Recovered>(); orchestrator.bus.holdUntil = startGate.opened; run.name(orchestrator.turns?.boot);
+  const webhookStartup = new WebhookStartup(startGate);
   const inHand = inHandFor(orchestrator, () => deliveries.pending());
   const openDesktops = new OpenDesktops();
   const principals = new Principals(undefined, { incarnationOf, warn: line => log(`principals: ${line}`), changed: () => openDesktops.recheck() });
@@ -2415,6 +2418,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
     interrupt: (ids, reason) => orchestrator.bus.interruptAgents(ids, reason), wake: (id, text) => { void orchestrator.prompt(id, text, undefined, { lane: "background", synthetic: true, origin: "host:pause", steerable: false }).catch(() => {}); },
     notify: text => { broadcast({ type: "error", boxId: registry.box.id, message: text }); for (const { adapter, identity } of adminRecipients(principals.list())) void channels.push(adapter, identity, text); } });
   const boxWatch = setInterval(() => {
+    if (!startGate.isOpen()) return;
     // The attached boxes, on their own: one that stops answering (a tunnel that died, a VM
     // that rebooted) is dialled again every tick and announced only on the change.
     void orchestrator.checkAttachedBoxes().then(transitions => {
@@ -2452,14 +2456,13 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
   for (const id of connectCodes.revokedBoxIds()) orchestrator.revokeBox(id); // revoked stays revoked across a restart: nothing redials it (INV-1697)
   const seedConnectedSkills = () => seedConnectedStarterSkills(orchestrator, id => skillsDir(registry.boxById(id)), log);
   registerTemplateStagedNotification(orchestrator, id => registry.tryGet(id)?.profile.name, broadcast, log);
-  let box = await orchestrator.connectBox();
+  let box: Awaited<ReturnType<Orchestrator["connectBox"]>>;
   const sharedStart = new SharedBoxStart({ kubernetes, current: () => box, broadcast, afterConnected: seedConnectedSkills, up: async onOutput => {
     releaseBoxDown(defaultBoxConfig().containerName);
     await ownManager().up({ onOutput });
     box = await orchestrator.connectBox();
     return box;
   } });
-  log(box.connected ? `box: ${box.detail}` : `box: unavailable — ${box.detail}`);
 
   // What the settings page says about Docker while no box is connected (INV-855). Without
   // this the page could not tell "docker is not installed" from "the engine is not running",
@@ -2476,21 +2479,11 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
     return value;
   };
 
-  // Recovery happens only now, after the box is connected — a recovered turn captures whatever box
-  // the orchestrator holds when it is built, and a turn that started before the box was up would run
-  // without shell, files, or a desktop and could finish or fail before the box ever arrived. The
-  // inbox first, then interrupted turns: a turn already running is further along than a message only
-  // accepted, and they run in the order queued.
-  // Extensions before anything runs a turn, so their tools are in the first prompt (docs/34).
-  const extensions = await orchestrator.reloadExtensions();
-  if (extensions !== undefined && (extensions.loaded.length > 0 || extensions.problems.length > 0)) {
-    const problems = extensions.problems.length > 0 ? `; ${extensions.problems.join("; ")}` : "";
-    log(`extensions: ${extensions.loaded.length} loaded, ${extensions.tools.length} tool(s)${problems}`);
-  }
   const globalWork = new WorkGovernance(orchestrator.governance); const workControl = workControlFor(orchestrator,agentPauses,questions,pendingSecrets,pendingHandovers,hostRunner);
   // Reminders an extension set are delivered when due; a minute is fine-grained enough for a note.
   const taskWakeMarks = new TaskWakeMarks(join(agentboxHome(), "task-wakes.json"));
   const reminderTimer = setInterval(() => {
+    if (!startGate.isOpen()) return;
     // A task's date wakes its assignee (INV-2652): written down as a note due now, which the line below delivers.
     const board = orchestrator.tasks, ledger = orchestrator.pendingWork;
     if (board !== undefined && ledger !== undefined) {
@@ -2499,8 +2492,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
     orchestrator.effects?.deliverDue();
   }, 60_000);
   reminderTimer.unref();
-  // Everything the last process left is dealt with here, in order, and only then does anything start work (start-recovery.ts, INV-2852).
-  await recoverThenOpen({
+  const recover = () => recoverThenOpen({
     host: orchestrator, gate: startGate, inHand, log, lastStop: run.last, stoppedWork: () => workControl.recover(),
     afterOpen: [{ what: "personal boxes not recovered", run: () => personalBoxes.recover(line => log(line)) }], // a server's pods come back after it restarts (INV-1692)
     rescue: behind => rescueAfterRestart({
@@ -2510,9 +2502,6 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
       announce: (taskId, message) => broadcast({ type: "error", taskId, message }),
     }),
   });
-
-  void seedConnectedSkills().catch(error => log(`starter skills: ${error instanceof Error ? error.message : String(error)}`));
-
 
   /**
    * Each agent's desktop is proxied under this server's own origin.
@@ -2719,18 +2708,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
     res.end(page);
   }
 
-  /**
-   * A routine's URL was called.
-   *
-   * Answered in milliseconds whatever happens: the caller is a phone on a train or a CI step with
-   * a two-second timeout, and neither can wait for a turn. So the work is started and 202 is
-   * returned — "accepted", which is the truth — and everything the person needs to see about the
-   * run is in the app, where it belongs.
-   *
-   * Refusals are deliberately uniform. A wrong secret and an unknown id both answer 401 with the
-   * same words after the same work, so the endpoint cannot be used to find out which routines
-   * exist. Only the ledger records which it was.
-   */
+  /** Authenticate before holding a webhook for recovery; unknown hooks and wrong secrets both get 401. */
   async function handleWebhook(
     req: IncomingMessage,
     res: ServerResponse,
@@ -2797,6 +2775,11 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
       return;
     }
 
+    if (!(await webhookStartup.wait(res))) {
+      if (!res.destroyed) startingResponse(res);
+      return;
+    }
+
     // `?wait=20` holds the connection until the routine finishes and hands back what it said, for
     // a caller that can show an answer — a shortcut that wants to display the result rather than
     // trust that something happened. Capped below the timeouts a phone and a proxy impose.
@@ -2843,6 +2826,10 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
       "cache-control": "no-store",
     });
     res.end(payload);
+  }
+  function startingResponse(res: ServerResponse): void {
+    res.setHeader("retry-after", "2");
+    send(res, 503, apiError("host-starting"));
   }
 
   function oauthCallbackUrl(req: IncomingMessage): string {
@@ -3036,6 +3023,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
     },
   });
 
+  let ready = false;
   const server = createServer((req, res) => {
     void (async () => {
       const url = new URL(req.url ?? "/", "http://localhost");
@@ -3046,6 +3034,21 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
       // A request that changes something comes from this installation's own page, or is refused (browser-guard.ts, R5).
       if (originRefusal(req, exposure?.publicOrigin, false, exposure?.hsts === true) !== undefined) { send(res, 403, apiError("cross-origin")); return; }
       const boxSide = boxSideRefusal(req.headers.host, url.pathname); if (boxSide !== undefined) { send(res, 403, { error: boxSide }); return; } // INV-1543
+      if (route === "GET /readyz") {
+        if (ready) send(res, 200, { ready: true }); else startingResponse(res);
+        return;
+      }
+      const webhook = /^\/hooks\/([A-Za-z0-9_-]{6,64})\/?$/.exec(url.pathname);
+      if (webhook !== null) {
+        try { await handleWebhook(req, res, webhook[1]!, url.searchParams); }
+        catch (error) {
+          if (res.destroyed) return;
+          log(`webhook request failed: ${error instanceof Error ? error.message : String(error)}`);
+          if (!res.headersSent) send(res, 500, apiError("hook-failed"));
+        }
+        return;
+      }
+      if (!ready) { startingResponse(res); return; }
 
       const poppyAnswer = await poppyRoute(route, url, orchestrator.poppy?.poppyManager); if (poppyAnswer !== undefined) { send(res, poppyAnswer.status, poppyAnswer.body, poppyAnswer.type); return; } // docs/poppy.md
       const decision = admit({
@@ -3149,15 +3152,6 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
           return;
         }
         await orchestrator.modelRelay.proxy(req, res, relayRoute, relayMatch[2] ?? "/");
-        return;
-      }
-      // A webhook trigger (docs/44). Before the UI's token gate and authenticated by its own
-      // per-routine secret, because the whole point is that a phone or a CI job can call it
-      // without holding this installation's credentials. Everything after the secret check is
-      // the ordinary path: the same routine, the same agent, the same policy gate and budget.
-      const webhookMatch = /^\/hooks\/([A-Za-z0-9_-]{6,64})\/?$/.exec(url.pathname);
-      if (webhookMatch !== null) {
-        await handleWebhook(req, res, webhookMatch[1]!, url.searchParams);
         return;
       }
       // A machine registering its boxd (INV-434, INV-1697): before the UI's token gate, checked by its own code, runner or node credential.
@@ -6421,6 +6415,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
    * everything after it is framed RFB rather than HTTP.
    */
   server.on("upgrade", (req, clientSocket: Socket, head: Buffer) => {
+    if (!ready) { clientSocket.end("HTTP/1.1 503 Service Unavailable\r\n\r\n"); return; }
     const [pathname, rawQuery] = (req.url ?? "").split("?");
     // Off local the socket's address carries its ticket: read here, and in no address that goes further (desktop-streams.ts).
     const ticket = ticketsRequired() ? ticketIn(rawQuery ? `?${rawQuery}` : "") : undefined;
@@ -6628,8 +6623,23 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
   proxies = trustedProxies(process.env.AGENTBOX_TRUSTED_PROXIES);
   if (exposure.level !== "local") desktopStreams = new DesktopStreams({ record: desktopSessionLedger(join(agentboxHome(), DESKTOP_SESSIONS_LEDGER), log), idleMs: DESKTOP_IDLE_MS });
   signIns = signInGuard({ enabled: exposure.level !== "local", record: signInLedger(join(agentboxHome(), SIGN_INS_LEDGER), log), log });
-  await startGate.opened; // the port is bound, and the scheduler below started, only on a host that has recovered (INV-2852)
-  await new Promise<void>(resolve => server.listen(options.port, host, resolve));
+  try {
+    await once(server.listen(options.port, host), "listening");
+    box = await orchestrator.connectBox();
+    log(box.connected ? `box: ${box.detail}` : `box: unavailable — ${box.detail}`);
+    // Recovered turns need their box and the extensions loaded before the gate opens.
+    const extensions = await orchestrator.reloadExtensions();
+    if (extensions !== undefined && (extensions.loaded.length > 0 || extensions.problems.length > 0)) {
+      const problems = extensions.problems.length > 0 ? `; ${extensions.problems.join("; ")}` : "";
+      log(`extensions: ${extensions.loaded.length} loaded, ${extensions.tools.length} tool(s)${problems}`);
+    }
+    await recover();
+  } catch (error) {
+    startGate.fail(error);
+    closeHost();
+    throw error;
+  }
+  void seedConnectedSkills().catch(error => log(`starter skills: ${error instanceof Error ? error.message : String(error)}`));
   // Where a job in the box reaches this server (docs/33 §1), and the lease renewal that ends a
   // route when its job is gone.
   orchestrator.mcpFace.baseUrl = faceBaseUrl(options.port);
@@ -6653,10 +6663,18 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
 
   options.onReady?.(`http://${host}:${port}`);
 
+  ready = true;
   // Every way out: a stop signal leaves the clean-stop record, a rejection nobody awaited is logged and survived (clean-exit.ts).
   const unwatchExits = watchExits(orchestrator, log, run);
 
   return () => {
+    clearInterval(renewRoutes);
+    closeHost();
+    unwatchExits();
+    noteCleanExit(orchestrator, log, run, "stopped by its embedder");
+  };
+
+  function closeHost() {
     personalBoxesStopping = true;
     stopExecutionFeed?.();
     events.close(); v1.close(); void phoneRelay?.close(); // the client API's streams and its agent watch, and the relay
@@ -6668,15 +6686,13 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
     // Same reason as the backups: an old tick beside a new one delivers a reminder twice (INV-861).
     clearInterval(reminderTimer); clearInterval(directoryRefresh);
     // And every other sweep this server set going (INV-2852): left running, each fires beside the next server's on stores this one no longer owns.
-    for (const timer of [owedSweep, digestTimer, abandonedTimer, questionTimer, boardTimer, livenessTimer, wedgeTimer, upgradeTimer, renewRoutes, spendSweep, involuteTimer]) clearInterval(timer);
+    for (const timer of [owedSweep, digestTimer, abandonedTimer, questionTimer, boardTimer, livenessTimer, wedgeTimer, upgradeTimer, spendSweep, involuteTimer]) clearInterval(timer);
     stopNotices(); help.stop();
     channels.stop();
     orchestrator.scheduler.stop();
     orchestrator.mcp.stop();
     server.close();
-    unwatchExits();
-    noteCleanExit(orchestrator, log, run, "stopped by its embedder"); // a server stopped in-process left on purpose too
-  };
+  }
 }
 
 /**

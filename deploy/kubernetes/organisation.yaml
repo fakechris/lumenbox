@@ -122,7 +122,8 @@ spec:
             - name: web
               containerPort: 7777
           readinessProbe:
-            tcpSocket:
+            httpGet:
+              path: /readyz
               port: web
           volumeMounts:
             - name: state
