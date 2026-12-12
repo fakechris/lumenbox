@@ -13,7 +13,7 @@ export async function spendLimitRoute(
   if (route === "GET /api/agents/spend-limits") {
     if (deps.refusedAdmin()) return { status: 0, body: null };
     const agents: Record<string, SpendToday> = Object.fromEntries(deps.agentIds().map(id => [id, limits.today(id)]));
-    return { status: 200, body: { agents, pausedForSpend: limits.pausedForSpend() } };
+    return { status: 200, body: { agents, ...(limits.alertsOnly() ? { alertsOnly: true } : {}), pausedForSpend: limits.pausedForSpend() } };
   }
   if (route !== "POST /api/agents/spend-limits") return undefined;
   if (deps.refusedAdmin()) return { status: 0, body: null };

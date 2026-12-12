@@ -68,6 +68,7 @@ export interface ExceptionEntry {
   resolvedBy?: string;
   /** Handed to a person (Hand to me): a decision on the attention strip until resolved. */
   notifiedAt?: string;
+  webhookAt?: string;
   handedAt?: string;
   handedBy?: string;
   retriedAt?: string;
@@ -102,6 +103,7 @@ export interface Failure {
 type Line =
   | ({ e: "failed"; key: string; at: string } & Failure)
   | { e: "resolved"; key: string; at: string; how: "succeeded" | "dismissed"; by?: string; reason?: string }
+  | { e: "webhook"; key: string; at: string }
   | { e: "notified"; key: string; at: string }
   | { e: "handed" | "retried"; key: string; at: string; by: string };
 
@@ -121,7 +123,12 @@ export class ExceptionLedger {
   private lines = 0;
   onHelp?: (entry: ExceptionEntry) => void;
 
+  webhookDelivered(id: string): void {
+    this.act(id, key => ({ e: "webhook", key, at: this.now().toISOString() }));
+  }
+
   notified(id: string): void {
+    if (this.get(id)?.notifiedAt) return;
     this.act(id, key => ({ e: "notified", key, at: this.now().toISOString() }));
   }
 
@@ -147,7 +154,7 @@ export class ExceptionLedger {
     const key = exceptionKey(line);
     this.append({ e: "failed", key, at: this.now().toISOString(), ...line });
     const entry = this.byKey(key)!;
-    if (entry.help && !entry.notifiedAt) this.onHelp?.(entry);
+    if (entry.help && (!entry.notifiedAt || !entry.webhookAt)) this.onHelp?.(entry);
     return entry;
   }
 
@@ -260,6 +267,7 @@ export class ExceptionLedger {
       }
       if (open === undefined || open.resolvedAt !== undefined) continue;
       if (line.e === "resolved") Object.assign(open, { resolvedAt: line.at, resolution: line.how, ...(line.by !== undefined ? { resolvedBy: line.by } : {}), ...(line.reason !== undefined ? { reason: line.reason } : {}) });
+      else if (line.e === "webhook") open.webhookAt = line.at;
       else if (line.e === "notified") open.notifiedAt = line.at;
       else if (line.e === "handed") Object.assign(open, { handedAt: line.at, handedBy: line.by });
       else Object.assign(open, { retriedAt: line.at, retriedBy: line.by });
@@ -287,6 +295,7 @@ export class ExceptionLedger {
       const skip = { ...(entry.help ? { help: entry.help } : {}), ...(entry.skip !== undefined ? { skip: entry.skip } : {}), ...(entry.urgent === true ? { urgent: true } : {}), ...(entry.notice === true ? { notice: true } : {}) };
       kept.push(JSON.stringify({ e: "failed", key, at: entry.firstAt, ...failure, ...skip }));
       for (let n = 1; n < (entry.skip !== undefined ? Math.min(entry.attempt, 2) : entry.attempt); n++) kept.push(JSON.stringify({ e: "failed", key, at: entry.at, ...failure, ...skip }));
+      if (entry.webhookAt !== undefined) kept.push(JSON.stringify({ e: "webhook", key, at: entry.webhookAt }));
       if (entry.notifiedAt !== undefined) kept.push(JSON.stringify({ e: "notified", key, at: entry.notifiedAt }));
       if (entry.handedAt !== undefined) kept.push(JSON.stringify({ e: "handed", key, at: entry.handedAt, by: entry.handedBy }));
       if (entry.retriedAt !== undefined) kept.push(JSON.stringify({ e: "retried", key, at: entry.retriedAt, by: entry.retriedBy }));

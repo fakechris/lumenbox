@@ -1290,3 +1290,18 @@ test("a routine grant answers only whether the send may go: the task's level, a 
     cleanup();
   }
 });
+
+test("rolling token thresholds can notify without stopping calls, but a human stop still wins", () => {
+  const seen: string[] = [];
+  const gate = new PolicyGate({
+    path: join(tempDir("policy-alert-"), "policy.jsonl"),
+    limits: { ...DEFAULT_LIMITS, budgetTokens: 100, perPrincipalBudgetTokens: 90, perAgentBudgetTokens: 80 },
+    spentSince: () => 100, spentSinceAgent: () => 80, spentSincePrincipal: () => 90,
+    spendAlerts: () => scope => seen.push(scope),
+  });
+  const request = { kind: "model-call", agentId: "a", agentName: "Ada", round: 0, principalId: "p" } as const;
+  assert.equal(gate.check(request).allow, true);
+  assert.deepEqual(seen, ["agent a", "person p", "the installation"]);
+  gate.stop("a");
+  assert.equal(gate.check(request).allow, false);
+});
