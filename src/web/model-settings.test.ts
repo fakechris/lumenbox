@@ -15,3 +15,38 @@ test("a parameter rejection tells the model tester how to recover instead of sho
   assert.match(modelTestError("openai", new OpenAIWireError(400, detail)).error, /Update LumenBox or choose another model/);
   assert.equal(modelTestError("openai", new OpenAIWireError(400, "Not a parameter error")).error, "400 Not a parameter error");
 });
+
+test("a tool call that lost its argument says the protocol likely does not match; a model that only talks says it did not call the tool (INV-2963)", async () => {
+  const { WireProbeError } = await import("../host/wire-probe.ts");
+  const mismatch = modelTestError("custom", new WireProbeError("wire-mismatch"));
+  const silent = modelTestError("custom", new WireProbeError("no-tool-call"));
+  assert.equal("code" in mismatch && mismatch.code, "model-test-wire-mismatch");
+  assert.match(mismatch.error, /does not match.*other protocol/);
+  assert.equal("code" in silent && silent.code, "model-test-no-tool-call");
+  assert.match(silent.error, /did not call the test tool/);
+});
+
+test("the custom provider's protocol names its source: saved, the shell's AGENTBOX_WIRE, or the default (INV-2963)", async () => {
+  const { applyConfigEnv, resetConfigEnvForTests } = await import("../config.ts");
+  const { resolveProvider } = await import("../host/provider.ts");
+  const { customWire } = await import("./model-settings.ts");
+  const was = process.env.AGENTBOX_WIRE;
+  const custom = () => customWire(resolveProvider("custom"));
+  try {
+    delete process.env.AGENTBOX_WIRE;
+    resetConfigEnvForTests();
+    assert.deepEqual(custom(), { wire: "anthropic", wireSource: "default" }, "nothing saved and nothing in the shell: the default, which is what an existing install keeps");
+    applyConfigEnv({ activityLimit: 1, wire: "openai" } as Parameters<typeof applyConfigEnv>[0]);
+    assert.deepEqual(custom(), { wire: "openai", wireSource: "saved" });
+    delete process.env.AGENTBOX_WIRE;
+    resetConfigEnvForTests();
+    process.env.AGENTBOX_WIRE = "openai";
+    applyConfigEnv({ activityLimit: 1, wire: "anthropic" } as Parameters<typeof applyConfigEnv>[0]);
+    assert.deepEqual(custom(), { wire: "openai", wireSource: "environment" }, "the shell's variable wins over the saved choice, and is named");
+    process.env.AGENTBOX_WIRE = "grpc";
+    assert.deepEqual(custom(), { wire: "anthropic", wireSource: "default" }, "a variable naming no protocol decides nothing");
+  } finally {
+    if (was === undefined) delete process.env.AGENTBOX_WIRE; else process.env.AGENTBOX_WIRE = was;
+    resetConfigEnvForTests();
+  }
+});
