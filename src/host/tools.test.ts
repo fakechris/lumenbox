@@ -81,7 +81,7 @@ test("AskUser hands the question to a person and stops, rather than guessing or 
   const bare = await dispatchTool("AskUser", { question: "Which quarter did you mean, this one or last?" }, context);
   assert.equal(bare.isError, true);
   assert.match(bare.text, /name a `default`/);
-  assert.deepEqual(asked, [], "a question without a default never reaches the person");
+  assert.equal(asked.length, 0, "a question without a default never reaches the person");
 
   const result = await dispatchTool(
     "AskUser",
