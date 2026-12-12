@@ -390,3 +390,24 @@ test("INV-3010: recovery supersedes only the matching open, including after rest
   assert.equal(w.outbox.get(pending[0]!.id)?.status, "dropped");
   assert.equal(w.outbox.pending().length, 0);
 });
+
+test("INV-3011: spend windows survive restarts and distinguish both phases from later windows", async () => {
+  const { SpendLimits } = await import("../host/spend-limits.ts");
+  const dir = tempDir("repeat-spend-"), events: { type: string; eventId: string }[] = [], told: string[] = [];
+  for (const hours of [0, 1, 24, 25, 48]) {
+    const now = () => new Date(START + hours * 3_600_000);
+    const live = startHelpWebhook({ home: dir, envUrl: "https://hooks.example/org", origin: () => undefined,
+      outbox: new Outbox(join(dir, "outbox"), now), enabled: () => true, turns: new Set(), chatDoor: () => undefined, log: () => {}, now,
+      host: { exceptions: new ExceptionLedger(join(dir, "exceptions.jsonl")), policy: { pending: () => [] }, bus: { pausedChains: () => [] } },
+      registry: { tryGet: () => ({ profile: { name: "Ada" } }) },
+      sender: { send: async input => { events.push(JSON.parse(input.text)); return { delivered: true }; }, retry: async () => {} } });
+    const limits = new SpendLimits({ ...live.spendPath(text => told.push(text)), now, ledger: () => [], rates: () => ({}),
+      pause: async () => {}, resume: async () => {}, isPaused: () => false, notify: () => {}, nameOf: id => id, log: () => {} }, join(dir, "limits.jsonl"));
+    if (hours < 48) limits.alertOnce("ceiling agent ada", 24, "threshold", "ada");
+    await limits.sweep();
+    live.stop();
+  }
+  assert.deepEqual(told, ["threshold", "threshold"]);
+  assert.deepEqual(events.map(e => e.type), ["spend.alert", "spend.alert.resolved", "spend.alert", "spend.alert.resolved"]);
+  assert.equal(new Set(events.map(e => e.eventId)).size, 4);
+});

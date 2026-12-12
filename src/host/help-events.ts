@@ -113,9 +113,10 @@ export function helpEvent(condition: HelpCondition, phase: "open" | { resolved: 
   const agent = condition.agent !== undefined ? { id: condition.agent, name: ctx.nameOf(condition.agent) } : undefined;
   const say = (text: string) => text.replace("{agent}", agent?.name ?? "An agent");
   const resolved = phase !== "open";
+  const window = condition.kind === "spend.alert" ? condition.key + "\u0000" + condition.since : condition.key;
   return {
     schemaVersion: HELP_EVENT_SCHEMA_VERSION,
-    eventId: `evt_${createHash("sha256").update(`${condition.key}\u0000${resolved ? "resolved" : "open"}`).digest("hex").slice(0, 24)}`,
+    eventId: `evt_${createHash("sha256").update(`${window}\u0000${resolved ? "resolved" : "open"}`).digest("hex").slice(0, 24)}`,
     type: resolved ? `${condition.kind}.resolved` : condition.kind,
     occurredAt: resolved ? at : condition.since,
     subject: condition.key,

@@ -88,8 +88,11 @@ export function startHelpWebhook(input: HelpWebhookStart) {
    * both from the declaration, so a window already open says nothing to either.
    */
   const spendPath = (tellAdmins: (text: string) => void) => ({
-    raise: (key: string, agent: string | undefined, text: string) => {
-      if (hook.openIn("spend").some(condition => condition.key === `spend:${key}`)) return;
+    raise: (key: string, agent: string | undefined, text: string, duration: number) => {
+      // Older installations retained the open notification but no expiry in the spend ledger.
+      const prior = hook.openIn("spend").find(condition => condition.key === "spend:" + key);
+      if (prior && Date.parse(prior.since) + duration > now().getTime()) return;
+      if (prior) hook.clear("spend", condition => condition.key === prior.key);
       hook.declare("spend", { key: `spend:${key}`, kind: "spend.alert", since: now().toISOString(), ...(agent !== undefined ? { agent } : {}) });
       tellAdmins(text);
     },
