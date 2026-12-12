@@ -435,6 +435,19 @@ export function resolveProviderPreset(name: string): ProviderProfile | undefined
 }
 
 /**
+ * The profile a host runs on when its caller names none: the Anthropic preset as written (INV-3006).
+ *
+ * Not `resolveProvider()`, which picks the first preset with a key in the environment. Every caller
+ * that serves a person resolves its own provider and passes it in, so this default is reached only
+ * by tests and test kits, and there a choice made from the shell's keys made a result depend on
+ * where it ran: with a DeepSeek or MiniMax key exported a test ran without prompt caching, the
+ * host's context moved into the newest message, and a scripted model answered differently.
+ */
+export function fixedProvider(): ProviderProfile {
+  return resolveProviderPreset("anthropic")!;
+}
+
+/**
  * Resolves the provider from a name, the environment, or a configured default.
  *
  * Precedence: the explicit name (a flag), then `AGENTBOX_PROVIDER`, then the config
