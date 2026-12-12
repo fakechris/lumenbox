@@ -145,6 +145,7 @@ import {
 } from "./tools.ts"; import { delegateIn } from "./delegate-tool.ts";
 import { extractForwardedRequest } from "./fork-handoff.ts";
 import { applyRoutineOutcomeRoster, resolveTurnWorkId, ROUTINE_OUTCOME_TOOL } from "./routine-outcome.ts";
+import { applyRoutineOutboundRoster, hostExtrasForTurn, ROUTINE_OUTBOUND_TOOL } from "./routine-outbound.ts";
 import { isRoutineConversation } from "./routine-session.ts";
 import { resolveForkRuntime } from "./worktree-isolation.ts";
 import type { HostRunner } from "./host-runner.ts"; import { TELL } from "./tell.ts";
@@ -580,7 +581,8 @@ export interface TurnDeps {
    */
   autoReview?: { mode(): ReviewMode; review(input: ReviewInput): Promise<Verdict> };
   /** Records which agent wrote into a skill. Absent means no record is kept. */
-  skillProvenance?: ToolContext["skillProvenance"]; jobWatch?: ToolContext["jobWatch"]; verifications?: ToolContext["verifications"]; outbox?: ToolContext["outbox"]; // The watch on commands a turn lets go of (INV-1461); what reviewers found (INV-1614).
+  skillProvenance?: ToolContext["skillProvenance"]; jobWatch?: ToolContext["jobWatch"]; verifications?: ToolContext["verifications"]; outbox?: ToolContext["outbox"];
+  routineOutbound?: ToolContext["routineOutbound"];
   /**
    * Pushes the agent's standing files to its box before the turn reads them (INV-777), so the
    * copy it may edit is the copy the prompt carries. Absent means no mirror — tests, or no box.
@@ -1800,7 +1802,7 @@ async function runContextTurn(agent: AgentRecord, inbound: readonly InboundMessa
           files: deps.files,
           claims: deps.claims,
           policy: deps.policy,
-          caller: deps.caller, ...(isolated || deps.orgKnowledge === undefined ? {} : { orgKnowledge: deps.orgKnowledge }), ...(isolated || deps.outbox === undefined ? {} : { outbox: deps.outbox }), // the Outbox (INV-1739)
+          caller: deps.caller, ...hostExtrasForTurn(deps, isolated),
           ...(deps.callerName !== undefined ? { callerName: deps.callerName } : {}),
           ...(deps.callerIdentities !== undefined ? { callerIdentities: deps.callerIdentities } : {}),
           displayIndex: deps.displayIndex,
@@ -1898,7 +1900,7 @@ async function runContextTurn(agent: AgentRecord, inbound: readonly InboundMessa
             files: deps.files,
             claims: deps.claims,
             policy: deps.policy,
-            caller: deps.caller, ...(isolated || deps.orgKnowledge === undefined ? {} : { orgKnowledge: deps.orgKnowledge }), ...(isolated || deps.outbox === undefined ? {} : { outbox: deps.outbox }), // the Outbox (INV-1739)
+            caller: deps.caller, ...hostExtrasForTurn(deps, isolated),
             ...(deps.callerName !== undefined ? { callerName: deps.callerName } : {}),
             displayIndex: deps.displayIndex,
             ensureDesktop: deps.ensureDesktop,
@@ -2096,12 +2098,13 @@ ${outcome.text}`;
     // Deliberate silence is for turns nobody is waiting on (INV-775): withheld, not refused,
     // wherever a person opened the turn and is reading for the answer.
     .filter(tool => silenceOffered || tool.name !== SILENCE_TOOL)
-    .filter(tool => isRoutineConversation(conversation) || tool.name !== ROUTINE_OUTCOME_TOOL)
+    .filter(tool => isRoutineConversation(conversation) || (tool.name !== ROUTINE_OUTCOME_TOOL && tool.name !== ROUTINE_OUTBOUND_TOOL))
     // Routine scope (INV-691) + default withholding of fan-out tools on unattended routines (INV-2957).
     .filter(tool => routineAllowsTool(tool.name, routineScope, unattended || (isRoutineConversation(conversation) && !personOpened)))
     .filter(tool => !audit || AUDIT_READ_TOOLS.has(tool.name));
   const routineOutcomeOffered = isRoutineConversation(conversation) && !isForkConversation(conversation) && !audit;
-  const roster = applyRoutineOutcomeRoster(splitRoster(toolsInBox(delegateIn(offered, deps.boxEngines), { kind: deps.boxKind, workDir: deps.boxWorkDir }), silenceOffered), routineOutcomeOffered);
+  const baseRoster = applyRoutineOutcomeRoster(splitRoster(toolsInBox(delegateIn(offered, deps.boxEngines), { kind: deps.boxKind, workDir: deps.boxWorkDir }), silenceOffered), routineOutcomeOffered);
+  const roster = applyRoutineOutboundRoster(baseRoster, routineOutcomeOffered);
   const deferred = roster.deferred;
   const tools: Anthropic.Tool[] = [...roster.resident, ...directMcp, ...gatewayTools(deferred)]
     .filter(tool => routineAllowsGatewayTool(tool.name, routineScope, deferred))
@@ -3404,7 +3407,7 @@ ${outcome.text}`;
             files: deps.files,
             claims: deps.claims,
             policy: deps.policy, ...(reviewAsks !== undefined ? { reviewAsks } : {}),
-            caller: deps.caller, ...(isolated || deps.orgKnowledge === undefined ? {} : { orgKnowledge: deps.orgKnowledge }), ...(isolated || deps.outbox === undefined ? {} : { outbox: deps.outbox }), // the Outbox (INV-1739)
+            caller: deps.caller, ...hostExtrasForTurn(deps, isolated),
           ...(deps.callerName !== undefined ? { callerName: deps.callerName } : {}),
           ...(deps.callerIdentities !== undefined ? { callerIdentities: deps.callerIdentities } : {}),
             display: deps.display,

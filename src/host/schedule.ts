@@ -311,12 +311,12 @@ export class Scheduler {
    * at each; nobody writing has its own message (routine-idle.ts). `over`: a run started and this is what it ended, or
    * the routine was switched off or removed, which leaves nothing due and so nothing for anybody to do.
    */
-  private stalled(skill: { slug: string; name: string; deliver?: string; boxId?: string; urgency?: Urgency }, agent: string | undefined, over?: "started" | "off" | "missed", ended?: RoutineStall): void {
+  private stalled(skill: { slug: string; name: string; deliver?: string; escalate?: string; boxId?: string; urgency?: Urgency }, agent: string | undefined, over?: "started" | "off" | "missed", ended?: RoutineStall): void {
     const key = this.key(skill), stall = ended ?? this.stalls.of(key);
     if (stall === undefined || !stallListed(stall) || (over === "off" && this.shelved.has(key))) return;
     if (over === "off") this.shelved.add(key); else this.shelved.delete(key);
     const named: NamedStall = { ...stall, slug: skill.slug, ...(stall.agent === undefined && agent !== undefined ? { agent } : {}), name: skill.name, ...(this.holds.holdOf(key) !== undefined ? { held: true } : {}),
-      ...(skill.deliver !== undefined ? { deliver: skill.deliver } : {}), ...(skill.boxId !== undefined ? { boxId: skill.boxId } : {}),
+      ...(skill.deliver !== undefined ? { deliver: skill.deliver } : {}), ...(skill.escalate !== undefined ? { escalate: skill.escalate } : {}), ...(skill.boxId !== undefined ? { boxId: skill.boxId } : {}),
       ...(skill.urgency !== undefined ? { urgency: skill.urgency } : {}) };
     try {
       this.deps.stalled?.(named, ...(over !== undefined ? [over] : []));
@@ -429,7 +429,7 @@ export class Scheduler {
    * routine taken for this run (`LiveRuns.begin`), which the run gives back as it ends.
    */
   private launch(
-    skill: { slug: string; name: string; boxId?: string; urgency?: Urgency },
+    skill: { slug: string; name: string; boxId?: string; urgency?: Urgency; escalate?: string },
     agent: string,
     run: RunToken,
     start: () => Promise<void | RunEnd>,
@@ -907,6 +907,19 @@ export class Scheduler {
    * By hand, or (`retry`) the host's automatic retry of a run that failed on a passing cause. `boxId` says which box's
    * routine of the slug (INV-2756); without it, the one of that slug, and two are refused rather than one of them guessed.
    */
+  /** Resumes a held routine if needed and runs its missed/blocked catch-up window immediately (INV-2960). */
+  async rerunMissed(slug: string, boxId?: string, by = "user"): Promise<{ ok: true; resumed?: boolean } | { ok: false; reason: string }> {
+    const skills = (await this.deps.due().catch(() => [])).filter(candidate => candidate.slug === slug && (boxId === undefined || this.keyOf(candidate) === this.keyOf({ slug, boxId })));
+    if (skills.length > 1) return { ok: false, reason: `More than one box has a routine "${slug}"; say which box.` };
+    const skill = skills[0];
+    if (skill === undefined) return { ok: false, reason: `No scheduled skill "${slug}".` };
+    const key = this.key({ slug, boxId: skill.boxId });
+    const resumed = this.holds.holdOf(key) !== undefined ? this.resume(key, by) : false;
+    const ran = await this.runNow(slug, skill.boxId);
+    if (!ran.ok) return ran;
+    return resumed ? { ok: true, resumed: true } : { ok: true };
+  }
+
   async runNow(slug: string, boxId?: string, retry?: number, retryOf?: string): Promise<{ ok: true } | { ok: false; reason: string }> {
     const skills = (await this.deps.due().catch(() => [])).filter(candidate => candidate.slug === slug && (boxId === undefined || this.keyOf(candidate) === this.keyOf({ slug, boxId })));
     if (skills.length > 1) return { ok: false, reason: `More than one box has a routine "${slug}"; say which box.` };

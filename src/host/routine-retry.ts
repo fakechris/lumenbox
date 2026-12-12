@@ -32,6 +32,8 @@ export interface NamedFailure {
   name: string;
   agent?: string;
   deliver?: string;
+  /** Dedicated escalation channel (internal ops chatKey, "owner", or "admins"), separate from business deliver (INV-2960). */
+  escalate?: string;
   boxId?: string;
   reason: string;
   held?: RoutineHold;
@@ -39,7 +41,7 @@ export interface NamedFailure {
 }
 
 export function buildNamedFailure(
-  skill: { slug: string; name: string; boxId?: string; urgency?: Urgency },
+  skill: { slug: string; name: string; boxId?: string; urgency?: Urgency; escalate?: string },
   agent: string,
   reason: string | undefined,
   deliver: string | undefined,
@@ -51,6 +53,7 @@ export function buildNamedFailure(
     agent,
     reason: hold?.reason ?? reason ?? "the run failed",
     ...(deliver !== undefined ? { deliver } : {}),
+    ...(skill.escalate !== undefined ? { escalate: skill.escalate } : {}),
     ...(skill.boxId !== undefined ? { boxId: skill.boxId } : {}),
     ...(hold !== undefined ? { held: hold } : {}),
     ...(skill.urgency !== undefined ? { urgency: skill.urgency } : {}),
@@ -75,10 +78,12 @@ export async function explainFailure(
   const key = failure.held !== undefined ? "routine.failed.held" : "routine.failed";
   const text = (locale: Locale): string => tr(key, locale, { routine: failure.name, reason: failure.reason });
   deps.onPage?.(text);
-  const sent = await (failure.deliver !== undefined ? deps.toChat(failure.deliver, text(deps.localeOf(failure.deliver)), failure.agent) : deps.toPeople(failure.agent, text))
+  // Decouple failure escalation from business deliver (INV-2960): route to explicit escalate chat or owner/admins, never business deliver.
+  const escalateChat = failure.escalate !== undefined && failure.escalate.includes(":") ? failure.escalate : undefined;
+  const sent = await (escalateChat !== undefined ? deps.toChat(escalateChat, text(deps.localeOf(escalateChat)), failure.agent) : deps.toPeople(failure.agent, text))
     .catch((error: unknown) => ({ delivered: false, why: error instanceof Error ? error.message : String(error) }));
   if (!sent.delivered) deps.log(`${failure.name}: failed (${failure.reason}), and nobody was told (${sent.why ?? "no reason given"})`);
   if (failure.urgency !== "urgent") return;
-  if (failure.deliver !== undefined) await deps.toPeople(failure.agent, text).catch(() => undefined);
+  if (escalateChat !== undefined) await deps.toPeople(failure.agent, text).catch(() => undefined);
   deps.raised?.(text("en"));
 }

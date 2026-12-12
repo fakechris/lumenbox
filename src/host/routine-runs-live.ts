@@ -33,7 +33,7 @@ import { CUT_BY_RESTART, INTERRUPTED, type RoutineHolds, type RunRecord, tookNot
 import { HOST_DOWN } from "./routine-stall.ts";
 import type { RunResult } from "./run-result.ts";
 
-type Routine = { slug: string; name: string; boxId?: string; urgency?: Urgency };
+type Routine = { slug: string; name: string; boxId?: string; urgency?: Urgency; escalate?: string };
 type Outcome = { result?: RunResult | undefined; reason?: string | undefined; code?: string | undefined };
 type Started = { ok: true } | { ok: false; reason: string };
 

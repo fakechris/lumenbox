@@ -8,6 +8,7 @@ const world: OutboundWorld = {
   taskStatus: id => ({ t1: "doing", t2: "review", t3: "done", t4: "dropped" })[id],
   pendingQuestion: ref => ({ q1: "Which account?", t9: "Deploy now or wait?" })[ref],
   answerOwed: id => id === "d1",
+  routineGrantValid: (slug, grantId) => slug === "daily-brief" && grantId === "rg-valid123",
 };
 
 test("a result goes out only for finished work", () => {
@@ -36,4 +37,12 @@ test("an answer needs a reply still owed; an ack happens once per message; a not
   assert.deepEqual(outboundVerdict({ kind: "notice", about: "digest" }, world, new Set()), { allow: true });
   assert.equal(describePurpose({ kind: "notice", about: "digest" }), "notice: digest");
   assert.equal(describePurpose({ kind: "result", taskId: "t2" }), "result for t2");
+});
+
+test("a routine outbound push passes only with an active host-verified grant (INV-2960)", () => {
+  assert.deepEqual(outboundVerdict({ kind: "routine", slug: "daily-brief", grantId: "rg-valid123" }, world, new Set()), { allow: true });
+  const bad = outboundVerdict({ kind: "routine", slug: "daily-brief", grantId: "rg-expired" }, world, new Set());
+  assert.equal(bad.allow, false);
+  assert.match(!bad.allow ? bad.reason : "", /grant rg-expired for daily-brief is not active/);
+  assert.equal(describePurpose({ kind: "routine", slug: "daily-brief", grantId: "rg-valid123" }), "routine daily-brief (grant rg-valid123)");
 });

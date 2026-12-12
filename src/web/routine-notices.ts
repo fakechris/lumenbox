@@ -15,7 +15,7 @@
  * nothing is told as before. The intake itself is wired here too, because it leaves by the same doors.
  */
 
-import type { AgentRegistry } from "../agents/registry.ts";
+import { type AgentRegistry, conversationIdFor } from "../agents/registry.ts";
 import type { ChannelManager } from "../channels/manager.ts";
 import type { FollowUpBudget } from "../host/follow-up-budget.ts";
 import type { Principals } from "../host/principals.ts";
@@ -48,6 +48,48 @@ export interface RoutineNoticeDeps {
   vault?: { heldValues(): Parameters<typeof outboundRedactor>[0] };
   /** The start gate's opening, when the host has one: open events are looked at again after it (event-intake-wiring.ts). */
   started?: Promise<unknown>;
+}
+
+/** Host-side chat delivery helpers for routines: cross-box room guard, daily push budget, and grant-bound outbound pushes (INV-541, INV-1576, INV-2960). */
+export function routineChatDeliveries(deps: {
+  registry: Pick<AgentRegistry, "tryGet" | "boxOf" | "listBoxes" | "agentsIn" | "readTranscript">;
+  pushBudget: Pick<PushBudget, "admit" | "perDayOf">;
+  chats: () => Pick<ChannelManager, "tryPushToChat"> | undefined;
+  log: (line: string) => void;
+}) {
+  const crossBoxRefusal = (chatKey: string, fromAgentId?: string): string | undefined => {
+    const owner = fromAgentId === undefined ? undefined : deps.registry.tryGet(fromAgentId);
+    if (owner === undefined) return undefined;
+    const myBox = deps.registry.boxOf(owner.id).id, conversation = conversationIdFor(chatKey);
+    const elsewhere = deps.registry.listBoxes().filter(box => box.id !== myBox)
+      .some(box => deps.registry.agentsIn(box.id).some(agent => deps.registry.readTranscript(agent.id, conversation).length > 0));
+    const here = deps.registry.agentsIn(myBox).some(agent => deps.registry.readTranscript(agent.id, conversation).length > 0);
+    if (!elsewhere || here) return undefined;
+    const why = `refused: ${owner.profile.name} (box ${deps.registry.boxOf(owner.id).name}) tried to report into ${chatKey}, which is another box's room`;
+    deps.log(why);
+    return why;
+  };
+  return {
+    deliverToChat: async (chatKey: string, text: string, fromAgentId?: string, exempt?: boolean) => {
+      const refused = crossBoxRefusal(chatKey, fromAgentId);
+      if (refused !== undefined) return { delivered: false, why: refused };
+      deps.log(`scheduled report → ${chatKey}`);
+      const door = deps.chats();
+      if (door === undefined) return { delivered: false, why: "no channels are configured" };
+      if (deps.pushBudget.admit({ ...(fromAgentId !== undefined ? { agentId: fromAgentId } : {}), chatKey, text, exempt: exempt === true }) === "hold") {
+        deps.log(`push from ${fromAgentId} held for ${chatKey}'s digest: past its ${deps.pushBudget.perDayOf(fromAgentId!)}-a-day allowance`);
+        return { delivered: true, why: "held for today's digest: past the agent's daily allowance" };
+      }
+      return door.tryPushToChat(chatKey, text, { kind: "notice", about: `report from ${fromAgentId ?? "a routine"}`, urgent: exempt === true, ...(fromAgentId !== undefined ? { from: fromAgentId } : {}) });
+    },
+    deliverRoutineOutbound: async (chatKey: string, text: string, meta: { slug: string; agentId: string; grantId: string }) => {
+      const refused = crossBoxRefusal(chatKey, meta.agentId);
+      if (refused !== undefined) return { delivered: false, why: refused };
+      const door = deps.chats();
+      if (door === undefined) return { delivered: false, why: "no channels are configured" };
+      return door.tryPushToChat(chatKey, text, { kind: "routine", slug: meta.slug, grantId: meta.grantId, from: meta.agentId });
+    },
+  };
 }
 
 export function routineNotices(scheduler: Pick<Scheduler, "onLifecycle">, deps: RoutineNoticeDeps): void {
@@ -95,9 +137,10 @@ export function routineNotices(scheduler: Pick<Scheduler, "onLifecycle">, deps: 
         return;
       case "stalled": {
         const { stall } = event, about = `routine not running: ${stall.slug}`;
+        const escalateChat = stall.escalate?.includes(":") ? stall.escalate : undefined;
         void explainStall({
           toChat: urgentChat(about), toPeople: toPeople(about, true),
-          raised: raise(stall.slug, stall.name, stall.agent, stall.deliver),
+          raised: raise(stall.slug, stall.name, stall.agent, escalateChat),
           localeOf, onPage: onPage(stall.agent),
           nameOf: agentId => deps.registry.tryGet(agentId)?.profile.name ?? agentId, log,
         }, stall);
@@ -105,9 +148,10 @@ export function routineNotices(scheduler: Pick<Scheduler, "onLifecycle">, deps: 
       }
       case "failed": {
         const { failure } = event, about = `routine failed: ${failure.slug}`;
+        const escalateChat = failure.escalate?.includes(":") ? failure.escalate : undefined;
         void explainFailure({
           toChat: urgentChat(about), toPeople: toPeople(about, true),
-          raised: raise(failure.slug, failure.name, failure.agent, failure.deliver),
+          raised: raise(failure.slug, failure.name, failure.agent, escalateChat),
           localeOf, onPage: onPage(failure.agent), log,
         }, failure);
         return;

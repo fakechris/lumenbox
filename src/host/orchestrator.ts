@@ -24,7 +24,9 @@ import { admitProgressMessage } from "./progress-admission.ts";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { bindingsOf, CommitmentLedger, describeGaps, parseCommitments, priorCommitmentsPrompt, reconcileCommitments } from "./commitments.ts";
 import { PendingAttachments, RoutineResultLedger, routineResolveMode, type DeliveryOutcome } from "./routine-resolve.ts";
-import { runRoutine, runRoutineAndSay, type RoutineRunHost } from "./routine-run.ts";
+import { buildRoutineHost, readRecentChatLines, runRoutine, runRoutineAndSay, type RoutineRunHost } from "./routine-run.ts";
+import { RoutineGrantLedger } from "./routine-grants.ts";
+import { routineOutboundForHost } from "./routine-outbound.ts";
 import { owedWorldOf } from "./work-owed.ts";
 import { BoxGenerations } from "./box-generation.ts";
 import { writeEvalCase } from "./eval-cases.ts";
@@ -271,6 +273,8 @@ export interface OrchestratorOptions {
    */
   /** Sends a routine's result into a chat and says whether anybody got it (INV-802). */
   deliverToChat?: (chatKey: string, text: string, fromAgentId?: string, exempt?: boolean) => Promise<DeliveryOutcome>; // exempt: needs a person, never held by the push budget (INV-1576)
+  deliverRoutineOutbound?: (chatKey: string, text: string, meta: { slug: string; agentId: string; grantId: string }) => Promise<DeliveryOutcome>;
+  ownerOfAgent?: (agentId: string) => string | undefined;
   chatKeyFor?: (conversation: string) => string | undefined;
   routineChat?: (conversation: string, chatKey: string) => void;
   pendingQuestions?: (agentId: string, conversation: string) => number;
@@ -412,7 +416,9 @@ export class Orchestrator {
    * estimate.
    */
   readonly permissionsPrefs = new PermissionsPrefsStore(agentboxHome());
+  readonly routineGrants = new RoutineGrantLedger({ path: join(agentboxHome(), "routine-grants.jsonl"), log: line => console.error(`[routine-grants] ${line}`) });
   readonly policy = new PolicyGate({
+    routineGrants: this.routineGrants,
     approvalDefaultMode: principalId => this.permissionsPrefs.get(principalId).defaultMode,
     boxOf: agentId => {
       try {
@@ -646,13 +652,7 @@ export class Orchestrator {
     return out;
   }
 
-  /**
-   * Fires skills that carry a schedule.
-   *
-   * Started by whoever runs the orchestrator rather than in the constructor: a CLI invocation that
-   * asks one question should not begin running someone's automations as a side effect.
-   */
-  /** The routines that fire on a webhook, for the page that shows their URLs. */
+  /** Webhook routines for the URLs page. */
   async webhookRoutines(): Promise<readonly { boxId?: string; slug: string; name: string }[]> {
     const everywhere = await this.skillsEverywhere();
     return everywhere.flatMap(({ boxId, skills }) =>
@@ -1926,6 +1926,7 @@ export class Orchestrator {
       resultChecks: this.resultChecks, skillProvenance: this.skillProvenance, jobWatch: this.jobWatch, verifications: this.verifications, syncStanding: agentId => this.memoryMirror.sync(agentId), person: principalId => this.renderPerson(principalId), orgKnowledge: this.orgKnowledge, conflicts: this.conflicts, outbox: this.outboxDrafts, ...(this.spendLimits !== undefined ? { spendLimits: this.spendLimits } : {}),
       ...(this.templateSetups.has(agent.id) ? { templateSetup: this.templateSetups.get(agent.id)! } : {}),
       templates: this.templates, hooks: this.hooks,
+      routineOutbound: routineOutboundForHost(this, this.options),
       // Same cheap profile. Shadow by default: the verdicts land in auto-review.jsonl and the web
       // log, and a week of them is what decides whether the classifier earns a veto.
       autoReview: new AutoReviewer({
@@ -2464,17 +2465,14 @@ export class Orchestrator {
   }
 
   private routineHost(): RoutineRunHost {
-    return {
-      registry: this.registry, bus: this.bus, turns: this.turns, usage: this.usage, generations: this.generations, desktops: this.borrowed, owed: owedWorldOf(this), log: line => console.error(`[routine] ${line}`),
+    return buildRoutineHost({
+      registry: this.registry, bus: this.bus, turns: this.turns, usage: this.usage, generations: this.generations, borrowed: this.borrowed, owed: owedWorldOf(this),
       prompt: (agent, text, options) => this.prompt(agent, text, undefined, options), settleIn: (agentId, conversation) => this.settleIn(agentId, conversation),
       forks: agentId => this.pendingWork?.forks?.children(agentId) ?? [], ...(this.options.routineChat !== undefined ? { chatOf: this.options.routineChat } : {}),
       reconcile: (slug, agent, agentId, conversation, said) => this.reconcileRoutineCommitments(slug, agent, agentId, conversation, said),
-      delivery: record => ({
-        ledger: this.routineResults, recentChat: (chatKey, count) => this.recentChatLines(record.id, conversationIdFor(chatKey), count),
-        deliverToChat: this.options.deliverToChat,
-        attachNext: (chatKey, text) => this.routineAttachments.add(chatKey, text), mode: routineResolveMode(), ask: question => this.askCheaply(record, question, "review"), log: line => console.error(`[routine] ${line}`),
-      }),
-    };
+      routineResults: this.routineResults, recentChatLines: (id, conv, n) => this.recentChatLines(id, conv, n),
+      deliverToChat: this.options.deliverToChat, routineAttachments: this.routineAttachments, askCheaply: (r, q) => this.askCheaply(r, q, "review"),
+    });
   }
 
   /** The agent's own prose since a transcript position (reply.ts). */
@@ -2487,12 +2485,8 @@ export class Orchestrator {
     return silenceAfter(this.registry.readTranscript(agentId, conversation), from);
   }
 
-  /** The last lines a chat's conversation holds, oldest first: what the routine judge reads (INV-776). */
   recentChatLines(agentId: string, conversation: string, count: number): string[] {
-    return (this.registry.readTranscript(agentId, conversation) as { role?: string; kind?: string; text?: string; host?: true }[])
-      .filter(entry => entry.kind === undefined && entry.host !== true && typeof entry.text === "string" && entry.text.trim() !== "")
-      .slice(-count)
-      .map(entry => `${entry.role === "assistant" ? "assistant" : "person"}: ${(entry.text as string).trim().slice(0, 400)}`);
+    return readRecentChatLines(this.registry.readTranscript(agentId, conversation) as { role?: string; kind?: string; text?: string; host?: true }[], count);
   }
 
   /**

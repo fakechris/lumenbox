@@ -6,6 +6,7 @@ import { readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { OutboxDrafts } from "../host/outbox-drafts.ts";
 import { PolicyGate } from "../host/policy.ts";
+import { RoutineGrantLedger, routineContentHash } from "../host/routine-grants.ts";
 import { outboxRoute } from "./outbox-routes.ts";
 
 import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
@@ -43,4 +44,47 @@ test("approve, edit and reject from the page settle the draft's consent; a secon
     assert.equal(((await call({ id: "ob-nope", decision: "approve" }))!.body as { code: string }).code, "outbox-unknown");
     assert.equal(await outboxRoute("GET /api/tasks", { drafts, policy, readJson: async () => ({}), mayAnswer: () => true, by: () => "Chris", decider: () => "user:chris-id" }), undefined);
   } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test("approve_and_grant approves a routine draft and records a hash-bound grant in RoutineGrantLedger (INV-2960)", async () => {
+  const root = tempDir("agentbox-outbox-routine-grant-");
+  try {
+    const drafts = new OutboxDrafts(join(root, "outbox-drafts.jsonl"));
+    const routineGrants = new RoutineGrantLedger({ path: join(root, "routine-grants.jsonl") });
+    const policy = new PolicyGate({ path: join(root, "policy.jsonl"), routineGrants, limits: { budgetWindowHours: 24, wakesPerWindow: 30, wakeWindowMinutes: 10, approvalRequiredTools: [], approvalRequiredCommands: [] }, spentSince: () => 0 });
+    const hash = routineContentHash({ "SKILL.md": "---\nname: Brief\ndeliver: feishu:oc_vip\n---\nSend brief" });
+    const makeRoutineDraft = (reason: "no_grant" | "target_not_declared", target = "oc_vip") => {
+      const id = drafts.newId();
+      const approval = policy.requestConfirmation({ agentId: "a1", agentName: "Ada", description: `Outbox ${id}` });
+      return drafts.record({
+        id, agentId: "a1", agentName: "Ada", conversation: "routine/brief", kind: "message", target: `feishu:${target}`,
+        body: "Today's brief", why: "daily", approvalId: approval.id,
+        routine: { slug: "brief", boxId: "box-1", contentHash: hash, declaration: { action: "send_message", channel: "feishu", target }, reason },
+      });
+    };
+    const call = (body: Record<string, unknown>) =>
+      outboxRoute("POST /api/outbox/decide", { drafts, policy, routineGrants, readJson: async () => body, mayAnswer: () => true, by: () => "Chris", decider: () => "user:chris" });
+
+    // Non-routine draft cannot use approve_and_grant
+    const plainApproval = policy.requestConfirmation({ agentId: "a1", agentName: "Ada", description: "plain" });
+    const plain = drafts.record({ id: drafts.newId(), agentId: "a1", agentName: "Ada", conversation: "main", kind: "message", target: "here", body: "hi", why: "asked", approvalId: plainApproval.id });
+    assert.equal((await call({ id: plain.id, decision: "approve_and_grant" }))!.status, 400);
+
+    // Undeclared target cannot receive a standing grant (only one-time approve)
+    const undeclared = makeRoutineDraft("target_not_declared", "oc_random");
+    assert.equal((await call({ id: undeclared.id, decision: "approve_and_grant" }))!.status, 400);
+    assert.equal((await call({ id: undeclared.id, decision: "approve" }))!.status, 200);
+
+    // Declared routine draft approves & grants current contentHash
+    const rDraft = makeRoutineDraft("no_grant", "oc_vip");
+    const res = await call({ id: rDraft.id, decision: "approve_and_grant" });
+    assert.equal(res!.status, 200);
+    const body = res!.body as { id: string; status: string; routineGrant?: { id: string; contentHash: string } };
+    assert.equal(body.status, "approved");
+    assert.equal(body.routineGrant?.contentHash, hash);
+    assert.equal(routineGrants.verify({ slug: "brief", agentId: "a1", contentHash: hash, action: "send_message", channel: "feishu", target: "oc_vip" }).allowed, true);
+    assert.equal(routineGrants.verify({ slug: "brief", agentId: "a1", contentHash: "0".repeat(64), action: "send_message", channel: "feishu", target: "oc_vip" }).allowed, false);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });

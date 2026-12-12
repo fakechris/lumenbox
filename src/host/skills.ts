@@ -148,6 +148,8 @@ export interface Skill {
   check?: string;
   /** Structured outbound declarations (`outbound:`): declaration only, never a grant (routine-grants.ts, INV-2961). */
   outbound?: readonly RoutineOutboundDeclaration[];
+  /** Where failures, blocks, and stalls escalate (`escalate:`): `owner` (default), `admins`, or an internal chatKey — kept separate from business `deliver` (INV-2960). */
+  escalate?: string;
   /**
    * The tools this skill says it needs (`allowed-tools:`), in this installation's names (INV-691).
    *
@@ -321,6 +323,7 @@ export const SKILL_FRONTMATTER_KEYS: ReadonlySet<string> = new Set([
   "connectors",
   "secrets",
   "outbound",
+  "escalate",
   "install",
   "installed",
   "sign_in",
@@ -585,6 +588,7 @@ export function skillFrom(
       ...(ending.end !== undefined ? { end: ending.end } : {}),
       ...(checking.check !== undefined ? { check: checking.check } : {}),
       ...(outbound.outbound !== undefined ? { outbound: outbound.outbound } : {}),
+      ...(parsed.meta.escalate !== undefined && parsed.meta.escalate.trim() !== "" ? { escalate: parsed.meta.escalate.trim() } : {}),
       ...(allowed !== undefined ? { allowedTools: allowed.tools } : {}),
       ...(skillNeedsFrom(parsed.meta) !== undefined ? { needs: skillNeedsFrom(parsed.meta)! } : {}),
       ...(setup.setup !== undefined ? { setup: setup.setup } : {}),

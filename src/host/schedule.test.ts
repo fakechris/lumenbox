@@ -1694,3 +1694,34 @@ test("a run cut by a restart gets one ending: on the record, on the exception li
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("rerunMissed resumes a host-held routine and triggers an immediate catch-up run (INV-2960)", async () => {
+  const dir = tempDir("agentbox-schedule-rerun-");
+  try {
+    const path = join(dir, "routine-runs.jsonl");
+    let runs = 0;
+    const skill = {
+      slug: "morning-brief", name: "Morning brief", description: "brief", path: "/skills/morning-brief/SKILL.md",
+      schedule: scheduleOf("0 9 * * *"), runAs: "agent-ada",
+    };
+    const scheduler = new Scheduler({
+      due: async () => [skill],
+      run: async () => { runs++; },
+      defaultAgent: () => "agent-ada",
+      path,
+    });
+    scheduler.holds.hold("morning-brief", { code: "consecutive_failures", text: "3 consecutive failures" }, "2026-08-20T09:00:00.000Z", "host");
+    assert.ok(scheduler.holds.holdOf("morning-brief"), "routine starts host-held");
+
+    const first = await scheduler.rerunMissed("morning-brief", undefined, "Chris");
+    assert.deepEqual(first, { ok: true, resumed: true });
+    assert.equal(scheduler.holds.holdOf("morning-brief"), undefined, "hold is cleared");
+    assert.equal(runs, 1, "catch-up run fired immediately");
+
+    const second = await scheduler.rerunMissed("morning-brief", undefined, "Chris");
+    assert.deepEqual(second, { ok: true });
+    assert.equal(runs, 2);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
