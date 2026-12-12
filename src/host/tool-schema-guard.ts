@@ -10,11 +10,15 @@
  * This guard checks each call against its declared `input_schema.required` BEFORE `dispatchTool`
  * runs:
  * - Tools with no `required` fields (legitimate zero-arg tools) are never blocked.
- * - A missing required field skips execution and returns a host schema validation rejection (never
- *   an ordinary tool execution error).
- * - A single occasional miss is tolerated so one model slip can recover on the next valid call.
- * - Consecutive misses (default threshold: 2) latch a `WireProtocolError` (`wire_protocol_error`)
- *   that fails the turn explicitly in both foreground chats and unattended routines.
+ * - A missing required field skips execution and returns a host schema validation rejection naming
+ *   the fields, so the model can correct the call.
+ * - Only a call whose arguments arrived empty counts toward the breaker: that is what a dropped
+ *   argument stream leaves behind (a malformed argument string is parsed to `{}` too). A call that
+ *   carried arguments but left out or misnamed a field is the model's slip; it neither counts nor
+ *   clears the streak (INV-2975).
+ * - Consecutive empty calls (default threshold: 2) latch a `WireProtocolError` (`wire_protocol_error`)
+ *   that fails the turn explicitly in both foreground chats and unattended routines. A valid call to a
+ *   tool with required fields clears the streak; zero-arg tools leave it as it is.
  */
 
 export interface ToolSchemaLike {
@@ -31,7 +35,7 @@ export class WireProtocolError extends Error {
 
   constructor(toolName: string, missingFields: readonly string[], streak: number) {
     super(
-      `Wire protocol error: ${streak} consecutive tool calls arrived missing required schema fields ` +
+      `Wire protocol error: ${streak} consecutive tool calls arrived with empty arguments ` +
         `(latest: ${toolName} missing ${missingFields.join(", ")}). ` +
         `Check the custom model wire protocol setting (anthropic vs openai).`
     );
@@ -62,6 +66,12 @@ export function missingRequiredToolFields(
   if (input === null || typeof input !== "object" || Array.isArray(input)) return [...required];
   const record = input as Record<string, unknown>;
   return required.filter(field => !(field in record) || record[field] === undefined);
+}
+
+/** Whether a tool's arguments arrived with nothing in them: not an object, or an object with no fields. */
+function arrivedEmpty(input: unknown): boolean {
+  if (input === null || input === undefined || typeof input !== "object" || Array.isArray(input)) return true;
+  return Object.values(input).every(value => value === undefined);
 }
 
 export interface ToolSchemaCheckResult {
@@ -106,7 +116,7 @@ export class ToolSchemaGuard {
     const outerRequired = requiredFieldsOf(outer?.input_schema);
     const outerMissing = missingRequiredToolFields(outer, input);
     if (outerMissing.length > 0) {
-      return this.recordMiss(toolName, outerMissing);
+      return this.recordMiss(toolName, outerMissing, arrivedEmpty(input));
     }
 
     // For UseMcpTool, also validate the inner deferred tool's required fields against `arguments`.
@@ -117,7 +127,7 @@ export class ToolSchemaGuard {
       const innerRequired = requiredFieldsOf(inner?.input_schema);
       if (innerRequired.length > 0) {
         const innerMissing = missingRequiredToolFields(inner, call.arguments ?? {});
-        if (innerMissing.length > 0) return this.recordMiss(innerName!, innerMissing);
+        if (innerMissing.length > 0) return this.recordMiss(innerName!, innerMissing, arrivedEmpty(call.arguments));
         this.consecutiveMisses = 0;
         return { ok: true };
       }
@@ -131,9 +141,9 @@ export class ToolSchemaGuard {
     return { ok: true };
   }
 
-  private recordMiss(toolName: string, missing: readonly string[]): ToolSchemaCheckResult {
-    this.consecutiveMisses += 1;
-    if (this.consecutiveMisses >= this.threshold) {
+  private recordMiss(toolName: string, missing: readonly string[], empty: boolean): ToolSchemaCheckResult {
+    if (empty) this.consecutiveMisses += 1;
+    if (empty && this.consecutiveMisses >= this.threshold) {
       this.trippedError = new WireProtocolError(toolName, missing, this.consecutiveMisses);
       return {
         ok: false,
@@ -163,7 +173,7 @@ export class ToolSchemaGuard {
     return res.ok ? undefined : { text: res.text!, isError: true };
   }
 
-  /** Throws the latched `WireProtocolError` once consecutive missing-required-field violations trip the breaker. */
+  /** Throws the latched `WireProtocolError` once consecutive empty-argument calls trip the breaker. */
   throwIfTripped(): void {
     if (this.trippedError !== undefined) throw this.trippedError;
   }

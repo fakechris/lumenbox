@@ -3271,6 +3271,7 @@ export async function dispatchTool(
       const options = Array.isArray(input.options)
         ? input.options.map(optionLabel).filter((option): option is string => option !== undefined)
         : undefined;
+      // The schema requires a default and so does this, before anything is sent (INV-2975): it is what the person is shown they get by moving on.
       const fallback = typeof input.default === "string" && input.default.trim() !== "" ? input.default.trim() : undefined;
       // The budget (docs/42 §5). dr eggbot asked five questions in a row for an agent that
       // did not exist yet; each was a stall. Two consecutive question-only turns in this
@@ -3292,6 +3293,7 @@ export async function dispatchTool(
           isError: true,
         };
       }
+      if (fallback === undefined) return { text: "Not asked: name a `default` — what you will do if they move on without answering — and ask again.", isError: true };
       const where = await context.askUser({
         ...(context.caller?.userId !== undefined ? { principalId: context.caller.userId } : {}),
         agentId: context.agent.id, work: context.work,

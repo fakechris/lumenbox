@@ -4736,3 +4736,58 @@ test("missing required tool_use fields skip execution, legitimate zero-arg tools
     cleanup();
   }
 });
+test("a model that leaves out one required field, in one batch or across rounds, gets a tool error and the turn goes on; empty inputs still fail it (INV-2975)", async () => {
+  const { registry, cleanup } = fixture();
+  try {
+    const ada = registry.create({ name: "Ada" });
+    const bus = new TestBus(registry, async () => {});
+    const run = async (id: string, replies: ReturnType<typeof message>[]) => {
+      const { box, calls } = stubBox();
+      const { client } = stubClient(replies, { params: [] });
+      const ac = new AbortController();
+      const outcome = await runForOutcome(ac.signal,
+        onEnd => runTurn(ada, [{ id, fromId: "user", fromName: "user", text: "go", priority: false, receivedAt: "" }], ac.signal,
+          { client, registry, bus, box, resolution: undefined, displayIndex: 1, onEnd }),
+        () => {});
+      const results = (registry.readTranscript(ada.id) as TranscriptEntry[]).filter(entry => "kind" in entry && entry.kind === "results");
+      return { outcome, calls, results };
+    };
+
+    // AskUser without `default`, twice in one batch and once more in the next round.
+    const asked = await run("m-ask", [
+      message([toolUseBlock("AskUser", { question: "Which directory?" }, "ask-1"), toolUseBlock("AskUser", { question: "Which directory, /opt or /usr?" }, "ask-2")], "tool_use"),
+      message([toolUseBlock("AskUser", { question: "Which one?" }, "ask-3")], "tool_use"),
+      message([textBlock("I will use /opt.")], "end_turn"),
+    ]);
+    assert.equal(asked.outcome.how, "completed", "leaving out one field is a tool error the model can correct, not a wire fault");
+    assert.match(JSON.stringify(asked.results.at(-1)), /missing: default/, "the model is told which field it left out");
+
+    // Two read_file calls with a misnamed key in one batch.
+    const misnamed = await run("m-misnamed", [
+      message([toolUseBlock("read_file", { file: "/a" }, "rf-1"), toolUseBlock("read_file", { file: "/b" }, "rf-2")], "tool_use"),
+      message([textBlock("Could not read them.")], "end_turn"),
+    ]);
+    assert.equal(misnamed.outcome.how, "completed");
+    assert.equal(misnamed.calls.length, 0, "neither misnamed call reached the box");
+
+    // Two empty inputs in one batch are still the wire fault INV-2959 catches.
+    const empty = await run("m-empty", [
+      message([toolUseBlock("bash", {}, "e-1"), toolUseBlock("read_file", {}, "e-2")], "tool_use"),
+      message([textBlock("Sorry.")], "end_turn"),
+    ]);
+    assert.equal(empty.outcome.how, "failed");
+    if (empty.outcome.how === "failed") assert.equal(empty.outcome.class, "wire_protocol_error");
+
+    // Zero-arg tools between two empty inputs do not hide the streak.
+    const interleaved = await run("m-interleaved", [
+      message([toolUseBlock("bash", {}, "i-1")], "tool_use"),
+      message([toolUseBlock("Teammates", {}, "i-2")], "tool_use"),
+      message([toolUseBlock("read_file", {}, "i-3")], "tool_use"),
+      message([textBlock("Sorry.")], "end_turn"),
+    ]);
+    assert.equal(interleaved.outcome.how, "failed");
+    if (interleaved.outcome.how === "failed") assert.equal(interleaved.outcome.class, "wire_protocol_error");
+  } finally {
+    cleanup();
+  }
+});
