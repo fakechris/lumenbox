@@ -32,6 +32,14 @@ export interface RoundRecord {
   signatures: readonly string[];
   /** A hash of the plan and todo list as they stood at the end of the round. */
   stateHash: string;
+  /** A hash of what the round's calls returned (INV-3002): the same call bringing back something new is progress. */
+  resultHash?: string;
+}
+
+/** The hash of a round's tool results, for `RoundRecord.resultHash`: what came back, not the call ids it came back under. */
+export function resultHashOf(results: readonly unknown[]): string {
+  const said = results.map(result => (result !== null && typeof result === "object" && "content" in result ? (result as { content: unknown }).content : result));
+  return createHash("sha256").update(JSON.stringify(said)).digest("hex").slice(0, 16);
 }
 
 /**
@@ -154,7 +162,7 @@ export function continuationPrompt(round: number, continuation: number, uncounte
     "the conversation may have been summarised. Pick up from the first item that is not done.",
     "",
     uncounted
-      ? "Keep the plan and todo list current as you go: fresh turns that change neither are taken as stuck."
+      ? "Fresh turns that make only calls already made and get back only what was already seen are taken as stuck."
       : "If the work will not fit in the remaining continuations, stop and say what is left instead of",
     ...(uncounted ? [] : ["starting something you cannot finish."]),
   ].join("\n");

@@ -346,12 +346,15 @@ daily and per-wake spend lines and a Goal's budget notify admins, once per line
 per window, while the work continues. Usage and reservations are still counted.
 How long work runs is decided by progress, not by counts (INV-3002). An
 organisation agent's turn is not cut at its call count. Past the round limit it
-continues in fresh turns with no cap on how many, and admins are told every
-tenth one. A Goal goes past its count of continuations and its active time, and
+continues in fresh turns with no cap on how many. Once a run goes past what a
+personal install allows, admins are told once a day; the count of fresh turns is
+in the conversation. A Goal goes past its count of continuations and its active time, and
 admins are told once a day. Work stops when it is stuck: the same single call
 four rounds running with the plan and todos unchanged; a turn that used every
 round without varying its calls or moving its plan; three fresh turns in a row
-that never changed the plan or todo list; or, for a Goal, its stall,
+that made only calls already made, got back only results already seen and left
+the plan and todos as they were (a todo list left alone never stops work on its
+own); or, for a Goal, its stall,
 spin and repeat checks. Each of these says why in the conversation and as a
 stuck event. Routines are not held when nobody writes to the box; only a
 routine whose file says `when_idle: pause` is. Personal installations keep

@@ -62,7 +62,7 @@ import {
   loopReport,
   MAX_CONTINUATIONS,
   signatureOf,
-  stateHashOf,
+  stateHashOf, resultHashOf,
   type RoundRecord,
 } from "./progress.ts";
 import {
@@ -3649,7 +3649,7 @@ ${outcome.text}`;
     // tools ran, so a todo ticked off during the round counts as the change it is.
     rounds.push({
       signatures: toolUses.map(use => signatureOf(use.name, use.input)),
-      stateHash: stateHashOf(registry.readDurableState(agent.id, conversation)),
+      stateHash: stateHashOf(registry.readDurableState(agent.id, conversation)), resultHash: resultHashOf(results),
     });
 
     // Detected as it starts rather than at the limit. An agent repeating one call has already wasted
