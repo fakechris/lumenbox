@@ -60,6 +60,22 @@ function limitsBlock() {
     if ((mine.unpricedModels || []).length) body.appendChild(el("p", "why", t("ui.next.spend.unpriced", { models: mine.unpricedModels.join(", ") })));
     fold.appendChild(body); box.appendChild(fold);
   });
+  // The emergency ceiling (INV-3002): off unless an Admin sets it; the one spend line that stops work on an organisation.
+  if (limits.spend) {
+    var ceiling = limits.spend.ceiling || {};
+    box.appendChild(el("p", "why", t("ui.next.limits.ceilingNote")));
+    [["budgetTokens", t("ui.next.limits.ceilingAll")], ["perAgentBudgetTokens", t("ui.next.limits.ceilingAgent")]].forEach(function (pair) {
+      var input = el("input");
+      input.value = ceiling[pair[0]] === undefined ? "" : String(ceiling[pair[0]]); input.inputMode = "numeric";
+      input.addEventListener("change", function () {
+        var read = limitValue(input.value), asked = {};
+        if (!read.ok) { input.focus(); toast(t("ui.next.limits.number")); return; }
+        asked[pair[0]] = read.value;
+        postJson("/api/agents/spend-limits", { ceiling: asked }).then(function () { toast(t("ui.next.settings.saved2")); loadLimits(); }, function (error) { failed(error); loadLimits(); });
+      });
+      box.appendChild(labelled(pair[1], input));
+    });
+  }
   if (limits.pauseAfter !== null) {
     var after = el("input");
     after.value = String(limits.pauseAfter); after.inputMode = "numeric";

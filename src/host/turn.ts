@@ -62,13 +62,13 @@ import {
   loopReport,
   MAX_CONTINUATIONS,
   signatureOf,
-  stateHashOf,
+  stateHashOf, resultHashOf,
   type RoundRecord,
 } from "./progress.ts";
 import {
   decideRetry, classifyFailure, modelConnectionFailed, turnFailedNote,
 } from "./transient.ts"; import { keyOf as fallbackKey, nextFallback, switchLine, type Runtime as FallbackRuntime } from "./provider-fallback.ts";
-import { cacheMetering, cacheReadShare, type UsageKind, type UsageLog, type UsageRecord } from "./usage.ts"; import type { SpendLimits, SpendVerdict } from "./spend-limits.ts"; import { goalBudgetOnlyAlerts } from "./continuous-work.ts";
+import { cacheMetering, cacheReadShare, type UsageKind, type UsageLog, type UsageRecord } from "./usage.ts"; import type { SpendLimits, SpendVerdict } from "./spend-limits.ts"; import { ContinuousRun, goalBudgetOnlyAlerts } from "./continuous-work.ts";
 import { chooseRelevant, memoryProjectionManifest, SHARED_CHAR_BUDGET, type MemoryRecall } from "./memory.ts"; import { recallable } from "./memory-scope.ts"; import type { OrgKnowledge } from "./org-knowledge.ts"; import type { MemoryConflicts } from "./memory-conflicts.ts";
 import { egressDeniedBlock, type NetworkEventLog } from "../egress/events.ts";
 import { needsReview, type ReviewInput, type ReviewMode, type Verdict } from "./auto-review.ts";
@@ -1520,11 +1520,9 @@ async function runContextTurn(agent: AgentRecord, inbound: readonly InboundMessa
     throw new Error("The admitted task binding is no longer valid; no task tool was dispatched.");
   const progressAccess = { agent: (id: string) => registry.has(id) && registry.boxOf(id).id === registry.boxOf(agent.id).id, box: (id: string) => id === registry.boxOf(agent.id).id };
   let progressContext = openProgressContext(deps.tasks, taskBinding, { agentId: agent.id, conversation, turnId, executionId, boxId: registry.boxOf(agent.id).id, workId, access: progressAccess, resuming: !!deps.resumeOf });
-  // Built once, here, because this is the only place that knows all four of the things an aside
-  // has to be attributed to. Passing the ledger down instead would mean passing the agent, the
-  // work and the conversation down with it, which is three more chances to pass the wrong one.
+  // Built once, here: the only place that knows all four things an aside is attributed to.
   let recoveries: ModelRetries;
-  let asideCost = 0;
+  let asideCost = 0; const continuousRun = new ContinuousRun(deps.spendLimits, agent.id, agent.profile.name);
   const recoveryBudget = () => {
     if (recoveries === undefined) {
       recoveries = new ModelRetries(registry.root, workId);
@@ -2254,9 +2252,7 @@ ${outcome.text}`;
 
   try {
     recoveries = recoveryBudget();
-    // Continuations are a loop here rather than recursion inside runRounds: each pass gets a fresh
-    // round budget and a fresh look at the history, and the plan and todo list carry the intent
-    // across. A turn that was working steadily resumes instead of being abandoned at the limit.
+    // Continuations are a loop, not recursion: each pass gets fresh rounds and a fresh look at the history; plan and todos carry the intent.
     let continuation = 0;
     for (;;) {
       const outcome = await runRounds(continuation);
@@ -2378,7 +2374,7 @@ ${outcome.text}`;
     // outcome, said in the conversation and as an event — not thrown, not a 401st call.
     const pursuitBudget = goal === undefined ? undefined : deps.tasks?.get(goal.taskId)?.pursuit;
     const goalCap = !goal?.finishOnly && pursuitBudget?.limits.budget !== undefined && Math.max(recoveries.hasCostLedger ? recoveries.knownCost : pursuitBudget.spent.cost + weightedCost(turnUsage, provider.tokenWeights ?? DEFAULT_TOKEN_WEIGHTS) + asideCost, pursuitBudget.spent.cost) + recoveries.heldCost >= pursuitBudget.limits.budget && !goalBudgetOnlyAlerts(deps.spendLimits, agent.id, goal!.taskId, pursuitBudget.limits.budget);
-    const spend = budget.call(!personOpened && isRoutineConversation(activeFork?.parent ?? conversation) && deps.spendLimits?.alertsOnly(agent.id) === true);
+    const spend = budget.call(goal === undefined && deps.spendLimits?.alertsOnly?.(agent.id) === true); // INV-3002
     if (spend === "warn") budgetWarningDue = true;
     if (spend === "hit" || spendHit !== undefined || goalCap) {
       const continued = goal !== undefined || (spendHit === undefined && work !== undefined && deps.continueAcrossBudget?.({
@@ -3653,7 +3649,7 @@ ${outcome.text}`;
     // tools ran, so a todo ticked off during the round counts as the change it is.
     rounds.push({
       signatures: toolUses.map(use => signatureOf(use.name, use.input)),
-      stateHash: stateHashOf(registry.readDurableState(agent.id, conversation)),
+      stateHash: stateHashOf(registry.readDurableState(agent.id, conversation)), resultHash: resultHashOf(results),
     });
 
     // Detected as it starts rather than at the limit. An agent repeating one call has already wasted
@@ -3680,8 +3676,7 @@ ${outcome.text}`;
     }
   }
 
-  // Out of rounds. Which of the two situations this is decides everything, and until now it was a
-  // guess written as a fact — "probably looping" on a turn that may have been working steadily.
+  // Out of rounds: stuck or still working decides everything.
   const outcome = classifyLimit(rounds);
 
   if (outcome.kind === "looping") {
@@ -3696,14 +3691,13 @@ ${outcome.text}`;
 
   // A goal turn continues through the loop, not inside itself: two nested continuations would
   // make either limit meaningless (docs/74 §3.3).
-  const maxContinuations = goal !== undefined ? 0 : MAX_CONTINUATIONS;
+  const run = continuousRun.atRoundLimit(goal === undefined && outcome.kind === "progressing", rounds, continuation + 1, MAX_ROUNDS); // INV-3002
+  const maxContinuations = goal !== undefined ? 0 : run?.cap ?? MAX_CONTINUATIONS;
   if (outcome.kind === "progressing" && continuation < maxContinuations) {
     // A budget, not a wall. The plan and todo list are in the system prompt and unchanged, and the
     // history will be compacted on the way in — so a fresh turn resumes rather than restarts.
     const next = continuation + 1;
-    const note =
-      `Used all ${MAX_ROUNDS} rounds and was still making progress; continuing in a fresh turn ` +
-      `(${next} of ${MAX_CONTINUATIONS}).`;
+    const note = run?.note ?? `Used all ${MAX_ROUNDS} rounds and was still making progress; continuing in a fresh turn (${next} of ${MAX_CONTINUATIONS}).`;
     registry.appendTranscript(agent.id, {
       role: "assistant",
       text: note,
@@ -3726,17 +3720,18 @@ ${outcome.text}`;
         `${note} The continuation was refused: ${permitted.reason}`
       );
     }
-    return { continueWith: continuationPrompt(MAX_ROUNDS, next), continuation: next };
+    return { continueWith: continuationPrompt(MAX_ROUNDS, next, run !== undefined), continuation: next };
   }
 
   // Neither progressing nor obviously looping, or out of continuations. Reported as what it is
   // rather than as a diagnosis nobody checked.
+  if (run?.stuck) emit({ type: "stuck", agentId: agent.id, reason: run.note });
   const note = withCheckpoints(
-    outcome.kind === "progressing"
+    run?.note ?? (outcome.kind === "progressing"
       ? `Stopped after ${MAX_CONTINUATIONS} continuations. Work was still moving, so this is a ` +
         `budget rather than a conclusion — say what is left.`
       : `Stopped after ${MAX_ROUNDS} rounds. Nothing repeated often enough to call it a loop, and ` +
-        `neither the plan nor the todo list changed, so it is not clear anything was achieved.`,
+        `neither the plan nor the todo list changed, so it is not clear anything was achieved.`),
     registry.readDurableState(agent.id, conversation)
   );
   registry.appendTranscript(agent.id, {

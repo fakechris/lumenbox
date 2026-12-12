@@ -123,8 +123,8 @@ export interface GoalLoopDeps {
   /** The wake gate (policy): a stopped agent or one over its wake rate is refused. */
   wakeGate: (agentId: string) => { allowed: boolean; reason?: string; stopped?: boolean };
   isStopped?: (agentId: string) => boolean;
-  /** Whether a Goal over its budget only alerts and goes on (INV-3001, continuous-work.ts). Absent: the budget stops it. */
-  budgetOnlyAlerts?: (task: Task, budget: number) => boolean;
+  /** Whether a Goal past this limit only alerts and goes on (INV-3001, INV-3002, continuous-work.ts). Absent: the limit stops it. */
+  onlyAlerts?: (task: Task, limit: "continuations" | "deadline" | "budget", budget?: number) => boolean;
   /** Whether the task's mandate still holds (INV-1457); false leaves the continuation to a person. Absent means always. */
   revalidate?: (task: Task) => boolean;
   /** Plan and todos as the prompt sees them, for the stall hash. */
@@ -135,6 +135,8 @@ export interface GoalLoopDeps {
   progress?: (task: Task) => string[];
   /** Tell the person, in their chat. */
   notify: (task: Task, text: string) => Promise<void>;
+  /** A Goal paused for making no progress, as the host's `stuck` event: on the notification path like any stuck turn. */
+  stuck?: (event: { agentId: string; conversation: string; turnId: string; reason: string }) => void;
   /** The cheap profile, for the one experiment question a continuation gets (INV-1475). Absent: no ledger, the hash stall stands. */
   judgeExperiment?: (prompt: string, agentId: string) => Promise<string | undefined>;
   log: (line: string) => void;
@@ -368,14 +370,14 @@ export class GoalLoop {
 
   private limitReached(task: Task): "continuations" | "deadline" | "budget" | undefined {
     const pursuit = task.pursuit!;
-    if (pursuit.spent.continuations >= pursuit.limits.continuations) return "continuations";
-    if (pursuit.spent.activeMs >= pursuit.limits.activeMs) return "deadline";
+    if (pursuit.spent.continuations >= pursuit.limits.continuations && !this.deps.onlyAlerts?.(task, "continuations")) return "continuations";
+    if (pursuit.spent.activeMs >= pursuit.limits.activeMs && !this.deps.onlyAlerts?.(task, "deadline")) return "deadline";
     let held = 0, known = 0;
     if (pursuit.limits.budget !== undefined && this.deps.modelRecoveryRoot !== undefined) {
       try { const budget = new ModelRetries(this.deps.modelRecoveryRoot, pursuit.workId); held = budget.heldCost; known = budget.knownCost; }
-      catch { this.deps.log("goal recovery allowance could not be reconciled; holding the budget closed"); if (!this.deps.budgetOnlyAlerts?.(task, pursuit.limits.budget)) return "budget"; }
+      catch { this.deps.log("goal recovery allowance could not be reconciled; holding the budget closed"); if (!this.deps.onlyAlerts?.(task, "budget", pursuit.limits.budget)) return "budget"; }
     }
-    if (pursuit.limits.budget !== undefined && Math.max(pursuit.spent.cost, known) + held >= pursuit.limits.budget && !this.deps.budgetOnlyAlerts?.(task, pursuit.limits.budget)) return "budget";
+    if (pursuit.limits.budget !== undefined && Math.max(pursuit.spent.cost, known) + held >= pursuit.limits.budget && !this.deps.onlyAlerts?.(task, "budget", pursuit.limits.budget)) return "budget";
     return undefined;
   }
 
@@ -563,7 +565,10 @@ export class GoalLoop {
     );
     if (stop !== undefined) {
       this.deps.log(`goal ${task.id}: paused (${stop}) after ${pursuit.spent.continuations} continuations`);
-      await this.tell(task, stopNotice(this.deps.tasks.get(task.id)!, stop));
+      const said = stopNotice(this.deps.tasks.get(task.id)!, stop);
+      // The same agent.stuck as a stuck turn (INV-3002), attributed to the turn that ended the Goal's progress.
+      if (task.assigneeId !== undefined) this.deps.stuck?.({ agentId: task.assigneeId, conversation: report.conversation ?? task.conversation ?? "main", turnId: report.turnId ?? `goal:${task.id}`, reason: said });
+      await this.tell(task, said);
       return;
     }
     // The next continuation is considered by the turn_finished fact that follows this report.
