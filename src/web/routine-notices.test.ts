@@ -164,7 +164,7 @@ test("an organisation's failing routine is said from its exception episode: thre
     channels: { tryPushToChat: async () => ({ delivered: true }) },
     reach: { ownerOf: () => ({ id: "chris" }), tell: async (_to: string, text: string) => { told.push(text); return { delivered: true }; } },
     principals: { list: () => [{ id: "chris" }], roleOf: () => "admin" }, registry: { tryGet: () => ({ profile: { name: "Ada" } }), box: { id: "box-1" } },
-    broadcast: () => {}, localeOfPerson: () => "en", log: () => {}, orchestrator,
+    broadcast: () => {}, localeOfPerson: () => "en", log: () => {}, orchestrator, eventsPath: join(dir, "events.jsonl"),
   } as unknown as RoutineNoticeDeps);
   const help = startHelpWebhook({ home: dir, envUrl: "https://hooks.example/", origin: () => undefined, outbox: new Outbox(join(dir, "outbox.jsonl")), enabled: () => true, turns: new Set(),
     chatDoor: () => undefined, log: () => {}, now: () => clock, host: { exceptions: ledger, policy: { pending: () => [] }, bus: { pausedChains: () => [] } }, registry: { tryGet: () => ({ profile: { name: "Ada" } }) },

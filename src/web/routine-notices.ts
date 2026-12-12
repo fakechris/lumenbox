@@ -47,6 +47,8 @@ export interface RoutineNoticeDeps {
   log: (line: string) => void;
   /** The orchestrator, for the one intake of events (event-intake-wiring.ts); absent, nothing is taken and a stall is still told. */
   orchestrator?: IntakeHost;
+  /** Where the event intake keeps its ledger (`events.jsonl`), given by the caller; required with `orchestrator`. */
+  eventsPath?: string;
   /** What scrubs held values from words on their way out (INV-1360). */
   vault?: { heldValues(): Parameters<typeof outboundRedactor>[0] };
   /** The start gate's opening, when the host has one: open events are looked at again after it (event-intake-wiring.ts). */
@@ -110,7 +112,7 @@ export function routineNotices(scheduler: Pick<Scheduler, "onLifecycle">, deps: 
   if (ledger) void Promise.resolve(deps.started).then(() => {
     if (!stopped) stopHelp = watchRoutineHelp(ledger, deps);
   }).catch(() => log("Could not start routine help delivery"));
-  const intake = deps.orchestrator === undefined ? undefined : wireEventIntake(deps.orchestrator, {
+  const intake = deps.orchestrator === undefined || deps.eventsPath === undefined ? undefined : wireEventIntake(deps.orchestrator, { path: deps.eventsPath,
     pushBudget: deps.pushBudget, channels, broadcast: deps.broadcast, log, ...(deps.started !== undefined ? { started: deps.started } : {}),
     toPeople: (agentId, text, about) => toPeople(about, true)(agentId, text),
     ...(deps.vault !== undefined ? { redact: text => outboundRedactor(deps.vault!.heldValues())(text) } : {}),
