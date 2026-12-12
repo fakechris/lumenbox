@@ -1297,14 +1297,34 @@ test("the rolling token budgets are the emergency ceiling: on an organisation se
     path: join(tempDir("policy-alert-"), "policy.jsonl"),
     limits: { ...DEFAULT_LIMITS, budgetTokens: 100, perPrincipalBudgetTokens: 90, perAgentBudgetTokens: 80 },
     spentSince: () => 100, spentSinceAgent: () => 80, spentSincePrincipal: () => 90,
-    spendAlerts: () => scope => seen.push(scope),
+    spendLines: () => ({ alertsOnly: () => true, rollingAlert: scope => { seen.push(scope); }, ceiling: () => ({}) }),
   });
   const request = { kind: "model-call", agentId: "a", agentName: "Ada", round: 0, principalId: "p" } as const;
   const decision = gate.check(request);
   assert.equal(decision.allow, false);
   assert.match(decision.allow ? "" : decision.reason, /80-token allowance/);
   assert.deepEqual(seen, ["agent a"]);
-  const unset = new PolicyGate({ path: join(tempDir("policy-alert-"), "policy.jsonl"), limits: DEFAULT_LIMITS, spentSince: () => 1e12, spendAlerts: () => scope => seen.push(scope) });
+  const unset = new PolicyGate({ path: join(tempDir("policy-alert-"), "policy.jsonl"), limits: DEFAULT_LIMITS, spentSince: () => 1e12, spendLines: () => ({ alertsOnly: () => true, rollingAlert: scope => { seen.push(scope); }, ceiling: () => ({}) }) });
   assert.equal(unset.check(request).allow, true, "off by default: no ceiling is set");
   assert.deepEqual(seen, ["agent a"]);
+});
+
+test("an Admin's emergency ceiling, set in Settings, refuses calls like the host's own; the lower of two applies, and none is set by default (INV-3002)", () => {
+  const seen: string[] = [];
+  let admin: { budgetTokens?: number; perAgentBudgetTokens?: number } = {};
+  const gate = new PolicyGate({
+    path: join(tempDir("policy-ceiling-"), "policy.jsonl"),
+    limits: { ...DEFAULT_LIMITS, perAgentBudgetTokens: 1_000 },
+    spentSince: () => 500, spentSinceAgent: () => 500,
+    spendLines: () => ({ alertsOnly: () => true, rollingAlert: scope => { seen.push(scope); }, ceiling: () => admin }),
+  });
+  const request = { kind: "model-call", agentId: "a", agentName: "Ada", round: 0 } as const;
+  assert.equal(gate.check(request).allow, true, "under the host's 1,000");
+  admin = { perAgentBudgetTokens: 400 };
+  assert.equal(gate.check(request).allow, false, "the Admin's 400 is lower");
+  admin = { perAgentBudgetTokens: 5_000, budgetTokens: 450 };
+  const decision = gate.check(request);
+  assert.equal(decision.allow, false);
+  assert.match(decision.allow ? "" : decision.reason, /450 budget/);
+  assert.deepEqual(seen, ["agent a", "the installation"]);
 });

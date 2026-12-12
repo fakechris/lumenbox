@@ -82,8 +82,21 @@ export function startHelpWebhook(input: HelpWebhookStart) {
     const chat = input.chatDoor(chatKey);
     return chat?.sendToChat === undefined ? undefined : { sendToChat: (key, text) => chat.sendToChat!(key, text) };
   };
+  /**
+   * The spend alerts (INV-3002): SpendLimits declares each window as one `spend.alert`, and settles it
+   * when the window ends. One event, two outputs: the admins' chat line (`tellAdmins`) and the webhook,
+   * both from the declaration, so a window already open says nothing to either.
+   */
+  const spendPath = (tellAdmins: (text: string) => void) => ({
+    raise: (key: string, agent: string | undefined, text: string) => {
+      if (hook.openIn("spend").some(condition => condition.key === `spend:${key}`)) return;
+      hook.declare("spend", { key: `spend:${key}`, kind: "spend.alert", since: now().toISOString(), ...(agent !== undefined ? { agent } : {}) });
+      tellAdmins(text);
+    },
+    settle: (key: string) => { hook.clear("spend", condition => condition.key === `spend:${key}`); },
+  });
   return {
-    targets, hook, sweep, door,
+    targets, hook, sweep, door, spendPath,
     mustDoor: (chatKey: string): Sender => {
       const found = door(chatKey);
       if (found === undefined) throw new Error(`no door can send to ${chatKey}`);

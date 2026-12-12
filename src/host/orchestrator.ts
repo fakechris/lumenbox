@@ -154,7 +154,7 @@ import type { HistoryEntry } from "./compaction.ts";
 import { memoryRef } from "./memory.ts";
 import type { PitfallSource } from "./pitfalls.ts";
 import { type OrgSkillRoot, SkillCache } from "./skills.ts";
-import { parseSchedule, type Schedule, type Scheduled, Scheduler } from "./schedule.ts"; import { lastPersonMessage } from "./routine-idle.ts"; import { goalBudgetAlerts } from "./continuous-work.ts";
+import { parseSchedule, type Schedule, type Scheduled, Scheduler } from "./schedule.ts"; import { lastPersonMessage } from "./routine-idle.ts"; import { goalLimitAlerts } from "./continuous-work.ts";
 import { heartbeatAgentOf, heartbeatItems, heartbeatSlug, readStanding, standingBoxDir } from "./standing.ts";
 import { UsageLog } from "./usage.ts"; import type { SpendLimits } from "./spend-limits.ts"; import { PersonRecords } from "./person.ts"; import { ORG_KNOWLEDGE_FILE, OrgKnowledge } from "./org-knowledge.ts"; import { MEMORY_CONFLICTS_FILE, MemoryConflicts } from "./memory-conflicts.ts"; import { boxRegistrationModeAt } from "./installation.ts"; import { principalsPath } from "./principals.ts";
 import { AcpDelegates } from "./acp-delegate.ts";
@@ -419,7 +419,7 @@ export class Orchestrator {
         return agentId;
       }
     },
-    spendAlerts: () => this.spendLimits?.alertsOnly?.() ? this.spendLimits.rollingAlert.bind(this.spendLimits) : undefined,
+    spendLines: () => this.spendLimits,
     spendUnavailable: () => this.usage.unavailable(),
     egressAllow: agentId => { try { return this.bundles.forBox(this.registry.boxOf(agentId))?.egressHosts ?? []; } catch { return []; } },
     spentSince: sinceMs => {
@@ -1040,9 +1040,9 @@ export class Orchestrator {
       ],
       wakeGate: id => goalWakeGate(this.policy, id, this.registry.tryGet(id)?.profile.name ?? id, !!this.bus.pauseOf(id)),
       durableState: (agentId, conversation) => this.registry.readDurableState(agentId, workStateConversation(this.bus.workAttention?.get(agentId, conversation), conversation)),
-      isStopped: agentId => this.policy.isStopped(agentId), budgetOnlyAlerts: goalBudgetAlerts(() => this.spendLimits),
+      isStopped: agentId => this.policy.isStopped(agentId), onlyAlerts: goalLimitAlerts(() => this.spendLimits),
       manifest: () => this.workspaceManifest(),
-      notify: (task, text) => notifyGoal(task, text, this.registry, this.options),
+      notify: (task, text) => notifyGoal(task, text, this.registry, this.options), stuck: event => this.options.onTurnEvent?.({ type: "stuck", ...event }),
       revalidate: task => this.options.mandateWorld === undefined || this.tasks!.revalidate(task.id, task.requester, this.options.mandateWorld()).status === "ok",
       progress: task => { const summary = summarizeTaskProgress(task, 8); return summary === undefined ? [] : progressLines(summary, "en", id => this.registry.tryGet(id)?.profile.name ?? id); },
       judgeExperiment: (prompt, agentId) => this.askCheaply(this.registry.get(agentId), prompt), // the ledger's one question per continuation (INV-1475)

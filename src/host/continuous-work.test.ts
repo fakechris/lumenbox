@@ -2,7 +2,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { goalBudgetAlerts, goalBudgetOnlyAlerts } from "./continuous-work.ts";
+import { goalBudgetOnlyAlerts, goalLimitAlerts } from "./continuous-work.ts";
 import { SpendLimits } from "./spend-limits.ts";
 
 const lines = (organisation: boolean, told: string[]) => new SpendLimits({ alertsOnly: () => organisation, ledger: () => [], rates: () => ({}), nameOf: id => id,
@@ -12,7 +12,7 @@ test("a Goal over its budget only alerts for an organisation agent, once a day; 
   const told: string[] = [];
   const org = lines(true, told);
   assert.equal(goalBudgetOnlyAlerts(org, "ada", "t-1", 100), true);
-  assert.equal(goalBudgetAlerts(() => org)({ id: "t-1", assigneeId: "ada" }, 100), true);
+  assert.equal(goalLimitAlerts(() => org)({ id: "t-1", assigneeId: "ada" }, "budget", 100), true);
   assert.equal(told.length, 1, "said once");
   assert.equal(goalBudgetOnlyAlerts(org, undefined, "t-1", 100), false);
   org.setOperating("ada", "stops");
@@ -20,4 +20,36 @@ test("a Goal over its budget only alerts for an organisation agent, once a day; 
   assert.equal(goalBudgetOnlyAlerts(lines(false, told), "ada", "t-1", 100), false);
   assert.equal(goalBudgetOnlyAlerts(undefined, "ada", "t-1", 100), false);
   assert.equal(told.length, 1);
+});
+
+test("past the round limit a continuous run goes on while it brings back anything new, with or without a todo list; three flat fresh turns stop it; the long run is said once (INV-3002)", async () => {
+  const { ContinuousRun, FLAT_SLICES } = await import("./continuous-work.ts");
+  const told: string[] = [];
+  // New calls or new results with the todo list never touched: progress.
+  const fresh = (n: number) => [{ signatures: [`bash:${n}`], stateHash: "same", resultHash: `r${n}` }];
+  const sameCallNewResult = (n: number) => [{ signatures: ["bash:poll"], stateHash: "same", resultHash: `poll ${n}` }];
+  const replayed = [{ signatures: ["bash:poll"], stateHash: "same", resultHash: "poll 2" }]; // seen at fresh turn 2
+  const run = new ContinuousRun(lines(true, told), "ada", "Ada");
+  for (let next = 1; next <= 12; next++) assert.equal(run.atRoundLimit(true, next % 2 ? fresh(next) : sameCallNewResult(next), next, 400)?.cap, Number.POSITIVE_INFINITY);
+  assert.equal(told.length, 1, "one alert for the long run, not one per fresh turn");
+  assert.match(told[0]!, /more than 1200 rounds/);
+  for (let n = 1; n < FLAT_SLICES; n++) assert.equal(run.atRoundLimit(true, replayed, 12 + n, 400)?.stuck, undefined);
+  const stuck = run.atRoundLimit(true, replayed, 15, 400);
+  assert.equal(stuck?.cap, 0);
+  assert.match(stuck?.note ?? "", /3 fresh turns in a row[\s\S]*nothing new is happening/);
+  const moved = new ContinuousRun(lines(true, told), "bob", "Bob");
+  moved.atRoundLimit(true, replayed, 1, 400);
+  for (let n = 2; n < 6; n++) assert.equal(moved.atRoundLimit(true, [{ ...replayed[0]!, stateHash: `plan ${n}` }], n, 400)?.stuck, undefined, "a moving plan counts too");
+  assert.equal(new ContinuousRun(lines(false, told), "ada", "Ada").atRoundLimit(true, fresh(1), 4, 400), undefined, "a personal install keeps three");
+  assert.equal(run.atRoundLimit(false, fresh(1), 4, 400), undefined, "a turn that was not progressing ends as before");
+});
+
+test("a Goal past its continuation count or active time goes on for a continuous agent, told once a day (INV-3002)", () => {
+  const told: string[] = [];
+  const ask = goalLimitAlerts(() => lines(true, told));
+  assert.equal(ask({ id: "t-1", assigneeId: "ada" }, "continuations"), true);
+  assert.equal(ask({ id: "t-1", assigneeId: "ada" }, "deadline"), true);
+  assert.equal(goalLimitAlerts(() => lines(false, told))({ id: "t-1", assigneeId: "ada" }, "continuations"), false);
+  assert.equal(told.length, 2);
+  assert.match(told[0]!, /past its usual number of continuations/);
 });

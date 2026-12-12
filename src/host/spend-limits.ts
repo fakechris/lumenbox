@@ -62,6 +62,13 @@ export const OPEN_WAKES = 256;
  */
 export type OperatingMode = "continuous" | "stops";
 
+/**
+ * The emergency ceiling an Admin sets in Settings (INV-3002), in tokens over the policy's window:
+ * the one spend line that stops an organisation's work. Off unless set; beside the host's own
+ * `AGENTBOX_BUDGET_TOKENS` / `AGENTBOX_AGENT_BUDGET_TOKENS`, the lower of the two applies.
+ */
+export interface EmergencyCeiling { budgetTokens?: number; perAgentBudgetTokens?: number }
+
 export interface SpendRow extends Priceable {
   agentId: string;
   agentName: string;
@@ -102,6 +109,13 @@ export interface SpendLimitDeps {
   alertsOnly?: () => boolean;
   /** Tells the admins when a threshold is crossed. */
   notify: (text: string) => void;
+  /**
+   * Declares an alert on the host's notification path (INV-3000's `spend.alert`), keyed so a window is
+   * one event, which the path delivers to the admins' chats and the webhook alike; `settle` is its end.
+   * Present, an alert is said only through it; `notify` stays for the stopping lines' own notices.
+   */
+  raise?: (key: string, agentId: string | undefined, text: string) => void;
+  settle?: (key: string) => void;
   nameOf: (agentId: string) => string;
   log: (line: string) => void;
   now?: () => Date;
@@ -110,6 +124,7 @@ export interface SpendLimitDeps {
 type LedgerLine =
   | { kind: "limits"; at: string; agentId: string; limits: Partial<SpendLimitConfig> | null }
   | { kind: "operating"; at: string; agentId: string; mode: OperatingMode | null }
+  | { kind: "ceiling"; at: string; ceiling: EmergencyCeiling }
   | { kind: "paused"; at: string; agentId: string; day: string }
   | { kind: "resumed"; at: string; agentId: string; day: string }
   | { kind: "reservation"; at: string; row: SpendRow };
@@ -166,24 +181,56 @@ export class SpendLimits {
     this.write({ kind: "operating", at: this.now().toISOString(), agentId, mode });
   }
 
+  private emergency: EmergencyCeiling = {};
+
+  ceiling(): EmergencyCeiling { return { ...this.emergency }; }
+
+  /** An Admin sets or clears (null) either line; who did is written to the administration ledger by the route first. */
+  setCeiling(next: { budgetTokens?: number | null; perAgentBudgetTokens?: number | null }): EmergencyCeiling {
+    const ceiling = { ...this.emergency };
+    for (const key of ["budgetTokens", "perAgentBudgetTokens"] as const) {
+      const value = next[key];
+      if (value === undefined) continue;
+      if (value === null) { delete ceiling[key]; continue; }
+      if (!Number.isInteger(value) || value <= 0) throw new Error(`${key} must be a whole number of tokens above 0`);
+      ceiling[key] = value;
+    }
+    this.emergency = ceiling;
+    this.write({ kind: "ceiling", at: this.now().toISOString(), ceiling });
+    return this.ceiling();
+  }
+
   private readonly rolling = new Map<string, number>();
 
   /**
-   * Says `text` to the admins once per `scope` per `hours` (INV-2999, INV-3001). The emergency
-   * ceiling, a Goal's budget and the call and continuation counts of a continuous agent all speak
+   * Says `text` to the admins once per `scope` per `hours` (INV-2999, INV-3001, INV-3002), and declares it
+   * on the host's notification path as a `spend.alert` keyed by the scope, settled when its window ends.
+   * The spend lines, the emergency ceiling, a Goal's limits and a continuous agent's long run all speak
    * through here, so a line crossed on every call is still said once.
    */
-  alertOnce(scope: string, hours: number, text: string): void {
+  alertOnce(scope: string, hours: number, text: string, agentId?: string): void {
     const now = this.now().getTime();
     if ((this.rolling.get(scope) ?? 0) > now) return;
-    for (const [key, expires] of this.rolling) if (expires <= now) this.rolling.delete(key);
+    this.settleExpired();
     this.rolling.set(scope, now + Math.max(1, hours) * 3_600_000);
-    this.alert(text);
+    if (this.deps.raise === undefined) { this.alert(text); return; }
+    try { this.deps.raise(scope, agentId, text); } catch { this.deps.log("Spend alert could not be declared"); }
+  }
+
+  /** Windows that have ended are said to be over: the recovery notice on the path. Also run by `sweep`. */
+  private settleExpired(): void {
+    const now = this.now().getTime();
+    for (const [key, expires] of [...this.rolling]) {
+      if (expires > now) continue;
+      this.rolling.delete(key);
+      try { this.deps.settle?.(key); } catch { this.deps.log("Spend alert could not be settled"); }
+    }
   }
 
   /** The emergency ceiling (policy-limits.ts) was reached: model calls for `scope` are refused. */
   rollingAlert(scope: string, hours: number): void {
-    this.alertOnce(scope, hours, `The emergency token ceiling for ${scope} over the last ${hours}h is reached: model calls are refused until the window rolls over or the operator raises it.`);
+    const agent = scope.startsWith("agent ") ? scope.slice("agent ".length) : undefined;
+    this.alertOnce(`ceiling ${scope}`, hours, `The emergency token ceiling for ${scope} over the last ${hours}h is reached: model calls are refused until the window rolls over or it is raised.`, agent);
   }
 
   private alert(text: string): void {
@@ -256,16 +303,14 @@ export class SpendLimits {
     const dayHit = (tally.spent + tally.reserved) >= limits.perDay || tally.unpricedTokens >= limits.perDayTokens;
     const wakeHit = (wake.spent + wake.reserved) >= limits.perWake || wake.unpricedTokens >= limits.perWakeTokens;
     if (this.alertsOnly(row.agentId)) {
-      const lines: string[] = [];
       if (dayHit && !tally.warnedDay) {
         tally.warnedDay = true;
-        lines.push("today " + this.lineText("day", tally, limits));
+        this.alertOnce(`spend day ${row.agentId} ${tally.day}`, 24, `${name} reached its daily spend line (${this.lineText("day", tally, limits)}). Work continues.`, row.agentId);
       }
       if (wakeHit && !wake.warned) {
         wake.warned = true;
-        lines.push("this wake " + this.lineText("wake", wake, limits));
+        this.alertOnce(`spend wake ${row.agentId} ${row.turnId ?? ""}`, 1, `${name} reached its spend line for one wake (${this.lineText("wake", wake, limits)}). Work continues.`, row.agentId);
       }
-      if (lines.length) this.alert(name + " reached a spend threshold (" + lines.join(", ") + "). Work continues.");
       return { kind: "ok" };
     }
     if (dayHit && tally.pausedAt === undefined) {
@@ -301,6 +346,7 @@ export class SpendLimits {
 
   /** A new local day: the agents paused for spend are resumed, unless a person already did. Call on a timer. */
   async sweep(): Promise<string[]> {
+    this.settleExpired();
     const today = dayOf(this.now());
     const resumed: string[] = [];
     for (const [agentId, day] of [...this.pausedByUs.entries()]) {
@@ -398,6 +444,7 @@ export class SpendLimits {
       try {
         const line = JSON.parse(text) as LedgerLine;
         if (line.kind === "limits") { if (line.limits === null) this.limits.delete(line.agentId); else this.limits.set(line.agentId, line.limits); }
+        else if (line.kind === "ceiling") this.emergency = line.ceiling ?? {};
         else if (line.kind === "operating") { if (line.mode === null) this.operating.delete(line.agentId); else this.operating.set(line.agentId, line.mode); }
         else if (line.kind === "paused") this.pausedByUs.set(line.agentId, line.day);
         else if (line.kind === "resumed") this.pausedByUs.delete(line.agentId);

@@ -58,6 +58,12 @@ export interface PolicyLimits {
   tierGate?: TierGateMode;
 }
 
+/** The environment's limits with an Admin's emergency ceiling over them (INV-3002): of two lines set, the lower. */
+export function withCeiling(limits: PolicyLimits, admin: { budgetTokens?: number; perAgentBudgetTokens?: number } | undefined): PolicyLimits {
+  const lower = (a?: number, b?: number) => (a === undefined ? b : b === undefined ? a : Math.min(a, b));
+  return { ...limits, budgetTokens: lower(limits.budgetTokens, admin?.budgetTokens), perAgentBudgetTokens: lower(limits.perAgentBudgetTokens, admin?.perAgentBudgetTokens) };
+}
+
 export interface SpendBudgetReaders {
   limits: PolicyLimits;
   /**

@@ -17,11 +17,21 @@ export async function spendLimitRoute(
       return { ...limits.today(id), ...(operating !== undefined ? { operating } : {}) };
     };
     const agents = Object.fromEntries(deps.agentIds().map(id => [id, row(id)]));
-    return { status: 200, body: { agents, ...(limits.alertsOnly() ? { alertsOnly: true } : {}), pausedForSpend: limits.pausedForSpend() } };
+    return { status: 200, body: { agents, ...(limits.alertsOnly() ? { alertsOnly: true } : {}), ceiling: limits.ceiling(), pausedForSpend: limits.pausedForSpend() } };
   }
   if (route !== "POST /api/agents/spend-limits") return undefined;
   if (deps.refusedAdmin()) return { status: 0, body: null };
   const body = await deps.readJson();
+  // The emergency ceiling (INV-3002): installation-wide, so no agent; a number sets a line, null or "" clears it.
+  if (body.ceiling !== undefined && body.ceiling !== null && typeof body.ceiling === "object") {
+    const asked = body.ceiling as Record<string, unknown>, next: { budgetTokens?: number | null; perAgentBudgetTokens?: number | null } = {};
+    for (const key of ["budgetTokens", "perAgentBudgetTokens"] as const) {
+      if (asked[key] !== undefined) next[key] = asked[key] === null || asked[key] === "" ? null : Number(asked[key]);
+    }
+    const refused = unrecorded(deps.record, { act: "spend.ceiling", after: JSON.stringify(next) }); if (refused) return refused;
+    try { return { status: 200, body: { ceiling: limits.setCeiling(next) } }; }
+    catch (error) { return { status: 400, body: { error: error instanceof Error ? error.message : String(error) } }; }
+  }
   const id = String(body.id ?? "");
   if (!deps.agentIds().includes(id)) return { status: 404, body: apiError("agent-unknown", { agent: id }) };
   // An organisation agent's operating mode (INV-3001): "stops" puts it back on stopping lines, null back on the organisation default.

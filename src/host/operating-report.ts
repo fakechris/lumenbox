@@ -7,17 +7,27 @@
 import { existsSync, readFileSync } from "node:fs";
 import type { PolicyLimits } from "./policy-limits.ts";
 
+type Line = { kind?: string; agentId?: string; mode?: string | null; ceiling?: { budgetTokens?: number; perAgentBudgetTokens?: number } };
+
+function ledgerLines(ledgerPath: string): Line[] {
+  if (!existsSync(ledgerPath)) return [];
+  const lines: Line[] = [];
+  for (const text of readFileSync(ledgerPath, "utf8").split("\n")) {
+    try { lines.push(JSON.parse(text) as Line); } catch { /* a torn or empty line says nothing */ }
+  }
+  return lines;
+}
+
 /** The agents an Admin put back on stopping lines, as the spend ledger last says. */
 export function stoppingAgents(ledgerPath: string): string[] {
   const modes = new Map<string, string | null>();
-  if (!existsSync(ledgerPath)) return [];
-  for (const text of readFileSync(ledgerPath, "utf8").split("\n")) {
-    try {
-      const line = JSON.parse(text) as { kind?: string; agentId?: string; mode?: string | null };
-      if (line.kind === "operating" && typeof line.agentId === "string") modes.set(line.agentId, line.mode ?? null);
-    } catch { /* a torn or empty line says nothing */ }
-  }
+  for (const line of ledgerLines(ledgerPath)) if (line.kind === "operating" && typeof line.agentId === "string") modes.set(line.agentId, line.mode ?? null);
   return [...modes].filter(([, mode]) => mode === "stops").map(([agentId]) => agentId).sort();
+}
+
+/** The emergency ceiling an Admin set in Settings (INV-3002), as the spend ledger last says. */
+export function adminCeiling(ledgerPath: string): { budgetTokens?: number; perAgentBudgetTokens?: number } {
+  return ledgerLines(ledgerPath).filter(line => line.kind === "ceiling").at(-1)?.ceiling ?? {};
 }
 
 function ceiling(limits: Pick<PolicyLimits, "budgetTokens" | "perAgentBudgetTokens" | "perPrincipalBudgetTokens" | "budgetWindowHours">): string {
@@ -26,7 +36,7 @@ function ceiling(limits: Pick<PolicyLimits, "budgetTokens" | "perAgentBudgetToke
     ...(limits.perAgentBudgetTokens !== undefined ? [`each agent ${limits.perAgentBudgetTokens}`] : []),
     ...(limits.perPrincipalBudgetTokens !== undefined ? [`each person ${limits.perPrincipalBudgetTokens}`] : []),
   ];
-  return set.length === 0 ? "off (AGENTBOX_BUDGET_TOKENS, AGENTBOX_AGENT_BUDGET_TOKENS, AGENTBOX_PRINCIPAL_BUDGET_TOKENS unset)" : `${set.join(", ")} tokens per ${limits.budgetWindowHours}h`;
+  return set.length === 0 ? "off (none set in Settings or on the host)" : `${set.join(", ")} tokens per ${limits.budgetWindowHours}h`;
 }
 
 export function operatingReport(organisation: boolean, limits: Pick<PolicyLimits, "budgetTokens" | "perAgentBudgetTokens" | "perPrincipalBudgetTokens" | "budgetWindowHours">, stopping: readonly string[]): string[] {
@@ -41,7 +51,7 @@ export function operatingReport(organisation: boolean, limits: Pick<PolicyLimits
     "operating: organisation — agents run continuously",
     "  alert only (admins told once per line per window): spend per wake and per day, a Goal's budget",
     "  stop: a person's stop or pause, approvals and policy gates, an agent found stuck repeating itself or looping",
-    `  emergency token ceiling (stops, set by the operator): ${ceiling(limits)}`,
+    `  emergency token ceiling (stops; an Admin sets it in Settings, the host by environment): ${ceiling(limits)}`,
     `  agents an Admin put back on stopping lines: ${stopping.length === 0 ? "none" : stopping.join(", ")}`,
   ];
 }
