@@ -4,8 +4,9 @@
  * `SKILL.md` lives inside the box work volume where an agent can edit it, so prose or frontmatter
  * inside the box can only *declare* intended outbound actions — never grant them. A grant exists
  * only as a human-approved proof stored on the host ledger (`routine-grants.jsonl`) and bound to
- * the SHA-256 content hash of `SKILL.md` plus every associated helper/check script. Editing any
- * byte of the routine or its scripts changes the hash and invalidates the grant automatically.
+ * the SHA-256 content hash of every file in the routine's folder plus its check script
+ * (routine-outbound.ts). Editing any byte of them changes the hash and invalidates the grant
+ * automatically. Only a signed-in person approves one, and it covers one agent's routine (INV-2972).
  */
 
 import { createHash, randomUUID } from "node:crypto";
@@ -42,7 +43,7 @@ export interface RoutineOutboundDeclaration {
 export interface RoutineGrantProof {
   id: string;
   slug: string;
-  agentId?: string;
+  agentId: string;
   contentHash: string;
   grants: readonly RoutineOutboundDeclaration[];
   by: string;
@@ -65,7 +66,7 @@ type RoutineGrantEvent =
       kind: "routine-grant-approved";
       id: string;
       slug: string;
-      agentId?: string;
+      agentId: string;
       contentHash: string;
       grants: RoutineOutboundDeclaration[];
       by: string;
@@ -74,7 +75,7 @@ type RoutineGrantEvent =
       at: string;
       kind: "routine-grant-revoked";
       slug: string;
-      agentId?: string;
+      agentId: string;
       by: string;
       reason?: string;
     };
@@ -176,13 +177,17 @@ export function routineContentHash(files: Readonly<Record<string, string | Uint8
   return hash.digest("hex");
 }
 
-function ledgerScopeKey(slug: string, agentId?: string): string {
-  return agentId === undefined || agentId === "" ? slug : `${agentId}\0${slug}`;
+function ledgerScopeKey(slug: string, agentId: string): string {
+  return `${agentId}\0${slug}`;
 }
 
-function isNonHumanApprover(by: string): boolean {
-  const lower = by.trim().toLowerCase();
-  return lower === "" || lower.startsWith("agent:") || lower.startsWith("routine:") || lower.startsWith("system:");
+/**
+ * Whether `by` names a person the page or a phone authenticated, in the form the consent record
+ * uses (`user` for the installation's own credential, `user:<id>` for a signed-in person; see
+ * web/auth.ts deciderOf). A name typed into a request — "chris" — is not one (INV-2972).
+ */
+function isSignedInPerson(by: string): boolean {
+  return by === "user" || /^user:\S/.test(by);
 }
 
 export interface RoutineOutboundCheck {
@@ -234,16 +239,18 @@ export class RoutineGrantLedger {
 
   approve(input: {
     slug: string;
-    agentId?: string;
+    agentId: string;
     contentHash: string;
     grants: readonly RoutineOutboundDeclaration[];
     by: string;
   }): RoutineGrantProof {
     const slug = input.slug.trim();
     if (!slug) throw new Error("Routine slug is required.");
-    if (isNonHumanApprover(input.by)) {
-      throw new Error(`Routine outbound grants must be approved by a person, not "${input.by}".`);
+    if (!isSignedInPerson(input.by)) {
+      throw new Error(`Routine outbound grants must be approved by a signed-in person, not "${input.by}".`);
     }
+    // Scoped to one agent's routine: a grant without one would cover any agent's copy of the folder (INV-2972).
+    if (typeof input.agentId !== "string" || input.agentId === "") throw new Error("A routine grant names the agent whose routine it is.");
     const contentHash = input.contentHash.trim().toLowerCase();
     if (!/^[a-f0-9]{64}$/.test(contentHash)) {
       throw new Error("Routine grant contentHash must be a 64-character SHA-256 hex digest.");
@@ -259,33 +266,33 @@ export class RoutineGrantLedger {
       kind: "routine-grant-approved",
       id,
       slug,
-      ...(input.agentId !== undefined && input.agentId !== "" ? { agentId: input.agentId } : {}),
+      agentId: input.agentId,
       contentHash,
       grants,
-      by: input.by.trim(),
+      by: input.by,
     };
     this.append(event);
     const proof: RoutineGrantProof = {
       id,
       slug,
-      ...(event.agentId !== undefined ? { agentId: event.agentId } : {}),
+      agentId: input.agentId,
       contentHash,
       grants,
       by: event.by,
       approvedAt: at,
     };
-    this.active.set(ledgerScopeKey(slug, event.agentId), proof);
+    this.active.set(ledgerScopeKey(slug, input.agentId), proof);
     return proof;
   }
 
-  revoke(slug: string, by: string, reason?: string, agentId?: string): boolean {
+  revoke(slug: string, by: string, reason: string | undefined, agentId: string): boolean {
     const key = ledgerScopeKey(slug, agentId);
     if (!this.active.has(key)) return false;
     this.append({
       at: this.now().toISOString(),
       kind: "routine-grant-revoked",
       slug,
-      ...(agentId !== undefined && agentId !== "" ? { agentId } : {}),
+      agentId,
       by: by.trim() || "person",
       ...(reason !== undefined && reason !== "" ? { reason } : {}),
     });
@@ -293,12 +300,9 @@ export class RoutineGrantLedger {
     return true;
   }
 
-  activeProof(slug: string, agentId?: string): RoutineGrantProof | undefined {
-    if (agentId !== undefined && agentId !== "") {
-      const scoped = this.active.get(ledgerScopeKey(slug, agentId));
-      if (scoped !== undefined) return scoped;
-    }
-    return this.active.get(ledgerScopeKey(slug));
+  /** The grant for this agent's routine; never another agent's of the same name (INV-2972). */
+  activeProof(slug: string, agentId: string | undefined): RoutineGrantProof | undefined {
+    return agentId === undefined || agentId === "" ? undefined : this.active.get(ledgerScopeKey(slug, agentId));
   }
 
   list(): RoutineGrantProof[] {
@@ -388,7 +392,9 @@ export class RoutineGrantLedger {
           typeof event.contentHash !== "string" ||
           typeof event.by !== "string" ||
           !Array.isArray(event.grants) ||
-          isNonHumanApprover(event.by)
+          !isSignedInPerson(event.by) ||
+          typeof event.agentId !== "string" ||
+          event.agentId === ""
         ) {
           continue;
         }
@@ -398,19 +404,18 @@ export class RoutineGrantLedger {
           const proof: RoutineGrantProof = {
             id: event.id,
             slug: event.slug,
-            ...(typeof event.agentId === "string" && event.agentId !== "" ? { agentId: event.agentId } : {}),
+            agentId: event.agentId,
             contentHash: event.contentHash.toLowerCase(),
             grants,
             by: event.by,
             approvedAt: typeof event.at === "string" ? event.at : "",
           };
-          this.active.set(ledgerScopeKey(proof.slug, proof.agentId), proof);
+          this.active.set(ledgerScopeKey(proof.slug, event.agentId), proof);
         } catch {
           continue;
         }
-      } else if (event.kind === "routine-grant-revoked" && typeof event.slug === "string") {
-        const agentId = typeof event.agentId === "string" && event.agentId !== "" ? event.agentId : undefined;
-        this.active.delete(ledgerScopeKey(event.slug, agentId));
+      } else if (event.kind === "routine-grant-revoked" && typeof event.slug === "string" && typeof event.agentId === "string") {
+        this.active.delete(ledgerScopeKey(event.slug, event.agentId));
       }
     }
   }

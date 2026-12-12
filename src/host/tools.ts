@@ -3,7 +3,7 @@ import { isDeliveryAction } from "./task-delivery.ts"; import { evidenceDigest }
 import { executionTarget } from "./tool-roster.ts"; import { resolveAllowedMcpTools, type AllowedMcpTools } from "./mcp-view.ts";
 import { TASK_PROGRESS_TOOL, runTaskProgressTool } from "./task-progress-tool.ts";
 import { ROUTINE_OUTCOME_TOOL, dispatchRoutineOutcome, routineOutcomeToolDefinition } from "./routine-outcome.ts";
-import { ROUTINE_OUTBOUND_TOOL, type RoutineOutboundBridge, dispatchRoutineOutbound, routineOutboundToolDefinition } from "./routine-outbound.ts";
+import { ROUTINE_OUTBOUND_TOOL, type RoutineOutboundBridge, dispatchRoutineOutbound, routineOutboundToolDefinition } from "./routine-outbound.ts"; import { routineShellGate } from "./routine-shell-outbound.ts";
 import type { ToolOutcome } from "./tool-outcome.ts";
 import { parseBrowserBatch, runBrowserActBatch } from "./browser-batch.ts";
 export type { ToolOutcome } from "./tool-outcome.ts";
@@ -2542,8 +2542,8 @@ export async function dispatchTool(
   // Before the switch, so no tool added later can bypass it. A refusal comes back as a tool error:
   // the model sees why, and can stop or ask, rather than retrying into a wall.
   // Who is calling, for whom, on which task and machine: one request (run-later-gate.ts), asked again by a file tool whose write runs later (INV-1861).
-  const gateRequest = toolGateRequest(name, input, context);
-  const decision = context.policy?.check(gateRequest);
+  const gated = await routineShellGate(toolGateRequest(name, input, context), context); if ("refused" in gated) return { text: gated.refused, isError: true }; // a routine's declared send by shell (INV-2972)
+  const gateRequest = gated.request, decision = context.policy?.check(gateRequest);
   if (decision !== undefined && !decision.allow) {
     if (isForkConversation(context.conversation) && decision.approval !== undefined && context.policy !== undefined) {
       const verdict = await awaitForkConsent(context.policy, gateRequest, { ...decision, approval: decision.approval }, context);

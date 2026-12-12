@@ -1,3 +1,4 @@
 section: Security
 inv: INV-2961
-Routines can declare structured outbound actions (`outbound: <action>:<channel>:<target>`) in `SKILL.md`, enforced by a host-side hash-bound human approval ledger (`routine-grants.jsonl`). Editing `SKILL.md` or any associated script invalidates prior outbound grants until re-approved, while `STOP_AND_ASK` stays active across all configurations.
+
+Routines can declare where they send (`outbound: <action>:<channel>:<target>` in `SKILL.md`). A send to a declared chat goes out only when a person has approved that exact version of the routine, and editing `SKILL.md` or any file in the routine's folder withdraws that approval until a person gives it again.

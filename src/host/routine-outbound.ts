@@ -35,12 +35,20 @@ export const ROUTINE_OUTBOUND_BLOCKED_PREFIX = "Outcome: blocked — ";
 export interface RoutineOutboundResolution {
   slug: string;
   boxId?: string;
+  /** Empty when `unverified` says why the routine's files could not all be read in full. */
   contentHash: string;
+  /** Why the host could not read every file of the routine: nothing it declares may be sent (INV-2972). */
+  unverified?: string;
+  /** The routine's folder and its files as read for the hash, by path relative to it (and the check script by its own name). */
+  dir: string;
+  files: Readonly<Record<string, string>>;
   declared?: readonly RoutineOutboundDeclaration[];
   ownerPrincipalId?: string;
 }
 
 export interface RoutineOutboundBridge {
+  /** What the routine declares it sends, from the skill catalog without reading its files; undefined when it declares nothing. */
+  declared(slug: string, agentId: string): Promise<readonly RoutineOutboundDeclaration[] | undefined>;
   /** Resolves the routine's host-computed version hash, box identity, and owner principal. */
   resolve(slug: string, agentId: string): Promise<RoutineOutboundResolution | undefined>;
   /** Carries an authorized routine message through the host's outbound door. */
@@ -99,30 +107,60 @@ export function normalizeRoutineOutboundTarget(
   return { declaration, chatKey: `${declaration.channel}:${declaration.target}` };
 }
 
+/** Bounds on a routine's folder: past them the host cannot vouch for it, and nothing it declares is sent. */
+const MAX_ROUTINE_FILES = 200;
+const MAX_ROUTINE_DEPTH = 6;
+
+export type RoutineFiles = {
+  readFile: (path: string) => Promise<{ content?: string; truncated?: boolean }>;
+  listDir: (path: string) => Promise<{ entries: readonly { name: string; type: string; target_type?: string }[] }>;
+};
+
 /**
- * Computes the host-side SHA-256 content hash for a routine skill by reading `SKILL.md`,
- * all listed helpers, and any `check` script from the box (never trusting model-supplied hashes).
+ * Every file that defines what a routine does, read from the box (never from model input; INV-2972).
+ *
+ * That is every file under the routine's folder, subfolders included, plus its `check` script when it
+ * lives elsewhere: SKILL.md can run or read any of them (`sh scripts/alert.sh`, a message template, a
+ * config naming the chat), so a hash over SKILL.md and the top-level files alone let a script one
+ * folder down change after approval. Files outside the folder that the routine merely reads are its
+ * input, not its definition. A file the host cannot read in full — cut short, undecodable, or past
+ * the bounds — throws: an unverifiable routine sends nothing.
  */
-export async function computeRoutineContentHash(
-  readFile: (path: string) => Promise<string>,
-  skill: { path: string; helpers?: readonly string[]; check?: string }
-): Promise<string> {
+export async function readRoutineFiles(box: RoutineFiles, skill: { path: string; check?: string }): Promise<{ dir: string; files: Record<string, string> }> {
   const dir = posix.dirname(skill.path);
   const files: Record<string, string> = {};
-  files["SKILL.md"] = await readFile(skill.path);
-  const extras = new Set<string>();
-  for (const helper of skill.helpers ?? []) extras.add(helper);
-  if (skill.check !== undefined && skill.check.trim() !== "") extras.add(skill.check.trim());
-  for (const rel of extras) {
-    const clean = rel.replace(/^\/+/, "");
-    const abs = rel.startsWith("/") ? rel : posix.join(dir, clean);
-    try {
-      files[clean] = await readFile(abs);
-    } catch {
-      // Missing optional helper is omitted deterministically; adding/creating it later changes the hash.
+  const readWhole = async (abs: string, name: string) => {
+    const read = await box.readFile(abs);
+    if (read.truncated === true) throw new Error(`${name} is too large for the host to read in full`);
+    files[name] = read.content ?? "";
+  };
+  const walk = async (rel: string, depth: number): Promise<void> => {
+    if (depth > MAX_ROUTINE_DEPTH) throw new Error(`its folder is nested deeper than ${MAX_ROUTINE_DEPTH} levels`);
+    const listed = await box.listDir(rel === "" ? dir : posix.join(dir, rel));
+    for (const entry of [...listed.entries].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))) {
+      const name = rel === "" ? entry.name : posix.join(rel, entry.name);
+      if (Object.keys(files).length >= MAX_ROUTINE_FILES) throw new Error(`its folder holds more than ${MAX_ROUTINE_FILES} files`);
+      if (entry.type === "directory") await walk(name, depth + 1);
+      else if (entry.type === "file" || (entry.type === "symlink" && entry.target_type === "file")) await readWhole(posix.join(dir, name), name);
+      // A link to a folder or anything else is part of the routine by its name; it is not followed.
+      else files[name] = `\0${entry.type}:${entry.target_type ?? ""}`;
     }
+  };
+  await walk("", 0);
+  const check = skill.check?.trim() ?? "";
+  const checkPath = check === "" ? undefined : check.startsWith("/") ? check : posix.join(dir, check);
+  if (checkPath !== undefined && !checkPath.startsWith(`${dir}/`)) {
+    // A check script that does not exist yet is left out; creating it later changes the hash.
+    await readWhole(checkPath, checkPath).catch((error: unknown) => {
+      if (!/ENOENT|not found|no such file/i.test(error instanceof Error ? error.message : String(error))) throw error;
+    });
   }
-  return routineContentHash(files);
+  return { dir, files };
+}
+
+/** The host-side SHA-256 content hash of a routine: every file `readRoutineFiles` reads. */
+export async function computeRoutineContentHash(box: RoutineFiles, skill: { path: string; check?: string }): Promise<string> {
+  return routineContentHash((await readRoutineFiles(box, skill)).files);
 }
 
 /**
@@ -251,8 +289,9 @@ export async function dispatchRoutineOutbound(
   }
 
   const resolved = await bridge.resolve(slug, context.agent.id);
-  if (resolved === undefined) {
-    return { text: `Outcome: refused — routine "${slug}" could not be verified on disk; nothing was sent.`, isError: true };
+  if (resolved === undefined || resolved.unverified !== undefined) {
+    const why = resolved?.unverified === undefined ? "" : ` (${resolved.unverified})`;
+    return { text: `Outcome: refused — routine "${slug}" could not be verified on disk${why}; nothing was sent.`, isError: true };
   }
 
   const checkPayload = {
@@ -379,18 +418,26 @@ export function createRoutineOutboundBridge(deps: {
   deliver?: (chatKey: string, text: string, meta: { slug: string; agentId: string; grantId: string }) => Promise<{ delivered: boolean; why?: string }>;
 }): RoutineOutboundBridge {
   return {
+    async declared(slug, agentId) {
+      const { skills } = await deps.skillsFor(agentId);
+      const outbound = skills.find(candidate => candidate.slug === slug)?.outbound;
+      return outbound === undefined || outbound.length === 0 ? undefined : outbound;
+    },
     async resolve(slug, agentId) {
       const box = deps.boxFor(agentId);
       if (box === undefined) return undefined;
       const { boxId, skills } = await deps.skillsFor(agentId);
       const skill = skills.find(candidate => candidate.slug === slug);
       if (skill === undefined) return undefined;
-      const contentHash = await computeRoutineContentHash(async path => (await box.readFile(path)).content, skill);
+      const read = await readRoutineFiles(box, skill).then(
+        got => ({ ...got, contentHash: routineContentHash(got.files) }),
+        (error: unknown) => ({ dir: posix.dirname(skill.path), files: {}, contentHash: "", unverified: error instanceof Error ? error.message : String(error) })
+      );
       const ownerPrincipalId = deps.ownerOf?.(agentId);
       return {
         slug: skill.slug,
         ...(boxId !== undefined ? { boxId } : {}),
-        contentHash,
+        ...read,
         ...(skill.outbound !== undefined ? { declared: skill.outbound } : {}),
         ...(ownerPrincipalId !== undefined ? { ownerPrincipalId } : {}),
       };
