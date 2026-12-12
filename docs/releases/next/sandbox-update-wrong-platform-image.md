@@ -1,5 +1,0 @@
-section: Fixed
-inv: INV-2896
-
-A sandbox update no longer stops on a copy of the new image that was made for another processor. When the image was already on this machine under the right name but built for another platform (an Intel image on Apple Silicon, which a release run on the same machine leaves behind), Settings → Sandboxes said "the new image is ready" and Apply update failed with "Cannot start image … its platform is linux/amd64, but the Docker server platform is linux/arm64", without trying to download the right one. It now downloads the image for your Docker's platform first, and the sandbox is replaced only after that has worked. If the download fails, the running sandbox and the images on disk stay as they are, and the message says both what was wrong and why the download failed.
-Settings → Sandboxes now says "it has to be downloaded first" for a new image that is not usable on this machine yet, also while a sandbox is running; it read "ready". A registry that has the tag but no image for your platform is now reported as that, not as a network problem.

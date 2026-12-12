@@ -1,4 +1,0 @@
-section: Fixed
-inv: INV-2941
-
-A task an agent made, for itself or for a teammate, now ends when its result is delivered, the same way a request of yours does, unless it was set up to be accepted: somebody asked to see it first, acceptance criteria were written, a reviewer is named, other work waits on it, or a check was authorized for it. Before, such a task stayed "delivered, waiting for you to confirm" under "Needs you" for ever, although nobody had been asked to accept it and no check would ever look at it. Tasks left in that state by an earlier version are ended once when the app starts, with a note saying no person accepted them; one you have written on since it was delivered is left for you. The sentence "the result awaits your inspection" is written only on work that really waits for a person. The Confirm button is drawn only for someone whose press would be taken, so a colleague's result you cannot accept no longer shows you a button that fails.

@@ -1,4 +1,0 @@
-section: Fixed
-inv: INV-2851
-
-What a task is waiting for is now written on the task when it happens, instead of being worked out from its last few history lines each time something looks. A request with buttons keeps its buttons, and a card stays under "Needs you", when a reminder, a supervisor's note or any other line is written after the question; before, any later line turned it into a plain blocked card. A task blocked by a failed turn is closed when the retry succeeds even if something was written on it in between, so the board no longer says blocked while the chat's card says done. An agent waiting for a due date is woken when the date comes even if the host wrote on the task just after it. A task put off is asked about again when its date comes, whatever the host wrote meanwhile. Tasks saved by earlier versions are read as before until their next change.
