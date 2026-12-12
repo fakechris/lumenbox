@@ -27,9 +27,9 @@ export type OutboundPurpose =
   | { kind: "answer"; deliveryId: string }
   | { kind: "ack"; messageId: string }
   /** `urgent`: it does not wait for the conversation to be quiet (quiet-delivery.ts); `from`: the member whose message it is. */
-  | { kind: "notice"; about?: string; urgent?: boolean; from?: string }
+  | { kind: "notice"; help?: { id: string; person: string }; about?: string; urgent?: boolean; from?: string }
   | { kind: "draft"; id: string }
-  | { kind: "routine"; slug: string; grantId: string; from?: string };
+  | { kind: "routine"; delivery?: import("./routine-outbound.ts").RoutineDelivery; slug: string; grantId: string; from?: string };
 
 /** What the gate reads; each answers one purpose's claim. */
 export interface OutboundWorld {

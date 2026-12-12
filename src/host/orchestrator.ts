@@ -26,7 +26,7 @@ import { bindingsOf, CommitmentLedger, describeGaps, parseCommitments, priorComm
 import { PendingAttachments, RoutineResultLedger, routineResolveMode, type DeliveryOutcome } from "./routine-resolve.ts";
 import { buildRoutineHost, readRecentChatLines, runRoutine, runRoutineAndSay, type RoutineRunHost } from "./routine-run.ts";
 import { RoutineGrantLedger } from "./routine-grants.ts";
-import { routineOutboundForHost } from "./routine-outbound.ts";
+import { type RoutineDelivery, routineOutboundForHost } from "./routine-outbound.ts";
 import { owedWorldOf } from "./work-owed.ts";
 import { BoxGenerations } from "./box-generation.ts";
 import { writeEvalCase } from "./eval-cases.ts";
@@ -273,7 +273,7 @@ export interface OrchestratorOptions {
    */
   /** Sends a routine's result into a chat and says whether anybody got it (INV-802). */
   deliverToChat?: (chatKey: string, text: string, fromAgentId?: string, exempt?: boolean) => Promise<DeliveryOutcome>; // exempt: needs a person, never held by the push budget (INV-1576)
-  deliverRoutineOutbound?: (chatKey: string, text: string, meta: { slug: string; agentId: string; grantId: string }) => Promise<DeliveryOutcome>;
+  deliverRoutineOutbound?: (chatKey: string, text: string, meta: RoutineDelivery) => Promise<DeliveryOutcome>;
   ownerOfAgent?: (agentId: string) => string | undefined;
   chatKeyFor?: (conversation: string) => string | undefined;
   routineChat?: (conversation: string, chatKey: string) => void;
@@ -407,16 +407,9 @@ export class Orchestrator {
    */
   readonly usage = new UsageLog(); spendLimits?: SpendLimits; // each agent's spend lines, set by the web server that owns the pauses (INV-1615)
 
-  /**
-   * Decides whether a turn may spend, continue, or run a given action.
-   *
-   * One per process, like the usage log, and for a related reason: its record is append-only and a
-   * second instance would interleave two views of the same state. Given the usage log as its
-   * spend source, so the budget is measured against what was actually billed rather than an
-   * estimate.
-   */
   readonly permissionsPrefs = new PermissionsPrefsStore(agentboxHome());
   readonly routineGrants = new RoutineGrantLedger({ path: join(agentboxHome(), "routine-grants.jsonl"), log: line => console.error(`[routine-grants] ${line}`) });
+  /** One gate per process, with the append-only usage log as its spend source. */
   readonly policy = new PolicyGate({
     routineGrants: this.routineGrants,
     approvalDefaultMode: principalId => this.permissionsPrefs.get(principalId).defaultMode,
@@ -427,6 +420,7 @@ export class Orchestrator {
         return agentId;
       }
     },
+    spendAlerts: () => this.spendLimits?.alertsOnly?.() ? this.spendLimits.rollingAlert.bind(this.spendLimits) : undefined,
     spendUnavailable: () => this.usage.unavailable(),
     egressAllow: agentId => { try { return this.bundles.forBox(this.registry.boxOf(agentId))?.egressHosts ?? []; } catch { return []; } },
     spentSince: sinceMs => {

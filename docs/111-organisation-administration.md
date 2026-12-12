@@ -339,6 +339,30 @@ carries a manifest with evidence digests so a later copy can be checked. An orga
 needs the operator watched runs the server under its own controls and ships the ledgers off the
 machine — the export is the way out.
 
+### Organisation spend alerts and routine help
+
+On an organisation server, daily and per-wake spend settings and rolling token
+thresholds notify admins while the work continues. Usage and reservations are
+still counted. Background routines and their direct forks can continue past the
+ordinary turn call threshold. Explicit stops, repeated-action checks, provider
+limits and approval rules still apply. Personal installations retain spend limits.
+
+Set `AGENTBOX_ROUTINE_HELP_WEBHOOK` on the host to an HTTPS endpoint operated
+by the organisation, then restart the host. Leave it unset to disable this
+integration. Treat the URL as a secret. Each unresolved request for credentials,
+human input or risk review can produce a JSON POST like this one.
+
+```json
+{"event":"routine.needs_human","id":"x123456789abc","agent":"ada","kind":"credential","firstAt":"2026-12-11T09:00:00.000Z"}
+```
+
+The receiving service should deduplicate on the `Idempotency-Key` header
+(the request id) and return a 2xx response after accepting the event. Timeouts
+and other responses trigger retries starting at 30 seconds and backing off to
+30 minutes. Redirects are refused. Open requests without a webhook acknowledgement
+are retried on restart. Private reminders have independent receipts. Acknowledging
+the webhook grants no permission and leaves the request in Needs you.
+
 ## 7. What must hold
 
 - Every audit act in §3's sense writes its line before it takes effect; a failure to write

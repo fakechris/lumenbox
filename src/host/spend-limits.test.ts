@@ -13,11 +13,12 @@ useTempDirCleanup();
 const RATES = { m: { inputPerM: 1_000, outputPerM: 2_000, cacheReadPerM: 100, cacheWritePerM: 100 } };
 const row = (agentId: string, turnId: string, input: number, output = 0, model = "m", extra: Partial<SpendRow> = {}): SpendRow => ({ agentId, agentName: agentId, turnId, model, inputTokens: input, outputTokens: output, cacheReadTokens: 0, cacheWriteTokens: 0, ...extra });
 
-function harness(options: { ledger?: SpendRow[]; path?: string; clock?: { now: Date }; paused?: Map<string, string> } = {}) {
+function harness(options: { alertsOnly?: boolean; ledger?: SpendRow[]; path?: string; clock?: { now: Date }; paused?: Map<string, string> } = {}) {
   const clock = options.clock ?? { now: new Date(2026, 10, 4, 9, 0, 0) };
   const paused = options.paused ?? new Map<string, string>(); // the durable pause, which a restart keeps
   const calls = { pause: [] as string[], resume: [] as string[], notify: [] as string[] };
   const deps: SpendLimitDeps = {
+    alertsOnly: () => options.alertsOnly === true,
     ledger: () => options.ledger ?? [],
     rates: () => RATES,
     pause: async (id, reason) => { paused.set(id, reason); calls.pause.push(`${id}: ${reason}`); },
@@ -221,4 +222,21 @@ test("unreported failed calls hold a conservative allowance across restart witho
     clock.now = new Date(2026, 10, 5, 9);
     assert.equal(restored.today("vic").reserved, 0);
   } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("organisation thresholds alert without ending work, including reservations and unpriced models", () => {
+  const { limits, calls } = harness({ alertsOnly: true });
+  limits.setLimits("vic", { perWake: 1, perDay: 2, perWakeTokens: 200, perDayTokens: 300 });
+  assert.equal(limits.note(row("vic", "one", 900)).kind, "ok");
+  assert.equal(limits.reserveUnreported(row("vic", "one", 150)).kind, "ok");
+  assert.equal(limits.note(row("vic", "one", 1000)).kind, "ok");
+  assert.equal(limits.note(row("vic", "one", 1000)).kind, "ok");
+  assert.equal(limits.note(row("vic", "two", 500, 0, "unknown")).kind, "ok");
+  assert.equal(calls.notify.length, 3);
+  assert.equal(limits.today("vic").pausedAt, undefined);
+  assert.equal(limits.today("vic").unpricedTokens, 500);
+  assert.equal(calls.pause.length, 0);
+  limits.rollingAlert("agent vic", 24);
+  limits.rollingAlert("agent vic", 24);
+  assert.equal(calls.notify.length, 4);
 });
