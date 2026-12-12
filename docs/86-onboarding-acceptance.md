@@ -24,7 +24,7 @@ This page is the runbook for the agent that runs it.
 | install | the app copied out of the DMG passes `codesign --verify --deep --strict` and its packaged `package.json` says the version asked for |
 | gatekeeper opens a downloaded copy | the dmg and the installed app both pass `xcrun stapler validate` and `spctl --assess`: notarized, with the ticket stapled so they open offline too. Releases through 0.3.8 were not notarized and fail here; `--allow-unnotarized` turns the step into a note for checking them. A failure here does not stop the rest of the walk |
 | nodocker: app starts | the app, launched with a Docker socket that does not exist, serves its page and opens its window |
-| nodocker: Settings says what to do | `/api/state` diagnoses `no-engine` and Settings → Boxes tells the person to start Docker Desktop or OrbStack |
+| nodocker: Settings says what to do | `/api/state` diagnoses `no-binary` (Docker is not installed) or `no-engine` (Docker is not running); the sandbox sidebar explains why |
 | full: first launch shows the set-up card | a fresh home has no key and no box, and the set-up card is on screen |
 | full: key saved in Settings | the provider chosen and the key typed into Settings → Model, Save pressed, and `/api/setup` counts the key |
 | full: Start the box | Start pressed on the notice above the agent list, and the box connects within `--box-timeout-min` (default 40). The time includes the image pull when the image was not cached |
