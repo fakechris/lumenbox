@@ -99,7 +99,10 @@ function host(t: { after(fn: () => void | Promise<void>): void }, what: string, 
       const running = new Map<unknown, string>(), setReal = globalThis.setInterval, clearReal = globalThis.clearInterval;
       globalThis.setInterval = ((...args: Parameters<typeof setInterval>) => { const timer = setReal(...args); running.set(timer, new Error().stack?.split("\n")[2]?.trim() ?? ""); return timer; }) as typeof setInterval;
       globalThis.clearInterval = ((timer: Parameters<typeof clearInterval>[0]) => { running.delete(timer); clearReal(timer); }) as typeof clearInterval;
-      const stop = await startWebServer({ port: 0, host: "127.0.0.1", token: "t0k", useBox: false, onLog: () => {} });
+      const before = process.listenerCount("SIGTERM");
+      let readyListeners = before;
+      const stop = await startWebServer({ port: 0, host: "127.0.0.1", token: "t0k", useBox: false, onLog: () => {},
+        onReady: () => { readyListeners = process.listenerCount("SIGTERM"); } });
       assert.equal(lockOf(home).pid, process.pid);
       assert.equal(typeof lockOf(home).boot, "string", "the run that holds the home is the one its turn ledger stamps");
       const ledger = new TurnLedger(turnLedgerPath());
@@ -111,6 +114,7 @@ function host(t: { after(fn: () => void | Promise<void>): void }, what: string, 
       globalThis.setInterval = setReal; globalThis.clearInterval = clearReal;
       assert.deepEqual([...running.values()].filter(where => where.includes("/src/web/server.ts")), [], "a stopped server leaves none of its own timers running");
       for (const timer of running.keys()) clearReal(timer as never);
+      assert.equal(readyListeners, before + 1, "the clean-stop listener is already installed when the host announces readiness");
     } finally {
       if (previous === undefined) delete process.env.AGENTBOX_HOME; else process.env.AGENTBOX_HOME = previous;
     }

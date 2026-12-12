@@ -6651,10 +6651,9 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
     log("scheduled skills are armed; set AGENTBOX_SCHEDULER=0 to leave them idle");
   }
 
-  options.onReady?.(`http://${host}:${port}`);
-
   // Every way out: a stop signal leaves the clean-stop record, a rejection nobody awaited is logged and survived (clean-exit.ts).
   const unwatchExits = watchExits(orchestrator, log, run);
+  options.onReady?.(`http://${host}:${port}`);
 
   return () => {
     personalBoxesStopping = true;
