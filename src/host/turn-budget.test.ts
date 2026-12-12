@@ -61,3 +61,11 @@ test("the same call after something else acted runs again; two calls taking turn
   }
   assert.equal(rounds, 12, "alternating for ever is still a loop: four times the limit in all");
 });
+
+test("continuous routine calls count past the ordinary threshold and keep repeat detection", () => {
+  const budget = new TurnBudget({ calls: 1, repeats: 1 });
+  for (let i = 0; i < 5; i++) assert.equal(budget.call(true), "ok");
+  assert.equal(budget.callsUsed, 5);
+  budget.ran("Bash", {}, "done", true);
+  assert.ok(budget.replayFor("Bash", {}));
+});

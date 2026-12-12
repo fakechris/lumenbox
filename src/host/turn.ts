@@ -143,7 +143,7 @@ import {
   type ToolOutcome,
   describeCall,
 } from "./tools.ts"; import { delegateIn } from "./delegate-tool.ts";
-import { extractForwardedRequest } from "./fork-handoff.ts";
+import { forwardedFor } from "./fork-handoff.ts";
 import { applyRoutineOutcomeRoster, resolveTurnWorkId, ROUTINE_OUTCOME_TOOL } from "./routine-outcome.ts";
 import { applyRoutineOutboundRoster, hostExtrasForTurn, ROUTINE_OUTBOUND_TOOL } from "./routine-outbound.ts";
 import { isRoutineConversation } from "./routine-session.ts";
@@ -2378,7 +2378,7 @@ ${outcome.text}`;
     // outcome, said in the conversation and as an event — not thrown, not a 401st call.
     const pursuitBudget = goal === undefined ? undefined : deps.tasks?.get(goal.taskId)?.pursuit;
     const goalCap = !goal?.finishOnly && pursuitBudget?.limits.budget !== undefined && Math.max(recoveries.hasCostLedger ? recoveries.knownCost : pursuitBudget.spent.cost + weightedCost(turnUsage, provider.tokenWeights ?? DEFAULT_TOKEN_WEIGHTS) + asideCost, pursuitBudget.spent.cost) + recoveries.heldCost >= pursuitBudget.limits.budget;
-    const spend = budget.call();
+    const spend = budget.call(!personOpened && isRoutineConversation(activeFork?.parent ?? conversation) && deps.spendLimits?.alertsOnly?.() === true);
     if (spend === "warn") budgetWarningDue = true;
     if (spend === "hit" || spendHit !== undefined || goalCap) {
       const continued = goal !== undefined || (spendHit === undefined && work !== undefined && deps.continueAcrossBudget?.({
@@ -3424,7 +3424,7 @@ ${outcome.text}`;
             ...(deps.goalGate !== undefined ? { goalGate: deps.goalGate } : {}),
             scopes: deps.scopes,
             mcp,
-            ...(isForkConversation(conversation) ? {} : { forwardedRequest: extractForwardedRequest(inbound, history) }),
+            ...(isForkConversation(conversation) ? {} : forwardedFor(inbound, history)),
             ...(activeFork?.mode !== undefined ? { forkMode: activeFork.mode } : {}),
             ...((activeFork?.worktreePath ?? activeFork?.cwd) !== undefined
               ? { defaultCwd: activeFork!.worktreePath ?? activeFork!.cwd }

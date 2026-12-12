@@ -60,22 +60,23 @@ test("routineAllowsTool withholds orchestration fan-out tools on unattended turn
 });
 
 test("extractForwardedRequest preserves synthetic routine trigger messages across schedule, listener, and webhook (INV-2957)", () => {
+  // A routine's opening message is known by the Run it carries (INV-2974), as the host stamped it.
   assert.equal(
-    extractForwardedRequest([{ fromId: "user", synthetic: true, text: SCHEDULED_TRIGGER }]),
+    extractForwardedRequest([{ fromId: "user", synthetic: true, text: SCHEDULED_TRIGGER, routineRunId: "run-1" }]),
     SCHEDULED_TRIGGER
   );
 
   const listenerText =
     "[listener] This turn was started because a message matched the **deploy-watch** routine.";
   assert.equal(
-    extractForwardedRequest([{ fromId: "user", synthetic: true, text: listenerText }]),
+    extractForwardedRequest([{ fromId: "user", synthetic: true, text: listenerText, routineRunId: "run-2" }]),
     listenerText
   );
 
   const webhookText =
     "[webhook] This turn was started by something calling this routine's URL, not by a person. Payload: {\"ok\":true}";
   assert.equal(
-    extractForwardedRequest([{ fromId: "user", synthetic: true, text: webhookText }]),
+    extractForwardedRequest([{ fromId: "user", synthetic: true, text: webhookText, routineRunId: "run-3" }]),
     webhookText
   );
 
@@ -193,6 +194,7 @@ test("explicit Fork from a routine forwards delegation context on spawn and on s
         lane: "background",
         synthetic: true,
         toolScope: ["read_file", "Fork"],
+        routineRunId: "run-1", // as runRoutine stamps it (routine-run.ts)
       });
       await bus.runExclusive(frontId, { conversation: "routine/cluster-watch" });
       const deadline = Date.now() + 8_000;
@@ -246,6 +248,59 @@ test("explicit Fork from a routine forwards delegation context on spawn and on s
     assert.ok(childMessages[1]!.includes("Use region cn-hangzhou"), "steer resume carries parent guidance");
     assert.ok(childMessages[1]!.includes(SCHEDULED_TRIGGER), "steer resume preserves routine delegation context");
     assert.match(childSystem, /host:fork/, "child system prompt clarifies host:fork relay standing");
+  } finally {
+    episode.cleanup();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a routine's opening message is forwarded by the Run it carries, whatever its first words say (INV-2974)", () => {
+  const reworded = "A timer started this routine. Run **cluster-watch** now.";
+  assert.equal(extractForwardedRequest([{ fromId: "user", synthetic: true, text: reworded, routineRunId: "run-9" }]), reworded);
+  // The old opening words alone, without a Run, are not a routine's delegation: they are text.
+  assert.equal(extractForwardedRequest([{ fromId: "user", synthetic: true, text: SCHEDULED_TRIGGER }]), undefined);
+});
+
+test("a Fork from a routine outside routine/* gets its delegation on spawn and on steer by the Run its message carries, with reworded opening words (INV-2974)", async () => {
+  const dir = tempDir("agentbox-routine-fork-run-");
+  const pendingWork = new PendingWork(join(dir, "pending-work.jsonl"));
+  pendingWork.forks = new ForkEvents(join(dir, "fork-events.jsonl"));
+  const reworded = "A timer opened this turn for the **cluster-watch** routine; read skills/cluster-watch/SKILL.md.";
+  const childMessages: string[] = [];
+  let parentCalls = 0;
+  let frontAgentId = "";
+  const episode = await runEpisode({
+    team: [{ name: "Nova" }],
+    says: [],
+    pendingWork,
+    drive: async ({ bus, frontId }) => {
+      frontAgentId = frontId;
+      bus.sendFromUser(frontId, reworded, { conversation: "ops-room", steerable: false, lane: "background", synthetic: true, toolScope: ["read_file", "Fork"], routineRunId: "run-77" });
+      await bus.runExclusive(frontId, { conversation: "ops-room" });
+      const deadline = Date.now() + 8_000;
+      while ((pendingWork.open().length > 0 || childMessages.length < 2) && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 25));
+      await bus.idle();
+    },
+    client: fakeModel(async ({ params }) => {
+      const system = typeof params.system === "string" ? params.system : (params.system ?? []).map(b => ("text" in b ? b.text : "")).join("\n");
+      if (system.includes("# You are a fork")) {
+        const lastUser = [...params.messages].reverse().find(m => m.role === "user");
+        const content = typeof lastUser?.content === "string" ? lastUser.content : Array.isArray(lastUser?.content) ? lastUser.content.map(b => ("text" in b ? b.text : "")).join("\n") : "";
+        childMessages.push(content);
+        return reply(childMessages.length === 1 ? 'Need region.\nHANDOFF: {"status":"blocked","reason":"Need region."}' : 'Healthy.\nHANDOFF: {"status":"done","reason":"Checked."}');
+      }
+      parentCalls++;
+      if (parentCalls === 1) return call("fork-1", "Fork", { briefs: [{ title: "Node A", scope: "Inspect node A metrics" }] });
+      if (parentCalls === 2) return call("fork-steer-1", "Fork", { action: "steer", fork_id: pendingWork.forks!.children(frontAgentId)[0]!.id, message: "Use region cn-hangzhou" });
+      return reply("All nodes checked.");
+    }),
+  });
+  try {
+    assert.equal(childMessages.length, 2, "spawned and resumed");
+    assert.ok(childMessages[0]!.includes("## Forwarded Request (from Nova)"), "spawn carries the routine's delegation");
+    assert.ok(childMessages[0]!.includes(reworded));
+    assert.ok(childMessages[1]!.includes("## Follow-up from parent (Nova)"), "steer is framed as the routine's");
+    assert.ok(childMessages[1]!.includes(reworded));
   } finally {
     episode.cleanup();
     rmSync(dir, { recursive: true, force: true });

@@ -44,7 +44,8 @@ export class TurnBudget {
   constructor(readonly limits: TurnBudgetConfig = DEFAULT_TURN_BUDGET) {}
 
   /** One more model call. `hit` means this call must not be made; `warn` means say so once. */
-  call(): "ok" | "warn" | "hit" {
+  call(continuous = false): "ok" | "warn" | "hit" {
+    if (continuous) { this.used++; return "ok"; }
     if (this.used >= this.limits.calls) return "hit";
     this.used += 1;
     if (!this.warned && this.used >= Math.ceil(this.limits.calls * WARN_AT)) {

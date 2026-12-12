@@ -1,50 +1,17 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, mkdirSync } from "node:fs";
-import { spawnSync } from "node:child_process";
-import { fileURLToPath } from "node:url";
+import { mkdtempSync, readFileSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { AgentRegistry } from "../agents/registry.ts";
 import { Inbox } from "../agents/inbox.ts";
 import type { InboundMessage } from "../agents/bus.ts";
-import { Orchestrator } from "./orchestrator.ts";
 import { TaskStore } from "./tasks.ts";
 import { newPursuit } from "./goal-mode.ts";
 import { TurnLedger } from "./resume.ts";
-import { fakeModel } from "./testing/fake-model.ts";
+import { deferred, fixture } from "./testing/admission-handoff-kit.ts";
 
-function deferred() {
-  let resolve!: () => void;
-  const promise = new Promise<void>(done => { resolve = done; });
-  return { promise, resolve };
-}
-
-function fixture(existingRoot?: string, tasks: TaskStore | null = null) {
-  const root = existingRoot ?? mkdtempSync(join(tmpdir(), "admission-handoff-"));
-  const previousHome = process.env.AGENTBOX_HOME;
-  process.env.AGENTBOX_HOME = root;
-  const registry = new AgentRegistry(join(root, "agents"));
-  const agent = registry.list()[0] ?? registry.create({ name: "Ada" });
-  const inboxPath = join(root, "inbox.jsonl");
-  const turnsPath = join(root, "turns.jsonl");
-  const inbox = new Inbox<InboundMessage>(inboxPath);
-  const orch = new Orchestrator({
-    registry, useBox: false, inbox,
-    turns: new TurnLedger(turnsPath), mcp: null, hooks: null, tasks,
-    extensions: null, pendingWork: null,
-    client: fakeModel(() => ({
-      id: "answer", type: "message", role: "assistant", model: "test",
-      content: [{ type: "text", text: "Hello." }], stop_reason: "end_turn", stop_sequence: null,
-      usage: { input_tokens: 10, output_tokens: 2 },
-    } as never)),
-  });
-  return { root, agent, registry, orch, inbox, inboxPath, turnsPath, cleanup: () => {
-    if (previousHome === undefined) delete process.env.AGENTBOX_HOME;
-    else process.env.AGENTBOX_HOME = previousHome;
-    rmSync(root, { recursive: true, force: true });
-  } };
-}
+// The in-process cuts. The cuts that kill a host child are in admission-handoff-kill,
+// admission-handoff-kill-turn and admission-handoff-resume-kill (INV-3005: see the kit).
 
 test("scenario: accepted request remains recoverable while turn setup waits on skills", async t => {
   const f = fixture();
@@ -66,57 +33,6 @@ test("scenario: accepted request remains recoverable while turn setup waits on s
     f.cleanup();
   }
 });
-
-for (const point of ["setup", "begin-before-start", "model", "steering"] as const) {
-  test(`SIGKILL at ${point}: restart has exactly one owner and delivers one reply`, async () => {
-    const root = mkdtempSync(join(tmpdir(), "admission-kill-"));
-    const killed = spawnSync(process.execPath, ["--experimental-transform-types",
-      fileURLToPath(new URL("./testing/admission-crash.ts", import.meta.url)), root, point],
-    { env: { ...process.env, AGENTBOX_HOME: root }, encoding: "utf8", timeout: 10_000 });
-    assert.equal(killed.signal, "SIGKILL", killed.stderr);
-    const pendingBefore = new Inbox<InboundMessage>(join(root, "inbox.jsonl")).pending();
-    assert.equal(pendingBefore.length, point === "model" ? 0 : 1);
-    const f = fixture(root);
-    try {
-      assert.equal(new Inbox<InboundMessage>(f.inboxPath).pending().length, point === "setup" ? 1 : 0);
-      // Production startup replays the inbox before scheduling ledger resumptions.
-      const replayed = f.orch.bus.recover();
-      assert.equal(replayed, point === "setup" ? 1 : 0);
-      const resumed = f.orch.resumeInterrupted();
-      assert.equal(resumed.resumed, point === "setup" ? 0 : 1);
-      await f.orch.settle();
-      const transcript = f.registry.readTranscript(f.agent.id) as { role?: string; text?: string }[];
-      const replies = transcript.filter(x => x.role === "assistant" && x.text !== undefined);
-      assert.equal(replies.length, 1, "the accepted request has only one recovery executor");
-      const usage = readFileSync(join(root, "usage.jsonl"), "utf8").trim().split("\n").map(line => JSON.parse(line));
-      assert.ok(usage.filter(row => row.kind === "turn").every(row => row.principal === "alice"), "recovery retains the admitted principal");
-      if (point === "steering") assert.equal(transcript.filter(x => x.text?.includes("STEERING_RECOVERY")).length, 1);
-      assert.deepEqual(new Inbox<InboundMessage>(f.inboxPath).pending(), []);
-      assert.deepEqual(new TurnLedger(f.turnsPath).interrupted(), []);
-    } finally { f.cleanup(); }
-  });
-}
-
-for (const point of ["resume-setup", "resume-before-close"]) {
-  test(`a second SIGKILL at ${point} preserves the admitted continuation and principal`, async () => {
-    const root = mkdtempSync(join(tmpdir(), "resume-kill-"));
-    for (const stage of ["begin-before-start", point]) {
-      const killed = spawnSync(process.execPath, ["--experimental-transform-types",
-        fileURLToPath(new URL("./testing/admission-crash.ts", import.meta.url)), root, stage],
-      { env: { ...process.env, AGENTBOX_HOME: root }, encoding: "utf8", timeout: 10_000 });
-      assert.equal(killed.signal, "SIGKILL", killed.stderr);
-    }
-    const f = fixture(root);
-    try {
-      assert.equal(f.orch.bus.recover(), 1);
-      assert.equal(f.orch.resumeInterrupted().resumed, 0, "the queued continuation already owns recovery");
-      await f.orch.settle();
-      assert.deepEqual(new TurnLedger(f.turnsPath).interrupted(), []);
-      const rows = readFileSync(join(root, "usage.jsonl"), "utf8").trim().split("\n").map(line => JSON.parse(line));
-      assert.deepEqual(rows.filter(row => row.kind === "turn").map(row => row.principal), ["alice"]);
-    } finally { f.cleanup(); }
-  });
-}
 
 test("recovery admission failure leaves the old turn open for a later retry", async t => {
   const f = fixture();

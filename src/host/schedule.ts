@@ -46,7 +46,7 @@ import { RoutineHolds, runsOf, tookNothing, type RoutineHold, type RoutineReason
 import { upcomingFires } from "./schedule-time.ts";
 import { IDLE_OWNER, idleDays, idleReason, type IdledRoutine, type IdleOwner } from "./routine-idle.ts";
 import { hostDown, missedWindows, type NamedStall, type RoutineStall, RoutineStalls, skippedNote, stallListed, tellNow } from "./routine-stall.ts";
-import { listenerPrompt, triggerPrompt } from "./routine-prompt.ts";
+import { listenerPrompt, routineOffered, routineToolScope, triggerPrompt } from "./routine-prompt.ts";
 import { routineConversation, runRecord } from "./routine-session.ts";
 export { listenerPrompt, triggerPrompt } from "./routine-prompt.ts";
 import { ranInMain } from "./routine-desktop.ts";
@@ -566,7 +566,7 @@ export class Scheduler {
       const record = this.past(skill, run);
       this.event(heard, this.launch(skill, agent, run, () => this.deps.run(
         agent,
-        listenerPrompt(skill.name, skill.path, { text: message.text, sender: message.senderLabel ?? "someone", chatKey: deliver }) + record,
+        listenerPrompt(skill.name, skill.path, { text: message.text, sender: message.senderLabel ?? "someone", chatKey: deliver }, routineOffered(skill.allowedTools)) + record,
         deliver,
         // No slug, as before: a listener run is not reconciled against commitments.
         undefined,
@@ -812,7 +812,7 @@ export class Scheduler {
   /** What a timed run, or one by hand, opens with: its trigger, the windows skipped since it last ran, its own run record (INV-2641), and last time's commitments. */
   private opening(skill: Scheduled, agent: string, run: RunToken, check = this.checks.owed(this.key(skill))): string {
     const prior = this.deps.priorCommitments?.(skill.slug);
-    const trigger = triggerPrompt(skill.name, skill.path, describeSchedule(skill.schedule), skill.deliver, this.deps.workDirOf?.(agent), skill.deliverWhen);
+    const trigger = triggerPrompt(skill.name, skill.path, describeSchedule(skill.schedule), skill.deliver, this.deps.workDirOf?.(agent), skill.deliverWhen, routineOffered(skill.allowedTools));
     const desktop = this.deps.lostDesktop?.(skill, agent, ranInMain(this.records, this.key(skill))) ?? "";
     return trigger + skippedNote(this.stalls.of(this.key(skill))) + check + desktop + this.past(skill, run) + (prior !== undefined ? `\n\n${prior}` : "");
   }
@@ -869,6 +869,7 @@ export class Scheduler {
       body,
       ...(from !== undefined ? { from } : {}),
       ...(skill.deliver !== undefined ? { deliver: skill.deliver } : {}),
+      ...(skill.allowedTools !== undefined ? { offered: routineToolScope(skill.allowedTools) } : {}),
     }) + this.past(skill, taken);
     const deliver = skill.deliver !== undefined ? { deliver: skill.deliver } : {};
 

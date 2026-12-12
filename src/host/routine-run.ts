@@ -19,8 +19,9 @@ import { SUPERSEDED, type Urgency } from "./event-urgency.ts";
 import type { PromptOptions } from "./prompt-options.ts";
 import { replyAfter, replyForMessage, silenceAfter } from "./reply.ts";
 import { type DeliverWhen, type DeliveryOutcome, finishRoutineRun, recordRoutineResult, type RoutineDeliveryDeps, routineResolveMode } from "./routine-resolve.ts";
-import { ROUTINE_OUTCOME_TOOL, routineRunEnd } from "./routine-outcome.ts";
+import { routineRunEnd } from "./routine-outcome.ts";
 import { openRoutineSession, reportedLine, routineConversation } from "./routine-session.ts";
+import { routineToolScope } from "./routine-prompt.ts";
 import type { Run } from "./routine-runs-live.ts";
 import { routineNotStarted } from "./routine-start.ts";
 import type { BorrowedDesktops } from "./borrowed-desktop.ts";
@@ -157,8 +158,8 @@ async function during(host: RoutineRunHost, run: RoutineRunInput, record: AgentR
     conversation,
     messageId,
     ...(routine !== undefined ? { routineRunId: runId } : {}),
-    // Its notes for next time are the host's own mechanism, so a routine that named its tools keeps the one that writes them.
-    ...(run.toolScope !== undefined ? { toolScope: routine !== undefined ? [...run.toolScope, "Checkpoint", ROUTINE_OUTCOME_TOOL] : run.toolScope } : {}),
+    // A routine that named its tools keeps the host's own: its notes for next time and how it reports how the run went (routine-prompt.ts).
+    ...(run.toolScope !== undefined ? { toolScope: routine !== undefined ? routineToolScope(run.toolScope) : run.toolScope } : {}),
     ...(run.origin !== undefined ? { origin: run.origin } : {}),
   });
   if (routine !== undefined && host.owed !== undefined) {
