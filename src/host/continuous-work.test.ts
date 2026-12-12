@@ -62,3 +62,16 @@ test("a continuous agent's own work keeps its tools on a turn's last round, so i
   assert.equal(new ContinuousRun(lines(false, told), "ada", "Ada").lastRoundForDelivery(false), true);
   assert.equal(new ContinuousRun(undefined, "ada", "Ada").lastRoundForDelivery(false), true);
 });
+
+test("INV-3012: rolling history still detects a stall after 50,000 marks and accepts new results", async () => {
+  const { ContinuousRun, FLAT_SLICES } = await import("./continuous-work.ts");
+  const run = new ContinuousRun(lines(true, []), "ada", "Ada");
+  for (let i = 0; i < 125; i++) {
+    const slice = Array.from({ length: 400 }, (_, j) => ({ signatures: ["op" + (400 * i + j)], stateHash: "fixed" }));
+    assert.equal(run.atRoundLimit(true, slice, i + 1, 400)?.cap, Infinity);
+  }
+  const step = (n: number, resultHash: string) => run.atRoundLimit(true, [{ signatures: ["poll", "check"], stateHash: "fixed", resultHash }], n, 400);
+  for (let i = 126; i <= 140; i++) assert.equal(step(i, String(i))?.cap, Infinity);
+  for (let i = 1; i < FLAT_SLICES; i++) assert.equal(step(140 + i, "140")?.cap, Infinity);
+  assert.equal(step(140 + FLAT_SLICES, "140")?.stuck, true);
+});
