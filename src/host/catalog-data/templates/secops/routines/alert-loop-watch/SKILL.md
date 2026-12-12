@@ -7,6 +7,7 @@ timezone: {timezone}
 trigger: webhook
 urgency: urgent
 check: check.sh
+handling: {handling}
 escalate: owner
 paused: true
 allowed-tools: bash, read_file, write_file, edit_file, list_dir, Fork, SendRoutineMessage, ReportRoutineOutcome, NothingToSay
@@ -28,3 +29,6 @@ Before declaring `done`, run `sh ./source.sh` again: an alert you fixed must be 
 Include `alertIds` in ReportRoutineOutcome. Name only the IDs you verified as
 handled, or, when asking for help, only the blocked IDs. Never close another
 alert just because it arrived in the same window.
+
+In read-only mode use read_file on the feed instead of shell commands, never
+delegate or send, and report findings through ReportRoutineOutcome.

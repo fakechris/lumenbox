@@ -41,6 +41,7 @@
  * the ends: a restart lands where the process left off.
  */
 
+import { readFileSync } from "node:fs";
 import { posix } from "node:path";
 import type { BoxClient } from "../box/client.ts";
 import { type BoxPlace, routineStateDir } from "./box-paths.ts";
@@ -69,6 +70,7 @@ export interface Checked {
   check?: string;
   boxId?: string;
   allowedTools?: readonly string[];
+  observationFile?: string;
 }
 
 const PLAIN_PATH = /^\/[A-Za-z0-9._/@+-]*$/;
@@ -104,6 +106,14 @@ export function checkCommand(skillPath: string, check: string, state: string, em
   return `${emptied ? `rm -rf ${state} && ` : ""}mkdir -p ${state} && cd ${dir} && if [ -x ./${check} ]; then ./${check} ${state}; else sh ./${check} ${state}; fi`;
 }
 
+// Run the shipped cursor logic, never the mutable check.sh or source.sh in a read-only routine.
+function observationCommand(file: string, state: string, fresh: boolean): string | undefined {
+  if (!PLAIN_PATH.test(file) || !PLAIN_PATH.test(state) || file.split("/").includes("..")) return undefined;
+  const script = readFileSync(new URL("./catalog-data/templates/secops/routines/alert-loop-watch/check.sh", import.meta.url), "utf8")
+    .replace("sh ./source.sh", "cat " + file);
+  return (fresh ? "rm -rf " + state + " && " : "") + "mkdir -p " + state + " && sh -s -- " + state + " <<'CHECK'\n" + script + "\nCHECK";
+}
+
 /** What running a check needs from the installation, narrowed so a test can stand in for the orchestrator. */
 export interface CheckBoxHost {
   registry: { resolve: (nameOrId: string) => { id: string; profile: { name: string } }; boxOwnerTokenFor: (agentId: string) => string | undefined };
@@ -127,12 +137,15 @@ export function boxCheck(host: CheckBoxHost): RunCheck {
   return async (skill, agent, trial) => {
     try {
       if (skill.check === undefined) return { verdict: "failed", said: "its file names no check" };
-      if (skill.allowedTools !== undefined && !skill.allowedTools.includes("bash")) return { verdict: "failed", said: "the routine's allowed-tools leave out bash, and a check is a shell command" };
+      if (!skill.observationFile && skill.allowedTools !== undefined && !skill.allowedTools.includes("bash")) return { verdict: "failed", said: "the routine's allowed-tools leave out bash, and a check is a shell command" };
       const record = host.registry.resolve(agent), place = host.boxEntryOf(record.id), box = host.boxFor(record.id);
       if (place.kind === "host") return { verdict: "failed", said: "its box is the person's own machine, where a check is not run" };
       if (box === undefined) return { verdict: "failed", said: "its box is not connected" };
       const state = routineStateDir(place, skill.slug);
-      const command = trial === undefined ? checkCommand(skill.path, skill.check, state) : checkCommand(skill.path, skill.check, `/tmp/routine-check-${posix.basename(state)}`, trial === "fresh");
+      const cursor = trial === undefined ? state : "/tmp/routine-check-" + posix.basename(state);
+      const command = skill.observationFile
+        ? observationCommand(skill.observationFile, cursor, trial === "fresh")
+        : checkCommand(skill.path, skill.check, cursor, trial === "fresh");
       if (command === undefined) return { verdict: "failed", said: "its skill's folder cannot be named on a shell line" };
       const decision = host.policy.check({ kind: "tool", agentId: record.id, agentName: record.profile.name, tool: "bash", input: { command } });
       if (!decision.allow) return { verdict: "failed", said: oneLine(decision.approval !== undefined ? "its command waits for a person's approval; approve it always and the check runs" : `it was refused: ${decision.reason}`) };

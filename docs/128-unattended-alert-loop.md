@@ -102,7 +102,7 @@ the runs cost a turn each.
 
 1. Set the help webhook and press **Send a test event**; check the receiver verifies the signature
    (docs/127) and dedupes on the event id.
-2. Apply the template to one agent with `read-only`, fill in the real alert command, press
+2. Apply the template to one agent with `read-only`, use `cat /absolute/path/to/feed` on a feed maintained by your collector, press
    **Try the check**, and turn the routine on. Watch an hour of windows in Automations: quiet
    windows are one "unchanged" line each.
 3. Raise a harmless test alert in the platform. Check the next run's verdict, the case notes in

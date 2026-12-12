@@ -104,9 +104,9 @@ async function receiver(servers: Server[]) {
 }
 
 /** The routine as the template writes it, filled in by an organisation that chose `act`, and turned on. */
-export function alertLoopRoutine(extraFrontmatter = ""): { skill: Skill; files: Record<string, string> } {
+export function alertLoopRoutine(extraFrontmatter = "", handling = "act"): { skill: Skill; files: Record<string, string> } {
   const dir = join(catalogDataDir(), "templates", "secops", "routines", SLUG);
-  const values = { timezone: "UTC", alert_source: `cat ${DOCKER_WORK}/alerts/feed.txt`, handling: "act" };
+  const values = { timezone: "UTC", alert_source: `cat ${DOCKER_WORK}/alerts/feed.txt`, handling };
   const read = (name: string) => resolvePlaceholders(execFileSync("cat", [join(dir, name)], { encoding: "utf8" }), values, "Ada");
   const text = read("SKILL.md").replace(/^paused: true\n/m, extraFrontmatter);
   const parsed = skillFrom(SLUG, parseSkillFile(text));
