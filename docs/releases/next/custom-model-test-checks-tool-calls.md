@@ -1,0 +1,4 @@
+section: Model providers
+inv: INV-2963
+
+Testing a custom model in Settings → Model now makes one small streamed tool call as well as the plain request, and passes only when the call brings its argument back. Before, the test passed even when the wire protocol was the wrong one for the address, and every tool call the agent then made arrived empty. A call that loses its argument now fails with "the wire protocol most likely does not match; choose the other one", and a model that answers in words instead of calling the tool is reported as not having called it. A wrong key or address still fails on the plain request in the provider's own words. Under the protocol choice the page now says which protocol is in effect and whether it comes from the saved setting, from the AGENTBOX_WIRE environment variable (which overrides a saved choice), or from the default, the Anthropic Messages API, which is what an installation with neither keeps using unchanged.

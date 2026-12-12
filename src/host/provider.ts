@@ -20,6 +20,7 @@
 import { envNumber } from "../config.ts";
 import Anthropic from "@anthropic-ai/sdk";
 import { OpenAIWireClient } from "./openai-wire.ts";
+import { judgeProbe, probeRequest } from "./wire-probe.ts";
 import { buildInfo } from "./build-info.ts";
 import { modelSessionId } from "./model-session.ts";
 import { accountOf, gateClient } from "./provider-rest.ts";
@@ -767,7 +768,8 @@ export function summaryRuntimeFor(
  */
 export async function testProvider(
   profile: ProviderProfile,
-  keyOverride?: string
+  keyOverride?: string,
+  options: { toolCall?: boolean } = {}
 ): Promise<{ ok: true; latencyMs: number; model: string }> {
   const key = keyOverride ?? process.env[profile.keyEnv];
   const client = clientFor(profile, key, { maxRetries: 0, timeout: 20_000 });
@@ -781,7 +783,16 @@ export async function testProvider(
     max_tokens: 16,
     messages: [{ role: "user", content: "Reply with the single word: ok" }],
   });
+  // Where the wire protocol is a choice (the custom provider), the plain answer above does not
+  // prove it: one streamed tool call has to bring its argument back as well (INV-2963). The plain
+  // request goes first so a wrong key or address still fails in the vendor's own words.
+  if (options.toolCall === true) await toolRoundTrip(client, profile.model);
   return { ok: true, latencyMs: Date.now() - started, model: response.model };
+}
+
+/** One streamed call of the probe tool, read the way a turn reads it (wire-probe.ts). Unmetered, like the test it belongs to. */
+async function toolRoundTrip(client: Anthropic, model: string): Promise<void> {
+  judgeProbe(await client.messages.stream(probeRequest(model)).finalMessage());
 }
 
 /** One line describing what is configured, and what it costs. */
