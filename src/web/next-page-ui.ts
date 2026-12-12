@@ -54,6 +54,7 @@ import { NEXT_SET_SHARED_CATALOG_CSS, NEXT_SET_SHARED_CATALOG_JS } from "./next-
 import { NEXT_SET_TEAM_JS } from "./next-set-team-ui.ts"; import { NEXT_SET_DIRECTORY_CSS, NEXT_SET_DIRECTORY_JS } from "./next-set-directory-ui.ts";
 import { NEXT_SET_ORG_SKILLS_CSS, NEXT_SET_ORG_SKILLS_JS } from "./next-set-org-skills-ui.ts";
 import { NEXT_SET_LIMITS_JS } from "./next-set-limits-ui.ts";
+import { NEXT_SET_HELP_HOOK_JS } from "./next-set-help-hook-ui.ts";
 import { NEXT_SET_BOXES_JS } from "./next-set-boxes-ui.ts";
 import { NEXT_SET_BOXES_MORE_JS } from "./next-set-boxes-more-ui.ts";
 import { NEXT_SET_MEMORY_JS } from "./next-set-memory-ui.ts";
@@ -711,6 +712,7 @@ ${NEXT_SET_AUDIT_JS}
 ${NEXT_SET_DIRECTORY_JS}
 ${NEXT_SET_ORG_SKILLS_JS}
 ${NEXT_SET_LIMITS_JS}
+${NEXT_SET_HELP_HOOK_JS}
 ${NEXT_SET_BOXES_JS}
 ${NEXT_SET_BOXES_MORE_JS}
 ${NEXT_SET_MEMORY_JS}

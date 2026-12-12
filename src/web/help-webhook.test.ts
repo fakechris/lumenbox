@@ -9,6 +9,9 @@ import { NotifyTargets, ORG_SCOPE } from "../host/notify-targets.ts";
 import { Outbox } from "../host/outbox.ts";
 import { noteDelivery } from "./exception-routes.ts";
 import { helpWebhook, oncePerWebhook } from "./help-webhook.ts";
+import { type HelpWebhookRouteDeps, helpWebhookRoute } from "./help-webhook-routes.ts";
+import { startHelpWebhook, watchedConditions } from "./help-webhook-wiring.ts";
+import type { TurnEvent } from "../host/turn-events.ts";
 import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
 
 useTempDirCleanup();
@@ -203,4 +206,58 @@ test("conditions the host watches open once, resolve when gone, and a declared o
   assert.deepEqual(w.events().map(event => event.type), ["approval.waiting", "approval.waiting.resolved", "spend.alert", "agent.stuck", "agent.stuck.resolved"]);
   assert.deepEqual(w.events()[0]!.approval, { id: "a1" });
   for (const event of w.events()) assert.deepEqual(helpEventProblems(event), []);
+});
+
+test("an approval is news after fifteen minutes, a stopped chain while it is stopped; a stuck turn until the agent's next turn", async () => {
+  const at = new Date("2026-12-11T09:00:00.000Z");
+  const approvals = [{ id: "a1", agentId: "ada", requestedAt: "2026-12-11T08:50:00.000Z" }, { id: "a2", agentId: "ada", requestedAt: "2026-12-11T08:40:00.000Z" }];
+  const chains = [{ fromId: "ada", fromName: "Ada", toId: "bob", toName: "Bob", hops: 8, at: "2026-12-11T08:59:00.000Z" }];
+  const seen = watchedConditions({ approvals: () => approvals, chains: () => chains }, at);
+  assert.deepEqual(seen.approvals.map(condition => [condition.approval, condition.since]), [["a2", "2026-12-11T08:55:00.000Z"]]);
+  assert.deepEqual(seen.chains.map(condition => [condition.kind, condition.agent]), [["agent.stuck", "bob"]]);
+
+  const dir = tempDir("help-wiring-");
+  const received: string[] = [];
+  const outbox = new Outbox(join(dir, "outbox.jsonl"), NOW_FN);
+  const turns = new Set<(event: TurnEvent) => void>();
+  const help = startHelpWebhook({ home: dir, envUrl: "https://hooks.example/from-env", origin: () => undefined, outbox, enabled: () => true, turns, chatDoor: () => undefined, log: () => {}, now: () => at,
+    host: { exceptions: new ExceptionLedger(join(dir, "exceptions.jsonl")), policy: { pending: () => approvals }, bus: { pausedChains: () => [] } },
+    registry: { tryGet: () => ({ profile: { name: "Ada" } }) },
+    sender: new OutboxSender(outbox, () => {}, async () => {}, NOW_FN) });
+  help.stop();
+  assert.equal(help.targets.byScope(ORG_SCOPE)?.url, "https://hooks.example/from-env", "the first webhook's setting becomes the organisation's address");
+  const live = startHelpWebhook({ home: dir, origin: () => undefined, outbox, enabled: () => true, turns, chatDoor: () => undefined, log: () => {}, now: () => at,
+    host: { exceptions: new ExceptionLedger(join(dir, "exceptions.jsonl")), policy: { pending: () => approvals }, bus: { pausedChains: () => [] } },
+    registry: { tryGet: () => ({ profile: { name: "Ada" } }) },
+    sender: { send: async input => { received.push((JSON.parse(input.text) as { type: string }).type); return { delivered: true }; }, retry: async () => {} } });
+  const door = live.door("webhook:org")!;
+  assert.ok(door);
+  live.hook.observe("approvals", seen.approvals);
+  for (const listener of turns) listener({ type: "stuck", agentId: "ada", reason: "loop" } as TurnEvent);
+  for (const listener of turns) listener({ type: "stuck", agentId: "ada", reason: "loop" } as TurnEvent);
+  for (const listener of turns) listener({ type: "round", agentId: "ada", round: 1 } as TurnEvent);
+  await settle();
+  assert.deepEqual(received, ["approval.waiting", "agent.stuck", "agent.stuck.resolved"]);
+  live.stop();
+});
+
+test("Settings: an address is HTTPS, its secret is shown when set and when rotated and never when read; a member is refused", async () => {
+  const dir = tempDir("help-routes-");
+  const targets = new NotifyTargets(join(dir, "notify-webhook.json"));
+  const acts: string[] = [];
+  let admin = true;
+  const deps = (body: Record<string, unknown>) => ({ targets, hook: { test: async () => ({ delivered: true }), deliveries: () => [] }, readJson: async () => body, refusedAdmin: () => !admin,
+    agentIds: () => ["ada"], record: (...lines: { act: string }[]) => { acts.push(...lines.map(line => line.act)); } }) as unknown as HelpWebhookRouteDeps;
+  assert.equal((await helpWebhookRoute("POST /api/help-webhook", deps({ url: "http://hooks.example/" })))?.status, 400);
+  const set = await helpWebhookRoute("POST /api/help-webhook", deps({ url: "https://hooks.example/" }));
+  const secret = (set?.body as { secret: string }).secret;
+  assert.match(secret, /^whsec_/);
+  assert.doesNotMatch(JSON.stringify((await helpWebhookRoute("GET /api/help-webhook", deps({})))?.body), /whsec_/);
+  const rotated = (await helpWebhookRoute("POST /api/help-webhook/rotate", deps({})))?.body as { secret: string };
+  assert.notEqual(rotated.secret, secret);
+  assert.equal((await helpWebhookRoute("POST /api/help-webhook", deps({ scope: "nobody", url: "https://x.example/" })))?.status, 404);
+  assert.deepEqual(acts, ["notify.webhook-set", "notify.webhook-rotate"]);
+  admin = false;
+  assert.equal((await helpWebhookRoute("GET /api/help-webhook", deps({})))?.status, 0);
+  assert.equal(await helpWebhookRoute("GET /api/spend", deps({})), undefined);
 });
