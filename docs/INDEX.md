@@ -84,6 +84,7 @@ this file and the headers disagree. Edit the header, not this table.
 | [124-personal-onboarding](124-personal-onboarding.md) | LumenBox 个人版上手：从安装到第一个文件 | current | 2026-12-08 |
 | [125-enterprise-user-guide](125-enterprise-user-guide.md) | LumenBox v0.4.28 企业 IT 用户手册 | current | 2026-12-08 |
 | [126-enterprise-capability-guide](126-enterprise-capability-guide.md) | LumenBox v0.4.28 企业 IT 能力指南 | current | 2026-12-08 |
+| [127-help-webhooks](127-help-webhooks.md) | The help webhook: what the host posts when something needs a person, and how to check it | current | 2026-12-11 |
 | [13-design-review](13-design-review.md) | What goes to adversarial review before it is built | current | 2026-08-25 |
 | [17-two-agents](17-two-agents.md) | Two agents on one repository | current | 2026-08-26 |
 | [19-pitfalls](19-pitfalls.md) | Pitfalls: remembering how things went wrong | current | 2026-08-28 |
