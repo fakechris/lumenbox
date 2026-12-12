@@ -67,37 +67,38 @@ test("RoutineGrantLedger stores human-approved hash-bound grants on host and inv
     const grants = [{ action: "send_alert" as const, channel: "dingtalk", target: "cid_ops" }];
 
     assert.equal(
-      ledger.verify({ slug: "ops-watch", contentHash: v1Hash, action: "send_alert", channel: "dingtalk", target: "cid_ops" }).allowed,
+      ledger.verify({ slug: "ops-watch", agentId: "agent-ada", contentHash: v1Hash, action: "send_alert", channel: "dingtalk", target: "cid_ops" }).allowed,
       false
     );
 
-    assert.throws(() => ledger.approve({ slug: "ops-watch", contentHash: v1Hash, grants, by: "agent:ada" }), /person/i);
+    assert.throws(() => ledger.approve({ slug: "ops-watch", agentId: "agent-ada", contentHash: v1Hash, grants, by: "agent:ada" }), /person/i);
 
-    const proof = ledger.approve({ slug: "ops-watch", contentHash: v1Hash, grants, by: "chris" });
+    const proof = ledger.approve({ slug: "ops-watch", agentId: "agent-ada", contentHash: v1Hash, grants, by: "user:chris" });
     assert.equal(proof.contentHash, v1Hash);
-    assert.equal(proof.by, "chris");
+    assert.equal(proof.by, "user:chris");
 
-    const ok = ledger.verify({ slug: "ops-watch", contentHash: v1Hash, action: "send_alert", channel: "dingtalk", target: "cid_ops" });
+    const ok = ledger.verify({ slug: "ops-watch", agentId: "agent-ada", contentHash: v1Hash, action: "send_alert", channel: "dingtalk", target: "cid_ops" });
     assert.equal(ok.allowed, true);
 
-    const edited = ledger.verify({ slug: "ops-watch", contentHash: v2Hash, action: "send_alert", channel: "dingtalk", target: "cid_ops" });
+    const edited = ledger.verify({ slug: "ops-watch", agentId: "agent-ada", contentHash: v2Hash, action: "send_alert", channel: "dingtalk", target: "cid_ops" });
     assert.equal(edited.allowed, false);
     assert.equal(!edited.allowed ? edited.reason : "", "hash_mismatch");
 
-    const wrongTarget = ledger.verify({ slug: "ops-watch", contentHash: v1Hash, action: "send_alert", channel: "dingtalk", target: "cid_all_staff" });
+    const wrongTarget = ledger.verify({ slug: "ops-watch", agentId: "agent-ada", contentHash: v1Hash, action: "send_alert", channel: "dingtalk", target: "cid_all_staff" });
     assert.equal(wrongTarget.allowed, false);
     assert.equal(!wrongTarget.allowed ? wrongTarget.reason : "", "target_not_declared");
 
     // Survives restart from host ledger file.
     const reloaded = new RoutineGrantLedger({ path });
     assert.equal(
-      reloaded.verify({ slug: "ops-watch", contentHash: v1Hash, action: "send_alert", channel: "dingtalk", target: "cid_ops" }).allowed,
+      reloaded.verify({ slug: "ops-watch", agentId: "agent-ada", contentHash: v1Hash, action: "send_alert", channel: "dingtalk", target: "cid_ops" }).allowed,
       true
     );
 
-    assert.equal(reloaded.revoke("ops-watch", "chris", "no longer needed"), true);
+    assert.equal(reloaded.revoke("ops-watch", "user:chris", "no longer needed", "agent-ada"), true);
     const afterRevoke = new RoutineGrantLedger({ path }).verify({
       slug: "ops-watch",
+      agentId: "agent-ada",
       contentHash: v1Hash,
       action: "send_alert",
       channel: "dingtalk",
@@ -109,6 +110,35 @@ test("RoutineGrantLedger stores human-approved hash-bound grants on host and inv
     // Corrupt trailing line in ledger does not crash replay.
     writeFileSync(path, `${JSON.stringify({ at: new Date().toISOString(), kind: "routine-grant-approved", id: "x" })}\n{bad-json\n`, { flag: "a" });
     assert.doesNotThrow(() => new RoutineGrantLedger({ path }));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("only a signed-in person approves a routine grant, and only for one agent's routine (INV-2972)", () => {
+  const dir = mkdtempSync(join(tmpdir(), "agentbox-routine-grants-"));
+  const path = join(dir, "routine-grants.jsonl");
+  try {
+    const ledger = new RoutineGrantLedger({ path });
+    const contentHash = routineContentHash({ "SKILL.md": "v1" });
+    const grants = [{ action: "send_alert" as const, channel: "dingtalk", target: "cid_ops" }];
+    // A name typed into a request is not a person: the approver is who the page or phone authenticated (`user` or `user:<id>`).
+    for (const by of ["chris", "Chris", "the operator", "agent:ada", "routine:x", "system", ""]) {
+      assert.throws(() => ledger.approve({ slug: "x", agentId: "agent-a", contentHash, grants, by }), /signed-in person/, by);
+    }
+    // A grant names the agent whose routine it is: one without would cover any agent's copy of the folder.
+    assert.throws(() => ledger.approve({ slug: "x", contentHash, grants, by: "user:chris" } as never), /agent/);
+    ledger.approve({ slug: "x", agentId: "agent-a", contentHash, grants, by: "user:chris" });
+    assert.equal(ledger.verify({ slug: "x", agentId: "agent-a", contentHash, action: "send_alert", channel: "dingtalk", target: "cid_ops" }).allowed, true);
+    assert.equal(ledger.verify({ slug: "x", agentId: "agent-b", contentHash, action: "send_alert", channel: "dingtalk", target: "cid_ops" }).allowed, false);
+    assert.equal(ledger.verify({ slug: "x", contentHash, action: "send_alert", channel: "dingtalk", target: "cid_ops" }).allowed, false);
+    // A line written before this rule, unscoped or by a typed name, is not replayed as a grant.
+    writeFileSync(path, `${JSON.stringify({ at: "2026-12-11T00:00:00Z", kind: "routine-grant-approved", id: "rg-old", slug: "y", contentHash, grants, by: "user:chris" })}\n`, { flag: "a" });
+    writeFileSync(path, `${JSON.stringify({ at: "2026-12-11T00:00:00Z", kind: "routine-grant-approved", id: "rg-typed", slug: "z", agentId: "agent-a", contentHash, grants, by: "chris" })}\n`, { flag: "a" });
+    const replayed = new RoutineGrantLedger({ path });
+    assert.equal(replayed.activeProof("y", "agent-a"), undefined);
+    assert.equal(replayed.activeProof("z", "agent-a"), undefined);
+    assert.equal(replayed.activeProof("x", "agent-a")?.by, "user:chris");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

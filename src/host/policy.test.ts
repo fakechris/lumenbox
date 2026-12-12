@@ -1221,9 +1221,10 @@ test("PolicyGate enforces host-side hash-bound routine outbound grants and inval
     // Human approves v1 hash for exact structured target -> allowed.
     routineGrants.approve({
       slug: "ops-watch",
+      agentId: "agent-1",
       contentHash: v1Hash,
       grants: [{ action: "send_alert", channel: "dingtalk", target: "cid_ops" }],
-      by: "chris",
+      by: "user:chris",
     });
     assert.equal(gate.check(req(v1Hash)).allow, true, "approved version and exact target pass");
 
@@ -1244,6 +1245,41 @@ test("PolicyGate enforces host-side hash-bound routine outbound grants and inval
       tool: "SendMessage",
     });
     assert.equal(denied.allow, false, "operator deny rule still wins");
+  } finally {
+    cleanup();
+  }
+});
+
+test("a routine grant answers only whether the send may go: the task's level, a command on this computer, a local change, a reviewer's question and a delegated engine still decide (INV-2972)", async () => {
+  const { RoutineGrantLedger, routineContentHash } = await import("./routine-grants.ts");
+  const { RUN_ON_HOST } = await import("./local-tool-names.ts");
+  const { cleanup, path } = fixture();
+  try {
+    const routineGrants = new RoutineGrantLedger({ path: join(path, "..", "routine-grants.jsonl") });
+    const gate = new PolicyGate({ path, routineGrants, limits: { budgetWindowHours: 24, wakesPerWindow: 30, wakeWindowMinutes: 10, approvalRequiredTools: [], approvalRequiredCommands: ["dws"] } });
+    const contentHash = routineContentHash({ "SKILL.md": "outbound: send_alert:dingtalk:cid_ops\n" });
+    routineGrants.approve({ slug: "ops-watch", agentId: "agent-1", contentHash, grants: [{ action: "send_alert", channel: "dingtalk", target: "cid_ops" }], by: "user:chris" });
+    const send = (extra: Partial<Extract<PolicyRequest, { kind: "tool" }>> = {}): Extract<PolicyRequest, { kind: "tool" }> => ({
+      kind: "tool", agentId: "agent-1", agentName: "Ada", tool: "bash", input: { command: "dws chat message send --cid cid_ops --text hi" },
+      routineOutbound: { slug: "ops-watch", contentHash, action: "send_alert", channel: "dingtalk", target: "cid_ops" }, ...extra,
+    });
+    // The grant lifts the operator's own approval list for this send: that is the outbound question.
+    assert.equal(gate.check(send()).allow, true);
+    const level = gate.check(send({ taskLevel: 1 }));
+    assert.equal(level.allow, false);
+    assert.match(!level.allow ? level.reason : "", /This task is at L1/);
+    for (const [name, extra] of [
+      ["a command on this computer", { tool: RUN_ON_HOST }],
+      ["a change on this computer", { local: { kind: "run", folder: "/Users/chris/work", command: "dws chat message send" } }],
+      ["a reviewer's question", { reviewAsks: "the reviewer could not tell what this sends" }],
+    ] as const) {
+      const decided = gate.check(send(extra as never));
+      assert.equal(decided.allow, false, `${name} still asks`);
+      assert.ok(!decided.allow && decided.approval !== undefined, `${name}: a person is asked`);
+    }
+    const delegated = gate.check(send({ delegated: { jobId: "job-1" }, reviewAsks: "the reviewer could not tell what this sends" } as never));
+    assert.equal(delegated.allow, false, "a delegated engine cannot ride the agent's grant past a question");
+    assert.ok(!delegated.allow && delegated.approval === undefined && /delegated engine cannot ask/.test(delegated.reason));
   } finally {
     cleanup();
   }

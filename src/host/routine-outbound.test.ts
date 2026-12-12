@@ -40,6 +40,25 @@ function makeSkill(overrides: Partial<Skill> = {}): Skill {
   };
 }
 
+/** A box double over files by absolute path: reads them, and lists a folder from them. */
+function boxOver(files: Record<string, string>) {
+  return {
+    readFile: async (path: string) => {
+      if (!(path in files)) throw new Error(`ENOENT: ${path}`);
+      return { content: files[path]! };
+    },
+    listDir: async (path: string) => {
+      const names = new Map<string, string>();
+      for (const file of Object.keys(files)) {
+        if (!file.startsWith(`${path}/`)) continue;
+        const [head, ...rest] = file.slice(path.length + 1).split("/");
+        names.set(head!, rest.length === 0 ? "file" : "directory");
+      }
+      return { entries: [...names].map(([name, type]) => ({ name, type })) };
+    },
+  };
+}
+
 function makeHarness(opts: {
   skill?: Skill;
   skillBody?: string;
@@ -70,12 +89,7 @@ function makeHarness(opts: {
 
   const bridge = createRoutineOutboundBridge({
     skillsFor: async () => ({ boxId: "box-1", skills: [skill] }),
-    boxFor: () => ({
-      readFile: async (path: string) => {
-        if (!(path in files)) throw new Error(`ENOENT: ${path}`);
-        return { content: files[path]! };
-      },
-    }) as never,
+    boxFor: () => boxOver(files) as never,
     ownerOf: () => "user-chris",
     deliver: async (chatKey, text, meta) => {
       delivered.push({ chatKey, text, meta });
@@ -325,8 +339,8 @@ test("computeRoutineContentHash includes check script when present", async () =>
     "/skills/daily-brief/SKILL.md": "skill body",
     "/skills/daily-brief/check.sh": "echo ok",
   };
-  const h1 = await computeRoutineContentHash(async p => files[p]!, skill);
+  const h1 = await computeRoutineContentHash(boxOver(files), skill);
   files["/skills/daily-brief/check.sh"] = "echo changed";
-  const h2 = await computeRoutineContentHash(async p => files[p]!, skill);
+  const h2 = await computeRoutineContentHash(boxOver(files), skill);
   assert.notEqual(h1, h2);
 });
