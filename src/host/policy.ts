@@ -290,6 +290,8 @@ export interface PolicyGateOptions {
    * applying at exactly the moment its accounting broke.
    */
   spendUnavailable?: () => string | undefined;
+  /** When present, crossing a token threshold notifies the operator and permits the call. */
+  spendAlerts?: () => ((scope: string, hours: number) => void) | undefined;
   /** The hosts an agent's box may reach (its bundles' egressHosts), for the taint rule (INV-1309). Absent: none. */
   egressAllow?: (agentId: string) => readonly string[];
   /** Per-principal default approval mode (`important_only` | `always_ask`, INV-2791). */
@@ -316,6 +318,7 @@ export class PolicyGate {
   private readonly spentSince: (sinceMs: number) => number;
   private readonly spentSincePrincipal: (sinceMs: number, principalId: string) => number;
   private readonly spentSinceAgent: (sinceMs: number, agentId: string) => number;
+  private readonly spendAlerts: PolicyGateOptions["spendAlerts"];
   private readonly spendUnavailable: () => string | undefined;
   private readonly rules: RuleReader | undefined;
   /** What a reusable grant belongs to: the box (INV-539). */
@@ -371,6 +374,7 @@ export class PolicyGate {
     this.now = options.now ?? (() => new Date());
     this.log = options.log ?? (() => {});
     this.spentSince = options.spentSince ?? (() => 0);
+    this.spendAlerts = options.spendAlerts;
     this.spendUnavailable = options.spendUnavailable ?? (() => undefined);
     this.spentSincePrincipal = options.spentSincePrincipal ?? (() => 0);
     this.spentSinceAgent = options.spentSinceAgent ?? (() => 0);
@@ -467,7 +471,8 @@ export class PolicyGate {
   }
 
   private decideSpend(principalId?: string, agentId?: string): PolicyDecision {
-    return evaluateSpendBudget({
+    const alert = this.spendAlerts?.();
+    return evaluateSpendBudget({ ...(alert ? { alert } : {}),
       limits: this.limits, nowMs: this.now().getTime(), spentSince: this.spentSince,
       spentSincePrincipal: this.spentSincePrincipal, spentSinceAgent: this.spentSinceAgent, spendUnavailable: this.spendUnavailable,
     }, principalId, agentId);

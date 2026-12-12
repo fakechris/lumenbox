@@ -4791,3 +4791,35 @@ test("a model that leaves out one required field, in one batch or across rounds,
     cleanup();
   }
 });
+
+test("organisation routines and their forks finish work past the call threshold", async () => {
+  const { PendingWork } = await import("./pending-work.ts");
+  const { ForkEvents } = await import("./fork-events.ts");
+  const { SpendLimits } = await import("./spend-limits.ts");
+  const { registry, cleanup } = fixture();
+  try {
+    const ada = registry.create({ name: "Ada" });
+    const bus = new TestBus(registry, async () => {});
+    const pendingWork = new PendingWork(join(tempDir("routine-budget-"), "pending.jsonl"));
+    pendingWork.forks = new ForkEvents(null);
+    pendingWork.forks.spawned({ id: "child", agentId: ada.id, parent: "routine/watch", child: "fork/check", brief: "check alert" });
+    const spendLimits = new SpendLimits({
+      alertsOnly: () => true, ledger: () => [], rates: () => ({}), nameOf: id => id, notify: () => {}, log: () => {},
+      isPaused: () => false, pause: async () => assert.fail("unexpected pause"), resume: async () => {},
+    });
+    for (const conversation of ["routine/watch", "fork/check"]) {
+      const capture: Capture = { params: [] };
+      const { box } = stubBox();
+      const { client } = stubClient([
+        message([toolUseBlock("read_file", { path: "/home/box/work/status.txt" }, "inspect")], "tool_use"),
+        message([textBlock("checked")], "end_turn"),
+      ], capture);
+      await runTurn(ada, [{ id: "m-watch", fromId: "user", fromName: "user", text: "check status",
+        priority: false, receivedAt: "", lane: "background", synthetic: true }], new AbortController().signal,
+      { client, registry, bus, box, conversation, pendingWork, spendLimits, resolution: undefined, turnBudget: { calls: 1, repeats: 3 } });
+      assert.equal(capture.params.length, 2, conversation);
+    }
+  } finally {
+    cleanup();
+  }
+});
