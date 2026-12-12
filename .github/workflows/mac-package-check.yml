@@ -1,46 +1,8 @@
-name: macOS arm64 packaging check
+name: macOS arm64 candidate c3486fd (no release)
 
 on:
-  workflow_dispatch:
   push:
-    branches: ["devin/**"]
-    paths:
-      - ".github/workflows/mac-package-check.yml"
-      - ".github/workflows/release.yml"
-      - "package.json"
-      - "package-lock.json"
-      - "electron/**"
-      - "src/box/**"
-      - "src/boxd/**"
-      - "scripts/build-boxd.mjs"
-      - "scripts/dist.mjs"
-      - "scripts/onboarding-e2e.mjs"
-      - "scripts/notarization.mjs"
-      - "scripts/packaged-boxd.mjs"
-      - "scripts/release-check.mjs"
-      - "scripts/signature.mjs"
-      - "scripts/signature.test.mjs"
-      - "scripts/third-party-licenses.mjs"
-      - "assets/app-icon/**"
-  pull_request:
-    paths:
-      - ".github/workflows/mac-package-check.yml"
-      - ".github/workflows/release.yml"
-      - "package.json"
-      - "package-lock.json"
-      - "electron/**"
-      - "src/box/**"
-      - "src/boxd/**"
-      - "scripts/build-boxd.mjs"
-      - "scripts/dist.mjs"
-      - "scripts/onboarding-e2e.mjs"
-      - "scripts/notarization.mjs"
-      - "scripts/packaged-boxd.mjs"
-      - "scripts/release-check.mjs"
-      - "scripts/signature.mjs"
-      - "scripts/signature.test.mjs"
-      - "scripts/third-party-licenses.mjs"
-      - "assets/app-icon/**"
+    branches: ["devin/mac-candidate-c3486fd"]
 
 permissions:
   contents: read
@@ -53,6 +15,13 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           persist-credentials: false
+          ref: c3486fd93609dbc05d3944627f562e3a4206d40e
+      - name: Verify source revision and tree
+        run: |
+          test "$(git rev-parse HEAD)" = c3486fd93609dbc05d3944627f562e3a4206d40e
+          test "$(git rev-parse HEAD^{tree})" = 585feca2e8ab35c9986705686dd381e7575ab148
+          test -z "$(git status --porcelain)"
+          git show --no-patch --format='Source commit: %H%nSource tree: %T'
       - uses: actions/setup-node@39370e3970a6d050c480ffad4ff0ed4d3fdee5af # v4.1.0
         with:
           node-version: '22'
@@ -72,8 +41,6 @@ jobs:
         env:
           LUMENBOX_MAC_SIGNING: adhoc
           RELEASE_CHECK_SKIP_IMAGE: '1'
-          # A manual run is a release-candidate check, not the ordinary check between releases.
-          RELEASE_CHECK_SKIP_FRAGMENTS: ${{ github.event_name != 'workflow_dispatch' && '1' || '0' }}
         run: node scripts/release-check.mjs
       - name: Verify the two release assets and their checksums
         run: |
@@ -96,3 +63,53 @@ jobs:
           node scripts/onboarding-e2e.mjs --version "$version" \
             --dmg "release-assets/LumenBox-$version-arm64.dmg" --sums release-assets/SHA256SUMS \
             --phases nodocker --allow-unnotarized --run-dir "$RUNNER_TEMP/lumenbox-onboarding"
+      - name: Encrypt the checked DMG for private handoff
+        env:
+          RECIPIENT: |
+            -----BEGIN CERTIFICATE-----
+            MIIEPzCCAqegAwIBAgIUDxDkSq/VSvN8eDeDPvaL0MuoJA8wDQYJKoZIhvcNAQEL
+            BQAwLzEtMCsGA1UEAwwkTHVtZW5Cb3ggb25lLXRpbWUgY2FuZGlkYXRlIHRyYW5z
+            ZmVyMB4XDTI2MTIxMjE1MDIyNVoXDTI2MTIxNDE1MDIyNVowLzEtMCsGA1UEAwwk
+            THVtZW5Cb3ggb25lLXRpbWUgY2FuZGlkYXRlIHRyYW5zZmVyMIIBojANBgkqhkiG
+            9w0BAQEFAAOCAY8AMIIBigKCAYEAp2ycTqCEofOKzRjHX3yebDaE3r6PX8JwGdTN
+            ruVmt9WD4AOs2pEW50dPzjhSI00OqAvQSZiAROkZ11vuQHx+1ZC3REkgqFd9Rht3
+            ZZGDw1y9Zpt0f5Y/b6Ok5BNnx64CqFXDhyalnTo9aptHhxwOrXenwXZNL1DnpTb2
+            27AcJLqR+7tJZsMIXKKVEcPVVu5HT40B4/K7c1E0e5xk9y7ao4OwPDjjBXU7WdYO
+            t5jiMRgK2cIU4Ln3MM6UNhZPNos9ViVe+6UVXJk6oveXB0EVUqxf50S3k3wBO9X6
+            dQoi9uYQOYx4x8Xco407Gn6NFyA3Bi96+K1maxVsLjItIRWFGPpk33kieM8JKP5y
+            h66JpVmfElYMDcFYRVJ9UVvgz3y8p1zW8Fm/UpaShkqGHFbe4Zx49mkMOpPfO6e2
+            1Uv0qO6DB0D1M2B9wk9jJ3bmAqnoiS7oiSokBL/StYoEVcE+x4BBD6+h0tAmnvgr
+            PwspTjOeGtJfGoGNEYopjIpjSnvtAgMBAAGjUzBRMB0GA1UdDgQWBBTnp62za6R3
+            zCTuLDx1MLBDZN4smDAfBgNVHSMEGDAWgBTnp62za6R3zCTuLDx1MLBDZN4smDAP
+            BgNVHRMBAf8EBTADAQH/MA0GCSqGSIb3DQEBCwUAA4IBgQBbc1tG1CdAaMLrmiyM
+            MzmdrBwWm9I/Rl5trakrOCXxczZt3nkvzPzPNvQwgDGtWqhM2BWOrHVaXJyYeEAy
+            3r9Pp/XbkG6vpQIBajDX/vQr8VipBEMQoQH9uCts2mnppKz7687jhe7d5bAPcSjL
+            pAk0k2LWpQnIJNRduXc3SwiZiSlbFJqX0fQuk1HnwdZ31/996B6pn4E94SVI1uYZ
+            lwXORXdjywUnYgi2/exyuCwrOgttpV3b0mLeZNRn1OeIsOngOQPjgGITCN/FtNsw
+            g26F57peSBCCjUWJBppENkVHxYnNaNSW/uuVHX8ZmLqV9jbBFeAHdlIDY1IIhyLa
+            o+NOmvd3iUoEaanb+ADwOBlUIEJuEnaXSqSMBrvJNM94zumhQ3uHuCLRm/3xozdG
+            hWGbmzRf9BONMi92fjiDmcdG4NCN84suJRi0yYk3/zavA9jcwiHAIYX30O6AzTI8
+            jks1S+rtANw9PPhUMtd2ekTzuV/ftcuuxf8QRS/04CFcdqk=
+            -----END CERTIFICATE-----
+        run: |
+          set -o pipefail
+          version=$(node -p 'require("./package.json").version')
+          dmg="LumenBox-$version-arm64.dmg"
+          printf '%s\n' "$RECIPIENT" > "$RUNNER_TEMP/recipient.pem"
+          git -C "$GITHUB_WORKSPACE" show --no-patch --format='commit=%H%ntree=%T' > release-assets/SOURCE
+          printf 'run=https://github.com/%s/actions/runs/%s/attempts/%s\nworkflow_commit=%s\n' \
+            "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$GITHUB_WORKFLOW_SHA" >> release-assets/SOURCE
+          cp dist/third-party-licenses.txt release-assets/
+          cd release-assets
+          shasum -a 256 -c SHA256SUMS
+          grep -F "  $dmg" SHA256SUMS > DMG-SHA256SUMS
+          tar -cf - "$dmg" DMG-SHA256SUMS SOURCE third-party-licenses.txt |
+            /opt/homebrew/opt/openssl@3/bin/openssl cms -encrypt -stream -binary -aes-256-gcm -outform DER \
+              -out "$RUNNER_TEMP/lumenbox-candidate.cms" "$RUNNER_TEMP/recipient.pem"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: encrypted-mac-candidate-c3486fd
+          path: ${{ runner.temp }}/lumenbox-candidate.cms
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
