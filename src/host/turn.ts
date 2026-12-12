@@ -2399,7 +2399,7 @@ ${outcome.text}`;
     // The last round is for delivery, not for one more tool (INV-410, browser-use-pi's reserved final turn):
     // the model is told, and tools are withheld for this request, so what it has becomes a reply — partial, and
     // said so — instead of a 401st call nobody reads.
-    if (round === MAX_ROUNDS - 1 || (goal?.finishOnly === true && round === 0)) {
+    if ((round === MAX_ROUNDS - 1 && continuousRun.lastRoundForDelivery(goal !== undefined)) || (goal?.finishOnly === true && round === 0)) {
       const lastCall =
         "[last round] You have one response left in this turn and no tools. Reply now with what " +
         "you have: the result so far, marked partial where it is, and what is left. Anything you " +

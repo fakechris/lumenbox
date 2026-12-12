@@ -1,0 +1,26 @@
+---
+name: Alert loop watch
+description: Every 15 minutes and on each alert sent to its URL - new alerts judged, fixed inside the box when allowed, the fix checked, and the outcome declared; a person is told through the host only when one is needed.
+description_zh: "每 15 分钟及每次告警推送到它的地址时运行：研判新告警，允许时在自己的电脑里处理并复核，申报结局；只有需要人时才由宿主通知。"
+schedule: "*/15 * * * *"
+timezone: {timezone}
+trigger: webhook
+urgency: urgent
+check: check.sh
+escalate: owner
+paused: true
+allowed-tools: bash, read_file, write_file, edit_file, list_dir, Fork, SendRoutineMessage, ReportRoutineOutcome, NothingToSay
+---
+
+This is the alert loop. Follow the skill "Alert loop", steps 1 to 5, and the skill
+"SOC method" for the platform's rules.
+
+- Where alerts come from: `sh ./source.sh` in this folder prints the open alerts, one
+  per line, the alert id first. It runs: `{alert_source}`
+- How far you may go: {handling}. `read-only` recommends and changes nothing; `act`
+  may write and run programs in this box and send only through an approved `outbound:`
+  target.
+- A long analysis may go to a `Fork`; this run is not over until the fork has reported
+  back, and the outcome is declared here, never in the fork.
+
+Before declaring `done`, run `sh ./source.sh` again: an alert you fixed must be gone.

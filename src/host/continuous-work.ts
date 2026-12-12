@@ -61,6 +61,15 @@ export class ContinuousRun {
   private readonly seen = new Set<string>();
   constructor(private readonly lines: Lines | undefined, private readonly agentId: string, private readonly name: string) {}
 
+  /**
+   * Whether a turn's last round withholds its tools, so the model says where it is (INV-410). Not for a continuous agent's own
+   * work outside a Goal (INV-3004): its turn goes on in a fresh one at the limit while it makes progress, and a model that
+   * obeyed "no tools" there would end the turn with a partial reply instead, and a routine's run with no outcome.
+   */
+  lastRoundForDelivery(inGoal: boolean): boolean {
+    return inGoal || !runsContinuously(this.lines, this.agentId);
+  }
+
   /** Whether this fresh turn brought anything the run had not had; remembers what it did. */
   private broughtSomethingNew(rounds: readonly RoundRecord[]): boolean {
     let fresh = false;
