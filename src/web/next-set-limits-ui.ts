@@ -5,7 +5,7 @@
  * as team memory waits for a person first.
  */
 export const NEXT_SET_LIMITS_JS = `
-var limits = { push: null, spend: null, pauseAfter: null, review: null };
+var limits = { push: null, spend: null, pauseAfter: null, review: null, hook: null };
 
 function loadLimits() {
   var also = function (path, keep) { getJson(path).then(function (got) { keep(got); if (next.view === "settings") render(); }, function () {}); };
@@ -13,6 +13,7 @@ function loadLimits() {
   also("/api/agents/spend-limits", function (got) { limits.spend = got; });
   also("/api/schedules/pause-after", function (got) { limits.pauseAfter = got.pauseAfter; });
   also("/api/memory/team-review", function (got) { limits.review = got; });
+  also("/api/help-webhook", function (got) { limits.hook = got; });
 }
 
 /** A number typed into a limit: empty means "no limit of its own" (null), anything else a number, and nonsense is refused before it is sent. */

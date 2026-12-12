@@ -46,7 +46,7 @@ function page() {
     next: { view: "settings" }, settings: { pane: "team" },
     el: (tag: string, cls?: string, text?: string) => new Node(tag, cls, text ?? ""), t,
     selectOf: () => new Node("select"), labelled: (_words: string, node: Node) => node, fact: (a: string, b: string) => new Node("div", "fact", `${a} ${b}`),
-    agoText: String, orgSkillsBlock: none, limitsBlock: none, memoryReviewBlock: none, serviceTokensBlock: none, loadLimits() {}, refresh() {},
+    agoText: String, orgSkillsBlock: none, limitsBlock: none, helpHookBlock: none, memoryReviewBlock: none, serviceTokensBlock: none, loadLimits() {}, refresh() {},
     removeMemberComputerDialog() {}, toast: (words: string) => toasts.push(words), failed: (error: Error) => failures.push(error.message),
     setTimeout: () => 0, clearTimeout: () => {},
     getJson: (path: string) => {

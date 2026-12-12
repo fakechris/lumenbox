@@ -68,7 +68,6 @@ export interface ExceptionEntry {
   resolvedBy?: string;
   /** Handed to a person (Hand to me): a decision on the attention strip until resolved. */
   notifiedAt?: string;
-  webhookAt?: string;
   handedAt?: string;
   handedBy?: string;
   retriedAt?: string;
@@ -80,7 +79,13 @@ export interface ExceptionEntry {
   /** A notice for a person that no chat door could carry (INV-2680): listed under "Needs you" until somebody dismisses it. */
   notice?: true;
   help?: RoutineHelp;
+  /** How a routine run that failed ended, as its outcome said (INV-3000): what the help event for the episode is called. */
+  outcome?: RunOutcome;
 }
+
+export type RunOutcome = "failed" | "blocked" | "unreported";
+/** An episode opened (the first failure of its window) or closed: what the help webhook hears (help-events.ts, INV-3000). */
+export type EpisodeChange = "opened" | "resolved";
 
 export interface Failure {
   kind: ExceptionKind;
@@ -98,11 +103,13 @@ export interface Failure {
   help?: RoutineHelp;
   /** What the open entry already counted, in new words (INV-2855): an urgent event first listed as being worked on, then as not taken. It rewords the entry and counts nothing. */
   again?: true;
+  outcome?: RunOutcome;
 }
 
 type Line =
   | ({ e: "failed"; key: string; at: string } & Failure)
   | { e: "resolved"; key: string; at: string; how: "succeeded" | "dismissed"; by?: string; reason?: string }
+  /** Written by the first help webhook (INV-2999), which INV-3000 folded into the outbox; read and ignored. */
   | { e: "webhook"; key: string; at: string }
   | { e: "notified"; key: string; at: string }
   | { e: "handed" | "retried"; key: string; at: string; by: string };
@@ -122,9 +129,19 @@ const episodeId = (key: string, at: string) => `x${createHash("sha256").update(`
 export class ExceptionLedger {
   private lines = 0;
   onHelp?: (entry: ExceptionEntry) => void;
+  private readonly watchers = new Set<(entry: ExceptionEntry, change: EpisodeChange) => void>();
 
-  webhookDelivered(id: string): void {
-    this.act(id, key => ({ e: "webhook", key, at: this.now().toISOString() }));
+  /** Hears every episode open and close, after it is written; returns the way to stop. A watcher that throws is its own problem. */
+  watch(watcher: (entry: ExceptionEntry, change: EpisodeChange) => void): () => void {
+    this.watchers.add(watcher);
+    return () => this.watchers.delete(watcher);
+  }
+
+  private tell(entry: ExceptionEntry | undefined, change: EpisodeChange): void {
+    if (entry === undefined) return;
+    for (const watcher of this.watchers) {
+      try { watcher(entry, change); } catch (error) { console.error(`[exceptions] ${error instanceof Error ? error.message : String(error)}`); }
+    }
   }
 
   notified(id: string): void {
@@ -152,9 +169,11 @@ export class ExceptionLedger {
     const task = failure.task ?? (failure.agent !== undefined && failure.conversation !== undefined ? this.options.taskOf?.(failure.agent, failure.conversation) : undefined);
     const line = { ...failure, ...(task !== undefined ? { task } : {}), reason: cut(failure.reason) };
     const key = exceptionKey(line);
+    const before = this.byKey(key);
     this.append({ e: "failed", key, at: this.now().toISOString(), ...line });
     const entry = this.byKey(key)!;
-    if (entry.help && (!entry.notifiedAt || !entry.webhookAt)) this.onHelp?.(entry);
+    if (before === undefined || before.resolvedAt !== undefined) this.tell(entry, "opened");
+    if (entry.help && !entry.notifiedAt) this.onHelp?.(entry);
     return entry;
   }
 
@@ -180,7 +199,9 @@ export class ExceptionLedger {
     );
     const note = (entry: ExceptionEntry) => (match.note !== undefined && entry.skip !== undefined ? { reason: match.note } : {});
     for (const entry of open) this.append({ e: "resolved", key: this.keyOf(entry), at: this.now().toISOString(), how: "succeeded", ...note(entry) });
-    return open.map(entry => this.get(entry.id)!);
+    const closed = open.map(entry => this.get(entry.id)!);
+    for (const entry of closed) this.tell(entry, "resolved");
+    return closed;
   }
 
   /** `reason`: what the entry says from now on, when what it said is no longer true. */
@@ -215,8 +236,11 @@ export class ExceptionLedger {
   private act(id: string, line: (key: string) => Line): ExceptionEntry | undefined {
     const entry = this.get(id);
     if (entry === undefined || entry.resolvedAt !== undefined) return entry;
-    this.append(line(this.keyOf(entry)));
-    return this.get(id);
+    const written = line(this.keyOf(entry));
+    this.append(written);
+    const now = this.get(id);
+    if (written.e === "resolved") this.tell(now, "resolved");
+    return now;
   }
 
   private keyOf(entry: ExceptionEntry): string {
@@ -248,6 +272,7 @@ export class ExceptionLedger {
           Object.assign(open, { attempt: open.attempt + (line.again === true ? 0 : 1), at: line.at, reason: line.reason, ...(line.task !== undefined ? { task: line.task } : {}) });
           if (line.skip !== undefined) Object.assign(open, { attempt: line.skip.count, skip: line.skip });
           if (line.urgent === true) open.urgent = true; else delete open.urgent;
+          if (line.outcome !== undefined) open.outcome = line.outcome;
           continue;
         }
         const entry: ExceptionEntry = {
@@ -259,6 +284,7 @@ export class ExceptionLedger {
           ...(line.urgent === true ? { urgent: true as const } : {}),
           ...(line.help ? { help: line.help } : {}),
           ...(line.notice === true ? { notice: true as const } : {}),
+          ...(line.outcome !== undefined ? { outcome: line.outcome } : {}),
         };
         episodes.push(entry);
         current.set(line.key, entry);
@@ -267,7 +293,7 @@ export class ExceptionLedger {
       }
       if (open === undefined || open.resolvedAt !== undefined) continue;
       if (line.e === "resolved") Object.assign(open, { resolvedAt: line.at, resolution: line.how, ...(line.by !== undefined ? { resolvedBy: line.by } : {}), ...(line.reason !== undefined ? { reason: line.reason } : {}) });
-      else if (line.e === "webhook") open.webhookAt = line.at;
+      else if (line.e === "webhook") continue;
       else if (line.e === "notified") open.notifiedAt = line.at;
       else if (line.e === "handed") Object.assign(open, { handedAt: line.at, handedBy: line.by });
       else Object.assign(open, { retriedAt: line.at, retriedBy: line.by });
@@ -292,10 +318,10 @@ export class ExceptionLedger {
       const key = keyOf.get(entry.id)!;
       const failure = { kind: entry.kind, subject: entry.subject, reason: entry.reason, ...(entry.agent !== undefined ? { agent: entry.agent } : {}), ...(entry.conversation !== undefined ? { conversation: entry.conversation } : {}), ...(entry.task !== undefined ? { task: entry.task } : {}) };
       // The count survives as that many failed lines; the first keeps the episode's id. Skipped windows carry their own count: two lines, the first and the latest.
-      const skip = { ...(entry.help ? { help: entry.help } : {}), ...(entry.skip !== undefined ? { skip: entry.skip } : {}), ...(entry.urgent === true ? { urgent: true } : {}), ...(entry.notice === true ? { notice: true } : {}) };
+      const skip = { ...(entry.outcome ? { outcome: entry.outcome } : {}), ...(entry.help ? { help: entry.help } : {}), ...(entry.skip !== undefined ? { skip: entry.skip } : {}),
+        ...(entry.urgent === true ? { urgent: true } : {}), ...(entry.notice === true ? { notice: true } : {}) };
       kept.push(JSON.stringify({ e: "failed", key, at: entry.firstAt, ...failure, ...skip }));
       for (let n = 1; n < (entry.skip !== undefined ? Math.min(entry.attempt, 2) : entry.attempt); n++) kept.push(JSON.stringify({ e: "failed", key, at: entry.at, ...failure, ...skip }));
-      if (entry.webhookAt !== undefined) kept.push(JSON.stringify({ e: "webhook", key, at: entry.webhookAt }));
       if (entry.notifiedAt !== undefined) kept.push(JSON.stringify({ e: "notified", key, at: entry.notifiedAt }));
       if (entry.handedAt !== undefined) kept.push(JSON.stringify({ e: "handed", key, at: entry.handedAt, by: entry.handedBy }));
       if (entry.retriedAt !== undefined) kept.push(JSON.stringify({ e: "retried", key, at: entry.retriedAt, by: entry.retriedBy }));
@@ -359,10 +385,10 @@ export function noteRoutineEnd(ledger: ExceptionLedger, slug: string, agent: str
   const kind = code?.startsWith("help_") ? code.slice(5) : undefined;
   if (result === "blocked" && isHelpKind(kind)) return; // persisted synchronously before the tool acknowledged it
   if (result === "unreported") {
-    const entry = ledger.failed({ kind: "routine", agent, subject: slug, reason: reason ?? "the run ended without saying how it went" });
+    const entry = ledger.failed({ kind: "routine", agent, subject: slug, reason: reason ?? "the run ended without saying how it went", outcome: "unreported" });
     if (!entry.handedAt) ledger.hand(entry.id, "host");
   } else if (result === "failed" || result === "blocked") {
-    ledger.failed({ kind: "routine", agent, subject: slug, reason: reason ?? (result === "blocked" ? "the run was blocked" : "the run failed") });
+    ledger.failed({ kind: "routine", agent, subject: slug, reason: reason ?? (result === "blocked" ? "the run was blocked" : "the run failed"), outcome: result });
   } else if (isRoutineSuccess(result)) {
     ledger.succeeded({ kind: "routine", subject: slug, agent, includeHelp: result === "done" });
   }

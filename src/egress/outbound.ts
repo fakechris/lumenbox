@@ -63,6 +63,8 @@ export interface OutboundRequest {
   complete?: () => (chunk: string) => boolean;
   /** Allow private/loopback/LAN/tailnet targets (only for trusted operator config.json servers). */
   allowPrivate?: boolean;
+  /** A redirect is answered as it came, not followed (the help webhook, INV-3000: a signed body goes to the address set, nowhere else). */
+  noRedirects?: boolean;
 }
 
 export interface OutboundResponse {
@@ -285,7 +287,7 @@ export async function guardedFetch(url: string, request: OutboundRequest, deps: 
     const { response, body: received } = await once(target, method, request, headers, body, socket, deadline);
     const status = response.statusCode ?? 0;
     const location = response.headers.location;
-    if (!REDIRECTS.has(status) || location === undefined) {
+    if (!REDIRECTS.has(status) || location === undefined || request.noRedirects === true) {
       const answer = new Headers();
       for (const [name, value] of Object.entries(response.headers)) {
         if (value !== undefined) answer.set(name, Array.isArray(value) ? value.join(", ") : value);

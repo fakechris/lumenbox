@@ -436,7 +436,7 @@ function renderTeamPane(view) {
   if (Date.now() - team.loadedAt > 15000) loadPeople();
   if (team.error) { view.appendChild(el("p", "why", team.error)); return; }
   watchTeamInvite();
-  var blocks = [diskBlock(), ledgerBlock(), mergeBlock(), peopleBlock(), orgSkillsBlock(), limitsBlock(), memoryReviewBlock(), scopesBlock(), secretsBlock(), operationalWaitsBlock()];
+  var blocks = [diskBlock(), ledgerBlock(), mergeBlock(), peopleBlock(), orgSkillsBlock(), limitsBlock(), helpHookBlock(), memoryReviewBlock(), scopesBlock(), secretsBlock(), operationalWaitsBlock()];
   blocks.concat([serviceTokensBlock(), toolServersBlock()]).forEach(function (block) { if (block) view.appendChild(block); });
   if (typeof focusOrganisationTarget === "function") focusOrganisationTarget(view);
 }
