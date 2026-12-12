@@ -1,0 +1,206 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { join } from "node:path";
+import { OutboxSender } from "../channels/outbox-sender.ts";
+import { attentionFor } from "../host/attention.ts";
+import { ExceptionLedger, noteRoutineEnd, noteRoutineHelp } from "../host/exceptions.ts";
+import { exceptionCondition, helpEvent, helpEventProblems, verifyHelpEvent } from "../host/help-events.ts";
+import { NotifyTargets, ORG_SCOPE } from "../host/notify-targets.ts";
+import { Outbox } from "../host/outbox.ts";
+import { noteDelivery } from "./exception-routes.ts";
+import { helpWebhook, oncePerWebhook } from "./help-webhook.ts";
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+const settle = async () => { for (let n = 0; n < 20; n++) await new Promise<void>(resolve => setImmediate(resolve)); };
+const START = Date.parse("2026-12-11T09:00:00.000Z");
+let tick = 0;
+/** A clock that moves a second each read: a new window after a resolution is a new episode, as it is in time. */
+const NOW_FN = () => new Date(START + 1000 * tick++);
+
+/** The host's real ledger, outbox and sender, a receiver that answers what `answer` says, and no clock or network. */
+function world(answer: () => number = () => 204, options: { enabled?: boolean; resolve?: (host: string) => Promise<string[]> } = {}) {
+  const dir = tempDir("help-webhook-");
+  const ledger = new ExceptionLedger(join(dir, "exceptions.jsonl"), { now: NOW_FN });
+  const outbox = new Outbox(join(dir, "outbox.jsonl"), NOW_FN);
+  const targets = new NotifyTargets(join(dir, "notify-webhook.json"), NOW_FN);
+  const received: { url: string; headers: Headers; body: string }[] = [];
+  const post = (async (url: URL, init: RequestInit) => {
+    received.push({ url: String(url), headers: new Headers(init.headers), body: String(init.body) });
+    return new Response(null, { status: answer() });
+  }) as unknown as typeof fetch;
+  const waits: number[] = [];
+  const sender = new OutboxSender(outbox, () => {}, async ms => { waits.push(ms); }, NOW_FN, (event, detail) => noteDelivery(ledger, event, detail, () => undefined));
+  const hook = helpWebhook({ ledger, targets, sender, outbox, enabled: () => options.enabled ?? true, nameOf: id => (id === "ada" ? "Ada" : id), origin: () => "https://team.example/",
+    log: () => {}, now: NOW_FN, post, resolve: options.resolve ?? (async () => ["93.184.216.34"]) });
+  return { waits, dir, ledger, outbox, targets, received, sender, hook, events: () => received.map(request => JSON.parse(request.body) as Record<string, unknown>) };
+}
+
+test("a routine that ends needing a person reaches the receiver once, signed, and its resolution follows (INV-3000)", async () => {
+  const w = world();
+  const { secret } = w.targets.set(ORG_SCOPE, "https://hooks.example/lumenbox") as { ok: true; secret: string };
+  noteRoutineHelp(w.ledger, "daily", "ada", "credential", "chris");
+  noteRoutineHelp(w.ledger, "daily", "ada", "credential", "chris"); // the same window: counted, not sent again
+  await settle();
+  assert.equal(w.received.length, 1);
+  const [first] = w.received;
+  const event = JSON.parse(first!.body) as Record<string, unknown>;
+  assert.deepEqual(helpEventProblems(event), []);
+  assert.equal(event.type, "run.needs_human");
+  assert.deepEqual(event.agent, { id: "ada", name: "Ada" });
+  assert.deepEqual(event.routine, { slug: "daily" });
+  assert.equal(event.link, "https://team.example/?view=inbox");
+  assert.doesNotMatch(first!.body, /Missing credentials|Settings → Team/, "no free text beyond the schema's own sentence");
+  assert.equal(first!.headers.get("Idempotency-Key"), event.eventId);
+  const timestamp = first!.headers.get("X-Lumenbox-Timestamp")!;
+  assert.ok(verifyHelpEvent(secret, timestamp, first!.body, first!.headers.get("X-Lumenbox-Signature")!));
+  assert.equal(verifyHelpEvent(secret, timestamp, first!.body.replace("Ada", "Eve"), first!.headers.get("X-Lumenbox-Signature")!), false, "a changed body fails");
+
+  noteRoutineEnd(w.ledger, "daily", "ada", "done", undefined);
+  await settle();
+  assert.equal(w.received.length, 2);
+  const resolved = w.events()[1]!;
+  assert.equal(resolved.type, "run.needs_human.resolved");
+  assert.equal(resolved.subject, event.subject);
+  assert.notEqual(resolved.eventId, event.eventId);
+  assert.deepEqual(helpEventProblems(resolved), []);
+
+  noteRoutineHelp(w.ledger, "daily", "ada", "credential", "chris"); // a new window after the resolution is a new event
+  await settle();
+  assert.equal(w.received.length, 3);
+  assert.notEqual(w.events()[2]!.eventId, event.eventId);
+});
+
+test("blocked, unreported and failed runs and a chat that cannot be reached are their own event types; a turn failing is not", async () => {
+  const w = world();
+  w.targets.set(ORG_SCOPE, "https://hooks.example/");
+  noteRoutineEnd(w.ledger, "a", "ada", "blocked", "model words that must not leave");
+  noteRoutineEnd(w.ledger, "b", "ada", "unreported", undefined);
+  noteRoutineEnd(w.ledger, "c", "ada", "failed", "a tool's output");
+  noteDelivery(w.ledger, "failed", { chatKey: "feishu:oc_1", error: "timeout" }, () => undefined);
+  w.ledger.failed({ kind: "turn", agent: "ada", conversation: "c1", subject: "c1", reason: "provider down" });
+  await settle();
+  assert.deepEqual(w.events().map(event => event.type), ["run.blocked", "run.unreported", "run.failed", "channel.down"]);
+  for (const event of w.events()) assert.deepEqual(helpEventProblems(event), []);
+  assert.doesNotMatch(w.received.map(request => request.body).join(""), /model words|tool's output|timeout/);
+});
+
+test("the same event delivered twice keeps its id; a person's dismissal is sent as the resolution", async () => {
+  const w = world();
+  w.targets.set(ORG_SCOPE, "https://hooks.example/");
+  noteRoutineEnd(w.ledger, "a", "ada", "failed", undefined);
+  await settle();
+  const entry = w.ledger.list()[0]!;
+  const condition = exceptionCondition(entry)!;
+  const ctx = { nameOf: (id: string) => (id === "ada" ? "Ada" : id), origin: "https://team.example/" };
+  assert.equal(helpEvent(condition, "open", "2026-12-11T10:00:00.000Z", ctx).eventId, w.events()[0]!.eventId, "rebuilt later, the same id");
+  assert.equal(JSON.stringify(helpEvent(condition, "open", "2026-12-12T10:00:00.000Z", ctx)), w.received[0]!.body, "and the same body");
+  w.ledger.dismiss(entry.id, "chris");
+  await settle();
+  const [opened, closed] = w.events();
+  assert.equal(closed!.type, "run.failed.resolved");
+  assert.equal(closed!.resolution, "dismissed");
+  assert.equal(opened!.subject, closed!.subject);
+});
+
+test("a receiver answering 500 is retried with backoff to the limit, said once under Needs you, and cleared when it answers again", async () => {
+  let status = 500;
+  const w = world(() => status);
+  w.targets.set(ORG_SCOPE, "https://hooks.example/");
+  noteRoutineEnd(w.ledger, "a", "ada", "failed", undefined);
+  noteRoutineEnd(w.ledger, "b", "ada", "failed", undefined);
+  await settle();
+  assert.equal(w.received.length, 6, "three tries each, the outbox's limit");
+  assert.deepEqual(w.waits, [5_000, 10_000, 5_000, 10_000], "backing off between tries");
+  const problems = w.outbox.problems();
+  assert.equal(problems.length, 2);
+  assert.equal(oncePerWebhook(problems).length, 1, "one line under Needs you however many events wait");
+  const needs = attentionFor({ all: true, identities: [], tasks: [], questions: [], approvals: [], undeliverable: oncePerWebhook(problems) } as unknown as Parameters<typeof attentionFor>[0]);
+  assert.equal([...needs.mine, ...needs.unread].filter(item => item.kind === "undeliverable").length, 1);
+  const issue = w.ledger.list().find(entry => entry.kind === "delivery");
+  assert.equal(issue?.subject, "webhook:org");
+  assert.equal(issue?.resolvedAt, undefined);
+  assert.equal(w.events().filter(event => event.type === "channel.down").length, 0, "the failing webhook is not told about itself");
+
+  status = 204;
+  noteRoutineEnd(w.ledger, "c", "ada", "failed", undefined);
+  await settle();
+  assert.equal(w.outbox.pending().length, 0, "the backlog went once the receiver answered");
+  assert.ok(w.ledger.list().find(entry => entry.kind === "delivery")?.resolvedAt);
+  assert.deepEqual(new Set(w.received.slice(6).map(request => (JSON.parse(request.body) as { routine: { slug: string } }).routine.slug)), new Set(["a", "b", "c"]));
+});
+
+test("what was still on its way when the host stopped goes after a restart, through the same door", async () => {
+  let status = 500;
+  const w = world(() => status);
+  w.targets.set(ORG_SCOPE, "https://hooks.example/");
+  const stalled = new OutboxSender(w.outbox, () => {}, () => new Promise<void>(() => {}), NOW_FN);
+  const before = helpWebhook({ ledger: w.ledger, targets: w.targets, sender: stalled, outbox: w.outbox, enabled: () => true, nameOf: id => id, log: () => {}, now: NOW_FN,
+    post: (async () => new Response(null, { status })) as unknown as typeof fetch, resolve: async () => ["93.184.216.34"] });
+  w.hook.stop();
+  noteRoutineEnd(w.ledger, "a", "ada", "failed", undefined);
+  await settle();
+  before.stop();
+  assert.equal(w.outbox.pending().length, 1, "the receipt survives the process");
+  status = 204;
+  const resumed = await new OutboxSender(w.outbox, () => {}, async () => {}, NOW_FN).resume(chatKey => w.hook.door(chatKey));
+  await settle();
+  assert.equal(resumed, 1);
+  assert.equal(w.events().at(-1)?.type, "run.failed");
+  assert.equal(w.outbox.pending().length, 0);
+});
+
+test("a private or metadata address is refused before any request, and counts as the webhook failing", async () => {
+  const w = world(() => 204, { resolve: async () => ["10.0.0.7"] });
+  w.targets.set(ORG_SCOPE, "https://intranet.example/");
+  noteRoutineEnd(w.ledger, "a", "ada", "failed", undefined);
+  await settle();
+  assert.equal(w.received.length, 0);
+  assert.match(w.outbox.pending()[0]?.lastError ?? "", /refused/);
+  assert.match(w.targets.set(ORG_SCOPE, "http://hooks.example/").ok ? "" : "refused", /refused/, "HTTPS only");
+});
+
+test("an agent's own address takes its events; a rotation makes the old secret fail; no target or a personal install sends nothing", async () => {
+  const w = world();
+  const org = (w.targets.set(ORG_SCOPE, "https://org.example/") as { secret: string }).secret;
+  const own = (w.targets.set("ada", "https://ada.example/") as { secret: string }).secret;
+  noteRoutineEnd(w.ledger, "a", "ada", "failed", undefined);
+  noteRoutineEnd(w.ledger, "a", "bob", "failed", undefined);
+  await settle();
+  assert.deepEqual(w.received.map(request => request.url), ["https://ada.example/", "https://org.example/"]);
+  assert.ok(verifyHelpEvent(own, w.received[0]!.headers.get("X-Lumenbox-Timestamp")!, w.received[0]!.body, w.received[0]!.headers.get("X-Lumenbox-Signature")!));
+  const rotated = w.targets.rotate(ORG_SCOPE)!;
+  assert.notEqual(rotated, org);
+  await w.hook.test(ORG_SCOPE);
+  const last = w.received.at(-1)!;
+  assert.equal(JSON.parse(last.body).type, "webhook.test");
+  assert.equal(verifyHelpEvent(org, last.headers.get("X-Lumenbox-Timestamp")!, last.body, last.headers.get("X-Lumenbox-Signature")!), false);
+  assert.ok(verifyHelpEvent(rotated, last.headers.get("X-Lumenbox-Timestamp")!, last.body, last.headers.get("X-Lumenbox-Signature")!));
+  assert.deepEqual(w.hook.deliveries().map(row => [row.type, row.status]).slice(0, 1), [["webhook.test", "sent"]]);
+
+  const personal = world(() => 204, { enabled: false });
+  personal.targets.set(ORG_SCOPE, "https://org.example/");
+  noteRoutineEnd(personal.ledger, "a", "ada", "failed", undefined);
+  const none = world();
+  noteRoutineEnd(none.ledger, "a", "ada", "failed", undefined);
+  await settle();
+  assert.equal(personal.received.length + none.received.length, 0);
+  assert.equal(none.outbox.entries().length, 0, "nothing configured: nothing queued");
+});
+
+test("conditions the host watches open once, resolve when gone, and a declared one is told once until cleared", async () => {
+  const w = world();
+  w.targets.set(ORG_SCOPE, "https://hooks.example/");
+  const waiting = { key: "approval:a1", kind: "approval.waiting" as const, since: new Date(START).toISOString(), agent: "ada", approval: "a1" };
+  w.hook.observe("approvals", [waiting]);
+  w.hook.observe("approvals", [waiting]);
+  w.hook.observe("approvals", []);
+  w.hook.declare("spend", { key: "spend:ada:2026-12-11", kind: "spend.alert", since: new Date(START).toISOString(), agent: "ada" });
+  w.hook.declare("spend", { key: "spend:ada:2026-12-11", kind: "spend.alert", since: new Date(START).toISOString(), agent: "ada" });
+  w.hook.declare("stuck", { key: "stuck:ada:1", kind: "agent.stuck", since: new Date(START).toISOString(), agent: "ada" });
+  w.hook.clear("stuck", condition => condition.agent === "ada");
+  await settle();
+  assert.deepEqual(w.events().map(event => event.type), ["approval.waiting", "approval.waiting.resolved", "spend.alert", "agent.stuck", "agent.stuck.resolved"]);
+  assert.deepEqual(w.events()[0]!.approval, { id: "a1" });
+  for (const event of w.events()) assert.deepEqual(helpEventProblems(event), []);
+});
