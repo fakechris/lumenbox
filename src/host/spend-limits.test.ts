@@ -240,3 +240,37 @@ test("organisation thresholds alert without ending work, including reservations 
   limits.rollingAlert("agent vic", 24);
   assert.equal(calls.notify.length, 4);
 });
+
+test("an Admin can put one organisation agent back on stopping lines; the others keep running, a personal install ignores it, and a restart keeps the choice (INV-3001)", () => {
+  const dir = tempDir("spend-operating-");
+  const path = join(dir, "spend-limits.jsonl");
+  const { limits, calls } = harness({ alertsOnly: true, path });
+  limits.setLimits("vic", { perWake: 1, perDay: 100 });
+  limits.setLimits("bob", { perWake: 1, perDay: 100 });
+  limits.setOperating("vic", "stops");
+  assert.equal(limits.alertsOnly(), true, "the server runs continuously");
+  assert.equal(limits.alertsOnly("vic"), false);
+  assert.equal(limits.alertsOnly("bob"), true, "the organisation default is continuous");
+  assert.equal(limits.note(row("vic", "t1", 1_000)).kind, "hit_wake");
+  assert.equal(limits.note(row("bob", "t1", 3_000)).kind, "ok", "three times the line, still working");
+  assert.equal(calls.notify.length, 1, "once for the line, however far past it");
+  const again = harness({ alertsOnly: true, path });
+  assert.equal(again.limits.operatingOf("vic"), "stops");
+  again.limits.setOperating("vic", null);
+  assert.equal(harness({ alertsOnly: true, path }).limits.alertsOnly("vic"), true);
+  const personal = harness({ path });
+  personal.limits.setOperating("bob", "continuous");
+  assert.equal(personal.limits.alertsOnly("bob"), false, "personal installs keep their lines");
+  assert.throws(() => limits.setOperating("vic", "sometimes" as never));
+});
+
+test("the emergency ceiling's alert is said once per scope per window and names what still stops (INV-3001)", () => {
+  const { limits, calls, clock } = harness({ alertsOnly: true });
+  limits.rollingAlert("agent vic", 24);
+  limits.rollingAlert("agent vic", 24);
+  assert.equal(calls.notify.length, 1);
+  assert.match(calls.notify[0]!, /emergency token ceiling for agent vic[\s\S]*refused/);
+  clock.now = new Date(clock.now.getTime() + 25 * 3_600_000);
+  limits.rollingAlert("agent vic", 24);
+  assert.equal(calls.notify.length, 2, "a new window says it again");
+});

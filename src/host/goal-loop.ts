@@ -123,6 +123,8 @@ export interface GoalLoopDeps {
   /** The wake gate (policy): a stopped agent or one over its wake rate is refused. */
   wakeGate: (agentId: string) => { allowed: boolean; reason?: string; stopped?: boolean };
   isStopped?: (agentId: string) => boolean;
+  /** Whether a Goal over its budget only alerts and goes on (INV-3001, continuous-work.ts). Absent: the budget stops it. */
+  budgetOnlyAlerts?: (task: Task, budget: number) => boolean;
   /** Whether the task's mandate still holds (INV-1457); false leaves the continuation to a person. Absent means always. */
   revalidate?: (task: Task) => boolean;
   /** Plan and todos as the prompt sees them, for the stall hash. */
@@ -257,7 +259,7 @@ export class GoalLoop {
     const key = this.keyOf(task), pursuit = task.pursuit;
     if (key === undefined || pursuit?.status !== "active" || pursuit.workId !== turn.workId || key.agentId !== turn.agentId || key.conversation !== (turn.conversation ?? MAIN_CONVERSATION)) return false;
     this.cancelPending(task.id);
-    const reason = this.limitReached(pursuit);
+    const reason = this.limitReached(task);
     return { taskId: task.id, progressScope: progressScope(task), workId: pursuit.workId, seq: ++this.seq, personSeq: this.personSeq.get(this.convKey(key.agentId, key.conversation)) ?? 0, ...(reason === undefined ? {} : { finishOnly: true, reason }) };
   }
 
@@ -280,7 +282,7 @@ export class GoalLoop {
     if (!key || pursuit?.completion !== "answer") return "not-resumable";
     if (task.workRoot?.cancellation || task.mandate?.withdrawn || pursuit.pausedReason === "person" || this.deps.isStopped?.(key.agentId)) return "stopped";
     if (pursuit.status !== "paused" || pursuit.pausedReason === "needs_person") return "not-resumable";
-    return this.limitReached(pursuit) ?? (this.canResumeIn(key, pursuit) ? undefined : "other-work");
+    return this.limitReached(task) ?? (this.canResumeIn(key, pursuit) ? undefined : "other-work");
   }
 
   /** A person's request to resume paused conversation work, without starting a new work or clearing Stop. */
@@ -364,15 +366,16 @@ export class GoalLoop {
     this.pending.set(task.id, { seq, personSeq, cancel: timer.cancel });
   }
 
-  private limitReached(pursuit: Pursuit): "continuations" | "deadline" | "budget" | undefined {
+  private limitReached(task: Task): "continuations" | "deadline" | "budget" | undefined {
+    const pursuit = task.pursuit!;
     if (pursuit.spent.continuations >= pursuit.limits.continuations) return "continuations";
     if (pursuit.spent.activeMs >= pursuit.limits.activeMs) return "deadline";
     let held = 0, known = 0;
     if (pursuit.limits.budget !== undefined && this.deps.modelRecoveryRoot !== undefined) {
       try { const budget = new ModelRetries(this.deps.modelRecoveryRoot, pursuit.workId); held = budget.heldCost; known = budget.knownCost; }
-      catch { this.deps.log("goal recovery allowance could not be reconciled; holding the budget closed"); return "budget"; }
+      catch { this.deps.log("goal recovery allowance could not be reconciled; holding the budget closed"); if (!this.deps.budgetOnlyAlerts?.(task, pursuit.limits.budget)) return "budget"; }
     }
-    if (pursuit.limits.budget !== undefined && Math.max(pursuit.spent.cost, known) + held >= pursuit.limits.budget) return "budget";
+    if (pursuit.limits.budget !== undefined && Math.max(pursuit.spent.cost, known) + held >= pursuit.limits.budget && !this.deps.budgetOnlyAlerts?.(task, pursuit.limits.budget)) return "budget";
     return undefined;
   }
 
@@ -408,7 +411,7 @@ export class GoalLoop {
       this.hold(task, ["授权已失效"], `目标 ${task.id} 正在等待授权，进度已保存。请有权限的人恢复原任务的授权；系统会自动复查，但在授权恢复前不会继续。`);
       return false;
     }
-    const limit = this.limitReached(pursuit); // recheck durable holds and a person's changed limits at the actual wake
+    const limit = this.limitReached(task); // recheck durable holds and a person's changed limits at the actual wake
     const gate = this.deps.wakeGate(key.agentId);
     if (!gate.allowed) {
       const reason = gate.reason ?? "下一轮暂时无法启动";

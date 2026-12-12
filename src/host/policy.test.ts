@@ -1291,7 +1291,7 @@ test("a routine grant answers only whether the send may go: the task's level, a 
   }
 });
 
-test("rolling token thresholds can notify without stopping calls, but a human stop still wins", () => {
+test("the rolling token budgets are the emergency ceiling: on an organisation server they still refuse, and tell the admins (INV-3001)", () => {
   const seen: string[] = [];
   const gate = new PolicyGate({
     path: join(tempDir("policy-alert-"), "policy.jsonl"),
@@ -1300,8 +1300,11 @@ test("rolling token thresholds can notify without stopping calls, but a human st
     spendAlerts: () => scope => seen.push(scope),
   });
   const request = { kind: "model-call", agentId: "a", agentName: "Ada", round: 0, principalId: "p" } as const;
-  assert.equal(gate.check(request).allow, true);
-  assert.deepEqual(seen, ["agent a", "person p", "the installation"]);
-  gate.stop("a");
-  assert.equal(gate.check(request).allow, false);
+  const decision = gate.check(request);
+  assert.equal(decision.allow, false);
+  assert.match(decision.allow ? "" : decision.reason, /80-token allowance/);
+  assert.deepEqual(seen, ["agent a"]);
+  const unset = new PolicyGate({ path: join(tempDir("policy-alert-"), "policy.jsonl"), limits: DEFAULT_LIMITS, spentSince: () => 1e12, spendAlerts: () => scope => seen.push(scope) });
+  assert.equal(unset.check(request).allow, true, "off by default: no ceiling is set");
+  assert.deepEqual(seen, ["agent a"]);
 });

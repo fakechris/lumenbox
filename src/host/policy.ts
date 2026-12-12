@@ -290,7 +290,7 @@ export interface PolicyGateOptions {
    * applying at exactly the moment its accounting broke.
    */
   spendUnavailable?: () => string | undefined;
-  /** When present, crossing a token threshold notifies the operator and permits the call. */
+  /** When present, a token ceiling that refuses a call also tells the admins, once per window (INV-3001). */
   spendAlerts?: () => ((scope: string, hours: number) => void) | undefined;
   /** The hosts an agent's box may reach (its bundles' egressHosts), for the taint rule (INV-1309). Absent: none. */
   egressAllow?: (agentId: string) => readonly string[];

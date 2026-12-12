@@ -402,9 +402,11 @@ export class Scheduler {
    * Why a routine due now is not run for want of anybody around (INV-741), or undefined. Somebody is
    * around when a person wrote to its box, or turned this routine back on, within the limit.
    */
-  private nobodyAround(skill: { slug: string; boxId?: string; whenIdle?: "run" }): RoutineReason | undefined {
+  private nobodyAround(skill: Scheduled): RoutineReason | undefined {
     const idle = this.deps.idle;
     if (idle === undefined || skill.whenIdle === "run") return undefined;
+    // An organisation's agents run continuously (INV-3001): nobody writing is their normal state, so only `when_idle: pause` holds them.
+    if (skill.whenIdle !== "pause" && idle.continuous?.(this.runnerDecision(skill).agent) === true) return undefined;
     const wrote = idle.lastPersonAt(skill.boxId), resumed = this.resumedAt.get(this.key(skill));
     // No message on record is not idleness, whatever was turned on since: undefined stays undefined.
     const last = wrote !== undefined && resumed !== undefined && resumed > wrote ? resumed : wrote;

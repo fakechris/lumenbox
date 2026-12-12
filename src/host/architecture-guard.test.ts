@@ -496,7 +496,7 @@ const ADMIN_ROUTES: Record<string, AdminRouteRecord> = {
   "POST /api/supervision/key": { acts: ["supervision.key"] },
   "POST /api/supervision/settings": { acts: ["supervision.settings"] },
   "POST /api/quotas": { acts: ["quota.default", "quota.person", "quota.department"], via: "web/admin-act.ts" },
-  "POST /api/agents/spend-limits": { acts: ["spend.limits"] },
+  "POST /api/agents/spend-limits": { acts: ["spend.limits", "spend.operating"] },
   "POST /api/agents/push-budget": { acts: ["spend.push-budget"] },
   "POST /api/long-work": { acts: ["spend.long-work"] },
   "POST /api/agents/pause": { acts: ["agent.pause"] },

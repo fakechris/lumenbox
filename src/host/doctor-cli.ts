@@ -6,7 +6,7 @@
  * copies sent longest ago are let go. The backups directory (docs/05 §2.0, INV-2772): what it holds
  * and who wrote it, and which copies from before a format upgrade the next one lets go. It changes
  * nothing: letting go is the running server's, after each Tell that kept a file and at start, and the
- * next format upgrade's.
+ * next format upgrade's. And how the installation treats its lines (INV-3001): which only alert and which stop.
  *
  * Exit status: 0 when every check is fine, 1 when one is near or past its limit. The backups never
  * set it: what is there is the person's to judge.
@@ -18,6 +18,11 @@ import { type BackupEntry, KEEP_FORMAT_BACKUPS, planBackups } from "./format-bac
 import { keptUsage } from "./kept-files.ts";
 import { limitBytesOf, limitState } from "./kept-limit.ts";
 import { tasksPath } from "./tasks.ts";
+import { join } from "node:path";
+import { boxRegistrationModeAt } from "./installation.ts";
+import { operatingReport, stoppingAgents } from "./operating-report.ts";
+import { defaultLimits } from "./policy.ts";
+import { principalsPath } from "./principals.ts";
 
 export function amount(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
@@ -61,5 +66,8 @@ export function cmdDoctor(out: (line: string) => void): number {
   const kept = keptFilesReport(tasksPath(), limitBytesOf(loadConfig(line => out(line))));
   for (const line of kept.lines) out(line);
   for (const line of backupsReport(agentboxHome(), backupRoot(), KEEP_FORMAT_BACKUPS)) out(line);
+  const organisation = boxRegistrationModeAt(principalsPath(), false) === "organisation";
+  for (const line of operatingReport(organisation, defaultLimits(), stoppingAgents(join(agentboxHome(), "spend-limits.jsonl")))) out(line);
+  if (organisation && boxRegistrationModeAt(principalsPath(), true) !== "organisation") out("  (the roster names no installation mode: this holds for `agentbox web`; the desktop app runs it as a personal install)");
   return kept.attention ? 1 : 0;
 }

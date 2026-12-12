@@ -97,6 +97,7 @@ test("Admin acts precede valid effects; a missing AskSecret is refused before an
     { route: "/api/supervision/key", body: { provider: "openai", key: SUPERVISOR_KEY }, act: "supervision.key" },
     { route: "/api/supervision/settings", body: {}, act: "supervision.settings" },
     { route: "/api/agents/spend-limits", body: { id: agent, perDay: 5 }, act: "spend.limits" },
+    { route: "/api/agents/spend-limits", body: { id: agent, operating: "stops" }, act: "spend.operating" },
     { route: "/api/agents/push-budget", body: { id: agent, perDay: 2 }, act: "spend.push-budget" },
     { route: "/api/long-work", body: { effort: "lean" }, act: "spend.long-work" },
     { route: "/api/agents/pause", body: { id: agent, reason: "looking" }, act: "agent.pause" },

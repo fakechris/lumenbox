@@ -43,6 +43,8 @@ export interface IdleOwner {
   lastPersonAt: (boxId?: string) => Date | undefined;
   /** Defaults to `idleDays()`. */
   days?: () => number;
+  /** Whether this agent runs continuously (an organisation's, INV-3001): then only an explicit `when_idle: pause` is held. */
+  continuous?: (agentId: string | undefined) => boolean;
 }
 
 /** A routine paused for this reason that reports to a chat: what the explanation names. */
