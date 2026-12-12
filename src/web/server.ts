@@ -2996,8 +2996,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
     appRedirects: appRedirects(), ...ledgerAccess(orchestrator, registry, vault, pushBudget) }); // the https app links a sign-in's code may go to (INV-2332); the ledgers (INV-2711/2712)
   tellClients = v1.live;
 
-  const phoneRelay = phoneRelayFor(principals.installation().mode, mobileRelayAddress(), { home: agentboxHome(), devices: v1.relayDevices, handle: v1.handle, record: recordToken, recordMint, log, // phones through the relay (INV-2327)
-    connection: socket => server.emit("connection", socket) });
+  let phoneRelay: ReturnType<typeof phoneRelayFor>;
   const configuredPublicUrl = (): string | undefined => process.env.AGENTBOX_PUBLIC_URL ?? loadConfig().env?.AGENTBOX_PUBLIC_URL;
   // Admission by an Admin's activation, and "left" after a directory sync (INV-2202, docs/107): activation-routes.ts.
   const admissionDeps = { activations: new Activations(), directories, principals, credentials: directoryCredentials, fetch: options.directoryFetch ?? fetch,
@@ -6633,6 +6632,8 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
       log(`extensions: ${extensions.loaded.length} loaded, ${extensions.tools.length} tool(s)${problems}`);
     }
     await recover();
+    phoneRelay = phoneRelayFor(principals.installation().mode, mobileRelayAddress(), { home: agentboxHome(), devices: v1.relayDevices, handle: v1.handle, record: recordToken, recordMint, log,
+      connection: socket => server.emit("connection", socket) });
   } catch (error) {
     startGate.fail(error);
     closeHost();

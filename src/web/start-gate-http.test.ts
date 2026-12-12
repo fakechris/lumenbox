@@ -1,11 +1,14 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { existsSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
+import { join } from "node:path";
 import { AgentRegistry } from "../agents/registry.ts";
 import type { BoxClient } from "../box/client.ts";
 import type { BoxProvisioner } from "../box/provisioner.ts";
 import { skillsDir } from "../host/box-paths.ts";
 import { Webhooks, webhooksPath } from "../host/webhooks.ts";
+import { startRelayServer } from "../mobile-relay/index.ts";
 import { startWebServer } from "./server.ts";
 import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
 
@@ -25,11 +28,18 @@ const freePort = () => new Promise<number>(resolve => {
 
 test("one authenticated webhook waits through a slow start; other writes are not admitted", { timeout: 25_000 }, async () => {
   const home = tempDir("agentbox-start-gate-http-");
-  const previous = process.env.AGENTBOX_HOME;
+  const previous = process.env.AGENTBOX_HOME, previousRelay = process.env.AGENTBOX_MOBILE_RELAY;
   process.env.AGENTBOX_HOME = home;
   const port = await freePort();
   const base = `http://127.0.0.1:${port}`;
   const registry = new AgentRegistry(), agent = registry.create({ name: "Ada" });
+  writeFileSync(join(home, "principals.json"), JSON.stringify({
+    principals: [{ id: "local:owner", name: "Owner", role: "admin", identities: [] }],
+    installation: { mode: "single-machine", ownerId: "local:owner" },
+  }));
+  const relay = await startRelayServer(0, "127.0.0.1");
+  process.env.AGENTBOX_MOBILE_RELAY = relay.url;
+  const relayIdentity = join(home, "relay-host-key.json");
   const slug = "startup-hook", root = skillsDir(undefined);
   const hook = new Webhooks(webhooksPath(home)).ensure(registry.box.id, slug);
   const post = (secret: string) => fetch(`${base}/hooks/${hook.id}`, {
@@ -54,6 +64,7 @@ test("one authenticated webhook waits through a slow start; other writes are not
     starting = startWebServer({ port, host: "127.0.0.1", token: "t0k", useBox: true, boxProvisioner, onLog: line => logs.push(line), onReady: () => { ready = true; } });
     await dialling.promise;
 
+    assert.equal(existsSync(relayIdentity), false, "the phone connector cannot start serving its client API before recovery");
     assert.equal((await fetch(base + "/readyz")).status, 503, "a listening socket is not readiness");
     assert.equal((await post("bad-secret")).status, 401, "an invalid hook is refused without waiting for recovery");
     assert.equal((await fetch(base + "/api/prompt", {
@@ -69,12 +80,15 @@ test("one authenticated webhook waits through a slow start; other writes are not
     connected.resolve();
     await starting;
     assert.equal(ready, true);
+    assert.equal(existsSync(relayIdentity), true, "a recovered personal installation starts its phone connector");
     assert.equal((await fetch(base + "/readyz")).status, 200);
     assert.equal((await early).status, 202, "the original request succeeds without resending");
     assert.equal(logs.filter(line => line.includes(`webhook ${hook.id}: ${slug} started`)).length, 1);
   } finally {
     connected.resolve();
     (await starting?.catch(() => undefined))?.();
+    await relay.close();
     if (previous === undefined) delete process.env.AGENTBOX_HOME; else process.env.AGENTBOX_HOME = previous;
+    if (previousRelay === undefined) delete process.env.AGENTBOX_MOBILE_RELAY; else process.env.AGENTBOX_MOBILE_RELAY = previousRelay;
   }
 });
