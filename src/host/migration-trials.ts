@@ -165,7 +165,7 @@ export const WORKFLOWS: readonly Workflow[] = [
         : rounds([
             () => ({ call: "list_dir", input: { path: `${WORK}/notes` } }),
             () => ({ call: "read_file", input: { path: `${WORK}/notes/${input.param}.md` } }),
-            () => ({ call: "AskUser", input: { question: "Which sections do you want in the changelog?" } }),
+            () => ({ call: "AskUser", input: { question: "Which sections do you want in the changelog?", default: "Fixed and Added." } }),
             () => ({ call: "write_file", input: { path: `${WORK}/out/CHANGELOG-${input.param}.md`, content: `# ${input.param}\n` } }),
             () => ({ say: `CHANGELOG-${input.param}.md written.` }),
           ]),
