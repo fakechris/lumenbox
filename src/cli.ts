@@ -1236,7 +1236,7 @@ async function cmdWeb(argv: string[]): Promise<number> {
   // After applyConfigEnv, so a key set in config counts as present.
   for (const line of describeAbsences()) out(dim(line));
 
-  let readyUrl: string | undefined;
+  let stopped: Promise<void> | undefined;
   try {
     await startWebServer({
       port,
@@ -1246,19 +1246,18 @@ async function cmdWeb(argv: string[]): Promise<number> {
       useBox: !flags.has("--no-box"), desktop: flags.has("--desktop"), // passed by the Electron shell only: the desktop app may create the Owner (INV-1685)
       shellToken: shellTokenFrom(process.env), // the desktop app's, on a pipe, never in the environment (INV-2393)
       onLog: line => out(dim(line)),
-      onReady: url => { readyUrl = url; },
+      onReady: url => {
+        stopped = untilStopped();
+        out("");
+        out(`${bold("agentbox web")} on ${url}`);
+        out(dim("Open it in a browser. Ctrl-C to stop."));
+      },
     });
   } catch (error) {
     err(error instanceof Error ? error.message : String(error));
     return 1;
   }
 
-  const stopped = untilStopped();
-  if (readyUrl !== undefined) {
-    out("");
-    out(`${bold("agentbox web")} on ${readyUrl}`);
-    out(dim("Open it in a browser. Ctrl-C to stop."));
-  }
   await stopped;
   out("\nstopped");
   return 0;
