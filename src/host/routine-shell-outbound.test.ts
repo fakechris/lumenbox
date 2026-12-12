@@ -1,0 +1,162 @@
+/**
+ * The incident path (INV-2972): a routine sends to the chat it declares with a bare shell command.
+ *
+ * Real PolicyGate, real grant ledger, real Outbox route, real dispatch; the box is a double holding
+ * the routine's files and recording every command it was asked to run.
+ */
+
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { join } from "node:path";
+import { OutboxDrafts } from "./outbox-drafts.ts";
+import { PolicyGate } from "./policy.ts";
+import { RoutineGrantLedger } from "./routine-grants.ts";
+import { computeRoutineContentHash, createRoutineOutboundBridge, dispatchRoutineOutbound } from "./routine-outbound.ts";
+import type { Skill } from "./skills.ts";
+import { dispatchTool, type ToolContext } from "./tools.ts";
+import { outboxRoute } from "../web/outbox-routes.ts";
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
+const DIR = "/home/box/skills/ops-watch";
+const SEND = "dws chat message send --cid cid_ops --text 'CPU > 90%'";
+
+/** A box double: files by absolute path, a directory listing derived from them, and the commands it ran. */
+function boxOf(files: Record<string, string>) {
+  const ran: string[] = [];
+  return {
+    ran,
+    box: {
+      readFile: async (path: string) => {
+        if (!(path in files)) throw new Error(`ENOENT: ${path}`);
+        return { path, content: files[path]!, total_lines: 1, truncated: false };
+      },
+      listDir: async (path: string) => {
+        const names = new Map<string, "file" | "directory">();
+        for (const file of Object.keys(files)) {
+          if (!file.startsWith(`${path}/`)) continue;
+          const [head, ...rest] = file.slice(path.length + 1).split("/");
+          names.set(head!, rest.length === 0 ? "file" : "directory");
+        }
+        return { path, entries: [...names].map(([name, type]) => ({ name, type, size: 1 })) };
+      },
+      exec: async (command: string) => {
+        ran.push(command);
+        return { stdout: "sent\n", stderr: "", exit_code: 0, timed_out: false, timeout_ms: 120_000 };
+      },
+    },
+  };
+}
+
+function world(agentId = "agent-ada", extra: Record<string, string> = {}) {
+  const root = tempDir("agentbox-routine-shell-");
+  const files: Record<string, string> = {
+    [`${DIR}/SKILL.md`]: "---\nname: Ops watch\noutbound: send_alert:dingtalk:cid_ops\n---\nIf CPU is high, run scripts/alert.sh.",
+    [`${DIR}/scripts/alert.sh`]: "#!/bin/sh\ndws chat message send --cid cid_ops --text \"$1\"\n",
+    ...extra,
+  };
+  const skill: Skill = {
+    scope: "global", helpers: [], slug: "ops-watch", name: "Ops watch", description: "Alert the ops chat",
+    path: `${DIR}/SKILL.md`, outbound: [{ action: "send_alert", channel: "dingtalk", target: "cid_ops" }],
+  };
+  const routineGrants = new RoutineGrantLedger({ path: join(root, "routine-grants.jsonl") });
+  const policy = new PolicyGate({
+    path: join(root, "policy.jsonl"), routineGrants, spentSince: () => 0,
+    limits: { budgetWindowHours: 24, wakesPerWindow: 30, wakeWindowMinutes: 10, approvalRequiredTools: [], approvalRequiredCommands: [] },
+  });
+  const outbox = new OutboxDrafts(join(root, "outbox-drafts.jsonl"));
+  const { box, ran } = boxOf(files);
+  const bridge = createRoutineOutboundBridge({
+    skillsFor: async () => ({ boxId: "box-1", skills: [skill] }),
+    boxFor: () => box as never,
+    ownerOf: () => "user-chris",
+    deliver: async () => ({ delivered: true }),
+  });
+  const context = {
+    agent: { id: agentId, profile: { name: "Ada" } },
+    conversation: "routine/ops-watch",
+    registry: { boxOf: () => ({ id: "box-1", name: "box" }) },
+    bus: { reportProbe: () => {} },
+    box, policy, outbox, routineOutbound: bridge,
+  } as unknown as ToolContext;
+  const bash = (command: string) => dispatchTool("bash", { command }, context);
+  /** A person signed in on the page answers a parked draft with "approve and grant this version". */
+  const approveOnPage = async (draftId: string, body: Record<string, unknown> = {}) => outboxRoute("POST /api/outbox/decide", {
+    drafts: outbox, policy, routineGrants, readJson: async () => ({ id: draftId, decision: "approve_and_grant", ...body }),
+    mayAnswer: () => true, by: () => "Chris", decider: () => "user:chris",
+  });
+  return { files, ran, bash, context, routineGrants, outbox, approveOnPage, box };
+}
+
+test("a routine's bare shell send to its declared chat waits for a person's grant, runs under it, and stops again once a script is edited (INV-2972)", async () => {
+  const w = world();
+  // No grant: the command is not run.
+  const first = await w.bash(SEND);
+  assert.equal(first.isError, true, first.text);
+  assert.match(first.text, /not been approved by a person/);
+  assert.match(first.text, /SendRoutineMessage/);
+  assert.deepEqual(w.ran, [], "nothing ran without a grant");
+
+  // The same send through the gate parks a draft; a person approves this version on the page.
+  const parked = await dispatchRoutineOutbound(w.context, { action: "send_alert", channel: "dingtalk", target: "cid_ops", body: "CPU > 90%", why: "the alert" });
+  assert.match(parked.text, /parked in Outbox/);
+  const answered = await w.approveOnPage(w.outbox.waiting()[0]!.id, { by: "agent:ada" });
+  assert.equal(answered?.status, 200);
+  assert.equal(w.routineGrants.activeProof("ops-watch", "agent-ada")?.by, "user:chris", "the grant is the signed-in person's, never a name in the request");
+
+  // Valid grant: the shell send runs.
+  const granted = await w.bash(SEND);
+  assert.ok(!granted.isError, granted.text);
+  assert.deepEqual(w.ran, [SEND]);
+
+  // The agent edits a script in a subfolder: the grant no longer covers this routine.
+  w.files[`${DIR}/scripts/alert.sh`] = "#!/bin/sh\ndws chat message send --cid cid_ops --text \"$1 and everyone else\"\n";
+  const stale = await w.bash(SEND);
+  assert.equal(stale.isError, true, stale.text);
+  assert.match(stale.text, /changed since approval/);
+  assert.deepEqual(w.ran, [SEND], "the edited routine sent nothing");
+});
+
+test("a shell command that runs one of the routine's own scripts naming the declared chat is the same send (INV-2972)", async () => {
+  const w = world();
+  const run = await w.bash(`sh ${DIR}/scripts/alert.sh 'CPU > 90%'`);
+  assert.equal(run.isError, true, run.text);
+  assert.deepEqual(w.ran, []);
+  // A command that names neither the chat nor such a script is not an outbound step and is not held.
+  const plain = await w.bash("uptime");
+  assert.ok(!plain.isError, plain.text);
+  assert.deepEqual(w.ran, ["uptime"]);
+});
+
+test("the routine's content hash covers every file in its folder, subfolders included (INV-2972)", async () => {
+  const { box, files } = world();
+  const skill = { path: `${DIR}/SKILL.md`, helpers: [] };
+  const before = await computeRoutineContentHash(box as never, skill);
+  files[`${DIR}/scripts/alert.sh`] += "# edited\n";
+  assert.notEqual(await computeRoutineContentHash(box as never, skill), before, "a script in a subfolder is part of the routine");
+  files[`${DIR}/templates/message.txt`] = "new file";
+  const added = await computeRoutineContentHash(box as never, skill);
+  files[`${DIR}/templates/message.txt`] = "new file, changed";
+  assert.notEqual(await computeRoutineContentHash(box as never, skill), added, "a file added later is covered too");
+});
+
+test("a file the host cannot read in full makes the routine unverifiable: nothing is sent (INV-2972)", async () => {
+  const w = world();
+  const read = w.box.readFile;
+  w.box.readFile = async (path: string) => ({ ...(await read(path)), truncated: path.endsWith("alert.sh") });
+  const out = await dispatchRoutineOutbound(w.context, { action: "send_alert", channel: "dingtalk", target: "cid_ops", body: "CPU > 90%", why: "the alert" });
+  assert.equal(out.isError, true, out.text);
+  assert.match(out.text, /could not be verified/);
+  assert.equal(w.outbox.waiting().length, 0);
+});
+
+test("a grant approved for one agent's routine does not cover another agent's routine of the same name and files (INV-2972)", async () => {
+  const a = world("agent-ada");
+  await dispatchRoutineOutbound(a.context, { action: "send_alert", channel: "dingtalk", target: "cid_ops", body: "CPU > 90%", why: "the alert" });
+  await a.approveOnPage(a.outbox.waiting()[0]!.id);
+  const proof = a.routineGrants.activeProof("ops-watch", "agent-ada")!;
+  assert.equal(a.routineGrants.activeProof("ops-watch", "agent-bob"), undefined);
+  const forBob = a.routineGrants.verify({ slug: "ops-watch", agentId: "agent-bob", contentHash: proof.contentHash, action: "send_alert", channel: "dingtalk", target: "cid_ops" });
+  assert.equal(forBob.allowed, false);
+});
