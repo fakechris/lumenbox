@@ -96,14 +96,15 @@ export interface RoutineRunMarks {
   state: "taken" | "ended";
   requestHelp?: (kind: HelpKind) => void;
   declared?: RoutineOutcomeDeclaration;
-  parked?: { draftId: string; reason: string };
+  /** A send the host held back: parked in the Outbox (`draftId`), or a shell send the outbound gate refused (INV-2973). */
+  parked?: { draftId?: string; reason: string };
 }
 
 /** The Run going now in a routine's conversation, if any (schedule.ts `liveRunIn`). */
 export type RoutineRunOf = (conversation: string) => RoutineRunMarks | undefined;
 
 /** Notes on the live Run that a send was held in the Outbox: the run is blocked, whatever it declares (INV-2960). */
-export function markRoutineParked(runOf: RoutineRunOf | undefined, conversation: string, parked: { draftId: string; reason: string }): void {
+export function markRoutineParked(runOf: RoutineRunOf | undefined, conversation: string, parked: { draftId?: string; reason: string }): void {
   const run = runOf?.(conversation);
   if (run?.state === "taken") run.parked = parked;
 }
