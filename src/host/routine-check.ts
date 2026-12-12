@@ -180,7 +180,8 @@ export interface CheckDoors {
   run?: RunCheck | undefined;
   due: () => Promise<readonly (Checked & { runAs?: string })[]>;
   runner: (skill: Checked & { runAs?: string }) => { agent?: string; reason?: string };
-  pauseAfter: number;
+  /** K for the agent that runs it: 0 on an organisation unless a person chose a number (INV-3003). */
+  pauseAfter: (agent: string | undefined) => number;
   /** A routine's key in the ledger: two boxes' routines of one slug are two routines (routine-ledger.ts, INV-2756). */
   key: (routine: { slug: string; boxId?: string | undefined }) => string;
   record: (key: string, event: "unchanged" | "tried", extra: Pick<RunRecord, "agent" | "reason" | "check" | "checkSaid">) => void;
@@ -271,7 +272,8 @@ export class RoutineChecks {
       return { stop: ["started", stalled] };
     }
     if (answer.verdict === "failed") {
-      if (doors.pauseAfter > 0 && state.failures + 1 >= doors.pauseAfter) {
+      const pauseAfter = doors.pauseAfter(agent);
+      if (pauseAfter > 0 && state.failures + 1 >= pauseAfter) {
         const reason = { code: CHECK_FAILING, text: `its check (${skill.check}) failed ${state.failures + 1} times in a row; the last: ${answer.said}` };
         doors.skip(skill, reason, agent);
         doors.hold(skill, reason);

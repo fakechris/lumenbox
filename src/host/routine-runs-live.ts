@@ -108,6 +108,8 @@ export interface LiveDoors {
   retry: (skill: Routine, n: number, of: string) => Promise<Started>;
   /** The exception list's line for a run that ended: the scheduler's `finished`. */
   noted?: (skill: Routine, agent: string, outcome: Outcome) => void;
+  /** Whether the agent runs continuously (an organisation's, INV-3003): its routine is not held for failing unless a person chose so. */
+  continuous?: (agent: string) => boolean;
 }
 
 export class LiveRuns {
@@ -263,11 +265,13 @@ export class LiveRuns {
   /** A run is over and no retry follows: its failure is one of K, the hold it caused is written down, and a person is told. */
   settle(skill: Routine, key: string, agent: string, outcome: Outcome, deliver: string | undefined): void {
     const { holds, log } = this.doors;
-    const hold = holds.noteFinished(key, outcome.result, outcome.reason, this.doors.now().toISOString(), true, outcome.code);
+    const continuous = this.doors.continuous?.(agent) === true;
+    const hold = holds.noteFinished(key, outcome.result, outcome.reason, this.doors.now().toISOString(), true, outcome.code, continuous);
     if (hold !== undefined) { this.doors.record(key, "held", { by: hold.by, code: hold.code, reason: hold.reason }); log(`${skill.name}: paused — ${hold.reason}`); }
     // A turn that never started is not the routine failing: no message, as it is no pause either.
     if (outcome.result !== "failed" || tookNothing(outcome.code)) return;
-    try { this.doors.failed(buildNamedFailure(skill, agent, outcome.reason, deliver, hold)); } catch (error) {
+    // Under the organisation default (INV-3003) the failure is marked continuing: what is said, and when, is the exception episode's (routine-notices.ts).
+    try { this.doors.failed({ ...buildNamedFailure(skill, agent, outcome.reason, deliver, hold), ...(continuous && hold === undefined ? { continuing: true } : {}) }); } catch (error) {
       log(`${skill.name}: could not say it failed (${error instanceof Error ? error.message : String(error)})`);
     }
   }

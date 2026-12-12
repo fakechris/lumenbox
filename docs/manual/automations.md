@@ -137,6 +137,14 @@ with a valid secret. Turn it on and resend the POST. A call that finds the routi
 
 - A routine that fails 3 times in a row (or the number you set) is paused, with the last
   failure as the reason, until someone presses *Turn on*.
+- On an organisation server a failing routine is not paused unless an Admin set *Pause after
+  failures in a row* themselves. It keeps its schedule and waits longer while it keeps failing:
+  the usual interval, then twice it, four times, up to an hour (or the interval itself, if that
+  is longer). Both messages come from the routine's one entry in the list of what went
+  wrong: its first failure is said once, and once more when a run succeeds again, and the
+  webhook gets `run.failed` and `run.failed.resolved` from that same entry. A webhook or a message it
+  listens for still runs it at once. The routine's row shows how many runs failed and when it
+  runs next.
 - A routine whose secret or connector is missing does not start: the run is skipped and the
   routine is held until it is turned on again.
 - When nobody has sent the sandbox a message for 7 days, a routine that comes due does not run. It

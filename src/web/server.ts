@@ -806,7 +806,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
     // Names for rules written about a person (INV-156): the roster is the one place that knows a principal's name, and an operator should not have to paste a uuid.
     principalName: principalId => principals.list().find(person => person.id === principalId)?.name,
     principalIdentities: principalId => principals.list().find(person => person.id === principalId)?.identities,
-    // A scheduled skill that named a chat reports into it. Without this a morning brief ran every morning into the main conversation, which no chat reads — the automation worked and nobody ever saw it.
+    // A scheduled skill that named a chat reports into it; without this a morning brief went to the main conversation, which no chat reads.
     routineChat: (conversation, chatKey) => conversations.record(conversation, chatKey),
     chatKeyFor: conversation => conversations.chatKeyFor(conversation),
     ...routineDoors,
@@ -2048,7 +2048,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
     }
   const help = startHelpWebhook({ home: agentboxHome(), envUrl: process.env.AGENTBOX_ROUTINE_HELP_WEBHOOK, origin: () => configuredPublicUrl(), host: orchestrator, registry, outbox, sender: outboxSender,
     enabled: organisationOps, turns: channelTurnListeners, chatDoor: key => channels.adapterFor(key), started: startGate.opened, log }); // INV-3000
-  chats = channels; const stopNotices = routineNotices(orchestrator.scheduler, { started: startGate.opened, followUps, pushBudget, channels, reach, principals, registry, localeOfPerson, broadcast, log, orchestrator, vault }); orchestrator.outboxDrafts.connect({ chatFor: draft => chatTarget(draft, { canSend: key => channels.adapterFor(key)?.sendToChat !== undefined, chatOf: conversation => conversations.chatKeyFor(conversation) }), deliver: carryDraft({ push: (...sent) => channels.tryPushToChat(...sent), outbox }), unsent: draft => unsendDraft(outbox, draft), tell: (agentId, conversation, text, work) => { orchestrator.bus.deliverSystem(agentId, text, conversation,work?.id); }, note: (taskId, text) => { orchestrator.tasks?.update(taskId, { note: text }, "outbox"); }, log }); // an answered Outbox draft is carried, noted and told (INV-1739)
+  chats = channels; const stopNotices = routineNotices(orchestrator.scheduler, { eventsPath: join(agentboxHome(), "events.jsonl"), started: startGate.opened, followUps, pushBudget, channels, reach, principals, registry, localeOfPerson, broadcast, log, orchestrator, vault }); orchestrator.outboxDrafts.connect({ chatFor: draft => chatTarget(draft, { canSend: key => channels.adapterFor(key)?.sendToChat !== undefined, chatOf: conversation => conversations.chatKeyFor(conversation) }), deliver: carryDraft({ push: (...sent) => channels.tryPushToChat(...sent), outbox }), unsent: draft => unsendDraft(outbox, draft), tell: (agentId, conversation, text, work) => { orchestrator.bus.deliverSystem(agentId, text, conversation,work?.id); }, note: (taskId, text) => { orchestrator.tasks?.update(taskId, { note: text }, "outbox"); }, log }); // an answered Outbox draft is carried, noted and told (INV-1739)
   orchestrator.heldAnswers.hold(); // an approval answered in a chat before the parked turns are restored is kept for them (INV-2849)
   channels.start();
   // What was still on its way when the process last stopped goes again (INV-1460).

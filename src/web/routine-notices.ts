@@ -24,7 +24,9 @@ import type { PersonReach } from "../host/reach-person.ts";
 import { outboundRedactor } from "../host/redact-outbound.ts";
 import { explainEnd } from "../host/routine-end.ts";
 import { explainIdlePause } from "../host/routine-idle.ts";
-import { explainFailure } from "../host/routine-retry.ts";
+import { explainFailure, explainRecovery, type NamedFailure } from "../host/routine-retry.ts";
+import type { EpisodeChange, ExceptionEntry } from "../host/exceptions.ts";
+import { routineOfKey } from "../host/routine-ledger.ts";
 import { explainStall } from "../host/routine-stall.ts";
 import type { Scheduler } from "../host/schedule.ts";
 import { routineConversation } from "../host/routine-session.ts";
@@ -45,6 +47,8 @@ export interface RoutineNoticeDeps {
   log: (line: string) => void;
   /** The orchestrator, for the one intake of events (event-intake-wiring.ts); absent, nothing is taken and a stall is still told. */
   orchestrator?: IntakeHost;
+  /** Where the event intake keeps its ledger (`events.jsonl`), given by the caller; required with `orchestrator`. */
+  eventsPath?: string;
   /** What scrubs held values from words on their way out (INV-1360). */
   vault?: { heldValues(): Parameters<typeof outboundRedactor>[0] };
   /** The start gate's opening, when the host has one: open events are looked at again after it (event-intake-wiring.ts). */
@@ -108,7 +112,7 @@ export function routineNotices(scheduler: Pick<Scheduler, "onLifecycle">, deps: 
   if (ledger) void Promise.resolve(deps.started).then(() => {
     if (!stopped) stopHelp = watchRoutineHelp(ledger, deps);
   }).catch(() => log("Could not start routine help delivery"));
-  const intake = deps.orchestrator === undefined ? undefined : wireEventIntake(deps.orchestrator, {
+  const intake = deps.orchestrator === undefined || deps.eventsPath === undefined ? undefined : wireEventIntake(deps.orchestrator, { path: deps.eventsPath,
     pushBudget: deps.pushBudget, channels, broadcast: deps.broadcast, log, ...(deps.started !== undefined ? { started: deps.started } : {}),
     toPeople: (agentId, text, about) => toPeople(about, true)(agentId, text),
     ...(deps.vault !== undefined ? { redact: text => outboundRedactor(deps.vault!.heldValues())(text) } : {}),
@@ -128,6 +132,33 @@ export function routineNotices(scheduler: Pick<Scheduler, "onLifecycle">, deps: 
     });
   };
   const localeOf = (chatKey: string) => resolveLocale({ channelType: chatKey.split(":")[0] });
+
+  /**
+   * An organisation's failing routine is said from its exception episode (INV-3003): the same episode the help webhook sends as
+   * `run.failed` and `run.failed.resolved`, so the chat and the webhook are two outputs of one window and agree on when it opened
+   * and closed. The scheduler's own failure only lends the words and the route (its name, its escalation chat).
+   */
+  const lastFailure = new Map<string, NamedFailure>();
+  const continuous = (agent: string | undefined) => agent !== undefined && deps.orchestrator?.spendLimits?.alertsOnly?.(agent) === true;
+  const sayEpisode = (entry: ExceptionEntry, change: EpisodeChange) => {
+    if (entry.kind !== "routine" || entry.outcome !== "failed" || !continuous(entry.agent)) return;
+    const slug = routineOfKey(entry.subject).slug;
+    queueMicrotask(() => { // the run's own failure, with its route, is lent right after the episode is written
+      const failure = lastFailure.get(slug), name = failure?.name ?? slug, escalate = failure?.escalate;
+      if (change === "opened") {
+        const about = `routine failed: ${slug}`;
+        void explainFailure({ toChat: urgentChat(about), toPeople: toPeople(about, true), localeOf, onPage: onPage(entry.agent), log },
+          { slug, name, reason: entry.reason, continuing: true, ...(entry.agent !== undefined ? { agent: entry.agent } : {}), ...(escalate !== undefined ? { escalate } : {}) });
+      } else if (entry.resolution === "succeeded") {
+        lastFailure.delete(slug);
+        const about = `routine running again: ${slug}`;
+        void explainRecovery({ toChat: (chatKey, text, agentId) => channels.tryPushToChat(chatKey, text, { kind: "notice", about, ...(agentId !== undefined ? { from: agentId } : {}) }),
+          toPeople: toPeople(about, false), localeOf, onPage: onPage(entry.agent), log },
+        { name, failures: entry.attempt, since: entry.firstAt, ...(entry.agent !== undefined ? { agent: entry.agent } : {}), ...(escalate !== undefined ? { escalate } : {}) });
+      }
+    });
+  };
+  const unwatch = ledger?.watch(sayEpisode);
 
   scheduler.onLifecycle = event => {
     switch (event.kind) {
@@ -155,6 +186,8 @@ export function routineNotices(scheduler: Pick<Scheduler, "onLifecycle">, deps: 
       }
       case "failed": {
         const { failure } = event, about = `routine failed: ${failure.slug}`;
+        // An organisation's routine (INV-3003): said from its exception episode below, once when it opens and once when it closes.
+        if (failure.continuing === true) { lastFailure.set(failure.slug, failure); return; }
         const escalateChat = failure.escalate?.includes(":") ? failure.escalate : undefined;
         void explainFailure({
           toChat: urgentChat(about), toPeople: toPeople(about, true),
@@ -169,5 +202,5 @@ export function routineNotices(scheduler: Pick<Scheduler, "onLifecycle">, deps: 
       }
     }
   };
-  return () => { stopped = true; stopHelp?.(); };
+  return () => { stopped = true; stopHelp?.(); unwatch?.(); };
 }

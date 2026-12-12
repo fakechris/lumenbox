@@ -7,11 +7,9 @@
  * What it says leaves by the doors everything else leaves by, with held values scrubbed on the way out.
  */
 
-import { join } from "node:path";
 import type { AgentBus } from "../agents/bus.ts";
 import type { AgentRegistry } from "../agents/registry.ts";
 import type { ChannelManager } from "../channels/manager.ts";
-import { agentboxHome } from "../config.ts";
 import { EventIntake } from "../host/event-intake.ts";
 import { type ExceptionLedger, noteUrgentEvent } from "../host/exceptions.ts";
 import type { PendingWork } from "../host/pending-work.ts";
@@ -32,6 +30,8 @@ export interface IntakeHost {
   settleIn(agentId: string, conversation?: string): Promise<void>;
   replyForMessage(agentId: string, messageId: string, conversation?: string): string;
   eventIntake?: EventIntake;
+  /** Whether an agent runs continuously (an organisation's, INV-3001): its failing routine is said from its exception episode (INV-3003). */
+  spendLimits?: { alertsOnly?(agentId?: string): boolean } | undefined;
 }
 
 export interface IntakeDoors {
@@ -43,8 +43,8 @@ export interface IntakeDoors {
   redact?: (text: string) => string;
   broadcast: (event: { type: "error"; message: string; boxId: string; agentId?: string }) => void;
   log: (line: string) => void;
-  /** Where the ledger is kept; the installation's home unless a test says. */
-  path?: string;
+  /** Where the ledger is kept, given by the caller: nothing on this path reads the installation's home itself. */
+  path: string;
   /** A host that recovers behind a start gate looks at its open events again once the gate is open (start-gate.ts, INV-2852); without one, at once. */
   started?: Promise<unknown>;
 }
@@ -53,7 +53,7 @@ export function wireEventIntake(host: IntakeHost, doors: IntakeDoors): EventInta
   const forks = (agentId: string) => host.pendingWork?.forks?.children(agentId) ?? [];
   const redact = doors.redact ?? (text => text);
   const intake = new EventIntake({
-    path: doors.path ?? join(agentboxHome(), "events.jsonl"),
+    path: doors.path,
     bus: host.bus,
     forks,
     settleIn: (agentId, conversation) => host.settleIn(agentId, conversation),
