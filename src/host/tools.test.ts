@@ -77,9 +77,15 @@ test("AskUser hands the question to a person and stops, rather than guessing or 
     },
   } as unknown as Parameters<typeof dispatchTool>[2];
 
+  // The schema requires a default and so does the handler: nothing is sent without one (INV-2975).
+  const bare = await dispatchTool("AskUser", { question: "Which quarter did you mean, this one or last?" }, context);
+  assert.equal(bare.isError, true);
+  assert.match(bare.text, /name a `default`/);
+  assert.equal(asked.length, 0, "a question without a default never reaches the person");
+
   const result = await dispatchTool(
     "AskUser",
-    { question: "Which quarter did you mean, this one or last?", options: ["this", "last"] },
+    { question: "Which quarter did you mean, this one or last?", options: ["this", "last"], default: "this quarter" },
     context
   );
   assert.ok(!result.isError);
@@ -102,7 +108,7 @@ test("AskUser hands the question to a person and stops, rather than guessing or 
   assert.match(alone.text, /nobody to ask/);
 
   // Reachable in principle, but this agent has never been driven from anywhere.
-  const undeliverable = await dispatchTool("AskUser", { question: "anything?" }, {
+  const undeliverable = await dispatchTool("AskUser", { question: "anything?", default: "go on" }, {
     ...context,
     askUser: async () => undefined,
   } as unknown as Parameters<typeof dispatchTool>[2]);
@@ -124,6 +130,7 @@ test("AskUser hands the question to a person and stops, rather than guessing or 
         { title: "跳过这篇" },
         "直接问作者",
       ],
+      default: "跳过这篇",
     },
     context
   );
