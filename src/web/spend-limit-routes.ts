@@ -27,7 +27,7 @@ export async function spendLimitRoute(
   // An organisation agent's operating mode (INV-3001): "stops" puts it back on stopping lines, null back on the organisation default.
   if (body.operating !== undefined) {
     const mode = body.operating === null || body.operating === "" ? null : body.operating;
-    if (mode !== null && mode !== "continuous" && mode !== "stops") return { status: 400, body: { error: `operating must be "continuous" or "stops"` } };
+    if (mode !== null && mode !== "continuous" && mode !== "stops") return { status: 400, body: apiError("spend-operating-invalid") };
     const refused = unrecorded(deps.record, { act: "spend.operating", subject: id, after: mode ?? "default" }); if (refused) return refused;
     limits.setOperating(id, mode);
     return { status: 200, body: { ...limits.today(id), ...(mode !== null ? { operating: mode } : {}) } };
