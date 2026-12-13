@@ -859,11 +859,7 @@ export class Scheduler {
       const run = this.launch(skill, agent, taken, async () => {
         try {
           const got = await runAndSay(agent, prompt, skill.allowedTools, skill.slug, taken);
-          if (typeof got === "string") {
-            said = got;
-            const line = skill.process && reportedLine(said);
-            return line ? { said: line } : undefined;
-          }
+          if (typeof got === "string") { said = got; return; }
           if ("code" in got && got.code?.startsWith("help_")) { failure = got.reason ?? "This routine needs your help."; return got; }
           if ("code" in got) { failure = `${skill.name} did not run: its agent is busy with an earlier request; send it again later.`; return got; }
           said = got.said;
