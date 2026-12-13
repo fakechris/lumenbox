@@ -42,6 +42,7 @@ export interface OrgConnectorRecord {
   clientSecretId?: string;
   scopes?: string[];
   readerId?: string;
+  routineGrant?: { owner: string; slug: string; key: string; definition: string; fingerprint: string };
   readRevision?: string;
   endpointUrl?: string;
   authHeader?: string;
@@ -146,6 +147,7 @@ export class OrgConnectorStore {
       const updated: OrgConnectorRecord = {
         ...existing,
         ...input,
+        routineGrant: undefined,
         readRevision: input.readerId ? randomUUID() : undefined,
         id: existing.id,
         memberBindings: existing.memberBindings,
@@ -192,11 +194,20 @@ export class OrgConnectorStore {
   }
 
   /** Changes stored fields without counting as a save (`updatedAt` stays): for the INV-2810 migration. */
+  delegate(id: string, revision: string, grant?: OrgConnectorRecord["routineGrant"]) {
+    const record = this.items.find(row => row.id === id && row.readRevision === revision);
+    if (!record) return false;
+    const before = this.items;
+    this.items = before.map(row => row === record ? { ...row, routineGrant: grant, readRevision: randomUUID(), updatedAt: new Date().toISOString() } : row);
+    try { this.save(); } catch (error) { this.items = before; throw error; }
+    return true;
+  }
+
   patch(id: string, change: Partial<Pick<OrgConnectorRecord, "clientSecretId" | "managedSecretId" | "secretNeeded">>): void {
     const existing = this.items.find(item => item.id === id);
     if (!existing) return;
     this.failures.delete(id);
-    if (existing.readerId) existing.readRevision = randomUUID();
+    if (existing.readerId) { existing.readRevision = randomUUID(); delete existing.routineGrant; }
     for (const [key, value] of Object.entries(change) as [keyof typeof change, unknown][]) {
       if (value === undefined) delete existing[key];
       else (existing as unknown as Record<string, unknown>)[key] = value;

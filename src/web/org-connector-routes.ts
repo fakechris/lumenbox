@@ -4,7 +4,7 @@
  *   - POST /api/org-connectors/save     (admin only, ledger-recorded)
  *   - POST /api/org-connectors/remove   (admin only, ledger-recorded)
  *   - POST /api/org-connectors/secret   (admin only, ledger-recorded: enters a connection's secret and nothing else)
- *   - POST /api/org-connectors/bind     (refused: no member sign-in or key is wired to an agent yet, so nothing is "bound")
+ *   - POST /api/org-connectors/bind     (admin delegation to a routine version only, never a member key)
  *   - POST /api/org-connectors/unbind   (admin & driver: removes a personal key saved before INV-2810)
  *
  * Only a managed read explicitly assigned to one agent in one box is callable.
@@ -30,6 +30,8 @@ export interface OrgConnectorVault {
 
 export interface OrgConnectorRouteDeps {
   store: OrgConnectorStore;
+  routineSnapshot?: import("../host/org-reads.ts").RoutineSnapshot;
+  mayDelegate?: (record: OrgConnectorRecord, owner: string) => boolean;
   canReadOrg?: (record: OrgConnectorRecord) => boolean;
   vault: OrgConnectorVault;
 }
@@ -86,7 +88,7 @@ function bindingOf(record: OrgConnectorRecord, ctx: Pick<OrgConnectorRouteContex
   return undefined;
 }
 
-function viewOf(record: OrgConnectorRecord, deps: OrgConnectorRouteDeps, ctx: Pick<OrgConnectorRouteContext, "personId" | "principalId">) {
+function viewOf(record: OrgConnectorRecord, deps: OrgConnectorRouteDeps, ctx: Pick<OrgConnectorRouteContext, "personId" | "principalId" | "role">) {
   const mine = bindingOf(record, ctx);
   return {
     id: record.id,
@@ -108,6 +110,7 @@ function viewOf(record: OrgConnectorRecord, deps: OrgConnectorRouteDeps, ctx: Pi
     visibility: record.visibility,
     enabled: record.enabled,
     readerId: record.readerId,
+    ...(ctx.role === "admin" ? { readRevision: record.readRevision, delegatedRoutine: record.routineGrant?.slug } : {}),
     inUse: deps.canReadOrg?.(record) ?? false,
     readFailed: deps.store.readFailed(record.id),
     hasSavedKey: Boolean(mine?.binding.secretId),
@@ -268,6 +271,27 @@ export async function orgConnectorRoute(deps: OrgConnectorRouteDeps, ctx: OrgCon
   }
 
   if (ctx.route === "POST /api/org-connectors/bind") {
+    const body = await ctx.body();
+    if (body.routine !== undefined) {
+      if (ctx.refusedAdmin()) return true;
+      const owner = ctx.personId, record = deps.store.byId(String(body.id));
+      const denied = () => { ctx.send(409, apiError("org-read-delegation")); return true; };
+      if (!owner || !ctx.principalId || !record?.readRevision || body.revision !== record.readRevision) return denied();
+      let grant: OrgConnectorRecord["routineGrant"];
+      if (body.routine !== null) {
+        const slug = typeof body.routine === "string" ? body.routine.trim() : "";
+        if (!slug || !deps.canReadOrg?.(record) || !deps.mayDelegate?.(record, owner)) return denied();
+        const scope = await deps.routineSnapshot?.(record, slug).catch(() => undefined);
+        if (!scope || !deps.mayDelegate(record, owner) || deps.store.byId(record.id)?.readRevision !== record.readRevision) return denied();
+        if (body.fingerprint === undefined) { ctx.send(200, { fingerprint: scope.fingerprint }); return true; }
+        if (scope.fingerprint !== body.fingerprint) return denied();
+        grant = { ...scope, slug, owner };
+      }
+      if (ctx.adminActRefused({ act: "org-connector.delegate", subject: record.name, to: grant ? grant.slug + "/" + grant.fingerprint : "revoked" })) return true;
+      if (!deps.store.delegate(record.id, record.readRevision, grant)) return denied();
+      ctx.send(200, { ok: true });
+      return true;
+    }
     ctx.send(409, apiError("org-connectors-not-in-use"));
     return true;
   }

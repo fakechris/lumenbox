@@ -20,6 +20,8 @@ import {
   sanitizeUrlSecrets,
 } from "../host/custom-connectors.ts";
 import type { Grant } from "../host/vault.ts";
+import { routineOutboundForHost } from "../host/routine-outbound.ts";
+import { routineContentHash } from "../host/routine-grants.ts";
 import { OrgConnectorStore } from "../host/org-connectors.ts";
 import { OrgSharedCatalogStore } from "../host/org-shared-catalog.ts";
 import { orgConnectorRoute } from "./org-connector-routes.ts";
@@ -87,6 +89,8 @@ export interface AppConnectorRouteDeps {
   probe?: (entry: ParsedMcpEntry, bearerToken?: string) => Promise<McpProbeResult>;
   chatChannels?(includeDetail: boolean): ChatChannelSummary[];
   orgConnectors?: OrgConnectorStore;
+  routineSnapshot?: import("../host/org-reads.ts").RoutineSnapshot;
+  mayDelegate?: (record: import("../host/org-connectors.ts").OrgConnectorRecord, owner: string) => boolean;
   canReadOrg?: (record: import("../host/org-connectors.ts").OrgConnectorRecord) => boolean;
   orgCatalog?: OrgSharedCatalogStore;
   topology?: TopologyRouteDeps;
@@ -225,28 +229,47 @@ export function isAppConnectorRoute(route: string): boolean {
     || route.includes("/api/org-catalog") || route.includes("/api/org-topology") || route === "GET /api/chat-channels/summary";
 }
 
+export function readerSnapshot(host: () => import("../host/orchestrator.ts").Orchestrator): import("../host/org-reads.ts").RoutineSnapshot {
+  return async (record, slug) => {
+    if (!record.readerId || record.visibility.kind !== "boxes" || !slug) return;
+    const live = await routineOutboundForHost(host(), {}).resolve(slug, record.readerId);
+    if (!live?.contentHash || live.unverified || live.boxId !== record.visibility.boxIds[0] || live.slug !== slug) return;
+    return { key: host().scheduler.keyOf({ slug, boxId: live.boxId }), definition: routineContentHash(live.files), fingerprint: live.contentHash };
+  };
+}
+
 export function createOrgConnectorStores(home: string, vault: import("../host/vault.ts").Vault, registry: Pick<import("../agents/registry.ts").AgentRegistry, "boxOf">,
-  directory: () => Pick<import("../host/principals.ts").Principals, "personOf" | "resolve" | "list">) {
+  directory: () => Pick<import("../host/principals.ts").Principals, "personOf" | "resolve" | "list">,
+  routineSnapshot?: import("../host/org-reads.ts").RoutineSnapshot) {
   const orgConnectors = new OrgConnectorStore(home);
-  const reads = new OrgReads(orgConnectors, vault, undefined, who => {
+  const mayDelegate = (record: import("../host/org-connectors.ts").OrgConnectorRecord, owner: string) => {
+    const person = directory().personOf(owner);
+    if (!record.readerId || !person || person.id !== owner || person.role !== "admin" || !person.identities.length) return false;
+    const box = registry.boxOf(record.readerId);
+    return record.visibility.kind === "boxes" && record.visibility.boxIds[0] === box.id && mayEnterBox(box, owner);
+  };
+  const reads = new OrgReads(orgConnectors, vault, undefined, (who, record) => {
     try {
       const box = registry.boxOf(who.agentId);
       if (box.id !== who.boxId) return false;
-      if (who.principalId === undefined) return who.liveRoutine?.() === true;
+      if (who.principalId === undefined) {
+        const run = who.routine?.(), grant = record.routineGrant;
+        return !!run?.definition && !!grant && run.key === grant.key && run.definition === grant.definition && mayDelegate(record, grant.owner);
+      }
       const people = directory(), stamp = who.orgReader;
       if (stamp?.gateway) return !people.list().length && stamp.member === who.principalId && mayEnterBox(box, stamp.member);
       const person = stamp ? people.resolve(who.principalId) : people.personOf(who.principalId);
       if (stamp && person?.id !== stamp.member) return false;
       return !!person && person.identities.length > 0 && person.role !== "viewer" && mayEnterBox(box, person.id);
     } catch { return false; }
-  });
+  }, routineSnapshot);
   const oauth = new OAuthGate(vault, undefined, undefined, reads);
   const canReadOrg = (record: import("../host/org-connectors.ts").OrgConnectorRecord) => {
     if (!record.readerId) return false;
     try { return reads.allows(record, { agentId: record.readerId, boxId: registry.boxOf(record.readerId).id }); }
     catch { return false; }
   };
-  return { oauth, orgStores: { orgConnectors, canReadOrg, orgCatalog: new OrgSharedCatalogStore(home) } };
+  return { oauth, orgStores: { orgConnectors, canReadOrg, routineSnapshot, mayDelegate, orgCatalog: new OrgSharedCatalogStore(home) } };
 }
 
 export async function appConnectorRoute(deps: AppConnectorRouteDeps, ctx: AppConnectorRouteContext): Promise<boolean> {
@@ -299,7 +322,7 @@ export async function appConnectorRoute(deps: AppConnectorRouteDeps, ctx: AppCon
   if (ctx.route.includes("/api/org-connectors") && deps.orgConnectors) {
     return orgConnectorRoute(
       {
-        store: deps.orgConnectors, canReadOrg: deps.canReadOrg,
+        store: deps.orgConnectors, canReadOrg: deps.canReadOrg, routineSnapshot: deps.routineSnapshot, mayDelegate: deps.mayDelegate,
         vault: {
           setSecret: i => { if (deps.vault.setSecret) deps.vault.setSecret(i); else deps.vault.put?.(i.id, i.value, i.grants, { label: i.description }); },
           removeSecret: id => { if (deps.vault.removeSecret) deps.vault.removeSecret(id); else deps.vault.remove?.(id); },

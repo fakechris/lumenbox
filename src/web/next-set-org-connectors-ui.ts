@@ -212,6 +212,31 @@ function renderOrgConnectorsAdminBlock(view) {
         card.appendChild(el("p", "why", t("ui.next.orgc.secretNeededWhy")));
       }
       if (item.secretNeeded || item.readerId) card.appendChild(orgConnReenter(item));
+      if (item.readRevision && item.readerId) {
+        var delegation = el("div", "acts"), slug = el("input");
+        slug.value = item.delegatedRoutine || "";
+        var allow = el("button", "act", t("ui.next.orgc.delegate"));
+        var payload = { id: item.id, revision: item.readRevision };
+        function commit(change) {
+          postJson("/api/org-connectors/bind", Object.assign({}, payload, change)).then(loadOrgConnUi, failed);
+        }
+        allow.addEventListener("click", function () {
+          var routine = slug.value.trim();
+          if (!routine) { slug.focus(); return; }
+          postJson("/api/org-connectors/bind", Object.assign({}, payload, { routine: routine })).then(function (preview) {
+            if (window.confirm(t("ui.next.orgc.confirmRoutine", { routine: routine, name: item.name, hash: preview.fingerprint.slice(0, 12) })))
+              commit({ routine: routine, fingerprint: preview.fingerprint });
+          }, failed);
+        });
+        delegation.appendChild(labelled(t("ui.next.orgc.routine"), slug));
+        delegation.appendChild(allow);
+        if (item.delegatedRoutine) {
+          var revoke = el("button", "act", t("ui.next.orgc.revokeRoutine"));
+          revoke.addEventListener("click", function () { commit({ routine: null }); });
+          delegation.appendChild(revoke);
+        }
+        card.appendChild(delegation);
+      }
       var acts = el("div", "acts");
       var rm = el("button", "act-danger", t("ui.next.vault.remove"));
       rm.addEventListener("click", function () {
