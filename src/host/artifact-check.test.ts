@@ -49,3 +49,63 @@ test("a ZIP entry comparison binds bytes, inputs and successful exit to the same
   assert.deepEqual(checksFor(tasks.get(task.id)!, path, "new version"), []);
   assert.equal(typeof await beginComparison([path, "/etc/passwd"], context, "check"), "string");
 });
+
+test("two commands compare selected values across formats, with distinct calls and stable inputs", async () => {
+  const tasks = new TaskStore(null);
+  const task = tasks.create({ title: "check", requester: "web", assigneeId: "agent" })!;
+  const output = "/home/box/work/report.html", source = "/home/box/work/rows.csv";
+  const files = new Map([[output, "<p>total 42</p>"], [source, "21,21"]]);
+  let call = 0;
+  const run = async (mode: string, command: string, stdout: string) => {
+    const context = { tasks, agent: { id: "agent" }, taskBinding: { taskId: task.id }, turnId: "t", toolUseId: String(++call),
+      box: { downloadFile: async (file: string) => {
+        const bytes = Buffer.from(files.get(file)!);
+        return { size: bytes.length, base64: bytes.toString("base64") };
+      } } } as unknown as ToolContext;
+    const finish = await beginComparison([mode, output, source], context, command);
+    assert.ok(typeof finish === "function");
+    await finish({ stdout, stderr: "", timed_out: false, exit_code: 0 });
+    return tasks.get(task.id)!.comparisons!.at(-1)!;
+  };
+  const reference = () => run("reference", "compute", "42");
+  const extract = (value = "42") => run("extract", "read", value);
+  assert.equal((await extract()).status, "changed");
+  assert.equal((await reference()).status, "pending");
+  assert.equal((await run("extract", "compute", "42")).status, "changed");
+  await reference();
+  files.set(source, "20,22");
+  assert.equal((await extract()).status, "changed");
+  await reference();
+  assert.equal((await extract("43")).status, "different");
+  const ref = await reference();
+  const match = await extract();
+  assert.equal(match.status, "equal");
+  assert.equal(match.reference?.call, ref.call);
+  assert.equal(match.expectedDigest, ref.stdoutDigest);
+  assert.equal((await run("reference", "compute", "  ")).status, "failed");
+  assert.equal((await extract()).status, "changed");
+});
+
+test("a renewed request cannot inherit comparisons even for identical files or accept a late reference", async () => {
+  const tasks = new TaskStore(null);
+  const fields = requestControls("[independent-check]\nCheck").fields;
+  const task = tasks.create({ ...fields, title: "Check", requester: "web", assigneeId: "agent" })!;
+  const path = "/home/box/work/file";
+  const context = { tasks, agent: { id: "agent" }, taskBinding: { taskId: task.id }, turnId: "t", toolUseId: "a",
+    box: { downloadFile: async () => ({ size: 2, base64: Buffer.from("42").toString("base64") }) } } as unknown as ToolContext;
+  const start = () => beginComparison([path, "/home/box/work/data"], context, "compute");
+  const result = { stdout: "42", stderr: "", exit_code: 0, timed_out: false };
+  const first = await start();
+  assert.ok(typeof first === "function");
+  await first(result);
+  const late = await start();
+  assert.ok(typeof late === "function");
+  const before = tasks.get(task.id)!;
+  const row = before.comparisons![0]!;
+  const renewed = { ...before, brief: { ...before.brief!, requests: ["new"] } };
+  assert.equal(checksFor(renewed, path, row.artifact.sha256).length, 0);
+  const original = tasks.get.bind(tasks);
+  tasks.get = id => id === task.id ? renewed : original(id);
+  assert.match(await late(result), /No comparison recorded/);
+  assert.equal(original(task.id)?.comparisons?.length, 1);
+});

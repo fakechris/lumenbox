@@ -3010,7 +3010,7 @@ ${outcome.text}`;
       if ((pendingBrief || finalText.trim()) && deliverableNudges < MAX_DELIVERABLE_NUDGES && !isolated && !confirmationPending) {
         const report = pendingBrief || missingFile || (!box || conversation === MAIN_CONVERSATION ? undefined :
           deliverableReport(await outboxFindings(box, chatFilesRoot(conversation, { kind: deps.boxKind, workDir: deps.boxWorkDir })), chinese));
-        if (report !== undefined) {
+        if (report !== undefined && delegation.retry(report, taskBinding && deps.tasks?.get(taskBinding.taskId))) {
           deliverableNudges += 1; sentBack = finalText;
           console.error(`[conduct] ${agent.profile.name}: delivery gate fired (${deliverableNudges}/${MAX_DELIVERABLE_NUDGES})`);
           registry.appendTranscript(agent.id, {

@@ -118,3 +118,19 @@ test("a comparison explains its scope and does not certify missing evidence", ()
     assert.ok(words(result).includes("ui.next.delivered." + status), status);
   }
 });
+
+test("an unresolved check stays visible alongside downloads even when a historical comparison matched", () => {
+  const { drawn } = page();
+  for (const comparison of ["changed", "missing", "equal", undefined]) {
+    const result = drawn.resultBlock!({ ...task, comparison }) as Node;
+    assert.equal(words(result).includes("ui.next.delivered.incomplete"), comparison === "changed" || comparison === "missing");
+  }
+});
+
+test("a pair of projections describes command output, not whole-file equality", () => {
+  const { drawn } = page();
+  const comparisons = [{ status: "equal", mode: "extract" }];
+  const result = drawn.resultBlock!({ ...task, deliverables: [{ ...task.deliverables[1], comparisons }] }) as Node;
+  assert.ok(words(result).includes("ui.next.delivered.valuesMatch"));
+  assert.ok(!words(result).includes("ui.next.delivered.equal"));
+});

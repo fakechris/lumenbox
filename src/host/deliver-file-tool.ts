@@ -12,11 +12,12 @@
  */
 import { MAIN_CONVERSATION } from "../agents/registry.ts";
 import { outcomeLine } from "../protocol/index.ts";
-import { checksFor } from "./artifact-check.ts";
+import { requestId } from "./delivery-evidence.ts";
+import { checksFor, deliveryChecks } from "./artifact-check.ts";
 import { checkDeliverable } from "./deliverables.ts";
 import { DOCKER_WORK, workDir } from "./box-paths.ts";
 import { chatFilesRoot } from "./prompt.ts";
-import { alreadyDelivered, DELIVERABLE_LIMIT_BYTES, writeSnapshot } from "./task-deliverables.ts";
+import { alreadyDelivered, DELIVERABLE_LIMIT_BYTES, digestOf, writeSnapshot } from "./task-deliverables.ts";
 import { isLive, type Task } from "./tasks.ts";
 import type { ToolContext, ToolOutcome } from "./tools.ts";
 
@@ -84,18 +85,23 @@ export async function deliverFileTool(context: ToolContext, input: Record<string
   const broken = problems.filter(problem => problem.severity === "broken");
   if (broken.length > 0) return refused(`${name} cannot be opened as its name says: ${broken.map(problem => problem.detail).join("; ")}. Regenerate it in the real format, then deliver it`);
 
+  const sha256 = digestOf(bytes);
+  const rows = checksFor(task, path, sha256);
+  const comparisons = await deliveryChecks(rows, context.box, context.signal);
   const current = board.get(task.id);
-  if (!current || !isLive(current.status) || current.assigneeId !== task.assigneeId || current.workRoot?.state.epoch !== task.workRoot?.state.epoch ||
+  if (!current || requestId(current) !== requestId(task) || !isLive(current.status) || current.assigneeId !== task.assigneeId || current.workRoot?.state.epoch !== task.workRoot?.state.epoch ||
       current.workRoot?.state.generation !== task.workRoot?.state.generation || current.workRoot?.state.status === "cancelled" || context.signal?.aborted)
     return refused("The work changed during delivery. Check the task before trying again.");
-  const sha256 = writeSnapshot(board.path, task.id, bytes);
-  const comparisons = checksFor(current, path, sha256);
+  if (JSON.stringify(rows) !== JSON.stringify(checksFor(current, path, sha256)))
+    return refused("The comparison changed during delivery. Re-read the results and deliver again.");
   const prior = alreadyDelivered(current, path, sha256);
   // A new request or a new comparison is a new submission even if the bytes did not change.
   const again = prior && prior.id !== current.brief?.previousFile &&
     JSON.stringify(prior.comparisons ?? []) === JSON.stringify(comparisons) ? prior : undefined;
+  writeSnapshot(board.path, task.id, bytes);
   const item = again ?? board.deliver(task.id, {
     ...(comparisons.length ? { comparisons } : {}),
+    ...(current.brief?.independent ? { request: requestId(current), generation: current.workRoot?.state.generation, epoch: current.workRoot?.state.epoch } : {}),
     name, path, relativePath: path.slice(work.length + 1), size: bytes.length, sha256, note, at: new Date().toISOString(), by: context.agent.id,
     ...(context.turnId !== undefined ? { run: context.turnId } : {}),
   });
@@ -122,7 +128,7 @@ export async function deliverFileTool(context: ToolContext, input: Record<string
     text:
       `${outcomeLine("ok")} ${again !== undefined ? `Already delivered: ${name} is ${item.id} on ${task.id}, the same bytes.` : `${name} (${bytes.length} bytes) is ${item.id} on ${task.id}: kept as it is now, listed on the task with a download.`}${chat}` +
       (comparisons.length ? "\nRecorded stdout comparisons: " + comparisons.map(c => (c.entry ?? name) + " " + c.status).join(", ") :
-        current.brief?.independent ? "\nNo matching comparison receipt. Disclose what you actually checked. Delivery does not verify the result." : "") +
+        current.brief?.independent ? "\nSaved. The requested check is still missing. Recompute from original inputs with bash check=[output path, input path, ...], then submit. Deliver again only if the file changed." : "") +
       (suspect.length > 0 ? `\nIt opens, but looks unfinished: ${suspect.join("; ")}. If that is not what was asked for, fix it and deliver again.` : ""),
   };
 }

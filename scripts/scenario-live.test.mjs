@@ -36,16 +36,18 @@ async function withEnv(vars, body) {
 }
 
 /** Stands where the orchestrator does and records the boxes live episodes were given. */
-function recordingOrchestrator() {
+function recordingOrchestrator(connected = true) {
+  const calls = [];
   const boxes = [];
   class Orchestrator {
     bus = { idle: async () => {} };
     constructor(options) {
       boxes.push(options.boxProvisioner?.boxName ?? DEFAULT_CONTAINER);
     }
-    async prompt() {}
+    async connectBox() { calls.push("connect"); return { connected }; }
+    async prompt() { calls.push("prompt"); }
   }
-  return { Orchestrator, boxes };
+  return { Orchestrator, boxes, calls };
 }
 
 const scenario = { name: "t", say: "hello", expect: {} };
@@ -64,10 +66,18 @@ test("a live scenario never runs in the installation's own box", async () => {
   const stand = recordingOrchestrator();
   await withEnv({ AGENTBOX_CONTAINER: name, AGENTBOX_TOKEN: "t", AGENTBOX_BOXD_URL: "http://127.0.0.1:1" }, () => liveEpisode(scenario, {}, stand));
   assert.deepEqual(stand.boxes, [name]);
+  assert.deepEqual(stand.calls, ["connect", "prompt"]);
   assert.ok(name.startsWith(EVAL_PREFIX));
 });
 
 test("the scenarios' box cannot be pointed at the installation's own, by a flag or by the environment", async () => {
   await withEnv({}, () => assert.rejects(openEvalBox({ argv: ["--box", "use", DEFAULT_CONTAINER], isolated: true }), /installation's own box/));
   await withEnv({ AGENTBOX_CONTAINER: DEFAULT_CONTAINER }, () => assert.rejects(openEvalBox({ argv: [], isolated: true }), /installation's own box/));
+});
+
+test("a disconnected eval sandbox fails before a live model can run without its tools", async () => {
+  const stand = recordingOrchestrator(false);
+  await withEnv({ AGENTBOX_CONTAINER: evalBoxName("offline"), AGENTBOX_TOKEN: "t" },
+    () => assert.rejects(liveEpisode(scenario, {}, stand), /could not connect/));
+  assert.deepEqual(stand.calls, ["connect"]);
 });

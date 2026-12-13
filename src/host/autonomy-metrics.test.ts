@@ -92,3 +92,20 @@ test("routines are counted by their own result, and plans by how they committed 
   assert.match(renderMetrics(metrics), /Routines: 3 run\(s\) \(done 1, partial 1\)/);
   assert.match(renderMetrics(metrics), /Plans: 1 done, 1 partial, 0 failed/);
 });
+
+test("evidence metrics read board snapshots once, ignore future edits and separate human decisions", () => {
+  const task = {
+    id: "t1", updatedAt: at(3), status: "done", brief: { independent: true, requests: ["r"] },
+    history: [{ at: at(1), status: "blocked" }, { at: at(3), status: "done", closed: "delivery" }],
+    deliverables: [{ path: "x", at: at(2), sha256: "a" }],
+  };
+  const rows = [task, task, { ...task, updatedAt: at(90), deliverables: [] },
+    { ...task, id: "t2", delivery: { action: "accept" }, history: [{ at: at(3), status: "done" }] },
+    { ...task, id: "t3", history: [], brief: undefined },
+  ].map(task => JSON.stringify({ kind: "task", task }));
+  const report = computeMetrics({ turns: [], usage: [], schedules: [], tasks: [...rows, "{", '{"kind":"counter","value":4}'],
+    log: [], fromMs: T0, toMs: T0 + 60 * 60_000 });
+  assert.equal(report.interruptions.blockedTasks, 1);
+  assert.deepEqual(report.comparisons, { requested: 2, equal: 0, missing: 2, changed: 0, different: 0, failed: 0, doneWithGap: 2, explicitlyAcceptedWithGap: 1 });
+  assert.match(renderMetrics(report), /2 done with a gap/);
+});

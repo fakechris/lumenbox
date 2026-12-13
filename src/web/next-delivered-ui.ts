@@ -68,7 +68,10 @@ function deliveredEntry(taskId, file, previews) {
     if (!checks.length) box.appendChild(el("div", "why", t("ui.next.delivered.absent")));
     checks.forEach(function (check) {
       var args = { file: check.entry || newest.name };
-      var msg = check.status === "equal" ? t("ui.next.delivered.equal", args) : check.status === "different" ? t("ui.next.delivered.different", args) :
+      var msg = check.status === "pending" ? t("ui.next.delivered.pending", args) :
+        check.mode === "extract" && check.status === "equal" ? t("ui.next.delivered.valuesMatch", args) :
+        check.mode === "extract" && check.status === "different" ? t("ui.next.delivered.valuesDiffer", args) :
+        check.status === "equal" ? t("ui.next.delivered.equal", args) : check.status === "different" ? t("ui.next.delivered.different", args) :
         check.status === "changed" ? t("ui.next.delivered.changed", args) : t("ui.next.delivered.failed", args);
       box.appendChild(el("div", "why", msg));
     });
@@ -97,6 +100,7 @@ function deliveredEntry(taskId, file, previews) {
 
 /** A task's files as entries into a box, and what is left of its evidence: lines that name no delivered file, as text. */
 function deliveredInto(box, task, evidence, surface) {
+  if (task.comparison && task.comparison !== "equal") box.appendChild(el("div", "why", t("ui.next.delivered.incomplete")));
   var read = deliveredFiles(task.deliverables || [], evidence || [], DELIVERED_WORK);
   read.files.forEach(function (file) { box.appendChild(deliveredEntry(task.id, file, store.ui.deliveredPreviews[surface])); });
   read.evidence.forEach(function (line) { box.appendChild(el("div", "evidence", line)); });

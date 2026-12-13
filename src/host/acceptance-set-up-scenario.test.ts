@@ -224,9 +224,8 @@ test("only an actual comparison of the exact version accompanies a submission", 
         { call: "DeliverFile", input: { path, note: "Recheck failed." } },
         { call: "write_file", input: { path, content: "43" } },
         { call: "DeliverFile", input: { path, note: "Changed." } },
-        { say: "Last edit unchecked." },
       ];
-      return replies[round];
+      return replies[round] ?? { say: "Last edit unchecked." };
     },
   });
   try {
@@ -236,7 +235,8 @@ test("only an actual comparison of the exact version accompanies a submission", 
     assert.equal(task.deliverables![0]!.comparisons?.[0]?.status, "equal");
     assert.equal(task.deliverables![1]!.comparisons?.[0]?.status, "failed");
     assert.equal(task.deliverables![2]!.comparisons, undefined);
-    assert.equal(task.status, "done");
+    assert.equal(task.status, "blocked");
+    assert.equal(task.delivery?.action, "handoff");
   } finally { result.cleanup(); }
 });
 
@@ -310,4 +310,63 @@ test("offline tasks can report progress and register downloads without sending a
   assert.equal(offlineRefusal("Tell", { text: "Checking." }, context), undefined);
   assert.equal(offlineRefusal("Tell", { text: "Result", files: ["result.csv"] }, context)?.outcome, "refused");
   assert.equal(offlineRefusal("DeliverFile", { path: "result.csv" }, context), undefined);
+});
+
+test("a missing comparison can be repaired without human review or a second reader (INV-3020)", async () => {
+  const tasks = new TaskStore(join(tempDir("repair-"), "tasks.jsonl"));
+  const path = "/home/box/work/result.csv", source = "/home/box/work/source.csv";
+  let reads = 0;
+  const steps: ScriptedReply[] = [
+    { call: "write_file", input: { path: source, content: "42" } },
+    { call: "write_file", input: { path, content: "42" } },
+    { call: "DeliverFile", input: { path, note: "First copy" } },
+    { say: "Done." },
+    { call: "bash", input: { command: "cat " + source, check: [path, source] } },
+  ];
+  const result = await runEpisode({
+    tasks, team: [{ name: "Nova" }], says: ["[independent-check]\nCompare with source."],
+    reviewWork: async () => {
+      reads++;
+      return JSON.stringify({ offline: false, fileDelivery: false, independent: false, adviceOnly: false, signOff: false });
+    },
+    script: ({ round }) => steps[round] ?? { say: "Compared the two files." },
+  });
+  try {
+    const task = new TaskStore(tasks.path).list()[0]!;
+    assert.equal(task.status, "done");
+    assert.equal(task.history.at(-1)?.closed, "delivery");
+    assert.equal(task.deliverables?.length, 1);
+    assert.equal(taskBoardRecord(task).comparison, "equal");
+    assert.equal(taskBoardRecord(task).deliverables?.[0]?.comparisons?.[0]?.status, "equal");
+    assert.equal(reads, 1);
+    assert.equal(result.score.rounds, 6);
+  } finally { result.cleanup(); }
+});
+
+test("a failed, divergent or stale comparison prevents submission, keeps the file and retries only on progress", async () => {
+  for (const variant of ["failed", "different", "changed"]) {
+    const tasks = new TaskStore(join(tempDir("unresolved-"), "tasks.jsonl"));
+    const path = "/home/box/work/result.csv", source = "/home/box/work/source.csv";
+    const steps: ScriptedReply[] = [
+      { call: "write_file", input: { path: source, content: "42" } },
+      { call: "write_file", input: { path, content: variant === "different" ? "41" : "42" } },
+      { call: "bash", input: { command: variant === "failed" ? "false" : "cat " + source, check: [path, source] } },
+    ];
+    if (variant === "changed") steps.push({ call: "write_file", input: { path: source, content: "43" } });
+    steps.push({ call: "DeliverFile", input: { path, note: "Checked" } });
+    const result = await runEpisode({
+      tasks, team: [{ name: "Nova" }], says: ["[independent-check]\n[file-delivery]\nCompare the result."],
+      script: ({ round }) => steps[round] ?? (round === steps.length
+        ? { call: "Tasks", input: { action: "submit", id: tasks.list()[0]!.id, note: "Verified." } }
+        : { say: "Everything is correct." }),
+    });
+    try {
+      const task = new TaskStore(tasks.path).list()[0]!;
+      assert.equal(taskBoardRecord(task).comparison, variant);
+      assert.equal(task.status, "blocked");
+      assert.equal(task.deliverables?.length, 1);
+      assert.equal(task.delivery?.action, "handoff");
+      assert.equal(result.score.rounds, steps.length + 3);
+    } finally { result.cleanup(); }
+  }
 });

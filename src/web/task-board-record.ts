@@ -3,6 +3,7 @@ import {workRootSummary} from "../host/work-root-store.ts";
 import { summarizeTaskProgress, type ProgressSourceAccess } from "../host/task-progress.ts";
 /** Board previews contain no full history, fork ledger or configuration history. Open the task for those. */
 import type { Task } from "../host/tasks.ts";
+import { comparisonState, fileChecks } from "../host/delivery-evidence.ts";
 import { type DeliveryPart, parseDelivery } from "../host/delivery-report.ts";
 import { askOf, splitAsk } from "../host/person-ask.ts";
 import { receiptOf } from "../host/person-word.ts";
@@ -27,6 +28,7 @@ export function taskBoardRecord(task: Task, access?: ProgressSourceAccess, isAge
   const last = task.history.at(-1), report = lastReport(task), ask = askOf(task), receipt = receiptOf(task, isAgent);
   return {
     work:workRootSummary(task),
+    comparison: comparisonState(task),
     progress: summarizeTaskProgress(task, 3, access),
     id: task.id, title: task.title, status: task.status, requester: task.requester,
     assigneeId: task.assigneeId, conversation: task.conversation, reviewerId: task.reviewerId, updatedAt: task.updatedAt, createdAt: task.createdAt,
@@ -41,7 +43,7 @@ export function taskBoardRecord(task: Task, access?: ProgressSourceAccess, isAge
     // What was handed over, by name: the card lists the files and opens them where it stands (INV-1923).
     // Where each is in the work directory and when, so deliveries of one file are one entry with versions (INV-2740).
     ...(task.deliverables?.length ? { deliverables: task.deliverables.map(file => ({ id: file.id, name: file.name, note: file.note, size: file.size, at: file.at,
-      ...(file.comparisons || task.brief?.independent ? { comparisons: (file.comparisons ?? []).map(c => ({ entry: c.entry, status: c.status })) } : {}),
+      ...(file.comparisons || task.brief?.independent ? { comparisons: fileChecks(task, file).map(c => ({ entry: c.entry, status: c.status, ...(c.mode ? { mode: c.mode } : {}) })) } : {}),
       relativePath: deliveredWhere(file, DOCKER_WORK) })) } : {}),
     history: last ? [{ at: last.at, by: last.by, status: last.status, note: preview(last.note, 160), ...(last.options?.length ? { options: last.options } : {}) }] : [],
   };
