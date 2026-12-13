@@ -23,6 +23,7 @@ export interface RootRequest {
   state: "prepared" | "queued" | "started";
   admission?: number;
   selectionTaskId?: string;
+  pendingBrief?: string;
   requestOf?: string;
 }
 export interface TaskWorkRoot {
@@ -304,6 +305,7 @@ export class TaskWorkRoots implements RootPersistence {
     const request: RootRequest = {
       id: message.id,
       hash,
+      ...(!message.synthetic && message.fromId === "user" ? { pendingBrief: redactText(message.text) } : {}),
       relation: continuing ? "continue" : task ? "explicit" : "new",
       state: "prepared",
       ...(message.requestOf ? { requestOf: message.requestOf } : {}),

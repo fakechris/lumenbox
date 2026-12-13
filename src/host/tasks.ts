@@ -237,7 +237,12 @@ export class TaskStore {
     if (!latest?.workRoot || latest.assigneeId !== before.assigneeId || latest.workRoot.state.status === "cancelled"
       || latest.workRoot.state.generation !== before.workRoot?.state.generation || latest.workRoot.state.epoch !== before.workRoot?.state.epoch)
       throw new Error("The work changed while its constraints were being read.");
-    this.saveRoot({ ...latest, ...constraintFields(latest, brief) });
+    const requests = latest.workRoot.requests?.map(row => {
+      if (!brief.requests.includes(row.id)) return row;
+      const { pendingBrief: _, ...done } = row;
+      return done;
+    });
+    this.saveRoot({ ...latest, ...constraintFields(latest, brief), workRoot: { ...latest.workRoot, ...(requests ? { requests } : {}) } });
   }
   recordComparison(task: Task, receipt: import("./artifact-check.ts").ArtifactCheck): void {
     this.saveRoot({ ...task, comparisons: [...(task.comparisons ?? []), receipt].slice(-16) });

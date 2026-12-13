@@ -239,3 +239,75 @@ test("only an actual comparison of the exact version accompanies a submission", 
     assert.equal(task.status, "done");
   } finally { result.cleanup(); }
 });
+
+test("a failed reader cannot silently finish a file request with a text-only answer", async () => {
+  const tasks = new TaskStore(null);
+  const result = await runEpisode({
+    tasks, team: [{ name: "Nova" }], says: ["Give me a downloadable file."],
+    reviewWork: async () => undefined,
+    script: () => ({ say: "You have the report." }),
+  });
+  try {
+    const task = tasks.list()[0]!;
+    assert.equal(task.status, "blocked");
+    assert.equal(task.history.at(-1)?.delivery?.action, "handoff");
+  } finally { result.cleanup(); }
+});
+
+test("a recovery reinterprets only started requests whose constraints were not recorded", async () => {
+  const { ReadDelegation } = await import("./work-brief.ts");
+  const tasks = new TaskStore(join(tempDir("recover-brief-"), "tasks.jsonl"));
+  const task = tasks.create({ title: "Analysis", requester: "web", assigneeId: "a", workRoot: {
+    state: { id: "w1", owner: "a", conversation: "main", generation: 1, epoch: 0, status: "running", messages: ["r"], peers: [], awaiting: [] },
+    requests: [
+      { id: "r", hash: "h", relation: "new", state: "started", pendingBrief: "Keep local" },
+      { id: "next", hash: "h2", relation: "continue", state: "queued", pendingBrief: "Later" },
+    ],
+  } })!;
+  const reloaded = new TaskStore(tasks.path);
+  const reader = new ReadDelegation();
+  const signal = new AbortController().signal;
+  const gate = await reader.beforeTools(reloaded, task.id, async (_, text) => {
+    assert.equal(text, '["Keep local"]');
+    return undefined;
+  }, signal);
+  assert.ok(gate?.("bash", {}));
+  assert.equal(reader.declare(reloaded, reloaded.get(task.id)!, JSON.stringify({
+    offline: true, signOff: false, fileDelivery: false, independent: false, adviceOnly: false,
+  })), true);
+  assert.equal(gate?.("bash", {}), undefined, "later actions in the same batch now use the recorded policy");
+  const restored = new TaskStore(tasks.path).get(task.id)!;
+  assert.equal(restored.offline, true);
+  assert.equal(restored.workRoot!.requests![0]!.pendingBrief, undefined);
+  assert.equal(restored.workRoot!.requests![1]!.pendingBrief, "Later");
+});
+
+test("creating a task respects the chosen parent's scope and preserves the source of default levels", async () => {
+  const tasks = new TaskStore(null);
+  const parent = tasks.create({ title: "Plan only", level: 2, requester: "web" })!;
+  const replies: ScriptedReply[] = [
+    { call: "Tasks", input: { action: "create", title: "Wider", parent: parent.id, level: 4 } },
+    { call: "Tasks", input: { action: "create", title: "Inherited", parent: parent.id } },
+    { call: "Tasks", input: { action: "create", title: "Ordinary", parent: "none" } },
+  ];
+  const result = await runEpisode({
+    tasks, team: [{ name: "Nova" }], says: ["Plan the work."],
+    script: () => replies.shift() ?? { say: "Plan prepared." },
+  });
+  try {
+    const byTitle = (title: string) => tasks.list().find(task => task.title === title);
+    assert.equal(byTitle("Wider"), undefined);
+    assert.equal(byTitle("Inherited")?.level, 2);
+    assert.equal(byTitle("Ordinary")?.levelBy, "rule");
+  } finally { result.cleanup(); }
+});
+
+test("offline tasks can report progress and register downloads without sending attachments", async () => {
+  const { offlineRefusal } = await import("./offline-task.ts");
+  const tasks = new TaskStore(null);
+  const task = tasks.create({ title: "Private analysis", offline: true, requester: "web" })!;
+  const context = { tasks, taskBinding: { taskId: task.id, role: "executor" as const } };
+  assert.equal(offlineRefusal("Tell", { text: "Checking." }, context), undefined);
+  assert.equal(offlineRefusal("Tell", { text: "Result", files: ["result.csv"] }, context)?.outcome, "refused");
+  assert.equal(offlineRefusal("DeliverFile", { path: "result.csv" }, context), undefined);
+});

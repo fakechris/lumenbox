@@ -3181,3 +3181,23 @@ test("a request the work's own state refuses inside the bus reaches its chat as 
     assert.match(closed[0] ?? "", /^t1: failed — .*This task is paused/, "and the card it had opened is closed with that reason");
   } finally { manager.stop(); }
 });
+
+test("offline channel delivery quarantines the outbox and never attaches a named file", async () => {
+  const adapter = cardAdapter(), held: string[] = [], reads: string[] = [];
+  const manager = new ChannelManager({
+    mayDrive: () => true, ask: async () => "ready at /home/box/work/report.pdf",
+    board: { open: () => "t1", started() {}, closed: () => "done" },
+    offlineTask: id => id === "t1",
+    holdOutbox: async key => { held.push(key); },
+    collectOutbox: async key => { reads.push(key); return [{ name: "chart.png", base64: PNG_BYTES }]; },
+    readBoxFile: async path => { reads.push(path); return { name: "report.pdf", base64: PDF_BYTES }; },
+    log: () => {},
+  });
+  manager.register(adapter, true, "test");
+  await started(manager);
+  await adapter.inject({ identity: "feishu:ou_1", chatKey: "feishu:oc_room", messageId: "off1", senderLabel: "c", text: "offline" });
+  await manager.idle();
+  assert.deepEqual(held, ["feishu:oc_room"]);
+  assert.deepEqual(reads, []);
+  assert.deepEqual(adapter.images, []);
+});

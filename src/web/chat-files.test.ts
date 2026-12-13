@@ -27,6 +27,12 @@ function memoryBox(): { client: BoxClient; files: Map<string, string> } {
   const files = new Map<string, string>();
   const client = {
     exec: async (command: string) => {
+      const hold = /mv -- '([^']+\/outbox)' '([^']+\/held-[^']+)'/.exec(command);
+      if (hold) for (const [path, contents] of files) {
+        if (!path.startsWith(hold[1]! + "/")) continue;
+        files.set(hold[2] + path.slice(hold[1]!.length), contents);
+        files.delete(path);
+      }
       const move = /cd '([^']+)' && mv -- (.+) \.\.\/sent\/$/.exec(command);
       if (move !== null) {
         const dir = move[1]!, sent = dir.replace(/\/outbox$/, "/sent");
@@ -134,4 +140,18 @@ test("a file a member sends their own agent lands in that agent's box, and the f
   // A file never goes to a box its sender may not enter, whichever agent is asked for.
   assert.equal(await files.receiveFiles("ding:dm-ana", [file], bobs.id, "ding:ana"), undefined);
   assert.deepEqual(inbox("bob-box", "ding:dm-ana"), [], "Bob's box got nothing of Ana's");
+});
+
+test("an offline outbox is retained separately from later uploads and sent history", async () => {
+  const { client, files } = memoryBox();
+  const box = new AgentRegistry(join(tempDir("offline-outbox-"), "agents")).defaultBox();
+  const chat = "ding:private";
+  const root = chatFilesRoot(conversationIdFor(chat), box);
+  const door = chatFiles({ boxOf: () => ({ box, client }), workRoot: () => "/work", log: () => {} });
+  files.set(root + "/outbox/report.csv", "private");
+  await door.holdOutbox(chat);
+  assert.deepEqual(await door.collectOutbox(chat), []);
+  assert.ok([...files].some(([path, value]) => path.startsWith(root + "/held-") && value === "private"));
+  files.set(root + "/outbox/report.csv", "public");
+  assert.deepEqual(await door.collectOutbox(chat), [{ name: "report.csv", base64: "public" }]);
 });

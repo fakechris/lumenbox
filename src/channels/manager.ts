@@ -661,6 +661,8 @@ export interface ChannelManagerDeps extends ReplyOutcomeDeps {
    * first. Collected once per task, after the reply lands; an empty answer is the
    * ordinary case and costs one directory listing.
    */
+  offlineTask?: (id: string) => boolean;
+  holdOutbox?: (key: string, agent?: string) => Promise<void>;
   collectOutbox?: (chatKey: string, agent?: string) => Promise<{ name: string; base64: string }[]>; // agent: whose box's outbox (INV-2261); none, the installation's own
   /**
    * Reads one file out of the box by absolute path, for a reply that named a deliverable
@@ -1167,8 +1169,12 @@ export class ChannelManager {
     text: string,
     anchor: PushOptions | undefined,
     sayInChat: (line: string) => Promise<void>,
-    agent?: string // whose box the outbox and the named files are on (INV-2261)
+    agent?: string, taskId?: string
   ): Promise<void> {
+    if (taskId && this.deps.offlineTask?.(taskId)) {
+      await this.deps.holdOutbox?.(outboxKey, agent);
+      return;
+    }
     if (this.deps.collectOutbox === undefined) return;
     const failed: string[] = [];
     const held: string[] = [];
@@ -2204,7 +2210,7 @@ export class ChannelManager {
         // still go (an act, not a sentence). The task settles as done: it completed with nothing to say (INV-801).
         this.deps.log(`channel ${adapter.name}: ${agentName ?? "agent"} stayed silent — ${asked.silent.reason.slice(0, 120)}`);
         await interimDelivery;
-        await this.deliverFiles(adapter, targetChatKey, message.threadKey ?? chatKey, "", anchor, line => deliver(line), agentName);
+        await this.deliverFiles(adapter, targetChatKey, message.threadKey ?? chatKey, "", anchor, line => deliver(line), agentName, taskId);
         const settled = taskId !== undefined ? this.settle(taskId, agentName, runningKey) : undefined;
         if (taskId !== undefined && options?.recoveryOperationId !== undefined) this.deps.recover?.finished(taskId, options.recoveryOperationId, "completed");
         finishCard(settled === "review" || settled === "working" ? settled : "done");
@@ -2244,7 +2250,7 @@ export class ChannelManager {
       // Whatever the turn left in the chat's outbox follows the reply — images shown
       // as images, everything else as a file. What was pushed is marked delivered;
       // what failed stays in the outbox for the next task rather than vanishing.
-      await this.deliverFiles(adapter, targetChatKey, message.threadKey ?? chatKey, reply, anchor, line => deliver(line), agentName);
+      await this.deliverFiles(adapter, targetChatKey, message.threadKey ?? chatKey, reply, anchor, line => deliver(line), agentName, taskId);
       // A generated answer is not yet a delivered answer. Settle only after text/files.
       const settled = taskId !== undefined ? this.settle(taskId, agentName, runningKey) : undefined;
       if (taskId !== undefined && options?.recoveryOperationId !== undefined) this.deps.recover?.finished(taskId, options.recoveryOperationId, "completed");

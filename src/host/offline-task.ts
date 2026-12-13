@@ -5,11 +5,13 @@ import type { ToolContext, ToolOutcome } from "./tools.ts";
 // A child Fork inherits its task binding. Do not let Tasks switch to another assignment.
 const local = new Set(["read_file", "write_file", "edit_file", "list_dir", "DeliverFile", "AskUser", "Fork", "FindMcpTool", "Jobs", "Tell", "SetTodos", "SetPlan"]);
 
-export function offlineRefusal(name: string, input: Record<string, unknown>, context: ToolContext): ToolOutcome | undefined {
+export function offlineRefusal(name: string, input: Record<string, unknown>, context: Pick<ToolContext, "tasks" | "taskBinding" | "boxKind">): ToolOutcome | undefined {
   const task = context.taskBinding && context.tasks?.get(context.taskBinding.taskId);
   if (!task?.offline) return undefined;
   if (name === "DeliverFile" && input.task_id && input.task_id !== task.id)
     return { isError: true, outcome: "refused", text: "Deliver only to the admitted offline task." };
+  if (name === "Tell" && Array.isArray(input.files) && input.files.length)
+    return { isError: true, outcome: "refused", text: "Offline task. Register the download with DeliverFile instead of attaching files to a message." };
   if (local.has(name)) return undefined;
   if (name === "Tasks" && handsBack(name, input, task.id) && input.action !== "propose_close" && !input.assignee && !input.assignee_id) return undefined;
   if (name === "bash" && context.boxKind !== "host" && !input.desktop && !input.secrets && !input.secret_stdin) return undefined;
@@ -30,11 +32,25 @@ for name in (b"socket", b"socketpair", b"connect", b"sendto", b"sendmsg", b"send
         sys.exit("Cannot restrict offline execution")
 if lib.seccomp_load(ctx) != 0: sys.exit("Cannot activate offline execution")
 os.closerange(3, 1048576)
-os.execv("/bin/bash", ["bash", "--noprofile", "--norc", "-c", sys.argv[1]])`;
+os.execv("/bin/bash", ["bash", "--noprofile", "--norc", "-c", sys.argv[1], "bash", sys.argv[2]])`;
 
 const quote = (value: string) => "'" + value.replaceAll("'", "'\\''") + "'";
 
 export function taskCommand(command: string, context: Pick<ToolContext, "tasks" | "taskBinding">): string {
   if (!context.taskBinding || !context.tasks?.get(context.taskBinding.taskId)?.offline) return command;
-  return `/usr/bin/env -i HOME="$HOME" PATH=/usr/local/bin:/usr/bin:/bin LANG=C.UTF-8 /usr/bin/python3 -IS -c ${quote(launcher)} ${quote(command)}`;
+  // boxd persists the outer shell's cwd. Pass back only a directory, never source
+  // a script or restore variables from the confined process in the outer shell.
+  const script = `readonly __offline_dir="$1"; shift
+if [[ -n "$__offline_dir" ]]; then trap 'builtin pwd -P > "$__offline_dir"' EXIT; fi
+${command}`;
+  return `__offline_run() {
+  local marker next rc
+  marker=$(/usr/bin/mktemp /tmp/lb-cwd.XXXXXXXX 2>/dev/null) || marker=""
+  /usr/bin/env -i HOME="$HOME" PATH=/usr/local/bin:/usr/bin:/bin LANG=C.UTF-8 /usr/bin/python3 -IS -c ${quote(launcher)} ${quote(script)} "$marker"
+  rc=$?
+  if [[ -n "$marker" ]] && IFS= read -r next < "$marker" && [[ "$next" == /* ]]; then builtin cd -- "$next" || rc=1; fi
+  if [[ -n "$marker" ]]; then /bin/rm -f -- "$marker"; fi
+  return "$rc"
+}
+__offline_run`;
 }

@@ -43,15 +43,29 @@ export function missingDelivery(task?: Task, nudge = false): string | undefined 
 
 /** One interpretation per human request, before the batch runs. Never classify tool results. */
 export class ReadDelegation {
+  incomplete(pending: unknown, missing: unknown, board: TaskStore | undefined, id: string | undefined, agent: string, turn: string, chinese: boolean) {
+    if (pending && id && board?.get(id)?.status !== "blocked") {
+      const reason = chinese ? "未能确认任务约束，工作尚未完成。" : "The constraints could not be established. Work is incomplete.";
+      board?.deliveryCommand(id, "handoff", agent, { note: reason }, turn);
+      return reason;
+    }
+    if (missing) return chinese ? "还没有可供下载的交付文件，任务未完成。" : "No download has been registered. The task is incomplete.";
+    return undefined;
+  }
   private fallback = false;
-  private pending: InboundMessage[] = [];
+  private pending: Pick<InboundMessage, "id" | "text">[] = [];
   add(batch: readonly InboundMessage[]) {
     this.pending.push(...batch.filter(m => m.fromId === "user" && !m.synthetic && m.text.trim()));
   }
   async beforeTools(board: TaskStore | undefined, id: string | undefined, ask: ReviewWork | undefined, signal: AbortSignal) {
-    if (!ask || !board || !id || !this.pending.length) return;
+    if (!ask || !board || !id) return;
     const task = board.get(id);
     if (!task?.workRoot) return;
+    // A recovery message is synthetic. Recover the actual started request, never its synthetic substitute.
+    for (const row of task.workRoot.requests ?? []) {
+      if (row.state === "started" && row.pendingBrief && !this.pending.some(m => m.id === row.id))
+        this.pending.push({ id: row.id, text: row.pendingBrief });
+    }
     const fresh = this.pending.filter(m => !task.brief?.requests.includes(m.id));
     if (!fresh.length) return;
     const requests = fresh.map(m => m.id);
@@ -61,7 +75,8 @@ export class ReadDelegation {
     if (!brief) {
       this.fallback = true;
       return (name: string, input: Record<string, unknown>) => {
-        if (["read_file", "list_dir", "Tell", "AskUser", "ShowUI"].includes(name)) return;
+        if (!this.fallback || name === "finish" && board.get(id)?.status === "blocked") return;
+        if (["read_file", "list_dir", "AskUser", "ShowUI"].includes(name) || name === "Tell" && !input.files) return;
         if (name === "Tasks" && (["read", "list"].includes(String(input.action)) || input.id === id &&
           (input.action === "handoff" || input.action === "update" && typeof input.brief === "string"))) return;
         return `Constraint reader unavailable. Interpret the user's request yourself before acting. Call Tasks(action=update,id=${id},brief=<JSON string>). ${briefInstruction}`;
