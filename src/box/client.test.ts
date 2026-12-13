@@ -274,5 +274,9 @@ test("reprobe optional writes after reconnect and send the selected protocol onl
   protocol = undefined;
   await client.health();
   await client.jobs();
-  assert.deepEqual(requests, [["/jobs", "1"], ["/fs/upload-part", "1"], ["/jobs", undefined]]);
+  protocol = 0;
+  await client.health();
+  await assert.rejects(client.exec("echo should-not-run"), /older than this host/);
+  await client.jobs();
+  assert.deepEqual(requests, [["/jobs", "1"], ["/fs/upload-part", "1"], ["/jobs", undefined], ["/jobs", undefined]]);
 });

@@ -130,7 +130,9 @@ export class BoxClient {
     timeoutMs = this.timeoutMs,
     signal?: AbortSignal
   ): Promise<T> {
-    if (this.identity) assertCompatible(this.identity, this.baseUrl);
+    // The upgrade guard reads running jobs even on a daemon too old to drive.
+    // Failure of that read must still propagate so the caller cannot assume idle.
+    if (this.identity && path !== "/jobs") assertCompatible(this.identity, this.baseUrl);
     const selected = this.identity?.selectedProtocol;
     const controller = new AbortController();
     const onAbort = () => controller.abort();
