@@ -119,3 +119,21 @@ export function budgetReport(budget: TurnBudget, calls: readonly string[], chine
     ? `这一轮用完了 ${budget.limits.calls} 次模型调用的预算，我停下来交给你。做过的事：${calls.length} 次工具调用，主要是 ${top || "无"}。没有完成的部分需要你决定：缩小范围、换个做法，或者让我继续。`
     : `This turn used its budget of ${budget.limits.calls} model calls, so I am stopping and handing it back. What ran: ${calls.length} tool calls, mostly ${top || "none"}. What is unfinished needs your call — narrow the task, change the approach, or tell me to continue.`;
 }
+
+/** The final tool call can already have submitted the result. A slice limit says nothing about acceptance. */
+function deliveryAtLimit(task: import("./tasks.ts").Task | undefined, turnId: string, chinese: boolean): string | undefined {
+  if (task?.delivery?.deliveredTurn !== turnId || task.delivery.action === "handoff") return;
+  if (task.status === "done") return chinese ? "结果已提交，任务已结单。" : "Result submitted. The task is closed.";
+  if (task.status === "review") return chinese ? "结果已提交，当前处于验收阶段。" : "Result submitted for review.";
+}
+
+export function turnLimitReport(
+  budget: TurnBudget, calls: readonly string[], chinese: boolean, continued: boolean,
+  spend: { report: string } | undefined, goalCap: boolean, task: import("./tasks.ts").Task | undefined, turnId: string,
+): { note: string; reason?: "spend_limit" | "goal_budget" | "turn_budget" } {
+  if (spend) return { note: spend.report, reason: "spend_limit" };
+  if (goalCap) return { note: "The Goal budget has been reached. Progress is saved; only a final progress report can still run.", reason: "goal_budget" };
+  const submitted = deliveryAtLimit(task, turnId, chinese);
+  if (submitted) return { note: submitted };
+  return { note: budgetReport(budget, calls, chinese, continued), reason: "turn_budget" };
+}

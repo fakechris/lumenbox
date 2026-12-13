@@ -194,6 +194,11 @@ export function parseGoalCommand(text: string): GoalCommand {
   return parsed.text === "" ? { kind: "usage" } : { kind: "create", objective: parsed.text.slice(0, OBJECTIVE_MAX), ...(parsed.budget !== undefined ? { budget: parsed.budget } : {}) };
 }
 
+/** Once an ordinary continuation has ended, delivery and review own the card again. */
+export function pursuitControlsCard(pursuit?: Pursuit): boolean {
+  return pursuit !== undefined && !(pursuit.completion === "answer" && pursuit.status === "complete");
+}
+
 /** Which board status a pursuit state is (docs/74 §7 R7). */
 export function taskStatusFor(pursuit: Pick<Pursuit, "status" | "completion">): TaskStatus {
   switch (pursuit.status) {
