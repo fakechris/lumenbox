@@ -462,7 +462,7 @@ export interface TurnDeps {
   /** Operator rules, rendered for the reviewer (INV-427). */
   operatorRules?: () => readonly string[];
   /** Who is driving, threaded through so a memory kept this turn records who it is about. */
-  caller?: { userId?: string };
+  caller?: Partial<import("./org-reads.ts").OrgCaller>;
   /** Transfer inbox custody only after the turn recovery record is persisted. */
   onReady?: () => void;
   /** How the turn closed, said once (turn-run.ts, INV-2850); and the execution id its opener already named. */
@@ -2014,7 +2014,7 @@ ${outcome.text}`;
     isForkConversation(conversation),
     // Connected services (INV-422): offered where a live grant covers this agent; in a fork,
     // gated calls bubble approvals to the parent's Needs you queue (INV-2603).
-    connectorsFor(deps, agent, registry),
+    connectorsFor(deps, agent, registry, conversation, workId),
     activeFork?.mode
   )
     // Only an agent the person actually talks to may reach them (docs/42 §2). A worker created by another agent

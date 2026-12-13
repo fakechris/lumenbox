@@ -486,7 +486,7 @@ export class AgentBus {
       ...(options.work ? {work: options.work} : {}), ...(options.workRelation?{workRelation:options.workRelation}:{}),
       ...(options.audit !== undefined ? { audit: options.audit } : {}),
       ...(options.resumeOf !== undefined ? { resumeOf: options.resumeOf } : {}),
-      ...(options.principalId !== undefined ? { principalId: options.principalId } : {}),
+      ...(options.principalId !== undefined ? { principalId: options.principalId, ...(options.orgReader ? { orgReader: options.orgReader } : {}) } : {}),
       fromId: "user",
       fromName: "user",
       ...(options.synthetic === true || options.origin !== undefined ? { synthetic: true } : {}), ...(options.origin !== undefined ? { origin: options.origin } : {}),

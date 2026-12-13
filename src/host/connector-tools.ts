@@ -5,7 +5,16 @@ import type { OAuthGate } from "./oauth.ts";
 import type { Vault } from "./vault.ts";
 
 /** The OAuth connections this agent may call: provider ids, by grant, without an audit line. */
-export function connectorsFor(deps: { oauth?: OAuthGate; vault?: Vault; bundles?: BundleStore; caller?: { userId?: string } }, agent: { id: string }, registry: AgentRegistry): string[] {
+export function readCaller(context: Pick<import("./tools.ts").ToolContext, "agent" | "caller" | "registry" | "routineRunOf" | "conversation" | "workId">) {
+  let boxId: string | undefined;
+  try { boxId = context.registry.boxOf(context.agent.id).id; } catch { /* No box means no access. */ }
+  return { agentId: context.agent.id, boxId, principalId: context.caller?.userId, orgReader: context.caller?.orgReader,
+    liveRoutine: () => !!context.conversation && !!context.workId && context.routineRunOf?.(context.conversation)?.state === "taken" };
+}
+
+export function connectorsFor(deps: { oauth?: OAuthGate; vault?: Vault; bundles?: BundleStore; caller?: Partial<import("./org-reads.ts").OrgCaller>;
+  routineRunOf?: (conversation: string, workId?: string) => { id: string; state: string } | undefined },
+  agent: { id: string }, registry: AgentRegistry, conversation?: string, workId?: string): string[] {
   if (deps.oauth === undefined || deps.vault === undefined) return [];
   let box: { id: string; name: string } | undefined;
   try {
@@ -22,7 +31,11 @@ export function connectorsFor(deps: { oauth?: OAuthGate; vault?: Vault; bundles?
     .connected()
     .filter(connection => deps.vault!.covers(connection.id, { ...caller, scopeGrants: deps.bundles?.grantsSecret(box, connection.id) === true }))
     .map(connection => connection.provider);
-  const shared = box && deps.oauth.orgReads?.offered({ agentId: agent.id, boxId: box.id });
+  const shared = box && deps.oauth.orgReads?.offered({ ...caller, boxId: box.id, orgReader: deps.caller?.orgReader,
+    liveRoutine: () => {
+      const run = conversation && workId ? deps.routineRunOf?.(conversation, workId) : undefined;
+      return run?.state === "taken" && run.id === workId;
+    } });
   return personal.concat(shared || []);
 }
 

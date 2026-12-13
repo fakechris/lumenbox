@@ -1,6 +1,7 @@
 import type { Lane } from "../agents/bus.ts";
 
 export interface PromptOptions {
+  orgReader?: import("../host/org-reads.ts").MemberStamp;
   sendNow?: boolean;
       workRelation?: "new" | "continue"; onAdmitted?: (receivedAt?: string) => void;
       work?: import("../agents/work-attention.ts").WorkStamp;
@@ -18,4 +19,16 @@ export interface PromptOptions {
       toolScope?: readonly string[];
       /** Live routine Run id so derived background forks attach to the same owed work (INV-2958). */
       routineRunId?: string;
+}
+
+export function admissionFields(options: PromptOptions, userId?: string): import("../agents/admission-options.ts").SendFromUserOptions {
+  return {
+    ...(options.taskBinding !== undefined ? { taskBinding: options.taskBinding } : {}),
+    ...(userId !== undefined ? { principalId: userId } : {}),
+    ...(options.orgReader ? { orgReader: options.orgReader } : {}),
+    ...(options.synthetic === true ? { synthetic: true } : {}), ...(options.origin !== undefined ? { origin: options.origin } : {}),
+    ...(options.steerable === false ? { steerable: false } : {}),
+    ...(options.lane !== undefined ? { lane: options.lane } : {}),
+    ...(options.messageId !== undefined ? { messageId: options.messageId } : {}),
+  };
 }

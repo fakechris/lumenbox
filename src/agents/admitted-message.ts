@@ -5,6 +5,7 @@ import type { ResumeMarker } from "../host/resume.ts";
 import type { Lane } from "./admission-options.ts";
 
 export interface InboundMessage {
+  orgReader?: import("../host/org-reads.ts").MemberStamp;
   jobBatch?: import("./job-receipt.ts").JobBatch;
   /** Explicit transport relation; no component infers task ownership from conversation activity. */
   workRelation?: "new" | "continue";

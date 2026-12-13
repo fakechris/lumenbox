@@ -45,6 +45,7 @@ export interface SendMessageDeps {
 }
 
 export interface SendMessage {
+  orgReader?: import("../host/org-reads.ts").MemberStamp;
   agentId: string;
   text: string;
   conversation?: string;
@@ -126,7 +127,8 @@ export async function sendMessage(deps: SendMessageDeps, input: SendMessage): Pr
       });
       resolve({ admitted: true, messageId: input.messageId, conversation, ...(at !== undefined ? { at } : {}) });
     };
-    void deps.turn(agentId, text, input.userId !== undefined ? { userId: input.userId } : {}, { conversation, messageId: input.messageId, ...work, onAdmitted, sendNow: input.sendNow === true })
+    void deps.turn(agentId, text, input.userId !== undefined ? { userId: input.userId } : {}, { conversation, messageId: input.messageId, ...work,
+      ...(input.orgReader ? { orgReader: input.orgReader } : {}), onAdmitted, sendNow: input.sendNow === true })
       .then(async refusal => {
         if (refusal !== undefined) {
           // Only a continuation the work's state refuses is a client's 409; any other reason nothing ran is a failure to queue.

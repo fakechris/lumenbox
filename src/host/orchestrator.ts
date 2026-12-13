@@ -21,6 +21,8 @@ import { admitProgressMessage } from "./progress-admission.ts";
  * orchestration you see at runtime is emergent, not encoded.
  */
 
+import { admissionFields } from "./prompt-options.ts";
+import type { OrgCaller } from "./org-reads.ts";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { bindingsOf, CommitmentLedger, describeGaps, parseCommitments, priorCommitmentsPrompt, reconcileCommitments } from "./commitments.ts";
 import { PendingAttachments, RoutineResultLedger, routineResolveMode, type DeliveryOutcome } from "./routine-resolve.ts";
@@ -609,9 +611,9 @@ export class Orchestrator {
   private readonly rememberer: Rememberer;
 
   /** Authority and attribution belong to this execution, including work across awaits. */
-  private readonly executionCaller = new AsyncLocalStorage<{ agentId: string; caller?: { userId: string } }>();
+  private readonly executionCaller = new AsyncLocalStorage<{ agentId: string; caller?: OrgCaller }>();
 
-  private callerFor(agentId: string): { userId: string } | undefined {
+  private callerFor(agentId: string): OrgCaller | undefined {
     const execution = this.executionCaller.getStore();
     return execution?.agentId === agentId ? execution.caller : undefined;
   }
@@ -1806,7 +1808,7 @@ export class Orchestrator {
     const principalId = inbound[0]?.principalId; await this.turnOpening(agent.id, inbound).catch(() => undefined);
     return this.executionCaller.run({
       agentId: agent.id,
-      ...(principalId !== undefined ? { caller: { userId: principalId } } : {}),
+      ...(principalId !== undefined ? { caller: { userId: principalId, orgReader: inbound[0]?.orgReader } } : {}),
     }, () => runGoalTurn(this.goalLoop, this.goalGate, agent.id, conversation, inbound, onGoalTurn => runForOutcome(signal,
       onEnd => this.executeContextTurn(agent, inbound, signal, conversation, { onReady: acknowledge, onGoalTurn, onEnd, turnId, executionId }),
       error => noteTurnEnd(this.exceptions, agent.id, conversation, inbound, error))));
@@ -2352,12 +2354,7 @@ export class Orchestrator {
     let receivedAt: string | undefined;
     const refused = this.bus.admitFromUser(agent.id, text, {
       conversation, ...(options.workRelation?{workRelation:options.workRelation}:{}), ...(options.work ? { work: options.work } : {}), ...(options.audit !== undefined ? { audit: options.audit } : {}),
-      ...(options.taskBinding !== undefined ? { taskBinding: options.taskBinding } : {}),
-      ...(caller?.userId !== undefined ? { principalId: caller.userId } : {}),
-      ...(options.synthetic === true ? { synthetic: true } : {}), ...(options.origin !== undefined ? { origin: options.origin } : {}),
-      ...(options.steerable === false ? { steerable: false } : {}),
-      ...(options.lane !== undefined ? { lane: options.lane } : {}),
-      ...(options.messageId !== undefined ? { messageId: options.messageId } : {}),
+      ...admissionFields(options, caller?.userId),
       ...(options.sendNow ? { onQueued: (messageId: string) => {
         this.stopAgent(agent.id, "user", { conversation, messageId, principalId: caller?.userId });
       } } : {}),

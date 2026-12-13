@@ -652,7 +652,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
   // Every record write and model request hides what this vault holds (INV-1186).
   setRedactionSource(() => vault.redactionEntries());
   // The OAuth gate over it (INV-422): tokens minted and refreshed here, never shown.
-  const { oauth, orgStores } = createOrgConnectorStores(agentboxHome(), vault, registry);
+  const { oauth, orgStores } = createOrgConnectorStores(agentboxHome(), vault, registry, () => principals);
   const skillsPrefs = new SkillsPrefsStore(agentboxHome());
   // Memory as a person sees and corrects it (INV-426): reads the registry's files, writes retractions and edits with a version check, audits to memory-audit.jsonl.
   const memoryAdmin = new MemoryAdmin(registry, join(agentboxHome(), "memory-audit.jsonl"));
@@ -6363,7 +6363,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
           const text = promptWithFiles(v1.files.uploads, body, agentId, personOf()); // with its files (INV-2492)
           if (text === "upload-unknown" || text === "attachments-too-many") { send(res, 400, apiError(text)); return; }
           const sent = await sendMessage(sendDeps, { agentId, text, conversation: typeof body.conversation === "string" ? body.conversation : undefined,
-            ...(caller.userId !== undefined ? { userId: caller.userId } : {}), messageId, surfaceAction: body.surfaceAction, workRelation: body.workRelation,
+            ...(caller.userId !== undefined ? { userId: caller.userId, orgReader: { member: personOf()!, gateway: gatewayRoster } } : {}), messageId, surfaceAction: body.surfaceAction, workRelation: body.workRelation,
             sendNow: body.sendNow === true, ...(typeof body.questionId === "string" ? { questionId: body.questionId } : {}) });
           if ("refused" in sent) send(res, sent.status, apiError(sent.refused, sent.vars));
           else if ("failed" in sent) send(res, 500, { error: sent.failed });
