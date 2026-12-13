@@ -48,6 +48,7 @@ import {
   createClient,
   describeProvider,
   keylessStart,
+  providerApiKey,
   type ProviderProfile,
   resolveProvider,
   resolveSummaryProvider,
@@ -1573,7 +1574,7 @@ async function main(): Promise<number> {
       let anyFailed = false;
       for (const name of targets) {
         const profile = resolveProvider(name);
-        if (process.env[profile.keyEnv] === undefined) {
+        if (providerApiKey(profile.keyEnv) === undefined) {
           err(`${profile.label}: needs ${profile.keyEnv}`);
           anyFailed = true;
           continue;
@@ -1617,7 +1618,7 @@ async function main(): Promise<number> {
         // not, which is the worst place for the omission to sit.
         applyConfigEnv(loadConfig(() => {}));
         const profile = resolveProvider(name, loadConfig().provider);
-        if (process.env[profile.keyEnv] === undefined) {
+        if (providerApiKey(profile.keyEnv) === undefined) {
           err(`${profile.label}: needs ${profile.keyEnv}`);
           anyFail = true;
           continue;

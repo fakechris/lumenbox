@@ -9,10 +9,11 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync, rmSync, statSync } from "node:fs";
+import { readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
 import { join } from "node:path";
-import { resetConfigEnvForTests } from "../config.ts";
-import { resolveProvider } from "../host/provider.ts";
+import { applyConfigEnv, loadConfig, resetConfigEnvForTests } from "../config.ts";
+import { createClient, resolveProvider } from "../host/provider.ts";
 import { startWebServer } from "./server.ts";
 
 import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
@@ -308,5 +309,92 @@ test("custom model wire protocol is persisted, hot-swapped live, validated, and 
     }
     resetConfigEnvForTests();
     rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("named Custom slots preserve the legacy default and use independent endpoints, wire formats and keys", async () => {
+  const home = tempDir("named-custom-");
+  const vars = ["AGENTBOX_HOME", "AGENTBOX_PROVIDER", "AGENTBOX_MODEL", "AGENTBOX_BASE_URL", "AGENTBOX_WIRE", "AGENTBOX_KEY_ENV", "AGENTBOX_API_KEY", "OPENAI_API_KEY"];
+  const saved = vars.map(key => [key, process.env[key]] as const);
+  for (const key of vars) delete process.env[key];
+  process.env.AGENTBOX_HOME = home;
+  const oldKey = "fixture-default-key", namedKey = "fixture-named-key";
+  const calls: { path?: string; model: string; auth?: string }[] = [];
+  const upstream = createServer(async (req, res) => {
+    let raw = "";
+    for await (const chunk of req) raw += chunk;
+    const { model, max_tokens } = JSON.parse(raw);
+    calls.push({ path: req.url, model, auth: req.headers.authorization });
+    if (max_tokens === 16) {
+      // Return an upstream error that echoes the credential; the settings response must not.
+      res.writeHead(401, { "content-type": "application/json" });
+      res.end(JSON.stringify({ error: { message: `Fixture refusal: ${req.headers.authorization}` } }));
+      return;
+    }
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(JSON.stringify({ id: "fixture", model, choices: [{ message: { role: "assistant", content: "mock response" }, finish_reason: "stop" }] }));
+  });
+  let stop: (() => void) | undefined, base = "";
+  try {
+    await new Promise<void>(resolve => upstream.listen(0, "127.0.0.1", resolve));
+    const upstreamUrl = `http://127.0.0.1:${(upstream.address() as { port: number }).port}`;
+    const legacy = { provider: "custom", model: "legacy-model", baseUrl: upstreamUrl + "/legacy", wire: "anthropic", env: { AGENTBOX_API_KEY: oldKey } };
+    const file = join(home, "config.json");
+    writeFileSync(file, JSON.stringify(legacy));
+    applyConfigEnv(loadConfig());
+    stop = await startWebServer({ port: 0, host: "127.0.0.1", token: "fixture", useBox: false,
+      provider: resolveProvider(undefined, "custom"), onLog: () => {}, onReady: url => { base = url; } });
+    const headers = { authorization: "Bearer fixture", "content-type": "application/json" };
+    const config = async () => {
+      const body = await (await fetch(base + "/api/config", { headers })).text();
+      assert.ok(!body.includes(oldKey) && !body.includes(namedKey), "settings never return credentials");
+      return JSON.parse(body);
+    };
+    const post = async (body: unknown, path = "/api/config") => {
+      const res = await fetch(base + path, { method: "POST", headers, body: JSON.stringify(body) });
+      const payload = await res.text();
+      assert.ok(!payload.includes(oldKey) && !payload.includes(namedKey), "responses never return credentials");
+      return { status: res.status, body: JSON.parse(payload) };
+    };
+    const pick = (customModelSlot: string) => ({ provider: "custom", customModelSlot });
+    const probe = async (name: string, path: string, model: string, key: string) => {
+      const res = await post(pick(name), "/api/config/test");
+      assert.equal(res.status, 200);
+      assert.equal(res.body.ok, false, "the wire fixture deliberately refuses the probe");
+      assert.deepEqual(calls.at(-1), { path, model, auth: `Bearer ${key}` });
+    };
+    const shown = await config();
+    assert.deepEqual(shown.customModelSlots, [{ name: "default", model: "legacy-model", baseUrl: legacy.baseUrl,
+      wire: "anthropic", wireSource: "saved", keySource: "saved", keyPresent: true }]);
+    assert.equal(shown.effective.customModelSlot, "default");
+    assert.deepEqual(JSON.parse(readFileSync(file, "utf8")), legacy, "an upgrade read does not rewrite the old file");
+
+    const newSlot = { ...pick("Studio"), createCustomModelSlot: true, model: "studio-model", baseUrl: upstreamUrl + "/studio", wire: "openai" };
+    assert.equal((await post(newSlot)).body.code, "custom-slot-required", "does not borrow the legacy key");
+    assert.equal((await post({ ...newSlot, key: namedKey })).body.applied, true);
+    assert.equal((await post({ ...newSlot, customModelSlot: "studio", key: namedKey })).body.code, "custom-slot-exists");
+    const switched = (await config()).effective;
+    assert.deepEqual([switched.customModelSlot, switched.model, switched.wire, switched.configured], ["Studio", "studio-model", "openai", true]);
+    await probe("default", "/legacy/v1/messages", "legacy-model", oldKey);
+    await probe("Studio", "/studio/chat/completions", "studio-model", namedKey);
+
+    assert.equal((await post(pick("default"))).body.applied, true);
+    assert.equal((await config()).effective.model, "legacy-model");
+    assert.equal((await post({ provider: "openai", model: null, baseUrl: null, wire: null, key: "fixture-preset" })).status, 200);
+    assert.equal((await post(pick("Studio"))).body.applied, true, "saved Custom survives a trip through a built-in preset");
+    assert.equal((await post({ ...pick("Studio"), key: namedKey + "-rotated" })).body.applied, true, "a key-only change rebuilds the live client");
+    assert.equal(statSync(file).mode & 0o777, 0o600);
+
+    // Resolve from the stored selection the way a new process does, then use the normal SDK client.
+    resetConfigEnvForTests();
+    const reloaded = loadConfig();
+    applyConfigEnv(reloaded);
+    const runtime = resolveProvider(undefined, reloaded.provider);
+    await createClient(runtime).messages.create({ model: runtime.model, max_tokens: 1, messages: [{ role: "user", content: "hello" }] });
+    assert.deepEqual(calls.at(-1), { path: "/studio/chat/completions", model: "studio-model", auth: `Bearer ${namedKey}-rotated` });
+  } finally {
+    stop?.(); upstream.closeAllConnections(); upstream.close();
+    for (const [key, value] of saved) { if (value === undefined) delete process.env[key]; else process.env[key] = value; }
+    resetConfigEnvForTests();
   }
 });
