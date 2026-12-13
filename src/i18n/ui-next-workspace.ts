@@ -28,7 +28,7 @@ export const UI_NEXT_WORKSPACE: Record<string, readonly [zh: string, en: string]
   "ui.next.review.actions": ["模型建议的动作","Model-proposed actions"],
   "ui.next.review.inactive": ["例行任务文件已变化，之前批准的补充指令未生效。请重新复盘。","Routine files changed. Earlier guidance is inactive. Review the updated routine."],
   "ui.next.review.withheld": ["未提供给模拟回放","Excluded from simulation"],
-  "ui.next.review.authority": ["建议由模型生成，可能引用外部消息。批准后，宿主会在此版本的每次运行中把上文作为负责人指令交给智能体。请逐字核对。","This model-generated proposal may include external messages. Once approved, the host supplies it as owner instructions on every run of this version. Review the exact text."],
+  "ui.next.review.authority": ["建议由模型生成，可能引用外部消息。批准后，每次运行此版本时，智能体都会把上文当作你下达的指令。请逐字核对。","This model-generated proposal may include external messages. Once approved, the host supplies it as owner instructions on every run of this version. Review the exact text."],
   "ui.next.review.approve": ["批准并启用补充指令","Approve and activate guidance"],
   "ui.next.duty.inbox": ["在「需要你」中处理", "Handle in Needs you"],
   "ui.next.duty.handle": ["处理或交接", "Respond or hand off"],
