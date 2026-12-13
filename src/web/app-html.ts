@@ -1472,6 +1472,11 @@ function openSettings(tab) {
       }).join("");
       var chosen = (data.config && data.config.provider) || (data.effective && data.effective.provider) || "";
       if (chosen) sel.value = chosen;
+      sel.onchange = function () {
+        var slot = (sel.value === "custom" && (data.customModelSlots || []).find(p => p.name === ((data.config || {}).customModelSlot || "default"))) || {};
+        $("setmodel").value = slot.model || ""; $("setbase").value = slot.baseUrl || ""; $("setkey").value = "";
+        settingsProviderChanged();
+      };
       $("setmodel").value = (data.config && data.config.model) || "";
       $("setbase").value = (data.config && data.config.baseUrl) || "";
       $("setboximage").value = (data.config && data.config.boxImage) || "";
@@ -2464,7 +2469,7 @@ function saveSettings(thenRestart) {
   var model = $("setmodel").value.trim();
   body.model = model === "" ? null : model;
   var base = $("setbase").value.trim();
-  body.baseUrl = base === "" ? null : base;
+  body.baseUrl = body.provider === "custom" && base ? base : null;
   var boxImage = $("setboximage").value.trim();
   body.boxImage = boxImage === "" ? null : boxImage;
   var key = $("setkey").value.trim();
@@ -2541,7 +2546,7 @@ $("settest").onclick = function () {
   var model = $("setmodel").value.trim();
   if (model) body.model = model;
   var base = $("setbase").value.trim();
-  if (base) body.baseUrl = base;
+  if (body.provider === "custom" && base) body.baseUrl = base;
   var key = $("setkey").value.trim();
   if (key) body.key = key;
   $("settest").disabled = true;
@@ -2562,7 +2567,6 @@ $("settest").onclick = function () {
 };
 
 $("settingsbtn").onclick = function () { openSettings("model"); };
-$("setprovider").onchange = settingsProviderChanged;
 $("setsave").onclick = function () { saveSettings(false); };
 $("setsaverestart").onclick = function () { saveSettings(true); };
 $("setcancel").onclick = function () {
