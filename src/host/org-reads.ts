@@ -16,7 +16,7 @@ export function readEndpoint(raw: string | undefined): URL | undefined {
 }
 
 export function readConfigured(record: OrgConnectorRecord): boolean {
-  return record.enabled && record.mode === "managed_secret" && !!record.readerId && !record.secretNeeded &&
+  return record.enabled && record.mode === "managed_secret" && !!record.readerId && !!record.readRevision && !record.secretNeeded &&
     record.visibility.kind === "boxes" && record.visibility.boxIds.length === 1 &&
     !!record.managedSecretId?.startsWith("org_managed_") && !record.authHeader && !!readEndpoint(record.endpointUrl);
 }
@@ -30,13 +30,14 @@ async function readResource(url: URL, token: string, signal?: AbortSignal) {
     await response.body?.cancel();
     throw new Error("Organisation read failed");
   }
+  // The shared HTTPS transport bounds the incoming stream at 4 MiB before decoding.
   return response.text();
 }
 
 export class OrgReads {
   constructor(private readonly store: OrgConnectorStore, private readonly vault: Vault, private readonly get = readResource) {}
 
-  private allows(record: OrgConnectorRecord, who: Reader): boolean {
+  allows(record: OrgConnectorRecord, who: Reader): boolean {
     return readConfigured(record) && record.readerId === who.agentId && record.visibility.kind === "boxes" &&
       record.visibility.boxIds[0] === who.boxId && this.vault.covers(record.managedSecretId!, { agentId: who.agentId, scopeGrants: true });
   }
@@ -57,13 +58,13 @@ export class OrgReads {
     try {
       const raw = await this.get(readEndpoint(record.endpointUrl)!, token, signal);
       const current = this.store.byId(id);
-      if (!current || !this.allows(current, who) || current.updatedAt !== record.updatedAt) return refused;
+      if (!current || !this.allows(current, who) || current.readRevision !== record.readRevision) return refused;
       this.store.noteRead(id, true);
       const clean = raw.split(token).join("<redacted>");
       return { outcome: "ok", text: clean.length > 20_000 ? clean.slice(0, 20_000) + "\n[truncated]" : clean };
     } catch {
       signal?.throwIfAborted();
-      if (this.store.byId(id)?.updatedAt === record.updatedAt) this.store.noteRead(id, false);
+      if (this.store.byId(id)?.readRevision === record.readRevision) this.store.noteRead(id, false);
       return { outcome: "failed", isError: true, text: "The organisation source could not be read. Ask the connection admin to check the endpoint and credential." };
     }
   }

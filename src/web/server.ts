@@ -648,7 +648,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
   // Every record write and model request hides what this vault holds (INV-1186).
   setRedactionSource(() => vault.redactionEntries());
   // The OAuth gate over it (INV-422): tokens minted and refreshed here, never shown.
-  const { oauth, orgStores } = createOrgConnectorStores(agentboxHome(), vault);
+  const { oauth, orgStores } = createOrgConnectorStores(agentboxHome(), vault, registry);
   const skillsPrefs = new SkillsPrefsStore(agentboxHome());
   // Memory as a person sees and corrects it (INV-426): reads the registry's files, writes retractions and edits with a version check, audits to memory-audit.jsonl.
   const memoryAdmin = new MemoryAdmin(registry, join(agentboxHome(), "memory-audit.jsonl"));

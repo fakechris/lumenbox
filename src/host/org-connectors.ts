@@ -41,6 +41,7 @@ export interface OrgConnectorRecord {
   clientSecretId?: string;
   scopes?: string[];
   readerId?: string;
+  readRevision?: string;
   endpointUrl?: string;
   authHeader?: string;
   managedSecretId?: string;
@@ -144,6 +145,7 @@ export class OrgConnectorStore {
       const updated: OrgConnectorRecord = {
         ...existing,
         ...input,
+        readRevision: input.readerId ? randomUUID() : undefined,
         id: existing.id,
         memberBindings: existing.memberBindings,
         createdAt: existing.createdAt,
@@ -156,6 +158,7 @@ export class OrgConnectorStore {
     }
     const created: OrgConnectorRecord = {
       ...input,
+      ...(input.readerId ? { readRevision: randomUUID() } : {}),
       id: input.id && input.id.trim() ? input.id.trim() : `orgc_${randomUUID().slice(0, 8)}`,
       memberBindings: {},
       createdAt: now,
@@ -192,6 +195,7 @@ export class OrgConnectorStore {
     const existing = this.items.find(item => item.id === id);
     if (!existing) return;
     this.failures.delete(id);
+    if (existing.readerId) existing.readRevision = randomUUID();
     for (const [key, value] of Object.entries(change) as [keyof typeof change, unknown][]) {
       if (value === undefined) delete existing[key];
       else (existing as unknown as Record<string, unknown>)[key] = value;

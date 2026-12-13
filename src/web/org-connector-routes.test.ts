@@ -7,6 +7,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { join } from "node:path";
+import { OrgReads } from "../host/org-reads.ts";
 import { Vault } from "../host/vault.ts";
 import { readFileSync, writeFileSync } from "node:fs";
 import { migrateOrgConnectorSecrets, OrgConnectorStore, orgConnectorsPath, type OrgConnectorRecord } from "../host/org-connectors.ts";
@@ -38,7 +39,7 @@ function harness(legacy?: Partial<OrgConnectorRecord>[] | string, vaultText?: st
   ): Promise<{ status: number; body: Record<string, any> }> {
     let reply = { status: 0, body: {} as Record<string, any> };
     const handled = await orgConnectorRoute(
-      { store, vault },
+      { store, vault, canReadOrg: record => new OrgReads(store, vault).allows(record, { agentId: "watch", boxId: "box-alice" }) },
       {
         route,
         role,
@@ -195,7 +196,6 @@ test("INV-2810: entering a lost secret again writes the secret alone — the sto
 
 test("an explicit organisation read stays pinned to one agent, box and endpoint through rotation and revocation (INV-3041)", async () => {
   const { dir, store, vault, call } = harness();
-  const { OrgReads } = await import("../host/org-reads.ts");
   const issued: string[] = [];
   const reads = new OrgReads(store, vault, async (url, token) => {
     assert.equal(url.href, "https://alerts.example/status");
@@ -225,7 +225,12 @@ test("an explicit organisation read stays pinned to one agent, box and endpoint 
   const first = await reads.read(id, who, { path: "/" });
   assert.match(first.text, /fire/);
   assert.doesNotMatch(first.text, /secret-one/);
+  let resolve!: (result: string) => void;
+  const pending = new Promise<string>(done => { resolve = done; });
+  const previous = new OrgReads(store, vault, () => pending).read(id, who, { path: "/" });
   await call("POST /api/org-connectors/secret", "admin", { id, secret: "secret-two" });
+  resolve("old private alert");
+  assert.equal((await previous).outcome, "refused");
   await reads.read(id, who, { path: "/" });
   await call("POST /api/org-connectors/remove", "admin", { id });
   assert.equal((await reads.read(id, who, { path: "/" })).isError, true);
@@ -247,9 +252,15 @@ test("discovery and connector_request use the same live organisation scope and k
     assert.equal((await call("POST /api/org-connectors/save", "admin", { ...setup, endpointUrl })).status, 400);
   const saved = await call("POST /api/org-connectors/save", "admin", setup);
   const connector = saved.body.item.id;
-  const { oauth, orgStores } = createOrgConnectorStores(dir, vault);
   const agent = { id: "watch", profile: { name: "Watcher" } };
-  const registry = { boxOf: () => ({ id: "box-alice", name: "A" }) };
+  let boxId = "box-alice";
+  const registry = { boxOf: () => ({ id: boxId, name: "A" }) } as unknown as import("../agents/registry.ts").AgentRegistry;
+  const { oauth, orgStores } = createOrgConnectorStores(dir, vault, registry);
+  const configured = orgStores.orgConnectors.byId(connector)!;
+  assert.equal(orgStores.canReadOrg(configured), true);
+  boxId = "box-bob";
+  assert.equal(orgStores.canReadOrg(configured), false);
+  boxId = "box-alice";
   const context = { agent, oauth, vault, registry } as unknown as import("../host/tools.ts").ToolContext;
   const names = connectorsFor({ oauth, vault }, agent, context.registry);
   assert.match(JSON.stringify(connectorTool(names)), /Alerts/);
@@ -269,6 +280,9 @@ test("discovery and connector_request use the same live organisation scope and k
     assert.equal(orgStores.orgConnectors.readFailed(connector), false);
     const offline = { ...context, tasks: { get: () => ({ offline: true }) }, taskBinding: { taskId: "t1" } } as unknown as typeof context;
     assert.equal((await dispatchTool("connector_request", { connector, path: "/" }, offline)).outcome, "refused");
+    vault.removeSecret(configured.managedSecretId!);
+    assert.equal(orgStores.canReadOrg(configured), false);
+    assert.equal((await invoke()).outcome, "refused");
     orgStores.orgConnectors.remove(connector);
     assert.equal((await invoke()).outcome, "refused");
     assert.equal(requests, 2);
