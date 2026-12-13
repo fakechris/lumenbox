@@ -108,6 +108,13 @@ try {
   assert.ok(changed.cachedSteps > 0 && baseline.layers.length > 3);
   assert.deepEqual(changed.layers.slice(0, -3), baseline.layers.slice(0, -3), "runtime or host rebuilt");
   assert.notEqual(changed.layers.at(-3)[0], baseline.layers.at(-3)[0]);
+  // The four engine copies precede links, contract, hostd, boxd, package and seal.
+  // A large engine is allowed. Replacing another engine's unchanged layer is a regression.
+  const updated = results.samples.engine.layers;
+  assert.equal(updated.length, baseline.layers.length);
+  assert.deepEqual(updated.slice(0, -8), baseline.layers.slice(0, -8), "Pi update invalidated runtime, OpenCode or Claude");
+  assert.notEqual(updated.at(-8)[0], baseline.layers.at(-8)[0], "expected a new Pi layer");
+  assert.deepEqual(updated.at(-7), baseline.layers.at(-7), "Pi update invalidated mcode");
 } finally {
   try { docker("rm", "-fv", name); } catch { /* no registry if startup failed */ }
   try { docker("network", "rm", name); } finally { rmSync(dir, { recursive: true, force: true }); }

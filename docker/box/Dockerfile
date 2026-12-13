@@ -10,7 +10,7 @@
 # point: .github/dependabot.yml watches this file weekly and opens the PR that moves the
 # digest, and scripts/release-check.mjs refuses a build whose base is not pinned.
 # debian:12-slim as of 2026-09-01
-FROM debian@sha256:3cda3ca472ce45507a5109c6a3907093e24d9ae67d55954c9a07a45665dafba2
+FROM debian@sha256:3cda3ca472ce45507a5109c6a3907093e24d9ae67d55954c9a07a45665dafba2 AS runtime
 
 ENV DEBIAN_FRONTEND=noninteractive \
     LANG=C.UTF-8 \
@@ -283,74 +283,39 @@ RUN printf '\n%s\n' \
     # A search of the workspace does not walk the installed packages below either (INV-1558).
     && printf '%s\n' '**/.lumenbox/tools/' >> /etc/ripgrep-ignore
 
-# ── delegation presets ────────────────────────────────────────────────────────────
-#
-# A specialist engine the agents can hand deep repository work to. Off by default, and
-# a *pinned* version when on: an engine that upgrades itself under a running
-# installation changes what every delegated task does, and the first anyone hears of it
-# is different results. Upgrading is an explicit rebuild with a new version here.
-#
-#   docker build --build-arg OPENCODE_VERSION=0.4.2 ...
-#
-# The skills directory is linked, not copied, so a method written once is the same file
-# the engine reads — the projection face of the preset contract.
+# Each engine starts from the same runtime. A new pin invalidates only
+# its own npm install. Keep root's download cache out of all exported layers.
+# pi runs without install hooks. mcode needs its native sqlite install hook.
+FROM runtime AS engine-opencode
 ARG OPENCODE_VERSION=""
-RUN if [ -n "$OPENCODE_VERSION" ]; then \
-      npm install -g "opencode-ai@${OPENCODE_VERSION}" \
-      && mkdir -p /home/box/.config/opencode \
-      && ln -sfn /home/box/work/skills /home/box/.config/opencode/skill \
-      # npm's postinstall probes the package as root and leaves root-owned litter under
-      # /home/box/.local; opencode then cannot open its own log as the box user. Measured
-      # on 1.18.25 — chown everything the install touched, not just what we created.
-      && mkdir -p /home/box/.local \
-      && chown -R box:box /home/box/.config/opencode /home/box/.local; \
+RUN --mount=type=cache,target=/home/box/.npm \
+    mkdir -p /opt/engine && if [ -n "$OPENCODE_VERSION" ]; then \
+      npm install -g --prefix /opt/engine "opencode-ai@${OPENCODE_VERSION}"; \
     fi
 
-# Claude Code and pi, the same way: dormant until a version is named, pinned when it is.
-# Skills are linked where each engine looks for them. The credential each needs arrives
-# per run from the host's relay (src/host/model-relay.ts); nothing here holds one.
+FROM runtime AS engine-claude
 ARG CLAUDE_CODE_VERSION=""
-RUN if [ -n "$CLAUDE_CODE_VERSION" ]; then \
-      npm install -g "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" \
-      && mkdir -p /home/box/.claude \
-      && ln -sfn /home/box/work/skills /home/box/.claude/skills \
-      && mkdir -p /home/box/.local \
-      && chown -R box:box /home/box/.claude /home/box/.local; \
+RUN --mount=type=cache,target=/home/box/.npm \
+    mkdir -p /opt/engine && if [ -n "$CLAUDE_CODE_VERSION" ]; then \
+      npm install -g --prefix /opt/engine "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}"; \
     fi
-ARG PI_VERSION=""
-RUN if [ -n "$PI_VERSION" ]; then \
-      npm install -g --ignore-scripts "@earendil-works/pi-coding-agent@${PI_VERSION}" \
-      && mkdir -p /home/box/.pi/agent \
-      && ln -sfn /home/box/work/skills /home/box/.pi/agent/skills \
-      && mkdir -p /home/box/.local \
-      && chown -R box:box /home/box/.pi /home/box/.local; \
-    fi
-# MiniMax Code (INV-1233): its install needs scripts for better-sqlite3's prebuilt binding, and
-# Node 22.19+ (the NODE_VERSION above). Skills are read from ~/.agents/skills, one of the user
-# roots it scans. Its profile with the relay credential is never in the image: each delegation
-# writes one into a temporary MINIMAX_DATA_DIR and removes it (src/host/presets.ts).
-ARG MCODE_VERSION=""
-RUN if [ -n "$MCODE_VERSION" ]; then \
-      npm install -g "@minimax-ai/code@${MCODE_VERSION}" \
-      && mkdir -p /home/box/.agents \
-      && ln -sfn /home/box/work/skills /home/box/.agents/skills \
-      && mkdir -p /home/box/.local \
-      && chown -R box:box /home/box/.agents /home/box/.local; \
-    fi
-# Every `npm install -g` above ran as root with HOME=/home/box, so npm's cache under
-# /home/box/.npm is root-owned — and a `Delegate install: true` as the box user later dies
-# with EACCES on that cache (measured on 0.3.7 by scripts/preset-matrix.mjs, INV-1359).
-# The cache belongs to the user who installs engines at runtime; release-check asserts this
-# line stays after the last engine block.
-RUN mkdir -p /home/box/.npm && chown -R box:box /home/box/.npm
 
-# The image contract: what this build carries, readable by boxd (in /health) and by the host
-# at box up, so "which engines does this box have" is a fact the box states rather than a
-# probe. Versions are the build args above; empty means not carried.
-RUN mkdir -p /etc/lumenbox \
-    && printf '{"contract":1,"engines":{"opencode":"%s","claude":"%s","pi":"%s","mcode":"%s"},"builtAt":"%s"}\n' \
-       "$OPENCODE_VERSION" "$CLAUDE_CODE_VERSION" "$PI_VERSION" "$MCODE_VERSION" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
-       > /etc/lumenbox/contract.json
+FROM runtime AS engine-pi
+ARG PI_VERSION=""
+RUN --mount=type=cache,target=/home/box/.npm \
+    mkdir -p /opt/engine && if [ -n "$PI_VERSION" ]; then \
+      npm install -g --prefix /opt/engine --ignore-scripts "@earendil-works/pi-coding-agent@${PI_VERSION}"; \
+    fi
+
+FROM runtime AS engine-mcode
+ARG MCODE_VERSION=""
+RUN --mount=type=cache,target=/home/box/.npm \
+    mkdir -p /opt/engine && if [ -n "$MCODE_VERSION" ]; then \
+      npm install -g --prefix /opt/engine "@minimax-ai/code@${MCODE_VERSION}"; \
+    fi
+
+FROM runtime AS box
+RUN mkdir -p /home/box/.npm /home/box/.local && chown -R box:box /home/box/.npm /home/box/.local
 
 # The entrypoint runs as root and drops privileges per process: the desktop and the
 # daemon to `box`, the orchestrator to `hostd`. Nothing stays root.
@@ -427,6 +392,52 @@ RUN chmod +x /usr/local/bin/entrypoint.sh /usr/local/bin/start-display /usr/loca
       /usr/local/bin/xwatchdog \
       /usr/local/bin/pip \
     && ln -sf pip /usr/local/bin/pip3
+
+# npm's relative bin links travel with lib/node_modules. Merge only the
+# install prefix into /usr/local, leaving postinstall state behind in the builder.
+COPY --link --from=engine-opencode /opt/engine/ /usr/local/
+COPY --link --from=engine-claude /opt/engine/ /usr/local/
+COPY --link --from=engine-pi /opt/engine/ /usr/local/
+COPY --link --from=engine-mcode /opt/engine/ /usr/local/
+
+ARG OPENCODE_VERSION=""
+ARG CLAUDE_CODE_VERSION=""
+ARG PI_VERSION=""
+ARG MCODE_VERSION=""
+# Recreate skill links for the engines actually shipped.
+RUN set -e; \
+    if [ -n "$OPENCODE_VERSION" ]; then \
+      test -x /usr/local/bin/opencode; \
+      mkdir -p /home/box/.config/opencode; \
+      ln -sfn /home/box/work/skills /home/box/.config/opencode/skill; \
+      chown -R box:box /home/box/.config/opencode; \
+    fi; \
+    if [ -n "$CLAUDE_CODE_VERSION" ]; then \
+      test -x /usr/local/bin/claude; \
+      mkdir -p /home/box/.claude; \
+      ln -sfn /home/box/work/skills /home/box/.claude/skills; \
+      chown -R box:box /home/box/.claude; \
+    fi; \
+    if [ -n "$PI_VERSION" ]; then \
+      test -x /usr/local/bin/pi; \
+      mkdir -p /home/box/.pi/agent; \
+      ln -sfn /home/box/work/skills /home/box/.pi/agent/skills; \
+      chown -R box:box /home/box/.pi; \
+    fi; \
+    if [ -n "$MCODE_VERSION" ]; then \
+      test -x /usr/local/bin/mcode; \
+      mkdir -p /home/box/.agents; \
+      ln -sfn /home/box/work/skills /home/box/.agents/skills; \
+      chown -R box:box /home/box/.agents; \
+    fi
+
+# The image contract: what this build carries, readable by boxd (in /health) and by the host
+# at box up, so "which engines does this box have" is a fact the box states rather than a
+# probe. Versions are the build args above; empty means not carried.
+RUN mkdir -p /etc/lumenbox \
+    && printf '{"contract":1,"engines":{"opencode":"%s","claude":"%s","pi":"%s","mcode":"%s"},"builtAt":"%s"}\n' \
+       "$OPENCODE_VERSION" "$CLAUDE_CODE_VERSION" "$PI_VERSION" "$MCODE_VERSION" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+       > /etc/lumenbox/contract.json
 
 # Independent layers so one new bundle does not invalidate its siblings.
 COPY --link hostd.mjs /opt/hostd/hostd.mjs
