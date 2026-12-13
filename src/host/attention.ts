@@ -1,3 +1,4 @@
+import { handler } from "./routine-help.ts";
 import { taskAudience } from "./task-audience.ts";
 /**
  * What is waiting on me, and what I am waiting on (INV-543).
@@ -74,6 +75,7 @@ export interface AttentionItem {
   agentId?: string;
   /** The one person it waits on, when it is one person's: a question put to them, their own work's close or re-authorising (INV-2350). */
   for?: string;
+  duty?: { kind: import("./routine-help.ts").HelpKind; version: number; process: string; alertId?: string };
   /** The task's stage by the table in task-stage.ts (INV-1464), on items that are about a task. */
   stage?: TaskStage;
   /** For a question asked in a task's conversation: the work that waits on the person through it, which has no item of its own (INV-2750). */
@@ -459,12 +461,13 @@ export function attentionFor(input: AttentionInput): Attention {
   const messages: NonNullable<AttentionInput["notices"]> = [...urgent, ...(input.notices ?? [])];
   for (const entry of messages) {
     const key = entry.help ? entry.subject : undefined;
-    if (key && entry.help?.kind === "credential" && input.routinesHeld?.some(h => (h.key ?? h.slug) === key && h.code === "missing_credentials")) continue;
+    if (key && !entry.help?.owner && entry.help?.kind === "credential" && input.routinesHeld?.some(h => (h.key ?? h.slug) === key && h.code === "missing_credentials")) continue;
     const routine = key ? routineOfKey(key) : undefined;
     const who = entry.agent !== undefined ? input.nameOf(entry.agent) : undefined;
     mine.push({
       kind: "exception", ref: entry.id, title: entry.reason, ...(urgent.has(entry) ? { urgent: true as const } : {}), decision: !!entry.help, ignored: entry.help ? { code: "failure-stays" } : { code: "nothing" },
-      ...(entry.help?.owner ? { for: entry.help.owner } : {}),
+      ...(entry.help?.owner ? { for: handler(entry.help)!, duty: { process: entry.help.origin?.process ?? entry.subject ?? "", kind: entry.help.kind, version: entry.help.duty?.length ?? 0,
+        ...(entry.help.alertId ? { alertId: entry.help.alertId } : {}) } } : {}),
       place: routine ? { view: "auto", routine: routine.slug, ...(routine.boxId ? { boxId: routine.boxId } : {}) } : { view: "system" },
       detail: entry.help ? "Review the routine in Automations. Retry when ready. Dismissing this message does not approve any action."
         : `${entry.attempt > 1 ? `${entry.attempt} such events since this was last dismissed; this is the latest. ` : ""}Dismiss it once you have seen it.`,

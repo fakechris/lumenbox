@@ -3,7 +3,7 @@ import type { ExceptionLedger } from "../host/exceptions.ts";
 import { describePurpose } from "../host/outbound.ts";
 import type { Receipt } from "../host/outbox.ts";
 import type { RoutineGrantLedger } from "../host/routine-grants.ts";
-import { maySeeHelp } from "../host/routine-help.ts";
+import { maySeeHelp, shiftNotice } from "../host/routine-help.ts";
 import { declaresSend, type RoutineOutboundBridge } from "../host/routine-outbound.ts";
 
 interface Checks {
@@ -15,6 +15,7 @@ interface Checks {
   box: (agent: string) => string | undefined;
   refused: (chat: string, agent: string) => string | undefined;
   exceptions: Pick<ExceptionLedger, "get">;
+  onDuty?: (agent: string, person: string, admin: boolean) => boolean;
   owner: (agent: string) => string | undefined;
   address: (person: string) => string | undefined;
   admin: (person: string) => boolean;
@@ -31,12 +32,15 @@ export function receiptChecks(check: Checks) {
     const { routine, help, chatKey, purpose } = receipt;
     if ((routine || help) && check.incarnationOf(chatKey) !== 1) return drop("This channel has been replaced");
     if (help) {
-      const entry = check.exceptions.get(help.id);
+      const entry = check.exceptions.get(help.id.split(".")[0]!);
       if (routine || purpose !== "notice: routine help " + help.id || !entry?.help || !entry.agent || entry.resolvedAt || entry.notifiedAt) {
         return drop("This request is no longer awaiting notification");
       }
       if (!maySeeHelp(entry.help, help.person, check.admin(help.person))) return drop("The recipient cannot view this request");
-      if (entry.help.owner && check.owner(entry.agent) !== help.person) return hold("The original owner is unavailable");
+      if (shiftNotice(entry.id, entry.help) !== help.id) return drop("Shift changed");
+      if (help.id !== entry.id) {
+        if (!check.onDuty?.(entry.agent, help.person, entry.help.kind === "credential")) return drop("Shift access changed");
+      } else if (entry.help.owner && check.owner(entry.agent) !== help.person) return hold("The original owner is unavailable");
       const current = check.address(help.person);
       if (!current || current !== chatKey) return hold("The original private address is unavailable");
       return ordinary;

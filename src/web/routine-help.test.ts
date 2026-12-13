@@ -98,3 +98,23 @@ test("a different run or a different owner cannot take over a pending request", 
   assert.equal(maySeeHelp({ kind: "input" }, "ops", true), true);
   stop();
 });
+
+test("handoff sends one private reminder per shift and ignores the prior shift's late receipt", async () => {
+  const { deps, sent, path, state } = harness();
+  const ledger = new ExceptionLedger(path);
+  const stop = watchRoutineHelp(ledger, deps);
+  try {
+    state.online = true;
+    noteRoutineHelp(ledger, "watch", "ada", "input", "chris");
+    await flush();
+    const id = ledger.list()[0]!.id;
+    state.online = false;
+    assert.ok(ledger.duty(id, 0, { by: "chris", action: "handoff", target: "ops" }));
+    await flush();
+    ledger.notified(id);
+    assert.equal(ledger.get(id)?.notifiedAt, undefined);
+    assert.deepEqual(sent.map(s => s.split(" ")[0]), ["chris", "ops"]);
+    ledger.notified(id + ".1");
+    assert.ok(ledger.get(id)?.notifiedAt);
+  } finally { stop(); }
+});

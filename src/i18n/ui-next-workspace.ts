@@ -3,6 +3,19 @@
  * Inspector drawer, and Library System files fold (INV-2776).
  */
 export const UI_NEXT_WORKSPACE: Record<string, readonly [zh: string, en: string]> = {
+  "ui.next.duty.inbox": ["在「需要你」中处理", "Handle in Needs you"],
+  "ui.next.duty.handle": ["处理或交接", "Respond or hand off"],
+  "ui.next.duty.credential": ["连接修复", "Connection repair"],
+  "ui.next.duty.input": ["补充资料", "Missing information"],
+  "ui.next.duty.risk": ["风险复核 · 审批需单独完成", "Risk review · separate approval required"],
+  "ui.next.duty.repair": ["管理员请在设置中修复连接后再复查。不要在对话中发送凭据。", "An admin can repair the connection in Settings before retrying. Keep credentials out of chat."],
+  "ui.next.duty.note": ["补充说明或问题，请勿填写凭据", "Information or question, without credentials"],
+  "ui.next.duty.resume": ["复查连接并续办", "Recheck connection and resume"],
+  "ui.next.duty.answer": ["补充并续办", "Send information and resume"],
+  "ui.next.duty.decline": ["拒绝此方案并另寻办法", "Decline and seek another approach"],
+  "ui.next.duty.ask": ["追问", "Ask for clarification"],
+  "ui.next.duty.handoff": ["交接给值班人", "Hand off to operator"],
+  "ui.next.duty.saved": ["已记录，等待处理结果", "Recorded, awaiting outcome"],
   "ui.next.auto.alerts": ["告警编号", "Alert IDs"],
   "ui.next.auto.receipt.child": ["子任务", "Child task"],
   "ui.next.auto.receipt.send": ["投递", "Delivery"],

@@ -1,5 +1,5 @@
 import type { ExceptionLedger } from "../host/exceptions.ts";
-import { helpText } from "../host/routine-help.ts";
+import { handler, shiftNotice, helpText } from "../host/routine-help.ts";
 import type { RoutineNoticeDeps } from "./routine-notices.ts";
 
 type HelpDeps = Pick<RoutineNoticeDeps, "reach" | "principals" | "localeOfPerson" | "log">;
@@ -14,7 +14,9 @@ export function watchRoutineHelp(ledger: ExceptionLedger, deps: HelpDeps) {
   const busy = new Set<string>();
   const retries = new Map<string, NodeJS.Timeout>();
   async function send(id: string, delay = 30_000): Promise<void> {
-    const key = id;
+    const help = ledger.get(id)?.help;
+    if (!help) return;
+    const key = shiftNotice(id, help);
     if (signal.aborted || busy.has(key) || retries.has(key)) return;
     busy.add(key);
     let retry = true;
@@ -24,19 +26,19 @@ export function watchRoutineHelp(ledger: ExceptionLedger, deps: HelpDeps) {
         retry = false;
         return;
       }
-      const { owner, kind } = entry.help;
+      const owner = handler(entry.help), kind = entry.help.kind;
       if (entry.notifiedAt) { retry = false; return; }
       // Never redirect a personal request to the next owner, a business destination or a group.
-      if (owner && deps.reach.ownerOf(entry.agent)?.id !== owner) return;
+      if (owner && key === id && deps.reach.ownerOf(entry.agent)?.id !== owner) return;
       const people = owner ? [owner] : deps.principals.list().map(p => p.id).filter(p => deps.principals.roleOf(p) === "admin");
       for (const person of people) {
         const current = ledger.get(id);
-        if (signal.aborted || !current || current.resolvedAt || current.notifiedAt) { retry = false; return; }
+        if (signal.aborted || !current || current.resolvedAt || current.notifiedAt || !current.help || shiftNotice(id, current.help) !== key) { retry = false; return; }
         const locale = deps.localeOfPerson(person);
         const text = (locale === "zh" ? "请查看「需要你」。" : "Open Needs you. ") + helpText[kind][locale];
-        const result = await deps.reach.tell(person, text, { about: "routine help " + id, helpId: id, exempt: true, from: entry.agent });
+        const result = await deps.reach.tell(person, text, { about: "routine help " + key, helpId: key, exempt: true, from: entry.agent });
         if (result.delivered) {
-          ledger.notified(id);
+          ledger.notified(key);
           retry = false;
           break;
         }

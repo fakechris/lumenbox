@@ -35,7 +35,7 @@ import { boxCheck } from "./routine-check.ts";
 import { routinesOf } from "./routine-kinds.ts";
 import { BorrowedDesktops, turnDesktop } from "./borrowed-desktop.ts";
 import { desktopLostNote } from "./routine-desktop.ts";
-import { routineBusy } from "./routine-start.ts"; import { ExceptionLedger, noteRoutineHelp, noteRoutineEnd, noteRoutineEnded, noteRoutineStall, noteTurnEnd, noteUnheldPromise } from "./exceptions.ts";
+import { routineBusy } from "./routine-start.ts"; import { ExceptionLedger, routineReports, noteRoutineEnded, noteRoutineStall, noteTurnEnd, noteUnheldPromise } from "./exceptions.ts";
 import { learningsDir } from "./learnings.ts";
 import { boxLearningsDir } from "./site-learnings.ts";
 import { replyAfter, replyForMessage, silenceAfter, silenceForMessage } from "./reply.ts";
@@ -688,8 +688,9 @@ export class Orchestrator {
     // A routine reached the end its file declares (routine-end.ts, INV-2654).
     ended: ended => noteRoutineEnded(this.exceptions, { ...ended, slug: this.scheduler.keyOf(ended) }), // its list entry under the routine's key, so a Retry reaches its box (INV-2784)
     taskOver: id => closedAs(this.tasks?.get(id)),
-    requestHelp: (key, agent, kind, ids) => noteRoutineHelp(this.exceptions, key, agent, kind, this.options.ownerOfAgent?.(agent), ids),
-    observed: (slug, would) => this.policy.notifyObserved(slug, would), finished: (skill, agent, result, reason, code, ids) => noteRoutineEnd(this.exceptions, this.scheduler.keyOf(skill), agent, result, reason, code, ids),
+    ...routineReports(() => this.exceptions, agent => this.options.ownerOfAgent?.(agent), skill => this.scheduler.keyOf(skill)),
+    readInput: (id, conversation) => this.registry.readTranscript(id, conversation),
+    observed: (slug, would) => this.policy.notifyObserved(slug, would),
     busy: (skill, agent) => routineBusy(this.bus, this.registry, id => this.tasks?.get(id)?.title)(skill, agent) ?? this.borrowed.unavailable(skill, agent),
     lostDesktop: (skill, agent, before) => desktopLostNote({ exceptions: this.exceptions, hasDesktop: name => desktopIndexOn(this.registry.boxOf(this.registry.resolve(name).id), () => 1) !== undefined })(skill, agent, before),
     stalled: (stall, over) => noteRoutineStall(this.exceptions, { ...stall, slug: this.scheduler.keyOf(stall) }, id => this.registry.tryGet(id)?.profile.name ?? id, over),

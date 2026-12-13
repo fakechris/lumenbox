@@ -11,6 +11,7 @@
  * agent (the box, a delivery the host sent) needs an admin.
  */
 
+import { dutyAction, dutyChoices, type DutyDeps } from "./routine-duty.ts";
 import { maySeeHelp } from "../host/routine-help.ts";
 import type { BoxClient } from "../box/client.ts";
 import { type ExceptionLedger, groupExceptions, retryException, type RetryDeps } from "../host/exceptions.ts";
@@ -22,6 +23,7 @@ const FOREGROUND_MS = 10_000;
 
 export interface ExceptionRouteDeps {
   ledger: ExceptionLedger;
+  duty?: DutyDeps;
   viewer?: { person: string | undefined; admin: boolean };
   readJson: () => Promise<Record<string, unknown>>;
   /** Whether the caller may read this agent's entries; undefined is the installation's own. */
@@ -36,13 +38,15 @@ export interface ExceptionRouteDeps {
 export async function exceptionRoute(route: string, deps: ExceptionRouteDeps): Promise<{ status: number; body: unknown } | undefined> {
   if (route === "GET /api/exceptions") {
     const entries = deps.ledger.list().filter(entry => deps.mayRead(entry.agent) && maySeeHelp(entry.help, deps.viewer?.person, deps.viewer?.admin));
+    const shifts = deps.duty && deps.viewer?.person ? Object.fromEntries(entries.filter(e => e.help?.owner && !e.resolvedAt)
+      .map(e => [e.id, dutyChoices(e, deps.duty!)])) : undefined;
     // The newest open entry of each task, for the Retry on its card.
     const byTask: Record<string, string> = {};
     // A task still blocked (INV-1740) gets none: its card says what it waits on, and a Retry would be refused.
     for (const entry of entries) if (entry.task !== undefined && entry.resolvedAt === undefined && byTask[entry.task] === undefined && deps.retry.notReady?.(entry.task) === undefined) byTask[entry.task] = entry.id;
-    return { status: 200, body: { open: entries.filter(entry => entry.resolvedAt === undefined).length, groups: groupExceptions(entries, deps.titleOf), byTask } };
+    return { status: 200, body: { ...(shifts ? { shifts, canRepair: deps.viewer?.admin === true } : {}), open: entries.filter(entry => entry.resolvedAt === undefined).length, groups: groupExceptions(entries, deps.titleOf), byTask } };
   }
-  const action = /^POST \/api\/exceptions\/(retry|hand|dismiss)$/.exec(route)?.[1];
+  const action = /^POST \/api\/exceptions\/(retry|hand|dismiss|duty)$/.exec(route)?.[1];
   if (action === undefined) return undefined;
   const body = await deps.readJson();
   const id = String(body.id ?? "");
@@ -50,6 +54,8 @@ export async function exceptionRoute(route: string, deps: ExceptionRouteDeps): P
   if (entry === undefined || !deps.mayRead(entry.agent) || !maySeeHelp(entry.help, deps.viewer?.person, deps.viewer?.admin)) return { status: 404, body: apiError("exception-unknown", { id }) };
   if (deps.refused(entry.agent)) return { status: 0, body: null };
   if (entry.resolvedAt !== undefined) return { status: 409, body: apiError("exception-resolved", { id }) };
+  if (action === "duty") return dutyAction(entry, body, deps);
+  if (entry.help?.owner && deps.duty && deps.viewer?.person) return { status: 409, body: apiError("duty-unavailable", {}) };
   if (action === "hand") return { status: 200, body: { entry: deps.ledger.hand(id, deps.by()) } };
   if (action === "dismiss") return { status: 200, body: { entry: deps.ledger.dismiss(id, deps.by()) } };
   const outcome = await retryException(deps.ledger, id, deps.by(), deps.retry);

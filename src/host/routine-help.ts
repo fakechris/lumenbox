@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 /** Only fixed host text can leave the installation. No model-provided secret, address or link. */
 export const helpText = {
   credential: {
@@ -14,12 +15,42 @@ export const helpText = {
   },
 };
 export type HelpKind = keyof typeof helpText;
-export type RoutineHelp = { kind: HelpKind; owner?: string; alertId?: string };
+export type DutyAction = "handoff" | "ask" | "decline" | "answer" | "resume";
+export type DutyEvent = { by: string; at: string; action: DutyAction; target?: string };
+export type HelpOrigin = { process?: string; runId?: string; channel?: "listener" | "webhook" };
+export type RoutineHelp = { origin?: HelpOrigin; kind: HelpKind; owner?: string; alertId?: string; duty?: DutyEvent[] };
+
+// The original owner remains part of the episode key. Shift changes only affect this request.
+export function handler(help: RoutineHelp): string | undefined {
+  return help.duty?.findLast(event => event.action === "handoff")?.target ?? help.owner;
+}
 
 export function isHelpKind(value: unknown): value is HelpKind {
   return typeof value === "string" && Object.hasOwn(helpText, value);
 }
 
 export function maySeeHelp(help: RoutineHelp | undefined, person?: string, admin = false): boolean {
-  return help === undefined || (help.owner === undefined ? admin : help.owner === person);
+  return help === undefined || (help.owner === undefined ? admin : handler(help) === person);
+}
+
+export type DutyResume = { by: string; action: DutyAction; origin?: HelpOrigin; agent: string; alertId?: string; instruction: string; accept: () => boolean };
+
+export function dutyAvailable(duty: DutyResume, agent: string, mode: string | undefined, running: boolean, done: (id: string) => boolean) {
+  return duty.agent === agent && mode !== "off" && mode !== "observe" && !running && !(duty.alertId && done(duty.alertId));
+}
+
+/** Only the exact input associated with the original run. A nearby chat message may concern another alert. */
+export function originalPrompt(entries: readonly unknown[], source: import("./routine-process.ts").RoutineOrigin) {
+  for (const raw of entries) {
+    const entry = raw as { role?: string; text?: string; causedBy?: string[] };
+    if (entry?.role === "user" && entry.causedBy?.includes(source.messageId) && typeof entry.text === "string" &&
+      createHash("sha256").update(entry.text).digest("hex") === source.inputDigest) return entry.text;
+  }
+  return undefined;
+}
+
+// The private receipt is for one shift, even when the same person takes the next shift back.
+export function shiftNotice(id: string, help: RoutineHelp) {
+  const count = help.duty?.filter(e => e.action === "handoff").length ?? 0;
+  return count ? id + "." + count : id;
 }
