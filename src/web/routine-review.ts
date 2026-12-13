@@ -60,7 +60,7 @@ export async function routineReview(scheduler: Scheduler, body: Record<string, u
     const offer = pending.get(identity);
     if (action === "approve" && (!offer || offer.by !== by || offer.ticket !== body.ticket ||
       offer.fingerprint !== live.contentHash || offer.version !== version)) return stale;
-    const previous = history.at(-1)?.parent;
+    const previous = revisions.previous(scope);
     if (action === "rollback" && (!previous || body.restore !== previous)) return stale;
     // No await between the final authority/version checks and activation. Revoke first so a failed write stays conservative.
     deps.revoke(slug, agent, by);
@@ -83,12 +83,12 @@ export async function routineReview(scheduler: Scheduler, body: Record<string, u
       if (!["done", "noop"].includes(row.outcome) || row.trigger !== candidate.trigger || row.conversation !== candidate.conversation ||
           row.alertIds?.some(id => candidate.alertIds?.includes(id))) continue;
       const sample = sampleOf(row, entries, current, redactText);
-      if (!sample.frozen || JSON.stringify(sample.frozen) === JSON.stringify(failure.frozen)) continue;
+      if (!sample.frozen || sample.frozen.input === failure.frozen.input) continue;
       control = sample;
       break;
     }
   }
-  const view = { version, current, history: history.slice(-10), failed: candidate?.run, control: control?.observed.run,
+  const view = { version, current, previous: revisions.previous(scope), inactive: revisions.inactive(scope), history: history.slice(-10), failed: candidate?.run, control: control?.observed.run,
     ...(failure ? { failure: failure.observed } : {}) };
   if (action === "inspect") return { status: 200, body: view };
   if (action !== "compare" || version !== body.version || !failure || !control || body.failed !== view.failed || body.control !== view.control) return stale;

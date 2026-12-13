@@ -204,3 +204,33 @@ test("a routine is paused, turned on and switched in the box it lives in, never 
     if (previous === undefined) delete process.env.AGENTBOX_HOME; else process.env.AGENTBOX_HOME = previous;
   }
 });
+
+test("a personal web token can review as the sole admin, but it cannot name an organisation owner", async () => {
+  const home = tempDir("routine-review-personal-"), previous = process.env.AGENTBOX_HOME;
+  process.env.AGENTBOX_HOME = home;
+  const own = await fakeBox();
+  let stop: (() => void) | undefined;
+  try {
+    const admin = { id: "local:owner", name: "Owner", role: "admin", identities: [] };
+    const roster = join(home, "principals.json");
+    writeFileSync(roster, JSON.stringify({ principals: [admin], installation: { mode: "single-machine", ownerId: admin.id } }));
+    const registry = new AgentRegistry(join(home, "agents"));
+    registry.create({ name: "Mia" });
+    own.files.set(skillsDir(registry.defaultBox()) + "/review-me/SKILL.md",
+      "---\nname: Inventory\ndescription: Stock check\nagent: Mia\nprocess: Inventory\nschedule: 0 9 * * *\n---\nCheck stock.\n");
+    let base = "";
+    stop = await startWebServer({ port: 0, host: "127.0.0.1", token: "local", boxProvisioner: new AttachedBoxProvisioner({ baseUrl: own.url, token: "daemon" }), onLog: () => {}, onReady: url => { base = url; } });
+    const inspect = () => fetch(base + "/api/schedules/review", { method: "POST",
+      headers: { authorization: "Bearer local", "content-type": "application/json" },
+      body: JSON.stringify({ slug: "review-me", boxId: registry.box.id, action: "inspect" }) });
+    const response = await inspect();
+    assert.equal(response.status, 200, await response.text());
+    writeFileSync(roster, JSON.stringify({ principals: [admin], installation: { mode: "organisation" } }));
+    assert.equal((await inspect()).status, 403);
+  } finally {
+    stop?.();
+    own.server.close();
+    if (previous === undefined) delete process.env.AGENTBOX_HOME;
+    else process.env.AGENTBOX_HOME = previous;
+  }
+});

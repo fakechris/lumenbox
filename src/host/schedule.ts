@@ -415,7 +415,8 @@ export class Scheduler {
       if (definition) run.source.definition = definition;
     }
     this.record(run.key, "started", { run: run.id, agent, conversation, ...(run.source ? { trigger: run.trigger, source: run.source } : {}),
-      ...(skill.process ? { process: { ...skill.process, ...(definition ? { definition } : {}), ...(amendment ? { amendment: amendment.id } : {}) } } : {}),
+      ...(skill.process ? { process: { ...skill.process, ...(definition ? { definition } : {}), ...(amendment ? { amendment: amendment.id } :
+        definition && this.revisions.inactive({ key: run.key, agent, base: definition }) ? { guidanceInactive: true } : {}) } } : {}),
       ...(assigned.length ? { alertIds: assigned } : {}), ...started });
     this.stalled({ ...skill, ...started }, agent, "started", ended);
     let launch: Promise<void | RunEnd>;
@@ -645,8 +646,7 @@ export class Scheduler {
       this.log(`${skill.name}: firing (${describeSchedule(skill.schedule)})`);
       const opening = this.opening(skill, agent, run, check.note);
       void (await this.launch(skill, agent, run, opening, input => this.deps.run(
-        agent, input, skill.deliver, skill.slug, skill.allowedTools, skill.deliverWhen,
-        undefined, undefined, skill.urgency, run
+        agent, input, skill.deliver, skill.slug, skill.allowedTools, skill.deliverWhen, undefined, undefined, skill.urgency, run
       ), { ...(skill.deliver !== undefined ? { deliver: skill.deliver } : {}), ...check.started })).completion.then(end => this.found(skill, agent, end));
     }
     for (const key of this.stalls.slugs()) if (!scheduled.some(skill => this.key(skill) === key)) { const gone = this.ledger.place(key); this.stalled({ ...gone, name: gone.slug }, undefined, "off"); }

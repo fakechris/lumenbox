@@ -26,7 +26,9 @@ async function fixture(repeated = false) {
       const turnId = run!.id;
       entries.push({ role: "user", text, causedBy: [run!.source!.messageId], turnId },
         { role: "assistant", turnId, blocks: [{ type: "tool_use", id: "read", name: "read_file", input: { path: "orders.json" } }] },
-        { role: "user", turnId, blocks: [{ type: "tool_result", tool_use_id: "read", content: [{ type: "text", text: "recorded value" }] }] });
+        { role: "user", turnId, blocks: [{ type: "tool_result", tool_use_id: "read", content: [{ type: "text", text: "recorded value " + prompts.length }] }] },
+        { role: "assistant", turnId, blocks: [{ type: "tool_use", id: "exec", name: "bash" }] },
+        { role: "user", turnId, blocks: [{ type: "tool_result", tool_use_id: "exec", content: "historical shell verdict" }] });
       if (state.hold) await new Promise<void>(resolve => { release = resolve; });
       await run!.incident!.send("chat", "alert", "alert", async () => { state.sends++; return { delivered: true }; });
       return state.fail ? { result: "blocked", code: "help_input", reason: "units", said: "missing" } : { result: "done", said: "historical answer" };
@@ -64,6 +66,10 @@ test("replay is isolated, approval is versioned and rollback preserves incident 
   assert.ok(!f.model[0]!.includes("CONTROL-M31"));
   assert.ok(f.model.slice(1).every(p => !p.includes("historical answer")));
   assert.match(f.model[1]!, /recorded value/);
+  assert.ok(f.model.slice(1).every(p => !p.includes("historical shell verdict")));
+  const report = result.body as unknown as Awaited<ReturnType<typeof import("../host/routine-replay.ts").compareRoutine>>;
+  assert.ok(report.comparisons.every(c =>
+    c.actual.tools.some(t => t.name === "bash" && !t.replayed && t.output === "historical shell verdict")));
   assert.equal(f.state.sends, 2);
   const base = f.hash();
   const apply = () => f.review("approve", { ...result.body, proposal: "client substitution", by: "fake" });
@@ -164,4 +170,42 @@ test("a torn final revision cannot erase earlier approvals or break subsequent r
   assert.equal(next.head(scope), row.id);
   const restored = next.change(scope, row.id, "owner", { restore: scope.base })!;
   assert.equal(new RoutineRevisions(path).head(scope), restored.id);
+});
+
+test("undo walks back through approved content across restarts and reports changed helper files", async () => {
+  const f = await fixture();
+  const ledger = f.reboot().revisions;
+  const approve = (text: string) => ledger.change(f.scope, ledger.head(f.scope), "owner", { text, evidence: "review", samples: [] })!;
+  const a = approve("alpha"), b = approve("beta");
+  f.files["check.sh"] = "replacement";
+  const view = await f.review("inspect");
+  assert.ok("inactive" in view.body && view.body.inactive);
+  await f.fire("CHANGED");
+  assert.equal(f.reboot().runs(f.scope.key)[0]?.process?.guidanceInactive, true);
+  f.files["check.sh"] = "old";
+  assert.equal((await f.review("rollback", { version: b.id, restore: a.id })).status, 200);
+  const next = f.reboot().revisions;
+  assert.equal(next.previous(f.scope), f.scope.base);
+  const version = next.head(f.scope);
+  assert.equal((await f.review("rollback", { version, restore: b.id })).status, 409);
+  assert.equal((await f.review("rollback", { version, restore: f.scope.base })).status, 200);
+  const end = f.reboot().revisions;
+  assert.equal(end.previous(f.scope), undefined);
+  assert.equal(end.history(f.scope).at(-1)?.text, "");
+  assert.equal(new Set(end.history(f.scope).map(r => r.id)).size, 4);
+});
+
+test("damaged history leaves the host available without reactivating partial guidance or grants", async () => {
+  const { writeFileSync, readFileSync } = await import("node:fs");
+  const path = join(tempDir("damaged-history-"), "runs");
+  const { RoutineRevisions } = await import("../host/routine-revisions.ts");
+  const ledger = new RoutineRevisions(path + ".revisions");
+  const scope = { key: "watch", agent: "mia", base: "old" };
+  const row = ledger.change(scope, scope.base, "owner", { text: "first", evidence: "", samples: [] })!;
+  const damaged = JSON.stringify(row) + "\nnot-json\n" + JSON.stringify({ ...row, id: "second", parent: row.id }) + "\n";
+  writeFileSync(path + ".revisions", damaged);
+  const scheduler = new Scheduler({ path, defaultAgent: () => "mia", due: async () => [], run: async () => {} });
+  assert.deepEqual(await scheduler.status(), []);
+  assert.throws(() => scheduler.revisions.grantHash("watch", "mia", "old"), /unavailable/);
+  assert.equal(readFileSync(path + ".revisions", "utf8"), damaged);
 });
