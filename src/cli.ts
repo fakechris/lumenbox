@@ -141,16 +141,6 @@ async function cmdBoxUp(argv: string[]): Promise<number> {
     }
   }
 
-  if (!recreate) {
-    const availability = await manager.upgradeAvailable().catch(() => ({ available: false, running: undefined, built: undefined }));
-    if (availability.available && availability.running && availability.built) {
-      out("");
-      out(bold(`Notice: container is running ${availability.running}, but image ${availability.built} is available on disk.`));
-      out(dim(`Run \`agentbox box up --recreate\` to upgrade to the latest image.`));
-      out("");
-    }
-  }
-
   // A recreate is the shared update sequence (INV-1538): recreate keeping the volumes, check, go back to the old image if it fails.
   // No volume backup unless asked (--backup): an update does not touch the volumes.
   let status: BoxStatus;
@@ -287,7 +277,7 @@ async function cmdBoxUpgrade(argv: string[]): Promise<number> {
   try {
     const box = await manager.connect();
     findings = await preflight(box);
-    failing = await verifyBox(box);
+    failing = await verifyBox(box, "before");
   } catch (error) {
     failing = error instanceof Error ? error.message : String(error);
   }
@@ -1424,7 +1414,7 @@ Environment:
   AGENTBOX_PROVIDER         Which provider to use (see above)
   AGENTBOX_HOME             State directory (default ~/.agentbox)
   AGENTBOX_CONFIG           Config file (default <state>/config.json)
-  AGENTBOX_IMAGE            Box image tag (default fakechris/lumenbox:<package version>)
+  AGENTBOX_IMAGE            Box image tag (default the bundled Box image reference)
   AGENTBOX_BOX_HOST         Override where published ports are reachable
   AGENTBOX_WIDTH/HEIGHT     Box display size (default 1280x800)
   AGENTBOX_CONTROL_USERS    user:password:tenant,... for \`control up\`

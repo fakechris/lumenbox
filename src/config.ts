@@ -78,9 +78,9 @@ export interface AgentboxConfig {
   /** The old form of `personalBoxAt` (deprecations.ts): true is "first-use", false is "never". */ autoPersonalBox?: boolean;
   /** A `lumenbox-template/1` file an activated member's agent is made from; absent: the built-in assistant (docs/109 §3). */ memberTemplate?: string;
   /**
-   * The box image to pull when this machine has none, as a full `repo:tag` reference.
+   * The box image to pull when this machine has none, as a full tag or digest reference.
    *
-   * Absent means the release default, `fakechris/lumenbox:<package version>` on Docker
+   * Absent means the release default, pinned by digest on Docker
    * Hub. The point of the field is the registry part: on a network where Docker Hub is
    * slow or unreachable, the pull can point at a mirror instead. `AGENTBOX_IMAGE` always
    * wins when set, but an app launched from Finder has no shell to export it in — this

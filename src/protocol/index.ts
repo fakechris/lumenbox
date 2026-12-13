@@ -532,6 +532,8 @@ export interface HealthResult {
    * The surface version this box speaks. Absent is not a refusal (INV-2834).
    */
   protocol?: number;
+  /** Lowest host protocol this daemon still serves. Older peers only announce protocol. */
+  protocolMin?: number;
   /** Made once as boxd starts (INV-2838). */
   boot_id?: string;
   display: string;
@@ -735,6 +737,22 @@ export const BOXD_PORT = 1337;
 export const BOXD_PROTOCOL = 1;
 /** Oldest announced protocol this host still drives (INV-2834). */
 export const BOXD_PROTOCOL_MIN = 1;
+/** Lowest caller supported by this daemon, independent of which daemons our host drives. */
+export const BOXD_CALLER_MIN = 1;
+
+/** Also embedded in the settings page. Keep this pure and pass the live host range explicitly.
+ * Legacy peers without a lower bound retain the historical minimum-only rule (INV-2834). */
+export function boxCompatibility(peer: Pick<HealthResult, "protocol" | "protocolMin"> | undefined, min: number, max: number) {
+  const high = peer?.protocol;
+  const low = peer?.protocolMin;
+  if (high === undefined || !Number.isSafeInteger(high) || !Number.isSafeInteger(min) || !Number.isSafeInteger(max)) return "unknown";
+  if (high < min) return "upgrade-box";
+  if (low !== undefined) {
+    if (!Number.isSafeInteger(low) || low < 1 || low > high) return "unknown";
+    if (low > max) return "upgrade-app";
+  }
+  return "compatible";
+}
 
 /** Handing a work product to a person, verbatim. Confined to the work directory — see fs-service. */
 export interface DownloadFileRequest {

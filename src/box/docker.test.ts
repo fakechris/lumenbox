@@ -181,11 +181,14 @@ test("platform probing tolerates inspection errors", async () => {
   assert.equal(await inspectImagePlatformProblem(async () => { throw new Error("engine unavailable"); }, "image:1"), undefined);
 });
 
-test("the published image is fakechris/lumenbox at this package's version", () => {
+test("checkouts use a local tag and packaged releases use the verified Box digest", () => {
   const version = JSON.parse(readFileSync(new URL("../../package.json", import.meta.url), "utf8")).version;
   assert.equal(packageVersion(), version);
   assert.equal(boxImageRef(), `${BOX_IMAGE_REPO}:${version}`);
   assert.equal(BOX_IMAGE_REPO, "fakechris/lumenbox");
+  const pin = { version: "0.4.28", digest: `sha256:${"a".repeat(64)}` };
+  assert.equal(boxImageRef(undefined, pin), `${BOX_IMAGE_REPO}@${pin.digest}`);
+  assert.equal(boxImageRef("custom", pin), `${BOX_IMAGE_REPO}:custom`);
   const home = tempDir("agentbox-image-");
   const previousImage = process.env.AGENTBOX_IMAGE;
   const previousHome = process.env.AGENTBOX_HOME;

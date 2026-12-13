@@ -1,7 +1,7 @@
 import { ConversationLive } from "./conversation-live.ts";
 import { WorkGovernance, resourceKey } from "../host/work-governance.ts";
 import { CodeAttempts } from "./code-attempts.ts";
-import { BOXD_PROTOCOL } from "../protocol/index.ts";
+import { BOXD_PROTOCOL, BOXD_PROTOCOL_MIN } from "../protocol/index.ts";
 import { governanceResources } from "./work-governance-resources.ts";
 import { governanceRoute } from "./work-governance-routes.ts";
 import { surfaceActionWork } from "../host/surface-action.ts";
@@ -243,7 +243,7 @@ import { poppyRoute } from "./poppy-routes.ts";
 import { isLive, isTaskStatus, type Task } from "../host/tasks.ts";
 import { UnknownAgentError } from "../host/task-agents.ts";
 import { adminRecipients, UPGRADE_WORD } from "../host/upgrade.ts";
-import { BoxUpdateService, boxUpdateRoute } from "./box-update-routes.ts";
+import { BoxUpdateService, boxUpdateRoute, upgradeNotice, type UpgradeNotice } from "./box-update-routes.ts";
 import { personRoute } from "./person-routes.ts";
 import { agentFactsRoute, agentWaits } from "./agent-facts.ts";
 import { agentCaseText } from "../host/consent-case.ts";
@@ -1135,7 +1135,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
   // situation, and after a restart the timer re-derives it from the box rather than
   // resurrecting somebody's unanswered prompt from a file. The *answer* is what is
   // durable, and it lives in the consent ledger.
-  let upgradeWaiting: { image: string } | undefined;
+  let upgradeWaiting: UpgradeNotice | undefined;
 
   // Prepares a handoff for a long private chat at rest; never switches it (INV-1190).
   const steward = new ContextSteward({
@@ -2369,19 +2369,17 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
     nameOf: id => principals.byId(id)?.name ?? id, box: id => registry.boxById(id), resolve: id => principals.resolve(id).id, isAdmin: id => principals.roleOf(id) === "admin", mayEnter: mayEnterBox });
   startHandOverClear(orchestrator, personalBoxes, { record: adminRecord, checked: orgSkills.check, answers: orgSkills.answers, sites: siteSessions.store, log });
   if (!kubernetes) void boxUpdate.check();
-  // The box's image against the one this app expects (INV-1538, docs/12 §6). Checked every ten minutes; admins are told once per
-  // image, in their chats and on the attention page; the update itself is Settings → Boxes → Apply update, or "upgrade" in reply —
-  // both run the one shared sequence in box-update.ts (wait for work in flight, recreate keeping the volumes, verify, go back).
-  let upgradeToldAbout: string | undefined;
+  // Notify admins once per confirmed protocol gap (INV-1538, docs/12 §6).
+  // Chat approval and Settings both use the same job-aware update and rollback.
   const upgradeTimer = setInterval(() => {
     void (async () => {
       if (kubernetes) return;
       const state = await boxUpdate.check();
-      if (state?.available !== true) { upgradeWaiting = undefined; return; } // updated since: "upgrade" has nothing to start
-      if (upgradeToldAbout === state.expectedRef) return;
-      upgradeToldAbout = state.expectedRef;
-      upgradeWaiting = { image: state.expectedRef };
-      const text = `Your box can be updated to ${state.expectedRef} (it runs ${state.runningRef ?? "an older image"}). Settings → Boxes → Apply update, or reply "${UPGRADE_WORD}". It waits for work in progress and keeps the box's files and browser logins.`;
+      const notice = upgradeNotice(upgradeWaiting, state);
+      if (notice === upgradeWaiting || (notice && !boxUpdate.available())) return;
+      upgradeWaiting = notice;
+      if (!notice || !state) return;
+      const text = `Your box protocol is too old for this app. Update the box to ${state.expectedVersion ?? state.expectedRef} (it runs ${state.runningVersion ?? state.runningRef ?? "an older image"}). Settings → Boxes → Apply update, or reply "${UPGRADE_WORD}". It waits for work in progress and keeps the box's files and browser logins.`;
       broadcast({ type: "error", boxId: registry.box.id, message: text });
       for (const { adapter, identity } of adminRecipients(principals.list())) void channels.push(adapter, identity, text);
       log(`box update available (${state.runningRef} -> ${state.expectedRef})`);
@@ -5544,7 +5542,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
           const waits = await agentWaits(decisionWorld, viewerOf(me, readable, callerRole)); // INV-2350
           send(res, 200, {
             provider: callerRole === "admin" ? describeProvider(orchestrator.provider) : undefined,
-            build, protocols: { box: BOXD_PROTOCOL },
+            build, protocols: { box: BOXD_PROTOCOL, boxMin: BOXD_PROTOCOL_MIN },
             usageToday: caller.userId === undefined ? orchestrator.usage.totalsSince(midnight.getTime()) : orchestrator.usage.sum(orchestrator.usage.since(0, Number.MAX_SAFE_INTEGER).filter(record => Date.parse(record.at) >= midnight.getTime() && mayReadAgent(record.agentId))),
             // Broken out by person, with a readable name where the id is a principal.
             usageByPrincipal: orchestrator.usage

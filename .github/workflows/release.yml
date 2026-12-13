@@ -7,6 +7,10 @@ on:
         description: Package version at the selected ref (without v)
         required: true
         type: string
+      refresh_runtime:
+        description: Rebuild Box without cached layers for an intentional system refresh
+        type: boolean
+        default: false
       publish:
         description: Publish the GitHub release immediately instead of leaving it as a draft
         type: boolean
@@ -25,6 +29,11 @@ env:
 
 jobs:
   preflight:
+    outputs:
+      reuse: ${{ steps.plan.outputs.reuse }}
+      version: ${{ steps.plan.outputs.version }}
+      inputs: ${{ steps.plan.outputs.inputs }}
+      digest: ${{ steps.plan.outputs.digest }}
     runs-on: ubuntu-24.04
     permissions:
       contents: write # GitHub lists draft releases only to callers with push access.
@@ -50,6 +59,31 @@ jobs:
             echo "$tag already exists as a tag or a release" >&2
             exit 1
           fi
+      - uses: actions/setup-node@39370e3970a6d050c480ffad4ff0ed4d3fdee5af # v4.1.0
+        with:
+          node-version: '22'
+          cache: npm
+      - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5 # v5.5.0
+        with:
+          go-version-file: src/xwatchdog/go.mod
+          cache: false
+      - run: npm ci
+      - run: npm run build:box
+      - name: Compare Box payloads with the published index
+        id: plan
+        env:
+          REFRESH_RUNTIME: ${{ inputs.refresh_runtime }}
+        run: node scripts/box-release.mjs
+      - name: Preserve the exact context for both native builders
+        if: steps.plan.outputs.reuse == 'false'
+        run: tar -cf box-context.tar docker/box
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: steps.plan.outputs.reuse == 'false'
+        with:
+          name: box-context
+          path: box-context.tar
+          retention-days: 1
+          if-no-files-found: error
 
   image:
     needs: [preflight, mac]
@@ -70,13 +104,10 @@ jobs:
       - uses: actions/setup-node@39370e3970a6d050c480ffad4ff0ed4d3fdee5af # v4.1.0
         with:
           node-version: '22'
-          cache: npm
-      - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5 # v5.5.0
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          go-version-file: src/xwatchdog/go.mod
-          cache: false
-      - run: npm ci
-      - run: npm run build:box
+          name: box-context
+      - run: tar -xf box-context.tar
       - uses: docker/setup-buildx-action@e468171a9de216ec08956ac3ada2f0791b6bd435 # v3.11.1
       - name: Log in to Docker Hub
         env:
@@ -87,6 +118,8 @@ jobs:
       - name: Push the native build by digest
         env:
           ARCH: ${{ matrix.arch }}
+          BOX_INPUTS: ${{ needs.preflight.outputs.inputs }}
+          REFRESH_RUNTIME: ${{ inputs.refresh_runtime }}
           AGENTBOX_IMAGE_REPO: ${{ env.IMAGE }}
         run: |
           metadata="$RUNNER_TEMP/image.json"
@@ -99,7 +132,16 @@ jobs:
           if-no-files-found: error
 
   image-manifest:
-    needs: image
+    needs: [preflight, image]
+    if: >-
+      !cancelled() && needs.preflight.result == 'success' &&
+      ((needs.preflight.outputs.reuse == 'true' && needs.image.result == 'skipped') ||
+       (needs.preflight.outputs.reuse == 'false' && needs.image.result == 'success'))
+    env:
+      BOX_VERSION: ${{ needs.preflight.outputs.version }}
+      BOX_INPUTS: ${{ needs.preflight.outputs.inputs }}
+    outputs:
+      digest: ${{ steps.pin.outputs.digest }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -110,32 +152,58 @@ jobs:
         with:
           node-version: '22'
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        if: needs.preflight.outputs.reuse == 'false'
         with:
           pattern: digest-*
           path: image-digests
       - uses: docker/setup-buildx-action@e468171a9de216ec08956ac3ada2f0791b6bd435 # v3.11.1
       - name: Log in to Docker Hub
+        if: needs.preflight.outputs.reuse == 'false'
         env:
           DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
           DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
         run: printf '%s' "$DOCKERHUB_TOKEN" | docker login --username "$DOCKERHUB_USERNAME" --password-stdin
         shell: bash
+      - name: Report estimated incremental downloads by architecture
+        if: needs.preflight.outputs.reuse == 'false'
+        run: |
+          for arch in amd64 arm64; do
+            node scripts/image-delta.mjs "$IMAGE" "$arch" "$(<image-digests/digest-$arch/image-digest)" ||
+              echo "::warning::Could not estimate the incremental download for $arch"
+          done
       - name: Publish the multi-architecture image
+        if: needs.preflight.outputs.reuse == 'false'
         run: |
           amd64=$(<image-digests/digest-amd64/image-digest)
           arm64=$(<image-digests/digest-arm64/image-digest)
           [[ "$amd64" =~ ^sha256:[0-9a-f]{64}$ && "$arm64" =~ ^sha256:[0-9a-f]{64}$ ]]
-          docker buildx imagetools create --tag "$IMAGE:$VERSION" --tag "$IMAGE:latest" "$IMAGE@$amd64" "$IMAGE@$arm64"
+          docker buildx imagetools create --tag "$IMAGE:$BOX_VERSION" --tag "$IMAGE:latest" \
+            --annotation "index:com.lumenbox.inputs=$BOX_INPUTS" \
+            --annotation "index:org.opencontainers.image.version=$BOX_VERSION" "$IMAGE@$amd64" "$IMAGE@$arm64"
+      - name: Resolve the recommended multi-platform digest
+        id: pin
+        env:
+          REUSED_DIGEST: ${{ needs.preflight.outputs.digest }}
+        run: |
+          docker buildx imagetools inspect --raw "$IMAGE:$BOX_VERSION" > index.json
+          jq -e '.annotations["com.lumenbox.inputs"] == env.BOX_INPUTS and .annotations["org.opencontainers.image.version"] == env.BOX_VERSION' index.json
+          digest="sha256:$(sha256sum index.json | cut -d' ' -f1)"
+          [[ -z "$REUSED_DIGEST" || "$digest" == "$REUSED_DIGEST" ]]
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
       - name: Check the published Linux image
         env:
           AGENTBOX_IMAGE_REPO: ${{ env.IMAGE }}
+          BOX_DIGEST: ${{ steps.pin.outputs.digest }}
         run: node scripts/release-check.mjs --image-only
 
+  # Validate the Mac candidate before pushing anything. Only the final, digest-pinned
+  # build uploads installers. App-only releases run the packaging steps once.
   mac:
     needs: preflight
     runs-on: macos-15
+    if: needs.preflight.outputs.reuse == 'false'
     timeout-minutes: 150
-    steps:
+    steps: &mac_steps
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           persist-credentials: false
@@ -144,6 +212,12 @@ jobs:
           node-version: '22'
           cache: npm
       - run: npm ci
+      - name: Pin the verified Box in the app package
+        if: github.job == 'mac-final'
+        run: |
+          [[ "$BOX_DIGEST" =~ ^sha256:[0-9a-f]{64}$ && "$BOX_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          jq '.boxImage = {version: env.BOX_VERSION, digest: env.BOX_DIGEST}' package.json > package.tmp
+          mv package.tmp package.json
       - run: npm run build
       - name: Install Chromium for the conversation walk
         run: npx playwright-core install chromium
@@ -159,6 +233,7 @@ jobs:
           LUMENBOX_MAC_SIGNING: adhoc
         run: node scripts/release-check.mjs
       - name: Collect the Apple Silicon installers, checksums and licenses
+        if: github.job == 'mac-final'
         run: |
           mkdir -p release-assets
           for name in "LumenBox-$VERSION-arm64.dmg" "LumenBox-$VERSION-arm64-mac.zip"; do
@@ -171,14 +246,29 @@ jobs:
           cd release-assets
           shasum -a 256 LumenBox-*.dmg LumenBox-*.zip > SHA256SUMS
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: github.job == 'mac-final'
         with:
           name: mac-installers
           path: release-assets
           if-no-files-found: error
           compression-level: 0
 
+  mac-final:
+    needs: [preflight, image-manifest]
+    if: "!cancelled() && needs.preflight.result == 'success' && needs.image-manifest.result == 'success'"
+    runs-on: macos-15
+    timeout-minutes: 150
+    env:
+      BOX_VERSION: ${{ needs.preflight.outputs.version }}
+      BOX_DIGEST: ${{ needs.image-manifest.outputs.digest }}
+    steps: *mac_steps
+
   release:
-    needs: [mac, image-manifest]
+    needs: [preflight, mac-final, image-manifest]
+    if: "!cancelled() && needs.mac-final.result == 'success' && needs.image-manifest.result == 'success'"
+    env:
+      BOX_VERSION: ${{ needs.preflight.outputs.version }}
+      BOX_DIGEST: ${{ needs.image-manifest.outputs.digest }}
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -203,9 +293,11 @@ jobs:
             echo "$tag already exists as a tag or a release" >&2
             exit 1
           fi
+          sed "/^## Box image/,$ s|$IMAGE:$VERSION\>|$IMAGE:$BOX_VERSION|g" "docs/releases/$tag.md" > notes.md
+          printf '\nBox image: `%s:%s` (`%s`)\n' "$IMAGE" "$BOX_VERSION" "$BOX_DIGEST" >> notes.md
           args=()
           if [[ "$PUBLISH" != true ]]; then args+=(--draft); fi
           gh release create "$tag" --target "$GITHUB_SHA" --title "$tag" \
-            --notes-file "docs/releases/$tag.md" "${args[@]}" \
+            --notes-file notes.md "${args[@]}" \
             release-assets/"LumenBox-$VERSION-arm64.dmg" release-assets/"LumenBox-$VERSION-arm64-mac.zip" \
             release-assets/SHA256SUMS release-assets/third-party-licenses.txt

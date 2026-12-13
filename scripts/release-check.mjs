@@ -55,7 +55,9 @@ import { boxdBundleRelative, extracted, packagedBundles, packingProblem, startsH
 import { publishedEngineContract, releaseEngines, requireDeclaredEngines, requireReleasePlatforms } from "./image-release.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
-const version = JSON.parse(readFileSync(join(root, "package.json"), "utf8")).version;
+const { version, boxImage } = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
+const boxVersion = process.env.BOX_VERSION ?? boxImage?.version ?? version;
+const boxDigest = process.env.BOX_DIGEST ?? boxImage?.digest;
 const imageOnly = process.argv.includes("--image-only");
 const failures = [];
 const note = message => console.log(`  ${message}`);
@@ -220,6 +222,10 @@ check("every packaged app carries the full production dependency closure", () =>
   }
   const expected = expectedPackagedPackages();
   for (const name of zips) {
+    if (boxDigest) {
+      const packed = JSON.parse(execFileSync("unzip", ["-p", join(distDir, name), "LumenBox.app/Contents/Resources/app/package.json"], { encoding: "utf8" }));
+      if (packed.boxImage?.digest !== boxDigest || packed.boxImage?.version !== boxVersion) throw new Error(`${name} lacks the verified Box pin`);
+    }
     const packaged = zipPackages(join(distDir, name));
     const missing = [...expected].filter(pkg => !packaged.has(pkg));
     if (missing.length > 0) {
@@ -323,7 +329,7 @@ function verifyEngineContract() {
   // Read from the image itself, not the build log: /etc/lumenbox/contract.json is what the
   // Dockerfile writes from its pins, so an empty field is an engine the box does not have.
   const repo = process.env.AGENTBOX_IMAGE_REPO ?? "fakechris/lumenbox";
-  const image = `${repo}:${version}`;
+  const image = boxDigest ? `${repo}@${boxDigest}` : `${repo}:${boxVersion}`;
   // What the release declared (LUMENBOX_RELEASE_ENGINES; all four when unset). Read before the image is,
   // so a mistyped declaration fails here even where the image gate is skipped.
   const declared = releaseEngines(process.env);
@@ -400,30 +406,31 @@ function verifyPublishedTag() {
     // daemon or a login, which is the context a release check actually runs in.
     body = execFileSync(
       "curl",
-      ["-fsS", "--max-time", "30", `https://hub.docker.com/v2/repositories/${repo}/tags/${version}`],
+      ["-fsS", "--max-time", "30", `https://hub.docker.com/v2/repositories/${repo}/tags/${boxVersion}`],
       { encoding: "utf8", timeout: 45_000 },
     );
   } catch (error) {
     const status = error?.status ?? "";
     if (String(status).includes("22") || /HTTP.*404/.test(String(error))) {
       throw new Error(
-        `Docker Hub has no ${repo}:${version}. A fresh install of this app pulls exactly ` +
+        `Docker Hub has no ${repo}:${boxVersion}. A fresh install of this app pulls exactly ` +
           "that tag on first start — build and push the image first (npm run build:image, " +
           "npm run push:image), then publish the app."
       );
     }
     throw new Error(
-      `could not reach Docker Hub to confirm ${repo}:${version} exists (${error.message}). ` +
+      `could not reach Docker Hub to confirm ${repo}:${boxVersion} exists (${error.message}). ` +
         "A release must not ship on an unverified tag: check the network, or set " +
         "RELEASE_CHECK_SKIP_IMAGE=1 only if you have verified the tag another way."
     );
   }
   const tag = JSON.parse(body);
-  if (tag.name !== version) {
-    throw new Error(`Docker Hub answered with tag "${tag.name}" where ${version} was asked for`);
+  if (boxDigest && tag.digest !== boxDigest) throw new Error("Docker Hub tag no longer matches the packaged Box digest");
+  if (tag.name !== boxVersion) {
+    throw new Error(`Docker Hub answered with tag "${tag.name}" where ${boxVersion} was asked for`);
   }
-  requireReleasePlatforms(tag, `${repo}:${version}`);
-  note(`${repo}:${version} is on Docker Hub`);
+  requireReleasePlatforms(tag, `${repo}:${boxVersion}`);
+  note(`${repo}:${boxVersion} is on Docker Hub`);
 }
 
 function checkPublishedTag() {

@@ -16,15 +16,21 @@ import type { DockerRunner } from "./box-network.ts";
 import type { BoxStatus } from "./docker.ts";
 import { join } from "node:path";
 import { agentboxHome } from "../config.ts";
-import { BoxManager, docker, RecreateRefusedError } from "./docker.ts";
+import { BOX_IMAGE_REPO, BoxManager, docker, RecreateRefusedError } from "./docker.ts";
+import { packagedBox } from "../host/build-info.ts";
 import { inspectImagePlatformProblem } from "./image-platform.ts";
+import { BOXD_PROTOCOL, BOXD_PROTOCOL_MIN, boxCompatibility, type HealthResult } from "../protocol/index.ts";
 
 export interface ImageState {
+  compatibility?: ReturnType<typeof boxCompatibility>;
   /** The image reference the box was created from, e.g. fakechris/lumenbox:0.3.7; absent with no box. */
   runningRef?: string;
   runningId?: string;
   /** The reference this app runs its box on. */
   expectedRef: string;
+  expectedVersion?: string;
+  runningVersion?: string;
+  ahead?: boolean;
   expectedId?: string;
   /** The box runs something other than what this app expects: a different tag, or the same tag rebuilt. */
   available: boolean;
@@ -51,6 +57,31 @@ export async function imageState(manager: BoxManager, run: DockerRunner = docker
   // recorded by id that runs the expected image is not.
   const available = expectedId !== undefined ? runningId !== expectedId : runningRef !== expectedRef;
   return { runningRef, runningId, expectedRef, ...(expectedId !== undefined ? { expectedId } : {}), available, needsPull };
+}
+
+/** A different image is an option in Settings. Only a proven protocol gap needs attention. */
+export function updateAdvice(state: ImageState, health?: Pick<HealthResult, "protocol" | "protocolMin">): ImageState {
+  const compatibility = boxCompatibility(health, BOXD_PROTOCOL_MIN, BOXD_PROTOCOL);
+  // A previous App may be reopened after the user has already updated the Box.
+  // Only compare versions for the official packaged recommendation, never a custom pin.
+  const ahead = Boolean(state.expectedVersion && state.runningVersion &&
+    /^\d+\.\d+\.\d+$/.test(state.runningVersion) &&
+    state.runningVersion.localeCompare(state.expectedVersion, "en", { numeric: true }) > 0);
+  return { ...state, compatibility, ahead, available: state.available && !ahead && compatibility !== "upgrade-app" };
+}
+
+export function needsBoxUpgrade(state: ImageState | undefined): boolean {
+  return state?.available === true && state.compatibility === "upgrade-box";
+}
+
+export async function managedImageState(manager: BoxManager): Promise<ImageState> {
+  const state = await imageState(manager);
+  const pin = packagedBox();
+  if (pin && state.expectedRef === `${BOX_IMAGE_REPO}@${pin.digest}`) state.expectedVersion = pin.version;
+  if (!state.runningId) return state;
+  const health = await manager.connect().then(client => client.health()).catch(() => undefined);
+  if (state.runningRef?.startsWith(`${BOX_IMAGE_REPO}@`)) state.runningVersion = health?.build?.version;
+  return updateAdvice(state, health);
 }
 
 export type UpdateOutcome = "current" | "waiting" | "updated" | "rolled_back" | "failed";
@@ -101,8 +132,13 @@ export async function applyUpdate(deps: UpdateDeps, options: UpdateOptions = {})
   const sleep = deps.sleep ?? (ms => new Promise<void>(resolve => setTimeout(resolve, ms)));
   const now = deps.now ?? Date.now;
   const before = await deps.state();
+  if (before.compatibility === "upgrade-app") return { outcome: "failed", detail: "The box needs a newer app. Update the app before changing the box." };
+  if (before.ahead && !options.force) return { outcome: "current", detail: "The running Box is newer than this app’s recommendation. Keeping it." };
   if (!before.available && !options.force) return { outcome: "current", detail: `The box already runs ${before.expectedRef}.` };
 
+  const retained = before.ahead ? before.runningId : undefined;
+  if (before.ahead && !retained) return { outcome: "failed", detail: "Cannot identify the newer Box image to keep." };
+  const target = retained ?? before.expectedRef;
   let busy = options.interrupt ? [] : await deps.busy();
   if (busy.length > 0) {
     if (!options.whenIdle) return { outcome: "waiting", detail: "Work is in progress, so the box was not updated. Wait for it to finish, or choose Update now, which interrupts it.", busy };
@@ -120,10 +156,10 @@ export async function applyUpdate(deps: UpdateDeps, options: UpdateOptions = {})
     for (const file of await deps.backup()) say(`  ${file}`);
   }
 
-  say(`${before.needsPull ? "pulling and " : ""}recreating the box on ${before.expectedRef}; work and browser logins stay on their volumes`);
+  say(`${!retained && before.needsPull ? "pulling and " : ""}recreating the box on ${target}; work and browser logins stay on their volumes`);
   let status: BoxStatus;
   try {
-    status = await deps.recreate(undefined, say);
+    status = await deps.recreate(retained, say);
   } catch (error) {
     const why = error instanceof Error ? error.message : String(error);
     if (error instanceof RecreateRefusedError) return { outcome: "failed", detail: `${why} The existing box was left untouched.` };
@@ -138,7 +174,7 @@ export async function applyUpdate(deps: UpdateDeps, options: UpdateOptions = {})
   say("checking the box that came back");
   // A box that cannot even be connected to is the broken box the rollback is for, not an error.
   const broken = await deps.verify().catch((error: unknown) => error instanceof Error ? error.message : String(error));
-  if (broken === undefined) return { outcome: "updated", detail: `The box now runs ${before.expectedRef}.`, status };
+  if (broken === undefined) return { outcome: "updated", detail: `The box now runs ${target}.`, status };
   return goBack(deps, before, `the updated box does not work: ${broken}`);
 }
 
@@ -160,7 +196,7 @@ async function goBack(deps: UpdateDeps, before: ImageState, why: string): Promis
 /** The dependencies for a Docker box this machine runs, shared by the CLI and the web server. */
 export function dockerUpdateDeps(manager: BoxManager, extra: { busy: () => Promise<string[]>; verify: () => Promise<string | undefined>; onOutput: (line: string) => void }): UpdateDeps {
   return {
-    state: () => imageState(manager),
+    state: () => managedImageState(manager),
     busy: extra.busy,
     recreate: async (image, onOutput) => (await new BoxManager(image === undefined ? manager.config : { ...manager.config, image }).up({ recreate: true, onOutput })).status,
     verify: extra.verify,

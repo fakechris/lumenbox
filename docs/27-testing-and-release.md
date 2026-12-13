@@ -82,10 +82,18 @@ Release LumenBox → Run workflow**. Select the ref containing the version commi
 version from its `package.json`, without the `v`. Don't create the tag first: the workflow
 refuses an existing tag or GitHub release and targets the commit it built.
 
-Leave **publish** off to create a draft GitHub release. Native Linux runners build each image
-architecture without emulation, then assemble the version and `latest` tags on Docker Hub and
-verify the version tag. **The Docker Hub tags are pushed even for a GitHub draft**; a draft is
-not a dry run.
+Leave **publish** off to create a draft GitHub release. The Linux preflight compares the
+Box build context and pinned engines with the input hash on the published index. App version
+and commit stamps do not trigger a rebuild. The image includes the Host bundle and its Web
+resources, so changes to those files do count. An unchanged context reuses the verified
+version and digest without publishing any tags. Select **refresh_runtime** to rebuild system
+packages even if the inputs match.
+
+For new images, the workflow checks a Mac candidate before the first push. Native runners
+publish both architectures using separate registry caches. A download estimate above 32 MiB
+per architecture raises a warning. The first release without a prior input hash builds both
+images and may require a large download. **New Docker Hub tags are pushed even for a draft.**
+The final Mac build embeds the checked multi-platform digest and runs the package checks again.
 A macOS runner builds and ad-hoc signs the Apple Silicon DMG and ZIP,
 without an Apple account or any Mac secrets. `release-check` verifies the app, its DMG and ZIP,
 and skips only the notarization check. The public workflow always uses
@@ -159,8 +167,8 @@ installers with three packages in node_modules and every new user's first launch
    image's `/etc/lumenbox/contract.json` — a declared engine missing fails, and so does an
    engine nobody declared. Publish such an image under its own repository or tag
    (`--image`, `AGENTBOX_IMAGE_REPO`), never over the full one.
-   The app pins its pull at the package version — an app published before its tag
-   exists breaks every fresh install of that version on the first start.
+   Local fallback builds without a packaged Box pin still pull the package version tag.
+   Publish that tag before distributing those builds.
 2. **`npm run release:check`**, which now also refuses to bless a release whose packaged
    zips do not carry the full production dependency closure, whose third-party licence list
    (`dist/third-party-licenses.txt` and `.json`, written by `npm run build:licenses`, which

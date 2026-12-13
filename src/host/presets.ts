@@ -569,7 +569,7 @@ export function enginesOffered(
 ): readonly string[] | undefined {
   if (health.contract !== undefined) return enginesCarried(health.contract);
   if (placed.kind === "host" || health.headless === true) return undefined;
-  if (typeof placed.image === "string" && placed.image.startsWith(OFFICIAL_IMAGE)) return undefined;
+  if (typeof placed.image === "string" && (placed.image.startsWith(OFFICIAL_IMAGE) || placed.image.startsWith(`${BOX_IMAGE_REPO}@sha256:`))) return undefined;
   console.error(`[box] ${UNSTATED_ENGINES}`);
   return [];
 }
