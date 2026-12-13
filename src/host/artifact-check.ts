@@ -32,6 +32,12 @@ export interface ArtifactCheck {
 const hash = (value: Buffer | string) => createHash("sha256").update(value).digest("hex");
 const unavailable = "No comparison recorded. Use check=[absolute output path (optionally #ZIP-entry), original input path, ...] with stable local files and foreground stdout.";
 
+function firstDifferingByte(expected: Buffer, actual: Buffer): number {
+  let offset = 0;
+  while (offset < expected.length && expected[offset] === actual[offset]) offset++;
+  return offset;
+}
+
 // Only observe the admitted bash invocation. Never execute a verifier on the host or
 // grant an additional tool. The comparison says nothing about independence of method.
 export async function beginComparison(raw: unknown, context: ToolContext, command: string) {
@@ -79,11 +85,7 @@ export async function beginComparison(raw: unknown, context: ToolContext, comman
     if (!expected?.length) return "The output is empty. Check the selected file or ZIP member.";
     const snapshot = { fingerprints, expectedDigest: hash(expected), size: expected.length };
     // Only retain digests while the command runs. Locate a mismatch on the second read, never echo file contents.
-    let offset = 0;
-    if (stdout !== undefined && !mode) {
-      const actual = Buffer.from(stdout);
-      while (offset < expected.length && expected[offset] === actual[offset]) offset++;
-    }
+    const offset = stdout !== undefined && !mode ? firstDifferingByte(expected, Buffer.from(stdout)) : undefined;
     return { snapshot, offset };
   };
   // For formats that cannot be compared verbatim, observe two separately admitted commands.
