@@ -8,6 +8,9 @@ export interface RoutineProcess {
   role?: string;
   /** Parsed SKILL.md, including the instructions. Never used as an approval fingerprint. */
   revision: string;
+  amendment?: string;
+  /** Complete definition read for this run, including helper scripts. */
+  definition?: string;
 }
 
 export interface RoutineOrigin {
@@ -15,6 +18,9 @@ export interface RoutineOrigin {
   runId: string;
   messageId: string;
   inputDigest: string;
+  /** Boundary before historical answers and receipts, captured by the scheduler. */
+  triggerLength?: number;
+  resumedFrom?: string;
 }
 
 /** Allocate the input reference before calling into the runner so interruption cannot erase it. */

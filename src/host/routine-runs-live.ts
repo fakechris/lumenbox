@@ -46,6 +46,8 @@ type Started = { ok: true } | { ok: false; reason: string };
  */
 export interface Run {
   clarifying?: boolean;
+  historyLength?: number;
+  resumedFrom?: string;
   alertIds?: string[];
   incident?: import("./routine-incidents.ts").IncidentActions;
   source?: import("./routine-process.ts").RoutineOrigin;
