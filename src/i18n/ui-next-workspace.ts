@@ -271,10 +271,10 @@ export const UI_NEXT_WORKSPACE: Record<string, readonly [zh: string, en: string]
   "ui.next.plus.connectApps": ["连接应用 / MCP", "Connect apps / MCP"],
   "ui.next.plus.connectAppsSub": ["接入外部应用、自定义 MCP 或查看连接状态", "Connect external apps, custom MCP servers, or inspect status"],
   // ── Organisation unified connectors (INV-2781) ───────────────────────────────────────────────
-  "ui.next.orgc.readHint": ["选择智能体后，仅该沙盒中的该智能体可读取固定的公网 HTTPS 地址。请填写只读 Bearer 密钥，地址不带查询参数。只登记时全组织可见。", "The selected agent can only read this fixed public HTTPS endpoint in its assigned box. Use a read-only bearer token and no query parameters. Records without an agent are visible to all members."],
-  "ui.next.orgc.readAgent": ["允许读取的智能体与沙盒", "Reader and box"],
+  "ui.next.orgc.readHint": ["选择智能体后，仅该沙盒中的该智能体可读取固定的公网 HTTPS 地址。请填写只读 Bearer 密钥，地址不带查询参数。只登记时全组织可见。", "The selected agent can only read this fixed public HTTPS endpoint in its assigned sandbox. Use a read-only bearer token and no query parameters. Records without an agent are visible to all members."],
+  "ui.next.orgc.readAgent": ["允许读取的智能体与沙盒", "Reader and sandbox"],
   "ui.next.orgc.recordOnly": ["仅登记，不授予读取权限", "Record only, no read access"],
-  "ui.next.orgc.readEnabled": ["{name} 可只读调用", "Read-only for {name}"],
+  "ui.next.orgc.readEnabled": ["{name}可只读调用", "Read-only for {name}"],
   "ui.next.orgc.readFailed": ["上次读取失败，请检查地址和密钥", "Last read failed. Check endpoint and token."],
   "ui.next.orgc.adminTitle": ["组织统一连接治理", "Organisation unified connections"],
   "ui.next.orgc.adminDesc": ["登记组织连接，或指定智能体读取固定的 HTTPS 数据源。", "Record connections or assign an agent to read a fixed HTTPS source."],

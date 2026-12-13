@@ -467,7 +467,7 @@ export const SERVER_ERRORS = {
   // ── organisation unified connectors (INV-2781) ───────────────────────────────────────────────
   "err.org-connectors-denied": ["你没有权限访问或操作该组织连接。", "Permission denied."],
   "err.org-connectors-name-required": ["请填写组织连接名称。", "Connector name is required."],
-  "err.org-connectors-read-invalid": ["只读连接需要指定一个沙盒和智能体，填写公共 HTTPS 地址（无查询参数）及 Bearer 密钥。", "Choose one box and agent, a public HTTPS endpoint without query parameters, and a bearer token."],
+  "err.org-connectors-read-invalid": ["只读连接需要指定一个沙盒和智能体，填写公共 HTTPS 地址（无查询参数）及 Bearer 密钥。", "Choose one sandbox and agent, a public HTTPS endpoint without query parameters, and a bearer token."],
   "err.org-connectors-mode-invalid": ["连接模式必须是 oauth_app、managed_secret 或 shared_template。", "Connector mode must be oauth_app, managed_secret, or shared_template."],
   "err.org-connectors-not-found": ["未找到该组织连接。", "Organisation connector not found."],
   "err.org-connectors-scope-unsupported": ["这个适用范围不受支持：只能选择全组织成员或指定沙盒（成员不属于团队，按团队限定永远匹配不到人）。", "That scope is not supported: choose all members or specific sandboxes (a person belongs to no team, so a team scope never matches anyone)."],

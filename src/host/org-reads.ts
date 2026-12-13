@@ -47,7 +47,7 @@ export class OrgReads {
   }
 
   async read(id: string, who: Reader, input: Record<string, unknown>, signal?: AbortSignal): Promise<ToolOutcome> {
-    const refused: ToolOutcome = { outcome: "refused", isError: true, text: "Organisation read unavailable for this agent and box. Ask the connection admin to check access." };
+    const refused: ToolOutcome = { outcome: "refused", isError: true, text: "Organisation read unavailable for this agent and sandbox. Ask the connection admin to check access." };
     const record = this.store.byId(id);
     if (!record || !this.allows(record, who)) return refused;
     if (input.path !== "/" || String(input.method ?? "GET").toUpperCase() !== "GET" || input.headers !== undefined || input.body !== undefined)
