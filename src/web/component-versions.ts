@@ -25,7 +25,7 @@ function componentVersions(state, machines, meta) {
   section.appendChild(fact(t("ui.versions.api"), meta ? meta.api + " · " + t("ui.versions.pageApi") + " " + pageApi : t("ui.versions.unknown")));
   (machines || []).forEach(function (box) {
     var identity = box.identity, build = identity && identity.build;
-    var protocol = identity && identity.protocol;
+    var protocol = identity && (identity.selectedProtocol ?? identity.protocol);
     var host = state.protocols || {};
     var decision = assessBoxProtocol(identity, host.boxMin === undefined ? host.box : host.boxMin, host.box);
     var status = decision === "unknown" ? "unknown" : decision === "upgrade-app" ? "upgradeApp" :

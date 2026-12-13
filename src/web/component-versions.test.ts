@@ -18,6 +18,8 @@ test("an old page keeps its own identity across server upgrades, and unknown dae
   assert.equal(scope.pageBuild, page, "reading a newer server never relabels the old page");
   assert.match(render(page, [{ name: "legacy", connected: true, identity: { protocol: scope.pageBoxProtocol } }]), /ui.versions.unknown/);
   assert.match(render(page, [{ name: "remote", connected: true, identity: { protocol: scope.pageBoxProtocol, build: { version: "0.4.18", commit: "abcdef01" } } }]), /ui.versions.compatible/);
+  assert.match(render(page, [{ name: "remote", identity: { protocol: 3, selectedProtocol: 1, build: page } }]), /ui.versions.protocol 1/);
+  assert.match(render(page, [{ name: "remote", identity: { protocol: 1, capabilities: ["exec"], build: page } }]), /ui.versions.incompatible/);
   const newer = { version: "0.6.0", commit: "abcdef01" };
   assert.match(render(page, [{ name: "remote", connected: true, identity: { protocol: 999, build: newer } }]), /ui.versions.compatible/);
   assert.match(render(page, [{ name: "remote", connected: true, identity: { protocol: 2, protocolMin: 2, build: newer } }]), /ui.versions.upgradeApp/);

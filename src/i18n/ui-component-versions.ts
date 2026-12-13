@@ -10,7 +10,7 @@ export const UI_COMPONENT_VERSIONS: Record<string, readonly [string, string]> = 
   "ui.versions.unknown": ["未知，尚不能确认一致性", "Unknown; consistency is not established"],
   "ui.versions.same": ["同一构建", "Same build"],
   "ui.versions.compatible": ["协议兼容，构建不同", "Compatible protocol, different build"],
-  "ui.versions.incompatible": ["协议不兼容，请更新沙盒", "Incompatible protocol. Update the sandbox."],
+  "ui.versions.incompatible": ["协议或必需功能不兼容，请更新沙盒", "Incompatible protocol or missing required feature. Update the sandbox."],
   "ui.versions.upgradeApp": ["沙盒需要更新版本的应用，请升级应用", "This sandbox requires a newer app. Update the app."],
   "ui.versions.reload": ["页面与服务端构建不同。请先保存草稿，再刷新页面。", "This page and server have different builds. Save your drafts before reloading."],
   "ui.versions.clients": ["手机或其他客户端有各自的应用版本；连接兼容性以服务端API版本和可用能力为准。", "Mobile and other clients have their own application versions; compatibility depends on the server API and available capabilities."],

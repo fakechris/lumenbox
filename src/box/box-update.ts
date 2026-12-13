@@ -60,7 +60,7 @@ export async function imageState(manager: BoxManager, run: DockerRunner = docker
 }
 
 /** A different image is an option in Settings. Only a proven protocol gap needs attention. */
-export function updateAdvice(state: ImageState, health?: Pick<HealthResult, "protocol" | "protocolMin">): ImageState {
+export function updateAdvice(state: ImageState, health?: Pick<HealthResult, "protocol" | "protocolMin" | "capabilities">): ImageState {
   const compatibility = boxCompatibility(health, BOXD_PROTOCOL_MIN, BOXD_PROTOCOL);
   // A previous App may be reopened after the user has already updated the Box.
   // Only compare versions for the official packaged recommendation, never a custom pin.

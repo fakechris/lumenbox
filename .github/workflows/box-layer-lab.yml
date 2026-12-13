@@ -1,0 +1,45 @@
+name: Box registry transfer lab
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/box-layer-lab.yml
+      - scripts/box-layer-lab.mjs
+      - scripts/box-transfer.mjs
+      - scripts/box-release.mjs
+      - scripts/image-release.mjs
+      - docker/box/Dockerfile
+      - docker/box/engine-versions.json
+permissions:
+  contents: read
+jobs:
+  transfer:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@39370e3970a6d050c480ffad4ff0ed4d3fdee5af
+        with:
+          node-version: '22'
+      - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5
+        with:
+          go-version-file: src/xwatchdog/go.mod
+          cache: false
+      - run: npm ci && npm run build:box
+      - run: node scripts/box-layer-lab.mjs ${{ matrix.arch }} transfer.json
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: box-transfer-${{ matrix.arch }}
+          path: transfer.json
+          if-no-files-found: error

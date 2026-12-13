@@ -235,3 +235,48 @@ test("health identifies the daemon artifact, and a failed probe cannot leave a s
   await assert.rejects(client.health());
   assert.equal(client.identity, undefined);
 });
+
+test("protocol negotiation chooses the highest shared value and accepts legacy callers", async () => {
+  const { selectedProtocol, acceptsProtocol, boxCompatibility } = await import("../protocol/box-negotiation.ts");
+  assert.equal(selectedProtocol({ protocol: 6, protocolMin: 3 }, 2, 4), 4);
+  assert.equal(selectedProtocol({ protocol: 3, protocolMin: 1 }, 2, 4), 3);
+  assert.equal(selectedProtocol({ protocol: 2 }, 1, 1), 1);
+  assert.equal(selectedProtocol({}, 1, 1), undefined);
+  assert.equal(selectedProtocol({ protocol: 1 }, 2, 4), undefined);
+  assert.equal(boxCompatibility({ protocol: 6, protocolMin: 5 }, 2, 4), "upgrade-app");
+  assert.equal(boxCompatibility({ protocol: 2, capabilities: ["exec"] }, 1, 2), "upgrade-box");
+  for (const value of [undefined, "2", "4"]) assert.ok(acceptsProtocol(value, 2, 4));
+  for (const value of ["1", "5", "2, 3", "2.0", ["2"]]) assert.ok(!acceptsProtocol(value, 2, 4));
+});
+
+test("reprobe optional writes after reconnect and send the selected protocol only when known", async t => {
+  let capabilities = ["exec", "jobs"], protocol: number | undefined = 2;
+  const requests: unknown[] = [];
+  const server = createServer((req, res) => {
+    if (req.url === "/health") res.end(JSON.stringify({ ok: true, protocol, capabilities }));
+    else {
+      requests.push([req.url, req.headers["x-lumenbox-protocol"]]);
+      res.end("{}");
+    }
+  });
+  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => server.close());
+  const address = server.address();
+  assert.ok(address && typeof address === "object");
+  const client = new BoxClient({ baseUrl: `http://127.0.0.1:${address.port}`, token: "fixture" });
+  const part = { path: "probe", id: "12345678", offset: 0, abort: true };
+  await assert.rejects(client.uploadPart(part), /fs.upload-part/);
+  await assert.rejects(client.computer([{ action: "click", coordinate: [1, 2] }]), /desktop.write/);
+  assert.deepEqual(requests, []);
+  await client.jobs();
+  capabilities = [...capabilities, "fs.upload-part"];
+  await client.uploadPart(part);
+  protocol = undefined;
+  await client.health();
+  await client.jobs();
+  protocol = 0;
+  await client.health();
+  await assert.rejects(client.exec("echo should-not-run"), /older than this host/);
+  await client.jobs();
+  assert.deepEqual(requests, [["/jobs", "1"], ["/fs/upload-part", "1"], ["/jobs", undefined], ["/jobs", undefined]]);
+});
