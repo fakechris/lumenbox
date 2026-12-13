@@ -81,3 +81,35 @@ test("a disconnected eval sandbox fails before a live model can run without its 
     () => assert.rejects(liveEpisode(scenario, {}, stand), /could not connect.*box unavailable/));
   assert.deepEqual(stand.calls, ["connect"]);
 });
+
+test("a live episode includes the parent wake after each background fork, even across an idle gap", async () => {
+  const stand = recordingOrchestrator();
+  let listener, drains = 0;
+  const open = [{ kind: "reminder" }, { kind: "fork", background: true }];
+  class Orchestrator extends stand.Orchestrator {
+    constructor(options) {
+      super(options);
+      this.pendingWork = {
+        open: () => open,
+        onSettled(fn) { listener = fn; return () => { listener = undefined; }; },
+      };
+      this.bus.idle = async () => {
+        drains++;
+        if (drains === 1) {
+          // Child turn ended. Its report will be queued after this idle observation.
+          setImmediate(() => listener?.(open.pop()));
+        } else if (drains === 2) {
+          // The parent forks again. This one settles during the drain.
+          listener({ kind: "fork", background: true });
+        } else if (drains === 3) {
+          options.onTurnEvent({ type: "tool_start", agentName: "Front", tool: "DeliverFile" });
+        }
+      };
+    }
+  }
+  const result = await withEnv({ AGENTBOX_CONTAINER: evalBoxName("fork-return"), AGENTBOX_TOKEN: "t" },
+    () => liveEpisode(scenario, {}, { Orchestrator }));
+  assert.deepEqual(result.trail, ["Front:DeliverFile"]);
+  assert.equal(drains, 3);
+  assert.equal(listener, undefined);
+});
