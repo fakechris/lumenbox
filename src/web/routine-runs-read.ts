@@ -8,6 +8,17 @@ import type { Scheduler } from "../host/schedule.ts";
 import { DONE_MEANS, type RoutineHold, type RoutineRun } from "../host/routine-runs.ts";
 import { type RoutineStall, stallListed, wayOut } from "../host/routine-stall.ts";
 
+/** The scheduler lists timers before event triggers. Keep the timer as the primary row for a shared id. */
+export function distinctRoutines<T>(rows: readonly T[], key: (row: T) => string): T[] {
+  const seen = new Set<string>();
+  return rows.filter(row => {
+    const id = key(row);
+    if (seen.has(id)) return false;
+    seen.add(id);
+    return true;
+  });
+}
+
 /** How a run's record is read for a caller: the agent it names, whether the caller may read that agent, and where a chat's runs landed. */
 export interface RunLook {
   /** The agent a run's record names, as an id and a name the page can link to. */
@@ -43,7 +54,10 @@ export type ReadStall = Pick<RoutineStall, "count" | "since" | "at" | "code" | "
  */
 export async function routineRunsFor(scheduler: Scheduler, slug: string, limit: number, look: RunLook, boxId?: string) {
   const listed = await scheduler.status({ includeListeners: true }), asked = scheduler.keyOf({ slug, boxId });
-  const of = listed.filter(entry => entry.slug === slug && (boxId === undefined ? look.mayReadBox(entry.boxId) : scheduler.keyOf(entry) === asked)), key = scheduler.keyOf(of.length === 1 ? of[0]! : { slug, boxId });
+  const matches = listed.filter(entry => entry.slug === slug && (boxId === undefined ? look.mayReadBox(entry.boxId) : scheduler.keyOf(entry) === asked));
+  // A timer and a webhook on one routine share a single run history.
+  const of = distinctRoutines(matches, entry => scheduler.keyOf(entry));
+  const key = scheduler.keyOf(of.length === 1 ? of[0]! : { slug, boxId });
   if (!look.mayReadBox(boxId ?? (of.length === 1 ? of[0]!.boxId : undefined))) return undefined;
   const runs: ReadRun[] = scheduler.runs(key, limit).flatMap(run => {
     const agent = run.agent === undefined ? undefined : look.agentOf(run.agent);

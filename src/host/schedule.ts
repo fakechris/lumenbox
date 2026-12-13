@@ -48,6 +48,7 @@ import { backedOffUntil, laterOf } from "./routine-backoff.ts";
 import { IDLE_OWNER, idleDays, idleReason, type IdledRoutine, type IdleOwner } from "./routine-idle.ts";
 import { hostDown, missedWindows, type NamedStall, type RoutineStall, RoutineStalls, skippedNote, stallListed, tellNow } from "./routine-stall.ts";
 import { listenerPrompt, routineOffered, routineToolScope, triggerPrompt } from "./routine-prompt.ts";
+import { routineSource } from "./routine-process.ts";
 import { reportedLine, routineConversation, runRecord } from "./routine-session.ts";
 export { listenerPrompt, triggerPrompt } from "./routine-prompt.ts";
 import { ranInMain } from "./routine-desktop.ts";
@@ -446,6 +447,7 @@ export class Scheduler {
     skill: { process?: import("./routine-process.ts").RoutineProcess; slug: string; name: string; boxId?: string; urgency?: Urgency; escalate?: string },
     agent: string,
     run: RunToken,
+    prompt: string,
     start: () => Promise<void | RunEnd>,
     started: Pick<RunRecord, "deliver" | "manual" | "retry" | "retryOf" | "check" | "checkSaid"> = {}
   ): Promise<Partial<RunEnd>> {
@@ -457,7 +459,8 @@ export class Scheduler {
     run.conversation = conversation;
     const assigned = this.checks.assigned(run.key, started);
     if (this.deps.requestHelp) run.requestHelp = (kind, ids) => this.deps.requestHelp!(run.key, agent, kind, ids ?? assigned);
-    this.record(run.key, "started", { run: run.id, agent, conversation, ...(skill.process ? { process: skill.process, trigger: run.trigger } : {}), ...started });
+    if (skill.process) run.source = routineSource(run, prompt);
+    this.record(run.key, "started", { run: run.id, agent, conversation, ...(skill.process ? { process: skill.process, trigger: run.trigger, source: run.source! } : {}), ...started });
     this.stalled({ ...skill, ...started }, agent, "started", ended);
     return start()
       .then(result => { if (result) outcome = result; })
@@ -473,7 +476,7 @@ export class Scheduler {
         const ids = this.checks.covered(started, assigned, outcome.result, run.declared?.alertIds);
         this.record(run.key, "finished", {
           ...(assigned.length || ids.length ? { outcomeAlerts: ids } : {}),
-          run: run.id, ...(run.source ? { source: run.source } : {}), ...(retrying !== undefined ? { retrying } : {}),
+          run: run.id, ...(retrying !== undefined ? { retrying } : {}),
           agent,
           ...(outcome.result !== undefined ? { result: outcome.result } : {}),
           ...(outcome.code !== undefined ? { code: outcome.code } : {}), ...(outcome.reason !== undefined ? { reason: outcome.reason.slice(0, 300) } : {}),
@@ -575,9 +578,10 @@ export class Scheduler {
       this.log(`${skill.name}: fired by a message in ${deliver}`);
       fired.push(skill.slug);
       const record = this.past(skill, run);
-      this.event(heard, this.launch(skill, agent, run, () => this.deps.run(
+      const prompt = listenerPrompt(skill.name, skill.path, { text: message.text, sender: message.senderLabel ?? "someone", chatKey: deliver }, routineOffered(skill.allowedTools)) + record;
+      this.event(heard, this.launch(skill, agent, run, prompt, () => this.deps.run(
         agent,
-        listenerPrompt(skill.name, skill.path, { text: message.text, sender: message.senderLabel ?? "someone", chatKey: deliver }, routineOffered(skill.allowedTools)) + record,
+        prompt,
         deliver,
         // No slug, as before: a listener run is not reconciled against commitments.
         undefined,
@@ -666,7 +670,7 @@ export class Scheduler {
       if (check.stop !== undefined) { this.live.end(run); this.stalled(skill, agent, check.stop[0], check.stop[1]); continue; }
       this.log(`${skill.name}: firing (${describeSchedule(skill.schedule)})`);
       const opening = this.opening(skill, agent, run, check.note);
-      void this.launch(skill, agent, run, () => this.deps.run(
+      void this.launch(skill, agent, run, opening, () => this.deps.run(
         agent,
         opening,
         skill.deliver,
@@ -856,7 +860,7 @@ export class Scheduler {
       const runAndSay = this.deps.runAndSay;
       let said: string | undefined;
       let failure: string | undefined;
-      const run = this.launch(skill, agent, taken, async () => {
+      const run = this.launch(skill, agent, taken, prompt, async () => {
         try {
           const got = await runAndSay(agent, prompt, skill.allowedTools, skill.slug, taken);
           if (typeof got === "string") { said = got; return; }
@@ -876,7 +880,7 @@ export class Scheduler {
       return typeof options.wait === "number" ? waitForWebhookRun(result, options.wait) : result;
     }
 
-    this.event(called, this.launch(skill, agent, taken, () => this.deps.run(agent, prompt, skill.deliver, skill.slug, skill.allowedTools, skill.deliverWhen, undefined, undefined, skill.urgency, taken), deliver));
+    this.event(called, this.launch(skill, agent, taken, prompt, () => this.deps.run(agent, prompt, skill.deliver, skill.slug, skill.allowedTools, skill.deliverWhen, undefined, undefined, skill.urgency, taken), deliver));
     return { ok: true };
   }
 
@@ -936,7 +940,7 @@ export class Scheduler {
     // different code path that skipped the very thing a person clicks it to test.
     const opening = this.opening(skill, agent, run);
     const start = () => this.deps.run(agent, opening, skill.deliver, skill.slug, skill.allowedTools, skill.deliverWhen, undefined, undefined, skill.urgency, run);
-    void this.launch(skill, agent, run, start, { ...(skill.deliver !== undefined ? { deliver: skill.deliver } : {}), ...(retry !== undefined ? { retry, ...(retryOf !== undefined ? { retryOf } : {}) } : { manual: true }) }).then(end => this.found(skill, agent, end));
+    void this.launch(skill, agent, run, opening, start, { ...(skill.deliver !== undefined ? { deliver: skill.deliver } : {}), ...(retry !== undefined ? { retry, ...(retryOf !== undefined ? { retryOf } : {}) } : { manual: true }) }).then(end => this.found(skill, agent, end));
     return { ok: true };
   }
 

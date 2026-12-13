@@ -184,7 +184,7 @@ function placeOf(item) {
   var place = item.place;
   if (!place) return null;
   if (place.view === "settings") return { go: function () { openSettingsPane(place.pane); }, label: t("ui.next.inbox.go", { place: t("ui.pane." + place.pane) }) };
-  if (place.view === "auto") return { go: function () { auto.open = place.routine; auto.runs = null; navigateView("auto"); }, label: t("ui.next.inbox.go", { place: t("ui.next.nav.auto") }) };
+  if (place.view === "auto") return { go: function () { auto.open = place.routine; auto.targetBox = place.boxId; auto.kind = ""; auto.runs = null; navigateView("auto"); }, label: t("ui.next.inbox.go", { place: t("ui.next.nav.auto") }) };
   if (place.view === "system") return canOperateInstallation() ? { go: function () { navigateView("system"); }, label: t("ui.next.inbox.go", { place: t("ui.next.side.system") }) } : null;
   if (place.view === "chat") return next.agents[place.agentId] ? { go: function () { openChat(place.agentId); }, label: t("ui.next.inbox.go", { place: agentName(place.agentId) }) } : null;
   if (place.view === "report") return { go: function () { window.open("/verification/" + encodeURIComponent(place.id), "_blank", "noopener"); }, label: t("ui.next.inbox.go", { place: t("ui.next.land.report") }) };

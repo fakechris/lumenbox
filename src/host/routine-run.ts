@@ -11,7 +11,8 @@
  */
 
 import type { TurnOutcome } from "../agents/turn-outcome.ts";
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
+import { routineSource } from "./routine-process.ts";
 import type { AgentBus } from "../agents/bus.ts";
 import { type AgentRecord, type AgentRegistry, conversationIdFor, MAIN_CONVERSATION } from "../agents/registry.ts";
 import type { BoxGenerations } from "./box-generation.ts";
@@ -147,8 +148,8 @@ async function during(host: RoutineRunHost, run: RoutineRunInput, record: AgentR
     if (run.deliver !== undefined) host.chatOf?.(conversation, run.deliver);
   }
   // The run is the turns its own message set off (INV-2153): their ends and their tokens, never "this agent since then".
-  const messageId = randomUUID(), runId = run.run?.id ?? messageId, sinceMs = Date.now();
-  if (run.run) run.run.source = { key: run.run.key, runId, messageId, inputDigest: createHash("sha256").update(run.prompt).digest("hex") };
+  if (run.run) run.run.source ??= routineSource(run.run, run.prompt);
+  const messageId = run.run?.source?.messageId ?? randomUUID(), runId = run.run?.id ?? messageId, sinceMs = Date.now();
   const stamp = host.generations?.stamp(host.registry.boxOf(agentId).id);
   // Taken before the turn: "what it said" is everything past this point, and why a reply survives a restart.
   const before = host.registry.readTranscript(agentId, conversation).length;

@@ -172,13 +172,13 @@ export function runsOf(records: readonly RunRecord[], slug: string, options: { l
     if (record.event === "finished" && record.retry !== undefined) continue;
     if (record.event === "started") {
       if (open !== undefined) open.outcome = "interrupted";
-      open = { at: record.at, outcome: "running", ...(record.process ? pick(record, ["run", "trigger", "process"]) : {}), ...pick(record, ["agent", "deliver", "manual", "retry", "conversation", "check", "checkSaid"]) };
+      open = { at: record.at, outcome: "running", ...(record.process ? pick(record, ["run", "trigger", "process", "source"]) : {}), ...pick(record, ["agent", "deliver", "manual", "retry", "conversation", "check", "checkSaid"]) };
       runs.push(open);
     } else if (record.event === "finished") {
       const run = open ?? (runs.push({ at: record.at, outcome: "done" }), runs[runs.length - 1]!);
       // A finish that says nothing about its result came from a runner that did not say; it ended, which is done.
       run.outcome = record.result ?? "done";
-      Object.assign(run, pick(record, ["source", "agent", "ms", "tokens", "code", "reason", "retrying", "said"]));
+      Object.assign(run, pick(record, ["agent", "ms", "tokens", "code", "reason", "retrying", "said"]));
       if (record.retrying !== undefined) waiting = run;
       open = undefined;
     } else if (record.event === "skipped") {

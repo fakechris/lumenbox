@@ -87,7 +87,7 @@ function autoForm() {
     auto.saving = save.disabled = cancel.disabled = true;
     postJson("/api/automations", body).then(function (result) {
       auto.saving = false; auto.draft = auto.problem = null; auto.createdSlug = result.slug;
-      if (body.triggerType === "webhook") { auto.open = result.slug; auto.runs = null; } // its address is what a person needs next
+      if (body.triggerType === "webhook") { auto.open = result.slug; auto.kind = "webhook"; auto.runs = null; } // its address is what a person needs next
       reloadAuto();
     }, function (error) { auto.saving = false; auto.problem = error; if (next.view === "auto") render(); });
   });
@@ -169,6 +169,10 @@ function renderAuto(view) {
     }, function (error) { if (read === auto.read) failed(error); });
     return;
   }
+  if (auto.targetBox) {
+    auto.open = autoKey({ slug: auto.open, boxId: auto.targetBox });
+    auto.targetBox = "";
+  }
   if (auto.draft) view.appendChild(autoForm());
   else if (!boxes.state) view.appendChild(el("p", "why", t("ui.next.auto.checkingComputer")));
   else if (!boxes.state.connected) view.appendChild(autoComputerNotice(false));
@@ -184,6 +188,7 @@ function renderAuto(view) {
   var list = el("div", "list");
   var created = settings.routines.find(function (routine) { return autoKey(routine) === auto.createdSlug; });
   var routines = created ? [created].concat(settings.routines.filter(function (routine) { return routine !== created; })) : settings.routines;
+  var expanded = false;
   autoGroups(routines).forEach(function (routine) {
     if (routine.heading) { list.appendChild(el("h2", "group", routine.heading)); return; }
     var row = el("div", "row"), open = el("button", "open"), body = el("span", "body"), acts = el("span", "acts");
@@ -203,7 +208,7 @@ function renderAuto(view) {
     if (routine === created && routine.paused && !routine.hold) body.appendChild(el("div", "why", t("ui.next.auto.createdPaused")));
     open.appendChild(el("span", "who", initial(routine.agent || routine.name)));
     open.appendChild(body);
-    open.addEventListener("click", function () { auto.open = auto.open === autoKey(routine) ? "" : autoKey(routine); auto.runs = null; autoHooksHide(); render(); });
+    open.addEventListener("click", function () { auto.open = auto.open === autoKey(routine) && auto.kind === routine.kind ? "" : autoKey(routine); auto.kind = routine.kind; auto.runs = null; autoHooksHide(); render(); });
     row.appendChild(open);
     var modeChip = autoModeChip(routine);
     if (modeChip) row.appendChild(modeChip);
@@ -222,7 +227,7 @@ function renderAuto(view) {
     if (routine.kind !== "webhook" && routine.kind !== "message") acts.appendChild(run);
     acts.appendChild(toggle); row.appendChild(acts);
     list.appendChild(row);
-    if (auto.open === autoKey(routine)) list.appendChild(autoRuns(routine));
+    if (!expanded && auto.open === autoKey(routine) && (!auto.kind || auto.kind === routine.kind)) { expanded = true; auto.kind = routine.kind; list.appendChild(autoRuns(routine)); }
   });
   view.appendChild(list);
 }

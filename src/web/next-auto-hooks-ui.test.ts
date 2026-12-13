@@ -66,7 +66,8 @@ function page(role: "admin" | "driver" | "viewer", hook: Record<string, unknown>
   const draw = () => { vm.runInContext("render()", context); return view; };
   const row = (name: string) => view.all().find(node => node.cls === "row" && node.text().includes(name))!;
   const open = async (name: string) => { row(name).children[0]!.handlers.get("click")!(); await settle(); return view; };
-  return { reads, posts, toasts, copied, settle, draw, row, open, get view() { return view; } };
+  const land = () => { vm.runInContext('auto.open = "daily"; auto.targetBox = "east"; render()', context); };
+  return { reads, posts, toasts, copied, settle, draw, row, open, land, get view() { return view; } };
 }
 
 test("an Admin opens a webhook routine and sees its address; the secret only on Show, and New secret and Stop it now are asked first", async () => {
@@ -156,6 +157,9 @@ test("same-name processes and their open histories stay in their own sandbox", a
     ...ROUTINES[1], boxId, name: "Collect " + boxId, process: { name: "Triage", owners: ["Ada", "Max"], role: "Collector" },
     lastResult: { text: "Checked " + boxId }
   }));
+  const landing = page("driver", {}, rows);
+  landing.land(); await landing.settle();
+  assert.match(landing.reads.at(-1)!, /boxId=east/);
   const at = page("driver", {}, rows);
   at.draw(); await at.settle();
   assert.match(at.view.text(), /Triage · east · Ada, Max/);

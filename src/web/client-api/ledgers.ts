@@ -22,7 +22,7 @@ import { refuse } from "./frame.ts";
 import { startOf } from "./start.ts";
 import { apiTime } from "./times.ts";
 import { decodeCursor, encodeCursor, limitOf, sightOf } from "./visibility.ts";
-import { type ReadRun, type ReadStall, routineRunsFor, runLookup } from "../routine-runs-read.ts";
+import { type ReadRun, type ReadStall, distinctRoutines, routineRunsFor, runLookup } from "../routine-runs-read.ts";
 import { routineKeyIn } from "../../host/routine-ledger.ts";
 
 /** What the ledger operations read (mount.ts wires it to the orchestrator's own). */
@@ -127,7 +127,7 @@ function routineSeen(call: Call, ledgers: LedgerAccess, entry: RoutineEntry): { 
   return { seen, ...(agent !== undefined ? { agent } : {}) };
 }
 
-const routinesNow = async (ledgers: LedgerAccess) => ledgers.scheduler.status({ includeListeners: true });
+const routinesNow = async (ledgers: LedgerAccess) => distinctRoutines(await ledgers.scheduler.status({ includeListeners: true }), row => routineId(row, ledgers.registry.box.id));
 
 /**
  * A routine's v1 id (INV-2758): the scheduler's own key (host/routine-ledger.ts) — its slug in the installation's own box,

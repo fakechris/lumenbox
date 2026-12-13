@@ -77,7 +77,7 @@ test("a routine is paused, turned on and switched in the box it lives in, never 
     const fileIn = (box: typeof b) => `${skillsDir(box)}/daily-report/SKILL.md`;
     own.files.set(fileIn(registry.defaultBox()), routine("Daily report A"));
     other.files.set(fileIn(b), routine("Daily report B"));
-    other.files.set(`${skillsDir(b)}/b-only/SKILL.md`, routine("B only").replace("schedule:", "process: Payroll review\nprocess_owners: Bob, Ops\nschedule:"));
+    other.files.set(`${skillsDir(b)}/b-only/SKILL.md`, routine("B only").replace("schedule:", "trigger: webhook\nprocess: Payroll review\nprocess_owners: Bob, Ops\nschedule:"));
     const tokens = new McpTokenStore(join(home, "mcp-tokens.json"));
     const mint = (principalId: string) => tokens.mintClient({ kind: "personal", principalId, label: "phone", scopes: SCOPE_NAMES, expiresAt: new Date(Date.now() + 3_600_000), by: "test" }).token;
     const phone = mint("ada"), bobToken = mint("bob");
@@ -101,6 +101,7 @@ test("a routine is paused, turned on and switched in the box it lives in, never 
       assert.doesNotMatch(await runs.text(), /salaries/);
     }
     assert.match(JSON.stringify(listed), /Payroll review/);
+    assert.match((await press("/api/schedules/run", { slug: "b-only", boxId: "box-b" })).body.error ?? "", /No agent to run B only/);
     const holdIn = async (boxId: string) => ((await (await fetch(base + "/api/schedules", { headers: as("ada") })).json()) as { schedules: { slug: string; boxId?: string; hold?: { reason: string } }[] })
       .schedules.find(entry => entry.slug === "daily-report" && entry.boxId === boxId)?.hold?.reason;
     assert.deepEqual([await holdIn(registry.box.id), await holdIn("box-b")], ["A failed", "B failed"], "each the host's pause of its own routine");

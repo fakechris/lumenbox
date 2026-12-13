@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import type { ParsedSkill } from "./skills.ts";
 
 /** Display labels only. Neither box membership nor the choice of runner reads them. */
@@ -15,6 +15,11 @@ export interface RoutineOrigin {
   runId: string;
   messageId: string;
   inputDigest: string;
+}
+
+/** Allocate the input reference before calling into the runner so interruption cannot erase it. */
+export function routineSource(run: { id: string; key: string }, prompt: string): RoutineOrigin {
+  return { key: run.key, runId: run.id, messageId: randomUUID(), inputDigest: createHash("sha256").update(prompt).digest("hex") };
 }
 
 const clean = (value: unknown) => typeof value === "string" ? value.replace(/[\r\n"]/g, " ").trim() : "";

@@ -28,7 +28,7 @@ test("two runs keep the input, instruction version and outcome they started with
     due: async () => routinesOf("home", [step("collect", "Collector", instruction), step("judge", "Analyst", "Rank risks.")]).scheduled,
     run: async (...args) => {
       const run = args[9]!;
-      run.source = { key: run.key, runId: run.id, messageId: "input-" + run.id, inputDigest: "test" };
+      assert.ok(run.source?.messageId);
       return { result: "done", said: instruction };
     }
   });
@@ -84,4 +84,23 @@ test("a synchronous webhook keeps a bounded result in the process history", asyn
   const row = scheduler.runs("triage")[0]!;
   assert.equal(row.trigger, "event");
   assert.equal(row.said, "Risk assessed.");
+});
+
+test("a process interrupted before the agent answers retains its original input reference", async () => {
+  const path = join(tempDir("process-interrupt-"), "runs.jsonl");
+  let messageId: string | undefined;
+  const make = () => new Scheduler({
+    path, homeBox: () => "home", defaultAgent: () => "ada", log: () => {},
+    due: async () => routinesOf("home", [step("collect", "Collector", "Find alerts.")]).scheduled,
+    run: async (...args) => {
+      messageId = args[9]?.source?.messageId;
+      await new Promise<void>(() => {});
+    }
+  });
+  assert.ok((await make().runNow("collect")).ok);
+  assert.ok(messageId);
+  const row = make().runs("collect")[0]!;
+  assert.equal(row.source?.messageId, messageId);
+  assert.equal(row.source?.runId, row.run);
+  assert.ok(row.process?.revision);
 });

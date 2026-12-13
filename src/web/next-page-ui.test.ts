@@ -1907,7 +1907,7 @@ test("a draft, a proposal to close, and a nudge are decided on their own inbox r
   assert.deepEqual(actions(readOnly), [], "a linked sign-in gets no reminder or request actions");
   assert.ok(readOnly.kids[0]!.kids.some(kid => kid.kids.some(line => line.text === "ui.next.inbox.requesterSignIn")));
   // A row that is not about a piece of work goes where it is dealt with, from its button and from the row itself.
-  const opened: string[] = [], routines: { open?: string; runs?: unknown } = {};
+  const opened: string[] = [], routines: { open?: string; runs?: unknown; targetBox?: string } = {};
   const placed = pageFunction("inboxRow", {
     el, t: (key: string, values?: Record<string, unknown>) => key + (values ? `(${Object.values(values).join("|")})` : ""), itemTitle: titleOf(), owedText: () => "", initial: () => "A", isTask: (ref: string) => /^t\d+$/.test(ref), openPanel: (id: string) => opened.push("panel " + id), failed: () => {}, settle: () => {}, postJson: () => Promise.resolve({}),
     inboxPlace: pageFunction("inboxPlace", {
@@ -1923,9 +1923,10 @@ test("a draft, a proposal to close, and a nudge are decided on their own inbox r
   const go = update.kids.slice(1).flatMap(kid => kid.kids)[0]!;
   assert.equal(go.text, "ui.next.inbox.go(ui.pane.boxes)", "the button names the place");
   go.press!(); update.kids[0]!.press!();
-  placed({ kind: "routine-paused", ref: "t12", title: "x", place: { view: "auto", routine: "t12" } }).kids[0]!.press!(); // a routine whose slug looks like a work id still goes to Automation
+  placed({ kind: "routine-paused", ref: "t12", title: "x", place: { view: "auto", routine: "t12", boxId: "east" } }).kids[0]!.press!(); // a routine whose slug looks like a work id still goes to Automation
   placed({ kind: "spend-limit", ref: "mia", title: "x", place: { view: "chat", agentId: "mia" } }).kids[0]!.press!();
   assert.deepEqual(opened, ["settings boxes", "settings boxes", "auto", "chat mia"]);
+  assert.equal(routines.targetBox, "east");
   assert.equal(routines.open, "t12", "the routine's own row is the one opened");
 
   // A routine whose windows keep being skipped (INV-2646): the row says it in the page's language and goes to what is in the way.

@@ -4027,7 +4027,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
         if (route === "POST /api/schedules/run") {
           if (refused()) return;
           const body = await readJson(req), slug = String(body.slug ?? ""), asked = typeof body.boxId === "string" && body.boxId !== "" ? body.boxId : undefined; // the row's box: two may share a slug (INV-2756)
-          const choices = (await orchestrator.scheduler.status()).filter(row => row.slug === slug && (asked === undefined || (row.boxId ?? registry.box.id) === asked));
+          const choices = (await orchestrator.scheduler.status()).filter(row => (row.kind === "schedule" || row.kind === "once") && row.slug === slug && (asked === undefined || (row.boxId ?? registry.box.id) === asked));
           if (choices.length > 1) { send(res, 400, { error: "More than one box has this routine. Choose its box." }); return; }
           const entry = choices[0];
           const runner = entry && orchestrator.scheduler.runnerDecision({ slug, runAs: entry.agent, boxId: entry.boxId }).agent; // the agent that owns it, whose box decides (INV-2094)
