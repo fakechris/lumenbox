@@ -18,7 +18,7 @@
  */
 
 import { configCredentialSource, envNumber } from "../config.ts";
-import { appliedCustomSlot, customSlotCredential, customSlotKeyRef, type CustomModelSlot } from "../config-custom-models.ts";
+import { agentSlotName, agentSlot, appliedCustomSlot, customSlotCredential, customSlotKeyRef, type CustomModelSlot } from "../config-custom-models.ts";
 import Anthropic from "@anthropic-ai/sdk";
 import { OpenAIWireClient } from "./openai-wire.ts";
 import { judgeProbe, probeRequest } from "./wire-probe.ts";
@@ -397,10 +397,12 @@ function compatible(): ProviderProfile {
 
 export function providerForCustomSlot(slot: CustomModelSlot): ProviderProfile {
   if (!slot.baseUrl) throw new Error("The selected Custom model slot has no endpoint.");
-  return withInstallationOverrides({
-    ...compatible(), customModelSlot: slot.name, model: slot.model ?? "unknown", baseUrl: slot.baseUrl,
-    wire: slot.wire ?? "anthropic", keyEnv: customSlotKeyRef(slot.name),
-  });
+  return {
+    label: "custom", customModelSlot: slot.name, model: slot.model ?? "unknown", baseUrl: slot.baseUrl,
+    wire: slot.wire ?? "anthropic", keyEnv: customSlotKeyRef(slot.name), auth: slot.auth ?? "bearer",
+    maxTokens: slot.maxTokens ?? 32000, ...(slot.contextWindow ? { contextWindow: slot.contextWindow } : {}),
+    vision: slot.vision ?? false, effort: slot.effort ?? false, adaptiveThinking: slot.adaptiveThinking ?? false, promptCaching: slot.promptCaching ?? false,
+  };
 }
 
 const PRESETS: Record<string, () => ProviderProfile> = {
@@ -476,7 +478,7 @@ export function resolveProvider(name?: string, configuredDefault?: string): Prov
     : providerNames().find(name => name !== "custom" && hasCredential(PRESETS[name]!())) ?? "anthropic");
 
   // A saved slot is one tuple. Do not pair its credential with the legacy environment URL, or vice versa.
-  const slot = chosen === "custom" ? appliedCustomSlot() : undefined;
+  const slot = (chosen === "custom" || chosen === "compatible") ? appliedCustomSlot() : undefined;
   if (slot) {
     const profile = providerForCustomSlot(slot);
     if (configCredentialSource("AGENTBOX_MODEL") === "environment") profile.model = process.env.AGENTBOX_MODEL!;
@@ -557,6 +559,20 @@ export function effectiveProviderFor(
 }
 
 export function providerForChoice(name: string, active: ProviderProfile): ProviderProfile {
+  const selection = agentSlotName(name);
+  if (selection !== undefined) {
+    const slot = agentSlot(selection);
+    if (selection.toLowerCase() !== "default") {
+      if (!slot) throw new Error("The selected Custom configuration is unavailable.");
+      return providerForCustomSlot(slot);
+    }
+    const profile = compatible();
+    if (slot?.baseUrl && configCredentialSource("AGENTBOX_BASE_URL") !== "environment") profile.baseUrl = slot.baseUrl;
+    if (slot?.wire && configCredentialSource("AGENTBOX_WIRE") !== "environment") profile.wire = slot.wire;
+    if (slot?.model) profile.model = slot.model;
+    else if (!active.customModelSlot && profile.label === active.label && profile.baseUrl === active.baseUrl) profile.model = active.model;
+    return profile;
+  }
   const preset = resolveProviderPreset(name.toLowerCase());
   if (!preset) return resolveProvider(name);
   // Not AGENTBOX_KEY_ENV: it names the default's (often a relay's) credential, which must never reach another provider's endpoint.
@@ -697,7 +713,7 @@ function wireClientFor(
   if (profile.wire === "openai") {
     if (!key) throw new MissingCredentialError(profile);
     if (!profile.baseUrl) throw new Error(`${profile.label}: no base URL configured.`);
-    return new OpenAIWireClient({ baseURL: profile.baseUrl, key }) as unknown as Anthropic;
+    return new OpenAIWireClient({ baseURL: profile.baseUrl, key, auth: profile.auth }) as unknown as Anthropic;
   }
 
   // First-party Anthropic can also authenticate from an `ant auth login` profile,
@@ -918,7 +934,7 @@ export function credentialSet(keyEnv: string): boolean {
 }
 
 export function providerApiKey(keyEnv: string): string | undefined {
-  return customSlotCredential(keyEnv) ?? process.env[keyEnv];
+  return keyEnv.startsWith("custom-slot:") ? customSlotCredential(keyEnv) : process.env[keyEnv];
 }
 
 /** A provider's credential value, never for an API response (INV-1529). */

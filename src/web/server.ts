@@ -5269,8 +5269,9 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
           const search = searchSettingsEnv(body);
           if ("refused" in search) { send(res, 400, search.refused); return; }
           const envChange = { ...settingsEnv.env, ...search.env };
-          const before = loadConfig(), slot = customSlotSave(body, before);
+          const before = loadConfig(), slot = customSlotSave(body, before, registry.list());
           if ("refused" in slot) { send(res, 400, slot.refused); return; }
+          if (!slot.legacyKey) delete envChange.AGENTBOX_VISION;
           if (slot.legacyKey && key !== undefined && key !== null) {
             const name = typeof providerValue === "string" ? providerValue.toLowerCase() : before.provider;
             const profile = name === "custom" ? resolveProviderPreset("custom")! : name ? providerForChoice(name, orchestrator.provider) : orchestrator.provider;
@@ -5299,6 +5300,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
           const after = loadConfig();
           const live = orchestrator.provider, previousKey = providerApiKey(live.keyEnv);
           const { locked } = reapplyConfigEnv(after);
+          orchestrator.resetAgentClients();
           let profile: ProviderProfile;
           try {
             profile = resolveProvider(undefined, after.provider);
