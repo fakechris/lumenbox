@@ -13,6 +13,7 @@
  */
 
 import type { Scheduler } from "../host/schedule.ts";
+import { routineReview, type reviewDeps } from "./routine-review.ts";
 import { apiError } from "./api-error.ts";
 import { type RunLook, routineRunsFor } from "./routine-runs-read.ts";
 
@@ -23,6 +24,7 @@ export async function routineRunsRoute(
   url: URL,
   scheduler: Scheduler,
   deps: {
+    review?: () => ReturnType<typeof reviewDeps>;
     readJson: () => Promise<Record<string, unknown>>;
     refused: () => boolean;
     by?: () => string | undefined;
@@ -41,6 +43,12 @@ export async function routineRunsRoute(
       return agent && deps.mayReadAgent(agent) && deps.owner?.(agent) === by;
     }) : [];
     return { status: 200, body: waiting.length ? { ...read, waiting } : read };
+  }
+  if (route === "POST /api/schedules/review" && deps.review) {
+    if (deps.refused()) return { status: 0, body: null };
+    const body = await deps.readJson().catch(() => undefined);
+    if (!body || typeof body !== "object" || Array.isArray(body)) return { status: 400, body: apiError("body-invalid") };
+    return routineReview(scheduler, body, deps.review());
   }
   if (route === "POST /api/schedules/receipt") {
     if (deps.refused()) return { status: 0, body: null };

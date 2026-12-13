@@ -26,7 +26,7 @@ import { bindingsOf, CommitmentLedger, describeGaps, parseCommitments, priorComm
 import { PendingAttachments, RoutineResultLedger, routineResolveMode, type DeliveryOutcome } from "./routine-resolve.ts";
 import { buildRoutineHost, readRecentChatLines, runRoutine, runRoutineAndSay, type RoutineRunHost } from "./routine-run.ts";
 import { RoutineGrantLedger } from "./routine-grants.ts";
-import { type RoutineDelivery, routineOutboundForHost } from "./routine-outbound.ts";
+import { type RoutineDelivery, routineOutboundForHost, reviewSources } from "./routine-outbound.ts";
 import { owedWorldOf } from "./work-owed.ts";
 import { BoxGenerations } from "./box-generation.ts";
 import { writeEvalCase } from "./eval-cases.ts";
@@ -491,7 +491,7 @@ export class Orchestrator {
       return record === undefined || (record.profile.boxId ?? this.registry.box.id) !== boxId
         ? undefined : { id: record.id, name: record.profile.name };
     },
-    generate: (agentId, text, caller) => this.generateTeachingDraft(agentId, text, caller),
+    generate: (agentId, text, caller) => this.draftText(agentId, text, caller),
     drafts: this.teachDrafts,
     log: line => console.error(`[teach] ${line}`),
   });
@@ -689,7 +689,7 @@ export class Orchestrator {
     ended: ended => noteRoutineEnded(this.exceptions, { ...ended, slug: this.scheduler.keyOf(ended) }), // its list entry under the routine's key, so a Retry reaches its box (INV-2784)
     taskOver: id => closedAs(this.tasks?.get(id)),
     ...routineReports(() => this.exceptions, agent => this.options.ownerOfAgent?.(agent), skill => this.scheduler.keyOf(skill)),
-    readInput: (id, conversation) => this.registry.readAllContextTranscripts(id, conversation),
+    ...reviewSources(this),
     observed: (slug, would) => this.policy.notifyObserved(slug, would),
     busy: (skill, agent) => routineBusy(this.bus, this.registry, id => this.tasks?.get(id)?.title)(skill, agent) ?? this.borrowed.unavailable(skill, agent),
     lostDesktop: (skill, agent, before) => desktopLostNote({ exceptions: this.exceptions, hasDesktop: name => desktopIndexOn(this.registry.boxOf(this.registry.resolve(name).id), () => 1) !== undefined })(skill, agent, before),
@@ -1342,7 +1342,7 @@ export class Orchestrator {
   }
 
   /** Draft generation cannot call tools or write into the box's skill directory. */
-  private async generateTeachingDraft(agentId: string, text: string, caller?: { userId?: string }): Promise<string> {
+  async draftText(agentId: string, text: string, caller?: { userId?: string }): Promise<string> {
     const agent = this.registry.get(agentId);
     const decision = this.policy.check({ kind: "model-call", agentId, agentName: agent.profile.name, round: 1,
       ...(caller?.userId === undefined ? {} : { principalId: caller.userId }) });
@@ -1364,7 +1364,7 @@ export class Orchestrator {
       if (this.registry.boxOf(agent.id).id !== draft.boxId) throw new Error("The captured teaching agent no longer belongs to this box");
       const trace = await box.readFile(draft.eventsPath);
       if (trace.truncated) throw new Error("The teaching trace is incomplete; record a shorter demonstration");
-      const response = await this.generateTeachingDraft(draft.agentId,
+      const response = await this.draftText(draft.agentId,
         teachingClarificationCue(draft, parseTrace(trace.content), answer), caller);
       return parseTeachingResponse(response);
     });

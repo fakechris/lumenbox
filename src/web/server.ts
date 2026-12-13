@@ -277,7 +277,8 @@ import { providerRests, quotaStatusLine } from "../host/provider-rest.ts";
 import { providerRestRoute, restNotice } from "./provider-rest-routes.ts";
 import { fallbackRoute } from "./provider-fallback-routes.ts";
 import { processFields } from "../host/routine-process.ts";
-import { scheduleRows, selectedHook, visibleResult } from "./process-view.ts";
+import { reviewDeps } from "./routine-review.ts";
+import { scheduleRows, selectedHook, visibleResults } from "./process-view.ts";
 import { routineRunsRoute, runLookup } from "./routine-runs-routes.ts"; import { eventLedgerRoute, ledgerAccess } from "./event-ledger-routes.ts";
 import { clientStartAccess, composerSkills } from "./client-start-access.ts"; import { switchFromPage } from "./routine-switch.ts";
 import { deliverableRoute } from "./deliverable-routes.ts";
@@ -3874,10 +3875,9 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
 
         // Every result a routine's runs produced, newest first — delivered or not (INV-776).
         // Read like the list above: what a routine found is no more secret than that it ran.
-        const runsRoute = await routineRunsRoute(route, url, orchestrator.scheduler, { readJson: () => readJson(req) as Promise<Record<string, unknown>>, refused: () => refused(), by: () => personOf() ?? (!organisation() ? soleAdmin(principals.list()) : undefined), owner: id => reach.ownerOf(id)?.id ?? (!organisation() ? soleAdmin(principals.list()) : undefined), ...runLookup(registry), mayReadAgent, mayReadBox: box => mayReadBox(box ?? registry.box.id) }) ?? eventLedgerRoute(route, url, orchestrator.eventIntake, mayReadAgent, vault) ?? await reminderRoute(route, orchestrator.pendingWork, { readJson: () => readJson(req) as Promise<Record<string, unknown>>, refused: () => refused(), agentName: id => registry.tryGet(id)?.profile.name, mayReadAgent }); if (runsRoute !== undefined) { if (runsRoute.status !== 0) send(res, runsRoute.status, runsRoute.body); return; } /* INV-1665 */ if (route === "GET /api/schedules/results") {
-          const slug = url.searchParams.get("slug") ?? undefined;
-          const limit = Math.max(1, Math.min(200, Number(url.searchParams.get("limit") ?? 50) || 50));
-          send(res, 200, { results: orchestrator.routineResults.list({ ...(slug !== undefined ? { slug } : {}) }).filter(entry => visibleResult(entry, { home: registry.box.id, mayReadBox, mayReadAgent })).slice(0, limit) });
+        const runsRoute = await routineRunsRoute(route, url, orchestrator.scheduler, { readJson: () => readJson(req) as Promise<Record<string, unknown>>, refused: () => refused(), by: () => personOf() ?? (!organisation() ? soleAdmin(principals.list()) : undefined), owner: id => reach.ownerOf(id)?.id ?? (!organisation() ? soleAdmin(principals.list()) : undefined), review: () => reviewDeps(orchestrator, personOf, id => reach.ownerOf(id)?.id,
+          (id, box) => mayReadAgent(id) && registry.boxOf(id).id === box && driveRefusal(id) === undefined), ...runLookup(registry), mayReadAgent, mayReadBox: box => mayReadBox(box ?? registry.box.id) }) ?? eventLedgerRoute(route, url, orchestrator.eventIntake, mayReadAgent, vault) ?? await reminderRoute(route, orchestrator.pendingWork, { readJson: () => readJson(req) as Promise<Record<string, unknown>>, refused: () => refused(), agentName: id => registry.tryGet(id)?.profile.name, mayReadAgent }); if (runsRoute !== undefined) { if (runsRoute.status !== 0) send(res, runsRoute.status, runsRoute.body); return; } /* INV-1665 */ if (route === "GET /api/schedules/results") {
+          send(res, 200, visibleResults(url, orchestrator.routineResults, { home: registry.box.id, mayReadBox, mayReadAgent }));
           return;
         }
 

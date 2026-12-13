@@ -105,10 +105,83 @@ function autoForm() {
   return form;
 }
 
+function routineReviewPanel(box, routine) {
+  var key = autoKey(routine), state = auto.review && auto.review.key === key ? auto.review : null;
+  var panel = el("section", "setting");
+  box.appendChild(panel);
+  function label(name) { return t("ui.next.review." + name); }
+  function button(action, data) {
+    var btn = el("button", "act", label(action));
+    btn.disabled = !!(state && state.busy);
+    btn.addEventListener("click", function () {
+      if (state && state.busy) return;
+      var request = auto.review = { key: key, busy: true, data: state && state.data };
+      render();
+      postJson("/api/schedules/review", Object.assign({ action: action, slug: routine.slug, boxId: routine.boxId || auto.home }, data || {})).then(function (reply) {
+        if (auto.review !== request) return;
+        if (action === "approve" || action === "rollback") {
+          auto.review = null; auto.runs = null; toast(label("changed")); reloadAuto(); return;
+        }
+        request.busy = false; request.data = reply; render();
+      }, function (error) { if (auto.review === request) { request.busy = false; failed(error); render(); } });
+    });
+    panel.appendChild(btn);
+  }
+  function line(text) { panel.appendChild(el("p", "why", text)); }
+  function evidence(row) {
+    line([label("observed"), row.at, row.run, row.result, row.reason, row.answer].filter(Boolean).join(" · "));
+    line(label("help") + " " + String(row.requestedHelp) + " · " + label("receipts") + " " + row.sends.join(", "));
+    if (row.gaps.length) line(label("gaps") + " " + row.gaps.join(", "));
+    if (row.input) {
+      var trigger = el("details");
+      trigger.appendChild(el("summary", "", t("ui.next.auto.input") + " · " + row.message));
+      trigger.appendChild(el("pre", "said", row.input));
+      panel.appendChild(trigger);
+    }
+    if (row.tools.length) {
+      var detail = el("details");
+      detail.appendChild(el("summary", "", label("tools")));
+      row.tools.forEach(function (tool) { detail.appendChild(el("p", "why", [tool.name, tool.status, tool.output].filter(Boolean).join(" · "))); });
+      panel.appendChild(detail);
+    }
+  }
+  button("inspect");
+  if (state && state.busy) line(label("waiting"));
+  var data = state && state.data;
+  if (!data) return;
+  line(label("current") + " " + (data.current || label("none")));
+  data.history.forEach(function (row) { line([row.at, row.by, row.id.slice(0, 12), row.restored && label("rollback"), row.text].filter(Boolean).join(" · ")); });
+  if (data.history.length) {
+    line(label("revoke"));
+    button("rollback", { version: data.version, restore: data.history[data.history.length - 1].parent });
+  }
+  if (!data.comparisons) {
+    if (data.failure) evidence(data.failure);
+    if (!data.failed || !data.control) { line(label("insufficient")); return; }
+    line(label("cost"));
+    button("compare", { version: data.version, failed: data.failed, control: data.control });
+    return;
+  }
+  panel.appendChild(el("h3", "", label("proposal")));
+  panel.appendChild(el("pre", "said", data.proposal));
+  line(label("simulation"));
+  data.comparisons.forEach(function (pair, i) {
+    panel.appendChild(el("h3", "", label(i ? "control" : "failure")));
+    evidence(pair.actual);
+    ["before", "after"].forEach(function (name) {
+      var decision = pair[name];
+      line([label(name), decision.result, decision.answer, label("help") + " " + String(decision.human), label("actions") + " " + decision.actions.join(", ")].join(" · "));
+    });
+  });
+  line(label("revoke"));
+  button("approve", { version: data.version, ticket: data.ticket });
+}
+
 /** How its recent runs ended, newest first. */
 function autoRuns(routine) {
   var box = el("div", "runs");
   autoDetailHead(box, routine);
+  if (routine.process && canDriveAgents()) routineReviewPanel(box, routine);
   if (!auto.runs) {
     box.appendChild(el("p", "why", t("ui.next.auto.reading")));
     getJson(runsPath(routine)).then(function (got) { if (auto.open === autoKey(routine)) { auto.runs = got; render(); } }, failed);
@@ -152,6 +225,7 @@ function autoRuns(routine) {
     line.appendChild(el("span", "", needs ? t("ui.local.run.needs", { command: run.reason }) : said));
     if (run.process) {
       var receipt = [run.process.name, run.process.role, run.agentName || run.agent, t("ui.next.auto.version") + " " + run.process.revision.slice(0, 12)];
+      if (run.process.amendment) receipt.push(t("ui.next.review.revision") + " " + run.process.amendment.slice(0, 12));
       if (run.source) receipt.push(t("ui.next.auto.input") + " " + run.source.messageId);
       line.appendChild(el("span", "why", receipt.filter(Boolean).join(" · ")));
     }
@@ -234,7 +308,8 @@ function renderAuto(view) {
     if (routine === created && routine.paused && !routine.hold) body.appendChild(el("div", "why", t("ui.next.auto.createdPaused")));
     open.appendChild(el("span", "who", initial(routine.agent || routine.name)));
     open.appendChild(body);
-    open.addEventListener("click", function () { auto.open = auto.open === autoKey(routine) && auto.kind === routine.kind ? "" : autoKey(routine); auto.kind = routine.kind; auto.runs = null; autoHooksHide(); render(); });
+    open.addEventListener("click", function () { auto.open = auto.open === autoKey(routine) && auto.kind === routine.kind ? "" : autoKey(routine);
+      auto.kind = routine.kind; auto.review = null; auto.runs = null; autoHooksHide(); render(); });
     row.appendChild(open);
     var modeChip = autoModeChip(routine);
     if (modeChip) row.appendChild(modeChip);

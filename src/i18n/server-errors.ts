@@ -37,6 +37,8 @@ export const SERVER_ERRORS = {
   "err.fork-cancel-fields": ["需要指定智能体和后台运行 ID。", "agent and forkId are required."],
   "err.fork-cancel-forbidden": ["你无权停止这个智能体的后台运行。", "You cannot stop background runs for this agent."],
   "err.routine-window-required": ["请刷新后确认要补跑的时间段。", "Refresh and confirm the missed windows to run."],
+  "err.routine-review-stale": ["任务正在运行，或样本、定义和版本已变化。请稍后重新复盘。", "The routine is busy or its samples, definition or version changed. Review it again."],
+  "err.routine-review-incomplete": ["无法核对原始输入或模型没有给出完整对照结果。未更改任务。", "The original inputs could not be verified or the model comparison was incomplete. Nothing changed."],
   "err.routine-receipt-unavailable": ["只有负责人能核对仍待确认的投递。请刷新记录。", "Only the owner can confirm a pending delivery. Refresh the history."],
   "err.routine-check-forbidden": ["这个例行任务以你无权查看的智能体运行。", "This routine runs as an agent you cannot read."],
   "err.fork-cancel-failed": ["未能停止该后台运行：{reason}", "Could not stop that background run: {reason}"],

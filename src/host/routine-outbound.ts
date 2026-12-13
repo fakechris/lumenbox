@@ -21,6 +21,7 @@ import {
   routineContentHash,
   routineOutboundFrom,
 } from "./routine-grants.ts";
+import { processOf } from "./routine-process.ts";
 import { isRoutineConversation, routineOfConversation } from "./routine-session.ts";
 import { markRoutineParked } from "./routine-outcome.ts";
 import type { BoxClient } from "../box/client.ts";
@@ -391,8 +392,20 @@ export async function dispatchRoutineOutbound(
 
 /** Builds the host's RoutineOutboundBridge over the box skill catalog and outbound delivery door. */
 /** Builds the routine outbound bridge directly from an Orchestrator-like host, keeping orchestrator.ts compact. */
+export function reviewSources(host: Pick<import("./orchestrator.ts").Orchestrator, "registry" | "skillsFor" | "boxClient" | "boxEntryOf">) {
+  return {
+    readInput: (id: string, conversation: string) => host.registry.readAllContextTranscripts(id, conversation),
+    definition: async (agent: string, slug: string, revision: string) => {
+      const resolved = await routineOutboundForHost(host, {}).resolve(slug, agent);
+      if (!resolved?.contentHash || resolved.unverified || processOf(parseSkillFile(resolved.files["SKILL.md"] ?? "")).process?.revision !== revision) return undefined;
+      return routineContentHash(resolved.files);
+    },
+  };
+}
+
 export function routineOutboundForHost(
   host: {
+    scheduler?: Pick<import("./schedule.ts").Scheduler, "keyOf" | "revisions">;
     boxEntryOf: (agentId: string) => { id: string };
     skillsFor: (boxId: string) => { refresh: () => Promise<{ skills: readonly Skill[] }> };
     boxClient: (agentId: string) => BoxClient | undefined;
@@ -408,6 +421,7 @@ export function routineOutboundForHost(
       return { boxId: entry.id, skills: (await host.skillsFor(entry.id).refresh()).skills };
     },
     boxFor: id => host.boxClient(id),
+    grantHash: (slug, agent, boxId, hash) => host.scheduler?.revisions.grantHash(host.scheduler.keyOf({ slug, boxId }), agent, hash) ?? hash,
     ...(options.ownerOfAgent !== undefined ? { ownerOf: options.ownerOfAgent } : {}),
     ...(options.deliverRoutineOutbound !== undefined ? { deliver: options.deliverRoutineOutbound } : {}),
   });
@@ -416,6 +430,7 @@ export function routineOutboundForHost(
 export function createRoutineOutboundBridge(deps: {
   skillsFor: (agentId: string) => Promise<{ boxId?: string; skills: readonly Skill[] }>;
   boxFor: (agentId: string) => BoxClient | undefined;
+  grantHash?: (slug: string, agent: string, box: string | undefined, hash: string) => string;
   ownerOf?: (agentId: string) => string | undefined;
   deliver?: (chatKey: string, text: string, meta: RoutineDelivery) => Promise<{ delivered: boolean; why?: string }>;
 }): RoutineOutboundBridge {
@@ -443,6 +458,7 @@ export function createRoutineOutboundBridge(deps: {
         slug: skill.slug,
         ...(boxId !== undefined ? { boxId } : {}),
         ...read,
+        contentHash: deps.grantHash?.(slug, agentId, boxId, read.contentHash) ?? read.contentHash,
         ...(declaration.outbound !== undefined ? { declared: declaration.outbound } : {}),
         ...(ownerPrincipalId !== undefined ? { ownerPrincipalId } : {}),
       };

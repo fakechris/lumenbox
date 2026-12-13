@@ -7,6 +7,12 @@ interface Access {
   mayReadAgent: (id: string) => boolean;
 }
 
+export function visibleResults(url: URL, results: { list(options: { slug?: string }): readonly RoutineResultRecord[] }, access: Access) {
+  const slug = url.searchParams.get("slug") ?? undefined;
+  const limit = Math.max(1, Math.min(200, Number(url.searchParams.get("limit") ?? 50) || 50));
+  return { results: results.list(slug === undefined ? {} : { slug }).filter(entry => visibleResult(entry, access)).slice(0, limit) };
+}
+
 export function visibleResult(entry: RoutineResultRecord, access: Access): boolean {
   return access.mayReadAgent(entry.agentId) && (!entry.source || access.mayReadBox(routineOfKey(entry.source.key).boxId ?? access.home));
 }

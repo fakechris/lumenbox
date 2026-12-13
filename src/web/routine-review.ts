@@ -1,0 +1,103 @@
+import type { Orchestrator } from "../host/orchestrator.ts";
+import { routineOutboundForHost, type RoutineOutboundBridge } from "../host/routine-outbound.ts";
+import { routineContentHash } from "../host/routine-grants.ts";
+import { processOf } from "../host/routine-process.ts";
+import { parseSkillFile } from "../host/skills.ts";
+import { compareRoutine, sampleOf } from "../host/routine-replay.ts";
+import { redactText } from "../host/secret-redaction.ts";
+import type { Scheduler } from "../host/schedule.ts";
+import { apiError } from "./api-error.ts";
+
+type ReviewDeps = {
+  person: () => string | undefined;
+  owner: (agent: string) => string | undefined;
+  allowed: (agent: string, box: string) => boolean;
+  resolve: RoutineOutboundBridge["resolve"];
+  entries: (agent: string, conversation: string) => readonly unknown[];
+  draft: (agent: string, text: string, by: string) => Promise<string>;
+  revoke: (slug: string, agent: string, by: string) => void;
+};
+type Ticket = { by: string; version: string; fingerprint: string; ticket: string; text: string; evidence: string; samples: string[] };
+const proposals = new WeakMap<Scheduler, Map<string, Ticket>>();
+
+export function reviewDeps(host: Orchestrator, person: ReviewDeps["person"], owner: ReviewDeps["owner"], allowed: ReviewDeps["allowed"]): ReviewDeps {
+  return {
+    person, owner, allowed, resolve: routineOutboundForHost(host, {}).resolve,
+    entries: (agent, conversation) => host.registry.readAllContextTranscripts(agent, conversation),
+    draft: (agent, text, by) => host.draftText(agent, text, { userId: by }),
+    revoke: (slug, agent, by) => { host.routineGrants.revoke(slug, by, "Routine revision changed", agent); },
+  };
+}
+
+export async function routineReview(scheduler: Scheduler, body: Record<string, unknown>, deps: ReviewDeps) {
+  const denied = { status: 403, body: apiError("box-not-yours") };
+  const stale = { status: 409, body: apiError("routine-review-stale") };
+  const { slug, boxId, action } = body;
+  const by = deps.person();
+  if (!by || typeof slug !== "string" || typeof boxId !== "string" || !boxId || !slug) return denied;
+  const key = scheduler.keyOf({ slug, boxId });
+  const row = (await scheduler.status({ includeListeners: true })).find(r => r.slug === slug && r.boxId === boxId);
+  if (!row?.process) return denied;
+  const runner = scheduler.runnerDecision({ slug, boxId, ...(row.agent ? { runAs: row.agent } : {}) });
+  const agent = runner.agent;
+  if (!agent || runner.reason) return denied;
+  const allowed = () => deps.person() === by && deps.owner(agent) === by && deps.allowed(agent, boxId);
+  if (!allowed()) return denied;
+  const live = await deps.resolve(slug, agent);
+  if (!allowed()) return denied;
+  const file = live?.files["SKILL.md"];
+  const revision = row.process.revision;
+  if (!live?.contentHash || live.unverified || live.boxId !== boxId || !file || processOf(parseSkillFile(file)).process?.revision !== revision) return stale;
+  const base = routineContentHash(live.files);
+  const scope = { key, agent, base }, revisions = scheduler.revisions;
+  const version = revisions.head(scope), history = revisions.history(scope);
+  const current = history.at(-1)?.text ?? "";
+  const pending = proposals.get(scheduler) ?? new Map<string, Ticket>();
+  proposals.set(scheduler, pending);
+  const identity = JSON.stringify(scope);
+  if (action === "approve" || action === "rollback") {
+    if (scheduler.inFlight(key) || body.version !== version) return stale;
+    const offer = pending.get(identity);
+    if (action === "approve" && (!offer || offer.by !== by || offer.ticket !== body.ticket ||
+      offer.fingerprint !== live.contentHash || offer.version !== version)) return stale;
+    const previous = history.at(-1)?.parent;
+    if (action === "rollback" && (!previous || body.restore !== previous)) return stale;
+    // No await between the final authority/version checks and activation. Revoke first so a failed write stays conservative.
+    deps.revoke(slug, agent, by);
+    const decision = revisions.change(scope, version, by, action === "rollback" ? { restore: previous! } :
+      { text: offer!.text, evidence: offer!.evidence, samples: offer!.samples });
+    if (!decision) return stale;
+    pending.delete(identity);
+    return { status: 200, body: { version: decision.id } };
+  }
+  const runs = scheduler.runs(key, 100).filter(r => r.agent === agent && r.source?.key === key && r.source.triggerLength && r.run && r.run === r.source.runId &&
+    r.process?.definition === base && (r.process.amendment ?? base) === version);
+  const failed = runs.find(r => ["blocked", "failed", "partial", "unreported", "interrupted"].includes(r.outcome));
+  const entries = failed?.conversation ? deps.entries(agent, failed.conversation) : [];
+  const failure = failed && sampleOf(failed, entries, current, redactText);
+  let control: typeof failure;
+  if (failed && failure?.frozen) {
+    for (const row of runs) {
+      if (!["done", "noop"].includes(row.outcome) || row.trigger !== failed.trigger || row.conversation !== failed.conversation ||
+          row.alertIds?.some(id => failed.alertIds?.includes(id))) continue;
+      const sample = sampleOf(row, entries, current, redactText);
+      if (!sample.frozen || JSON.stringify(sample.frozen) === JSON.stringify(failure.frozen)) continue;
+      control = sample;
+      break;
+    }
+  }
+  const view = { version, current, history: history.slice(-10), failed: failed?.run, control: control?.observed.run,
+    ...(failure ? { failure: failure.observed } : {}) };
+  if (action === "inspect") return { status: 200, body: view };
+  if (action !== "compare" || version !== body.version || !failure || !control || body.failed !== view.failed || body.control !== view.control) return stale;
+  try {
+    const report = await compareRoutine(async prompt => {
+      if (!allowed() || revisions.head(scope) !== version) throw new Error("Review changed");
+      return redactText(await deps.draft(agent, prompt, by));
+    }, redactText(file), current, failure, control, live.dir + "/SKILL.md");
+    if (!allowed() || revisions.head(scope) !== version) return stale;
+    pending.set(identity, { ticket: report.ticket, by, version, fingerprint: live.contentHash,
+      text: report.proposal, evidence: report.evidence, samples: [view.failed!, view.control!] });
+    return { status: 200, body: { ...view, ...report } };
+  } catch { return { status: 409, body: apiError("routine-review-incomplete") }; }
+}

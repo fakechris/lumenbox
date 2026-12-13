@@ -1,0 +1,155 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { join } from "node:path";
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+import { Scheduler } from "../host/schedule.ts";
+import { routineContentHash } from "../host/routine-grants.ts";
+import { parseSkillFile } from "../host/skills.ts";
+import { processOf } from "../host/routine-process.ts";
+import { routineReview } from "./routine-review.ts";
+
+useTempDirCleanup();
+
+async function fixture(repeated = false) {
+  const path = join(tempDir("revisions-"), "runs");
+  const files = { "SKILL.md": "---\nprocess: Inventory\n---\nCheck stock", "check.sh": "old" };
+  const hook = { slug: "watch", boxId: "ops", name: "Watch", path: "/watch", webhook: true, ...processOf(parseSkillFile(files["SKILL.md"])) };
+  const entries: unknown[] = [], prompts: string[] = [], model: string[] = [];
+  const state = { by: "owner", sends: 0, revoked: 0, fail: false, hold: false };
+  let release: () => void = () => {};
+  const boot = () => new Scheduler({
+    path, definition: async () => routineContentHash(files), homeBox: () => "home", defaultAgent: () => "ada", due: async () => [], hooked: async () => [hook],
+    readInput: () => entries,
+    run: async (_agent, prompt) => { prompts.push(prompt); return { result: "blocked" }; },
+    runAndSay: async (_a, text, _tools, _slug, run) => {
+      prompts.push(text);
+      const turnId = run!.id;
+      entries.push({ role: "user", text, causedBy: [run!.source!.messageId], turnId },
+        { role: "assistant", turnId, blocks: [{ type: "tool_use", id: "read", name: "read_file", input: { path: "orders.json" } }] },
+        { role: "user", turnId, blocks: [{ type: "tool_result", tool_use_id: "read", content: "recorded value" }] });
+      if (state.hold) await new Promise<void>(resolve => { release = resolve; });
+      await run!.incident!.send("chat", "alert", async () => { state.sends++; return { delivered: true }; });
+      return state.fail ? { result: "blocked", code: "help_input", reason: "units", said: "missing" } : { result: "done", said: "historical answer" };
+    },
+  });
+  let scheduler = boot();
+  const fire = (alertId: string) => scheduler.fireWebhook(hook, JSON.stringify({ alertId }), undefined, { wait: true });
+  const scope = { key: "watch@ops", agent: "ada", base: routineContentHash(files) };
+  const hash = () => scheduler.revisions.grantHash(scope.key, scope.agent, routineContentHash(files));
+  const review = async (action: string, fields = {}) => routineReview(scheduler, { slug: "watch", boxId: "ops", action, ...fields }, {
+    person: () => state.by, owner: () => "owner", allowed: (agent, box) => agent === "ada" && box === "ops",
+    resolve: async () => ({ boxId: "ops", files, contentHash: hash(), dir: "/watch", slug: "watch" }),
+    entries: () => entries, revoke: () => { state.revoked++; },
+    draft: async (_, text) => {
+      model.push(text);
+      if (text.startsWith("Suggest")) return "Normalize units.";
+      return JSON.stringify({ result: "done", answer: "a prediction", human: false, actions: ["send alert"] });
+    },
+  });
+  await fire("CONTROL-M31");
+  if (repeated) await scheduler.fireWebhook(hook, "same order", undefined, { wait: true });
+  state.fail = true;
+  if (repeated) await scheduler.fireWebhook(hook, "same order", undefined, { wait: true });
+  else await fire("FAILURE-J22");
+  return { state, hash, files, fire, review, scope, model, prompts, release: () => release(), reboot: () => { scheduler = boot(); return scheduler; } };
+}
+
+test("replay is isolated, approval is versioned and rollback preserves incident receipts across restarts", async () => {
+  const f = await fixture();
+  const inspect = await f.review("inspect");
+  assert.equal(inspect.status, 200);
+  const result = await f.review("compare", inspect.body);
+  assert.equal(result.status, 200);
+  assert.equal(f.model.length, 5);
+  assert.ok(!f.model[0]!.includes("CONTROL-M31"));
+  assert.ok(f.model.slice(1).every(p => !p.includes("historical answer")));
+  assert.match(f.model[1]!, /recorded value/);
+  assert.equal(f.state.sends, 2);
+  const base = f.hash();
+  const apply = () => f.review("approve", { ...result.body, proposal: "client substitution", by: "fake" });
+  f.state.by = "someone";
+  assert.equal((await apply()).status, 403);
+  f.state.by = "owner";
+  f.state.hold = true;
+  const outstanding = f.fire("OTHER");
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal((await apply()).status, 409);
+  assert.doesNotMatch(f.prompts.at(-1)!, /Normalize units/);
+  f.release();
+  await outstanding;
+  f.state.hold = false;
+  const approved = await apply();
+  assert.equal(approved.status, 200);
+  assert.equal((await apply()).status, 409);
+  const first = f.hash();
+  assert.notEqual(first, base);
+  const live = f.reboot();
+  assert.equal(live.revisions.history(f.scope)[0]?.by, "owner");
+  await f.fire("FAILURE-J22");
+  assert.match(f.prompts.at(-1)!, /Normalize units/);
+  assert.equal(f.state.sends, 3);
+  const version = live.revisions.head(f.scope);
+  assert.equal(live.runs(f.scope.key)[0]?.process?.amendment, version);
+  assert.equal((await f.review("rollback", { version, restore: f.scope.base })).status, 200);
+  const restored = f.reboot();
+  assert.notEqual(f.hash(), first);
+  assert.notEqual(f.hash(), base);
+  assert.equal(restored.revisions.history(f.scope).length, 2);
+  f.state.fail = false;
+  await f.fire("FAILURE-J22");
+  assert.doesNotMatch(f.prompts.at(-1)!, /Normalize units/);
+  assert.equal(f.state.sends, 3);
+  assert.equal(f.state.revoked, 2);
+});
+
+test("another box, a changed helper script or a forged ticket cannot activate a proposal", async () => {
+  const f = await fixture();
+  assert.equal((await f.review("inspect", { boxId: "other" })).status, 403);
+  const report = await f.review("compare", (await f.review("inspect")).body);
+  assert.equal(report.status, 200);
+  assert.equal((await f.review("approve", { ...report.body, ticket: "bogus" })).status, 409);
+  f.files["check.sh"] = "edited";
+  assert.equal((await f.review("approve", report.body)).status, 409);
+  assert.equal(f.state.revoked, 0);
+});
+
+test("the control differs in trigger data, not just in the previous run history", async () => {
+  const f = await fixture(true);
+  const view = await f.review("inspect");
+  const compared = await f.review("compare", view.body);
+  assert.equal(compared.status, 200);
+  assert.match(f.model[3]!, /CONTROL-M31/);
+  assert.doesNotMatch(f.model[0]!, /historical answer/);
+});
+
+test("an older request can resume once under current approved guidance without losing its origin", async () => {
+  const f = await fixture();
+  const before = f.reboot();
+  const original = before.runs(f.scope.key)[0]!;
+  const report = await f.review("compare", (await f.review("inspect")).body);
+  assert.equal((await f.review("approve", report.body)).status, 200);
+  const now = f.reboot();
+  assert.ok((await now.resumeDuty(f.scope.key, {
+    action: "answer", instruction: "new information", agent: "ada", by: "owner", accept: () => true,
+    origin: { runId: original.run!, channel: "webhook" }, alertId: "FAILURE-J22",
+  })).ok);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.match(f.prompts.at(-1)!, /FAILURE-J22/);
+  assert.equal(f.prompts.at(-1)!.split("Normalize units.").length, 2);
+  const resumed = now.runs(f.scope.key)[0]!;
+  assert.equal(resumed.source?.resumedFrom, original.run);
+  assert.equal(resumed.process?.amendment, now.revisions.head(f.scope));
+  assert.equal(original.process?.amendment, undefined);
+});
+
+test("samples are scoped to the full definition, including helpers", async () => {
+  const f = await fixture();
+  f.files["check.sh"] = "new collector";
+  await f.fire("SECOND-FAILURE");
+  const view = await f.review("inspect");
+  assert.equal(view.status, 200);
+  assert.ok("failed" in view.body && view.body.failed);
+  assert.ok("control" in view.body && !view.body.control);
+  assert.equal((await f.review("compare", view.body)).status, 409);
+  assert.equal(f.model.length, 0);
+});

@@ -45,6 +45,7 @@ import { IDLE_OWNER, idleDays, idleReason, type IdledRoutine } from "./routine-i
 import { hostDown, missedWindows, type NamedStall, type RoutineStall, RoutineStalls, skippedNote, stallListed, tellNow } from "./routine-stall.ts";
 import { listenerPrompt, routineOffered, routineToolScope, triggerPrompt } from "./routine-prompt.ts";
 import { RoutineIncidents, webhookAlert } from "./routine-incidents.ts";
+import { RoutineRevisions, supplement } from "./routine-revisions.ts";
 import { routineSource } from "./routine-process.ts";
 import { reportedLine, routineConversation, runRecord } from "./routine-session.ts";
 export { listenerPrompt, triggerPrompt } from "./routine-prompt.ts";
@@ -94,6 +95,7 @@ export class Scheduler {
   /** Everything below is by routine key (routine-ledger.ts, INV-2756): two boxes' routines of one slug are two routines. */
   private readonly now: () => Date;
   private readonly log: (line: string) => void;
+  readonly revisions: RoutineRevisions;
   private readonly ledger: RunLedger;
   /** The ledger as read and written, newest last, so the run list needs no second read of the file (INV-1665). */
   private readonly records: RunRecord[] = [];
@@ -139,7 +141,9 @@ export class Scheduler {
   ) {
     this.now = deps.now ?? (() => new Date());
     this.log = deps.log ?? (() => {});
-    this.ledger = new RunLedger(deps.path === null ? undefined : (deps.path ?? scheduleLogPath()), () => deps.homeBox?.(), this.log);
+    const path = deps.path === null ? undefined : (deps.path ?? scheduleLogPath());
+    this.revisions = new RoutineRevisions(path && path + ".revisions");
+    this.ledger = new RunLedger(path, () => deps.homeBox?.(), this.log);
     this.loadHistory();
   }
 
@@ -215,6 +219,8 @@ export class Scheduler {
   }
 
   /** One routine's runs by its key (`keyOf`), newest first (INV-1665): what the expanded row and `agentbox routines runs` list. */
+  inFlight(key: string) { return this.live.running(key); }
+
   runs(key: string, limit = 20): RoutineRun[] {
     return runsOf(this.records, key, { limit, running: this.live.running(key) });
   }
@@ -367,7 +373,7 @@ export class Scheduler {
    * "run now" share, so the record and the failure streak cannot differ by what started it. `run` is the
    * routine taken for this run (`LiveRuns.begin`), which the run gives back as it ends.
    */
-  private launch(
+  private async launch(
     skill: { process?: import("./routine-process.ts").RoutineProcess; slug: string; name: string; boxId?: string; urgency?: Urgency; escalate?: string },
     agent: string,
     run: RunToken,
@@ -376,20 +382,29 @@ export class Scheduler {
     started: Pick<RunRecord, "deliver" | "manual" | "retry" | "retryOf" | "check" | "checkSaid"> = {}
   ): Promise<Partial<RunEnd>> {
     if (this.deps.allowed?.(skill) === false) { this.live.end(run); return Promise.resolve({}); }
+    const definition = skill.process && this.deps.definition
+      ? await this.deps.definition(agent, skill.slug, skill.process.revision).catch(() => undefined) : undefined;
+    if (run.state === "ended" || this.deps.allowed?.(skill) === false) { this.live.end(run); return {}; }
     const startedAt = this.now();
     let outcome: Partial<RunEnd> = {};
     const ended = this.stalls.of(run.key);
     const conversation = routineConversation(skill.slug);
     run.conversation = conversation;
     const assigned = run.alertIds ?? this.incidents.retryScope(run.key, started.retryOf) ?? this.checks.assigned(run.key, started);
+    const triggerLength = run.historyLength === undefined ? undefined : prompt.length - run.historyLength;
     prompt += this.incidents.bind(run, agent, assigned);
     if (this.deps.requestHelp) run.requestHelp = (kind, ids) => this.deps.requestHelp!(run.key, agent, kind, ids ?? assigned, {
       runId: run.id, ...(skill.process ? { process: skill.process.name } : {}),
       ...(run.trigger === "event" ? { channel: "match" in skill ? "listener" : "webhook" } : {}),
     });
+    const amendment = definition && this.revisions.history({ key: run.key, agent, base: definition }).at(-1);
+    if (amendment) prompt += supplement(amendment.text);
     if (skill.process || assigned.length || run.trigger === "event") run.source = routineSource(run, prompt);
+    if (run.source && run.resumedFrom) run.source.resumedFrom = run.resumedFrom;
+    if (run.source && triggerLength !== undefined) run.source.triggerLength = triggerLength;
     this.record(run.key, "started", { run: run.id, agent, conversation, ...(run.source ? { trigger: run.trigger, source: run.source } : {}),
-      ...(skill.process ? { process: skill.process } : {}), ...(assigned.length ? { alertIds: assigned } : {}), ...started });
+      ...(skill.process ? { process: { ...skill.process, ...(definition ? { definition } : {}), ...(amendment ? { amendment: amendment.id } : {}) } } : {}),
+      ...(assigned.length ? { alertIds: assigned } : {}), ...started });
     this.stalled({ ...skill, ...started }, agent, "started", ended);
     return start(prompt)
       .then(result => { if (result) outcome = result; })
@@ -439,7 +454,11 @@ export class Scheduler {
   /** An event its routine cannot take: on the one record with why, and what its caller is told (event-undelivered.ts, INV-2694). */
   private undelivered(event: RoutineEvent, why: Refused) { this.event({ ...event, refused: why }); return notRun(event.skill.name, why); }
   /** What a run is told of the time before it: the urgent events it could not take, then its own run record (INV-2641). */
-  private past(skill: { slug: string; boxId?: string }, run: RunToken): string { return this.live.told(run, this.missed?.(skill.slug)) + runRecord(this.runs(this.key(skill))); }
+  private past(skill: { slug: string; boxId?: string }, run: RunToken, extra = ""): string {
+    const history = this.live.told(run, this.missed?.(skill.slug)) + runRecord(this.runs(this.key(skill))) + extra;
+    run.historyLength = history.length;
+    return history;
+  }
 
   /** What a scheduled run told a person is an event like any other: its own report carried it to its chat, when it has one. */
   private found(skill: Scheduled, agent: string, end: Partial<RunEnd>): void {
@@ -731,7 +750,7 @@ export class Scheduler {
     const prior = this.deps.priorCommitments?.(skill.slug);
     const trigger = triggerPrompt(skill.name, skill.path, describeSchedule(skill.schedule), skill.deliver, this.deps.workDirOf?.(agent), skill.deliverWhen, routineOffered(skill.allowedTools));
     const desktop = this.deps.lostDesktop?.(skill, agent, ranInMain(this.records, this.key(skill))) ?? "";
-    return trigger + skippedNote(this.stalls.of(this.key(skill))) + check + desktop + this.past(skill, run) + (prior !== undefined ? `\n\n${prior}` : "");
+    return trigger + skippedNote(this.stalls.of(this.key(skill))) + check + desktop + this.past(skill, run, prior !== undefined ? `\n\n${prior}` : "");
   }
 
   private runnerFor(skill: { slug: string; name: string; runAs?: string; boxId?: string }): string | undefined {
@@ -836,8 +855,20 @@ export class Scheduler {
     if (held && (held.code !== MISSING_CREDENTIALS || duty.action !== "resume" || !this.deps.precheck)) return denied;
     const sameRun = (r: RunRecord) => r.event === "started" && r.slug === key && r.run === origin?.runId && r.agent === agent;
     const original = origin?.runId ? this.records.findLast(sameRun) ?? this.ledger.read().findLast(sameRun) : undefined;
-    const input = original?.source && original.conversation
+    let input = original?.source && original.conversation
       ? originalPrompt(this.deps.readInput?.(agent, original.conversation) ?? [], original.source) : undefined;
+    if (original?.process) {
+      const scope = { key, agent, base: original.process.definition ?? original.process.revision };
+      if (skill.process?.revision !== original.process.revision) return denied;
+      // A new run takes today's approved guidance. Remove only the suffix verified against the originating run.
+      const previous = this.revisions.history(scope).find(r => r.id === original.process?.amendment);
+      if (original.process.amendment && !previous) return denied;
+      const suffix = supplement(previous?.text ?? "");
+      if (input && suffix) {
+        if (!input.endsWith(suffix)) return denied;
+        input = input.slice(0, -suffix.length);
+      }
+    }
     const beforeStart = channel && !origin?.runId && duty.action === "resume";
     if (channel && !beforeStart && !input) return denied;
     const deliver = "match" in skill ? original?.deliver : skill.deliver;
@@ -852,8 +883,10 @@ export class Scheduler {
     if (beforeStart) return { ok: true, repaired: true };
     const run = this.live.begin(key, channel ? "event" : "manual")!;
     run.alertIds = duty.alertId ? [duty.alertId] : [];
+    if (origin?.runId) run.resumedFrom = origin.runId;
     run.clarifying = duty.action === "ask";
     const opening = input ?? ("schedule" in skill ? this.opening(skill, agent, run) : "");
+    delete run.historyLength; // A duty turn contains a human response, not an independent trigger.
     const prompt = opening + "\n" + duty.instruction;
     const start = (text: string) => this.deps.run(agent, text, deliver, "match" in skill ? undefined : skill.slug,
       skill.allowedTools, "match" in skill ? undefined : skill.deliverWhen, "match" in skill ? skill.slug : undefined, undefined, skill.urgency, run);
