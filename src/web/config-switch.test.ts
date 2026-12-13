@@ -395,6 +395,8 @@ test("named Custom slots preserve the legacy default and use independent endpoin
     assert.equal((await post(pick("default"))).body.applied, true);
     assert.equal((await config()).effective.model, "legacy-model");
     assert.equal((await post({ provider: "openai", model: null, baseUrl: null, wire: null, key: "fixture-preset" })).status, 200);
+    assert.equal((await post({ provider: "openai" }, "/api/config/test")).status, 200);
+    assert.equal(calls.at(-1)?.path, "/legacy/chat/completions", "a built-in probe without an explicit URL uses the effective runtime proxy");
     assert.equal((await post(pick("Studio"))).body.applied, true, "saved Custom survives a trip through a built-in preset");
     assert.equal((await post({ ...pick("Studio"), key: namedKey + "-rotated" })).body.applied, true, "a key-only change rebuilds the live client");
     assert.equal(statSync(file).mode & 0o777, 0o600);

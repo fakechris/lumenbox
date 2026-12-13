@@ -36,7 +36,7 @@ test("classic Settings preserves a preset proxy and restores the latest saved Cu
   bindClassicModelSettings(select, { model: "preset-model", baseUrl: "https://preset.test" },
     [{ name: "default", model: "old-custom", baseUrl: "https://old.test" }]);
   assert.equal(Object.hasOwn(classicModelBody(select, false), "baseUrl"), false, "saving unrelated settings keeps the built-in provider's proxy");
-  assert.equal(classicModelBody(select, true).baseUrl, "https://preset.test");
+  assert.equal(Object.hasOwn(classicModelBody(select, true), "baseUrl"), false, "the server probes the live built-in endpoint, not the saved proxy");
   select.value = "custom"; select.onchange();
   fields.setmodel!.value = "updated-custom"; fields.setbase!.value = "https://new.test"; fields.setkey!.value = "fixture-key";
   rememberClassicModel(select, classicModelBody(select, false));

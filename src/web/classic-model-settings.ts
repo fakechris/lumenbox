@@ -22,7 +22,7 @@ function classicModelBody(select, probe) {
   var body = { provider: select.value };
   var model = $("setmodel").value.trim(), key = $("setkey").value.trim();
   var sameProvider = body.provider === select.savedModel.provider;
-  var base = body.provider === "custom" ? $("setbase").value.trim() : sameProvider ? select.savedModel.baseUrl : "";
+  var base = body.provider === "custom" ? $("setbase").value.trim() : "";
   if (model || !probe) body.model = model || null;
   if (probe ? base : body.provider === "custom" || !sameProvider) body.baseUrl = base || null;
   if (key) body.key = key;
