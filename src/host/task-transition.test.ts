@@ -75,6 +75,7 @@ test("update: the board moves a card exactly as the gates say, for every status,
   const refusedBy = new Set<string>();
   const kinds: Record<string, Partial<Task>> = {
     plain: {},
+    file: { brief: { requests: ["r"], fileDelivery: true, independent: false, adviceOnly: false, offline: false, signOff: false } },
     reviewer: { reviewerId: OTHER_AGENT },
     proposal: { proposedBy: ASSIGNEE },
     temporary: { temporary: true, createdBy: PERSON },
@@ -133,7 +134,9 @@ test("update: what a change does not name survives it, and putting a nudged task
     const named = boardWith(before);
     named.update(before.id, { waitingOn: null, blockedBy: [], signOff: false, snoozeUntil: null }, ASSIGNEE, undefined, NOW);
     const cleared = named.get(before.id)!;
-    assert.deepEqual([cleared.waitingOn, cleared.blockedBy, cleared.signOff, cleared.snoozeUntil], [undefined, undefined, undefined, undefined], `${from}: named, they are written`);
+    assert.deepEqual([cleared.waitingOn, cleared.blockedBy, cleared.signOff, cleared.snoozeUntil], [undefined, undefined, true, undefined], `${from}: the assignee cannot cancel sign-off`);
+    named.update(before.id, { signOff: false }, PERSON, undefined, NOW);
+    assert.equal(named.get(before.id)!.signOff, undefined, "the requester can withdraw it");
     assert.deepEqual(cleared.closeProposal, before.closeProposal, "and the assignee's own change does not answer its proposal");
   }
 });

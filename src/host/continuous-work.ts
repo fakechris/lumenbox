@@ -1,9 +1,6 @@
 /**
- * What "runs continuously" changes for an organisation agent (INV-3001): an ordinary budget is a
- * line the admins are told about, not a place the work stops. The decision whether the agent runs
- * this way is SpendLimits.alertsOnly (organisation server, not put back on stopping lines by an
- * Admin); this module only says what each line does under it, so turn.ts and goal-loop.ts ask one
- * question in one place.
+ * SpendLimits.budgetMode governs Goal spend. SpendLimits.alertsOnly is the legacy
+ * switch for continuous operation, including round counts and continuation time.
  *
  * The same holds for how long work runs (INV-3002): the call budget, the count of fresh turns past the
  * round limit and a Goal's count of continuations and active time are not stops for a continuous
@@ -25,7 +22,7 @@
 import { MAX_CONTINUATIONS, type RoundRecord } from "./progress.ts";
 import type { SpendLimits } from "./spend-limits.ts";
 
-type Lines = Pick<SpendLimits, "alertsOnly" | "alertOnce">;
+type Lines = Pick<SpendLimits, "alertsOnly" | "alertOnce" | "budgetMode">;
 
 /** One alert per Goal per day while it stays over its budget. */
 const GOAL_ALERT_HOURS = 24;
@@ -112,12 +109,12 @@ export class ContinuousRun {
 }
 
 /**
- * A Goal has reached the budget a person set on it. Under continuous running the admins are told
+ * A Goal has reached the budget a person set on it. In alert mode the admins are told
  * once a day and the Goal goes on (true); otherwise false, and the caller stops as it always did.
  */
 export function goalBudgetOnlyAlerts(lines: Lines | undefined, agentId: string | undefined, taskId: string, budget: number): boolean {
-  if (!runsContinuously(lines, agentId)) return false;
-  lines!.alertOnce(`goal ${taskId}`, GOAL_ALERT_HOURS, `Goal ${taskId} has reached its budget (${budget}). On this organisation the work continues; /goal pause stops it, /goal budget raises the line.`, agentId);
+  if (agentId === undefined || lines?.budgetMode(agentId) !== "alert") return false;
+  lines.alertOnce(`goal ${taskId}`, GOAL_ALERT_HOURS, `Goal ${taskId} has reached its budget (${budget}). Work continues; /goal pause stops it, /goal budget raises the line.`, agentId);
   return true;
 }
 

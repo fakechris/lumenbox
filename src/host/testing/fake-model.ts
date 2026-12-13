@@ -16,6 +16,7 @@
  * provider layer — the SSE parser, retries, the wire — and this is deliberately not that.
  */
 
+import { neutralBrief } from "./brief.ts";
 import type Anthropic from "@anthropic-ai/sdk";
 
 /** Every request the fake was handed, in order. Snapshots, not references. */
@@ -68,6 +69,8 @@ export function fakeModel(
   return {
     messages: {
       create: async (params: Anthropic.MessageCreateParams) => {
+        const brief = neutralBrief(params.system);
+        if (brief) return brief;
         if (options.create === undefined) {
           throw new Error(
             "This fake model has no `create` responder, and something called it. Pass " +

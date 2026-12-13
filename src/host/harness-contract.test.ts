@@ -1,3 +1,4 @@
+import { neutralBrief } from "./testing/brief.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
@@ -232,7 +233,7 @@ test("INV-2723: boxd /health reports custom AGENTBOX_WORK_DIR and Orchestrator +
   };
   const llm = {
     messages: {
-      create: handleDeliver,
+      create: async (params: Parameters<typeof handleDeliver>[0] & { system?: unknown }) => neutralBrief(params.system) ?? handleDeliver(params),
       stream: (params: { messages: unknown[]; tools?: Array<{ name: string; input_schema?: unknown }> }) => makeStream(() => handleDeliver(params)),
     },
   } as unknown as Anthropic;

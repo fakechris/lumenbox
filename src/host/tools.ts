@@ -1,10 +1,11 @@
+import { offlineRefusal, taskCommand } from "./offline-task.ts";
 import { deliveryTool, reviewerInspectionRefusal } from "./task-delivery-tools.ts"; import { PROPOSED_INSTEAD } from "./turn-standing.ts";
 import { isDeliveryAction } from "./task-delivery.ts"; import { evidenceDigest } from "./review-dispatch.ts";
 import { executionTarget } from "./tool-roster.ts"; import { resolveAllowedMcpTools, type AllowedMcpTools } from "./mcp-view.ts";
 import { TASK_PROGRESS_TOOL, runTaskProgressTool } from "./task-progress-tool.ts";
 import { ROUTINE_OUTCOME_TOOL, type RoutineRunOf, dispatchRoutineOutcome, routineOutcomeToolDefinition } from "./routine-outcome.ts";
 import { ROUTINE_OUTBOUND_TOOL, type RoutineOutboundBridge, dispatchRoutineOutbound, routineOutboundToolDefinition } from "./routine-outbound.ts"; import { routineShellGate } from "./routine-shell-outbound.ts";
-import type { ToolOutcome } from "./tool-outcome.ts";
+import { boxErrorOutcome, type ToolOutcome } from "./tool-outcome.ts";
 import { parseBrowserBatch, runBrowserActBatch } from "./browser-batch.ts";
 export type { ToolOutcome } from "./tool-outcome.ts";
 import { isComputerWrite } from "../cua/execution.ts";
@@ -13,7 +14,7 @@ import { approvalOf, computerWithVision, desktopGuard, visionActionSchema, visio
 import { deliveryLine } from "../cua/delivery.ts";
 import { formatExec } from "./exec-format.ts";
 import { type TellContext, tellTool, withTellTool } from "./tell.ts"; import { reminderTool, withReminderTool } from "./reminders.ts"; import { searchHistoryTool, withSearchHistoryTool } from "./search-history-tool.ts";
-import { isPollingCommand, isWaitOnly, onEndSchema, parseOnEnd } from "./job-end.ts"; import { VERIFY_TOOL, verifyTool, withVerifyTool } from "./verification-report.ts"; import { currentTaskOf, levelOfCurrentTask, parseLevel } from "./autonomy-level.ts"; import { splitWhy, WHY_FIELD } from "./consent-case.ts"; import { describeDiscovery, DISCOVERY_FIELDS, parseDiscovery } from "./discovery.ts"; import type { JobWatch } from "./job-watch.ts"; import { deliverFileTool, withDeliverFileTool } from "./deliver-file-tool.ts"; import { promoteTool, withPromoteTool } from "./promote-tool.ts";
+import { isPollingCommand, isWaitOnly, onEndSchema, parseOnEnd } from "./job-end.ts"; import { VERIFY_TOOL, verifyTool, withVerifyTool } from "./verification-report.ts"; import { currentTaskOf, parseLevel } from "./autonomy-level.ts"; import { splitWhy, WHY_FIELD } from "./consent-case.ts"; import { describeDiscovery, DISCOVERY_FIELDS, parseDiscovery } from "./discovery.ts"; import type { JobWatch } from "./job-watch.ts"; import { deliverFileTool, withDeliverFileTool } from "./deliver-file-tool.ts"; import { promoteTool, withPromoteTool } from "./promote-tool.ts";
 /**
  * Tool definitions and dispatch.
  *
@@ -43,7 +44,6 @@ import {
   type DisplayInfo,
   type ElementInfo,
   effectLine,
-  type Outcome,
   outcomeLine,
   verificationLine,
 } from "../protocol/index.ts";
@@ -133,6 +133,8 @@ function foregroundWindowMs(): number {
 }
 
 export interface ToolContext extends TellContext {
+  delegation?: import("./work-brief.ts").ReadDelegation;
+  reviewWork?: import("./work-brief.ts").ReviewWork | undefined;
   /** A live person opened this invocation and can answer a new request. */
   personCanAnswer?: boolean;
   signal?: AbortSignal;
@@ -1735,6 +1737,7 @@ evidence: {
           waiting_on: { type: "string", description: "For update: who or what this is waiting for outside the box (a supplier, a deploy window, somebody on leave). Needs `due`: when you look again, and are woken. Never archived for not moving. Empty string clears it." },
           blocked_by: { type: "array", items: { type: "string" }, description: "For create or update: the ids of the tasks this one cannot start before (\"t12\"). The whole set: update replaces it, [] clears it. A task with an unfinished blocker is listed as blocked by it, cannot be taken, and its assignee is woken when the last one closes. A cycle is refused." },
           parent: { type: "string", description: "For create: the task this one is a part of, which then waits on it. Defaults to the task you are doing in this conversation, so splitting your task into pieces for teammates makes it wait for them; \"none\" for work that is not part of it." },
+          brief: { type: "string" }, offline: { type: "boolean", description: "Create/update: set true FIRST for offline work. Persists across turns and forks. Use local alternatives, ask for missing inputs only if blocked." },
           sign_off: { type: "boolean", description: "For update: true when the person asked to see the result before it counts as done (\"show me first\"). Otherwise a delivered result ends without asking them." },
           snooze_until: { type: "string", description: "For update: leave it alone until this date or instant (YYYY-MM-DD or ISO). The answer to a nudge that is \"not now\" — the board stays quiet about it until then. Empty string looks again now." },
           reason: { type: "string", description: "For propose_close: why this task should be closed, in one sentence the requester can read. They have " + CLOSE_PROPOSAL_MS / 3_600_000 + " hours to object; their silence closes it, except a goal, which only their word closes." },
@@ -1749,7 +1752,7 @@ evidence: {
           note: {
             type: "string",
             description: "For update: what happened — a blocker, a finding, a handoff note. Blocked on the person: your request to them, as your instructions name it. For submit: the result, in the delivery order.",
-          }, level: { type: "integer", minimum: 1, maximum: 5, description: "For create or update: how far the AI may take it alone, 1–5 (L1 tidy, L2 propose, L3 partial, L4 do it with outward steps confirmed, L5 end to end). Inferred by rule when absent; say why if you set it." },
+          }, level: { type: "integer", minimum: 1, maximum: 5, description: "For create or update: how far the AI may take it alone, 1–5 (L1 tidy, L2 propose, L3 partial, L4 do it with outward steps confirmed, L5 end to end). Default L4. You may only narrow. Honor advice-only requests." },
           ...DISCOVERY_FIELDS, propose: { // the discovery fields: INV-1652
             type: "boolean",
             description:
@@ -2306,23 +2309,7 @@ export const boxOf = (context: ToolContext): BoxPlace => ({ kind: context.boxKin
 /** The tool list as an agent on this box reads it (INV-1737): text written for the image names the box's own work directory. The image's list is returned as it is. */
 export const toolsInBox = (tools: Anthropic.Tool[], box: BoxPlace): Anthropic.Tool[] => (workDir(box) === DOCKER_WORK ? tools : tools.map(tool => JSON.parse(inBox(JSON.stringify(tool), box)) as Anthropic.Tool));
 const skillsOf = (context: ToolContext): string => skillsDir(boxOf(context)); // every skill path a tool sees is judged against the agent's box's (INV-1719)
-/**
- * What a thrown box error means for the tool's verdict, or undefined when it is not a
- * box error at all and should propagate as the bug it is.
- *
- * A 403 is the desktop-ownership refusal (`DisplayOwnershipError` on the box side): the
- * call will be refused again. A timeout, a crash, or an unreachable box are all the same
- * fact for the model — the request may have run before the answer was lost.
- */
-export function boxErrorOutcome(error: unknown): Outcome | undefined {
-  if (!(error instanceof BoxError)) return undefined;
-  if (error.status === 403 || error.status === 409 || error.status === 423 || error.status === 428 || error.kind === "refused") return "refused";
-  if (error.kind === "timeout" || error.kind === "crashed" || error.kind === "unreachable") {
-    return "unknown";
-  }
-  if (error.status !== undefined && error.status >= 500) return "unknown";
-  return "failed";
-}
+export { boxErrorOutcome } from "./tool-outcome.ts";
 
 /** The box an agent lives in, for bundle lookups; undefined when the registry cannot say. */
 /** The active window's controls as an outline, in the browser outline's shape (INV-412): one line per control, the ref first so it can be copied into click_element. */
@@ -2536,6 +2523,17 @@ export async function dispatchTool(
   if (name !== ROUTINE_OUTCOME_TOOL && context.routineRunOf?.(context.conversation ?? MAIN_CONVERSATION)?.declared?.needsHuman) {
     return { text: "This run requested human help. End the turn without taking further action.", isError: true };
   }
+  const offline = offlineRefusal(name, input, context); if (offline) return offline;
+  if (name === "UseMcpTool") {
+    const target = executionTarget(name, input);
+    if (!context.mcp?.owns(target)) return { isError: true, text: `No external tool named ${target}. Find it with FindMcpTool first.` };
+    const args = input.arguments ?? {};
+    if (typeof args !== "object" || Array.isArray(args)) return { isError: true, text: "Expected tool arguments as an object." };
+  }
+  if (context.mcp?.owns(executionTarget(name, input))) {
+    const allowed = resolveAllowedMcpTools(context.allowedMcpTools);
+    if (allowed && !allowed.includes(executionTarget(name, input))) return { text: "This external tool is unavailable in the current execution context.", isError: true, outcome: "refused" };
+  }
   const forkRefusal = isForkConversation(context.conversation) && FORK_WITHHELD_TOOLS.has(name) && name !== "Fork";
   if (createsPersonResponse(name, input) && context.personCanAnswer !== true && !forkRefusal) {
     return { text: `${name} is unavailable without a live person on this turn. Continue without creating a request or card.`, isError: true };
@@ -2553,7 +2551,7 @@ export async function dispatchTool(
       const verdict = await awaitForkConsent(context.policy, gateRequest, { ...decision, approval: decision.approval }, context);
       if (!verdict.allow) return { text: verdict.reason, isError: true };
     } else {
-      return { text: decision.reason, isError: true, ...(decision.approval !== undefined ? { approval: { id: decision.approval.id } } : {}) };
+      return { text: decision.reason, isError: true, outcome: "refused", ...(decision.approval !== undefined ? { approval: { id: decision.approval.id } } : {}) };
     }
   }
   // The fence (docs/32 §2), at dispatch and not only in the offer: a forged or replayed call
@@ -2752,7 +2750,7 @@ export async function dispatchTool(
       if (input.desktop === true) await context.ensureDesktop?.();
       if (input.background === true) {
         const jobId = `job-${randomBytes(8).toString("hex")}`; // minted here so the call token can name the job before it exists (INV-784)
-        const started = await box.startJob(command, {
+        const started = await box.startJob(taskCommand(command, context), {
           ...(input.cwd ? { cwd: String(input.cwd) } : context.defaultCwd ? { cwd: context.defaultCwd } : {}),
           ...(secrets !== undefined ? { env: secrets.env } : {}),
           ...(context.displayIndex !== undefined ? { display: context.displayIndex } : {}),
@@ -2771,7 +2769,7 @@ export async function dispatchTool(
       }
       const foregroundMs = foregroundWindowMs();
       const routinesWritten = await shellSkillWrites(box, skillsOf(context), context.templateSetup === undefined ? wrote : [], slug => context.skillProvenance?.routineBorn?.(slug, context.agent.id));
-      const running = box.exec(command, {
+      const running = box.exec(taskCommand(command, context), {
         cwd: input.cwd ? String(input.cwd) : context.defaultCwd,
         timeoutMs: input.timeout_ms ? Number(input.timeout_ms) : undefined,
         ...(context.jobWatch !== undefined ? { foregroundMs } : {}),
@@ -4638,9 +4636,11 @@ export async function dispatchTool(
         const blockedBy = parseBlockers(input.blocked_by); const parentRaw = typeof input.parent === "string" ? input.parent.trim().toLowerCase() : "";
         const parent = parentRaw === "none" || propose || goalArea !== "" ? undefined : parentRaw !== "" ? board.get(parentRaw) : currentTaskOf(context); // a piece of the task in hand is what that task waits on (INV-1740)
         if (parentRaw !== "" && parentRaw !== "none" && parent === undefined) return { text: `No task ${parentRaw} on the board to be part of.`, isError: true };
+        const scope = currentTaskOf(context)?.level ?? 4;
+        if ((parseLevel(input.level) ?? scope) > scope) return { isError: true, outcome: "refused", text: "A child cannot widen its parent’s scope." };
         let created: Task | undefined; try { created = board.create({ ...(blockedBy !== undefined && blockedBy.length > 0 ? { blockedBy } : {}),
           ...(goalArea !== "" ? { goal: { area: goalArea, ...(typeof input.commitment === "string" ? { commitment: input.commitment } : {}) } } : {}),
-          title: String(input.title ?? ""),
+          title: String(input.title ?? ""), offline: input.offline === true,
           ...(input.temporary === true ? { temporary: true } : {}),
           ...(typeof input.description === "string" ? { description: input.description } : {}),
           requester: context.agent.id, origin: {kind: propose || discovery ? "internal" : parent?.origin?.kind ?? (context.work?.isolated && context.work.owner === context.agent.id ? "user" : "internal"), ...(propose ? {} : { asked: true as const }), ...(context.work ? {workId:context.work.id} : {}), ...(parent ? {parentId:parent.id} : {})},
@@ -4649,7 +4649,7 @@ export async function dispatchTool(
           ...(context.conversation !== undefined ? { conversation: context.conversation } : {}),
           ...(contract !== undefined ? { contract } : {}),
           ...(propose ? { proposedBy: context.agent.id } : {}), ...(discovery !== undefined ? { discovery } : {}),
-          ...(typeof input.due === "string" && input.due.trim() !== "" ? { due: input.due } : {}), ...(parseLevel(input.level) !== undefined ? { level: parseLevel(input.level)! } : {}), // INV-1650
+          ...(typeof input.due === "string" && input.due.trim() !== "" ? { due: input.due } : {}), level: parseLevel(input.level) ?? (scope === 5 ? 4 : scope),
         }); } catch (error) { if (error instanceof BlockerError) return { text: error.message, isError: true }; throw error; }
         if (created === undefined) return { text: "A task needs a title.", isError: true };
         const told = context.unrequested === true ? ` ${PROPOSED_INSTEAD}` : tellAssignee(context, created.id, created.title, assigneeId);
@@ -4690,6 +4690,11 @@ export async function dispatchTool(
       if (action === "update") {
         const status = String(input.status ?? "");
         const target = board.get(String(input.id ?? ""));
+        if (typeof input.brief === "string") {
+          if (target && target.id === context.taskBinding?.taskId && target.assigneeId === context.agent.id &&
+            context.delegation?.declare(board, target, input.brief)) return { text: "Constraints recorded. Continue the task." };
+          return { isError: true, text: "Invalid or unsolicited brief. Supply all five boolean fields for the current request only." };
+        }
         const refusal = status === "done" ? reviewerInspectionRefusal(target, context.agent.id, context.toolsUsedThisTurn) : undefined;
         if (refusal) return { text: refusal, isError: true };
         const assigneeRaw = String(input.assignee ?? "").trim();
@@ -4713,7 +4718,7 @@ export async function dispatchTool(
             ...(typeof input.due === "string" && input.due.trim() !== "" ? { due: input.due } : {}),
             ...(typeof input.waiting_on === "string" ? { waitingOn: input.waiting_on.trim() === "" ? null : input.waiting_on } : {}),
             ...(typeof input.snooze_until === "string" ? { snoozeUntil: input.snooze_until.trim() === "" ? null : input.snooze_until } : {}),
-            ...(checked.length > 0 ? { checked } : {}), ...(typeof input.sign_off === "boolean" ? { signOff: input.sign_off } : {}),
+            ...(input.offline === true ? { offline: true as const } : {}), ...(checked.length > 0 ? { checked } : {}), ...(typeof input.sign_off === "boolean" ? { signOff: input.sign_off } : {}),
             ...(typeof input.note === "string" && input.note.trim() !== ""
               ? { note: input.note }
               : {}),
@@ -4956,26 +4961,7 @@ export async function dispatchTool(
 
     case "UseMcpTool": {
       const target = executionTarget(name, input);
-      if (context.mcp === undefined) return { text: "No external services are connected.", isError: true };
-      const allowed = resolveAllowedMcpTools(context.allowedMcpTools);
-      if (allowed !== undefined && !allowed.includes(target)) {
-        return { text: "This external tool is unavailable in the current execution context.", isError: true };
-      }
-      if (!context.mcp.owns(target)) {
-        return {
-          text: `No external tool named ${target}. Find it with FindMcpTool first.`,
-          isError: true,
-        };
-      }
-      // The gate judged `UseMcpTool`; the inner tool is a separate decision, or this is a way around every rule.
-      const inner = context.policy?.check({
-        kind: "tool", ...(context.work ? {returnTo:{work:context.work,conversation:context.conversation ?? MAIN_CONVERSATION}} : {}),
-        agentId: context.agent.id,
-        agentName: context.agent.profile.name,
-        tool: target,
-        input: (input.arguments ?? {}) as Record<string, unknown>, ...(context.toolUseId !== undefined ? { callId: context.toolUseId } : {}), ...(context.turnId !== undefined ? { turnId: context.turnId } : {}), // the turn, so its own setting holds (INV-1669)
-      });
-      if (inner !== undefined && !inner.allow) return { text: inner.reason, isError: true };
+      if (!context.mcp) return { isError: true, text: "No external services are connected." };
       try {
         const result = await context.mcp.callDetailed(target, input.arguments ?? {});
         return { text: result.text, ...(result.effects !== undefined ? { effects: result.effects, effectsFrom: target } : {}) };

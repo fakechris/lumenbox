@@ -29,6 +29,7 @@ import { type NewTaskChange, withChange } from "./task-history.ts";
 import type { Task } from "./tasks.ts";
 
 export interface TaskDeliverable {
+  consistency?: import("./artifact-review.ts").ArtifactReview;
   /** "d1", "d2", … per task: what a person or an agent says, and what the download names. */
   id: string;
   /** The file's name as the person will save it: the basename of `path`. */

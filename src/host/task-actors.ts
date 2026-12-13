@@ -72,7 +72,8 @@ export function peopleAnswerFor(task: Pick<Task, "requester" | "reviewerId">, by
  * task's own people do, the harness may, and a person may for an agent's task nobody else is named to check.
  * The one gate every door reads (web, chat, tools): a card and the button under it cannot disagree with it.
  */
-export function mayDeliverOn(task: Pick<Task, "requester" | "assigneeId" | "reviewerId">, by: string, action: DeliveryAction, agents: TaskAgents | undefined): boolean {
+export function mayDeliverOn(task: Pick<Task, "requester" | "assigneeId" | "reviewerId" | "signOff">, by: string, action: DeliveryAction, agents: TaskAgents | undefined): boolean {
+  if (action === "accept" && task.signOff && by === task.assigneeId) return false;
   if (action === "accept" && task.reviewerId !== undefined && task.reviewerId !== by && by === task.assigneeId) return false; // a named reviewer's word is not the assignee's own
   return [task.requester, task.assigneeId, task.reviewerId].includes(by) || HARNESS_ACTORS.has(by) || action === "accept" && peopleAnswerFor(task, by, agents);
 }

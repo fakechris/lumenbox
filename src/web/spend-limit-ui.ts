@@ -10,12 +10,12 @@ export const SPEND_LIMIT_JS = `(function () {
       .then(function (r) { return r.json().then(function (d) { if (!r.ok) throw new Error(d.error || ("HTTP " + r.status)); return d; }); });
   }
   function money(n) { return n >= 100 ? n.toFixed(0) : n.toFixed(2); }
-  var list, note, explanation, alerts, today = {};
+  var list, note, explanation, today = {};
   function render() {
     if (!list) return;
     list.textContent = "";
     (window.agents || []).forEach(function (a) {
-      var t = today[a.id]; if (!t) return;
+      var t = today[a.id]; if (!t) return; var alerts = t.budgetMode !== "stop";
       var row = el("div", { class: "ui-list-row" });
       row.appendChild(el("span", { class: "ui-w-md" }, a.name));
       var spent = money(t.spent) + " {{ui.spend-limit.of}} " + money(t.limits.perDay) + " {{ui.spend-limit.today}}" + (t.unpricedTokens ? " · " + Math.round(t.unpricedTokens / 1000) + "{{ui.spend-limit.k-unpriced-tokens}}" + t.unpricedModels.join(", ") + ")" : "") + (t.pausedAt ? " {{ui.spend-limit.paused-at-the-line}}" : "");
@@ -37,8 +37,8 @@ export const SPEND_LIMIT_JS = `(function () {
       list.appendChild(row);
     });
   }
-  function refresh() { return call("GET", "/api/agents/spend-limits").then(function (d) { today = d.agents || {}; alerts = d.alertsOnly;
-    explanation.textContent = alerts ? "{{ui.next.limits.alerts}}" : "{{ui.spend-limit.what-each-agent-may-spend}}"; render(); }).catch(function () {}); }
+  function refresh() { return call("GET", "/api/agents/spend-limits").then(function (d) { today = d.agents || {};
+    explanation.textContent = "{{ui.next.limits.alerts}}"; render(); }).catch(function () {}); }
   function mount() {
     var modal = document.querySelector("#settingswrap .modal");
     if (!modal || document.getElementById("spendlimits")) return false;

@@ -1269,7 +1269,10 @@ test("a routine grant answers only whether the send may go: the task's level, a 
     assert.equal(gate.check(send()).allow, false, "the operator's command list still applies");
     const enforced = new PolicyGate({ path, routineGrants, limits: { budgetWindowHours: 24, wakesPerWindow: 30, wakeWindowMinutes: 10, approvalRequiredTools: [], approvalRequiredCommands: [], tierGate: "enforce" } });
     for (let run = 0; run < 2; run++) assert.equal(enforced.check(send({ tool: "SendRoutineMessage" })).allow, true);
-    const ask = enforced.check(send({ tool: "SendRoutineMessage", reviewAsks: "New risk" }));
+    const ordinary = { tool: "SendRoutineMessage", taskLevel: 4, defaultTaskLevel: true } as const;
+    assert.equal(enforced.check(send(ordinary)).allow, true, "the default scope honors the approved send");
+    assert.equal(enforced.check(send({ ...ordinary, defaultTaskLevel: false })).allow, false, "an explicit L4 still asks");
+    const ask = enforced.check(send({ ...ordinary, reviewAsks: "New risk" }));
     assert.ok(!ask.allow && ask.outboxAsk, "a new risk still asks once through the Outbox");
     const level = gate.check(send({ taskLevel: 1 }));
     assert.equal(level.allow, false);

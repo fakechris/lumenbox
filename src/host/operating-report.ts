@@ -5,6 +5,7 @@
  */
 
 import { existsSync, readFileSync } from "node:fs";
+import { effectiveBudget } from "./spend-limits.ts";
 import type { PolicyLimits } from "./policy-limits.ts";
 
 type Line = { kind?: string; agentId?: string; mode?: string | null; ceiling?: { budgetTokens?: number; perAgentBudgetTokens?: number } };
@@ -20,9 +21,14 @@ function ledgerLines(ledgerPath: string): Line[] {
 
 /** The agents an Admin put back on stopping lines, as the spend ledger last says. */
 export function stoppingAgents(ledgerPath: string): string[] {
-  const modes = new Map<string, string | null>();
-  for (const line of ledgerLines(ledgerPath)) if (line.kind === "operating" && typeof line.agentId === "string") modes.set(line.agentId, line.mode ?? null);
-  return [...modes].filter(([, mode]) => mode === "stops").map(([agentId]) => agentId).sort();
+  const modes = new Map<string, string | null>(), budgets = new Map<string, string | null>();
+  for (const line of ledgerLines(ledgerPath)) {
+    if (!line.agentId) continue;
+    if (line.kind === "operating") modes.set(line.agentId, line.mode ?? null);
+    if (line.kind === "budget") budgets.set(line.agentId, line.mode ?? null);
+  }
+  return [...new Set([...modes.keys(), ...budgets.keys()])].filter(id =>
+    effectiveBudget(budgets.get(id), modes.get(id)) === "stop").sort();
 }
 
 /** The emergency ceiling an Admin set in Settings (INV-3002), as the spend ledger last says. */
@@ -40,15 +46,8 @@ function ceiling(limits: Pick<PolicyLimits, "budgetTokens" | "perAgentBudgetToke
 }
 
 export function operatingReport(organisation: boolean, limits: Pick<PolicyLimits, "budgetTokens" | "perAgentBudgetTokens" | "perPrincipalBudgetTokens" | "budgetWindowHours">, stopping: readonly string[]): string[] {
-  if (!organisation) {
-    return [
-      "operating: personal — spend lines stop work",
-      "  stop: the wake line ends the turn, the day line pauses the agent until tomorrow, a Goal's budget ends the Goal",
-      `  emergency token ceiling: ${ceiling(limits)}`,
-    ];
-  }
   return [
-    "operating: organisation — agents run continuously",
+    organisation ? "operating: organisation — agents run continuously" : "operating: personal — budgets alert by default",
     "  alert only (admins told once per line per window): spend per wake and per day, a Goal's budget",
     "  stop: a person's stop or pause, approvals and policy gates, an agent found stuck repeating itself or looping",
     `  emergency token ceiling (stops; an Admin sets it in Settings, the host by environment): ${ceiling(limits)}`,

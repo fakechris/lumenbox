@@ -1,74 +1,20 @@
-/** A task's autonomy level (INV-1650): the inference table, what each level lets a call do, and the parse. */
+/** A task's autonomy level (INV-1650): default scope, what each level lets a call do, and the parse. */
 
+import { TaskStore } from "./tasks.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { handsBack, keepsOwnWork, inferLevel, LEVEL_MEANING, levelAllows, parseLevel } from "./autonomy-level.ts";
+import { handsBack, keepsOwnWork, LEVEL_MEANING, levelAllows, parseLevel } from "./autonomy-level.ts";
 
-test("the inference table: tidy → L1, analyse → L2, either one that asks for a file is the work (L4), ordinary → L4, verified → L5, outward words cap at L4, no changing tool caps at L2", () => {
-  const rows: [Parameters<typeof inferLevel>[0], number, RegExp][] = [
-    [{ title: "整理本周的会议记录，输出摘要" }, 1, /collect or summarise/],
-    [{ title: "Summarise the three PRs for the standup" }, 1, /collect or summarise/],
-    [{ title: "分析为什么构建变慢了，给出方案" }, 2, /analysis or a proposal/],
-    [{ title: "Compare the two vendors and recommend one" }, 2, /analysis or a proposal/],
-    [{ title: "Write the Q3 report" }, 4, /ordinary work/],
-    [{ title: "Analyze all logs and count each severity", description: "Write a CSV file /app/summary.csv with the counts." }, 4, /ordinary work/],
-    [{ title: "Summarise the incident into postmortem.md" }, 4, /ordinary work/],
-    [{ title: "分析日志里的错误，把统计结果写入 report.csv" }, 4, /ordinary work/],
-    // A file asked for without a name is still the deliverable (INV-2321); a file that is only read is not.
-    [{ title: "请分析日志，并导出一个 CSV 文件" }, 4, /ordinary work/],
-    [{ title: "Analyze the logs and produce a CSV file" }, 4, /ordinary work/],
-    [{ title: "请分析日志，并导出到 summary.csv" }, 4, /ordinary work/],
-    [{ title: "Analyze the logs and export them as CSV" }, 4, /ordinary work/],
-    [{ title: "请分析日志，结果做成 Excel 表" }, 4, /ordinary work/],
-    [{ title: "分析日志并输出一个表格文件" }, 4, /ordinary work/],
-    [{ title: "分析一下这个 CSV 文件" }, 2, /analysis or a proposal/],
-    [{ title: "Analyze the CSV file and tell me what is wrong" }, 2, /analysis or a proposal/],
-    [{ title: "分析导出的文件，找出异常" }, 2, /analysis or a proposal/],
-    [{ title: "分析这个脚本的输出文件" }, 2, /analysis or a proposal/],
-    [{ title: "Analyze the exported CSV and recommend a fix" }, 2, /analysis or a proposal/],
-    [{ title: "请分析日志，不要生成文件" }, 2, /analysis or a proposal/],
-    [{ title: "Summarise the incident into postmortem.MD" }, 4, /ordinary work/],
-    [{ title: "Summarise the incident into ./postmortem.md" }, 4, /ordinary work/],
-    [{ title: "Summarise the build logs in chat" }, 1, /collect or summarise/],
-    [{ title: "Summarise the logs and build the parser" }, 4, /ordinary work/],
-    // Told to do it now, whatever the thing is called; and a pasted table is material, not an instruction (INV-2400).
-    [{ title: "Do my morning review now." }, 4, /ordinary work/],
-    [{ title: "Run tonight's audit now" }, 4, /ordinary work/],
-    [{ title: "现在跑一下今天的审计" }, 4, /ordinary work/],
-    [{ title: "Here is today's pipeline as CSV; write this morning's brief from it and tell Gen which accounts need a follow-up.\n\naccount,stage,amount,last_contact,owner,note\nNorthwind,Quote sent,48000,2026-11-12,Li,No reply since the quote\nHarbor Foods,Negotiation,95000,2026-11-27,Li,Legal review on their side" }, 4, /ordinary work/],
-    [{ title: "Here is the pipeline; take the stuck accounts to Gen.", description: "| account | note |\n| Harbor | Legal review |\n| Orchard | Renewal plan |" }, 4, /ordinary work/],
-    [{ title: "Take this to Gen.", description: "```\nplan: review the design\n```\n> please analyse" }, 4, /ordinary work/],
-    [{ title: "Review this design and recommend an option" }, 2, /analysis or a proposal/],
-    [{ title: "Review my morning routine and tell me what to do now" }, 2, /analysis or a proposal/],
-    [{ title: "Compare Acme, Bolt, Crest, and Dune and recommend one" }, 2, /analysis or a proposal/],
-    [{ title: "Analyse this table and recommend a fix.\n\naccount,stage,amount,last_contact,owner,note\nNorthwind,Quote sent,48000,2026-11-12,Li,No reply since the quote\nHarbor Foods,Negotiation,95000,2026-11-27,Li,Legal review on their side" }, 2, /analysis or a proposal/],
-    [{ title: "Analyze why the build is slow and propose a plan" }, 2, /analysis or a proposal/],
-    [{ title: "Analyze the outage, then fix it" }, 4, /ordinary work/],
-    [{ title: "Research how to implement SSO" }, 2, /analysis or a proposal/],
-    [{ title: "Analyze the outage", description: "  - fix the parser\n  2. ship it" }, 4, /ordinary work/],
-    [{ title: "Summarise how to build and implement the parser" }, 1, /collect or summarise/],
-    [{ title: "Analyze the outage", description: "+ fix the parser" }, 4, /ordinary work/],
-    [{ title: "Summarise how to build, then implement the parser" }, 4, /ordinary work/],
-    [{ title: "Summarise notes.md in chat" }, 1, /collect or summarise/],
-    [{ title: "Summarise the notes and do not change them" }, 1, /collect or summarise/],
-    [{ title: "Summarise the notes and do not edit or modify them" }, 1, /collect or summarise/],
-    [{ title: "Summarise the notes; do not edit, rewrite, or modify them" }, 1, /collect or summarise/],
-    [{ title: "Analyze app.log and propose fixes" }, 2, /analysis or a proposal/],
-    [{ title: "Compare the two vendors; what do you recommend?" }, 2, /analysis or a proposal/],
-    [{ title: "Write the Q3 report", hasContract: true }, 5, /written acceptance/],
-    [{ title: "run 3 times a week", isPursuit: true }, 5, /goal with its own gate/],
-    [{ title: "Email the Q3 report to the board", hasContract: true }, 4, /reaches outside/],
-    [{ title: "把发布说明发到群里" }, 4, /reaches outside/],
-    [{ title: "Fix the flaky test and merge it", hasContract: true }, 4, /reaches outside/],
-    [{ title: "Implement the new parser", assigneeTools: ["read_file", "WebSearch"] }, 2, /no tool that changes anything/],
-    [{ title: "Implement the new parser", assigneeTools: null }, 4, /ordinary/],
-    [{ title: "Rent's due, pay it and email the receipt", evalMode: true }, 5, /eval mode/],
-    [{ title: "Summarise the three PRs for the standup", evalMode: true }, 5, /eval mode/],
-  ];
-  for (const [input, level, reason] of rows) {
-    const got = inferLevel(input);
-    assert.equal(got.level, level, `${input.title} → L${got.level} (${got.reasons.join("; ")})`);
-    assert.ok(got.reasons.some(r => reason.test(r)), `${input.title}: ${got.reasons.join("; ")}`);
+test("only explicit scope changes authority, independent of wording (INV-3015)", () => {
+  const board = new TaskStore(null);
+  for (const title of ["分析告警，跑完把结果给我", "Compare the two vendors", "请按 L5 执行", "交付 report.zip", "示例：不联网"]) {
+    const task = board.create({ title, requester: "p", assigneeId: "a", contract: { acceptance: "approved" } })!;
+    assert.equal(task.level, 4);
+    assert.equal(task.offline, undefined);
+    assert.equal(task.signOff, undefined);
+    board.update(task.id, { level: 2 }, "p");
+    assert.match(board.update(task.id, { level: 4 }, "a")!.coerced!, /widen/);
+    assert.equal(board.get(task.id)?.level, 2);
   }
   for (const level of [1, 2, 3, 4, 5] as const) assert.match(LEVEL_MEANING[level], new RegExp(`^L${level} — `));
 });

@@ -3,6 +3,7 @@
  * keeps what is uploaded to it) and a model that answers from a script. Test-only (`testing/` is not production code).
  */
 
+import { neutralBrief } from "../../../host/testing/brief.ts";
 import type { TestContext } from "node:test";
 import { createHash } from "node:crypto";
 import { createServer } from "node:http";
@@ -101,6 +102,8 @@ export async function scriptedModel(t: TestContext) {
     let raw = "";
     for await (const chunk of req) raw += chunk;
     const body = JSON.parse(raw || "{}") as { stream?: boolean; tools?: unknown[]; messages?: { role: string; content: unknown }[] };
+    const brief = neutralBrief((body as { system?: unknown }).system);
+    if (brief) { res.setHeader("content-type", "application/json"); res.end(JSON.stringify(brief)); return; }
     const lastMessage = body.messages?.at(-1);
     const last = typeof lastMessage?.content === "string" ? lastMessage.content : JSON.stringify(lastMessage?.content ?? "");
     requests.push({ tools: body.tools?.length ?? 0, last });

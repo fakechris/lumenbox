@@ -23,9 +23,15 @@ import { isForkConversation, type ToolContext } from "./tools.ts";
  * machine. One function, so the second question below is asked as the same caller as the first.
  */
 export function toolGateRequest(name: string, input: Record<string, unknown>, context: ToolContext): Extract<PolicyRequest, { kind: "tool" }> {
-  const { input: asked, why } = splitWhy(input); // the agent's case rides beside the action, never inside it (INV-1651)
+  const gateway = name === "UseMcpTool" ? input : undefined;
+  // A service may itself accept "why" or "command". Its complete payload is the approved action.
+  const external = gateway !== undefined || context.mcp?.owns(name) === true;
+  if (gateway) name = String(gateway.tool);
+  const { input: asked, why } = external
+    ? { input: gateway ? (gateway.arguments ?? {}) as Record<string, unknown> : input, why: gateway ? splitWhy(gateway).why : undefined }
+    : splitWhy(input); // the agent's case rides beside the action, never inside it (INV-1651)
   // The level of the task this turn is doing (INV-1650). A call that hands the result back carries none: a plan-level task must be able to hand its plan in.
-  const task = currentTaskOf(context) as { id?: string; level?: 1 | 2 | 3 | 4 | 5 } | undefined;
+  const task = currentTaskOf(context);
   const box = { kind: context.boxKind, workDir: context.boxWorkDir };
   // Nor does a note or a report kept in the work folder, away from the agent's own skills, routines and memory (INV-2407).
   const own = { work: workDir(box), apart: [skillsDir(box), orgSkillsDir(box), memoryDir(box), standingRoot(box), templatesDir(box)], runsLater: (path: string) => runLaterPath(path) !== undefined };
@@ -42,14 +48,14 @@ export function toolGateRequest(name: string, input: Record<string, unknown>, co
     ...(context.work ? { returnTo: { work: context.work, conversation: returnConversation } } : {}),
     agentId: context.agent.id,
     agentName: context.agent.profile.name,
-    tool: name,
+    tool: name, ...(gateway ? { gateway } : {}),
     input: asked,
     ...(annotatedWhy !== undefined ? { why: annotatedWhy } : {}),
     ...(inFork ? { harnessResumes: true } : {}),
     // Whose turn this is, so a rule a person wrote about their own routine work applies from whichever door they drove it (INV-156).
     ...(context.caller?.userId !== undefined ? { principalId: context.caller.userId } : {}),
     ...(context.callerName !== undefined ? { principalName: context.callerName } : {}),
-    ...(level !== undefined ? { taskLevel: level } : {}),
+    ...(level !== undefined ? { taskLevel: level, defaultTaskLevel: task?.levelBy === "rule" } : {}),
     ...(context.boxKind === "host" ? { onHostBox: true as const } : {}), // a write on the person's own machine asks (INV-1700)
     ...(context.turnId !== undefined ? { turnId: context.turnId } : {}),
     ...(context.toolUseId !== undefined ? { callId: context.toolUseId } : {}), // the step the verdict is drawn on (INV-1664)

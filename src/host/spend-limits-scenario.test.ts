@@ -43,7 +43,7 @@ test("fixed spend per round: paused at the daily line with one admin notice, no 
     script: () => { calls += 1; return { call: "bash", input: { command: `echo step ${calls}` } }; },
     drive: async ({ bus: episodeBus, registry: reg, frontId, say }) => {
       registry = reg; bus = episodeBus;
-      limits.setLimits(frontId, { perDay: 3, perWake: 100 });
+      limits.setBudgetMode(frontId, "stop"); limits.setLimits(frontId, { perDay: 3, perWake: 100 });
       await say("audit everything, keep going");
       const afterFirst = calls;
       assert.ok(readPause(reg.dirFor(frontId)) !== undefined, "paused at the daily line");

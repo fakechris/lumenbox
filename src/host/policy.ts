@@ -77,6 +77,8 @@ export type PolicyRequest =
   /** About to run a tool. Asked with the tool's real input, before anything happens. */
   | {
       kind: "tool";
+      gateway?: Record<string, unknown>;
+      defaultTaskLevel?: boolean;
       agentId: string;
       agentName: string;
       tool: string;
@@ -546,8 +548,15 @@ export class PolicyGate {
     // operator's and the agent's decides, so an agent's "allow" — which makes no rule — never
     // loosens what the operator asked for.
     const caller = { ...(request.principalId !== undefined ? { id: request.principalId } : {}), ...(request.principalName !== undefined ? { name: request.principalName } : {}), agentId: request.agentId, agentName: request.agentName };
-    const own = agentRulesFor({ id: request.agentId, name: request.agentName }, this.agentPermissions?.(request.agentId, request.turnId), request.tool);
-    const rule = this.rules !== undefined ? this.rules.decide(request.tool, request.input, caller, own) : decidingRule(own, request.tool, request.input, caller);
+    const decisionFor = (tool: string, input: Record<string, unknown>) => {
+      const own = agentRulesFor({ id: request.agentId, name: request.agentName }, this.agentPermissions?.(request.agentId, request.turnId), tool);
+      return this.rules ? this.rules.decide(tool, input, caller, own) : decidingRule(own, tool, input, caller);
+    };
+    const target = decisionFor(request.tool, request.input);
+    const wrapper = request.gateway && decisionFor("UseMcpTool", request.gateway);
+    // Keep explicit restrictions on the gateway. A gateway allow never authorizes the service.
+    const wrapperRestricts = wrapper?.effect === "deny" || wrapper?.effect === "ask";
+    const rule = wrapperRestricts && target?.effect !== "deny" ? wrapper : target;
     if (rule !== undefined) {
       this.lastRule = rule.id; this.lastRuleDecided = rule;
       if (rule.effect === "deny") {
@@ -564,12 +573,17 @@ export class PolicyGate {
     // The tier gate is the operator's list by another name: enforcing, it asks like
     // AGENTBOX_APPROVAL_TOOLS would, and an operator's allow rule lifts it the same way.
     const coveredSend = routineGrant?.allowed === true && request.tool === "SendRoutineMessage" && tier === "reach";
-    const tierWouldAsk = !coveredSend && gate !== "off" && tierAsks(tier); const byLevel = request.taskLevel !== undefined ? levelAllows(request.taskLevel, tier) : "allow"; /* the task's own level (INV-1650): a refusal says where the task stops; an ask joins the card below */ if (byLevel === "deny") return { decision: { allow: false, reason: `This task is at L${request.taskLevel}: it stops before acting on the world — hand back what you have (a summary at L1, a plan at L2) and say what the next step would be.` } };
+    const tierWouldAsk = !coveredSend && gate !== "off" && tierAsks(tier);
+    // An approved, version-bound send satisfies the default L4 outward question only.
+    // A person who explicitly chose a scope still gets exactly that scope.
+    const coveredDefault = coveredSend && request.taskLevel === 4 && request.defaultTaskLevel;
+    const byLevel = request.taskLevel !== undefined && !coveredDefault ? levelAllows(request.taskLevel, tier) : "allow";
+    if (byLevel === "deny") return { decision: { allow: false, reason: `This task is at L${request.taskLevel}: it stops before acting on the world — hand back what you have (a summary at L1, a plan at L2) and say what the next step would be.` } };
     if (routineGrant !== undefined && !routineGrant.allowed) return { decision: { allow: false, reason: routineGrant.message } };
     const hostBoxAsk = request.onHostBox === true ? hostBoxWrite(request.tool, request.input) : undefined;
     const defaultAlwaysAsk = this.approvalDefaultMode(request.principalId) === "always_ask" && !handsBack(request.tool, request.input, undefined);
     const configuredAsk = this.needsApproval(request) || (gate === "enforce" && tierWouldAsk) || defaultAlwaysAsk || byLevel === "ask" || hostBoxAsk !== undefined || later !== undefined;
-    const mustAsk = isHostCommand(request.tool) || request.local !== undefined || request.irreversible !== undefined || this.lastTaint !== undefined || request.reviewAsks !== undefined;
+    const mustAsk = (request.gateway !== undefined && this.limits.approvalRequiredTools.includes("UseMcpTool")) || isHostCommand(request.tool) || request.local !== undefined || request.irreversible !== undefined || this.lastTaint !== undefined || request.reviewAsks !== undefined;
     const asks = rule?.effect === "ask" || mustAsk || (configuredAsk && rule?.effect !== "allow");
     this.lastAsks = askReasons({ ...(rule !== undefined ? { rule } : {}), hostCommand: isHostCommand(request.tool), ...(request.irreversible !== undefined ? { irreversible: request.irreversible } : {}), tainted: this.lastTaint !== undefined, ...(request.reviewAsks !== undefined ? { reviewAsks: request.reviewAsks } : {}),
       approvalList: this.needsApproval({ ...request, irreversible: undefined }) && !isHostCommand(request.tool), ...(gate === "enforce" && tierWouldAsk ? { tierEnforced: tier } : {}), ...(byLevel === "ask" && request.taskLevel !== undefined ? { levelAsks: request.taskLevel } : {}), ...(hostBoxAsk !== undefined ? { hostBoxWrite: hostBoxAsk } : {}), ...(later !== undefined ? { runLater: later.path } : {}) });

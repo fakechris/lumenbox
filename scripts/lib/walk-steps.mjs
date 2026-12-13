@@ -851,6 +851,21 @@ export const STEPS = [
     needs: 0,
   },
   {
+    name: "independent report review waits even after the author submits it",
+    act: async c => {
+      await c.send(c.w.independent); await until(c.page, async () => !!(await c.seen()).needPill, 15000);
+      await c.idle(); await c.openNeed();
+    },
+    expect: async (c, seen) => want(!!seen.dock && inc(seen.dock.text, c.t("ui.next.act.changes")), "the independent report has no send-back action"),
+    needs: 1,
+  },
+  {
+    name: "independent report review ends on acceptance",
+    act: async c => { await c.dockButton(c.t("ui.next.act.accept")); await until(c.page, async () => !(await c.seen()).dock, 10000); await c.page.waitForTimeout(800); },
+    expect: async (_c, seen) => want(!seen.needPill && !seen.dock, "the reviewed report is still pending"),
+    needs: 0,
+  },
+  {
     name: "the agent delivers a result to look at",
     act: async c => { await c.send(c.w.deliver); await until(c.page, async () => !!(await c.seen()).needPill, 15000); await c.idle(); await c.openNeed(); c.result = (await c.seen()).dock?.id; },
     expect: async (c, seen) => [...want(!!seen.dock && inc(seen.dock.all, c.s.notesV1), `the result card does not carry the result: ${JSON.stringify(seen.dock?.all)}`),

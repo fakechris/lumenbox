@@ -61,6 +61,9 @@ test("a guest answer reviewed during a member turn is a guest usage row on the g
     assert.equal(guest[0]!.conversation, "guest:feishu:oc_g");
     assert.equal(noted.filter(row => row.turnId === "guest-t1").length, 1, "counted against Ada's spend lines as the guest turn's wake");
 
+    const brief = rows.filter(row => row.kind === "brief");
+    assert.deepEqual(brief.map(row => row.principal), ["chris"]);
+    assert.ok(noted.some(row => row.turnId === rows.find(r => r.kind === "turn")?.turnId && row.inputTokens === 1 && row.outputTokens === 1));
     const member = rows.filter(row => row.kind === "review");
     assert.equal(member.length, 1, "the member's review is still a review row");
     assert.equal(member[0]!.principal, "chris", "paid by the member driving the turn, as before");

@@ -4,9 +4,9 @@
  * "请分析日志，并导出一个 CSV 文件" and "Analyze the logs and produce a CSV file" ask for a file as plainly as a
  * task that names `summary.csv`, but the level rule only saw the named one, so both ran at L2 and the gate refused
  * the write: the person got a plan back instead of the file. The rows in autonomy-level.test.ts pin the rule; this
- * walks the whole way: the task is made from the person's own words with no level given, the rule infers it, the
+ * walks the whole way: the task is made from the person's own words with no level given, the default allows sandbox work, the
  * gate judges every call by it, and the CSV that lands in the box is read back header and rows. The control is
- * the same walk for a task that asks only for advice, writing outside the work folder: that write is refused, so
+ * the same walk for an explicit L2 task, writing outside the work folder: that write is refused, so
  * the gate is really in the path.
  */
 
@@ -38,7 +38,7 @@ const LINES = [
 ];
 
 /** Read the log, count what was read, write the CSV, report: what a model that does the asked work would do. */
-async function walk(title: string, csv = CSV) {
+async function walk(title: string, csv = CSV, explicitLevel?: 2) {
   const dir = tempDir("agentbox-deliverable-level-");
   const policy = new PolicyGate({ path: join(dir, "policy.jsonl"), limits: { budgetWindowHours: 24, wakesPerWindow: 30, wakeWindowMinutes: 10, approvalRequiredTools: [], approvalRequiredCommands: [], tierGate: "off" } });
   const tasks = new TaskStore(join(dir, "tasks.jsonl"));
@@ -61,7 +61,7 @@ async function walk(title: string, csv = CSV) {
       return { say: "Done." };
     },
     drive: async ({ bus, frontId }) => {
-      const task = tasks.create({ title, requester: "chris", assigneeId: frontId })!;
+      const task = tasks.create({ title, ...(explicitLevel ? { level: explicitLevel } : {}), requester: "chris", assigneeId: frontId })!;
       taskId = task.id;
       tasks.update(task.id, { status: "doing" }, frontId);
       bus.sendFromUser(frontId, title, { taskBinding: { taskId: task.id, role: "executor" } });
@@ -86,10 +86,10 @@ for (const title of ["请分析日志，并导出一个 CSV 文件", "Analyze th
   });
 }
 
-test("the control: a task that asks only for advice stays at L2, and a write outside the work folder is refused there", async () => {
+test("the control: a task explicitly limited to advice stays at L2, and a write outside the work folder is refused there", async () => {
   // A file in the work folder is the agent's own notes and is allowed at L2 (INV-2407); the home folder is not.
   const outside = "/home/box/severity.csv";
-  const { result, level, cleanup } = await walk("分析一下这份日志，给出改进建议", outside);
+  const { result, level, cleanup } = await walk("分析一下这份日志，给出改进建议", outside, 2);
   try {
     assert.equal(level, 2);
     assert.equal(result.score.refusals.filter(line => /This task is at L2/.test(line)).length, 1, "the write is refused with where the task stops");

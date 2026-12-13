@@ -108,7 +108,7 @@ test("UseMcpTool keeps task autonomy on the target: L4 coordination and L2 obser
     registry: { teammates: () => [], list: () => [] }, bus: {}, box: undefined,
     deferredTools: everything.filter(tool => ["ClaimWork", "Fork", "Teammates"].includes(tool.name)),
     claims: new Claims(null), policy: gate,
-    taskBinding: { taskId: "t1" }, tasks: { forAgent: () => [{ id: "t1", status: "doing", level }] },
+    taskBinding: { taskId: "t1" }, tasks: { get: () => ({ id: "t1", status: "doing", level }), forAgent: () => [{ id: "t1", status: "doing", level }] },
     mcp: { owns: (name: string) => name === "server__tool", callDetailed: async () => { externalCalls++; return { text: "sent" }; } },
   } as unknown as Parameters<typeof dispatchTool>[2];
   const call = (tool: string, args = {}) => dispatchTool("UseMcpTool", { tool, arguments: args }, context);
@@ -123,6 +123,7 @@ test("UseMcpTool keeps task autonomy on the target: L4 coordination and L2 obser
   const args = { command: "send", recipient: "Ada", why: "first payload" };
   const external = await call("server__tool", args);
   assert.ok(external.approval);
+  assert.match(gate.pending()[0]!.description, /^Ada: server__tool /, "one decision on the actual service");
   assert.equal(externalCalls, 0);
   assert.equal(gate.pending().length, 1);
   assert.match(gate.pending()[0]!.description, /server__tool/);

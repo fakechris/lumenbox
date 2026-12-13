@@ -71,7 +71,8 @@ test("the policy gate is asked from the few places that act, and answered from o
   // a script the host starts with no turn around it must pass the gate the agent's own shell would.
   // Goal continuation admission moved from the orchestrator to its loop (INV-2857); it still checks the person's Stop.
   // host/routine-outbound.ts asks the policy gate before executing SendRoutineMessage (INV-2960).
-  const allowed = new Set(["host/goal-loop.ts", "host/routine-check.ts", "host/routine-outbound.ts", "cli.ts", "host/delegated-consent.ts", "host/mcp-face.ts", "host/tools.ts", "host/turn.ts", "host/orchestrator.ts", "web/server.ts", "web/mcp-tools.ts", "host/operation-tool.ts", "host/computer-vision.ts", "host/org-correction-tool.ts"]);
+  // The tool-free delegation and artifact reader checks the model-call budget before each request.
+  const allowed = new Set(["host/work-brief.ts", "host/goal-loop.ts", "host/routine-check.ts", "host/routine-outbound.ts", "cli.ts", "host/delegated-consent.ts", "host/mcp-face.ts", "host/tools.ts", "host/turn.ts", "host/orchestrator.ts", "web/server.ts", "web/mcp-tools.ts", "host/operation-tool.ts", "host/computer-vision.ts", "host/org-correction-tool.ts"]);
   const offenders = sources()
     .filter(file => /\.check\(\{\s*kind:/.test(file.text) && !allowed.has(file.path))
     .map(file => file.path);

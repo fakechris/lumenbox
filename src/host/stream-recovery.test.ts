@@ -36,7 +36,7 @@ for (const capped of [false, true]) test(`a real SSE stream that stops after con
     const spend = capped ? new SpendLimits({ ledger: () => [], rates: () => ({ m: { inputPerM: 5, outputPerM: 10 } }), pause: async () => {}, resume: async () => {}, isPaused: () => false, notify: () => {}, nameOf: id => id, log: () => {} }) : undefined;
     const episode = await runEpisode({
       team: [{ name: "Nova", tools: [] }], says: capped ? [] : ["Answer after checking."],
-      ...(spend !== undefined ? { spendLimits: spend, drive: async ({ frontId, bus }: { frontId: string; bus: import("../agents/bus.ts").AgentBus }) => { spend.setLimits(frontId, { perWake: 0.1, perDay: 100 }); bus.sendFromUser(frontId, "Answer after checking."); await bus.wake(frontId); } } : {}),
+      ...(spend !== undefined ? { spendLimits: spend, drive: async ({ frontId, bus }: { frontId: string; bus: import("../agents/bus.ts").AgentBus }) => { spend.setBudgetMode(frontId, "stop"); spend.setLimits(frontId, { perWake: 0.1, perDay: 100 }); bus.sendFromUser(frontId, "Answer after checking."); await bus.wake(frontId); } } : {}),
       provider: { label: "test", model: "m", contextWindow: 200000, maxTokens: 1000, vision: false, adaptiveThinking: false, effort: false, promptCaching: false, auth: "bearer", keyEnv: "UNUSED_FIXTURE" },
       client: new OpenAIWireClient({ baseURL: `http://127.0.0.1:${port}` }) as never,
     });

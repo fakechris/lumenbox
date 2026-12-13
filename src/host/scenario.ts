@@ -325,6 +325,7 @@ function message(content: Anthropic.ContentBlock[], stop: Anthropic.Message["sto
 }
 
 export interface EpisodeOptions {
+  reviewWork?: import("./work-brief.ts").ReviewWork;
   /** The ceiling on what the host continues on its own (INV-1823); absent means the defaults. Needs `goalLoop` and `tasks`. */
   longWork?: { continuations?: number; activeHours?: number }; evalMode?: boolean; // an eval run: a missing tool is routed around (host/missing-tools.ts)
   workAttention?: import("../agents/work-attention.ts").WorkAttention;
@@ -566,6 +567,7 @@ export async function runEpisode(options: EpisodeOptions): Promise<EpisodeResult
     }
     observations.push({ at: clock++, agent: record.profile.name, kind: "turn", text: conversation });
     await runTurn(record, inbound, signal, {
+      ...(options.reviewWork ? { reviewWork: options.reviewWork } : {}),
       routineRunOf: (c: string) => scenarioRunOf(bus, c),
       onEnd, turnId, executionId,
       client,

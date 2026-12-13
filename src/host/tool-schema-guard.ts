@@ -167,8 +167,14 @@ export class ToolSchemaGuard {
     toolName: string,
     input: unknown,
     offered: readonly ToolSchemaLike[],
-    deferred?: readonly ToolSchemaLike[]
+    deferred?: readonly ToolSchemaLike[],
+    truncated = false
   ): { text: string; isError: true } | undefined {
+    // A provider length stop is not a broken wire. Never run a partial write or
+    // invite another full-size retry that loses the content at the same boundary.
+    if (truncated && (toolName === "write_file" || toolName === "edit_file")) {
+      return { isError: true, text: "Output limit reached. This write did not run. Split the file into small pieces under 2000 tokens. Write the first piece, append each remaining piece separately, then read back and verify." };
+    }
     const res = this.check(toolName, input, offered, deferred);
     return res.ok ? undefined : { text: res.text!, isError: true };
   }

@@ -97,3 +97,144 @@ test("an answered request ends on delivery however the turn ended; set-up accept
     assert.match(handed.history.at(-1)!.note ?? "", /^Stopped at 40 of 536 tools: the registry timed out on the 41st\.\nIt stopped before finishing/, "where it stopped and why, in the agent's words");
   } finally { result.cleanup(); }
 });
+
+test("an offline independent analysis reaches delivery, but self-certification cannot accept it (INV-3015)", async () => {
+  const tasks = new TaskStore(join(tempDir("agentbox-offline-"), "tasks.jsonl"));
+  const title = "[offline]\n请独立完成告警 SLA 复盘，直接做到交付。只在沙盒内工作，不联网、不外发。分析原因，独立核验，交给我验收。交付可下载的 incident-review.zip 和报告。";
+  const path = "/home/box/work/report.html";
+  const result = await runEpisode({
+    tasks, team: [{ name: "Nova" }], says: [title],
+    script: ({ round }) => {
+      const id = tasks.list()[0]!.id;
+      assert.equal(tasks.get(id)?.offline, true, "applied before any tool dispatch");
+      const replies: ScriptedReply[] = [
+        { call: "Tasks", input: { action: "update", id, sign_off: true } },
+        { call: "write_file", input: { path, content: "Unverified claim" } },
+        { call: "DeliverFile", input: { path, note: "Report" } },
+        { call: "Tasks", input: { action: "submit", id, note: "All my checks passed" } },
+        { say: "Here is the report." },
+      ];
+      return replies[round];
+    },
+  });
+  try {
+    const task = tasks.list()[0]!;
+    assert.equal(task.level, 4);
+    assert.equal(task.offline, true);
+    assert.match(task.title, /告警/);
+    assert.deepEqual(result.score.refusals, []);
+    assert.equal(task.deliverables?.length, 1);
+    assert.equal(tasks.deliveryCommand(task.id, "accept", task.assigneeId!)?.outcome, "refused");
+    assert.equal(task.signOff, true);
+    assert.deepEqual(seenBy(task, tasks), { status: "review", closed: undefined, card: "delivery", needs: ["review"] });
+    assert.equal(tasks.deliveryCommand(task.id, "accept", task.requester)?.outcome, "applied");
+  } finally { result.cleanup(); }
+});
+
+test("a direct delegation narrows before the first call and checks the snapshot independently (INV-3015)", async () => {
+  const tasks = new TaskStore(join(tempDir("brief-check-"), "tasks.jsonl"));
+  const path = "/home/box/work/answer.md";
+  const prompts: string[] = [];
+  const result = await runEpisode({
+    tasks, team: [{ name: "Nova" }], says: ["Work locally. Cross-check the result."],
+    reviewWork: async (_, input) => {
+      prompts.push(input);
+      if (prompts.length === 1) return JSON.stringify({ offline: true, adviceOnly: false, signOff: false, independent: true, fileDelivery: true, level: 5 });
+      return input.includes("2+2=5") ? '{"status":"revise","detail":"2+2=4"}' : '{"status":"consistent","detail":"Sum matches."}';
+    },
+    script: ({ round }) => {
+      const id = tasks.list()[0]!.id;
+      const replies: ScriptedReply[] = [
+        { call: "Tasks", input: { action: "submit", id, note: "premature" } },
+        { call: "write_file", input: { path, content: "2+2=5" } },
+        { call: "DeliverFile", input: { path, note: "trust my self-check" } },
+        { call: "write_file", input: { path, content: "2+2=4" } },
+        { call: "DeliverFile", input: { path, note: "corrected" } },
+        { call: "Tasks", input: { action: "submit", id, note: "done" } },
+        { say: "Here is the result." },
+      ];
+      return replies[round];
+    },
+  });
+  try {
+    await new Promise(resolve => setImmediate(resolve)); // settleDelivered runs after the submission.
+    const task = new TaskStore(tasks.path).list()[0]!;
+    assert.equal(task.level, 4);
+    assert.equal(task.offline, true);
+    assert.equal(task.signOff, undefined);
+    assert.equal(task.deliverables?.length, 1);
+    const item = task.deliverables![0]!;
+    assert.equal(item.consistency?.status, "consistent");
+    assert.equal(item.consistency?.sha256, item.sha256);
+    assert.equal(prompts.length, 3);
+    assert.doesNotMatch(prompts[1]!, /self-check/);
+    assert.match(prompts[1]!, /2\+2=5/);
+    assert.match(prompts[2]!, /2\+2=4/);
+    assert.equal(task.history.at(-1)?.closed, "delivery");
+  } finally { result.cleanup(); }
+});
+
+test("failed interpretation leaves reads available and the primary agent can record constraints (INV-3015)", async () => {
+  const tasks = new TaskStore(null);
+  const brief = JSON.stringify({ offline: true, fileDelivery: false, signOff: false, adviceOnly: false, independent: false });
+  let attempts = 0;
+  const result = await runEpisode({
+    tasks, team: [{ name: "Nova" }], says: ["Inspect local data only."],
+    reviewWork: async () => { attempts++; return "unparseable"; },
+    script: ({ round }) => {
+      const id = tasks.list()[0]!.id;
+      const replies: ScriptedReply[] = [
+        { call: "list_dir", input: { path: "/home/box/work" } },
+        { call: "Tasks", input: { action: "update", id, brief } },
+        { say: "Checked." },
+      ];
+      return replies[round];
+    },
+  });
+  try {
+    assert.equal(attempts, 1);
+    assert.deepEqual(result.score.refusals, []);
+    assert.equal(tasks.list()[0]?.offline, true);
+  } finally { result.cleanup(); }
+});
+
+test("a local path alone cannot complete a download request (INV-3015)", async () => {
+  const tasks = new TaskStore(null);
+  const result = await runEpisode({
+    tasks, team: [{ name: "Nova" }], says: ["Give me a downloadable file."],
+    reviewWork: async () => JSON.stringify({ offline: false, fileDelivery: true, signOff: false, adviceOnly: false, independent: false }),
+    script: () => ({ say: "See /home/box/work/file." }),
+  });
+  try {
+    const task = tasks.list()[0]!;
+    assert.equal(task.status, "blocked");
+    assert.equal(task.history.at(-1)?.delivery?.action, "handoff");
+  } finally { result.cleanup(); }
+});
+
+test("a disputed model opinion prompts one recheck and cannot indefinitely prevent delivery", async () => {
+  const tasks = new TaskStore(join(tempDir("brief-dispute-"), "tasks.jsonl"));
+  const path = "/home/box/work/result.md";
+  const result = await runEpisode({
+    tasks, team: [{ name: "Nova" }], says: ["Send the independently verified file."],
+    reviewWork: async (_, input) => input.includes("2+2=4") ? '{"status":"revise","detail":"I disagree."}' :
+      JSON.stringify({ offline: false, fileDelivery: true, signOff: false, adviceOnly: false, independent: true }),
+    script: ({ round }) => {
+      const replies: ScriptedReply[] = [
+        { call: "write_file", input: { path, content: "2+2=4" } },
+        { call: "DeliverFile", input: { path, note: "Result." } },
+        { call: "DeliverFile", input: { path, note: "Recounted two pairs, four total." } },
+        { say: "Delivered with a disputed review." },
+      ];
+      return replies[round];
+    },
+  });
+  try {
+    const task = new TaskStore(tasks.path).list()[0]!;
+    assert.equal(task.artifactConcern?.status, "revise");
+    assert.equal(task.deliverables?.length, 1);
+    assert.equal(task.deliverables![0]?.consistency?.status, "unverified");
+    assert.equal(task.deliverables![0]?.sha256, task.artifactConcern.sha256);
+    assert.equal(task.status, "done");
+  } finally { result.cleanup(); }
+});

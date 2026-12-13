@@ -1,3 +1,4 @@
+import { toolResultBlock, ExecutionNotice } from "./tool-outcome.ts";
 import { commitToolResults } from "./tool-outcome.ts";
 import { hadAnswered, toolUnavailableNote } from "./turn-closing.ts";
 import type { ResultChecks } from "./result-check-policy.ts";
@@ -43,7 +44,8 @@ import type { Claims } from "./claims.ts";
 import type { FileVersions } from "./files.ts";
 import type { StepLedger, TurnLedger, ResumeMarker } from "./resume.ts";
 import { approvalOutcomeResult, changedPromptSegments, notStartedResult, outcomeUnknownResult, type PromptFingerprint } from "./resume.ts";
-import { idempotencyOf } from "../protocol/idempotency.ts";
+import { safeToReplay, replaysToSameState } from "./replay-safety.ts";
+import { missingDelivery, ReadDelegation, type ReviewWork } from "./work-brief.ts";
 import type { PendingWork } from "./pending-work.ts";
 import { admittedAudit, auditCurrent, auditToolAllowed, AUDIT_READ_TOOLS, isAuditConversation } from "./audit-context.ts";
 import type { Effects } from "./effects.ts";
@@ -252,38 +254,6 @@ export function classifyOverflow(error: unknown): Overflow | undefined {
 }
 
 /**
- * Whether re-executing this call changes nothing outside the conversation.
- *
- * The declaration a resumed turn consults before re-running an interrupted call
- * instead of marking its outcome unknown. Conservative on purpose: only pure reads.
- * `Tasks` is safe for `list` alone — the same tool's `create` makes a task, which is
- * exactly the double-effect this list exists to prevent. `computer` is excluded even
- * for screenshots, because a batch mixes actions and a batch is judged whole.
- */
-function safeToReplay(name: string, input: Record<string, unknown>): boolean {
-  if (name === "read_file" || name === "list_dir" || name === "ReadHistory" || name === "SearchHistory") return true;
-  if (name === "Tasks" && input.action === "list") return true;
-  return false;
-}
-
-/**
- * Whether the protocol's own declaration (INV-525) says this call lands the same state
- * twice: a read, or an idempotent write that carries the key making it so. Everything else
- * is `unsafe`, and a restart answers it `outcome_unknown` rather than running it again.
- *
- * Only the declaration counts. A field in the model's input — an `operation_id`, say — is
- * not a contract: no executor here reads it, `bash` does not forward it to the box, and
- * the job ids boxd does dedupe are minted by the tool per dispatch, never taken from the
- * call. A keyed `bash` that took effect before the crash would run again (INV-798).
- */
-function replaysToSameState(name: string, input: Record<string, unknown>): boolean {
-  const declared = idempotencyOf(name);
-  if (declared.kind === "read") return true;
-  if (declared.kind === "idempotent") return declared.key === undefined || input[declared.key] !== undefined;
-  return false;
-}
-
-/**
  * Output this close to the intended cap counts as reaching it: tokenizers land a few
  * tokens short of a hard limit, and misreading a genuine cap stop as truncation would
  * discard a legitimate long answer and pay to regenerate it.
@@ -487,6 +457,7 @@ export const truncateOldestResultsForTest = truncateOldestResults;
 const HISTORY_LIMIT = envNumber("AGENTBOX_HISTORY_LIMIT", 400);
 
 export interface TurnDeps {
+  reviewWork?: import("./work-brief.ts").MeteredReview;
   client: Anthropic;
   registry: AgentRegistry;
   bus: AgentBus;
@@ -1390,29 +1361,6 @@ function appendUserNudge(messages: Anthropic.MessageParam[], text: string): void
  * A screenshot rides back as an image block alongside the text, which is what
  * makes the computer tool work at all — the model needs to see the end state.
  */
-function toolResultBlock(
-  toolUseId: string,
-  outcome: ToolOutcome
-): Anthropic.ToolResultBlockParam {
-  const content: Anthropic.ToolResultBlockParam["content"] = [
-    { type: "text", text: outcome.text },
-  ];
-
-  for (const image of outcome.images ?? []) {
-    content.push({
-      type: "image",
-      source: { type: "base64", media_type: image.mediaType, data: image.data },
-    });
-  }
-
-  return {
-    type: "tool_result",
-    tool_use_id: toolUseId,
-    content,
-    is_error: outcome.isError,
-  };
-}
-
 export class TurnAborted extends Error {
   constructor() {
     super("Turn aborted");
@@ -1451,6 +1399,8 @@ async function runContextTurn(agent: AgentRecord, inbound: readonly InboundMessa
     ? inbound.map(message => message.work).find(stamp => stamp && bus.workAttention!.valid(stamp, agent.id)) ??
       (inbound[0]?.goal ? bus.workAttention.existing(agent.id, conversation, inbound[0].goal.workId, inbound[0].goal.taskId) : deps.resumeOf?.workId ? bus.workAttention.existing(agent.id, conversation, deps.resumeOf.workId) : undefined) : undefined;
   const historyConversation = workHistoryConversation(work, agent.id, conversation);
+  const notice = new ExecutionNotice();
+  const delegation = new ReadDelegation(); delegation.add(inbound);
   let blockedCapability: string | undefined; let confirmationPending = false, questionDelivered = false; const missing = new MissingTools(deps.evalMode === true);
   const registry = workRegistry(deps.registry, agent.id, conversation, historyConversation, work, entry => personAuthoredText(entry as HistoryEntry) ?? (givesTasks(entryChannel(entry as HistoryEntry)) ? entry.text : undefined));
   const audit = admittedAudit(inbound);
@@ -1549,6 +1499,14 @@ async function runContextTurn(agent: AgentRecord, inbound: readonly InboundMessa
       ...(deps.caller?.userId !== undefined ? { principal: deps.caller.userId } : {}),
     });
   };
+  const reviewWork: ReviewWork | undefined = deps.reviewWork && ((system, prompt) => deps.reviewWork!(system, prompt, (kind, profile, usage) => {
+    const verdict = deps.spendLimits?.note({ agentId: agent.id, agentName: agent.profile.name, turnId, model: profile.model,
+      inputTokens: usage.input_tokens, outputTokens: usage.output_tokens, cacheReadTokens: usage.cache_read_input_tokens ?? 0,
+      cacheWriteTokens: usage.cache_creation_input_tokens ?? 0, metering: cacheMetering(usage) });
+    if (verdict?.kind === "warn") spendWarning = verdict.text;
+    else if (verdict && verdict.kind !== "ok") spendHit ??= verdict;
+    meter(kind, profile, usage);
+  }));
   // What this turn read and kept, gathered as it goes.
   //
   // Read off the stored results rather than plumbed out of the tools, because both kinds of
@@ -2422,6 +2380,7 @@ ${outcome.text}`;
         personCanAnswer = true;
         silenceOffered = false;
       }
+      delegation.add(steered);
       const steerText = buildTurnPrompt(steered);
       messages.push({ role: "user", content: steerText });
     }
@@ -2593,7 +2552,7 @@ ${outcome.text}`;
     stream.on("streamEvent", event => { deadline.event(event); outputProduced ||= deadline.produced; });
     stream.on("text", delta => {
       if (delta) { sawProgress(); textAt ??= new Date().toISOString(); }
-      emit({ type: "text", agentId: agent.id, agentName: agent.profile.name, delta, at: textAt });
+      if (!notice.blocked) emit({ type: "text", agentId: agent.id, agentName: agent.profile.name, delta, at: textAt });
     });
 
       response = await stream.finalMessage();
@@ -2933,6 +2892,7 @@ ${outcome.text}`;
       (block): block is Anthropic.ToolUseBlock => block.type === "tool_use"
     );
 
+    const unprepared = await delegation.beforeTools(deps.tasks, taskBinding?.taskId, reviewWork, signal);
     // Conduct rule 1 ("reply first") is prompt text, and prompt text is a request, not a
     // guarantee. Log what actually happened on the opening round of a person-opened turn so
     // adherence is a number in the web log rather than an impression from a chat thread.
@@ -3045,9 +3005,10 @@ ${outcome.text}`;
       // checked while it can still be fixed — a .docx that is markdown, a zip cut off, JSON that does not
       // parse, a template left unfilled. Silent when every file is fine; twice per turn at most. Delivery holds
       // back what cannot be opened regardless, so this is the chance to fix it, not the only line of defence.
-      if (finalText.trim() && deliverableNudges < MAX_DELIVERABLE_NUDGES && box !== undefined && !isolated &&
-        conversation !== MAIN_CONVERSATION) {
-        const report = deliverableReport(await outboxFindings(box, chatFilesRoot(conversation, { kind: deps.boxKind, workDir: deps.boxWorkDir })), chinese);
+      const missingFile = !confirmationPending && !isForkConversation(conversation) && taskBinding && missingDelivery(deps.tasks?.get(taskBinding.taskId), true);
+      if (finalText.trim() && deliverableNudges < MAX_DELIVERABLE_NUDGES && box !== undefined && !isolated && !confirmationPending) {
+        const report = missingFile || (conversation === MAIN_CONVERSATION ? undefined :
+          deliverableReport(await outboxFindings(box, chatFilesRoot(conversation, { kind: deps.boxKind, workDir: deps.boxWorkDir })), chinese));
         if (report !== undefined) {
           deliverableNudges += 1; sentBack = finalText;
           console.error(`[conduct] ${agent.profile.name}: delivery gate fired (${deliverableNudges}/${MAX_DELIVERABLE_NUDGES})`);
@@ -3110,7 +3071,9 @@ ${outcome.text}`;
       }
 
       if (finalText.trim()) {
-        const answer = answerAfterSendBack(sentBack, finalText);
+        const answer = missingFile ? (chinese ? "还没有可供下载的交付文件，任务未完成。" : "No download has been registered. The task is incomplete.")
+          : notice.answer(answerAfterSendBack(sentBack, finalText), confirmationPending, chinese);
+        if (notice.blocked && !quietGoal) emit({ type: "text", agentId: agent.id, agentName: agent.profile.name, delta: answer });
         const writtenAt = new Date().toISOString();
         lastFinalText = answer; sentBack = undefined;
         if (!quietGoal) say(answer, "reply");
@@ -3208,7 +3171,7 @@ ${outcome.text}`;
     const roundText = response.content
       .filter((block): block is Anthropic.TextBlock => block.type === "text")
       .map(block => block.text).join("");
-    const filedAnswer =
+    const filedAnswer = !notice.blocked &&
       roundText.trim().length >= FILED_ANSWER_FLOOR &&
       toolUses.every(use => BOOKKEEPING_TOOLS.has(use.name));
     if (filedAnswer) {
@@ -3226,7 +3189,7 @@ ${outcome.text}`;
     // tool for this because its plain text is never shown; ours is, so the same effect is one event: the text
     // the model said beside its first calls goes to the chat now, once, and stays out of the final reply.
     // Measured on Bob's thread: the line "你说得对，我先查一下" had been filed as blocks and shown to nobody.
-    const told = personOpened && !interimDelivered && toolUses.length > 0 && !filedAnswer && roundText.trim() !== "";
+    const told = !notice.blocked && personOpened && !interimDelivered && toolUses.length > 0 && !filedAnswer && roundText.trim() !== "";
     if (told) {
       interimDelivered = true; const openAt = textAt ?? new Date().toISOString(); say(roundText.trim(), "opening", openAt);
       emit({ type: "interim", agentId: agent.id, agentName: agent.profile.name, text: roundText.trim(), at: openAt });
@@ -3298,15 +3261,16 @@ ${outcome.text}`;
       const requiredComputerTool = needsComputer(calledTool);
       const offeredHere = tools.some(tool => tool.name === toolUse.name) || deferred.some(tool => tool.name === toolUse.name) || allowedMcp.some(tool => tool.name === toolUse.name);
       const canDispatch = offeredHere && (routineScope === undefined || calledTool === toolUse.name || routineScope.has(calledTool)) && (!work || !requiredComputerTool || offeredCapability);
+      const targetInput = toolUse.name === "UseMcpTool" ? (toolInput.arguments ?? {}) as Record<string, unknown> : toolInput;
       const reviewWhy =
         isolated || deps.autoReview === undefined
           ? undefined
-          : (needsReview(toolUse.name, toolInput, workDir({ kind: deps.boxKind, workDir: deps.boxWorkDir })) ??
+          : (needsReview(calledTool, targetInput, workDir({ kind: deps.boxKind, workDir: deps.boxWorkDir })) ??
             // A host-level MCP server's tools (INV-439) are reviewed like a host command:
             // they reach the operator's own machine or their own data.
-            (mcp?.isHostTool(toolUse.name) === true ? "calls a host-level MCP server" : undefined) ??
+            (mcp?.isHostTool(calledTool) === true ? "calls a host-level MCP server" : undefined) ??
             // On the person's own machine (INV-438) every write is a host action.
-            (deps.boxKind === "host" ? hostBoxWrite(toolUse.name, toolInput) : undefined));
+            (deps.boxKind === "host" ? hostBoxWrite(calledTool, targetInput) : undefined));
       let blocked: Verdict | undefined; let reviewAsks: string | undefined; // a BLOCK the reviewer may not enforce alone goes to a person (INV-1773)
       if (!audit && !blockedCapability && canDispatch && reviewWhy !== undefined && deps.autoReview !== undefined && deps.autoReview.mode() !== "off") {
         const reviewInput = reviewInputFor({
@@ -3314,8 +3278,8 @@ ${outcome.text}`;
           inbound,
           transcript: registry.readTranscript(agent.id, conversation) as TranscriptEntry[],
           messages,
-          tool: toolUse.name,
-          input: toolInput,
+          tool: calledTool,
+          input: targetInput,
           why: reviewWhy,
         });
         const rulesText = deps.operatorRules?.() ?? [];
@@ -3344,7 +3308,9 @@ ${outcome.text}`;
       const why = cut();
       if (why) return skippedTool(toolUse, why);
       let outcome: ToolOutcome;
-      if (blockedCapability) outcome = { text: "Not executed: this user work is waiting for its required tool. No unrelated work may replace it.", isError: true };
+      const pending = unprepared?.(toolUse.name, toolInput);
+      if (pending) outcome = { isError: true, outcome: "refused", text: pending };
+      else if (blockedCapability) outcome = { text: "Not executed: this user work is waiting for its required tool. No unrelated work may replace it.", isError: true };
       else if (audit && (!auditValid() || !auditToolAllowed(audit, toolUse.name, toolInput))) {
         outcome = { text: "Review refused: this audit may only read its current evidence. It cannot create probe tasks, change work, send messages or write memory.", isError: true };
       } else if (isolated || (routineScope !== undefined && !canDispatch) || missing.known(calledTool) || ((effectiveTools !== undefined || PERSON_FACING_TOOLS.has(toolUse.name) || (deps.evalMode === true && EVAL_WITHHELD_TOOLS.has(toolUse.name))) && !offeredHere || !!work && requiredComputerTool && !offeredCapability)) {
@@ -3365,7 +3331,7 @@ ${outcome.text}`;
       } else if (blocked !== undefined) {
         outcome = { text: `Auto-review refused this call: ${blocked.reason || "the person did not ask for it"}. If they did ask, quote where; otherwise ask them before doing this.`, isError: true };
       } else {
-        const miss = schemaGuard.reject(toolUse.name, toolUse.input, tools, deferred);
+        const miss = schemaGuard.reject(toolUse.name, toolUse.input, tools, deferred, response.stop_reason === "max_tokens" && toolUse === toolUses.at(-1));
         if (miss) { outcome = miss; } else {
         const toolSpan = (deps.tracer?.features.tools && span)
           ? deps.tracer.start(`execute_tool ${toolUse.name}`, {
@@ -3411,7 +3377,7 @@ ${outcome.text}`;
             unattended,
             vault: deps.vault,
             oauth: deps.oauth,
-            tasks: deps.tasks, taskBinding: callBinding, progressContext, audit, resultChecks: deps.resultChecks, work, historyConversation, side: sideWork, unrequested: unrequestedTurn(inbound, work, personOpened, registry),
+            delegation, reviewWork, tasks: deps.tasks, taskBinding: callBinding, progressContext, audit, resultChecks: deps.resultChecks, work, historyConversation, side: sideWork, unrequested: unrequestedTurn(inbound, work, personOpened, registry),
             ...(deps.goalGate !== undefined ? { goalGate: deps.goalGate } : {}),
             scopes: deps.scopes,
             mcp,
@@ -3462,7 +3428,8 @@ ${outcome.text}`;
       const routed = work && outcome.unavailable ? (bus.workAttention?.capability(work, agent.id, outcome.unavailable, false), missing.route(outcome.unavailable, outcome.text)) : undefined;
       if (routed) outcome = { ...outcome, text: routed }; else if (work && outcome.unavailable) blockedCapability = outcome.unavailable; // an eval run goes on (host/missing-tools.ts)
       if (work && requiredComputerTool && !outcome.isError) bus.workAttention?.capability(work, agent.id, calledTool, true);
-      if (!outcome.isError) guards.called(calledTool, toolUse.name === "UseMcpTool" ? (toolUse.input as { arguments?: unknown }).arguments : toolUse.input);
+      notice.record(calledTool, targetInput, outcome);
+      if (!outcome.isError) guards.called(calledTool, targetInput);
       if (!outcome.isError && ["AskUser", "AskSecret", "HandOverDesktop"].includes(toolUse.name)) { confirmationPending = true; questionDelivered ||= toolUse.name === "AskUser"; }
       if (outcome.approval !== undefined) {
         confirmationPending = true;

@@ -313,10 +313,16 @@ export class TaskWorkRoots implements RootPersistence {
       requests: [...(task?.workRoot?.requests ?? []), request],
       ...(task?.workRoot?.automatic || (task?.sourceMessageId === message.id && !task.pursuit) ? { automatic: true } : {}),
     };
+    // An explicit first-line directive is applied at admission, before the first model call.
+    const lines = message.text.split("\n");
+    const offline = lines[0]?.trim() === "[offline]";
+    const constraints = offline ? { offline: true as const } : {};
     if (!task) {
       workRoot.automatic = true;
+      const title = lines.slice(offline ? 1 : 0).find(line => line.trim())?.trim() ?? "";
       task = this.create({
-        title: redactText(message.text.trim().split("\n")[0]!).slice(0, 180) || "User request",
+        ...constraints,
+        title: redactText(title).slice(0, 180) || "User request",
         description: redactText(message.text),
         requester: message.principalId ?? "web",
         sourceMessageId: message.id,
@@ -328,7 +334,7 @@ export class TaskWorkRoots implements RootPersistence {
       });
     } else {
       state.taskId = task.id;
-      this.write({ ...task, workRoot: structuredClone(workRoot) });
+      this.write({ ...task, ...constraints, workRoot: structuredClone(workRoot) });
     }
     if (!task) throw new Error("The user request could not be recorded");
     const recorded = this.tasks().find(row => row.id === task!.id)!.workRoot!.state;
