@@ -762,3 +762,28 @@ test("a held goal across a restart: the wait is counted again from the start, so
     assert.equal(h.wakes.length, 1, "and the goal continues when the wait ends");
   } finally { h.cleanup(); }
 });
+
+test("a scheduled wake settles on dispatch or cancellation and excludes held work (INV-3026)", async () => {
+  const h = harness();
+  try {
+    h.loop.onTurnFinished("nova");
+    const cancelled = h.loop.scheduledWake();
+    assert.ok(cancelled);
+    h.tasks.setPursuit(h.task.id, p => ({ ...p, status: "paused", pausedReason: "person" }), "paused", "principal-user");
+    await cancelled;
+    assert.equal(h.loop.scheduledWake(), undefined);
+    assert.equal(h.fire(), 0);
+    h.setBlocked("waiting for the person");
+    h.tasks.setPursuit(h.task.id, p => ({ ...p, status: "active", pausedReason: undefined }), "resumed", "principal-user");
+    assert.equal(h.loop.scheduledWake(), undefined);
+    h.setBlocked();
+    h.loop.onTurnFinished("nova");
+    const dispatched = h.loop.scheduledWake();
+    assert.ok(dispatched);
+    assert.equal(h.wakes.length, 0);
+    h.fire();
+    await dispatched;
+    assert.equal(h.wakes.length, 1);
+    assert.equal(h.loop.scheduledWake(), undefined);
+  } finally { h.cleanup(); }
+});

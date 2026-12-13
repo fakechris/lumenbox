@@ -153,7 +153,7 @@ interface Key {
 
 interface Pending {
   seq: number;
-  personSeq: number;
+  wait: () => Promise<void>;
   cancel: () => void;
 }
 
@@ -172,11 +172,11 @@ export class GoalLoop {
     return (this.deps.now?.() ?? new Date()).getTime();
   }
 
-  private schedule(fn: () => void, ms: number): { cancel: () => void } {
+  private schedule(fn: () => void, ms: number): { cancel: () => void; ref?: () => void } {
     if (this.deps.schedule !== undefined) return this.deps.schedule(fn, ms);
     const timer = setTimeout(fn, ms);
     timer.unref?.();
-    return { cancel: () => clearTimeout(timer) };
+    return { cancel: () => clearTimeout(timer), ref: () => timer.ref() };
   }
 
   private keyOf(task: Task): Key | undefined {
@@ -362,10 +362,29 @@ export class GoalLoop {
     if (this.pending.has(task.id) || this.running.has(task.id)) return;
     const blocked = this.inTheWay(key, pursuit);
     if (blocked !== undefined) { this.hold(task, blocked); return; }
+    this.arm(key, CONTINUATION_DELAY_MS);
+  }
+
+  /** A scheduled continuation can outlive an idle bus. Do not wait for held work
+   * (a person, a grant, or a busy conversation). Drain the bus again after the wake. */
+  scheduledWake(): Promise<void> | undefined {
+    return this.pending.values().next().value?.wait();
+  }
+
+  private arm(key: Key, delay: number): void {
     const seq = ++this.seq;
     const personSeq = this.personSeq.get(this.convKey(key.agentId, key.conversation)) ?? 0;
-    const timer = this.schedule(() => { this.start(key, seq, personSeq); }, CONTINUATION_DELAY_MS);
-    this.pending.set(task.id, { seq, personSeq, cancel: timer.cancel });
+    let resolve!: () => void;
+    const settled = new Promise<void>(done => { resolve = done; });
+    const timer = this.schedule(() => {
+      try { this.start(key, seq, personSeq); }
+      finally { resolve(); }
+    }, delay);
+    this.pending.set(key.taskId, {
+      seq,
+      wait: () => { timer.ref?.(); return settled; },
+      cancel: () => { timer.cancel(); resolve(); },
+    });
   }
 
   private limitReached(task: Task): "continuations" | "deadline" | "budget" | undefined {
@@ -519,12 +538,8 @@ export class GoalLoop {
       }
       const delay = RETRY_BACKOFF_MS * 2 ** (failures - 1);
       this.deps.log(`goal ${task.id}: continuation ${report.how}; retrying in ${Math.round(delay / 1000)}s`);
-      const key = this.keyOf(task)!;
-      const seq = ++this.seq;
-      const personSeq = this.personSeq.get(this.convKey(key.agentId, key.conversation)) ?? 0;
-      // The retry is arranged before the streak is written, so the board change finds it and arms nothing beside it (INV-2835).
-      const timer = this.schedule(() => { this.start(key, seq, personSeq); }, delay);
-      this.pending.set(task.id, { seq, personSeq, cancel: timer.cancel });
+      // Arm before writing the streak so the board change cannot schedule a second wake (INV-2835).
+      this.arm(this.keyOf(task)!, delay);
       this.deps.tasks.setPursuit(task.id, current => ({ ...current, spent: { ...current.spent, errorStreak: failures, activeMs: current.spent.activeMs + elapsed, cost: Math.max(current.spent.cost, cost) } }), `continuation turn ${report.how}; retry ${failures} of ${MAX_CONTINUATION_RETRIES} after backoff`);
       if (failures === 1) await this.tell(task, `目标 ${task.id} 的续跑没能完成。进度已保存，系统会在约 ${delay / 1000} 秒后重试，不需要重新发任务。`);
       return;
