@@ -203,7 +203,9 @@ test("valid hash-bound grant delivers directly; editing SKILL.md invalidates gra
     const sent = await send("Daily KPI: 100%");
     assert.equal((await send("Daily KPI: 100% at 09:05")).isError, undefined);
     assert.match(sent.text, /Outcome: delivered — authorized by routine grant rg-.*sent to feishu:oc_customer/);
-    assert.equal(h.delivered.length, 1);
+    assert.equal((await send("Daily KPI: 100%")).isError, undefined);
+    assert.equal(h.delivered.length, 2);
+    assert.notEqual(h.delivered[0]!.meta.incident, h.delivered[1]!.meta.incident);
     assert.deepEqual(h.delivered[0]!.meta, {
       incident: h.delivered[0]!.meta.incident, slug: "daily-brief", agentId: "agent-ada", grantId: proof.id, boxId: "box-1",
       declaration: { action: "send_message", channel: "feishu", target: "oc_customer" },
@@ -214,7 +216,7 @@ test("valid hash-bound grant delivers directly; editing SKILL.md invalidates gra
       state: "taken", declared: { outcome: "blocked", needsHuman: "risk" },
     }) }, { action: "send_message", channel: "feishu", target: "oc_customer", body: "stop", why: "risk" });
     assert.equal(stopped.isError, true);
-    assert.equal(h.delivered.length, 1);
+    assert.equal(h.delivered.length, 2);
     assert.equal(h.outbox.waiting().length, 0);
 
     // Edit SKILL.md -> hash changes -> grant invalidated -> intercepted with hash_mismatch
@@ -226,7 +228,7 @@ test("valid hash-bound grant delivers directly; editing SKILL.md invalidates gra
       action: "send_message", channel: "feishu", target: "oc_customer", body: "Daily KPI + discount!", why: "Scheduled brief v2",
     });
     assert.match(blocked.text, /Outcome: blocked — parked in Outbox as ob-.*\(hash_mismatch\)/);
-    assert.equal(h.delivered.length, 1, "modified routine must NOT auto-deliver");
+    assert.equal(h.delivered.length, 2, "modified routine must NOT auto-deliver");
     const draft = h.outbox.waiting()[0]!;
     assert.equal(draft.routine?.reason, "hash_mismatch");
     assert.equal(draft.routine?.contentHash, hashV2);

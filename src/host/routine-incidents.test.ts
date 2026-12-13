@@ -24,7 +24,7 @@ test("a retry reuses the original child result and send receipt after a restart,
       if (attempts === 1) first = run.id;
       if (attempts === 2) assert.match(prompt, /disk recovered/);
       if (attempts === 3) assert.doesNotMatch(prompt, /disk recovered/);
-      const sent = await run.incident.send("channel", "hello", async () => { sends++; return { delivered: true }; });
+      const sent = await run.incident.send("channel", "hello", attempts === 2 ? "recovered" : "progress", async () => { sends++; return { delivered: true }; });
       assert.ok(sent.delivered);
       return { result: attempts === 1 ? "failed" : attempts === 3 ? "noop" : "done", said: "processed" };
     }, run: async () => {}
@@ -47,8 +47,10 @@ test("a retry reuses the original child result and send receipt after a restart,
   assert.ok("started" in next);
   assert.equal(next.started.checkSaid, "1 new alerts: C");
   assert.equal(attempts, 3);
-  assert.equal(sends, 2);
-  const runs = make().runs("watch");
+  assert.equal(sends, 3);
+  const history = make().runs("watch");
+  assert.equal(history.filter(r => r.code === "alert-done").length, 2);
+  const runs = history.filter(r => r.outcome !== "skipped");
   assert.deepEqual(runs.map(r => r.alertIds), [["B"], ["A"], ["A"]]);
   assert.equal(runs[2]?.receipts?.find(r => r.kind === "child")?.id, "fork-1");
   assert.ok(!runs[1]?.receipts?.some(r => r.kind === "child"));
@@ -84,7 +86,7 @@ test("an interrupted webhook retains fork evidence and an owner can settle an un
           forks.reported("part1", "done", undefined, new Date(), undefined, "first finding");
         }
         if (run?.alertIds?.includes("A")) {
-          await run.incident!.send("room", "fix", async () => {
+          await run.incident!.send("room", "fix", "fixed", async () => {
             original.deliveries++;
             throw new Error("connection closed without receipt");
           });
@@ -108,19 +110,21 @@ test("an interrupted webhook retains fork evidence and an owner can settle an un
   const old = scheduler.runs("collect").find(row => row.run === original.id)!;
   assert.deepEqual(old.receipts?.filter(r => r.kind === "child" && r.status === "done").map(r => r.detail), ["first finding", "late finding"]);
   original.send = old.receipts!.find(r => r.status === "pending")!.id;
-  const confirm = (who: string) => routineRunsRoute("POST /api/schedules/receipt", new URL("http://localhost/"), scheduler, {
+  const confirm = (who: string, owned = true) => routineRunsRoute("POST /api/schedules/receipt", new URL("http://localhost/"), scheduler, {
     readJson: async () => ({ slug: "collect", run: original.id, id: original.send, delivered: true }),
-    refused: () => false, by: () => who, owner: () => "owner", mayReadBox: () => true, mayReadAgent: () => true,
+    refused: () => false, by: () => who, owner: () => owned ? "owner" : undefined, operator: () => who === "admin", mayReadBox: () => true, mayReadAgent: () => true,
     agentOf: id => ({ id, name: id }), conversationOf: () => "main"
   });
   for (let i = 0; i < 11; i++) await fire(scheduler, "other-" + i);
   assert.ok(!scheduler.runs("collect", 10).some(row => row.run === original.id));
   assert.equal(scheduler.incidents.waiting("collect")[0]?.receipt.destination, "room");
   await fire(scheduler);
-  assert.equal(scheduler.runs("collect")[0]?.outcome, "blocked");
+  assert.equal(scheduler.runs("collect")[0]?.code, "awaiting-receipt");
   assert.equal(exceptions.list().filter(row => row.help?.alertId === "A" && !row.resolvedAt).length, 1);
   assert.equal((await confirm("other"))?.status, 409);
-  assert.equal((await confirm("owner"))?.status, 200);
+  assert.equal((await confirm("admin"))?.status, 409);
+  assert.equal((await confirm("other", false))?.status, 409);
+  assert.equal((await confirm("admin", false))?.status, 200);
   assert.deepEqual(scheduler.incidents.waiting("collect"), []);
   assert.equal((await confirm("owner"))?.status, 409);
   const after = make(false);
@@ -157,7 +161,7 @@ test("an uncertain incident has one retry owner across restarts", async () => {
   let attempts = 0;
   const adapter = { sendToChat: async () => { attempts++; throw new Error("no acknowledgement"); } };
   const sender = new OutboxSender(first.outbox, () => {}, async () => {});
-  await first.action.send("chat", "alert", incident => sender.send({ adapter, chatKey: "chat", text: "alert", purpose: { kind: "notice", incident } }));
+  await first.action.send("chat", "alert", "alert", incident => sender.send({ adapter, chatKey: "chat", text: "alert", purpose: { kind: "notice", incident } }));
   const next = start("second");
   const resumed = new OutboxSender(next.outbox, () => {}, async () => {});
   assert.equal(next.outbox.pending().length, 1);
@@ -172,11 +176,11 @@ test("an uncertain incident has one retry owner across restarts", async () => {
 test("a known refusal permits retry and a released digest survives restart", async () => {
   const start = deliveryFixture();
   const first = start("first");
-  await first.action.send("chat", "alert", async () => ({ delivered: false, notSent: true }));
+  await first.action.send("chat", "alert", "alert", async () => ({ delivered: false, notSent: true }));
   assert.deepEqual(first.incidents.waiting("watch"), []);
   const next = start("second");
   next.budget.setPerDay("ada", 0);
-  const held = await next.action.send("chat", "alert", async incident => {
+  const held = await next.action.send("chat", "alert", "alert", async incident => {
     assert.equal(next.budget.admit({ agentId: "ada", chatKey: "chat", text: "alert", incident }), "hold");
     return { delivered: false, queued: true };
   });
@@ -184,16 +188,45 @@ test("a known refusal permits retry and a released digest survives restart", asy
   const budget = start("third").budget;
   budget.release("chat", 1);
   const last = start("fourth");
-  assert.ok((await last.action.send("chat", "alert", async () => assert.fail("duplicate"))).delivered);
+  assert.ok((await last.action.send("chat", "alert", "alert", async () => assert.fail("duplicate"))).delivered);
 });
 
 test("resuming one alert preserves its earlier batch delivery without suppressing unrelated work", async () => {
   const start = deliveryFixture();
   let sent = 0;
   const deliver = async () => { sent++; return { delivered: true }; };
-  await start("batch", ["A", "B"]).action.send("chat", "alert", deliver);
-  await start("shift", ["A"]).action.send("chat", "alert", deliver);
+  await start("batch", ["A", "B"]).action.send("chat", "alert", "alert", deliver);
+  await start("shift", ["A"]).action.send("chat", "alert", "alert", deliver);
   assert.equal(sent, 1);
-  await start("unrelated", ["C"]).action.send("chat", "alert", deliver);
+  await start("unrelated", ["C"]).action.send("chat", "alert", "alert", deliver);
   assert.equal(sent, 2);
+});
+
+test("closing A settles that occurrence across restart without closing B", async () => {
+  const dir = tempDir("close-"), path = join(dir, "runs");
+  const ledger = new ExceptionLedger(join(dir, "exceptions"));
+  const hook = { slug: "watch", name: "Watch", path: "/watch", webhook: true };
+  let starts = 0;
+  const make = () => {
+    const scheduler = new Scheduler({
+      path, due: async () => [], hooked: async () => [hook], defaultAgent: () => "ada", run: async () => {},
+      runAndSay: async (_agent, _prompt, _tools, _slug, run) => {
+        starts++;
+        noteRoutineHelp(ledger, "watch", "ada", "input", "alice", run!.alertIds);
+        return { result: "blocked", code: "help_input", said: "" };
+      },
+    });
+    scheduler.incidents.watch(undefined, ledger);
+    return scheduler;
+  };
+  const fire = (scheduler: Scheduler, alertId: string) => scheduler.fireWebhook(hook, JSON.stringify({ alertId }), undefined, { wait: true });
+  const first = make();
+  await fire(first, "A");
+  await fire(first, "B");
+  ledger.dismiss(ledger.list().find(e => e.help?.alertId === "A")!.id, "alice");
+  const next = make();
+  await fire(next, "A");
+  assert.equal(starts, 2);
+  assert.equal(next.incidents.done("watch", "A"), true);
+  assert.equal(next.incidents.done("watch", "B"), false);
 });

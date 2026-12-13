@@ -19,6 +19,7 @@ export interface RoutineOrigin {
   messageId: string;
   inputDigest: string;
   /** Boundary before historical answers and receipts, captured by the scheduler. */
+  definition?: string;
   triggerLength?: number;
   resumedFrom?: string;
 }

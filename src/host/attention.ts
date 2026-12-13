@@ -469,7 +469,7 @@ export function attentionFor(input: AttentionInput): Attention {
       ...(entry.help?.owner ? { for: handler(entry.help)!, duty: { process: entry.help.origin?.process ?? entry.subject ?? "", kind: entry.help.kind, version: entry.help.duty?.length ?? 0,
         ...(entry.help.alertId ? { alertId: entry.help.alertId } : {}) } } : {}),
       place: routine ? { view: "auto", routine: routine.slug, ...(routine.boxId ? { boxId: routine.boxId } : {}) } : { view: "system" },
-      detail: entry.help ? "Review the routine in Automations. Retry when ready. Dismissing this message does not approve any action."
+      detail: entry.help ? entry.help.duty?.at(-1)?.question ?? "Review the routine in Automations. Retry when ready. Dismissing this message does not approve any action."
         : `${entry.attempt > 1 ? `${entry.attempt} such events since this was last dismissed; this is the latest. ` : ""}Dismiss it once you have seen it.`,
       ...(entry.agent !== undefined ? { agentId: entry.agent, with: who! } : {}),
     });

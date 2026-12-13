@@ -45,6 +45,7 @@ type Started = { ok: true } | { ok: false; reason: string };
  * told of them — given up when the run ends having started, and by no other run.
  */
 export interface Run {
+  onAdmitted?: () => void;
   clarifying?: boolean;
   historyLength?: number;
   resumedFrom?: string;

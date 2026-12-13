@@ -409,7 +409,7 @@ export function noteRoutineHelp(ledger: ExceptionLedger, slug: string, agent: st
 
 export function noteRoutineEnd(ledger: ExceptionLedger, slug: string, agent: string, result: string | undefined, reason: string | undefined, code?: string, alertIds?: string[]): void {
   const kind = code?.startsWith("help_") ? code.slice(5) : undefined;
-  if (result === "blocked" && isHelpKind(kind)) return; // persisted synchronously before the tool acknowledged it
+  if (result === "blocked" && (isHelpKind(kind) || code === "awaiting_clarification")) return; // persisted synchronously before the tool acknowledged it
   if (result === "unreported") {
     const entry = ledger.failed({ kind: "routine", agent, subject: slug, reason: reason ?? "the run ended without saying how it went", outcome: "unreported" });
     if (!entry.handedAt) ledger.hand(entry.id, "host");

@@ -154,6 +154,7 @@ async function during(host: RoutineRunHost, run: RoutineRunInput, record: AgentR
   // Taken before the turn: "what it said" is everything past this point, and why a reply survives a restart.
   const before = host.registry.readTranscript(agentId, conversation).length;
   await host.prompt(run.agent, run.prompt, {
+    ...(run.run?.onAdmitted ? { onAdmitted: run.run.onAdmitted } : {}),
     steerable: false,
     lane: "background",
     synthetic: true, // model-text: routine
@@ -244,7 +245,7 @@ export async function runRoutine(host: RoutineRunHost, run: RoutineRunInput): Pr
       deliverToChat: async (chatKey, text, fromAgentId) => {
         if (!door) return { delivered: false, why: "no chat door is configured" };
         const send = (incident?: string) => door(chatKey, text, fromAgentId, urgent, incident);
-        return run.run?.incident ? run.run.incident.send(chatKey, "deliver_report", send) : send();
+        return run.run?.incident ? run.run.incident.send(chatKey, "deliver_report", text, send) : send();
       },
     }
   );

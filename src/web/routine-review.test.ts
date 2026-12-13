@@ -28,7 +28,7 @@ async function fixture(repeated = false) {
         { role: "assistant", turnId, blocks: [{ type: "tool_use", id: "read", name: "read_file", input: { path: "orders.json" } }] },
         { role: "user", turnId, blocks: [{ type: "tool_result", tool_use_id: "read", content: [{ type: "text", text: "recorded value" }] }] });
       if (state.hold) await new Promise<void>(resolve => { release = resolve; });
-      await run!.incident!.send("chat", "alert", async () => { state.sends++; return { delivered: true }; });
+      await run!.incident!.send("chat", "alert", "alert", async () => { state.sends++; return { delivered: true }; });
       return state.fail ? { result: "blocked", code: "help_input", reason: "units", said: "missing" } : { result: "done", said: "historical answer" };
     },
   });

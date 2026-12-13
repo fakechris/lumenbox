@@ -15,6 +15,7 @@
  * is typing, not where.
  */
 
+import { connectRetry } from "./connect-retry.ts";
 import {
   CARD_STATUS,
   OPEN_WORKSHOP,
@@ -2083,7 +2084,7 @@ export class FeishuChannel implements ChannelAdapter {
       const chunk = text.slice(at, at + FeishuChannel.CHUNK);
       if (markdown && !degraded) {
         try {
-          await this.post(chatId, "post", markdownPost(chunk), anchor, chatKey);
+          await connectRetry(() => this.post(chatId, "post", markdownPost(chunk), anchor, chatKey));
           continue;
         } catch (error) {
           // A refused post is about the formatting; the words still deserve
@@ -2092,7 +2093,7 @@ export class FeishuChannel implements ChannelAdapter {
           degraded = true;
         }
       }
-      await this.post(chatId, "text", JSON.stringify({ text: chunk }), anchor, chatKey);
+      await connectRetry(() => this.post(chatId, "text", JSON.stringify({ text: chunk }), anchor, chatKey));
     }
   }
 

@@ -302,7 +302,7 @@ export async function dispatchRoutineOutbound(
   const resolved = await bridge.resolve(slug, context.agent.id);
   const run = context.routineRunOf?.(conversation);
   if (context.routineRunOf) {
-    if (run?.state !== "taken" || run.declared?.needsHuman) {
+    if (run?.state !== "taken" || run.clarifying || run.declared?.needsHuman) {
       return { text: "Outcome: refused — the run ended or requested help. Nothing was sent.", isError: true };
     }
   }
@@ -336,7 +336,7 @@ export async function dispatchRoutineOutbound(
       ...(resolved.boxId ? { boxId: resolved.boxId } : {}),
       declaration,
     });
-    const sent = run?.incident ? await run.incident.send(chatKey, declaration.action, deliver) : await deliver();
+    const sent = run?.incident ? await run.incident.send(chatKey, declaration.action, body, deliver) : await deliver();
     if (sent.delivered) {
       return {
         text: `Outcome: delivered — authorized by routine grant ${grantVerdict.proof.id}; sent to ${chatKey}.`,
@@ -395,7 +395,7 @@ export async function dispatchRoutineOutbound(
 export function reviewSources(host: Pick<import("./orchestrator.ts").Orchestrator, "registry" | "skillsFor" | "boxClient" | "boxEntryOf">) {
   return {
     readInput: (id: string, conversation: string) => host.registry.readAllContextTranscripts(id, conversation),
-    definition: async (agent: string, slug: string, revision: string) => {
+    definition: async (agent: string, slug: string, revision: string | undefined) => {
       const resolved = await routineOutboundForHost(host, {}).resolve(slug, agent);
       if (!resolved?.contentHash || resolved.unverified || processOf(parseSkillFile(resolved.files["SKILL.md"] ?? "")).process?.revision !== revision) return undefined;
       return routineContentHash(resolved.files);

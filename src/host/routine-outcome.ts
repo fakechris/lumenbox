@@ -101,6 +101,7 @@ export function parseRoutineOutcomeInput(
  */
 export interface RoutineRunMarks {
   alertIds?: string[];
+  clarifying?: boolean;
   incident?: import("./routine-incidents.ts").IncidentActions;
   state: "taken" | "ended";
   requestHelp?: (kind: HelpKind, ids?: string[]) => void;

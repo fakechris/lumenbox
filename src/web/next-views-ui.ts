@@ -321,8 +321,8 @@ function inboxRow(item, readOnly) {
             button.disabled = true;
             var payload = { id: item.ref, version: item.duty.version, action: name };
             if (name === "handoff") payload.target = person.value;
-            else if (name !== "resume") payload.text = text.value;
-            postJson("/api/exceptions/duty", payload).then(function (result) {
+            else if (name !== "resume" && name !== "dismiss") payload.text = text.value;
+            postJson("/api/exceptions/" + (name === "dismiss" ? "dismiss" : "duty"), payload).then(function (result) {
               if (result && result.repaired) toast(t("ui.next.duty.repaired"));
               delete store.ui.forms[dutyKey];
               under.replaceChildren(el("div", "why", t("ui.next.duty.saved")));
@@ -331,6 +331,7 @@ function inboxRow(item, readOnly) {
           });
           form.appendChild(button);
         }
+        action("dismiss");
         if (item.duty.kind === "credential") {
           form.appendChild(el("div", "why", t("ui.next.duty.repair")));
           if (draft.canRepair) action("resume");

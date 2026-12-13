@@ -11,7 +11,7 @@
  * agent (the box, a delivery the host sent) needs an admin.
  */
 
-import { dutyAction, dutyChoices, type DutyDeps } from "./routine-duty.ts";
+import { dutyAction, startingDuty, dutyChoices, type DutyDeps } from "./routine-duty.ts";
 import { maySeeHelp } from "../host/routine-help.ts";
 import type { BoxClient } from "../box/client.ts";
 import { type ExceptionLedger, groupExceptions, retryException, type RetryDeps } from "../host/exceptions.ts";
@@ -37,7 +37,13 @@ export interface ExceptionRouteDeps {
 
 export async function exceptionRoute(route: string, deps: ExceptionRouteDeps): Promise<{ status: number; body: unknown } | undefined> {
   if (route === "GET /api/exceptions") {
-    const entries = deps.ledger.list().filter(entry => deps.mayRead(entry.agent) && maySeeHelp(entry.help, deps.viewer?.person, deps.viewer?.admin));
+    const entries = deps.ledger.list().filter(entry => deps.mayRead(entry.agent)).flatMap(entry => {
+      if (maySeeHelp(entry.help, deps.viewer?.person, deps.viewer?.admin)) return [entry];
+      if (!deps.viewer?.admin || !deps.viewer.person || !entry.help || entry.resolvedAt) return [];
+      const { id, kind, subject, attempt, at, firstAt, agent } = entry;
+      // Operators may close an incident without inspecting private questions or handoffs.
+      return [{ id, kind, subject, attempt, at, firstAt, ...(agent ? { agent } : {}), reason: subject, operational: true }];
+    });
     const shifts = deps.duty && deps.viewer?.person ? Object.fromEntries(entries.filter(e => e.help?.owner && !e.resolvedAt)
       .map(e => [e.id, dutyChoices(e, deps.duty!)])) : undefined;
     // The newest open entry of each task, for the Retry on its card.
@@ -52,9 +58,15 @@ export async function exceptionRoute(route: string, deps: ExceptionRouteDeps): P
   if (!body || typeof body !== "object" || Array.isArray(body)) return { status: 400, body: apiError("body-invalid") };
   const id = String(body.id ?? "");
   const entry = deps.ledger.get(id);
-  if (entry === undefined || !deps.mayRead(entry.agent) || !maySeeHelp(entry.help, deps.viewer?.person, deps.viewer?.admin)) return { status: 404, body: apiError("exception-unknown", { id }) };
+  const operational = action === "dismiss" && entry?.help && deps.viewer?.admin && deps.viewer.person;
+  if (entry === undefined || !deps.mayRead(entry.agent) || (!operational && !maySeeHelp(entry.help, deps.viewer?.person, deps.viewer?.admin))) return { status: 404, body: apiError("exception-unknown", { id }) };
   if (deps.refused(entry.agent)) return { status: 0, body: null };
   if (entry.resolvedAt !== undefined) return { status: 409, body: apiError("exception-resolved", { id }) };
+  if (action === "dismiss" && entry.help && deps.viewer?.person) {
+    if (startingDuty(deps, id) || (body.version !== undefined && body.version !== (entry.help.duty?.length ?? 0))) return { status: 409, body: apiError("duty-unavailable", {}) };
+    deps.ledger.dismiss(id, deps.viewer.person);
+    return { status: 200, body: { ok: true } };
+  }
   if (action === "duty") return dutyAction(entry, body, deps);
   if (entry.help?.owner && deps.duty && deps.viewer?.person) return { status: 409, body: apiError("duty-unavailable", {}) };
   if (action === "hand") return { status: 200, body: { entry: deps.ledger.hand(id, deps.by()) } };

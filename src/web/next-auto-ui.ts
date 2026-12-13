@@ -199,7 +199,7 @@ function autoRuns(routine) {
     line.appendChild(el("span", "why", [run.ids.join(", "), item.destination, item.action].join(" · ")));
     box.appendChild(line);
     if (!canDriveAgents()) return;
-    line.appendChild(el("span", "why", t("ui.next.auto.verifyDelivery")));
+    line.appendChild(el("span", "why", t(run.operational ? "ui.next.auto.verifyOperator" : "ui.next.auto.verifyDelivery")));
     [true, false].forEach(function (delivered) {
       var confirm = el("button", "act", t(delivered ? "ui.next.auto.sent" : "ui.next.auto.unsent"));
       confirm.addEventListener("click", function () {

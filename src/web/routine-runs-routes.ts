@@ -28,9 +28,14 @@ export async function routineRunsRoute(
     readJson: () => Promise<Record<string, unknown>>;
     refused: () => boolean;
     by?: () => string | undefined;
+    operator?: () => boolean;
     owner?: (agent: string) => string | undefined;
   } & RunLook
 ): Promise<{ status: number; body: unknown } | undefined> {
+  const mayConfirm = (agent: string, by: string) => {
+    const owner = deps.owner?.(agent);
+    return deps.mayReadAgent(agent) && (owner ? owner === by : deps.operator?.() === true);
+  };
   if (route === "GET /api/schedules/runs") {
     const limit = Math.max(1, Math.min(100, Number(url.searchParams.get("limit") ?? 20) || 20));
     const boxId = url.searchParams.get("boxId") || undefined; // the row's box: two boxes may each have a routine of the slug (INV-2756)
@@ -40,8 +45,8 @@ export async function routineRunsRoute(
     const by = deps.by?.();
     const waiting = by ? scheduler.incidents.waiting(scheduler.keyOf({ slug, boxId: boxId ?? read.boxId })).filter(row => {
       const agent = deps.agentOf(row.agent)?.id;
-      return agent && deps.mayReadAgent(agent) && deps.owner?.(agent) === by;
-    }) : [];
+      return agent && mayConfirm(agent, by);
+    }).map(row => deps.owner?.(deps.agentOf(row.agent)!.id) ? row : { ...row, operational: true }) : [];
     return { status: 200, body: waiting.length ? { ...read, waiting } : read };
   }
   if (route === "POST /api/schedules/review" && deps.review) {
@@ -58,7 +63,7 @@ export async function routineRunsRoute(
     const key = scheduler.keyOf({ slug: String(body.slug ?? ""), boxId });
     const confirmed = typeof body.delivered === "boolean" && scheduler.incidents.confirm(key, String(body.run), String(body.id), body.delivered, by, agent => {
       const id = deps.agentOf(agent)?.id;
-      return !!id && deps.mayReadAgent(id) && deps.owner?.(id) === by;
+      return !!id && mayConfirm(id, by);
     });
     return confirmed ? { status: 200, body: { ok: true } } : { status: 409, body: apiError("routine-receipt-unavailable") };
   }
