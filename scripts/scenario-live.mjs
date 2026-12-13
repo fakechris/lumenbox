@@ -362,10 +362,30 @@ export async function liveEpisode(scenario, provider, deps = {}) {
   const connection = await orchestrator.connectBox();
   if (!connection.connected) throw new Error(`The evaluation sandbox could not connect. No model request was sent. ${connection.detail ?? ""}`.trim());
 
-  // prompt() awaits the person's own turn; idle() waits for whatever it set going — a fork
-  // reporting back, a teammate's reply — so the scorecard covers the whole episode.
   await orchestrator.prompt(front.id, scenario.say, { userId: "scenario" });
-  await orchestrator.bus.idle();
+  // The child turn can leave the bus idle while its report is still being prepared.
+  // A background fork commits after queuing the parent wake. Drain again even when
+  // settlement happened during idle(), before we could inspect the episode's ledger.
+  const ledger = orchestrator.pendingWork;
+  const background = item => item.kind === "fork" && item.background;
+  for (;;) {
+    const settled = Promise.withResolvers();
+    let changed = false;
+    const off = ledger?.onSettled(item => {
+      if (background(item)) {
+        changed = true;
+        settled.resolve();
+      }
+    });
+    try {
+      await orchestrator.bus.idle();
+      if (changed) continue;
+      if (!ledger?.open().some(background)) break;
+      await settled.promise;
+    } finally {
+      off?.();
+    }
+  }
 
   return {
     agents: registry.list().map(record => record.profile.name),
