@@ -107,10 +107,11 @@ function customSlotEdit(body: Record<string, unknown>, config: AgentboxConfig): 
   const wire = parseWireSetting(body.wire);
   if ("refused" in wire) return wire;
   const field = (value: unknown, previous?: string) => value === undefined ? previous : typeof value === "string" ? value.trim() || undefined : undefined;
+  const legacyRequest = body.customModelSlot === undefined && existing?.name !== DEFAULT_CUSTOM_MODEL_SLOT;
   const slot: CustomModelSlot = {
     name: existing?.name ?? requested,
-    model: field(body.model, existing?.model),
-    baseUrl: field(body.baseUrl, existing?.baseUrl),
+    model: field(legacyRequest && body.model === null ? undefined : body.model, existing?.model),
+    baseUrl: field(legacyRequest && body.baseUrl === null ? undefined : body.baseUrl, existing?.baseUrl),
     wire: wire.wire === undefined ? existing?.wire : wire.wire ?? undefined,
     key: field(body.key, existing?.key),
   };

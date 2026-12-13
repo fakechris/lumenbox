@@ -5165,7 +5165,8 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
           }
           const config = loadConfig();
           const live = orchestrator.provider;
-          const presets = modelPresets(live);
+          const presets = modelPresets(live), slots = visibleCustomSlots(config);
+          const named = config.provider === "custom" && config.customModelSlot !== "default" ? slots.find(slot => slot.name === config.customModelSlot) : undefined;
           send(res, 200, {
             current: describeProvider(live),
             // What is in force right now, and which of the file's variables the shell overrides
@@ -5187,9 +5188,9 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
             },
             config: {
               provider: config.provider ?? null,
-              model: config.model ?? null,
-              baseUrl: config.baseUrl ?? null,
-              wire: config.wire ?? null,
+              model: named?.model ?? config.model ?? null,
+              baseUrl: named?.baseUrl ?? config.baseUrl ?? null,
+              wire: named?.wire ?? config.wire ?? null,
               customModelSlot: config.customModelSlot ?? null,
               boxImage: config.boxImage ?? null,
               startupItem: config.startupItem ?? false,
@@ -5203,7 +5204,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
             },
             // Whether a credential is present is worth showing; the credential is not.
             presets,
-            customModelSlots: visibleCustomSlots(config),
+            customModelSlots: slots,
             // The search providers in the same shape as the model presets: which key each
             // reads, and whether this installation has one. A capability that degrades
             // silently reads as covered (absences.ts), and the page is where a person

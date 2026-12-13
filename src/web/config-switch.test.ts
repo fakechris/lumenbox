@@ -376,6 +376,10 @@ test("named Custom slots preserve the legacy default and use independent endpoin
     assert.equal((await post({ ...newSlot, customModelSlot: "studio", key: namedKey })).body.code, "custom-slot-exists");
     const switched = (await config()).effective;
     assert.deepEqual([switched.customModelSlot, switched.model, switched.wire, switched.configured], ["Studio", "studio-model", "openai", true]);
+    const classic = (await config()).config;
+    assert.deepEqual([classic.model, classic.baseUrl], [newSlot.model, newSlot.baseUrl], "classic settings show the active saved slot");
+    assert.equal((await post({ provider: "custom", model: null, baseUrl: null, startupItem: true })).status, 200, "classic settings can save unrelated changes");
+    assert.equal((await config()).effective.model, newSlot.model);
     await probe("default", "/legacy/v1/messages", "legacy-model", oldKey);
     await probe("Studio", "/studio/chat/completions", "studio-model", namedKey);
 
