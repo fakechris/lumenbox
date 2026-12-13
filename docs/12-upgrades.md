@@ -70,6 +70,13 @@ host accepts any value at or above `BOXD_PROTOCOL_MIN` (currently 1), including 
 number than its own. A daemon that also reports `protocolMin` can explicitly require a newer
 host. If that minimum exceeds the host's highest protocol, update the App and keep the Box.
 
+When ranges overlap, the host selects the highest common protocol and sends it in
+`X-LumenBox-Protocol` on JSON calls. Older callers can omit the header. A daemon
+rejects an unsupported selection before dispatch. A missing protocol remains unknown.
+An explicit `capabilities` list requires `exec` and `jobs`. The host rechecks
+`desktop.write` and `fs.upload-part` at use time. Older daemons without a list
+retain their existing desktop contract checks and multipart behavior.
+
 If the daemon's highest protocol falls below the host minimum, update the Box. A host that
 placed the image names `box up --recreate` because restarting keeps the old container.
 For an attached URL or personal machine, the operator of the daemon must upgrade it.

@@ -39,7 +39,7 @@ import { underOsNetworkDeny } from "./test-sandbox.mjs";
  * floor taken from CI's number fails `npm test` on every Mac. 2026-11-28: CI passed 4002 (3978 at INV-2319), a Mac
  * 3995 with 9 skipped; the floor sits below both (INV-2319, INV-2325).
  */
-const FLOOR = Number(process.env.AGENTBOX_TEST_FLOOR ?? 5369);
+const FLOOR = Number(process.env.AGENTBOX_TEST_FLOOR ?? 5371);
 /** How far above the floor the suite may sit before the floor is called stale. */
 const STALE_MARGIN = 40;
 
@@ -53,6 +53,8 @@ function runnerFor(globs) {
     "--test",
     "--test-reporter=tap",
     "--test-timeout=30000",
+    // Bound parallelism on busy developer machines without relaxing per-file deadlines.
+    ...(process.env.AGENTBOX_TEST_CONCURRENCY ? [`--test-concurrency=${process.env.AGENTBOX_TEST_CONCURRENCY}`] : []),
     ...globs,
   ]);
 }

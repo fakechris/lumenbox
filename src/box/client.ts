@@ -6,7 +6,8 @@
 
 import { withBrowserSites } from "./browser-sites-feed.ts";
 import { boxFetch } from "./box-tls.ts"; // over HTTPS the box's certificate is checked or pinned (docs/106 §5 R7)
-import { boxCompatibility, BOXD_PROTOCOL, BOXD_PROTOCOL_MIN, type DisplayInfo, type DesktopResources, type TeachQueueList, type TeachClaimResult, type TeachBinding } from "../protocol/index.ts";
+import { BOX_PROTOCOL_HEADER } from "../protocol/box-negotiation.ts";
+import { boxCompatibility, selectedProtocol, BOXD_PROTOCOL, BOXD_PROTOCOL_MIN, type DisplayInfo, type DesktopResources, type TeachQueueList, type TeachClaimResult, type TeachBinding } from "../protocol/index.ts";
 import type { BorrowDisplayRequest, BorrowDisplayResult, ReturnDisplayRequest, ReturnDisplayResult } from "../protocol/borrowed-desktop.ts";
 import { isComputerWrite } from "../cua/execution.ts";
 import { parseSensitiveInput, type SensitiveInput } from "../protocol/sensitive-input.ts";
@@ -90,10 +91,13 @@ const DEFAULT_TIMEOUT_MS = 60_000;
 const COMPUTER_TIMEOUT_MS = 180_000;
 
 /** A placed box can be recreated locally. A remote daemon needs its own operator. */
-export function assertCompatible(health: HealthResult, where: string, canRecreate = false): void {
+export function assertCompatible(health: Pick<HealthResult, "protocol" | "protocolMin" | "capabilities">, where: string, canRecreate = false): void {
   const decision = boxCompatibility(health, BOXD_PROTOCOL_MIN, BOXD_PROTOCOL);
   if (decision === "upgrade-app") throw new BoxError(`The box at ${where} requires protocol ${health.protocolMin} or later. Upgrade this app before connecting.`);
   if (decision !== "upgrade-box") return;
+  if (health.protocol === undefined || health.protocol >= BOXD_PROTOCOL_MIN) {
+    throw new BoxError(`The box at ${where} lacks required exec or jobs support. ${canRecreate ? "Update the box." : "Ask its operator to upgrade it."}`);
+  }
   const speaks = health.protocol;
   const box = `The box at ${where} is older than this host expects (it speaks ${speaks}; this host needs at least ${BOXD_PROTOCOL_MIN}).`;
   throw new BoxError(canRecreate
@@ -126,6 +130,8 @@ export class BoxClient {
     timeoutMs = this.timeoutMs,
     signal?: AbortSignal
   ): Promise<T> {
+    if (this.identity) assertCompatible(this.identity, this.baseUrl);
+    const selected = this.identity?.selectedProtocol;
     const controller = new AbortController();
     const onAbort = () => controller.abort();
     if (signal?.aborted) controller.abort();
@@ -137,6 +143,7 @@ export class BoxClient {
         method: "POST",
         headers: {
           "content-type": "application/json",
+          ...(selected === undefined ? {} : { [BOX_PROTOCOL_HEADER]: String(selected) }),
           authorization: `Bearer ${this.token}`,
         },
         body: JSON.stringify(body),
@@ -223,7 +230,7 @@ export class BoxClient {
     return this.post("/token/confirm", { overlap_seconds: overlapSeconds });
   }
 
-  identity?: { build?: HealthResult["build"]; protocol?: number; protocolMin?: number; observedAt: string };
+  identity?: Pick<HealthResult, "build" | "protocol" | "protocolMin" | "capabilities"> & { selectedProtocol?: number; observedAt: string };
   /** Which boxd process last answered `health` (INV-2838); absent until it has, and on an image that does not say. */
   bootId?: string;
 
@@ -238,11 +245,13 @@ export class BoxClient {
         throw new BoxError(`health: HTTP ${response.status}`, response.status);
       }
       const health = (await response.json()) as HealthResult;
-      this.identity = { build: health.build, protocol: health.protocol, protocolMin: health.protocolMin, observedAt: new Date().toISOString() };
+      const { build, protocol, protocolMin, capabilities } = health;
+      this.identity = { build, protocol, protocolMin, capabilities, selectedProtocol: selectedProtocol(health, BOXD_PROTOCOL_MIN, BOXD_PROTOCOL), observedAt: new Date().toISOString() };
       this.bootId = health.boot_id;
       return health;
     } catch (error) {
       this.identity = undefined;
+      this.bootId = undefined;
       if (error instanceof BoxError) throw error;
       throw new BoxError(
         `health failed: ${error instanceof Error ? error.message : String(error)}`
@@ -272,17 +281,18 @@ export class BoxClient {
       let health: HealthResult;
       try {
         health = await this.health();
-        assertCompatible(health, this.baseUrl);
       } catch {
         throw new BoxError("Desktop capability check failed before dispatch; no computer actions were sent. Check the box connection and host/box versions.", undefined, "refused");
       }
+      assertCompatible(health, this.baseUrl);
+      this.requireCapability(health, "desktop.write");
       const contract = health.desktop_contract;
       const semantic = health.desktop_driver?.semantic_actions;
       if (contract?.version !== 1 || contract.snapshot_refs !== true ||
           contract.final_observation !== true || contract.batch_progress !== true ||
           actions.some(action => (action.action === "invoke_element" && !semantic?.includes("invoke")) ||
             (action.action === "set_value" && !semantic?.includes("set_value")))) {
-        throw new BoxError("Desktop writes and expectations require the current desktop contract and requested driver capabilities. Refused before dispatch; no computer actions were sent. Rebuild and recreate the box from this host version. Read-only inspection remains available.", undefined, "refused");
+        throw new BoxError("Desktop writes and expectations require the current desktop contract and requested driver capabilities. Refused before dispatch; no computer actions were sent. Ask the Box operator to upgrade it. Read-only inspection remains available.", undefined, "refused");
       }
     }
     return this.post<ComputerResult>(
@@ -527,8 +537,17 @@ export class BoxClient {
     return this.post<UploadFileResult>("/fs/upload", { path, base64 });
   }
 
+  private requireCapability(health: HealthResult, name: string): void {
+    if (health.capabilities !== undefined && (!Array.isArray(health.capabilities) || !health.capabilities.includes(name))) {
+      throw new BoxError(`Box does not support ${name}. Ask its operator to upgrade it. No write was sent.`, undefined, "refused");
+    }
+  }
+
   /** One part of a file written in parts (protocol/upload-part.ts); a minute each, as a part may be 8 MB on a slow link. */
-  uploadPart(request: UploadPartRequest): Promise<UploadPartResult> {
+  async uploadPart(request: UploadPartRequest): Promise<UploadPartResult> {
+    const health = await this.health();
+    assertCompatible(health, this.baseUrl);
+    this.requireCapability(health, "fs.upload-part");
     return this.post<UploadPartResult>("/fs/upload-part", request, 60_000);
   }
 
