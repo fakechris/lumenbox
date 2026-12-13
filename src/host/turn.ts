@@ -163,7 +163,7 @@ import { changeNotice, readStanding, takeChanges } from "./standing.ts";
 import type { McpManager } from "./mcp.ts";
 import { TOOL_BUDGET_WARNING } from "./mcp.ts";
 import { imageRefusalOf, replaceRefusedImages } from "./image-refusal.ts";
-import { budgetReport, budgetWarning, replayNote, TurnBudget, type TurnBudgetConfig } from "./turn-budget.ts";
+import { turnLimitReport, budgetWarning, replayNote, TurnBudget, type TurnBudgetConfig } from "./turn-budget.ts";
 import { writePathKey, writePaths } from "./write-path.ts";
 import { outboundRedactor, redactEvent, redactResult } from "./redact-outbound.ts";
 import { executionTarget, lookupPair, splitRoster, sharedRoutineScope } from "./tool-roster.ts";
@@ -2334,12 +2334,14 @@ ${outcome.text}`;
         taskId: taskBinding?.taskId ?? work.taskId, turnId, workId, agentId: agent.id, conversation,
         worked: [...toolsUsedThisTurn].some(isWorkingTool), origin: sliceOrigin(personOpened, inbound),
       }) === true);
-      const note = spendHit?.report ?? (goalCap ? "The Goal budget has been reached. Progress is saved; only a final progress report can still run." : budgetReport(budget, callsThisTurn, chinese, continued));
+      const { note, reason } = turnLimitReport(budget, callsThisTurn, chinese, continued, spendHit, goalCap,
+        deps.tasks?.get(taskBinding?.taskId ?? work?.taskId ?? ""), turnId);
       const report = withCheckpoints(note, registry.readDurableState(agent.id, conversation));
       registry.appendTranscript(agent.id, { role: "assistant", text: report, at: new Date().toISOString(), turnId, executionId, attempt, textThrough } satisfies TranscriptEntry, conversation);
       emit({ type: "text", agentId: agent.id, agentName: agent.profile.name, delta: report });
       emit({ type: "turn_budget_hit", agentId: agent.id, calls: budget.callsUsed, limit: budget.limits.calls });
-      stoppedBy = spendHit !== undefined ? "spend_limit" : goalCap ? "goal_budget" : "turn_budget";
+      stoppedBy = reason;
+      if (!reason) say(report, "reply");
       if (spendHit?.kind === "hit_day") await spendHit.enforce();
       return;
     }
