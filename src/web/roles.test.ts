@@ -350,7 +350,7 @@ test("approvals, grants, tokens and the restart answer to the boxes a person may
     // Running a routine by hand is for the people of the box whose agent runs it (INV-2094).
     assert.equal((await call("ada", "/api/schedules/run", { slug: heartbeatSlug(two) })).status, 403, "a driver does not fire another box's routine");
     assert.equal((await call("bob", "/api/schedules/run", { slug: heartbeatSlug(two) })).status, 200, "its own box's driver does");
-    assert.equal((await call("olga", "/api/schedules/run", { slug: heartbeatSlug(one) })).status, 200, "and so does an admin");
+    assert.equal((await call("olga", "/api/schedules/run", { slug: heartbeatSlug(one) })).status, 403, "installation administration alone cannot run another box’s work");
 
     // Restarting the installation is an admin's. Only the refusals are exercised: an admin's would exit the process.
     for (const who of ["ada", "vic"] as const) assert.equal((await call(who, "/api/restart", {})).status, 403, `${who} may not restart`);

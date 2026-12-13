@@ -35,7 +35,7 @@ export type RoutinePlace = { slug: string; boxId?: string | undefined };
  * slug. Two of one slug and no box named is refused rather than guessed (INV-2754).
  */
 export function routineBox(seen: readonly RoutinePlace[], slug: string, asked: string | undefined, ownBoxId: string): { ok: true; boxId: string } | { ok: false; status: number; code: ErrorCode; vars: Record<string, string> } {
-  const boxes = seen.filter(entry => entry.slug === slug).map(entry => entry.boxId ?? ownBoxId).filter(id => asked === undefined || id === asked);
+  const boxes = [...new Set(seen.filter(entry => entry.slug === slug).map(entry => entry.boxId ?? ownBoxId).filter(id => asked === undefined || id === asked))];
   if (boxes.length === 1) return { ok: true, boxId: boxes[0]! };
   return boxes.length === 0 ? { ok: false, status: 404, code: "routine-unknown", vars: { slug } } : { ok: false, status: 409, code: "routine-ambiguous", vars: { slug } };
 }

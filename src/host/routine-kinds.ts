@@ -17,6 +17,7 @@ export type RoutineMode = "off" | "observe" | "auto";
 /** Just enough of a skill for the runner. Keeps this module unaware of how skills are stored. */
 export interface Scheduled {
   slug: string;
+  process?: import("./routine-process.ts").RoutineProcess;
   name: string;
   path: string;
   schedule: Schedule;
@@ -61,6 +62,7 @@ export interface Scheduled {
 /** A routine that fires when its own URL is called (webhooks.ts). */
 export interface Hooked {
   slug: string;
+  process?: import("./routine-process.ts").RoutineProcess;
   mode?: RoutineMode;
   name: string;
   path: string;
@@ -80,6 +82,7 @@ export interface Hooked {
 
 export interface Listening {
   slug: string;
+  process?: import("./routine-process.ts").RoutineProcess;
   name: string;
   path: string;
   match: string;
@@ -125,6 +128,7 @@ export function listenerMatches(match: string, text: string): boolean {
 const shared = (boxId: string, skill: Skill) => ({
   boxId,
   slug: skill.slug,
+  ...(skill.process ? { process: skill.process } : {}),
   name: skill.name,
   path: skill.path,
   ...(skill.runAs !== undefined ? { runAs: skill.runAs } : {}),

@@ -1,5 +1,6 @@
 /** Skills: a saved prompt the agent runs, read from the box — what one is and the SKILL.md contract are docs/93. */
 
+import { processOf } from "./routine-process.ts";
 import { posix } from "node:path";
 import { envNumber } from "../config.ts";
 import { namesControlSurface } from "./control-surfaces.ts";
@@ -48,6 +49,7 @@ export const MAX_DESCRIPTION_CHARS = 400;
 export const SKILL_INDEX_CHARS = 13_500;
 
 export interface Skill {
+  process?: import("./routine-process.ts").RoutineProcess;
   /** The directory name, which is the id. Stable, and what a path is built from. */
   slug: string;
   name: string;
@@ -302,6 +304,9 @@ export const SKILL_FRONTMATTER_KEYS: ReadonlySet<string> = new Set([
   "description",
   "scope",
   "owner",
+  "process",
+  "process_role",
+  "process_owners",
   "schedule",
   "agent",
   "timezone",
@@ -572,6 +577,7 @@ export function skillFrom(
   return {
     skill: {
       slug,
+      ...processOf(parsed),
       name,
       description,
       scope,

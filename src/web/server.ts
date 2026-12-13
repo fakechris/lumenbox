@@ -275,6 +275,8 @@ import { browserSitesRoute, createSiteSessions } from "./browser-sites-routes.ts
 import { providerRests, quotaStatusLine } from "../host/provider-rest.ts";
 import { providerRestRoute, restNotice } from "./provider-rest-routes.ts";
 import { fallbackRoute } from "./provider-fallback-routes.ts";
+import { processFields } from "../host/routine-process.ts";
+import { scheduleRows, selectedHook, visibleResult } from "./process-view.ts";
 import { routineRunsRoute, runLookup } from "./routine-runs-routes.ts"; import { eventLedgerRoute, ledgerAccess } from "./event-ledger-routes.ts";
 import { clientStartAccess, composerSkills } from "./client-start-access.ts"; import { switchFromPage } from "./routine-switch.ts";
 import { deliverableRoute } from "./deliverable-routes.ts";
@@ -3859,13 +3861,8 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
         }
 
         if (route === "GET /api/schedules") {
-          const lastResults = new Map<string, ReturnType<typeof orchestrator.routineResults.list>[number]>();
-          for (const entry of orchestrator.routineResults.list().filter(entry => mayReadAgent(entry.agentId))) if (!lastResults.has(entry.slug)) lastResults.set(entry.slug, entry);
           send(res, 200, {
-            schedules: (await orchestrator.scheduler.status({ includeListeners: true })).filter(entry => mayReadBox(entry.boxId ?? registry.box.id)).map(entry => {
-              const last = lastResults.get(entry.slug);
-              return last === undefined ? entry : { ...entry, lastResult: { at: last.at, verdict: last.verdict, reason: last.reason, text: last.text.slice(0, 600), ...(last.result !== undefined ? { result: last.result } : {}) } };
-            }),
+            schedules: scheduleRows(await orchestrator.scheduler.status({ includeListeners: true }), orchestrator.routineResults.list(), { home: registry.box.id, mayReadBox, mayReadAgent }),
             armed: process.env.AGENTBOX_SCHEDULER !== "0",
             // The places (INV-430): the view groups routines by the box they live in.
             boxes: registry.listBoxes().filter(box => mayReadBox(box.id)).map(box => ({ id: box.id, name: box.name })),
@@ -3880,7 +3877,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
         const runsRoute = await routineRunsRoute(route, url, orchestrator.scheduler, { readJson: () => readJson(req) as Promise<Record<string, unknown>>, refused: () => refused(), by: () => (caller.userId !== undefined ? principals.resolve(caller.userId).name ?? caller.userId : "the operator"), ...runLookup(registry), mayReadAgent, mayReadBox: box => mayReadBox(box ?? registry.box.id) }) ?? eventLedgerRoute(route, url, orchestrator.eventIntake, mayReadAgent, vault) ?? await reminderRoute(route, orchestrator.pendingWork, { readJson: () => readJson(req) as Promise<Record<string, unknown>>, refused: () => refused(), agentName: id => registry.tryGet(id)?.profile.name, mayReadAgent }); if (runsRoute !== undefined) { if (runsRoute.status !== 0) send(res, runsRoute.status, runsRoute.body); return; } /* INV-1665 */ if (route === "GET /api/schedules/results") {
           const slug = url.searchParams.get("slug") ?? undefined;
           const limit = Math.max(1, Math.min(200, Number(url.searchParams.get("limit") ?? 50) || 50));
-          send(res, 200, { results: orchestrator.routineResults.list({ ...(slug !== undefined ? { slug } : {}), limit }).filter(entry => mayReadAgent(entry.agentId)) });
+          send(res, 200, { results: orchestrator.routineResults.list({ ...(slug !== undefined ? { slug } : {}) }).filter(entry => visibleResult(entry, { home: registry.box.id, mayReadBox, mayReadAgent })).slice(0, limit) });
           return;
         }
 
@@ -3891,10 +3888,10 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
           const hooked = await orchestrator.webhookRoutines();
           // Minted on sight rather than at save time: a routine's URL exists because the routine
           // does, and there is no separate act of creation for a person to forget.
-          const rows = hooked.map(routine => {
+          const rows = hooked.filter(row => mayReadBox(row.boxId ?? registry.box.id)).map(routine => {
             const record = webhooks.ensure(routine.boxId ?? orchestrator.registry.box.id, routine.slug);
             return {
-              slug: routine.slug,
+              slug: routine.slug, boxId: record.boxId,
               name: routine.name,
               url: `${publicBase()}/hooks/${record.id}`,
               secret: record.secret,
@@ -3914,7 +3911,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
           if (refusedRole("admin")) return;
           const body = await readJson(req);
           const slug = String(body.slug ?? "");
-          const record = webhooks.list().find(row => row.slug === slug);
+          const record = selectedHook(webhooks.list(), slug, body.boxId, mayReadBox);
           if (record === undefined) {
             send(res, 404, apiError("webhook-unknown", { slug }));
             return;
@@ -3931,7 +3928,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
           if (refusedRole("admin")) return;
           const body = await readJson(req);
           const slug = String(body.slug ?? "");
-          const record = webhooks.list().find(row => row.slug === slug);
+          const record = selectedHook(webhooks.list(), slug, body.boxId, mayReadBox);
           if (record === undefined) {
             send(res, 404, apiError("webhook-unknown", { slug }));
             return;
@@ -3945,6 +3942,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
 
         if (route === "POST /api/automations") {
           if (refused()) return;
+          if (!mayReadBox(registry.defaultBox().id)) { send(res, 403, apiError("box-not-yours")); return; }
           const body = await readJson(req);
           const name = typeof body.name === "string" ? body.name.trim() : "";
           const instruction = typeof body.body === "string" ? body.body.trim() : "";
@@ -4001,7 +3999,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
           if (triggerType === "schedule" && typeof body.timezone === "string" && body.timezone.trim() !== "") {
             frontmatter += `timezone: "${body.timezone.trim().replace(/"/g, '\\"')}"\n`;
           }
-          frontmatter += `paused: true\nauthored_by: web\n---\n`;
+          frontmatter += processFields(body) + `paused: true\nauthored_by: web\n---\n`;
           
           const fileContent = frontmatter + instruction + "\n";
           const dirPath = `${skillsDir(registry.defaultBox())}/${slug}`; // orchestrator.boxClient() is the installation's own box
@@ -4029,10 +4027,12 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
         if (route === "POST /api/schedules/run") {
           if (refused()) return;
           const body = await readJson(req), slug = String(body.slug ?? ""), asked = typeof body.boxId === "string" && body.boxId !== "" ? body.boxId : undefined; // the row's box: two may share a slug (INV-2756)
-          const entry = (await orchestrator.scheduler.status()).find(row => row.slug === slug && (asked === undefined || (row.boxId ?? registry.box.id) === asked));
+          const choices = (await orchestrator.scheduler.status()).filter(row => (row.kind === "schedule" || row.kind === "once") && row.slug === slug && (asked === undefined || (row.boxId ?? registry.box.id) === asked));
+          if (choices.length > 1) { send(res, 400, apiError("routine-ambiguous", { slug })); return; }
+          const entry = choices[0];
           const runner = entry && orchestrator.scheduler.runnerDecision({ slug, runAs: entry.agent, boxId: entry.boxId }).agent; // the agent that owns it, whose box decides (INV-2094)
-          if (entry && callerRole !== "admin" && !(runner ? mayReadAgent(runner) : mayReadBox(entry.boxId ?? registry.box.id))) { send(res, 403, apiError("box-not-yours")); return; }
-          const result = await orchestrator.scheduler.runNow(slug, asked);
+          if (!entry || !mayReadBox(entry.boxId ?? registry.box.id) || (runner && !mayReadAgent(runLookup(registry).agentOf(runner)?.id ?? runner))) { send(res, 403, apiError("box-not-yours")); return; }
+          const result = await orchestrator.scheduler.runNow(slug, asked ?? entry.boxId ?? registry.box.id);
           if (!result.ok) {
             send(res, 400, { error: result.reason });
             return;

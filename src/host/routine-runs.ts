@@ -39,6 +39,9 @@ export interface RoutineReason {
 
 /** One line of the ledger. Append-only, like everything else durable here. */
 export interface RunRecord {
+  process?: import("./routine-process.ts").RoutineProcess;
+  source?: import("./routine-process.ts").RoutineOrigin;
+  trigger?: string;
   slug: string;
   /** On disk, the box the routine lives in when it is not the installation's own (routine-ledger.ts, INV-2756); a line without it is the own box's. */
   box?: string;
@@ -115,6 +118,10 @@ export function readRunLedger(path: string): RunRecord[] {
 
 /** One run as a person reads it. */
 export interface RoutineRun {
+  process?: import("./routine-process.ts").RoutineProcess;
+  source?: import("./routine-process.ts").RoutineOrigin;
+  trigger?: string;
+  run?: string;
   at: string;
   outcome: RunResult | "skipped" | "observed" | "running" | "interrupted" | "ended" | "unchanged";
   reason?: string;
@@ -165,7 +172,7 @@ export function runsOf(records: readonly RunRecord[], slug: string, options: { l
     if (record.event === "finished" && record.retry !== undefined) continue;
     if (record.event === "started") {
       if (open !== undefined) open.outcome = "interrupted";
-      open = { at: record.at, outcome: "running", ...pick(record, ["agent", "deliver", "manual", "retry", "conversation", "check", "checkSaid"]) };
+      open = { at: record.at, outcome: "running", ...(record.process ? pick(record, ["run", "trigger", "process", "source"]) : {}), ...pick(record, ["agent", "deliver", "manual", "retry", "conversation", "check", "checkSaid"]) };
       runs.push(open);
     } else if (record.event === "finished") {
       const run = open ?? (runs.push({ at: record.at, outcome: "done" }), runs[runs.length - 1]!);

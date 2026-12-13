@@ -21,7 +21,7 @@ export const NEXT_AUTO_HOOKS_CSS = `
 `;
 
 export const NEXT_AUTO_HOOKS_JS = `
-// rows: slug → { url, secret, previousUntil, fired, lastFiredAt, lastResult }, or null until read.
+// rows: routine key → { url, secret, previousUntil, fired, lastFiredAt, lastResult }, or null until read.
 var autoHooks = { rows: null, reachable: true, failed: "", read: 0, shown: "", asking: null };
 var AUTO_HOOK_DOTS = "\\u2022".repeat(24);
 
@@ -35,7 +35,7 @@ function loadAutoHooks() {
   getJson("/api/hooks").then(function (got) {
     if (read !== autoHooks.read) return;
     var rows = {};
-    (got.hooks || []).forEach(function (row) { rows[row.slug] = row; });
+    (got.hooks || []).forEach(function (row) { rows[autoKey(row)] = row; });
     autoHooks.rows = rows; autoHooks.reachable = got.reachable !== false;
     if (next.view === "auto") render();
   }, function (error) {
@@ -59,7 +59,7 @@ function autoHookConfirm(routine, asking) {
   cancel.addEventListener("click", function () { autoHooks.asking = null; render(); });
   sure.addEventListener("click", function () {
     sure.disabled = cancel.disabled = true;
-    postJson(rotate ? "/api/hooks/rotate" : "/api/hooks/revoke-previous", { slug: routine.slug }).then(function () {
+    postJson(rotate ? "/api/hooks/rotate" : "/api/hooks/revoke-previous", { slug: routine.slug, ...(routine.boxId ? { boxId: routine.boxId } : {}) }).then(function () {
       toast(t(rotate ? "ui.next.auto.hook.rotated" : "ui.next.auto.hook.revoked"));
       autoHooksForget(); render();
     }, function (error) { autoHooks.asking = null; render(); failed(error); });
@@ -74,9 +74,9 @@ function autoHookBlock(routine) {
   if (!canOperateInstallation()) return el("p", "why", t("ui.next.auto.hook.adminOnly"));
   if (autoHooks.rows === null) loadAutoHooks();
   if (autoHooks.failed) return el("p", "why", t("ui.next.auto.hook.failed", { error: autoHooks.failed }));
-  var row = autoHooks.rows[routine.slug];
+  var row = autoHooks.rows[autoKey(routine)];
   if (!row) return el("p", "why", t("ui.next.auto.reading"));
-  var box = el("div", "hook"), keys = el("div", "acts"), shown = autoHooks.shown === routine.slug;
+  var box = el("div", "hook"), keys = el("div", "acts"), shown = autoHooks.shown === autoKey(routine);
   box.setAttribute("data-hook", routine.slug);
   box.appendChild(el("div", "why", t("ui.next.auto.hook.postHere")));
   box.appendChild(el("code", "card-code", row.url));
@@ -84,16 +84,16 @@ function autoHookBlock(routine) {
   box.appendChild(el("code", "card-code", shown ? row.secret : AUTO_HOOK_DOTS));
   var show = el("button", "act", t(shown ? "ui.next.auto.hook.hide" : "ui.next.auto.hook.show"));
   var copy = el("button", "act", t("ui.next.auto.hook.copy")), rotate = el("button", "act", t("ui.next.auto.hook.rotate"));
-  show.addEventListener("click", function () { autoHooks.shown = shown ? "" : routine.slug; render(); });
+  show.addEventListener("click", function () { autoHooks.shown = shown ? "" : autoKey(routine); render(); });
   copy.addEventListener("click", function () {
     navigator.clipboard.writeText(autoHookCall(row)).then(function () { toast(t("ui.next.auto.hook.copied")); }, failed);
   });
-  rotate.addEventListener("click", function () { autoHooks.asking = { slug: routine.slug, what: "rotate" }; render(); });
+  rotate.addEventListener("click", function () { autoHooks.asking = { slug: autoKey(routine), what: "rotate" }; render(); });
   [show, copy, rotate].forEach(function (button) { keys.appendChild(button); });
   if (row.previousUntil) {
     var revoke = el("button", "act", t("ui.next.auto.hook.revoke"));
     keys.appendChild(el("span", "why", t("ui.next.auto.hook.oldUntil", { when: new Date(row.previousUntil).toLocaleString() })));
-    revoke.addEventListener("click", function () { autoHooks.asking = { slug: routine.slug, what: "revoke" }; render(); });
+    revoke.addEventListener("click", function () { autoHooks.asking = { slug: autoKey(routine), what: "revoke" }; render(); });
     keys.appendChild(revoke);
   }
   box.appendChild(keys);
@@ -102,7 +102,7 @@ function autoHookBlock(routine) {
   if (row.lastFiredAt && row.lastResult && row.lastResult !== "ran") called += " (" + row.lastResult + ")";
   box.appendChild(el("div", "why", called));
   var asking = autoHooks.asking;
-  if (asking && asking.slug === routine.slug) box.appendChild(autoHookConfirm(routine, asking.what));
+  if (asking && asking.slug === autoKey(routine)) box.appendChild(autoHookConfirm(routine, asking.what));
   return box;
 }
 

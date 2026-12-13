@@ -48,12 +48,13 @@ import { backedOffUntil, laterOf } from "./routine-backoff.ts";
 import { IDLE_OWNER, idleDays, idleReason, type IdledRoutine, type IdleOwner } from "./routine-idle.ts";
 import { hostDown, missedWindows, type NamedStall, type RoutineStall, RoutineStalls, skippedNote, stallListed, tellNow } from "./routine-stall.ts";
 import { listenerPrompt, routineOffered, routineToolScope, triggerPrompt } from "./routine-prompt.ts";
-import { routineConversation, runRecord } from "./routine-session.ts";
+import { routineSource } from "./routine-process.ts";
+import { reportedLine, routineConversation, runRecord } from "./routine-session.ts";
 export { listenerPrompt, triggerPrompt } from "./routine-prompt.ts";
 import { ranInMain } from "./routine-desktop.ts";
-import { type Ended, endWords, MISSED, type NamedEnd, type RoutineEnd, RoutineEnds } from "./routine-end.ts";
-import { type CheckStatus, RoutineChecks, type RunCheck } from "./routine-check.ts";
-import type { Hooked, Listening, RoutineEvent, RoutineMode, Scheduled } from "./routine-kinds.ts";
+import { endWords, MISSED, type NamedEnd, RoutineEnds } from "./routine-end.ts";
+import { RoutineChecks, type RunCheck } from "./routine-check.ts";
+import type { Hooked, Listening, RoutineEvent, Scheduled } from "./routine-kinds.ts";
 import type { Urgency } from "./event-urgency.ts";
 import { type MissedEvents, notRun, OBSERVING, type Refused, standsDown } from "./event-undelivered.ts";
 import { listenerMatches } from "./routine-kinds.ts";
@@ -443,9 +444,10 @@ export class Scheduler {
    * routine taken for this run (`LiveRuns.begin`), which the run gives back as it ends.
    */
   private launch(
-    skill: { slug: string; name: string; boxId?: string; urgency?: Urgency; escalate?: string },
+    skill: { process?: import("./routine-process.ts").RoutineProcess; slug: string; name: string; boxId?: string; urgency?: Urgency; escalate?: string },
     agent: string,
     run: RunToken,
+    prompt: string,
     start: () => Promise<void | RunEnd>,
     started: Pick<RunRecord, "deliver" | "manual" | "retry" | "retryOf" | "check" | "checkSaid"> = {}
   ): Promise<Partial<RunEnd>> {
@@ -457,7 +459,8 @@ export class Scheduler {
     run.conversation = conversation;
     const assigned = this.checks.assigned(run.key, started);
     if (this.deps.requestHelp) run.requestHelp = (kind, ids) => this.deps.requestHelp!(run.key, agent, kind, ids ?? assigned);
-    this.record(run.key, "started", { run: run.id, agent, conversation, ...started });
+    if (skill.process) run.source = routineSource(run, prompt);
+    this.record(run.key, "started", { run: run.id, agent, conversation, ...(skill.process ? { process: skill.process, trigger: run.trigger, source: run.source! } : {}), ...started });
     this.stalled({ ...skill, ...started }, agent, "started", ended);
     return start()
       .then(result => { if (result) outcome = result; })
@@ -575,9 +578,10 @@ export class Scheduler {
       this.log(`${skill.name}: fired by a message in ${deliver}`);
       fired.push(skill.slug);
       const record = this.past(skill, run);
-      this.event(heard, this.launch(skill, agent, run, () => this.deps.run(
+      const prompt = listenerPrompt(skill.name, skill.path, { text: message.text, sender: message.senderLabel ?? "someone", chatKey: deliver }, routineOffered(skill.allowedTools)) + record;
+      this.event(heard, this.launch(skill, agent, run, prompt, () => this.deps.run(
         agent,
-        listenerPrompt(skill.name, skill.path, { text: message.text, sender: message.senderLabel ?? "someone", chatKey: deliver }, routineOffered(skill.allowedTools)) + record,
+        prompt,
         deliver,
         // No slug, as before: a listener run is not reconciled against commitments.
         undefined,
@@ -666,7 +670,7 @@ export class Scheduler {
       if (check.stop !== undefined) { this.live.end(run); this.stalled(skill, agent, check.stop[0], check.stop[1]); continue; }
       this.log(`${skill.name}: firing (${describeSchedule(skill.schedule)})`);
       const opening = this.opening(skill, agent, run, check.note);
-      void this.launch(skill, agent, run, () => this.deps.run(
+      void this.launch(skill, agent, run, opening, () => this.deps.run(
         agent,
         opening,
         skill.deliver,
@@ -696,44 +700,7 @@ export class Scheduler {
    */
   async listening(): Promise<readonly Listening[]> { return this.deps.listeners ? this.deps.listeners() : []; }
 
-  async status({ includeListeners = false } = {}): Promise<
-    readonly {
-      slug: string;
-      name: string;
-      described: string;
-      schedule: string;
-      agent: string | undefined;
-      timezone: string | undefined;
-      deliver: string | undefined;
-      deliverWhen: DeliverWhen | undefined;
-      authoredBy: string | undefined;
-      because: string | undefined;
-      lastRun: string | undefined;
-      /** The next firing by the tick's own rules; absent when it will not fire again. */
-      nextRun: string | undefined;
-      running: boolean;
-      paused: boolean;
-      /** Recurring, one-time (`@at`), or on call (INV-430): the view groups on this. */
-      kind: "schedule" | "once" | "webhook" | "message";
-      /** The box the routine lives in; absent means the installation's own. */
-      boxId: string | undefined;
-      /** How it may act (INV-1458); `modeDefaulted` when the file says nothing and auto is assumed. */
-      mode: RoutineMode;
-      modeDefaulted: boolean;
-      observed: { at: string; would: string; agent?: string }[];
-      /** The host's pause, when it stopped this routine itself (INV-1665): `paused` is true and this says why. */
-      hold: RoutineHold | undefined;
-      /** Failed runs in a row, towards the pause. */
-      failures: number;
-      /** The next five firings, by the tick's rules; empty when paused, ended or on call. */
-      upcoming: string[];
-      /** The end its file declares, its timed runs so far, and the end it has reached (INV-2654); absent on a routine with none. */
-      end?: RoutineEnd;
-      runsCounted?: number;
-      ended?: Ended;
-      check?: CheckStatus;
-    }[]
-  > {
+  async status({ includeListeners = false } = {}): Promise<readonly import("./routine-status.ts").RoutineStatus[]> {
     const skills = await this.deps.due().catch(() => []), k = (skill: { slug: string; boxId?: string }) => this.key(skill);
     const last = (skill: Scheduled) => this.oneTime.last(k(skill), skill.schedule, this.live.lastRun(k(skill)));
     const scheduled = skills.map(skill => ({
@@ -742,6 +709,7 @@ export class Scheduler {
       described: describeSchedule(skill.schedule),
       schedule: skill.schedule.source,
       agent: skill.runAs,
+      ...(skill.process ? { process: skill.process } : {}),
       timezone: skill.timezone,
       deliver: skill.deliver,
       deliverWhen: skill.deliverWhen,
@@ -777,6 +745,7 @@ export class Scheduler {
           described: event.kind === "webhook" ? "when its webhook is called" : event.skill.match,
           schedule: kind,
           agent: skill.runAs,
+          ...(skill.process ? { process: skill.process } : {}),
           timezone: undefined,
           deliver: hook?.deliver,
           deliverWhen: hook?.deliverWhen,
@@ -891,7 +860,7 @@ export class Scheduler {
       const runAndSay = this.deps.runAndSay;
       let said: string | undefined;
       let failure: string | undefined;
-      const run = this.launch(skill, agent, taken, async () => {
+      const run = this.launch(skill, agent, taken, prompt, async () => {
         try {
           const got = await runAndSay(agent, prompt, skill.allowedTools, skill.slug, taken);
           if (typeof got === "string") { said = got; return; }
@@ -899,7 +868,8 @@ export class Scheduler {
           if ("code" in got) { failure = `${skill.name} did not run: its agent is busy with an earlier request; send it again later.`; return got; }
           said = got.said;
           const { said: _said, ...ended } = got;
-          return ended;
+          const line = skill.process && reportedLine(said);
+          return line ? { ...ended, said: line } : ended;
         } catch (error) {
           failure = error instanceof Error ? error.message : String(error);
           throw error;
@@ -910,7 +880,7 @@ export class Scheduler {
       return typeof options.wait === "number" ? waitForWebhookRun(result, options.wait) : result;
     }
 
-    this.event(called, this.launch(skill, agent, taken, () => this.deps.run(agent, prompt, skill.deliver, skill.slug, skill.allowedTools, skill.deliverWhen, undefined, undefined, skill.urgency, taken), deliver));
+    this.event(called, this.launch(skill, agent, taken, prompt, () => this.deps.run(agent, prompt, skill.deliver, skill.slug, skill.allowedTools, skill.deliverWhen, undefined, undefined, skill.urgency, taken), deliver));
     return { ok: true };
   }
 
@@ -970,7 +940,7 @@ export class Scheduler {
     // different code path that skipped the very thing a person clicks it to test.
     const opening = this.opening(skill, agent, run);
     const start = () => this.deps.run(agent, opening, skill.deliver, skill.slug, skill.allowedTools, skill.deliverWhen, undefined, undefined, skill.urgency, run);
-    void this.launch(skill, agent, run, start, { ...(skill.deliver !== undefined ? { deliver: skill.deliver } : {}), ...(retry !== undefined ? { retry, ...(retryOf !== undefined ? { retryOf } : {}) } : { manual: true }) }).then(end => this.found(skill, agent, end));
+    void this.launch(skill, agent, run, opening, start, { ...(skill.deliver !== undefined ? { deliver: skill.deliver } : {}), ...(retry !== undefined ? { retry, ...(retryOf !== undefined ? { retryOf } : {}) } : { manual: true }) }).then(end => this.found(skill, agent, end));
     return { ok: true };
   }
 
