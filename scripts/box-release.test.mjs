@@ -3,9 +3,14 @@ import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { boxInputs, releasePlan } from "./box-release.mjs";
+import { boxInputs, previousIndex, releasePlan } from "./box-release.mjs";
 
 test("App provenance alone reuses both platforms while payloads and runtime pins invalidate reuse", t => {
+  const fail = stderr => () => { throw Object.assign(new Error(stderr), { stderr }); };
+  assert.equal(previousIndex(true, fail("unreachable")), "{}");
+  assert.equal(previousIndex(false, fail("repo:latest: not found")), "{}");
+  assert.equal(previousIndex(false, fail("manifest unknown")), "{}");
+  assert.throws(() => previousIndex(false, fail("unauthorized")), /unauthorized/);
   const root = mkdtempSync(join(tmpdir(), "box-release-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const put = (name, data) => writeFileSync(join(root, name), data);

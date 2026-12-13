@@ -29,6 +29,16 @@ export interface BoxUpdateDeps {
   apply?: (manager: BoxManager, options: { whenIdle: boolean; backup: boolean; interrupt?: boolean }) => ReturnType<typeof applyUpdate>;
 }
 
+export interface UpgradeNotice { image: string; runningId?: string }
+
+export function upgradeNotice(previous: UpgradeNotice | undefined, state: ImageState | undefined): UpgradeNotice | undefined {
+  if (!state) return previous;
+  const same = previous?.image === state.expectedRef && (!state.runningId || previous.runningId === state.runningId);
+  if (same && (!state.runningId || (state.available && state.compatibility === "unknown"))) return previous;
+  if (!needsBoxUpgrade(state)) return undefined;
+  return same ? previous : { image: state.expectedRef, runningId: state.runningId };
+}
+
 export class BoxUpdateService {
   private state: ImageState | undefined;
   private checkedAt: string | undefined;

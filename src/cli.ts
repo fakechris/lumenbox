@@ -276,7 +276,7 @@ async function cmdBoxUpgrade(argv: string[]): Promise<number> {
   try {
     const box = await manager.connect();
     findings = await preflight(box);
-    failing = await verifyBox(box);
+    failing = await verifyBox(box, "before");
   } catch (error) {
     failing = error instanceof Error ? error.message : String(error);
   }

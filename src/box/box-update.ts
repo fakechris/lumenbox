@@ -133,9 +133,12 @@ export async function applyUpdate(deps: UpdateDeps, options: UpdateOptions = {})
   const now = deps.now ?? Date.now;
   const before = await deps.state();
   if (before.compatibility === "upgrade-app") return { outcome: "failed", detail: "The box needs a newer app. Update the app before changing the box." };
-  if (before.ahead) return { outcome: "current", detail: "The running Box is newer than this app’s recommendation. Keeping it." };
+  if (before.ahead && !options.force) return { outcome: "current", detail: "The running Box is newer than this app’s recommendation. Keeping it." };
   if (!before.available && !options.force) return { outcome: "current", detail: `The box already runs ${before.expectedRef}.` };
 
+  const retained = before.ahead ? before.runningId : undefined;
+  if (before.ahead && !retained) return { outcome: "failed", detail: "Cannot identify the newer Box image to keep." };
+  const target = retained ?? before.expectedRef;
   let busy = options.interrupt ? [] : await deps.busy();
   if (busy.length > 0) {
     if (!options.whenIdle) return { outcome: "waiting", detail: "Work is in progress, so the box was not updated. Wait for it to finish, or choose Update now, which interrupts it.", busy };
@@ -153,10 +156,10 @@ export async function applyUpdate(deps: UpdateDeps, options: UpdateOptions = {})
     for (const file of await deps.backup()) say(`  ${file}`);
   }
 
-  say(`${before.needsPull ? "pulling and " : ""}recreating the box on ${before.expectedRef}; work and browser logins stay on their volumes`);
+  say(`${!retained && before.needsPull ? "pulling and " : ""}recreating the box on ${target}; work and browser logins stay on their volumes`);
   let status: BoxStatus;
   try {
-    status = await deps.recreate(undefined, say);
+    status = await deps.recreate(retained, say);
   } catch (error) {
     const why = error instanceof Error ? error.message : String(error);
     if (error instanceof RecreateRefusedError) return { outcome: "failed", detail: `${why} The existing box was left untouched.` };
@@ -171,7 +174,7 @@ export async function applyUpdate(deps: UpdateDeps, options: UpdateOptions = {})
   say("checking the box that came back");
   // A box that cannot even be connected to is the broken box the rollback is for, not an error.
   const broken = await deps.verify().catch((error: unknown) => error instanceof Error ? error.message : String(error));
-  if (broken === undefined) return { outcome: "updated", detail: `The box now runs ${before.expectedRef}.`, status };
+  if (broken === undefined) return { outcome: "updated", detail: `The box now runs ${target}.`, status };
   return goBack(deps, before, `the updated box does not work: ${broken}`);
 }
 

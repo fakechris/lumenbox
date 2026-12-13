@@ -36,6 +36,16 @@ export function boxInputs(root, args) {
   return hash(JSON.stringify([args, files]));
 }
 
+export function previousIndex(refresh, inspect) {
+  if (refresh) return "{}";
+  try {
+    return inspect();
+  } catch (error) {
+    if (/manifest[_ ]unknown|:latest: not found/i.test(String(error.stderr))) return "{}";
+    throw error;
+  }
+}
+
 export function releasePlan(version, inputs, raw, refresh = false) {
   if (!versionPattern.test(version) || !/^[a-f0-9]{64}$/.test(inputs)) throw new Error("Invalid release identity");
   const index = JSON.parse(raw);
@@ -52,7 +62,8 @@ export function releasePlan(version, inputs, raw, refresh = false) {
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const { VERSION, IMAGE, GITHUB_OUTPUT, REFRESH_RUNTIME } = process.env;
   const inputs = boxInputs("docker/box", releaseEngineBuildArgs(process.env));
-  const raw = execFileSync("docker", ["buildx", "imagetools", "inspect", "--raw", `${IMAGE}:latest`]);
+  const raw = previousIndex(REFRESH_RUNTIME === "true", () =>
+    execFileSync("docker", ["buildx", "imagetools", "inspect", "--raw", `${IMAGE}:latest`], { stdio: "pipe" }));
   const plan = releasePlan(VERSION, inputs, raw, REFRESH_RUNTIME === "true");
   console.log(`${plan.reuse ? "Reuse" : "Build"} Box ${plan.version} for App ${VERSION} (${inputs})`);
   for (const [key, value] of Object.entries(plan)) appendFileSync(GITHUB_OUTPUT, `${key}=${value}\n`);

@@ -3007,6 +3007,8 @@ test("the box update's backup is unticked unless the server says otherwise, and 
   const nodes = draw({ state: { runningRef: "fakechris/lumenbox:0.4.3", expectedRef: "fakechris/lumenbox:0.4.4" }, backupByDefault: false });
   const box = nodes.find(node => node.type === "checkbox")!;
   assert.ok(!nodes.some(node => node.text === "ui.next.boxset.available"), "no update notice without availability");
+  const future = draw({ state: { compatibility: "upgrade-app" } });
+  assert.deepEqual(future.filter(node => node.tag === "button").map(node => node.text), ["ui.next.boxset.check"]);
   const available = draw({ state: { available: true, needsPull: true }, backupByDefault: false });
   assert.ok(available.some(node => node.text === "ui.next.boxset.available"), "the available update is announced even if the image needs downloading");
   assert.ok(available.some(node => node.text === "ui.next.boxset.whenIdle"), "the announcement has an Apply update action in its section");

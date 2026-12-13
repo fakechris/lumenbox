@@ -40,15 +40,12 @@ function imageBlock() {
   if (!boxSet.image) return null;
   var box = el("section", "setting"), image = boxSet.image, state = image.state || {}, acts = el("div", "acts"), backup = el("input"), keep = el("label", "tool");
   box.appendChild(el("h2", "group", t("ui.next.boxset.image")));
-  if (state.compatibility === "upgrade-app") {
-    box.appendChild(el("p", "needbox", t("ui.versions.upgradeApp")));
-    box.appendChild(fact(t("ui.next.boxset.running"), state.runningVersion || state.runningRef || "—"));
-    return box;
-  }
-  if (state.compatibility === "upgrade-box") box.appendChild(el("p", "needbox", t("ui.versions.incompatible")));
+  var upgradeApp = state.compatibility === "upgrade-app";
+  if (upgradeApp) box.appendChild(el("p", "needbox", t("ui.versions.upgradeApp")));
+  else if (state.compatibility === "upgrade-box") box.appendChild(el("p", "needbox", t("ui.versions.incompatible")));
   else if (state.available && !image.running) box.appendChild(el("p", "why", t("ui.next.boxset.available")));
   box.appendChild(fact(t("ui.next.boxset.running"), state.runningVersion || state.runningRef || "—"));
-  box.appendChild(fact(t("ui.next.boxset.expected"), (state.expectedVersion || state.expectedRef || "—") + " · " + t("ui.next.boxset.image." + imageWord(image.state))));
+  if (!upgradeApp) box.appendChild(fact(t("ui.next.boxset.expected"), (state.expectedVersion || state.expectedRef || "—") + " · " + t("ui.next.boxset.image." + imageWord(image.state))));
   if (image.last) box.appendChild(el("p", "why", t("ui.next.boxset.last", { outcome: image.last.outcome, when: new Date(image.last.at).toLocaleString() }) + (image.last.detail ? " · " + image.last.detail : "")));
   if (image.running) {
     box.appendChild(el("div", "needbox", t("ui.next.boxset.updating")));
@@ -71,7 +68,7 @@ function imageBlock() {
   });
   if (boxSet.confirming === "now") { now.className = "act-danger"; now.textContent = t("ui.next.boxset.nowSure"); }
   acts.appendChild(check);
-  if (!state.ahead && imageWord(image.state) !== "current") { acts.appendChild(later); acts.appendChild(now); box.appendChild(keep); }
+  if (!upgradeApp && !state.ahead && imageWord(image.state) !== "current") { acts.appendChild(later); acts.appendChild(now); box.appendChild(keep); }
   box.appendChild(acts);
   return box;
 }
