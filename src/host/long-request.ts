@@ -71,8 +71,7 @@ export function continueAcrossBudget(tasks: TaskStore, slice: BudgetSlice, limit
   if (task.assigneeId !== slice.agentId || (task.conversation ?? "main") !== slice.conversation) return false;
 
   // A delivery can be the last call in a slice. Its turn cannot reclaim it as unfinished work.
-  if (slice.turnId !== undefined && task.history.some(change => change.run === slice.turnId &&
-    (change.delivery?.action === "submit" || change.delivery?.action === "handoff"))) return false;
+  if (slice.turnId !== undefined && task.delivery?.deliveredTurn === slice.turnId) return false;
 
   if (task.pursuit === undefined) {
     const pursuit = newPursuit({ objective: task.description ?? task.title, workId: slice.workId, completion: "answer", limits });
