@@ -28,7 +28,7 @@
  */
 
 import { createHash } from "node:crypto";
-import { helpText, isHelpKind, type RoutineHelp, type HelpKind } from "./routine-help.ts";
+import { handler, shiftNotice, type DutyEvent, helpText, isHelpKind, type RoutineHelp, type HelpKind } from "./routine-help.ts";
 import { isRoutineSuccess } from "./run-result.ts";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
@@ -107,6 +107,7 @@ export interface Failure {
 }
 
 type Line =
+  | { e: "duty"; key: string; at: string; change: DutyEvent }
   | ({ e: "failed"; key: string; at: string } & Failure)
   | { e: "resolved"; key: string; at: string; how: "succeeded" | "dismissed"; by?: string; reason?: string }
   /** Written by the first help webhook (INV-2999), which INV-3000 folded into the outbox; read and ignored. */
@@ -144,8 +145,21 @@ export class ExceptionLedger {
     }
   }
 
-  notified(id: string): void {
-    if (this.get(id)?.notifiedAt) return;
+  // Compare and append in the same synchronous turn, including after asynchronous scheduler checks.
+  duty(id: string, version: number, change: Omit<DutyEvent, "at">): boolean {
+    const entry = this.get(id);
+    if (!entry?.help?.owner || entry.resolvedAt || handler(entry.help) !== change.by ||
+      (entry.help.duty?.length ?? 0) !== version) return false;
+    const at = this.now().toISOString();
+    this.append({ e: "duty", key: this.keyOf(entry), at, change: { ...change, at } });
+    if (change.action === "handoff") this.onHelp?.(this.get(id)!);
+    return true;
+  }
+
+  notified(receipt: string): void {
+    const id = receipt.split(".")[0]!;
+    const entry = this.get(id);
+    if (entry?.notifiedAt || (entry?.help && shiftNotice(id, entry.help) !== receipt)) return;
     this.act(id, key => ({ e: "notified", key, at: this.now().toISOString() }));
   }
 
@@ -207,6 +221,12 @@ export class ExceptionLedger {
   /** `reason`: what the entry says from now on, when what it said is no longer true. */
   dismiss(id: string, by: string, reason?: string): ExceptionEntry | undefined {
     return this.act(id, key => ({ e: "resolved", key, at: this.now().toISOString(), how: "dismissed", by, ...(reason !== undefined ? { reason: cut(reason, 400) } : {}) }));
+  }
+
+  repaired(id: string, by: string): void {
+    const entry = this.get(id);
+    if (entry?.help?.kind !== "credential" || entry.help.origin?.runId || !entry.help.origin?.channel) return;
+    this.act(id, key => ({ e: "resolved", key, at: this.now().toISOString(), how: "succeeded", by }));
   }
 
   hand(id: string, by: string): ExceptionEntry | undefined {
@@ -293,6 +313,10 @@ export class ExceptionLedger {
       }
       if (open === undefined || open.resolvedAt !== undefined) continue;
       if (line.e === "resolved") Object.assign(open, { resolvedAt: line.at, resolution: line.how, ...(line.by !== undefined ? { resolvedBy: line.by } : {}), ...(line.reason !== undefined ? { reason: line.reason } : {}) });
+      else if (line.e === "duty") {
+        if (line.change.action === "handoff") delete open.notifiedAt;
+        if (open.help) { open.help.duty ??= []; open.help.duty.push(line.change); }
+      }
       else if (line.e === "webhook") continue;
       else if (line.e === "notified") open.notifiedAt = line.at;
       else if (line.e === "handed") Object.assign(open, { handedAt: line.at, handedBy: line.by });
@@ -377,9 +401,9 @@ export function noteUnheldPromise(ledger: ExceptionLedger, agentId: string, conv
  * A run that ended without saying how it went is the owner's to look at too (INV-2973): it may have done nothing and said so
  * in prose only. One entry per failure window, as any failure: the next silent run counts on it.
  */
-export function noteRoutineHelp(ledger: ExceptionLedger, slug: string, agent: string, kind: HelpKind, owner?: string, alertIds?: string[]): void {
+export function noteRoutineHelp(ledger: ExceptionLedger, slug: string, agent: string, kind: HelpKind, owner?: string, alertIds?: string[], origin?: import("./routine-help.ts").HelpOrigin): void {
   for (const alertId of alertIds?.length ? alertIds : [undefined]) {
-    ledger.failed({ kind: "routine", agent, subject: slug, notice: true, help: { kind, ...(alertId ? { alertId } : {}), ...(owner ? { owner } : {}) }, reason: slug + " — " + helpText[kind].en });
+    ledger.failed({ kind: "routine", agent, subject: slug, notice: true, help: { kind, ...(origin ? { origin } : {}), ...(alertId ? { alertId } : {}), ...(owner ? { owner } : {}) }, reason: slug + " — " + helpText[kind].en });
   }
 }
 
@@ -551,4 +575,12 @@ export function noteForPeople(ledger: ExceptionLedger, task: { id: string; assig
   } catch (failure) {
     console.error(`[exceptions] ${failure instanceof Error ? failure.message : String(failure)}`); // bookkeeping never stops the sweep
   }
+}
+
+export function routineReports(ledger: () => ExceptionLedger, owner: (agent: string) => string | undefined,
+  key: (skill: { slug: string; boxId?: string }) => string): Pick<import("./schedule-deps.ts").SchedulerDeps, "requestHelp" | "finished"> {
+  return {
+    requestHelp: (name, agent, kind, ids, origin) => noteRoutineHelp(ledger(), name, agent, kind, owner(agent), ids, origin),
+    finished: (skill, agent, result, reason, code, ids) => noteRoutineEnd(ledger(), key(skill), agent, result, reason, code, ids),
+  };
 }

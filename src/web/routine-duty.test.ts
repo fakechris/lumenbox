@@ -1,0 +1,179 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { join } from "node:path";
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+import { ExceptionLedger, noteRoutineEnd, noteRoutineHelp } from "../host/exceptions.ts";
+import { Scheduler, parseSchedule } from "../host/schedule.ts";
+import { handler, type HelpKind } from "../host/routine-help.ts";
+import { exceptionRoute, type ExceptionRouteDeps } from "./exception-routes.ts";
+
+useTempDirCleanup();
+
+function fixture(kind: HelpKind) {
+  const dir = tempDir("duty-"), path = join(dir, "issues");
+  const ledger = new ExceptionLedger(path);
+  const calls: string[] = [];
+  const open = () => noteRoutineHelp(ledger, "watch", "ada", kind, "alice", ["A"]);
+  open();
+  const id = ledger.list()[0]!.id;
+  const parsed = parseSchedule("@every 30m");
+  assert.ok("schedule" in parsed);
+  const scheduler = new Scheduler({
+    path: join(dir, "runs"), due: async () => [{ slug: "watch", name: "Watch", path: "/watch", schedule: parsed.schedule }], defaultAgent: () => "ada",
+    hooked: async () => [{ slug: "watch", name: "Watch", path: "/watch", webhook: true }],
+    run: async (_agent, prompt) => {
+      calls.push(prompt);
+      return { result: "done" };
+    },
+    finished: (skill, agent, result, reason, code, ids) => noteRoutineEnd(ledger, skill.slug, agent, result, reason, code, ids),
+  });
+  const people = ["alice", "bob", "admin", "outsider", "reader"].map(id => ({
+    id, identities: [id], name: id, role: id === "admin" ? "admin" as const : id === "reader" ? "viewer" as const : "driver" as const,
+  }));
+  const send = async (person: string, action: string, version: number, target?: string, text?: string) => {
+    const deps: ExceptionRouteDeps = {
+      ledger, viewer: { person, admin: person === "admin" },
+      by: () => person, readJson: async () => ({ id, action, version, target, text, by: "forged" }),
+      mayRead: () => true, refused: () => false, titleOf: () => "", retry: {} as ExceptionRouteDeps["retry"],
+      duty: { people: () => people, scheduler, onDuty: (_, id, admin) => people.some(p => p.id === id && id !== "outsider" && p.role !== "viewer" && (!admin || p.role === "admin")) },
+    };
+    return (await exceptionRoute("POST /api/exceptions/duty", deps))!.status;
+  };
+  return { ledger, path, calls, open, id, send };
+}
+
+test("shift survives replay and repeated failure, stale and concurrent answers cannot repeat a run", async () => {
+  const { ledger, path, calls, open, id, send } = fixture("input");
+  assert.equal(await send("alice", "handoff", 0, "reader"), 409);
+  assert.equal(await send("alice", "handoff", 0, "outsider"), 409);
+  assert.equal(await send("alice", "handoff", 0, "bob"), 200);
+  open();
+  ledger.compact();
+  const replay = new ExceptionLedger(path).list();
+  assert.equal(replay.length, 1);
+  assert.equal(handler(replay[0]!.help!), "bob");
+  assert.equal(replay[0]!.help!.duty![0]!.by, "alice");
+  assert.equal(await send("alice", "answer", 1, undefined, "obsolete"), 404);
+  assert.equal(await send("bob", "answer", 0, undefined, "obsolete"), 409);
+  noteRoutineHelp(ledger, "watch", "ada", "input", "alice", ["B"]);
+  const answer = () => send("bob", "answer", 1, undefined, "warehouse 4");
+  assert.deepEqual((await Promise.all([answer(), answer()])).sort(), [200, 409]);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(calls.length, 1);
+  assert.match(calls[0]!, /warehouse 4/);
+  assert.ok(ledger.get(id)?.resolvedAt);
+  assert.equal(ledger.list().filter(row => !row.resolvedAt && row.help).map(e => e.help!.alertId).join(), "B");
+});
+
+test("connection repair is admin-only and accepts no credential text", async () => {
+  const { send, calls } = fixture("credential");
+  assert.equal(await send("alice", "resume", 0), 409);
+  assert.equal(await send("alice", "handoff", 0, "bob"), 409);
+  assert.equal(await send("alice", "handoff", 0, "admin"), 200);
+  assert.equal(await send("admin", "resume", 1, undefined, "secret"), 409);
+  assert.equal(await send("admin", "resume", 1), 200);
+  assert.equal(calls.length, 1);
+});
+
+test("a risk handoff cannot approve, declining asks for another route", async () => {
+  const { send, calls } = fixture("risk");
+  assert.equal(await send("alice", "handoff", 0, "bob"), 200);
+  assert.equal(await send("bob", "approve", 1), 409);
+  assert.equal(await send("bob", "answer", 1, undefined, "yes"), 409);
+  assert.equal(await send("bob", "decline", 1), 200);
+  assert.match(calls[0]!, /alternative without that action/);
+});
+
+test("asking a question leaves the same episode open even if the model reports done", async () => {
+  const { send, ledger, id } = fixture("input");
+  assert.equal(await send("alice", "ask", 0, undefined, "which field?"), 200);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(ledger.get(id)?.resolvedAt, undefined);
+  assert.equal(await send("alice", "answer", 1, undefined, "unit cost"), 200);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.ok(ledger.get(id)?.resolvedAt);
+});
+
+test("a real credential hold is only lifted after the connection check passes", async () => {
+  const dir = tempDir("connection-"), ledger = new ExceptionLedger(join(dir, "exceptions"));
+  const parsed = parseSchedule("@every 30m");
+  assert.ok("schedule" in parsed);
+  let missing = true, starts = 0;
+  const scheduler = new Scheduler({
+    path: join(dir, "runs"), defaultAgent: () => "ada",
+    due: async () => [{ slug: "watch", name: "Watch", path: "/watch", schedule: parsed.schedule }],
+    precheck: async () => missing ? { code: "missing_credentials", text: "missing" } : undefined,
+    requestHelp: (key, agent, kind) => noteRoutineHelp(ledger, key, agent, kind, "alice"),
+    finished: (skill, agent, result, why, code, ids) => noteRoutineEnd(ledger, skill.slug, agent, result, why, code, ids),
+    run: async () => { starts++; return { result: "done" }; },
+  });
+  assert.equal((await scheduler.runKey("watch")).ok, false);
+  const entry = ledger.list().find(e => e.help)!;
+  assert.ok(ledger.duty(entry.id, 0, { by: "alice", action: "handoff", target: "admin" }));
+  const retry = () => scheduler.resumeDuty("watch", { by: "admin", agent: "ada", action: "resume", instruction: "recheck",
+    accept: () => ledger.duty(entry.id, 1, { by: "admin", action: "resume" }) });
+  assert.equal((await retry()).ok, false);
+  assert.equal(scheduler.held().length, 1);
+  missing = false;
+  assert.ok((await retry()).ok);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(starts, 1);
+  assert.equal(scheduler.held().length, 0);
+  assert.ok(ledger.get(entry.id)?.resolvedAt);
+});
+
+test("a webhook duty response reads its exact input across restart even with a schedule of the same name", async () => {
+  const dir = tempDir("original-"), ledger = new ExceptionLedger(join(dir, "exceptions"));
+  const parsed = parseSchedule("@every 30m");
+  assert.ok("schedule" in parsed);
+  const messages: { role: string; text: string; causedBy: string[] }[] = [];
+  let resumed = "";
+  const make = () => new Scheduler({
+    path: join(dir, "runs"), defaultAgent: () => "ada",
+    due: async () => [{ slug: "watch", name: "Watch", path: "/watch", schedule: parsed.schedule }],
+    hooked: async () => [{ slug: "watch", name: "Watch", path: "/watch", webhook: true }],
+    requestHelp: (key, agent, kind, ids, origin) => noteRoutineHelp(ledger, key, agent, kind, "alice", ids, origin),
+    readInput: () => messages,
+    run: async (_, prompt, _deliver, _slug, _tools, _when, _identity, _origin, _urgency, run) => {
+      if (messages.length) { resumed = prompt; return { result: "done" }; }
+      messages.push({ role: "user", text: prompt, causedBy: [run!.source!.messageId] });
+      run!.requestHelp!("input");
+      return { result: "blocked", code: "help_input" };
+    },
+  });
+  await make().fireWebhook({ slug: "watch" }, JSON.stringify({ alertId: "A", warehouse: 642 }));
+  await new Promise(resolve => setImmediate(resolve));
+  const entry = ledger.list().find(e => e.help)!;
+  const resume = () => make().resumeDuty("watch", { by: "alice", action: "answer", alertId: "A", agent: "ada", origin: entry.help!.origin!,
+    instruction: "use cost", accept: () => ledger.duty(entry.id, 0, { by: "alice", action: "answer" }) });
+  const text = messages[0]!.text;
+  messages[0]!.text = "other alert";
+  assert.equal((await resume()).ok, false);
+  messages[0]!.text = text;
+  assert.ok((await resume()).ok);
+  assert.match(resumed, /642/);
+  assert.match(resumed, /use cost/);
+});
+
+test("repair unblocks a pre-start webhook without inventing or replaying an event", async () => {
+  const dir = tempDir("preflight-"), ledger = new ExceptionLedger(join(dir, "exceptions"));
+  let missing = true, starts = 0;
+  const scheduler = new Scheduler({
+    path: join(dir, "runs"), defaultAgent: () => "ada", due: async () => [],
+    hooked: async () => [{ slug: "watch", name: "Watch", path: "/watch", webhook: true }],
+    precheck: async () => missing ? { code: "missing_credentials", text: "missing" } : undefined,
+    requestHelp: (key, agent, kind, ids, origin) => noteRoutineHelp(ledger, key, agent, kind, "admin", ids, origin),
+    run: async () => { starts++; return { result: "done" }; },
+  });
+  assert.equal((await scheduler.fireWebhook({ slug: "watch" }, "original")).ok, false);
+  const entry = ledger.list().find(e => e.help)!;
+  missing = false;
+  const repaired = await scheduler.resumeDuty("watch", { by: "admin", agent: "ada", action: "resume", origin: entry.help!.origin!,
+    instruction: "recheck", accept: () => ledger.duty(entry.id, 0, { by: "admin", action: "resume" }) });
+  assert.ok(repaired.repaired);
+  ledger.repaired(entry.id, "admin");
+  assert.ok(ledger.get(entry.id)?.resolvedAt);
+  assert.equal(starts, 0);
+  assert.ok((await scheduler.fireWebhook({ slug: "watch" }, "new event")).ok);
+  assert.equal(starts, 1);
+});

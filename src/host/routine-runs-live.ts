@@ -45,6 +45,7 @@ type Started = { ok: true } | { ok: false; reason: string };
  * told of them — given up when the run ends having started, and by no other run.
  */
 export interface Run {
+  clarifying?: boolean;
   alertIds?: string[];
   incident?: import("./routine-incidents.ts").IncidentActions;
   source?: import("./routine-process.ts").RoutineOrigin;

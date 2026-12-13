@@ -177,6 +177,7 @@ export const SERVER_ERRORS = {
   "err.agent-unknown": ["没有智能体{agent}", "No agent {agent}"],
   "err.spend-operating-invalid": ["operating 只能是 \"continuous\" 或 \"stops\"", "operating must be \"continuous\" or \"stops\""],
   "err.exception-unknown": ["异常列表里没有{id}", "No entry {id} on the exception list"],
+  "err.duty-unavailable": ["请求已变更、无法续办或你没有处理权限，请刷新收件箱。", "Request changed, unavailable or outside your authority. Refresh your inbox."],
   "err.exception-resolved": ["{id}已经解决或被忽略", "{id} is already resolved or dismissed"],
   "err.help-webhook-url": ["这个通知地址不能用：{reason}", "This webhook address cannot be used: {reason}"],
   "err.help-webhook-unknown": ["{scope}没有设置通知地址", "No webhook address is set for {scope}"],

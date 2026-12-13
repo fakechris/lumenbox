@@ -306,6 +306,66 @@ function inboxRow(item, readOnly) {
     go.addEventListener("click", place.go);
     acts.appendChild(go);
   }
+  if (item.duty) {
+    body.appendChild(el("div", "why", t("ui.next.duty." + item.duty.kind) + (item.duty.alertId ? " · " + item.duty.alertId : "")));
+    var handle = el("button", "act", t("ui.next.duty.handle"));
+    var dutyKey = "duty:" + item.ref + ":" + item.duty.version;
+    function showDuty(draft) {
+        var choices = draft.choices;
+        var form = el("div", "decide"), text = el("textarea"), person = el("select");
+        text.dataset.editKey = dutyKey + ":note";
+        person.dataset.editKey = dutyKey + ":person";
+        function action(name) {
+          var button = el("button", "act", t("ui.next.duty." + name));
+          button.addEventListener("click", function () {
+            button.disabled = true;
+            var payload = { id: item.ref, version: item.duty.version, action: name };
+            if (name === "handoff") payload.target = person.value;
+            else if (name !== "resume") payload.text = text.value;
+            postJson("/api/exceptions/duty", payload).then(function (result) {
+              if (result && result.repaired) toast(t("ui.next.duty.repaired"));
+              delete store.ui.forms[dutyKey];
+              under.replaceChildren(el("div", "why", t("ui.next.duty.saved")));
+              refresh();
+            }, function (error) { button.disabled = false; failed(error); });
+          });
+          form.appendChild(button);
+        }
+        if (item.duty.kind === "credential") {
+          form.appendChild(el("div", "why", t("ui.next.duty.repair")));
+          if (draft.canRepair) action("resume");
+        } else {
+          text.setAttribute("aria-label", t("ui.next.duty.note"));
+          text.placeholder = t("ui.next.duty.note");
+          text.value = draft.text;
+          text.addEventListener("input", function () { draft.text = text.value; });
+          form.appendChild(text);
+          if (item.duty.kind === "input") action("answer");
+          action("ask"); action("decline");
+        }
+        if (choices.length) {
+          person.setAttribute("aria-label", t("ui.next.duty.handoff"));
+          choices.forEach(function (p) { var opt = el("option", "", p.name + " · " + p.id); opt.value = p.id; person.appendChild(opt); });
+          if (draft.target) person.value = draft.target;
+          person.addEventListener("change", function () { draft.target = person.value; });
+          form.appendChild(person); action("handoff");
+        }
+        under.replaceChildren(form);
+    }
+    if (store.ui.forms[dutyKey]) showDuty(store.ui.forms[dutyKey]);
+    handle.addEventListener("click", function () {
+      getJson("/api/exceptions").then(function (data) {
+        if (!node.isConnected) return;
+        var choices = (data.shifts || {})[item.ref];
+        if (!choices) { refresh(); return; }
+        var draft = store.ui.forms[dutyKey] || { text: "" };
+        draft.choices = choices; draft.canRepair = data.canRepair;
+        store.ui.forms[dutyKey] = draft;
+        showDuty(draft);
+      }, failed);
+    });
+    acts.appendChild(handle);
+  }
   if (item.kind === "approval") {
     var approve = el("button", "act-primary", t("ui.next.act.approve")), deny = el("button", "act", t("ui.next.act.deny"));
     approve.addEventListener("click", function () { postJson("/api/approve", { id: item.ref, scope: "once" }).then(function () { settle(node, t("ui.next.done.approved")); }, failed); });
@@ -455,8 +515,21 @@ function questionAnswerForm(item, onSent) {
 function renderInbox(view) {
   if (next.mine.length === 0) view.appendChild(el("p", "empty", t("ui.next.inbox.empty")));
   var list = el("div", "list");
+  var shifts = new Map(), active = new Set();
+  next.mine.forEach(function (item) {
+    if (!item.duty) return;
+    active.add("duty:" + item.ref + ":" + item.duty.version);
+    var process = item.duty.process;
+    if (!shifts.has(process)) shifts.set(process, []);
+    shifts.get(process).push(item);
+  });
+  Object.keys(store.ui.forms).forEach(function (key) { if (key.startsWith("duty:") && !active.has(key)) delete store.ui.forms[key]; });
+  shifts.forEach(function (items, process) {
+    list.appendChild(el("h2", "group", process));
+    items.forEach(function (item) { list.appendChild(inboxRow(item)); });
+  });
   INBOX_GROUPS.forEach(function (name) {
-    var items = next.mine.filter(function (item) { return nextInboxGroupOf(item.kind) === name; });
+    var items = next.mine.filter(function (item) { return !item.duty && nextInboxGroupOf(item.kind) === name; });
     if (items.length === 0) return;
     list.appendChild(el("h2", "group", t("ui.next.group." + name)));
     items.forEach(function (item) { list.appendChild(inboxRow(item)); });

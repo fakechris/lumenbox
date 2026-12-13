@@ -36,16 +36,12 @@ import { describeSchedule, nextFire, type Schedule } from "./schedule-time.ts";
 import { RoutineOnce } from "./routine-once.ts";
 import { envNumber } from "../config.ts";
 import { waitForWebhookRun, webhookPrompt } from "./webhooks.ts";
-import type { DeliverWhen } from "./routine-resolve.ts";
-import type { RunResult } from "./run-result.ts";
-/** How one run ended, as its runner tells it: the result, why, a code, its own turns' tokens (INV-2153), and what it reported in one line (INV-2641). */
-type RunEnd = { result: RunResult; reason?: string; code?: string; tokens?: number; said?: string; found?: string };
 import { RunLedger, type RoutinePlace } from "./routine-ledger.ts";
 import { MISSING_CREDENTIALS } from "./credential-coverage.ts";
 import { RoutineHolds, runsOf, tookNothing, type RoutineHold, type RoutineReason, type RoutineRun, type RunRecord } from "./routine-runs.ts";
 import { upcomingFires } from "./schedule-time.ts";
 import { backedOffUntil, laterOf } from "./routine-backoff.ts";
-import { IDLE_OWNER, idleDays, idleReason, type IdledRoutine, type IdleOwner } from "./routine-idle.ts";
+import { IDLE_OWNER, idleDays, idleReason, type IdledRoutine } from "./routine-idle.ts";
 import { hostDown, missedWindows, type NamedStall, type RoutineStall, RoutineStalls, skippedNote, stallListed, tellNow } from "./routine-stall.ts";
 import { listenerPrompt, routineOffered, routineToolScope, triggerPrompt } from "./routine-prompt.ts";
 import { RoutineIncidents, webhookAlert } from "./routine-incidents.ts";
@@ -54,7 +50,7 @@ import { reportedLine, routineConversation, runRecord } from "./routine-session.
 export { listenerPrompt, triggerPrompt } from "./routine-prompt.ts";
 import { ranInMain } from "./routine-desktop.ts";
 import { endWords, MISSED, type NamedEnd, RoutineEnds } from "./routine-end.ts";
-import { RoutineChecks, type RunCheck } from "./routine-check.ts";
+import { RoutineChecks } from "./routine-check.ts";
 import type { Hooked, Listening, RoutineEvent, Scheduled } from "./routine-kinds.ts";
 import type { Urgency } from "./event-urgency.ts";
 import { type MissedEvents, notRun, OBSERVING, type Refused, standsDown } from "./event-undelivered.ts";
@@ -66,6 +62,7 @@ import type { RoutineLifecycleEvent, RoutineLifecycleListener } from "./routine-
 export { type NamedFailure, passingFailure, ROUTINE_RETRIES, routineRetryDelayMs } from "./routine-retry.ts";
 export type { RoutineLifecycleEvent, RoutineLifecycleListener } from "./routine-lifecycle.ts";
 import { join } from "node:path";
+import { dutyAvailable, originalPrompt, type DutyResume } from "./routine-help.ts";
 import { decideRunner } from "./routine-runner.ts";
 import { closesRetry, LiveRuns, type RunToken } from "./routine-runs-live.ts";
 import { agentboxHome } from "../config.ts";
@@ -82,90 +79,8 @@ export function scheduleLogPath(): string {
   return process.env.AGENTBOX_SCHEDULE_LOG ?? join(agentboxHome(), "schedules.jsonl");
 }
 
-export interface SchedulerDeps {
-  allowed?: (skill: { slug: string; boxId?: string }) => boolean;
-  /** The installation's own box: its routines keep their bare slug as their key, on disk and in memory (routine-ledger.ts, INV-2756). */
-  homeBox?: () => string;
-  /** The skills with schedules, re-read each tick so an edit takes effect without a restart. */
-  due: () => Promise<readonly Scheduled[]>;
-  /** The skills with listeners, re-read on each message so an edit takes effect at once. */
-  listeners?: () => Promise<readonly Listening[]>;
-  /** The skills that fire on a webhook, re-read per call for the same reason. */
-  hooked?: () => Promise<readonly Hooked[]>;
-  /**
-   * Runs a turn and comes back with what the agent said.
-   *
-   * Only a waiting webhook needs this: the caller is holding an HTTP connection open and the
-   * point of waiting is to hand back the answer. Everything else fires and forgets.
-   */
-  /** What the turn said, with its own result and tokens when known (INV-2153); a failed `code` when it never started. */
-  runAndSay?: (agent: string, prompt: string, toolScope?: readonly string[], slug?: string, run?: RunToken) => Promise<string | (RunEnd & { said: string }) | { result: "failed"; code: string; reason: string }>;
-  /**
-   * Starts a turn. Rejecting is fine: the next window is the retry.
-   *
-   * `deliver` is the chat this run reports to, when the skill named one — the runner
-   * hands it over rather than resolving it, because which conversation a chatKey means
-   * and how a reply reaches it are the caller's business, not the clock's.
-   */
-  /**
-   * `slug` names the routine whose commitments are reconciled afterwards; `identity` names
-   * whose result history the run is written to when that is not the same thing (INV-802):
-   * a listener passes no slug, because a listener run is not reconciled, but its results
-   * are its own — not one `ad-hoc` history every listener shares.
-   */
-  run: (agent: string, prompt: string, deliver?: string, slug?: string, toolScope?: readonly string[], deliverWhen?: DeliverWhen, identity?: string, origin?: string, urgency?: Urgency, run?: RunToken) => Promise<void | RunEnd>;
-  /**
-   * Asked before every run (INV-1666): a reason means "not now" — the window is skipped with it and
-   * the routine is held until a person resumes it, through the same `skip` / `hold` doors as the
-   * overlap rule and the failure streak. Undefined, or no check at all, runs.
-   */
-  precheck?: (skill: { slug: string; name: string; boxId?: string }, agent: string) => Promise<RoutineReason | undefined>;
-  /** Runs a routine's own `check:` in its box before a timed window (routine-check.ts, INV-2653). Absent: a routine that names one runs every window and says the check failed. */
-  check?: RunCheck;
-  /** When a person last wrote to a box, so a routine nobody is around for pauses (INV-741, routine-idle.ts). Absent: never. */
-  idle?: IdleOwner;
-  /** Every run's end (INV-1741): the exception list counts a failed one and resolves on a success. */
-  requestHelp?: (key: string, agent: string, kind: import("./routine-help.ts").HelpKind, ids?: string[]) => void;
-  finished?: (skill: { slug: string; name: string }, agent: string, result: RunResult | undefined, reason: string | undefined, code?: string, ids?: string[]) => void;
-  /** A due window did not run and the routine's stall stands at this (INV-2646): the exception list's one entry. `over`: a run started and ended it, or the routine was switched off or removed. */
-  stalled?: (stall: NamedStall, over?: "started" | "off" | "missed") => void;
-  /** A routine reached the end its file declares (routine-end.ts, INV-2654): once, when the host first sees it. */
-  ended?: (ended: NamedEnd) => void;
-  /** How a task closed — done, dropped — for a routine that is `for:` it; undefined while it is live or unknown. */
-  taskOver?: (taskId: string) => string | undefined;
-  /** A routine in observe mode was triggered and did not run (INV-1458); the audit row. */
-  observed?: (slug: string, would: string) => void;
-  /**
-   * What a routine committed to last time and where it stands (INV-528), prepended to
-   * its prompt so a retro opens with its own previous "next week" rather than a blank.
-   */
-  priorCommitments?: (slug: string) => string | undefined;
-  /** Why the agent cannot take a routine's turn in its chat now (INV-2036): skipped when due, refused by hand, never a 0-second Done. */
-  busy?: (skill: { slug: string; name: string; deliver?: string; allowedTools?: readonly string[] }, agent: string) => RoutineReason | undefined;
-  /** What a run is told, once, when its routine lost the desktop by moving out of the main conversation (routine-desktop.ts, INV-2684). */
-  lostDesktop?: (skill: Scheduled, agent: string, inMainBefore: boolean) => string;
-  /** The work directory of an agent's box, which a run's prompt names (INV-1737); the image's when not given. */
-  workDirOf?: (agent: string) => string;
-  /** Who a schedule wakes when it names nobody. */
-  /** The agent a skill runs as when its file names none: the box's first, or the installation's. */
-  defaultAgent: (boxId?: string) => string | undefined;
-  /** Resolves a name to an agent id, so `agent:` can be compared against the default. */
-  resolveAgent?: (nameOrId: string) => string | undefined;
-  /**
-   * Who the host saw write this skill, when it saw anyone (skill-provenance.ts). What lets a skill
-   * run as the agent that wrote it, and nobody else.
-   */
-  writerOf?: (slug: string) => { agentId: string; agentName: string } | undefined;
-  now?: () => Date;
-  log?: (line: string) => void;
-  /** What an agent has been billed since a moment, so each run's cost goes on its record. */
-  spentSinceAgent?: (sinceMs: number, agentId: string) => number;
-  /**
-   * Where to keep the run history. `null` means keep none, which is what a test wants; omitted means
-   * the default path, which is what production wants.
-   */
-  path?: string | null;
-}
+import type { SchedulerDeps, RunEnd } from "./schedule-deps.ts";
+export type { SchedulerDeps } from "./schedule-deps.ts";
 
 /**
  * Fires scheduled skills, one at a time per skill.
@@ -382,7 +297,7 @@ export class Scheduler {
    * here is held as well — a missing credential stays missing until a person acts, and a skip every
    * window until then would be the same line on the run list forty times.
    */
-  private async refusal(skill: { slug: string; name: string; boxId?: string }, agent: string, manual?: boolean): Promise<Refused | undefined> {
+  private async refusal(skill: { slug: string; name: string; boxId?: string }, agent: string, manual?: boolean, channel?: "webhook" | "listener"): Promise<Refused | undefined> {
     if (this.deps.precheck === undefined) return undefined;
     let reason: RoutineReason | undefined;
     try {
@@ -397,7 +312,7 @@ export class Scheduler {
     this.skip(skill, reason, undefined, manual);
     if (this.holds.holdOf(this.key(skill)) === undefined) {
       this.hold(skill, reason);
-      if (reason.code === MISSING_CREDENTIALS) this.deps.requestHelp?.(this.key(skill), agent, "credential");
+      if (reason.code === MISSING_CREDENTIALS) this.deps.requestHelp?.(this.key(skill), agent, "credential", undefined, channel ? { channel } : undefined);
     }
     return standsDown({}, this.holds.holdOf(this.key(skill))) ?? reason;
   }
@@ -468,8 +383,11 @@ export class Scheduler {
     run.conversation = conversation;
     const assigned = run.alertIds ?? this.incidents.retryScope(run.key, started.retryOf) ?? this.checks.assigned(run.key, started);
     prompt += this.incidents.bind(run, agent, assigned);
-    if (this.deps.requestHelp) run.requestHelp = (kind, ids) => this.deps.requestHelp!(run.key, agent, kind, ids ?? assigned);
-    if (skill.process || assigned.length) run.source = routineSource(run, prompt);
+    if (this.deps.requestHelp) run.requestHelp = (kind, ids) => this.deps.requestHelp!(run.key, agent, kind, ids ?? assigned, {
+      runId: run.id, ...(skill.process ? { process: skill.process.name } : {}),
+      ...(run.trigger === "event" ? { channel: "match" in skill ? "listener" : "webhook" } : {}),
+    });
+    if (skill.process || assigned.length || run.trigger === "event") run.source = routineSource(run, prompt);
     this.record(run.key, "started", { run: run.id, agent, conversation, ...(run.source ? { trigger: run.trigger, source: run.source } : {}),
       ...(skill.process ? { process: skill.process } : {}), ...(assigned.length ? { alertIds: assigned } : {}), ...started });
     this.stalled({ ...skill, ...started }, agent, "started", ended);
@@ -482,6 +400,9 @@ export class Scheduler {
         outcome = { result: "failed", reason };
       })
       .finally(() => {
+        if (run.clarifying && (outcome.result === "done" || outcome.result === "noop")) {
+          outcome = { ...outcome, result: "blocked", code: "awaiting_clarification", reason: "Waiting for clarification." };
+        }
         if (this.incidents.unresolved(run.key, assigned) && outcome.code !== "help_risk") {
           try { run.requestHelp?.("risk", assigned); } catch (error) { this.log("Unable to record delivery help: " + String(error)); }
           outcome = { result: "blocked", code: "help_risk", reason: "Delivery needs a receipt check before retrying." };
@@ -582,7 +503,7 @@ export class Scheduler {
       if (down !== undefined) { this.undelivered(heard, down); continue; }
       if (this.live.running(this.key(skill)) && !(await this.yields(skill, agent))) { this.skip(skill, overlap); continue; }
       if (skill.mode === "observe") { this.observe(skill, agent, `run as ${agent} for a message in ${deliver} matching ${skill.match}`); this.undelivered(heard, OBSERVING); fired.push(skill.slug); continue; }
-      const refused = await this.refusal(skill, agent);
+      const refused = await this.refusal(skill, agent, false, "listener");
       if (refused !== undefined || this.deps.allowed?.(skill) === false) { if (refused !== undefined) this.undelivered(heard, refused); continue; }
       // Skipped like a due window, never a failure: a chat held by an earlier request must not pause the listener.
       const busy = this.deps.busy?.({ ...skill, deliver }, agent);
@@ -851,7 +772,7 @@ export class Scheduler {
       this.undelivered(called, OBSERVING);
       return { ok: true, said: `${skill.name} is in observe mode: recorded what it would have done, nothing ran.` };
     }
-    const refused = await this.refusal(skill, agent);
+    const refused = await this.refusal(skill, agent, false, "webhook");
     if (this.deps.allowed?.(skill) === false) return { ok: false, reason: "This automation entry was disabled by the operator." };
     if (refused !== undefined) return this.undelivered(called, refused);
     // Its caller holds the routine's secret, not the conversation: told only that it is busy (`notRun`).
@@ -903,6 +824,44 @@ export class Scheduler {
   }
 
   /** By hand, the routine a key names (`keyOf`): what the exception list's Retry holds (INV-2784). */
+  async resumeDuty(key: string, duty: DutyResume): Promise<{ ok: boolean; repaired?: true }> {
+    const { origin, agent } = duty, denied = { ok: false };
+    const channel = origin?.channel;
+    const candidates: readonly (Scheduled | Hooked | Listening)[] = channel === "listener" ? await this.deps.listeners?.() ?? []
+      : channel === "webhook" ? await this.deps.hooked?.() ?? [] : await this.deps.due();
+    const matches = candidates.filter(s => this.keyOf(s) === key), skill = matches[0];
+    if (!skill || matches.length !== 1 || this.runnerFor(skill) !== agent || skill.paused || this.deps.allowed?.(skill) === false ||
+      ("schedule" in skill && this.ended(skill)) || !dutyAvailable(duty, agent, skill.mode, this.live.running(key), id => this.incidents.done(key, id))) return denied;
+    const held = this.holds.holdOf(key);
+    if (held && (held.code !== MISSING_CREDENTIALS || duty.action !== "resume" || !this.deps.precheck)) return denied;
+    const sameRun = (r: RunRecord) => r.event === "started" && r.slug === key && r.run === origin?.runId && r.agent === agent;
+    const original = origin?.runId ? this.records.findLast(sameRun) ?? this.ledger.read().findLast(sameRun) : undefined;
+    const input = original?.source && original.conversation
+      ? originalPrompt(this.deps.readInput?.(agent, original.conversation) ?? [], original.source) : undefined;
+    const beforeStart = channel && !origin?.runId && duty.action === "resume";
+    if (channel && !beforeStart && !input) return denied;
+    const deliver = "match" in skill ? original?.deliver : skill.deliver;
+    if (!beforeStart && "match" in skill && (!deliver || (skill.chat && deliver !== skill.chat && !deliver.startsWith(skill.chat + "/")))) return denied;
+    // A failed connection check leaves the original hold and the answer version intact.
+    if (await this.deps.precheck?.(skill, agent)) return denied;
+    if (this.holds.holdOf(key) !== held || this.deps.allowed?.(skill) === false || this.live.running(key) ||
+        this.deps.busy?.({ ...skill, ...(deliver ? { deliver } : {}) }, agent) ||
+        (duty.alertId && this.incidents.done(key, duty.alertId)) || !duty.accept()) return denied;
+    if (held) this.resume(key, duty.by);
+    // A refused intake never started. Re-enable the trigger without fabricating a message or webhook.
+    if (beforeStart) return { ok: true, repaired: true };
+    const run = this.live.begin(key, channel ? "event" : "manual")!;
+    run.alertIds = duty.alertId ? [duty.alertId] : [];
+    run.clarifying = duty.action === "ask";
+    const opening = input ?? ("schedule" in skill ? this.opening(skill, agent, run) : "");
+    const prompt = opening + "\n" + duty.instruction;
+    const start = (text: string) => this.deps.run(agent, text, deliver, "match" in skill ? undefined : skill.slug,
+      skill.allowedTools, "match" in skill ? undefined : skill.deliverWhen, "match" in skill ? skill.slug : undefined, undefined, skill.urgency, run);
+    void this.launch(skill, agent, run, prompt, start, { manual: true, ...(deliver ? { deliver } : {}) })
+      .then(end => { if ("schedule" in skill) this.found(skill, agent, end); });
+    return { ok: true };
+  }
+
   runKey(key: string): ReturnType<Scheduler["runNow"]> { const { slug, boxId } = this.ledger.place(key); return this.runNow(slug, boxId ?? this.deps.homeBox?.()); }
 
   /** The page identifies the exact series of skipped windows it saw. A catch-up never resumes a paused schedule. */

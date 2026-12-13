@@ -48,6 +48,10 @@ function exceptionRow(entry) {
     open.addEventListener("click", function () { openPanel(card); });
     acts.appendChild(open);
   }
+  if (entry.help && entry.help.owner && system.exceptions.shifts) {
+    row.appendChild(el("span", "why", t("ui.next.duty.inbox")));
+    return row;
+  }
   // Taking it on yourself is offered once: an entry somebody already took says who.
   [["retry", t("ui.next.system.retry")]].concat(entry.handedAt ? [] : [["hand", t("ui.next.system.hand")]]).concat([["dismiss", t("ui.next.card.dismiss")]]).forEach(function (pair) {
     var button = el("button", "act", pair[1]);

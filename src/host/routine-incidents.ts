@@ -145,11 +145,16 @@ export class RoutineIncidents {
 
   private async send(origin: Origin, run: Run, destination: string, action: string, deliver: (transport: string) => Promise<Delivery>): Promise<Delivery> {
     const { key, ids } = origin;
+    if (run.clarifying) return { delivered: false, notSent: true, why: "Clarification stays with the requester." };
     // A regenerated timestamp or paraphrase is still the same authorized action.
     const id = hash([key, ...[...ids].sort(), destination, action]);
-    const previous = this.alerts.get(identity(key, ids[0]!))?.receipts.get("send/" + id);
-    if (previous?.status === "delivered") return { delivered: true };
-    if (previous?.status === "queued") return { delivered: false, queued: true };
+    // An operator can resume just A after a batch [A, B] already sent its report.
+    const prior = ids.map(alert => {
+      const receipts = this.alerts.get(identity(key, alert))?.receipts;
+      return receipts && [...receipts.values()].find(r => r.kind === "send" && r.destination === destination &&
+        r.action === action && (r.status === "delivered" || r.status === "queued"));
+    });
+    if (prior.every(Boolean)) return prior.some(r => r?.status === "queued") ? { delivered: false, queued: true } : { delivered: true };
     if (this.pending.has(id)) return { delivered: false, why: "The same delivery is still in progress." };
     const transport = hash([origin.run, id]);
     const record = (status: string) => this.write(origin, { kind: "send", id, status, attempt: origin.run, transport, destination, action });
