@@ -5327,6 +5327,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
             saved: true,
             applied: !sameRuntime,
             current: describeProvider(orchestrator.provider),
+            presets: modelPresets(orchestrator.provider),
             locked,
             restartNeeded,
             ...(box.recreate ? { recreateNeeded: true } : {}),

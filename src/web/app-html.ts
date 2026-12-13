@@ -1468,9 +1468,7 @@ function openSettings(tab) {
     .then(function (data) {
       settingsPresets = data.presets || [];
       var sel = $("setprovider");
-      sel.innerHTML = settingsPresets.map(function (p) {
-        return '<option value="' + esc(p.name) + '">' + esc(p.label) + " &middot; " + esc(p.model) + "</option>";
-      }).join("");
+      renderClassicModelPresets(sel, settingsPresets);
       var chosen = (data.config && data.config.provider) || (data.effective && data.effective.provider) || "";
       if (chosen) sel.value = chosen;
       bindClassicModelSettings(sel, data.config || {}, data.customModelSlots || []);
@@ -2497,6 +2495,9 @@ function saveSettings(thenRestart) {
     })
     .then(function (d) {
       rememberClassicModel(provider, body);
+      settingsPresets = d.presets;
+      renderClassicModelPresets(provider, settingsPresets);
+      settingsProviderChanged();
       markOnboarded();
       renderEffective({ locked: d.locked || [] }, d.current);
       // Model settings are in force already; a restart is only for what still needs one.

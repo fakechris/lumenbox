@@ -376,7 +376,9 @@ test("named Custom slots preserve the legacy default and use independent endpoin
 
     const newSlot = { ...pick("Studio"), createCustomModelSlot: true, model: "studio-model", baseUrl: upstreamUrl + "/studio", wire: "openai" };
     assert.equal((await post(newSlot)).body.code, "custom-slot-required", "does not borrow the legacy key");
-    assert.equal((await post({ ...newSlot, key: namedKey })).body.applied, true);
+    const created = (await post({ ...newSlot, key: namedKey })).body;
+    assert.equal(created.applied, true);
+    assert.equal(created.presets.find((preset: { name: string }) => preset.name === "custom")?.model, "studio-model");
     assert.equal(loadConfig().customModelSlots?.find(slot => slot.name === "default")?.baseUrl, legacyUrl, "a temporary shell URL is not migrated to disk");
     delete process.env.AGENTBOX_BASE_URL;
     applyConfigEnv(loadConfig());

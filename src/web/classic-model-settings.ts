@@ -1,4 +1,10 @@
 export const CLASSIC_MODEL_SETTINGS_JS = String.raw`
+function renderClassicModelPresets(select, presets) {
+  var selected = select.value;
+  select.replaceChildren(...presets.map(p => new Option(p.label + " · " + p.model, p.name)));
+  if (selected) select.value = selected;
+}
+
 function bindClassicModelSettings(select, config, slots) {
   select.savedModel = { provider: select.value, model: config.model, baseUrl: config.baseUrl };
   select.customSlot = slots.find(slot => slot.name === (config.customModelSlot || "default")) || {};

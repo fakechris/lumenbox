@@ -28,9 +28,10 @@ test("classic Settings preserves a preset proxy and restores the latest saved Cu
     setmodel: { value: "preset-model" }, setbase: { value: "" }, setkey: { value: "" },
   };
   const select = { value: "openai", onchange: () => {} };
-  const { bindClassicModelSettings, classicModelBody, rememberClassicModel } = runInNewContext(
-    CLASSIC_MODEL_SETTINGS_JS + "\n({ bindClassicModelSettings, classicModelBody, rememberClassicModel })",
-    { $: (id: string) => fields[id], settingsProviderChanged: () => {} },
+  const { bindClassicModelSettings, classicModelBody, rememberClassicModel, renderClassicModelPresets } = runInNewContext(
+    CLASSIC_MODEL_SETTINGS_JS + "\n({ bindClassicModelSettings, classicModelBody, rememberClassicModel, renderClassicModelPresets })",
+    { $: (id: string) => fields[id], settingsProviderChanged: () => {},
+      Option: class { constructor(readonly text: string, readonly value: string) {} } },
   );
   bindClassicModelSettings(select, { model: "preset-model", baseUrl: "https://preset.test" },
     [{ name: "default", model: "old-custom", baseUrl: "https://old.test" }]);
@@ -39,6 +40,14 @@ test("classic Settings preserves a preset proxy and restores the latest saved Cu
   select.value = "custom"; select.onchange();
   fields.setmodel!.value = "updated-custom"; fields.setbase!.value = "https://new.test"; fields.setkey!.value = "fixture-key";
   rememberClassicModel(select, classicModelBody(select, false));
+  const labels: string[] = [];
+  const dropdown = { value: "custom", replaceChildren: (...options: Array<{ text: string }>) => {
+    dropdown.value = "openai";
+    labels.push(...options.map(option => option.text));
+  } };
+  renderClassicModelPresets(dropdown, [{ name: "custom", label: "Custom", model: "effective-model" }]);
+  assert.deepEqual(labels, ["Custom · effective-model"], "the label uses the effective model returned after save");
+  assert.equal(dropdown.value, "custom");
   select.value = "openai"; select.onchange();
   assert.equal(classicModelBody(select, false).baseUrl, null, "moving to another provider clears the Custom endpoint");
   assert.equal(Object.hasOwn(classicModelBody(select, true), "baseUrl"), false);
