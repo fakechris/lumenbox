@@ -121,6 +121,23 @@ function autoRuns(routine) {
     if (auto.open !== autoKey(routine) || next.view !== "auto" || auto.draft) return;
     getJson(runsPath(routine)).then(function (got) { if (auto.open === autoKey(routine) && next.view === "auto" && !auto.draft) { auto.runs = got; render(); } }, function () {});
   }, busy ? 3000 : 15000);
+  (auto.runs.waiting || []).forEach(function (run) {
+    var item = run.receipt, line = el("div", "fact");
+    line.appendChild(el("span", "why", [run.ids.join(", "), item.destination, item.action].join(" · ")));
+    box.appendChild(line);
+    if (!canDriveAgents()) return;
+    line.appendChild(el("span", "why", t("ui.next.auto.verifyDelivery")));
+    [true, false].forEach(function (delivered) {
+      var confirm = el("button", "act", t(delivered ? "ui.next.auto.sent" : "ui.next.auto.unsent"));
+      confirm.addEventListener("click", function () {
+        confirm.disabled = true;
+        postJson("/api/schedules/receipt", { slug: routine.slug, boxId: routine.boxId, run: run.run, id: item.id, delivered: delivered }).then(function () {
+          auto.runs = null; reloadAuto();
+        }, function (error) { confirm.disabled = false; failed(error); });
+      });
+      line.appendChild(confirm);
+    });
+  });
   if (auto.runs.hold) box.appendChild(el("p", "why", auto.runs.hold.code === "idle_owner" ? t("ui.next.auto.heldIdle") : t("ui.next.auto.held", { reason: auto.runs.hold.reason || "" })));
   if (!(auto.runs.runs || []).length) box.appendChild(el("p", "why", t("ui.next.auto.noRuns")));
   (auto.runs.runs || []).forEach(function (run) {
@@ -137,6 +154,15 @@ function autoRuns(routine) {
       var receipt = [run.process.name, run.process.role, run.agentName || run.agent, t("ui.next.auto.version") + " " + run.process.revision.slice(0, 12)];
       if (run.source) receipt.push(t("ui.next.auto.input") + " " + run.source.messageId);
       line.appendChild(el("span", "why", receipt.filter(Boolean).join(" · ")));
+    }
+    if (run.alertIds) {
+      line.appendChild(el("span", "why", t("ui.next.auto.alerts") + " · " + run.alertIds.join(", ")));
+      var receipts = new Map();
+      (run.receipts || []).forEach(function (item) { receipts.set(item.kind + "/" + item.id, item); });
+      receipts.forEach(function (item) {
+        line.appendChild(el("span", "why", [t("ui.next.auto.receipt." + item.kind), item.destination, item.action, item.id, item.status, item.detail, item.by].filter(Boolean).join(" · ")));
+
+      });
     }
     // What the run cost and where it is (INV-2036): a run that did nothing shows it, not just "Done".
     if (run.ms != null) line.appendChild(el("span", "why", t("ui.next.auto.took", { s: Math.round(run.ms / 1000), tokens: (run.tokens || 0).toLocaleString() })));

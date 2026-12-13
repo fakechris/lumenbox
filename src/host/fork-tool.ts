@@ -375,7 +375,7 @@ export function reportWhenDone(
       throwIfTurnFailed(context, target.child);
       const handoff = readHandoff(readChildAssistantText(context, target.child));
       const wtStatus = await settleChildWorktree(context, target.id, handoff.status);
-      context.pendingWork?.forks?.reported(target.id, handoff.status, handoff.reason, new Date(), wtStatus);
+      context.pendingWork?.forks?.reported(target.id, handoff.status, handoff.reason, new Date(), wtStatus, handoff.body);
       const label = handoff.status === "done" ? "" : ` (${handoff.status}${handoff.reason !== undefined ? `: ${handoff.reason}` : ""})`;
       const wtLine = wtStatus !== undefined ? `\n[worktree ${wtStatus}]` : "";
       tell(handoff.status, `--- fork ${target.id}${label} ---\n${handoff.body.trim() === "" ? "(said nothing)" : handoff.body}${wtLine}`);
@@ -807,7 +807,7 @@ export async function runForkTool(input: Record<string, unknown>, context: ToolC
       const handoff = readHandoff(said);
       handoffs[index] = handoff.status;
       const wtStatus = forkId !== undefined ? await settleChildWorktree(context, forkId, handoff.status) : undefined;
-      if (forkId !== undefined) context.pendingWork?.forks?.reported(forkId, handoff.status, handoff.reason, new Date(), wtStatus);
+      if (forkId !== undefined) context.pendingWork?.forks?.reported(forkId, handoff.status, handoff.reason, new Date(), wtStatus, handoff.body);
       const label =
         handoff.status === "done"
           ? ""

@@ -45,6 +45,8 @@ type Started = { ok: true } | { ok: false; reason: string };
  * told of them — given up when the run ends having started, and by no other run.
  */
 export interface Run {
+  alertIds?: string[];
+  incident?: import("./routine-incidents.ts").IncidentActions;
   source?: import("./routine-process.ts").RoutineOrigin;
   readonly id: string;
   readonly key: string;
@@ -188,7 +190,7 @@ export class LiveRuns {
       if (this.going.has(key)) continue; // this process's own run
       const skill = routineOf(key), agent = started.agent ?? "";
       const outcome = { result: "failed" as const, code: INTERRUPTED, reason: CUT_BY_RESTART };
-      this.doors.record(key, "finished", { agent, ...outcome });
+      this.doors.record(key, "finished", { agent, ...(started.run ? { run: started.run } : {}), ...outcome });
       try { this.doors.noted?.(skill, agent, outcome); this.doors.failed(buildNamedFailure(skill, agent, outcome.reason, started.deliver, undefined)); } catch (error) {
         this.doors.log(`${skill.name}: could not say its run was cut by a restart (${error instanceof Error ? error.message : String(error)})`);
       }
@@ -203,9 +205,11 @@ export class LiveRuns {
 
   running(key: string): boolean { return this.going.has(key); }
 
-  /** The live Run executing in `conversation`, if any (INV-2958). */
-  activeIn(conversation: string): Run | undefined {
-    for (const run of this.going.values()) if (run.conversation === conversation) return run;
+  activeFor(key: string): Run | undefined { return this.going.get(key); }
+
+  /** Resolve a late child by the original run even when two boxes share a conversation name. */
+  activeIn(conversation: string, workId?: string): Run | undefined {
+    for (const run of this.going.values()) if (run.conversation === conversation && (!workId || run.id === workId)) return run;
     return undefined;
   }
 

@@ -34,6 +34,7 @@ export const ROUTINE_OUTBOUND_TOOL = "SendRoutineMessage";
 export const ROUTINE_OUTBOUND_BLOCKED_PREFIX = "Outcome: blocked — ";
 
 export interface RoutineDelivery {
+  incident?: string;
   slug: string;
   agentId: string;
   grantId: string;
@@ -170,13 +171,13 @@ export async function computeRoutineContentHash(box: RoutineFiles, skill: { path
  * on ordinary person-to-agent turns), mirroring `applyRoutineOutcomeRoster` (INV-2958).
  */
 /** Shared non-isolated host tool deps spread into each ToolContext in turn.ts. */
-export function hostExtrasForTurn<T extends { orgKnowledge?: unknown; outbox?: unknown; routineOutbound?: unknown; routineRunOf?: (conversation: string) => { id: string } | undefined }>(
+export function hostExtrasForTurn<T extends { orgKnowledge?: unknown; outbox?: unknown; routineOutbound?: unknown; routineRunOf?: (conversation: string, workId?: string) => { id: string } | undefined }>(
   deps: T,
   isolated: boolean, workId?: string
 ): Pick<T, "orgKnowledge" | "outbox" | "routineOutbound" | "routineRunOf"> {
   // The live routine Run, so the outcome and Outbox tools record on it as they are called (INV-2973).
   const run = deps.routineRunOf === undefined ? {} : { routineRunOf: ((conversation: string) => {
-    const active = deps.routineRunOf?.(conversation);
+    const active = deps.routineRunOf?.(conversation, workId);
     return workId === undefined || active?.id === workId ? active : undefined;
   }) as T["routineRunOf"] };
   if (isolated) return run;
@@ -298,8 +299,8 @@ export async function dispatchRoutineOutbound(
 
   const { toolGateRequest } = await import("./run-later-gate.ts");
   const resolved = await bridge.resolve(slug, context.agent.id);
+  const run = context.routineRunOf?.(conversation);
   if (context.routineRunOf) {
-    const run = context.routineRunOf(conversation);
     if (run?.state !== "taken" || run.declared?.needsHuman) {
       return { text: "Outcome: refused — the run ended or requested help. Nothing was sent.", isError: true };
     }
@@ -324,7 +325,8 @@ export async function dispatchRoutineOutbound(
   });
 
   if (declaredMatch && decision.allow && grantVerdict.allowed) {
-    const sent = await bridge.deliver({
+    const deliver = (incident?: string) => bridge.deliver({
+      ...(incident ? { incident } : {}),
       chatKey,
       body,
       slug: resolved.slug,
@@ -333,6 +335,7 @@ export async function dispatchRoutineOutbound(
       ...(resolved.boxId ? { boxId: resolved.boxId } : {}),
       declaration,
     });
+    const sent = run?.incident ? await run.incident.send(chatKey, declaration.action, deliver) : await deliver();
     if (sent.delivered) {
       return {
         text: `Outcome: delivered — authorized by routine grant ${grantVerdict.proof.id}; sent to ${chatKey}.`,
@@ -446,7 +449,7 @@ export function createRoutineOutboundBridge(deps: {
     },
     async deliver({ chatKey, body, ...meta }) {
       if (deps.deliver === undefined) {
-        return { delivered: false, why: "no chat door is configured for routine outbound delivery" };
+        return { delivered: false, notSent: true, why: "no chat door is configured for routine outbound delivery" };
       }
       return deps.deliver(chatKey, body, meta);
     },

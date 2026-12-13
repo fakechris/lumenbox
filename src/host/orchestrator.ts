@@ -273,7 +273,7 @@ export interface OrchestratorOptions {
    * on the session (`delivery.py:72-75`), and we had nothing.
    */
   /** Sends a routine's result into a chat and says whether anybody got it (INV-802). */
-  deliverToChat?: (chatKey: string, text: string, fromAgentId?: string, exempt?: boolean) => Promise<DeliveryOutcome>; // exempt: needs a person, never held by the push budget (INV-1576)
+  deliverToChat?: (chatKey: string, text: string, fromAgentId?: string, exempt?: boolean, incident?: string) => Promise<DeliveryOutcome>; // urgent reports are exempt (INV-1576)
   deliverRoutineOutbound?: (chatKey: string, text: string, meta: RoutineDelivery) => Promise<DeliveryOutcome>;
   ownerOfAgent?: (agentId: string) => string | undefined;
   chatKeyFor?: (conversation: string) => string | undefined;
@@ -873,7 +873,8 @@ export class Orchestrator {
         : (options.pendingWork ??
           new PendingWork(pendingWorkPath(), line => console.error(`[pending-work] ${line}`)));
     if (this.pendingWork) this.pendingWork.resourceAllowed = id => !this.governance.revoked(resourceKey("pending", id));
-    if (options.pendingWork === undefined && this.pendingWork !== undefined) this.pendingWork.forks = new ForkEvents(forkEventsPath(), line => console.error(`[fork-events] ${line}`));
+    if (options.pendingWork === undefined && this.pendingWork) this.pendingWork.forks = new ForkEvents(forkEventsPath(), line => console.error(`[fork-events] ${line}`));
+    this.scheduler.incidents.watch(this.pendingWork?.forks, this.exceptions);
     this.skillProvenance =
       options.skillProvenance === null
         ? new SkillProvenance(null)
@@ -1856,7 +1857,7 @@ export class Orchestrator {
       client: runtime.client, fallbacks: this.fallbackRuntimes.for(fallbackNames(agent.profile.fallbackProviders, loadConfig(() => {}).fallbackProviders, runtime.provider)),
       registry: this.registry,
       files: this.files,
-      routineRunOf: c => this.scheduler.liveRunIn(c),
+      routineRunOf: (c, id) => this.scheduler.liveRunIn(c, id),
       claims: this.claims,
       bus: this.bus,
       box: this.boxFor(agent.id),

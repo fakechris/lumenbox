@@ -183,6 +183,7 @@ export interface CheckStatus {
 
 /** What the scheduler lends its checks: the ledger, the skip and hold doors, and the routines as they stand now. */
 export interface CheckDoors {
+  handled?: (key: string, id: string) => boolean;
   run?: RunCheck | undefined;
   due: () => Promise<readonly (Checked & { runAs?: string })[]>;
   runner: (skill: Checked & { runAs?: string }) => { agent?: string; reason?: string };
@@ -319,8 +320,14 @@ export class RoutineChecks {
       doors.skip(skill, { code: CHECK_UNTRIED, text: `its check (${skill.check}) is not relied on yet: ${missing}. Open the routine in Automations and press Try the check` }, agent);
       return { stop: [] };
     }
-    const answer: CheckVerdict = doors.run === undefined ? { verdict: "failed", said: "this host has no way to run a check in the box" }
+    let answer: CheckVerdict = doors.run === undefined ? { verdict: "failed", said: "this host has no way to run a check in the box" }
       : await doors.run(skill, agent).catch((error: unknown) => ({ verdict: "failed" as const, said: oneLine(String(error)) }));
+    // A webhook can finish the same occurrence before its first polling window.
+    if (answer.verdict === "changed" && doors.handled) {
+      const ids = checkedAlerts(answer.said);
+      const fresh = ids.filter(id => !doors.handled!(doors.key(skill), id));
+      if (fresh.length < ids.length) answer = fresh.length ? { verdict: "changed", said: fresh.length + " new alerts: " + fresh.join(" ") } : { verdict: "unchanged" };
+    }
     const owed = state.owed;
     if (answer.verdict === "unchanged" && owed === undefined) {
       doors.log(`${skill.name}: its check found nothing new; no turn started`);

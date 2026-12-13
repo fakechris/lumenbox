@@ -48,6 +48,7 @@ import { backedOffUntil, laterOf } from "./routine-backoff.ts";
 import { IDLE_OWNER, idleDays, idleReason, type IdledRoutine, type IdleOwner } from "./routine-idle.ts";
 import { hostDown, missedWindows, type NamedStall, type RoutineStall, RoutineStalls, skippedNote, stallListed, tellNow } from "./routine-stall.ts";
 import { listenerPrompt, routineOffered, routineToolScope, triggerPrompt } from "./routine-prompt.ts";
+import { RoutineIncidents, webhookAlert } from "./routine-incidents.ts";
 import { routineSource } from "./routine-process.ts";
 import { reportedLine, routineConversation, runRecord } from "./routine-session.ts";
 export { listenerPrompt, triggerPrompt } from "./routine-prompt.ts";
@@ -205,7 +206,8 @@ export class Scheduler {
   /** Each routine's timed runs and whether its end was said, folded from the ledger like the stalls (routine-end.ts, INV-2654). */
   readonly ends = new RoutineEnds(this.oneTime);
   /** Each routine's own check — what it owes, its failures, whether it was tried — folded from the ledger like the stalls (routine-check.ts, INV-2653). */
-  readonly checks = new RoutineChecks(() => ({ run: this.deps.check, due: this.deps.due, runner: skill => this.runnerDecision(skill), pauseAfter: agent => this.holds.pauseAfterFor(this.continuous(agent)), log: this.log,
+  readonly checks = new RoutineChecks(() => ({ handled: (key, id) => this.incidents.done(key, id),
+    run: this.deps.check, due: this.deps.due, runner: skill => this.runnerDecision(skill), pauseAfter: agent => this.holds.pauseAfterFor(this.continuous(agent)), log: this.log,
     key: skill => this.key(skill), record: (key, event, extra) => this.record(key, event, extra), skip: (skill, reason, agent) => this.skip(skill, reason, agent), hold: (skill, reason) => void this.hold(skill, reason) }));
   /** Where every routine event goes: the one intake (event-intake.ts, INV-2643). Set by whoever owns the doors, like `stallExplain`. */
   intake: ((event: RoutineEvent, work?: Promise<unknown>) => void) | undefined;
@@ -252,10 +254,17 @@ export class Scheduler {
     for (const slug of this.live.unfinished()) this.log(`${slug}: a previous run was interrupted by a restart; not resumed, not repeated`);
   }
 
+  readonly incidents = new RoutineIncidents((origin, receipt) => {
+    this.record(origin.key, "receipt", { run: origin.run, agent: origin.agent, alertIds: origin.ids, receipt });
+  });
+
   private remember(record: RunRecord): void {
-    this.live.note(record);
-    // The line that closes a retry which never started is no run and no window: only the run list and the failure count read it.
-    if (!closesRetry(record)) { this.stalls.note(record); this.ends.note(record); this.checks.note(record); this.oneTime.note(record); }
+    this.incidents.note(record);
+    if (record.event !== "receipt") {
+      this.live.note(record);
+      // The line that closes a retry which never started is no run and no window: only the run list and the failure count read it.
+      if (!closesRetry(record)) { this.stalls.note(record); this.ends.note(record); this.checks.note(record); this.oneTime.note(record); }
+    }
     this.records.push(record);
     if (this.records.length > 20_000) this.records.splice(0, this.records.length - 10_000);
   }
@@ -448,7 +457,7 @@ export class Scheduler {
     agent: string,
     run: RunToken,
     prompt: string,
-    start: () => Promise<void | RunEnd>,
+    start: (input: string) => Promise<void | RunEnd>,
     started: Pick<RunRecord, "deliver" | "manual" | "retry" | "retryOf" | "check" | "checkSaid"> = {}
   ): Promise<Partial<RunEnd>> {
     if (this.deps.allowed?.(skill) === false) { this.live.end(run); return Promise.resolve({}); }
@@ -457,12 +466,14 @@ export class Scheduler {
     const ended = this.stalls.of(run.key);
     const conversation = routineConversation(skill.slug);
     run.conversation = conversation;
-    const assigned = this.checks.assigned(run.key, started);
+    const assigned = run.alertIds ?? this.incidents.retryScope(run.key, started.retryOf) ?? this.checks.assigned(run.key, started);
+    prompt += this.incidents.bind(run, agent, assigned);
     if (this.deps.requestHelp) run.requestHelp = (kind, ids) => this.deps.requestHelp!(run.key, agent, kind, ids ?? assigned);
-    if (skill.process) run.source = routineSource(run, prompt);
-    this.record(run.key, "started", { run: run.id, agent, conversation, ...(skill.process ? { process: skill.process, trigger: run.trigger, source: run.source! } : {}), ...started });
+    if (skill.process || assigned.length) run.source = routineSource(run, prompt);
+    this.record(run.key, "started", { run: run.id, agent, conversation, ...(run.source ? { trigger: run.trigger, source: run.source } : {}),
+      ...(skill.process ? { process: skill.process } : {}), ...(assigned.length ? { alertIds: assigned } : {}), ...started });
     this.stalled({ ...skill, ...started }, agent, "started", ended);
-    return start()
+    return start(prompt)
       .then(result => { if (result) outcome = result; })
       .catch(error => {
         // Reported. A run that failed comes round again; only a passing cause is retried before that (below).
@@ -471,6 +482,10 @@ export class Scheduler {
         outcome = { result: "failed", reason };
       })
       .finally(() => {
+        if (this.incidents.unresolved(run.key, assigned) && outcome.code !== "help_risk") {
+          try { run.requestHelp?.("risk", assigned); } catch (error) { this.log("Unable to record delivery help: " + String(error)); }
+          outcome = { result: "blocked", code: "help_risk", reason: "Delivery needs a receipt check before retrying." };
+        }
         if (!this.live.end(run, outcome)) return; // one ending for a run (INV-2850)
         const retrying = this.live.retryOwed(run.key, outcome, started.retry);
         const ids = this.checks.covered(started, assigned, outcome.result, run.declared?.alertIds);
@@ -579,9 +594,9 @@ export class Scheduler {
       fired.push(skill.slug);
       const record = this.past(skill, run);
       const prompt = listenerPrompt(skill.name, skill.path, { text: message.text, sender: message.senderLabel ?? "someone", chatKey: deliver }, routineOffered(skill.allowedTools)) + record;
-      this.event(heard, this.launch(skill, agent, run, prompt, () => this.deps.run(
+      this.event(heard, this.launch(skill, agent, run, prompt, input => this.deps.run(
         agent,
-        prompt,
+        input,
         deliver,
         // No slug, as before: a listener run is not reconciled against commitments.
         undefined,
@@ -670,9 +685,9 @@ export class Scheduler {
       if (check.stop !== undefined) { this.live.end(run); this.stalled(skill, agent, check.stop[0], check.stop[1]); continue; }
       this.log(`${skill.name}: firing (${describeSchedule(skill.schedule)})`);
       const opening = this.opening(skill, agent, run, check.note);
-      void this.launch(skill, agent, run, opening, () => this.deps.run(
+      void this.launch(skill, agent, run, opening, input => this.deps.run(
         agent,
-        opening,
+        input,
         skill.deliver,
         skill.slug,
         skill.allowedTools,
@@ -827,6 +842,8 @@ export class Scheduler {
     // Refused rather than queued: a shortcut pressed twice on a train should not stack two runs
     // of the same routine, and the second press is nearly always the same content.
     // An urgent call does not wait behind this routine's own run: that run makes way for it.
+    const alertId = webhookAlert(body);
+    if (alertId && (this.incidents.done(key, alertId) || this.live.activeFor(key)?.alertIds?.includes(alertId))) return { ok: true };
     const going = { ok: false as const, reason: `${skill.name} is already running.` };
     if (this.live.running(key) && !(await this.yields(skill, agent))) return going;
     if (skill.mode === "observe") {
@@ -843,6 +860,7 @@ export class Scheduler {
     // Taken here, with nothing awaited before the start: a second call that passed the checks above meanwhile is refused.
     const taken = this.live.begin(key, "event");
     if (taken === undefined) return going;
+    if (alertId) taken.alertIds = [alertId];
     this.log(`${skill.name}: fired by webhook`);
     const prompt = webhookPrompt({
       skillName: skill.name,
@@ -860,10 +878,10 @@ export class Scheduler {
       const runAndSay = this.deps.runAndSay;
       let said: string | undefined;
       let failure: string | undefined;
-      const run = this.launch(skill, agent, taken, prompt, async () => {
+      const run = this.launch(skill, agent, taken, prompt, async input => {
         try {
-          const got = await runAndSay(agent, prompt, skill.allowedTools, skill.slug, taken);
-          if (typeof got === "string") { said = got; return; }
+          const got = await runAndSay(agent, input, skill.allowedTools, skill.slug, taken);
+          if (typeof got === "string") { said = got; return taken.alertIds ? { result: "done" as const } : undefined; }
           if ("code" in got && got.code?.startsWith("help_")) { failure = got.reason ?? "This routine needs your help."; return got; }
           if ("code" in got) { failure = `${skill.name} did not run: its agent is busy with an earlier request; send it again later.`; return got; }
           said = got.said;
@@ -880,7 +898,7 @@ export class Scheduler {
       return typeof options.wait === "number" ? waitForWebhookRun(result, options.wait) : result;
     }
 
-    this.event(called, this.launch(skill, agent, taken, prompt, () => this.deps.run(agent, prompt, skill.deliver, skill.slug, skill.allowedTools, skill.deliverWhen, undefined, undefined, skill.urgency, taken), deliver));
+    this.event(called, this.launch(skill, agent, taken, prompt, input => this.deps.run(agent, input, skill.deliver, skill.slug, skill.allowedTools, skill.deliverWhen, undefined, undefined, skill.urgency, taken), deliver));
     return { ok: true };
   }
 
@@ -939,7 +957,7 @@ export class Scheduler {
     // time's commitments, same reconcile afterwards. Without them "run it now" was a
     // different code path that skipped the very thing a person clicks it to test.
     const opening = this.opening(skill, agent, run);
-    const start = () => this.deps.run(agent, opening, skill.deliver, skill.slug, skill.allowedTools, skill.deliverWhen, undefined, undefined, skill.urgency, run);
+    const start = (input: string) => this.deps.run(agent, input, skill.deliver, skill.slug, skill.allowedTools, skill.deliverWhen, undefined, undefined, skill.urgency, run);
     void this.launch(skill, agent, run, opening, start, { ...(skill.deliver !== undefined ? { deliver: skill.deliver } : {}), ...(retry !== undefined ? { retry, ...(retryOf !== undefined ? { retryOf } : {}) } : { manual: true }) }).then(end => this.found(skill, agent, end));
     return { ok: true };
   }
@@ -955,8 +973,8 @@ export class Scheduler {
   }
 
   /** The live Run currently executing in `conversation`, if any (INV-2958). */
-  liveRunIn(conversation: string): RunToken | undefined {
-    return this.live.activeIn(conversation);
+  liveRunIn(conversation: string, workId?: string): RunToken | undefined {
+    return this.live.activeIn(conversation, workId);
   }
 
   start(): void {

@@ -29,7 +29,7 @@ import { followUpPrompt } from "../host/follow-up.ts";
 import type { NotStarted } from "../agents/turn-outcome.ts";
 import { type Drop, type DropDeps, dropsFor, handedFilesNote } from "./drop-files.ts";
 import { describePurpose, type OutboundPurpose } from "../host/outbound.ts";
-import type { OutboxSender } from "./outbox-sender.ts"; import { recording, type SentLedger } from "./sent-ledger.ts";
+import { beforeSendFailure, type SendOutcome, type OutboxSender } from "./outbox-sender.ts"; import { recording, type SentLedger } from "./sent-ledger.ts";
 import { CONNECTED, listed, type ChannelStatus, type SocketLine, type StatusLine } from "./status-line.ts";
 import type { Locale } from "../i18n/locale.ts";
 import { type AskedInChat, AskedQuestions } from "./asked-questions.ts";
@@ -1128,21 +1128,21 @@ export class ChannelManager {
    * deliveries needs the difference: two ageing nudges that went nowhere used to archive
    * the work as unanswered. Undelivered is not silence.
    */
-  tryPushToChat(chatKey: string, text: string, purpose: OutboundPurpose): Promise<{ delivered: boolean; why?: string }> {
+  tryPushToChat(chatKey: string, text: string, purpose: OutboundPurpose): Promise<SendOutcome> {
     if ((this.deps.incarnationOf?.(chatKey) ?? 1) !== 1) {
       const why = `dead letter for ${chatKey} — its channel was replaced, and an unstamped address cannot prove it means the current tenant. Dropped.`;
       this.deps.log(`channel: ${why}`);
-      return Promise.resolve({ delivered: false, why });
+      return beforeSendFailure(purpose, why);
     }
     const refused = this.refusal(purpose, chatKey);
-    if (refused !== undefined) return Promise.resolve({ delivered: false, why: refused });
+    if (refused !== undefined) return beforeSendFailure(purpose, refused);
     const adapter = this.adapters.find(a => chatKey.startsWith(`${a.name}:`));
     if (adapter?.sendToChat === undefined) {
       // Not an error to ignore: a digest, a rescue notice or a late answer was addressed
       // to a chat whose channel is no longer configured, and it is going nowhere.
       const why = `nothing can send to ${chatKey}; message dropped`;
       this.deps.log(`channel: ${why}`);
-      return Promise.resolve({ delivered: false, why });
+      return beforeSendFailure(purpose, why);
     }
     // The same file duty the reply door has (a report naming its long version by box path, 2026-09-01).
     const files = () => this.deliverFiles(adapter, chatKey, chatKey, text, undefined, line => adapter.sendToChat === undefined ? Promise.resolve() : adapter.sendToChat(chatKey, line), purpose.kind === "notice" ? purpose.from : undefined);

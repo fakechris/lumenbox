@@ -8,6 +8,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { rmSync } from "node:fs";
 import { join } from "node:path";
+import { Scheduler } from "./schedule.ts";
 import { OutboxDrafts } from "./outbox-drafts.ts";
 import { PolicyGate } from "./policy.ts";
 import { RoutineGrantLedger, routineContentHash } from "./routine-grants.ts";
@@ -88,7 +89,7 @@ function makeHarness(opts: {
     ...(opts.policyDenyAll ? { rules: { decide: () => ({ id: "r-deny", effect: "deny", text: "operator locked outbound" }) } as never } : {}),
   });
   const outbox = new OutboxDrafts(join(root, "outbox-drafts.jsonl"));
-  const delivered: { chatKey: string; text: string; meta: { slug: string; agentId: string; grantId: string } }[] = [];
+  const delivered: { chatKey: string; text: string; meta: { incident?: string; slug: string; agentId: string; grantId: string } }[] = [];
 
   const bridge = createRoutineOutboundBridge({
     skillsFor: async () => ({ boxId: "box-1", skills: [skill] }),
@@ -192,13 +193,19 @@ test("valid hash-bound grant delivers directly; editing SKILL.md invalidates gra
       by: "user:chris",
     });
 
-    const sent = await dispatchRoutineOutbound(h.context, {
-      action: "send_message", channel: "feishu", target: "oc_customer", body: "Daily KPI: 100%", why: "Scheduled brief",
+    const scheduler = new Scheduler({ path: null, due: async () => [], defaultAgent: () => "agent-ada", run: async () => {} });
+    const run = { id: "attempt", key: "daily-brief", state: "taken" as const, trigger: "event" as const };
+    scheduler.incidents.bind(run, "agent-ada", ["A"]);
+    const context = { ...h.context, routineRunOf: () => run };
+    const send = (body: string) => dispatchRoutineOutbound(context, {
+      action: "send_message", channel: "feishu", target: "oc_customer", body, why: "Scheduled brief",
     });
+    const sent = await send("Daily KPI: 100%");
+    assert.equal((await send("Daily KPI: 100% at 09:05")).isError, undefined);
     assert.match(sent.text, /Outcome: delivered — authorized by routine grant rg-.*sent to feishu:oc_customer/);
     assert.equal(h.delivered.length, 1);
     assert.deepEqual(h.delivered[0]!.meta, {
-      slug: "daily-brief", agentId: "agent-ada", grantId: proof.id, boxId: "box-1",
+      incident: h.delivered[0]!.meta.incident, slug: "daily-brief", agentId: "agent-ada", grantId: proof.id, boxId: "box-1",
       declaration: { action: "send_message", channel: "feishu", target: "oc_customer" },
     });
     assert.equal(h.outbox.waiting().length, 0);

@@ -39,6 +39,8 @@ export interface RoutineReason {
 
 /** One line of the ledger. Append-only, like everything else durable here. */
 export interface RunRecord {
+  alertIds?: string[];
+  receipt?: import("./routine-incidents.ts").Receipt;
   process?: import("./routine-process.ts").RoutineProcess;
   source?: import("./routine-process.ts").RoutineOrigin;
   trigger?: string;
@@ -46,7 +48,7 @@ export interface RunRecord {
   /** On disk, the box the routine lives in when it is not the installation's own (routine-ledger.ts, INV-2756); a line without it is the own box's. */
   box?: string;
   at: string;
-  event: "started" | "finished" | "skipped" | "observed" | "held" | "resumed" | "pause-after" | "ended" | "created" | "unchanged" | "tried";
+  event: "receipt" | "started" | "finished" | "skipped" | "observed" | "held" | "resumed" | "pause-after" | "ended" | "created" | "unchanged" | "tried";
   /** On `observed`: what would have run, in one line (INV-1458). */
   would?: string;
   /** On `started` and `finished`: the run's own id (routine-runs-live.ts, INV-2850), so the two lines of one run name each other. Absent on older lines. */
@@ -118,6 +120,8 @@ export function readRunLedger(path: string): RunRecord[] {
 
 /** One run as a person reads it. */
 export interface RoutineRun {
+  alertIds?: string[];
+  receipts?: import("./routine-incidents.ts").Receipt[];
   process?: import("./routine-process.ts").RoutineProcess;
   source?: import("./routine-process.ts").RoutineOrigin;
   trigger?: string;
@@ -162,17 +166,28 @@ export const CUT_BY_RESTART = "the host restarted while it was running; it was n
  */
 export function runsOf(records: readonly RunRecord[], slug: string, options: { limit?: number; running?: boolean } = {}): RoutineRun[] {
   const runs: RoutineRun[] = [];
+  const byRun = new Map<string, RoutineRun>();
   let open: RoutineRun | undefined;
   /** The run whose end said a retry was coming. It reads as retrying until that retry starts; not once another run took its place, or the retry was closed. */
   let waiting: RoutineRun | undefined;
   for (const record of records) {
     if (record.slug !== slug) continue;
+    if (record.event === "receipt") {
+      const target = record.run && byRun.get(record.run);
+      if (target && record.receipt) {
+        target.receipts ??= [];
+        target.receipts.push(record.receipt);
+      }
+      continue;
+    }
     if (waiting !== undefined && ((record.event === "started" && record.retry === undefined) || (record.event === "finished" && record.retry !== undefined))) delete waiting.retrying;
     if (record.event === "started" || record.event === "finished") waiting = undefined;
     if (record.event === "finished" && record.retry !== undefined) continue;
     if (record.event === "started") {
       if (open !== undefined) open.outcome = "interrupted";
-      open = { at: record.at, outcome: "running", ...(record.process ? pick(record, ["run", "trigger", "process", "source"]) : {}), ...pick(record, ["agent", "deliver", "manual", "retry", "conversation", "check", "checkSaid"]) };
+      open = { at: record.at, outcome: "running", ...(record.process || record.alertIds ? pick(record, ["run", "trigger", "process", "source", "alertIds"]) : {}),
+        ...pick(record, ["agent", "deliver", "manual", "retry", "conversation", "check", "checkSaid"]) };
+      if (record.run && record.alertIds) byRun.set(record.run, open);
       runs.push(open);
     } else if (record.event === "finished") {
       const run = open ?? (runs.push({ at: record.at, outcome: "done" }), runs[runs.length - 1]!);

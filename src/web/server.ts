@@ -268,7 +268,7 @@ import { agentPauseRoute } from "./agent-pause-routes.ts";
 import { reminderRoute } from "./reminder-routes.ts";
 import { historySearchRoute } from "./history-search-routes.ts";
 import { installationHeld } from "../host/search-history-tool.ts";
-import { exceptionRetryDeps, exceptionRoute, noteDelivery } from "./exception-routes.ts";
+import { exceptionRetryDeps, exceptionRoute, deliveryObserver } from "./exception-routes.ts";
 import { diagnosticsRoute } from "./diagnostics-routes.ts";
 import { SUPERVISION_SCRIPTS } from "./supervision-scripts.ts";
 import { browserSitesRoute, createSiteSessions } from "./browser-sites-routes.ts"; import { BrowserSitesStore } from "../host/browser-sites-store.ts"; import { feedBrowserSites } from "../box/browser-sites-feed.ts";
@@ -1171,11 +1171,8 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
     exceptions: orchestrator.exceptions, owner: agent => reach.ownerOf(agent)?.id,
     address: person => reach.addressOf(person)?.chatKey, admin: person => principals.roleOf(person) === "admin",
   });
-  const outboxSender = new OutboxSender(outbox, log, undefined, undefined, (event, detail) => {
-    noteDelivery(orchestrator.exceptions, event, detail, chatKey => orchestrator.tasks?.list().find(task =>
-      task.conversation !== undefined && task.status !== "done" && task.status !== "dropped" && conversations.chatKeyFor(task.conversation) === chatKey)?.id);
-    if (event === "sent" && detail.helpId) orchestrator.exceptions.notified(detail.helpId);
-  }, maySend);
+  orchestrator.scheduler.incidents.connect(outbox, pushBudget);
+  const outboxSender = new OutboxSender(outbox, log, undefined, undefined, deliveryObserver(orchestrator, conversations), maySend);
   const sentLedger = new SentLedger(join(agentboxHome(), "sent"), log, undefined, text => outboundRedactor(vault.heldValues())(text)); // INV-1741, INV-1841
   const credentialWaits = new CredentialWaits({ tasks: () => orchestrator.tasks, check: (agentId, principalId) => orchestrator.credentials.forAgent(agentId, [], principalId), announce: event => broadcast(taskCredentialEvent(event)), log }); connectorsFollowVault(vault, () => orchestrator.reloadMcp(), log); vault.onChange(() => { void credentialWaits.recheck(); }); // a credential that lands releases the work waiting on it (INV-1666)
   const guestDesk = new GuestDesk({ settings: join(agentboxHome(), "guests.jsonl"), turns: join(agentboxHome(), "guest-turns.jsonl"), reviews: join(agentboxHome(), "guest-reviews.jsonl") }); // who answers guests, what is public to them, their turns and the reviews of their answers (INV-1708, INV-1713, docs/97)
@@ -3874,7 +3871,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
 
         // Every result a routine's runs produced, newest first — delivered or not (INV-776).
         // Read like the list above: what a routine found is no more secret than that it ran.
-        const runsRoute = await routineRunsRoute(route, url, orchestrator.scheduler, { readJson: () => readJson(req) as Promise<Record<string, unknown>>, refused: () => refused(), by: () => (caller.userId !== undefined ? principals.resolve(caller.userId).name ?? caller.userId : "the operator"), ...runLookup(registry), mayReadAgent, mayReadBox: box => mayReadBox(box ?? registry.box.id) }) ?? eventLedgerRoute(route, url, orchestrator.eventIntake, mayReadAgent, vault) ?? await reminderRoute(route, orchestrator.pendingWork, { readJson: () => readJson(req) as Promise<Record<string, unknown>>, refused: () => refused(), agentName: id => registry.tryGet(id)?.profile.name, mayReadAgent }); if (runsRoute !== undefined) { if (runsRoute.status !== 0) send(res, runsRoute.status, runsRoute.body); return; } /* INV-1665 */ if (route === "GET /api/schedules/results") {
+        const runsRoute = await routineRunsRoute(route, url, orchestrator.scheduler, { readJson: () => readJson(req) as Promise<Record<string, unknown>>, refused: () => refused(), by: () => personOf() ?? (!organisation() ? soleAdmin(principals.list()) : undefined), owner: id => reach.ownerOf(id)?.id ?? (!organisation() ? soleAdmin(principals.list()) : undefined), ...runLookup(registry), mayReadAgent, mayReadBox: box => mayReadBox(box ?? registry.box.id) }) ?? eventLedgerRoute(route, url, orchestrator.eventIntake, mayReadAgent, vault) ?? await reminderRoute(route, orchestrator.pendingWork, { readJson: () => readJson(req) as Promise<Record<string, unknown>>, refused: () => refused(), agentName: id => registry.tryGet(id)?.profile.name, mayReadAgent }); if (runsRoute !== undefined) { if (runsRoute.status !== 0) send(res, runsRoute.status, runsRoute.body); return; } /* INV-1665 */ if (route === "GET /api/schedules/results") {
           const slug = url.searchParams.get("slug") ?? undefined;
           const limit = Math.max(1, Math.min(200, Number(url.searchParams.get("limit") ?? 50) || 50));
           send(res, 200, { results: orchestrator.routineResults.list({ ...(slug !== undefined ? { slug } : {}) }).filter(entry => visibleResult(entry, { home: registry.box.id, mayReadBox, mayReadAgent })).slice(0, limit) });

@@ -25,6 +25,7 @@ export const DIGEST_HOUR = 18;
 const MAX_HELD_TEXT = 2_000;
 
 export interface HeldPush {
+  incident?: string;
   at: string;
   agentId: string;
   chatKey: string;
@@ -40,8 +41,8 @@ export interface PushCounts {
 
 type LedgerLine =
   | { kind: "sent" | "exempt"; at: string; agentId: string; chatKey: string }
-  | { kind: "held"; at: string; agentId: string; chatKey: string; text: string }
-  | { kind: "released"; at: string; chatKey: string; count: number }
+  | { kind: "held"; incident?: string; at: string; agentId: string; chatKey: string; text: string }
+  | { kind: "released"; incidents?: string[]; at: string; chatKey: string; count: number }
   | { kind: "limit"; at: string; agentId: string; perDay: number | null };
 
 export class PushBudget {
@@ -66,7 +67,7 @@ export class PushBudget {
    * Whether this push goes now or is held for the chat's digest. `exempt` is what needs a person
    * and is never held; a push nobody is accountable for (no agent) is not counted at all.
    */
-  admit(input: { agentId?: string; chatKey: string; text: string; exempt?: boolean }): "send" | "hold" {
+  admit(input: { incident?: string; agentId?: string; chatKey: string; text: string; exempt?: boolean }): "send" | "hold" {
     if (input.agentId === undefined) return "send";
     const at = this.now().toISOString();
     if (input.exempt === true) {
@@ -77,7 +78,7 @@ export class PushBudget {
       this.write({ kind: "sent", at, agentId: input.agentId, chatKey: input.chatKey });
       return "send";
     }
-    this.write({ kind: "held", at, agentId: input.agentId, chatKey: input.chatKey, text: input.text.slice(0, MAX_HELD_TEXT) });
+    this.write({ kind: "held", ...(input.incident ? { incident: input.incident } : {}), at, agentId: input.agentId, chatKey: input.chatKey, text: input.text.slice(0, MAX_HELD_TEXT) });
     return "hold";
   }
 
@@ -105,7 +106,16 @@ export class PushBudget {
 
   /** Marks the chat's held pushes as delivered in a digest; call only once the digest landed. */
   release(chatKey: string, count: number): void {
-    if (count > 0) this.write({ kind: "released", at: this.now().toISOString(), chatKey, count });
+    if (count <= 0) return;
+    const incidents = this.heldFor(chatKey).slice(0, count).flatMap(row => row.incident ? [row.incident] : []);
+    this.write({ kind: "released", at: this.now().toISOString(), chatKey, count, ...(incidents.length ? { incidents } : {}) });
+    for (const id of incidents) this.released?.(id);
+  }
+
+  private released?: (id: string) => void;
+  onRelease(listener: (id: string) => void): void {
+    this.released = listener;
+    for (const line of this.lines) if (line.kind === "released") for (const id of line.incidents ?? []) listener(id);
   }
 
   private outstanding(): HeldPush[] {
@@ -117,7 +127,7 @@ export class PushBudget {
       if (line.kind !== "held") continue;
       const left = skip.get(line.chatKey) ?? 0;
       if (left > 0) { skip.set(line.chatKey, left - 1); continue; }
-      held.push({ at: line.at, agentId: line.agentId, chatKey: line.chatKey, text: line.text });
+      held.push({ ...(line.incident ? { incident: line.incident } : {}), at: line.at, agentId: line.agentId, chatKey: line.chatKey, text: line.text });
     }
     return held;
   }
