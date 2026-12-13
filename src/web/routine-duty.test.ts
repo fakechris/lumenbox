@@ -224,3 +224,34 @@ test("the bus accepts the answer before a long-running job completes", async () 
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(accepted, 1);
 });
+
+test("answering A from a scheduled batch does not reassign B or replay its check output", async () => {
+  const parsed = parseSchedule("@every 1h");
+  assert.ok("schedule" in parsed);
+  const messages: unknown[] = [], prompts: string[] = [];
+  let trial = 0, origin = "";
+  const scheduler = new Scheduler({
+    path: null, defaultAgent: () => "ada",
+    due: async () => [{ slug: "watch", name: "Watch", path: "/watch", schedule: parsed.schedule, check: "check.sh" }],
+    check: async (_skill, _agent, tried) => tried === undefined ? { verdict: "changed", said: "2 new alerts: A B" }
+      : { verdict: ++trial === 1 ? "changed" : "unchanged" },
+    readInput: () => messages, requestHelp: () => {},
+    run: async (...args) => {
+      const run = args[9]!, id = run.source!.messageId;
+      const text = buildTurnPrompt([{ fromId: "user", fromName: "host", id, text: args[1], priority: false, receivedAt: new Date().toISOString() }]);
+      messages.push({ role: "user", text, causedBy: [id] });
+      prompts.push(text);
+      if (origin) return { result: "done" };
+      origin = run.id;
+      return { result: "blocked", code: "help_input" };
+    },
+  });
+  await scheduler.checks.try("watch");
+  await scheduler.tick();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.match(prompts[0]!, /Assigned alert IDs: \["A","B"\]/);
+  assert.ok((await scheduler.resumeDuty("watch", { by: "alice", agent: "ada", action: "answer", instruction: "use cost",
+    origin: { runId: origin }, alertId: "A", accept: () => true })).ok);
+  assert.match(prompts[1]!, /Assigned alert IDs: \["A"\]/);
+  assert.doesNotMatch(prompts[1]!, /"B"|A B/);
+});

@@ -421,7 +421,7 @@ export class Scheduler {
     return launch
       .then(result => {
         if (result) outcome = result;
-        if (response && !tookNothing(result?.code) && result?.code !== "desktop_unavailable") {
+        if (response && !unavailable && !tookNothing(result?.code) && result?.code !== "desktop_unavailable") {
           response.duty.accept(run.clarifying ? result?.said : undefined);
         }
       })
@@ -800,14 +800,9 @@ export class Scheduler {
     // of the same routine, and the second press is nearly always the same content.
     // An urgent call does not wait behind this routine's own run: that run makes way for it.
     const alertId = webhookAlert(body);
-    if (alertId) {
-      const code = this.incidents.done(key, alertId) ? "alert-done" : this.incidents.unresolved(key, [alertId]) ? "awaiting-receipt"
-        : this.live.activeFor(key)?.alertIds?.includes(alertId) ? "in-progress" : undefined;
-      if (code) {
-        this.record(key, "skipped", { agent, code, alertIds: [alertId], reason: "Ignored duplicate webhook: " + code });
-        return { ok: true };
-      }
-    }
+    const duplicate = () => this.incidents.ignored(key, alertId, this.live.activeFor(key));
+    const skip = duplicate();
+    if (skip) { this.record(key, "skipped", { agent, ...skip }); return { ok: true }; }
     const going = { ok: false as const, reason: `${skill.name} is already running.` };
     if (this.live.running(key) && !(await this.yields(skill, agent))) return going;
     if (skill.mode === "observe") {
@@ -822,6 +817,8 @@ export class Scheduler {
     const busy = this.deps.busy?.(skill, agent);
     if (busy !== undefined) return this.undelivered(called, busy);
     // Taken here, with nothing awaited before the start: a second call that passed the checks above meanwhile is refused.
+    const late = duplicate();
+    if (late) { this.record(key, "skipped", { agent, ...late }); return { ok: true }; }
     const taken = this.live.begin(key, "event");
     if (taken === undefined) return going;
     if (alertId) taken.alertIds = [alertId];

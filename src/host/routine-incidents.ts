@@ -104,6 +104,13 @@ export class RoutineIncidents {
     if (item && !this.pending.has(item.receipt.id) && item.receipt.status !== status) this.write(item.origin, { ...item.receipt, status });
   }
 
+  ignored(key: string, id: string | undefined, active?: Run) {
+    if (!id) return;
+    const code = this.done(key, id) ? "alert-done" : this.unresolved(key, [id]) ? "awaiting-receipt"
+      : active?.alertIds?.includes(id) ? "in-progress" : undefined;
+    if (code) return { code, alertIds: [id], reason: "Ignored duplicate webhook: " + code };
+  }
+
   done(key: string, id: string): boolean {
     return this.alerts.get(identity(key, id))?.done === true;
   }
