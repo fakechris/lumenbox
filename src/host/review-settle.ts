@@ -17,6 +17,7 @@
  * as accepted work (docs/75), and the history says a person never looked. Silence is still never
  * consent (INV-532); it is the end of asking.
  */
+import { pursuitControlsCard } from "./goal-mode.ts";
 import { envNumber } from "../config.ts";
 import { BOOKKEEPERS, SETTLE_ACTOR } from "./task-actors.ts";
 import { dependencyView } from "./task-deps.ts";
@@ -90,7 +91,7 @@ function answeredElsewhere(task: Task, world: SettleWorld): boolean {
 
 /** Work this rule never ends: a goal closes by the person's word (INV-768), a proposal is not work yet. */
 function outOfScope(task: Task, world: SettleWorld): boolean {
-  if (task.status !== "review" || task.pursuit !== undefined || task.goal !== undefined || task.proposedBy !== undefined) return true;
+  if (task.status !== "review" || pursuitControlsCard(task.pursuit) || task.goal !== undefined || task.proposedBy !== undefined) return true;
   return answeredElsewhere(task, world) || world.checking(task) || world.checks?.running(task) === true;
 }
 

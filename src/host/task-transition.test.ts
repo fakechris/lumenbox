@@ -15,6 +15,7 @@ import { actorKind, DIMENSIONS, type Dimension, type Door, DOORS, NOTE_ONLY_WRIT
 import { type Task, TASK_STATUSES, type TaskStatus, TaskStore } from "./tasks.ts";
 import { followRoot } from "./work-root-store.ts";
 import { continueAcrossBudget } from "./long-request.ts";
+import { settleDelivered } from "./review-settle.ts";
 
 const T0 = new Date("2026-12-01T09:00:00Z"), NOW = new Date("2026-12-04T09:00:00Z");
 const iso = (date: Date, minutes = 0) => new Date(date.getTime() + minutes * 60_000).toISOString();
@@ -390,4 +391,53 @@ test("a recovery sets doing a card blocked because its turn failed, and leaves a
   asked.prepareRecovery("t7", "op2", 2, PERSON, NOW);
   asked.setRecoveryStatus("t7", "op2", "running", "channel", NOW);
   assert.equal(asked.get("t7")!.status, "blocked", "the question to the person still stands");
+});
+
+test("a turn boundary preserves ordinary delivery and ends only its automatic continuation (INV-3027)", () => {
+  for (const action of ["submit", "handoff"] as const) {
+    for (const goal of ["none", "active:answer", "active", "paused:person"] as const) {
+      const tasks = boardWith(card("doing", goal, { delivery: undefined, blockedBy: [], waitingOn: undefined }));
+      const result = tasks.deliveryCommand("t7", action, ASSIGNEE, { note: "Findings attached" })!;
+      const ordinary = goal === "none" || goal === "active:answer";
+      assert.equal(result.outcome, ordinary ? "applied" : "refused", `${goal} ${action}: ${result.coerced}`);
+      // The executor reports the cost of the last turn after the tool returns.
+      if (goal === "active:answer") tasks.setPursuit("t7", p => ({ ...p, spent: { ...p.spent, cost: 1 } }), "cost", GOAL_GATE_ACTOR);
+      const saved = tasks.get("t7")!;
+      assert.equal(saved.status, ordinary ? action === "submit" ? "review" : "blocked" : "doing");
+      assert.equal(saved.pursuit?.status, goal === "active:answer" ? "complete" : goal === "none" ? undefined : pursuitOf(goal).status);
+      assert.equal(saved.signOff, true);
+    }
+  }
+});
+
+test("a refused delivery leaves the ordinary continuation available to finish the work", () => {
+  const tasks = boardWith(card("doing", "active:answer", {
+    delivery: undefined, brief: { requests: ["r"], offline: false, adviceOnly: false, signOff: true, independent: false, fileDelivery: true },
+  }));
+  const result = tasks.deliveryCommand("t7", "submit", ASSIGNEE)!;
+  assert.equal(result.outcome, "refused");
+  assert.match(result.coerced!, /DeliverFile/);
+  assert.equal(tasks.get("t7")!.pursuit?.status, "active");
+  assert.equal(tasks.deliveryCommand("t7", "handoff", ASSIGNEE, { note: "Missing input" })!.outcome, "applied");
+});
+
+test("continuation does not turn an unchecked file into a verified delivery", () => {
+  const tasks = boardWith(card("doing", "active:answer", {
+    delivery: undefined, signOff: undefined,
+    brief: { requests: ["r"], offline: false, adviceOnly: false, signOff: false, independent: true, fileDelivery: true },
+    deliverables: [{ id: "d1", name: "report", path: "/report", at: T0.toISOString(), by: ASSIGNEE, size: 12, sha256: "abc", note: "draft" }],
+  }));
+  const result = tasks.deliveryCommand("t7", "submit", ASSIGNEE)!;
+  assert.equal(result.outcome, "refused");
+  assert.match(result.coerced!, /check is incomplete/);
+  assert.equal(tasks.get("t7")!.pursuit?.status, "active");
+});
+
+test("a submitted continuation settles like a short request unless the person asked to sign off", () => {
+  for (const signOff of [true, undefined] as const) {
+    const tasks = boardWith(card("doing", "active:answer", { delivery: undefined, signOff, blockedBy: [], waitingOn: undefined }));
+    assert.equal(tasks.deliveryCommand("t7", "submit", ASSIGNEE)!.outcome, "applied");
+    settleDelivered(tasks, "t7", { board: tasks, isAgent: agents.has, checking: () => false });
+    assert.equal(tasks.get("t7")!.status, signOff ? "review" : "done");
+  }
 });

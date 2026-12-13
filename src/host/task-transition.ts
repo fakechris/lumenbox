@@ -21,7 +21,7 @@
  */
 import { missingDelivery } from "./work-brief.ts";
 import { envNumber } from "../config.ts";
-import { type Pursuit, taskStatusFor } from "./goal-mode.ts";
+import { type Pursuit, pursuitControlsCard, taskStatusFor } from "./goal-mode.ts";
 import { applyWithdrawal } from "./mandate.ts";
 import { AGING_ACTOR, GOAL_GATE_ACTOR, HARNESS_ACTORS, isBookkeeper, mayDeliverOn, resolveOrigin, type TaskChangeOrigin } from "./task-actors.ts";
 import { snoozesNudge, TASK_NUDGE_GAP_MS, TASK_NUDGES_BEFORE_ARCHIVE } from "./task-ageing.ts";
@@ -127,6 +127,13 @@ export function actorKind(task: Pick<Task, "requester" | "reviewerId" | "assigne
 
 interface GateInput { task: Task; status: TaskStatus; changes: TaskUpdate; by: string; world: TransitionWorld }
 
+// A turn limit changes how the host schedules a request, not how its result is delivered.
+function endsContinuation(task: Task, changes: TaskUpdate, status: TaskStatus | undefined): boolean {
+  return task.pursuit?.completion === "answer" && task.pursuit.status === "active" &&
+    ((changes.delivery?.action === "submit" && status === "review") ||
+     (changes.delivery?.action === "handoff" && status === "blocked"));
+}
+
 /**
  * The gates a status asked for through `update` passes, in order; the first that refuses is the answer and the task
  * does not move. `update` has no table of from → to: any status may follow any other, and what is refused is who asks
@@ -153,12 +160,18 @@ export const STATUS_GATES: readonly { rule: string; says: string; refuses?: (inp
     // A pursuit's status is derived from the goal's state and moves only through the gate (docs/74 §7 R1). The
     // requester keeps two words: accepting a completed goal, and clearing it. An answered request is ordinary again.
     rule: "goal-moves-by-its-gate",
-    says: "a goal's card moves for the goal gate, for its requester (review → done, or dropped), or once an answered request is complete",
-    refuses: ({ task, status, by }) => {
+    says: "a goal's card moves for the goal gate, for its requester (review → done, or dropped), or on delivery of an ordinary request and thereafter",
+    refuses: ({ task, status, by, changes }) => {
       const pursuit = task.pursuit;
       if (pursuit === undefined || status === task.status) return undefined;
-      if (by === GOAL_GATE_ACTOR || (pursuit.completion === "answer" && pursuit.status === "complete")) return undefined;
+      if (by === GOAL_GATE_ACTOR || !pursuitControlsCard(pursuit)) return undefined;
       if (by === task.requester && ((status === "done" && task.status === "review") || status === "dropped")) return undefined;
+      if (pursuit.completion === "answer") {
+        if (endsContinuation(task, changes, status)) return undefined;
+        return pursuit.status === "active"
+          ? `${task.id} is an ordinary request. Use Tasks submit to deliver the result or handoff to explain a blocker.`
+          : `${task.id} is an ordinary request whose continuation is ${pursuit.status}. Its status has not changed.`;
+      }
       return `${task.id} is a goal the person set (${pursuit.status}); its status moves only through the goal gate, ` +
         `or when ${task.requester} accepts or clears it. It has not moved — put what you found in a note, ` +
         `or claim completion with the Goal tool.`;
@@ -290,6 +303,8 @@ function update(task: Task, changes: TaskUpdate, by: string, run: string | undef
   if (by !== AGING_ACTOR && updated.aging !== undefined && !postponed) updated.aging = { nudges: 0, lastNudgedAt: at, reason: updated.aging.reason };
   // Any move by the requester while a close is proposed is their answer to it.
   if (updated.closeProposal !== undefined && by === task.requester) delete updated.closeProposal;
+  // Stop scheduling in the same write as the accepted delivery. A handoff still leaves the task blocked.
+  if (updated.pursuit && endsContinuation(task, changes, status)) updated.pursuit = { ...updated.pursuit, status: "complete" };
   // The requester clearing a goal is the goal ending; the pursuit record says so too.
   if (updated.pursuit !== undefined && status === "dropped" && by === task.requester) updated.pursuit = { ...updated.pursuit, status: "cleared", pausedReason: "person" };
   return { task: updated };
@@ -611,7 +626,7 @@ export const DOORS: Record<Door, DoorRules> = {
     does: {
       ...KEPT,
       status: "the status asked for, once every gate passes; a temporary card ended by whoever made it is dropped",
-      pursuit: "cleared when the requester drops the card; otherwise kept",
+      pursuit: "cleared on requester drop; automatic continuation completed on submission or handoff; otherwise kept",
       waitingOn: "named; cleared when the card ends", blockedBy: "named; cleared when the card ends", snoozeUntil: "named; cleared when the card ends", delivery: "named",
       signOff: "named; kept when the card ends (a condition on the work, read only in review)",
       closeProposal: "cleared by any change its requester makes, and when anyone moves the status; otherwise kept",

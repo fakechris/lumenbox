@@ -26,7 +26,7 @@ import { existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { agentboxHome, envNumber } from "../config.ts";
 import { deliveredFollowUp, type FollowUp, type HandBackResult, handBack as handBackFollowUp } from "./follow-up.ts";
-import { conversationOfTask, type Pursuit, taskStatusFor } from "./goal-mode.ts";
+import { conversationOfTask, type Pursuit, pursuitControlsCard, taskStatusFor } from "./goal-mode.ts";
 import { AGING_ACTOR, GOAL_GATE_ACTOR, mayDeliverOn, type TaskChangeOrigin } from "./task-actors.ts";
 import { blockedFor, type TaskMeaning } from "./task-meaning.ts"; import { heldForReview } from "./review-settle.ts";
 import { HISTORY_LIMIT, type Refusal, type TaskCleared, type TaskMove, type TaskUpdate, transition } from "./task-transition.ts";
@@ -458,8 +458,7 @@ export class TaskStore {
     if (task.status !== "open" && task.status !== "doing" && blockedFor(task) !== "channel-failure") return { task };
     // A turn ending says nothing about a goal (docs/74 §7 R1): the gate does.
     // Except a request the host carried across turn budgets (INV-1823): answered, it is an ordinary request again.
-    const answered = task.pursuit?.completion === "answer" && task.pursuit.status === "complete";
-    if ((task.pursuit !== undefined && !answered) || openBlockers(task, this.tasks).length > 0) return { task }; // nor about a task still waiting on others (INV-1740): it stays where it is until they finish
+    if (pursuitControlsCard(task.pursuit) || openBlockers(task, this.tasks).length > 0) return { task }; // nor about a task still waiting on others (INV-1740): it stays where it is until they finish
     // Attributed to whoever the work belongs to, so the gate sees the same thing it sees
     // when that agent marks its own task done — because that is what is happening.
     const by = task.assigneeId ?? "channel";
