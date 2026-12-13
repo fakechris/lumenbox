@@ -80,20 +80,24 @@ export function customWire(profile: ProviderProfile): { wire: "anthropic" | "ope
   return { wire: profile.wire ?? "anthropic", wireSource: source ?? "default" };
 }
 
+function configuredCustomSlots(config: AgentboxConfig) {
+  return customModelSlots(config, resolveProviderPreset("custom")?.baseUrl);
+}
+
 export function visibleCustomSlots(config: AgentboxConfig) {
-  return customModelSlots(config).map(({ name, model, baseUrl, wire, key }) => {
+  return configuredCustomSlots(config).map(({ name, model, baseUrl, wire, key }) => {
     const legacy = name === DEFAULT_CUSTOM_MODEL_SLOT ? resolveProviderPreset("custom")! : undefined;
     const keySource = legacy ? configCredentialSource(legacy.keyEnv) : key ? "saved" : null;
     return {
       name, model, baseUrl: baseUrl ?? legacy?.baseUrl, wire: wire ?? legacy?.wire,
       keySource, keyPresent: keySource !== null,
-      wireSource: legacy && customWire(legacy).wireSource === "environment" ? "environment" : wire ? "saved" : "default",
+      wireSource: legacy && (!wire || customWire(legacy).wireSource === "environment") ? customWire(legacy).wireSource : wire ? "saved" : "default",
     };
   });
 }
 
 function customSlotEdit(body: Record<string, unknown>, config: AgentboxConfig): { refused: ApiError } | { slot: CustomModelSlot; slots: CustomModelSlot[] } {
-  const slots = customModelSlots(config);
+  const slots = configuredCustomSlots(config);
   const requested = body.customModelSlot === undefined ? config.customModelSlot ?? DEFAULT_CUSTOM_MODEL_SLOT : customSlotName(body.customModelSlot);
   if (!requested) return { refused: apiError("custom-slot-name") } as const;
   const existing = slots.find(slot => slot.name.toLowerCase() === requested.toLowerCase());
@@ -122,9 +126,8 @@ export function customSlotSave(body: Record<string, unknown>, config: AgentboxCo
   const provider = typeof body.provider === "string" ? body.provider.toLowerCase() : body.provider === null ? null : config.provider;
   const custom = provider === "custom" || provider === "compatible" || (provider === undefined && config.baseUrl !== undefined);
   if (!custom || (body.customModelSlot === undefined && !config.customModelSlots)) {
-    const leavingLegacy = !custom && !config.customModelSlots && body.provider !== undefined &&
-      (config.provider === "custom" || config.provider === "compatible" || config.baseUrl !== undefined || config.wire !== undefined);
-    return { legacyKey: true, changes: leavingLegacy ? { customModelSlots: customModelSlots(config) } : {} } as const;
+    const slots = !custom && !config.customModelSlots && body.provider !== undefined ? configuredCustomSlots(config) : [];
+    return { legacyKey: true, changes: slots.some(slot => slot.baseUrl || slot.wire || slot.model) ? { customModelSlots: slots } : {} } as const;
   }
   if (body.customModelSlot === undefined && !["provider", "model", "baseUrl", "wire", "key"].some(field => field in body))
     return { legacyKey: true, changes: {} } as const;

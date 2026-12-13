@@ -32,10 +32,11 @@ export function savedCustomSlots(value: unknown): CustomModelSlot[] | undefined 
   return [...slots.values()];
 }
 
-export function customModelSlots(config: AgentboxConfig): CustomModelSlot[] {
+export function customModelSlots(config: AgentboxConfig, effectiveBaseUrl?: string): CustomModelSlot[] {
   const { provider, model, baseUrl, wire } = config;
-  const legacy = provider === "custom" || provider === "compatible" || baseUrl !== undefined || wire !== undefined;
-  const defaultSlot = { name: DEFAULT_CUSTOM_MODEL_SLOT, model: legacy ? model : undefined, baseUrl, wire };
+  const legacy = provider === "custom" || provider === "compatible" || baseUrl !== undefined || wire !== undefined ||
+    (provider === undefined && effectiveBaseUrl !== undefined);
+  const defaultSlot = { name: DEFAULT_CUSTOM_MODEL_SLOT, model: legacy ? model : undefined, baseUrl: baseUrl ?? (legacy ? effectiveBaseUrl : undefined), wire };
   const slots = config.customModelSlots ?? [];
   return slots.some(slot => slot.name === DEFAULT_CUSTOM_MODEL_SLOT) ? slots : [defaultSlot, ...slots];
 }

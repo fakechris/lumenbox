@@ -338,12 +338,13 @@ test("named Custom slots preserve the legacy default and use independent endpoin
   try {
     await new Promise<void>(resolve => upstream.listen(0, "127.0.0.1", resolve));
     const upstreamUrl = `http://127.0.0.1:${(upstream.address() as { port: number }).port}`;
-    const legacy = { provider: "custom", model: "legacy-model", baseUrl: upstreamUrl + "/legacy", wire: "anthropic", env: { AGENTBOX_API_KEY: oldKey } };
+    const legacyUrl = upstreamUrl + "/legacy";
+    const legacy = { model: "legacy-model", env: { AGENTBOX_BASE_URL: legacyUrl, AGENTBOX_WIRE: "anthropic", AGENTBOX_API_KEY: oldKey } };
     const file = join(home, "config.json");
     writeFileSync(file, JSON.stringify(legacy));
     applyConfigEnv(loadConfig());
     stop = await startWebServer({ port: 0, host: "127.0.0.1", token: "fixture", useBox: false,
-      provider: resolveProvider(undefined, "custom"), onLog: () => {}, onReady: url => { base = url; } });
+      provider: resolveProvider(), onLog: () => {}, onReady: url => { base = url; } });
     const headers = { authorization: "Bearer fixture", "content-type": "application/json" };
     const config = async () => {
       const body = await (await fetch(base + "/api/config", { headers })).text();
@@ -364,7 +365,7 @@ test("named Custom slots preserve the legacy default and use independent endpoin
       assert.deepEqual(calls.at(-1), { path, model, auth: `Bearer ${key}` });
     };
     const shown = await config();
-    assert.deepEqual(shown.customModelSlots, [{ name: "default", model: "legacy-model", baseUrl: legacy.baseUrl,
+    assert.deepEqual(shown.customModelSlots, [{ name: "default", model: "legacy-model", baseUrl: legacyUrl,
       wire: "anthropic", wireSource: "saved", keySource: "saved", keyPresent: true }]);
     assert.equal(shown.effective.customModelSlot, "default");
     assert.deepEqual(JSON.parse(readFileSync(file, "utf8")), legacy, "an upgrade read does not rewrite the old file");
