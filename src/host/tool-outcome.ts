@@ -117,10 +117,15 @@ export class ExecutionNotice {
     if (state === "approval" || state === "refused" || state === "unknown") this.actions.set(key, { tool, state });
     else if (!result.isError) this.actions.delete(key);
   }
-  answer(text: string, waiting: boolean, chinese: boolean): string {
-    if (!this.blocked) return text;
+  /** The model text has already streamed. Only the host status is new. */
+  suffix(waiting: boolean, chinese: boolean, incomplete?: string): string {
+    const details = [incomplete, this.actionStatus(waiting, chinese)].filter(Boolean);
+    return details.length ? `\n\nLumenBox · ${details.join(" ")}` : "";
+  }
+  private actionStatus(waiting: boolean, chinese: boolean) {
+    if (!this.blocked) return;
     const actions = [...this.actions.values()];
-    if (!waiting && !actions.some(a => a.state === "approval")) return text;
+    if (!waiting && !actions.some(a => a.state === "approval")) return;
     const labels = chinese ? { approval: "待审批", refused: "未获准执行", unknown: "执行结果未知" }
       : { approval: "awaiting approval", refused: "refused", unknown: "outcome unknown" };
     const summary = [...new Set(actions.map(a => a.tool + " (" + labels[a.state] + ")"))].join(", ");

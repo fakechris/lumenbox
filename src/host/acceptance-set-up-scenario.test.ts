@@ -363,10 +363,56 @@ test("a failed, divergent or stale comparison prevents submission, keeps the fil
     try {
       const task = new TaskStore(tasks.path).list()[0]!;
       assert.equal(taskBoardRecord(task).comparison, variant);
+      const replies = result.registry.readTranscript(result.registry.resolve("Nova").id) as { text?: string }[];
+      assert.match(replies.findLast(row => row.text)?.text ?? "", /Everything is correct\.[\s\S]*requested check remains incomplete/);
       assert.equal(task.status, "blocked");
       assert.equal(task.deliverables?.length, 1);
       assert.equal(task.delivery?.action, "handoff");
       assert.equal(result.score.rounds, steps.length + 3);
     } finally { result.cleanup(); }
   }
+});
+
+test("a missing download preserves the streamed progress and the question in the reply (INV-3023)", async () => {
+  const tasks = new TaskStore(null);
+  const deltas: string[] = [];
+  let live = "", opening = "";
+  const question = "I found the invoice list. Can you upload the missing tax table?";
+  const result = await runEpisode({
+    tasks, team: [{ name: "Nova" }], says: ["[file-delivery]\nGive me the tax report."],
+    streamText: true, onEvent: event => {
+      if (event.type === "text") { deltas.push(event.delta); live += event.delta; }
+      if (event.type === "interim") { opening = event.text; live = ""; }
+      if (event.type === "retrying" && event.discardPartial) live = "";
+    },
+    script: ({ round }) => round === 0
+      ? { call: "list_dir", input: { path: "/home/box/work" }, saying: "Checking the source files." }
+      : { say: question },
+  });
+  try {
+    const entries = result.registry.readTranscript(result.registry.resolve("Nova").id) as { role: string; text?: string }[];
+    const answer = entries.findLast(row => row.role === "assistant" && row.text)?.text ?? "";
+    assert.equal(opening, "Checking the source files.");
+    assert.equal(live, answer);
+    assert.equal(live.split(question).length, 2);
+    assert.ok(answer.startsWith(question), answer);
+    assert.match(answer, /No download has been registered/);
+    assert.match(deltas.join(""), /Checking the source files/);
+    assert.equal(deltas.join("").split("No download has been registered").length, 2);
+    assert.equal(tasks.list()[0]?.status, "blocked");
+  } finally { result.cleanup(); }
+});
+
+test("a refused action does not silence the explanation that follows (INV-3023)", async () => {
+  const deltas: string[] = [];
+  const body = "Please provide a local copy of the data.";
+  const result = await runEpisode({
+    tasks: new TaskStore(null), team: [{ name: "Nova" }], says: ["[offline]\nRead the data."],
+    streamText: true, onEvent: event => { if (event.type === "text") deltas.push(event.delta); },
+    script: ({ round }) => round === 0 ? { call: "WebFetch", input: { url: "https://example.invalid" } } : { say: body },
+  });
+  try {
+    assert.ok(result.score.refusals.length > 0);
+    assert.equal(deltas.join(""), body);
+  } finally { result.cleanup(); }
 });

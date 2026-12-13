@@ -7939,12 +7939,12 @@ test("a task waiting on something outside must say when to look again; when its 
   }
 });
 
-test("a refused command followed by a question cannot stream or persist a claim it is running (INV-3015)", async () => {
+test("a refused command followed by a question keeps the reply and explicitly corrects its execution status (INV-3015, INV-3023)", async () => {
   const tasks = new TaskStore(null);
   const events: string[] = [];
   const episode = await runEpisode({
     tasks, policy: new PolicyGate({ path: join(tempDir("agentbox-denied-"), "policy.jsonl") }), team: [{ name: "Nova" }], says: ["Analyze the logs and propose a plan"],
-    onEvent: event => { if (event.type === "text") events.push(event.delta); },
+    streamText: true, onEvent: event => { if (event.type === "text") events.push(event.delta); },
     script: ({ round }) => [
       { call: "Tasks", input: { action: "update", id: tasks.list()[0]!.id, level: 2 } },
       { call: "bash", input: { command: "echo start" } },
@@ -7954,9 +7954,9 @@ test("a refused command followed by a question cannot stream or persist a claim 
   });
   try {
     assert.equal(episode.score.questions, 1);
-    assert.doesNotMatch(events.join(""), /extracting/);
+    const reply = "I am extracting the archive now.\n\nLumenBox · bash (refused). Waiting for your response.";
+    assert.equal(events.join(""), reply);
     const replies = (episode.registry.readTranscript(episode.registry.resolve("Nova").id) as TranscriptEntry[]).map(s => "text" in s ? s.text : "").join(" ");
-    assert.doesNotMatch(replies, /extracting/);
-    assert.match(replies, /bash/);
+    assert.ok(replies.endsWith(reply), replies);
   } finally { episode.cleanup(); }
 });
