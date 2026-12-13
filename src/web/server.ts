@@ -2369,9 +2369,8 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
     nameOf: id => principals.byId(id)?.name ?? id, box: id => registry.boxById(id), resolve: id => principals.resolve(id).id, isAdmin: id => principals.roleOf(id) === "admin", mayEnter: mayEnterBox });
   startHandOverClear(orchestrator, personalBoxes, { record: adminRecord, checked: orgSkills.check, answers: orgSkills.answers, sites: siteSessions.store, log });
   if (!kubernetes) void boxUpdate.check();
-  // The box's image against the one this app expects (INV-1538, docs/12 §6). Checked every ten minutes; admins are told once per
-  // image, in their chats and on the attention page; the update itself is Settings → Boxes → Apply update, or "upgrade" in reply —
-  // both run the one shared sequence in box-update.ts (wait for work in flight, recreate keeping the volumes, verify, go back).
+  // Notify admins once per confirmed protocol gap (INV-1538, docs/12 §6).
+  // Chat approval and Settings both use the same job-aware update and rollback.
   const upgradeTimer = setInterval(() => {
     void (async () => {
       if (kubernetes) return;
