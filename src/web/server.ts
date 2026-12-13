@@ -102,7 +102,7 @@ import { setupRoute, yoursOf } from "./first-screen-route.ts"; import { agentTar
 import { describeProvider, providerApiKey, providerNames, resolveProvider, resolveProviderPreset, testProvider, type ProviderProfile } from "../host/provider.ts";
 import { modelConfigured } from "../host/model-readiness.ts";
 import { modelReady, modelReadinessRoute } from "./model-readiness.ts";
-import { slotEnv, customSlotSave, customSlotTest, modelPresets, modelProbeProfile, modelSettingsEnv, modelTestError, parseWireSetting, sameProviderRuntime, savedModelSettings, searchSettingsEnv, userAgentSettings, visibleCustomSlots } from "./model-settings.ts";
+import { slotEnv, customSlotSave, customSlotTest, fallbackPresets, modelPresets, modelProbeProfile, modelSettingsEnv, modelTestError, parseWireSetting, sameProviderRuntime, savedModelSettings, searchSettingsEnv, userAgentSettings, visibleCustomSlots } from "./model-settings.ts";
 import { boxSettingsChange } from "./box-settings.ts"; import { exitOnPurpose, noteCleanExit, watchExits } from "./clean-exit.ts"; import { holdHome } from "../host/home-lock.ts";
 import { configuredProviders, SEARCH_PROVIDERS } from "../host/web.ts";
 import type { TurnEvent } from "../host/turn.ts";
@@ -5372,7 +5372,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
         const fallbacks = await fallbackRoute(route, { record: adminAct,
           refusedAdmin: () => refusedRole("admin"), readJson: () => readJson(req) as Promise<Record<string, unknown>>,
           names: () => loadConfig().fallbackProviders ?? [], save: names => { saveConfig({ fallbackProviders: names }); },
-          presets: () => modelPresets(orchestrator.provider).map(({ name, label, model, keyPresent, keySource }) => ({ name, label, model, hasKey: keyPresent, keySource })),
+          presets: () => fallbackPresets(orchestrator.provider, loadConfig()),
           usage: () => orchestrator.usage.since(0, Number.MAX_SAFE_INTEGER),
         }); if (fallbacks !== undefined) { if (fallbacks.status !== 0) send(res, fallbacks.status, fallbacks.body); return; } // INV-1578
         if (route === "POST /api/box/up") {

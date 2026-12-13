@@ -137,3 +137,40 @@ test("the fallback setting: admin only, presets only, at most three; the last da
   assert.deepEqual(body.lastDay, [{ provider: "deepseek", standingInFor: "MiniMax (China)", rounds: 2, inputTokens: 150, outputTokens: 2 }], "only fallback rows, only the last day");
   assert.equal(body.presets.filter(preset => !preset.hasKey).length, 1);
 });
+
+test("a pre-upgrade Custom choice is durable on first boot and named fallbacks keep their endpoint", async t => {
+  const { writeFileSync, readFileSync } = await import("node:fs");
+  const { applyConfigEnv, reapplyConfigEnv, resetConfigEnvForTests, loadConfig, configPath, saveConfig } = await import("../config.ts");
+  const { providerApiKey, effectiveProviderFor } = await import("./provider.ts");
+  const { customSlotSave, fallbackPresets } = await import("../web/model-settings.ts");
+  const previous = process.env.AGENTBOX_HOME;
+  process.env.AGENTBOX_HOME = tempDir("custom-fallback-");
+  t.after(() => {
+    resetConfigEnvForTests();
+    if (previous === undefined) delete process.env.AGENTBOX_HOME;
+    else process.env.AGENTBOX_HOME = previous;
+  });
+  const slots = ["First", "Second"].map(name => ({ name, model: name, baseUrl: "https://" + name + ".example", key: "key-" + name, extra: "preserved" }));
+  writeFileSync(configPath(), JSON.stringify({ provider: "custom", customModelSlot: "First", customModelSlots: slots }));
+  applyConfigEnv(loadConfig());
+  assert.equal(loadConfig().customModelSlots?.find(s => s.legacyAgents)?.name, "First");
+  assert.match(readFileSync(configPath(), "utf8"), /preserved/);
+  saveConfig({ customModelSlot: "Second" });
+  resetConfigEnvForTests();
+  const config = loadConfig();
+  reapplyConfigEnv(config);
+  const active = resolveProvider("custom");
+  assert.equal(active.customModelSlot, "Second");
+  assert.equal(effectiveProviderFor({ provider: "custom" }, active).customModelSlot, "First");
+  const cache = new FallbackRuntimes(assert.fail, () => fakeModel(() => reply("ok")));
+  const choices = ["custom", "custom:Second"];
+  assert.deepEqual(fallbackNames(choices, undefined, active), ["custom"]);
+  assert.deepEqual(cache.for(fallbackNames(undefined, choices, primary)).map(({ provider }) =>
+    [provider.baseUrl, providerApiKey(provider.keyEnv)]), slots.map(s => [s.baseUrl, s.key]));
+  assert.ok(fallbackPresets(active, config).some(p => p.name === "custom:First"));
+  for (const name of ["custom", "custom:First"]) {
+    const deletion = { deleteCustomModelSlot: "First" };
+    assert.ok("refused" in customSlotSave(deletion, config, [{ profile: { fallbackProviders: [name] } }]));
+    assert.ok("refused" in customSlotSave(deletion, { ...config, fallbackProviders: [name] }));
+  }
+});
