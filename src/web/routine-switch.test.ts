@@ -57,6 +57,7 @@ test("a routine is paused, turned on and switched in the box it lives in, never 
   try {
     new Principals().save([
       { id: "ada", name: "Ada", role: "driver", identities: ["web:ada"] },
+      { id: "ops", name: "Ops", role: "admin", identities: ["web:ops"] },
       { id: "bob", name: "Bob", role: "driver", identities: ["web:bob"] },
     ]);
     const registry = new AgentRegistry(join(home, "agents"));
@@ -76,7 +77,7 @@ test("a routine is paused, turned on and switched in the box it lives in, never 
     const fileIn = (box: typeof b) => `${skillsDir(box)}/daily-report/SKILL.md`;
     own.files.set(fileIn(registry.defaultBox()), routine("Daily report A"));
     other.files.set(fileIn(b), routine("Daily report B"));
-    other.files.set(`${skillsDir(b)}/b-only/SKILL.md`, routine("B only"));
+    other.files.set(`${skillsDir(b)}/b-only/SKILL.md`, routine("B only").replace("schedule:", "process: Payroll review\nprocess_owners: Bob, Ops\nschedule:"));
     const tokens = new McpTokenStore(join(home, "mcp-tokens.json"));
     const mint = (principalId: string) => tokens.mintClient({ kind: "personal", principalId, label: "phone", scopes: SCOPE_NAMES, expiresAt: new Date(Date.now() + 3_600_000), by: "test" }).token;
     const phone = mint("ada"), bobToken = mint("bob");
@@ -91,6 +92,15 @@ test("a routine is paused, turned on and switched in the box it lives in, never 
     const a = () => own.files.get(fileIn(registry.defaultBox()))!, bFile = () => other.files.get(fileIn(b))!;
     const listed = (await (await fetch(base + "/api/schedules", { headers: as("ada") })).json()) as { schedules: { slug: string; boxId?: string }[] };
     assert.deepEqual(listed.schedules.filter(entry => entry.slug === "daily-report").map(entry => entry.boxId).sort(), [registry.box.id, "box-b"].sort(), "the page lists both, each with its box");
+    for (const outsider of ["bob", "ops"]) {
+      const list = await (await fetch(base + "/api/schedules", { headers: as(outsider) })).text();
+      assert.doesNotMatch(list, /Payroll review|B only/);
+      assert.equal((await press("/api/schedules/run", { slug: "b-only", boxId: "box-b" }, outsider)).status, 403);
+      const runs = await fetch(base + "/api/schedules/runs?slug=b-only&boxId=box-b", { headers: as(outsider) });
+      assert.equal(runs.status, 403);
+      assert.doesNotMatch(await runs.text(), /salaries/);
+    }
+    assert.match(JSON.stringify(listed), /Payroll review/);
     const holdIn = async (boxId: string) => ((await (await fetch(base + "/api/schedules", { headers: as("ada") })).json()) as { schedules: { slug: string; boxId?: string; hold?: { reason: string } }[] })
       .schedules.find(entry => entry.slug === "daily-report" && entry.boxId === boxId)?.hold?.reason;
     assert.deepEqual([await holdIn(registry.box.id), await holdIn("box-b")], ["A failed", "B failed"], "each the host's pause of its own routine");

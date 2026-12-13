@@ -57,7 +57,7 @@ test("runRoutine marks undeclared turns as unreported, honors structured outcome
     const delivered: string[] = [];
 
     let live: RoutineRunMarks = { state: "taken" };
-    const fresh = () => { live = { state: "taken" }; return live as never; };
+    const fresh = () => { live = Object.assign({ state: "taken" as const }, { id: "run-42", key: "alerts-check" }); return live as never; };
     const makeHost = (onPrompt: (agent: string, conversation: string) => void): RoutineRunHost => ({
       registry,
       usage: { spentByTurns: () => 0 },
@@ -86,6 +86,9 @@ test("runRoutine marks undeclared turns as unreported, honors structured outcome
     assert.deepEqual(delivered, [], "no external chat delivery when deliver is undefined");
     const unreportedRec = results.lastFor("alerts-check");
     assert.ok(unreportedRec !== undefined, "deliver === undefined still records in routine-results.jsonl");
+    assert.equal(unreportedRec.source?.runId, "run-42");
+    assert.match(unreportedRec.source?.inputDigest ?? "", /^[a-f0-9]{64}$/);
+    assert.ok(unreportedRec.source?.messageId);
     assert.equal(unreportedRec?.result, "unreported");
     assert.equal(unreportedRec?.verdict, "silent");
     assert.equal(unreportedRec?.text, "Blocked by missing credentials.");

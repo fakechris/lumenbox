@@ -152,6 +152,9 @@ refused, because the description is the only thing read when choosing a skill.
 | `for` | The id of the task a scheduled routine serves (`t12`); the routine is ended when that task is done or dropped (§4). | It serves no task. | More than one id; set without a `schedule`. |
 | `check` | A script in the skill's own folder (`check.sh`, `scripts/check.sh`) the host runs in the box before each timed window; when it says nothing changed, no turn starts (§4). | Every window runs. | A path outside the skill's folder, or one that would need quoting; set without a `schedule`. |
 | `handling` | `read-only` limits the model to read_file, list_dir, NothingToSay and ReportRoutineOutcome, intersected with the declared tools. The host can still execute the installed check. | `act` keeps the declared scope. | Any other value. |
+| `process` | Group routines with this business process name in the same sandbox. The run history records the parsed instructions’ revision and a reference to the input message. | — | — |
+| `process_owners` | Comma-separated names displayed together for the process. These names grant no access. | — | — |
+| `process_role` | The runner’s role in the process, such as collection or triage. Use `agent` to assign the runner. | — | — |
 | `authored_by` | Who wrote it, when an agent did. Provenance, not a permission; turns on the authoring hints. | — | — |
 | `because` | Why it exists, in the author's words. Shown wherever the routine is listed. | — | — |
 | `allowed-tools` | The tools the skill needs, comma- or space-separated, optionally in `[…]`. Claude Code names map through `engine-tools.ts`; `mcp__server__tool` is our `server__tool`. When the skill runs unattended, the turn is offered only tools the agent already had **and** the skill named — a narrowing, never a grant. A turn a person drives is not narrowed. | No narrowing. | — (an unknown name is reported in a note and contributes nothing). |

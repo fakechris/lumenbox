@@ -3,6 +3,13 @@
  * Inspector drawer, and Library System files fold (INV-2776).
  */
 export const UI_NEXT_WORKSPACE: Record<string, readonly [zh: string, en: string]> = {
+  "ui.next.auto.process": ["业务流程（选填）", "Business process (optional)"],
+  "ui.next.auto.owners": ["流程负责人（逗号分隔，仅供展示）", "Process owners (comma-separated, display only)"],
+  "ui.next.auto.role": ["执行角色（选填）", "Role in this process (optional)"],
+  "ui.next.auto.ungrouped": ["其他例行任务", "Other automations"],
+  "ui.next.auto.previous": ["上次结果", "Last result"],
+  "ui.next.auto.version": ["指令版本", "Instruction version"],
+  "ui.next.auto.input": ["输入消息编号", "Input message ID"],
   "ui.next.side.collapse": ["缩进侧栏", "Collapse sidebar"],
   "ui.next.side.expand": ["展开侧栏", "Expand sidebar"],
   "ui.next.settings.group.general": ["通用", "General"],

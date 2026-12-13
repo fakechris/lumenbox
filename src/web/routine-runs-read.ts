@@ -42,7 +42,7 @@ export type ReadStall = Pick<RoutineStall, "count" | "since" | "at" | "code" | "
  * the box read is one the caller may not enter: its runs, pause and failures are not read at all.
  */
 export async function routineRunsFor(scheduler: Scheduler, slug: string, limit: number, look: RunLook, boxId?: string) {
-  const listed = await scheduler.status(), asked = scheduler.keyOf({ slug, boxId });
+  const listed = await scheduler.status({ includeListeners: true }), asked = scheduler.keyOf({ slug, boxId });
   const of = listed.filter(entry => entry.slug === slug && (boxId === undefined ? look.mayReadBox(entry.boxId) : scheduler.keyOf(entry) === asked)), key = scheduler.keyOf(of.length === 1 ? of[0]! : { slug, boxId });
   if (!look.mayReadBox(boxId ?? (of.length === 1 ? of[0]!.boxId : undefined))) return undefined;
   const runs: ReadRun[] = scheduler.runs(key, limit).flatMap(run => {

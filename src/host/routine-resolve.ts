@@ -57,6 +57,7 @@ export interface ResolveInput {
 export interface RoutineResultRecord {
   /** One per run; the pending line and the resolved line share it. */
   id: string;
+  source?: import("./routine-process.ts").RoutineOrigin;
   slug: string;
   at: string;
   agentId: string;
@@ -254,11 +255,11 @@ export class RoutineResultLedger {
    * listener answering in a second room, or a result whose send failed, is not suppressed
    * by a delivery that never reached anyone.
    */
-  lastFor(slug: string, options: { saidOnly?: boolean; deliver?: string; deliveredOnly?: boolean } = {}): RoutineResultRecord | undefined {
+  lastFor(slug: string, options: { key?: string; saidOnly?: boolean; deliver?: string; deliveredOnly?: boolean } = {}): RoutineResultRecord | undefined {
     const all = this.read();
     for (let i = all.length - 1; i >= 0; i -= 1) {
       const entry = all[i]!;
-      if (entry.slug !== slug) continue;
+      if (entry.slug !== slug || (options.key !== undefined && entry.source?.key !== options.key)) continue;
       if (options.deliver !== undefined && entry.deliver !== options.deliver) continue;
       if (options.saidOnly === true && entry.text === "") continue;
       if (options.deliveredOnly === true && !wasDelivered(entry)) continue;
@@ -317,6 +318,7 @@ export class PendingAttachments {
 export interface RoutineRun {
   /** How the turns of this run ended, as a word (INV-1404). */
   result?: RunResult;
+  source?: import("./routine-process.ts").RoutineOrigin;
   slug: string;
   agentId: string;
   agentName?: string;
@@ -381,9 +383,10 @@ export async function finishRoutineRun(run: RoutineRun, deps: RoutineDeliveryDep
   const text = run.said.trim();
   // What this destination last heard from this routine: another room, or a send that
   // failed, is not "last time" (INV-802).
-  const previous = deps.ledger.lastFor(run.slug, { saidOnly: true, deliver: run.deliver, deliveredOnly: true });
+  const previous = deps.ledger.lastFor(run.slug, { ...(run.source ? { key: run.source.key } : {}), saidOnly: true, deliver: run.deliver, deliveredOnly: true });
   const base: Omit<RoutineResultRecord, "verdict" | "reason"> = {
     id: randomUUID(),
+    ...(run.source ? { source: run.source } : {}),
     slug: run.slug,
     at,
     agentId: run.agentId,
@@ -457,6 +460,7 @@ export async function finishRoutineRun(run: RoutineRun, deps: RoutineDeliveryDep
 export function recordRoutineResult(
   ledger: RoutineResultLedger,
   run: {
+    source?: import("./routine-process.ts").RoutineOrigin;
     slug: string;
     agentId: string;
     agentName?: string;
@@ -472,6 +476,7 @@ export function recordRoutineResult(
   const detail = run.outcomeReason !== undefined ? ` (${run.result ?? "done"}: ${run.outcomeReason})` : run.result !== undefined ? ` (${run.result})` : "";
   const entry: RoutineResultRecord = {
     id: randomUUID(),
+    ...(run.source ? { source: run.source } : {}),
     slug: run.slug,
     at: (run.at ?? new Date()).toISOString(),
     agentId: run.agentId,

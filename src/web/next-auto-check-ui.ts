@@ -25,7 +25,7 @@ function autoCheckBlock(routine) {
   var missing = !check.triedChanged && !check.triedUnchanged ? "untried" : !check.triedChanged ? "noRun" : "noSkip";
   body.appendChild(el("span", "why", check.ready ? t("ui.next.auto.check.ready") : t("ui.next.auto.check." + missing)));
   if (check.failures) body.appendChild(el("span", "why", t("ui.next.auto.check.failures", { n: check.failures })));
-  if (autoCheck.slug === routine.slug && autoCheck.tried) {
+  if (autoCheck.slug === autoKey(routine) && autoCheck.tried) {
     autoCheck.tried.forEach(function (answer, index) {
       var said = el("span", "why", t(index === 0 ? "ui.next.auto.check.first" : "ui.next.auto.check.again", { answer: autoCheckAnswer(answer) }));
       said.setAttribute("data-check-answer", answer.verdict);
@@ -38,9 +38,9 @@ function autoCheckBlock(routine) {
     go.disabled = autoCheck.trying;
     go.title = t("ui.next.auto.check.tryHint");
     go.addEventListener("click", function () {
-      autoCheck = { slug: routine.slug, tried: null, trying: true }; render();
-      postJson("/api/schedules/check", { slug: routine.slug }).then(function (got) {
-        autoCheck = { slug: routine.slug, tried: got.tried || [], trying: false }; reloadAuto();
+      autoCheck = { slug: autoKey(routine), tried: null, trying: true }; render();
+      postJson("/api/schedules/check", { slug: routine.slug, ...(routine.boxId ? { boxId: routine.boxId } : {}) }).then(function (got) {
+        autoCheck = { slug: autoKey(routine), tried: got.tried || [], trying: false }; reloadAuto();
       }, function (error) { autoCheck.trying = false; render(); failed(error); });
     });
     line.appendChild(go);

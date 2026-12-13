@@ -42,7 +42,7 @@ const ROUTINES = [
     ended: { code: "missed", value: "2026-12-08T09:00:00.000Z", reason: "it was to run once at 2026-12-08 09:00Z and could not run then or in the day after" } },
 ];
 
-function page(role: "admin" | "driver" | "viewer", hook: Record<string, unknown> = {}) {
+function page(role: "admin" | "driver" | "viewer", hook: Record<string, unknown> = {}, routines: readonly unknown[] = ROUTINES) {
   const reads: string[] = [], posts: Array<{ path: string; body: Record<string, unknown> }> = [], toasts: string[] = [], copied: string[] = [];
   let view = new Node("main");
   const context = vm.createContext({
@@ -54,7 +54,7 @@ function page(role: "admin" | "driver" | "viewer", hook: Record<string, unknown>
     setTimeout: () => 0, clearTimeout: () => {},
     getJson: (path: string) => {
       reads.push(path);
-      if (path === "/api/schedules") return Promise.resolve({ schedules: structuredClone(ROUTINES), runnerAgents: [] });
+      if (path === "/api/schedules") return Promise.resolve({ schedules: structuredClone(routines), runnerAgents: [] });
       if (path === "/api/hooks") return Promise.resolve({ hooks: [{ slug: "deploy-hook", url: URL_, secret: SECRET, previousUntil: null, fired: 2, ...hook }], reachable: true });
       return Promise.resolve({ runs: [] });
     },
@@ -149,4 +149,19 @@ test("a routine with an end shows it — the day, the runs so far, the task it i
   assert.doesNotMatch(at.row("Remind").text(), /Ended|Runs when its event arrives/);
   view = await at.open("Remind");
   assert.match(view.text(), /Missed: it was to run once at .* and could not run then or in the day after\. It will not run by itself; if it is still wanted, run it by hand, or give it a new time in its file\./);
+});
+
+test("same-name processes and their open histories stay in their own sandbox", async () => {
+  const rows = ["east", "west"].map(boxId => ({
+    ...ROUTINES[1], boxId, name: "Collect " + boxId, process: { name: "Triage", owners: ["Ada", "Max"], role: "Collector" },
+    lastResult: { text: "Checked " + boxId }
+  }));
+  const at = page("driver", {}, rows);
+  at.draw(); await at.settle();
+  assert.match(at.view.text(), /Triage · east · Ada, Max/);
+  assert.match(at.row("Collect west").text(), /Collector.*Checked west/);
+  await at.open("Collect west");
+  assert.deepEqual(at.reads.filter(path => path.includes("/runs?")).map(path => new URL(path, URL_).searchParams.get("boxId")), ["west"]);
+  await at.open("Collect east");
+  assert.match(at.reads.at(-1)!, /boxId=east/);
 });

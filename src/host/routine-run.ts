@@ -11,7 +11,7 @@
  */
 
 import type { TurnOutcome } from "../agents/turn-outcome.ts";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import type { AgentBus } from "../agents/bus.ts";
 import { type AgentRecord, type AgentRegistry, conversationIdFor, MAIN_CONVERSATION } from "../agents/registry.ts";
 import type { BoxGenerations } from "./box-generation.ts";
@@ -148,6 +148,7 @@ async function during(host: RoutineRunHost, run: RoutineRunInput, record: AgentR
   }
   // The run is the turns its own message set off (INV-2153): their ends and their tokens, never "this agent since then".
   const messageId = randomUUID(), runId = run.run?.id ?? messageId, sinceMs = Date.now();
+  if (run.run) run.run.source = { key: run.run.key, runId, messageId, inputDigest: createHash("sha256").update(run.prompt).digest("hex") };
   const stamp = host.generations?.stamp(host.registry.boxOf(agentId).id);
   // Taken before the turn: "what it said" is everything past this point, and why a reply survives a restart.
   const before = host.registry.readTranscript(agentId, conversation).length;
@@ -208,12 +209,13 @@ export async function runRoutine(host: RoutineRunHost, run: RoutineRunInput): Pr
     if (run.deliver === undefined) await reconcile?.();
     return said !== "" && run.deliver === undefined ? { ...end, found: said } : end;
   }
+  const source = run.run?.source ? { source: run.run.source } : {};
   const doors = host.delivery(record), door = doors.deliverToChat, urgent = run.urgency === "urgent";
   if (run.deliver === undefined) {
     // No external chat target: still reconcile commitments and persist the run to routine-results.jsonl (INV-2958).
     const gapsNote = await reconcile?.();
     recordRoutineResult(doors.ledger, {
-      slug,
+      ...source, slug,
       result: end.result,
       ...(end.reason !== undefined ? { outcomeReason: end.reason } : {}),
       agentId,
@@ -227,7 +229,7 @@ export async function runRoutine(host: RoutineRunHost, run: RoutineRunInput): Pr
   // Execute is over. What it said is written down and a resolve step decides whether the chat hears it (INV-776).
   const deliver = run.deliver;
   const resolved = await finishRoutineRun(
-    { slug, result: end.result, agentId, agentName: record.profile.name, deliver, ...(run.deliverWhen !== undefined ? { deliverWhen: run.deliverWhen } : {}), said, ...(silent ?? {}) },
+    { ...source, slug, result: end.result, agentId, agentName: record.profile.name, deliver, ...(run.deliverWhen !== undefined ? { deliverWhen: run.deliverWhen } : {}), said, ...(silent ?? {}) },
     {
       ...doors, ...(reconcile !== undefined ? { reconcile } : {}),
       // No door configured is not a delivery: the result stays retryable.
