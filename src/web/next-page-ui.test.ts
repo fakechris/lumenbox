@@ -1891,6 +1891,15 @@ test("a draft, a proposal to close, and a nudge are decided on their own inbox r
   buttons("outbox")[0]!.press!(); buttons("close-proposal")[0]!.press!();
   await Promise.resolve();
   assert.deepEqual(JSON.parse(JSON.stringify(posted)), [["/api/outbox/decide", { id: "r1", decision: "approve" }], ["/api/tasks/oppose-close", { id: "r1" }]]);
+  const choiceCard = inboxRow({ kind: "question", ref: "t42", choice: { id: "c1", question: "Keep the report?\nDetails" },
+    answer: { agentId: "mia", options: ["Keep", "Stop"] } }) as Fake;
+  actions(choiceCard).find(button => button.text === "Keep")!.press!();
+  const notice = inboxRow({ kind: "exception", ref: "x1", resolution: { kind: "notice" } }) as Fake;
+  actions(notice).find(button => button.text === "ui.next.resolve.read")!.press!();
+  assert.deepEqual(JSON.parse(JSON.stringify(posted.slice(-2))), [["/api/tasks/update", { id: "t42", note: "Keep", choiceId: "c1" }], ["/api/exceptions/dismiss", { id: "x1" }]]);
+  posted.splice(2);
+  const unknown = inboxRow({ kind: "exception", ref: "x2", resolution: { kind: "unreported", subject: "weekly" } }) as Fake;
+  assert.deepEqual(actions(unknown).map(b => b.text), ["ui.next.resolve.inspect", "ui.next.resolve.close"]);
   assert.equal(buttons("review").length, 0, "a row with nothing to decide on it has no buttons");
   const fill = buttons("credentials", "t5");
   assert.deepEqual(fill.map(kid => kid.text), ["ui.next.card.credentialsOpen"], "credentials a task lacks: the way to put them in, when the card's event is gone (INV-2880)");

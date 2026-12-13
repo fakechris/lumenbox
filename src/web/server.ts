@@ -4129,7 +4129,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
           if (handed === "upload-unknown" || handed === "attachments-too-many") { send(res, 400, apiError(handed)); return; } else if (handed !== undefined) body.note = handed;
           const status = String(body.status ?? "");
           const blockedBy = parseBlockers(body.blockedBy); // what it waits on, set by a person (INV-1740)
-          const refusal = updateRefusal(board, String(body.id ?? ""), status, blockedBy, caller.userId ?? "web", mayReadAgent); // and who may close it (INV-2906)
+          const refusal = updateRefusal(board, String(body.id ?? ""), status, blockedBy, caller.userId ?? "web", mayReadAgent, body, personOf());
           if (refusal !== undefined) { send(res, refusal.status, refusal.body); return; }
           const updated = board.update(
             String(body.id ?? ""),

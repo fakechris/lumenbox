@@ -80,3 +80,17 @@ test("where a result waits for a person, Confirm is offered exactly to those who
   assert.ok(table.includes("an agent's own task, set up to be accepted · a colleague who can read it"), "nobody in particular: who can read it answers");
   assert.ok(!table.includes("an agent's own task, set up to be accepted · a colleague who cannot reach its agents"));
 });
+
+test("only a current choice can answer the original task, once", () => {
+  const board = new TaskStore(null);
+  board.agents = { has: isAgent };
+  const task = board.create({ title: "Report", requester: "alice", assigneeId: "bob" })!;
+  board.update(task.id, { status: "blocked", note: "Continue?", options: ["Yes", "Stop"] }, "bob");
+  const id = board.get(task.id)!.choice!.id;
+  const answer = (choiceId: string, who = "alice") => updateRefusal(board, task.id, "", undefined, who, () => true, { choiceId, note: "Yes" });
+  assert.equal(answer("old")?.status, 409);
+  assert.equal(answer(id, "elsewhere")?.status, 409);
+  assert.equal(answer(id), undefined);
+  board.update(task.id, { note: "Yes" }, "alice");
+  assert.equal(answer(id)?.status, 409);
+});

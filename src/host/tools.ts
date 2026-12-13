@@ -1749,10 +1749,7 @@ evidence: {
             type: "array",
             items: { type: "string" },
             description:
-              "For update to blocked, when the note is a question a person can answer by " +
-              "choosing: the answers, two to six, each short. They become buttons under the " +
-              "question in the chat the task came from; the pressed one comes back as a message. " +
-              "Leave out when the blocker is not a choice.",
+              "For blocked choices only. Start the note with one plain question and the consequence. Put context below. Avoid IDs and internal terms. Give 2–6 short button labels naming what each choice does.",
           },
           assignee: {
             type: "string",

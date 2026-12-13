@@ -51,6 +51,7 @@ export function routineOutcomeToolDefinition(): Anthropic.Tool {
         },
         alertIds: { type: "array", items: { type: "string" }, description: "Alert IDs covered by this outcome only. For partial work name only those handled, or only those needing help." },
         needsHuman: { type: "string", enum: Object.keys(helpText), description: "Only for blocked. Omit reason. Never ask for credentials in chat." },
+        separateInput: { type: "boolean", description: "True only if input is needed in addition to an existing Outbox approval." },
         reason: {
           type: "string",
           description: "Short explanation of the outcome (required for failures and blocks without needsHuman).",
@@ -142,6 +143,12 @@ export function dispatchRoutineOutcome(
     return { text: "Report only alert IDs assigned to this run.", isError: true };
   }
   if (run.declared?.needsHuman !== undefined) return { text: "This run has already requested help. Stop here." };
+  // The draft already owns the approval, expiry and delivery. A generic request for input
+  // must not outlive it. Separate credential and risk requests still go to the owner.
+  if (run.parked?.draftId && parsed.declaration.needsHuman === "input" && input.separateInput !== true) {
+    run.declared = { outcome: "blocked", reason: run.parked.reason, alertIds: parsed.declaration.alertIds };
+    return { text: "The Outbox already holds this send for approval. No duplicate input request was opened." };
+  }
   if (parsed.declaration.needsHuman) {
     if (!run.requestHelp) return { text: "The host cannot record help for this run.", isError: true };
     run.requestHelp(parsed.declaration.needsHuman, parsed.declaration.alertIds);
@@ -193,6 +200,8 @@ export function resolveRoutineOutcome<T extends { result: RunResult; reason?: st
 /** A routine run's end from what its Run holds: its declaration, and a held send, which makes it blocked (INV-2960, INV-2973). */
 export function routineRunEnd<T extends { result: RunResult; reason?: string; code?: string }>(base: T, marks: RoutineRunMarks | undefined, silent: { reason: string } | undefined): T {
   const end = resolveRoutineOutcome(base, marks?.declared, silent);
+  if (marks?.parked?.draftId && end.result !== "failed" && !end.code && !marks.declared?.needsHuman)
+    return { ...end, result: "blocked", code: "outbox_pending", reason: marks.parked.reason };
   return marks?.parked !== undefined && end.result !== "failed" && end.result !== "blocked" ? { ...end, result: "blocked", reason: marks.parked.reason } : end;
 }
 
