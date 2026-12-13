@@ -143,7 +143,10 @@ test("a result identical to the previous run's is suppressed; a NothingToSay is 
   try {
     const { deps, pushed, ledger } = harness(path);
     assert.equal((await finishRoutineRun(run("BTC 60k"), deps)).verdict, "push_now");
-    const again = await finishRoutineRun(run("BTC 60k"), deps);
+    const source = { key: "price-check", messageId: "m", runId: "r", inputDigest: "digest" };
+    assert.equal(ledger.lastFor("price-check", { key: source.key, deliveredOnly: true }), undefined, "multiple sandboxes cannot reuse unscoped receipts");
+    assert.equal(ledger.lastFor("price-check", { key: source.key, legacyAgent: "other" }), undefined);
+    const again = await finishRoutineRun(run("BTC 60k", { source, singleSandbox: true }), deps);
     assert.equal(again.verdict, "silent");
     assert.match(again.reason, /same result as the previous run/);
     const quiet = await finishRoutineRun(run("", { silent: { reason: "price unchanged" } }), deps);

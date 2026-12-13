@@ -130,7 +130,7 @@ test("a routine is paused, turned on and switched in the box it lives in, never 
     const runsOf = async (boxId: string) => ((await (await fetch(`${base}/api/schedules/runs?slug=daily-report&boxId=${boxId}`, { headers: as("ada") })).json()) as { hold: { reason: string } | null }).hold?.reason;
     assert.deepEqual([await runsOf(registry.box.id), await runsOf("box-b")], ["A failed", undefined]);
     // Run now: which of the two is said, and only that one is tried — A is held; B has nobody to run it here.
-    assert.match((await press("/api/schedules/run", { slug: "daily-report" })).body.error ?? "", /More than one box/);
+    assert.equal((await press("/api/schedules/run", { slug: "daily-report" })).body.code, "routine-ambiguous");
     assert.match((await press("/api/schedules/run", { slug: "daily-report", boxId: registry.box.id })).body.error ?? "", /Daily report A is paused \(A failed\)/);
     assert.match((await press("/api/schedules/run", { slug: "daily-report", boxId: "box-b" })).body.error ?? "", /No agent to run Daily report B/);
 

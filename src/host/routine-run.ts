@@ -75,7 +75,7 @@ export function readRecentChatLines(entries: readonly { role?: string; kind?: st
 }
 
 export interface RoutineRunHost {
-  registry: Pick<AgentRegistry, "resolve" | "boxOf" | "readTranscript" | "contextStore" | "readDurableState" | "writeCheckpoints">;
+  registry: Pick<AgentRegistry, "resolve" | "boxOf" | "readTranscript" | "contextStore" | "readDurableState" | "writeCheckpoints"> & Partial<Pick<AgentRegistry, "listBoxes">>;
   bus: Pick<AgentBus, "workAttention" | "pauseOf" | "dropAdmissionsWhere" | "isActive" | "heard"> & Partial<Pick<AgentBus, "cutOffUntil" | "outcomeOf">>;
   prompt: (agent: string, text: string, options: PromptOptions) => Promise<void>;
   /** Resolves once nothing is running or ready in that conversation. */
@@ -230,7 +230,9 @@ export async function runRoutine(host: RoutineRunHost, run: RoutineRunInput): Pr
   // Execute is over. What it said is written down and a resolve step decides whether the chat hears it (INV-776).
   const deliver = run.deliver;
   const resolved = await finishRoutineRun(
-    { ...source, slug, result: end.result, agentId, agentName: record.profile.name, deliver, ...(run.deliverWhen !== undefined ? { deliverWhen: run.deliverWhen } : {}), said, ...(silent ?? {}) },
+    { ...source, slug, result: end.result, agentId, agentName: record.profile.name, deliver,
+      ...(run.run?.source?.key === slug && host.registry.listBoxes?.().length === 1 ? { singleSandbox: true } : {}),
+      ...(run.deliverWhen !== undefined ? { deliverWhen: run.deliverWhen } : {}), said, ...(silent ?? {}) },
     {
       ...doors, ...(reconcile !== undefined ? { reconcile } : {}),
       // No door configured is not a delivery: the result stays retryable.

@@ -255,11 +255,14 @@ export class RoutineResultLedger {
    * listener answering in a second room, or a result whose send failed, is not suppressed
    * by a delivery that never reached anyone.
    */
-  lastFor(slug: string, options: { key?: string; saidOnly?: boolean; deliver?: string; deliveredOnly?: boolean } = {}): RoutineResultRecord | undefined {
+  lastFor(slug: string, options: { key?: string; legacyAgent?: string; saidOnly?: boolean; deliver?: string; deliveredOnly?: boolean } = {}): RoutineResultRecord | undefined {
     const all = this.read();
     for (let i = all.length - 1; i >= 0; i -= 1) {
       const entry = all[i]!;
-      if (entry.slug !== slug || (options.key !== undefined && entry.source?.key !== options.key)) continue;
+      if (entry.slug !== slug) continue;
+      // Before sandbox keys, only the same runner in a single-sandbox installation can reuse a receipt.
+      if (options.key !== undefined && entry.source?.key !== options.key &&
+          (entry.source !== undefined || options.key !== slug || options.legacyAgent !== entry.agentId)) continue;
       if (options.deliver !== undefined && entry.deliver !== options.deliver) continue;
       if (options.saidOnly === true && entry.text === "") continue;
       if (options.deliveredOnly === true && !wasDelivered(entry)) continue;
@@ -316,6 +319,7 @@ export class PendingAttachments {
 }
 
 export interface RoutineRun {
+  singleSandbox?: boolean;
   /** How the turns of this run ended, as a word (INV-1404). */
   result?: RunResult;
   source?: import("./routine-process.ts").RoutineOrigin;
@@ -383,7 +387,10 @@ export async function finishRoutineRun(run: RoutineRun, deps: RoutineDeliveryDep
   const text = run.said.trim();
   // What this destination last heard from this routine: another room, or a send that
   // failed, is not "last time" (INV-802).
-  const previous = deps.ledger.lastFor(run.slug, { ...(run.source ? { key: run.source.key } : {}), saidOnly: true, deliver: run.deliver, deliveredOnly: true });
+  const previous = deps.ledger.lastFor(run.slug, {
+    ...(run.source ? { key: run.source.key } : {}), ...(run.singleSandbox ? { legacyAgent: run.agentId } : {}),
+    saidOnly: true, deliver: run.deliver, deliveredOnly: true
+  });
   const base: Omit<RoutineResultRecord, "verdict" | "reason"> = {
     id: randomUUID(),
     ...(run.source ? { source: run.source } : {}),
