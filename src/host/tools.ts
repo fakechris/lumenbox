@@ -1,3 +1,4 @@
+import { beginComparison } from "./artifact-check.ts";
 import { offlineRefusal, taskCommand } from "./offline-task.ts";
 import { deliveryTool, reviewerInspectionRefusal } from "./task-delivery-tools.ts"; import { PROPOSED_INSTEAD } from "./turn-standing.ts";
 import { isDeliveryAction } from "./task-delivery.ts"; import { evidenceDigest } from "./review-dispatch.ts";
@@ -134,7 +135,6 @@ function foregroundWindowMs(): number {
 
 export interface ToolContext extends TellContext {
   delegation?: import("./work-brief.ts").ReadDelegation;
-  reviewWork?: import("./work-brief.ts").ReviewWork | undefined;
   /** A live person opened this invocation and can answer a new request. */
   personCanAnswer?: boolean;
   signal?: AbortSignal;
@@ -956,15 +956,12 @@ export function buildTools(
       {
         name: "bash",
         description:
-          "Run a shell command in your sandbox: Debian with git, curl, python3, node, ffmpeg, and whatever " +
-          "you install. Returns stdout, stderr and the exit code; a non-zero code is information, not " +
-          "necessarily a failure. Runs through bash, so pipes, redirection and globs work. The session is " +
-          "stateful: the working directory and exported variables persist, so `cd` once and an activated " +
-          "virtualenv stays active. Edit files in place with `sed -i`, a heredoc or a short script rather " +
-          "than rewriting them with write_file. To wait for a running job or external result, use `Jobs wait` — never poll with `sleep`.",
+          "Sandbox bash (Debian, git, curl, python3, node, ffmpeg). Returns stdout, stderr and exit code. Session retains cwd and exports. " +
+          "Use sed -i or scripts for edits. Jobs wait for pending work, never sleep-poll. For independent checks recompute from originals by a second method, print the result and use check.",
         input_schema: {
           type: "object",
           properties: {
+            check: { type: "array", items: { type: "string" }, description: "Compare foreground stdout exactly: [absolute output path (optional #ZIP-entry), original input path, ...]." },
             command: { type: "string", description: "The command to run." }, ...WHY_FIELD, // INV-1651
             secrets: { type: "array", items: { type: "string" }, description: "Secrets the person let your sandbox use, by name, in this command's environment only." },
             secret_stdin: { type: "string", description: "One of them also on stdin, for a --…-stdin flag." },
@@ -2769,6 +2766,8 @@ export async function dispatchTool(
       }
       const foregroundMs = foregroundWindowMs();
       const routinesWritten = await shellSkillWrites(box, skillsOf(context), context.templateSetup === undefined ? wrote : [], slug => context.skillProvenance?.routineBorn?.(slug, context.agent.id));
+      const compare = await beginComparison(input.check, context, command);
+      context.signal?.throwIfAborted();
       const running = box.exec(taskCommand(command, context), {
         cwd: input.cwd ? String(input.cwd) : context.defaultCwd,
         timeoutMs: input.timeout_ms ? Number(input.timeout_ms) : undefined,
@@ -2831,7 +2830,8 @@ export async function dispatchTool(
       }
       const shown = formatExec(result, input.timeout_ms ? Number(input.timeout_ms) : undefined, foregroundMs, ending);
       const said = secrets !== undefined ? `${shown}\n\n${sandboxSecretsNote(secrets.names, stdinName)}` : shown;
-      return { text: said + await routinesWritten(), outcome: result.timed_out || result.exit_code !== 0 ? "failed" : "ok" };
+      const comparison = typeof compare === "function" ? await compare(result) : compare;
+      return { text: said + await routinesWritten() + (comparison ? "\n" + comparison : ""), outcome: result.timed_out || result.exit_code !== 0 ? "failed" : "ok" };
     }
 
     case "Orchestrate": {

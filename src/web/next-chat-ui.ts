@@ -1,3 +1,4 @@
+import { requestControlNames } from "../host/request-controls.ts";
 import { CHAT_SYNC_JS } from "./next-chat-sync.ts";
 import { NEXT_CHAT_LIVE_JS } from "./next-chat-live-ui.ts";
 import { NEXT_STORE_JS } from "./next-store-ui.ts";
@@ -210,7 +211,9 @@ function messageTools(entry) {
 
 function messageQuoteBody(quote, text) {
   var quoted = quote.text.split(String.fromCharCode(10)).slice(0, 6).map(function (line) { return "> " + line; }).join(String.fromCharCode(10));
-  return quoted + (text ? String.fromCharCode(10, 10) + text : "");
+  var nl = String.fromCharCode(10), lines = text.split(nl), header = "";
+  while (lines.length && ${JSON.stringify(requestControlNames.map(name => "[" + name + "]"))}.includes(lines[0].trim())) header += lines.shift() + nl;
+  return header + quoted + (lines.length ? nl + nl + lines.join(nl) : "");
 }
 
 function renderMessageQuote(key) {

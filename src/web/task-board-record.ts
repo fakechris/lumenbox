@@ -40,7 +40,9 @@ export function taskBoardRecord(task: Task, access?: ProgressSourceAccess, isAge
     ...(receipt ? { receipt: receipt.text === undefined ? receipt : withHandedFiles({ ...receipt, text: receipt.text }) } : {}),
     // What was handed over, by name: the card lists the files and opens them where it stands (INV-1923).
     // Where each is in the work directory and when, so deliveries of one file are one entry with versions (INV-2740).
-    ...(task.deliverables?.length ? { deliverables: task.deliverables.map(file => ({ id: file.id, name: file.name, note: file.note, size: file.size, at: file.at, relativePath: deliveredWhere(file, DOCKER_WORK) })) } : {}),
+    ...(task.deliverables?.length ? { deliverables: task.deliverables.map(file => ({ id: file.id, name: file.name, note: file.note, size: file.size, at: file.at,
+      ...(file.comparisons || task.brief?.independent ? { comparisons: (file.comparisons ?? []).map(c => ({ entry: c.entry, status: c.status })) } : {}),
+      relativePath: deliveredWhere(file, DOCKER_WORK) })) } : {}),
     history: last ? [{ at: last.at, by: last.by, status: last.status, note: preview(last.note, 160), ...(last.options?.length ? { options: last.options } : {}) }] : [],
   };
 }

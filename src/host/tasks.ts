@@ -1,4 +1,5 @@
-import { missingDelivery, withBrief, type WorkBrief } from "./work-brief.ts";
+import { constraintFields } from "./request-controls.ts";
+import { missingDelivery, type WorkBrief } from "./work-brief.ts";
 import { TaskWorkRoots, type TaskWorkRoot } from "./work-root-store.ts";
 /**
  * The task board: work as an object, not a message.
@@ -140,7 +141,7 @@ export interface Task extends TaskMeaning {
   proposedBy?: string;
   /** Constraints from the original instruction, independent of later edits to the description. */
   offline?: true; brief?: WorkBrief;
-  artifactConcern?: import("./artifact-review.ts").ArtifactReview;
+  comparisons?: import("./artifact-check.ts").ArtifactCheck[];
   /** How far the AI may take it on its own, 1–5, and who set it: "rule" or a person (INV-1650). */
   level?: Level; levelBy?: string; discovery?: Discovery; // discovery (INV-1652): what a sensing routine found — kind, source, evidence, and the fingerprint that stops a repeat
   conversation?: string;
@@ -236,10 +237,10 @@ export class TaskStore {
     if (!latest?.workRoot || latest.assigneeId !== before.assigneeId || latest.workRoot.state.status === "cancelled"
       || latest.workRoot.state.generation !== before.workRoot?.state.generation || latest.workRoot.state.epoch !== before.workRoot?.state.epoch)
       throw new Error("The work changed while its constraints were being read.");
-    this.saveRoot(withBrief(latest, brief));
+    this.saveRoot({ ...latest, ...constraintFields(latest, brief) });
   }
-  questionArtifact(task: Task, concern: import("./artifact-review.ts").ArtifactReview): void {
-    this.saveRoot({ ...task, artifactConcern: concern });
+  recordComparison(task: Task, receipt: import("./artifact-check.ts").ArtifactCheck): void {
+    this.saveRoot({ ...task, comparisons: [...(task.comparisons ?? []), receipt].slice(-16) });
   }
   private saveRoot(task: Task): void {
     const was = this.tasks.get(task.id)?.status;
@@ -327,7 +328,7 @@ export class TaskStore {
     pursuit?: Pursuit;
     mandate?: { source?: string; rulesHash?: string }; // What the mandate rests on (INV-1457).
     blockedBy?: string[]; level?: Level; discovery?: Discovery; // blockedBy: what it waits on (INV-1740); level: a person's own setting (INV-1650), otherwise the sandbox default applies; discovery: from a sensing routine (INV-1652), always a proposal
-    now?: Date; durable?: boolean; workRoot?: TaskWorkRoot; offline?: boolean; signOff?: boolean; temporary?: boolean;
+    now?: Date; durable?: boolean; workRoot?: TaskWorkRoot; brief?: WorkBrief; offline?: boolean; signOff?: boolean; temporary?: boolean;
   }): Task | undefined {
     const title = input.title.replace(/\s+/g, " ").trim().slice(0, 200);
     if (title === "") return undefined;
@@ -337,6 +338,7 @@ export class TaskStore {
     this.counter += 1;
     const task: Task = {
       id: `t${this.counter}`,
+      ...(input.brief ? { brief: input.brief } : {}),
       ...(input.offline === true ? { offline: true as const } : {}),
       title,
       ...(input.description !== undefined && input.description.trim() !== ""

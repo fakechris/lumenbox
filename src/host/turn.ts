@@ -3377,7 +3377,7 @@ ${outcome.text}`;
             unattended,
             vault: deps.vault,
             oauth: deps.oauth,
-            delegation, reviewWork, tasks: deps.tasks, taskBinding: callBinding, progressContext, audit, resultChecks: deps.resultChecks, work, historyConversation, side: sideWork, unrequested: unrequestedTurn(inbound, work, personOpened, registry),
+            delegation, tasks: deps.tasks, taskBinding: callBinding, progressContext, audit, resultChecks: deps.resultChecks, work, historyConversation, side: sideWork, unrequested: unrequestedTurn(inbound, work, personOpened, registry),
             ...(deps.goalGate !== undefined ? { goalGate: deps.goalGate } : {}),
             scopes: deps.scopes,
             mcp,

@@ -12,7 +12,7 @@
  */
 import { MAIN_CONVERSATION } from "../agents/registry.ts";
 import { outcomeLine } from "../protocol/index.ts";
-import { reviewArtifact } from "./artifact-review.ts";
+import { checksFor } from "./artifact-check.ts";
 import { checkDeliverable } from "./deliverables.ts";
 import { DOCKER_WORK, workDir } from "./box-paths.ts";
 import { chatFilesRoot } from "./prompt.ts";
@@ -84,24 +84,18 @@ export async function deliverFileTool(context: ToolContext, input: Record<string
   const broken = problems.filter(problem => problem.severity === "broken");
   if (broken.length > 0) return refused(`${name} cannot be opened as its name says: ${broken.map(problem => problem.detail).join("; ")}. Regenerate it in the real format, then deliver it`);
 
-  let consistency = await reviewArtifact(task, name, bytes, context.reviewWork);
   const current = board.get(task.id);
   if (!current || !isLive(current.status) || current.assigneeId !== task.assigneeId || current.workRoot?.state.epoch !== task.workRoot?.state.epoch ||
       current.workRoot?.state.generation !== task.workRoot?.state.generation || current.workRoot?.state.status === "cancelled" || context.signal?.aborted)
     return refused("The work changed during delivery. Check the task before trying again.");
-  // An opinion can prompt one recheck per assignment. It cannot veto delivery indefinitely.
-  if (consistency?.status === "revise") {
-    if (!current.artifactConcern) {
-      board.questionArtifact(current, consistency);
-      return { isError: true, outcome: "failed", text: `Not delivered yet. Recheck against the original input: ${consistency.detail}` +
-        " Correct any error, then deliver again. If the output is right, resubmit it and explain the evidence in the note." };
-    }
-    consistency = { ...consistency, status: "unverified" };
-  }
   const sha256 = writeSnapshot(board.path, task.id, bytes);
-  const again = alreadyDelivered(current, path, sha256);
+  const comparisons = checksFor(current, path, sha256);
+  const prior = alreadyDelivered(current, path, sha256);
+  // A new request or a new comparison is a new submission even if the bytes did not change.
+  const again = prior && prior.id !== current.brief?.previousFile &&
+    JSON.stringify(prior.comparisons ?? []) === JSON.stringify(comparisons) ? prior : undefined;
   const item = again ?? board.deliver(task.id, {
-    ...(consistency ? { consistency } : {}),
+    ...(comparisons.length ? { comparisons } : {}),
     name, path, relativePath: path.slice(work.length + 1), size: bytes.length, sha256, note, at: new Date().toISOString(), by: context.agent.id,
     ...(context.turnId !== undefined ? { run: context.turnId } : {}),
   });
@@ -127,7 +121,8 @@ export async function deliverFileTool(context: ToolContext, input: Record<string
   return {
     text:
       `${outcomeLine("ok")} ${again !== undefined ? `Already delivered: ${name} is ${item.id} on ${task.id}, the same bytes.` : `${name} (${bytes.length} bytes) is ${item.id} on ${task.id}: kept as it is now, listed on the task with a download.`}${chat}` +
-      (consistency ? `\nIndependent consistency check (${consistency.status}, limited to supplied output): ${consistency.detail}` : "") +
+      (comparisons.length ? "\nRecorded stdout comparisons: " + comparisons.map(c => (c.entry ?? name) + " " + c.status).join(", ") :
+        current.brief?.independent ? "\nNo matching comparison receipt. Disclose what you actually checked. Delivery does not verify the result." : "") +
       (suspect.length > 0 ? `\nIt opens, but looks unfinished: ${suspect.join("; ")}. If that is not what was asked for, fix it and deliver again.` : ""),
   };
 }

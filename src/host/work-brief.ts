@@ -8,6 +8,7 @@ export type ReviewWork = (system: string, prompt: string) => Promise<string | un
 export type MeteredReview = (system: string, prompt: string, meter: import("./turn.ts").Meter) => Promise<string | undefined>;
 export interface WorkBrief {
   requests: string[];
+  explicit?: string[];
   offline: boolean;
   adviceOnly: boolean;
   signOff: boolean;
@@ -17,7 +18,7 @@ export interface WorkBrief {
 }
 export const briefInstruction = `Interpret the user's own constraints, in any language. Return only JSON with five booleans:
 {"offline":false,"adviceOnly":false,"signOff":false,"independent":false,"fileDelivery":false}
-offline: explicit restriction to local data, no network, downloads or external tools. Merely working in a sandbox does not require this.
+offline: require local execution without network access. Distinguish a ban on network use from limits on evidence sources, recipients or publishing. Working in a sandbox alone does not require this.
 adviceOnly: explicitly limit work to a proposal or prohibit execution. Analysis, preparing a file or writing and running code are ordinary work.
 signOff: explicitly reserve acceptance for a person. Asking for a deliverable or verification alone does not do this.
 independent: explicitly require independent validation, cross-check or a second method.
@@ -31,26 +32,6 @@ export function parseBrief(raw: string | undefined, requests: string[]): WorkBri
     if (!b || !["offline","adviceOnly","signOff","independent","fileDelivery"].every(key => typeof b[key] === "boolean")) return;
     return { requests, offline: b.offline, adviceOnly: b.adviceOnly, signOff: b.signOff, independent: b.independent, fileDelivery: b.fileDelivery };
   } catch { return; }
-}
-
-/** Only restrictive fields accumulate. A later request cannot lift an earlier constraint. */
-export function withBrief(task: Task, brief: WorkBrief): Task {
-  const prior = task.brief;
-  const previousFile = brief.fileDelivery ? task.deliverables?.at(-1)?.id : prior?.previousFile;
-  const merged = {
-    requests: [...new Set([...(prior?.requests ?? []), ...brief.requests])].slice(-64),
-    offline: !!(task.offline || prior?.offline || brief.offline),
-    adviceOnly: !!(prior?.adviceOnly || brief.adviceOnly),
-    independent: !!(prior?.independent || brief.independent),
-    fileDelivery: !!(prior?.fileDelivery || brief.fileDelivery),
-    ...(previousFile ? { previousFile } : {}),
-    signOff: !!(task.signOff || brief.signOff),
-  };
-  return { ...task, brief: merged,
-    ...(merged.offline ? { offline: true } : {}),
-    ...(merged.signOff ? { signOff: true } : {}),
-    ...(brief.adviceOnly && (task.level ?? 4) > 2 ? { level: 2, levelBy: "agent" } : {}),
-  };
 }
 
 export function missingDelivery(task?: Task, nudge = false): string | undefined {
@@ -114,7 +95,7 @@ export function workReviewer(host: Pick<import("./orchestrator.ts").Orchestrator
         model: provider.model, max_tokens: Math.min(768, provider.maxTokens),
         ...effortConfig(provider, "review"), system, messages: [{ role: "user", content: prompt }],
       }, { signal: AbortSignal.any([signal, AbortSignal.timeout(30000)]) });
-      meter(system === briefInstruction ? "brief" : "review", provider, response.usage);
+      meter("brief", provider, response.usage);
       if (response.stop_reason !== "end_turn") return;
       return response.content.flatMap(block => block.type === "text" ? [block.text] : []).join("\n");
     } catch { signal.throwIfAborted(); return; }

@@ -131,46 +131,40 @@ test("an offline independent analysis reaches delivery, but self-certification c
   } finally { result.cleanup(); }
 });
 
-test("a direct delegation narrows before the first call and checks the snapshot independently (INV-3015)", async () => {
+test("explicit controls bind before the first action even with a false negative from the reader", async () => {
   const tasks = new TaskStore(join(tempDir("brief-check-"), "tasks.jsonl"));
   const path = "/home/box/work/answer.md";
   const prompts: string[] = [];
   const result = await runEpisode({
-    tasks, team: [{ name: "Nova" }], says: ["Work locally. Cross-check the result."],
+    tasks, team: [{ name: "Nova" }], says: ["[offline]\n[independent-check]\n[file-delivery]\n[sign-off]\nWork locally."],
     reviewWork: async (_, input) => {
       prompts.push(input);
-      if (prompts.length === 1) return JSON.stringify({ offline: true, adviceOnly: false, signOff: false, independent: true, fileDelivery: true, level: 5 });
-      return input.includes("2+2=5") ? '{"status":"revise","detail":"2+2=4"}' : '{"status":"consistent","detail":"Sum matches."}';
+      return JSON.stringify({ offline: false, adviceOnly: false, signOff: false, independent: false, fileDelivery: false, level: 5 });
     },
     script: ({ round }) => {
-      const id = tasks.list()[0]!.id;
+      const task = tasks.list()[0]!;
+      assert.equal(task.offline, true);
+      assert.equal(task.signOff, true);
+      assert.equal(task.brief?.independent, true);
       const replies: ScriptedReply[] = [
-        { call: "Tasks", input: { action: "submit", id, note: "premature" } },
-        { call: "write_file", input: { path, content: "2+2=5" } },
-        { call: "DeliverFile", input: { path, note: "trust my self-check" } },
+        { call: "Tasks", input: { action: "submit", id: task.id, note: "premature" } },
         { call: "write_file", input: { path, content: "2+2=4" } },
-        { call: "DeliverFile", input: { path, note: "corrected" } },
-        { call: "Tasks", input: { action: "submit", id, note: "done" } },
+        { call: "DeliverFile", input: { path, note: "I independently verified this" } },
+        { call: "Tasks", input: { action: "submit", id: task.id, note: "done" } },
         { say: "Here is the result." },
       ];
       return replies[round];
     },
   });
   try {
-    await new Promise(resolve => setImmediate(resolve)); // settleDelivered runs after the submission.
     const task = new TaskStore(tasks.path).list()[0]!;
     assert.equal(task.level, 4);
-    assert.equal(task.offline, true);
-    assert.equal(task.signOff, undefined);
+    assert.equal(task.title, "Work locally.");
+    assert.equal(task.status, "review");
     assert.equal(task.deliverables?.length, 1);
-    const item = task.deliverables![0]!;
-    assert.equal(item.consistency?.status, "consistent");
-    assert.equal(item.consistency?.sha256, item.sha256);
-    assert.equal(prompts.length, 3);
-    assert.doesNotMatch(prompts[1]!, /self-check/);
-    assert.match(prompts[1]!, /2\+2=5/);
-    assert.match(prompts[2]!, /2\+2=4/);
-    assert.equal(task.history.at(-1)?.closed, "delivery");
+    assert.equal(task.deliverables![0]!.comparisons, undefined);
+    assert.equal(prompts.length, 1, "no second model reads the file or decides its validity");
+    assert.doesNotMatch(prompts[0]!, /2\+2/);
   } finally { result.cleanup(); }
 });
 
@@ -212,29 +206,36 @@ test("a local path alone cannot complete a download request (INV-3015)", async (
   } finally { result.cleanup(); }
 });
 
-test("a disputed model opinion prompts one recheck and cannot indefinitely prevent delivery", async () => {
-  const tasks = new TaskStore(join(tempDir("brief-dispute-"), "tasks.jsonl"));
-  const path = "/home/box/work/result.md";
+test("only an actual comparison of the exact version accompanies a submission", async () => {
+  const tasks = new TaskStore(join(tempDir("compare-"), "tasks.jsonl"));
+  const path = "/home/box/work/result.md", source = "/home/box/work/source.txt";
   const result = await runEpisode({
-    tasks, team: [{ name: "Nova" }], says: ["Send the independently verified file."],
-    reviewWork: async (_, input) => input.includes("2+2=4") ? '{"status":"revise","detail":"I disagree."}' :
-      JSON.stringify({ offline: false, fileDelivery: true, signOff: false, adviceOnly: false, independent: true }),
+    tasks, team: [{ name: "Nova" }], says: ["[independent-check]\n[file-delivery]\nCompare the files."],
     script: ({ round }) => {
       const replies: ScriptedReply[] = [
-        { call: "write_file", input: { path, content: "2+2=4" } },
-        { call: "DeliverFile", input: { path, note: "Result." } },
-        { call: "DeliverFile", input: { path, note: "Recounted two pairs, four total." } },
-        { say: "Delivered with a disputed review." },
+        { call: "write_file", input: { path: source, content: "42" } },
+        { call: "write_file", input: { path, content: "41" } },
+        { call: "bash", input: { command: "exit 0", check: [path, source] } },
+        { call: "bash", input: { command: "cat " + source, check: [path, source] } },
+        { call: "write_file", input: { path, content: "42" } },
+        { call: "bash", input: { command: "cat " + source, check: [path, source] } },
+        { call: "DeliverFile", input: { path, note: "Compared." } },
+        { call: "bash", input: { command: "false", check: [path, source] } },
+        { call: "DeliverFile", input: { path, note: "Recheck failed." } },
+        { call: "write_file", input: { path, content: "43" } },
+        { call: "DeliverFile", input: { path, note: "Changed." } },
+        { say: "Last edit unchecked." },
       ];
       return replies[round];
     },
   });
   try {
     const task = new TaskStore(tasks.path).list()[0]!;
-    assert.equal(task.artifactConcern?.status, "revise");
-    assert.equal(task.deliverables?.length, 1);
-    assert.equal(task.deliverables![0]?.consistency?.status, "unverified");
-    assert.equal(task.deliverables![0]?.sha256, task.artifactConcern.sha256);
+    assert.deepEqual(task.comparisons?.map(row => row.status), ["different", "different", "equal", "failed"]);
+    assert.equal(task.deliverables?.length, 3);
+    assert.equal(task.deliverables![0]!.comparisons?.[0]?.status, "equal");
+    assert.equal(task.deliverables![1]!.comparisons?.[0]?.status, "failed");
+    assert.equal(task.deliverables![2]!.comparisons, undefined);
     assert.equal(task.status, "done");
   } finally { result.cleanup(); }
 });

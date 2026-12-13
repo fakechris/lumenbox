@@ -109,3 +109,12 @@ test("a path in the conversation that was delivered opens the newest kept copy o
   assert.equal(drawn.openDeliveredPath!("/home/box/work/draft.md", "ada", "box-1"), false, "not delivered: the box's file, as before");
   assert.equal(drawn.openDeliveredPath!("/home/box/work/notes.md", "bob", "box-1"), false, "another agent's path is its own box's file");
 });
+
+test("a comparison explains its scope and does not certify missing evidence", () => {
+  const { drawn } = page();
+  for (const status of ["equal", "different", "failed", "changed", "absent"]) {
+    const comparisons = status === "absent" ? [] : [{ status, entry: "summary.csv" }];
+    const result = drawn.resultBlock!({ ...task, deliverables: [{ ...task.deliverables[1], comparisons }] }) as Node;
+    assert.ok(words(result).includes("ui.next.delivered." + status), status);
+  }
+});
