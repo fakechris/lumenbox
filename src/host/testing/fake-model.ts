@@ -110,13 +110,15 @@ export function fakeModel(
             }
             if (options.streamText === true && event === "text") {
               settle();
-              // Replayed synchronously when the answer is already a message, because
-              // that is the order a real stream delivers in: text before the final.
-              if (answer !== undefined && !(answer instanceof Promise)) {
-                for (const block of answer.content) {
+              // Keep text before finalMessage even for asynchronous scenario scripts.
+              const replay = (reply: Anthropic.Message) => {
+                if (!request.signal?.aborted) for (const block of reply.content) {
                   if (block.type === "text") handler(block.text as never);
                 }
-              }
+                return reply;
+              };
+              if (answer instanceof Promise) answer = answer.then(replay);
+              else if (answer !== undefined) replay(answer);
             }
             return this;
           },

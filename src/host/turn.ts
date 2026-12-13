@@ -2555,7 +2555,7 @@ ${outcome.text}`;
     stream.on("streamEvent", event => { deadline.event(event); outputProduced ||= deadline.produced; });
     stream.on("text", delta => {
       if (delta) { sawProgress(); textAt ??= new Date().toISOString(); }
-      if (!notice.blocked && !missingFile && !pendingBrief) emit({ type: "text", agentId: agent.id, agentName: agent.profile.name, delta, at: textAt });
+      emit({ type: "text", agentId: agent.id, agentName: agent.profile.name, delta, at: textAt });
     });
 
       response = await stream.finalMessage();
@@ -3072,9 +3072,10 @@ ${outcome.text}`;
       }
 
       if (finalText.trim() || pendingBrief) {
-        const answer = delegation.incomplete(pendingBrief, missingFile, deps.tasks, taskBinding?.taskId, agent.id, turnId, chinese)
-          ?? notice.answer(answerAfterSendBack(sentBack, finalText), confirmationPending, chinese);
-        if ((notice.blocked || missingFile || pendingBrief) && !quietGoal) emit({ type: "text", agentId: agent.id, agentName: agent.profile.name, delta: answer });
+        const incomplete = delegation.incomplete(pendingBrief, missingFile, deps.tasks, taskBinding?.taskId, agent.id, turnId, chinese);
+        const suffix = notice.suffix(confirmationPending, chinese, incomplete);
+        const answer = answerAfterSendBack(sentBack, finalText) + suffix;
+        if (suffix && !quietGoal) emit({ type: "text", agentId: agent.id, agentName: agent.profile.name, delta: suffix });
         const writtenAt = new Date().toISOString();
         lastFinalText = answer; sentBack = undefined;
         if (!quietGoal) say(answer, "reply");
@@ -3190,7 +3191,7 @@ ${outcome.text}`;
     // tool for this because its plain text is never shown; ours is, so the same effect is one event: the text
     // the model said beside its first calls goes to the chat now, once, and stays out of the final reply.
     // Measured on Bob's thread: the line "你说得对，我先查一下" had been filed as blocks and shown to nobody.
-    const told = !notice.blocked && personOpened && !interimDelivered && toolUses.length > 0 && !filedAnswer && roundText.trim() !== "";
+    const told = personOpened && !interimDelivered && toolUses.length > 0 && !filedAnswer && roundText.trim() !== "";
     if (told) {
       interimDelivered = true; const openAt = textAt ?? new Date().toISOString(); say(roundText.trim(), "opening", openAt);
       emit({ type: "interim", agentId: agent.id, agentName: agent.profile.name, text: roundText.trim(), at: openAt });

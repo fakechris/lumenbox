@@ -352,6 +352,7 @@ export interface EpisodeOptions {
   boxKind?: "docker" | "attached" | "host";
   /** What the turns emit — tool_start, tool_end with the gate's verdict (INV-1664) — as the page would receive it. */
   onEvent?: (event: TurnEvent) => void;
+  streamText?: boolean;
   onBusEvent?: (event: import("../agents/bus.ts").BusEvent) => void;
   turns?: import("./resume.ts").TurnLedger;
   /** Where each model call's usage is recorded, as the orchestrator's ledger would be. */
@@ -519,7 +520,7 @@ export async function runEpisode(options: EpisodeOptions): Promise<EpisodeResult
       "tool_use"
     );
   };
-  const scripted = fakeModel(respond, { create: respond });
+  const scripted = fakeModel(respond, { create: respond, streamText: options.streamText === true });
   if (options.client === undefined && options.script === undefined) throw new Error("runEpisode needs a script or a client");
   const client = options.client ?? scripted;
 

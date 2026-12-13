@@ -32,9 +32,9 @@ test("unrelated successes cannot make a blocked action look active (INV-3015)", 
   const extract = { command: "unzip data.zip" };
   facts.record("bash", extract, { text: "", isError: true, outcome: "refused" });
   facts.record("bash", { command: "pwd" }, { text: "ok" });
-  assert.match(facts.answer("running", true, false), /refused/);
+  assert.match(facts.suffix(true, false), /refused/);
   facts.record("bash", extract, { text: "ok" });
-  assert.equal(facts.answer("done", false, false), "done");
+  assert.equal(facts.suffix(false, false), "");
   facts.record("alerts__close", {}, { text: "", isError: true, approval: { id: "ap1" } });
-  assert.match(facts.answer("done", false, false), /awaiting approval/);
+  assert.match(facts.suffix(false, false), /awaiting approval/);
 });
