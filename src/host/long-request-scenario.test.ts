@@ -179,3 +179,34 @@ test("a request that only talked at the budget line, or a card somebody made by 
   assert.equal(continueAcrossBudget(tasks, { taskId: undefined, workId: "w", agentId: "a1", conversation: "main", worked: true, origin: "person" }, limits), false);
   assert.equal(tasks.get(byHand.id)!.pursuit, undefined);
 });
+
+test("a submission on the last model call is reported as delivered, not unfinished (INV-3027)", { timeout: 20_000 }, async () => {
+  const tasks = new TaskStore(join(tempDir("last-call-"), "tasks.jsonl"));
+  let calls = 0;
+  const result = await runEpisode({
+    team: [{ name: "Nova", tools: ["write_file", "Tasks"] }], says: [], tasks, goalLoop: loop([]), maxRounds: 140,
+    script: ({ offered }) => {
+      if (!offered.includes("write_file")) return { say: "Finish the report." };
+      if (++calls === 120) return { call: "Tasks", input: { action: "submit", id: tasks.list()[0]!.id, note: "Report ready." } };
+      return { call: "write_file", input: { path: `/home/box/work/part-${calls}.txt`, content: `section ${calls}` } };
+    },
+    drive: async ({ bus, frontId, goalLoop }) => {
+      bus.sendFromUser(frontId, "Prepare the report and submit it.");
+      await bus.wake(frontId);
+      for (;;) {
+        await bus.idle();
+        const wake = goalLoop?.scheduledWake();
+        if (!wake) break;
+        await wake;
+      }
+    },
+  });
+  try {
+    const task = tasks.list()[0]!;
+    assert.equal(calls, 120);
+    assert.equal(task.delivery?.action, "submit");
+    assert.equal(task.workRoot?.state.status, "answered");
+    const transcript = result.registry.readTranscript(result.registry.resolve("Nova").id) as { text?: string }[];
+    assert.match(transcript.findLast(row => row.text)?.text ?? "", /submitted/i);
+  } finally { result.cleanup(); }
+});

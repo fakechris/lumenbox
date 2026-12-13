@@ -236,8 +236,12 @@ test("release workflow runs Mac artifact checks before every image push and rele
   const workflow = readFileSync(join(root, ".github", "workflows", "release.yml"), "utf8");
   assert.match(workflow, /^  mac:\n    needs: preflight\n    runs-on: macos-15$/m);
   assert.match(workflow, /^  image:\n    needs: \[preflight, mac\]$/m);
-  assert.match(workflow, /^  image-manifest:\n    needs: image$/m);
-  assert.match(workflow, /^  release:\n    needs: \[mac, image-manifest\]$/m);
+  assert.match(workflow, /^  image-manifest:\n    needs: \[preflight, image\]$/m);
+  assert.match(workflow, /needs.preflight.outputs.reuse == 'false' && needs.image.result == 'success'/);
+  assert.match(workflow, /^  mac-final:\n    needs: \[preflight, image-manifest\]$/m);
+  assert.match(workflow, /^    steps: \*mac_steps$/m);
+  assert.match(workflow, /^  release:\n    needs: \[preflight, mac-final, image-manifest\]$/m);
+  assert.match(workflow, /needs.mac-final.result == 'success' && needs.image-manifest.result == 'success'/);
   const imageStart = workflow.indexOf("\n  image:\n");
   const imageEnd = workflow.indexOf("\n  image-manifest:\n", imageStart + 1);
   assert.doesNotMatch(workflow.slice(imageStart, imageEnd), /\n    if:\s*always\(\)/);

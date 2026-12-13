@@ -25,6 +25,15 @@ test("the image-only release gate needs neither local artifacts nor a browser, b
   assert.match(success.stdout, /carries both platforms and the declared engines/);
   assert.doesNotMatch(success.stdout, /CLI bundle|conversation walked|macOS app/);
 
+  const pin = { name: "0.4.28", digest: `sha256:${"a".repeat(64)}`, images: [amd64, arm64] };
+  const config = { BOX_VERSION: pin.name, BOX_DIGEST: pin.digest, TAG_JSON: JSON.stringify(pin) };
+  const reused = run(config);
+  assert.equal(reused.status, 0, reused.stdout);
+  assert.ok(reused.stdout.includes(`fakechris/lumenbox@${pin.digest}`));
+  const moved = run({ ...config, BOX_DIGEST: `sha256:${"b".repeat(64)}` });
+  assert.equal(moved.status, 1);
+  assert.match(moved.stdout, /no longer matches/);
+
   const empty = run({ images: [] });
   assert.equal(empty.status, 1);
   assert.match(empty.stdout, /lacks linux\/amd64, linux\/arm64/);

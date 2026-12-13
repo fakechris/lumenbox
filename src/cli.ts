@@ -48,6 +48,7 @@ import {
   createClient,
   describeProvider,
   keylessStart,
+  providerApiKey,
   type ProviderProfile,
   resolveProvider,
   resolveSummaryProvider,
@@ -137,16 +138,6 @@ async function cmdBoxUp(argv: string[]): Promise<number> {
         return 1;
       }
       out(dim("--yes given; continuing."));
-    }
-  }
-
-  if (!recreate) {
-    const availability = await manager.upgradeAvailable().catch(() => ({ available: false, running: undefined, built: undefined }));
-    if (availability.available && availability.running && availability.built) {
-      out("");
-      out(bold(`Notice: container is running ${availability.running}, but image ${availability.built} is available on disk.`));
-      out(dim(`Run \`agentbox box up --recreate\` to upgrade to the latest image.`));
-      out("");
     }
   }
 
@@ -286,7 +277,7 @@ async function cmdBoxUpgrade(argv: string[]): Promise<number> {
   try {
     const box = await manager.connect();
     findings = await preflight(box);
-    failing = await verifyBox(box);
+    failing = await verifyBox(box, "before");
   } catch (error) {
     failing = error instanceof Error ? error.message : String(error);
   }
@@ -1423,7 +1414,7 @@ Environment:
   AGENTBOX_PROVIDER         Which provider to use (see above)
   AGENTBOX_HOME             State directory (default ~/.agentbox)
   AGENTBOX_CONFIG           Config file (default <state>/config.json)
-  AGENTBOX_IMAGE            Box image tag (default fakechris/lumenbox:<package version>)
+  AGENTBOX_IMAGE            Box image tag (default the bundled Box image reference)
   AGENTBOX_BOX_HOST         Override where published ports are reachable
   AGENTBOX_WIDTH/HEIGHT     Box display size (default 1280x800)
   AGENTBOX_CONTROL_USERS    user:password:tenant,... for \`control up\`
@@ -1573,7 +1564,7 @@ async function main(): Promise<number> {
       let anyFailed = false;
       for (const name of targets) {
         const profile = resolveProvider(name);
-        if (process.env[profile.keyEnv] === undefined) {
+        if (providerApiKey(profile.keyEnv) === undefined) {
           err(`${profile.label}: needs ${profile.keyEnv}`);
           anyFailed = true;
           continue;
@@ -1617,7 +1608,7 @@ async function main(): Promise<number> {
         // not, which is the worst place for the omission to sit.
         applyConfigEnv(loadConfig(() => {}));
         const profile = resolveProvider(name, loadConfig().provider);
-        if (process.env[profile.keyEnv] === undefined) {
+        if (providerApiKey(profile.keyEnv) === undefined) {
           err(`${profile.label}: needs ${profile.keyEnv}`);
           anyFail = true;
           continue;

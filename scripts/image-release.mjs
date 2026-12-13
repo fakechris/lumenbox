@@ -108,7 +108,10 @@ export function publishImage(run, { image, latest, context, buildArgs }) {
 export function publishImageDigest(run, { repo, platform, metadataFile, context, buildArgs }) {
   if (!RELEASE_PLATFORMS.includes(platform)) throw new Error(`Expected one release platform: ${RELEASE_PLATFORMS.join(", ")}`);
   if (!metadataFile || metadataFile.startsWith("--")) throw new Error("A Buildx metadata file is required");
+  // Native CI runners are disposable. Separate writers so the second arch cannot evict the first.
+  const cache = `type=registry,ref=${repo}:buildcache-${platform.split("/")[1]}`;
   run(["buildx", "build", "--platform", platform, "--metadata-file", metadataFile,
+    "--cache-from", cache, "--cache-to", `${cache},mode=max`,
     "--output", `type=image,name=${repo},push-by-digest=true,name-canonical=true,push=true`, ...buildArgs, context]);
 }
 

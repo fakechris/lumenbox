@@ -6,7 +6,7 @@
 
 import { withBrowserSites } from "./browser-sites-feed.ts";
 import { boxFetch } from "./box-tls.ts"; // over HTTPS the box's certificate is checked or pinned (docs/106 §5 R7)
-import { BOXD_PROTOCOL_MIN, type DisplayInfo, type DesktopResources, type TeachQueueList, type TeachClaimResult, type TeachBinding } from "../protocol/index.ts";
+import { boxCompatibility, BOXD_PROTOCOL, BOXD_PROTOCOL_MIN, type DisplayInfo, type DesktopResources, type TeachQueueList, type TeachClaimResult, type TeachBinding } from "../protocol/index.ts";
 import type { BorrowDisplayRequest, BorrowDisplayResult, ReturnDisplayRequest, ReturnDisplayResult } from "../protocol/borrowed-desktop.ts";
 import { isComputerWrite } from "../cua/execution.ts";
 import { parseSensitiveInput, type SensitiveInput } from "../protocol/sensitive-input.ts";
@@ -89,17 +89,12 @@ const DEFAULT_TIMEOUT_MS = 60_000;
 /** Computer batches can legitimately include waits and long typing runs. */
 const COMPUTER_TIMEOUT_MS = 180_000;
 
-/**
- * Refuses a box that announced a protocol this host is too new to drive.
- *
- * A missing protocol still connects, and so does any number at or above
- * `BOXD_PROTOCOL_MIN`, including a box newer than this host (INV-2834). `canRecreate` is
- * true only when this host placed the image. A URL, or the person's own machine, is told
- * the daemon is too old — not to pass `--recreate`, which it cannot do from here.
- */
+/** A placed box can be recreated locally. A remote daemon needs its own operator. */
 export function assertCompatible(health: HealthResult, where: string, canRecreate = false): void {
+  const decision = boxCompatibility(health, BOXD_PROTOCOL_MIN, BOXD_PROTOCOL);
+  if (decision === "upgrade-app") throw new BoxError(`The box at ${where} requires protocol ${health.protocolMin} or later. Upgrade this app before connecting.`);
+  if (decision !== "upgrade-box") return;
   const speaks = health.protocol;
-  if (typeof speaks !== "number" || !(speaks < BOXD_PROTOCOL_MIN)) return;
   const box = `The box at ${where} is older than this host expects (it speaks ${speaks}; this host needs at least ${BOXD_PROTOCOL_MIN}).`;
   throw new BoxError(canRecreate
     ? `${box} Rebuild the image and recreate the container: \`npm run build:box\`, rebuild the image, then \`agentbox box up --recreate\`. Note that \`box down\` and \`box up\` restart the old container and will not fix this.`
@@ -228,7 +223,7 @@ export class BoxClient {
     return this.post("/token/confirm", { overlap_seconds: overlapSeconds });
   }
 
-  identity?: { build?: HealthResult["build"]; protocol?: number; observedAt: string };
+  identity?: { build?: HealthResult["build"]; protocol?: number; protocolMin?: number; observedAt: string };
   /** Which boxd process last answered `health` (INV-2838); absent until it has, and on an image that does not say. */
   bootId?: string;
 
@@ -243,7 +238,7 @@ export class BoxClient {
         throw new BoxError(`health: HTTP ${response.status}`, response.status);
       }
       const health = (await response.json()) as HealthResult;
-      this.identity = { build: health.build, protocol: health.protocol, observedAt: new Date().toISOString() };
+      this.identity = { build: health.build, protocol: health.protocol, protocolMin: health.protocolMin, observedAt: new Date().toISOString() };
       this.bootId = health.boot_id;
       return health;
     } catch (error) {

@@ -37,8 +37,7 @@ image runs the control plane (it is one build; the control plane is the CLI invo
 
 ## 2. Choose the image
 
-The checked-in `control-plane.yaml` pins the published image for this checkout's
-`package.json` version. If the cluster can pull it, skip the build. Otherwise, build
+The checked-in `control-plane.yaml` pins a published Box image. If the cluster can pull it, skip the build. Otherwise, build
 and push to a registry the cluster can pull from (replace the example hostname):
 
 ```sh
@@ -53,8 +52,8 @@ If you deploy a different image, edit both the Deployment's `image` and the Conf
 instead of the release tag, push that tag too. Do not use `:latest`: nodes may keep a cached
 build with `imagePullPolicy: IfNotPresent`.
 
-When cutting a release, update both manifest pins to the new `package.json` version;
-`npm test` checks that they stay in sync.
+For an App-only release, keep both pins. When adopting a new Box release, use its
+verified image from the release notes in both fields. `npm test` checks that they agree.
 
 Two cross-architecture facts this step is where you find out about:
 

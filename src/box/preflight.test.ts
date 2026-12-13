@@ -163,4 +163,7 @@ test("verification does one real thing, because health alone proves too little",
     browser: async () => ({ snapshot: '- heading "lumenbox upgrade check"', url: "", title: "ok" }),
   } as never;
   assert.equal(await verifyBox(working), undefined);
+  const old = { health: async () => ({ ok: true, protocol: 0 }) } as unknown as typeof working;
+  assert.equal(await verifyBox(old, "before"), undefined);
+  assert.match(await verifyBox(old) ?? "", /older than this host/);
 });

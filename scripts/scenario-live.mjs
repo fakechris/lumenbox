@@ -380,6 +380,9 @@ export async function liveEpisode(scenario, provider, deps = {}) {
     try {
       await orchestrator.bus.idle();
       if (changed) continue;
+      // A long request can already have its next turn scheduled outside the bus.
+      const wake = orchestrator.goalLoop?.scheduledWake();
+      if (wake) { await wake; continue; }
       if (!ledger?.open().some(background)) break;
       await settled.promise;
     } finally {

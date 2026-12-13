@@ -16,12 +16,12 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { BOXD_PORT, UI_PORT } from "../protocol/index.ts";
 import { boxNetworkArguments, describeOutbound, gateNameFor, networkNameFor, outboundPlan, prepareBoxNetwork, removeGate, startGate, stopGate, type OutboundPlan } from "./box-network.ts";
-import { BoxClient } from "./client.ts"; import { ensureCpuLimit } from "./box-cpus.ts"; import { redactSecretAssignments, secretsOutOfArgs } from "./secret-env.ts"; import { runContainer } from "./run-container.ts";
+import { assertCompatible, BoxClient } from "./client.ts"; import { ensureCpuLimit } from "./box-cpus.ts"; import { redactSecretAssignments, secretsOutOfArgs } from "./secret-env.ts"; import { runContainer } from "./run-container.ts";
 import { DockerError, RecreateRefusedError } from "./docker-error.ts";
 import { withContainerIntent } from "./container-intent.ts";
 import { ensureLocalImage } from "./ensure-image.ts";
 import { inspectImagePlatformProblem, serverPlatform } from "./image-platform.ts";
-import { packageVersion } from "../host/build-info.ts";
+import { packagedBox, packageVersion } from "../host/build-info.ts";
 import { isLoopbackPeer } from "../egress/loopback.ts";
 import { dockerEnvironment } from "./docker-environment.ts";
 
@@ -72,9 +72,10 @@ export const DEFAULT_CONTAINER = "agentbox-box";
 
 export { packageVersion };
 
-/** `fakechris/lumenbox:0.3.0`. A release pins this; `:latest` is only the moving alias. */
-export function boxImageRef(version: string = packageVersion()): string {
-  return `${BOX_IMAGE_REPO}:${version}`;
+/** The installed App can span many releases of the same Box. */
+export function boxImageRef(version?: string, pin = packagedBox()): string {
+  if (version === undefined && pin) return `${BOX_IMAGE_REPO}@${pin.digest}`;
+  return `${BOX_IMAGE_REPO}:${version ?? packageVersion()}`;
 }
 
 export const DEFAULT_IMAGE = boxImageRef();
@@ -716,14 +717,6 @@ export class BoxManager {
       onOutput?.(`removing existing container ${this.config.containerName}`);
       await this.down({ remove: true });
       state = "missing";
-    } else if (state !== "missing") {
-      const upgrade = await this.upgradeAvailable().catch(() => ({ available: false, running: undefined, built: undefined }));
-      if (upgrade.available && upgrade.running && upgrade.built) {
-        onOutput?.(
-          `notice: container ${this.config.containerName} is running image ${upgrade.running}, ` +
-            `but ${this.config.image} (${upgrade.built}) is on disk; run with --recreate to upgrade`
-        );
-      }
     }
 
     if (state !== "missing") await startGate(docker, this.config.containerName); // a confined box is reached through its gate; one that has none is untouched
@@ -754,7 +747,7 @@ export class BoxManager {
     }
 
     const client = new BoxClient({ baseUrl: status.boxdUrl, token: this.config.token });
-    await this.waitForHealthy(client, onOutput);
+    assertCompatible(await this.waitForHealthy(client, onOutput), this.config.containerName, true);
     onOutput?.(await this.describeOutbound());
     if (this.config.withHost === true && status.uiUrl !== undefined) {
       await this.waitForUi(status.uiUrl, onOutput);
@@ -808,7 +801,7 @@ export class BoxManager {
     client: BoxClient,
     onOutput?: (line: string) => void,
     timeoutMs = 90_000
-  ): Promise<void> {
+  ) {
     const deadline = Date.now() + timeoutMs;
     let lastError = "";
     let announcedWait = false;
@@ -830,7 +823,7 @@ export class BoxManager {
                 (carried.length === 0 ? "no delegated engines baked in (install on demand)" : `engines ${carried.join(", ")}`)
             );
           }
-          return;
+          return health;
         }
         // Daemon is up but X is still coming; keep waiting.
         lastError = "display not ready";

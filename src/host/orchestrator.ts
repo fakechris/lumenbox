@@ -163,7 +163,7 @@ import { worktreeState } from "./worktree-state.ts";
 import { CredentialChecks } from "./credential-waits.ts";
 import { tracerFromEnv, type Tracer } from "./trace.ts";
 import {
-  createClient, effortConfig,
+  createClient, effortConfig, providerApiKey,
   describeProvider,
   summaryRuntimeFor,
   fixedProvider,
@@ -291,7 +291,7 @@ export interface OrchestratorOptions {
 /** A newer version of an already-imported template arrived without `update` (INV-411). */
 function sameBoxIdentity(left: BoxClient["identity"], right: BoxClient["identity"]): boolean {
   if (left === undefined || right === undefined) return left === right;
-  return left.protocol === right.protocol && JSON.stringify(left.build) === JSON.stringify(right.build);
+  return left.protocol === right.protocol && left.protocolMin === right.protocolMin && JSON.stringify(left.build) === JSON.stringify(right.build);
 }
 
 export class TemplateVersionConflict extends Error { readonly status = 409; }
@@ -994,10 +994,7 @@ export class Orchestrator {
     });
     this.modelRelay = new ModelRelay({ isCancelled: id => !!this.bus.workAttention?.cancelled(id),
       provider: () => this.provider,
-      key: profile => {
-        const key = process.env[profile.keyEnv];
-        return key === undefined || key === "" ? undefined : key;
-      },
+      key: profile => providerApiKey(profile.keyEnv) || undefined,
       usage: () => this.usage,
       log: line => console.error(`[model-relay] ${line}`),
     });
@@ -2174,6 +2171,7 @@ export class Orchestrator {
     this.defaultProvider = profile;
     this.client = nextClient;
     this.remembererRuntime = nextRememberer;
+    this.runtimeCache.clear();
     console.error(`[provider] default switched: ${describeProvider(previous)} → ${describeProvider(profile)}`);
     this.usage.record({
       kind: "switch",

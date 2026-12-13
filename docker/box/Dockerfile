@@ -240,6 +240,49 @@ RUN mkdir -p /home/box/Desktop /home/box/.config/pcmanfm/default \
     && mkdir -p /usr/local/share/agentbox/skel \
     && cp -a /home/box/Desktop /home/box/.config /usr/local/share/agentbox/skel/
 
+# X-Resource client identities are required for fail-closed idle desktop reclamation.
+RUN apt-get update && apt-get install -y --no-install-recommends python3-xlib \
+    && rm -rf /var/lib/apt/lists/*
+
+# Real Office/PDF writers, including their pinned transitive dependencies. Install into
+# Debian's local Python directory: both ordinary python3 and system desktop scripts keep
+# their existing interpreter and apt-provided gi/Xlib. The build-only venv leaves no pip
+# cache or second runtime behind. No LibreOffice here: this layer generates and reads
+# documents; Office-to-PDF layout rendering is a separate capability.
+COPY requirements.txt /opt/box-checks/requirements.txt
+RUN python3 -m venv /tmp/document-deps \
+    && /tmp/document-deps/bin/pip install --no-cache-dir --no-compile --only-binary=:all: \
+      --target="$(python3 -c 'import sysconfig; print(sysconfig.get_path("purelib"))')" \
+      -r /opt/box-checks/requirements.txt \
+    && rm -rf /tmp/document-deps
+# uv (Python package & virtual-env manager) for fast, isolated Python installs.
+# Placed after the heavy apt/Chromium layers so bumping UV_VERSION does not bust their cache.
+# Debian's system Python is PEP 668 externally-managed without global pip; uv lets agents
+# create /home/box/work/.venv or run `uv run --with ...` cleanly on both amd64 and arm64.
+ARG UV_VERSION=0.7.12
+RUN dpkgArch="$(dpkg --print-architecture)" \
+    && case "${dpkgArch}" in \
+        arm64) uvArch="aarch64" ;; \
+        amd64) uvArch="x86_64" ;; \
+        *) echo "unsupported arch: ${dpkgArch}"; exit 1 ;; \
+    esac \
+    && curl -fsSL --connect-timeout 15 "https://github.com/astral-sh/uv/releases/download/${UV_VERSION}/uv-${uvArch}-unknown-linux-gnu.tar.gz" -o /tmp/uv.tar.gz \
+    && tar -xzf /tmp/uv.tar.gz -C /usr/local/bin --strip-components=1 --no-same-owner \
+    && rm -f /tmp/uv.tar.gz \
+    && uv --version | grep -q "^uv ${UV_VERSION}"
+
+RUN printf '\n%s\n' \
+      'shopt -s histappend' \
+      'if [[ $HOME == /home/box ]]; then HISTFILE="$HOME/.config/.bash_history"; fi' \
+      'HISTSIZE=10000' \
+      'HISTFILESIZE=20000' \
+      'HISTCONTROL=ignoreboth' \
+      'PROMPT_COMMAND=("${PROMPT_COMMAND[@]}" "history -a; history -n")' \
+      >> /etc/bash.bashrc \
+    && sed -i '/^HIST\(SIZE\|FILESIZE\)=/d' /home/box/.bashrc \
+    # A search of the workspace does not walk the installed packages below either (INV-1558).
+    && printf '%s\n' '**/.lumenbox/tools/' >> /etc/ripgrep-ignore
+
 # ── delegation presets ────────────────────────────────────────────────────────────
 #
 # A specialist engine the agents can hand deep repository work to. Off by default, and
@@ -322,49 +365,6 @@ WORKDIR /home/box/work
 HEALTHCHECK --interval=10s --timeout=8s --start-period=60s --retries=6 \
   CMD /usr/local/bin/box-healthcheck
 
-# X-Resource client identities are required for fail-closed idle desktop reclamation.
-RUN apt-get update && apt-get install -y --no-install-recommends python3-xlib \
-    && rm -rf /var/lib/apt/lists/*
-
-# Real Office/PDF writers, including their pinned transitive dependencies. Install into
-# Debian's local Python directory: both ordinary python3 and system desktop scripts keep
-# their existing interpreter and apt-provided gi/Xlib. The build-only venv leaves no pip
-# cache or second runtime behind. No LibreOffice here: this layer generates and reads
-# documents; Office-to-PDF layout rendering is a separate capability.
-COPY requirements.txt /opt/box-checks/requirements.txt
-RUN python3 -m venv /tmp/document-deps \
-    && /tmp/document-deps/bin/pip install --no-cache-dir --no-compile --only-binary=:all: \
-      --target="$(python3 -c 'import sysconfig; print(sysconfig.get_path("purelib"))')" \
-      -r /opt/box-checks/requirements.txt \
-    && rm -rf /tmp/document-deps
-# uv (Python package & virtual-env manager) for fast, isolated Python installs.
-# Placed after the heavy apt/Chromium layers so bumping UV_VERSION does not bust their cache.
-# Debian's system Python is PEP 668 externally-managed without global pip; uv lets agents
-# create /home/box/work/.venv or run `uv run --with ...` cleanly on both amd64 and arm64.
-ARG UV_VERSION=0.7.12
-RUN dpkgArch="$(dpkg --print-architecture)" \
-    && case "${dpkgArch}" in \
-        arm64) uvArch="aarch64" ;; \
-        amd64) uvArch="x86_64" ;; \
-        *) echo "unsupported arch: ${dpkgArch}"; exit 1 ;; \
-    esac \
-    && curl -fsSL --connect-timeout 15 "https://github.com/astral-sh/uv/releases/download/${UV_VERSION}/uv-${uvArch}-unknown-linux-gnu.tar.gz" -o /tmp/uv.tar.gz \
-    && tar -xzf /tmp/uv.tar.gz -C /usr/local/bin --strip-components=1 --no-same-owner \
-    && rm -f /tmp/uv.tar.gz \
-    && uv --version | grep -q "^uv ${UV_VERSION}"
-
-RUN printf '\n%s\n' \
-      'shopt -s histappend' \
-      'if [[ $HOME == /home/box ]]; then HISTFILE="$HOME/.config/.bash_history"; fi' \
-      'HISTSIZE=10000' \
-      'HISTFILESIZE=20000' \
-      'HISTCONTROL=ignoreboth' \
-      'PROMPT_COMMAND=("${PROMPT_COMMAND[@]}" "history -a; history -n")' \
-      >> /etc/bash.bashrc \
-    && sed -i '/^HIST\(SIZE\|FILESIZE\)=/d' /home/box/.bashrc \
-    # A search of the workspace does not walk the installed packages below either (INV-1558).
-    && printf '%s\n' '**/.lumenbox/tools/' >> /etc/ripgrep-ignore
-
 # What an agent installs, on the work volume (INV-2732): the box is a container, and everything
 # outside /home/box/work and /home/box/.config is the image layer, gone at the next rebuild. So
 # npm's global prefix and cache, and uv's cache, tools and Pythons, live in one directory there;
@@ -388,19 +388,7 @@ ENV PIP_REQUIRE_VIRTUALENV=1 \
 
 # ── build-context payloads ───────────────────────────────────────────────────────────
 #
-# Everything COPYed from the build context lives down here, after every apt layer, for one
-# reason: layer caching is a chain, and a COPY early in the file invalidates every layer after
-# it. These payloads change with every code edit; the apt layers above change with Debian. When
-# the daemon bundle sat at what used to be step 6, any code change re-busted chromium and the
-# desktop stack below it — ~600MB that every node then re-pulled on every deploy. Down here, a
-# code change rebuilds only these top layers and a node pulls only what actually changed.
-#
-# The daemon bundle, built by `npm run build:boxd`, plus the browser wrapper.
-COPY boxd.cjs /opt/boxd/boxd.cjs
-# The orchestrator, bundled with its dependencies because there is no node_modules in
-# here, plus the browser build the web UI serves for the same reason.
-COPY hostd.mjs /opt/hostd/hostd.mjs
-COPY package.json /opt/hostd/package.json
+# Keep launchers and vendor files ahead of the frequently rebuilt bundles.
 COPY markdown-it.js /opt/hostd/markdown-it.js
 COPY a2ui.js /opt/hostd/vendor/a2ui.js
 # Data the bundle reads at runtime, beside the bundle that reads it: the catalog resolves
@@ -439,6 +427,11 @@ RUN chmod +x /usr/local/bin/entrypoint.sh /usr/local/bin/start-display /usr/loca
       /usr/local/bin/xwatchdog \
       /usr/local/bin/pip \
     && ln -sf pip /usr/local/bin/pip3
+
+# Independent layers so one new bundle does not invalidate its siblings.
+COPY --link hostd.mjs /opt/hostd/hostd.mjs
+COPY --link boxd.cjs /opt/boxd/boxd.cjs
+COPY --link package.json /opt/hostd/package.json
 
 # The image is sealed here, last: every file the image ships is older than this stamp, so what an
 # update's pre-check reports as "would be lost" is only what the box wrote after it started (INV-1538).

@@ -113,3 +113,29 @@ test("a live episode includes the parent wake after each background fork, even a
   assert.equal(drains, 3);
   assert.equal(listener, undefined);
 });
+
+test("a live episode follows scheduled continuations through to delivery (INV-3026)", async () => {
+  const stand = recordingOrchestrator();
+  let drains = 0;
+  class Orchestrator extends stand.Orchestrator {
+    constructor(options) {
+      super(options);
+      let queued = true, wakes = 0;
+      this.bus.idle = async () => {
+        assert.ok(queued, "the wake must have arrived before another drain");
+        queued = false;
+        if (++drains === 3) options.onTurnEvent({ type: "tool_start", agentName: "Front", tool: "DeliverFile" });
+      };
+      this.goalLoop = {
+        scheduledWake() {
+          if (wakes++ === 2) return;
+          return new Promise(resolve => setImmediate(() => { queued = true; resolve(); }));
+        },
+      };
+    }
+  }
+  const result = await withEnv({ AGENTBOX_CONTAINER: evalBoxName("continuation"), AGENTBOX_TOKEN: "t" },
+    () => liveEpisode(scenario, {}, { Orchestrator }));
+  assert.deepEqual(result.trail, ["Front:DeliverFile"]);
+  assert.equal(drains, 3);
+});

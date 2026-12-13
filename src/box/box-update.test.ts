@@ -2,7 +2,7 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { applyUpdate, imageState, type ImageState, type UpdateDeps } from "./box-update.ts";
+import { applyUpdate, imageState, needsBoxUpgrade, updateAdvice, type ImageState, type UpdateDeps } from "./box-update.ts";
 import type { DockerRunner } from "./box-network.ts";
 import { BoxManager, RecreateRefusedError } from "./docker.ts";
 
@@ -131,4 +131,26 @@ test("an expected image that is here but made for another platform has to be pul
   const said = fake({ state: { ...OLD, needsPull: true } });
   await applyUpdate(said.deps);
   assert.ok(said.said.some(line => line.startsWith("pulling and recreating the box")), "the update says it is pulling first");
+});
+
+test("only incompatible old boxes need attention, and an older host cannot replace a newer-only daemon", async () => {
+  for (const health of [undefined, {}, { protocol: 1 }, { protocol: 2 }, { protocol: 2, protocolMin: 1 }]) {
+    const state = updateAdvice(OLD, health);
+    assert.equal(state.available, true);
+    assert.equal(needsBoxUpgrade(state), false);
+  }
+  assert.equal(needsBoxUpgrade(updateAdvice(OLD, { protocol: 0 })), true);
+  const ahead = updateAdvice({ ...OLD, expectedVersion: "0.5.2", runningVersion: "0.5.10" }, { protocol: 1 });
+  assert.equal(ahead.available, false);
+  assert.equal((await applyUpdate(fake({ state: ahead }).deps)).outcome, "current");
+  const config = fake({ state: { ...ahead, needsPull: true } });
+  const result = await applyUpdate(config.deps, { force: true });
+  assert.ok(result.status);
+  assert.deepEqual(config.recreated, [OLD.runningId]);
+  assert.ok(!config.said.join(" ").includes("pulling"));
+  const future = updateAdvice(OLD, { protocol: 2, protocolMin: 2 });
+  assert.equal(future.available, false);
+  const f = fake({ state: future });
+  assert.equal((await applyUpdate(f.deps, { force: true })).outcome, "failed");
+  assert.deepEqual(f.recreated, []);
 });

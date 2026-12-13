@@ -17,7 +17,8 @@
  * told why, instead of being handed screenshots it will hallucinate about.
  */
 
-import { envNumber } from "../config.ts";
+import { configCredentialSource, envNumber } from "../config.ts";
+import { appliedCustomSlot, customSlotCredential, customSlotKeyRef, type CustomModelSlot } from "../config-custom-models.ts";
 import Anthropic from "@anthropic-ai/sdk";
 import { OpenAIWireClient } from "./openai-wire.ts";
 import { judgeProbe, probeRequest } from "./wire-probe.ts";
@@ -33,6 +34,7 @@ export type Effort = "low" | "medium" | "high" | "xhigh" | "max";
 export interface ProviderProfile {
   /** Shown in the CLI so it is never ambiguous which endpoint is in use. */
   label: string;
+  customModelSlot?: string;
   /** Omitted for first-party Anthropic, where the SDK default is correct. */
   baseUrl?: string;
   model: string;
@@ -393,6 +395,14 @@ function compatible(): ProviderProfile {
   };
 }
 
+export function providerForCustomSlot(slot: CustomModelSlot): ProviderProfile {
+  if (!slot.baseUrl) throw new Error("The selected Custom model slot has no endpoint.");
+  return withInstallationOverrides({
+    ...compatible(), customModelSlot: slot.name, model: slot.model ?? "unknown", baseUrl: slot.baseUrl,
+    wire: slot.wire ?? "anthropic", keyEnv: customSlotKeyRef(slot.name),
+  });
+}
+
 const PRESETS: Record<string, () => ProviderProfile> = {
   anthropic: () => ({ ...ANTHROPIC }),
   minimax: () => ({ ...MINIMAX, label: "MiniMax (China)" }),
@@ -464,6 +474,14 @@ export function resolveProvider(name?: string, configuredDefault?: string): Prov
   const chosen = requested || (process.env.AGENTBOX_BASE_URL
     ? "custom"
     : providerNames().find(name => name !== "custom" && hasCredential(PRESETS[name]!())) ?? "anthropic");
+
+  // A saved slot is one tuple. Do not pair its credential with the legacy environment URL, or vice versa.
+  const slot = chosen === "custom" ? appliedCustomSlot() : undefined;
+  if (slot) {
+    const profile = providerForCustomSlot(slot);
+    if (configCredentialSource("AGENTBOX_MODEL") === "environment") profile.model = process.env.AGENTBOX_MODEL!;
+    return profile;
+  }
 
   const profile = resolveProviderPreset(chosen);
   if (!profile) {
@@ -722,7 +740,7 @@ function wireClientFor(
 export const ANTHROPIC_API_VERSION = "2023-06-01";
 
 export function createClient(profile: ProviderProfile): Anthropic {
-  return clientFor(profile, process.env[profile.keyEnv]);
+  return clientFor(profile, providerApiKey(profile.keyEnv));
 }
 
 /** Whether a preset has a key to call it with (INV-1578): a fallback without one is no fallback. */
@@ -732,7 +750,7 @@ export function hasCredential(profile: ProviderProfile): boolean {
 
 /** The account a profile's client speaks for (INV-1577), for asking whether it rests. */
 export function accountFor(profile: ProviderProfile): string {
-  return accountOf(profile, process.env[profile.keyEnv]);
+  return accountOf(profile, providerApiKey(profile.keyEnv));
 }
 
 /**
@@ -784,7 +802,7 @@ export async function testProvider(
   keyOverride?: string,
   options: { toolCall?: boolean } = {}
 ): Promise<{ ok: true; latencyMs: number; model: string }> {
-  const key = keyOverride ?? process.env[profile.keyEnv];
+  const key = keyOverride ?? providerApiKey(profile.keyEnv);
   const client = clientFor(profile, key, { maxRetries: 0, timeout: 20_000 });
 
   const started = Date.now();
@@ -896,12 +914,16 @@ export function describeProvider(profile: ProviderProfile): string {
 
 /** Whether a provider's credential is set, without handing out its value (INV-1528, the Supervision settings). */
 export function credentialSet(keyEnv: string): boolean {
-  return (process.env[keyEnv] ?? "") !== "" || (keyEnv === "ANTHROPIC_API_KEY" && (process.env.ANTHROPIC_AUTH_TOKEN ?? "") !== "");
+  return (providerApiKey(keyEnv) ?? "") !== "" || (keyEnv === "ANTHROPIC_API_KEY" && (process.env.ANTHROPIC_AUTH_TOKEN ?? "") !== "");
 }
 
-/** A provider's credential value, for the server-side model test and nothing that returns it (INV-1529). */
+export function providerApiKey(keyEnv: string): string | undefined {
+  return customSlotCredential(keyEnv) ?? process.env[keyEnv];
+}
+
+/** A provider's credential value, never for an API response (INV-1529). */
 export function credentialFor(keyEnv: string): string | undefined {
-  const value = process.env[keyEnv] ?? (keyEnv === "ANTHROPIC_API_KEY" ? process.env.ANTHROPIC_AUTH_TOKEN : undefined);
+  const value = providerApiKey(keyEnv) ?? (keyEnv === "ANTHROPIC_API_KEY" ? process.env.ANTHROPIC_AUTH_TOKEN : undefined);
   return value === undefined || value === "" ? undefined : value;
 }
 

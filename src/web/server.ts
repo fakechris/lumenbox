@@ -1,7 +1,7 @@
 import { ConversationLive } from "./conversation-live.ts";
 import { WorkGovernance, resourceKey } from "../host/work-governance.ts";
 import { CodeAttempts } from "./code-attempts.ts";
-import { BOXD_PROTOCOL } from "../protocol/index.ts";
+import { BOXD_PROTOCOL, BOXD_PROTOCOL_MIN } from "../protocol/index.ts";
 import { governanceResources } from "./work-governance-resources.ts";
 import { governanceRoute } from "./work-governance-routes.ts";
 import { surfaceActionWork } from "../host/surface-action.ts";
@@ -99,10 +99,10 @@ import { BackupSchedule, backupRoot } from "../host/backup.ts";
 import { ALL_TOOLS, Orchestrator } from "../host/orchestrator.ts";
 import { installationBoxRuns, runnableAgents, startsWithStarterTeam, strandedAgentsRoute } from "./installation-box-here.ts";
 import { setupRoute, yoursOf } from "./first-screen-route.ts"; import { agentTargetOf } from "./agent-target-route.ts";
-import { describeProvider, providerForChoice, providerNames, resolveProvider, testProvider, type ProviderProfile } from "../host/provider.ts";
+import { describeProvider, providerApiKey, providerForChoice, providerNames, resolveProvider, resolveProviderPreset, testProvider, type ProviderProfile } from "../host/provider.ts";
 import { modelConfigured } from "../host/model-readiness.ts";
 import { modelReady, modelReadinessRoute } from "./model-readiness.ts";
-import { modelPresets, modelSettingsEnv, modelTestError, parseWireSetting, sameProviderRuntime, searchSettingsEnv, userAgentSettings } from "./model-settings.ts";
+import { customSlotSave, customSlotTest, modelPresets, modelProbeProfile, modelSettingsEnv, modelTestError, parseWireSetting, sameProviderRuntime, savedModelSettings, searchSettingsEnv, userAgentSettings, visibleCustomSlots } from "./model-settings.ts";
 import { boxSettingsChange } from "./box-settings.ts"; import { exitOnPurpose, noteCleanExit, watchExits } from "./clean-exit.ts"; import { holdHome } from "../host/home-lock.ts";
 import { configuredProviders, SEARCH_PROVIDERS } from "../host/web.ts";
 import type { TurnEvent } from "../host/turn.ts";
@@ -243,7 +243,7 @@ import { poppyRoute } from "./poppy-routes.ts";
 import { isLive, isTaskStatus, type Task } from "../host/tasks.ts";
 import { UnknownAgentError } from "../host/task-agents.ts";
 import { adminRecipients, UPGRADE_WORD } from "../host/upgrade.ts";
-import { BoxUpdateService, boxUpdateRoute } from "./box-update-routes.ts";
+import { BoxUpdateService, boxUpdateRoute, upgradeNotice, type UpgradeNotice } from "./box-update-routes.ts";
 import { personRoute } from "./person-routes.ts";
 import { agentFactsRoute, agentWaits } from "./agent-facts.ts";
 import { agentCaseText } from "../host/consent-case.ts";
@@ -1135,7 +1135,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
   // situation, and after a restart the timer re-derives it from the box rather than
   // resurrecting somebody's unanswered prompt from a file. The *answer* is what is
   // durable, and it lives in the consent ledger.
-  let upgradeWaiting: { image: string } | undefined;
+  let upgradeWaiting: UpgradeNotice | undefined;
 
   // Prepares a handoff for a long private chat at rest; never switches it (INV-1190).
   const steward = new ContextSteward({
@@ -2369,19 +2369,17 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
     nameOf: id => principals.byId(id)?.name ?? id, box: id => registry.boxById(id), resolve: id => principals.resolve(id).id, isAdmin: id => principals.roleOf(id) === "admin", mayEnter: mayEnterBox });
   startHandOverClear(orchestrator, personalBoxes, { record: adminRecord, checked: orgSkills.check, answers: orgSkills.answers, sites: siteSessions.store, log });
   if (!kubernetes) void boxUpdate.check();
-  // The box's image against the one this app expects (INV-1538, docs/12 §6). Checked every ten minutes; admins are told once per
-  // image, in their chats and on the attention page; the update itself is Settings → Boxes → Apply update, or "upgrade" in reply —
-  // both run the one shared sequence in box-update.ts (wait for work in flight, recreate keeping the volumes, verify, go back).
-  let upgradeToldAbout: string | undefined;
+  // Notify admins once per confirmed protocol gap (INV-1538, docs/12 §6).
+  // Chat approval and Settings both use the same job-aware update and rollback.
   const upgradeTimer = setInterval(() => {
     void (async () => {
       if (kubernetes) return;
       const state = await boxUpdate.check();
-      if (state?.available !== true) { upgradeWaiting = undefined; return; } // updated since: "upgrade" has nothing to start
-      if (upgradeToldAbout === state.expectedRef) return;
-      upgradeToldAbout = state.expectedRef;
-      upgradeWaiting = { image: state.expectedRef };
-      const text = `Your box can be updated to ${state.expectedRef} (it runs ${state.runningRef ?? "an older image"}). Settings → Boxes → Apply update, or reply "${UPGRADE_WORD}". It waits for work in progress and keeps the box's files and browser logins.`;
+      const notice = upgradeNotice(upgradeWaiting, state);
+      if (notice === upgradeWaiting || (notice && !boxUpdate.available())) return;
+      upgradeWaiting = notice;
+      if (!notice || !state) return;
+      const text = `Your box protocol is too old for this app. Update the box to ${state.expectedVersion ?? state.expectedRef} (it runs ${state.runningVersion ?? state.runningRef ?? "an older image"}). Settings → Boxes → Apply update, or reply "${UPGRADE_WORD}". It waits for work in progress and keeps the box's files and browser logins.`;
       broadcast({ type: "error", boxId: registry.box.id, message: text });
       for (const { adapter, identity } of adminRecipients(principals.list())) void channels.push(adapter, identity, text);
       log(`box update available (${state.runningRef} -> ${state.expectedRef})`);
@@ -5166,12 +5164,14 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
           const config = loadConfig();
           const live = orchestrator.provider;
           const presets = modelPresets(live);
+          const effectiveProvider = presets.find(preset => preset.label === live.label)?.name ?? null;
           send(res, 200, {
             current: describeProvider(live),
             // What is in force right now, and which of the file's variables the shell overrides
             // (INV-1268): a saved model that the page cannot make effective says so.
             effective: {
-              provider: presets.find(preset => preset.label === live.label)?.name ?? null,
+              provider: effectiveProvider,
+              customModelSlot: live.customModelSlot ?? (live.label === resolveProviderPreset("custom")!.label ? "default" : null),
               configured: await modelConfigured(live),
               label: live.label,
               model: live.model,
@@ -5185,10 +5185,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
               summaryModel: config.env?.AGENTBOX_SUMMARY_MODEL ?? null, ...userAgentSettings(config.env), // INV-2325
             },
             config: {
-              provider: config.provider ?? null,
-              model: config.model ?? null,
-              baseUrl: config.baseUrl ?? null,
-              wire: config.wire ?? null,
+              ...savedModelSettings(config, effectiveProvider, process.env.AGENTBOX_PROVIDER),
               boxImage: config.boxImage ?? null,
               startupItem: config.startupItem ?? false,
               ...(!kubernetes && provisioner.kind === "docker" ? { boxRegion: config.boxRegion ?? null, boxTimezone: config.boxTimezone ?? null } : {}),
@@ -5201,6 +5198,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
             },
             // Whether a credential is present is worth showing; the credential is not.
             presets,
+            customModelSlots: visibleCustomSlots(config),
             // The search providers in the same shape as the model presets: which key each
             // reads, and whether this installation has one. A capability that degrades
             // silently reads as covered (absences.ts), and the page is where a person
@@ -5273,12 +5271,13 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
           const search = searchSettingsEnv(body);
           if ("refused" in search) { send(res, 400, search.refused); return; }
           const envChange = { ...settingsEnv.env, ...search.env };
-          if (key !== undefined && key !== null) {
-            const name = typeof providerValue === "string" ? providerValue : loadConfig().provider;
-            const profile = name ? providerForChoice(name, orchestrator.provider) : orchestrator.provider;
+          const before = loadConfig(), slot = customSlotSave(body, before);
+          if ("refused" in slot) { send(res, 400, slot.refused); return; }
+          if (slot.legacyKey && key !== undefined && key !== null) {
+            const name = typeof providerValue === "string" ? providerValue.toLowerCase() : before.provider;
+            const profile = name === "custom" ? resolveProviderPreset("custom")! : name ? providerForChoice(name, orchestrator.provider) : orchestrator.provider;
             envChange[profile.keyEnv] = key;
           }
-          const before = loadConfig();
           const box = boxSettingsChange(body, before);
           if ("refused" in box) { send(res, 400, box.refused); return; }
           if (adminActRefused({ act: "model.settings", subject: configChangeNames(body, envChange) })) return; // what changed, by name: never a key
@@ -5291,6 +5290,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
             ...(hostExecChange !== undefined ? { hostExec: hostExecChange } : {}),
             ...(startupItemChange !== undefined ? { startupItem: startupItemChange } : {}),
             ...box.changes,
+            ...slot.changes,
             ...(Object.keys(envChange).length > 0 ? { env: envChange } : {}),
           });
           log(`config saved to ${path}`);
@@ -5299,6 +5299,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
           // Apply the model side now (INV-1268). The file is already written; what can still
           // fail is resolving it, and then the old runtime stays and the page hears why.
           const after = loadConfig();
+          const live = orchestrator.provider, previousKey = providerApiKey(live.keyEnv);
           const { locked } = reapplyConfigEnv(after);
           let profile: ProviderProfile;
           try {
@@ -5308,14 +5309,13 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
             return;
           }
           const credentialled =
-            process.env[profile.keyEnv] !== undefined ||
+            providerApiKey(profile.keyEnv) !== undefined ||
             (profile.keyEnv === "ANTHROPIC_API_KEY" && process.env.ANTHROPIC_AUTH_TOKEN !== undefined);
           if (!credentialled) {
             send(res, 400, { saved: true, applied: false, ...apiError("model-saved-not-applied", { env: profile.keyEnv, label: profile.label }) });
             return;
           }
-          const live = orchestrator.provider;
-          const sameRuntime = sameProviderRuntime(live, profile);
+          const sameRuntime = sameProviderRuntime(live, profile) && previousKey === providerApiKey(profile.keyEnv);
           if (!sameRuntime) orchestrator.setDefaultProvider(profile);
           const restartNeeded =
             (hostExecChange !== undefined && JSON.stringify(hostExecChange ?? null) !== JSON.stringify(before.hostExec ?? null)) ||
@@ -5325,6 +5325,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
             saved: true,
             applied: !sameRuntime,
             current: describeProvider(orchestrator.provider),
+            presets: modelPresets(orchestrator.provider),
             locked,
             restartNeeded,
             ...(box.recreate ? { recreateNeeded: true } : {}),
@@ -5394,8 +5395,17 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
             send(res, 400, apiError("provider-unknown", { provider: name }));
             return;
           }
+          let testedKey: string | undefined;
           try {
-            const profile = { ...providerForChoice(name, orchestrator.provider) };
+            const config = loadConfig();
+            if (name === "custom" && (body.customModelSlot !== undefined || config.customModelSlot)) {
+              const slot = customSlotTest(body, config);
+              if ("refused" in slot) { send(res, 400, slot.refused); return; }
+              testedKey = slot.key ?? providerApiKey(slot.profile.keyEnv);
+              send(res, 200, await testProvider(slot.profile, slot.key, { toolCall: true }));
+              return;
+            }
+            const profile = modelProbeProfile(name, orchestrator.provider, config);
             if (typeof body.model === "string" && body.model.trim() !== "") {
               profile.model = body.model.trim();
             }
@@ -5406,10 +5416,11 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
               typeof body.key === "string" && body.key.trim() !== ""
                 ? body.key.trim()
                 : undefined;
+            testedKey = key ?? providerApiKey(profile.keyEnv);
             // The custom provider's protocol is a choice, so its test also makes one streamed tool call (INV-2963).
             send(res, 200, await testProvider(profile, key, { toolCall: name === "custom" }));
           } catch (error) {
-            send(res, 200, { ok: false, ...modelTestError(name, error) });
+            send(res, 200, { ok: false, ...modelTestError(name, error, testedKey) });
           }
           return;
         }
@@ -5531,7 +5542,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
           const waits = await agentWaits(decisionWorld, viewerOf(me, readable, callerRole)); // INV-2350
           send(res, 200, {
             provider: callerRole === "admin" ? describeProvider(orchestrator.provider) : undefined,
-            build, protocols: { box: BOXD_PROTOCOL },
+            build, protocols: { box: BOXD_PROTOCOL, boxMin: BOXD_PROTOCOL_MIN },
             usageToday: caller.userId === undefined ? orchestrator.usage.totalsSince(midnight.getTime()) : orchestrator.usage.sum(orchestrator.usage.since(0, Number.MAX_SAFE_INTEGER).filter(record => Date.parse(record.at) >= midnight.getTime() && mayReadAgent(record.agentId))),
             // Broken out by person, with a readable name where the id is a principal.
             usageByPrincipal: orchestrator.usage

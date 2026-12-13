@@ -1,7 +1,8 @@
-import { configCredentialSource } from "../config.ts";
+import { configCredentialSource, type AgentboxConfig } from "../config.ts";
+import { customModelSlots, customSlotName, DEFAULT_CUSTOM_MODEL_SLOT, type CustomModelSlot } from "../config-custom-models.ts";
 import { OpenAIWireError } from "../host/openai-wire.ts";
 import { WireProbeError } from "../host/wire-probe.ts";
-import { defaultUserAgent, PRESET_MODELS, providerForChoice, providerNames, resolveProviderPreset, userAgentProblem, type ProviderProfile } from "../host/provider.ts";
+import { defaultUserAgent, PRESET_MODELS, providerForChoice, providerForCustomSlot, providerNames, resolveProviderPreset, userAgentProblem, type ProviderProfile } from "../host/provider.ts";
 import { SEARCH_PROVIDERS } from "../host/web.ts";
 import { apiError, type ApiError } from "./api-error.ts";
 
@@ -75,11 +76,100 @@ export function modelPresets(active: ProviderProfile) {
  * default, the Anthropic Messages API, when neither names a protocol.
  */
 export function customWire(profile: ProviderProfile): { wire: "anthropic" | "openai"; wireSource: "saved" | "environment" | "default" } {
-  const source = profile.wire === undefined ? null : configCredentialSource("AGENTBOX_WIRE");
+  const source = profile.customModelSlot ? "saved" : profile.wire === undefined ? null : configCredentialSource("AGENTBOX_WIRE");
   return { wire: profile.wire ?? "anthropic", wireSource: source ?? "default" };
 }
 
-export function modelTestError(provider: string, error: unknown) {
+function configuredCustomSlots(config: AgentboxConfig) {
+  return customModelSlots(config, resolveProviderPreset("custom")?.baseUrl);
+}
+
+export function savedModelSettings(config: AgentboxConfig, effectiveProvider: string | null, launchProvider: string | undefined) {
+  const { provider, customModelSlot } = config;
+  const slot = provider === "custom" && customModelSlot !== DEFAULT_CUSTOM_MODEL_SLOT
+    ? config.customModelSlots?.find(value => value.name === customModelSlot) : undefined;
+  const { model, baseUrl, wire } = slot ?? config;
+  const modelOverridesProvider = provider ?? (launchProvider?.toLowerCase() || (config.baseUrl || config.env?.AGENTBOX_BASE_URL ? "custom" : effectiveProvider));
+  return { provider: provider ?? null, modelOverridesProvider, model: model ?? null, baseUrl: baseUrl ?? null, wire: wire ?? null, customModelSlot: customModelSlot ?? null };
+}
+
+export function modelProbeProfile(name: string, live: ProviderProfile, config: AgentboxConfig): ProviderProfile {
+  const choice = providerForChoice(name, live);
+  if (choice === live || name === "custom" || name !== config.provider?.toLowerCase()) return { ...choice };
+  // An inactive preset owns only its saved proxy, not the running provider's environment overrides.
+  const baseUrl = config.baseUrl ?? config.env?.AGENTBOX_BASE_URL ?? choice.baseUrl;
+  return { ...choice, baseUrl };
+}
+
+export function visibleCustomSlots(config: AgentboxConfig) {
+  return configuredCustomSlots(config).map(({ name, model, baseUrl, wire, key }) => {
+    const legacy = name === DEFAULT_CUSTOM_MODEL_SLOT ? resolveProviderPreset("custom")! : undefined;
+    const keySource = legacy ? configCredentialSource(legacy.keyEnv) : key ? "saved" : null;
+    return {
+      name, model, baseUrl, wire: wire ?? legacy?.wire,
+      keySource, keyPresent: keySource !== null,
+      wireSource: legacy && (!wire || customWire(legacy).wireSource === "environment") ? customWire(legacy).wireSource : wire ? "saved" : "default",
+    };
+  });
+}
+
+function customSlotEdit(body: Record<string, unknown>, config: AgentboxConfig): { refused: ApiError } | { slot: CustomModelSlot; slots: CustomModelSlot[] } {
+  const slots = configuredCustomSlots(config);
+  const requested = body.customModelSlot === undefined ? config.customModelSlot ?? DEFAULT_CUSTOM_MODEL_SLOT : customSlotName(body.customModelSlot);
+  if (!requested) return { refused: apiError("custom-slot-name") } as const;
+  const existing = slots.find(slot => slot.name.toLowerCase() === requested.toLowerCase());
+  const creating = body.createCustomModelSlot === true;
+  if (creating && existing) return { refused: apiError("custom-slot-exists") } as const;
+  if (!creating && !existing) return { refused: apiError("custom-slot-unknown") } as const;
+  const wire = parseWireSetting(body.wire);
+  if ("refused" in wire) return wire;
+  const field = (value: unknown, previous?: string) => value === undefined ? previous : typeof value === "string" ? value.trim() || undefined : undefined;
+  const legacyRequest = body.customModelSlot === undefined && existing?.name !== DEFAULT_CUSTOM_MODEL_SLOT;
+  const slot: CustomModelSlot = {
+    name: existing?.name ?? requested,
+    model: field(legacyRequest && body.model === null ? undefined : body.model, existing?.model),
+    baseUrl: field(legacyRequest && body.baseUrl === null ? undefined : body.baseUrl, existing?.baseUrl),
+    wire: wire.wire === undefined ? existing?.wire : wire.wire ?? undefined,
+    key: field(body.key, existing?.key),
+  };
+  if (slot.name !== DEFAULT_CUSTOM_MODEL_SLOT) {
+    const url = slot.baseUrl ? URL.parse(slot.baseUrl) : null;
+    if (!slot.model || !slot.key || !url || !["http:", "https:"].includes(url.protocol) || url.username || url.password)
+      return { refused: apiError("custom-slot-required") } as const;
+  }
+  return { slot, slots: existing ? slots.map(value => value === existing ? slot : value) : [...slots, slot] } as const;
+}
+
+export function customSlotSave(body: Record<string, unknown>, config: AgentboxConfig) {
+  const provider = typeof body.provider === "string" ? body.provider.toLowerCase() : body.provider === null ? null : config.provider;
+  const custom = provider === "custom" || provider === "compatible" || (provider === undefined && config.baseUrl !== undefined);
+  if (!custom || (body.customModelSlot === undefined && !config.customModelSlots)) {
+    const slots = !custom && !config.customModelSlots && body.provider !== undefined ? configuredCustomSlots(config) : [];
+    return { legacyKey: true, changes: slots.some(slot => slot.baseUrl || slot.wire || slot.model) ? { customModelSlots: slots } : {} } as const;
+  }
+  if (body.customModelSlot === undefined && !["provider", "model", "baseUrl", "wire", "key"].some(field => field in body))
+    return { legacyKey: true, changes: {} } as const;
+  const edit = customSlotEdit(body, config);
+  if ("refused" in edit) return edit;
+  const legacyKey = edit.slot.name === DEFAULT_CUSTOM_MODEL_SLOT;
+  const { model, baseUrl, wire } = legacyKey ? edit.slot : { model: null, baseUrl: null, wire: null };
+  // The legacy key stays under its original environment variable; named slots never read it.
+  const slots = edit.slots.map(slot => slot.name === DEFAULT_CUSTOM_MODEL_SLOT ? { ...slot, key: undefined } : slot);
+  return { legacyKey, changes: {
+    customModelSlot: edit.slot.name, customModelSlots: slots, model: model ?? null, baseUrl: baseUrl ?? null, wire: wire ?? null,
+  } } as const;
+}
+
+export function customSlotTest(body: Record<string, unknown>, config: AgentboxConfig) {
+  const edit = customSlotEdit(body, config);
+  if ("refused" in edit) return edit;
+  const { slot } = edit;
+  if (slot.name !== DEFAULT_CUSTOM_MODEL_SLOT) return { profile: providerForCustomSlot(slot), key: slot.key };
+  const profile = resolveProviderPreset("custom")!;
+  return { profile: { ...profile, model: slot.model ?? profile.model, baseUrl: slot.baseUrl ?? profile.baseUrl, wire: slot.wire ?? profile.wire }, key: slot.key };
+}
+
+export function modelTestError(provider: string, error: unknown, key?: string) {
   const other = provider.endsWith("-global") ? provider.slice(0, -7) : provider + "-global";
   if (typeof error === "object" && error !== null && "status" in error && error.status === 401) {
     const alternate = resolveProviderPreset(other);
@@ -90,5 +180,6 @@ export function modelTestError(provider: string, error: unknown) {
   }
   // The plain request worked and the tool call did not prove the protocol (INV-2963).
   if (error instanceof WireProbeError) return apiError(error.reason === "wire-mismatch" ? "model-test-wire-mismatch" : "model-test-no-tool-call");
-  return { error: error instanceof Error ? error.message : String(error) };
+  const message = error instanceof Error ? error.message : String(error);
+  return { error: key ? message.replaceAll(key, "[redacted]") : message };
 }

@@ -16,6 +16,7 @@ import { PERSONAL_BOX_DIALOG_JS } from "./personal-box-dialog-ui.ts";
 import { PERSONAL_BOX_CLASSIC_JS } from "./personal-box-classic-ui.ts";
 import { CLASSIC_AUTO_COMPUTER_HTML, CLASSIC_AUTO_COMPUTER_JS } from "./classic-auto-computer.ts";
 import { CLASSIC_STOP_JS } from "./classic-stop-ui.ts";
+import { CLASSIC_MODEL_SETTINGS_JS } from "./classic-model-settings.ts";
 
 /**
  * The web UI, as a single inlined document.
@@ -1467,15 +1468,11 @@ function openSettings(tab) {
     .then(function (data) {
       settingsPresets = data.presets || [];
       var sel = $("setprovider");
-      sel.innerHTML = settingsPresets.map(function (p) {
-        return '<option value="' + esc(p.name) + '">' + esc(p.label) + " &middot; " + esc(p.model) + "</option>";
-      }).join("");
+      renderClassicModelPresets(sel, settingsPresets);
       var chosen = (data.config && data.config.provider) || (data.effective && data.effective.provider) || "";
       if (chosen) sel.value = chosen;
-      $("setmodel").value = (data.config && data.config.model) || "";
-      $("setbase").value = (data.config && data.config.baseUrl) || "";
+      bindClassicModelSettings(sel, data.config || {}, data.customModelSlots || []);
       $("setboximage").value = (data.config && data.config.boxImage) || "";
-      $("setkey").value = "";
       searchPresets = (data.search && data.search.providers) || [];
       searchConfigured = "";
       for (var si = 0; si < searchPresets.length; si++) if (searchPresets[si].keyPresent) searchConfigured = searchPresets[si].name;
@@ -1500,7 +1497,6 @@ function openSettings(tab) {
       $("setsummarymodel").value = settings.summaryModel || "";
       renderEffective(data.effective, data.current);
       $("setstatus").textContent = "";
-      settingsProviderChanged();
       renderStandingGrants();
       renderBoxSection();
       if (myRole === "admin") { loadBoxQuotas(); loadPromptParts(); }
@@ -2459,16 +2455,12 @@ function settingsProviderChanged() {
     preset.keyPresent ? "{{ui.app.provided-by-environment}}" : "{{ui.app.paste-api-key}}";
 }
 
+${CLASSIC_MODEL_SETTINGS_JS}
+
 function saveSettings(thenRestart) {
-  var body = { provider: $("setprovider").value };
-  var model = $("setmodel").value.trim();
-  body.model = model === "" ? null : model;
-  var base = $("setbase").value.trim();
-  body.baseUrl = base === "" ? null : base;
+  var provider = $("setprovider"), body = classicModelBody(provider, false);
   var boxImage = $("setboximage").value.trim();
   body.boxImage = boxImage === "" ? null : boxImage;
-  var key = $("setkey").value.trim();
-  if (key !== "") body.key = key;
   // The search row: a typed key saves under the chosen provider; picking "not configured" with nothing typed is the explicit clear. Anything else sends nothing, like the
   // model key's leave-blank-to-keep.
   var searchKey = $("setsearchkey").value.trim();
@@ -2498,6 +2490,10 @@ function saveSettings(thenRestart) {
       });
     })
     .then(function (d) {
+      rememberClassicModel(provider, body);
+      settingsPresets = d.presets;
+      renderClassicModelPresets(provider, settingsPresets);
+      settingsProviderChanged();
       markOnboarded();
       renderEffective({ locked: d.locked || [] }, d.current);
       // Model settings are in force already; a restart is only for what still needs one.
@@ -2537,13 +2533,7 @@ function waitForRestart() {
 
 // One real request against the endpoint, so "invalid api key" is learned here and not at the restart after saving.
 $("settest").onclick = function () {
-  var body = { provider: $("setprovider").value };
-  var model = $("setmodel").value.trim();
-  if (model) body.model = model;
-  var base = $("setbase").value.trim();
-  if (base) body.baseUrl = base;
-  var key = $("setkey").value.trim();
-  if (key) body.key = key;
+  var body = classicModelBody($("setprovider"), true);
   $("settest").disabled = true;
   $("setstatus").textContent = "{{ui.app.testing-one-real-request}}";
   fetch("/api/config/test", {
@@ -2562,7 +2552,6 @@ $("settest").onclick = function () {
 };
 
 $("settingsbtn").onclick = function () { openSettings("model"); };
-$("setprovider").onchange = settingsProviderChanged;
 $("setsave").onclick = function () { saveSettings(false); };
 $("setsaverestart").onclick = function () { saveSettings(true); };
 $("setcancel").onclick = function () {

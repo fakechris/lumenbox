@@ -19,7 +19,7 @@
  * question — whether the box that came back is one anybody can use.
  */
 
-import type { BoxClient } from "./client.ts";
+import { assertCompatible, type BoxClient } from "./client.ts";
 import { SCRATCH_DISPLAY } from "../boxd/browser-service.ts";
 
 /** How recent a file has to be for its loss to be worth mentioning. */
@@ -150,11 +150,18 @@ export async function preflight(box: BoxClient): Promise<Preflight> {
  * verification that reaches the network turns every passing blip into a rollback, which
  * would be a far more destructive failure than the one it is guarding against.
  */
-export async function verifyBox(box: BoxClient): Promise<string | undefined> {
+export async function verifyBox(box: BoxClient, phase: "before" | "after" = "after"): Promise<string | undefined> {
   const marker = "lumenbox upgrade check";
   try {
     const health = await box.health();
     if (!health.ok) return "the box reports that it is not healthy";
+    try {
+      assertCompatible(health, "updated box", true);
+    } catch (error) {
+      // Protocol refusal alone must never authorize automatic repair over running jobs.
+      if (phase === "before") return undefined;
+      return error instanceof Error ? error.message : String(error);
+    }
   } catch (error) {
     return `the box did not answer: ${error instanceof Error ? error.message : error}`;
   }

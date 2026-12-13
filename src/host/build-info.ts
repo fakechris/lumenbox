@@ -22,7 +22,7 @@ let cached: BuildInfo | undefined;
 const moduleDir = dirname(fileURLToPath(import.meta.url));
 const UNKNOWN_VERSION = "0.0.0";
 
-function findPackage(start: string): { dir: string; version: string; buildCommit?: string } | undefined {
+function findPackage(start: string): { dir: string; version: string; buildCommit?: string; boxImage?: { version: string; digest: string } } | undefined {
   let dir = start;
   for (let i = 0; i < 6; i++) {
     try {
@@ -30,7 +30,7 @@ function findPackage(start: string): { dir: string; version: string; buildCommit
       if (pkg?.name === "agentbox" && typeof pkg.version === "string" && pkg.version !== "") {
         const buildCommit = typeof pkg.buildCommit === "string" && /^[a-f0-9]{7,40}$/i.test(pkg.buildCommit)
           ? pkg.buildCommit : undefined;
-        return { dir, version: pkg.version, buildCommit };
+        return { dir, version: pkg.version, buildCommit, boxImage: pkg.boxImage };
       }
     } catch {
       // The package may be beside the bundle or above an unbundled source file.
@@ -39,6 +39,16 @@ function findPackage(start: string): { dir: string; version: string; buildCommit
     if (parent === dir) break;
     dir = parent;
   }
+}
+
+/** Published apps pin the verified multi-platform index. Checkouts still use local build tags. */
+export function packagedBox(start = moduleDir) {
+  const pin = findPackage(start)?.boxImage;
+  if (pin === undefined) return undefined;
+  if (!pin || !/^\d+\.\d+\.\d+$/.test(pin.version) || !/^sha256:[a-f0-9]{64}$/.test(pin.digest)) {
+    throw new Error("Invalid packaged Box image");
+  }
+  return pin;
 }
 
 export function packageVersion(): string {

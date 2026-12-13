@@ -171,7 +171,6 @@
       "src/web/app-html.ts": 62,
       "src/web/box-keeper.ts": 1,
       "src/web/box-update-routes.ts": 2,
-      "src/web/box-update-ui.ts": 1,
       "src/web/config-history-ui.ts": 5,
       "src/web/diagnostics-ui.ts": 2,
       "src/web/division-ui.ts": 4,
@@ -345,7 +344,6 @@
       "src/web/app-html.ts": 20153,
       "src/web/box-keeper.ts": 253,
       "src/web/box-update-routes.ts": 433,
-      "src/web/box-update-ui.ts": 280,
       "src/web/config-history-ui.ts": 1372,
       "src/web/diagnostics-ui.ts": 482,
       "src/web/division-ui.ts": 972,
@@ -478,7 +476,6 @@
       "src/host/vault.ts",
       "src/host/web.ts",
       "src/host/x-post.ts",
-      "src/relay/upstreams.ts",
       "src/web/markdown.ts",
       "src/web/server.ts"
     ]

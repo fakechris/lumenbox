@@ -2871,7 +2871,11 @@ test("saving the model sends a key only when one was typed, clears what was empt
   const modelBody = pageFunction("modelBody", {});
   const form = { provider: "minimax", model: " MiniMax-M3 ", baseUrl: "https://x", key: "", vision: "auto", summaryModel: "", searchProvider: "brave", searchKey: "", searchWas: "brave" };
   const plain = (value: unknown) => JSON.parse(JSON.stringify(value));
-  assert.deepEqual(plain(modelBody(form)), { provider: "minimax", model: "MiniMax-M3", baseUrl: null, vision: "auto", summaryModel: null }, "an address belongs to a custom provider only");
+  assert.deepEqual(plain(modelBody(form, "custom")), { provider: "minimax", model: "MiniMax-M3", baseUrl: null, vision: "auto", summaryModel: null }, "switching providers clears the previous endpoint");
+  const same = plain(modelBody({ ...form, key: "fixture-proxy-key" }, "minimax"));
+  assert.deepEqual(same, { provider: "minimax", model: "MiniMax-M3", vision: "auto", summaryModel: null, key: "fixture-proxy-key" },
+    "saving a key for the configured preset leaves its saved proxy alone");
+  assert.equal(plain(modelBody({ ...form, provider: "anthropic" }, null)).baseUrl, null, "a displayed fallback must not retain an implicit Custom endpoint");
   assert.deepEqual(plain(modelBody({ ...form, provider: "custom", key: " k1 ", model: "" })), { provider: "custom", model: null, baseUrl: "https://x", vision: "auto", summaryModel: null, key: "k1" });
   assert.deepEqual(plain(modelBody({ ...form, searchProvider: "" })).searchProvider, "", "choosing no search service is sent, so the server clears it");
   assert.deepEqual(plain(modelBody({ ...form, searchKey: "s1" })), { provider: "minimax", model: "MiniMax-M3", baseUrl: null, vision: "auto", summaryModel: null, searchProvider: "brave", searchKey: "s1" });
@@ -3007,6 +3011,8 @@ test("the box update's backup is unticked unless the server says otherwise, and 
   const nodes = draw({ state: { runningRef: "fakechris/lumenbox:0.4.3", expectedRef: "fakechris/lumenbox:0.4.4" }, backupByDefault: false });
   const box = nodes.find(node => node.type === "checkbox")!;
   assert.ok(!nodes.some(node => node.text === "ui.next.boxset.available"), "no update notice without availability");
+  const future = draw({ state: { compatibility: "upgrade-app" } });
+  assert.deepEqual(future.filter(node => node.tag === "button").map(node => node.text), ["ui.next.boxset.check"]);
   const available = draw({ state: { available: true, needsPull: true }, backupByDefault: false });
   assert.ok(available.some(node => node.text === "ui.next.boxset.available"), "the available update is announced even if the image needs downloading");
   assert.ok(available.some(node => node.text === "ui.next.boxset.whenIdle"), "the announcement has an Apply update action in its section");

@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { beginComparison, checksFor } from "./artifact-check.ts";
@@ -125,4 +126,39 @@ test("a live review or handoff can gain evidence without changing status, closed
     assert.equal(get(task.id)?.comparisons?.length ?? 0, live ? 1 : 0);
     if (live) assert.equal(get(task.id)?.status, status);
   }
+});
+
+test("comparison feedback locates a bad argument and the first differing byte without quoting data", async () => {
+  const tasks = new TaskStore(null);
+  const task = tasks.create({ title: "check", requester: "web", assigneeId: "agent" })!;
+  const path = "/home/box/work/output", source = "/home/box/work/source";
+  const text = "甲\nprivate-value\n";
+  tasks.relocate([], [{ ...task, ...requestControls("[independent-check]\nCheck").fields, deliverables: [{
+    path, id: "d1", by: "agent", name: "output", note: "result", at: task.createdAt,
+    size: Buffer.byteLength(text), sha256: createHash("sha256").update(text).digest("hex"),
+  }] }]);
+  const context = { tasks, agent: { id: "agent" }, taskBinding: { taskId: task.id }, turnId: "turn", toolUseId: "call",
+    box: { downloadFile: async (file: string) => {
+      if (file !== path && file !== source) throw new Error("private-error");
+      return { size: Buffer.byteLength(text), base64: Buffer.from(text).toString("base64") };
+    } } } as unknown as ToolContext;
+  const start = (target = path, input = source) => beginComparison([target, input], context, "recompute");
+  assert.match(String(await start("/tmp/scratch")), /output.*\/home\/box\/work/);
+  const missing = String(await start(path, source + "2"));
+  assert.match(missing, /input 1.*read/i);
+  assert.doesNotMatch(missing, /private/);
+  assert.match(String(await start(path, path)), /distinct/);
+  assert.equal(tasks.get(task.id)!.comparisons, undefined);
+  const compare = await start();
+  assert.ok(typeof compare === "function");
+  const result = { stdout: "甲\nother\n", stderr: "", timed_out: false, exit_code: 0 };
+  const difference = await compare(result);
+  assert.match(difference, /byte offset 4/);
+  assert.doesNotMatch(difference, /private|other/);
+  assert.equal(tasks.deliveryCommand(task.id, "submit", "agent")!.outcome, "refused");
+  context.toolUseId = "retry";
+  const retry = await start();
+  assert.ok(typeof retry === "function");
+  assert.match(await retry({ ...result, stdout: text }), /Comparison: equal/);
+  assert.equal(tasks.deliveryCommand(task.id, "submit", "agent")!.outcome, "applied");
 });

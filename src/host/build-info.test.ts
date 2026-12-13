@@ -8,7 +8,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { readBuildInfo } from "./build-info.ts";
+import { packagedBox, readBuildInfo } from "./build-info.ts";
 
 import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
 
@@ -60,4 +60,16 @@ test("build info skips an unrelated nested package and ignores a malformed commi
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("the app keeps a separate Box version and rejects malformed release pins", () => {
+  const dir = tempDir("box-pin-");
+  const store = (digest: string) => writeFileSync(join(dir, "package.json"), JSON.stringify({
+    name: "agentbox", version: "0.5.8", boxImage: { version: "0.5.2", digest },
+  }));
+  const digest = `sha256:${"a".repeat(64)}`;
+  store(digest);
+  assert.deepEqual(packagedBox(dir), { version: "0.5.2", digest });
+  store("latest");
+  assert.throws(() => packagedBox(dir), /Invalid packaged Box/);
 });

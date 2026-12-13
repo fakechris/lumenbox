@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { checkDelta, platformLayers } from "./image-delta.mjs";
 import { ENGINE_PINS, engineBuildArgs, publicationTarget, publishedEngineContract, publishImage, publishImageDigest, releaseEngineBuildArgs, releaseEngines, requireDeclaredEngines, requireReleasePlatforms } from "./image-release.mjs";
 
 test("a native build pushes only its platform by digest without applying tags", () => {
@@ -13,6 +14,8 @@ test("a native build pushes only its platform by digest without applying tags", 
   publishImageDigest(args => calls.push(args), opts);
   assert.deepEqual(calls, [[
     "buildx", "build", "--platform", "linux/arm64", "--metadata-file", "/tmp/build.json",
+    "--cache-from", "type=registry,ref=fakechris/lumenbox:buildcache-arm64",
+    "--cache-to", "type=registry,ref=fakechris/lumenbox:buildcache-arm64,mode=max",
     "--output", "type=image,name=fakechris/lumenbox,push-by-digest=true,name-canonical=true,push=true",
     "--build-arg", "PI_VERSION=1", "docker/box",
   ]]);
@@ -94,6 +97,7 @@ test("the release digest CLI passes the checked-in pins to Docker", { skip: proc
   assert.deepEqual(args.slice(0, 4), ["buildx", "build", "--platform", "linux/amd64"]);
   for (const name of Object.values(ENGINE_PINS)) assert.ok(args.includes(`${name}=${pins[name]}`), `${name} reaches Docker`);
   assert.ok(args.includes("type=image,name=fakechris/lumenbox,push-by-digest=true,name-canonical=true,push=true"));
+  assert.ok(args.includes("type=registry,ref=fakechris/lumenbox:buildcache-amd64,mode=max"));
   assert.equal(args.at(-1), "docker/box");
 });
 
@@ -159,4 +163,27 @@ test("publishing creates a multi-platform builder when absent, or reuses a suita
     assert.throws(() => publishImage(() => inspection, {}), /docker-container driver/);
   }
   assert.throws(() => publishImage(() => { throw new Error("engine offline"); }, {}), /engine offline/);
+});
+
+test("large incremental downloads warn without blocking promotion", () => {
+  const id = c => `sha256:${c.repeat(64)}`;
+  const base = { digest: id("a"), size: 1500000000 };
+  const daemon = { digest: id("b"), size: 200000 };
+  const inspect = ref => ref === "repo:latest" ? { manifests: [
+    { platform: { os: "unknown", architecture: "unknown" }, digest: id("c") },
+    { platform: { os: "linux", architecture: "arm64" }, digest: id("d") },
+  ] } : { layers: ref === `repo@${id("d")}` ? [base] : [base, daemon, daemon] };
+  const old = platformLayers("repo", "repo:latest", "arm64", inspect);
+  const next = platformLayers("repo", `repo@${id("e")}`, "arm64", inspect);
+  const messages = [];
+  const log = line => messages.push(line);
+  assert.equal(checkDelta(old, next, "arm64", log), daemon.size);
+  assert.doesNotMatch(messages.pop(), /::warning/);
+  const threshold = 32 * 1024 * 1024;
+  checkDelta(old, new Map([[id("f"), threshold]]), "amd64", log);
+  assert.doesNotMatch(messages.pop(), /::warning/);
+  assert.equal(checkDelta(new Map(), next, "arm64", log), base.size + daemon.size);
+  assert.match(messages.pop(), /^::warning .*linux\/arm64.*1430\.70 MiB.*exceeds 32 MiB/);
+  assert.throws(() => platformLayers("repo", "repo:latest", "amd64", inspect), /Expected one/);
+  assert.throws(() => platformLayers("repo", "broken", "arm64", () => ({ layers: [{}] })), /Invalid layers/);
 });
