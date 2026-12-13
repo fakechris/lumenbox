@@ -3,13 +3,14 @@ import assert from "node:assert/strict";
 import { join } from "node:path";
 import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
 import { ExceptionLedger, noteRoutineEnd, noteRoutineHelp } from "../host/exceptions.ts";
+import { buildTurnPrompt } from "../host/prompt.ts";
 import { Scheduler, parseSchedule } from "../host/schedule.ts";
 import { handler, type HelpKind } from "../host/routine-help.ts";
 import { exceptionRoute, type ExceptionRouteDeps } from "./exception-routes.ts";
 
 useTempDirCleanup();
 
-function fixture(kind: HelpKind) {
+function fixture(kind: HelpKind, refuse = false) {
   const dir = tempDir("duty-"), path = join(dir, "issues");
   const ledger = new ExceptionLedger(path);
   const calls: string[] = [];
@@ -23,7 +24,8 @@ function fixture(kind: HelpKind) {
     hooked: async () => [{ slug: "watch", name: "Watch", path: "/watch", webhook: true }],
     run: async (_agent, prompt) => {
       calls.push(prompt);
-      return { result: "done" };
+      if (refuse) return { result: "failed", code: "desktop_unavailable" };
+      return { result: "done", said: "Which warehouse?" };
     },
     finished: (skill, agent, result, reason, code, ids) => noteRoutineEnd(ledger, skill.slug, agent, result, reason, code, ids),
   });
@@ -37,7 +39,7 @@ function fixture(kind: HelpKind) {
       mayRead: () => true, refused: () => false, titleOf: () => "", retry: {} as ExceptionRouteDeps["retry"],
       duty: { people: () => people, scheduler, onDuty: (_, id, admin) => people.some(p => p.id === id && id !== "outsider" && p.role !== "viewer" && (!admin || p.role === "admin")) },
     };
-    return (await exceptionRoute("POST /api/exceptions/duty", deps))!.status;
+    return (await exceptionRoute(action === "dismiss" ? "POST /api/exceptions/dismiss" : "POST /api/exceptions/duty", deps))!.status;
   };
   return { ledger, path, calls, open, id, send };
 }
@@ -87,6 +89,8 @@ test("a risk handoff cannot approve, declining asks for another route", async ()
 test("asking a question leaves the same episode open even if the model reports done", async () => {
   const { send, ledger, id } = fixture("input");
   assert.equal(await send("alice", "ask", 0, undefined, "which field?"), 200);
+  assert.equal(ledger.get(id)?.help?.duty?.at(-1)?.question, "Which warehouse?");
+  assert.equal(ledger.list().filter(e => !e.help).length, 0);
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(ledger.get(id)?.resolvedAt, undefined);
   assert.equal(await send("alice", "answer", 1, undefined, "unit cost"), 200);
@@ -127,16 +131,17 @@ test("a webhook duty response reads its exact input across restart even with a s
   const parsed = parseSchedule("@every 30m");
   assert.ok("schedule" in parsed);
   const messages: { role: string; text: string; causedBy: string[] }[] = [];
-  let resumed = "";
+  let resumed = "", definition = "original";
   const make = () => new Scheduler({
     path: join(dir, "runs"), defaultAgent: () => "ada",
     due: async () => [{ slug: "watch", name: "Watch", path: "/watch", schedule: parsed.schedule }],
     hooked: async () => [{ slug: "watch", name: "Watch", path: "/watch", webhook: true }],
     requestHelp: (key, agent, kind, ids, origin) => noteRoutineHelp(ledger, key, agent, kind, "alice", ids, origin),
-    readInput: () => messages,
+    readInput: () => messages, definition: async () => definition,
     run: async (_, prompt, _deliver, _slug, _tools, _when, _identity, _origin, _urgency, run) => {
       if (messages.length) { resumed = prompt; return { result: "done" }; }
-      messages.push({ role: "user", text: prompt, causedBy: [run!.source!.messageId] });
+      const text = buildTurnPrompt([{ fromId: "user", fromName: "host", id: run!.source!.messageId, text: prompt, priority: false, receivedAt: new Date().toISOString() }]);
+      messages.push({ role: "user", text, causedBy: [run!.source!.messageId] });
       run!.requestHelp!("input");
       return { result: "blocked", code: "help_input" };
     },
@@ -150,7 +155,12 @@ test("a webhook duty response reads its exact input across restart even with a s
   messages[0]!.text = "other alert";
   assert.equal((await resume()).ok, false);
   messages[0]!.text = text;
+  definition = "wider tools";
+  assert.equal((await resume()).ok, false);
+  assert.equal(resumed, "");
+  definition = "original";
   assert.ok((await resume()).ok);
+  assert.equal(resumed.split("Assigned alert IDs:").length, 2);
   assert.match(resumed, /642/);
   assert.match(resumed, /use cost/);
 });
@@ -176,4 +186,72 @@ test("repair unblocks a pre-start webhook without inventing or replaying an even
   assert.equal(starts, 0);
   assert.ok((await scheduler.fireWebhook({ slug: "watch" }, "new event")).ok);
   assert.equal(starts, 1);
+});
+
+test("the handler or an operator can close legacy help without starting another run", async () => {
+  for (const person of ["alice", "admin"]) {
+    const { ledger, calls, id, send } = fixture("input");
+    assert.equal(await send("bob", "dismiss", 0), 404);
+    assert.equal(await send(person, "dismiss", 0), 200);
+    assert.equal(ledger.get(id)?.resolvedBy, person);
+    assert.ok(ledger.get(id)?.resolvedAt);
+    assert.equal(calls.length, 0);
+  }
+});
+
+test("failed admission leaves the answer reusable", async () => {
+  const { ledger, id, send } = fixture("input", true);
+  assert.equal(await send("alice", "answer", 0, undefined, "unit cost"), 409);
+  assert.equal(ledger.get(id)?.help?.duty?.length ?? 0, 0);
+  assert.equal(ledger.list().length, 1);
+});
+
+test("the bus accepts the answer before a long-running job completes", async () => {
+  const parsed = parseSchedule("@every 30m");
+  assert.ok("schedule" in parsed);
+  let finish!: () => void, accepted = 0;
+  const work = new Promise<void>(resolve => { finish = resolve; });
+  const scheduler = new Scheduler({
+    path: null, defaultAgent: () => "ada",
+    due: async () => [{ slug: "watch", name: "Watch", path: "/watch", schedule: parsed.schedule }],
+    run: async (...args) => { args[9]!.onAdmitted!(); await work; return { result: "done" }; },
+  });
+  const result = await scheduler.resumeDuty("watch", { by: "alice", agent: "ada", action: "answer", instruction: "cost",
+    accept: () => { accepted++; return true; } });
+  assert.ok(result.ok);
+  assert.equal(accepted, 1);
+  finish();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(accepted, 1);
+});
+
+test("answering A from a scheduled batch does not reassign B or replay its check output", async () => {
+  const parsed = parseSchedule("@every 1h");
+  assert.ok("schedule" in parsed);
+  const messages: unknown[] = [], prompts: string[] = [];
+  let trial = 0, origin = "";
+  const scheduler = new Scheduler({
+    path: null, defaultAgent: () => "ada",
+    due: async () => [{ slug: "watch", name: "Watch", path: "/watch", schedule: parsed.schedule, check: "check.sh" }],
+    check: async (_skill, _agent, tried) => tried === undefined ? { verdict: "changed", said: "2 new alerts: A B" }
+      : { verdict: ++trial === 1 ? "changed" : "unchanged" },
+    readInput: () => messages, requestHelp: () => {},
+    run: async (...args) => {
+      const run = args[9]!, id = run.source!.messageId;
+      const text = buildTurnPrompt([{ fromId: "user", fromName: "host", id, text: args[1], priority: false, receivedAt: new Date().toISOString() }]);
+      messages.push({ role: "user", text, causedBy: [id] });
+      prompts.push(text);
+      if (origin) return { result: "done" };
+      origin = run.id;
+      return { result: "blocked", code: "help_input" };
+    },
+  });
+  await scheduler.checks.try("watch");
+  await scheduler.tick();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.match(prompts[0]!, /Assigned alert IDs: \["A","B"\]/);
+  assert.ok((await scheduler.resumeDuty("watch", { by: "alice", agent: "ada", action: "answer", instruction: "use cost",
+    origin: { runId: origin }, alertId: "A", accept: () => true })).ok);
+  assert.match(prompts[1]!, /Assigned alert IDs: \["A"\]/);
+  assert.doesNotMatch(prompts[1]!, /"B"|A B/);
 });

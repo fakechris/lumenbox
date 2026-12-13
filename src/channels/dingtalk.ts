@@ -49,6 +49,7 @@
  * built in the card console (they carry the app's identity), so both are opt-in.
  */
 
+import { connectRetry } from "./connect-retry.ts";
 import type {
   ApprovalCardState,
   ApprovalReply,
@@ -1100,32 +1101,25 @@ export class DingTalkChannel implements ChannelAdapter {
     }
 
     if (freshWebhook !== undefined) {
-      let last: unknown;
-      for (let attempt = 0; attempt < 3; attempt++) {
-        try {
-          const response = await fetch(freshWebhook, {
-            method: "POST",
-            headers: { "content-type": "application/json" },
-            body: JSON.stringify(
-              kind === "text"
-                ? { msgtype: "text", text: { content: body } }
-                : { msgtype: "markdown", markdown: { title: title ?? "", text: body } }
-            ),
-            signal: AbortSignal.timeout(15_000),
-          });
-          if (!response.ok) throw new Error(await describeFailure(response));
-          // A satisfied status can still carry an errcode body; that is a refusal.
-          const verdict = (await response.json().catch(() => ({}))) as { errcode?: number };
-          if (verdict.errcode !== undefined && verdict.errcode !== 0) {
-            throw new Error(`webhook errcode ${verdict.errcode}`);
-          }
-          return;
-        } catch (error) {
-          last = error;
-          if (attempt < 2) await new Promise(resolve => setTimeout(resolve, 1000 * 2 ** attempt));
+      return connectRetry(async () => {
+        const response = await fetch(freshWebhook, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(
+            kind === "text"
+              ? { msgtype: "text", text: { content: body } }
+              : { msgtype: "markdown", markdown: { title: title ?? "", text: body } }
+          ),
+          signal: AbortSignal.timeout(15_000),
+        });
+        if (!response.ok) throw new Error(await describeFailure(response));
+        // A satisfied status can still carry an errcode body; that is a refusal.
+        const verdict = (await response.json().catch(() => ({}))) as { errcode?: number };
+        if (verdict.errcode !== undefined && verdict.errcode !== 0) {
+          throw new Error(`webhook errcode ${verdict.errcode}`);
         }
-      }
-      throw last instanceof Error ? last : new Error(String(last));
+        return;
+      });
     }
 
     if (kind === "text") {
@@ -1162,7 +1156,7 @@ export class DingTalkChannel implements ChannelAdapter {
       );
     }
     // msgParam rides this API as a *string*: the inner object serialized again.
-    const response = await fetch(
+    const response = await connectRetry(async () => fetch(
       target.route === "group" ? GROUP_SEND_URL : OTO_SEND_URL,
       {
         method: "POST",
@@ -1187,7 +1181,7 @@ export class DingTalkChannel implements ChannelAdapter {
         ),
         signal: AbortSignal.timeout(15_000),
       }
-    );
+    ));
     if (!response.ok) throw new Error(await describeFailure(response));
   }
 

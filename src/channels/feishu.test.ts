@@ -1135,3 +1135,19 @@ test("a card patch the vendor refuses is thrown to the caller, whether the clien
   await assert.rejects(thrown.endWaitCard("om_old", ended), /status code 400/);
   await assert.rejects(new FeishuChannel("a", "b", () => {}).endWaitCard("om_old", ended), /missing API client/);
 });
+
+test("retry the connection for the second chunk without repeating the first", async () => {
+  const adapter = new FeishuChannel("a", "b", () => {});
+  const calls: string[] = [];
+  (adapter as unknown as { apiClient: unknown }).apiClient = { im: { message: {
+    create: async ({ data }: { data: { content: string } }) => {
+      calls.push(data.content);
+      if (calls.length === 2) throw Object.assign(new Error("connect"), { code: "ECONNREFUSED" });
+      return { data: { message_id: "ok" } };
+    },
+  } } };
+  await adapter.sendToChat("feishu:room", "a".repeat(8000) + "b");
+  assert.equal(calls.length, 3);
+  assert.notEqual(calls[0], calls[1]);
+  assert.equal(calls[1], calls[2]);
+});

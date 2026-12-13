@@ -16,7 +16,7 @@ export const helpText = {
 };
 export type HelpKind = keyof typeof helpText;
 export type DutyAction = "handoff" | "ask" | "decline" | "answer" | "resume";
-export type DutyEvent = { by: string; at: string; action: DutyAction; target?: string };
+export type DutyEvent = { by: string; at: string; action: DutyAction; target?: string; question?: string };
 export type HelpOrigin = { process?: string; runId?: string; channel?: "listener" | "webhook" };
 export type RoutineHelp = { origin?: HelpOrigin; kind: HelpKind; owner?: string; alertId?: string; duty?: DutyEvent[] };
 
@@ -33,7 +33,24 @@ export function maySeeHelp(help: RoutineHelp | undefined, person?: string, admin
   return help === undefined || (help.owner === undefined ? admin : handler(help) === person);
 }
 
-export type DutyResume = { by: string; action: DutyAction; origin?: HelpOrigin; agent: string; alertId?: string; instruction: string; accept: () => boolean };
+export type DutyResume = { by: string; action: DutyAction; origin?: HelpOrigin; agent: string; alertId?: string; instruction: string; valid?: () => boolean; accept: (question?: string) => boolean };
+
+/** Release the HTTP request on durable admission, not when a long-running job finishes.
+ * Clarification stays private and returns its text to the requester on the same episode. */
+export function dutyAdmission(run: import("./routine-runs-live.ts").Run, duty: DutyResume) {
+  let settled = false;
+  let release: (value: boolean) => void;
+  const admitted = new Promise<boolean>(resolve => { release = resolve; });
+  const accept = (question?: string) => {
+    if (settled) return false;
+    const ok = duty.accept(question);
+    settled = true;
+    release(ok);
+    return ok;
+  };
+  if (!run.clarifying) run.onAdmitted = () => { accept(); };
+  return { admitted, accept, refused: () => release(false) };
+}
 
 export function dutyAvailable(duty: DutyResume, agent: string, mode: string | undefined, running: boolean, done: (id: string) => boolean) {
   return duty.agent === agent && mode !== "off" && mode !== "observe" && !running && !(duty.alertId && done(duty.alertId));
@@ -47,6 +64,13 @@ export function originalPrompt(entries: readonly unknown[], source: import("./ro
       createHash("sha256").update(entry.text).digest("hex") === source.inputDigest) return entry.text;
   }
   return undefined;
+}
+
+/** Exclude previous receipts, assignments, answers and any superseded guidance. */
+export function originalTrigger(entries: readonly unknown[], source: import("./routine-process.ts").RoutineOrigin) {
+  const input = originalPrompt(entries, source);
+  const length = source.triggerLength;
+  return input && length && length > 0 && length <= input.length ? input.slice(0, length) : undefined;
 }
 
 // The private receipt is for one shift, even when the same person takes the next shift back.

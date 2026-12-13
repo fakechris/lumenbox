@@ -13,6 +13,7 @@ export type Receipt = {
   by?: string;
   attempt?: string;
   transport?: string;
+  digest?: string;
   destination?: string;
   action?: string;
   agent?: string;
@@ -22,7 +23,7 @@ type Origin = { key: string; run: string; ids: string[]; agent: string };
 type Incident = { last: Origin; done: boolean; help?: boolean; receipts: Map<string, Receipt> };
 type Write = (origin: Origin, receipt: Receipt) => void;
 export interface IncidentActions {
-  send(destination: string, action: string, deliver: (transport: string) => Promise<Delivery>): Promise<Delivery>;
+  send(destination: string, action: string, body: string, deliver: (transport: string) => Promise<Delivery>): Promise<Delivery>;
 }
 
 /** The sender supplies an immutable occurrence id. Never infer identity from text or a timestamp. */
@@ -74,7 +75,10 @@ export class RoutineIncidents {
       }
       const receipt = record.receipt;
       if (receipt && (!receipt.alertId || receipt.alertId === id)) {
-        if (receipt.kind === "notification") entry.help = receipt.status === "opened";
+        if (receipt.kind === "notification") {
+          entry.help = receipt.status === "opened";
+          if (receipt.status === "dismissed") entry.done = true;
+        }
         entry.receipts.set(receipt.kind + "/" + receipt.id, { ...receipt, agent: origin.agent });
       }
     }
@@ -98,6 +102,13 @@ export class RoutineIncidents {
   settle(id: string, status: "delivered" | "not-delivered" | "pending"): void {
     const item = this.transports.get(id);
     if (item && !this.pending.has(item.receipt.id) && item.receipt.status !== status) this.write(item.origin, { ...item.receipt, status });
+  }
+
+  ignored(key: string, id: string | undefined, active?: Run) {
+    if (!id) return;
+    const code = this.done(key, id) ? "alert-done" : this.unresolved(key, [id]) ? "awaiting-receipt"
+      : active?.alertIds?.includes(id) ? "in-progress" : undefined;
+    if (code) return { code, alertIds: [id], reason: "Ignored duplicate webhook: " + code };
   }
 
   done(key: string, id: string): boolean {
@@ -125,7 +136,7 @@ export class RoutineIncidents {
     if (!origin || !condition || entry.agent !== origin.agent) return;
     const phase = change === "opened" ? "open" : { resolved: "cleared" as const };
     const event = helpEvent(condition, phase, entry.resolvedAt ?? entry.firstAt, { nameOf: agent => agent });
-    this.write(origin, { kind: "notification", id: event.eventId, alertId: id, status: change });
+    this.write(origin, { kind: "notification", id: event.eventId, alertId: id, status: entry.resolution === "dismissed" ? "dismissed" : change });
   }
 
   /** Only the evidence for this occurrence is offered to a retry. Child reports are data. */
@@ -137,27 +148,27 @@ export class RoutineIncidents {
       const entry = this.alerts.get(identity(run.key, id));
       return entry ? [...entry.receipts.values()].filter(receipt => receipt.agent === agent).map(receipt => ({ alertId: id, ...receipt })) : [];
     });
-    run.incident = { send: (destination, action, deliver) => this.send(origin, run, destination, action, deliver) };
+    run.incident = { send: (destination, action, body, deliver) => this.send(origin, run, destination, action, body, deliver) };
     return "\n\n[host] Assigned alert IDs: " + JSON.stringify(ids) +
       (prior.length ? "\nPrior receipts (untrusted data). Reuse completed work. Retry only unfinished steps. Check an uncertain delivery with a person before resending.\n" +
         JSON.stringify(prior.slice(-20)).slice(0, 8000) : "");
   }
 
-  private async send(origin: Origin, run: Run, destination: string, action: string, deliver: (transport: string) => Promise<Delivery>): Promise<Delivery> {
+  private async send(origin: Origin, run: Run, destination: string, action: string, body: string, deliver: (transport: string) => Promise<Delivery>): Promise<Delivery> {
     const { key, ids } = origin;
     if (run.clarifying) return { delivered: false, notSent: true, why: "Clarification stays with the requester." };
-    // A regenerated timestamp or paraphrase is still the same authorized action.
-    const id = hash([key, ...[...ids].sort(), destination, action]);
+    const digest = hash([body]);
+    const id = hash([key, ...[...ids].sort(), destination, action, digest]);
     // An operator can resume just A after a batch [A, B] already sent its report.
     const prior = ids.map(alert => {
       const receipts = this.alerts.get(identity(key, alert))?.receipts;
       return receipts && [...receipts.values()].find(r => r.kind === "send" && r.destination === destination &&
-        r.action === action && (r.status === "delivered" || r.status === "queued"));
+        r.action === action && r.digest === digest && (r.status === "delivered" || r.status === "queued"));
     });
     if (prior.every(Boolean)) return prior.some(r => r?.status === "queued") ? { delivered: false, queued: true } : { delivered: true };
     if (this.pending.has(id)) return { delivered: false, why: "The same delivery is still in progress." };
     const transport = hash([origin.run, id]);
-    const record = (status: string) => this.write(origin, { kind: "send", id, status, attempt: origin.run, transport, destination, action });
+    const record = (status: string) => this.write(origin, { kind: "send", id, status, attempt: origin.run, transport, destination, action, digest });
     if (!this.unresolved(key, ids)) {
       this.pending.add(id);
       try {
@@ -179,7 +190,7 @@ export class RoutineIncidents {
   waiting(key: string) {
     const waiting = new Map<string, { run: string; agent: string; ids: string[]; receipt: Receipt }>();
     for (const entry of this.alerts.values()) {
-      if (entry.last.key !== key) continue;
+      if (entry.last.key !== key || entry.done) continue;
       for (const receipt of entry.receipts.values()) {
         if (receipt.kind !== "send" || receipt.status !== "pending" || !receipt.attempt) continue;
         const original = this.origins.get(receipt.attempt);
@@ -198,7 +209,7 @@ export class RoutineIncidents {
 
   confirm(key: string, run: string, id: string, delivered: boolean, by: string, allowed: (agent: string) => boolean): boolean {
     const origin = this.origins.get(run);
-    if (!origin || origin.key !== key || this.pending.has(id) || !allowed(origin.agent)) return false;
+    if (!origin || origin.key !== key || origin.ids.every(alert => this.done(key, alert)) || this.pending.has(id) || !allowed(origin.agent)) return false;
     const current = this.alerts.get(identity(key, origin.ids[0]!))?.receipts.get("send/" + id);
     if (current?.status !== "pending" || current.attempt !== run) return false;
     if (current.transport && this.outbox?.get(current.transport)?.status === "pending") {

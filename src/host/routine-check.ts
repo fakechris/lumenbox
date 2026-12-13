@@ -297,6 +297,14 @@ export class RoutineChecks {
     return start.check !== "changed" && assigned.length > 1 ? [] : assigned;
   }
 
+  dismiss(key: string, id: string) {
+    const state = this.folded.get(key);
+    state?.needsHelp?.delete(id);
+    if (!state?.alerts?.delete(id)) return;
+    if (state.alerts.size) state.owed = [...state.alerts].map(alert => "1 new alerts: " + alert).join("; ");
+    else delete state.owed;
+  }
+
   owed(key: string): string {
     const state = this.folded.get(key);
     return owedNote(state?.owed, state?.alerts);
@@ -328,7 +336,8 @@ export class RoutineChecks {
       const fresh = ids.filter(id => !doors.handled!(doors.key(skill), id));
       if (fresh.length < ids.length) answer = fresh.length ? { verdict: "changed", said: fresh.length + " new alerts: " + fresh.join(" ") } : { verdict: "unchanged" };
     }
-    const owed = state.owed;
+    const outstanding = this.assigned(doors.key(skill), { check: "owed" }).filter(id => !doors.handled?.(doors.key(skill), id));
+    const owed = state.alerts?.size ? outstanding.length ? outstanding.map(id => "1 new alerts: " + id).join("; ") : undefined : state.owed;
     if (answer.verdict === "unchanged" && owed === undefined) {
       doors.log(`${skill.name}: its check found nothing new; no turn started`);
       doors.record(doors.key(skill), "unchanged", { agent, ...(answer.said !== undefined ? { reason: answer.said } : {}) });
@@ -343,12 +352,12 @@ export class RoutineChecks {
         return { stop: [] };
       }
       doors.log(`${skill.name}: its check failed (${answer.said}); running anyway`);
-      return { note: owedNote(owed, state.alerts) + failedNote(skill.check, answer.said), started: { check: "failed", checkSaid: answer.said } };
+      return { note: owedNote(owed, new Set(outstanding)) + failedNote(skill.check, answer.said), started: { check: "failed", checkSaid: answer.said } };
     }
     // Owed from this moment, not from the run's first line on the ledger: the script's cursor is already past it.
     if (answer.verdict === "changed") owe(state, answer.said);
-    if (answer.verdict === "unchanged") return { note: owedNote(owed, state.alerts), started: { check: "owed", ...(owed !== undefined && owed !== "" ? { checkSaid: owed } : {}) } };
-    return { note: owedNote(owed, state.alerts) + changedNote(skill.check, answer.said), started: { check: "changed", ...(answer.said !== undefined ? { checkSaid: answer.said } : {}) } };
+    if (answer.verdict === "unchanged") return { note: owedNote(owed, new Set(outstanding)), started: { check: "owed", ...(owed !== undefined && owed !== "" ? { checkSaid: owed } : {}) } };
+    return { note: owedNote(owed, new Set(outstanding)) + changedNote(skill.check, answer.said), started: { check: "changed", ...(answer.said !== undefined ? { checkSaid: answer.said } : {}) } };
   }
 
   /**
