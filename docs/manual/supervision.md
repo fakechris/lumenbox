@@ -13,7 +13,7 @@ Goals that keep going until they are checked, and who notices when work stops mo
 ## What it is
 
 A **goal** is a way of working on one task: the agent drafts a checklist, keeps going turn after
-turn, completes when the checklist passes, and pauses when its budget runs out. Its states are `active`,
+turn, and completes when the checklist passes. Its states are `active`,
 `verifying`, `paused`, `complete` and `cleared`. The **watchdog** watches every task and flags
 the ones that stopped moving; it is on by default. The **supervisor** is optional: another model
 that starts a goal for you and watches it to the end.
@@ -37,7 +37,9 @@ task, where the flag is a line in its history and an item on your "needs you" li
 In a private chat with the agent:
 
 - `/goal <what done looks like>` — start a goal; its first turn drafts the checklist.
-  `--budget <amount>` sets a budget.
+  `--budget <amount>` sets a budget. Reaching it alerts by default and the goal keeps running.
+  To have it pause at the budget, enable **Enforce budgets** for the agent in
+  **Settings → Team → Each agent's ceilings**.
 - `/goal` — show the current goal.
 - `/goal pause`, `/goal resume`, `/goal clear` — pause, resume or clear it.
 - `/goal replace <text>` — change what the goal is.
