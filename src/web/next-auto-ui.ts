@@ -138,6 +138,26 @@ function autoRuns(routine) {
       if (run.source) receipt.push(t("ui.next.auto.input") + " " + run.source.messageId);
       line.appendChild(el("span", "why", receipt.filter(Boolean).join(" · ")));
     }
+    if (run.alertIds) {
+      line.appendChild(el("span", "why", t("ui.next.auto.alerts") + " · " + run.alertIds.join(", ")));
+      var receipts = new Map();
+      (run.receipts || []).forEach(function (item) { receipts.set(item.kind + "/" + item.id, item); });
+      receipts.forEach(function (item) {
+        line.appendChild(el("span", "why", [t("ui.next.auto.receipt." + item.kind), item.id, item.status, item.detail, item.by].filter(Boolean).join(" · ")));
+        if (item.kind !== "send" || item.status !== "pending" || !canDriveAgents()) return;
+        line.appendChild(el("span", "why", t("ui.next.auto.verifyDelivery")));
+        [true, false].forEach(function (delivered) {
+          var confirm = el("button", "act", t(delivered ? "ui.next.auto.sent" : "ui.next.auto.unsent"));
+          confirm.addEventListener("click", function () {
+            confirm.disabled = true;
+            postJson("/api/schedules/receipt", { slug: routine.slug, boxId: routine.boxId, run: run.run, id: item.id, delivered: delivered }).then(function () {
+              auto.runs = null; reloadAuto();
+            }, function (error) { confirm.disabled = false; failed(error); });
+          });
+          line.appendChild(confirm);
+        });
+      });
+    }
     // What the run cost and where it is (INV-2036): a run that did nothing shows it, not just "Done".
     if (run.ms != null) line.appendChild(el("span", "why", t("ui.next.auto.took", { s: Math.round(run.ms / 1000), tokens: (run.tokens || 0).toLocaleString() })));
     if (run.agentId && !run.own && (run.outcome === "running" || run.tokens > 0)) { // a run that never started has no chat to open, nor has one in the routine's own conversation

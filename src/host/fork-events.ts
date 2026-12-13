@@ -41,6 +41,7 @@ export type ForkEventKind =
 export type ForkStatus = "running" | "waiting" | "done" | "stuck" | "fenced" | "cancelled" | "dropped";
 
 export interface ForkEvent {
+  report?: string;
   event: ForkEventKind;
   /** The fork ledger's id (pw-…). */
   id: string;
@@ -313,9 +314,10 @@ export class ForkEvents {
     if (fork !== undefined) this.record({ event: "fork.fenced", id: fork.id, detail: tool, at: now.toISOString() });
   }
 
-  reported(id: string, status: string, reason?: string, now = new Date(), worktreeStatus?: string): void {
+  reported(id: string, status: string, reason?: string, now = new Date(), worktreeStatus?: string, report?: string): void {
     this.record({
       event: "fork.reported",
+      ...(report && this.get(id)?.routineRunId ? { report: report.slice(0, 1200) } : {}),
       id,
       status,
       ...(reason !== undefined ? { detail: reason } : {}),

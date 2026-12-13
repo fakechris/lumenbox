@@ -25,7 +25,8 @@ export async function routineRunsRoute(
   deps: {
     readJson: () => Promise<Record<string, unknown>>;
     refused: () => boolean;
-    by?: () => string;
+    by?: () => string | undefined;
+    owner?: (agent: string) => string | undefined;
   } & RunLook
 ): Promise<{ status: number; body: unknown } | undefined> {
   if (route === "GET /api/schedules/runs") {
@@ -34,6 +35,18 @@ export async function routineRunsRoute(
     const slug = url.searchParams.get("slug") ?? "", read = await routineRunsFor(scheduler, slug, limit, deps, boxId);
     // A routine in a box this caller may not enter is not there, as `/api/schedules` does not list it (INV-2787).
     return read === undefined ? { status: 404, body: apiError("routine-unknown", { slug }) } : { status: 200, body: read };
+  }
+  if (route === "POST /api/schedules/receipt") {
+    if (deps.refused()) return { status: 0, body: null };
+    const body = await deps.readJson(), by = deps.by?.();
+    const boxId = typeof body.boxId === "string" && body.boxId ? body.boxId : undefined;
+    if (!by || !deps.mayReadBox(boxId)) return { status: 403, body: apiError("box-not-yours") };
+    const key = scheduler.keyOf({ slug: String(body.slug ?? ""), boxId });
+    const confirmed = typeof body.delivered === "boolean" && scheduler.incidents.confirm(key, String(body.run), String(body.id), body.delivered, by, agent => {
+      const id = deps.agentOf(agent)?.id;
+      return !!id && deps.mayReadAgent(id) && deps.owner?.(id) === by;
+    });
+    return confirmed ? { status: 200, body: { ok: true } } : { status: 409, body: apiError("routine-receipt-unavailable") };
   }
   if (route === "POST /api/schedules/check") {
     if (deps.refused()) return { status: 0, body: null };

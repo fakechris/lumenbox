@@ -3,6 +3,13 @@
  * Inspector drawer, and Library System files fold (INV-2776).
  */
 export const UI_NEXT_WORKSPACE: Record<string, readonly [zh: string, en: string]> = {
+  "ui.next.auto.alerts": ["告警编号", "Alert IDs"],
+  "ui.next.auto.receipt.child": ["子任务", "Child task"],
+  "ui.next.auto.receipt.send": ["投递", "Delivery"],
+  "ui.next.auto.receipt.notification": ["通知事件", "Notification event"],
+  "ui.next.auto.verifyDelivery": ["请负责人先向接收方核对投递结果。确认未送达后，下一次运行可以重试。", "The owner should check with the recipient first. Confirming non-delivery permits a later retry."],
+  "ui.next.auto.sent": ["已核对，已送达", "Verified delivered"],
+  "ui.next.auto.unsent": ["已核对，未送达", "Verified not delivered"],
   "ui.next.auto.process": ["业务流程（选填）", "Business process (optional)"],
   "ui.next.auto.owners": ["流程负责人（逗号分隔，仅供展示）", "Process owners (comma-separated, display only)"],
   "ui.next.auto.role": ["执行角色（选填）", "Role in this process (optional)"],

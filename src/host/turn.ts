@@ -543,7 +543,7 @@ export interface TurnDeps {
   /** The template this turn installs, when it is an imported bot's setup turn (docs/29). */
   templateSetup?: string;
   templates?: ToolContext["templates"];
-  routineRunOf?: (conversation: string) => (import("./routine-outcome.ts").RoutineRunMarks & { id: string }) | undefined;
+  routineRunOf?: (conversation: string, workId?: string) => (import("./routine-outcome.ts").RoutineRunMarks & { id: string }) | undefined;
   /** Lifecycle hooks in Claude Code's dialect (hooks.ts). Absent means none are configured. */
   hooks?: HookRunner;
   resolution: ResolutionConfig | undefined;
@@ -3368,6 +3368,7 @@ ${outcome.text}`;
             scopes: deps.scopes,
             mcp,
             ...(isForkConversation(conversation) ? {} : forwardedFor(inbound, history)),
+            ...(deps.routineRunOf?.(conversation, workId)?.id === workId ? { routineRunId: workId } : {}),
             ...(activeFork?.mode !== undefined ? { forkMode: activeFork.mode } : {}),
             ...((activeFork?.worktreePath ?? activeFork?.cwd) !== undefined
               ? { defaultCwd: activeFork!.worktreePath ?? activeFork!.cwd }

@@ -100,6 +100,8 @@ export function parseRoutineOutcomeInput(
  * whose indices a compaction or a rollover in the middle of the run moves.
  */
 export interface RoutineRunMarks {
+  alertIds?: string[];
+  incident?: import("./routine-incidents.ts").IncidentActions;
   state: "taken" | "ended";
   requestHelp?: (kind: HelpKind, ids?: string[]) => void;
   declared?: RoutineOutcomeDeclaration;
@@ -134,6 +136,9 @@ export function dispatchRoutineOutcome(
   if (run?.state !== "taken") {
     // A turn after its run ended (a fork's result that came back late): counted for no run, and the model is told so.
     return { text: `No run of this routine is going now: the outcome ${outcome} counts for no run. Say it plainly in your reply.` };
+  }
+  if (run.alertIds?.length && parsed.declaration.alertIds?.some(id => !run.alertIds!.includes(id))) {
+    return { text: "Report only alert IDs assigned to this run.", isError: true };
   }
   if (run.declared?.needsHuman !== undefined) return { text: "This run has already requested help. Stop here." };
   if (parsed.declaration.needsHuman) {

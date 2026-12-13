@@ -79,6 +79,7 @@ export class RunLedger {
         mkdirSync(dirname(this.path), { recursive: true });
         appendLine(this.path, JSON.stringify({ slug, ...(boxId !== undefined ? { box: boxId } : {}), at, event, ...extra }));
       } catch (error) {
+        if (event === "receipt") throw error;
         this.log(`${slug}: could not write the run history (${error instanceof Error ? error.message : String(error)})`);
       }
     }

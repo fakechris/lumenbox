@@ -236,7 +236,11 @@ export async function runRoutine(host: RoutineRunHost, run: RoutineRunInput): Pr
     {
       ...doors, ...(reconcile !== undefined ? { reconcile } : {}),
       // No door configured is not a delivery: the result stays retryable.
-      deliverToChat: async (chatKey, text, fromAgentId) => door === undefined ? { delivered: false, why: "no chat door is configured" } : door(chatKey, text, fromAgentId, urgent),
+      deliverToChat: async (chatKey, text, fromAgentId) => {
+        if (!door) return { delivered: false, why: "no chat door is configured" };
+        const send = () => door(chatKey, text, fromAgentId, urgent);
+        return run.run?.incident ? run.run.incident.send(chatKey, text, send) : send();
+      },
     }
   );
   // The result ledger retains execution success. The schedule owes delivery, not another execution.
