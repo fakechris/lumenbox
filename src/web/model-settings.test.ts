@@ -64,6 +64,11 @@ test("named endpoints own their capabilities, legacy agents stay on the pre-swit
   const old = process.env.AGENTBOX_CACHING;
   try {
     process.env.AGENTBOX_CACHING = "1";
+    const inactive = customSlotSave({ deleteCustomModelSlot: "B" }, { ...config, provider: "openai" });
+    assert.equal(inactive.changes?.customModelSlot, null);
+    const named = { ...a, name: "Default" };
+    applyCustomModelSlots({ ...config, customModelSlots: [named], customModelSlot: named.name });
+    assert.equal(effectiveProviderFor({ provider: "custom:Default" }, providerForCustomSlot(b)).baseUrl, a.baseUrl);
     applyCustomModelSlots(config);
     const profile = providerForCustomSlot(config.customModelSlots.find(slot => slot.name === "B")!);
     assert.deepEqual([profile.auth, profile.contextWindow, profile.promptCaching], ["x-api-key", 12345, false]);

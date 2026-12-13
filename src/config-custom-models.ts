@@ -93,7 +93,9 @@ export function bindLegacyAgents(slots: CustomModelSlot[], config: AgentboxConfi
 }
 
 export function agentSlot(name: string) {
-  return applied && customModelSlots(applied).find(slot => slot.name.toLowerCase() === name.toLowerCase());
+  if (!applied) return;
+  if (name === DEFAULT_CUSTOM_MODEL_SLOT) return customModelSlots(applied).find(slot => slot.name === name);
+  return applied.customModelSlots?.find(slot => slot.name.toLowerCase() === name.toLowerCase());
 }
 
 export function customSlotCredential(ref: string): string | undefined {

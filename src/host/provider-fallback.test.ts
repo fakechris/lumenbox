@@ -29,7 +29,11 @@ test("a custom fallback uses its configured model while named presets keep their
   process.env.AGENTBOX_MODEL = "custom-model";
   t.after(() => { if (previous === undefined) delete process.env.AGENTBOX_MODEL; else process.env.AGENTBOX_MODEL = previous; });
   const names = fallbackNames(["custom", "compatible", "openai"], undefined, primary);
-  const runtimes = new FallbackRuntimes(assert.fail, () => fakeModel(() => reply("ok"))).for(names);
+  const cache = new FallbackRuntimes(assert.fail, () => fakeModel(() => reply("ok")));
+  const runtimes = cache.for(names);
+  assert.equal(cache.for(names)[0], runtimes[0]);
+  cache.clear();
+  assert.notEqual(cache.for(names)[0], runtimes[0], "settings changes retire cached fallback clients");
   assert.deepEqual(runtimes.map(runtime => runtime.provider.model), ["custom-model", "custom-model", resolveProviderPreset("openai")!.model]);
 });
 

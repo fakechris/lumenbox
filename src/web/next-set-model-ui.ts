@@ -115,7 +115,7 @@ function modelForm() {
     addressLabel.hidden = wireLabel.hidden = slotLabel.hidden = slotHint.hidden = !isCustom;
     slotNameLabel.hidden = !isCustom || slot.value !== "";
     advanced.hidden = !isCustom || slot.value === "default";
-    removeSlot.hidden = advanced.hidden || !slot.value || slot.value === saved.customModelSlot;
+    removeSlot.hidden = advanced.hidden || !slot.value || ((saved.provider === "custom" || saved.provider === "compatible") && slot.value === saved.customModelSlot);
     wireWhy.hidden = !isCustom || !slot.value;
     if (isCustom) { preset = selectedSlot(); wireWhy.textContent = wireNote(preset); }
     name.placeholder = preset.model || "";

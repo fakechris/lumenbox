@@ -426,6 +426,7 @@ test("named Custom slots preserve the legacy default and use independent endpoin
     assert.deepEqual(calls.at(-1), { path: "/studio/chat/completions", model: "studio-model", auth: `Bearer ${namedKey}-rotated` });
     process.env.AGENTBOX_MODEL = "explicit-model";
     const overridden = resolveProvider(undefined, reloaded.provider);
+    assert.equal(effectiveProviderFor({ provider: "custom:default" }, overridden).model, "explicit-model");
     assert.deepEqual([overridden.model, overridden.baseUrl, overridden.keyEnv], ["explicit-model", runtime.baseUrl, runtime.keyEnv]);
 
     stop();

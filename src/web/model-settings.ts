@@ -148,8 +148,9 @@ export function customSlotSave(body: Record<string, unknown>, config: AgentboxCo
     const slot = config.customModelSlots?.find(s => s.name === body.deleteCustomModelSlot);
     if (!slot || slot.name === DEFAULT_CUSTOM_MODEL_SLOT) return { refused: apiError("custom-slot-unknown") } as const;
     const referenced = agents.some(a => agentSlotName(a.profile.provider ?? "", config)?.toLowerCase() === slot.name.toLowerCase());
-    if (referenced || config.customModelSlot === slot.name) return { refused: apiError("custom-slot-in-use") } as const;
-    return { legacyKey: false, changes: { customModelSlots: bindLegacyAgents(config.customModelSlots!.filter(s => s !== slot), config) } } as const;
+    const selected = config.customModelSlot === slot.name;
+    if (referenced || (selected && (config.provider === "custom" || config.provider === "compatible"))) return { refused: apiError("custom-slot-in-use") } as const;
+    return { legacyKey: false, changes: { ...(selected ? { customModelSlot: null } : {}), customModelSlots: bindLegacyAgents(config.customModelSlots!.filter(s => s !== slot), config) } } as const;
   }
   const provider = typeof body.provider === "string" ? body.provider.toLowerCase() : body.provider === null ? null : config.provider;
   const custom = provider === "custom" || provider === "compatible" || (provider === undefined && config.baseUrl !== undefined);

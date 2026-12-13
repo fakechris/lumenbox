@@ -562,14 +562,15 @@ export function providerForChoice(name: string, active: ProviderProfile): Provid
   const selection = agentSlotName(name);
   if (selection !== undefined) {
     const slot = agentSlot(selection);
-    if (selection.toLowerCase() !== "default") {
+    if ((slot?.name ?? selection) !== "default") {
       if (!slot) throw new Error("The selected Custom configuration is unavailable.");
       return providerForCustomSlot(slot);
     }
     const profile = compatible();
     if (slot?.baseUrl && configCredentialSource("AGENTBOX_BASE_URL") !== "environment") profile.baseUrl = slot.baseUrl;
     if (slot?.wire && configCredentialSource("AGENTBOX_WIRE") !== "environment") profile.wire = slot.wire;
-    if (slot?.model) profile.model = slot.model;
+    if (configCredentialSource("AGENTBOX_MODEL") === "environment") profile.model = process.env.AGENTBOX_MODEL!;
+    else if (slot?.model) profile.model = slot.model;
     else if (!active.customModelSlot && profile.label === active.label && profile.baseUrl === active.baseUrl) profile.model = active.model;
     return profile;
   }

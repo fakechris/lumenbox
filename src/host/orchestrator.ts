@@ -2146,7 +2146,7 @@ export class Orchestrator {
    */
   private readonly runtimeCache = new Map<string, { client: Anthropic; provider: ProviderProfile }>(); private readonly fallbackRuntimes = new FallbackRuntimes(); runtimeOf(agentId: string): { client: Anthropic; provider: ProviderProfile } { return this.runtimeForAgent(this.registry.get(agentId)); } // and the providers a turn goes on with (INV-1578); the model a guest turn runs on, the agent's own (INV-1708)
 
-  resetAgentClients() { this.runtimeCache.clear(); }
+  resetAgentClients() { this.runtimeCache.clear(); this.fallbackRuntimes.clear(); }
   private runtimeForAgent(agent: AgentRecord): { client: Anthropic; provider: ProviderProfile } {
     const provider = effectiveProviderFor(agent.profile, this.provider);
     if (provider === this.provider) return { client: this.client, provider: this.provider };
