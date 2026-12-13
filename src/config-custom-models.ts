@@ -36,7 +36,7 @@ export function customModelSlots(config: AgentboxConfig, effectiveBaseUrl?: stri
   const { provider, model, baseUrl, wire } = config;
   const legacy = provider === "custom" || provider === "compatible" || baseUrl !== undefined || wire !== undefined ||
     (provider === undefined && effectiveBaseUrl !== undefined);
-  const defaultSlot = { name: DEFAULT_CUSTOM_MODEL_SLOT, model: legacy ? model : undefined, baseUrl: baseUrl ?? (legacy ? effectiveBaseUrl : undefined), wire };
+  const defaultSlot = { name: DEFAULT_CUSTOM_MODEL_SLOT, model: legacy ? model : undefined, baseUrl: baseUrl ?? (legacy ? config.env?.AGENTBOX_BASE_URL : undefined), wire };
   const slots = config.customModelSlots ?? [];
   return slots.some(slot => slot.name === DEFAULT_CUSTOM_MODEL_SLOT) ? slots : [defaultSlot, ...slots];
 }

@@ -342,6 +342,7 @@ test("named Custom slots preserve the legacy default and use independent endpoin
     const legacy = { model: "legacy-model", env: { AGENTBOX_BASE_URL: legacyUrl, AGENTBOX_WIRE: "anthropic", AGENTBOX_API_KEY: oldKey } };
     const file = join(home, "config.json");
     writeFileSync(file, JSON.stringify(legacy));
+    process.env.AGENTBOX_BASE_URL = upstreamUrl + "/temporary";
     applyConfigEnv(loadConfig());
     stop = await startWebServer({ port: 0, host: "127.0.0.1", token: "fixture", useBox: false,
       provider: resolveProvider(), onLog: () => {}, onReady: url => { base = url; } });
@@ -373,6 +374,9 @@ test("named Custom slots preserve the legacy default and use independent endpoin
     const newSlot = { ...pick("Studio"), createCustomModelSlot: true, model: "studio-model", baseUrl: upstreamUrl + "/studio", wire: "openai" };
     assert.equal((await post(newSlot)).body.code, "custom-slot-required", "does not borrow the legacy key");
     assert.equal((await post({ ...newSlot, key: namedKey })).body.applied, true);
+    assert.equal(loadConfig().customModelSlots?.find(slot => slot.name === "default")?.baseUrl, legacyUrl, "a temporary shell URL is not migrated to disk");
+    delete process.env.AGENTBOX_BASE_URL;
+    applyConfigEnv(loadConfig());
     assert.equal((await post({ ...newSlot, customModelSlot: "studio", key: namedKey })).body.code, "custom-slot-exists");
     const switched = (await config()).effective;
     assert.deepEqual([switched.customModelSlot, switched.model, switched.wire, switched.configured], ["Studio", "studio-model", "openai", true]);
