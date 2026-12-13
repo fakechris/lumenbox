@@ -33,7 +33,7 @@ test("classic Settings preserves a preset proxy and restores the latest saved Cu
     { $: (id: string) => fields[id], settingsProviderChanged: () => {},
       Option: class { constructor(readonly text: string, readonly value: string) {} } },
   );
-  bindClassicModelSettings(select, { model: "preset-model", baseUrl: "https://preset.test" },
+  bindClassicModelSettings(select, { provider: "openai", model: "preset-model", baseUrl: "https://preset.test" },
     [{ name: "default", model: "old-custom", baseUrl: "https://old.test" }]);
   assert.equal(Object.hasOwn(classicModelBody(select, false), "baseUrl"), false, "saving unrelated settings keeps the built-in provider's proxy");
   assert.equal(Object.hasOwn(classicModelBody(select, true), "baseUrl"), false, "the server probes the live built-in endpoint, not the saved proxy");
@@ -56,6 +56,9 @@ test("classic Settings preserves a preset proxy and restores the latest saved Cu
   assert.equal(restored.model, "updated-custom");
   assert.equal(restored.baseUrl, "https://new.test");
   assert.equal(Object.hasOwn(restored, "key"), false);
+  select.value = "anthropic";
+  bindClassicModelSettings(select, { provider: null, baseUrl: "https://implicit-custom.test" }, []);
+  assert.equal(classicModelBody(select, false).baseUrl, null, "a fallback selection does not own the old implicit Custom endpoint");
 });
 
 test("classic AskSecret cards distinguish and submit the request generation (INV-2591)", () => {

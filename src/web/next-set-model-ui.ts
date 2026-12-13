@@ -19,10 +19,10 @@ function loadModel() {
 }
 
 /** What a save sends for the model settings. An empty model or address clears it; a key is sent only when one was typed. */
-function modelBody(form, previousProvider) {
+function modelBody(form, savedProvider) {
   var body = { provider: form.provider, model: form.model.trim() || null, vision: form.vision, summaryModel: form.summaryModel.trim() || null };
   if (form.provider === "custom") body.baseUrl = form.baseUrl.trim() || null;
-  else if (form.provider !== previousProvider) body.baseUrl = null;
+  else if (form.provider !== savedProvider) body.baseUrl = null;
   if (form.wire !== undefined) body.wire = form.provider === "custom" ? (form.wire || null) : null;
   if (form.provider === "custom" && form.customModelSlot !== undefined) {
     body.customModelSlot = form.customModelSlot;
@@ -133,7 +133,7 @@ function modelForm() {
     if (searchKey.value.trim() && !searchProvider.value) { toast(t("ui.next.model.searchNeedsProvider")); searchProvider.focus(); return; }
     save.disabled = true;
     // Getting started reads /api/setup, which only refresh() reads again: without it the list kept asking for a model (INV-2323).
-    postJson("/api/config", modelBody(form(), chosen)).then(function (got) { model.note = got.note || t("ui.next.settings.saved2"); model.test = ""; loadModel(); refresh(); }, function (error) {
+    postJson("/api/config", modelBody(form(), saved.provider)).then(function (got) { model.note = got.note || t("ui.next.settings.saved2"); model.test = ""; loadModel(); refresh(); }, function (error) {
       // "Saved, but not in effect" is still a save: what the server holds is read again.
       save.disabled = false; failed(error); loadModel(); refresh();
     });

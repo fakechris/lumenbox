@@ -6,7 +6,7 @@ function renderClassicModelPresets(select, presets) {
 }
 
 function bindClassicModelSettings(select, config, slots) {
-  select.savedModel = { provider: select.value, model: config.model, baseUrl: config.baseUrl };
+  select.savedModel = { provider: config.provider, model: config.model, baseUrl: config.baseUrl };
   select.customSlot = slots.find(slot => slot.name === (config.customModelSlot || "default")) || {};
   select.onchange = function () {
     var slot = select.value === "custom" ? select.customSlot :
