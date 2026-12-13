@@ -718,6 +718,12 @@ test("a number, a list or a must in a tool's description is the one the code hol
     return { description: found.description ?? "", schema: found.input_schema as unknown as Schema };
   };
 
+  const shell = tool("bash");
+  for (const fact of [/pipes, redirection and globs/i, /virtualenv persist/, /nonzero may be expected/i, /edit in place.*write_file/i])
+    assert.match(shell.description, fact);
+  assert.doesNotMatch(shell.description, /independent recomputation/);
+  assert.match(shell.schema.properties.check!.description!, /independent recomputation from inputs/);
+
   // Fork: every action offered is taken, and one not offered is refused by name.
   const fork = tool("Fork");
   assert.deepEqual(fork.schema.properties.action!.enum, [...FORK_ACTIONS]);

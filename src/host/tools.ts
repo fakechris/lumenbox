@@ -956,12 +956,13 @@ export function buildTools(
       {
         name: "bash",
         description:
-          "Sandbox bash (Debian, git, curl, python3, node, ffmpeg). Returns stdout, stderr and exit code. Session retains cwd and exports. " +
-          "Use sed -i or scripts for edits. Jobs wait for pending work, never sleep-poll. For independent checks recompute from originals by a second method, print the result and use check.",
+          "Sandbox bash (Debian, git, curl, python3, node, ffmpeg). Pipes, redirection and globs work. Cwd, exports and virtualenv persist. " +
+          "Returns stdout, stderr and exit code. Nonzero may be expected. Edit in place (sed -i or script) instead of replacing with write_file. " +
+          "Use Jobs wait, never sleep-poll.",
         input_schema: {
           type: "object",
           properties: {
-            check: { type: "array", items: { type: "string" }, description: "Compare foreground stdout: [absolute output path (optional #ZIP-entry), original input path, ...]. For selected values prepend reference (compute from inputs), then extract (read values from output) in separate calls." },
+            check: { type: "array", items: { type: "string" }, description: "[absolute output path (optional #ZIP-entry), absolute input paths...]. Host compares bytes. Print ONLY the independent recomputation from inputs to foreground stdout. For fields prepend reference (compute), then extract (read output) in separate calls." },
             command: { type: "string", description: "The command to run." }, ...WHY_FIELD, // INV-1651
             secrets: { type: "array", items: { type: "string" }, description: "Secrets the person let your sandbox use, by name, in this command's environment only." },
             secret_stdin: { type: "string", description: "One of them also on stdin, for a --…-stdin flag." },
