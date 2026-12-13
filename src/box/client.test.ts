@@ -11,6 +11,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createServer, type Server } from "node:http";
 import { BoxClient, BoxError } from "./client.ts";
+import { boxErrorOutcome } from "../host/tool-outcome.ts";
 import { BOXD_PROTOCOL } from "../protocol/index.ts";
 
 function serve(
@@ -250,10 +251,11 @@ test("protocol negotiation chooses the highest shared value and accepts legacy c
 });
 
 test("reprobe optional writes after reconnect and send the selected protocol only when known", async t => {
+  let checks = 0;
   let capabilities = ["exec", "jobs"], protocol: number | undefined = 2;
   const requests: unknown[] = [];
   const server = createServer((req, res) => {
-    if (req.url === "/health") res.end(JSON.stringify({ ok: true, protocol, capabilities }));
+    if (req.url === "/health") { checks++; res.end(JSON.stringify({ ok: true, protocol, capabilities })); }
     else {
       requests.push([req.url, req.headers["x-lumenbox-protocol"]]);
       res.end("{}");
@@ -266,17 +268,35 @@ test("reprobe optional writes after reconnect and send the selected protocol onl
   const client = new BoxClient({ baseUrl: `http://127.0.0.1:${address.port}`, token: "fixture" });
   const part = { path: "probe", id: "12345678", offset: 0, abort: true };
   await assert.rejects(client.uploadPart(part), /fs.upload-part/);
-  await assert.rejects(client.computer([{ action: "click", coordinate: [1, 2] }]), /desktop.write/);
+  assert.equal(boxErrorOutcome(await failureOf(client.computer([{ action: "click", coordinate: [1, 2] }]))), "refused");
   assert.deepEqual(requests, []);
   await client.jobs();
   capabilities = [...capabilities, "fs.upload-part"];
+  const before = checks;
+  await client.uploadPart({ ...part, abort: false, base64: "YQ==" });
+  await client.uploadPart({ ...part, offset: 1, abort: false, base64: "Yg==" });
   await client.uploadPart(part);
+  assert.equal(checks - before, 1);
   protocol = undefined;
   await client.health();
   await client.jobs();
   protocol = 0;
-  await client.health();
+  assert.equal(boxErrorOutcome(await failureOf(client.computer([{ action: "click", coordinate: [1, 2] }]))), "refused");
   await assert.rejects(client.exec("echo should-not-run"), /older than this host/);
   await client.jobs();
-  assert.deepEqual(requests, [["/jobs", "1"], ["/fs/upload-part", "1"], ["/jobs", undefined], ["/jobs", undefined]]);
+  assert.deepEqual(requests, [["/jobs", "1"], ["/fs/upload-part", "1"], ["/fs/upload-part", "1"], ["/fs/upload-part", "1"], ["/jobs", undefined], ["/jobs", undefined]]);
+});
+
+test("a spooled file can still go whole when a compatible daemon explicitly lacks part uploads", async () => {
+  const { writeIntoBox } = await import("../web/box-write.ts");
+  const { MissingBoxCapability } = await import("./client.ts");
+  const { fileURLToPath } = await import("node:url");
+  const { readFileSync } = await import("node:fs");
+  const path = fileURLToPath(import.meta.url), content = readFileSync(path);
+  let sent = "";
+  await writeIntoBox({
+    uploadPart: async () => { throw new MissingBoxCapability("fs.upload-part", undefined, "refused"); },
+    uploadFile: async (dest, base64) => { sent = base64; return { path: dest, size: content.length }; },
+  }, "test", { spooled: { path, size: content.length } });
+  assert.equal(sent, content.toString("base64"));
 });

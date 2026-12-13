@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { boxInputs, previousIndex, releasePlan } from "./box-release.mjs";
+import { aptEpoch, runtimeArgs, boxInputs, previousIndex, releasePlan } from "./box-release.mjs";
 
 test("App provenance alone reuses both platforms while payloads and runtime pins invalidate reuse", t => {
   const fail = stderr => () => { throw Object.assign(new Error(stderr), { stderr }); };
@@ -11,6 +11,9 @@ test("App provenance alone reuses both platforms while payloads and runtime pins
   assert.equal(previousIndex(false, fail("repo:latest: not found")), "{}");
   assert.equal(previousIndex(false, fail("manifest unknown")), "{}");
   assert.throws(() => previousIndex(false, fail("unauthorized")), /unauthorized/);
+  const week = 7 * 86400000;
+  assert.deepEqual(runtimeArgs([], aptEpoch(week - 1)), ["--build-arg", "APT_EPOCH=0"]);
+  assert.notDeepEqual(runtimeArgs([], aptEpoch(week)), runtimeArgs([], aptEpoch(week - 1)));
   const root = mkdtempSync(join(tmpdir(), "box-release-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const put = (name, data) => writeFileSync(join(root, name), data);

@@ -24,6 +24,8 @@ ENV DEBIAN_FRONTEND=noninteractive \
 # 1. The computer-use toolchain. xdotool synthesizes input, ffmpeg captures the
 #    framebuffer, xrandr/xdpyinfo report geometry, xmodmap lends keycodes to
 #    unmapped Unicode characters.
+# Refresh apt and Chromium on the first release in each seven-day interval, even with a warm BuildKit cache.
+ARG APT_EPOCH=local
 RUN apt-get update && apt-get install -y --no-install-recommends \
       xvfb x11vnc xdotool xauth x11-xserver-utils x11-utils xinput \
       x11-apps \
@@ -286,6 +288,10 @@ RUN printf '\n%s\n' \
 # Each engine starts from the same runtime. A new pin invalidates only
 # its own npm install. Keep root's download cache out of all exported layers.
 # pi runs without install hooks. mcode needs its native sqlite install hook.
+# Pin every enabled engine so an upgrade cannot change delegated work underneath an installation.
+# Pass e.g. --build-arg OPENCODE_VERSION=0.4.2 at build time. Empty pins leave engines disabled.
+# Skills are linked into the engines' search paths. Relay credentials are supplied per run and never enter the image.
+# mcode needs Node 22.19+ and a temporary MINIMAX_DATA_DIR for its per-run profile (INV-1233).
 FROM runtime AS engine-opencode
 ARG OPENCODE_VERSION=""
 RUN --mount=type=cache,target=/home/box/.npm \
@@ -315,6 +321,8 @@ RUN --mount=type=cache,target=/home/box/.npm \
     fi
 
 FROM runtime AS box
+# INV-1359: runtime installs must not inherit root's npm cache permissions (EACCES).
+# Keep this handover after all engine installs, as checked by release-check.mjs.
 RUN mkdir -p /home/box/.npm /home/box/.local && chown -R box:box /home/box/.npm /home/box/.local
 
 # The entrypoint runs as root and drops privileges per process: the desktop and the
