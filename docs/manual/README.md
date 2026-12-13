@@ -114,8 +114,9 @@ in a channel that names nobody; you set it per channel in Settings → Channels.
 
 **Goal and task.** A *task* is one piece of work on the board, with a state and a history. A
 *goal* is a way of working on one task: `/goal <text>` drafts a checklist, keeps going turn
-after turn, pauses at its budget, and completes when the check passes. Every goal lives on a task; most
-tasks have no goal.
+after turn, and completes when the check passes. A Goal budget alerts by default; see
+[Supervision](supervision.md#in-a-chat) to have it pause at its budget. Every goal lives on a task;
+most tasks have no goal.
 
 **Skill, template, and a catalog agent.** A *skill* is a `SKILL.md` file in a sandbox: instructions
 an agent reads when a request matches. A *template* is a whole saved agent — persona, skills,
