@@ -170,6 +170,14 @@ export function customSlotSave(body: Record<string, unknown>, config: AgentboxCo
   } } as const;
 }
 
+/** Installation variables belong to the original endpoint. A named slot stores the complete tuple. */
+export function slotEnv(env: Record<string, string | null>, legacy: boolean, key: string | null | undefined, name: string | undefined, active: ProviderProfile) {
+  if (!legacy) { delete env.AGENTBOX_VISION; return; }
+  if (key === undefined || key === null) return;
+  const profile = name === "custom" || name === "compatible" ? resolveProviderPreset("custom")! : name ? providerForChoice(name, active) : active;
+  env[profile.keyEnv] = key;
+}
+
 export function customSlotTest(body: Record<string, unknown>, config: AgentboxConfig) {
   const edit = customSlotEdit(body, config);
   if ("refused" in edit) return edit;

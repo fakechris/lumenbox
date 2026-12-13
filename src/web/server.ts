@@ -99,10 +99,10 @@ import { BackupSchedule, backupRoot } from "../host/backup.ts";
 import { ALL_TOOLS, Orchestrator } from "../host/orchestrator.ts";
 import { installationBoxRuns, runnableAgents, startsWithStarterTeam, strandedAgentsRoute } from "./installation-box-here.ts";
 import { setupRoute, yoursOf } from "./first-screen-route.ts"; import { agentTargetOf } from "./agent-target-route.ts";
-import { describeProvider, providerApiKey, providerForChoice, providerNames, resolveProvider, resolveProviderPreset, testProvider, type ProviderProfile } from "../host/provider.ts";
+import { describeProvider, providerApiKey, providerNames, resolveProvider, resolveProviderPreset, testProvider, type ProviderProfile } from "../host/provider.ts";
 import { modelConfigured } from "../host/model-readiness.ts";
 import { modelReady, modelReadinessRoute } from "./model-readiness.ts";
-import { customSlotSave, customSlotTest, modelPresets, modelProbeProfile, modelSettingsEnv, modelTestError, parseWireSetting, sameProviderRuntime, savedModelSettings, searchSettingsEnv, userAgentSettings, visibleCustomSlots } from "./model-settings.ts";
+import { slotEnv, customSlotSave, customSlotTest, modelPresets, modelProbeProfile, modelSettingsEnv, modelTestError, parseWireSetting, sameProviderRuntime, savedModelSettings, searchSettingsEnv, userAgentSettings, visibleCustomSlots } from "./model-settings.ts";
 import { boxSettingsChange } from "./box-settings.ts"; import { exitOnPurpose, noteCleanExit, watchExits } from "./clean-exit.ts"; import { holdHome } from "../host/home-lock.ts";
 import { configuredProviders, SEARCH_PROVIDERS } from "../host/web.ts";
 import type { TurnEvent } from "../host/turn.ts";
@@ -5271,12 +5271,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
           const envChange = { ...settingsEnv.env, ...search.env };
           const before = loadConfig(), slot = customSlotSave(body, before, registry.list());
           if ("refused" in slot) { send(res, 400, slot.refused); return; }
-          if (!slot.legacyKey) delete envChange.AGENTBOX_VISION;
-          if (slot.legacyKey && key !== undefined && key !== null) {
-            const name = typeof providerValue === "string" ? providerValue.toLowerCase() : before.provider;
-            const profile = name === "custom" ? resolveProviderPreset("custom")! : name ? providerForChoice(name, orchestrator.provider) : orchestrator.provider;
-            envChange[profile.keyEnv] = key;
-          }
+          slotEnv(envChange, slot.legacyKey, key, typeof providerValue === "string" ? providerValue.toLowerCase() : before.provider, orchestrator.provider);
           const box = boxSettingsChange(body, before);
           if ("refused" in box) { send(res, 400, box.refused); return; }
           if (adminActRefused({ act: "model.settings", subject: configChangeNames(body, envChange) })) return; // what changed, by name: never a key
