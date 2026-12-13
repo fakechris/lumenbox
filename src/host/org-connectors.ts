@@ -3,6 +3,7 @@
  *
  * Recording a connection grants no access. Only an explicit reader and box enable a fixed, host-side
  * GET with a managed token (INV-3041). Personal OAuth and shared templates remain records only.
+ * Every connection stores its own opaque orgSecretId (INV-2810). Never share a secret ID based on a display name.
  * Vault grants stay empty: commands, sandboxes and browser fills never receive the secret.
  */
 

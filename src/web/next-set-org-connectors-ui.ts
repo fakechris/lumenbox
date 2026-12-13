@@ -1,5 +1,6 @@
-/** Organisation connections. Only an explicit managed read can be used by the named agent (INV-3041). */
-
+/** Organisation connections (INV-2781, INV-2810). Admins record credentials and replace lost ones.
+ * Members see the catalogue and can remove old personal keys. Only an explicit managed read
+ * can be used by the named agent (INV-3041). */
 
 export const NEXT_SET_ORG_CONNECTORS_CSS = `
 .orgc-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 10px; }

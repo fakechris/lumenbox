@@ -6,7 +6,7 @@
  */
 import { randomBytes } from "node:crypto";
 import { open } from "node:fs/promises";
-import { BoxError, type BoxClient } from "../box/client.ts";
+import { BoxError, MissingBoxCapability, type BoxClient } from "../box/client.ts";
 import { UPLOAD_PART_MAX_BYTES } from "../protocol/upload-part.ts";
 
 /** What boxd's whole upload takes (fs-service.ts `MAX_DOWNLOAD_BYTES`). */
@@ -46,7 +46,7 @@ export async function writeIntoBox(client: Pick<BoxClient, "uploadFile" | "uploa
         await client.uploadPart({ path, id, offset, base64: part.toString("base64"), done: offset + part.length >= reader.size });
       } catch (error) {
         // A daemon from before parts: what fits one upload still goes whole; the rest cannot.
-        if (offset === 0 && error instanceof BoxError && error.status === 404) {
+        if (offset === 0 && error instanceof BoxError && (error.status === 404 || error instanceof MissingBoxCapability)) {
           if (reader.size > WHOLE_UPLOAD_MAX_BYTES) throw new SandboxNeedsUpdate(reader.size);
           await client.uploadFile(path, (await reader.read(0, reader.size)).toString("base64"));
           return;

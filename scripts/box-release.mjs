@@ -10,6 +10,16 @@ import { releaseEngineBuildArgs, requireReleasePlatforms } from "./image-release
 const hash = data => createHash("sha256").update(data).digest("hex");
 const versionPattern = /^\d+\.\d+\.\d+$/;
 
+// Freeze once in preflight. Both native builders must use the same interval even across midnight.
+export function aptEpoch(now = Date.now()) {
+  return String(Math.floor(now / (7 * 86400000)));
+}
+
+export function runtimeArgs(args, epoch) {
+  if (!/^\d+$/.test(epoch)) throw new Error("Missing apt refresh interval");
+  return [...args, "--build-arg", "APT_EPOCH=" + epoch];
+}
+
 export function boxInputs(root, args) {
   const files = [];
   function walk(dir) {
@@ -61,7 +71,9 @@ export function releasePlan(version, inputs, raw, refresh = false) {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const { VERSION, IMAGE, GITHUB_OUTPUT, REFRESH_RUNTIME } = process.env;
-  const inputs = boxInputs("docker/box", releaseEngineBuildArgs(process.env));
+  const epoch = aptEpoch();
+  const inputs = boxInputs("docker/box", runtimeArgs(releaseEngineBuildArgs(process.env), epoch));
+  appendFileSync(GITHUB_OUTPUT, "epoch=" + epoch + "\n");
   const raw = previousIndex(REFRESH_RUNTIME === "true", () =>
     execFileSync("docker", ["buildx", "imagetools", "inspect", "--raw", `${IMAGE}:latest`], { stdio: "pipe" }));
   const plan = releasePlan(VERSION, inputs, raw, REFRESH_RUNTIME === "true");

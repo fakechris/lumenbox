@@ -3,7 +3,7 @@ import { X11_DESKTOP_CAPABILITIES } from "../cua/x11-executor.ts";
 import { webpToJpeg } from "../cua/jpeg.ts";
 import { withCdpAuthority } from "./cdp.ts";
 import { acceptsProtocol, BOX_PROTOCOL_HEADER, offeredCapabilities } from "../protocol/box-negotiation.ts";
-// boxd runs as the unprivileged box user. Protect shell and desktop routes with BOXD_TOKEN even on remote Docker hosts.
+// boxd runs as unprivileged box. On remote Docker, only BOXD_TOKEN stands between the network and a shell.
 import {
   createServer,
   request as httpRequest,

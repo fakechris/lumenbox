@@ -30,6 +30,7 @@ env:
 jobs:
   preflight:
     outputs:
+      epoch: ${{ steps.plan.outputs.epoch }}
       reuse: ${{ steps.plan.outputs.reuse }}
       version: ${{ steps.plan.outputs.version }}
       inputs: ${{ steps.plan.outputs.inputs }}
@@ -118,6 +119,7 @@ jobs:
       - name: Push the native build by digest
         env:
           ARCH: ${{ matrix.arch }}
+          BOX_APT_EPOCH: ${{ needs.preflight.outputs.epoch }}
           BOX_INPUTS: ${{ needs.preflight.outputs.inputs }}
           REFRESH_RUNTIME: ${{ inputs.refresh_runtime }}
           AGENTBOX_IMAGE_REPO: ${{ env.IMAGE }}

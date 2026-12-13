@@ -21,7 +21,7 @@ import { createHash } from "node:crypto";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { boxInputs } from "./box-release.mjs";
+import { boxInputs, runtimeArgs, aptEpoch } from "./box-release.mjs";
 import { engineBuildArgs, publicationTarget, publishImage, publishImageDigest, releaseEngineBuildArgs } from "./image-release.mjs";
 
 process.chdir(fileURLToPath(new URL("..", import.meta.url)));
@@ -30,9 +30,10 @@ const CONTEXT = "docker/box";
 const REPO = process.env.AGENTBOX_IMAGE_REPO ?? "fakechris/lumenbox";
 const VERSION = JSON.parse(readFileSync("package.json", "utf8")).version;
 const [mode, platform, metadataFile] = process.argv.slice(2);
-const buildArgs = mode === "--push-by-digest" || process.env.LUMENBOX_RELEASE_IMAGE === "1"
+const pins = mode === "--push-by-digest" || process.env.LUMENBOX_RELEASE_IMAGE === "1"
   ? releaseEngineBuildArgs(process.env)
   : engineBuildArgs(process.env);
+const buildArgs = runtimeArgs(pins, process.env.BOX_APT_EPOCH ?? aptEpoch());
 if (mode === "--push-by-digest") {
   if (process.env.BOX_INPUTS && process.env.BOX_INPUTS !== boxInputs(CONTEXT, buildArgs)) {
     throw new Error("Native Box inputs differ from the release plan");
@@ -58,7 +59,7 @@ if (pushing) {
 
 /** Everything in the build context, in a stable order, as one hash. */
 function contextHash(dir) {
-  const hash = createHash("sha256");
+  const hash = createHash("sha256").update(JSON.stringify(buildArgs));
   const walk = current => {
     // Sorted, or the hash depends on the order the filesystem happens to return.
     for (const entry of readdirSync(current).sort()) {

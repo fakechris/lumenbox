@@ -86,6 +86,9 @@ export class BoxError extends Error {
   }
 }
 
+/** A supported protocol with a missing optional endpoint can use an older transport. */
+export class MissingBoxCapability extends BoxError {}
+
 const DEFAULT_TIMEOUT_MS = 60_000;
 /** Computer batches can legitimately include waits and long typing runs. */
 const COMPUTER_TIMEOUT_MS = 180_000;
@@ -93,16 +96,16 @@ const COMPUTER_TIMEOUT_MS = 180_000;
 /** A placed box can be recreated locally. A remote daemon needs its own operator. */
 export function assertCompatible(health: Pick<HealthResult, "protocol" | "protocolMin" | "capabilities">, where: string, canRecreate = false): void {
   const decision = boxCompatibility(health, BOXD_PROTOCOL_MIN, BOXD_PROTOCOL);
-  if (decision === "upgrade-app") throw new BoxError(`The box at ${where} requires protocol ${health.protocolMin} or later. Upgrade this app before connecting.`);
+  if (decision === "upgrade-app") throw new BoxError(`The box at ${where} requires protocol ${health.protocolMin} or later. Upgrade this app before connecting.`, undefined, "refused");
   if (decision !== "upgrade-box") return;
   if (health.protocol === undefined || health.protocol >= BOXD_PROTOCOL_MIN) {
-    throw new BoxError(`The box at ${where} lacks required exec or jobs support. ${canRecreate ? "Update the box." : "Ask its operator to upgrade it."}`);
+    throw new BoxError(`The box at ${where} lacks required exec or jobs support. ${canRecreate ? "Update the box." : "Update the Box image or contact its operator."}`, undefined, "refused");
   }
   const speaks = health.protocol;
   const box = `The box at ${where} is older than this host expects (it speaks ${speaks}; this host needs at least ${BOXD_PROTOCOL_MIN}).`;
   throw new BoxError(canRecreate
     ? `${box} Rebuild the image and recreate the container: \`npm run build:box\`, rebuild the image, then \`agentbox box up --recreate\`. Note that \`box down\` and \`box up\` restart the old container and will not fix this.`
-    : `${box} The daemon is too old; whoever runs it must upgrade it.`);
+    : `${box} The daemon is too old; whoever runs it must upgrade it.`, undefined, "refused");
 }
 
 export class BoxClient {
@@ -539,15 +542,16 @@ export class BoxClient {
     return this.post<UploadFileResult>("/fs/upload", { path, base64 });
   }
 
-  private requireCapability(health: HealthResult, name: string): void {
+  private requireCapability(health: Pick<HealthResult, "capabilities">, name: string): void {
     if (health.capabilities !== undefined && (!Array.isArray(health.capabilities) || !health.capabilities.includes(name))) {
-      throw new BoxError(`Box does not support ${name}. Ask its operator to upgrade it. No write was sent.`, undefined, "refused");
+      throw new MissingBoxCapability(`Box does not support ${name}. Update the Box image or contact its operator. No write was sent.`, undefined, "refused");
     }
   }
 
   /** One part of a file written in parts (protocol/upload-part.ts); a minute each, as a part may be 8 MB on a slow link. */
   async uploadPart(request: UploadPartRequest): Promise<UploadPartResult> {
-    const health = await this.health();
+    // The first part negotiates. Continuations and cleanup reuse the negotiated connection.
+    const health = !this.identity || (request.offset === 0 && !request.abort) ? await this.health() : this.identity;
     assertCompatible(health, this.baseUrl);
     this.requireCapability(health, "fs.upload-part");
     return this.post<UploadPartResult>("/fs/upload-part", request, 60_000);
