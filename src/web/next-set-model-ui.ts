@@ -19,9 +19,15 @@ function loadModel() {
 }
 
 /** What a save sends for the model settings. An empty model or address clears it; a key is sent only when one was typed. */
-function modelBody(form) {
-  var body = { provider: form.provider, model: form.model.trim() || null, baseUrl: form.provider === "custom" ? form.baseUrl.trim() || null : null, vision: form.vision, summaryModel: form.summaryModel.trim() || null };
+function modelBody(form, savedProvider) {
+  var body = { provider: form.provider, model: form.model.trim() || null, vision: form.vision, summaryModel: form.summaryModel.trim() || null };
+  if (form.provider === "custom") body.baseUrl = form.baseUrl.trim() || null;
+  else if (form.provider !== savedProvider) body.baseUrl = null;
   if (form.wire !== undefined) body.wire = form.provider === "custom" ? (form.wire || null) : null;
+  if (form.provider === "custom" && form.customModelSlot !== undefined) {
+    body.customModelSlot = form.customModelSlot;
+    if (form.createCustomModelSlot) body.createCustomModelSlot = true;
+  }
   // INV-2325: sent only when changed, like the search choice; an emptied field is null, which is LumenBox's own.
   if (form.userAgent !== undefined && form.userAgent.trim() !== (form.userAgentWas || "")) body.userAgent = form.userAgent.trim() || null;
   if (form.key.trim()) body.key = form.key.trim();
@@ -54,25 +60,39 @@ function modelForm() {
   var config = model.config, presets = config.presets || [], saved = config.config || {}, search = (config.search || {}).providers || [];
   var box = el("section", "setting"), admin = settings.me && settings.me.role === "admin", effective = config.effective || {};
   box.appendChild(el("h2", "group", t("ui.next.model.title")));
-  box.appendChild(el("p", "why", effective.configured ? t("ui.next.model.now", effective) : t("ui.next.model.notConfigured")));
+  var running = effective.customModelSlot ? Object.assign({}, effective, { label: effective.label + " / " + effective.customModelSlot }) : effective;
+  box.appendChild(el("p", "why", effective.configured ? t("ui.next.model.now", running) : t("ui.next.model.notConfigured")));
   if (!admin) { box.appendChild(el("p", "why", t("ui.next.set.adminOnly"))); return box; }
   var chosen = saved.provider || effective.provider || "", searchWas = (search.filter(function (row) { return row.keyPresent; })[0] || {}).name || "";
+  var overridesProvider = saved.modelOverridesProvider || saved.provider;
   var provider = selectOf(presets.map(function (preset) { return [preset.name, preset.label + " · " + preset.model + " · " + modelKeySource(preset)]; }), chosen);
   var name = el("input"), address = el("input"), key = el("input"), keyNote = el("p", "why"), summary = el("input"), searchKey = el("input"), list = el("datalist");
   var userAgent = el("input"); userAgent.id = "set-user-agent"; userAgent.spellcheck = false; userAgent.maxLength = 200;
   userAgent.value = (config.settings || {}).userAgent || ""; userAgent.placeholder = (config.settings || {}).userAgentDefault || "";
-  // The protocol the custom provider runs on now, not the live model's: a preset's own protocol says nothing about the custom one (INV-2963).
   var custom = presets.filter(function (row) { return row.name === "custom"; })[0] || {}, wireWhy = el("p", "why", wireNote(custom));
+  var customSlots = config.customModelSlots || [{ name: "default", model: saved.model, baseUrl: saved.baseUrl, wire: saved.wire || custom.wire,
+    wireSource: custom.wireSource, keyPresent: custom.keyPresent, keySource: custom.keySource }];
+  var slot = selectOf(customSlots.map(function (row) { return [row.name, row.name]; }).concat([["", t("ui.next.model.addCustomSlot")]]), saved.customModelSlot || "default");
+  var slotName = el("input"); slotName.id = "set-custom-slot-name"; slotName.maxLength = 64; slot.id = "set-custom-slot";
+  var slotLabel = labelled(t("ui.next.model.customSlot"), slot), slotNameLabel = labelled(t("ui.next.model.customSlotName"), slotName);
+  var slotHint = el("p", "why", t("ui.next.model.customSlotHint"));
   var wire = selectOf([["anthropic", t("ui.next.model.wire.anthropic")], ["openai", t("ui.next.model.wire.openai")]], saved.wire || custom.wire || "anthropic");
   var vision = selectOf([["auto", t("ui.next.model.vision.auto")], ["on", t("ui.next.model.vision.on")], ["off", t("ui.next.model.vision.off")]], (config.settings || {}).vision || "auto");
   var searchProvider = selectOf([["", t("ui.next.model.noSearch")]].concat(search.map(function (row) { return [row.name, row.name]; })), searchWas);
-  name.value = saved.model || ""; address.value = saved.baseUrl || ""; summary.value = (config.settings || {}).summaryModel || "";
+  name.value = chosen === overridesProvider ? saved.model || "" : ""; summary.value = (config.settings || {}).summaryModel || "";
   key.type = "password"; searchKey.type = "password"; key.autocomplete = "off"; searchKey.autocomplete = "off"; list.id = "model-names"; name.setAttribute("list", list.id);
+  var selectedSlot = function () { return customSlots.find(function (row) { return row.name === slot.value; }) || {}; };
+  var fillSlot = function () {
+    var selected = selectedSlot();
+    name.value = selected.model || ""; address.value = selected.baseUrl || ""; wire.value = selected.wire || "anthropic"; key.value = "";
+  };
   var addressLabel = labelled(t("ui.next.model.baseUrl"), address), wireLabel = labelled(t("ui.next.model.wire"), wire), follow = function () {
     var preset = presets.filter(function (row) { return row.name === provider.value; })[0] || {};
-    addressLabel.hidden = provider.value !== "custom";
-    wireLabel.hidden = provider.value !== "custom";
-    wireWhy.hidden = wireLabel.hidden;
+    var isCustom = provider.value === "custom";
+    addressLabel.hidden = wireLabel.hidden = slotLabel.hidden = slotHint.hidden = !isCustom;
+    slotNameLabel.hidden = !isCustom || slot.value !== "";
+    wireWhy.hidden = !isCustom || !slot.value;
+    if (isCustom) { preset = selectedSlot(); wireWhy.textContent = wireNote(preset); }
     name.placeholder = preset.model || "";
     keyNote.textContent = preset.keyPresent ? modelKeySource(preset) : t("ui.next.model.keyMissing");
     list.replaceChildren();
@@ -81,13 +101,18 @@ function modelForm() {
   var previous = provider.value;
   provider.addEventListener("change", function () {
     if (previous !== provider.value + "-global" && provider.value !== previous + "-global") {
-      name.value = provider.value === chosen ? saved.model || "" : "";
-      address.value = provider.value === chosen ? saved.baseUrl || "" : "";
-      key.value = "";
+      if (provider.value === "custom") fillSlot();
+      else { name.value = provider.value === overridesProvider ? saved.model || "" : ""; key.value = ""; }
     }
     previous = provider.value;
     follow();
-  }); follow();
+  });
+  slot.addEventListener("change", function () {
+    fillSlot(); follow(); note.textContent = ""; model.test = "";
+    if (!slot.value) slotName.focus();
+  });
+  if (provider.value === "custom") fillSlot();
+  follow();
   // Named, because the first-run acceptance drives these four through the window (scripts/onboarding-e2e.mjs).
   provider.id = "set-provider"; key.id = "set-key";
   var form = function () {
@@ -96,26 +121,34 @@ function modelForm() {
       vision: vision.value, summaryModel: summary.value, searchProvider: searchProvider.value,
       searchKey: searchKey.value, searchWas: searchWas,
       userAgent: userAgent.value, userAgentWas: (config.settings || {}).userAgent || "",
+      customModelSlot: slot.value || slotName.value.trim(), createCustomModelSlot: !slot.value,
     };
   };
-  [labelled(t("ui.next.config.provider"), provider), labelled(t("ui.next.model.name"), name), addressLabel, wireLabel, wireWhy, labelled(t("ui.next.model.key"), key), keyNote,
+  [labelled(t("ui.next.config.provider"), provider), slotLabel, slotNameLabel, slotHint, labelled(t("ui.next.model.name"), name),
+    addressLabel, wireLabel, wireWhy, labelled(t("ui.next.model.key"), key), keyNote,
     labelled(t("ui.next.model.vision"), vision), labelled(t("ui.next.model.summary"), summary), labelled(t("ui.next.model.search"), searchProvider),
     labelled(t("ui.next.model.searchKey"), searchKey), labelled(t("ui.next.model.userAgent"), userAgent), el("p", "why", t("ui.next.model.userAgentNote")), list].forEach(function (node) { box.appendChild(node); });
   var acts = el("div", "acts"), save = el("button", "act-primary", t("ui.next.settings.save")), test = el("button", "act", t("ui.next.model.test"));
   save.addEventListener("click", function () {
+    if (provider.value === "custom" && !slot.value && !slotName.value.trim()) { toast(t("ui.next.model.customSlotNameRequired")); slotName.focus(); return; }
     if (searchKey.value.trim() && !searchProvider.value) { toast(t("ui.next.model.searchNeedsProvider")); searchProvider.focus(); return; }
     save.disabled = true;
     // Getting started reads /api/setup, which only refresh() reads again: without it the list kept asking for a model (INV-2323).
-    postJson("/api/config", modelBody(form())).then(function (got) { model.note = got.note || t("ui.next.settings.saved2"); model.test = ""; loadModel(); refresh(); }, function (error) {
+    postJson("/api/config", modelBody(form(), overridesProvider)).then(function (got) { model.note = got.note || t("ui.next.settings.saved2"); model.test = ""; loadModel(); refresh(); }, function (error) {
       // "Saved, but not in effect" is still a save: what the server holds is read again.
       save.disabled = false; failed(error); loadModel(); refresh();
     });
   });
   test.addEventListener("click", function () {
     var asked = form(), body = { provider: asked.provider };
+    if (asked.provider === "custom" && !asked.customModelSlot) { toast(t("ui.next.model.customSlotNameRequired")); slotName.focus(); return; }
     if (asked.model.trim()) body.model = asked.model.trim();
     if (asked.provider === "custom" && asked.baseUrl.trim()) body.baseUrl = asked.baseUrl.trim();
     if (asked.provider === "custom" && asked.wire) body.wire = asked.wire;
+    if (asked.provider === "custom") {
+      body.customModelSlot = asked.customModelSlot;
+      if (asked.createCustomModelSlot) body.createCustomModelSlot = true;
+    }
     if (asked.key.trim()) body.key = asked.key.trim();
     test.disabled = true; model.test = t("ui.next.model.testing"); note.textContent = model.test;
     postJson("/api/config/test", body).then(function (got) {

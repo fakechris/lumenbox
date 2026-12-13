@@ -476,7 +476,6 @@
       "src/host/vault.ts",
       "src/host/web.ts",
       "src/host/x-post.ts",
-      "src/relay/upstreams.ts",
       "src/web/markdown.ts",
       "src/web/server.ts"
     ]

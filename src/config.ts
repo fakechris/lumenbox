@@ -19,6 +19,7 @@ import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { MINIMAX_CN_KEY, migrateMinimaxGlobalKey } from "./config-migrations.ts";
+import { applyCustomModelSlots, customSlotCredential, customSlotName, savedCustomSlots, type CustomModelSlot } from "./config-custom-models.ts";
 import { readInvolute } from "./config-involute.ts";
 import { readJsonObject, setAside, writeSnapshot } from "./snapshot-file.ts";
 
@@ -66,6 +67,8 @@ export interface AgentboxConfig {
   baseUrl?: string;
   /** Wire protocol for the `custom` preset (`anthropic` or `openai`), applied when `AGENTBOX_WIRE` is not set (INV-2959). */
   wire?: "anthropic" | "openai";
+  customModelSlot?: string;
+  customModelSlots?: CustomModelSlot[];
   /** Maximum single-member boxes per person; absent means no limit. */
   personalBoxQuota?: number;
   /** Overrides keyed by canonical principal id. */
@@ -372,6 +375,7 @@ export function loadConfig(onWarn: (message: string) => void = () => {}): Agentb
   if (boxRegion !== undefined && !isBoxRegion(boxRegion)) onWarn('config: boxRegion must be "cn" or "global", ignoring it');
   if (boxTimezone !== undefined && !isBoxTimezone(boxTimezone)) onWarn("config: boxTimezone must be an IANA timezone, ignoring it");
   const wireRaw = typeof raw.wire === "string" ? raw.wire.trim().toLowerCase() : undefined;
+  const customModelSlot = customSlotName(raw.customModelSlot), customModelSlots = savedCustomSlots(raw.customModelSlots);
   if (raw.wire !== undefined && wireRaw !== "anthropic" && wireRaw !== "openai") onWarn('config: wire must be "anthropic" or "openai", ignoring it');
   return {
     activityLimit: readInteger(raw.activityLimit, DEFAULT_CONFIG.activityLimit, { min: 1, max: MAX_ACTIVITY_LIMIT }, "activityLimit", onWarn),
@@ -388,6 +392,7 @@ export function loadConfig(onWarn: (message: string) => void = () => {}): Agentb
       : {}),
     ...(readString(raw.baseUrl, "baseUrl", onWarn) !== undefined ? { baseUrl: readString(raw.baseUrl, "baseUrl", onWarn) } : {}),
     ...(wireRaw === "anthropic" || wireRaw === "openai" ? { wire: wireRaw as "anthropic" | "openai" } : {}),
+    ...(customModelSlot && customModelSlots ? { customModelSlot, customModelSlots } : customModelSlots ? { customModelSlots } : {}),
     ...(readString(raw.boxImage, "boxImage", onWarn) !== undefined
       ? { boxImage: readString(raw.boxImage, "boxImage", onWarn) }
       : {}),
@@ -736,6 +741,7 @@ function readEnvMap(
  * Node starts is decided, so these only affect our own lookups. Migrations go first (INV-2079).
  */
 export function applyConfigEnv(config: AgentboxConfig, log: (line: string) => void = () => {}): void {
+  applyCustomModelSlots(config);
   const migrated = migrateMinimaxGlobalKey(config, process.env, appliedFromConfig.has(MINIMAX_CN_KEY), env => saveConfig({ env }), log);
   for (const [key, value] of configEnvEntries(migrated)) {
     if (process.env[key] === undefined) {
@@ -758,6 +764,7 @@ function configEnvEntries(config: AgentboxConfig): [string, string][] {
 const appliedFromConfig = new Set<string>();
 
 export function configCredentialSource(key: string): "saved" | "environment" | null {
+  if (customSlotCredential(key)) return "saved";
   return process.env[key] ? (appliedFromConfig.has(key) ? "saved" : "environment") : null;
 }
 
@@ -769,6 +776,7 @@ export function configCredentialSource(key: string): "saved" | "environment" | n
  * removed when the file no longer names it. Nothing else in process.env is touched.
  */
 export function reapplyConfigEnv(config: AgentboxConfig): { locked: string[] } {
+  applyCustomModelSlots(config);
   const next = new Map(configEnvEntries(config));
   const locked: string[] = [];
   for (const key of [...appliedFromConfig]) {
@@ -798,6 +806,7 @@ export function lockedConfigEnv(config: AgentboxConfig): string[] {
 
 /** Test seam: forget which keys came from config, so one test's apply does not leak into the next. */
 export function resetConfigEnvForTests(): void {
+  applyCustomModelSlots();
   appliedFromConfig.clear();
 }
 
@@ -813,7 +822,8 @@ export function resetConfigEnvForTests(): void {
  * already; the file's own mode says so a second time.
  */
 export function saveConfig(
-  changes: Partial<Record<"provider" | "model" | "baseUrl" | "boxImage" | "boxCpus", string | null>> & {
+  changes: Partial<Record<"provider" | "model" | "baseUrl" | "boxImage" | "boxCpus" | "customModelSlot", string | null>> & {
+    customModelSlots?: CustomModelSlot[];
     env?: Record<string, string | null>;
     channelAllow?: string[] | null;
     /** Up to three fallback provider presets (INV-1578); null or [] clears the list. */
@@ -838,7 +848,7 @@ export function saveConfig(
   if (stored === "unreadable") setAside(path, message => console.error(`config: ${message}`));
   const raw: Record<string, unknown> = typeof stored === "string" ? { ...DEFAULT_CONFIG } : stored;
 
-  for (const key of ["provider", "model", "baseUrl", "wire", "boxImage", "boxCpus", "boxRegion", "boxTimezone"] as const) {
+  for (const key of ["provider", "model", "baseUrl", "wire", "boxImage", "boxCpus", "boxRegion", "boxTimezone", "customModelSlot", "customModelSlots"] as const) {
     const value = changes[key];
     if (value === undefined) continue;
     if (value === null) delete raw[key];

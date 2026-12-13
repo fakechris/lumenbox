@@ -2772,6 +2772,8 @@
   "config/boxes": "Record<string, { access: BoxAccess; group?: string }>, optional",
   "config/channelAllow": "string[], optional",
   "config/connectorVersions": "Record<string, string>, optional",
+  "config/customModelSlot": "string, optional",
+  "config/customModelSlots": "CustomModelSlot[], optional",
   "config/departmentBoxQuotas": "Record<string, number>, optional",
   "config/digests": "Record<string, number>, optional",
   "config/effort": "\"lean\" | \"standard\" | \"open\", optional",

@@ -18,9 +18,55 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { runInNewContext } from "node:vm";
+import { CLASSIC_MODEL_SETTINGS_JS } from "./classic-model-settings.ts";
 import { APP_PAGE } from "./page-locale.ts";
 /** The page as an English reader receives it: its words filled from the bundle (INV-1684). */
 const APP_HTML = APP_PAGE("en");
+
+test("classic Settings preserves a preset proxy and restores the latest saved Custom slot", () => {
+  const fields: Record<string, { value: string }> = {
+    setmodel: { value: "preset-model" }, setbase: { value: "" }, setkey: { value: "" },
+  };
+  const select = { value: "openai", onchange: () => {} };
+  const { bindClassicModelSettings, classicModelBody, rememberClassicModel, renderClassicModelPresets } = runInNewContext(
+    CLASSIC_MODEL_SETTINGS_JS + "\n({ bindClassicModelSettings, classicModelBody, rememberClassicModel, renderClassicModelPresets })",
+    { $: (id: string) => fields[id], settingsProviderChanged: () => {},
+      Option: class { constructor(readonly text: string, readonly value: string) {} } },
+  );
+  bindClassicModelSettings(select, { provider: "openai", model: "preset-model", baseUrl: "https://preset.test" },
+    [{ name: "default", model: "old-custom", baseUrl: "https://old.test" }]);
+  assert.equal(Object.hasOwn(classicModelBody(select, false), "baseUrl"), false, "saving unrelated settings keeps the built-in provider's proxy");
+  assert.equal(Object.hasOwn(classicModelBody(select, true), "baseUrl"), false, "the server probes the live built-in endpoint, not the saved proxy");
+  select.value = "custom"; select.onchange();
+  fields.setmodel!.value = "updated-custom"; fields.setbase!.value = "https://new.test"; fields.setkey!.value = "fixture-key";
+  rememberClassicModel(select, classicModelBody(select, false));
+  const labels: string[] = [];
+  const dropdown = { value: "custom", replaceChildren: (...options: Array<{ text: string }>) => {
+    dropdown.value = "openai";
+    labels.push(...options.map(option => option.text));
+  } };
+  renderClassicModelPresets(dropdown, [{ name: "custom", label: "Custom", model: "effective-model" }]);
+  assert.deepEqual(labels, ["Custom · effective-model"], "the label uses the effective model returned after save");
+  assert.equal(dropdown.value, "custom");
+  select.value = "openai"; select.onchange();
+  assert.equal(classicModelBody(select, false).baseUrl, null, "moving to another provider clears the Custom endpoint");
+  assert.equal(Object.hasOwn(classicModelBody(select, true), "baseUrl"), false);
+  select.value = "custom"; select.onchange();
+  const restored = classicModelBody(select, false);
+  assert.equal(restored.model, "updated-custom");
+  assert.equal(restored.baseUrl, "https://new.test");
+  assert.equal(Object.hasOwn(restored, "key"), false);
+  select.value = "anthropic";
+  bindClassicModelSettings(select, { provider: null, modelOverridesProvider: "custom", baseUrl: "https://implicit-custom.test" }, []);
+  assert.equal(classicModelBody(select, false).baseUrl, null, "a fallback selection does not own the old implicit Custom endpoint");
+  select.value = "openai";
+  bindClassicModelSettings(select, { provider: null, modelOverridesProvider: "openai", model: "disk-model", baseUrl: "https://preset.test" }, []);
+  select.value = "anthropic"; select.onchange();
+  select.value = "openai"; select.onchange();
+  const same = classicModelBody(select, false);
+  assert.equal(same.model, "disk-model", "switching away and back restores the launch provider's model override");
+  assert.equal(Object.hasOwn(same, "baseUrl"), false, "saving the launch provider preserves its proxy");
+});
 
 test("classic AskSecret cards distinguish and submit the request generation (INV-2591)", () => {
   const source = /function secretCardKey\(id, group\) \{[\s\S]*?\n\}/.exec(APP_HTML)?.[0];
