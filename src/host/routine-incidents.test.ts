@@ -1,3 +1,4 @@
+import { RoutineChecks } from "./routine-check.ts";
 import { routineRunsRoute } from "../web/routine-runs-routes.ts";
 import { ForkEvents } from "./fork-events.ts";
 import { ExceptionLedger, noteRoutineEnd, noteRoutineHelp } from "./exceptions.ts";
@@ -25,7 +26,7 @@ test("a retry reuses the original child result and send receipt after a restart,
       if (attempts === 3) assert.doesNotMatch(prompt, /disk recovered/);
       const sent = await run.incident.send("channel", "hello", async () => { sends++; return { delivered: true }; });
       assert.ok(sent.delivered);
-      return { result: attempts === 1 ? "failed" : "done", said: "processed" };
+      return { result: attempts === 1 ? "failed" : attempts === 3 ? "noop" : "done", said: "processed" };
     }, run: async () => {}
   });
   const call = (s: Scheduler, alertId: string) => s.fireWebhook(hook, JSON.stringify({ alertId }), undefined, { wait: true });
@@ -35,6 +36,16 @@ test("a retry reuses the original child result and send receipt after a restart,
   await call(restarted, "A");
   await call(make(), "A");
   await call(make(), "B");
+  await call(make(), "B");
+  const checks = new RoutineChecks(() => ({
+    due: async () => [], runner: () => ({}), key: () => "watch", pauseAfter: () => 0,
+    handled: (key, id) => restarted.incidents.done(key, id), run: async () => ({ verdict: "changed", said: "2 new alerts: A C" }),
+    record: () => {}, hold: () => {}, skip: () => {}, log: () => {}
+  }));
+  for (const check of ["changed", "unchanged"] as const) checks.note({ event: "tried", slug: "watch", check, at: new Date().toISOString() });
+  const next = await checks.before({ ...hook, check: "check.sh" }, "ada", undefined);
+  assert.ok("started" in next);
+  assert.equal(next.started.checkSaid, "1 new alerts: C");
   assert.equal(attempts, 3);
   assert.equal(sends, 2);
   const runs = make().runs("watch");
@@ -102,11 +113,15 @@ test("an interrupted webhook retains fork evidence and an owner can settle an un
     refused: () => false, by: () => who, owner: () => "owner", mayReadBox: () => true, mayReadAgent: () => true,
     agentOf: id => ({ id, name: id }), conversationOf: () => "main"
   });
+  for (let i = 0; i < 11; i++) await fire(scheduler, "other-" + i);
+  assert.ok(!scheduler.runs("collect", 10).some(row => row.run === original.id));
+  assert.equal(scheduler.incidents.waiting("collect")[0]?.receipt.destination, "room");
   await fire(scheduler);
   assert.equal(scheduler.runs("collect")[0]?.outcome, "blocked");
   assert.equal(exceptions.list().filter(row => row.help?.alertId === "A" && !row.resolvedAt).length, 1);
   assert.equal((await confirm("other"))?.status, 409);
   assert.equal((await confirm("owner"))?.status, 200);
+  assert.deepEqual(scheduler.incidents.waiting("collect"), []);
   assert.equal((await confirm("owner"))?.status, 409);
   const after = make(false);
   await fire(after.scheduler);

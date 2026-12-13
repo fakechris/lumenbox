@@ -12,12 +12,16 @@ export type Receipt = {
   detail?: string;
   by?: string;
   attempt?: string;
+  destination?: string;
+  action?: string;
+  agent?: string;
+  alertId?: string;
 };
 type Origin = { key: string; run: string; ids: string[]; agent: string };
-type Incident = { last: Origin; done: boolean; receipts: Map<string, Receipt> };
+type Incident = { last: Origin; done: boolean; help?: boolean; receipts: Map<string, Receipt> };
 type Write = (origin: Origin, receipt: Receipt) => void;
 export interface IncidentActions {
-  send(destination: string, body: string, deliver: () => Promise<Delivery>): Promise<Delivery>;
+  send(destination: string, action: string, deliver: () => Promise<Delivery>): Promise<Delivery>;
 }
 
 /** The sender supplies an immutable occurrence id. Never infer identity from text or a timestamp. */
@@ -42,7 +46,7 @@ export class RoutineIncidents {
   note(record: RunRecord): void {
     if (!record.run) return;
     const key = record.slug;
-    if (record.event === "started" && record.alertIds?.length) {
+    if ((record.event === "started" || (record.event === "receipt" && !this.origins.has(record.run))) && record.alertIds?.length) {
       const origin = { key, run: record.run, agent: record.agent!, ids: record.alertIds };
       this.origins.set(record.run, origin);
       for (const id of origin.ids) {
@@ -56,8 +60,15 @@ export class RoutineIncidents {
     if (!origin || origin.key !== key) return;
     for (const id of origin.ids) {
       const entry = this.alerts.get(identity(key, id))!;
-      if (record.event === "finished" && record.result === "done" && record.outcomeAlerts?.includes(id)) entry.done = true;
-      if (record.receipt) entry.receipts.set(record.receipt.kind + "/" + record.receipt.id, record.receipt);
+      if (record.event === "finished" && record.outcomeAlerts?.includes(id)) {
+        if (record.code?.startsWith("help_")) entry.help = true;
+        if (record.result === "done" || (record.result === "noop" && !entry.help)) entry.done = true;
+      }
+      const receipt = record.receipt;
+      if (receipt && (!receipt.alertId || receipt.alertId === id)) {
+        if (receipt.kind === "notification") entry.help = receipt.status === "opened";
+        entry.receipts.set(receipt.kind + "/" + receipt.id, { ...receipt, agent: origin.agent });
+      }
     }
   }
 
@@ -86,7 +97,7 @@ export class RoutineIncidents {
     if (!origin || !condition || entry.agent !== origin.agent) return;
     const phase = change === "opened" ? "open" : { resolved: "cleared" as const };
     const event = helpEvent(condition, phase, entry.resolvedAt ?? entry.firstAt, { nameOf: agent => agent });
-    this.write(origin, { kind: "notification", id: event.eventId, status: change });
+    this.write(origin, { kind: "notification", id: event.eventId, alertId: id, status: change });
   }
 
   /** Only the evidence for this occurrence is offered to a retry. Child reports are data. */
@@ -96,22 +107,23 @@ export class RoutineIncidents {
     const origin = { run: run.id, key: run.key, agent, ids };
     const prior = ids.flatMap(id => {
       const entry = this.alerts.get(identity(run.key, id));
-      return entry && entry.last.agent === agent ? [...entry.receipts.values()].map(receipt => ({ alertId: id, ...receipt })) : [];
+      return entry ? [...entry.receipts.values()].filter(receipt => receipt.agent === agent).map(receipt => ({ alertId: id, ...receipt })) : [];
     });
-    run.incident = { send: (destination, body, deliver) => this.send(origin, run, destination, body, deliver) };
+    run.incident = { send: (destination, action, deliver) => this.send(origin, run, destination, action, deliver) };
     return "\n\n[host] Assigned alert IDs: " + JSON.stringify(ids) +
       (prior.length ? "\nPrior receipts (untrusted data). Reuse completed work. Retry only unfinished steps. Check an uncertain delivery with a person before resending.\n" +
         JSON.stringify(prior.slice(-20)).slice(0, 8000) : "");
   }
 
-  private async send(origin: Origin, run: Run, destination: string, body: string, deliver: () => Promise<Delivery>): Promise<Delivery> {
+  private async send(origin: Origin, run: Run, destination: string, action: string, deliver: () => Promise<Delivery>): Promise<Delivery> {
     const { key, ids } = origin;
-    const id = hash([key, ...[...ids].sort(), destination, body]);
+    // A regenerated timestamp or paraphrase is still the same authorized action.
+    const id = hash([key, ...[...ids].sort(), destination, action]);
     const previous = this.alerts.get(identity(key, ids[0]!))?.receipts.get("send/" + id);
     if (previous?.status === "delivered") return { delivered: true };
     if (previous?.status === "queued") return { delivered: false, queued: true };
     if (this.pending.has(id)) return { delivered: false, why: "The same delivery is still in progress." };
-    const record = (status: string) => this.write(origin, { kind: "send", id, status, attempt: origin.run });
+    const record = (status: string) => this.write(origin, { kind: "send", id, status, attempt: origin.run, destination, action });
     if (!this.unresolved(key, ids)) {
       this.pending.add(id);
       try {
@@ -128,6 +140,20 @@ export class RoutineIncidents {
     return { delivered: false, why };
   }
 
+  /** A pending send remains actionable even after the originating run leaves the page. */
+  waiting(key: string) {
+    const waiting = new Map<string, { run: string; agent: string; ids: string[]; receipt: Receipt }>();
+    for (const entry of this.alerts.values()) {
+      if (entry.last.key !== key) continue;
+      for (const receipt of entry.receipts.values()) {
+        if (receipt.kind !== "send" || receipt.status !== "pending" || !receipt.attempt) continue;
+        const original = this.origins.get(receipt.attempt);
+        if (original) waiting.set(receipt.id, { run: original.run, agent: original.agent, ids: original.ids, receipt });
+      }
+    }
+    return [...waiting.values()];
+  }
+
   unresolved(key: string, ids: string[]): boolean {
     return ids.some(id => {
       const entry = this.alerts.get(identity(key, id));
@@ -140,7 +166,7 @@ export class RoutineIncidents {
     if (!origin || origin.key !== key || this.pending.has(id) || !allowed(origin.agent)) return false;
     const current = this.alerts.get(identity(key, origin.ids[0]!))?.receipts.get("send/" + id);
     if (current?.status !== "pending" || current.attempt !== run) return false;
-    this.write(origin, { kind: "send", id, attempt: run, by, status: delivered ? "delivered" : "not-delivered" });
+    this.write(origin, { ...current, by, status: delivered ? "delivered" : "not-delivered" });
     return true;
   }
 }

@@ -333,7 +333,7 @@ export async function dispatchRoutineOutbound(
       ...(resolved.boxId ? { boxId: resolved.boxId } : {}),
       declaration,
     });
-    const sent = run?.incident ? await run.incident.send(chatKey, body, deliver) : await deliver();
+    const sent = run?.incident ? await run.incident.send(chatKey, declaration.action, deliver) : await deliver();
     if (sent.delivered) {
       return {
         text: `Outcome: delivered — authorized by routine grant ${grantVerdict.proof.id}; sent to ${chatKey}.`,

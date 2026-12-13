@@ -206,7 +206,8 @@ export class Scheduler {
   /** Each routine's timed runs and whether its end was said, folded from the ledger like the stalls (routine-end.ts, INV-2654). */
   readonly ends = new RoutineEnds(this.oneTime);
   /** Each routine's own check — what it owes, its failures, whether it was tried — folded from the ledger like the stalls (routine-check.ts, INV-2653). */
-  readonly checks = new RoutineChecks(() => ({ run: this.deps.check, due: this.deps.due, runner: skill => this.runnerDecision(skill), pauseAfter: agent => this.holds.pauseAfterFor(this.continuous(agent)), log: this.log,
+  readonly checks = new RoutineChecks(() => ({ handled: (key, id) => this.incidents.done(key, id),
+    run: this.deps.check, due: this.deps.due, runner: skill => this.runnerDecision(skill), pauseAfter: agent => this.holds.pauseAfterFor(this.continuous(agent)), log: this.log,
     key: skill => this.key(skill), record: (key, event, extra) => this.record(key, event, extra), skip: (skill, reason, agent) => this.skip(skill, reason, agent), hold: (skill, reason) => void this.hold(skill, reason) }));
   /** Where every routine event goes: the one intake (event-intake.ts, INV-2643). Set by whoever owns the doors, like `stallExplain`. */
   intake: ((event: RoutineEvent, work?: Promise<unknown>) => void) | undefined;
@@ -254,7 +255,7 @@ export class Scheduler {
   }
 
   readonly incidents = new RoutineIncidents((origin, receipt) => {
-    this.record(origin.key, "receipt", { run: origin.run, agent: origin.agent, receipt });
+    this.record(origin.key, "receipt", { run: origin.run, agent: origin.agent, alertIds: origin.ids, receipt });
   });
 
   private remember(record: RunRecord): void {

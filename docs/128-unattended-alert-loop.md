@@ -53,7 +53,7 @@ The old "Critical alert watch" routine stays in the template: it only reads and 
 
 For an incoming webhook, use a JSON string field `alertId` with a unique ID per occurrence. Reuse it only for a redelivery. Use the same ID in the first column of the check. The ID must be nonempty, contain no whitespace and fit in 269 UTF-8 bytes. An active or completed occurrence in that routine and sandbox is acknowledged without another webhook run. An ordinary webhook without this field keeps its previous behavior.
 
-Open the run history in Automations to see the assigned IDs, child reports and notification event IDs. A notification ID links to the delivery log. It does not prove receipt. For host-managed chat sends, a retry with the same alert set, destination and message reuses a confirmed delivery. If the recipient may have received a send, the agent owner should check the recipient's records before marking it delivered or not delivered. Confirmation alone does not send anything. Keep the ID stable across retries. External programs and connectors need their own idempotency keys or receipts.
+Open the run history in Automations to see the assigned IDs, child reports and notification event IDs. A notification ID links to the delivery log. It does not prove receipt. For host-managed chat sends, a retry with the same alert set, destination and action type reuses a confirmed delivery. If the recipient may have received a send, the agent owner should check the recipient's records before marking it delivered or not delivered. Confirmation alone does not send anything. Keep the ID stable across retries. External programs and connectors need their own idempotency keys or receipts.
 
 ## The acceptance: seven things, and the test for each
 

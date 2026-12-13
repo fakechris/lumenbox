@@ -174,7 +174,10 @@ export function runsOf(records: readonly RunRecord[], slug: string, options: { l
     if (record.slug !== slug) continue;
     if (record.event === "receipt") {
       const target = record.run && byRun.get(record.run);
-      if (target && record.receipt) (target.receipts ??= []).push(record.receipt);
+      if (target && record.receipt) {
+        target.receipts ??= [];
+        target.receipts.push(record.receipt);
+      }
       continue;
     }
     if (waiting !== undefined && ((record.event === "started" && record.retry === undefined) || (record.event === "finished" && record.retry !== undefined))) delete waiting.retrying;

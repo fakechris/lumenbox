@@ -34,7 +34,13 @@ export async function routineRunsRoute(
     const boxId = url.searchParams.get("boxId") || undefined; // the row's box: two boxes may each have a routine of the slug (INV-2756)
     const slug = url.searchParams.get("slug") ?? "", read = await routineRunsFor(scheduler, slug, limit, deps, boxId);
     // A routine in a box this caller may not enter is not there, as `/api/schedules` does not list it (INV-2787).
-    return read === undefined ? { status: 404, body: apiError("routine-unknown", { slug }) } : { status: 200, body: read };
+    if (!read) return { status: 404, body: apiError("routine-unknown", { slug }) };
+    const by = deps.by?.();
+    const waiting = by ? scheduler.incidents.waiting(scheduler.keyOf({ slug, boxId: boxId ?? read.boxId })).filter(row => {
+      const agent = deps.agentOf(row.agent)?.id;
+      return agent && deps.mayReadAgent(agent) && deps.owner?.(agent) === by;
+    }) : [];
+    return { status: 200, body: waiting.length ? { ...read, waiting } : read };
   }
   if (route === "POST /api/schedules/receipt") {
     if (deps.refused()) return { status: 0, body: null };

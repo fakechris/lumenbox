@@ -239,7 +239,7 @@ export async function runRoutine(host: RoutineRunHost, run: RoutineRunInput): Pr
       deliverToChat: async (chatKey, text, fromAgentId) => {
         if (!door) return { delivered: false, why: "no chat door is configured" };
         const send = () => door(chatKey, text, fromAgentId, urgent);
-        return run.run?.incident ? run.run.incident.send(chatKey, text, send) : send();
+        return run.run?.incident ? run.run.incident.send(chatKey, "deliver_report", send) : send();
       },
     }
   );
