@@ -297,7 +297,7 @@ export class Scheduler {
    * here is held as well — a missing credential stays missing until a person acts, and a skip every
    * window until then would be the same line on the run list forty times.
    */
-  private async refusal(skill: { slug: string; name: string; boxId?: string }, agent: string, manual?: boolean): Promise<Refused | undefined> {
+  private async refusal(skill: { slug: string; name: string; boxId?: string }, agent: string, manual?: boolean, channel?: "webhook" | "listener"): Promise<Refused | undefined> {
     if (this.deps.precheck === undefined) return undefined;
     let reason: RoutineReason | undefined;
     try {
@@ -312,7 +312,7 @@ export class Scheduler {
     this.skip(skill, reason, undefined, manual);
     if (this.holds.holdOf(this.key(skill)) === undefined) {
       this.hold(skill, reason);
-      if (reason.code === MISSING_CREDENTIALS) this.deps.requestHelp?.(this.key(skill), agent, "credential");
+      if (reason.code === MISSING_CREDENTIALS) this.deps.requestHelp?.(this.key(skill), agent, "credential", undefined, channel ? { channel } : undefined);
     }
     return standsDown({}, this.holds.holdOf(this.key(skill))) ?? reason;
   }
@@ -503,7 +503,7 @@ export class Scheduler {
       if (down !== undefined) { this.undelivered(heard, down); continue; }
       if (this.live.running(this.key(skill)) && !(await this.yields(skill, agent))) { this.skip(skill, overlap); continue; }
       if (skill.mode === "observe") { this.observe(skill, agent, `run as ${agent} for a message in ${deliver} matching ${skill.match}`); this.undelivered(heard, OBSERVING); fired.push(skill.slug); continue; }
-      const refused = await this.refusal(skill, agent);
+      const refused = await this.refusal(skill, agent, false, "listener");
       if (refused !== undefined || this.deps.allowed?.(skill) === false) { if (refused !== undefined) this.undelivered(heard, refused); continue; }
       // Skipped like a due window, never a failure: a chat held by an earlier request must not pause the listener.
       const busy = this.deps.busy?.({ ...skill, deliver }, agent);
@@ -772,7 +772,7 @@ export class Scheduler {
       this.undelivered(called, OBSERVING);
       return { ok: true, said: `${skill.name} is in observe mode: recorded what it would have done, nothing ran.` };
     }
-    const refused = await this.refusal(skill, agent);
+    const refused = await this.refusal(skill, agent, false, "webhook");
     if (this.deps.allowed?.(skill) === false) return { ok: false, reason: "This automation entry was disabled by the operator." };
     if (refused !== undefined) return this.undelivered(called, refused);
     // Its caller holds the routine's secret, not the conversation: told only that it is busy (`notRun`).
@@ -824,7 +824,7 @@ export class Scheduler {
   }
 
   /** By hand, the routine a key names (`keyOf`): what the exception list's Retry holds (INV-2784). */
-  async resumeDuty(key: string, duty: DutyResume): Promise<{ ok: boolean }> {
+  async resumeDuty(key: string, duty: DutyResume): Promise<{ ok: boolean; repaired?: true }> {
     const { origin, agent } = duty, denied = { ok: false };
     const channel = origin?.channel;
     const candidates: readonly (Scheduled | Hooked | Listening)[] = channel === "listener" ? await this.deps.listeners?.() ?? []
@@ -838,15 +838,18 @@ export class Scheduler {
     const original = origin?.runId ? this.records.findLast(sameRun) ?? this.ledger.read().findLast(sameRun) : undefined;
     const input = original?.source && original.conversation
       ? originalPrompt(this.deps.readInput?.(agent, original.conversation) ?? [], original.source) : undefined;
-    if (channel && !input) return denied;
+    const beforeStart = channel && !origin?.runId && duty.action === "resume";
+    if (channel && !beforeStart && !input) return denied;
     const deliver = "match" in skill ? original?.deliver : skill.deliver;
-    if ("match" in skill && (!deliver || (skill.chat && deliver !== skill.chat && !deliver.startsWith(skill.chat + "/")))) return denied;
+    if (!beforeStart && "match" in skill && (!deliver || (skill.chat && deliver !== skill.chat && !deliver.startsWith(skill.chat + "/")))) return denied;
     // A failed connection check leaves the original hold and the answer version intact.
     if (await this.deps.precheck?.(skill, agent)) return denied;
     if (this.holds.holdOf(key) !== held || this.deps.allowed?.(skill) === false || this.live.running(key) ||
         this.deps.busy?.({ ...skill, ...(deliver ? { deliver } : {}) }, agent) ||
         (duty.alertId && this.incidents.done(key, duty.alertId)) || !duty.accept()) return denied;
     if (held) this.resume(key, duty.by);
+    // A refused intake never started. Re-enable the trigger without fabricating a message or webhook.
+    if (beforeStart) return { ok: true, repaired: true };
     const run = this.live.begin(key, channel ? "event" : "manual")!;
     run.alertIds = duty.alertId ? [duty.alertId] : [];
     run.clarifying = duty.action === "ask";

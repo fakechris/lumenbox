@@ -124,3 +124,14 @@ test("the same run receives a fork result even after a day", async () => {
     mock.timers.reset();
   }
 });
+
+test("a clarification cannot become a successful business delivery", async () => {
+  const w = hostFor(tempDir("routine-clarify-"), (_agent, conversation, run) => {
+    assert.ok(!dispatchRoutineOutcome({ outcome: "done", reason: "explained" }, conversation, () => run).isError);
+  }, { delivery: () => assert.fail("clarification reached business delivery") });
+  w.run.clarifying = true;
+  const end = await runRoutine(w.host, { agent: w.mia.id, prompt: "[scheduled] brief", deliver: "group", slug: "brief", run: w.run });
+  assert.equal(end.code, "awaiting_clarification");
+  assert.equal(end.result, "blocked");
+  assert.deepEqual(w.results.list(), []);
+});

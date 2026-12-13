@@ -55,5 +55,9 @@ export async function dutyAction(entry: ExceptionEntry, body: Record<string, unk
     agent, instruction, ...(help.alertId ? { alertId: help.alertId } : {}),
     accept: () => allowed() && ledger.duty(id, version, { by, action }),
   });
+  if (result.repaired) {
+    ledger.repaired(id, by);
+    return { status: 200, body: { ok: true, repaired: true } };
+  }
   return result.ok ? ok : denied;
 }

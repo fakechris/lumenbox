@@ -313,6 +313,8 @@ function inboxRow(item, readOnly) {
     function showDuty(draft) {
         var choices = draft.choices;
         var form = el("div", "decide"), text = el("textarea"), person = el("select");
+        text.dataset.editKey = dutyKey + ":note";
+        person.dataset.editKey = dutyKey + ":person";
         function action(name) {
           var button = el("button", "act", t("ui.next.duty." + name));
           button.addEventListener("click", function () {
@@ -320,7 +322,8 @@ function inboxRow(item, readOnly) {
             var payload = { id: item.ref, version: item.duty.version, action: name };
             if (name === "handoff") payload.target = person.value;
             else if (name !== "resume") payload.text = text.value;
-            postJson("/api/exceptions/duty", payload).then(function () {
+            postJson("/api/exceptions/duty", payload).then(function (result) {
+              if (result && result.repaired) toast(t("ui.next.duty.repaired"));
               delete store.ui.forms[dutyKey];
               under.replaceChildren(el("div", "why", t("ui.next.duty.saved")));
               refresh();

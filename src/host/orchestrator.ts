@@ -689,7 +689,7 @@ export class Orchestrator {
     ended: ended => noteRoutineEnded(this.exceptions, { ...ended, slug: this.scheduler.keyOf(ended) }), // its list entry under the routine's key, so a Retry reaches its box (INV-2784)
     taskOver: id => closedAs(this.tasks?.get(id)),
     ...routineReports(() => this.exceptions, agent => this.options.ownerOfAgent?.(agent), skill => this.scheduler.keyOf(skill)),
-    readInput: (id, conversation) => this.registry.readTranscript(id, conversation),
+    readInput: (id, conversation) => this.registry.readAllContextTranscripts(id, conversation),
     observed: (slug, would) => this.policy.notifyObserved(slug, would),
     busy: (skill, agent) => routineBusy(this.bus, this.registry, id => this.tasks?.get(id)?.title)(skill, agent) ?? this.borrowed.unavailable(skill, agent),
     lostDesktop: (skill, agent, before) => desktopLostNote({ exceptions: this.exceptions, hasDesktop: name => desktopIndexOn(this.registry.boxOf(this.registry.resolve(name).id), () => 1) !== undefined })(skill, agent, before),

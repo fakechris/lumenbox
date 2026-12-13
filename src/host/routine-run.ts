@@ -200,6 +200,11 @@ export async function runRoutine(host: RoutineRunHost, run: RoutineRunInput): Pr
   const resolvedEnd = routine !== undefined ? routineRunEnd(ended(), run.run, silent?.silent) : ended();
   if (resolvedEnd.code?.startsWith("help_")) return resolvedEnd;
   const reported = routine !== undefined ? reportedLine(said, silent?.silent) : undefined;
+  if (run.run?.clarifying) return {
+    ...resolvedEnd, ...(reported ? { said: reported } : {}),
+    ...(resolvedEnd.result === "done" || resolvedEnd.result === "noop"
+      ? { result: "blocked" as const, code: "awaiting_clarification", reason: "Waiting for clarification." } : {}),
+  };
   const end: RoutineEnd = { ...resolvedEnd, ...(reported !== undefined ? { said: reported } : {}) };
   // The box was reconnected under the run (INV-1476): its result is the old incarnation's and is not delivered.
   if (stale()) return end;

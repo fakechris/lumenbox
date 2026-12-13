@@ -154,3 +154,26 @@ test("a webhook duty response reads its exact input across restart even with a s
   assert.match(resumed, /642/);
   assert.match(resumed, /use cost/);
 });
+
+test("repair unblocks a pre-start webhook without inventing or replaying an event", async () => {
+  const dir = tempDir("preflight-"), ledger = new ExceptionLedger(join(dir, "exceptions"));
+  let missing = true, starts = 0;
+  const scheduler = new Scheduler({
+    path: join(dir, "runs"), defaultAgent: () => "ada", due: async () => [],
+    hooked: async () => [{ slug: "watch", name: "Watch", path: "/watch", webhook: true }],
+    precheck: async () => missing ? { code: "missing_credentials", text: "missing" } : undefined,
+    requestHelp: (key, agent, kind, ids, origin) => noteRoutineHelp(ledger, key, agent, kind, "admin", ids, origin),
+    run: async () => { starts++; return { result: "done" }; },
+  });
+  assert.equal((await scheduler.fireWebhook({ slug: "watch" }, "original")).ok, false);
+  const entry = ledger.list().find(e => e.help)!;
+  missing = false;
+  const repaired = await scheduler.resumeDuty("watch", { by: "admin", agent: "ada", action: "resume", origin: entry.help!.origin!,
+    instruction: "recheck", accept: () => ledger.duty(entry.id, 0, { by: "admin", action: "resume" }) });
+  assert.ok(repaired.repaired);
+  ledger.repaired(entry.id, "admin");
+  assert.ok(ledger.get(entry.id)?.resolvedAt);
+  assert.equal(starts, 0);
+  assert.ok((await scheduler.fireWebhook({ slug: "watch" }, "new event")).ok);
+  assert.equal(starts, 1);
+});

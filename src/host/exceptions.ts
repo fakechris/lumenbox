@@ -223,6 +223,12 @@ export class ExceptionLedger {
     return this.act(id, key => ({ e: "resolved", key, at: this.now().toISOString(), how: "dismissed", by, ...(reason !== undefined ? { reason: cut(reason, 400) } : {}) }));
   }
 
+  repaired(id: string, by: string): void {
+    const entry = this.get(id);
+    if (entry?.help?.kind !== "credential" || entry.help.origin?.runId || !entry.help.origin?.channel) return;
+    this.act(id, key => ({ e: "resolved", key, at: this.now().toISOString(), how: "succeeded", by }));
+  }
+
   hand(id: string, by: string): ExceptionEntry | undefined {
     return this.act(id, key => ({ e: "handed", key, at: this.now().toISOString(), by }));
   }

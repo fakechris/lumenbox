@@ -140,13 +140,13 @@ import type { Run } from "./routine-runs-live.ts";
 
 function deliveryFixture() {
   const dir = tempDir("delivery-");
-  return (id: string) => {
+  return (id: string, alerts = ["A"]) => {
     const { incidents } = new Scheduler({ path: join(dir, "runs.jsonl"), due: async () => [], defaultAgent: () => "ada", run: async () => {} });
     const outbox = new Outbox(join(dir, "outbox.jsonl"));
     const budget = new PushBudget(join(dir, "budget.jsonl"));
     incidents.connect(outbox, budget);
     const run: Run = { id, key: "watch", trigger: "event", state: "taken" };
-    incidents.bind(run, "ada", ["A"]);
+    incidents.bind(run, "ada", alerts);
     return { incidents, outbox, budget, action: run.incident! };
   };
 }
@@ -185,4 +185,15 @@ test("a known refusal permits retry and a released digest survives restart", asy
   budget.release("chat", 1);
   const last = start("fourth");
   assert.ok((await last.action.send("chat", "alert", async () => assert.fail("duplicate"))).delivered);
+});
+
+test("resuming one alert preserves its earlier batch delivery without suppressing unrelated work", async () => {
+  const start = deliveryFixture();
+  let sent = 0;
+  const deliver = async () => { sent++; return { delivered: true }; };
+  await start("batch", ["A", "B"]).action.send("chat", "alert", deliver);
+  await start("shift", ["A"]).action.send("chat", "alert", deliver);
+  assert.equal(sent, 1);
+  await start("unrelated", ["C"]).action.send("chat", "alert", deliver);
+  assert.equal(sent, 2);
 });

@@ -48,7 +48,8 @@ export async function exceptionRoute(route: string, deps: ExceptionRouteDeps): P
   }
   const action = /^POST \/api\/exceptions\/(retry|hand|dismiss|duty)$/.exec(route)?.[1];
   if (action === undefined) return undefined;
-  const body = await deps.readJson();
+  const body = await deps.readJson().catch(() => undefined);
+  if (!body || typeof body !== "object" || Array.isArray(body)) return { status: 400, body: apiError("body-invalid") };
   const id = String(body.id ?? "");
   const entry = deps.ledger.get(id);
   if (entry === undefined || !deps.mayRead(entry.agent) || !maySeeHelp(entry.help, deps.viewer?.person, deps.viewer?.admin)) return { status: 404, body: apiError("exception-unknown", { id }) };
