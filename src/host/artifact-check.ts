@@ -4,7 +4,7 @@ import { workDir } from "./box-paths.ts";
 import { DELIVERABLE_LIMIT_BYTES } from "./task-deliverables.ts";
 import { readZip } from "./template-zip.ts";
 import type { ToolContext } from "./tools.ts";
-import type { Task } from "./tasks.ts";
+import { isLive, type Task } from "./tasks.ts";
 import type { ExecResult } from "../protocol/index.ts";
 
 type Fingerprint = { path: string; sha256: string };
@@ -86,7 +86,7 @@ export async function beginComparison(raw: unknown, context: ToolContext, comman
     if (result.still_running) return "Comparison pending work cannot be certified. Run a foreground check when ready.";
     const after = await sample().catch(() => undefined);
     const current = tasks.get(task.id);
-    if (!current || !["doing", "open"].includes(current.status) || requestId(task) !== requestId(current) || current.assigneeId !== task.assigneeId || state?.epoch !== current.workRoot?.state.epoch ||
+    if (!current || !isLive(current.status) || current.proposedBy !== undefined || requestId(task) !== requestId(current) || current.assigneeId !== task.assigneeId || state?.epoch !== current.workRoot?.state.epoch ||
       state?.generation !== current.workRoot?.state.generation || current.workRoot?.state.status === "cancelled" || context.signal?.aborted) return unavailable;
     const stdoutDigest = hash(result.stdout);
     const commandDigest = hash(command);

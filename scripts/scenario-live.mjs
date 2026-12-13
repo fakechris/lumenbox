@@ -360,7 +360,7 @@ export async function liveEpisode(scenario, provider, deps = {}) {
 
   // Starting the container alone does not attach its tools to this orchestrator.
   const connection = await orchestrator.connectBox();
-  if (!connection.connected) throw new Error("The evaluation sandbox could not connect. No model request was sent.");
+  if (!connection.connected) throw new Error(`The evaluation sandbox could not connect. No model request was sent. ${connection.detail ?? ""}`.trim());
 
   // prompt() awaits the person's own turn; idle() waits for whatever it set going — a fork
   // reporting back, a teammate's reply — so the scorecard covers the whole episode.

@@ -107,5 +107,6 @@ test("evidence metrics read board snapshots once, ignore future edits and separa
     log: [], fromMs: T0, toMs: T0 + 60 * 60_000 });
   assert.equal(report.interruptions.blockedTasks, 1);
   assert.deepEqual(report.comparisons, { requested: 2, equal: 0, missing: 2, changed: 0, different: 0, failed: 0, doneWithGap: 2, explicitlyAcceptedWithGap: 1 });
+  assert.match(renderMetrics(report), /0 matching comparisons/);
   assert.match(renderMetrics(report), /2 done with a gap/);
 });

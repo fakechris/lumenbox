@@ -109,3 +109,20 @@ test("a renewed request cannot inherit comparisons even for identical files or a
   assert.match(await late(result), /No comparison recorded/);
   assert.equal(original(task.id)?.comparisons?.length, 1);
 });
+
+test("a live review or handoff can gain evidence without changing status, closed tasks cannot", async () => {
+  for (const status of ["review", "blocked", "done", "dropped"] as const) {
+    const tasks = new TaskStore(null);
+    const task = tasks.create({ title: "check", requester: "web", assigneeId: "agent" })!;
+    const context = { tasks, agent: { id: "agent" }, taskBinding: { taskId: task.id }, turnId: "t", toolUseId: "a",
+      box: { downloadFile: async () => ({ size: 2, base64: Buffer.from("42").toString("base64") }) } } as unknown as ToolContext;
+    const finish = await beginComparison(["/home/box/work/file", "/home/box/work/data"], context, "compute");
+    assert.ok(typeof finish === "function");
+    const get = tasks.get.bind(tasks);
+    tasks.get = id => ({ ...get(id)!, status });
+    await finish({ stdout: "42", stderr: "", exit_code: 0, timed_out: false });
+    const live = status === "review" || status === "blocked";
+    assert.equal(get(task.id)?.comparisons?.length ?? 0, live ? 1 : 0);
+    if (live) assert.equal(get(task.id)?.status, status);
+  }
+});

@@ -300,7 +300,7 @@ export function renderMetrics(metrics: Metrics): string {
     `Tokens: ${metrics.tokens.total.toLocaleString()} (${kinds || "none"}); ${Math.round(metrics.tokens.perTurn).toLocaleString()} per turn`,
     `Routines: ${metrics.routines.runs} run(s)${Object.keys(metrics.routines.byResult).length > 0 ? ` (${Object.entries(metrics.routines.byResult).map(([result, n]) => `${result} ${n}`).join(", ")})` : ""}, ${metrics.routines.tokens.toLocaleString()} tokens, median ${metrics.routines.medianSeconds.toFixed(0)} s`,
     `Plans: ${metrics.plans.done} done, ${metrics.plans.partial} partial, ${metrics.plans.failed} failed`,
-    `Requested file comparisons: ${metrics.comparisons.requested} total, ${metrics.comparisons.equal} matching bytes, ` +
+    `Requested file comparisons: ${metrics.comparisons.requested} total, ${metrics.comparisons.equal} matching comparisons, ` +
       `${metrics.comparisons.missing} missing, ${metrics.comparisons.changed} changed, ${metrics.comparisons.different} different, ` +
       `${metrics.comparisons.failed} failed, ${metrics.comparisons.doneWithGap} done with a gap (${metrics.comparisons.explicitlyAcceptedWithGap} explicitly accepted)`,
     `Interruptions: ${metrics.interruptions.blockedTasks} blocked, ${metrics.interruptions.reviewWaits} waiting for review; ` +

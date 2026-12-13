@@ -8,7 +8,7 @@ export function requestId(task: Task) {
   return task.brief?.requests.at(-1);
 }
 
-export function sameRequest(task: Task, row: ArtifactCheck) {
+export function sameRequest(task: Task, row: Pick<ArtifactCheck, "by" | "request" | "generation" | "epoch">) {
   return row.by === task.assigneeId && row.request === requestId(task) &&
     row.generation === task.workRoot?.state.generation && row.epoch === task.workRoot?.state.epoch;
 }

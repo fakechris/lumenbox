@@ -44,7 +44,7 @@ function recordingOrchestrator(connected = true) {
     constructor(options) {
       boxes.push(options.boxProvisioner?.boxName ?? DEFAULT_CONTAINER);
     }
-    async connectBox() { calls.push("connect"); return { connected }; }
+    async connectBox() { calls.push("connect"); return { connected, detail: "box unavailable" }; }
     async prompt() { calls.push("prompt"); }
   }
   return { Orchestrator, boxes, calls };
@@ -78,6 +78,6 @@ test("the scenarios' box cannot be pointed at the installation's own, by a flag 
 test("a disconnected eval sandbox fails before a live model can run without its tools", async () => {
   const stand = recordingOrchestrator(false);
   await withEnv({ AGENTBOX_CONTAINER: evalBoxName("offline"), AGENTBOX_TOKEN: "t" },
-    () => assert.rejects(liveEpisode(scenario, {}, stand), /could not connect/));
+    () => assert.rejects(liveEpisode(scenario, {}, stand), /could not connect.*box unavailable/));
   assert.deepEqual(stand.calls, ["connect"]);
 });

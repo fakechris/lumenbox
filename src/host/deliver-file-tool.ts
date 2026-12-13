@@ -12,7 +12,7 @@
  */
 import { MAIN_CONVERSATION } from "../agents/registry.ts";
 import { outcomeLine } from "../protocol/index.ts";
-import { requestId } from "./delivery-evidence.ts";
+import { requestId, sameRequest } from "./delivery-evidence.ts";
 import { checksFor, deliveryChecks } from "./artifact-check.ts";
 import { checkDeliverable } from "./deliverables.ts";
 import { DOCKER_WORK, workDir } from "./box-paths.ts";
@@ -97,6 +97,7 @@ export async function deliverFileTool(context: ToolContext, input: Record<string
   const prior = alreadyDelivered(current, path, sha256);
   // A new request or a new comparison is a new submission even if the bytes did not change.
   const again = prior && prior.id !== current.brief?.previousFile &&
+    (!current.brief?.independent || sameRequest(current, prior)) &&
     JSON.stringify(prior.comparisons ?? []) === JSON.stringify(comparisons) ? prior : undefined;
   writeSnapshot(board.path, task.id, bytes);
   const item = again ?? board.deliver(task.id, {
