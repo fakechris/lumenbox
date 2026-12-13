@@ -5166,12 +5166,13 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
           const config = loadConfig();
           const live = orchestrator.provider;
           const presets = modelPresets(live);
+          const effectiveProvider = presets.find(preset => preset.label === live.label)?.name ?? null;
           send(res, 200, {
             current: describeProvider(live),
             // What is in force right now, and which of the file's variables the shell overrides
             // (INV-1268): a saved model that the page cannot make effective says so.
             effective: {
-              provider: presets.find(preset => preset.label === live.label)?.name ?? null,
+              provider: effectiveProvider,
               customModelSlot: live.customModelSlot ?? (live.label === resolveProviderPreset("custom")!.label ? "default" : null),
               configured: await modelConfigured(live),
               label: live.label,
@@ -5186,8 +5187,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
               summaryModel: config.env?.AGENTBOX_SUMMARY_MODEL ?? null, ...userAgentSettings(config.env), // INV-2325
             },
             config: {
-              provider: config.provider ?? null,
-              ...savedModelSettings(config),
+              ...savedModelSettings(config, effectiveProvider, process.env.AGENTBOX_PROVIDER),
               boxImage: config.boxImage ?? null,
               startupItem: config.startupItem ?? false,
               ...(!kubernetes && provisioner.kind === "docker" ? { boxRegion: config.boxRegion ?? null, boxTimezone: config.boxTimezone ?? null } : {}),

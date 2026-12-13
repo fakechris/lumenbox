@@ -57,8 +57,15 @@ test("classic Settings preserves a preset proxy and restores the latest saved Cu
   assert.equal(restored.baseUrl, "https://new.test");
   assert.equal(Object.hasOwn(restored, "key"), false);
   select.value = "anthropic";
-  bindClassicModelSettings(select, { provider: null, baseUrl: "https://implicit-custom.test" }, []);
+  bindClassicModelSettings(select, { provider: null, modelOverridesProvider: "custom", baseUrl: "https://implicit-custom.test" }, []);
   assert.equal(classicModelBody(select, false).baseUrl, null, "a fallback selection does not own the old implicit Custom endpoint");
+  select.value = "openai";
+  bindClassicModelSettings(select, { provider: null, modelOverridesProvider: "openai", model: "disk-model", baseUrl: "https://preset.test" }, []);
+  select.value = "anthropic"; select.onchange();
+  select.value = "openai"; select.onchange();
+  const same = classicModelBody(select, false);
+  assert.equal(same.model, "disk-model", "switching away and back restores the launch provider's model override");
+  assert.equal(Object.hasOwn(same, "baseUrl"), false, "saving the launch provider preserves its proxy");
 });
 
 test("classic AskSecret cards distinguish and submit the request generation (INV-2591)", () => {

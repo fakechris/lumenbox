@@ -84,12 +84,13 @@ function configuredCustomSlots(config: AgentboxConfig) {
   return customModelSlots(config, resolveProviderPreset("custom")?.baseUrl);
 }
 
-export function savedModelSettings(config: AgentboxConfig) {
+export function savedModelSettings(config: AgentboxConfig, effectiveProvider: string | null, launchProvider: string | undefined) {
   const { provider, customModelSlot } = config;
   const slot = provider === "custom" && customModelSlot !== DEFAULT_CUSTOM_MODEL_SLOT
     ? config.customModelSlots?.find(value => value.name === customModelSlot) : undefined;
   const { model, baseUrl, wire } = slot ?? config;
-  return { model: model ?? null, baseUrl: baseUrl ?? null, wire: wire ?? null, customModelSlot: customModelSlot ?? null };
+  const modelOverridesProvider = provider ?? (launchProvider?.toLowerCase() || (config.baseUrl || config.env?.AGENTBOX_BASE_URL ? "custom" : effectiveProvider));
+  return { provider: provider ?? null, modelOverridesProvider, model: model ?? null, baseUrl: baseUrl ?? null, wire: wire ?? null, customModelSlot: customModelSlot ?? null };
 }
 
 export function modelProbeProfile(name: string, live: ProviderProfile, config: AgentboxConfig): ProviderProfile {

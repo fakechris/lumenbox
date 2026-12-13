@@ -1472,10 +1472,7 @@ function openSettings(tab) {
       var chosen = (data.config && data.config.provider) || (data.effective && data.effective.provider) || "";
       if (chosen) sel.value = chosen;
       bindClassicModelSettings(sel, data.config || {}, data.customModelSlots || []);
-      $("setmodel").value = (data.config && data.config.model) || "";
-      $("setbase").value = (data.config && data.config.baseUrl) || "";
       $("setboximage").value = (data.config && data.config.boxImage) || "";
-      $("setkey").value = "";
       searchPresets = (data.search && data.search.providers) || [];
       searchConfigured = "";
       for (var si = 0; si < searchPresets.length; si++) if (searchPresets[si].keyPresent) searchConfigured = searchPresets[si].name;
@@ -1500,7 +1497,6 @@ function openSettings(tab) {
       $("setsummarymodel").value = settings.summaryModel || "";
       renderEffective(data.effective, data.current);
       $("setstatus").textContent = "";
-      settingsProviderChanged();
       renderStandingGrants();
       renderBoxSection();
       if (myRole === "admin") { loadBoxQuotas(); loadPromptParts(); }

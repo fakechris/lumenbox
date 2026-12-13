@@ -434,6 +434,12 @@ test("named Custom slots preserve the legacy default and use independent endpoin
     delete process.env.AGENTBOX_BASE_URL;
     assert.equal((await post({ provider: "openai", key: "fixture-proxy-key" })).body.applied, true);
     assert.equal(loadConfig().baseUrl, upstreamUrl + "/keyless", "saving the tested key keeps the proxy");
+    writeFileSync(file, JSON.stringify({ baseUrl: upstreamUrl + "/keyless", model: "disk-model" }));
+    assert.equal((await config()).config.modelOverridesProvider, "custom", "a disk proxy without a provider belongs to implicit Custom");
+    process.env.AGENTBOX_PROVIDER = "openai";
+    const launched = (await config()).config;
+    assert.equal(launched.provider, null);
+    assert.equal(launched.modelOverridesProvider, "openai", "a launch-selected preset owns the disk overrides");
   } finally {
     stop?.(); upstream.closeAllConnections(); upstream.close();
     for (const [key, value] of saved) { if (value === undefined) delete process.env[key]; else process.env[key] = value; }

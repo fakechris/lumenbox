@@ -64,6 +64,7 @@ function modelForm() {
   box.appendChild(el("p", "why", effective.configured ? t("ui.next.model.now", running) : t("ui.next.model.notConfigured")));
   if (!admin) { box.appendChild(el("p", "why", t("ui.next.set.adminOnly"))); return box; }
   var chosen = saved.provider || effective.provider || "", searchWas = (search.filter(function (row) { return row.keyPresent; })[0] || {}).name || "";
+  var overridesProvider = saved.modelOverridesProvider || saved.provider;
   var provider = selectOf(presets.map(function (preset) { return [preset.name, preset.label + " · " + preset.model + " · " + modelKeySource(preset)]; }), chosen);
   var name = el("input"), address = el("input"), key = el("input"), keyNote = el("p", "why"), summary = el("input"), searchKey = el("input"), list = el("datalist");
   var userAgent = el("input"); userAgent.id = "set-user-agent"; userAgent.spellcheck = false; userAgent.maxLength = 200;
@@ -78,7 +79,7 @@ function modelForm() {
   var wire = selectOf([["anthropic", t("ui.next.model.wire.anthropic")], ["openai", t("ui.next.model.wire.openai")]], saved.wire || custom.wire || "anthropic");
   var vision = selectOf([["auto", t("ui.next.model.vision.auto")], ["on", t("ui.next.model.vision.on")], ["off", t("ui.next.model.vision.off")]], (config.settings || {}).vision || "auto");
   var searchProvider = selectOf([["", t("ui.next.model.noSearch")]].concat(search.map(function (row) { return [row.name, row.name]; })), searchWas);
-  name.value = saved.model || ""; address.value = saved.baseUrl || ""; summary.value = (config.settings || {}).summaryModel || "";
+  name.value = chosen === overridesProvider ? saved.model || "" : ""; summary.value = (config.settings || {}).summaryModel || "";
   key.type = "password"; searchKey.type = "password"; key.autocomplete = "off"; searchKey.autocomplete = "off"; list.id = "model-names"; name.setAttribute("list", list.id);
   var selectedSlot = function () { return customSlots.find(function (row) { return row.name === slot.value; }) || {}; };
   var fillSlot = function () {
@@ -101,7 +102,7 @@ function modelForm() {
   provider.addEventListener("change", function () {
     if (previous !== provider.value + "-global" && provider.value !== previous + "-global") {
       if (provider.value === "custom") fillSlot();
-      else { name.value = provider.value === chosen ? saved.model || "" : ""; key.value = ""; }
+      else { name.value = provider.value === overridesProvider ? saved.model || "" : ""; key.value = ""; }
     }
     previous = provider.value;
     follow();
@@ -133,7 +134,7 @@ function modelForm() {
     if (searchKey.value.trim() && !searchProvider.value) { toast(t("ui.next.model.searchNeedsProvider")); searchProvider.focus(); return; }
     save.disabled = true;
     // Getting started reads /api/setup, which only refresh() reads again: without it the list kept asking for a model (INV-2323).
-    postJson("/api/config", modelBody(form(), saved.provider)).then(function (got) { model.note = got.note || t("ui.next.settings.saved2"); model.test = ""; loadModel(); refresh(); }, function (error) {
+    postJson("/api/config", modelBody(form(), overridesProvider)).then(function (got) { model.note = got.note || t("ui.next.settings.saved2"); model.test = ""; loadModel(); refresh(); }, function (error) {
       // "Saved, but not in effect" is still a save: what the server holds is read again.
       save.disabled = false; failed(error); loadModel(); refresh();
     });
