@@ -34,7 +34,16 @@ export const SPEND_LIMIT_JS = `(function () {
       row.appendChild(field("perDay", alerts ? "{{ui.next.limits.dayAlert}}" : "{{ui.spend-limit.daily-spend-line}}", "1"));
       row.appendChild(el("span", { class: "dim" }, "{{ui.spend-limit.wake}}"));
       row.appendChild(field("perWake", alerts ? "{{ui.next.limits.wakeAlert}}" : "{{ui.spend-limit.spend-line-for-one-wake}}", "0.5"));
-      list.appendChild(row);
+      var label = el("label", {}), stops = el("input", { type: "checkbox" });
+      stops.checked = !alerts;
+      stops.onchange = function () {
+        stops.disabled = true;
+        call("POST", "/api/agents/spend-limits", { id: a.id, budgetMode: stops.checked ? "stop" : "alert" })
+          .then(function (d) { today[a.id] = d; render(); })
+          .catch(function (e) { note.textContent = e.message; render(); });
+      };
+      label.appendChild(stops); label.appendChild(document.createTextNode(" {{ui.next.limits.stops}}"));
+      row.appendChild(label); list.appendChild(row);
     });
   }
   function refresh() { return call("GET", "/api/agents/spend-limits").then(function (d) { today = d.agents || {};

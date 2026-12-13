@@ -7,6 +7,7 @@
  * it and never had one it made sent back.
  */
 
+import { randomUUID } from "node:crypto";
 import type { AgentRegistry } from "../agents/registry.ts";
 import { conversationIdFor } from "../agents/registry.ts";
 import type { BoxEntry } from "../box/boxes.ts";
@@ -94,6 +95,15 @@ export function chatFiles(deps: { boxOf: (agent: string | undefined) => ChatBox;
       } catch {
         return undefined;
       }
+    },
+    // Quarantine the directory, without reading its contents. A later online task must
+    // not inherit this turn's pending files. Never mark them as sent.
+    holdOutbox: async (chatKey: string, agent?: string) => {
+      const { client, box } = boxOf(agent);
+      if (!client) throw new Error("Cannot isolate offline files while the box is disconnected");
+      const dir = chatFilesRoot(conversationIdFor(chatKey), box).replaceAll("'", "'\\''");
+      const held = await client.exec(`if [ -d '${dir}/outbox' ]; then mv -- '${dir}/outbox' '${dir}/held-${randomUUID()}'; fi`, { actor: "host:outbox-held" });
+      if (held.exit_code !== 0 || held.timed_out) throw new Error("Could not isolate offline files");
     },
     collectOutbox: async (chatKey: string, agent?: string): Promise<{ name: string; base64: string }[]> => {
       const { client, box } = boxOf(agent);

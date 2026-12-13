@@ -133,8 +133,8 @@ type LedgerLine =
   | { kind: "resumed"; at: string; agentId: string; day: string }
   | { kind: "reservation"; at: string; row: SpendRow };
 
-interface Tally { day: string; spent: number; reserved: number; unpricedTokens: number; unpricedModels: Set<string>; warnedDay: boolean; pausedAt?: string }
-interface WakeTally { spent: number; reserved: number; unpricedTokens: number; unpricedModels: Set<string>; warned: boolean }
+interface Tally { day: string; spent: number; reserved: number; unpricedTokens: number; unpricedModels: Set<string>; warnedDay: boolean; alerted?: boolean; pausedAt?: string }
+interface WakeTally { spent: number; reserved: number; unpricedTokens: number; unpricedModels: Set<string>; warned: boolean; alerted?: boolean }
 
 const PAUSE_BY = "LumenBox (spend limit)";
 
@@ -227,18 +227,19 @@ export class SpendLimits {
    * The spend lines, the emergency ceiling, a Goal's limits and a continuous agent's long run all speak
    * through here, so a line crossed on every call is still said once.
    */
-  alertOnce(scope: string, hours: number, text: string, agentId?: string): void {
+  alertOnce(scope: string, hours: number, text: string, agentId?: string): boolean {
     const now = this.now().getTime();
-    if ((this.rolling.get(scope) ?? 0) > now) return;
+    if ((this.rolling.get(scope) ?? 0) > now) return true;
     this.settleExpired();
     const duration = Math.max(1, hours) * 3_600_000;
     try {
       if (this.deps.raise) this.deps.raise(scope, agentId, text, now + duration);
       else this.deps.notify(text);
-    } catch { this.deps.log("Spend alert could not be declared"); return; }
+    } catch { this.deps.log("Spend alert could not be declared"); return false; }
     this.rolling.set(scope, now + duration);
     try { this.write({ kind: "alert", scope, at: new Date(now).toISOString(), expires: now + duration }); }
     catch { this.deps.log("Spend window could not be persisted"); }
+    return true;
   }
 
   /** Windows that have ended are said to be over: the recovery notice on the path. Also run by `sweep`. */
@@ -327,13 +328,11 @@ export class SpendLimits {
     const dayHit = (tally.spent + tally.reserved) >= limits.perDay || tally.unpricedTokens >= limits.perDayTokens;
     const wakeHit = (wake.spent + wake.reserved) >= limits.perWake || wake.unpricedTokens >= limits.perWakeTokens;
     if (this.budgetMode(row.agentId) === "alert") {
-      if (dayHit && !tally.warnedDay) {
-        tally.warnedDay = true;
-        this.alertOnce(`spend day ${row.agentId} ${tally.day}`, 24, `${name} reached its daily spend line (${this.lineText("day", tally, limits)}). Work continues.`, row.agentId);
+      if (dayHit && !tally.alerted) {
+        tally.alerted = this.alertOnce(`spend day ${row.agentId} ${tally.day}`, 24, `${name} reached its daily spend line (${this.lineText("day", tally, limits)}). Work continues.`, row.agentId);
       }
-      if (wakeHit && !wake.warned) {
-        wake.warned = true;
-        this.alertOnce(`spend wake ${row.agentId} ${row.turnId ?? ""}`, 1, `${name} reached its spend line for one wake (${this.lineText("wake", wake, limits)}). Work continues.`, row.agentId);
+      if (wakeHit && !wake.alerted) {
+        wake.alerted = this.alertOnce(`spend wake ${row.agentId} ${row.turnId ?? ""}`, 1, `${name} reached its spend line for one wake (${this.lineText("wake", wake, limits)}). Work continues.`, row.agentId);
       }
       return { kind: "ok" };
     }

@@ -1,3 +1,4 @@
+import { neutralBrief } from "../host/testing/brief.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, existsSync, rmSync } from "node:fs";
@@ -22,10 +23,18 @@ test("missing model auth refuses before admission; configuring a model allows a 
   process.env.HOME = home; process.env.AGENTBOX_HOME = home; process.env.ANTHROPIC_CONFIG_DIR = join(home, "anthropic");
   resetConfigEnvForTests();
   let stop: (() => void) | undefined, base = "";
-  const model = createServer((req, res) => {
-    req.resume();
+  const model = createServer(async (req, res) => {
+    let body = "";
+    for await (const chunk of req) body += chunk;
+    const request = JSON.parse(body);
+    const content = neutralBrief(request.messages[0]?.content)?.content[0]?.text ?? "Hello from Ada.";
+    if (!request.stream) {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ id: "fixture", model: "fixture", choices: [{ message: { role: "assistant", content }, finish_reason: "stop" }] }));
+      return;
+    }
     res.writeHead(200, { "content-type": "text/event-stream" });
-    res.end('data: {"id":"fixture","model":"fixture","choices":[{"delta":{"content":"Hello from Ada."},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n');
+    res.end(`data: ${JSON.stringify({ id: "fixture", model: "fixture", choices: [{ delta: { content }, finish_reason: "stop" }] })}\n\ndata: [DONE]\n\n`);
   });
   try {
     const registry = new AgentRegistry(join(home, "agents")), agent = registry.create({ name: "Ada" });

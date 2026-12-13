@@ -349,3 +349,15 @@ test("INV-3011: a failed declaration stays retryable and a newer webhook expiry 
   assert.deepEqual(settled, []);
   assert.deepEqual(raised, [key]);
 });
+
+test("a stop reminder cannot swallow an administrator alert, and a failed declaration retries", () => {
+  const { deps } = harness();
+  let attempts = 0;
+  const limits = new SpendLimits({ ...deps, raise: () => { if (++attempts === 1) throw new Error("offline"); } });
+  limits.setLimits("vic", { perWake: 1, perDay: 100 });
+  limits.setBudgetMode("vic", "stop");
+  assert.equal(limits.note(row("vic", "t1", 800)).kind, "warn");
+  limits.setBudgetMode("vic", "alert");
+  for (const count of [200, 100, 100]) assert.equal(limits.note(row("vic", "t1", count)).kind, "ok");
+  assert.equal(attempts, 2);
+});

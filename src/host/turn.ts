@@ -2387,6 +2387,9 @@ ${outcome.text}`;
     // Asked before spending anything. A stop or an exhausted budget ends the turn here, at a round
     // boundary, where the transcript is consistent — aborting mid-request would leave a call with no
     // result, which is a shape the next turn cannot replay.
+    const unprepared = await delegation.beforeTools(deps.tasks, taskBinding?.taskId, reviewWork, signal);
+    const pendingBrief = !isForkConversation(conversation) && !confirmationPending && unprepared?.("finish", {});
+    const missingFile = !confirmationPending && !isForkConversation(conversation) && taskBinding && missingDelivery(deps.tasks?.get(taskBinding.taskId), true);
     const permitted = deps.policy?.check({
       kind: "model-call",
       agentId: agent.id,
@@ -2552,7 +2555,7 @@ ${outcome.text}`;
     stream.on("streamEvent", event => { deadline.event(event); outputProduced ||= deadline.produced; });
     stream.on("text", delta => {
       if (delta) { sawProgress(); textAt ??= new Date().toISOString(); }
-      if (!notice.blocked) emit({ type: "text", agentId: agent.id, agentName: agent.profile.name, delta, at: textAt });
+      if (!notice.blocked && !missingFile && !pendingBrief) emit({ type: "text", agentId: agent.id, agentName: agent.profile.name, delta, at: textAt });
     });
 
       response = await stream.finalMessage();
@@ -2892,7 +2895,6 @@ ${outcome.text}`;
       (block): block is Anthropic.ToolUseBlock => block.type === "tool_use"
     );
 
-    const unprepared = await delegation.beforeTools(deps.tasks, taskBinding?.taskId, reviewWork, signal);
     // Conduct rule 1 ("reply first") is prompt text, and prompt text is a request, not a
     // guarantee. Log what actually happened on the opening round of a person-opened turn so
     // adherence is a number in the web log rather than an impression from a chat thread.
@@ -3005,9 +3007,8 @@ ${outcome.text}`;
       // checked while it can still be fixed — a .docx that is markdown, a zip cut off, JSON that does not
       // parse, a template left unfilled. Silent when every file is fine; twice per turn at most. Delivery holds
       // back what cannot be opened regardless, so this is the chance to fix it, not the only line of defence.
-      const missingFile = !confirmationPending && !isForkConversation(conversation) && taskBinding && missingDelivery(deps.tasks?.get(taskBinding.taskId), true);
-      if (finalText.trim() && deliverableNudges < MAX_DELIVERABLE_NUDGES && box !== undefined && !isolated && !confirmationPending) {
-        const report = missingFile || (conversation === MAIN_CONVERSATION ? undefined :
+      if ((pendingBrief || finalText.trim()) && deliverableNudges < MAX_DELIVERABLE_NUDGES && !isolated && !confirmationPending) {
+        const report = pendingBrief || missingFile || (!box || conversation === MAIN_CONVERSATION ? undefined :
           deliverableReport(await outboxFindings(box, chatFilesRoot(conversation, { kind: deps.boxKind, workDir: deps.boxWorkDir })), chinese));
         if (report !== undefined) {
           deliverableNudges += 1; sentBack = finalText;
@@ -3070,10 +3071,10 @@ ${outcome.text}`;
         }
       }
 
-      if (finalText.trim()) {
-        const answer = missingFile ? (chinese ? "还没有可供下载的交付文件，任务未完成。" : "No download has been registered. The task is incomplete.")
-          : notice.answer(answerAfterSendBack(sentBack, finalText), confirmationPending, chinese);
-        if (notice.blocked && !quietGoal) emit({ type: "text", agentId: agent.id, agentName: agent.profile.name, delta: answer });
+      if (finalText.trim() || pendingBrief) {
+        const answer = delegation.incomplete(pendingBrief, missingFile, deps.tasks, taskBinding?.taskId, agent.id, turnId, chinese)
+          ?? notice.answer(answerAfterSendBack(sentBack, finalText), confirmationPending, chinese);
+        if ((notice.blocked || missingFile || pendingBrief) && !quietGoal) emit({ type: "text", agentId: agent.id, agentName: agent.profile.name, delta: answer });
         const writtenAt = new Date().toISOString();
         lastFinalText = answer; sentBack = undefined;
         if (!quietGoal) say(answer, "reply");
@@ -3377,7 +3378,7 @@ ${outcome.text}`;
             unattended,
             vault: deps.vault,
             oauth: deps.oauth,
-            delegation, reviewWork, tasks: deps.tasks, taskBinding: callBinding, progressContext, audit, resultChecks: deps.resultChecks, work, historyConversation, side: sideWork, unrequested: unrequestedTurn(inbound, work, personOpened, registry),
+            delegation, tasks: deps.tasks, taskBinding: callBinding, progressContext, audit, resultChecks: deps.resultChecks, work, historyConversation, side: sideWork, unrequested: unrequestedTurn(inbound, work, personOpened, registry),
             ...(deps.goalGate !== undefined ? { goalGate: deps.goalGate } : {}),
             scopes: deps.scopes,
             mcp,

@@ -1,3 +1,4 @@
+import { beginComparison } from "./artifact-check.ts";
 import { offlineRefusal, taskCommand } from "./offline-task.ts";
 import { deliveryTool, reviewerInspectionRefusal } from "./task-delivery-tools.ts"; import { PROPOSED_INSTEAD } from "./turn-standing.ts";
 import { isDeliveryAction } from "./task-delivery.ts"; import { evidenceDigest } from "./review-dispatch.ts";
@@ -14,7 +15,7 @@ import { approvalOf, computerWithVision, desktopGuard, visionActionSchema, visio
 import { deliveryLine } from "../cua/delivery.ts";
 import { formatExec } from "./exec-format.ts";
 import { type TellContext, tellTool, withTellTool } from "./tell.ts"; import { reminderTool, withReminderTool } from "./reminders.ts"; import { searchHistoryTool, withSearchHistoryTool } from "./search-history-tool.ts";
-import { isPollingCommand, isWaitOnly, onEndSchema, parseOnEnd } from "./job-end.ts"; import { VERIFY_TOOL, verifyTool, withVerifyTool } from "./verification-report.ts"; import { currentTaskOf, parseLevel } from "./autonomy-level.ts"; import { splitWhy, WHY_FIELD } from "./consent-case.ts"; import { describeDiscovery, DISCOVERY_FIELDS, parseDiscovery } from "./discovery.ts"; import type { JobWatch } from "./job-watch.ts"; import { deliverFileTool, withDeliverFileTool } from "./deliver-file-tool.ts"; import { promoteTool, withPromoteTool } from "./promote-tool.ts";
+import { isPollingCommand, isWaitOnly, onEndSchema, parseOnEnd } from "./job-end.ts"; import { VERIFY_TOOL, verifyTool, withVerifyTool } from "./verification-report.ts"; import { currentTaskOf, parseLevel, type Level } from "./autonomy-level.ts"; import { splitWhy, WHY_FIELD } from "./consent-case.ts"; import { describeDiscovery, DISCOVERY_FIELDS, parseDiscovery } from "./discovery.ts"; import type { JobWatch } from "./job-watch.ts"; import { deliverFileTool, withDeliverFileTool } from "./deliver-file-tool.ts"; import { promoteTool, withPromoteTool } from "./promote-tool.ts";
 /**
  * Tool definitions and dispatch.
  *
@@ -134,7 +135,6 @@ function foregroundWindowMs(): number {
 
 export interface ToolContext extends TellContext {
   delegation?: import("./work-brief.ts").ReadDelegation;
-  reviewWork?: import("./work-brief.ts").ReviewWork | undefined;
   /** A live person opened this invocation and can answer a new request. */
   personCanAnswer?: boolean;
   signal?: AbortSignal;
@@ -956,15 +956,12 @@ export function buildTools(
       {
         name: "bash",
         description:
-          "Run a shell command in your sandbox: Debian with git, curl, python3, node, ffmpeg, and whatever " +
-          "you install. Returns stdout, stderr and the exit code; a non-zero code is information, not " +
-          "necessarily a failure. Runs through bash, so pipes, redirection and globs work. The session is " +
-          "stateful: the working directory and exported variables persist, so `cd` once and an activated " +
-          "virtualenv stays active. Edit files in place with `sed -i`, a heredoc or a short script rather " +
-          "than rewriting them with write_file. To wait for a running job or external result, use `Jobs wait` — never poll with `sleep`.",
+          "Sandbox bash (Debian, git, curl, python3, node, ffmpeg). Returns stdout, stderr and exit code. Session retains cwd and exports. " +
+          "Use sed -i or scripts for edits. Jobs wait for pending work, never sleep-poll. For independent checks recompute from originals by a second method, print the result and use check.",
         input_schema: {
           type: "object",
           properties: {
+            check: { type: "array", items: { type: "string" }, description: "Compare foreground stdout exactly: [absolute output path (optional #ZIP-entry), original input path, ...]." },
             command: { type: "string", description: "The command to run." }, ...WHY_FIELD, // INV-1651
             secrets: { type: "array", items: { type: "string" }, description: "Secrets the person let your sandbox use, by name, in this command's environment only." },
             secret_stdin: { type: "string", description: "One of them also on stdin, for a --…-stdin flag." },
@@ -2769,6 +2766,8 @@ export async function dispatchTool(
       }
       const foregroundMs = foregroundWindowMs();
       const routinesWritten = await shellSkillWrites(box, skillsOf(context), context.templateSetup === undefined ? wrote : [], slug => context.skillProvenance?.routineBorn?.(slug, context.agent.id));
+      const compare = await beginComparison(input.check, context, command);
+      context.signal?.throwIfAborted();
       const running = box.exec(taskCommand(command, context), {
         cwd: input.cwd ? String(input.cwd) : context.defaultCwd,
         timeoutMs: input.timeout_ms ? Number(input.timeout_ms) : undefined,
@@ -2831,7 +2830,8 @@ export async function dispatchTool(
       }
       const shown = formatExec(result, input.timeout_ms ? Number(input.timeout_ms) : undefined, foregroundMs, ending);
       const said = secrets !== undefined ? `${shown}\n\n${sandboxSecretsNote(secrets.names, stdinName)}` : shown;
-      return { text: said + await routinesWritten(), outcome: result.timed_out || result.exit_code !== 0 ? "failed" : "ok" };
+      const comparison = typeof compare === "function" ? await compare(result) : compare;
+      return { text: said + await routinesWritten() + (comparison ? "\n" + comparison : ""), outcome: result.timed_out || result.exit_code !== 0 ? "failed" : "ok" };
     }
 
     case "Orchestrate": {
@@ -4636,11 +4636,11 @@ export async function dispatchTool(
         const blockedBy = parseBlockers(input.blocked_by); const parentRaw = typeof input.parent === "string" ? input.parent.trim().toLowerCase() : "";
         const parent = parentRaw === "none" || propose || goalArea !== "" ? undefined : parentRaw !== "" ? board.get(parentRaw) : currentTaskOf(context); // a piece of the task in hand is what that task waits on (INV-1740)
         if (parentRaw !== "" && parentRaw !== "none" && parent === undefined) return { text: `No task ${parentRaw} on the board to be part of.`, isError: true };
-        const scope = currentTaskOf(context)?.level ?? 4;
+        const scope = Math.min(currentTaskOf(context)?.level ?? 4, parent?.level ?? 5) as Level;
         if ((parseLevel(input.level) ?? scope) > scope) return { isError: true, outcome: "refused", text: "A child cannot widen its parent’s scope." };
         let created: Task | undefined; try { created = board.create({ ...(blockedBy !== undefined && blockedBy.length > 0 ? { blockedBy } : {}),
           ...(goalArea !== "" ? { goal: { area: goalArea, ...(typeof input.commitment === "string" ? { commitment: input.commitment } : {}) } } : {}),
-          title: String(input.title ?? ""), offline: input.offline === true,
+          title: String(input.title ?? ""), offline: parent?.offline || input.offline === true,
           ...(input.temporary === true ? { temporary: true } : {}),
           ...(typeof input.description === "string" ? { description: input.description } : {}),
           requester: context.agent.id, origin: {kind: propose || discovery ? "internal" : parent?.origin?.kind ?? (context.work?.isolated && context.work.owner === context.agent.id ? "user" : "internal"), ...(propose ? {} : { asked: true as const }), ...(context.work ? {workId:context.work.id} : {}), ...(parent ? {parentId:parent.id} : {})},
@@ -4649,7 +4649,7 @@ export async function dispatchTool(
           ...(context.conversation !== undefined ? { conversation: context.conversation } : {}),
           ...(contract !== undefined ? { contract } : {}),
           ...(propose ? { proposedBy: context.agent.id } : {}), ...(discovery !== undefined ? { discovery } : {}),
-          ...(typeof input.due === "string" && input.due.trim() !== "" ? { due: input.due } : {}), level: parseLevel(input.level) ?? (scope === 5 ? 4 : scope),
+          ...(typeof input.due === "string" && input.due.trim() !== "" ? { due: input.due } : {}), ...(parseLevel(input.level) || scope < 4 || board.evalMode && scope < 5 ? { level: parseLevel(input.level) ?? scope } : {}),
         }); } catch (error) { if (error instanceof BlockerError) return { text: error.message, isError: true }; throw error; }
         if (created === undefined) return { text: "A task needs a title.", isError: true };
         const told = context.unrequested === true ? ` ${PROPOSED_INSTEAD}` : tellAssignee(context, created.id, created.title, assigneeId);

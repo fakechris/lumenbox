@@ -8,6 +8,7 @@ export type ReviewWork = (system: string, prompt: string) => Promise<string | un
 export type MeteredReview = (system: string, prompt: string, meter: import("./turn.ts").Meter) => Promise<string | undefined>;
 export interface WorkBrief {
   requests: string[];
+  explicit?: string[];
   offline: boolean;
   adviceOnly: boolean;
   signOff: boolean;
@@ -17,7 +18,7 @@ export interface WorkBrief {
 }
 export const briefInstruction = `Interpret the user's own constraints, in any language. Return only JSON with five booleans:
 {"offline":false,"adviceOnly":false,"signOff":false,"independent":false,"fileDelivery":false}
-offline: explicit restriction to local data, no network, downloads or external tools. Merely working in a sandbox does not require this.
+offline: require local execution without network access. Distinguish a ban on network use from limits on evidence sources, recipients or publishing. Working in a sandbox alone does not require this.
 adviceOnly: explicitly limit work to a proposal or prohibit execution. Analysis, preparing a file or writing and running code are ordinary work.
 signOff: explicitly reserve acceptance for a person. Asking for a deliverable or verification alone does not do this.
 independent: explicitly require independent validation, cross-check or a second method.
@@ -33,26 +34,6 @@ export function parseBrief(raw: string | undefined, requests: string[]): WorkBri
   } catch { return; }
 }
 
-/** Only restrictive fields accumulate. A later request cannot lift an earlier constraint. */
-export function withBrief(task: Task, brief: WorkBrief): Task {
-  const prior = task.brief;
-  const previousFile = brief.fileDelivery ? task.deliverables?.at(-1)?.id : prior?.previousFile;
-  const merged = {
-    requests: [...new Set([...(prior?.requests ?? []), ...brief.requests])].slice(-64),
-    offline: !!(task.offline || prior?.offline || brief.offline),
-    adviceOnly: !!(prior?.adviceOnly || brief.adviceOnly),
-    independent: !!(prior?.independent || brief.independent),
-    fileDelivery: !!(prior?.fileDelivery || brief.fileDelivery),
-    ...(previousFile ? { previousFile } : {}),
-    signOff: !!(task.signOff || brief.signOff),
-  };
-  return { ...task, brief: merged,
-    ...(merged.offline ? { offline: true } : {}),
-    ...(merged.signOff ? { signOff: true } : {}),
-    ...(brief.adviceOnly && (task.level ?? 4) > 2 ? { level: 2, levelBy: "agent" } : {}),
-  };
-}
-
 export function missingDelivery(task?: Task, nudge = false): string | undefined {
   if (!task?.brief?.fileDelivery || nudge && !["open", "doing"].includes(task.status)) return;
   const file = task.deliverables?.at(-1);
@@ -62,15 +43,29 @@ export function missingDelivery(task?: Task, nudge = false): string | undefined 
 
 /** One interpretation per human request, before the batch runs. Never classify tool results. */
 export class ReadDelegation {
+  incomplete(pending: unknown, missing: unknown, board: TaskStore | undefined, id: string | undefined, agent: string, turn: string, chinese: boolean) {
+    if (pending && id && board?.get(id)?.status !== "blocked") {
+      const reason = chinese ? "未能确认任务约束，工作尚未完成。" : "The constraints could not be established. Work is incomplete.";
+      board?.deliveryCommand(id, "handoff", agent, { note: reason }, turn);
+      return reason;
+    }
+    if (missing) return chinese ? "还没有可供下载的交付文件，任务未完成。" : "No download has been registered. The task is incomplete.";
+    return undefined;
+  }
   private fallback = false;
-  private pending: InboundMessage[] = [];
+  private pending: Pick<InboundMessage, "id" | "text">[] = [];
   add(batch: readonly InboundMessage[]) {
     this.pending.push(...batch.filter(m => m.fromId === "user" && !m.synthetic && m.text.trim()));
   }
   async beforeTools(board: TaskStore | undefined, id: string | undefined, ask: ReviewWork | undefined, signal: AbortSignal) {
-    if (!ask || !board || !id || !this.pending.length) return;
+    if (!ask || !board || !id) return;
     const task = board.get(id);
     if (!task?.workRoot) return;
+    // A recovery message is synthetic. Recover the actual started request, never its synthetic substitute.
+    for (const row of task.workRoot.requests ?? []) {
+      if (row.state === "started" && row.pendingBrief && !this.pending.some(m => m.id === row.id))
+        this.pending.push({ id: row.id, text: row.pendingBrief });
+    }
     const fresh = this.pending.filter(m => !task.brief?.requests.includes(m.id));
     if (!fresh.length) return;
     const requests = fresh.map(m => m.id);
@@ -80,7 +75,8 @@ export class ReadDelegation {
     if (!brief) {
       this.fallback = true;
       return (name: string, input: Record<string, unknown>) => {
-        if (["read_file", "list_dir", "Tell", "AskUser", "ShowUI"].includes(name)) return;
+        if (!this.fallback || name === "finish" && board.get(id)?.status === "blocked") return;
+        if (["read_file", "list_dir", "AskUser", "ShowUI"].includes(name) || name === "Tell" && !input.files) return;
         if (name === "Tasks" && (["read", "list"].includes(String(input.action)) || input.id === id &&
           (input.action === "handoff" || input.action === "update" && typeof input.brief === "string"))) return;
         return `Constraint reader unavailable. Interpret the user's request yourself before acting. Call Tasks(action=update,id=${id},brief=<JSON string>). ${briefInstruction}`;
@@ -114,7 +110,7 @@ export function workReviewer(host: Pick<import("./orchestrator.ts").Orchestrator
         model: provider.model, max_tokens: Math.min(768, provider.maxTokens),
         ...effortConfig(provider, "review"), system, messages: [{ role: "user", content: prompt }],
       }, { signal: AbortSignal.any([signal, AbortSignal.timeout(30000)]) });
-      meter(system === briefInstruction ? "brief" : "review", provider, response.usage);
+      meter("brief", provider, response.usage);
       if (response.stop_reason !== "end_turn") return;
       return response.content.flatMap(block => block.type === "text" ? [block.text] : []).join("\n");
     } catch { signal.throwIfAborted(); return; }

@@ -25,3 +25,7 @@ printf '%s' 'local' | cat
 wait`, context);
 assert.equal(run(shell), "local" + "blocked\n".repeat(3));
 console.log("Offline shell and background child verified");
+const change = taskCommand("cd /tmp; exit 7", context);
+const again = taskCommand("pwd", context);
+assert.equal(run(change + '\necho "$?"\n' + again), "7\n/tmp\n");
+console.log("Offline shell preserves directory and exit status");

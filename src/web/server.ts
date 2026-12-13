@@ -1349,6 +1349,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
       mode: () => orchestrator.answerReviewMode(),
       sampled: messageId => orchestrator.sampledForAnswerReview(messageId), review: input => orchestrator.reviewAnswer(input),
     },
+    offlineTask: id => orchestrator.tasks?.get(id)?.offline === true,
     owedUnderReply: owedToChat(id => orchestrator.tasks?.get(id)), // what the result note asks or says is not verified follows a reply that left it out (INV-1922, INV-1923)
     attachToReply: chatKey => orchestrator.routineAttachments.take(chatKey), forkTally: taskId => orchestrator.pendingWork?.forks?.tallyLine(taskId), // "分了 N 个子任务" under the reply (INV-1667)
     ingress,

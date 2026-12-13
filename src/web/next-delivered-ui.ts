@@ -63,6 +63,16 @@ function deliveredEntry(taskId, file, previews) {
   var save = el("a", "act", t("ui.next.need.download"));
   save.href = deliverableAddress(taskId, newest.id); save.setAttribute("download", newest.name || "");
   row.appendChild(open); row.appendChild(save); box.appendChild(row);
+  if (newest.comparisons) {
+    var checks = newest.comparisons;
+    if (!checks.length) box.appendChild(el("div", "why", t("ui.next.delivered.absent")));
+    checks.forEach(function (check) {
+      var args = { file: check.entry || newest.name };
+      var msg = check.status === "equal" ? t("ui.next.delivered.equal", args) : check.status === "different" ? t("ui.next.delivered.different", args) :
+        check.status === "changed" ? t("ui.next.delivered.changed", args) : t("ui.next.delivered.failed", args);
+      box.appendChild(el("div", "why", msg));
+    });
+  }
   file.said.forEach(function (line) { box.appendChild(el("div", "why", line)); });
   var under = el("div", "embeds");
   open.addEventListener("click", function () { toggleDelivered(open, under, taskId, newest, previews); });

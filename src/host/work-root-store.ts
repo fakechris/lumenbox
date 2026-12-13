@@ -1,4 +1,5 @@
 /** Durable root ownership lives on task snapshots; focus is a projection, not another task store. */
+import { requestControls } from "./request-controls.ts";
 import { createHash } from "node:crypto";
 import { redactText } from "./secret-redaction.ts";
 import type { InboundMessage } from "../agents/admitted-message.ts";
@@ -22,6 +23,7 @@ export interface RootRequest {
   state: "prepared" | "queued" | "started";
   admission?: number;
   selectionTaskId?: string;
+  pendingBrief?: string;
   requestOf?: string;
 }
 export interface TaskWorkRoot {
@@ -303,6 +305,7 @@ export class TaskWorkRoots implements RootPersistence {
     const request: RootRequest = {
       id: message.id,
       hash,
+      ...(!message.synthetic && message.fromId === "user" ? { pendingBrief: redactText(message.text) } : {}),
       relation: continuing ? "continue" : task ? "explicit" : "new",
       state: "prepared",
       ...(message.requestOf ? { requestOf: message.requestOf } : {}),
@@ -313,13 +316,9 @@ export class TaskWorkRoots implements RootPersistence {
       requests: [...(task?.workRoot?.requests ?? []), request],
       ...(task?.workRoot?.automatic || (task?.sourceMessageId === message.id && !task.pursuit) ? { automatic: true } : {}),
     };
-    // An explicit first-line directive is applied at admission, before the first model call.
-    const lines = message.text.split("\n");
-    const offline = lines[0]?.trim() === "[offline]";
-    const constraints = offline ? { offline: true as const } : {};
+    const { title, fields: constraints } = requestControls(message.text, task);
     if (!task) {
       workRoot.automatic = true;
-      const title = lines.slice(offline ? 1 : 0).find(line => line.trim())?.trim() ?? "";
       task = this.create({
         ...constraints,
         title: redactText(title).slice(0, 180) || "User request",

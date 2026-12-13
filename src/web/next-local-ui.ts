@@ -1,3 +1,4 @@
+import { requestControlNames } from "../host/request-controls.ts";
 /**
  * An agent's folders on this computer, in its conversation (INV-2394; the approved prototype, A–G, I, J).
  *
@@ -65,7 +66,7 @@ export const NEXT_LOCAL_CSS = `
   bottom: calc(100% - 8px);
   left: max(24px, calc((100% - 780px) / 2));
   z-index: 30;
-  min-width: 300px;
+  min-width: min(300px, 85vw); max-height: 65vh; overflow: auto;
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: 12px;
@@ -232,6 +233,22 @@ function renderPlusMenu(agent) {
     if (typeof renderComposerMenu === "function") renderComposerMenu();
   });
   menu.appendChild(useSkill);
+  var controls = el("select", "act");
+  controls.id = "task-control"; controls.setAttribute("aria-label", t("ui.local.constraints"));
+  controls.appendChild(el("option", "", t("ui.local.constraints")));
+  var labels = { offline: t("ui.local.noNetwork"), "advice-only": t("ui.local.proposal"), "sign-off": t("ui.local.confirm"),
+    "independent-check": t("ui.local.checkResult"), "file-delivery": t("ui.local.download") };
+  ${JSON.stringify(requestControlNames)}.forEach(function (name) {
+    var option = el("option", "", labels[name]); option.value = name; controls.appendChild(option);
+  });
+  controls.addEventListener("click", function (event) { event.stopPropagation(); });
+  controls.addEventListener("change", function () {
+    if (!controls.selectedIndex) return;
+    var input = $("composer-text"), tag = "[" + controls.value + "]", newline = String.fromCharCode(10);
+    if (input.value.split(newline)[0] !== tag) input.value = tag + newline + input.value;
+    localUi.plus = false; renderPlusMenu(agent); input.dispatchEvent(new Event("input", { bubbles: true })); input.focus();
+  });
+  menu.appendChild(controls);
   if (typeof canDriveAgents === "function" && canDriveAgents()) {
     var connectApp = el("button", ""), appCopy = el("span", "", t("ui.next.plus.connectApps"));
     connectApp.type = "button"; connectApp.dataset.plusAction = "apps";

@@ -624,7 +624,8 @@ test("a file is given three ways — \"+\" → Upload a file…, a drop on the c
     el: fakeEl, t: (key: string) => key, fileIcon: () => fakeEl("svg"),
   });
   renderPlusMenu({ id: "ada", name: "Ada" });
-  assert.deepEqual([menu.hidden, menu.kids.length, menu.kids[0]!.kids[1]!.text], [false, 2, "ui.attach.upload"], "an organisation's member, with no computer here, still has upload and use-skill");
+  assert.deepEqual([menu.hidden, menu.kids.length, menu.kids[0]!.kids[1]!.text], [false, 3, "ui.attach.upload"], "an organisation's member still has upload, use-skill and explicit constraints");
+  assert.equal(menu.kids[2]!.kids.length, 6, "constraint selector has a label and five choices");
   menu.kids[0]!.press!();
   assert.equal(picked, 1, "it opens the file picker");
 });
