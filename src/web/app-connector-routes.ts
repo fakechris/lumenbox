@@ -1,3 +1,5 @@
+import { OAuthGate } from "../host/oauth.ts";
+import { OrgReads } from "../host/org-reads.ts";
 /**
  * Web routes for "Connect Apps (Apps & MCP)" and conversational Custom connectors (INV-2777).
  * Kept out of server.ts to preserve file-size ceilings and keep role/sandbox isolation testable.
@@ -221,8 +223,10 @@ export function isAppConnectorRoute(route: string): boolean {
     || route.includes("/api/org-catalog") || route.includes("/api/org-topology") || route === "GET /api/chat-channels/summary";
 }
 
-export function createOrgConnectorStores(home: string): { orgConnectors: OrgConnectorStore; orgCatalog: OrgSharedCatalogStore } {
-  return { orgConnectors: new OrgConnectorStore(home), orgCatalog: new OrgSharedCatalogStore(home) };
+export function createOrgConnectorStores(home: string, vault: import("../host/vault.ts").Vault) {
+  const orgConnectors = new OrgConnectorStore(home);
+  const oauth = new OAuthGate(vault, undefined, undefined, new OrgReads(orgConnectors, vault));
+  return { oauth, orgStores: { orgConnectors, orgCatalog: new OrgSharedCatalogStore(home) } };
 }
 
 export async function appConnectorRoute(deps: AppConnectorRouteDeps, ctx: AppConnectorRouteContext): Promise<boolean> {

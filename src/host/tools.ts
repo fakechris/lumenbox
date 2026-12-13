@@ -1,3 +1,4 @@
+import { connectorTool } from "./connector-tools.ts";
 import { beginComparison } from "./artifact-check.ts";
 import { offlineRefusal, taskCommand } from "./offline-task.ts";
 import { deliveryTool, reviewerInspectionRefusal } from "./task-delivery-tools.ts"; import { PROPOSED_INSTEAD } from "./turn-standing.ts";
@@ -774,34 +775,7 @@ export function buildTools(
 ): Anthropic.Tool[] {
   const tools: Anthropic.Tool[] = [];
 
-  if (connectors.length > 0) {
-    tools.push({
-      name: "connector_request",
-      description:
-        `Call a connected service's API as the person who authorized it: ${connectors.join(", ")}. ` +
-        "Name the connector, the HTTP method and the API path (relative to the service's API base, " +
-        "e.g. /user/repos for GitHub, /im/v1/messages for Feishu) and a JSON body when the call " +
-        "takes one. The host attaches the credential and refreshes it when it lapses; you never " +
-        "see it and must not ask for it. Reads are free; a write is reviewed like any outward act.",
-      input_schema: {
-        type: "object",
-        properties: {
-          connector: { type: "string", description: `One of: ${connectors.join(", ")}.` },
-          method: { type: "string", description: "GET, POST, PUT, PATCH or DELETE. Default GET." },
-          path: { type: "string", description: "The API path, starting with /. Query string allowed." },
-          body: { description: "A JSON value sent as the request body, for methods that take one." },
-          headers: {
-            type: "object",
-            description:
-              "Extra request headers. Send `Idempotency-Key` on a POST that must not be done twice: " +
-              "with it, a call whose answer is lost is sent again once; without it, a lost answer is " +
-              "reported as unknown and left for you to check (INV-525).",
-          },
-        },
-        required: ["connector", "path"],
-      },
-    });
-  }
+  if (connectors.length > 0) tools.push(connectorTool(connectors));
 
   // The common office writes, as tools rather than raw API calls (INV-754): each action is tiered
   // by who it reaches in side-effects.ts, and the vendor's quirks are handled once, here.
@@ -3539,6 +3513,10 @@ export async function dispatchTool(
       if (connector === "" || path === "") return { text: outcomeLine("failed", "connector and path are both required"), isError: true };
       if (!path.startsWith("/") || path.startsWith("//")) return { text: outcomeLine("failed", "path must start with a single /"), isError: true };
       if (!["GET", "POST", "PUT", "PATCH", "DELETE"].includes(method)) return { text: outcomeLine("failed", `${method} is not a method this tool sends`), isError: true };
+      if (connector.startsWith("orgc_") && context.oauth?.orgReads) {
+        const who = { agentId: context.agent.id, boxId: boxOfAgent(context)?.id, principalId: context.caller?.userId };
+        return context.oauth.orgReads.read(connector, who, input, context.signal);
+      }
       const auth = await connectorAuth(context, connector);
       if ("refused" in auth) return { text: auth.refused, isError: true };
       const { provider, token } = auth;

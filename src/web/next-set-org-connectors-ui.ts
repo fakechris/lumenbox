@@ -1,12 +1,5 @@
-/**
- * Organisation connections UI (INV-2781, INV-2810):
- *   - Admin block (`renderOrgConnectorsAdminBlock`): records an OAuth app, a shared secret for an endpoint, or an MCP
- *     template with a personal key slot, visible to all members. It says plainly that no agent uses one yet, and a
- *     connection whose secret was lost to the old shared ids asks for it again in place.
- *   - Member block (`renderOrgConnectorsMemberBlock`), inside "Connect apps -> Org provided": what the organisation has
- *     recorded, each marked "not available yet". No bind, no enable, no "ready": none of them does anything for an
- *     agent yet. A personal key saved before INV-2810 can be removed.
- */
+/** Organisation connections. Only an explicit managed read can be used by the named agent (INV-3041). */
+
 
 export const NEXT_SET_ORG_CONNECTORS_CSS = `
 .orgc-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 10px; }
@@ -48,8 +41,10 @@ function orgConnBadges(item) {
   } else {
     badges.appendChild(el("span", "chip", t("ui.next.orgc.scopeAll")));
   }
-  var idle = el("span", "chip", t("ui.next.orgc.notInUse"));
-  idle.dataset.orgcNotInUse = "1";
+  var reader = (next.agents || {})[item.readerId];
+  var idle = el("span", "chip", item.readFailed ? t("ui.next.orgc.readFailed") : item.inUse ?
+    t("ui.next.orgc.readEnabled", { name: reader && reader.name || item.readerId }) : t("ui.next.orgc.notInUse"));
+  if (!item.inUse) idle.dataset.orgcNotInUse = "1";
   badges.appendChild(idle);
   return badges;
 }
@@ -67,7 +62,7 @@ function renderOrgConnAdminForm() {
   });
   form.appendChild(modeTabs);
 
-  var nameIn = el("input"), descIn = el("input");
+  var nameIn = el("input"), descIn = el("input"), readerIn = el("select");
   nameIn.placeholder = t("ui.next.orgc.namePlaceholder");
   descIn.placeholder = t("ui.next.orgc.descPlaceholder");
   var row1 = el("div", "orgc-row");
@@ -94,6 +89,18 @@ function renderOrgConnAdminForm() {
     rB.appendChild(labelled(t("ui.next.orgc.endpointLabel"), urlIn));
     rB.appendChild(labelled(t("ui.next.orgc.managedSecretLabel"), secretIn));
     form.appendChild(rB);
+    var off = el("option", "", t("ui.next.orgc.recordOnly"));
+    off.value = "";
+    readerIn.appendChild(off);
+    Object.keys(next.agents || {}).forEach(function (id) {
+      var agent = next.agents[id];
+      if (!agent || !agent.boxId) return;
+      var opt = el("option", "", (agent.name || id) + " · " + agent.boxId);
+      opt.value = id;
+      readerIn.appendChild(opt);
+    });
+    form.appendChild(labelled(t("ui.next.orgc.readAgent"), readerIn));
+    form.appendChild(el("p", "why", t("ui.next.orgc.readHint")));
   } else {
     urlIn.placeholder = t("ui.next.orgc.endpointPlaceholder");
     slotIn.placeholder = t("ui.next.orgc.slotPlaceholder");
@@ -102,13 +109,15 @@ function renderOrgConnAdminForm() {
     rC.appendChild(labelled(t("ui.next.orgc.slotLabel"), slotIn));
     form.appendChild(rC);
   }
-  form.appendChild(el("p", "why", t("ui.next.orgc.scopeAllNote")));
+  if (orgConnUi.mode !== "managed_secret") form.appendChild(el("p", "why", t("ui.next.orgc.scopeAllNote")));
 
   var acts = el("div", "acts");
   var save = el("button", "act-primary", t("ui.next.orgc.saveBtn"));
   var cancel = el("button", "act", t("ui.next.auto.cancel"));
   save.disabled = orgConnUi.saving;
   save.addEventListener("click", function () {
+    var reader = readerIn.value && next.agents[readerIn.value];
+    if (readerIn.value && (!reader || !reader.boxId)) return;
     var payload = {
       name: nameIn.value.trim(),
       description: descIn.value.trim(),
@@ -119,7 +128,8 @@ function renderOrgConnAdminForm() {
       managedSecret: orgConnUi.mode === "managed_secret" ? secretIn.value.trim() : "",
       endpointUrl: urlIn.value.trim(),
       secretSlotName: slotIn.value.trim(),
-      visibility: { kind: "all_members" },
+      readerId: reader ? readerIn.value : undefined,
+      visibility: reader ? { kind: "boxes", boxIds: [reader.boxId] } : { kind: "all_members" },
     };
     orgConnUi.saving = true;
     render();
@@ -199,8 +209,8 @@ function renderOrgConnectorsAdminBlock(view) {
       if (item.description) card.appendChild(el("p", "why", item.description));
       if (item.secretNeeded) {
         card.appendChild(el("p", "why", t("ui.next.orgc.secretNeededWhy")));
-        card.appendChild(orgConnReenter(item));
       }
+      if (item.secretNeeded || item.readerId) card.appendChild(orgConnReenter(item));
       var acts = el("div", "acts");
       var rm = el("button", "act-danger", t("ui.next.vault.remove"));
       rm.addEventListener("click", function () {

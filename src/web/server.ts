@@ -336,7 +336,6 @@ import { clientTokenRoute } from "./client-token-routes.ts"; // docs/106 §4
 import { Vault, type Grant } from "../host/vault.ts";
 import { connectorSecretIds, migratePersonalBoxGrants } from "../host/vault-box-grants.ts";
 import { setRedactionSource, redactText } from "../host/secret-redaction.ts";
-import { OAuthGate } from "../host/oauth.ts";
 import { MemoryAdmin } from "../host/memory-admin.ts";
 import { CONNECT_CODE_TTL_MS, ConnectCodeStore } from "../box/connect-codes.ts";
 import { FollowUpBudget } from "../host/follow-up-budget.ts";
@@ -649,8 +648,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
   // Every record write and model request hides what this vault holds (INV-1186).
   setRedactionSource(() => vault.redactionEntries());
   // The OAuth gate over it (INV-422): tokens minted and refreshed here, never shown.
-  const oauth = new OAuthGate(vault);
-  const orgStores = createOrgConnectorStores(agentboxHome());
+  const { oauth, orgStores } = createOrgConnectorStores(agentboxHome(), vault);
   const skillsPrefs = new SkillsPrefsStore(agentboxHome());
   // Memory as a person sees and corrects it (INV-426): reads the registry's files, writes retractions and edits with a version check, audits to memory-audit.jsonl.
   const memoryAdmin = new MemoryAdmin(registry, join(agentboxHome(), "memory-audit.jsonl"));

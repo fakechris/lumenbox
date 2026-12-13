@@ -1,3 +1,4 @@
+import { connectorsFor } from "./connector-tools.ts";
 import { toolResultBlock, ExecutionNotice } from "./tool-outcome.ts";
 import { commitToolResults } from "./tool-outcome.ts";
 import { hadAnswered, toolUnavailableNote } from "./turn-closing.ts";
@@ -378,26 +379,6 @@ function truncateOldestResults(
  * the bundles its box carries. Undefined when neither says anything, so the section is
  * simply absent.
  */
-/** The OAuth connections this agent may call: provider ids, by grant, without an audit line. */
-function connectorsFor(deps: { oauth?: OAuthGate; vault?: Vault; bundles?: BundleStore; caller?: { userId?: string } }, agent: { id: string }, registry: AgentRegistry): string[] {
-  if (deps.oauth === undefined || deps.vault === undefined) return [];
-  let box: { id: string; name: string } | undefined;
-  try {
-    const found = registry.boxOf(agent.id);
-    box = { id: found.id, name: found.name };
-  } catch {
-    box = undefined;
-  }
-  const caller = {
-    agentId: agent.id,
-    ...(deps.caller?.userId !== undefined ? { principalId: deps.caller.userId } : {}),
-  };
-  return deps.oauth
-    .connected()
-    .filter(connection => deps.vault!.covers(connection.id, { ...caller, scopeGrants: deps.bundles?.grantsSecret(box, connection.id) === true }))
-    .map(connection => connection.provider);
-}
-
 function placeOf(registry: AgentRegistry, agentId: string, bundles: BundleStore | undefined) {
   const installation = readInstallationInstructions();
   let boxName: string | undefined;

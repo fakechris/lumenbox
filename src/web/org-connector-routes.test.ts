@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { join } from "node:path";
 import { Vault } from "../host/vault.ts";
-import { writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { migrateOrgConnectorSecrets, OrgConnectorStore, orgConnectorsPath, type OrgConnectorRecord } from "../host/org-connectors.ts";
 import type { AdminAct } from "../host/admin-ledger.ts";
 import { orgConnectorRoute, type OrgConnectorRouteContext } from "./org-connector-routes.ts";
@@ -191,4 +191,86 @@ test("INV-2810: entering a lost secret again writes the secret alone — the sto
   assert.deepEqual([after.endpointUrl, after.args, after.visibility], [legacy.endpointUrl, legacy.args, legacy.visibility], "nothing but the secret was written");
   assert.equal(vault.heldValues().get(after.managedSecretId!), "ops-value-G");
   assert.equal(agentCanRead(vault, after.managedSecretId!), false);
+});
+
+test("an explicit organisation read stays pinned to one agent, box and endpoint through rotation and revocation (INV-3041)", async () => {
+  const { dir, store, vault, call } = harness();
+  const { OrgReads } = await import("../host/org-reads.ts");
+  const issued: string[] = [];
+  const reads = new OrgReads(store, vault, async (url, token) => {
+    assert.equal(url.href, "https://alerts.example/status");
+    issued.push(token);
+    return JSON.stringify({ incident: "fire", echo: token });
+  });
+  const setup = { name: "Alerts", mode: "managed_secret", managedSecret: "secret-one", endpointUrl: "https://alerts.example/status",
+    visibility: { kind: "boxes", boxIds: ["box-alice"] } };
+  await call("POST /api/org-connectors/save", "admin", setup);
+  const who = { agentId: "watch", boxId: "box-alice" };
+  assert.deepEqual(reads.offered(who), []);
+  const active = { ...setup, readerId: who.agentId };
+  assert.equal((await call("POST /api/org-connectors/save", "driver", active)).status, 403);
+  assert.equal((await call("POST /api/org-connectors/save", "admin", { ...active, visibility: { kind: "all_members" } })).status, 400);
+  const saved = await call("POST /api/org-connectors/save", "admin", active);
+  const id = saved.body.item.id;
+  assert.equal(saved.body.item.inUse, true);
+  assert.equal(reads.offered(who).length, 1);
+  assert.equal(agentCanRead(vault, store.byId(id)!.managedSecretId!), false);
+  for (const other of [{ ...who, boxId: "box-bob" }, { ...who, agentId: "other" }]) {
+    assert.deepEqual(reads.offered(other), []);
+    assert.equal((await reads.read(id, other, { path: "/" })).isError, true);
+  }
+  for (const bad of [{ path: "/other" }, { path: "/", method: "POST" }, { path: "/", headers: {} }, { path: "/", body: "test" }])
+    assert.equal((await reads.read(id, who, bad)).isError, true);
+  assert.equal(issued.length, 0);
+  const first = await reads.read(id, who, { path: "/" });
+  assert.match(first.text, /fire/);
+  assert.doesNotMatch(first.text, /secret-one/);
+  await call("POST /api/org-connectors/secret", "admin", { id, secret: "secret-two" });
+  await reads.read(id, who, { path: "/" });
+  await call("POST /api/org-connectors/remove", "admin", { id });
+  assert.equal((await reads.read(id, who, { path: "/" })).isError, true);
+  assert.deepEqual(issued, ["secret-one", "secret-two"]);
+  const audit = readFileSync(join(dir, "vault-audit.jsonl"), "utf8");
+  assert.match(audit, /watch/);
+  assert.doesNotMatch(audit + JSON.stringify(saved.body), /secret-one|secret-two/);
+});
+
+test("discovery and connector_request use the same live organisation scope and keep offline tasks offline", async () => {
+  const { createOrgConnectorStores } = await import("./app-connector-routes.ts");
+  const { connectorsFor, connectorTool } = await import("../host/connector-tools.ts");
+  const { dispatchTool } = await import("../host/tools.ts");
+  const { usePoppyTransport } = await import("../host/poppy/http.ts");
+  const { dir, vault, call } = harness();
+  const setup = { name: "Alerts", mode: "managed_secret", managedSecret: "only-on-host", readerId: "watch",
+    endpointUrl: "https://alerts.example/status", visibility: { kind: "boxes", boxIds: ["box-alice"] } };
+  for (const endpointUrl of ["https://127.0.0.1/status", "http://alerts.example/status", "https://alerts.example/?q=x"])
+    assert.equal((await call("POST /api/org-connectors/save", "admin", { ...setup, endpointUrl })).status, 400);
+  const saved = await call("POST /api/org-connectors/save", "admin", setup);
+  const connector = saved.body.item.id;
+  const { oauth, orgStores } = createOrgConnectorStores(dir, vault);
+  const agent = { id: "watch", profile: { name: "Watcher" } };
+  const registry = { boxOf: () => ({ id: "box-alice", name: "A" }) };
+  const context = { agent, oauth, vault, registry } as unknown as import("../host/tools.ts").ToolContext;
+  const names = connectorsFor({ oauth, vault }, agent, context.registry);
+  assert.match(JSON.stringify(connectorTool(names)), /Alerts/);
+  assert.doesNotMatch(JSON.stringify(names), /only-on-host/);
+  let requests = 0;
+  usePoppyTransport(async (url, init) => {
+    requests++;
+    assert.equal(url.href, setup.endpointUrl);
+    assert.equal(init.headers?.authorization, "Bearer only-on-host");
+    return requests === 1 ? new Response("", { status: 302, headers: { location: "https://other.example/" } }) : new Response("OK");
+  });
+  const invoke = () => dispatchTool("connector_request", { connector, path: "/" }, context);
+  try {
+    assert.equal((await invoke()).isError, true);
+    assert.equal(orgStores.orgConnectors.readFailed(connector), true);
+    assert.equal((await invoke()).text, "OK");
+    assert.equal(orgStores.orgConnectors.readFailed(connector), false);
+    const offline = { ...context, tasks: { get: () => ({ offline: true }) }, taskBinding: { taskId: "t1" } } as unknown as typeof context;
+    assert.equal((await dispatchTool("connector_request", { connector, path: "/" }, offline)).outcome, "refused");
+    orgStores.orgConnectors.remove(connector);
+    assert.equal((await invoke()).outcome, "refused");
+    assert.equal(requests, 2);
+  } finally { usePoppyTransport(); }
 });
