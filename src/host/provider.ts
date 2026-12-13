@@ -914,7 +914,7 @@ export function describeProvider(profile: ProviderProfile): string {
 
 /** Whether a provider's credential is set, without handing out its value (INV-1528, the Supervision settings). */
 export function credentialSet(keyEnv: string): boolean {
-  return credentialFor(keyEnv) !== undefined;
+  return (providerApiKey(keyEnv) ?? "") !== "" || (keyEnv === "ANTHROPIC_API_KEY" && (process.env.ANTHROPIC_AUTH_TOKEN ?? "") !== "");
 }
 
 export function providerApiKey(keyEnv: string): string | undefined {
