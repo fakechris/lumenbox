@@ -1,3 +1,4 @@
+import { comparisonGap } from "./delivery-evidence.ts";
 import type { InboundMessage } from "../agents/admitted-message.ts";
 import type { TaskStore, Task } from "./tasks.ts";
 import { effortConfig } from "./provider.ts";
@@ -35,9 +36,13 @@ export function parseBrief(raw: string | undefined, requests: string[]): WorkBri
 }
 
 export function missingDelivery(task?: Task, nudge = false): string | undefined {
-  if (!task?.brief?.fileDelivery || nudge && !["open", "doing"].includes(task.status)) return;
+  if (!task || nudge && !["open", "doing"].includes(task.status)) return;
   const file = task.deliverables?.at(-1);
-  if (file && file.id !== task.brief.previousFile) return;
+  if (!task.brief?.fileDelivery || file && file.id !== task.brief.previousFile) {
+    // Explicit human review remains available, with the gap visible on the submission.
+    if (!nudge && (task.signOff || task.reviewerId || task.contract?.acceptance)) return;
+    return comparisonGap(task);
+  }
   return `The requested file is missing. Use DeliverFile(path, note) for ${task.id} before submitting. A local path is not a download. If blocked, use Tasks handoff with the reason.`;
 }
 
@@ -49,8 +54,24 @@ export class ReadDelegation {
       board?.deliveryCommand(id, "handoff", agent, { note: reason }, turn);
       return reason;
     }
+    const task = id ? board?.get(id) : undefined;
+    if (missing && task && comparisonGap(task)) {
+      const reason = chinese ? "文件可下载，要求的核验尚未完成。" : "The file is available. The requested check remains incomplete.";
+      if (missingDelivery(task) && (task.status === "open" || task.status === "doing"))
+        board?.deliveryCommand(task.id, "handoff", agent, { note: reason }, turn);
+      return reason;
+    }
     if (missing) return chinese ? "还没有可供下载的交付文件，任务未完成。" : "No download has been registered. The task is incomplete.";
     return undefined;
+  }
+  // A repeated terminal answer with no new evidence should not consume another model call.
+  private lastGap?: string;
+  retry(report: string, task?: Task) {
+    if (!task || report !== comparisonGap(task)) return true;
+    const key = JSON.stringify([report, task.deliverables?.at(-1)?.id, task.comparisons?.at(-1)?.turn, task.comparisons?.at(-1)?.call]);
+    if (this.lastGap === key) return false;
+    this.lastGap = key;
+    return true;
   }
   private fallback = false;
   private pending: Pick<InboundMessage, "id" | "text">[] = [];

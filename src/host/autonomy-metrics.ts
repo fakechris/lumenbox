@@ -12,6 +12,9 @@
  * is written.
  */
 
+import type { Task } from "./tasks.ts";
+import { comparisonState } from "./delivery-evidence.ts";
+
 export interface MetricsInput {
   /** Lines of turns.jsonl. */
   turns: readonly string[];
@@ -31,6 +34,8 @@ export interface MetricsInput {
 }
 
 export interface Metrics {
+  /** Latest delivered file tasks in the window. Equality is not verified correctness. */
+  comparisons: { requested: number; equal: number; missing: number; changed: number; different: number; failed: number; doneWithGap: number; explicitlyAcceptedWithGap: number };
   windowHours: number;
   turns: { total: number; byHow: Record<string, number>; failedBy: Record<string, number>; medianSeconds: number; p90Seconds: number };
   /** Union of turn intervals over the window, and over the hours that had any turn at all. */
@@ -187,14 +192,35 @@ export function computeMetrics(input: MetricsInput): Metrics {
   // append-only and records the time of every move.
   let blockedTasks = 0;
   let reviewWaits = 0;
+  // The board appends full snapshots. Count each transition once, even before compaction.
+  const comparisons = { requested: 0, equal: 0, missing: 0, changed: 0, different: 0, failed: 0, doneWithGap: 0, explicitlyAcceptedWithGap: 0 };
+  const seen = new Set<string>();
+  const latest = new Map<string, Task>();
   for (const line of input.tasks) {
-    const record = parse<{ history?: { at?: string; status?: string }[]; status?: string; at?: string }>(line);
-    if (record === undefined) continue;
-    const moves = record.history ?? (record.status !== undefined ? [{ at: record.at, status: record.status }] : []);
+    const row = parse<Task & { kind?: string; task?: Task; at?: string }>(line);
+    if (!row) continue;
+    const task = row.kind === "task" ? row.task : row;
+    if (!task) continue;
+    if (task.id && Date.parse(task.updatedAt) <= toMs) latest.set(task.id, task);
+    const moves = task.history ?? [{ at: row.at, status: task.status }];
     for (const move of moves) {
-      if (!inWindow(move.at)) continue;
+      if (!inWindow(move.at) || !move.status) continue;
+      const key = JSON.stringify([task.id, move.at, move.status]);
+      if (task.id && seen.has(key)) continue;
+      seen.add(key);
       if (move.status === "blocked") blockedTasks += 1;
       if (move.status === "review") reviewWaits += 1;
+    }
+  }
+  for (const task of latest.values()) {
+    if (!inWindow(task.deliverables?.at(-1)?.at)) continue;
+    const state = comparisonState(task);
+    if (!state) continue;
+    comparisons.requested++;
+    comparisons[state]++;
+    if (state !== "equal" && task.status === "done") {
+      comparisons.doneWithGap++;
+      if (task.delivery?.action === "accept") comparisons.explicitlyAcceptedWithGap++;
     }
   }
 
@@ -223,6 +249,7 @@ export function computeMetrics(input: MetricsInput): Metrics {
 
   const turnsTotal = intervals.length;
   return {
+    comparisons,
     windowHours: windowMs / 3_600_000,
     turns: {
       total: turnsTotal,
@@ -273,6 +300,9 @@ export function renderMetrics(metrics: Metrics): string {
     `Tokens: ${metrics.tokens.total.toLocaleString()} (${kinds || "none"}); ${Math.round(metrics.tokens.perTurn).toLocaleString()} per turn`,
     `Routines: ${metrics.routines.runs} run(s)${Object.keys(metrics.routines.byResult).length > 0 ? ` (${Object.entries(metrics.routines.byResult).map(([result, n]) => `${result} ${n}`).join(", ")})` : ""}, ${metrics.routines.tokens.toLocaleString()} tokens, median ${metrics.routines.medianSeconds.toFixed(0)} s`,
     `Plans: ${metrics.plans.done} done, ${metrics.plans.partial} partial, ${metrics.plans.failed} failed`,
+    `Requested file comparisons: ${metrics.comparisons.requested} total, ${metrics.comparisons.equal} matching comparisons, ` +
+      `${metrics.comparisons.missing} missing, ${metrics.comparisons.changed} changed, ${metrics.comparisons.different} different, ` +
+      `${metrics.comparisons.failed} failed, ${metrics.comparisons.doneWithGap} done with a gap (${metrics.comparisons.explicitlyAcceptedWithGap} explicitly accepted)`,
     `Interruptions: ${metrics.interruptions.blockedTasks} blocked, ${metrics.interruptions.reviewWaits} waiting for review; ` +
       `${metrics.interruptions.perActiveHour.toFixed(2)} per active hour`,
     `Conduct: opened with a reply ${c.openedWithReply}, tool-first ${c.openedToolFirst}, interim lines ${c.interimLines}; ` +

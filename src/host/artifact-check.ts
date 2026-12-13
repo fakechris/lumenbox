@@ -1,13 +1,19 @@
+import { requestId, sameRequest } from "./delivery-evidence.ts";
 import { createHash } from "node:crypto";
 import { workDir } from "./box-paths.ts";
 import { DELIVERABLE_LIMIT_BYTES } from "./task-deliverables.ts";
 import { readZip } from "./template-zip.ts";
 import type { ToolContext } from "./tools.ts";
-import type { Task } from "./tasks.ts";
+import { isLive, type Task } from "./tasks.ts";
 import type { ExecResult } from "../protocol/index.ts";
 
 type Fingerprint = { path: string; sha256: string };
 export interface ArtifactCheck {
+  request?: string;
+  /** An already delivered snapshot, pinned before the command began. */
+  deliveryId?: string;
+  mode?: "reference" | "extract";
+  reference?: Pick<ArtifactCheck, "turn" | "call" | "commandDigest">;
   turn: string;
   call: string;
   commandDigest: string;
@@ -18,7 +24,7 @@ export interface ArtifactCheck {
   expectedDigest: string;
   stdoutDigest: string;
   exitCode: number;
-  status: "equal" | "different" | "failed" | "changed";
+  status: "equal" | "different" | "failed" | "changed" | "pending";
   generation?: number;
   epoch?: number;
   by: string;
@@ -31,6 +37,8 @@ const unavailable = "No comparison recorded. Use check=[absolute output path (op
 export async function beginComparison(raw: unknown, context: ToolContext, command: string) {
   if (raw === undefined) return;
   const { box, tasks, taskBinding, toolUseId: call, turnId: turn } = context;
+  const mode = Array.isArray(raw) && (raw[0] === "reference" || raw[0] === "extract") ? raw[0] as "reference" | "extract" : undefined;
+  if (mode) raw = (raw as string[]).slice(1);
   const task = taskBinding && tasks?.get(taskBinding.taskId);
   if (!task || !tasks || !call || !turn || !box || task.assigneeId !== context.agent.id ||
     !Array.isArray(raw) || raw.length < 2 || raw.length > 9 || !raw.every(p => typeof p === "string" && p.length <= 2048)) return unavailable;
@@ -60,36 +68,84 @@ export async function beginComparison(raw: unknown, context: ToolContext, comman
       }
     }
     if (!expected?.length) return;
-    return { fingerprints, expectedDigest: hash(expected) };
+    return { fingerprints, expectedDigest: hash(expected), size: expected.length };
   };
+  // For formats that cannot be compared verbatim, observe two separately admitted commands.
+  // Bind the second to the reference already present before it runs, not one that arrives later.
+  const latest = (t: Task) => t.comparisons?.findLast(row => row.artifact.path === path && row.entry === entry && sameRequest(t, row));
+  const prior = mode === "extract" ? latest(task) : undefined;
   const before = await sample().catch(() => undefined);
   context.signal?.throwIfAborted();
   if (!before) return unavailable;
   const state = task.workRoot?.state;
+  const delivered = task.deliverables?.findLast(file => file.path === path);
+  const deliveryId = delivered && delivered.sha256 === before.fingerprints[0]?.sha256 &&
+    delivered.by === context.agent.id && delivered.request === requestId(task) &&
+    delivered.generation === state?.generation && delivered.epoch === state?.epoch ? delivered.id : undefined;
   return async (result: ExecResult) => {
     if (result.still_running) return "Comparison pending work cannot be certified. Run a foreground check when ready.";
     const after = await sample().catch(() => undefined);
     const current = tasks.get(task.id);
-    if (!current || current.assigneeId !== task.assigneeId || state?.epoch !== current.workRoot?.state.epoch ||
+    if (!current || !isLive(current.status) || current.proposedBy !== undefined || requestId(task) !== requestId(current) || current.assigneeId !== task.assigneeId || state?.epoch !== current.workRoot?.state.epoch ||
       state?.generation !== current.workRoot?.state.generation || current.workRoot?.state.status === "cancelled" || context.signal?.aborted) return unavailable;
     const stdoutDigest = hash(result.stdout);
-    const status = result.timed_out || result.exit_code !== 0 ? "failed" :
-      JSON.stringify(before) !== JSON.stringify(after) ? "changed" : before.expectedDigest === stdoutDigest ? "equal" : "different";
+    const commandDigest = hash(command);
+    const reference = prior?.mode === "reference" && prior.status === "pending" && latest(current) === prior &&
+      prior.commandDigest !== commandDigest && (prior.turn !== turn || prior.call !== call) &&
+      JSON.stringify([prior.artifact, ...prior.sources]) === JSON.stringify(before.fingerprints) ? prior : undefined;
+    const expectedDigest = mode === "extract" ? reference?.stdoutDigest : mode === "reference" ? stdoutDigest : before.expectedDigest;
+    const status = result.timed_out || result.exit_code !== 0 || mode && !result.stdout.trim() ? "failed" :
+      JSON.stringify(before) !== JSON.stringify(after) || !expectedDigest ? "changed" :
+      mode === "reference" ? "pending" : expectedDigest === stdoutDigest ? "equal" : "different";
     tasks.recordComparison(current, {
-      turn, call, commandDigest: hash(command), at: new Date().toISOString(), by: context.agent.id,
+      request: requestId(task), ...(deliveryId ? { deliveryId } : {}), turn, call, commandDigest, at: new Date().toISOString(), by: context.agent.id,
       artifact: before.fingerprints[0]!, sources: before.fingerprints.slice(1), ...(entry ? { entry } : {}),
-      expectedDigest: before.expectedDigest, stdoutDigest, status, exitCode: result.exit_code,
+      ...(mode ? { mode } : {}),
+      ...(reference ? { reference: { turn: reference.turn, call: reference.call, commandDigest: reference.commandDigest } } : {}),
+      expectedDigest: expectedDigest ?? "", stdoutDigest, status, exitCode: result.exit_code,
       ...(state ? { generation: state.generation, epoch: state.epoch } : {}),
     });
-    return `Comparison: ${status}. Only checks stdout bytes against the named output. Independence and correctness require separate evidence.`;
+    if (!mode && status === "different") return `Comparison: different. Output file or entry: ${before.size} bytes. Command stdout: ${Buffer.byteLength(result.stdout)} bytes. ` +
+      "Print only recomputed data. Check line endings and headers. Do not copy the answer or change it to pass. If formats differ, use reference and extract with identical paths.";
+    if (status === "pending") return "Reference saved. Print the corresponding values from the artifact with another command, replacing reference with extract in check.";
+    if (mode === "extract" && !reference) return "No matching reference. Start again with reference, then extract using a distinct command and the same files.";
+    const applied = deliveryId && current.deliverables?.findLast(file => file.path === path)?.id === deliveryId;
+    const target = applied ? "Recorded on the delivered snapshot. No need to deliver unchanged bytes again. " : "";
+    return `Comparison: ${status}. ${target}Only compares ${mode ? "the two commands’ outputs" : "stdout bytes against the named output"}. ` +
+      "Independence and correctness require separate evidence.";
   };
 }
 
 export function checksFor(task: Task, path: string, digest: string) {
   const latest = new Map<string, ArtifactCheck>();
   for (const row of task.comparisons ?? []) {
-    if (row.artifact.path === path && row.by === task.assigneeId && row.generation === task.workRoot?.state.generation &&
-      row.epoch === task.workRoot?.state.epoch) latest.set(row.entry ?? "", row);
+    if (row.artifact.path === path && sameRequest(task, row)) latest.set(row.entry ?? "", row);
   }
   return [...latest.values()].filter(row => row.artifact.sha256 === digest);
+}
+
+/** Revalidate declared inputs at delivery. A read failure loses the comparison, never the download.
+ * Bound the total read across ZIP members and read each shared input only once. */
+export async function deliveryChecks(rows: ArtifactCheck[], box: NonNullable<ToolContext["box"]>, signal?: AbortSignal) {
+  if (!rows.length) return rows;
+  const observed = new Map<string, string | undefined>();
+  let remaining = DELIVERABLE_LIMIT_BYTES;
+  for (const row of rows) {
+    if (row.status !== "equal") continue;
+    for (const input of row.sources) {
+      if (observed.has(input.path)) continue;
+      signal?.throwIfAborted();
+      observed.set(input.path, undefined);
+      if (remaining <= 0) continue;
+      try {
+        const { base64, size } = await box.downloadFile(input.path);
+        remaining -= size;
+        if (remaining < 0) continue;
+        const bytes = Buffer.from(base64, "base64");
+        if (bytes.length === size) observed.set(input.path, hash(bytes));
+      } catch { signal?.throwIfAborted(); }
+    }
+  }
+  return rows.map(row => row.status === "equal" && row.sources.some(input => observed.get(input.path) !== input.sha256)
+    ? { ...row, status: "changed" as const } : row);
 }

@@ -961,7 +961,7 @@ export function buildTools(
         input_schema: {
           type: "object",
           properties: {
-            check: { type: "array", items: { type: "string" }, description: "Compare foreground stdout exactly: [absolute output path (optional #ZIP-entry), original input path, ...]." },
+            check: { type: "array", items: { type: "string" }, description: "Compare foreground stdout: [absolute output path (optional #ZIP-entry), original input path, ...]. For selected values prepend reference (compute from inputs), then extract (read values from output) in separate calls." },
             command: { type: "string", description: "The command to run." }, ...WHY_FIELD, // INV-1651
             secrets: { type: "array", items: { type: "string" }, description: "Secrets the person let your sandbox use, by name, in this command's environment only." },
             secret_stdin: { type: "string", description: "One of them also on stdin, for a --…-stdin flag." },

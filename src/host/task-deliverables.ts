@@ -29,6 +29,9 @@ import { type NewTaskChange, withChange } from "./task-history.ts";
 import type { Task } from "./tasks.ts";
 
 export interface TaskDeliverable {
+  request?: string;
+  generation?: number;
+  epoch?: number;
   comparisons?: import("./artifact-check.ts").ArtifactCheck[];
   /** "d1", "d2", … per task: what a person or an agent says, and what the download names. */
   id: string;

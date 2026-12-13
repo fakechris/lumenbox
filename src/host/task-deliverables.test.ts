@@ -176,3 +176,19 @@ test("a deliverable is shown inline only under a type of the table's own: a name
   assert.equal(inlineTypeOf("notes.md"), "text/plain; charset=utf-8");
   for (const name of ["page.html", "logo.svg", "report.constructor", "report.__proto__", "report.toString", "noextension"]) assert.equal(inlineTypeOf(name), undefined, name);
 });
+
+test("identical content from a previous request gets a fresh delivery for a later comparison", async () => {
+  const { tasks, context, files } = setup();
+  const task = tasks.create({ title: "New request", requester: "p-chris", assigneeId: AGENT,
+    brief: { independent: true, requests: ["new"], offline: false, adviceOnly: false, signOff: false, fileDelivery: false } })!;
+  const path = "/home/box/work/report.md";
+  files.set(path, Buffer.from("42"));
+  const ctx = { ...context, taskBinding: { taskId: task.id, role: "executor" as const } };
+  const send = () => deliverFileTool(ctx, { path, note: "Check" });
+  await send();
+  const first = tasks.get(task.id)!.deliverables![0]!;
+  tasks.deliver(task.id, { ...first, request: "old" });
+  await send();
+  await send();
+  assert.deepEqual(tasks.get(task.id)!.deliverables!.map(d => d.request), ["new", "old", "new"]);
+});
