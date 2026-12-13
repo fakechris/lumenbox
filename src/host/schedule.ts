@@ -383,13 +383,15 @@ export class Scheduler {
     start: (input: string) => Promise<void | RunEnd>,
     started: Pick<RunRecord, "deliver" | "manual" | "retry" | "retryOf" | "check" | "checkSaid"> = {},
     response?: { duty: DutyResume; definition?: string }
-  ): Promise<Partial<RunEnd>> {
-    if (this.deps.allowed?.(skill) === false) { this.live.end(run); return Promise.resolve({}); }
+  ): Promise<{ completion: Promise<Partial<RunEnd>> }> {
+    // Await admission so callers can observe the run immediately, never the agent's work.
+    const declined = () => { this.live.end(run); return { completion: Promise.resolve({} as Partial<RunEnd>) }; };
+    if (this.deps.allowed?.(skill) === false) return declined();
     const definition = (skill.process || this.deps.requestHelp || response) && this.deps.definition
       ? await this.deps.definition(agent, skill.slug, skill.process?.revision).catch(() => undefined) : undefined;
-    if (run.state === "ended" || this.deps.allowed?.(skill) === false) { this.live.end(run); return {}; }
+    if (run.state === "ended" || this.deps.allowed?.(skill) === false) return declined();
     if (response && (response.duty.valid?.() === false || (response.duty.origin?.runId && this.deps.definition &&
-        (!definition || definition !== response.definition)))) { this.live.end(run); return {}; }
+        (!definition || definition !== response.definition)))) return declined();
     const startedAt = this.now();
     const unavailable = skill.process && !definition && this.revisions.hasChanges(run.key, agent);
     if (unavailable) start = async () => ({ result: "failed", code: "definition_unavailable", reason: "Could not verify the approved routine definition." });
@@ -418,7 +420,7 @@ export class Scheduler {
     this.stalled({ ...skill, ...started }, agent, "started", ended);
     let launch: Promise<void | RunEnd>;
     try { launch = start(prompt); } catch (error) { launch = Promise.reject(error); }
-    return launch
+    return { completion: launch
       .then(result => {
         if (result) outcome = result;
         if (response && !unavailable && !tookNothing(result?.code) && result?.code !== "desktop_unavailable") {
@@ -460,7 +462,7 @@ export class Scheduler {
         // A failure that is retried is counted and said when its retry is over, or cannot start (routine-runs-live.ts, INV-2843).
         if (retrying !== undefined) this.live.retryLater(skill, run.key); else this.live.settle(skill, run.key, agent, outcome, started.deliver);
       })
-      .then(() => outcome);
+      .then(() => outcome) };
   }
 
   /** One intake for every routine event (INV-2643). A host with none loses the record and nothing else. */
@@ -551,7 +553,7 @@ export class Scheduler {
       fired.push(skill.slug);
       const record = this.past(skill, run);
       const prompt = listenerPrompt(skill.name, skill.path, { text: message.text, sender: message.senderLabel ?? "someone", chatKey: deliver }, routineOffered(skill.allowedTools)) + record;
-      this.event(heard, this.launch(skill, agent, run, prompt, input => this.deps.run(
+      this.event(heard, (await this.launch(skill, agent, run, prompt, input => this.deps.run(
         agent,
         input,
         deliver,
@@ -566,7 +568,7 @@ export class Scheduler {
         undefined,
         skill.urgency,
         run
-      ), { deliver }));
+      ), { deliver })).completion);
     }
     return fired;
   }
@@ -642,18 +644,10 @@ export class Scheduler {
       if (check.stop !== undefined) { this.live.end(run); this.stalled(skill, agent, check.stop[0], check.stop[1]); continue; }
       this.log(`${skill.name}: firing (${describeSchedule(skill.schedule)})`);
       const opening = this.opening(skill, agent, run, check.note);
-      void this.launch(skill, agent, run, opening, input => this.deps.run(
-        agent,
-        input,
-        skill.deliver,
-        skill.slug,
-        skill.allowedTools,
-        skill.deliverWhen,
-        undefined,
-        undefined,
-        skill.urgency,
-        run
-      ), { ...(skill.deliver !== undefined ? { deliver: skill.deliver } : {}), ...check.started }).then(end => this.found(skill, agent, end));
+      void (await this.launch(skill, agent, run, opening, input => this.deps.run(
+        agent, input, skill.deliver, skill.slug, skill.allowedTools, skill.deliverWhen,
+        undefined, undefined, skill.urgency, run
+      ), { ...(skill.deliver !== undefined ? { deliver: skill.deliver } : {}), ...check.started })).completion.then(end => this.found(skill, agent, end));
     }
     for (const key of this.stalls.slugs()) if (!scheduled.some(skill => this.key(skill) === key)) { const gone = this.ledger.place(key); this.stalled({ ...gone, name: gone.slug }, undefined, "off"); }
     if (idled.length > 0) {
@@ -839,7 +833,7 @@ export class Scheduler {
       const runAndSay = this.deps.runAndSay;
       let said: string | undefined;
       let failure: string | undefined;
-      const run = this.launch(skill, agent, taken, prompt, async input => {
+      const { completion: run } = await this.launch(skill, agent, taken, prompt, async input => {
         try {
           const got = await runAndSay(agent, input, skill.allowedTools, skill.slug, taken);
           if (typeof got === "string") { said = got; return taken.alertIds ? { result: "done" as const } : undefined; }
@@ -859,7 +853,10 @@ export class Scheduler {
       return typeof options.wait === "number" ? waitForWebhookRun(result, options.wait) : result;
     }
 
-    this.event(called, this.launch(skill, agent, taken, prompt, input => this.deps.run(agent, input, skill.deliver, skill.slug, skill.allowedTools, skill.deliverWhen, undefined, undefined, skill.urgency, taken), deliver));
+    const { completion } = await this.launch(skill, agent, taken, prompt, input => this.deps.run(
+      agent, input, skill.deliver, skill.slug, skill.allowedTools, skill.deliverWhen, undefined, undefined, skill.urgency, taken
+    ), deliver);
+    this.event(called, completion);
     return { ok: true };
   }
 
@@ -903,9 +900,9 @@ export class Scheduler {
       skill.allowedTools, "match" in skill ? undefined : skill.deliverWhen, "match" in skill ? skill.slug : undefined, undefined, skill.urgency, run);
     const admission = dutyAdmission(run, duty);
     const definition = original?.source?.definition ?? original?.process?.definition;
-    void this.launch(skill, agent, run, prompt, start, { manual: true, ...(deliver ? { deliver } : {}) }, {
+    void (await this.launch(skill, agent, run, prompt, start, { manual: true, ...(deliver ? { deliver } : {}) }, {
       duty: { ...duty, accept: admission.accept }, ...(definition ? { definition } : {}),
-    }).then(end => {
+    })).completion.then(end => {
       admission.refused();
       if ("schedule" in skill && end.result) this.found(skill, agent, end);
     }, admission.refused);
@@ -969,7 +966,11 @@ export class Scheduler {
     // different code path that skipped the very thing a person clicks it to test.
     const opening = this.opening(skill, agent, run);
     const start = (input: string) => this.deps.run(agent, input, skill.deliver, skill.slug, skill.allowedTools, skill.deliverWhen, undefined, undefined, skill.urgency, run);
-    void this.launch(skill, agent, run, opening, start, { ...(skill.deliver !== undefined ? { deliver: skill.deliver } : {}), ...(retry !== undefined ? { retry, ...(retryOf !== undefined ? { retryOf } : {}) } : { manual: true }) }).then(end => this.found(skill, agent, end));
+    const { completion } = await this.launch(skill, agent, run, opening, start, {
+      ...(skill.deliver !== undefined ? { deliver: skill.deliver } : {}),
+      ...(retry !== undefined ? { retry, ...(retryOf !== undefined ? { retryOf } : {}) } : { manual: true }),
+    });
+    void completion.then(end => this.found(skill, agent, end));
     return { ok: true };
   }
 
