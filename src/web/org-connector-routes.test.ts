@@ -205,7 +205,7 @@ test("an explicit organisation read stays pinned to one agent, box and endpoint 
   const setup = { name: "Alerts", mode: "managed_secret", managedSecret: "secret-one", endpointUrl: "https://alerts.example/status",
     visibility: { kind: "boxes", boxIds: ["box-alice"] } };
   await call("POST /api/org-connectors/save", "admin", setup);
-  const who = { agentId: "watch", boxId: "box-alice" };
+  const who = { agentId: "watch", boxId: "box-alice", liveRoutine: () => true };
   assert.deepEqual(reads.offered(who), []);
   const active = { ...setup, readerId: who.agentId };
   assert.equal((await call("POST /api/org-connectors/save", "driver", active)).status, 403);
@@ -254,37 +254,62 @@ test("discovery and connector_request use the same live organisation scope and k
   const connector = saved.body.item.id;
   const agent = { id: "watch", profile: { name: "Watcher" } };
   let boxId = "box-alice";
-  const registry = { boxOf: () => ({ id: boxId, name: "A" }) } as unknown as import("../agents/registry.ts").AgentRegistry;
-  const { oauth, orgStores } = createOrgConnectorStores(dir, vault, registry);
+  let members = ["alice"];
+  const registry = { boxOf: () => ({ id: boxId, name: "A", members }) } as unknown as import("../agents/registry.ts").AgentRegistry;
+  const { oauth, orgStores } = createOrgConnectorStores(dir, vault, registry, () => ({
+    list: () => [],
+    resolve: id => ({ id, role: "driver", identities: [id], name: id }),
+    personOf: id => id === "unknown" ? undefined : { id, role: id === "viewer" ? "viewer" : "driver", identities: [id], name: id },
+  }));
   const configured = orgStores.orgConnectors.byId(connector)!;
   assert.equal(orgStores.canReadOrg(configured), true);
   boxId = "box-bob";
   assert.equal(orgStores.canReadOrg(configured), false);
   boxId = "box-alice";
-  const context = { agent, oauth, vault, registry } as unknown as import("../host/tools.ts").ToolContext;
-  const names = connectorsFor({ oauth, vault }, agent, context.registry);
+  const context = { agent, oauth, vault, registry, caller: { userId: "alice" } } as unknown as import("../host/tools.ts").ToolContext;
+  const names = connectorsFor({ oauth, vault, caller: { userId: "alice" } }, agent, context.registry);
   assert.match(JSON.stringify(connectorTool(names)), /Alerts/);
   assert.doesNotMatch(JSON.stringify(names), /only-on-host/);
-  let requests = 0;
+  let requests = 0, revoke = false;
   usePoppyTransport(async (url, init) => {
     requests++;
+    if (revoke) members = [];
     assert.equal(url.href, setup.endpointUrl);
     assert.equal(init.headers?.authorization, "Bearer only-on-host");
     return requests === 1 ? new Response("", { status: 302, headers: { location: "https://other.example/" } }) : new Response("OK");
   });
   const invoke = () => dispatchTool("connector_request", { connector, path: "/" }, context);
   try {
+    for (const userId of ["bob", "unknown", "viewer", undefined]) {
+      const caller = { userId };
+      assert.deepEqual(connectorsFor({ oauth, vault, caller }, agent, context.registry), []);
+      const outsider = { ...context, caller } as typeof context;
+      assert.equal((await dispatchTool("connector_request", { connector, path: "/" }, outsider)).outcome, "refused");
+    }
+    assert.equal(requests, 0);
     assert.equal((await invoke()).isError, true);
     assert.equal(orgStores.orgConnectors.readFailed(connector), true);
     assert.equal((await invoke()).text, "OK");
     assert.equal(orgStores.orgConnectors.readFailed(connector), false);
     const offline = { ...context, tasks: { get: () => ({ offline: true }) }, taskBinding: { taskId: "t1" } } as unknown as typeof context;
     assert.equal((await dispatchTool("connector_request", { connector, path: "/" }, offline)).outcome, "refused");
+    const gateway = { ...context, caller: { userId: "alice", orgReader: { member: "alice", gateway: true } } };
+    assert.equal((await dispatchTool("connector_request", { connector, path: "/" }, gateway)).text, "OK");
+    const changed = { ...context, caller: { userId: "alice", orgReader: { member: "prior", gateway: false } } };
+    assert.equal((await dispatchTool("connector_request", { connector, path: "/" }, changed)).outcome, "refused");
+    const routineRunOf = () => ({ id: "run", state: "taken" as const });
+    const routine = { ...context, caller: {}, routineRunOf, conversation: "routine/watch", workId: "run" };
+    assert.equal(connectorsFor({ oauth, vault, routineRunOf }, agent, context.registry, "routine/watch", "run").length, 1);
+    assert.equal((await dispatchTool("connector_request", { connector, path: "/" }, routine)).text, "OK");
+    revoke = true;
+    assert.equal((await invoke()).outcome, "refused");
+    assert.deepEqual(members, []);
+    members = ["alice"];
     vault.removeSecret(configured.managedSecretId!);
     assert.equal(orgStores.canReadOrg(configured), false);
     assert.equal((await invoke()).outcome, "refused");
     orgStores.orgConnectors.remove(connector);
     assert.equal((await invoke()).outcome, "refused");
-    assert.equal(requests, 2);
+    assert.equal(requests, 5);
   } finally { usePoppyTransport(); }
 });

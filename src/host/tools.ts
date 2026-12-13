@@ -1,4 +1,4 @@
-import { connectorTool } from "./connector-tools.ts";
+import { connectorTool, readCaller } from "./connector-tools.ts";
 import { beginComparison } from "./artifact-check.ts";
 import { offlineRefusal, taskCommand } from "./offline-task.ts";
 import { deliveryTool, reviewerInspectionRefusal } from "./task-delivery-tools.ts"; import { PROPOSED_INSTEAD } from "./turn-standing.ts";
@@ -169,7 +169,7 @@ export interface ToolContext extends TellContext {
    * Used to record who a memory is about. Absent on a box driven directly, which is the single-user
    * case and where "about whom" has one answer.
    */
-  caller?: { userId?: string }; orgKnowledge?: Pick<OrgKnowledge, "forRecall" | "append" | "lines" | "unverify" | "retract" | "supersede">; // the organisation's knowledge this turn may read, admitted for `caller` (INV-1726), propose into (Promote, INV-1729) and correct (INV-1730); absent in isolated and guest turns
+  caller?: Partial<import("./org-reads.ts").OrgCaller>; orgKnowledge?: Pick<OrgKnowledge, "forRecall" | "append" | "lines" | "unverify" | "retract" | "supersede">; // the organisation's knowledge this turn may read, admitted for `caller` (INV-1726), propose into (Promote, INV-1729) and correct (INV-1730); absent in isolated and guest turns
   /** The person's name, for a rule written with a name rather than an id (INV-156). */
   callerName?: string;
   /** Every door identity the person driving this turn speaks from, e.g. `feishu:ou_…` (INV-754). */
@@ -3514,8 +3514,7 @@ export async function dispatchTool(
       if (!path.startsWith("/") || path.startsWith("//")) return { text: outcomeLine("failed", "path must start with a single /"), isError: true };
       if (!["GET", "POST", "PUT", "PATCH", "DELETE"].includes(method)) return { text: outcomeLine("failed", `${method} is not a method this tool sends`), isError: true };
       if (connector.startsWith("orgc_") && context.oauth?.orgReads) {
-        const who = { agentId: context.agent.id, boxId: boxOfAgent(context)?.id, principalId: context.caller?.userId };
-        return context.oauth.orgReads.read(connector, who, input, context.signal);
+        return context.oauth.orgReads.read(connector, readCaller(context), input, context.signal);
       }
       const auth = await connectorAuth(context, connector);
       if ("refused" in auth) return { text: auth.refused, isError: true };

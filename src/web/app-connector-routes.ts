@@ -1,4 +1,5 @@
 import { OAuthGate } from "../host/oauth.ts";
+import { mayEnterBox } from "../box/membership.ts";
 import { OrgReads } from "../host/org-reads.ts";
 /**
  * Web routes for "Connect Apps (Apps & MCP)" and conversational Custom connectors (INV-2777).
@@ -224,9 +225,21 @@ export function isAppConnectorRoute(route: string): boolean {
     || route.includes("/api/org-catalog") || route.includes("/api/org-topology") || route === "GET /api/chat-channels/summary";
 }
 
-export function createOrgConnectorStores(home: string, vault: import("../host/vault.ts").Vault, registry: Pick<import("../agents/registry.ts").AgentRegistry, "boxOf">) {
+export function createOrgConnectorStores(home: string, vault: import("../host/vault.ts").Vault, registry: Pick<import("../agents/registry.ts").AgentRegistry, "boxOf">,
+  directory: () => Pick<import("../host/principals.ts").Principals, "personOf" | "resolve" | "list">) {
   const orgConnectors = new OrgConnectorStore(home);
-  const reads = new OrgReads(orgConnectors, vault);
+  const reads = new OrgReads(orgConnectors, vault, undefined, who => {
+    try {
+      const box = registry.boxOf(who.agentId);
+      if (box.id !== who.boxId) return false;
+      if (who.principalId === undefined) return who.liveRoutine?.() === true;
+      const people = directory(), stamp = who.orgReader;
+      if (stamp?.gateway) return !people.list().length && stamp.member === who.principalId && mayEnterBox(box, stamp.member);
+      const person = stamp ? people.resolve(who.principalId) : people.personOf(who.principalId);
+      if (stamp && person?.id !== stamp.member) return false;
+      return !!person && person.identities.length > 0 && person.role !== "viewer" && mayEnterBox(box, person.id);
+    } catch { return false; }
+  });
   const oauth = new OAuthGate(vault, undefined, undefined, reads);
   const canReadOrg = (record: import("../host/org-connectors.ts").OrgConnectorRecord) => {
     if (!record.readerId) return false;
