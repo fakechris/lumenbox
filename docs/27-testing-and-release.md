@@ -94,6 +94,21 @@ publish both architectures using separate registry caches. A download estimate a
 per architecture raises a warning. The first release without a prior input hash builds both
 images and may require a large download. **New Docker Hub tags are pushed even for a draft.**
 The final Mac build embeds the checked multi-platform digest and runs the package checks again.
+
+The Linux image check runs the current Host client against the pinned v0.5.1 image,
+then the stable and current clients against the candidate. Update the stable checkout SHA
+and published image digest together in `image-build-check.yml` and `box-version-matrix.mjs`.
+The matrix uses fresh volumes with test markers and stops the candidate to exercise rollback.
+Each architecture uploads its own matrix report.
+
+The Box registry transfer lab starts a fresh BuildKit node for each sample. Only the
+baseline exports cache. The daemon and single-engine samples import it, the cold build
+starts without it, and refresh ignores it. The App-only sample exercises the planner.
+The report counts verified compressed layer bodies missing from the baseline, excluding
+HTTP headers, manifests and configuration. This measures the cost with the original layers
+retained. Client eviction or a registry mirror can change the cost on a particular installation.
+No published tags are modified by these checks.
+
 A macOS runner builds and ad-hoc signs the Apple Silicon DMG and ZIP,
 without an Apple account or any Mac secrets. `release-check` verifies the app, its DMG and ZIP,
 and skips only the notarization check. The public workflow always uses

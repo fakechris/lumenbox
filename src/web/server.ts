@@ -2376,7 +2376,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
       if (notice === upgradeWaiting || (notice && !boxUpdate.available())) return;
       upgradeWaiting = notice;
       if (!notice || !state) return;
-      const text = `Your box protocol is too old for this app. Update the box to ${state.expectedVersion ?? state.expectedRef} (it runs ${state.runningVersion ?? state.runningRef ?? "an older image"}). Settings → Boxes → Apply update, or reply "${UPGRADE_WORD}". It waits for work in progress and keeps the box's files and browser logins.`;
+      const text = `Your box lacks required protocol or feature support. Update the box to ${state.expectedVersion ?? state.expectedRef} (it runs ${state.runningVersion ?? state.runningRef ?? "an older image"}). Settings → Boxes → Apply update, or reply "${UPGRADE_WORD}". It waits for work in progress and keeps the box's files and browser logins.`;
       broadcast({ type: "error", boxId: registry.box.id, message: text });
       for (const { adapter, identity } of adminRecipients(principals.list())) void channels.push(adapter, identity, text);
       log(`box update available (${state.runningRef} -> ${state.expectedRef})`);

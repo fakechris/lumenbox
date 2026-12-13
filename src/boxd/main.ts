@@ -2,18 +2,8 @@ import { daemonBuild } from "./build.ts";
 import { X11_DESKTOP_CAPABILITIES } from "../cua/x11-executor.ts";
 import { webpToJpeg } from "../cua/jpeg.ts";
 import { withCdpAuthority } from "./cdp.ts";
-/**
- * boxd — the in-box daemon.
- *
- * Runs inside the container as the unprivileged `box` user and exposes computer-use,
- * shell, and filesystem operations over HTTP on BOXD_PORT. This is the only thing
- * the host talks to; the host never runs xdotool or ffmpeg itself.
- *
- * Auth is a bearer token from BOXD_TOKEN. The port is published to the Docker host,
- * so on a remote engine it is reachable by anything that can route to that host —
- * the token is the only thing standing between the network and a shell in the box.
- */
-
+import { acceptsProtocol, BOX_PROTOCOL_HEADER, offeredCapabilities } from "../protocol/box-negotiation.ts";
+// boxd runs as the unprivileged box user. Protect shell and desktop routes with BOXD_TOKEN even on remote Docker hosts.
 import {
   createServer,
   request as httpRequest,
@@ -222,6 +212,7 @@ async function handleHealth(): Promise<HealthResult> {
     ok: true,
     version: daemonBuild.version, build: daemonBuild,
     ...(imageContract() !== undefined ? { contract: imageContract()! } : {}),
+    capabilities: offeredCapabilities(!HEADLESS || nativeScreen !== undefined),
     protocol: BOXD_PROTOCOL, protocolMin: BOXD_CALLER_MIN, boot_id: BOOT_ID,
     ...(!HEADLESS || nativeScreen !== undefined ? { desktop_driver: nativeScreen?.capabilities ?? X11_DESKTOP_CAPABILITIES, desktop_contract: { version: 1 as const, snapshot_refs: true as const, final_observation: true as const, batch_progress: true as const } } : {}),
     display, work_dir: DOWNLOAD_ROOT,
@@ -1013,6 +1004,10 @@ const server = createServer((req, res) => {
         return;
       }
 
+      if (!acceptsProtocol(req.headers[BOX_PROTOCOL_HEADER], BOXD_CALLER_MIN, BOXD_PROTOCOL)) {
+        send(res, 400, { error: "Unsupported Box protocol. Reconnect to negotiate again." });
+        return;
+      }
       const rotation = route === "POST /token/rotate" || route === "POST /token/confirm" ? tokens.answer(route, presentedToken(req), await readBody(req)) : undefined; // two steps (token-store.ts)
       if (rotation !== undefined) { send(res, rotation.status, rotation.body); return; }
 
