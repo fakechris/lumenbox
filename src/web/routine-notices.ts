@@ -76,23 +76,23 @@ export function routineChatDeliveries(deps: {
   };
   return {
     crossBoxRefusal,
-    deliverToChat: async (chatKey: string, text: string, fromAgentId?: string, exempt?: boolean) => {
+    deliverToChat: async (chatKey: string, text: string, fromAgentId?: string, exempt?: boolean, incident?: string) => {
       const refused = crossBoxRefusal(chatKey, fromAgentId);
-      if (refused !== undefined) return { delivered: false, why: refused };
+      if (refused !== undefined) return { delivered: false, notSent: true, why: refused };
       deps.log(`scheduled report → ${chatKey}`);
       const door = deps.chats();
-      if (door === undefined) return { delivered: false, why: "no channels are configured" };
-      if (deps.pushBudget.admit({ ...(fromAgentId !== undefined ? { agentId: fromAgentId } : {}), chatKey, text, exempt: exempt === true }) === "hold") {
+      if (door === undefined) return { delivered: false, notSent: true, why: "no channels are configured" };
+      if (deps.pushBudget.admit({ ...(fromAgentId !== undefined ? { agentId: fromAgentId } : {}), chatKey, text, ...(incident ? { incident } : {}), exempt: exempt === true }) === "hold") {
         deps.log(`push from ${fromAgentId} held for ${chatKey}'s digest: past its ${deps.pushBudget.perDayOf(fromAgentId!)}-a-day allowance`);
         return { delivered: false, queued: true, why: "held for today's digest: past the agent's daily allowance" };
       }
-      return door.tryPushToChat(chatKey, text, { kind: "notice", about: `report from ${fromAgentId ?? "a routine"}`, urgent: exempt === true, ...(fromAgentId !== undefined ? { from: fromAgentId } : {}) });
+      return door.tryPushToChat(chatKey, text, { kind: "notice", ...(incident ? { incident } : {}), about: `report from ${fromAgentId ?? "a routine"}`, urgent: exempt === true, ...(fromAgentId !== undefined ? { from: fromAgentId } : {}) });
     },
     deliverRoutineOutbound: async (chatKey: string, text: string, meta: import("../host/routine-outbound.ts").RoutineDelivery) => {
       const refused = crossBoxRefusal(chatKey, meta.agentId);
-      if (refused !== undefined) return { delivered: false, why: refused };
+      if (refused !== undefined) return { delivered: false, notSent: true, why: refused };
       const door = deps.chats();
-      if (door === undefined) return { delivered: false, why: "no channels are configured" };
+      if (door === undefined) return { delivered: false, notSent: true, why: "no channels are configured" };
       return door.tryPushToChat(chatKey, text, { kind: "routine", slug: meta.slug, grantId: meta.grantId, from: meta.agentId, delivery: meta });
     },
   };

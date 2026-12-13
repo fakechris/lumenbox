@@ -93,7 +93,7 @@ export interface RoutineRunHost {
    * missing: `exempt` is what needs a person — an urgent routine's report — which is never held for a digest.
    */
   delivery?: (agent: AgentRecord) => Omit<RoutineDeliveryDeps, "reconcile" | "deliverToChat"> & {
-    deliverToChat: ((chatKey: string, text: string, fromAgentId?: string, exempt?: boolean) => Promise<DeliveryOutcome>) | undefined;
+    deliverToChat: ((chatKey: string, text: string, fromAgentId?: string, exempt?: boolean, incident?: string) => Promise<DeliveryOutcome>) | undefined;
   };
   /** Checks a report's commitments against what holds them (INV-528); the note for what nothing holds. */
   reconcile?: (slug: string, agent: string, agentId: string, conversation: string, said: string) => Promise<string | undefined>;
@@ -238,7 +238,7 @@ export async function runRoutine(host: RoutineRunHost, run: RoutineRunInput): Pr
       // No door configured is not a delivery: the result stays retryable.
       deliverToChat: async (chatKey, text, fromAgentId) => {
         if (!door) return { delivered: false, why: "no chat door is configured" };
-        const send = () => door(chatKey, text, fromAgentId, urgent);
+        const send = (incident?: string) => door(chatKey, text, fromAgentId, urgent, incident);
         return run.run?.incident ? run.run.incident.send(chatKey, "deliver_report", send) : send();
       },
     }

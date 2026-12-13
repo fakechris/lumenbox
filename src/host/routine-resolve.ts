@@ -358,6 +358,7 @@ export interface RoutineDeliveryDeps {
 
 /** What the chat door answers to "did anybody get it" — the shape `ChannelManager.tryPushToChat` returns. */
 export interface DeliveryOutcome {
+  notSent?: boolean;
   queued?: boolean;
   delivered: boolean;
   why?: string;

@@ -260,9 +260,11 @@ export class Scheduler {
 
   private remember(record: RunRecord): void {
     this.incidents.note(record);
-    this.live.note(record);
-    // The line that closes a retry which never started is no run and no window: only the run list and the failure count read it.
-    if (!closesRetry(record)) { this.stalls.note(record); this.ends.note(record); this.checks.note(record); this.oneTime.note(record); }
+    if (record.event !== "receipt") {
+      this.live.note(record);
+      // The line that closes a retry which never started is no run and no window: only the run list and the failure count read it.
+      if (!closesRetry(record)) { this.stalls.note(record); this.ends.note(record); this.checks.note(record); this.oneTime.note(record); }
+    }
     this.records.push(record);
     if (this.records.length > 20_000) this.records.splice(0, this.records.length - 10_000);
   }
@@ -464,7 +466,7 @@ export class Scheduler {
     const ended = this.stalls.of(run.key);
     const conversation = routineConversation(skill.slug);
     run.conversation = conversation;
-    const assigned = run.alertIds ?? this.checks.assigned(run.key, started);
+    const assigned = run.alertIds ?? this.incidents.retryScope(run.key, started.retryOf) ?? this.checks.assigned(run.key, started);
     prompt += this.incidents.bind(run, agent, assigned);
     if (this.deps.requestHelp) run.requestHelp = (kind, ids) => this.deps.requestHelp!(run.key, agent, kind, ids ?? assigned);
     if (skill.process || assigned.length) run.source = routineSource(run, prompt);
@@ -481,7 +483,7 @@ export class Scheduler {
       })
       .finally(() => {
         if (this.incidents.unresolved(run.key, assigned) && outcome.code !== "help_risk") {
-          run.requestHelp?.("risk", assigned);
+          try { run.requestHelp?.("risk", assigned); } catch (error) { this.log("Unable to record delivery help: " + String(error)); }
           outcome = { result: "blocked", code: "help_risk", reason: "Delivery needs a receipt check before retrying." };
         }
         if (!this.live.end(run, outcome)) return; // one ending for a run (INV-2850)
@@ -879,7 +881,7 @@ export class Scheduler {
       const run = this.launch(skill, agent, taken, prompt, async input => {
         try {
           const got = await runAndSay(agent, input, skill.allowedTools, skill.slug, taken);
-          if (typeof got === "string") { said = got; return; }
+          if (typeof got === "string") { said = got; return taken.alertIds ? { result: "done" as const } : undefined; }
           if ("code" in got && got.code?.startsWith("help_")) { failure = got.reason ?? "This routine needs your help."; return got; }
           if ("code" in got) { failure = `${skill.name} did not run: its agent is busy with an earlier request; send it again later.`; return got; }
           said = got.said;

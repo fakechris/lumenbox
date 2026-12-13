@@ -89,7 +89,7 @@ function makeHarness(opts: {
     ...(opts.policyDenyAll ? { rules: { decide: () => ({ id: "r-deny", effect: "deny", text: "operator locked outbound" }) } as never } : {}),
   });
   const outbox = new OutboxDrafts(join(root, "outbox-drafts.jsonl"));
-  const delivered: { chatKey: string; text: string; meta: { slug: string; agentId: string; grantId: string } }[] = [];
+  const delivered: { chatKey: string; text: string; meta: { incident?: string; slug: string; agentId: string; grantId: string } }[] = [];
 
   const bridge = createRoutineOutboundBridge({
     skillsFor: async () => ({ boxId: "box-1", skills: [skill] }),
@@ -205,7 +205,7 @@ test("valid hash-bound grant delivers directly; editing SKILL.md invalidates gra
     assert.match(sent.text, /Outcome: delivered — authorized by routine grant rg-.*sent to feishu:oc_customer/);
     assert.equal(h.delivered.length, 1);
     assert.deepEqual(h.delivered[0]!.meta, {
-      slug: "daily-brief", agentId: "agent-ada", grantId: proof.id, boxId: "box-1",
+      incident: h.delivered[0]!.meta.incident, slug: "daily-brief", agentId: "agent-ada", grantId: proof.id, boxId: "box-1",
       declaration: { action: "send_message", channel: "feishu", target: "oc_customer" },
     });
     assert.equal(h.outbox.waiting().length, 0);

@@ -98,3 +98,15 @@ export function noteDelivery(ledger: ExceptionLedger, event: "sent" | "failed" |
   const task = taskOf(detail.chatKey);
   ledger.failed({ kind: "delivery", subject: detail.chatKey, reason: `${event === "dropped" ? "dropped: " : ""}${detail.error ?? "could not send"}`, ...(task !== undefined ? { task } : {}) });
 }
+
+export function deliveryObserver(
+  orchestrator: Pick<import("../host/orchestrator.ts").Orchestrator, "scheduler" | "exceptions" | "tasks">,
+  conversations: { chatKeyFor(conversation: string): string | undefined },
+): NonNullable<ConstructorParameters<typeof import("../channels/outbox-sender.ts").OutboxSender>[4]> {
+  return (event, detail) => {
+    noteDelivery(orchestrator.exceptions, event, detail, chatKey => orchestrator.tasks?.list().find(task =>
+      task.conversation !== undefined && task.status !== "done" && task.status !== "dropped" && conversations.chatKeyFor(task.conversation) === chatKey)?.id);
+    if (event !== "failed") orchestrator.scheduler.incidents.settle(detail.id, event === "sent" ? "delivered" : "not-delivered");
+    if (event === "sent" && detail.helpId) orchestrator.exceptions.notified(detail.helpId);
+  };
+}

@@ -273,7 +273,7 @@ export interface OrchestratorOptions {
    * on the session (`delivery.py:72-75`), and we had nothing.
    */
   /** Sends a routine's result into a chat and says whether anybody got it (INV-802). */
-  deliverToChat?: (chatKey: string, text: string, fromAgentId?: string, exempt?: boolean) => Promise<DeliveryOutcome>; // exempt: needs a person, never held by the push budget (INV-1576)
+  deliverToChat?: (chatKey: string, text: string, fromAgentId?: string, exempt?: boolean, incident?: string) => Promise<DeliveryOutcome>; // urgent reports are exempt (INV-1576)
   deliverRoutineOutbound?: (chatKey: string, text: string, meta: RoutineDelivery) => Promise<DeliveryOutcome>;
   ownerOfAgent?: (agentId: string) => string | undefined;
   chatKeyFor?: (conversation: string) => string | undefined;

@@ -132,3 +132,57 @@ test("an interrupted webhook retains fork evidence and an owner can settle an un
   assert.deepEqual(events.map(event => event.status).sort(), ["opened", "resolved"]);
   assert.ok(events.every(r => r.id.startsWith("evt_")));
 });
+
+import { OutboxSender } from "../channels/outbox-sender.ts";
+import { Outbox } from "./outbox.ts";
+import { PushBudget } from "./push-budget.ts";
+import type { Run } from "./routine-runs-live.ts";
+
+function deliveryFixture() {
+  const dir = tempDir("delivery-");
+  return (id: string) => {
+    const { incidents } = new Scheduler({ path: join(dir, "runs.jsonl"), due: async () => [], defaultAgent: () => "ada", run: async () => {} });
+    const outbox = new Outbox(join(dir, "outbox.jsonl"));
+    const budget = new PushBudget(join(dir, "budget.jsonl"));
+    incidents.connect(outbox, budget);
+    const run: Run = { id, key: "watch", trigger: "event", state: "taken" };
+    incidents.bind(run, "ada", ["A"]);
+    return { incidents, outbox, budget, action: run.incident! };
+  };
+}
+
+test("an uncertain incident has one retry owner across restarts", async () => {
+  const start = deliveryFixture();
+  const first = start("first");
+  let attempts = 0;
+  const adapter = { sendToChat: async () => { attempts++; throw new Error("no acknowledgement"); } };
+  const sender = new OutboxSender(first.outbox, () => {}, async () => {});
+  await first.action.send("chat", "alert", incident => sender.send({ adapter, chatKey: "chat", text: "alert", purpose: { kind: "notice", incident } }));
+  const next = start("second");
+  const resumed = new OutboxSender(next.outbox, () => {}, async () => {});
+  assert.equal(next.outbox.pending().length, 1);
+  assert.equal(await resumed.resume(() => adapter), 0);
+  assert.deepEqual(await resumed.retry("chat", adapter), { tried: 0, sent: 0 });
+  const row = next.incidents.waiting("watch")[0]!;
+  assert.ok(next.incidents.confirm("watch", "first", row.receipt.id, true, "owner", () => true));
+  assert.equal(start("third").outbox.pending().length, 0);
+  assert.equal(attempts, 1);
+});
+
+test("a known refusal permits retry and a released digest survives restart", async () => {
+  const start = deliveryFixture();
+  const first = start("first");
+  await first.action.send("chat", "alert", async () => ({ delivered: false, notSent: true }));
+  assert.deepEqual(first.incidents.waiting("watch"), []);
+  const next = start("second");
+  next.budget.setPerDay("ada", 0);
+  const held = await next.action.send("chat", "alert", async incident => {
+    assert.equal(next.budget.admit({ agentId: "ada", chatKey: "chat", text: "alert", incident }), "hold");
+    return { delivered: false, queued: true };
+  });
+  assert.ok(held.queued);
+  const budget = start("third").budget;
+  budget.release("chat", 1);
+  const last = start("fourth");
+  assert.ok((await last.action.send("chat", "alert", async () => assert.fail("duplicate"))).delivered);
+});

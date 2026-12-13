@@ -12,6 +12,7 @@ export type Receipt = {
   detail?: string;
   by?: string;
   attempt?: string;
+  transport?: string;
   destination?: string;
   action?: string;
   agent?: string;
@@ -21,7 +22,7 @@ type Origin = { key: string; run: string; ids: string[]; agent: string };
 type Incident = { last: Origin; done: boolean; help?: boolean; receipts: Map<string, Receipt> };
 type Write = (origin: Origin, receipt: Receipt) => void;
 export interface IncidentActions {
-  send(destination: string, action: string, deliver: () => Promise<Delivery>): Promise<Delivery>;
+  send(destination: string, action: string, deliver: (transport: string) => Promise<Delivery>): Promise<Delivery>;
 }
 
 /** The sender supplies an immutable occurrence id. Never infer identity from text or a timestamp. */
@@ -40,6 +41,8 @@ const hash = (parts: string[]) => createHash("sha256").update(JSON.stringify(par
 export class RoutineIncidents {
   private readonly origins = new Map<string, Origin>();
   private readonly alerts = new Map<string, Incident>();
+  private readonly transports = new Map<string, { origin: Origin; receipt: Receipt }>();
+  private outbox?: import("./outbox.ts").Outbox;
   private readonly pending = new Set<string>();
   constructor(private readonly write: Write) {}
 
@@ -58,6 +61,11 @@ export class RoutineIncidents {
     }
     const origin = this.origins.get(record.run);
     if (!origin || origin.key !== key) return;
+    const transport = record.receipt?.transport;
+    if (transport && record.receipt) {
+      if (record.receipt.status === "pending" || record.receipt.status === "queued") this.transports.set(transport, { origin, receipt: record.receipt });
+      else this.transports.delete(transport);
+    }
     for (const id of origin.ids) {
       const entry = this.alerts.get(identity(key, id))!;
       if (record.event === "finished" && record.outcomeAlerts?.includes(id)) {
@@ -70,6 +78,26 @@ export class RoutineIncidents {
         entry.receipts.set(receipt.kind + "/" + receipt.id, { ...receipt, agent: origin.agent });
       }
     }
+  }
+
+  retryScope(key: string, run?: string): string[] | undefined {
+    const origin = run && this.origins.get(run);
+    return origin && origin.key === key ? origin.ids : undefined;
+  }
+
+  connect(outbox: import("./outbox.ts").Outbox, budget: import("./push-budget.ts").PushBudget): void {
+    this.outbox = outbox;
+    for (const row of outbox.entries()) {
+      if (!row.incident) continue;
+      if (row.status === "sent") this.settle(row.id, "delivered");
+      if (row.status === "dropped") this.settle(row.id, "not-delivered");
+    }
+    budget.onRelease(id => this.settle(id, "delivered"));
+  }
+
+  settle(id: string, status: "delivered" | "not-delivered" | "pending"): void {
+    const item = this.transports.get(id);
+    if (item && !this.pending.has(item.receipt.id) && item.receipt.status !== status) this.write(item.origin, { ...item.receipt, status });
   }
 
   done(key: string, id: string): boolean {
@@ -115,7 +143,7 @@ export class RoutineIncidents {
         JSON.stringify(prior.slice(-20)).slice(0, 8000) : "");
   }
 
-  private async send(origin: Origin, run: Run, destination: string, action: string, deliver: () => Promise<Delivery>): Promise<Delivery> {
+  private async send(origin: Origin, run: Run, destination: string, action: string, deliver: (transport: string) => Promise<Delivery>): Promise<Delivery> {
     const { key, ids } = origin;
     // A regenerated timestamp or paraphrase is still the same authorized action.
     const id = hash([key, ...[...ids].sort(), destination, action]);
@@ -123,14 +151,16 @@ export class RoutineIncidents {
     if (previous?.status === "delivered") return { delivered: true };
     if (previous?.status === "queued") return { delivered: false, queued: true };
     if (this.pending.has(id)) return { delivered: false, why: "The same delivery is still in progress." };
-    const record = (status: string) => this.write(origin, { kind: "send", id, status, attempt: origin.run, destination, action });
+    const transport = hash([origin.run, id]);
+    const record = (status: string) => this.write(origin, { kind: "send", id, status, attempt: origin.run, transport, destination, action });
     if (!this.unresolved(key, ids)) {
       this.pending.add(id);
       try {
         record("pending");
-        const result = await deliver();
+        const result = await deliver(transport);
+        if (result.queued) { record("queued"); return { ...result, delivered: false, queued: true }; }
         if (result.delivered) { record("delivered"); return result; }
-        if (result.queued) { record("queued"); return result; }
+        if (result.notSent) { record("not-delivered"); return result; }
       } catch { /* No durable confirmation. The remote end may have received it. */ }
       finally { this.pending.delete(id); }
     }
@@ -166,6 +196,10 @@ export class RoutineIncidents {
     if (!origin || origin.key !== key || this.pending.has(id) || !allowed(origin.agent)) return false;
     const current = this.alerts.get(identity(key, origin.ids[0]!))?.receipts.get("send/" + id);
     if (current?.status !== "pending" || current.attempt !== run) return false;
+    if (current.transport && this.outbox?.get(current.transport)?.status === "pending") {
+      if (delivered) this.outbox.sent(current.transport);
+      else this.outbox.dropped(current.transport, "The owner verified non-delivery");
+    }
     this.write(origin, { ...current, by, status: delivered ? "delivered" : "not-delivered" });
     return true;
   }
