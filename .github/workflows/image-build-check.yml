@@ -12,6 +12,7 @@ on:
       - scripts/build-hostd.mjs
       - scripts/build-image.mjs
       - scripts/box-release.mjs
+      - scripts/box-version-matrix.mjs
       - scripts/image-delta.mjs
       - scripts/build-vendor.mjs
       - scripts/build-xwatchdog.mjs
@@ -31,6 +32,7 @@ on:
       - scripts/build-hostd.mjs
       - scripts/build-image.mjs
       - scripts/box-release.mjs
+      - scripts/box-version-matrix.mjs
       - scripts/image-delta.mjs
       - scripts/build-vendor.mjs
       - scripts/build-xwatchdog.mjs
@@ -90,6 +92,20 @@ jobs:
           for (const [engine, name] of Object.entries(ENGINE_PINS)) assert.equal(contract.engines[engine], pins[name], `${engine} in the image contract`);
           console.log(`verified ${image}: ${platform}; all locked engine versions are in the image contract`);
           NODE
+      - name: Check out the stable host client (v0.5.1)
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 62539aac54325d6806c831249114d2261d1af840
+          path: stable-host
+          persist-credentials: false
+      - name: Exercise stable and current clients, container reuse and rollback
+        run: node --experimental-transform-types scripts/box-version-matrix.mjs stable-host "$AGENTBOX_IMAGE_REPO:latest" matrix.json
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: box-matrix-${{ matrix.arch }}
+          path: matrix.json
+          if-no-files-found: error
       - name: Check that a daemon-only edit keeps the runtime and Host layers
         env:
           LUMENBOX_RELEASE_IMAGE: '1'
