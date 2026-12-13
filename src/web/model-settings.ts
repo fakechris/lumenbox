@@ -84,6 +84,14 @@ function configuredCustomSlots(config: AgentboxConfig) {
   return customModelSlots(config, resolveProviderPreset("custom")?.baseUrl);
 }
 
+export function savedModelSettings(config: AgentboxConfig) {
+  const { provider, customModelSlot } = config;
+  const slot = provider === "custom" && customModelSlot !== DEFAULT_CUSTOM_MODEL_SLOT
+    ? config.customModelSlots?.find(value => value.name === customModelSlot) : undefined;
+  const { model, baseUrl, wire } = slot ?? config;
+  return { model: model ?? null, baseUrl: baseUrl ?? null, wire: wire ?? null, customModelSlot: customModelSlot ?? null };
+}
+
 export function visibleCustomSlots(config: AgentboxConfig) {
   return configuredCustomSlots(config).map(({ name, model, baseUrl, wire, key }) => {
     const legacy = name === DEFAULT_CUSTOM_MODEL_SLOT ? resolveProviderPreset("custom")! : undefined;

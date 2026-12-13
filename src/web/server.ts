@@ -102,7 +102,7 @@ import { setupRoute, yoursOf } from "./first-screen-route.ts"; import { agentTar
 import { describeProvider, providerApiKey, providerForChoice, providerNames, resolveProvider, resolveProviderPreset, testProvider, type ProviderProfile } from "../host/provider.ts";
 import { modelConfigured } from "../host/model-readiness.ts";
 import { modelReady, modelReadinessRoute } from "./model-readiness.ts";
-import { customSlotSave, customSlotTest, modelPresets, modelSettingsEnv, modelTestError, parseWireSetting, sameProviderRuntime, searchSettingsEnv, userAgentSettings, visibleCustomSlots } from "./model-settings.ts";
+import { customSlotSave, customSlotTest, modelPresets, modelSettingsEnv, modelTestError, parseWireSetting, sameProviderRuntime, savedModelSettings, searchSettingsEnv, userAgentSettings, visibleCustomSlots } from "./model-settings.ts";
 import { boxSettingsChange } from "./box-settings.ts"; import { exitOnPurpose, noteCleanExit, watchExits } from "./clean-exit.ts"; import { holdHome } from "../host/home-lock.ts";
 import { configuredProviders, SEARCH_PROVIDERS } from "../host/web.ts";
 import type { TurnEvent } from "../host/turn.ts";
@@ -5165,8 +5165,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
           }
           const config = loadConfig();
           const live = orchestrator.provider;
-          const presets = modelPresets(live), slots = visibleCustomSlots(config);
-          const named = config.provider === "custom" && config.customModelSlot !== "default" ? slots.find(slot => slot.name === config.customModelSlot) : undefined;
+          const presets = modelPresets(live);
           send(res, 200, {
             current: describeProvider(live),
             // What is in force right now, and which of the file's variables the shell overrides
@@ -5188,10 +5187,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
             },
             config: {
               provider: config.provider ?? null,
-              model: named?.model ?? config.model ?? null,
-              baseUrl: named?.baseUrl ?? config.baseUrl ?? null,
-              wire: named?.wire ?? config.wire ?? null,
-              customModelSlot: config.customModelSlot ?? null,
+              ...savedModelSettings(config),
               boxImage: config.boxImage ?? null,
               startupItem: config.startupItem ?? false,
               ...(!kubernetes && provisioner.kind === "docker" ? { boxRegion: config.boxRegion ?? null, boxTimezone: config.boxTimezone ?? null } : {}),
@@ -5204,7 +5200,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
             },
             // Whether a credential is present is worth showing; the credential is not.
             presets,
-            customModelSlots: slots,
+            customModelSlots: visibleCustomSlots(config),
             // The search providers in the same shape as the model presets: which key each
             // reads, and whether this installation has one. A capability that degrades
             // silently reads as covered (absences.ts), and the page is where a person
