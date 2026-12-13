@@ -2331,7 +2331,7 @@ ${outcome.text}`;
     if (spend === "warn") budgetWarningDue = true;
     if (spend === "hit" || spendHit !== undefined || goalCap) {
       const continued = goal !== undefined || (spendHit === undefined && work !== undefined && deps.continueAcrossBudget?.({
-        taskId: taskBinding?.taskId ?? work.taskId, workId, agentId: agent.id, conversation,
+        taskId: taskBinding?.taskId ?? work.taskId, turnId, workId, agentId: agent.id, conversation,
         worked: [...toolsUsedThisTurn].some(isWorkingTool), origin: sliceOrigin(personOpened, inbound),
       }) === true);
       const note = spendHit?.report ?? (goalCap ? "The Goal budget has been reached. Progress is saved; only a final progress report can still run." : budgetReport(budget, callsThisTurn, chinese, continued));

@@ -441,3 +441,19 @@ test("a submitted continuation settles like a short request unless the person as
     assert.equal(tasks.get("t7")!.status, signOff ? "review" : "done");
   }
 });
+
+test("a budget callback after delivery in that same turn cannot take the work back (INV-3027)", () => {
+  for (const action of ["handoff", "submit"] as const) {
+    const tasks = boardWith(card("doing", "active:answer", {
+      delivery: undefined, blockedBy: [], waitingOn: undefined,
+      workRoot: { automatic: true, state: { id: "goal-1", owner: ASSIGNEE, conversation: "main", generation: 1, epoch: 0, status: "running", messages: [], peers: [], awaiting: [] } } as never,
+    }));
+    assert.equal(tasks.deliveryCommand("t7", action, ASSIGNEE, { note: "Findings" }, "turn-a")!.outcome, "applied");
+    const resume = (turnId: string) => continueAcrossBudget(tasks, {
+      taskId: "t7", turnId, workId: "goal-1", agentId: ASSIGNEE, conversation: "main", worked: true, origin: "person",
+    }, { continuations: 10, activeMs: 3_600_000 });
+    assert.equal(resume("turn-a"), false);
+    assert.equal(tasks.get("t7")!.status, action === "handoff" ? "blocked" : "review");
+    assert.equal(resume("turn-b"), true, "a later request can continue the work");
+  }
+});

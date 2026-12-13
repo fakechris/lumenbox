@@ -46,6 +46,7 @@ export function longRequestLimits(configured?: { continuations?: unknown; active
 export interface BudgetSlice {
   /** The task the request was admitted under. */
   taskId?: string;
+  turnId?: string;
   workId: string;
   agentId: string;
   conversation: string;
@@ -68,6 +69,10 @@ export function continueAcrossBudget(tasks: TaskStore, slice: BudgetSlice, limit
   const root = task.workRoot;
   if (root?.automatic !== true || root.state.id !== slice.workId || root.cancellation !== undefined) return false;
   if (task.assigneeId !== slice.agentId || (task.conversation ?? "main") !== slice.conversation) return false;
+
+  // A delivery can be the last call in a slice. Its turn cannot reclaim it as unfinished work.
+  if (slice.turnId !== undefined && task.history.some(change => change.run === slice.turnId &&
+    (change.delivery?.action === "submit" || change.delivery?.action === "handoff"))) return false;
 
   if (task.pursuit === undefined) {
     const pursuit = newPursuit({ objective: task.description ?? task.title, workId: slice.workId, completion: "answer", limits });
