@@ -18,9 +18,36 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { runInNewContext } from "node:vm";
+import { CLASSIC_MODEL_SETTINGS_JS } from "./classic-model-settings.ts";
 import { APP_PAGE } from "./page-locale.ts";
 /** The page as an English reader receives it: its words filled from the bundle (INV-1684). */
 const APP_HTML = APP_PAGE("en");
+
+test("classic Settings preserves a preset proxy and restores the latest saved Custom slot", () => {
+  const fields: Record<string, { value: string }> = {
+    setmodel: { value: "preset-model" }, setbase: { value: "" }, setkey: { value: "" },
+  };
+  const select = { value: "openai", onchange: () => {} };
+  const { bindClassicModelSettings, classicModelBody, rememberClassicModel } = runInNewContext(
+    CLASSIC_MODEL_SETTINGS_JS + "\n({ bindClassicModelSettings, classicModelBody, rememberClassicModel })",
+    { $: (id: string) => fields[id], settingsProviderChanged: () => {} },
+  );
+  bindClassicModelSettings(select, { model: "preset-model", baseUrl: "https://preset.test" },
+    [{ name: "default", model: "old-custom", baseUrl: "https://old.test" }]);
+  assert.equal(Object.hasOwn(classicModelBody(select, false), "baseUrl"), false, "saving unrelated settings keeps the built-in provider's proxy");
+  assert.equal(classicModelBody(select, true).baseUrl, "https://preset.test");
+  select.value = "custom"; select.onchange();
+  fields.setmodel!.value = "updated-custom"; fields.setbase!.value = "https://new.test"; fields.setkey!.value = "fixture-key";
+  rememberClassicModel(select, classicModelBody(select, false));
+  select.value = "openai"; select.onchange();
+  assert.equal(classicModelBody(select, false).baseUrl, null, "moving to another provider clears the Custom endpoint");
+  assert.equal(Object.hasOwn(classicModelBody(select, true), "baseUrl"), false);
+  select.value = "custom"; select.onchange();
+  const restored = classicModelBody(select, false);
+  assert.equal(restored.model, "updated-custom");
+  assert.equal(restored.baseUrl, "https://new.test");
+  assert.equal(Object.hasOwn(restored, "key"), false);
+});
 
 test("classic AskSecret cards distinguish and submit the request generation (INV-2591)", () => {
   const source = /function secretCardKey\(id, group\) \{[\s\S]*?\n\}/.exec(APP_HTML)?.[0];

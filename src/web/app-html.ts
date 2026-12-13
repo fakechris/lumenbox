@@ -16,6 +16,7 @@ import { PERSONAL_BOX_DIALOG_JS } from "./personal-box-dialog-ui.ts";
 import { PERSONAL_BOX_CLASSIC_JS } from "./personal-box-classic-ui.ts";
 import { CLASSIC_AUTO_COMPUTER_HTML, CLASSIC_AUTO_COMPUTER_JS } from "./classic-auto-computer.ts";
 import { CLASSIC_STOP_JS } from "./classic-stop-ui.ts";
+import { CLASSIC_MODEL_SETTINGS_JS } from "./classic-model-settings.ts";
 
 /**
  * The web UI, as a single inlined document.
@@ -1472,11 +1473,7 @@ function openSettings(tab) {
       }).join("");
       var chosen = (data.config && data.config.provider) || (data.effective && data.effective.provider) || "";
       if (chosen) sel.value = chosen;
-      sel.onchange = function () {
-        var slot = (sel.value === "custom" && (data.customModelSlots || []).find(p => p.name === ((data.config || {}).customModelSlot || "default"))) || {};
-        $("setmodel").value = slot.model || ""; $("setbase").value = slot.baseUrl || ""; $("setkey").value = "";
-        settingsProviderChanged();
-      };
+      bindClassicModelSettings(sel, data.config || {}, data.customModelSlots || []);
       $("setmodel").value = (data.config && data.config.model) || "";
       $("setbase").value = (data.config && data.config.baseUrl) || "";
       $("setboximage").value = (data.config && data.config.boxImage) || "";
@@ -2464,16 +2461,12 @@ function settingsProviderChanged() {
     preset.keyPresent ? "{{ui.app.provided-by-environment}}" : "{{ui.app.paste-api-key}}";
 }
 
+${CLASSIC_MODEL_SETTINGS_JS}
+
 function saveSettings(thenRestart) {
-  var body = { provider: $("setprovider").value };
-  var model = $("setmodel").value.trim();
-  body.model = model === "" ? null : model;
-  var base = $("setbase").value.trim();
-  body.baseUrl = body.provider === "custom" && base ? base : null;
+  var provider = $("setprovider"), body = classicModelBody(provider, false);
   var boxImage = $("setboximage").value.trim();
   body.boxImage = boxImage === "" ? null : boxImage;
-  var key = $("setkey").value.trim();
-  if (key !== "") body.key = key;
   // The search row: a typed key saves under the chosen provider; picking "not configured" with nothing typed is the explicit clear. Anything else sends nothing, like the
   // model key's leave-blank-to-keep.
   var searchKey = $("setsearchkey").value.trim();
@@ -2503,6 +2496,7 @@ function saveSettings(thenRestart) {
       });
     })
     .then(function (d) {
+      rememberClassicModel(provider, body);
       markOnboarded();
       renderEffective({ locked: d.locked || [] }, d.current);
       // Model settings are in force already; a restart is only for what still needs one.
@@ -2542,13 +2536,7 @@ function waitForRestart() {
 
 // One real request against the endpoint, so "invalid api key" is learned here and not at the restart after saving.
 $("settest").onclick = function () {
-  var body = { provider: $("setprovider").value };
-  var model = $("setmodel").value.trim();
-  if (model) body.model = model;
-  var base = $("setbase").value.trim();
-  if (body.provider === "custom" && base) body.baseUrl = base;
-  var key = $("setkey").value.trim();
-  if (key) body.key = key;
+  var body = classicModelBody($("setprovider"), true);
   $("settest").disabled = true;
   $("setstatus").textContent = "{{ui.app.testing-one-real-request}}";
   fetch("/api/config/test", {
