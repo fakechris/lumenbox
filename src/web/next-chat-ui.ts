@@ -555,6 +555,15 @@ function delegateRow(asked) {
 }
 
 /** The agent's one conversation: what was said here, with its topics in other chats set among it by time. */
+function emptyThread(agent) {
+  var empty = el("p", "empty", t(agent ? "ui.next.chat.empty" : "ui.next.chat.none"));
+  if (!agent && canDriveAgents() && boxesKnown().length) {
+    var add = el("button", "act-primary", t("ui.next.member.add"));
+    add.addEventListener("click", function () { openMember(""); });
+    empty.appendChild(add);
+  }
+  return empty;
+}
 function renderThread(view) {
   var thread = el("div", "thread"), agent = next.agents[chat.agentId];
   topicsOf(chat.agentId); renderReplyTo();
@@ -614,7 +623,7 @@ function renderThread(view) {
     inlineApprovalCards(agent).forEach(function (card) { thread.appendChild(card); });
   }
   if (typeof renderConversationForkStrip === "function") renderConversationForkStrip(thread);
-  if (thread.childNodes.length === 0) thread.appendChild(el("p", "empty", t(agent ? "ui.next.chat.empty" : "ui.next.chat.none")));
+  if (thread.childNodes.length === 0) thread.appendChild(emptyThread(agent));
   view.appendChild(thread);
   if (focusTopic(view)) {
     focusAnchor(view);

@@ -1443,7 +1443,7 @@ test("a goal's explicit per-wake spend limit is not resumed as a normal call-bud
     goalLoop: episodeLoop(told, undefined, { manifest: true }),
     script: () => ({ call: "write_file", input: { path: `/home/box/work/part-${++writes}.txt`, content: "part" } }),
     drive: async ({ frontId, goalLoop }) => {
-      spend.setLimits(frontId, { perWake: 3, perDay: 1000 });
+      spend.setBudgetMode(frontId, "stop"); spend.setLimits(frontId, { perWake: 3, perDay: 1000 });
       const task = tasks.create({ title: "bounded spend", requester: "person", assigneeId: frontId, conversation: "main", pursuit: newPursuit({ objective: "write until complete within the explicit spend limit", workId: "spend-goal" }) })!;
       goalLoop!.rearm();
       await settled(() => tasks.get(task.id)?.pursuit?.status === "paused", 10_000);
@@ -7937,4 +7937,26 @@ test("a task waiting on something outside must say when to look again; when its 
     result?.cleanup();
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("a refused command followed by a question cannot stream or persist a claim it is running (INV-3015)", async () => {
+  const tasks = new TaskStore(null);
+  const events: string[] = [];
+  const episode = await runEpisode({
+    tasks, policy: new PolicyGate({ path: join(tempDir("agentbox-denied-"), "policy.jsonl") }), team: [{ name: "Nova" }], says: ["Analyze the logs and propose a plan"],
+    onEvent: event => { if (event.type === "text") events.push(event.delta); },
+    script: ({ round }) => [
+      { call: "Tasks", input: { action: "update", id: tasks.list()[0]!.id, level: 2 } },
+      { call: "bash", input: { command: "echo start" } },
+      { call: "AskUser", input: { question: "Run the analysis?", default: "Wait." } },
+      { say: "I am extracting the archive now." },
+    ][round],
+  });
+  try {
+    assert.equal(episode.score.questions, 1);
+    assert.doesNotMatch(events.join(""), /extracting/);
+    const replies = (episode.registry.readTranscript(episode.registry.resolve("Nova").id) as TranscriptEntry[]).map(s => "text" in s ? s.text : "").join(" ");
+    assert.doesNotMatch(replies, /extracting/);
+    assert.match(replies, /bash/);
+  } finally { episode.cleanup(); }
 });

@@ -7,9 +7,8 @@
  * (INV-1354), the installation's forecast line (INV-1612). None was "this agent has spent enough
  * today". So every agent has two lines, in the currency the configured rates use:
  *
- * Organisation servers run continuously by default (INV-3001): they alert admins once per line per
- * window and continue. An Admin can put one agent back on stopping lines (`setOperating`), kept in
- * the same ledger as the lines. On personal installations, and for such an agent:
+ * Ordinary budgets alert once per window on every installation. An Admin can enforce the
+ * thresholds per agent. In that mode:
  *
  *   - **per wake**: at 80% the next tool result says so; at 100% the turn ends at the round
  *     boundary and hands its progress back, the way the call budget does.
@@ -56,15 +55,17 @@ const WARN_AT = 0.8;
 /** How many turns' totals are kept at once, across agents; the least recently charged goes first. */
 export const OPEN_WAKES = 256;
 
-/**
- * How an organisation agent treats its ordinary lines (INV-3001): `continuous` alerts and keeps
- * working, the organisation default; `stops` is the personal behaviour, chosen per agent by an Admin.
- */
+export type BudgetMode = "alert" | "stop";
 export type OperatingMode = "continuous" | "stops";
+
+/** Preserve an existing explicit stop until the administrator overrides it. */
+export function effectiveBudget(mode?: string | null, operating?: string | null): BudgetMode {
+  return mode === "stop" || (!mode && operating === "stops") ? "stop" : "alert";
+}
 
 /**
  * The emergency ceiling an Admin sets in Settings (INV-3002), in tokens over the policy's window:
- * the one spend line that stops an organisation's work. Off unless set; beside the host's own
+ * a hard ceiling independent of ordinary budgets. Off unless set; beside the host's own
  * `AGENTBOX_BUDGET_TOKENS` / `AGENTBOX_AGENT_BUDGET_TOKENS`, the lower of the two applies.
  */
 export interface EmergencyCeiling { budgetTokens?: number; perAgentBudgetTokens?: number }
@@ -125,6 +126,7 @@ export interface SpendLimitDeps {
 type LedgerLine =
   | { kind: "alert"; at: string; scope: string; expires: number }
   | { kind: "limits"; at: string; agentId: string; limits: Partial<SpendLimitConfig> | null }
+  | { kind: "budget"; at: string; agentId: string; mode: BudgetMode | null }
   | { kind: "operating"; at: string; agentId: string; mode: OperatingMode | null }
   | { kind: "ceiling"; at: string; ceiling: EmergencyCeiling }
   | { kind: "paused"; at: string; agentId: string; day: string }
@@ -166,7 +168,7 @@ export class SpendLimits {
   private readonly operating = new Map<string, OperatingMode>();
 
   /**
-   * Whether ordinary lines only alert: an organisation server, for an agent an Admin did not put
+   * Whether work runs continuously: an organisation server, for an agent an Admin did not put
    * back on stopping lines. Without an agent, whether the server runs continuously at all.
    */
   alertsOnly(agentId?: string): boolean {
@@ -182,6 +184,20 @@ export class SpendLimits {
     if (mode === null) this.operating.delete(agentId);
     else this.operating.set(agentId, mode);
     this.write({ kind: "operating", at: this.now().toISOString(), agentId, mode });
+  }
+
+  // A budget controls spend only. It never changes scheduling, stalls or approval policy.
+  private readonly budgets = new Map<string, BudgetMode>();
+
+  budgetMode(agentId: string): BudgetMode {
+    return effectiveBudget(this.budgets.get(agentId), this.operatingOf(agentId));
+  }
+
+  setBudgetMode(agentId: string, mode: BudgetMode | null): void {
+    if (mode !== null && mode !== "alert" && mode !== "stop") throw new Error("Invalid budget mode");
+    this.write({ kind: "budget", at: this.now().toISOString(), agentId, mode });
+    if (mode === null) this.budgets.delete(agentId);
+    else this.budgets.set(agentId, mode);
   }
 
   private emergency: EmergencyCeiling = {};
@@ -310,7 +326,7 @@ export class SpendLimits {
     const name = this.deps.nameOf(row.agentId);
     const dayHit = (tally.spent + tally.reserved) >= limits.perDay || tally.unpricedTokens >= limits.perDayTokens;
     const wakeHit = (wake.spent + wake.reserved) >= limits.perWake || wake.unpricedTokens >= limits.perWakeTokens;
-    if (this.alertsOnly(row.agentId)) {
+    if (this.budgetMode(row.agentId) === "alert") {
       if (dayHit && !tally.warnedDay) {
         tally.warnedDay = true;
         this.alertOnce(`spend day ${row.agentId} ${tally.day}`, 24, `${name} reached its daily spend line (${this.lineText("day", tally, limits)}). Work continues.`, row.agentId);
@@ -454,6 +470,7 @@ export class SpendLimits {
         if (line.kind === "limits") { if (line.limits === null) this.limits.delete(line.agentId); else this.limits.set(line.agentId, line.limits); }
         else if (line.kind === "alert" && Number.isFinite(line.expires)) this.rolling.set(line.scope, Math.max(this.rolling.get(line.scope) ?? 0, line.expires));
         else if (line.kind === "ceiling") this.emergency = line.ceiling ?? {};
+        else if (line.kind === "budget") { if (line.mode === null) this.budgets.delete(line.agentId); else this.budgets.set(line.agentId, line.mode); }
         else if (line.kind === "operating") { if (line.mode === null) this.operating.delete(line.agentId); else this.operating.set(line.agentId, line.mode); }
         else if (line.kind === "paused") this.pausedByUs.set(line.agentId, line.day);
         else if (line.kind === "resumed") this.pausedByUs.delete(line.agentId);

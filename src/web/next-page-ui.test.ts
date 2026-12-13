@@ -5029,3 +5029,20 @@ test("a press on the row lands on the message the reply answers, where its bubbl
   landOn({ kind: "undeliverable", ref: "reply:owed", at: { agentId: "ada", conversation: "main", message: "m-1" } });
   assert.deepEqual(JSON.parse(JSON.stringify([opened, chat.anchor])), [["ada"], { message: "m-1" }], "the conversation opens anchored on that message, by its id");
 });
+
+test("the empty sandbox exposes the same creation flow only to drivers (INV-3015)", () => {
+  let drive = true, boxes = 1, opened = false;
+  const draw = pageFunction("emptyThread", {
+    el: fakeEl, t: (key: string) => key, canDriveAgents: () => drive, boxesKnown: () => Array(boxes),
+    openMember: (id: string) => { opened = id === ""; },
+  }) as (agent?: unknown) => Fake;
+  const button = draw().kids[0]!;
+  assert.equal(button.text, "ui.next.member.add");
+  button.press!();
+  assert.equal(opened, true);
+  assert.equal(draw({}).kids.length, 0);
+  drive = false;
+  assert.equal(draw().kids.length, 0);
+  drive = true; boxes = 0;
+  assert.equal(draw().kids.length, 0);
+});

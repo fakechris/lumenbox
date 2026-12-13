@@ -8,6 +8,7 @@
  * Where that tree has the folders on this computer (INV-2394), one folder is connected for the agent and the walk can
  * report the app's daemon as running, which is what puts a command on this computer before the person.
  */
+import { neutralBrief } from "../src/host/testing/brief.ts";
 import { createServer, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
@@ -155,6 +156,8 @@ async function board(): Promise<{ id: string; title: string }[]> {
   return Array.isArray(got) ? got : got.tasks ?? [];
 }
 async function answer(body: { messages: { role: string; content: unknown }[]; tools?: unknown[] }): Promise<Block[]> {
+  const brief = neutralBrief((body as { system?: unknown }).system);
+  if (brief) return brief.content;
   const msgs = body.messages;
   let i = msgs.length - 1, rounds = 0;
   for (; i >= 0; i--) {

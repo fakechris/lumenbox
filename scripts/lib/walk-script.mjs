@@ -17,6 +17,7 @@ export const WORDS = {
     asideConsent: "OpsOne 是做什么的？", asideResult: "发布说明有多长？",
     tell: "帮我按模板建一个 agent", tellAnswer: "叫它 Lumen，模板在 templates/ops.md",
     consentOne: "建一个叫 OpsOne 的成员", consentTwo: "建一个叫 OpsTwo 的成员", refuseWhy: "先别建，等名单定了再说",
+    independent: "分析告警，独立核验，交给我验收。",
     answered: "我在等哪些事？把清单写进一个文件", deliver: "写一份发布说明，先给我看", sendBack: "标题里要写版本号",
     busy: "再生成一次季度报告", queued1: "六月的也对一下发票", queued2: "再看看六月的退款",
     sendNowBusy: "读一下年度报告", sendNowFirst: "先看五月的收据", sendNowSecond: "再核对五月的退款",
@@ -36,6 +37,7 @@ export const WORDS = {
     asideConsent: "What would OpsOne do?", asideResult: "How long are the notes?",
     tell: "Build an agent from my template", tellAnswer: "Call it Lumen; the template is templates/ops.md",
     consentOne: "Create one called OpsOne", consentTwo: "Create one called OpsTwo", refuseWhy: "Not until the roster is settled",
+    independent: "Analyze the alerts, independently verify the results and submit the report for my sign-off.",
     answered: "What is waiting for me? Put the list in a file", deliver: "Write the release notes and show me first", sendBack: "Put the version in the title",
     busy: "Generate the quarterly report again", queued1: "And June's invoices", queued2: "June's refunds too",
     sendNowBusy: "Read the annual report", sendNowFirst: "Check May's receipts first", sendNowSecond: "Then check May's refunds",
@@ -214,6 +216,12 @@ export function reply(lang, said, turn) {
   if (has(w.asideConsent)) return [text(s.asideConsent)];
   if (has(w.asideResult)) return [text(s.asideResult)];
   // A question answered in a file and submitted, as the tool teaches: nobody set it up to be accepted, so it asks nothing (docs/121 §5).
+  if (has(w.independent)) {
+    const path = "/home/box/work/report.md";
+    return plan([update(w.independent, { sign_off: true }), ["write", () => call("write_file", { path, content: "SLA" }, "write")],
+      ["hand", () => call("DeliverFile", { path, note: "SLA" }, "hand")],
+      ["submit", () => call("Tasks", { action: "submit", id: taskOf(w.independent), note: "SLA", evidence: [path] }, "submit")]], "SLA");
+  }
   if (has(w.answered)) {
     const path = "/home/box/work/waiting.md";
     return plan([["write", () => call("write_file", { path, content: "- contract stamp\n- October invoice\n" }, "write")],

@@ -1,3 +1,4 @@
+import { missingDelivery, withBrief, type WorkBrief } from "./work-brief.ts";
 import { TaskWorkRoots, type TaskWorkRoot } from "./work-root-store.ts";
 /**
  * The task board: work as an object, not a message.
@@ -34,7 +35,7 @@ import { applyRevalidation, grantMandate, type Mandate, type MandateWorld, type 
 import { Receipts } from "./receipts.ts"; import { TaskListeners } from "./task-listeners.ts";
 import { deliverTask, type DeliveryAction, type DeliveryOptions, type DeliveryRecord, type DeliveryResult } from "./task-delivery.ts";
 import { clampDescription, dueOf, type TaskContract } from "./task-fields.ts";
-import { refuseUnknownAgents, type TaskAgents } from "./task-agents.ts"; import { notReady, openBlockers, refuseBlockers } from "./task-deps.ts"; import { inferLevel, type Level } from "./autonomy-level.ts"; import type { Discovery } from "./discovery.ts";
+import { refuseUnknownAgents, type TaskAgents } from "./task-agents.ts"; import { notReady, openBlockers, refuseBlockers } from "./task-deps.ts"; import { defaultLevel, type Level } from "./autonomy-level.ts"; import type { Discovery } from "./discovery.ts";
 
 import { alignTaskProgress, type TaskProgressState, TaskProgressReceiver } from "./task-progress.ts";
 import { checkpointTasks, retireClosed } from "./task-progress-storage.ts";
@@ -137,6 +138,9 @@ export interface Task extends TaskMeaning {
    * proposed task, which is the whole point of the field.
    */
   proposedBy?: string;
+  /** Constraints from the original instruction, independent of later edits to the description. */
+  offline?: true; brief?: WorkBrief;
+  artifactConcern?: import("./artifact-review.ts").ArtifactReview;
   /** How far the AI may take it on its own, 1–5, and who set it: "rule" or a person (INV-1650). */
   level?: Level; levelBy?: string; discovery?: Discovery; // discovery (INV-1652): what a sensing routine found — kind, source, evidence, and the fingerprint that stops a repeat
   conversation?: string;
@@ -227,6 +231,16 @@ export class TaskStore {
 
   // A status the card took by following its work root is a change like any other: told to the same listeners, once the root's own write is over (INV-2851).
   readonly workRoots = new TaskWorkRoots(() => this.list(), input => this.create(input), task => this.saveRoot(task), id => this.get(id));
+  recordBrief(before: Task, brief: WorkBrief): void {
+    const latest = this.get(before.id);
+    if (!latest?.workRoot || latest.assigneeId !== before.assigneeId || latest.workRoot.state.status === "cancelled"
+      || latest.workRoot.state.generation !== before.workRoot?.state.generation || latest.workRoot.state.epoch !== before.workRoot?.state.epoch)
+      throw new Error("The work changed while its constraints were being read.");
+    this.saveRoot(withBrief(latest, brief));
+  }
+  questionArtifact(task: Task, concern: import("./artifact-review.ts").ArtifactReview): void {
+    this.saveRoot({ ...task, artifactConcern: concern });
+  }
   private saveRoot(task: Task): void {
     const was = this.tasks.get(task.id)?.status;
     this.saveTask(task, false, true); this.told.work.notify(task);
@@ -312,17 +326,18 @@ export class TaskStore {
     goal?: { area: string; commitment?: string };
     pursuit?: Pursuit;
     mandate?: { source?: string; rulesHash?: string }; // What the mandate rests on (INV-1457).
-    blockedBy?: string[]; level?: Level; discovery?: Discovery; // blockedBy: what it waits on (INV-1740); level: a person's own setting (INV-1650), else the rule infers one; discovery: from a sensing routine (INV-1652), always a proposal
-    now?: Date; durable?: boolean; workRoot?: TaskWorkRoot; signOff?: boolean; temporary?: boolean;
+    blockedBy?: string[]; level?: Level; discovery?: Discovery; // blockedBy: what it waits on (INV-1740); level: a person's own setting (INV-1650), otherwise the sandbox default applies; discovery: from a sensing routine (INV-1652), always a proposal
+    now?: Date; durable?: boolean; workRoot?: TaskWorkRoot; offline?: boolean; signOff?: boolean; temporary?: boolean;
   }): Task | undefined {
     const title = input.title.replace(/\s+/g, " ").trim().slice(0, 200);
     if (title === "") return undefined;
     refuseUnknownAgents(this.agents, input); if (input.blockedBy !== undefined) refuseBlockers(this.tasks, undefined, input.blockedBy);
     const at = (input.now ?? new Date()).toISOString();
-    const inferred = inferLevel({ title, ...(input.description !== undefined ? { description: input.description } : {}), hasContract: input.contract !== undefined, isPursuit: input.pursuit !== undefined, requesterIsAgent: this.agents?.has(input.requester) ?? false, ...(this.evalMode ? { evalMode: true } : {}) });
+    const fallback = defaultLevel(this.evalMode === true);
     this.counter += 1;
     const task: Task = {
       id: `t${this.counter}`,
+      ...(input.offline === true ? { offline: true as const } : {}),
       title,
       ...(input.description !== undefined && input.description.trim() !== ""
         ? { description: clampDescription(input.description) }
@@ -342,9 +357,9 @@ export class TaskStore {
         : {}),
       ...(input.pursuit !== undefined ? { pursuit: input.pursuit } : {}), ...(input.signOff === true ? { signOff: true as const } : {}),
       ...(temporaryFields({ temporary: input.temporary, requester: input.requester }) ?? {}),
-      level: input.level ?? inferred.level, levelBy: input.level !== undefined ? input.requester : "rule", createdAt: at,
+      level: input.level ?? fallback.level, levelBy: input.level !== undefined ? input.requester : "rule", createdAt: at,
       updatedAt: at,
-      history: withChange([], { at, by: input.requester, origin: "system", status: input.pursuit !== undefined ? taskStatusFor(input.pursuit) : "open", note: `${input.proposedBy !== undefined ? "proposed, awaiting a person's commit" : input.pursuit !== undefined ? "goal set by the person" : "created"} · L${input.level ?? inferred.level}${input.level !== undefined ? " set by the requester" : ` by rule: ${inferred.reasons.join("; ")}`}` }),
+      history: withChange([], { at, by: input.requester, origin: "system", status: input.pursuit !== undefined ? taskStatusFor(input.pursuit) : "open", note: `${input.proposedBy !== undefined ? "proposed, awaiting a person's commit" : input.pursuit !== undefined ? "goal set by the person" : "created"} · L${input.level ?? fallback.level}${input.level !== undefined ? " set by the requester" : ` by rule: ${fallback.reasons.join("; ")}`}` }),
     };
     this.saveTask(task,false,input.durable); this.told.created.notify(task);
     return this.get(task.id);
@@ -444,6 +459,8 @@ export class TaskStore {
     // The one-shot chat ask ends with its turn as a submitted one does: on delivery, never
     // accepted (docs/121 §5). A date, an outside dependency or criteria were written down to be
     // checked, and "stopped" is not "checked" (INV-817): it goes to review.
+    const missing = missingDelivery(task);
+    if (missing) return this.deliveryCommand(id, "handoff", by, { note: missing }, undefined, now);
     const held = heldForReview(task);
     if (held !== undefined || task.reviewerId !== undefined) return this.deliveryCommand(id, "submit", by, { note: `turn ended; result submitted; stopped, not verified${held ? `: ${held}` : ""}` }, undefined, now);
     return this.update(id, { status: "done", closed: "delivery" }, by, undefined, now);

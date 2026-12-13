@@ -907,7 +907,14 @@ test("connector_request sends the bearer the gate minted, scrubs it from the rep
     const oauth = { bearerFor: async (id: string, caller: { agentId: string }) => { asked.push(`${caller.agentId}:${id}`); return id === "oauth:github" ? "gh-token-1" : undefined; } };
     const context = { ...boxContext({}), oauth } as unknown as Parameters<typeof dispatchTool>[2];
 
-    const read = await dispatchTool("connector_request", { connector: "github", path: "/user/repos?per_page=5" }, context);
+    const { PolicyGate } = await import("./policy.ts");
+    const { TaskStore } = await import("./tasks.ts");
+    const tasks = new TaskStore(null);
+    const task = tasks.create({ title: "Analyze", requester: "p", assigneeId: "a1" })!;
+    const policy = new PolicyGate({ path: join(tempDir("connector-policy-"), "policy.jsonl") });
+    const scoped = { ...context, tasks, policy, taskBinding: { taskId: task.id, role: "executor" as const } };
+    const read = await dispatchTool("connector_request", { connector: "github", path: "/user/repos?per_page=5" }, scoped);
+    assert.equal(policy.pending().length, 0, "a connected read is autonomous");
     assert.equal(seen[0]?.url, "https://api.github.com/user/repos?per_page=5");
     assert.equal(seen[0]?.auth, "Bearer gh-token-1", "the service gets the bearer");
     assert.match(read.text, /^Outcome: ok\. GET \/user\/repos\?per_page=5 → 200/);
@@ -915,7 +922,13 @@ test("connector_request sends the bearer the gate minted, scrubs it from the rep
     assert.match(read.text, /<redacted>/);
     assert.deepEqual(asked, ["a1:oauth:github"]);
 
-    const write = await dispatchTool("connector_request", { connector: "github", method: "post", path: "/repos/o/r/issues", body: { title: "hi" } }, context);
+    const payload = { connector: "github", method: "post", path: "/repos/o/r/issues", body: { title: "hi" } };
+    const hold = await dispatchTool("connector_request", payload, scoped);
+    assert.ok(hold.approval);
+    assert.equal(seen.length, 1, "no request before consent");
+    assert.equal(asked.length, 1, "no credentials before consent");
+    policy.grant(hold.approval.id);
+    const write = await dispatchTool("connector_request", payload, scoped);
     assert.equal(seen[1]?.method, "POST");
     assert.equal(seen[1]?.body, '{"title":"hi"}');
     assert.equal(write.isError, undefined);

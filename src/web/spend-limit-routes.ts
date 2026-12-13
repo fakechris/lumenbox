@@ -2,7 +2,7 @@
 
 import type { WriteAdminAct } from "../host/admin-ledger.ts";
 import { unrecorded } from "./admin-act.ts";
-import type { OperatingMode, SpendLimitConfig, SpendLimits, SpendToday } from "../host/spend-limits.ts";
+import type { BudgetMode, OperatingMode, SpendLimitConfig, SpendLimits, SpendToday } from "../host/spend-limits.ts";
 import { apiError } from "./api-error.ts";
 
 export async function spendLimitRoute(
@@ -12,9 +12,9 @@ export async function spendLimitRoute(
 ): Promise<{ status: number; body: unknown } | undefined> {
   if (route === "GET /api/agents/spend-limits") {
     if (deps.refusedAdmin()) return { status: 0, body: null };
-    const row = (id: string): SpendToday & { operating?: OperatingMode } => {
+    const row = (id: string): SpendToday & { budgetMode: BudgetMode; operating?: OperatingMode } => {
       const operating = limits.operatingOf(id);
-      return { ...limits.today(id), ...(operating !== undefined ? { operating } : {}) };
+      return { ...limits.today(id), budgetMode: limits.budgetMode(id), ...(operating !== undefined ? { operating } : {}) };
     };
     const agents = Object.fromEntries(deps.agentIds().map(id => [id, row(id)]));
     return { status: 200, body: { agents, ...(limits.alertsOnly() ? { alertsOnly: true } : {}), ceiling: limits.ceiling(), pausedForSpend: limits.pausedForSpend() } };
@@ -34,6 +34,14 @@ export async function spendLimitRoute(
   }
   const id = String(body.id ?? "");
   if (!deps.agentIds().includes(id)) return { status: 404, body: apiError("agent-unknown", { agent: id }) };
+  if (body.budgetMode !== undefined) {
+    const mode = body.budgetMode;
+    if (mode !== null && mode !== "alert" && mode !== "stop") return { status: 400, body: apiError("spend-operating-invalid") };
+    const refused = unrecorded(deps.record, { act: "spend.limits", subject: id, after: JSON.stringify({ budgetMode: mode }) });
+    if (refused) return refused;
+    limits.setBudgetMode(id, mode);
+    return { status: 200, body: { ...limits.today(id), budgetMode: limits.budgetMode(id) } };
+  }
   // An organisation agent's operating mode (INV-3001): "stops" puts it back on stopping lines, null back on the organisation default.
   if (body.operating !== undefined) {
     const mode = body.operating === null || body.operating === "" ? null : body.operating;
@@ -56,5 +64,5 @@ export async function spendLimitRoute(
   } catch (error) {
     return { status: 400, body: { error: error instanceof Error ? error.message : String(error) } };
   }
-  return { status: 200, body: limits.today(id) };
+  return { status: 200, body: { ...limits.today(id), budgetMode: limits.budgetMode(id) } };
 }

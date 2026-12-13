@@ -45,6 +45,7 @@ test("spend accumulates with the ledger's prices; the morning's rows are read on
 
 test("at 80% of the wake line the next result carries one reminder; at the line the wake ends with a hand-back report; a new wake starts clean", () => {
   const { limits } = harness();
+  limits.setBudgetMode("vic", "stop");
   limits.setLimits("vic", { perWake: 1, perDay: 100 });
   assert.equal(limits.note(row("vic", "t1", 500)).kind, "ok");
   const warned = limits.note(row("vic", "t1", 300));
@@ -59,6 +60,7 @@ test("at 80% of the wake line the next result carries one reminder; at the line 
 
 test("a member's turn and a guest's turn of one agent, charged in between each other, each keep their own wake total and reach their own line (INV-1735)", () => {
   const { limits } = harness();
+  limits.setBudgetMode("vic", "stop");
   limits.setLimits("vic", { perWake: 1, perDay: 100 });
   // Member rows of 0.3, guest rows of 0.2, alternating: one current wake per agent reset each to zero every row.
   const member = (input: number) => limits.note(row("vic", "member-turn", input));
@@ -84,6 +86,7 @@ test("a member's turn and a guest's turn of one agent, charged in between each o
 
 test("the wake totals are bounded: a turn charged recently is kept, the least recently charged beyond the bound is forgotten", () => {
   const { limits } = harness();
+  limits.setBudgetMode("vic", "stop");
   limits.setLimits("vic", { perWake: 1, perDay: 1_000 });
   assert.equal(limits.note(row("vic", "long", 500)).kind, "ok");
   assert.equal(limits.note(row("vic", "stale", 500)).kind, "ok");
@@ -98,6 +101,7 @@ test("at the daily line the verdict carries the pause: the record first, then th
   const path = join(tempDir("agentbox-spend-"), "spend-limits.jsonl");
   try {
     const { limits, calls, paused, clock } = harness({ path });
+    limits.setBudgetMode("vic", "stop");
     limits.setLimits("vic", { perDay: 2, perWake: 100 });
     assert.equal(limits.note(row("vic", "t1", 1_000)).kind, "ok");
     const warned = limits.note(row("vic", "t1", 700));
@@ -137,6 +141,7 @@ test("at the daily line the verdict carries the pause: the record first, then th
 
 test("a person who resumed the agent before midnight is not overridden by the sweep", async () => {
   const { limits, calls, paused, clock } = harness();
+  limits.setBudgetMode("vic", "stop");
   limits.setLimits("vic", { perDay: 1 });
   const hit = limits.note(row("vic", "t1", 1_000));
   assert.equal(hit.kind, "hit_day");
@@ -151,6 +156,7 @@ test("a person who resumed the agent before midnight is not overridden by the sw
 
 test("a model without a rate counts in tokens toward its own line and is named in the reminder and the report; a rejected row counts nothing", () => {
   const { limits } = harness();
+  limits.setBudgetMode("vic", "stop");
   limits.setLimits("vic", { perWakeTokens: 10_000, perDayTokens: 1_000_000 });
   assert.equal(limits.note(row("vic", "t1", 100, 0, "m", { rejection: "429" })).kind, "ok");
   assert.equal(limits.today("vic").spent, 0);
@@ -189,6 +195,7 @@ test("limits are validated and persisted; null returns to the defaults; today's 
 
 test("an unpriced cache read weighs a tenth: Ada's six rounds on 2026-11-05 no longer end the wake, and a runaway still does", () => {
   const { limits } = harness();
+  limits.setBudgetMode("ada", "stop");
   // The rows that ended her turn under 0.3.19: ~90k of context per round, nearly all of it cache reads.
   const ada: [number, number, number][] = [[81_067, 186, 1_702], [83_599, 188, 501], [9_991, 83_787, 288], [4_102, 93_778, 651], [2_320, 97_880, 1_610], [2_545, 100_200, 738]];
   for (const [input, cacheRead, output] of ada) {
@@ -208,6 +215,7 @@ test("unreported failed calls hold a conservative allowance across restart witho
   const dir = tempDir("spend-reservation-"), path = join(dir, "limits.jsonl");
   try {
     const { limits, clock } = harness({ path });
+    limits.setBudgetMode("vic", "stop");
     limits.setLimits("vic", { perWake: 1, perDay: 2 });
     const hit = limits.reserveUnreported(row("vic", "t1", 1000, 0, "m", { metering: "missing" }));
     assert.equal(hit.kind, "hit_wake");
@@ -222,6 +230,21 @@ test("unreported failed calls hold a conservative allowance across restart witho
     clock.now = new Date(2026, 10, 5, 9);
     assert.equal(restored.today("vic").reserved, 0);
   } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("personal budgets warn by default and an explicit stop survives restart without toggling continuous work", () => {
+  const path = join(tempDir("budget-"), "limits.jsonl");
+  const { limits, calls } = harness({ path });
+  limits.setLimits("vic", { perWake: 1, perDay: 2 });
+  assert.equal(limits.note(row("vic", "t1", 3000)).kind, "ok");
+  assert.equal(calls.notify.length, 2);
+  assert.deepEqual(calls.pause, []);
+  limits.setBudgetMode("vic", "stop");
+  const org = harness({ path, alertsOnly: true }).limits;
+  assert.equal(org.alertsOnly("vic"), true);
+  assert.equal(org.note(row("vic", "t2", 1000)).kind, "hit_wake");
+  org.setBudgetMode("vic", null);
+  assert.equal(harness({ path }).limits.budgetMode("vic"), "alert");
 });
 
 test("organisation thresholds alert without ending work, including reservations and unpriced models", () => {

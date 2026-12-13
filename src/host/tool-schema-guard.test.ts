@@ -55,3 +55,12 @@ test("UseMcpTool counts an inner call only when its arguments arrived empty (INV
   empty.check("UseMcpTool", { tool: "lookup", arguments: {} }, tools, deferred);
   assert.equal(empty.check("UseMcpTool", { tool: "lookup" }, tools, deferred).tripped, true);
 });
+
+test("a length-limited file call must be split, not executed or counted as an empty wire (INV-3015)", () => {
+  const guard = new ToolSchemaGuard();
+  for (const partial of [{}, {}, { path: "report.py" }, { path: "report.py", content: "unfinished" }]) {
+    assert.match(guard.reject("write_file", partial, tools, [], true)!.text, /Split the file/);
+  }
+  guard.throwIfTripped();
+  assert.equal(guard.reject("write_file", { path: "report.py", content: "part one" }, tools), undefined);
+});

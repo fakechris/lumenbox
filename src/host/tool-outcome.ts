@@ -1,3 +1,6 @@
+import { createHash } from "node:crypto";
+import type Anthropic from "@anthropic-ai/sdk";
+import { BoxError } from "../box/client.ts";
 import type { Outcome } from "../protocol/index.ts";
 import type { CommitHow } from "./pending-work.ts";
 import type { ToolEffect } from "./mcp.ts";
@@ -60,5 +63,67 @@ export async function commitToolResults(results: Pick<ToolOutcome, "commit" | "a
       try { await afterPersist(); }
       catch (retryError) { console.warn("Job result acknowledgement still pending:", retryError); }
     }
+  }
+}
+
+/**
+ * What a thrown box error means for the tool's verdict, or undefined when it is not a
+ * box error at all and should propagate as the bug it is.
+ *
+ * A 403 is the desktop-ownership refusal (`DisplayOwnershipError` on the box side): the
+ * call will be refused again. A timeout, a crash, or an unreachable box are all the same
+ * fact for the model — the request may have run before the answer was lost.
+ */
+export function boxErrorOutcome(error: unknown): Outcome | undefined {
+  if (!(error instanceof BoxError)) return undefined;
+  if (error.status === 403 || error.status === 409 || error.status === 423 || error.status === 428 || error.kind === "refused") return "refused";
+  if (error.kind === "timeout" || error.kind === "crashed" || error.kind === "unreachable") {
+    return "unknown";
+  }
+  if (error.status !== undefined && error.status >= 500) return "unknown";
+  return "failed";
+}
+
+export function toolResultBlock(
+  toolUseId: string,
+  outcome: ToolOutcome
+): Anthropic.ToolResultBlockParam {
+  const content: Anthropic.ToolResultBlockParam["content"] = [
+    { type: "text", text: outcome.text },
+  ];
+
+  for (const image of outcome.images ?? []) {
+    content.push({
+      type: "image",
+      source: { type: "base64", media_type: image.mediaType, data: image.data },
+    });
+  }
+
+  return {
+    type: "tool_result",
+    tool_use_id: toolUseId,
+    content,
+    is_error: outcome.isError,
+  };
+}
+
+/** Project only unresolved actions in this turn. Never retain raw arguments in a notice. */
+export class ExecutionNotice {
+  private actions = new Map<string, { tool: string; state: "approval" | "refused" | "unknown" }>();
+  get blocked(): boolean { return this.actions.size > 0; }
+  record(tool: string, input: unknown, result: ToolOutcome): void {
+    const key = createHash("sha256").update(JSON.stringify([tool, input])).digest("hex");
+    const state = result.approval ? "approval" : result.outcome;
+    if (state === "approval" || state === "refused" || state === "unknown") this.actions.set(key, { tool, state });
+    else if (!result.isError) this.actions.delete(key);
+  }
+  answer(text: string, waiting: boolean, chinese: boolean): string {
+    if (!this.blocked) return text;
+    const actions = [...this.actions.values()];
+    if (!waiting && !actions.some(a => a.state === "approval")) return text;
+    const labels = chinese ? { approval: "待审批", refused: "未获准执行", unknown: "执行结果未知" }
+      : { approval: "awaiting approval", refused: "refused", unknown: "outcome unknown" };
+    const summary = [...new Set(actions.map(a => a.tool + " (" + labels[a.state] + ")"))].join(", ");
+    return summary + (waiting ? (chinese ? "。正在等待你的答复。" : ". Waiting for your response.") : "");
   }
 }

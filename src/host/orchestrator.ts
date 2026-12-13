@@ -76,6 +76,7 @@ import {
 } from "./resume.ts";
 import { cutBeforeFirstStep, resumeMarkerOf } from "./resume-shape.ts";
 import { approvalsHolding, describeHolding, openTurnsOf } from "./approval-wait.ts"; import { OUTBOX_FILE, OutboxDrafts } from "./outbox-drafts.ts";
+import { workReviewer } from "./work-brief.ts";
 import { AgentRegistry, type AgentRecord } from "../agents/registry.ts"; import { permissionsInEffect } from "../agents/config-versions.ts";
 import { TemplateImportAccessDenied, TemplateImportPlanner, type TemplateImportOptions, type TemplateImportPlan, type TemplateImportRequest, type TemplateImportResult } from "./template-import-planner.ts";
 import { TemplateRecipePathStore } from "./template-recipe-paths.ts";
@@ -1838,6 +1839,7 @@ export class Orchestrator {
 
     return runTurn(agent, inbound, signal, {
       ...ends,
+      reviewWork: workReviewer(this, agent, this.callerFor(agent.id)?.userId, signal),
       displayIndex, desktopLent: lent,
       ensureDesktop: async () => {
         if (lent ? !await this.borrowed.ensure(agent.id, conversation) : await this.ensureAgentDesktop(agent.id) === undefined) throw new Error("Could not start this agent's desktop. Check the box connection and retry.");
@@ -2227,10 +2229,8 @@ export class Orchestrator {
   }
 
   /**
-   * A bounded, tool-free model call for host-side writers that are not a turn (INV-1190): the
-   * context steward and the handoff note. Explicit output cap and deadline, cancellable, no
-   * tools offered, and metered under its own kind. Undefined on any failure — the callers are
-   * optional improvements and must degrade, never throw.
+   * Context stewardship and handoff (INV-1190). Tool-free, cancellable, metered,
+   * with a deadline and output cap. Optional callers recover from undefined.
    */
   async askBounded(
     agentId: string,

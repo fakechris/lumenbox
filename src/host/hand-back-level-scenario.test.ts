@@ -41,7 +41,7 @@ test("at L2 the agent reads the board, keeps its plan as a file and submits it o
     },
     drive: async ({ bus, frontId }) => {
       otherId = tasks.create({ title: "Ship the release", requester: "chris" })!.id;
-      const task = tasks.create({ title: "分析一下这份日志，给出改进建议", requester: "chris", assigneeId: frontId })!;
+      const task = tasks.create({ title: "分析一下这份日志，给出改进建议", level: 2, requester: "chris", assigneeId: frontId })!;
       taskId = task.id;
       tasks.update(task.id, { status: "doing" }, frontId);
       bus.sendFromUser(frontId, task.title, { taskBinding: { taskId: task.id, role: "executor" } });

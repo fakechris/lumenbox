@@ -1,0 +1,3 @@
+section: Fixed
+inv: INV-3015
+An empty sandbox offers to add an agent. Tasks start at L4 unless explicitly scoped or running in evaluation. Use [offline] on its own first line to restrict sandbox work before the first tool call. External tools are checked with their actual arguments. A pending question shows unresolved action outcomes. Personal and organisation budgets alert by default. Admins can enforce an agent’s spend thresholds separately from scheduling. A tool-free model reads task constraints before execution. Explicit file requests require a saved delivery. An independent consistency check can prompt one recheck of a disputed output.

@@ -30,7 +30,7 @@ export function taskBoardRecord(task: Task, access?: ProgressSourceAccess, isAge
     progress: summarizeTaskProgress(task, 3, access),
     id: task.id, title: task.title, status: task.status, requester: task.requester,
     assigneeId: task.assigneeId, conversation: task.conversation, reviewerId: task.reviewerId, updatedAt: task.updatedAt, createdAt: task.createdAt,
-    level: task.level, levelBy: task.levelBy, proposedBy: task.proposedBy,
+    offline: task.offline, level: task.level, levelBy: task.levelBy, proposedBy: task.proposedBy,
     due: task.due, aging: task.aging, snoozeUntil: task.snoozeUntil, waitingOn: preview(task.waitingOn, 160),
     ...(task.discovery ? { discovery: { kind: task.discovery.kind, source: task.discovery.source, evidence: preview(task.discovery.evidence, 160), whyNow: preview(task.discovery.whyNow, 160) } } : {}),
     ...(task.closeProposal ? { closeProposal: { by: task.closeProposal.by, at: task.closeProposal.at, decideBy: task.closeProposal.decideBy, reason: preview(task.closeProposal.reason, 160) } } : {}),

@@ -8,7 +8,7 @@ import { SpendLimits } from "./spend-limits.ts";
 const lines = (organisation: boolean, told: string[]) => new SpendLimits({ alertsOnly: () => organisation, ledger: () => [], rates: () => ({}), nameOf: id => id,
   notify: text => told.push(text), log: () => {}, isPaused: () => false, pause: async () => {}, resume: async () => {} });
 
-test("a Goal over its budget only alerts for an organisation agent, once a day; a personal one, an agent on stopping lines and no agent all stop", () => {
+test("a Goal alerts by default on both installations and observes explicit stopping lines", () => {
   const told: string[] = [];
   const org = lines(true, told);
   assert.equal(goalBudgetOnlyAlerts(org, "ada", "t-1", 100), true);
@@ -17,9 +17,12 @@ test("a Goal over its budget only alerts for an organisation agent, once a day; 
   assert.equal(goalBudgetOnlyAlerts(org, undefined, "t-1", 100), false);
   org.setOperating("ada", "stops");
   assert.equal(goalBudgetOnlyAlerts(org, "ada", "t-1", 100), false);
-  assert.equal(goalBudgetOnlyAlerts(lines(false, told), "ada", "t-1", 100), false);
+  const personal = lines(false, told);
+  assert.equal(goalBudgetOnlyAlerts(personal, "ada", "t-1", 100), true);
+  personal.setBudgetMode("ada", "stop");
+  assert.equal(goalBudgetOnlyAlerts(personal, "ada", "t-1", 100), false);
   assert.equal(goalBudgetOnlyAlerts(undefined, "ada", "t-1", 100), false);
-  assert.equal(told.length, 1);
+  assert.equal(told.length, 2);
 });
 
 test("past the round limit a continuous run goes on while it brings back anything new, with or without a todo list; three flat fresh turns stop it; the long run is said once (INV-3002)", async () => {

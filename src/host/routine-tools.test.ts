@@ -4,6 +4,7 @@ import type Anthropic from "@anthropic-ai/sdk";
 import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { tempDir } from "../testing/temp-dir.ts";
+import { allowedToolsFrom, KNOWN_TOOL_NAMES } from "./skills.ts";
 import { ForkEvents } from "./fork-events.ts";
 import { PendingWork } from "./pending-work.ts";
 import { runEpisode } from "./scenario.ts";
@@ -56,6 +57,13 @@ test("routineAllowsTool withholds orchestration fan-out tools on unattended turn
   assert.equal(routineAllowsTool("read_file", undefined, true), true, "regular tools stay offered when allowed-tools is omitted");
   assert.equal(routineAllowsTool("read_file", new Set(["bash"]), true), false, "explicit allowed-tools still narrows regular tools");
   assert.equal(routineAllowsGatewayTool("FindMcpTool", new Set(["read_file", "FindMcpTool", "UseMcpTool"]), []), true, "explicit gateway tools stay offered");
+  const declared = allowedToolsFrom("mcp__alerts__list, connector_request", KNOWN_TOOL_NAMES);
+  assert.deepEqual(declared.unknown, []);
+  const scope = new Set(declared.tools);
+  assert.equal(routineAllowsGatewayTool("UseMcpTool", scope, []), true);
+  assert.equal(routineAllowsTool("alerts__list", scope, true), true);
+  assert.equal(routineAllowsTool("alerts__close", scope, true), false);
+  assert.equal(routineAllowsTool("connector_request", scope, true), true);
   assert.equal(routineAllowsGatewayTool("FindMcpTool", new Set(["read_file"]), []), false, "unlisted gateway tools are withheld");
 });
 

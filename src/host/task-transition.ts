@@ -19,6 +19,7 @@
  * dimension). `transitionTable` prints them; task-transition.test.ts runs every door over every
  * state and holds the result to them.
  */
+import { missingDelivery } from "./work-brief.ts";
 import { envNumber } from "../config.ts";
 import { type Pursuit, taskStatusFor } from "./goal-mode.ts";
 import { applyWithdrawal } from "./mandate.ts";
@@ -66,7 +67,7 @@ export interface TaskUpdate {
   snoozeUntil?: string | null;
   closed?: TaskChange["closed"];
   decide?: true;
-  signOff?: boolean;
+  signOff?: boolean; offline?: true;
   heard?: true;
   origin?: TaskChangeOrigin;
   /** With `status: "blocked"`: the reason, when the host itself acts on it (task-meaning.ts). Never read back out of the note. */
@@ -136,6 +137,11 @@ export const STATUS_GATES: readonly { rule: string; says: string; refuses?: (inp
     rule: "cancelled-work",
     says: "work whose root was cancelled takes no status but dropped",
     refuses: ({ task, status }) => task.workRoot?.state.status === "cancelled" && status !== "dropped" ? "This work was cancelled; a late task update cannot restart or accept it." : undefined,
+  },
+  {
+    rule: "requested-file",
+    says: "a requested file must be registered before submission or closure unless the requester decides",
+    refuses: ({ task, status, by }) => (status === "review" || status === "done") && by !== task.requester ? missingDelivery(task) : undefined,
   },
   {
     rule: "review-is-a-delivery",
@@ -221,6 +227,8 @@ function update(task: Task, changes: TaskUpdate, by: string, run: string | undef
   }
   const at = now.toISOString();
   const origin: TaskChangeOrigin = changes.origin ?? resolveOrigin(by, task.assigneeId, world.agents?.has(by) === true);
+  if (origin === "agent" && changes.level !== undefined && changes.level > (task.level ?? 4))
+    return refuse("scope", "Only a person may widen the task scope.");
   const said = changes.note !== undefined && changes.note.trim() !== "";
   const change: NewTaskChange = {
     ...(changes.delivery ? { delivery: changes.delivery } : {}),
@@ -248,6 +256,7 @@ function update(task: Task, changes: TaskUpdate, by: string, run: string | undef
     if (changes.level !== undefined) change.note = `level L${task.level ?? "?"} → L${changes.level}, set by ${by}`;
     else if (changes.snoozeUntil !== undefined && changes.snoozeUntil !== null) change.note = `not now: look again after ${dueOf(changes.snoozeUntil) ?? changes.snoozeUntil}`;
     else if (changes.waitingOn !== undefined && changes.waitingOn !== null && changes.waitingOn.trim() !== "") change.note = `waiting on ${changes.waitingOn.trim().slice(0, 120)}`;
+    else if (changes.offline) change.note = "Restricted to offline execution";
     else if (changes.blockedBy !== undefined) change.note = changes.blockedBy.length > 0 ? `waits on ${changes.blockedBy.join(", ")}` : "waits on nothing";
     if (change.note !== undefined && changes.origin === undefined) change.origin = "system";
   }
@@ -269,7 +278,8 @@ function update(task: Task, changes: TaskUpdate, by: string, run: string | undef
       : {}),
     ...(changes.blockedBy !== undefined ? { blockedBy: changes.blockedBy.length > 0 ? [...changes.blockedBy] : undefined } : {}),
     ...(snoozeUntil !== null ? { snoozeUntil } : {}),
-    ...(changes.signOff !== undefined ? { signOff: changes.signOff ? true as const : undefined } : {}),
+    ...(changes.offline ? { offline: true as const } : {}),
+    ...(changes.signOff !== undefined && (!task.signOff || origin === "person") ? { signOff: changes.signOff ? true as const : undefined } : {}),
     updatedAt: at,
     history: withChange(task.history, change, HISTORY_LIMIT),
   };

@@ -4135,7 +4135,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
           const updated = board.update(
             String(body.id ?? ""),
             {
-              ...(isTaskStatus(status) ? { status } : {}), ...(parseLevel(body.level) !== undefined ? { level: parseLevel(body.level)! } : {}), // a person's own level (INV-1650)
+              ...(isTaskStatus(status) ? { status } : {}), ...(body.offline === true ? { offline: true as const } : {}), ...(parseLevel(body.level) !== undefined ? { level: parseLevel(body.level)! } : {}), // a person's own level (INV-1650)
               ...(typeof body.note === "string" && body.note.trim() !== ""
                 ? { note: body.note }
                 : {}),

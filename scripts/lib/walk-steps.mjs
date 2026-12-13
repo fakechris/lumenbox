@@ -851,6 +851,21 @@ export const STEPS = [
     needs: 0,
   },
   {
+    name: "independent report review waits even after the author submits it",
+    act: async c => {
+      await c.send(c.w.independent); await until(c.page, async () => !!(await c.seen()).needPill, 15000);
+      await c.idle(); await c.openNeed();
+    },
+    expect: async (c, seen) => want(!!seen.dock && inc(seen.dock.text, c.t("ui.next.act.changes")), "the independent report has no send-back action"),
+    needs: 1,
+  },
+  {
+    name: "independent report review ends on acceptance",
+    act: async c => { await c.dockButton(c.t("ui.next.act.accept")); await until(c.page, async () => !(await c.seen()).dock, 10000); await c.page.waitForTimeout(800); },
+    expect: async (_c, seen) => want(!seen.needPill && !seen.dock, "the reviewed report is still pending"),
+    needs: 0,
+  },
+  {
     name: "the agent delivers a result to look at",
     act: async c => { await c.send(c.w.deliver); await until(c.page, async () => !!(await c.seen()).needPill, 15000); await c.idle(); await c.openNeed(); c.result = (await c.seen()).dock?.id; },
     expect: async (c, seen) => [...want(!!seen.dock && inc(seen.dock.all, c.s.notesV1), `the result card does not carry the result: ${JSON.stringify(seen.dock?.all)}`),
@@ -2024,20 +2039,19 @@ export const STEPS = [
       const contract = c.page.locator(".fork-pane .fork-contract");
       if (await contract.evaluate(node => node.open)) await contract.locator("summary").click();
       await waitUntil("contract collapsed before Stop", async () => !(await contract.evaluate(node => node.open)), 5000, 50);
-      let cancelStatus = 0;
-      const onResponse = response => {
-        if (new URL(response.url()).pathname === "/api/forks/cancel") cancelStatus = response.status();
-      };
-      c.page.on("response", onResponse);
       await c.page.locator(`.fork-pane [data-fork-stop="${c.workerId}"]`).click();
       // The first press says what becomes of what the run found and of what it was sent for (INV-2741); the second stops it.
       const stopWords = c.page.locator(`.fork-pane [data-fork-stop-words="${c.workerId}"]`);
       c.workerStopWords = await stopWords.waitFor({ state: "visible", timeout: 5000 }).then(() => stopWords.innerText(), () => "");
-      await c.page.locator(`.fork-pane [data-fork-stop-confirm="${c.workerId}"]`).click();
+      // The cancellation event can reach the page before the POST response.
+      const [cancelled] = await Promise.all([
+        c.page.waitForResponse(res => new URL(res.url()).pathname === "/api/forks/cancel" &&
+          res.request().method() === "POST" && res.request().postDataJSON()?.forkId === c.workerId, { timeout: 10000 }),
+        c.page.locator(`.fork-pane [data-fork-stop-confirm="${c.workerId}"]`).click(),
+      ]);
       await waitUntil("worker cancelled after Stop", async () => c.page.evaluate(id =>
         (chat.forks || []).some(fork => fork.id === id && fork.status === "cancelled"), c.workerId), 10000, 50);
-      c.page.off("response", onResponse);
-      c.workerCancelStatus = cancelStatus;
+      c.workerCancelStatus = cancelled.status();
       c.workerStatus = await c.page.evaluate(id => (chat.forks || []).find(fork => fork.id === id)?.status ?? "", c.workerId);
       c.workerContractAfterStop = await c.page.locator(".fork-pane .fork-contract").evaluate(node => node.open);
       const stoppedFold = c.page.locator(".fork-pane .fork-stream .fold").first();
