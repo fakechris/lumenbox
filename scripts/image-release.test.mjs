@@ -187,3 +187,19 @@ test("large incremental downloads warn without blocking promotion", () => {
   assert.throws(() => platformLayers("repo", "repo:latest", "amd64", inspect), /Expected one/);
   assert.throws(() => platformLayers("repo", "broken", "arm64", () => ({ layers: [{}] })), /Invalid layers/);
 });
+
+test("registry transfer streams only missing compressed layers and validates both length and digest", async () => {
+  const { createHash } = await import("node:crypto");
+  const { measureTransfer } = await import("./box-transfer.mjs");
+  const body = Buffer.from("runtime");
+  const id = "sha256:" + createHash("sha256").update(body).digest("hex");
+  const previous = new Map([["unchanged", 100]]);
+  const layers = new Map([...previous, [id, body.length]]);
+  const result = await measureTransfer(previous, layers, "arm64", async key => {
+    assert.equal(key, id);
+    return [body.subarray(0, 2), body.subarray(2)];
+  });
+  assert.deepEqual(result, { bytes: body.length, added: [id] });
+  await assert.rejects(measureTransfer(previous, layers, "amd64", async () => [Buffer.from("corrupt")]));
+  await assert.rejects(measureTransfer(previous, layers, "amd64", async () => [body.subarray(1)]));
+});
