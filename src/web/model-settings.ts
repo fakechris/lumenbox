@@ -97,7 +97,7 @@ export function visibleCustomSlots(config: AgentboxConfig) {
     const legacy = name === DEFAULT_CUSTOM_MODEL_SLOT ? resolveProviderPreset("custom")! : undefined;
     const keySource = legacy ? configCredentialSource(legacy.keyEnv) : key ? "saved" : null;
     return {
-      name, model, baseUrl: baseUrl ?? legacy?.baseUrl, wire: wire ?? legacy?.wire,
+      name, model, baseUrl, wire: wire ?? legacy?.wire,
       keySource, keyPresent: keySource !== null,
       wireSource: legacy && (!wire || customWire(legacy).wireSource === "environment") ? customWire(legacy).wireSource : wire ? "saved" : "default",
     };

@@ -370,6 +370,9 @@ test("named Custom slots preserve the legacy default and use independent endpoin
       wire: "anthropic", wireSource: "saved", keySource: "saved", keyPresent: true }]);
     assert.equal(shown.effective.customModelSlot, "default");
     assert.deepEqual(JSON.parse(readFileSync(file, "utf8")), legacy, "an upgrade read does not rewrite the old file");
+    writeFileSync(file, JSON.stringify({ ...legacy, env: { AGENTBOX_API_KEY: oldKey } }));
+    assert.equal((await config()).customModelSlots[0].baseUrl, undefined, "the form only receives a saved endpoint, not a temporary override");
+    writeFileSync(file, JSON.stringify(legacy));
 
     const newSlot = { ...pick("Studio"), createCustomModelSlot: true, model: "studio-model", baseUrl: upstreamUrl + "/studio", wire: "openai" };
     assert.equal((await post(newSlot)).body.code, "custom-slot-required", "does not borrow the legacy key");
