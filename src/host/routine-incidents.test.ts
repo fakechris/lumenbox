@@ -212,7 +212,8 @@ test("closing A settles that occurrence across restart without closing B", async
       path, due: async () => [], hooked: async () => [hook], defaultAgent: () => "ada", run: async () => {},
       runAndSay: async (_agent, _prompt, _tools, _slug, run) => {
         starts++;
-        noteRoutineHelp(ledger, "watch", "ada", "input", "alice", run!.alertIds);
+        if (run?.alertIds?.includes("A")) await run.incident!.send("room", "notify", "A", async () => { throw new Error("lost confirmation"); });
+        noteRoutineHelp(ledger, "watch", "ada", "risk", "alice", run!.alertIds);
         return { result: "blocked", code: "help_input", said: "" };
       },
     });
@@ -223,10 +224,12 @@ test("closing A settles that occurrence across restart without closing B", async
   const first = make();
   await fire(first, "A");
   await fire(first, "B");
+  assert.equal(first.incidents.waiting("watch").length, 1);
   ledger.dismiss(ledger.list().find(e => e.help?.alertId === "A")!.id, "alice");
   const next = make();
   await fire(next, "A");
   assert.equal(starts, 2);
+  assert.deepEqual(next.incidents.waiting("watch"), []);
   assert.equal(next.incidents.done("watch", "A"), true);
   assert.equal(next.incidents.done("watch", "B"), false);
 });

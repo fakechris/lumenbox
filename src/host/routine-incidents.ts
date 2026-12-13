@@ -190,7 +190,7 @@ export class RoutineIncidents {
   waiting(key: string) {
     const waiting = new Map<string, { run: string; agent: string; ids: string[]; receipt: Receipt }>();
     for (const entry of this.alerts.values()) {
-      if (entry.last.key !== key) continue;
+      if (entry.last.key !== key || entry.done) continue;
       for (const receipt of entry.receipts.values()) {
         if (receipt.kind !== "send" || receipt.status !== "pending" || !receipt.attempt) continue;
         const original = this.origins.get(receipt.attempt);
@@ -209,7 +209,7 @@ export class RoutineIncidents {
 
   confirm(key: string, run: string, id: string, delivered: boolean, by: string, allowed: (agent: string) => boolean): boolean {
     const origin = this.origins.get(run);
-    if (!origin || origin.key !== key || this.pending.has(id) || !allowed(origin.agent)) return false;
+    if (!origin || origin.key !== key || origin.ids.every(alert => this.done(key, alert)) || this.pending.has(id) || !allowed(origin.agent)) return false;
     const current = this.alerts.get(identity(key, origin.ids[0]!))?.receipts.get("send/" + id);
     if (current?.status !== "pending" || current.attempt !== run) return false;
     if (current.transport && this.outbox?.get(current.transport)?.status === "pending") {
