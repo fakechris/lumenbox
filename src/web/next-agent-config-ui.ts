@@ -63,7 +63,7 @@ function modelFields(agent) {
     getJson("/api/config").then(function (got) {
       agentConfig.presets = (got.presets || []).filter(function (row) { return row.name !== "custom" || !got.customModelSlots; });
       (got.customModelSlots || []).forEach(function (row) {
-        agentConfig.presets.push({ name: "custom:" + row.name, label: "Custom / " + row.name, keySource: row.keySource, keyPresent: row.keyPresent });
+        agentConfig.presets.push({ name: "custom:" + row.name, label: t("ui.next.model.slotLabel", { name: row.name }), keySource: row.keySource, keyPresent: row.keyPresent });
       });
       fill();
     }, function () {});

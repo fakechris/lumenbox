@@ -177,6 +177,8 @@ export const UI_NEXT_WORKSPACE: Record<string, readonly [zh: string, en: string]
   "ui.next.devices.phoneCountOne": ["1台设备", "1 device"],
   "ui.next.devices.phonesEmpty": ["还没有配对手机，可在手机端随时接收审批与对话。", "No paired phones yet — pair a phone to approve actions and chat on the go."],
   "ui.next.model.wire": ["接口协议", "Wire protocol"],
+  "ui.next.model.slotLabel": ["自定义 / {name}", "Custom / {name}"],
+  "ui.next.model.bearer": ["Bearer 令牌", "Bearer token"],
   "ui.next.model.endpointOptions": ["端点能力", "Endpoint settings"],
   "ui.next.model.removeSlot": ["删除此配置", "Delete configuration"],
   "ui.next.model.confirmDelete": ["删除{name}及其保存的密钥？", "Delete {name} and its saved key?"],
