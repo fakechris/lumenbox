@@ -17,7 +17,7 @@
  * told why, instead of being handed screenshots it will hallucinate about.
  */
 
-import { envNumber } from "../config.ts";
+import { configCredentialSource, envNumber } from "../config.ts";
 import { appliedCustomSlot, customSlotCredential, customSlotKeyRef, type CustomModelSlot } from "../config-custom-models.ts";
 import Anthropic from "@anthropic-ai/sdk";
 import { OpenAIWireClient } from "./openai-wire.ts";
@@ -477,7 +477,11 @@ export function resolveProvider(name?: string, configuredDefault?: string): Prov
 
   // A saved slot is one tuple. Do not pair its credential with the legacy environment URL, or vice versa.
   const slot = chosen === "custom" ? appliedCustomSlot() : undefined;
-  if (slot) return providerForCustomSlot(slot);
+  if (slot) {
+    const profile = providerForCustomSlot(slot);
+    if (configCredentialSource("AGENTBOX_MODEL") === "environment") profile.model = process.env.AGENTBOX_MODEL!;
+    return profile;
+  }
 
   const profile = resolveProviderPreset(chosen);
   if (!profile) {

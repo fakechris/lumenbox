@@ -397,6 +397,9 @@ test("named Custom slots preserve the legacy default and use independent endpoin
     const runtime = resolveProvider(undefined, reloaded.provider);
     await createClient(runtime).messages.create({ model: runtime.model, max_tokens: 1, messages: [{ role: "user", content: "hello" }] });
     assert.deepEqual(calls.at(-1), { path: "/studio/chat/completions", model: "studio-model", auth: `Bearer ${namedKey}-rotated` });
+    process.env.AGENTBOX_MODEL = "explicit-model";
+    const overridden = resolveProvider(undefined, reloaded.provider);
+    assert.deepEqual([overridden.model, overridden.baseUrl, overridden.keyEnv], ["explicit-model", runtime.baseUrl, runtime.keyEnv]);
   } finally {
     stop?.(); upstream.closeAllConnections(); upstream.close();
     for (const [key, value] of saved) { if (value === undefined) delete process.env[key]; else process.env[key] = value; }
