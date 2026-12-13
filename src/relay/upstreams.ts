@@ -10,7 +10,7 @@
  * relay has no shell, no agent, and nothing that executes model output.
  */
 
-import { resolveProvider, providerNames, MissingCredentialError } from "../host/provider.ts";
+import { resolveProvider, providerNames, providerApiKey, MissingCredentialError } from "../host/provider.ts";
 import type { Upstream } from "./server.ts";
 
 /**
@@ -22,7 +22,7 @@ import type { Upstream } from "./server.ts";
  */
 export function upstreamFor(providerName: string): Upstream {
   const profile = resolveProvider(providerName);
-  const key = process.env[profile.keyEnv];
+  const key = providerApiKey(profile.keyEnv);
   if (key === undefined || key.trim() === "") {
     throw new MissingCredentialError(profile);
   }
