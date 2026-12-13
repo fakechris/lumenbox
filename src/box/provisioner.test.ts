@@ -104,7 +104,7 @@ test("the Docker provisioner reports no endpoint rather than throwing", async ()
   assert.equal(provisioner.image, "agentbox/box:latest");
 });
 
-test("only an announced protocol below the minimum is refused at the door", () => {
+test("announced disjoint protocols direct the user to upgrade the correct side", () => {
   // `box down` + `box up` restarts the existing container, so a box this host can
   // recreate has to say so. A URL cannot recreate anything, and must not suggest it.
   const older = () => assertCompatible({ protocol: BOXD_PROTOCOL_MIN - 1 } as never, "the box", true);
@@ -121,6 +121,8 @@ test("only an announced protocol below the minimum is refused at the door", () =
     return true;
   });
 
+  assert.throws(() => assertCompatible({ protocol: 2, protocolMin: 2 } as never, "future", true), /Upgrade this app/);
+  assert.doesNotThrow(() => assertCompatible({ protocol: 2, protocolMin: 1 } as never, "dual", true));
   // Missing, current, and newer all connect. NaN is not an announced number.
   for (const health of [{}, { protocol: BOXD_PROTOCOL_MIN }, { protocol: BOXD_PROTOCOL }, { protocol: BOXD_PROTOCOL + 1 }, { protocol: Number.NaN }]) {
     assert.doesNotThrow(() => assertCompatible(health as never, "the box", true));

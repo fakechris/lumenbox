@@ -11,8 +11,8 @@
  * enough — the failure this protects against is "the image I just built is broken", and
  * nobody rolls back four versions in an incident.
  *
- * Three names: a content hash (what was built), `fakechris/lumenbox:<package version>` (what a
- * release pulls), and `:latest` (the alias). The hash stays because the image changes on
+ * Three names: a content hash (what was built), `fakechris/lumenbox:<package version>` (the
+ * local checkout default), and `:latest` (the alias). The hash stays because the image changes on
  * every edit to a Dockerfile or a bundled daemon, not only when the package version does.
  */
 
@@ -21,6 +21,7 @@ import { createHash } from "node:crypto";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { boxInputs } from "./box-release.mjs";
 import { engineBuildArgs, publicationTarget, publishImage, publishImageDigest, releaseEngineBuildArgs } from "./image-release.mjs";
 
 process.chdir(fileURLToPath(new URL("..", import.meta.url)));
@@ -33,9 +34,12 @@ const buildArgs = mode === "--push-by-digest" || process.env.LUMENBOX_RELEASE_IM
   ? releaseEngineBuildArgs(process.env)
   : engineBuildArgs(process.env);
 if (mode === "--push-by-digest") {
+  if (process.env.BOX_INPUTS && process.env.BOX_INPUTS !== boxInputs(CONTEXT, buildArgs)) {
+    throw new Error("Native Box inputs differ from the release plan");
+  }
   publishImageDigest(args => execFileSync("docker", args, { stdio: "inherit" }), {
     repo: REPO, platform, metadataFile, context: CONTEXT,
-    buildArgs,
+    buildArgs: process.env.REFRESH_RUNTIME === "true" ? ["--no-cache", ...buildArgs] : buildArgs,
   });
   process.exit(0);
 }

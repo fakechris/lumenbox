@@ -8,11 +8,10 @@ const deploy = new URL("deploy/kubernetes/", root);
 const read = (file, base = deploy) => readFileSync(new URL(file, base), "utf8");
 
 test("the Kubernetes manifest deploys the release image for both the control plane and new boxes", () => {
-  const { version } = JSON.parse(read("package.json", root));
-  const image = `fakechris/lumenbox:${version}`;
   const manifest = read("control-plane.yaml");
-  assert.equal(/^\s+image: (\S+)$/m.exec(manifest)?.[1], image, "update the Deployment image when bumping package.json");
-  assert.equal(/^\s+AGENTBOX_IMAGE: "([^"]+)"$/m.exec(manifest)?.[1], image, "update the box image when bumping package.json");
+  const image = /^\s+image: (\S+)$/m.exec(manifest)?.[1];
+  assert.match(image, /^fakechris\/lumenbox(?::\d+\.\d+\.\d+|@sha256:[a-f0-9]{64})$/, "pin a published Box release independently of App version");
+  assert.equal(/^\s+AGENTBOX_IMAGE: "([^"]+)"$/m.exec(manifest)?.[1], image, "both roles must use the same Box release");
 });
 
 test("the documented gateway account command sends the saved password to kubectl without printing it", () => {

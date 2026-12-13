@@ -33,7 +33,7 @@ export async function ensureLocalImage(
   onOutput?.(
     present
       ? `image ${image} is on this machine, but made for another platform than this Docker server runs; pulling the one for this platform`
-      : `image ${image} is not on this machine; pulling it — roughly 750MB, a few minutes on a good connection`,
+      : `image ${image} is not on this machine; pulling it. Docker reuses cached layers. A first download may take a few minutes`,
   );
   try {
     await probe.pull();

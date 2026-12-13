@@ -10,7 +10,7 @@
 
 import type { WriteAdminAct } from "../host/admin-ledger.ts";
 import { unrecorded } from "./admin-act.ts";
-import { BACKUP_BY_DEFAULT, type ImageState, applyUpdate, dockerUpdateDeps, imageState, resetBox } from "../box/box-update.ts";
+import { BACKUP_BY_DEFAULT, type ImageState, applyUpdate, dockerUpdateDeps, managedImageState, needsBoxUpgrade, resetBox } from "../box/box-update.ts";
 import { BoxManager, defaultBoxConfig } from "../box/docker.ts";
 import { cpuLimitOf, defaultCpusFor, engineCpus, setCpuLimit } from "../box/box-cpus.ts";
 import { boxCpusFromEnvironment, loadConfig, saveConfig, validCpus } from "../config.ts";
@@ -44,9 +44,10 @@ export class BoxUpdateService {
 
   async check(): Promise<ImageState | undefined> {
     try {
-      this.state = await imageState(this.manager());
+      this.state = await managedImageState(this.manager());
       this.checkedAt = new Date().toISOString();
     } catch (error) {
+      this.state = undefined;
       this.deps.log(`box update: could not read the box's image (${error instanceof Error ? error.message : String(error)})`);
     }
     return this.state;
@@ -54,7 +55,7 @@ export class BoxUpdateService {
 
   /** Cached, for the attention page; refreshed by check(). */
   available(): ImageState | undefined {
-    return this.state?.available === true && !this.running ? this.state : undefined;
+    return needsBoxUpgrade(this.state) && !this.running ? this.state : undefined;
   }
 
   view(): Record<string, unknown> {

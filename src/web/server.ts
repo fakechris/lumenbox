@@ -1,7 +1,7 @@
 import { ConversationLive } from "./conversation-live.ts";
 import { WorkGovernance, resourceKey } from "../host/work-governance.ts";
 import { CodeAttempts } from "./code-attempts.ts";
-import { BOXD_PROTOCOL } from "../protocol/index.ts";
+import { BOXD_PROTOCOL, BOXD_PROTOCOL_MIN } from "../protocol/index.ts";
 import { governanceResources } from "./work-governance-resources.ts";
 import { governanceRoute } from "./work-governance-routes.ts";
 import { surfaceActionWork } from "../host/surface-action.ts";
@@ -2377,11 +2377,11 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
     void (async () => {
       if (kubernetes) return;
       const state = await boxUpdate.check();
-      if (state?.available !== true) { upgradeWaiting = undefined; return; } // updated since: "upgrade" has nothing to start
+      if (!boxUpdate.available() || !state) { upgradeWaiting = undefined; upgradeToldAbout = undefined; return; } // updated since: "upgrade" has nothing to start
       if (upgradeToldAbout === state.expectedRef) return;
       upgradeToldAbout = state.expectedRef;
       upgradeWaiting = { image: state.expectedRef };
-      const text = `Your box can be updated to ${state.expectedRef} (it runs ${state.runningRef ?? "an older image"}). Settings → Boxes → Apply update, or reply "${UPGRADE_WORD}". It waits for work in progress and keeps the box's files and browser logins.`;
+      const text = `Your box protocol is too old for this app. Update the box to ${state.expectedVersion ?? state.expectedRef} (it runs ${state.runningVersion ?? state.runningRef ?? "an older image"}). Settings → Boxes → Apply update, or reply "${UPGRADE_WORD}". It waits for work in progress and keeps the box's files and browser logins.`;
       broadcast({ type: "error", boxId: registry.box.id, message: text });
       for (const { adapter, identity } of adminRecipients(principals.list())) void channels.push(adapter, identity, text);
       log(`box update available (${state.runningRef} -> ${state.expectedRef})`);
@@ -5531,7 +5531,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
           const waits = await agentWaits(decisionWorld, viewerOf(me, readable, callerRole)); // INV-2350
           send(res, 200, {
             provider: callerRole === "admin" ? describeProvider(orchestrator.provider) : undefined,
-            build, protocols: { box: BOXD_PROTOCOL },
+            build, protocols: { box: BOXD_PROTOCOL, boxMin: BOXD_PROTOCOL_MIN },
             usageToday: caller.userId === undefined ? orchestrator.usage.totalsSince(midnight.getTime()) : orchestrator.usage.sum(orchestrator.usage.since(0, Number.MAX_SAFE_INTEGER).filter(record => Date.parse(record.at) >= midnight.getTime() && mayReadAgent(record.agentId))),
             // Broken out by person, with a readable name where the id is a principal.
             usageByPrincipal: orchestrator.usage

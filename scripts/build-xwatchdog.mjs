@@ -19,7 +19,7 @@ for (const targetArch of ["amd64", "arm64"]) {
   const outBinary = join(repo, "docker", "box", `xwatchdog-${targetArch}`);
   console.log(`[xwatchdog] compiling native Go audit daemon for linux/${targetArch} ...`);
   try {
-    execFileSync("go", ["build", "-ldflags=-s -w", "-o", outBinary, "."], {
+    execFileSync("go", ["build", "-trimpath", "-buildvcs=false", "-ldflags=-s -w", "-o", outBinary, "."], {
       cwd: srcDir,
       env: {
         ...process.env,

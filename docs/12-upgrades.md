@@ -251,12 +251,14 @@ app's, the person's data is on volumes, and an update swaps the first under the 
 | Kept | Replaced |
 | --- | --- |
 | `work` volume — what agents made | the container and everything outside the volumes |
-| `.config` volume — browser logins | the image: `fakechris/lumenbox:<app version>` |
+| `.config` volume — browser logins | the recommended Box image pinned by digest |
 | `~/.agentbox` on the host — chats, team, memory | |
 
-- **Noticing.** Every ten minutes the server compares the box's image with the one this app
-  expects — the reference and the image id, so a rebuilt image under the same tag counts.
-  When they differ, admins get one message per image and an item on the "needs you" list.
+- **Noticing.** The server checks the running image and protocol every ten minutes.
+  Compatible updates stay in Settings. Admins get a chat message and an attention item only
+  when the Box protocol is too old and a replacement is available. If the daemon requires
+  a newer host, update the App. A missing protocol is unknown and does not force an upgrade.
+  For older daemons that only report one version, the host retains its minimum-version check.
 - **Applying.** Settings → Boxes shows both images and *Apply update*. It waits for this box's
   turns and background jobs to finish (up to two hours; the page says what it is waiting
   for). A box that is stopped or does not answer has nothing to interrupt, so the update does

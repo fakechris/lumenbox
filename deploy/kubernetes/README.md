@@ -23,7 +23,7 @@ which also says how to grow the claim in place. Admins are told on Settings → 
 
 ## Apply order
 
-The checked-in manifest uses the published image for this checkout's `package.json` version.
+The manifest pins a published Box image independently of the desktop App version.
 Skip the build if your cluster can pull that image. For a private registry or a different tag,
 set both the Deployment's `image` and the ConfigMap's `AGENTBOX_IMAGE` in
 `control-plane.yaml` to the same pullable image before applying it.

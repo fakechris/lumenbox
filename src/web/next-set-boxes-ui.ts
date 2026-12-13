@@ -31,6 +31,7 @@ function loadBoxSet() {
 /** Whether an image has something newer to move to, and what to say of it. An image that has to be downloaded is not "ready", whether or not a box runs (INV-2896). */
 function imageWord(state) {
   if (!state) return "unknown";
+  if (state.ahead) return "ahead";
   if (state.runningId && state.expectedId && state.runningId === state.expectedId) return "current";
   return state.needsPull ? "pull" : state.available ? "ready" : "behind";
 }
@@ -39,9 +40,15 @@ function imageBlock() {
   if (!boxSet.image) return null;
   var box = el("section", "setting"), image = boxSet.image, state = image.state || {}, acts = el("div", "acts"), backup = el("input"), keep = el("label", "tool");
   box.appendChild(el("h2", "group", t("ui.next.boxset.image")));
-  if (state.available && !image.running) box.appendChild(el("p", "needbox", t("ui.next.boxset.available")));
-  box.appendChild(fact(t("ui.next.boxset.running"), state.runningRef || "—"));
-  box.appendChild(fact(t("ui.next.boxset.expected"), (state.expectedRef || "—") + " · " + t("ui.next.boxset.image." + imageWord(image.state))));
+  if (state.compatibility === "upgrade-app") {
+    box.appendChild(el("p", "needbox", t("ui.versions.upgradeApp")));
+    box.appendChild(fact(t("ui.next.boxset.running"), state.runningVersion || state.runningRef || "—"));
+    return box;
+  }
+  if (state.compatibility === "upgrade-box") box.appendChild(el("p", "needbox", t("ui.versions.incompatible")));
+  else if (state.available && !image.running) box.appendChild(el("p", "why", t("ui.next.boxset.available")));
+  box.appendChild(fact(t("ui.next.boxset.running"), state.runningVersion || state.runningRef || "—"));
+  box.appendChild(fact(t("ui.next.boxset.expected"), (state.expectedVersion || state.expectedRef || "—") + " · " + t("ui.next.boxset.image." + imageWord(image.state))));
   if (image.last) box.appendChild(el("p", "why", t("ui.next.boxset.last", { outcome: image.last.outcome, when: new Date(image.last.at).toLocaleString() }) + (image.last.detail ? " · " + image.last.detail : "")));
   if (image.running) {
     box.appendChild(el("div", "needbox", t("ui.next.boxset.updating")));
@@ -64,7 +71,7 @@ function imageBlock() {
   });
   if (boxSet.confirming === "now") { now.className = "act-danger"; now.textContent = t("ui.next.boxset.nowSure"); }
   acts.appendChild(check);
-  if (imageWord(image.state) !== "current") { acts.appendChild(later); acts.appendChild(now); box.appendChild(keep); }
+  if (!state.ahead && imageWord(image.state) !== "current") { acts.appendChild(later); acts.appendChild(now); box.appendChild(keep); }
   box.appendChild(acts);
   return box;
 }

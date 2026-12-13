@@ -19,7 +19,7 @@
  * question — whether the box that came back is one anybody can use.
  */
 
-import type { BoxClient } from "./client.ts";
+import { assertCompatible, type BoxClient } from "./client.ts";
 import { SCRATCH_DISPLAY } from "../boxd/browser-service.ts";
 
 /** How recent a file has to be for its loss to be worth mentioning. */
@@ -154,6 +154,7 @@ export async function verifyBox(box: BoxClient): Promise<string | undefined> {
   const marker = "lumenbox upgrade check";
   try {
     const health = await box.health();
+    assertCompatible(health, "updated box", true);
     if (!health.ok) return "the box reports that it is not healthy";
   } catch (error) {
     return `the box did not answer: ${error instanceof Error ? error.message : error}`;

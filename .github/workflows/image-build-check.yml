@@ -11,6 +11,8 @@ on:
       - scripts/build-boxd.mjs
       - scripts/build-hostd.mjs
       - scripts/build-image.mjs
+      - scripts/box-release.mjs
+      - scripts/image-delta.mjs
       - scripts/build-vendor.mjs
       - scripts/build-xwatchdog.mjs
       - scripts/image-release.mjs
@@ -28,6 +30,8 @@ on:
       - scripts/build-boxd.mjs
       - scripts/build-hostd.mjs
       - scripts/build-image.mjs
+      - scripts/box-release.mjs
+      - scripts/image-delta.mjs
       - scripts/build-vendor.mjs
       - scripts/build-xwatchdog.mjs
       - scripts/image-release.mjs
@@ -86,3 +90,19 @@ jobs:
           for (const [engine, name] of Object.entries(ENGINE_PINS)) assert.equal(contract.engines[engine], pins[name], `${engine} in the image contract`);
           console.log(`verified ${image}: ${platform}; all locked engine versions are in the image contract`);
           NODE
+      - name: Check that a daemon-only edit keeps the runtime and Host layers
+        env:
+          LUMENBOX_RELEASE_IMAGE: '1'
+        run: |
+          set -euo pipefail
+          layers() {
+            docker image inspect "$AGENTBOX_IMAGE_REPO:latest" --format '{{json .RootFS.Layers}}'
+          }
+          before=$(layers)
+          printf '\n// CI daemon-only edit\n' >> docker/box/boxd.cjs
+          node scripts/build-image.mjs
+          after=$(layers)
+          # The last three layers are boxd, package metadata and the seal.
+          jq -en --argjson a "$before" --argjson b "$after" '
+            ($a | length) > 3 and ($a | length) == ($b | length) and
+            $a[:-3] == $b[:-3] and $a[-3] != $b[-3]'

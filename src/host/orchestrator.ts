@@ -291,7 +291,7 @@ export interface OrchestratorOptions {
 /** A newer version of an already-imported template arrived without `update` (INV-411). */
 function sameBoxIdentity(left: BoxClient["identity"], right: BoxClient["identity"]): boolean {
   if (left === undefined || right === undefined) return left === right;
-  return left.protocol === right.protocol && JSON.stringify(left.build) === JSON.stringify(right.build);
+  return left.protocol === right.protocol && left.protocolMin === right.protocolMin && JSON.stringify(left.build) === JSON.stringify(right.build);
 }
 
 export class TemplateVersionConflict extends Error { readonly status = 409; }
