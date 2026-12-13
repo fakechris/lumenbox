@@ -12,8 +12,8 @@ import assert from "node:assert/strict";
 import { readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { join } from "node:path";
-import { applyConfigEnv, loadConfig, resetConfigEnvForTests } from "../config.ts";
-import { createClient, resolveProvider } from "../host/provider.ts";
+import { applyConfigEnv, loadConfig, reapplyConfigEnv, resetConfigEnvForTests } from "../config.ts";
+import { createClient, keylessStart, resolveProvider } from "../host/provider.ts";
 import { startWebServer } from "./server.ts";
 
 import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
@@ -325,7 +325,7 @@ test("named Custom slots preserve the legacy default and use independent endpoin
     for await (const chunk of req) raw += chunk;
     const { model, max_tokens } = JSON.parse(raw);
     calls.push({ path: req.url, model, auth: req.headers.authorization });
-    if (max_tokens === 16) {
+    if (max_tokens === 16 && !req.url?.startsWith("/keyless/")) {
       // Return an upstream error that echoes the credential; the settings response must not.
       res.writeHead(401, { "content-type": "application/json" });
       res.end(JSON.stringify({ error: { message: `Fixture refusal: ${req.headers.authorization}` } }));
@@ -411,6 +411,21 @@ test("named Custom slots preserve the legacy default and use independent endpoin
     process.env.AGENTBOX_MODEL = "explicit-model";
     const overridden = resolveProvider(undefined, reloaded.provider);
     assert.deepEqual([overridden.model, overridden.baseUrl, overridden.keyEnv], ["explicit-model", runtime.baseUrl, runtime.keyEnv]);
+
+    stop();
+    stop = undefined;
+    delete process.env.OPENAI_API_KEY;
+    delete process.env.AGENTBOX_MODEL;
+    delete process.env.AGENTBOX_BASE_URL;
+    writeFileSync(file, JSON.stringify({ provider: "openai", baseUrl: upstreamUrl + "/keyless" }));
+    const keyless = loadConfig();
+    reapplyConfigEnv(keyless);
+    stop = await startWebServer({ port: 0, host: "127.0.0.1", token: "fixture", useBox: false,
+      provider: keylessStart(resolveProvider(undefined, keyless.provider), () => {}), onLog: () => {}, onReady: url => { base = url; } });
+    assert.equal((await config()).effective.provider, "anthropic", "the saved OpenAI preset has no credential at startup");
+    const firstKey = await post({ provider: "openai", key: "fixture-proxy-key" }, "/api/config/test");
+    assert.equal(firstKey.body.ok, true, "the configured proxy accepts a new key before it can run live");
+    assert.equal(calls.at(-1)?.path, "/keyless/chat/completions");
   } finally {
     stop?.(); upstream.closeAllConnections(); upstream.close();
     for (const [key, value] of saved) { if (value === undefined) delete process.env[key]; else process.env[key] = value; }

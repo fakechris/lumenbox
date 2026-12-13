@@ -102,7 +102,7 @@ import { setupRoute, yoursOf } from "./first-screen-route.ts"; import { agentTar
 import { describeProvider, providerApiKey, providerForChoice, providerNames, resolveProvider, resolveProviderPreset, testProvider, type ProviderProfile } from "../host/provider.ts";
 import { modelConfigured } from "../host/model-readiness.ts";
 import { modelReady, modelReadinessRoute } from "./model-readiness.ts";
-import { customSlotSave, customSlotTest, modelPresets, modelSettingsEnv, modelTestError, parseWireSetting, sameProviderRuntime, savedModelSettings, searchSettingsEnv, userAgentSettings, visibleCustomSlots } from "./model-settings.ts";
+import { customSlotSave, customSlotTest, modelPresets, modelProbeProfile, modelSettingsEnv, modelTestError, parseWireSetting, sameProviderRuntime, savedModelSettings, searchSettingsEnv, userAgentSettings, visibleCustomSlots } from "./model-settings.ts";
 import { boxSettingsChange } from "./box-settings.ts"; import { exitOnPurpose, noteCleanExit, watchExits } from "./clean-exit.ts"; import { holdHome } from "../host/home-lock.ts";
 import { configuredProviders, SEARCH_PROVIDERS } from "../host/web.ts";
 import type { TurnEvent } from "../host/turn.ts";
@@ -5399,15 +5399,15 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
           }
           let testedKey: string | undefined;
           try {
-            const config = name === "custom" ? loadConfig() : undefined;
-            if (config && (body.customModelSlot !== undefined || config.customModelSlot)) {
+            const config = loadConfig();
+            if (name === "custom" && (body.customModelSlot !== undefined || config.customModelSlot)) {
               const slot = customSlotTest(body, config);
               if ("refused" in slot) { send(res, 400, slot.refused); return; }
               testedKey = slot.key ?? providerApiKey(slot.profile.keyEnv);
               send(res, 200, await testProvider(slot.profile, slot.key, { toolCall: true }));
               return;
             }
-            const profile = { ...providerForChoice(name, orchestrator.provider) };
+            const profile = modelProbeProfile(name, orchestrator.provider, config);
             if (typeof body.model === "string" && body.model.trim() !== "") {
               profile.model = body.model.trim();
             }
