@@ -45,38 +45,55 @@ export async function beginComparison(raw: unknown, context: ToolContext, comman
   const root = workDir({ kind: context.boxKind, workDir: context.boxWorkDir });
   const [path, entry, extra] = String(raw[0]).split("#");
   const paths: string[] = [path!, ...raw.slice(1)];
-  if (extra !== undefined || entry === "" || new Set(paths).size !== paths.length ||
-    paths.some(p => !p.startsWith(root + "/") || p.slice(root.length + 1).split("/").some(s => !s || s === ".." || s === "."))) return unavailable;
-  const sample = async () => {
+  const problem = (reason: string) => `No comparison recorded. ${reason}`;
+  const role = (index: number) => index === 0 ? "output" : `original input ${index}`;
+  if (extra !== undefined || entry === "") return problem("Use output.zip#entry with one non-empty member name.");
+  if (new Set(paths).size !== paths.length) return problem("Use distinct paths for the output and each original input.");
+  for (const [index, file] of paths.entries()) {
+    if (!file.startsWith(root + "/") || file.slice(root.length + 1).split("/").some(s => !s || s === ".." || s === "."))
+      return problem(`The ${role(index)} must use an absolute path under ${root}/ without traversal. Name the actual output first and print the recomputation to stdout.`);
+  }
+  const sample = async (stdout?: string) => {
     let limit = DELIVERABLE_LIMIT_BYTES;
     const fingerprints: Fingerprint[] = [];
     let expected: Buffer | undefined;
-    for (const file of paths) {
+    for (const [index, file] of paths.entries()) {
       context.signal?.throwIfAborted();
-      const { base64, size } = await box.downloadFile(file);
-      if (size > limit) return;
+      const download = await box.downloadFile(file).catch(() => undefined);
+      if (!download) return `The ${role(index)} could not be read. Check its path and access before retrying.`;
+      const { base64, size } = download;
+      if (size > limit) return `The ${role(index)} exceeds the remaining comparison size limit of ${limit} bytes.`;
       const bytes = Buffer.from(base64, "base64");
-      if (bytes.length !== size) return;
+      if (bytes.length !== size) return `Incomplete read of ${role(index)}. Retry with stable files.`;
       limit -= size;
       fingerprints.push({ path: file, sha256: hash(bytes) });
       if (file !== path) continue;
       if (entry === undefined) expected = bytes;
       else {
         const zip = readZip(bytes, { maxEntries: 256, maxTotalBytes: 32 << 20, maxFileBytes: 16 << 20 });
-        if ("problem" in zip) return;
+        if ("problem" in zip) return "Cannot read the output as a supported ZIP archive.";
         expected = zip.files.get(entry);
+        if (!expected) return "Output ZIP member not found. Check its exact path inside the archive.";
       }
     }
-    if (!expected?.length) return;
-    return { fingerprints, expectedDigest: hash(expected), size: expected.length };
+    if (!expected?.length) return "The output is empty. Check the selected file or ZIP member.";
+    const snapshot = { fingerprints, expectedDigest: hash(expected), size: expected.length };
+    // Only retain digests while the command runs. Locate a mismatch on the second read, never echo file contents.
+    let offset = 0;
+    if (stdout !== undefined && !mode) {
+      const actual = Buffer.from(stdout);
+      while (offset < expected.length && expected[offset] === actual[offset]) offset++;
+    }
+    return { snapshot, offset };
   };
   // For formats that cannot be compared verbatim, observe two separately admitted commands.
   // Bind the second to the reference already present before it runs, not one that arrives later.
   const latest = (t: Task) => t.comparisons?.findLast(row => row.artifact.path === path && row.entry === entry && sameRequest(t, row));
   const prior = mode === "extract" ? latest(task) : undefined;
-  const before = await sample().catch(() => undefined);
+  const initial = await sample().catch(() => "Unable to read the files. Check paths and access.");
   context.signal?.throwIfAborted();
-  if (!before) return unavailable;
+  if (typeof initial === "string") return problem(initial);
+  const before = initial.snapshot;
   const state = task.workRoot?.state;
   const delivered = task.deliverables?.findLast(file => file.path === path);
   const deliveryId = delivered && delivered.sha256 === before.fingerprints[0]?.sha256 &&
@@ -84,7 +101,7 @@ export async function beginComparison(raw: unknown, context: ToolContext, comman
     delivered.generation === state?.generation && delivered.epoch === state?.epoch ? delivered.id : undefined;
   return async (result: ExecResult) => {
     if (result.still_running) return "Comparison pending work cannot be certified. Run a foreground check when ready.";
-    const after = await sample().catch(() => undefined);
+    const after = await sample(result.stdout).catch(() => "Unable to re-read the files. Check paths and access.");
     const current = tasks.get(task.id);
     if (!current || !isLive(current.status) || current.proposedBy !== undefined || requestId(task) !== requestId(current) || current.assigneeId !== task.assigneeId || state?.epoch !== current.workRoot?.state.epoch ||
       state?.generation !== current.workRoot?.state.generation || current.workRoot?.state.status === "cancelled" || context.signal?.aborted) return unavailable;
@@ -95,7 +112,7 @@ export async function beginComparison(raw: unknown, context: ToolContext, comman
       JSON.stringify([prior.artifact, ...prior.sources]) === JSON.stringify(before.fingerprints) ? prior : undefined;
     const expectedDigest = mode === "extract" ? reference?.stdoutDigest : mode === "reference" ? stdoutDigest : before.expectedDigest;
     const status = result.timed_out || result.exit_code !== 0 || mode && !result.stdout.trim() ? "failed" :
-      JSON.stringify(before) !== JSON.stringify(after) || !expectedDigest ? "changed" :
+      typeof after === "string" || JSON.stringify(before) !== JSON.stringify(after.snapshot) || !expectedDigest ? "changed" :
       mode === "reference" ? "pending" : expectedDigest === stdoutDigest ? "equal" : "different";
     tasks.recordComparison(current, {
       request: requestId(task), ...(deliveryId ? { deliveryId } : {}), turn, call, commandDigest, at: new Date().toISOString(), by: context.agent.id,
@@ -105,7 +122,8 @@ export async function beginComparison(raw: unknown, context: ToolContext, comman
       expectedDigest: expectedDigest ?? "", stdoutDigest, status, exitCode: result.exit_code,
       ...(state ? { generation: state.generation, epoch: state.epoch } : {}),
     });
-    if (!mode && status === "different") return `Comparison: different. Output file or entry: ${before.size} bytes. Command stdout: ${Buffer.byteLength(result.stdout)} bytes. ` +
+    if (typeof after === "string") return `Comparison: ${status}. Recheck failed. ${after}`;
+    if (!mode && status === "different") return `Comparison: different. First difference at byte offset ${after.offset} (zero-based). Output file or entry: ${before.size} bytes. Command stdout: ${Buffer.byteLength(result.stdout)} bytes. ` +
       "Print only recomputed data. Check line endings and headers. Do not copy the answer or change it to pass. If formats differ, use reference and extract with identical paths.";
     if (status === "pending") return "Reference saved. Print the corresponding values from the artifact with another command, replacing reference with extract in check.";
     if (mode === "extract" && !reference) return "No matching reference. Start again with reference, then extract using a distinct command and the same files.";
