@@ -50,3 +50,36 @@ test("the custom provider's protocol names its source: saved, the shell's AGENTB
     resetConfigEnvForTests();
   }
 });
+
+test("named endpoints own their capabilities, legacy agents stay on the pre-switch endpoint", async () => {
+  const { customSlotSave } = await import("./model-settings.ts");
+  const { applyCustomModelSlots } = await import("../config-custom-models.ts");
+  const { DEFAULT_CONFIG } = await import("../config.ts");
+  const { effectiveProviderFor, providerForCustomSlot } = await import("../host/provider.ts");
+  const a = { name: "A", model: "m", key: "a", baseUrl: "https://a.example" }, b = { ...a, name: "B", key: "b", baseUrl: "https://b.example" };
+  const initial = { ...DEFAULT_CONFIG, provider: "compatible", customModelSlot: "A", customModelSlots: [a, b] };
+  const edit = customSlotSave({ provider: "custom", customModelSlot: "B", contextWindow: 12345, auth: "x-api-key" }, initial);
+  assert.ok(edit.changes?.customModelSlots);
+  const config = { ...initial, customModelSlot: "B", customModelSlots: edit.changes.customModelSlots };
+  const old = process.env.AGENTBOX_CACHING;
+  try {
+    process.env.AGENTBOX_CACHING = "1";
+    const inactive = customSlotSave({ deleteCustomModelSlot: "B" }, { ...config, provider: "openai" });
+    assert.equal(inactive.changes?.customModelSlot, null);
+    const named = { ...a, name: "Default" };
+    applyCustomModelSlots({ ...config, customModelSlots: [named], customModelSlot: named.name });
+    assert.equal(effectiveProviderFor({ provider: "custom:Default" }, providerForCustomSlot(b)).baseUrl, a.baseUrl);
+    applyCustomModelSlots(config);
+    const profile = providerForCustomSlot(config.customModelSlots.find(slot => slot.name === "B")!);
+    assert.deepEqual([profile.auth, profile.contextWindow, profile.promptCaching], ["x-api-key", 12345, false]);
+    assert.equal(effectiveProviderFor({ provider: "custom" }, profile).baseUrl, a.baseUrl);
+    for (const provider of ["custom", "custom:a"]) {
+      const result = customSlotSave({ deleteCustomModelSlot: "A" }, config, [{ profile: { provider } }]);
+      assert.ok("refused" in result);
+    }
+  } finally {
+    applyCustomModelSlots();
+    if (old === undefined) delete process.env.AGENTBOX_CACHING;
+    else process.env.AGENTBOX_CACHING = old;
+  }
+});

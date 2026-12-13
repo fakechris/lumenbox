@@ -60,7 +60,13 @@ function modelFields(agent) {
   fill();
   if (agentConfig.presets === null) {
     agentConfig.presets = [];
-    getJson("/api/config").then(function (got) { agentConfig.presets = got.presets || []; fill(); }, function () {});
+    getJson("/api/config").then(function (got) {
+      agentConfig.presets = (got.presets || []).filter(function (row) { return row.name !== "custom" || !got.customModelSlots; });
+      (got.customModelSlots || []).forEach(function (row) {
+        agentConfig.presets.push({ name: "custom:" + row.name, label: t("ui.next.model.slotLabel", { name: row.name }), keySource: row.keySource, keyPresent: row.keyPresent });
+      });
+      fill();
+    }, function () {});
     // Scopes are an admin's to read: for anybody else there is simply none to choose.
     getJson("/api/scopes").then(function (got) { agentConfig.scopes = got.scopes || []; fill(); }, function () { agentConfig.scopes = []; });
   }

@@ -476,15 +476,18 @@ export class OpenAIWireClient {
     stream: (params: CreateParams, options?: { signal?: AbortSignal; headers?: Record<string, string> }) => OpenAIWireStream;
   };
 
-  constructor(options: { baseURL: string; key?: string }) {
-    const { baseURL, key } = options;
+  constructor(options: { baseURL: string; key?: string; auth?: "bearer" | "x-api-key" }) {
+    const { baseURL } = options;
+    const key = options.auth === "x-api-key" ? undefined : options.key;
+    const headers = (extra?: Record<string, string>) => options.auth === "x-api-key" && options.key
+      ? { ...extra, "x-api-key": options.key } : extra;
     const officialOpenAI = new URL(baseURL).hostname === "api.openai.com";
     this.messages = {
       create: async (params, createOptions) => {
         const response = await fetch(`${baseURL.replace(/\/$/, "")}/chat/completions`, {
           method: "POST",
           headers: {
-            ...createOptions?.headers,
+            ...headers(createOptions?.headers),
             "content-type": "application/json",
             ...(key ? { authorization: `Bearer ${key}` } : {}),
           },
@@ -500,7 +503,7 @@ export class OpenAIWireClient {
         );
       },
       stream: (params, streamOptions) =>
-        new OpenAIWireStream(baseURL, key, params, streamOptions?.signal, officialOpenAI, streamOptions?.headers),
+        new OpenAIWireStream(baseURL, key, params, streamOptions?.signal, officialOpenAI, headers(streamOptions?.headers)),
     };
   }
 }

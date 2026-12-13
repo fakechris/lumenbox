@@ -1,5 +1,5 @@
 import { configCredentialSource, type AgentboxConfig } from "../config.ts";
-import { customModelSlots, customSlotName, DEFAULT_CUSTOM_MODEL_SLOT, type CustomModelSlot } from "../config-custom-models.ts";
+import { bindLegacyAgents, agentSlotName, slotOptions, customModelSlots, customSlotName, DEFAULT_CUSTOM_MODEL_SLOT, type CustomModelSlot } from "../config-custom-models.ts";
 import { OpenAIWireError } from "../host/openai-wire.ts";
 import { WireProbeError } from "../host/wire-probe.ts";
 import { defaultUserAgent, PRESET_MODELS, providerForChoice, providerForCustomSlot, providerNames, resolveProviderPreset, userAgentProblem, type ProviderProfile } from "../host/provider.ts";
@@ -25,7 +25,8 @@ export function parseWireSetting(value: unknown): { wire: "anthropic" | "openai"
 export function sameProviderRuntime(live: ProviderProfile, next: ProviderProfile): boolean {
   return (
     live.label === next.label && live.model === next.model && live.baseUrl === next.baseUrl &&
-    live.keyEnv === next.keyEnv && live.vision === next.vision && live.maxTokens === next.maxTokens &&
+    live.auth === next.auth && live.contextWindow === next.contextWindow && live.promptCaching === next.promptCaching &&
+    live.adaptiveThinking === next.adaptiveThinking && live.effort === next.effort && live.keyEnv === next.keyEnv && live.vision === next.vision && live.maxTokens === next.maxTokens &&
     (live.wire ?? "anthropic") === (next.wire ?? "anthropic")
   );
 }
@@ -63,7 +64,7 @@ export function userAgentSettings(env: Record<string, string> | undefined): { us
 
 export function modelPresets(active: ProviderProfile) {
   return providerNames().map(name => {
-    const choice = providerForChoice(name, active), { label, model, keyEnv } = choice;
+    const choice = name === "custom" && active.customModelSlot ? active : providerForChoice(name, active), { label, model, keyEnv } = choice;
     const keySource = configCredentialSource(keyEnv) ??
       (keyEnv === "ANTHROPIC_API_KEY" ? configCredentialSource("ANTHROPIC_AUTH_TOKEN") : null);
     return { name, label, model, keyEnv, keySource, keyPresent: keySource !== null, models: PRESET_MODELS[name] ?? [], ...(name === "custom" ? customWire(choice) : {}) };
@@ -86,7 +87,7 @@ function configuredCustomSlots(config: AgentboxConfig) {
 
 export function savedModelSettings(config: AgentboxConfig, effectiveProvider: string | null, launchProvider: string | undefined) {
   const { provider, customModelSlot } = config;
-  const slot = provider === "custom" && customModelSlot !== DEFAULT_CUSTOM_MODEL_SLOT
+  const slot = (provider === "custom" || provider === "compatible") && customModelSlot !== DEFAULT_CUSTOM_MODEL_SLOT
     ? config.customModelSlots?.find(value => value.name === customModelSlot) : undefined;
   const { model, baseUrl, wire } = slot ?? config;
   const modelOverridesProvider = provider ?? (launchProvider?.toLowerCase() || (config.baseUrl || config.env?.AGENTBOX_BASE_URL ? "custom" : effectiveProvider));
@@ -102,11 +103,11 @@ export function modelProbeProfile(name: string, live: ProviderProfile, config: A
 }
 
 export function visibleCustomSlots(config: AgentboxConfig) {
-  return configuredCustomSlots(config).map(({ name, model, baseUrl, wire, key }) => {
+  return configuredCustomSlots(config).map(({ name, model, baseUrl, wire, key, ...options }) => {
     const legacy = name === DEFAULT_CUSTOM_MODEL_SLOT ? resolveProviderPreset("custom")! : undefined;
     const keySource = legacy ? configCredentialSource(legacy.keyEnv) : key ? "saved" : null;
     return {
-      name, model, baseUrl, wire: wire ?? legacy?.wire,
+      ...slotOptions(options), name, model, baseUrl, wire: wire ?? legacy?.wire,
       keySource, keyPresent: keySource !== null,
       wireSource: legacy && (!wire || customWire(legacy).wireSource === "environment") ? customWire(legacy).wireSource : wire ? "saved" : "default",
     };
@@ -126,6 +127,8 @@ function customSlotEdit(body: Record<string, unknown>, config: AgentboxConfig): 
   const field = (value: unknown, previous?: string) => value === undefined ? previous : typeof value === "string" ? value.trim() || undefined : undefined;
   const legacyRequest = body.customModelSlot === undefined && existing?.name !== DEFAULT_CUSTOM_MODEL_SLOT;
   const slot: CustomModelSlot = {
+    ...((existing?.name ?? requested) !== DEFAULT_CUSTOM_MODEL_SLOT ? slotOptions({ ...existing, ...body,
+      vision: body.vision === undefined ? existing?.vision : body.vision === "on" || body.vision === true }) : {}),
     name: existing?.name ?? requested,
     model: field(legacyRequest && body.model === null ? undefined : body.model, existing?.model),
     baseUrl: field(legacyRequest && body.baseUrl === null ? undefined : body.baseUrl, existing?.baseUrl),
@@ -140,12 +143,20 @@ function customSlotEdit(body: Record<string, unknown>, config: AgentboxConfig): 
   return { slot, slots: existing ? slots.map(value => value === existing ? slot : value) : [...slots, slot] } as const;
 }
 
-export function customSlotSave(body: Record<string, unknown>, config: AgentboxConfig) {
+export function customSlotSave(body: Record<string, unknown>, config: AgentboxConfig, agents: readonly { profile: { provider?: string } }[] = []) {
+  if (body.deleteCustomModelSlot !== undefined) {
+    const slot = config.customModelSlots?.find(s => s.name === body.deleteCustomModelSlot);
+    if (!slot || slot.name === DEFAULT_CUSTOM_MODEL_SLOT) return { refused: apiError("custom-slot-unknown") } as const;
+    const referenced = agents.some(a => agentSlotName(a.profile.provider ?? "", config)?.toLowerCase() === slot.name.toLowerCase());
+    const selected = config.customModelSlot === slot.name;
+    if (referenced || (selected && (config.provider === "custom" || config.provider === "compatible"))) return { refused: apiError("custom-slot-in-use") } as const;
+    return { legacyKey: false, changes: { ...(selected ? { customModelSlot: null } : {}), customModelSlots: bindLegacyAgents(config.customModelSlots!.filter(s => s !== slot), config) } } as const;
+  }
   const provider = typeof body.provider === "string" ? body.provider.toLowerCase() : body.provider === null ? null : config.provider;
   const custom = provider === "custom" || provider === "compatible" || (provider === undefined && config.baseUrl !== undefined);
   if (!custom || (body.customModelSlot === undefined && !config.customModelSlots)) {
-    const slots = !custom && !config.customModelSlots && body.provider !== undefined ? configuredCustomSlots(config) : [];
-    return { legacyKey: true, changes: slots.some(slot => slot.baseUrl || slot.wire || slot.model) ? { customModelSlots: slots } : {} } as const;
+    const slots = !custom && body.provider !== undefined ? configuredCustomSlots(config) : [];
+    return { legacyKey: true, changes: slots.some(slot => slot.baseUrl || slot.wire || slot.model) ? { customModelSlots: bindLegacyAgents(slots, config) } : {} } as const;
   }
   if (body.customModelSlot === undefined && !["provider", "model", "baseUrl", "wire", "key"].some(field => field in body))
     return { legacyKey: true, changes: {} } as const;
@@ -156,8 +167,16 @@ export function customSlotSave(body: Record<string, unknown>, config: AgentboxCo
   // The legacy key stays under its original environment variable; named slots never read it.
   const slots = edit.slots.map(slot => slot.name === DEFAULT_CUSTOM_MODEL_SLOT ? { ...slot, key: undefined } : slot);
   return { legacyKey, changes: {
-    customModelSlot: edit.slot.name, customModelSlots: slots, model: model ?? null, baseUrl: baseUrl ?? null, wire: wire ?? null,
+    customModelSlot: edit.slot.name, customModelSlots: bindLegacyAgents(slots, config), model: model ?? null, baseUrl: baseUrl ?? null, wire: wire ?? null,
   } } as const;
+}
+
+/** Installation variables belong to the original endpoint. A named slot stores the complete tuple. */
+export function slotEnv(env: Record<string, string | null>, legacy: boolean, key: string | null | undefined, name: string | undefined, active: ProviderProfile) {
+  if (!legacy) { delete env.AGENTBOX_VISION; return; }
+  if (key === undefined || key === null) return;
+  const profile = name === "custom" || name === "compatible" ? resolveProviderPreset("custom")! : name ? providerForChoice(name, active) : active;
+  env[profile.keyEnv] = key;
 }
 
 export function customSlotTest(body: Record<string, unknown>, config: AgentboxConfig) {

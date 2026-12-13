@@ -13,7 +13,7 @@ import { readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { join } from "node:path";
 import { applyConfigEnv, loadConfig, reapplyConfigEnv, resetConfigEnvForTests } from "../config.ts";
-import { createClient, keylessStart, resolveProvider } from "../host/provider.ts";
+import { effectiveProviderFor, providerApiKey, createClient, keylessStart, resolveProvider } from "../host/provider.ts";
 import { startWebServer } from "./server.ts";
 
 import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
@@ -324,7 +324,7 @@ test("named Custom slots preserve the legacy default and use independent endpoin
     let raw = "";
     for await (const chunk of req) raw += chunk;
     const { model, max_tokens } = JSON.parse(raw);
-    calls.push({ path: req.url, model, auth: req.headers.authorization });
+    calls.push({ path: req.url, model, auth: req.headers.authorization ?? String(req.headers["x-api-key"]) });
     if (max_tokens === 16 && !req.url?.startsWith("/keyless/")) {
       // Return an upstream error that echoes the credential; the settings response must not.
       res.writeHead(401, { "content-type": "application/json" });
@@ -400,6 +400,22 @@ test("named Custom slots preserve the legacy default and use independent endpoin
     assert.equal((await post(pick("Studio"))).body.applied, true, "saved Custom survives a trip through a built-in preset");
     assert.equal((await post({ ...pick("Studio"), key: namedKey + "-rotated" })).body.applied, true, "a key-only change rebuilds the live client");
     assert.equal(statSync(file).mode & 0o777, 0o600);
+    assert.equal((await post({ deleteCustomModelSlot: "Studio" })).body.code, "custom-slot-in-use");
+    const pinned = effectiveProviderFor({ provider: "custom", model: "local" }, resolveProvider());
+    assert.equal(pinned.baseUrl, legacyUrl);
+    assert.equal(providerApiKey(pinned.keyEnv), oldKey);
+    assert.equal((await post({ ...pick("B"), createCustomModelSlot: true, baseUrl: upstreamUrl + "/B", key: "temporary", model: "b", promptCaching: true, wire: "openai", auth: "x-api-key" })).status, 200);
+    const current = resolveProvider(undefined, "custom");
+    assert.equal(current.promptCaching, true);
+    await createClient(current).messages.create({ model: current.model, max_tokens: 1, messages: [{ role: "user", content: "hello" }] });
+    assert.equal(calls.at(-1)?.auth, "temporary");
+    const studio = effectiveProviderFor({ provider: "custom:Studio" }, current);
+    await createClient(studio).messages.create({ model: studio.model, max_tokens: 1, messages: [{ role: "user", content: "hello" }] });
+    assert.deepEqual(calls.at(-1), { path: "/studio/chat/completions", model: "studio-model", auth: 'Bearer ' + namedKey + "-rotated" });
+    assert.equal((await post(pick("Studio"))).status, 200);
+    assert.equal((await post({ deleteCustomModelSlot: "B" })).status, 200);
+    assert.ok(!readFileSync(file, "utf8").includes("temporary"));
+    assert.throws(() => effectiveProviderFor({ provider: "custom:B" }, current), /unavailable/);
 
     // Resolve from the stored selection the way a new process does, then use the normal SDK client.
     resetConfigEnvForTests();
@@ -410,6 +426,7 @@ test("named Custom slots preserve the legacy default and use independent endpoin
     assert.deepEqual(calls.at(-1), { path: "/studio/chat/completions", model: "studio-model", auth: `Bearer ${namedKey}-rotated` });
     process.env.AGENTBOX_MODEL = "explicit-model";
     const overridden = resolveProvider(undefined, reloaded.provider);
+    assert.equal(effectiveProviderFor({ provider: "custom:default" }, overridden).model, "explicit-model");
     assert.deepEqual([overridden.model, overridden.baseUrl, overridden.keyEnv], ["explicit-model", runtime.baseUrl, runtime.keyEnv]);
 
     stop();

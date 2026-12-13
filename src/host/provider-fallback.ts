@@ -40,6 +40,8 @@ export class FallbackRuntimes {
   private readonly cache = new Map<string, Runtime | null>();
   constructor(private readonly log: (line: string) => void = line => console.error(line), private readonly build: (profile: ProviderProfile) => Anthropic = createClient) {}
 
+  clear() { this.cache.clear(); }
+
   for(names: readonly string[]): Runtime[] {
     const runtimes: Runtime[] = [];
     for (const name of names) {

@@ -9,12 +9,33 @@ export interface CustomModelSlot {
   baseUrl?: string;
   wire?: "anthropic" | "openai";
   key?: string;
+  legacyAgents?: boolean;
+  auth?: "bearer" | "x-api-key";
+  maxTokens?: number;
+  contextWindow?: number;
+  promptCaching?: boolean;
+  adaptiveThinking?: boolean;
+  vision?: boolean;
+  effort?: boolean;
 }
 
 export function customSlotName(value: unknown): string | undefined {
   if (typeof value !== "string") return;
   const name = value.trim();
   if (name && name.length <= 64 && !/[\p{Cc}\p{Cf}]/u.test(name)) return name;
+}
+
+export function slotOptions(raw: Partial<Record<keyof CustomModelSlot, unknown>>) {
+  const result: CustomModelSlot = { name: "" };
+  if (raw.auth === "x-api-key" || raw.auth === "bearer") result.auth = raw.auth;
+  for (const key of ["vision", "effort", "promptCaching", "adaptiveThinking"] as const)
+    if (typeof raw[key] === "boolean") result[key] = raw[key];
+  for (const key of ["contextWindow", "maxTokens"] as const) {
+    const n = raw[key];
+    if (typeof n === "number" && Number.isSafeInteger(n) && n > 0) result[key] = n;
+  }
+  const { name: _, ...options } = result;
+  return options;
 }
 
 export function savedCustomSlots(value: unknown): CustomModelSlot[] | undefined {
@@ -25,7 +46,7 @@ export function savedCustomSlots(value: unknown): CustomModelSlot[] | undefined 
     if (!name || slots.has(name.toLowerCase())) continue;
     const { model, baseUrl, wire, key } = raw;
     slots.set(name.toLowerCase(), {
-      name, ...(typeof model === "string" ? { model } : {}), ...(typeof baseUrl === "string" ? { baseUrl } : {}),
+      ...slotOptions(raw), ...(raw.legacyAgents === true ? { legacyAgents: true } : {}), name, ...(typeof model === "string" ? { model } : {}), ...(typeof baseUrl === "string" ? { baseUrl } : {}),
       ...(wire === "openai" || wire === "anthropic" ? { wire } : {}), ...(typeof key === "string" ? { key } : {}),
     });
   }
@@ -52,8 +73,29 @@ export function applyCustomModelSlots(config?: AgentboxConfig): void {
 }
 
 export function appliedCustomSlot(): CustomModelSlot | undefined {
-  if (applied?.provider !== "custom" || !applied.customModelSlot || applied.customModelSlot === DEFAULT_CUSTOM_MODEL_SLOT) return;
+  if (!applied || (applied.provider !== "custom" && applied.provider !== "compatible") || !applied.customModelSlot || applied.customModelSlot === DEFAULT_CUSTOM_MODEL_SLOT) return;
   return applied.customModelSlots?.find(slot => slot.name === applied?.customModelSlot);
+}
+
+/** Bare "custom" on old agents is a stable alias for the slot active before migration. */
+export function agentSlotName(provider: string, config = applied) {
+  const name = provider.toLowerCase();
+  if (name.startsWith("custom:")) return provider.slice(7).trim();
+  if (name !== "custom" && name !== "compatible") return undefined;
+  return config?.customModelSlots?.find(s => s.legacyAgents)?.name ?? ((config?.provider === "custom" || config?.provider === "compatible") && config.customModelSlot || DEFAULT_CUSTOM_MODEL_SLOT);
+}
+
+/** Migrate the old alias atomically with the first settings change, even when switching to a built-in preset. */
+export function bindLegacyAgents(slots: CustomModelSlot[], config: AgentboxConfig) {
+  const selected = agentSlotName("custom", config);
+  const name = slots.some(slot => slot.name === selected) ? selected : DEFAULT_CUSTOM_MODEL_SLOT;
+  return slots.map(({ legacyAgents: _, ...slot }) => slot.name === name ? { ...slot, legacyAgents: true } : slot);
+}
+
+export function agentSlot(name: string) {
+  if (!applied) return;
+  if (name === DEFAULT_CUSTOM_MODEL_SLOT) return customModelSlots(applied).find(slot => slot.name === name);
+  return applied.customModelSlots?.find(slot => slot.name.toLowerCase() === name.toLowerCase());
 }
 
 export function customSlotCredential(ref: string): string | undefined {

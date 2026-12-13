@@ -2137,7 +2137,7 @@ export class Orchestrator {
   /**
    * The client and provider an agent runs on — its own override, or the default.
    *
-   * Clients are cached by the provider's shape (label, model, base URL): building one
+   * Clients are cached by the complete profile. Building one
    * per turn would be waste, and a run is bounded by desktops. A per-agent provider
    * whose credential is missing is *not* silently fallen back to the default — that is
    * the exact silent-model-swap the config work fixed; the turn should fail with a
@@ -2146,10 +2146,11 @@ export class Orchestrator {
    */
   private readonly runtimeCache = new Map<string, { client: Anthropic; provider: ProviderProfile }>(); private readonly fallbackRuntimes = new FallbackRuntimes(); runtimeOf(agentId: string): { client: Anthropic; provider: ProviderProfile } { return this.runtimeForAgent(this.registry.get(agentId)); } // and the providers a turn goes on with (INV-1578); the model a guest turn runs on, the agent's own (INV-1708)
 
+  resetAgentClients() { this.runtimeCache.clear(); this.fallbackRuntimes.clear(); }
   private runtimeForAgent(agent: AgentRecord): { client: Anthropic; provider: ProviderProfile } {
     const provider = effectiveProviderFor(agent.profile, this.provider);
     if (provider === this.provider) return { client: this.client, provider: this.provider };
-    const key = `${provider.label}\0${provider.model}\0${provider.baseUrl ?? ""}`;
+    const key = JSON.stringify(provider);
     const cached = this.runtimeCache.get(key);
     if (cached !== undefined) return cached;
     const runtime = { client: createClient(provider), provider };
@@ -2173,7 +2174,7 @@ export class Orchestrator {
     this.defaultProvider = profile;
     this.client = nextClient;
     this.remembererRuntime = nextRememberer;
-    this.runtimeCache.clear();
+    this.resetAgentClients();
     console.error(`[provider] default switched: ${describeProvider(previous)} → ${describeProvider(profile)}`);
     this.usage.record({
       kind: "switch",
