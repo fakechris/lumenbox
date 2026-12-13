@@ -426,6 +426,14 @@ test("named Custom slots preserve the legacy default and use independent endpoin
     const firstKey = await post({ provider: "openai", key: "fixture-proxy-key" }, "/api/config/test");
     assert.equal(firstKey.body.ok, true, "the configured proxy accepts a new key before it can run live");
     assert.equal(calls.at(-1)?.path, "/keyless/chat/completions");
+
+    process.env.AGENTBOX_BASE_URL = upstreamUrl + "/running-provider";
+    assert.equal((await post({ provider: "openai", key: "fixture-proxy-key" }, "/api/config/test")).body.ok, true);
+    assert.deepEqual(calls.at(-1), { path: "/keyless/chat/completions", model: firstKey.body.model, auth: "Bearer fixture-proxy-key" },
+      "a proxy override for the running provider cannot redirect the inactive provider's key");
+    delete process.env.AGENTBOX_BASE_URL;
+    assert.equal((await post({ provider: "openai", key: "fixture-proxy-key" })).body.applied, true);
+    assert.equal(loadConfig().baseUrl, upstreamUrl + "/keyless", "saving the tested key keeps the proxy");
   } finally {
     stop?.(); upstream.closeAllConnections(); upstream.close();
     for (const [key, value] of saved) { if (value === undefined) delete process.env[key]; else process.env[key] = value; }

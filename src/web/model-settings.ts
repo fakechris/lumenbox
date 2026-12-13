@@ -2,7 +2,7 @@ import { configCredentialSource, type AgentboxConfig } from "../config.ts";
 import { customModelSlots, customSlotName, DEFAULT_CUSTOM_MODEL_SLOT, type CustomModelSlot } from "../config-custom-models.ts";
 import { OpenAIWireError } from "../host/openai-wire.ts";
 import { WireProbeError } from "../host/wire-probe.ts";
-import { defaultUserAgent, PRESET_MODELS, providerForChoice, providerForCustomSlot, providerNames, resolveProvider, resolveProviderPreset, userAgentProblem, type ProviderProfile } from "../host/provider.ts";
+import { defaultUserAgent, PRESET_MODELS, providerForChoice, providerForCustomSlot, providerNames, resolveProviderPreset, userAgentProblem, type ProviderProfile } from "../host/provider.ts";
 import { SEARCH_PROVIDERS } from "../host/web.ts";
 import { apiError, type ApiError } from "./api-error.ts";
 
@@ -95,9 +95,8 @@ export function savedModelSettings(config: AgentboxConfig) {
 export function modelProbeProfile(name: string, live: ProviderProfile, config: AgentboxConfig): ProviderProfile {
   const choice = providerForChoice(name, live);
   if (choice === live || name === "custom" || name !== config.provider?.toLowerCase()) return { ...choice };
-  // A keyless startup can be serving a fallback. Keep the configured provider's proxy without borrowing the fallback's key.
-  const configured = resolveProvider(undefined, config.provider);
-  const baseUrl = configured.label === choice.label ? configured.baseUrl : config.baseUrl ?? config.env?.AGENTBOX_BASE_URL ?? choice.baseUrl;
+  // An inactive preset owns only its saved proxy, not the running provider's environment overrides.
+  const baseUrl = config.baseUrl ?? config.env?.AGENTBOX_BASE_URL ?? choice.baseUrl;
   return { ...choice, baseUrl };
 }
 
