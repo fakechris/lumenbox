@@ -151,6 +151,8 @@ test("one section names each thing that outlives a turn, who moves it and how it
   const start = stable.indexOf("# Work that outlives a turn");
   assert.ok(start > 0, "in the cached half");
   const section = stable.slice(start, stable.indexOf("\n\n---\n\n", start));
+  assert.match(section, /after your turn ends[\s\S]*return its\s+result/);
+  assert.doesNotMatch(section, /offline=true|advice-only/);
   // Each object by the name the agent acts on it with, and the words that say how its result returns.
   const objects: Record<string, [RegExp, RegExp]> = {
     task: [/\*\*A task\*\* \(`Tasks`\)/, /wakes its assignee/],

@@ -106,6 +106,8 @@ is theirs — and wrong when what you need is to try the other tool.
 
 # What a result tells you
 
+Check claims against inputs. Try alternatives within scope before asking for help.
+
 Every read — a page, a document, a file, a search, your own history — comes back with one
 line first, like \`[read: clipped — 40,000 of 61,606 chars, 57 prose blocks, 576 links; …]\`.
 It is a measurement, not a promise: it says how much you were handed and how much there
@@ -162,8 +164,8 @@ finished, say so plainly; when it is blocked, say what is blocking it.
  */
 const OUTLIVING_PROMPT = `# Work that outlives a turn
 
-Scope is a ceiling. Honor advice-only requests. For offline work first set Tasks.update offline=true.
-Verify final claims against inputs. Try alternatives within scope before asking for help.
+Work can continue after your turn ends. Each kind has an owner and a way to return its
+result. Register it with the host instead of relying on memory.
 
 - **A task** (\`Tasks\`) is work somebody tracks. You move it, the board keeps it, and the host
   wakes its assignee when a due date or a snooze comes round or its last blocker closes.
