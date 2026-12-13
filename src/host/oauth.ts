@@ -143,7 +143,8 @@ export class OAuthGate {
   constructor(
     private readonly vault: Vault,
     private readonly fetchFn: FetchLike = (url, init) => fetch(url, init),
-    private readonly now: () => number = () => Date.now()
+    private readonly now: () => number = () => Date.now(),
+    readonly orgReads?: import("./org-reads.ts").OrgReads,
   ) {}
 
   /** The providers to connect, with the title and the setup line in the reader's language. */

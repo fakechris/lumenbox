@@ -1,3 +1,5 @@
+import { OAuthGate } from "../host/oauth.ts";
+import { OrgReads } from "../host/org-reads.ts";
 /**
  * Web routes for "Connect Apps (Apps & MCP)" and conversational Custom connectors (INV-2777).
  * Kept out of server.ts to preserve file-size ceilings and keep role/sandbox isolation testable.
@@ -84,6 +86,7 @@ export interface AppConnectorRouteDeps {
   probe?: (entry: ParsedMcpEntry, bearerToken?: string) => Promise<McpProbeResult>;
   chatChannels?(includeDetail: boolean): ChatChannelSummary[];
   orgConnectors?: OrgConnectorStore;
+  canReadOrg?: (record: import("../host/org-connectors.ts").OrgConnectorRecord) => boolean;
   orgCatalog?: OrgSharedCatalogStore;
   topology?: TopologyRouteDeps;
 }
@@ -221,8 +224,16 @@ export function isAppConnectorRoute(route: string): boolean {
     || route.includes("/api/org-catalog") || route.includes("/api/org-topology") || route === "GET /api/chat-channels/summary";
 }
 
-export function createOrgConnectorStores(home: string): { orgConnectors: OrgConnectorStore; orgCatalog: OrgSharedCatalogStore } {
-  return { orgConnectors: new OrgConnectorStore(home), orgCatalog: new OrgSharedCatalogStore(home) };
+export function createOrgConnectorStores(home: string, vault: import("../host/vault.ts").Vault, registry: Pick<import("../agents/registry.ts").AgentRegistry, "boxOf">) {
+  const orgConnectors = new OrgConnectorStore(home);
+  const reads = new OrgReads(orgConnectors, vault);
+  const oauth = new OAuthGate(vault, undefined, undefined, reads);
+  const canReadOrg = (record: import("../host/org-connectors.ts").OrgConnectorRecord) => {
+    if (!record.readerId) return false;
+    try { return reads.allows(record, { agentId: record.readerId, boxId: registry.boxOf(record.readerId).id }); }
+    catch { return false; }
+  };
+  return { oauth, orgStores: { orgConnectors, canReadOrg, orgCatalog: new OrgSharedCatalogStore(home) } };
 }
 
 export async function appConnectorRoute(deps: AppConnectorRouteDeps, ctx: AppConnectorRouteContext): Promise<boolean> {
@@ -275,7 +286,7 @@ export async function appConnectorRoute(deps: AppConnectorRouteDeps, ctx: AppCon
   if (ctx.route.includes("/api/org-connectors") && deps.orgConnectors) {
     return orgConnectorRoute(
       {
-        store: deps.orgConnectors,
+        store: deps.orgConnectors, canReadOrg: deps.canReadOrg,
         vault: {
           setSecret: i => { if (deps.vault.setSecret) deps.vault.setSecret(i); else deps.vault.put?.(i.id, i.value, i.grants, { label: i.description }); },
           removeSecret: id => { if (deps.vault.removeSecret) deps.vault.removeSecret(id); else deps.vault.remove?.(id); },

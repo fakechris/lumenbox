@@ -1,14 +1,9 @@
 /**
  * Organisation connections (INV-2781, INV-2810): what an admin records once for the organisation.
  *
- * Three kinds are recorded — an OAuth app (`oauth_app`), a shared secret for an endpoint (`managed_secret`) and an MCP
- * template with a personal key slot (`shared_template`) — and none of them is used by an agent yet: there is no OAuth
- * sign-in for members, no host proxy that sends the shared secret, no MCP server started from a template, and no
- * policy floor. The page says so; nothing here claims otherwise.
- *
- * The secrets an admin enters are kept in the vault with no grant at all (`grants: []`): no agent's command, sandbox or
- * browser fill can resolve them, and only an admin's deliberate scope grant could. Each one has an opaque id of its own
- * (`orgSecretId`), stored on the record, so two connections never share one, whatever their names.
+ * Recording a connection grants no access. Only an explicit reader and box enable a fixed, host-side
+ * GET with a managed token (INV-3041). Personal OAuth and shared templates remain records only.
+ * Vault grants stay empty: commands, sandboxes and browser fills never receive the secret.
  */
 
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
@@ -45,6 +40,8 @@ export interface OrgConnectorRecord {
   clientId?: string;
   clientSecretId?: string;
   scopes?: string[];
+  readerId?: string;
+  readRevision?: string;
   endpointUrl?: string;
   authHeader?: string;
   managedSecretId?: string;
@@ -92,6 +89,13 @@ export function orgSecretId(kind: "oauth" | "managed"): string {
 
 export class OrgConnectorStore {
   private items: OrgConnectorRecord[] = [];
+  /** Live diagnostics only. Permissions always come from the record. */
+  private readonly failures = new Set<string>();
+  readFailed(id: string): boolean { return this.failures.has(id); }
+  noteRead(id: string, ok: boolean): void {
+    if (ok) this.failures.delete(id);
+    else this.failures.add(id);
+  }
   private readonly filePath: string;
 
   constructor(home: string = agentboxHome()) {
@@ -100,13 +104,15 @@ export class OrgConnectorStore {
   }
 
   reload(): void {
+    this.failures.clear();
     this.items = [];
     if (!existsSync(this.filePath)) return;
     try {
       const parsed = JSON.parse(readFileSync(this.filePath, "utf8")) as Partial<OrgConnectorsFile>;
       if (Array.isArray(parsed?.items)) this.items = parsed.items;
     } catch {
-      this.items = [];
+      this.failures.clear();
+    this.items = [];
     }
   }
 
@@ -139,17 +145,20 @@ export class OrgConnectorStore {
       const updated: OrgConnectorRecord = {
         ...existing,
         ...input,
+        readRevision: input.readerId ? randomUUID() : undefined,
         id: existing.id,
         memberBindings: existing.memberBindings,
         createdAt: existing.createdAt,
         updatedAt: now,
       };
+      this.failures.delete(existing.id);
       this.items = this.items.map(item => (item.id === existing.id ? updated : item));
       this.save();
       return { ...updated, memberBindings: { ...updated.memberBindings } };
     }
     const created: OrgConnectorRecord = {
       ...input,
+      ...(input.readerId ? { readRevision: randomUUID() } : {}),
       id: input.id && input.id.trim() ? input.id.trim() : `orgc_${randomUUID().slice(0, 8)}`,
       memberBindings: {},
       createdAt: now,
@@ -163,6 +172,7 @@ export class OrgConnectorStore {
   remove(id: string): OrgConnectorRecord | undefined {
     const existing = this.items.find(item => item.id === id);
     if (!existing) return undefined;
+    this.failures.delete(id);
     this.items = this.items.filter(item => item.id !== id);
     this.save();
     return existing;
@@ -184,6 +194,8 @@ export class OrgConnectorStore {
   patch(id: string, change: Partial<Pick<OrgConnectorRecord, "clientSecretId" | "managedSecretId" | "secretNeeded">>): void {
     const existing = this.items.find(item => item.id === id);
     if (!existing) return;
+    this.failures.delete(id);
+    if (existing.readerId) existing.readRevision = randomUUID();
     for (const [key, value] of Object.entries(change) as [keyof typeof change, unknown][]) {
       if (value === undefined) delete existing[key];
       else (existing as unknown as Record<string, unknown>)[key] = value;

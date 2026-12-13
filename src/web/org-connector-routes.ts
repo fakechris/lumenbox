@@ -7,9 +7,10 @@
  *   - POST /api/org-connectors/bind     (refused: no member sign-in or key is wired to an agent yet, so nothing is "bound")
  *   - POST /api/org-connectors/unbind   (admin & driver: removes a personal key saved before INV-2810)
  *
- * What is recorded here is not used by any agent yet (org-connectors.ts says why); the page says so.
+ * Only a managed read explicitly assigned to one agent in one box is callable.
  */
 
+import { readEndpoint } from "../host/org-reads.ts";
 import type { Grant } from "../host/vault.ts";
 import { sanitizeArgsSecrets, sanitizeUrlSecrets } from "../host/custom-connectors.ts";
 import {
@@ -29,6 +30,7 @@ export interface OrgConnectorVault {
 
 export interface OrgConnectorRouteDeps {
   store: OrgConnectorStore;
+  canReadOrg?: (record: OrgConnectorRecord) => boolean;
   vault: OrgConnectorVault;
 }
 
@@ -84,7 +86,7 @@ function bindingOf(record: OrgConnectorRecord, ctx: Pick<OrgConnectorRouteContex
   return undefined;
 }
 
-function viewOf(record: OrgConnectorRecord, ctx: Pick<OrgConnectorRouteContext, "personId" | "principalId">) {
+function viewOf(record: OrgConnectorRecord, deps: OrgConnectorRouteDeps, ctx: Pick<OrgConnectorRouteContext, "personId" | "principalId">) {
   const mine = bindingOf(record, ctx);
   return {
     id: record.id,
@@ -105,8 +107,9 @@ function viewOf(record: OrgConnectorRecord, ctx: Pick<OrgConnectorRouteContext, 
     secretSlotName: record.secretSlotName ?? "",
     visibility: record.visibility,
     enabled: record.enabled,
-    /** No agent uses an organisation connection yet (INV-2810): the page shows this instead of "ready" or "bound". */
-    inUse: false,
+    readerId: record.readerId,
+    inUse: deps.canReadOrg?.(record) ?? false,
+    readFailed: deps.store.readFailed(record.id),
     hasSavedKey: Boolean(mine?.binding.secretId),
     updatedAt: record.updatedAt,
   };
@@ -121,7 +124,7 @@ export async function orgConnectorRoute(deps: OrgConnectorRouteDeps, ctx: OrgCon
   const callerScope = { admin: ctx.role === "admin", visibleBoxIds: ctx.visibleBoxIds };
 
   if (ctx.route === "GET /api/org-connectors") {
-    ctx.send(200, { items: deps.store.listVisible(callerScope).map(item => viewOf(item, ctx)) });
+    ctx.send(200, { items: deps.store.listVisible(callerScope).map(item => viewOf(item, deps, ctx)) });
     return true;
   }
 
@@ -158,7 +161,14 @@ export async function orgConnectorRoute(deps: OrgConnectorRouteDeps, ctx: OrgCon
       ctx.send(400, apiError("org-connectors-inline-secret"));
       return true;
     }
-    if (ctx.adminActRefused({ act: "org-connector.save", subject: name, to: mode })) return true;
+    const readerId = text("readerId");
+    if (readerId && (mode !== "managed_secret" || visibility.kind !== "boxes" || visibility.boxIds.length !== 1 ||
+      !readEndpoint(endpointUrl) || authHeader || !text("managedSecret"))) {
+      ctx.send(400, apiError("org-connectors-read-invalid"));
+      return true;
+    }
+    const to = readerId && visibility.kind === "boxes" ? [mode, visibility.boxIds[0], readerId].join("/") : mode;
+    if (ctx.adminActRefused({ act: "org-connector.save", subject: name, to })) return true;
 
     const existing = typeof body.id === "string" && body.id.trim() ? deps.store.byId(body.id.trim()) : undefined;
     let clientSecretId = existing?.clientSecretId;
@@ -192,6 +202,7 @@ export async function orgConnectorRoute(deps: OrgConnectorRouteDeps, ctx: OrgCon
           ? body.scopes.split(/[\s,]+/).filter(Boolean)
           : undefined,
       endpointUrl,
+      readerId,
       authHeader,
       managedSecretId,
       secretNeeded,
@@ -203,7 +214,7 @@ export async function orgConnectorRoute(deps: OrgConnectorRouteDeps, ctx: OrgCon
       enabled: body.enabled !== false,
     });
     ctx.log(`org-connectors: saved ${saved.name} (${saved.mode})`);
-    ctx.send(200, { ok: true, item: viewOf(saved, ctx) });
+    ctx.send(200, { ok: true, item: viewOf(saved, deps, ctx) });
     return true;
   }
 
@@ -252,7 +263,7 @@ export async function orgConnectorRoute(deps: OrgConnectorRouteDeps, ctx: OrgCon
     deps.vault.setSecret({ id: secretId, value, grants: [], description: `Org ${field === "clientSecretId" ? "OAuth client" : "managed"} secret (${record.name}), host only` });
     deps.store.patch(record.id, { [field]: secretId, secretNeeded: undefined });
     ctx.log(`org-connectors: secret entered for ${record.name}`);
-    ctx.send(200, { ok: true, item: viewOf(deps.store.byId(record.id)!, ctx) });
+    ctx.send(200, { ok: true, item: viewOf(deps.store.byId(record.id)!, deps, ctx) });
     return true;
   }
 
@@ -269,7 +280,7 @@ export async function orgConnectorRoute(deps: OrgConnectorRouteDeps, ctx: OrgCon
     const removed = mine ? deps.store.unbindMember(id, mine.key) : undefined;
     if (removed?.secretId) deps.vault.removeSecret(removed.secretId);
     const updated = deps.store.byId(id);
-    ctx.send(200, { ok: true, item: updated ? viewOf(updated, ctx) : null });
+    ctx.send(200, { ok: true, item: updated ? viewOf(updated, deps, ctx) : null });
     return true;
   }
 
