@@ -48,6 +48,11 @@ export function missingDelivery(task?: Task, nudge = false): string | undefined 
 
 /** One interpretation per human request, before the batch runs. Never classify tool results. */
 export class ReadDelegation {
+  /** Clear only the live draft, keeping earlier progress while the agent revises. */
+  revising(agentId: string, round: number, attempt: number) {
+    return { type: "retrying" as const, agentId, round, attempt, delayMs: 0,
+      kind: "delivery", discardPartial: true, detail: "Revising the draft before delivery." };
+  }
   incomplete(pending: unknown, missing: unknown, board: TaskStore | undefined, id: string | undefined, agent: string, turn: string, chinese: boolean) {
     if (pending && id && board?.get(id)?.status !== "blocked") {
       const reason = chinese ? "未能确认任务约束，工作尚未完成。" : "The constraints could not be established. Work is incomplete.";

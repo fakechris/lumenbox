@@ -376,10 +376,15 @@ test("a failed, divergent or stale comparison prevents submission, keeps the fil
 test("a missing download preserves the streamed progress and the question in the reply (INV-3023)", async () => {
   const tasks = new TaskStore(null);
   const deltas: string[] = [];
+  let live = "", opening = "";
   const question = "I found the invoice list. Can you upload the missing tax table?";
   const result = await runEpisode({
     tasks, team: [{ name: "Nova" }], says: ["[file-delivery]\nGive me the tax report."],
-    streamText: true, onEvent: event => { if (event.type === "text") deltas.push(event.delta); },
+    streamText: true, onEvent: event => {
+      if (event.type === "text") { deltas.push(event.delta); live += event.delta; }
+      if (event.type === "interim") { opening = event.text; live = ""; }
+      if (event.type === "retrying" && event.discardPartial) live = "";
+    },
     script: ({ round }) => round === 0
       ? { call: "list_dir", input: { path: "/home/box/work" }, saying: "Checking the source files." }
       : { say: question },
@@ -387,6 +392,9 @@ test("a missing download preserves the streamed progress and the question in the
   try {
     const entries = result.registry.readTranscript(result.registry.resolve("Nova").id) as { role: string; text?: string }[];
     const answer = entries.findLast(row => row.role === "assistant" && row.text)?.text ?? "";
+    assert.equal(opening, "Checking the source files.");
+    assert.equal(live, answer);
+    assert.equal(live.split(question).length, 2);
     assert.ok(answer.startsWith(question), answer);
     assert.match(answer, /No download has been registered/);
     assert.match(deltas.join(""), /Checking the source files/);

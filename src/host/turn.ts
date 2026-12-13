@@ -3012,6 +3012,7 @@ ${outcome.text}`;
           deliverableReport(await outboxFindings(box, chatFilesRoot(conversation, { kind: deps.boxKind, workDir: deps.boxWorkDir })), chinese));
         if (report !== undefined && delegation.retry(report, taskBinding && deps.tasks?.get(taskBinding.taskId))) {
           deliverableNudges += 1; sentBack = finalText;
+          if (finalText && !quietGoal) emit(delegation.revising(agent.id, round, deliverableNudges));
           console.error(`[conduct] ${agent.profile.name}: delivery gate fired (${deliverableNudges}/${MAX_DELIVERABLE_NUDGES})`);
           registry.appendTranscript(agent.id, {
             role: "assistant",
@@ -3072,8 +3073,8 @@ ${outcome.text}`;
       }
 
       if (finalText.trim() || pendingBrief) {
-        const incomplete = delegation.incomplete(pendingBrief, missingFile, deps.tasks, taskBinding?.taskId, agent.id, turnId, chinese);
-        const suffix = notice.suffix(confirmationPending, chinese, incomplete);
+        const suffix = notice.suffix(confirmationPending, chinese,
+          delegation.incomplete(pendingBrief, missingFile, deps.tasks, taskBinding?.taskId, agent.id, turnId, chinese));
         const answer = answerAfterSendBack(sentBack, finalText) + suffix;
         if (suffix && !quietGoal) emit({ type: "text", agentId: agent.id, agentName: agent.profile.name, delta: suffix });
         const writtenAt = new Date().toISOString();
