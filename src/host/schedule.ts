@@ -386,6 +386,8 @@ export class Scheduler {
       ? await this.deps.definition(agent, skill.slug, skill.process.revision).catch(() => undefined) : undefined;
     if (run.state === "ended" || this.deps.allowed?.(skill) === false) { this.live.end(run); return {}; }
     const startedAt = this.now();
+    const unavailable = skill.process && !definition && this.revisions.hasChanges(run.key, agent);
+    if (unavailable) start = async () => ({ result: "failed", code: "definition_unavailable", reason: "Could not verify the approved routine definition." });
     let outcome: Partial<RunEnd> = {};
     const ended = this.stalls.of(run.key);
     const conversation = routineConversation(skill.slug);

@@ -34,10 +34,12 @@ export function sampleOf(run: RoutineRun, entries: readonly unknown[], guidance:
         const tool = calls.get(block.tool_use_id);
         if (!tool) continue;
         tool.status = block.is_error ? "failed" : "returned";
-        if (typeof block.content === "string") {
-          tool.output = clean(block.content).slice(0, 1600);
-          if (block.content.length > 1600) gaps.push("truncated-output");
-        } else gaps.push("non-text-output");
+        const content = block.content;
+        const parts = Array.isArray(content) ? content.filter(part => part?.type === "text" && typeof part.text === "string") : [];
+        const text = typeof content === "string" ? content : parts.map(part => part.text).join("\n");
+        if (typeof content !== "string" && (!parts.length || parts.length !== (content as unknown[])?.length)) gaps.push("non-text-output");
+        if (text) tool.output = clean(text).slice(0, 1600);
+        if (text.length > 1600) gaps.push("truncated-output");
       }
     }
   }
@@ -53,7 +55,7 @@ export function sampleOf(run: RoutineRun, entries: readonly unknown[], guidance:
   };
   // Never give the replay model the original disposition, answer, send result or target verdict.
   const observations = observed.tools.filter(t => reads.has(t));
-  const frozen = input && first?.turnId ? { input: clean(input), observations } : undefined;
+  const frozen = input && first?.turnId ? { input: clean(input), observations, gaps: observed.gaps.filter(gap => gap !== "no-send-receipt") } : undefined;
   return { observed, frozen };
 }
 

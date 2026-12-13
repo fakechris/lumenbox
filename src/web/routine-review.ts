@@ -74,19 +74,21 @@ export async function routineReview(scheduler: Scheduler, body: Record<string, u
     r.process?.definition === base && (r.process.amendment ?? base) === version);
   const failed = runs.find(r => ["blocked", "failed", "partial", "unreported", "interrupted"].includes(r.outcome));
   const entries = failed?.conversation ? deps.entries(agent, failed.conversation) : [];
-  const failure = failed && sampleOf(failed, entries, current, redactText);
+  const candidate = runs.find(r => r.conversation === failed?.conversation && ["blocked", "failed", "partial", "unreported", "interrupted"].includes(r.outcome)
+    && sampleOf(r, entries, current, redactText).frozen) ?? failed;
+  const failure = candidate && sampleOf(candidate, entries, current, redactText);
   let control: typeof failure;
-  if (failed && failure?.frozen) {
+  if (candidate && failure?.frozen) {
     for (const row of runs) {
-      if (!["done", "noop"].includes(row.outcome) || row.trigger !== failed.trigger || row.conversation !== failed.conversation ||
-          row.alertIds?.some(id => failed.alertIds?.includes(id))) continue;
+      if (!["done", "noop"].includes(row.outcome) || row.trigger !== candidate.trigger || row.conversation !== candidate.conversation ||
+          row.alertIds?.some(id => candidate.alertIds?.includes(id))) continue;
       const sample = sampleOf(row, entries, current, redactText);
       if (!sample.frozen || JSON.stringify(sample.frozen) === JSON.stringify(failure.frozen)) continue;
       control = sample;
       break;
     }
   }
-  const view = { version, current, history: history.slice(-10), failed: failed?.run, control: control?.observed.run,
+  const view = { version, current, history: history.slice(-10), failed: candidate?.run, control: control?.observed.run,
     ...(failure ? { failure: failure.observed } : {}) };
   if (action === "inspect") return { status: 200, body: view };
   if (action !== "compare" || version !== body.version || !failure || !control || body.failed !== view.failed || body.control !== view.control) return stale;

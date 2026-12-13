@@ -26,7 +26,7 @@ async function fixture(repeated = false) {
       const turnId = run!.id;
       entries.push({ role: "user", text, causedBy: [run!.source!.messageId], turnId },
         { role: "assistant", turnId, blocks: [{ type: "tool_use", id: "read", name: "read_file", input: { path: "orders.json" } }] },
-        { role: "user", turnId, blocks: [{ type: "tool_result", tool_use_id: "read", content: "recorded value" }] });
+        { role: "user", turnId, blocks: [{ type: "tool_result", tool_use_id: "read", content: [{ type: "text", text: "recorded value" }] }] });
       if (state.hold) await new Promise<void>(resolve => { release = resolve; });
       await run!.incident!.send("chat", "alert", async () => { state.sends++; return { delivered: true }; });
       return state.fail ? { result: "blocked", code: "help_input", reason: "units", said: "missing" } : { result: "done", said: "historical answer" };
@@ -152,4 +152,16 @@ test("samples are scoped to the full definition, including helpers", async () =>
   assert.ok("control" in view.body && !view.body.control);
   assert.equal((await f.review("compare", view.body)).status, 409);
   assert.equal(f.model.length, 0);
+});
+
+test("a torn final revision cannot erase earlier approvals or break subsequent restarts", async () => {
+  const { appendFileSync } = await import("node:fs");
+  const { RoutineRevisions } = await import("../host/routine-revisions.ts");
+  const path = join(tempDir("revisions-"), "rows"), scope = { key: "watch", agent: "ada", base: "original" };
+  const row = new RoutineRevisions(path).change(scope, scope.base, "owner", { text: "check", evidence: "ok", samples: [] })!;
+  appendFileSync(path, '{"id":"unfinished');
+  const next = new RoutineRevisions(path);
+  assert.equal(next.head(scope), row.id);
+  const restored = next.change(scope, row.id, "owner", { restore: scope.base })!;
+  assert.equal(new RoutineRevisions(path).head(scope), restored.id);
 });
