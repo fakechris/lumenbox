@@ -293,12 +293,13 @@ function undeliveredMark(mark) {
 function inboxRow(item, readOnly) {
   var node = el("div", "row"), open = el("button", "open"), body = el("span", "body"), acts = el("span", "acts"), under = el("div", "under");
   if (item.kind === "question" && item.answer && item.answer.questionId) node.dataset.questionId = item.answer.questionId;
+  if (item.choice || item.resolution) node.dataset.direct = "1";
   var headline = el("div", "title", itemTitle(item)), explanation = readOnly ? item.detail : owedText(item);
   if (item.choice || item.resolution) headline.style.whiteSpace = "normal";
   body.appendChild(headline);
   if ((item.choice || item.resolution && item.resolution.kind === "task") && explanation && !readOnly) {
     var more = el("details");
-    more.appendChild(el("summary", "", t("ui.next.resolve.context")));
+    more.appendChild(el("summary", "", t(item.choice ? "ui.next.resolve.context" : "ui.next.resolve.original")));
     more.appendChild(el("pre", "said", item.choice ? explanation : item.title));
     under.appendChild(more);
   } else if (explanation) {
