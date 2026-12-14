@@ -16,7 +16,8 @@ export async function until(page, check, ms = 15000, every = 100) {
 /** Time the page from the actual Send click, not from Playwright opening and filling the Inbox. */
 export function observeInboxAnswer(questionId) {
   const form = '#view .row[data-question-id="' + CSS.escape(questionId) + '"] .question-answer';
-  const timing = window.__walkInboxAnswer = { formGone: null, needsGone: null };
+  const timing = { formGone: null, needsGone: null };
+  window.__walkInboxAnswer = timing;
   document.addEventListener("click", function pressed(event) {
     if (!event.target.closest(form + " button")) return;
     document.removeEventListener("click", pressed, true);
