@@ -318,6 +318,16 @@ test("ordinary routine recovery belongs to the covered alerts across restart and
   }
 });
 
+test("a no-op settles a covered failure after bash but is not a delivery receipt (INV-3071)", () => {
+  const { ledger, dir } = fixture();
+  noteRoutineEnd(ledger, "watch", "ada", "failed", "timeout", undefined, ["A"], "read", true);
+  noteRoutineEnd(ledger, "watch", "ada", "blocked", "timeout", "delivery_unconfirmed", ["A"], "send", true);
+  ledger.compact();
+  const reopened = new ExceptionLedger(join(dir, "exceptions.jsonl"));
+  noteRoutineEnd(reopened, "watch", "ada", "noop", undefined, undefined, ["A"]);
+  assert.deepEqual(reopened.list().filter(e => !e.resolvedAt).map(e => e.work?.run), ["send"]);
+});
+
 test("the host refuses name-only retries of uncertain or scoped work before recording a retry (INV-3063)", async () => {
   const { ledger } = fixture(), { deps, calls } = retryDeps();
   noteRoutineEnd(ledger, "unknown", "ada", "unreported", "missing");

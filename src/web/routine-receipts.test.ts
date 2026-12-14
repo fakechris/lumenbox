@@ -74,7 +74,7 @@ test("private reminders recheck recipient, address and resolution, and do not re
       h.state.online = true;
       if (change === "owner") h.state.owner = "someone";
       if (change === "address") h.state.address = "feishu:other";
-      if (change === "resolved") h.exceptions.succeeded({ kind: "routine", subject: "daily", agent: "ada", includeHelp: true });
+      if (change === "resolved") h.exceptions.succeeded({ kind: "routine", subject: "daily", agent: "ada", routineDone: true });
       if (change === "notified") h.exceptions.notified(id);
     }).send(input);
     h.state.day++;
