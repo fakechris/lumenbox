@@ -292,6 +292,14 @@ header.bar { position: relative; }
 .row:has(.under:not(:empty)) { flex-wrap: wrap; }
 .row .under textarea, .row .under input { flex: 1; padding: 7px 10px; border-radius: 8px; border: 1px solid var(--border-strong); background: var(--bg); font: inherit; }
 .row .under textarea { min-height: 90px; }
+.row[data-direct] .under { flex-direction: column; min-width: 0; align-items: stretch; }
+.row[data-direct] .under :is(details, .why, pre) { white-space: pre-wrap; overflow-wrap: anywhere; min-width: 0; }
+.row[data-direct] summary { cursor: pointer; }
+.row[data-direct] .acts { flex-wrap: wrap; }
+@media (max-width: 660px) {
+  .row[data-direct] { flex-wrap: wrap; }
+  .row[data-direct] .open { flex-basis: 100%; }
+}
 .setting input { width: 140px; padding: 7px 10px; border-radius: 8px; border: 1px solid var(--border-strong); background: var(--bg); font: inherit; }
 .side-add button { width: 22px; height: 22px; border-radius: 6px; color: var(--muted); font-size: 16px; line-height: 1; }
 .side-add button:hover { background: var(--surface); color: var(--text); }

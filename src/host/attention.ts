@@ -81,6 +81,8 @@ export interface AttentionItem {
   /** For a question asked in a task's conversation: the work that waits on the person through it, which has no item of its own (INV-2750). */
   tasks?: string[];
   /** For a question: whom an answer goes to and the choices offered, so it can be answered where it is listed (INV-1825). */
+  choice?: { id: string; question: string };
+  resolution?: { kind: "notice" | "task" | "retry" | "unreported" | "help"; subject?: string; help?: string };
   answer?: { agentId: string; conversation: string; options?: string[]; questionId?: string }; // questionId: an AskUser question's own id, which a phone's answer names (INV-2214)
   /** An Outbox draft (INV-1739), whole: the page shows the words, the target, the background and the case. */
   /** The member's own request, read from its note (INV-1923): what is in the way, the action, the sentences. */
@@ -160,7 +162,7 @@ export interface AttentionInput {
   /** Teammate chains the bus stopped (INV-1277): no person is in them, so anyone who reaches either agent may restart one (web/decisions.ts filters by reach). */
   paused?: readonly { fromName: string; toName: string; hops: number; at: string; fromId: string }[];
   /** Failures a person took on with Hand to me (INV-1741): theirs to settle — retry, fix or dismiss — from the Issues view. */
-  exceptionsHanded?: readonly { id: string; kind: string; subject: string; reason: string; attempt: number; task?: string; handedBy?: string; agent?: string }[];
+  exceptionsHanded?: readonly { outcome?: string; id: string; kind: string; subject: string; reason: string; attempt: number; task?: string; handedBy?: string; agent?: string }[];
   /** Routines the host stopped (INV-1665): failing K times in a row is one reason. Everyone's, since a person must turn it back on. */
   routinesHeld?: readonly { slug: string; name: string; at: string; by: string; code: string; reason: string; agentId?: string; boxId?: string; key?: string }[];
   /** Routines whose windows keep being skipped (INV-2646): the exception list's open entries of that sort, one each however many windows. */
@@ -168,7 +170,7 @@ export interface AttentionInput {
   /** Urgent events nobody has dismissed (exceptions.ts `noteUrgentEvent`, INV-2643): the host's own sentence about each. */
   urgentEvents?: readonly { id: string; reason: string; attempt: number; agent?: string }[];
   /** Notices no chat door could carry to a person (exceptions.ts `noteForPeople`, INV-2680): the host's sentence about each, until dismissed. */
-  notices?: readonly { id: string; reason: string; attempt: number; agent?: string; subject?: string; help?: import("./routine-help.ts").RoutineHelp }[];
+  notices?: readonly { task?: string; id: string; reason: string; attempt: number; agent?: string; subject?: string; help?: import("./routine-help.ts").RoutineHelp }[];
   /**
    * No person: the installation's own credential, which is the operator. They get
    * everything with a clock on it rather than nothing — an empty page for the one caller
@@ -460,12 +462,15 @@ export function attentionFor(input: AttentionInput): Attention {
   const urgent = new Set(input.urgentEvents ?? []);
   const messages: NonNullable<AttentionInput["notices"]> = [...urgent, ...(input.notices ?? [])];
   for (const entry of messages) {
+    const task = entry.task && input.tasks.find(t => t.id === entry.task);
     const key = entry.help ? entry.subject : undefined;
     if (key && !entry.help?.owner && entry.help?.kind === "credential" && input.routinesHeld?.some(h => (h.key ?? h.slug) === key && h.code === "missing_credentials")) continue;
     const routine = key ? routineOfKey(key) : undefined;
     const who = entry.agent !== undefined ? input.nameOf(entry.agent) : undefined;
     mine.push({
       kind: "exception", ref: entry.id, title: entry.reason, ...(urgent.has(entry) ? { urgent: true as const } : {}), decision: !!entry.help, ignored: entry.help ? { code: "failure-stays" } : { code: "nothing" },
+      ...(!entry.help ? { resolution: entry.task ? { kind: "task" as const, subject: task && task.title || entry.task } : { kind: "notice" as const } } :
+        !entry.help.owner ? { resolution: { kind: "help" as const, subject: routine?.slug, help: entry.help.kind } } : {}),
       ...(entry.help?.owner ? { for: handler(entry.help)!, duty: { process: entry.help.origin?.process ?? entry.subject ?? "", kind: entry.help.kind, version: entry.help.duty?.length ?? 0,
         ...(entry.help.alertId ? { alertId: entry.help.alertId } : {}) } } : {}),
       place: routine ? { view: "auto", routine: routine.slug, ...(routine.boxId ? { boxId: routine.boxId } : {}) } : { view: "system" },
@@ -480,7 +485,8 @@ export function attentionFor(input: AttentionInput): Attention {
     const routine = entry.kind === "routine" ? routineOfKey(entry.subject) : undefined;
     mine.push({ kind: "exception", ref: entry.id, ignored: { code: "failure-stays" },
       ...said(entry.task !== undefined ? "retry-task" : "retry", { kind: entry.kind, n: entry.attempt, what: entry.subject.slice(0, 80), ...(entry.task !== undefined ? { id: entry.task } : {}) }), detail: `${entry.reason}${entry.handedBy !== undefined ? ` · handed to ${entry.handedBy}` : ""}; retry it or dismiss it in Issues`,
-      ...(routine !== undefined ? { routine: { slug: routine.slug, ...(routine.boxId !== undefined ? { boxId: routine.boxId } : {}) } } : {}),
+      ...(routine !== undefined ? { resolution: { kind: entry.outcome === "unreported" ? "unreported" as const : "retry" as const, subject: routine.slug },
+        routine: { slug: routine.slug, ...(routine.boxId !== undefined ? { boxId: routine.boxId } : {}) } } : {}),
       ...(entry.agent !== undefined ? { agentId: entry.agent } : {}), place: { view: "system" } });
   }
 
@@ -617,6 +623,7 @@ export function attentionFor(input: AttentionInput): Attention {
     if (!answered && !askedElsewhere && stages[task.id] === "person/answer" && task.mandate?.stale === undefined && isMe(task.requester)) {
       if (!asksMe && open.length > 0) continue; // the question it waits on is listed above as itself: one thing to answer, counted once
       mine.push({ kind: "question", ref: task.id, stage: stages[task.id], ...said("choose", { title: task.title }), ignored: { code: "work-waits" },
+        ...(asked ? { choice: { id: asked.id, question: asked.note || task.title } } : {}),
         detail: `${asked?.note ?? "a question is pending"}${asked?.options !== undefined ? ` — ${asked.options.join(" / ")}` : ""}`, ...(task.assigneeId !== undefined ? { with: input.nameOf(task.assigneeId), answer: { agentId: task.assigneeId, conversation: task.conversation ?? "main", ...(asked?.options !== undefined ? { options: asked.options } : {}) } } : {}) });
       continue;
     }

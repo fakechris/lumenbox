@@ -34,6 +34,8 @@ function ignoredLine(ignored) {
 
 /** What an inbox item asks, in the page's own words where the server's are bookkeeping. */
 function owedText(item) {
+  if (item.choice) return item.choice.question.split("\\n").slice(1).join("\\n").trim();
+  if (item.resolution && item.resolution.kind !== "retry") return t("ui.next.resolve." + item.resolution.kind + "Detail");
   if (item.kind === "review") {
     // Why it waits for the person, in what their word changes (INV-1904); the plain phrase where the row is not loaded.
     var row = taskRows().filter(function (candidate) { return candidate.id === item.ref; })[0], because = row ? signOffLines(row) : [];
@@ -69,6 +71,10 @@ function titleVars(parts) {
   return vars;
 }
 function itemTitle(item) {
+  if (item.choice) return item.choice.question.split("\\n")[0];
+  if (item.resolution && item.resolution.kind === "task") return t("ui.next.resolve.task", { title: item.resolution.subject });
+  if (item.resolution && item.resolution.kind === "help") return item.resolution.subject + " · " + t("ui.next.duty." + item.resolution.help);
+  if (item.resolution && item.resolution.kind === "unreported") return t("ui.next.resolve.unknown", { name: item.resolution.subject });
   if (item.stall) return stallTitle(item.stall);
   var parts = item.titleParts, key = parts ? "ui.next.title." + parts.code : "";
   if (parts && parts.n === 1 && MSG[key + "One"] !== undefined) key += "One"; // one of it, said the way the language says one
@@ -287,14 +293,26 @@ function undeliveredMark(mark) {
 function inboxRow(item, readOnly) {
   var node = el("div", "row"), open = el("button", "open"), body = el("span", "body"), acts = el("span", "acts"), under = el("div", "under");
   if (item.kind === "question" && item.answer && item.answer.questionId) node.dataset.questionId = item.answer.questionId;
-  body.appendChild(el("div", "title", itemTitle(item)));
-  body.appendChild(el("div", "why", readOnly ? item.detail : owedText(item)));
-  if (item.ignored) body.appendChild(el("div", "ignored", ignoredLine(item.ignored))); // what silence does: every item says it (docs/121 §4)
+  if (item.choice || item.resolution) node.dataset.direct = "1";
+  var headline = el("div", "title", itemTitle(item)), explanation = readOnly ? item.detail : owedText(item);
+  if (item.choice || item.resolution) headline.style.whiteSpace = "normal";
+  body.appendChild(headline);
+  if ((item.choice || item.resolution && item.resolution.kind === "task") && explanation && !readOnly) {
+    var more = el("details");
+    more.appendChild(el("summary", "", t(item.choice ? "ui.next.resolve.context" : "ui.next.resolve.original")));
+    more.appendChild(el("pre", "said", item.choice ? explanation : item.title));
+    under.appendChild(more);
+  } else if (explanation) {
+    var info = el("div", "why", explanation);
+    if (item.resolution) info.style.whiteSpace = "normal";
+    body.appendChild(info);
+  }
+  if (item.ignored && !item.resolution) body.appendChild(el("div", "ignored", ignoredLine(item.ignored))); // what silence does: every item says it (docs/121 §4)
   open.appendChild(el("span", "who", initial(item.with || itemTitle(item))));
   open.appendChild(body);
   // A row about a message lands on it (INV-2739); one with a place goes there and nowhere else (a routine's slug can look
   // like a work id); else it opens the work when it is about work, or the conversation with the agent that asked.
-  var place = item.at ? null : inboxPlace(item);
+  var place = item.at || item.resolution || item.duty ? null : inboxPlace(item);
   if (item.at) open.addEventListener("click", function () { landOn(item); });
   else if (place) open.addEventListener("click", place.go);
   else if (isTask(item.ref)) open.addEventListener("click", function () { openPanel(item.ref); });
@@ -305,6 +323,33 @@ function inboxRow(item, readOnly) {
     var go = el("button", "act-primary", place.label);
     go.addEventListener("click", place.go);
     acts.appendChild(go);
+  }
+  if (item.resolution) {
+    var mode = item.resolution.kind;
+    function resolveHere(action, label) {
+      var button = el("button", "act", t("ui.next.resolve." + label));
+      button.addEventListener("click", function () {
+        acts.querySelectorAll("button").forEach(function (other) { other.disabled = true; });
+        postJson("/api/exceptions/" + action, { id: item.ref }).then(function (result) {
+          if (result && result.ok === false) {
+            under.replaceChildren(el("p", "why", result.detail || t("ui.next.resolve.retryFailed")));
+            acts.querySelectorAll("button").forEach(function (other) { other.disabled = false; });
+            return;
+          }
+          settle(node, t(action === "retry" ? "ui.next.auto.started" : "ui.next.resolve.closed"));
+        }, function (error) { failed(error); render(); });
+      });
+      acts.appendChild(button);
+    }
+    if (mode === "unreported" || mode === "retry" || mode === "help") {
+      var inspect = el("button", "act", t("ui.next.resolve.inspect"));
+      inspect.addEventListener("click", function () {
+        showNoticeRuns(item, inspect, under);
+      });
+      acts.appendChild(inspect);
+      if (mode === "retry") resolveHere("retry", "retry");
+      resolveHere("dismiss", "close");
+    } else resolveHere("dismiss", "read");
   }
   if (item.duty) {
     body.appendChild(el("div", "why", t("ui.next.duty." + item.duty.kind) + (item.duty.alertId ? " · " + item.duty.alertId : "")));
@@ -457,7 +502,7 @@ function inboxRow(item, readOnly) {
       if (item.answer.questionId) {
         sendQuestionAnswer(item, option, Array.prototype.slice.call(acts.querySelectorAll("button")), function () { settle(node, t("ui.next.done.sent", { name: item.with || "" })); });
       } else {
-        postJson("/api/prompt", { agent: item.answer.agentId, conversation: item.answer.conversation, text: option }).then(function () {
+        postJson("/api/tasks/update", { id: item.ref, note: option, choiceId: item.choice && item.choice.id }).then(function () {
           settle(node, t("ui.next.done.sent", { name: item.with || "" }));
         }, function (error) { failed(error); render(); });
       }

@@ -3,6 +3,23 @@
  * Inspector drawer, and Library System files fold (INV-2776).
  */
 export const UI_NEXT_WORKSPACE: Record<string, readonly [zh: string, en: string]> = {
+  "ui.next.resolve.task": ["任务已结束 · {title}", "Task closed · {title}"],
+  "ui.next.resolve.taskDetail": ["无需处理。", "No action needed."],
+  "ui.next.resolve.noticeDetail": ["读完即可标为已读。", "Mark as read when finished."],
+  "ui.next.resolve.helpDetail": ["这条求助没有记录可直接回答的问题。请先查看运行记录。关闭求助不会批准发送或重新运行。", "No direct question was recorded. Check the run first. Closing this request does not approve a send or rerun the work."],
+  "ui.next.resolve.unknown": ["{name}没有报告本次结果", "{name} did not report an outcome"],
+  "ui.next.resolve.unreportedDetail": ["部分操作可能已经完成。请先核对运行记录，避免重复发送。", "Some actions may already have completed. Check the run before repeating a send."],
+  "ui.next.resolve.recent": ["最近的运行记录，按时间从新到旧排列。展开查看详情。","Recent runs, newest first. Expand a run for details."],
+  "ui.next.auto.outcome.unreported": ["未报告结果", "No outcome reported"],
+  "ui.next.auto.outcome.blocked": ["等待处理", "Blocked"],
+  "ui.next.resolve.inspect": ["查看运行记录", "Check runs"],
+  "ui.next.resolve.original": ["查看原始通知", "View original notice"],
+  "ui.next.resolve.context": ["查看问题背景", "Read context"],
+  "ui.next.resolve.retry": ["重新运行", "Run again"],
+  "ui.next.resolve.close": ["关闭这条提醒", "Close this notice"],
+  "ui.next.resolve.closed": ["已处理", "Handled"],
+  "ui.next.resolve.read": ["标为已读", "Mark as read"],
+  "ui.next.resolve.retryFailed": ["未能重新启动，提醒已保留。", "Could not start. This notice stays open."],
   "ui.next.review.inspect": ["负责人复盘","Owner review"],
   "ui.next.review.current": ["当前补充指令","Current guidance"],
   "ui.next.review.none": ["未设置","None"],

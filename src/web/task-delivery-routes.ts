@@ -1,3 +1,5 @@
+import { choiceOf } from "../host/task-meaning.ts";
+import { receiptOf } from "../host/person-word.ts";
 import { apiError } from "./api-error.ts";
 /** The web and channels use the same explicit domain command as the model tool. */
 import type { Task, TaskStore } from "../host/tasks.ts";
@@ -41,10 +43,19 @@ function reaches(board: TaskStore, task: Task, by: string, mayReadAgent: (agentI
  */
 export function updateRefusal(
   board: TaskStore, id: string, status: string, blockedBy: string[] | undefined, by: string, mayReadAgent: (agentId: string) => boolean,
+  body?: Record<string, unknown>, person?: string,
 ) {
   const problem = blockedBy === undefined ? undefined : blockerProblem(board, id, blockedBy);
   if (problem !== undefined) return { status: 400, body: apiError(problem.code, problem.vars) };
   const task = board.get(id);
+  if (body?.choiceId !== undefined) {
+    const choice = task && choiceOf(task);
+    if (!task || !choice || choice.id !== body.choiceId || receiptOf(task) || task.mandate?.stale ||
+        typeof body.note !== "string" || !choice.options.includes(body.note) ||
+        (by !== "web" && task.requester !== by && task.requester !== person)) {
+      return { status: 409, body: apiError("task-choice-stale") };
+    }
+  }
   if (status !== "done" || task === undefined || reaches(board, task, by, mayReadAgent)) return undefined;
   return { status: 404, body: apiError("task-unknown", { task: id }) };
 }

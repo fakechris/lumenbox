@@ -33,6 +33,24 @@ function autoGroups(routines) {
     return groups.size > 1 ? [{ heading: t("ui.next.auto.ungrouped") }].concat(rows) : rows;
   });
 }
+function showNoticeRuns(item, inspect, under) {
+  inspect.disabled = true;
+  var scope = { slug: item.resolution.subject, boxId: item.routine && item.routine.boxId || item.place && item.place.boxId };
+  getJson(runsPath(scope)).then(function (got) {
+    inspect.disabled = false;
+    var runs = got.runs || [];
+    under.replaceChildren(el("p", "why", t(runs.length ? "ui.next.resolve.recent" : "ui.next.auto.noRuns")));
+    runs.forEach(function (run) {
+      var key = "ui.next.auto.outcome." + run.outcome;
+      var outcome = MSG[key] ? t(key) : run.outcome;
+      var detail = el("details");
+      detail.appendChild(el("summary", "", [new Date(run.at).toLocaleString(), run.agentName, outcome].filter(Boolean).join(" · ")));
+      detail.appendChild(el("pre", "said", [run.reason, run.said].filter(Boolean).join("\\n") || outcome));
+      under.appendChild(detail);
+    });
+  }, function (error) { inspect.disabled = false; failed(error); });
+}
+
 function runsPath(routine) { return "/api/schedules/runs?slug=" + encodeURIComponent(routine.slug) + "&boxId=" + encodeURIComponent(routine.boxId || "") + "&limit=10"; }
 function reloadAuto() { settings.routines = null; autoHooksForget(); render(); }
 

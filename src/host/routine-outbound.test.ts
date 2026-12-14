@@ -401,3 +401,13 @@ test("real dispatch checks a repeated send once and makes one Outbox consent for
     h.cleanup();
   }
 });
+
+test("an Outbox approval owns the input wait without suppressing a separate risk", () => {
+  const opened: string[] = [];
+  const marks: RoutineRunMarks = { state: "taken", parked: { draftId: "ob-1", reason: "pending" }, requestHelp: kind => opened.push(kind) };
+  dispatchRoutineOutcome({ outcome: "blocked", needsHuman: "input" }, "routine/daily", () => marks);
+  assert.deepEqual(opened, []);
+  assert.deepEqual(routineRunEnd({ result: "done" as const }, marks, undefined), { result: "blocked", code: "outbox_pending", reason: "pending" });
+  dispatchRoutineOutcome({ outcome: "blocked", needsHuman: "risk" }, "routine/daily", () => marks);
+  assert.deepEqual(opened, ["risk"]);
+});
