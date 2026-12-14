@@ -119,7 +119,6 @@ for (const [name, change] of Object.entries(scenarios)) {
                       requested &&
                       unfinished &&
                       !confirmation &&
-                      !owed &&
                       !lacking &&
                       how === "done" &&
                       (name === "none" || name === "spent"),
@@ -251,7 +250,7 @@ test("an unrelated reminder, routine or other request never pays this request's 
     }
 });
 
-test("quiet dependency settlement cannot close outstanding work across a restart or a duplicate callback", () => {
+for (const requested of bits) test("restart and quiet dependency drain preserve continuation request = " + requested, () => {
   const path = join(tempDir("dependency-restart-"), "tasks.jsonl");
   const store = new TaskStore(path);
   const task = store.create({
@@ -262,9 +261,13 @@ test("quiet dependency settlement cannot close outstanding work across a restart
     workRoot: { automatic: true, state: root },
   })!;
   const focus = new WorkAttention(undefined, () => 1, store.workRoots);
-  const decision = requestOutcome({ ...facts, owed: true }, () => task);
+  const decision = requestOutcome({ ...facts, owed: true, requested }, () => store.get(task.id), () => {
+    store.setPursuit(task.id, p => p, "test", undefined, undefined, active);
+    return true;
+  });
   assert.equal(decision.status, "waiting");
   focus.settle(root, decision.status, decision.reason, decision.wait, decision.onDrain);
+  assert.equal(dispatchablePursuit(store.get(task.id)!), false);
   const tasks = new TaskStore(path);
   const attention = new WorkAttention(undefined, () => 1, tasks.workRoots);
   let wakes = 0;
@@ -283,7 +286,8 @@ test("quiet dependency settlement cannot close outstanding work across a restart
   assert.equal(reconsider(world, "w"), "returned");
   assert.equal(reconsider(world, "w"), "not-waiting");
   assert.equal(wakes, 1);
-  assert.equal(attention.byId("w")?.wait, "handoff");
+  assert.equal(attention.byId("w")?.wait, requested ? "plan" : "handoff");
+  assert.equal(dispatchablePursuit(tasks.get(task.id)!), requested);
   assert.notEqual(tasks.get(task.id)?.status, "done");
   assert.equal(tasks.get(task.id)?.workRoot?.state.onDrain, undefined);
 });

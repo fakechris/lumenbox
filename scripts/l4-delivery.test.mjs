@@ -72,6 +72,10 @@ test("setup failure still prints a single failed sample", async () => {
     { env: {}, encoding: "utf8" }));
   assert.equal(mixed.failureStage, "configuration");
   assert.equal(row.failureStage, "setup");
+  assert.match(row.failureError, /ENOTDIR|ENOENT/);
+  assert.match(mixed.failureError, /worker model/);
+  const { failureDetail } = await import("./l4-delivery.mjs");
+  assert.equal(failureDetail({ message: "Authorization: secret", status: 403, stack: "/private/credentials" }), "Error HTTP 403");
   assert.equal(row.businessService, "local simulation");
   const [group] = summarize([row]);
   assert.deepEqual([group.n, group.unknown, group.autonomousRate], [1, 1, 0]);

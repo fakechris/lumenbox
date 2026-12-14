@@ -44,6 +44,8 @@ type WaitPolicy = {
   endsWhen: string;
   /** Whether an active answer pursuit may dispatch while this wait owns the request. */
   dispatch: boolean;
+  /** How to park a carried answer while a date, the requester or a repaired resource is needed. */
+  pause?: "error" | "needs_person";
   side: boolean;
   custody: boolean;
   proof: "pursuit" | "date" | "event";
@@ -53,16 +55,16 @@ export const WORK_WAITS = {
   queue:        { endsWhen: "turn-comes",      dispatch: false, side: false, custody: false, proof: "event",   join: "conversation" },
   interrupted:  { endsWhen: "resumed",         dispatch: true,  side: true,  custody: true,  proof: "event",   join: "conversation" },
   focus:        { endsWhen: "focus-returns",   dispatch: false, side: true,  custody: false, proof: "event",   join: "conversation" },
-  capability:   { endsWhen: "tool-available",  dispatch: false, side: true,  custody: true,  proof: "event",   join: "conversation" },
+  capability:   { endsWhen: "tool-available",  dispatch: false, pause: "error", side: true,  custody: true,  proof: "event",   join: "conversation" },
   confirmation: { endsWhen: "person-answers",  dispatch: false, side: true,  custody: true,  proof: "event",   join: "conversation" },
   dependency:   { endsWhen: "result-arrives",  dispatch: false, side: true,  custody: true,  proof: "event",   join: "conversation" },
   plan:         { endsWhen: "next-slice",      dispatch: true,  side: false, custody: true,  proof: "pursuit", join: "conversation" },
   execution:    { endsWhen: "person-decides",  dispatch: true,  side: false, custody: true,  proof: "event",   join: "conversation" },
-  scheduled:    { endsWhen: "date-arrives",    dispatch: false, side: true,  custody: true,  proof: "date",    join: "conversation" },
-  handoff:      { endsWhen: "person-decides",  dispatch: false, side: true,  custody: true,  proof: "event",   join: "explicit" },
+  scheduled:    { endsWhen: "date-arrives",    dispatch: false, pause: "needs_person", side: true,  custody: true,  proof: "date",    join: "conversation" },
+  handoff:      { endsWhen: "person-decides",  dispatch: false, pause: "needs_person", side: true,  custody: true,  proof: "event",   join: "explicit" },
   empty_output: { endsWhen: "person-asks-again", dispatch: true,  side: true, custody: true, proof: "event", join: "conversation" },
   failed:       { endsWhen: "person-decides", dispatch: true,  side: true, custody: true, proof: "event", join: "conversation" },
-  model_auth_rejected: { endsWhen: "credentials-replaced", dispatch: false, side: true, custody: true, proof: "event", join: "conversation" },
+  model_auth_rejected: { endsWhen: "credentials-replaced", dispatch: false, pause: "error", side: true, custody: true, proof: "event", join: "conversation" },
 } as const satisfies Record<string, WaitPolicy>;
 export type WorkWait = keyof typeof WORK_WAITS;
 export const isBareContinue = (text: string): boolean => /^(?:继续|continue)[.!。！]?$/iu.test(text.trim());
@@ -79,7 +81,7 @@ export const MODEL_AUTH_REJECTED = "model_auth_rejected";
 export interface CurrentWork extends WorkStamp {
   wait?: WorkWait;
   /** A quiet dependency settlement must return outstanding work, never close it. */
-  onDrain?: "reassess";
+  onDrain?: "reassess" | "continue";
   unresolved?: true;
   principal?: string;
   status: "running" | "waiting" | "answered" | "cancelled";
@@ -131,7 +133,7 @@ function validRecord(row: CurrentWork): boolean {
     isStrings(row.awaiting ?? []) &&
     WORK_STATUSES.includes(row.status) &&
     (row.wait === undefined || typeof row.wait === "string" && Object.hasOwn(WORK_WAITS, row.wait)) &&
-    (row.onDrain === undefined || row.onDrain === "reassess") &&
+    (row.onDrain === undefined || row.onDrain === "reassess" || row.onDrain === "continue") &&
     (row.unresolved === undefined || row.unresolved === true) &&
     (row.executions === undefined ||
       (Array.isArray(row.executions) &&
@@ -623,7 +625,7 @@ export class WorkAttention {
     work.told = [...(work.told ?? []), { at, text: text.slice(0, 200) }].slice(-TOLD_KEPT);
     this.save();
   }
-  settle(stamp: WorkStamp, status: CurrentWork["status"], reason?: string, wait?: WorkWait, onDrain?: "reassess"): void {
+  settle(stamp: WorkStamp, status: CurrentWork["status"], reason?: string, wait?: WorkWait, onDrain?: "reassess" | "continue"): void {
     const value = this.live(stamp);
     if (!value) return;
     value.status = status;

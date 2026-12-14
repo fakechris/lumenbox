@@ -177,7 +177,8 @@ export function sweepTaskWakes(deps: TaskWakeDeps, now: Date = new Date()): numb
     if (previous === date && !pending) continue;
     const work = deps.workOf?.({ ...task, assigneeId: task.assigneeId });
     if (pending && !work && (task.workRoot?.state.wait === "scheduled" || workOf(task) === pending.workId)) {
-      legacy.delete(pending); // A bound request may regain focus on the next sweep.
+      // Retire the unbound note. Preserve the date debt until the request regains focus.
+      deps.marks.set(task.id, date + "|deferred", known);
       continue;
     }
     // Once per scheduled request revision. Losing focus must never downgrade a bound wake to a host note.

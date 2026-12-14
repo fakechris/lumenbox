@@ -11,6 +11,7 @@ import { rmSync } from "node:fs";
 import { join } from "node:path";
 import type { AgentBus } from "../agents/bus.ts";
 import type { AgentRegistry } from "../agents/registry.ts";
+import { continueAcrossBudget } from "./long-request.ts";
 import { GoalLoop } from "./goal-loop.ts";
 import { runEpisode } from "./scenario.ts";
 import { TaskStore } from "./tasks.ts";
@@ -256,5 +257,24 @@ test("an explicit continuation uses the same bounded request across early return
         assert.equal(task!.workRoot!.state.wait, "handoff");
       }
     } finally { episode.cleanup(); }
+  }
+});
+
+test("initial and resumed requests honour the same alert-only policy for count and time", () => {
+  for (const requested of [false, true]) {
+    const tasks = new TaskStore(null);
+    const state = { id: "w", taskId: "t1", owner: "a", conversation: "main", epoch: 1, generation: 1,
+      status: "running" as const, messages: ["m"], peers: [], awaiting: [] };
+    const task = tasks.create({ title: "request", assigneeId: "a", requester: "person", conversation: "main", workRoot: { automatic: true, state } })!;
+    const slice = { taskId: task.id, workId: "w", agentId: "a", conversation: "main", worked: !requested, requested, origin: "person" as const };
+    const seen: string[] = [];
+    const admit = (alerts: boolean) => continueAcrossBudget(tasks, slice, { continuations: 0, activeMs: 100 }, alerts ? (_, limit) => !!seen.push(limit) : undefined);
+    assert.equal(admit(false), false);
+    assert.equal(admit(true), true);
+    tasks.setPursuit(task.id, p => ({ ...p, status: "complete", spent: { ...p.spent, activeMs: 105 } }), "answered");
+    assert.equal(admit(false), false);
+    assert.equal(admit(true), true);
+    assert.deepEqual(seen, ["continuations", "continuations", "deadline"]);
+    assert.equal(tasks.get(task.id)?.pursuit?.spent.activeMs, 105);
   }
 });

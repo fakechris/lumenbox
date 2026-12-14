@@ -123,7 +123,7 @@ function clipped(text: string, limit: number) {
   return text.length <= limit ? text : text.slice(0, limit - 1) + "…";
 }
 
-function itemReports(plan: OrchestrationPlan, results: readonly ItemResult[], budget: number) {
+function itemReports(plan: OrchestrationPlan, results: readonly ItemResult[], budget: number, limit = Infinity) {
   const size = results.reduce((total, r) => total + (plan.items[r.index]?.length ?? 0) + r.text.length + 40, 0);
   const capacity = Math.floor((budget - 200) / 32);
   const omitted = Math.max(0, results.length - capacity);
@@ -141,7 +141,7 @@ function itemReports(plan: OrchestrationPlan, results: readonly ItemResult[], bu
     const name = plan.items[result.index] ?? "";
     const label = clipped(name, Math.max(8, Math.floor(perItem / 4)));
     const header = `--- item ${result.index + 1}: ${label} (${result.status}) ---\n`;
-    const text = clipped(result.text, Math.max(16, perItem - header.length - 2));
+    const text = clipped(result.text, Math.min(limit, Math.max(16, perItem - header.length - 2)));
     truncated ||= label !== name || text !== result.text;
     rows.push(header + text);
   }
@@ -309,10 +309,13 @@ export class Orchestrations {
       work.data?.hash === hash &&
       planBoundary(work.data.scope as ChildScope | undefined, work.data.principalId, work.data.taskId) === boundary);
     if (already !== undefined) {
+      const routes = (s?: ChildScope) => JSON.stringify([s?.runtime, s?.worker?.runtime, s?.summaryWorker?.runtime]);
+      const changed = routes(input.scope) !== routes(already.data?.scope as ChildScope | undefined);
       return {
         text:
           `This plan is already ${already.admitted ? "running" : "waiting for the person to confirm"}; its result will ` +
-          `arrive here as one message. Do not submit it again.`,
+          "arrive here as one message. Do not submit it again." +
+          (changed ? " The requested model change was not applied. This plan keeps its original models to avoid repeating actions." : ""),
       };
     }
     const confirmAt = this.deps.confirmAt ?? Infinity;
@@ -485,15 +488,12 @@ export class Orchestrations {
     const incomplete = summary?.status === "done" ? undefined : summary?.status;
     const outcome = incomplete && counts.result === "done" ? "partial" : counts.result;
     const status = incomplete ? `${outcome} (${counts.doneCount} of ${items.length} items done; summary ${incomplete})` : describeRunResult(counts);
-    const header = `[The plan "${running.plan.brief}" finished ${status}.`;
+    const header = `[The plan "${clipped(running.plan.brief, ITEM_REPORT_CHARS)}" finished ${status}.`;
     const body = summary?.status === "done"
       ? `${header} The summary:]\n\n${summary.text}`
       : summary
         ? `${header} Keep these results. Do not repeat completed actions.]\n${clipped(summary.text, ITEM_REPORT_CHARS)}\n\n${itemReports(running.plan, items, REDUCE_CHARS).text}`
-        : `${header}]\n\n${items.map(result => {
-            const text = result.text.length > ITEM_REPORT_CHARS ? `${result.text.slice(0, ITEM_REPORT_CHARS)}\n… (cut at ${ITEM_REPORT_CHARS} characters)` : result.text;
-            return `--- item ${result.index + 1}: ${running.plan.items[result.index] ?? ""} (${result.status}) ---\n${text}`;
-          }).join("\n\n")}`;
+        : `${header}]\n\n${itemReports(running.plan, items, REDUCE_CHARS - header.length - 3, ITEM_REPORT_CHARS).text}`;
     if (this.deps.deliver(running.agentId, body, running.parent, running.workId, running.scope)) {
       this.deps.pendingWork.commit([{ id: running.id, how: outcome, why: status }]);
       if (running.cards.length === running.plan.items.length) running.cards.forEach((card, index) => { const item = known.get(index); if (item !== undefined) this.deps.board?.settle(card, item.status, item.text); });

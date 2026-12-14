@@ -150,9 +150,9 @@ function stranded(world: WaitingWorld, work: CurrentWork | undefined): Reconside
 export function reconsider(world: WaitingWorld, workId: string, now: Date = new Date()): Reconsidered {
   const work = world.attention.byId(workId), state = stranded(world, work);
   if (state !== "ended" || work === undefined) return state;
-  if (work.onDrain === "reassess") {
+  if (work.onDrain) {
     const result = requestOutcome({ work, how: "done", now: now.getTime(), owed: false, unfinished: true,
-      confirmation: false, requested: false }, () => work.taskId ? world.tasks?.get(work.taskId) : undefined);
+      confirmation: false, requested: work.onDrain === "continue" }, () => work.taskId ? world.tasks?.get(work.taskId) : undefined);
     world.attention.settle(work, result.status, result.reason, result.wait);
     world.wake(work.owner);
     return "returned";

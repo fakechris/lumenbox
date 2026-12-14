@@ -1,5 +1,5 @@
 import { executionDisagreement } from "./work-execution.ts";
-import { type BudgetSlice, continueAcrossBudget, longRequestLimits } from "./long-request.ts";
+import { type BudgetSlice, longRequestLimits } from "./long-request.ts";
 import { taskAttentionChanged, wakeOnPersonWord } from "./task-attention.ts";
 import { workOf } from "./person-word.ts";
 import { WorkAttention } from "../agents/work-attention.ts";
@@ -624,7 +624,7 @@ export async function runEpisode(options: EpisodeOptions): Promise<EpisodeResult
         return { where: "in the app" };
       },
       onGoalTurn, turnBudget: options.turnBudget,
-      continueAcrossBudget: (slice: BudgetSlice) => options.tasks !== undefined && goalLoop !== undefined && continueAcrossBudget(options.tasks, slice, longRequestLimits(options.longWork)),
+      continueAcrossBudget: (slice: BudgetSlice) => goalLoop !== undefined && goalLoop.registerContinuation(slice, longRequestLimits(options.longWork)),
       ...(goalGate !== undefined ? { goalGate } : {}),
     } as never);
   }, () => {})), event => { // how it ended is a value, as the orchestrator has it (INV-2850)

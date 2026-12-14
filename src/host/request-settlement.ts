@@ -21,7 +21,7 @@ export interface RequestFacts {
 }
 type Decision =
   | { status: "answered"; reason?: undefined; wait?: undefined }
-  | { status: "waiting"; reason: string; wait: WorkWait; onDrain?: "reassess" };
+  | { status: "waiting"; reason: string; wait: WorkWait; onDrain?: CurrentWork["onDrain"] };
 type Carrier = Pick<Task, "status" | "history"> & Partial<Task>;
 
 /** One identity and authority check for settlement, task projection and re-dispatch. */
@@ -38,9 +38,10 @@ function registration(work: WorkStamp, task: Carrier | undefined, now: number, i
   // A request for input holds execution. Acceptance of a delivery belongs to review.
   const question = openWait(task);
   if (question?.for === "blocked" && question.on && !task.waitingOn) return "person";
+  const parkedDate = task.workRoot?.state.wait === "scheduled" && task.pursuit?.status === "paused" && task.pursuit.pausedReason === "needs_person";
   if (
     task.pursuit &&
-    (task.pursuit.workId !== work.id || (task.pursuit.status !== "active" && task.pursuit.status !== "complete"))
+    (task.pursuit.workId !== work.id || (!parkedDate && task.pursuit.status !== "active" && task.pursuit.status !== "complete"))
   )
     return "unavailable";
   // A request can have both kinds of receipt. A date still belongs to the request
@@ -102,21 +103,21 @@ export function requestOutcome(f: RequestFacts, read: () => Task | undefined, re
   if (f.how === "failed" || f.how === "empty_output" || f.how === "model_auth_rejected") return waitFor(f.how, f.how);
   if (f.how === "aborted") return waitFor("interrupted", f.how);
   if (f.how !== "done" && f.how !== "incomplete") return waitFor("execution", f.how);
+  const immediate = f.requested || f.how === "incomplete";
+  let source = registration(f.work, read(), f.now, immediate);
+  if (source === "eligible" && f.unfinished && f.requested && f.how === "done" && register?.()) {
+    source = registration(f.work, read(), f.now, immediate);
+  }
   if (f.owed)
     return {
       status: "waiting",
       wait: "dependency",
       reason: "waiting for related work",
-      ...(f.unfinished ? { onDrain: "reassess" as const } : {}),
+      onDrain: !f.unfinished ? undefined : source === "plan" && immediate ? "continue" : "reassess",
     };
 
-  const immediate = f.requested || f.how === "incomplete";
-  let source = registration(f.work, read(), f.now, immediate);
   if (source === "person") return waitFor("confirmation", "waiting for a reply on the task");
   if (source !== "scheduled" && !f.unfinished && f.how === "done") return { status: "answered" };
-  if (source === "eligible" && f.requested && f.how === "done" && register?.()) {
-    source = registration(f.work, read(), f.now, immediate);
-  }
   if (source === "scheduled") return waitFor("scheduled", "waiting for task date");
   if (source === "plan" && immediate) return waitFor("plan", "unfinished plan");
   if (f.how === "incomplete") return waitFor("execution", f.how);
