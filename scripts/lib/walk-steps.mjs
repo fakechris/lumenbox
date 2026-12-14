@@ -183,9 +183,14 @@ export const STEPS = [
       const done = c.page.waitForResponse(response => response.url().endsWith("/api/outbox/decide"));
       await row.getByText(c.t("ui.next.resolve.read"), { exact: true }).click({ timeout: 5000 });
       c.missedRead = (await done).ok();
+      const failed = c.page.locator("#view .row[data-to-read]", { hasText: "feishu:walk-unconfirmed" });
+      c.unconfirmed = await failed.innerText({ timeout: 8000 });
+      await failed.getByText(c.t("ui.next.resolve.read"), { exact: true }).click({ timeout: 5000 });
+      await failed.waitFor({ state: "detached", timeout: 5000 });
       await c.open();
     },
     expect: async c => [
+      ...want(inc(c.unconfirmed, c.lang === "zh" ? "未确认送达" : "unconfirmed") && !inc(c.unconfirmed, "private draft"), "unconfirmed receipt missing"),
       ...want(c.missedRead && c.missedActions === 1 && !c.missedText.includes("private draft"), "the receipt exposed draft content or had another action"),
       ...want(inc(c.missedText, c.lang === "zh" ? "未发送" : "was not sent"), "delivery outcome missing"),
       ...want(!(await c.get("/api/attention")).unread.some(i => i.ref === c.meta.expiredRoutine), "read receipt returned"),

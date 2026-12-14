@@ -49,6 +49,7 @@ export interface Scheduled {
   boxId?: string;
   /** The tools the skill says it needs (INV-691); an unattended run is narrowed to them. */
   allowedTools?: readonly string[];
+  hostOutbound?: boolean;
   /** When it is over, if its file says (routine-end.ts, INV-2654). */
   end?: RoutineEnd;
   /** `urgent`: what it finds, and that it stopped running, take attention (event-intake.ts, INV-2643). */
@@ -76,6 +77,7 @@ export interface Hooked {
   because?: string;
   /** The tools the skill says it needs (INV-691); an unattended run is narrowed to them. */
   allowedTools?: readonly string[];
+  hostOutbound?: boolean;
   /** `urgent`: a call to it takes attention (event-intake.ts, INV-2643). */
   urgency?: Urgency;
 }
@@ -93,6 +95,7 @@ export interface Listening {
   boxId?: string;
   /** The tools the skill says it needs (INV-691); an unattended run is narrowed to them. */
   allowedTools?: readonly string[];
+  hostOutbound?: boolean;
   /** `urgent`: a message it matches takes attention (event-intake.ts, INV-2643). */
   urgency?: Urgency;
 }
@@ -134,6 +137,7 @@ const shared = (boxId: string, skill: Skill) => ({
   ...(skill.runAs !== undefined ? { runAs: skill.runAs } : {}),
   ...(skill.paused === true ? { paused: true } : {}),
   ...(skill.mode !== undefined ? { mode: skill.mode } : {}),
+  ...(skill.outbound?.length ? { hostOutbound: true } : {}),
   ...(skill.allowedTools !== undefined ? { allowedTools: skill.allowedTools } : {}),
   ...(skill.urgency !== undefined ? { urgency: skill.urgency } : {}),
 });

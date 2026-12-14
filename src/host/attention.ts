@@ -349,10 +349,13 @@ export function attentionFor(input: AttentionInput): Attention {
     if (draft.status !== "waiting") {
       if (draft.routine && missedRoutineSend(draft)) {
         const { slug, reason } = draft.routine;
+        const failed = draft.delivery?.delivered === false;
         mine.push({ kind: "exception", decision: false, ref: draft.id, agentId: draft.agentId, with: draft.agentName,
           ...(draft.unowned ? { unowned: true as const } : {}), ignored: { code: "nothing" },
-          title: slug + " was not sent to " + draft.target, detail: "Approval expired. Nothing was sent.",
-          resolution: { kind: "expired", subject: slug, help: reason }, expired: { target: draft.target, at: draft.createdAt } });
+          title: slug + (failed ? " delivery unconfirmed to " : " was not sent to ") + draft.target,
+          detail: failed ? "Delivery unconfirmed. Verify the original sender and group before retrying." : "Approval expired. Nothing was sent.",
+          resolution: { kind: "expired", subject: slug, help: failed ? "unconfirmed" : reason },
+          expired: { target: draft.target, at: draft.delivery?.at ?? draft.createdAt } });
       }
       continue;
     }

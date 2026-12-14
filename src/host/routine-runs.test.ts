@@ -310,6 +310,12 @@ test("on an organisation a failing @every 5m routine is not paused: it backs off
   await minutes(11);
   assert.equal(fired.length, recovered + 2, "after one success, every 5 minutes again");
   assert.equal(scheduler.holds.streakOf("watch"), 0);
+  for (const end of ["failed", "failed", "blocked"] as const) {
+    scheduler.holds.replay({ event: "finished", slug: "watch", result: end, at: clock.toISOString(),
+      ...(end === "blocked" ? { code: "outbox_pending" } : {}) });
+  }
+  assert.equal(scheduler.holds.streakOf("watch"), 0, "pending consent does not prolong a model outage");
+  assert.equal(Date.parse((await scheduler.status())[0]!.nextRun!) - fired.at(-1)!, 5 * 60_000);
 });
 
 test("on an organisation an explicit failures-before-pause still pauses at its count (INV-3003)", async () => {

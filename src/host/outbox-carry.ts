@@ -14,6 +14,7 @@ import type { Outbox } from "./outbox.ts";
 import type { Draft } from "./outbox-drafts.ts";
 
 export interface DraftCarrier {
+  channelBox?: (channel: string) => string | undefined;
   push(chatKey: string, text: string, purpose: OutboundPurpose): Promise<{ delivered: boolean; why?: string }>;
   outbox: Pick<Outbox, "pending" | "dropped">;
 }
@@ -29,6 +30,11 @@ export function unsendDraft(outbox: DraftCarrier["outbox"], draft: Pick<Draft, "
 /** `OutboxWorld.deliver`: sent, or not sent and never to be. */
 export function carryDraft(deps: DraftCarrier): (draft: Draft, chatKey: string) => Promise<{ delivered: boolean; detail?: string }> {
   return async (draft, chatKey) => {
+    const box = draft.routine && deps.channelBox?.(draft.routine.declaration.channel);
+    if (box && box !== draft.routine?.boxId) {
+      unsendDraft(deps.outbox, draft);
+      return { delivered: false, detail: "The channel belongs to another sandbox." };
+    }
     const result = await deps.push(chatKey, draft.body, purposeOf(draft));
     if (!result.delivered) unsendDraft(deps.outbox, draft);
     return { delivered: result.delivered, ...(result.why !== undefined ? { detail: result.why } : {}) };

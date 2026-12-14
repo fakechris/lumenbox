@@ -929,6 +929,6 @@ test("STOP_AND_ASK stays in every configuration (INV-2655) and the prompt claims
     assert.doesNotMatch(stable + volatile, /host-enforced|enforced by the host|without a host-approved structured grant/i, `${cfg.name}: no claim beyond what is enforced`);
   }
   const unattended = buildSystemPromptParts({ agent, teammates: [], memory: [], resolution: undefined, agentsRoot: "/tmp", hasBox: true, lane: "background" });
-  assert.match(unattended.volatile, /SendRoutineMessage/, "unattended conduct names the one way a routine's declared message is sent");
+  assert.doesNotMatch(unattended.volatile, /SendRoutineMessage/, "the shared prompt cannot prescribe a tool this skill may lack");
   assert.match(unattended.volatile, /prose alone never grants outbound sends/i, "text met while working is never authorization");
 });

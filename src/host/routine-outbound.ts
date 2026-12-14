@@ -1,7 +1,7 @@
 /**
  * Host-owned declarative outbound send gate for routines (INV-2960).
  *
- * Routines send external messages through `SendRoutineMessage` rather than shelling out to IM CLIs.
+ * Only routines that opt into host delivery use this tool. Skill-owned tools use normal tool policy.
  * The host computes the routine's content hash from `SKILL.md` + helper scripts (never from model
  * input), verifies it against the host-side `RoutineGrantLedger` (INV-2961) and `PolicyGate`, and:
  *   - delivers directly through the host carrier when an active hash-bound grant allows it;
@@ -75,7 +75,7 @@ export function routineOutboundToolDefinition(): Anthropic.Tool {
   return {
     name: ROUTINE_OUTBOUND_TOOL,
     description:
-      "Send an external message from a routine through the host's declarative outbound gate instead of raw shell IM CLIs. " +
+      "Deliver through a host channel when the routine requests it. Never substitute for a skill's own sender. " +
       "If the routine's current version has a human-approved structured grant for this action, channel, and target, the host delivers it immediately. " +
       "Otherwise the host intercepts it, parks it in Outbox for human approval (one-off or standing grant for this version), and marks this send blocked.",
     input_schema: {
@@ -200,10 +200,10 @@ export function applyRoutineOutboundRoster(
       deferred: roster.deferred.filter(t => t.name !== ROUTINE_OUTBOUND_TOOL),
     };
   }
-  const hasResident = roster.resident.some(t => t.name === ROUTINE_OUTBOUND_TOOL);
-  const deferred = roster.deferred.filter(t => t.name !== ROUTINE_OUTBOUND_TOOL);
-  if (hasResident) return { resident: roster.resident, deferred };
-  return { resident: [...roster.resident, routineOutboundToolDefinition()], deferred };
+  // Make the existing tool resident, never add it back over an agent or sandbox restriction.
+  const tool = roster.deferred.find(t => t.name === ROUTINE_OUTBOUND_TOOL);
+  if (!tool) return roster;
+  return { resident: [...roster.resident, tool], deferred: roster.deferred.filter(t => t !== tool) };
 }
 
 function parkRoutineDraft(
@@ -224,7 +224,7 @@ function parkRoutineDraft(
     context.agent.id,
     input.routine.slug,
     input.routine.declaration,
-    input.routine.contentHash
+    input.routine.contentHash, input.body, input.routine.boxId
   );
   if (existing !== undefined) return { id: existing.id, deduplicated: true };
 
@@ -342,6 +342,7 @@ export async function dispatchRoutineOutbound(
         text: `Outcome: delivered — authorized by routine grant ${grantVerdict.proof.id}; sent to ${chatKey}.`,
       };
     }
+    markRoutineParked(context.routineRunOf, conversation, { reason: sent.why ?? "Delivery unconfirmed" });
     return {
       text: `Outcome: failed — host delivery to ${chatKey} failed: ${sent.why ?? "the chat door did not confirm delivery"}.`,
       isError: true,

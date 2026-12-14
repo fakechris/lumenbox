@@ -256,7 +256,9 @@ export class RoutineHolds {
    */
   noteFinished(slug: string, result: RunResult | undefined, reason: string | undefined, at: string, live = true, code?: string, continuous = false): RoutineHold | undefined {
     if (tookNothing(code) || code === INTERRUPTED) return undefined;
-    if (isRoutineSuccess(result)) {
+    // A completed analysis awaiting outbound consent ends the execution failure streak.
+    // Its message stays pending independently of the next scheduled analysis.
+    if (isRoutineSuccess(result) || (result === "blocked" && code === "outbox_pending")) {
       this.streaks.delete(slug);
       return undefined;
     }

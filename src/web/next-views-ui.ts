@@ -73,7 +73,7 @@ function titleVars(parts) {
   return vars;
 }
 function itemTitle(item) {
-  if (item.expired) return t("ui.next.resolve.missed", { name: item.resolution.subject, target: item.expired.target });
+  if (item.expired) return t(item.resolution.help === "unconfirmed" ? "ui.next.resolve.unconfirmed" : "ui.next.resolve.missed", { name: item.resolution.subject, target: item.expired.target });
   if (item.choice) return item.choice.question.split("\\n")[0];
   if (item.resolution && item.resolution.kind === "task") return t("ui.next.resolve.task", { title: item.resolution.subject });
   if (item.resolution && item.resolution.kind === "help") return item.resolution.subject + " · " + t("ui.next.duty." + item.resolution.help);
