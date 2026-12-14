@@ -298,11 +298,19 @@ export class GoalLoop {
     if (problem !== undefined) return problem;
     const resumed = this.deps.tasks.setPursuit(id, p => ({ ...p, status: "active", pausedReason: undefined, spent: { ...p.spent, errorStreak: 0 } }), "resumed by the original requester", requester);
     if (!resumed) return "not-resumable";
-    // On recovery a paused plan had no wake. Only an explicit resume can register it again.
-    const root = resumed.task.workRoot;
-    if (root?.automatic && root.state.wait === "handoff" && root.state.id === resumed.task.pursuit?.workId) {
-      this.deps.bus.workAttention?.settle(root.state, "waiting", "unfinished plan", "plan");
-      this.consider(this.deps.tasks.get(id)!);
+    if (automaticAnswer(resumed.task)) {
+      const state = resumed.task.workRoot.state;
+      const attention = this.deps.bus.workAttention;
+      let registered = false;
+      try {
+        if (!sameContinuation(resumed.task, continuationClaim(resumed.task)) || !attention?.resumePlan(state)) return "not-resumable";
+        const current = this.deps.tasks.get(id);
+        if (!current || !dispatchablePursuit(current)) return "not-resumable";
+        registered = true;
+        this.consider(current);
+      } finally {
+        if (!registered) this.deps.tasks.setPursuit(id, () => task!.pursuit!, "resume could not reclaim this request");
+      }
     }
     return undefined;
   }
@@ -515,10 +523,15 @@ export class GoalLoop {
     try { if (this.deps.modelRecoveryRoot !== undefined) budget = new ModelRetries(this.deps.modelRecoveryRoot, pursuit.workId); }
     catch { this.deps.tasks.setPursuit(task.id, p => ({ ...p, status: "paused", pausedReason: "error" }), "Goal cost could not be reconciled"); await this.tell(task, "The Goal is paused because its recorded model cost could not be reconciled. Inspect the recovery ledger before resuming."); return; }
     const cost = accountedGoalCost(pursuit.spent.cost, report.cost ?? 0, budget);
-    if (pursuit.status !== "active" || !sameContinuation(task, marker) || (run !== undefined && (task.assigneeId !== run.agentId || task.conversation !== run.conversation))) {
+    // Recheck after asynchronous judgement too. Only the original work can inherit the charge.
+    const moved = (current: Task | undefined) => {
+      if (current?.pursuit?.workId !== marker.workId) return true;
+      if (current.pursuit.status === "active" && sameContinuation(current, marker) &&
+          current.assigneeId === (run?.agentId ?? task.assigneeId) && current.conversation === (run?.conversation ?? task.conversation)) return false;
       this.deps.tasks.setPursuit(task.id, p => ({ ...p, spent: { ...p.spent, cost: Math.max(p.spent.cost, cost), activeMs: p.spent.activeMs + elapsed } }), "executor ended after Goal ownership moved; cost only");
-      return;
-    }
+      return true;
+    };
+    if (moved(task)) return;
 
     if (report.yieldedToPerson) {
       this.deps.tasks.setPursuit(task.id, current => ({
@@ -567,7 +580,7 @@ export class GoalLoop {
     if (automaticAnswer(task) && !nextSlice && !budgetSlice) {
       // The root transition owns completion. Account for a slice waiting on another event.
       this.deps.tasks.setPursuit(task.id, current => ({
-        ...current, spent: { ...current.spent, activeMs: current.spent.activeMs + elapsed, cost: Math.max(current.spent.cost, cost) },
+        ...current, spent: { ...current.spent, errorStreak: 0, activeMs: current.spent.activeMs + elapsed, cost: Math.max(current.spent.cost, cost) },
       }), "slice ended awaiting the request's next event");
       return;
     }
@@ -587,8 +600,7 @@ export class GoalLoop {
     // stall is two rounds in a row repeating an old hypothesis — not an unchanged hash, which a round that tried something
     // new and failed also leaves. Without one, the hash rule stands.
     const experiment = await this.judgeExperiment(task, pursuit, report);
-    const currentTask = this.deps.tasks.get(task.id);
-    if (currentTask?.pursuit?.status !== "active" || !sameContinuation(currentTask, marker) || currentTask.assigneeId !== task.assigneeId || currentTask.conversation !== task.conversation) return;
+    if (moved(this.deps.tasks.get(task.id))) return;
     const repeatStreak = experiment?.kind === "repeat" ? (pursuit.spent.repeatStreak ?? 0) + 1 : 0;
     const stop: PausedReason | undefined = idleStreak >= ANTI_SPIN_LIMIT ? "anti_spin" : this.deps.judgeExperiment !== undefined ? (repeatStreak >= REPEAT_LIMIT ? "repeating" : undefined) : stallStreak >= STALL_LIMIT ? "stalled" : undefined;
     this.deps.tasks.setPursuit(

@@ -6,6 +6,7 @@ import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
 import { newPursuit } from "./goal-mode.ts";
 import { TaskStore, type Task } from "./tasks.ts";
 import { dispatchablePursuit, requestOutcome, requestWait, type RequestFacts } from "./request-settlement.ts";
+import { holdsConversation } from "./task-attention.ts";
 import { workWait } from "./work-reading.ts";
 import { owedTo, owedCount, reconsider } from "./work-owed.ts";
 useTempDirCleanup();
@@ -229,6 +230,10 @@ test("a date and a continuation may coexist but the root authorizes only one nex
 });
 
 test("a recovered legacy plan or missing date does not authorize an autonomous run", () => {
+  for (const wait of [undefined, "unknown" as never]) {
+    const state = { ...root, status: "waiting" as const, wait };
+    assert.equal(holdsConversation({ workRoot: { state } }), wait === undefined);
+  }
   for (const wait of ["plan", "scheduled"] as const) {
     const state = { ...root, status: "waiting" as const, wait };
     const task = { ...card, workRoot: { state } };

@@ -2308,7 +2308,7 @@ ${outcome.text}`;
     if (spend === "warn") budgetWarningDue = true;
     if (spend === "hit" || spendHit !== undefined || goalCap) {
       const continued = goal !== undefined || (spendHit === undefined && work !== undefined && deps.continueAcrossBudget?.({
-        taskId: work.taskId, turnId, workId: work.id, agentId: agent.id, conversation,
+        taskId: work.taskId, turnId, workId: work.id, agentId: agent.id, conversation, requested: nextStep === "continue",
         worked: [...toolsUsedThisTurn].some(isWorkingTool), origin: sliceOrigin(personOpened, inbound),
       }) === true);
       const { note, reason } = turnLimitReport(budget, callsThisTurn, chinese, continued, spendHit, goalCap,

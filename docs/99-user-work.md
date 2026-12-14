@@ -96,8 +96,9 @@ a date that will wake the assignee. A question, approval or dependency waits for
 
 The host binds each automatic continuation to the request, task, owner, conversation, generation
 and epoch that authorised it. It checks that identity again before executing or recovering the work.
-A stale wake cannot authorise a later revision of the same request. An unfinished plan without a
-valid registration returns to the person as `handoff` for explicit continuation. Child reports
+A stale wake cannot authorise a later revision of the same request. When a turn ends normally with an
+unfinished plan and no registration, `handoff` requires explicit continuation. A turn stopped by
+a limit with no registration waits in `execution` and can accept an ordinary follow-up. Child reports
 without a verdict go back to the parent for assessment. Acceptance remains a separate decision.
 
 Today the same facts are spread over `Task.status`, the root's `status` and `wait`, the pursuit's

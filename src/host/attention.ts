@@ -33,6 +33,7 @@ import { askLines, askOf, type PersonAsk } from "./person-ask.ts"; import { rece
 import { questionsOn, STAGE_LABEL, stageWorldOf, type TaskStage, taskStage } from "./task-stage.ts";
 import { routineOfKey } from "./routine-ledger.ts";
 import { endsInAutomations, type StallFacts, stallWords, wayOut } from "./routine-stall.ts";
+import { requestWait } from "./request-settlement.ts";
 import { holdsConversation } from "./task-attention.ts";
 import { ageingArchiveAt } from "./task-aging-sweep.ts";
 import { APPROVAL_MAX_AGE_MS, describeAge } from "./approval-wait.ts";
@@ -658,6 +659,15 @@ export function attentionFor(input: AttentionInput): Attention {
       continue;
     }
     if (isMe(task.requester)) {
+      if (!later && stages[task.id] === "person/blocked" && requestWait(task) === "handoff") {
+        mine.push({
+          kind: "waiting", decision: true, ref: task.id, stage: stages[task.id], title: task.title,
+          detail: "No continuation is scheduled. Open the original conversation to continue this request.",
+          ignored: { code: "stays-stopped" },
+          ...(task.assigneeId ? { with: input.nameOf(task.assigneeId) } : {}),
+        });
+        continue;
+      }
       theirs.push({
         kind: "waiting",
         ref: task.id, stage: stages[task.id],

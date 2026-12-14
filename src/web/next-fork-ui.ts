@@ -406,7 +406,15 @@ function forkInspectorBlock(agent) {
       screen2.open = false;
       renderScreen();
       clearChatJump();
-      scrollToEnd($("view"));
+      // An anchored read can end hundreds of entries before the tail.
+      if (chat.anchor || chat.anchorRead) {
+        chat.anchor = null;
+        chat.anchorRead = null;
+        chat.tail = 0;
+        chat.loadedFor = "";
+        chat.jump = true;
+        loadThread();
+      } else scrollToEnd($("view"));
     });
     acts.appendChild(latest);
   }

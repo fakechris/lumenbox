@@ -4497,7 +4497,14 @@ test("inline parallel worker pills, idle background summary bar, and right-pane 
   const update = sandbox.upsertChatFork as (fork: unknown) => void;
   update({ ...base, id: "pw-2", handoff: { status: "unstated" } });
   const followUpPane = (sandbox.forkInspectorBlock as (a: unknown) => Fake)({ id: "ada", name: "Ada" });
-  const draft = followUpPane.kids[0]!.kids.find(k => k.cls === "fork-pane-acts")!.kids.find(k => k.dataset.forkGuide === "pw-2")!;
+  const buttons = followUpPane.kids[0]!.kids.find(k => k.cls === "fork-pane-acts")!.kids;
+  const anchored = Object.assign(chat, { anchorRead: { message: "old" } as unknown, tail: 100, jump: false });
+  let reads = 0;
+  sandbox.clearChatJump = () => {};
+  sandbox.loadThread = () => { reads++; };
+  buttons.find(k => k.text === "ui.next.fork.latest")!.listeners.click![0]!();
+  assert.deepEqual([reads, anchored.anchorRead, anchored.tail, anchored.jump], [1, null, 0, true]);
+  const draft = buttons.find(k => k.dataset.forkGuide === "pw-2")!;
   composerInput.value = "keep this draft";
   draft.listeners.click![0]!();
   assert.match(composerInput.value, /ui.next.fork.verify.*Remaining iOS[\s\S]*keep this draft/);

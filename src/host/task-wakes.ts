@@ -176,11 +176,14 @@ export function sweepTaskWakes(deps: TaskWakeDeps, now: Date = new Date()): numb
       row.data?.taskId === task.id && row.agentId === task.assigneeId && row.parent === (task.conversation ?? "main")) : undefined;
     if (previous === date && !pending) continue;
     const work = deps.workOf?.({ ...task, assigneeId: task.assigneeId });
-    if (pending && !work && task.workRoot?.state.wait === "scheduled") legacy.delete(pending);
+    if (pending && !work && (task.workRoot?.state.wait === "scheduled" || workOf(task) === pending.workId)) {
+      legacy.delete(pending); // A bound request may regain focus on the next sweep.
+      continue;
+    }
     // Once per scheduled request revision. Losing focus must never downgrade a bound wake to a host note.
     if (!work && (task.workRoot?.state.wait === "scheduled" || previous?.startsWith(date + "|"))) continue;
     const mark = work ? date + "|" + JSON.stringify([work.id, work.owner, work.conversation, work.taskId, work.epoch, work.generation]) : date;
-    if (previous === mark) continue;
+    if (previous === mark && !pending) continue;
     // Somebody has moved the task since the date came — a person answered the request it was, the agent itself worked on
     // it: whoever that was has seen it, and the agent already had its turn or is about to. The date is spent, not owed.
     // "Somebody" is the agent or a person (`actedAt`, task-meaning.ts): the host's own lines — a blocker closing, a mandate check, a
@@ -191,16 +194,18 @@ export function sweepTaskWakes(deps: TaskWakeDeps, now: Date = new Date()): numb
     }
     try {
       const text = taskDueNote(task, which);
-      if (pending) {
-        if (!work || pending.workId !== work.id) continue;
+      if (pending && work && pending.workId === work.id) {
         legacy.delete(pending);
         deps.ledger.noted(pending.id, { text, work }, now);
       } else {
+        // A detached subtask still owes its own date. Rebuild as an independent board note.
+        if (pending && (work || workOf(task))) continue;
         writeTaskWake(deps.ledger, { task, agentId: task.assigneeId, child: "task-due", text, work }, now);
       }
       deps.marks.set(task.id, mark, known);
       count += 1;
     } catch (error) {
+      if (pending) legacy.delete(pending);
       deps.log?.(`tasks: the wake for ${task.id} could not be written down (${error instanceof Error ? error.message : String(error)}); tried again next pass`);
     }
   }

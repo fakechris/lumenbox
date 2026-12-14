@@ -427,6 +427,18 @@ export class WorkAttention {
     this.save();
     return this.stamp(next);
   }
+  /** Explicitly reclaim a paused request after other work has finished. Persist focus and wait together. */
+  resumePlan(stamp: WorkStamp): boolean {
+    const row = this.roots.get(stamp.id);
+    if (!row || !sameRequest(row, stamp) || row.unresolved || this.terminations.has(row.id) ||
+      row.status !== "waiting" || this.epochOf(row.owner, row.conversation) !== row.epoch) return false;
+    const focused = this.get(row.owner, row.conversation);
+    if (focused && focused.id !== row.id && focused.status !== "answered" && focused.status !== "cancelled") return false;
+    const generation = focused?.id === row.id ? row.generation : this.generation(row.owner, row.conversation) + 1;
+    this.project({ ...row, generation, wait: "plan", reason: "unfinished plan", onDrain: undefined }, false);
+    this.save();
+    return true;
+  }
   /** A validated goal/resume already has a durable work identity; it is never replaced with a new UUID. */
   existing(agent: string, conversation: string, id: string, taskId?: string): WorkStamp {
     if (this.terminations.has(id)) throw new Error("This work was cancelled; start new work explicitly");

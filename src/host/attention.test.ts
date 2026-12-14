@@ -38,6 +38,15 @@ const question = (over: Partial<WatchedQuestion>): WatchedQuestion => ({
 const nameOf = (id: string) => ({ "p-chris": "Chris", "p-mia": "Mia", bot: "Ada" })[id] ?? id;
 
 test("two lists, soonest first, and somebody else's items are not mine", () => {
+  const handoff = task({ status: "doing", assigneeId: "bot", workRoot: { automatic: true, state: {
+    id: "w", owner: "bot", taskId: "t1", conversation: "main", epoch: 1, generation: 1, status: "waiting",
+    wait: "handoff", messages: ["m"], peers: [], awaiting: [],
+  } } });
+  for (const principalId of ["p-chris", "p-mia"]) {
+    const view = attentionFor({ principalId, identities: [], nameOf, questions: [], tasks: [handoff] });
+    assert.deepEqual(view.mine.map(item => item.ref), principalId === handoff.requester ? ["t1"] : []);
+    assert.deepEqual(view.theirs, []);
+  }
   const answer = attentionFor({
     principalId: "p-chris",
     identities: ["feishu:ou_chris"],

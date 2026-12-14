@@ -327,6 +327,7 @@ function message(content: Anthropic.ContentBlock[], stop: Anthropic.Message["sto
 export interface EpisodeOptions {
   reviewWork?: import("./work-brief.ts").ReviewWork;
   /** The ceiling on what the host continues on its own (INV-1823); absent means the defaults. Needs `goalLoop` and `tasks`. */
+  turnBudget?: import("./turn-budget.ts").TurnBudgetConfig;
   longWork?: { continuations?: number; activeHours?: number }; evalMode?: boolean; // an eval run: a missing tool is routed around (host/missing-tools.ts)
   workAttention?: import("../agents/work-attention.ts").WorkAttention;
   /** The agents the episode starts with. The first is the one the person talks to. */
@@ -622,7 +623,7 @@ export async function runEpisode(options: EpisodeOptions): Promise<EpisodeResult
         observations.push({ at: clock++, agent: input.agentName, kind: "call", name: "ShowUI:delivered", input: { surface: input.surface, messages: compiled.send.length } });
         return { where: "in the app" };
       },
-      onGoalTurn,
+      onGoalTurn, turnBudget: options.turnBudget,
       continueAcrossBudget: (slice: BudgetSlice) => options.tasks !== undefined && goalLoop !== undefined && continueAcrossBudget(options.tasks, slice, longRequestLimits(options.longWork)),
       ...(goalGate !== undefined ? { goalGate } : {}),
     } as never);

@@ -96,6 +96,15 @@ test("a due date or a snooze that has come is written down for the assignee once
       assert.equal(deliver(), 1);
       assert.equal(deliver(), 0);
       assert.deepEqual(delivered, [fresh, fresh]);
+
+      marks.set(due.id, due.due + "|", new Set([due.id]));
+      ledger().prepare({ kind: "reminder", child: "task-due", parent: stamp.conversation, agentId: stamp.owner,
+        workId: "former-parent", brief: "legacy", data: { at: NOW.toISOString(), taskId: due.id }, now: NOW });
+      const detached = () => sweepTaskWakes({ tasks: [due], ledger: ledger(), marks, isAgent: () => true }, NOW);
+      assert.equal(detached(), 1, "an independent task retains its own wake");
+      assert.equal(deliver(), 1);
+      assert.equal(delivered.at(-1), undefined, "no inherited authority");
+      assert.equal(detached(), 0);
     }
   } finally {
     rmSync(dir, { recursive: true, force: true });

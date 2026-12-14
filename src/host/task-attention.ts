@@ -27,7 +27,7 @@ export const closesWithTurn = (card: Task | undefined): boolean =>
  */
 export function holdsConversation(task: Pick<Task, "workRoot">): boolean {
   const root = task.workRoot;
-  return root !== undefined && root.cancellation === undefined && root.state.status === "waiting" && (root.state.wait === undefined || WORK_WAITS[root.state.wait].custody);
+  return root !== undefined && root.cancellation === undefined && root.state.status === "waiting" && (root.state.wait === undefined || WORK_WAITS[root.state.wait]?.custody === true);
 }
 export function taskAttentionChanged(bus: AgentBus, task: Task): void {
   // Execution lifecycle is owned by the root transitions, not inferred from the board — except its end (INV-2676): a card a
