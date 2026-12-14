@@ -268,7 +268,7 @@ esac`,
     );
     const routeVerified =
       models.includes(model) &&
-      usage.every(r => r.forkId && mixed ? r.workerModel === "worker" && r.model === worker : r.model === model) &&
+      usage.every(r => (r.forkId || r.conversation?.startsWith("fork/")) && mixed ? r.workerModel === "worker" && r.model === worker : r.model === model) &&
       (arm === "single" || kind === "atomic" ? children === 0 : kind === "incident" || children >= 2);
     return {
       id: `${kind}-${seed}`,

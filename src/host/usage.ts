@@ -471,6 +471,7 @@ export class UsageLog {
    */
   recordAside(options: {
     kind: UsageKind;
+    workerModel?: string;
     agentId: string;
     agentName: string;
     provider: string;
@@ -483,6 +484,7 @@ export class UsageLog {
   }): void {
     this.record({
       kind: options.kind,
+      ...(options.workerModel ? { workerModel: options.workerModel } : {}),
       agentId: options.agentId,
       agentName: options.agentName,
       provider: options.provider,

@@ -106,8 +106,9 @@ export function childRuntime(scope: ChildScope | undefined, boxId: string, prima
   const runtime = [primary, ...fallbacks].find(r => runtimeId(r.provider) === scope.runtime);
   if (!runtime) throw new Error("The delegated model configuration is no longer authorized. Return this work to its owner.");
   if (scope.worker) {
-    const provider = checkWorker(scope.worker);
-    return { runtime: { provider, client: createClient(provider) }, fallbacks: [] };
+    const route = scope.worker;
+    const provider = checkWorker(route);
+    return { runtime: { provider, client: createClient(provider, () => checkWorker(route)) }, fallbacks: [] };
   }
   return { runtime, fallbacks: [] };
 }

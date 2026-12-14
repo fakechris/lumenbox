@@ -171,7 +171,6 @@ import { outboundRedactor, redactEvent, redactResult } from "./redact-outbound.t
 import { executionTarget, lookupPair, splitRoster, sharedRoutineScope } from "./tool-roster.ts";
 import { narrowTools, toolAllowed } from "./scopes.ts";
 import { conversationIdFor, MAIN_CONVERSATION } from "../agents/registry.ts";
-import { checkWorker } from "./child-scope.ts";
 import { effortConfig, summaryRuntimeFor, type Effort, type ProviderProfile } from "./provider.ts";
 import { type LocalReach, offersLocal } from "./local-reach.ts";
 
@@ -1473,6 +1472,7 @@ async function runContextTurn(agent: AgentRecord, inbound: readonly InboundMessa
       agentId: agent.id,
       agentName: agent.profile.name,
       provider: profile.label,
+      ...(inbound[0]?.childScope?.worker ? { workerModel: profile.customModelSlot } : {}),
       model: profile.model,
       usage,
       workId,
@@ -2516,8 +2516,6 @@ ${outcome.text}`;
     let response: Anthropic.Message;
     textAt = undefined;
     try {
-    const route = inbound[0]?.childScope?.worker;
-    if (route) checkWorker(route);
     const stream = client.messages.stream(
       {
         model: answering.model,

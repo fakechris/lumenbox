@@ -289,9 +289,15 @@ test("worker and reducer bind distinct approved slots, including after restart, 
     await ask(itemScope(routedScope(ctx, {workerModel:"B"}, true).scope, -1));
     assert.deepEqual(seen, ["A:Bearer keyA", "B:Bearer keyB", "A:Bearer keyA", "A:Bearer keyA"]);
     assert.ok(routedScope(ctx,{workerModel:servers[0]!.url}).isError);
+    const active = childRuntime(scope, "team", primary, []).runtime;
+    const params = {model:b.model,max_tokens:4,messages:[{role:"user" as const,content:"private"}]};
+    apply({...b,key:"rotated"});
+    await assert.rejects(async () => active.client.messages.create(params), /credential changed/);
     apply({...b, baseUrl:a.baseUrl});
     await assert.rejects(ask(scope), /destination changed/);
     apply({...b, allowWorkers:false});
+    await assert.rejects(async () => active.client.messages.create(params), /not authorized/);
+    await assert.rejects(async () => active.client.messages.stream(params), /not authorized/);
     assert.ok(routedScope(ctx,{workerModel:"B"}).isError);
     assert.throws(() => childRuntime(scope, "team", primary, [{ ...primary, provider: providerForCustomSlot(b) }]), /not authorized/);
     assert.equal(seen.length,4);
