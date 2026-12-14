@@ -138,7 +138,7 @@ export class TaskWakeMarks {
 
 export interface TaskWakeDeps {
   tasks: readonly Dated[];
-  ledger: Pick<PendingWork, "prepare">;
+  ledger: Pick<PendingWork, "prepare" | "open" | "commit" | "noted">;
   marks: TaskWakeMarks;
   /** Whether the assignee is an agent of this host: a task assigned to a person is the ageing sweep's alone. */
   isAgent: (id: string) => boolean;
@@ -157,6 +157,11 @@ export interface TaskWakeDeps {
 export function sweepTaskWakes(deps: TaskWakeDeps, now: Date = new Date()): number {
   const t = now.getTime();
   const known = new Set(deps.tasks.map(task => task.id));
+  // Old marks identify a date, with no revision. Only an open row proves delivery is still owed.
+  // Recompute the note from the board, never dispatch the old text or reopen a settled date.
+  const legacy = new Set(deps.ledger.open().filter(row =>
+    row.kind === "reminder" && row.child === "task-due" && row.workId && !row.data?.work));
+
   let count = 0;
   for (const task of deps.tasks) {
     if (task.assigneeId === undefined || !deps.isAgent(task.assigneeId) || !dateWakesAssignee(task, deps.isAgent)) continue;
@@ -167,8 +172,11 @@ export function sweepTaskWakes(deps: TaskWakeDeps, now: Date = new Date()): numb
     if (which === undefined) continue;
     const date = `${task.due ?? ""}|${task.snoozeUntil ?? ""}`;
     const previous = deps.marks.get(task.id);
-    if (previous === date) continue;
+    const pending = previous === date && legacy.size ? [...legacy].find(row =>
+      row.data?.taskId === task.id && row.agentId === task.assigneeId && row.parent === (task.conversation ?? "main")) : undefined;
+    if (previous === date && !pending) continue;
     const work = deps.workOf?.({ ...task, assigneeId: task.assigneeId });
+    if (pending && !work && task.workRoot?.state.wait === "scheduled") legacy.delete(pending);
     // Once per scheduled request revision. Losing focus must never downgrade a bound wake to a host note.
     if (!work && (task.workRoot?.state.wait === "scheduled" || previous?.startsWith(date + "|"))) continue;
     const mark = work ? date + "|" + JSON.stringify([work.id, work.owner, work.conversation, work.taskId, work.epoch, work.generation]) : date;
@@ -182,12 +190,20 @@ export function sweepTaskWakes(deps: TaskWakeDeps, now: Date = new Date()): numb
       continue;
     }
     try {
-      writeTaskWake(deps.ledger, { task, agentId: task.assigneeId, child: "task-due", text: taskDueNote(task, which), work }, now);
+      const text = taskDueNote(task, which);
+      if (pending) {
+        if (!work || pending.workId !== work.id) continue;
+        legacy.delete(pending);
+        deps.ledger.noted(pending.id, { text, work }, now);
+      } else {
+        writeTaskWake(deps.ledger, { task, agentId: task.assigneeId, child: "task-due", text, work }, now);
+      }
       deps.marks.set(task.id, mark, known);
       count += 1;
     } catch (error) {
       deps.log?.(`tasks: the wake for ${task.id} could not be written down (${error instanceof Error ? error.message : String(error)}); tried again next pass`);
     }
   }
+  if (legacy.size) deps.ledger.commit([...legacy].map(row => ({ id: row.id, how: "late", why: "superseded date" })), now);
   return count;
 }

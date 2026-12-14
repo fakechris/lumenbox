@@ -76,14 +76,26 @@ test("a due date or a snooze that has come is written down for the assignee once
         deliver: (_agent, _text, _parent, work) => { delivered.push(work); return true; },
       }).deliverDue();
       assert.equal(sweep(stamp), 1);
-      ledger().prepare({ kind: "reminder", child: "task-due", parent: stamp.conversation, agentId: stamp.owner,
-        workId: stamp.id, brief: "legacy", data: { at: NOW.toISOString(), taskId: due.id }, now: NOW });
       assert.equal(deliver(), 0);
       assert.deepEqual(ledger().open(), []);
       assert.equal(sweep(fresh), 1);
       assert.equal(deliver(), 1);
       assert.equal(sweep(fresh), 0);
       assert.deepEqual(delivered, [fresh]);
+
+      // Pre-upgrade state: the board marked the date but the host stopped before the inbox took the note.
+      const marks = new TaskWakeMarks(join(dir, field + "-marks.json"));
+      marks.set(due.id, due.due + "|", new Set([due.id]));
+      assert.equal(sweep(fresh), 0, "old mark alone has already been delivered");
+      ledger().prepare({ kind: "reminder", child: "task-due", parent: stamp.conversation, agentId: stamp.owner,
+        workId: stamp.id, brief: "legacy", data: { at: NOW.toISOString(), taskId: due.id, text: "stale", verbatim: true }, now: NOW });
+      assert.equal(deliver(), 0, "the delivery loop cannot mint a stamp");
+      assert.equal(sweep(fresh), 1);
+      assert.match(String(ledger().open()[0]?.data?.text), /is due now/);
+      assert.equal(sweep(fresh), 0);
+      assert.equal(deliver(), 1);
+      assert.equal(deliver(), 0);
+      assert.deepEqual(delivered, [fresh, fresh]);
     }
   } finally {
     rmSync(dir, { recursive: true, force: true });

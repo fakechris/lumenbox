@@ -296,8 +296,9 @@ export class Effects {
       if (reminder.child === "task-due" && reminder.workId !== undefined) {
         // Keep the original stamp all the way into the inbox. Never upgrade an old ID-only note.
         const saved = reminder.data?.work as WorkStamp | undefined;
+        if (!saved) continue; // Only the task sweep can reconcile a pre-upgrade date with the board.
         const live = this.deps.returnFor?.(reminder.agentId, reminder.parent, reminder.workId)?.work;
-        if (!saved || !live || !sameRequest(saved, live)) {
+        if (!live || !sameRequest(saved, live)) {
           this.deps.pendingWork.commit([{ id: reminder.id, how: "late", why: "dated request no longer matches" }], now);
           continue;
         }
