@@ -1697,12 +1697,9 @@ async function runContextTurn(agent: AgentRecord, inbound: readonly InboundMessa
     "<host_context>\nAssembled by the host for this turn: the tasks, plan, memory and roster " +
     "that would otherwise be system text. Not the person's words — the request is the " +
     `message above.\n\n${volatile}\n</host_context>`;
-  const system: Anthropic.TextBlockParam[] = volatileInTail
-    ? [{ type: "text", text: promptParts.stable }]
-    : [
-        { type: "text", text: promptParts.stable, ...cache },
-        { type: "text", text: promptParts.volatile + forkLine, ...cache },
-      ];
+  // A fallback can change the model inside a turn. Keep the model ID out of history and Box state.
+  const stable = () => `${promptParts.stable}\n\nCurrent model ID: ${JSON.stringify(answering.model)}`;
+  let volatile = promptParts.volatile + forkLine;
 
   // A stop belongs to the turn that was running. Clearing it as the next turn starts means a
   // person's next instruction is not silently refused — which would read as the agent having broken
@@ -2082,7 +2079,7 @@ ${outcome.text}`;
   // `promptHash`, and it moves with skills, MCP servers and the lane. Compared with the previous turn in this conversation
   // so the ledger says *which* part moved. Record and compare only: nothing here changes the prompt.
   const promptFingerprint: PromptFingerprint = {
-    stable: promptHashOf(promptParts.stable),
+    stable: promptHashOf(stable()),
     volatile: promptHashOf(promptParts.volatile),
     tools: promptHashOf(toolsFingerprintOf(tools)),
   };
@@ -2165,7 +2162,7 @@ ${outcome.text}`;
     // same code with newer state, not a different prompt.
     model: provider.model,
     build: buildInfo(),
-    promptHash: promptHashOf(promptParts.stable, promptParts.volatile),
+    promptHash: promptHashOf(stable(), promptParts.volatile),
     promptFingerprint,
     ...(promptChanged !== undefined ? { promptChanged } : {}),
     volatileInTail,
@@ -2264,7 +2261,7 @@ ${outcome.text}`;
       const last = messages.at(-1);
       if (last?.role === "user") last.content = typeof last.content === "string" ? `${last.content}\n\n${hostContext(rebuilt)}` : [...last.content, { type: "text", text: hostContext(rebuilt) }];
       else messages.push({ role: "user", content: hostContext(rebuilt) });
-    } else system[1] = { type: "text", text: rebuilt, ...cache };
+    } else volatile = rebuilt;
     if (signal.aborted) throw new TurnAborted();
   }
 
@@ -2406,6 +2403,8 @@ ${outcome.text}`;
     // tool schemas were invisible to every earlier estimate, so an incompressible floor
     // produced rejected requests that no compaction could have prevented — and nothing
     // said so. The estimate is calibrated by what this wire actually billed last time.
+    const system: Anthropic.TextBlockParam[] = [{ type: "text", text: stable(), ...cache }];
+    if (!volatileInTail) system.push({ type: "text", text: volatile, ...cache });
     let requestEstimate = estimateRequestTokens({ messages, system, tools });
     const wire = `${provider.label}|${provider.baseUrl ?? ""}`;
     let estimated = calibratedTokens(wire, requestEstimate.total);

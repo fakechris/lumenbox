@@ -45,8 +45,9 @@ test("scenario: the plan runs out mid-work; the round finishes on the fallback, 
     let clock = Date.parse("2026-11-04T09:00:00Z");
     const rests = new ProviderRests({ now: () => clock });
     let exhausted = true, primaryCalls = 0, backupCalls = 0;
-    const primaryClient = gateClient(fakeModel(() => { primaryCalls++; if (exhausted) throw TOKEN_PLAN_2056; return reply("Back on MiniMax."); }), "minimax-acct", primary.label, rests);
-    const fallbacks: Runtime[] = [{ client: fakeModel(() => { backupCalls++; return reply("Done on the backup."); }), provider: backup }];
+    const capture = { params: [] as Anthropic.MessageCreateParams[] };
+    const primaryClient = gateClient(fakeModel(() => { primaryCalls++; if (exhausted) throw TOKEN_PLAN_2056; return reply("Back on MiniMax."); }, { capture }), "minimax-acct", primary.label, rests);
+    const fallbacks: Runtime[] = [{ client: fakeModel(() => { backupCalls++; return reply("Done on the backup."); }, { capture }), provider: backup }];
     const registry = new AgentRegistry(join(root, "agents"));
     const ada = registry.create({ name: "Ada" });
     const bus = new TestBus(registry, async () => {});
@@ -77,6 +78,14 @@ test("scenario: the plan runs out mid-work; the round finishes on the fallback, 
     assert.equal(backupCalls, 2);
     assert.equal(rows.at(-1)?.provider, "MiniMax (China)");
     assert.equal((rows.at(-1) as { fallbackFor?: string }).fallbackFor, undefined);
+    assert.deepEqual(capture.params.map(p => p.model), [primary.model, backup.model, backup.model, primary.model]);
+    for (const request of capture.params) {
+      const system = typeof request.system === "string" ? request.system : request.system?.map(b => b.text).join("\n") ?? "";
+      assert.deepEqual(system.split("\n").filter(line => line.startsWith("Current model ID: ")),
+        [`Current model ID: ${JSON.stringify(request.model)}`]);
+      assert.ok(!system.includes(primary.baseUrl!));
+    }
+    assert.doesNotMatch(JSON.stringify(registry.readTranscript(ada.id)), /Current model ID:/);
     assert.match(JSON.stringify(registry.readTranscript(ada.id).at(-1)), /Back on MiniMax/);
   } finally {
     if (previousHome === undefined) delete process.env.AGENTBOX_HOME; else process.env.AGENTBOX_HOME = previousHome;
