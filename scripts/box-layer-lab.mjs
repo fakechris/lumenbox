@@ -21,7 +21,8 @@ const cache = "type=registry,ref=" + repo + ":buildcache-" + arch;
 const dir = mkdtempSync(join(tmpdir(), "box-layer-"));
 const context = join(dir, "box");
 const config = join(dir, "buildkit.toml");
-const pins = releaseEngineBuildArgs({});
+// Exercise sibling isolation on the opt-in full image. The native image matrix checks the default pair.
+const pins = releaseEngineBuildArgs({ LUMENBOX_RELEASE_ENGINES: "opencode,claude,pi,mcode" });
 const results = { arch, commit: execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim(), samples: {} };
 const save = () => writeFileSync(report, JSON.stringify(results, null, 2) + "\n");
 let url;

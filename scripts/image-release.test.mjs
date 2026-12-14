@@ -6,7 +6,7 @@ import { delimiter, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { checkDelta, deltaReport, formalBaseline, layerComponents, platformLayers, platformManifest, releasedBox, reportLine, summaryTable } from "./image-delta.mjs";
-import { ENGINE_PINS, engineBuildArgs, publicationTarget, publishedEngineContract, publishImage, publishImageDigest, releaseEngineBuildArgs, releaseEngines, requireDeclaredEngines, requireReleasePlatforms } from "./image-release.mjs";
+import { ENGINE_PINS, engineBuildArgs, publicationTarget, publishedEngineContract, publishImage, publishImageDigest, releaseEngineBuildArgs, releaseEngines, releaseOnRequest, requireDeclaredEngines, requireReleasePlatforms } from "./image-release.mjs";
 
 test("a native build pushes only its platform by digest without applying tags", () => {
   const opts = { repo: "fakechris/lumenbox", platform: "linux/arm64", metadataFile: "/tmp/build.json", context: "docker/box", buildArgs: ["--build-arg", "PI_VERSION=1"] };
@@ -54,20 +54,32 @@ test("a release tag must carry both runnable Linux platforms, not just attestati
 });
 
 test("local and published builds share pins and refuse incomplete release builds", () => {
-  const env = { OPENCODE_VERSION: "1", CLAUDE_CODE_VERSION: "2", PI_VERSION: "3", MCODE_VERSION: "4", LUMENBOX_RELEASE_IMAGE: "1" };
+  // Baking all four in is still one declaration away (INV-3086), and then nothing is on request.
+  const env = { OPENCODE_VERSION: "1", CLAUDE_CODE_VERSION: "2", PI_VERSION: "3", MCODE_VERSION: "4", LUMENBOX_RELEASE_IMAGE: "1", LUMENBOX_RELEASE_ENGINES: "opencode,claude,pi,mcode" };
   const args = engineBuildArgs(env, () => {});
   for (const name of Object.keys(env).filter(key => key.endsWith("_VERSION"))) assert.ok(args.includes(`${name}=${env[name]}`));
+  assert.ok(!args.some(arg => arg.startsWith("ENGINES_ON_REQUEST=")));
   assert.throws(() => engineBuildArgs({ ...env, PI_VERSION: "" }, () => {}), /refusing.*PI_VERSION/);
-  assert.deepEqual(engineBuildArgs({}, () => {}), []);
+  // Undeclared, the default: an exported Claude Code pin is refused rather than quietly baked in.
+  const { LUMENBOX_RELEASE_ENGINES: _all, ...undeclared } = env;
+  assert.throws(() => engineBuildArgs(undeclared, () => {}), /does not carry claude \(CLAUDE_CODE_VERSION\), mcode \(MCODE_VERSION\), but its pin is set/);
+  assert.deepEqual(engineBuildArgs({}, () => {}), ["--build-arg", "ENGINES_ON_REQUEST=claude,mcode"]);
 });
 
 test("release image builds use the checked-in engine pins and reject overrides", () => {
   const pins = JSON.parse(readFileSync(new URL("../docker/box/engine-versions.json", import.meta.url), "utf8"));
-  const expected = Object.entries(ENGINE_PINS).flatMap(([, name]) => ["--build-arg", `${name}=${pins[name]}`]);
-  assert.deepEqual(releaseEngineBuildArgs({}, () => {}), expected);
-  assert.deepEqual(releaseEngineBuildArgs({ LUMENBOX_RELEASE_ENGINES: "pi", PI_VERSION: "3" }, () => {}), ["--build-arg", "PI_VERSION=3"]);
-  assert.throws(() => releaseEngineBuildArgs({ LUMENBOX_RELEASE_ENGINES: "pi" }, () => {}), /refusing an unpinned release image; missing PI_VERSION/);
+  // The default release (INV-3086): opencode and pi at their pins, Claude Code and MCode on request, unbuilt.
+  assert.deepEqual(releaseEngineBuildArgs({}, () => {}), [
+    "--build-arg", `OPENCODE_VERSION=${pins.OPENCODE_VERSION}`, "--build-arg", `PI_VERSION=${pins.PI_VERSION}`,
+    "--build-arg", "ENGINES_ON_REQUEST=claude,mcode",
+  ]);
+  const all = Object.values(ENGINE_PINS).flatMap(name => ["--build-arg", `${name}=${pins[name]}`]);
+  assert.deepEqual(releaseEngineBuildArgs({ LUMENBOX_RELEASE_ENGINES: "opencode,claude,pi,mcode" }, () => {}), all, "an image that bakes them all in");
+  // A declared subset reads its pin from the file too, so the commercial build needs nothing exported.
+  assert.deepEqual(releaseEngineBuildArgs({ LUMENBOX_RELEASE_ENGINES: "pi" }, () => {}), ["--build-arg", `PI_VERSION=${pins.PI_VERSION}`]);
+  assert.deepEqual(releaseEngineBuildArgs({ LUMENBOX_RELEASE_ENGINES: "pi", PI_VERSION: pins.PI_VERSION }, () => {}), ["--build-arg", `PI_VERSION=${pins.PI_VERSION}`]);
   assert.throws(() => releaseEngineBuildArgs({ OPENCODE_VERSION: "override" }, () => {}), /conflicts with docker\/box\/engine-versions\.json/);
+  assert.throws(() => releaseEngineBuildArgs({ CLAUDE_CODE_VERSION: pins.CLAUDE_CODE_VERSION }, () => {}), /does not carry claude/, "the default release never bakes Claude Code in from a stale export");
 });
 
 test("the release digest CLI passes the checked-in pins to Docker", { skip: process.platform === "win32" }, t => {
@@ -95,7 +107,9 @@ test("the release digest CLI passes the checked-in pins to Docker", { skip: proc
   const args = readFileSync(argsFile, "utf8").trimEnd().split("\n");
   const pins = JSON.parse(readFileSync(new URL("../docker/box/engine-versions.json", import.meta.url), "utf8"));
   assert.deepEqual(args.slice(0, 4), ["buildx", "build", "--platform", "linux/amd64"]);
-  for (const name of Object.values(ENGINE_PINS)) assert.ok(args.includes(`${name}=${pins[name]}`), `${name} reaches Docker`);
+  for (const name of ["OPENCODE_VERSION", "PI_VERSION"]) assert.ok(args.includes(`${name}=${pins[name]}`), `${name} reaches Docker`);
+  for (const name of ["CLAUDE_CODE_VERSION", "MCODE_VERSION"]) assert.ok(!args.some(arg => arg.startsWith(`${name}=`)), `${name} is installed on request, not built (INV-3086)`);
+  assert.ok(args.includes("ENGINES_ON_REQUEST=claude,mcode"));
   assert.ok(args.includes("type=image,name=fakechris/lumenbox,push-by-digest=true,name-canonical=true,push=true"));
   assert.ok(args.includes("type=registry,ref=fakechris/lumenbox:buildcache-amd64,mode=max"));
   assert.equal(args.at(-1), "docker/box");
@@ -111,11 +125,25 @@ test("the no-push image check watches every source input to the box build", () =
 
 test("a release declares which engines it carries, and the build and the published image are both held to it", () => {
   const all = { opencode: "1", claude: "2", pi: "3", mcode: "4" };
-  // Undeclared, a release is what it has always been: all four, each required.
-  assert.deepEqual(releaseEngines({}), ["opencode", "claude", "pi", "mcode"]);
-  assert.deepEqual(requireDeclaredEngines({ engines: all }, releaseEngines({}), "image:1"), ["opencode 1", "claude 2", "pi 3", "mcode 4"]);
-  assert.throws(() => requireDeclaredEngines({ engines: { ...all, mcode: "" } }, releaseEngines({}), "image:1"), /image:1 carries no mcode: rebuild with MCODE_VERSION exported/);
-  assert.throws(() => requireDeclaredEngines({}, releaseEngines({}), "image:1"), /carries no opencode, claude, pi, mcode/);
+  const everything = { LUMENBOX_RELEASE_ENGINES: "opencode,claude,pi,mcode" };
+  assert.deepEqual(releaseEngines(everything), ["opencode", "claude", "pi", "mcode"]);
+  assert.deepEqual(requireDeclaredEngines({ engines: all }, releaseEngines(everything), "image:1"), ["opencode 1", "claude 2", "pi 3", "mcode 4"]);
+  assert.throws(() => requireDeclaredEngines({ engines: { ...all, mcode: "" } }, releaseEngines(everything), "image:1"), /image:1 carries no mcode: rebuild with MCODE_VERSION exported/);
+  assert.throws(() => requireDeclaredEngines({}, releaseEngines(everything), "image:1"), /carries no opencode, claude, pi, mcode/);
+
+  // Undeclared (INV-3086): opencode and pi carried, Claude Code and MCode offered on request — and the
+  // published image is held to both halves, so the old four-engine image is not mistaken for the new one.
+  const lean = { engines: { opencode: "1", claude: "", pi: "3", mcode: "" }, onRequest: ["claude", "mcode"] };
+  assert.deepEqual(releaseEngines({}), ["opencode", "pi"]);
+  assert.deepEqual(releaseOnRequest({}), ["claude", "mcode"]);
+  assert.deepEqual(requireDeclaredEngines(lean, releaseEngines({}), "image:2", releaseOnRequest({})), ["opencode 1", "pi 3"]);
+  assert.throws(() => requireDeclaredEngines({ engines: all }, releaseEngines({}), "image:2", releaseOnRequest({})),
+    /image:2 carries claude 2, mcode 4, which this release does not declare.*; and offers nothing on request, but this release declares claude, mcode/);
+  assert.throws(() => requireDeclaredEngines({ ...lean, onRequest: ["claude"] }, releaseEngines({}), "image:2", releaseOnRequest({})), /offers claude on request, but this release declares claude, mcode/);
+  assert.deepEqual(releaseOnRequest({ LUMENBOX_RELEASE_ENGINES: "pi" }), [], "a declared release offers nothing it did not name");
+  assert.deepEqual(releaseOnRequest({ LUMENBOX_RELEASE_ENGINES: "pi", LUMENBOX_ON_REQUEST_ENGINES: "opencode" }), ["opencode"]);
+  assert.throws(() => releaseOnRequest({ LUMENBOX_ON_REQUEST_ENGINES: "pi" }), /names pi, which this release already carries/);
+  assert.throws(() => releaseOnRequest({ LUMENBOX_ON_REQUEST_ENGINES: "claude-code" }), /LUMENBOX_ON_REQUEST_ENGINES names claude-code, which is not an engine/);
 
   // A commercial build: pi alone. Only its pin is needed, and only it may be in the image.
   const commercial = { LUMENBOX_RELEASE_ENGINES: "pi", LUMENBOX_RELEASE_IMAGE: "1", PI_VERSION: "3" };

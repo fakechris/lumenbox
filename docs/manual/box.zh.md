@@ -4,8 +4,8 @@
      status: current
      covers: box
      audience: user
-     source-updated: 2026-12-04
-     updated: 2026-12-04
+     source-updated: 2026-12-14
+     updated: 2026-12-14
 -->
 # 沙盒
 
@@ -65,6 +65,8 @@ agentbox box shot out.webp # 保存一张桌面截图
 - 设置 → 沙盒：每台机器，以及接入的沙盒最近一次的错误。
 
 ## 限制
+
+- 默认沙盒预装 OpenCode 和 Pi。需要 Claude Code 或 MiniMax Code 时，可以请智能体按需安装到工作目录，更新或重建沙盒后仍能使用。模型供应商和执行引擎分别选择。旧镜像保留已有引擎。更新后如果旧任务指定的引擎缺失，任务记录仍在，系统会提示怎样安装，不会换另一个引擎重跑。
 
 - 智能体的沙盒只选一次。要在另一个沙盒上工作，就在那里新建一个智能体。
 - 本地沙盒需要 Docker Desktop 或 OrbStack。第一次启动可能要 10 到 40 分钟。

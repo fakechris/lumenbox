@@ -526,8 +526,9 @@ export interface HealthResult {
   /**
    * What the image was built with (`/etc/lumenbox/contract.json`): the engines it carries,
    * by pinned version, empty where none. Absent on an image from before the file existed.
+   * `onRequest`: engines it does not carry that a host may install on request (INV-3086).
    */
-  contract?: { contract: number; engines: Record<string, string>; builtAt?: string };
+  contract?: { contract: number; engines: Record<string, string>; onRequest?: string[]; builtAt?: string };
   /**
    * The surface version this box speaks. Absent is not a refusal (INV-2834).
    */

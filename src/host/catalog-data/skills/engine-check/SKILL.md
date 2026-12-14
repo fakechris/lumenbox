@@ -1,6 +1,6 @@
 ---
 name: engine-check
-description: Install a coding engine (Claude Code, pi or opencode) into this box on request and prove the delegation path end to end — the install, a real delegated task through the host's model relay, a permission prompt that reaches the person, and a resumed thread. Use when someone says "装一下 Claude Code", "test the delegate engine", "engine check", or asks whether delegation works here.
+description: Install a coding engine (opencode, pi, Claude Code or MiniMax Code) into this box on request and prove the delegation path end to end — the install, a real delegated task through the host's model relay, a permission prompt that reaches the person, and a resumed thread. Use when someone says "装一下 Claude Code", "test the delegate engine", "engine check", or asks whether delegation works here.
 description_zh: "按需安装编码引擎并端到端验证委托链路：安装、真实任务、审批卡、续会话"
 description_en: "Install a coding engine on demand and verify delegation end to end"
 version: 1.0.0
@@ -26,9 +26,12 @@ line verbatim and stop; it is the operator's fix, not yours.
 
 ## 0. Ask which engine
 
-Ask the person which engine to check: `claude` (Claude Code), `pi`, or `opencode`. Tell them
-an install takes a few minutes and lands on the work volume, so it survives a box rebuild.
-Do not install anything they did not name.
+Ask the person which engine to check: `opencode`, `pi`, `claude` (Claude Code) or `mcode`
+(MiniMax Code). Name only the engines `Delegate` lists for this box. On the standard box image
+`opencode` and `pi` are already there; `claude` and `mcode` are listed as "not in this box until
+installed" and are installed on request. Tell them an install takes a few minutes and lands on
+the work volume, so it survives a box rebuild and an image update. Do not install anything they
+did not name, and never check a different engine than the one they named.
 
 ## 1. Install, if it is not here
 
@@ -55,6 +58,10 @@ Read the tool's reply. It must say the engine's model traffic goes through this 
 that no credential is in the box — that line is the relay. Wait for the job with `Jobs`,
 read the log, then run `python3 test_calc.py` yourself. Report: did the engine fix the file,
 did the test pass when *you* ran it, and what the reply said about the relay.
+
+Steps 3 and 4 need Claude Code installed in this box. For any other engine, write `skipped —
+<engine> has no permission prompt to the host or resumed thread in this check` on both lines
+of the report; do not claim either works.
 
 ## 3. A permission prompt that reaches the person (Claude Code only)
 

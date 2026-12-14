@@ -52,7 +52,7 @@ import { FRAGMENT_DIR, legacyNotes, PLACEHOLDER, readFragments, RELEASES_DIR } f
 import { SHIPPED_DEV_DEPENDENCIES } from "./third-party-licenses.mjs";
 import { macSigningPolicy, signatureProblems, signingIdentity, signingRefusal } from "./signature.mjs";
 import { boxdBundleRelative, extracted, packagedBundles, packingProblem, startsHeadless } from "./packaged-boxd.mjs";
-import { publishedEngineContract, releaseEngines, requireDeclaredEngines, requireReleasePlatforms } from "./image-release.mjs";
+import { publishedEngineContract, releaseEngines, releaseOnRequest, requireDeclaredEngines, requireReleasePlatforms } from "./image-release.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const { version, boxImage } = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
@@ -330,15 +330,17 @@ function verifyEngineContract() {
   // Dockerfile writes from its pins, so an empty field is an engine the box does not have.
   const repo = process.env.AGENTBOX_IMAGE_REPO ?? "fakechris/lumenbox";
   const image = boxDigest ? `${repo}@${boxDigest}` : `${repo}:${boxVersion}`;
-  // What the release declared (LUMENBOX_RELEASE_ENGINES; all four when unset). Read before the image is,
-  // so a mistyped declaration fails here even where the image gate is skipped.
+  // What the release declared (LUMENBOX_RELEASE_ENGINES; opencode and pi when unset, the rest on
+  // request, INV-3086). Read before the image is, so a mistyped declaration fails here even where
+  // the image gate is skipped.
   const declared = releaseEngines(process.env);
+  const onRequest = releaseOnRequest(process.env);
   const contract = publishedEngineContract(args => execFileSync("docker", args, {
     encoding: "utf8", timeout: 10 * 60_000, stdio: ["ignore", "pipe", "pipe"],
   }), image, { skipImage: process.env.RELEASE_CHECK_SKIP_IMAGE === "1", requireEngines: imageOnly || process.env.RELEASE_CHECK_REQUIRE_ENGINES === "1" }, note);
   if (contract === undefined) return;
   // No less and no more: an engine missing is the 0.3.7 box, an engine nobody declared is one that may not be shipped.
-  note(`${image} carries ${requireDeclaredEngines(contract, declared, image).join(", ")}; declared: ${declared.join(", ")}`);
+  note(`${image} carries ${requireDeclaredEngines(contract, declared, image, onRequest).join(", ")}; declared: ${declared.join(", ")}; on request: ${onRequest.join(", ") || "none"}`);
 }
 
 function checkEngineContract() {

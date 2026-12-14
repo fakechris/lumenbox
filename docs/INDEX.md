@@ -48,7 +48,7 @@ this file and the headers disagree. Edit the header, not this table.
 | [manual/agent](manual/agent.md) | Agent | current | 2026-11-27 |
 | [manual/approvals](manual/approvals.md) | Approvals | current | 2026-12-04 |
 | [manual/automations](manual/automations.md) | Automations | current | 2026-12-07 |
-| [manual/box](manual/box.md) | Sandbox | current | 2026-12-04 |
+| [manual/box](manual/box.md) | Sandbox | current | 2026-12-14 |
 | [manual/channels](manual/channels.md) | Channels | current | 2026-12-04 |
 | [manual/files](manual/files.md) | Giving an agent a file | current | 2026-11-30 |
 | [manual/memory](manual/memory.md) | Memory | current | 2026-11-29 |
@@ -95,7 +95,7 @@ this file and the headers disagree. Edit the header, not this table.
 | [55-external-desktops](55-external-desktops.md) | External browsers and desktop control | current | 2026-09-15 |
 | [56-teaching-upgrade](56-teaching-upgrade.md) | Teaching draft upgrade | current | 2026-09-15 |
 | [70-cua-linux-validation](70-cua-linux-validation.md) | Linux CUA 回归矩阵与状态验收 | current | 2026-09-22 |
-| [84-preset-matrix](84-preset-matrix.md) | The Delegate support matrix: presets × providers × scenarios | current | 2026-10-26 |
+| [84-preset-matrix](84-preset-matrix.md) | The Delegate support matrix: presets × providers × scenarios | current | 2026-12-14 |
 | [85-decision-model](85-decision-model.md) | The decision model: switched judgements beside the cheap profile | current | 2026-11-01 |
 | [86-onboarding-acceptance](86-onboarding-acceptance.md) | Onboarding acceptance: a new user's first run on the published release | current | 2026-12-01 |
 | [87-prompt-parts](87-prompt-parts.md) | Built-in prompt parts: a team's override, and what happens when the default moves | current | 2026-11-01 |

@@ -7,19 +7,57 @@ export const ENGINE_PINS = { opencode: "OPENCODE_VERSION", claude: "CLAUDE_CODE_
 const RELEASE_ENGINE_PIN_FILE = new URL("../docker/box/engine-versions.json", import.meta.url);
 
 /**
+ * What a release carries when it declares nothing (INV-3086): the two engines that reach every
+ * provider through the relay on either wire. Claude Code and MCode stay pinned in
+ * engine-versions.json and are installed on request, at that pin, on the box's work volume —
+ * about 109 MiB less to download on arm64, and no long-lived delegation tied to one vendor's CLI.
+ */
+export const DEFAULT_RELEASE_ENGINES = ["opencode", "pi"];
+
+function engineList(variable, raw) {
+  const names = [...new Set(raw.split(",").map(name => name.trim()).filter(name => name !== ""))];
+  const unknown = names.filter(name => !(name in ENGINE_PINS));
+  if (unknown.length) throw new Error(`${variable} names ${unknown.join(", ")}, which is not an engine; the engines are ${Object.keys(ENGINE_PINS).join(", ")}`);
+  return names;
+}
+
+/**
  * Which engines this release carries (INV-2201): `LUMENBOX_RELEASE_ENGINES`, a comma-separated
  * list of contract names, e.g. `pi` for a commercial build — Claude Code may not be
- * redistributed. Unset means all of them, which is every release so far. The build's pin check
- * and the release check both read this, so what was declared is what is built and what is checked.
+ * redistributed — or all four to bake Claude Code and MCode in. Unset means
+ * DEFAULT_RELEASE_ENGINES. The build's pin check and the release check both read this, so what
+ * was declared is what is built and what is checked.
  */
 export function releaseEngines(env) {
   const declared = env.LUMENBOX_RELEASE_ENGINES;
-  if (declared === undefined) return Object.keys(ENGINE_PINS);
-  const names = [...new Set(declared.split(",").map(name => name.trim()).filter(name => name !== ""))];
-  const unknown = names.filter(name => !(name in ENGINE_PINS));
-  if (unknown.length) throw new Error(`LUMENBOX_RELEASE_ENGINES names ${unknown.join(", ")}, which is not an engine; the engines are ${Object.keys(ENGINE_PINS).join(", ")}`);
-  if (names.length === 0) throw new Error(`LUMENBOX_RELEASE_ENGINES is empty: name the engines this release carries (${Object.keys(ENGINE_PINS).join(", ")}), or unset it for all of them`);
+  if (declared === undefined) return [...DEFAULT_RELEASE_ENGINES];
+  const names = engineList("LUMENBOX_RELEASE_ENGINES", declared);
+  if (names.length === 0) throw new Error(`LUMENBOX_RELEASE_ENGINES is empty: name the engines this release carries (${Object.keys(ENGINE_PINS).join(", ")}), or unset it for ${DEFAULT_RELEASE_ENGINES.join(", ")}`);
   return names;
+}
+
+/**
+ * Which engines the image says may be installed on request (INV-3086), written into its contract
+ * as `onRequest` so a host offers them without claiming they are there. Undeclared, the default
+ * release offers every engine it does not carry; a release that names its engines offers only
+ * what `LUMENBOX_ON_REQUEST_ENGINES` names — none for the commercial pi-only image, whose point is
+ * that Claude Code is not offered at all. An engine cannot be both carried and on request.
+ */
+export function releaseOnRequest(env) {
+  const carried = releaseEngines(env);
+  const raw = env.LUMENBOX_ON_REQUEST_ENGINES;
+  if (raw === undefined) {
+    return env.LUMENBOX_RELEASE_ENGINES === undefined ? Object.keys(ENGINE_PINS).filter(engine => !carried.includes(engine)) : [];
+  }
+  const names = engineList("LUMENBOX_ON_REQUEST_ENGINES", raw);
+  const both = names.filter(engine => carried.includes(engine));
+  if (both.length) throw new Error(`LUMENBOX_ON_REQUEST_ENGINES names ${both.join(", ")}, which this release already carries; an engine is either in the image or installed on request`);
+  return names;
+}
+
+function onRequestArgs(env) {
+  const names = releaseOnRequest(env);
+  return names.length ? ["--build-arg", `ENGINES_ON_REQUEST=${names.join(",")}`] : [];
 }
 
 export function engineBuildArgs(env, say = console.log) {
@@ -38,20 +76,25 @@ export function engineBuildArgs(env, say = console.log) {
     } else missing.push(name);
   }
   // Refused in any build, not only a release: the declaration and the pins disagree, and building what was pinned would put in the image the engine the declaration left out.
-  if (undeclared.length) throw new Error(`LUMENBOX_RELEASE_ENGINES=${env.LUMENBOX_RELEASE_ENGINES} does not carry ${undeclared.join(", ")}, but its pin is set: unset the pin, or declare the engine`);
+  const declaration = env.LUMENBOX_RELEASE_ENGINES === undefined ? `LUMENBOX_RELEASE_ENGINES unset (${declared.join(", ")})` : `LUMENBOX_RELEASE_ENGINES=${env.LUMENBOX_RELEASE_ENGINES}`;
+  if (undeclared.length) throw new Error(`${declaration} does not carry ${undeclared.join(", ")}, but its pin is set: unset the pin, or declare the engine`);
   if (missing.length) {
     if (env.LUMENBOX_RELEASE_IMAGE === "1") throw new Error(`LUMENBOX_RELEASE_IMAGE=1: refusing an unpinned release image; missing ${missing.join(", ")}`);
-    say(`NOT in this image: ${missing.join(", ")} — a release image pins all of them.`);
+    say(`NOT in this image: ${missing.join(", ")} — a release image pins every engine it declares.`);
   }
-  if (declared.length < Object.keys(ENGINE_PINS).length) say(`This image carries ${declared.join(", ")} only (LUMENBOX_RELEASE_ENGINES).`);
-  return args;
+  const onRequest = onRequestArgs(env);
+  if (declared.length < Object.keys(ENGINE_PINS).length) {
+    say(`This image carries ${declared.join(", ")} only; on request: ${releaseOnRequest(env).join(", ") || "none"}.`);
+  }
+  return [...args, ...onRequest];
 }
 
+/**
+ * A release build's arguments: every declared engine at its checked-in pin, never an exported
+ * one. A pin exported for an undeclared engine is refused by engineBuildArgs, as before.
+ */
 export function releaseEngineBuildArgs(env, say = console.log) {
   const declared = releaseEngines(env);
-  if (declared.length < Object.keys(ENGINE_PINS).length) {
-    return engineBuildArgs({ ...env, LUMENBOX_RELEASE_IMAGE: "1" }, say);
-  }
   const pins = JSON.parse(readFileSync(RELEASE_ENGINE_PIN_FILE, "utf8"));
   const variables = Object.values(ENGINE_PINS);
   const invalid = variables.filter(name => typeof pins[name] !== "string" || pins[name].trim() !== pins[name] || !pins[name]);
@@ -75,13 +118,20 @@ export function releaseEngineBuildArgs(env, say = console.log) {
  * none that was not declared. The second half is the one a single-engine build exists for — a
  * commercial image that carries Claude Code is the error, however well it works.
  */
-export function requireDeclaredEngines(contract, declared, image) {
+export function requireDeclaredEngines(contract, declared, image, onRequest) {
   const engines = contract.engines ?? {};
   const missing = declared.filter(engine => !engines[engine]);
   const extra = Object.keys(engines).filter(engine => engines[engine] && !declared.includes(engine));
   const problems = [];
   if (missing.length) problems.push(`carries no ${missing.join(", ")}: rebuild with ${missing.map(engine => ENGINE_PINS[engine] ?? engine).join(", ")} exported (see build-image.mjs; LUMENBOX_RELEASE_IMAGE=1 refuses an unpinned release build)`);
   if (extra.length) problems.push(`carries ${extra.map(engine => `${engine} ${engines[engine]}`).join(", ")}, which this release does not declare (it declares ${declared.join(", ")}): rebuild without ${extra.map(engine => ENGINE_PINS[engine] ?? engine).join(", ")}, or add the engine to LUMENBOX_RELEASE_ENGINES if it may be shipped`);
+  // What the image offers to install (INV-3086), held to the declaration the same way: an engine a
+  // host would offer but the release did not, or the reverse, is a Delegate list that lies.
+  if (onRequest !== undefined) {
+    const offered = Array.isArray(contract.onRequest) ? contract.onRequest : [];
+    const same = offered.length === onRequest.length && onRequest.every(engine => offered.includes(engine));
+    if (!same) problems.push(`offers ${offered.join(", ") || "nothing"} on request, but this release declares ${onRequest.join(", ") || "nothing"} (LUMENBOX_ON_REQUEST_ENGINES): rebuild with the declared ENGINES_ON_REQUEST`);
+  }
   if (problems.length) throw new Error(`${image} ${problems.join("; and ")}.`);
   return Object.entries(engines).filter(([, version]) => version).map(([name, version]) => `${name} ${version}`);
 }
