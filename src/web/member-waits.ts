@@ -83,14 +83,14 @@ export function mayAnswerInChat(standing: (wait: MemberWait, reader: WaitReader)
 
 export function operationalWaits<T extends WaitReader>(input: {
   approvals(): readonly (MemberWait & { requestedAt: string })[];
-  drafts(): readonly (MemberWait & { createdAt: string })[];
+  drafts(): readonly (MemberWait & { createdAt: string; status: string })[];
   secrets(): readonly (MemberWait & { at: string })[];
   handovers(): readonly (MemberWait & { at: string })[];
 }, viewer: T, standing: (wait: MemberWait, viewer: T) => WaitStanding) {
   if (viewer.role !== "admin") return [];
   return [
     ...input.approvals().map(wait => ({ wait, kind: "approval", at: wait.requestedAt })),
-    ...input.drafts().map(wait => ({ wait, kind: "draft", at: wait.createdAt })),
+    ...input.drafts().filter(draft => draft.status === "waiting").map(wait => ({ wait, kind: "draft", at: wait.createdAt })),
     ...input.secrets().map(wait => ({ wait, kind: "secret", at: wait.at })),
     ...input.handovers().map(wait => ({ wait, kind: "handover", at: wait.at })),
   ].filter(({ wait }) => standing(wait, viewer) === "operational")

@@ -217,7 +217,7 @@ export class ExceptionLedger {
       (match.agent === undefined || entry.agent === match.agent) && (match.conversation === undefined || entry.conversation === match.conversation)
     );
     // One failure window can cover many alerts. Closing part of it must not emit a recovery.
-    const covered = new Set(match.includeHelp ? match.alertIds : []);
+    const covered = new Set(match.alertIds);
     const open = matching.filter(entry => {
       const ids = entry.work?.alertIds;
       if (!ids?.length) return !entry.work?.inspect;

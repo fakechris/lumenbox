@@ -7,7 +7,7 @@ import { test } from "node:test";
 import type { PendingApproval } from "../host/policy.ts";
 import type { Role } from "../host/principals.ts";
 import { approvalChatTarget } from "./approval-chat.ts";
-import { mayAnswerInChat, mayReadWait, memberWaitsOf, type WaitStanding } from "./member-waits.ts";
+import { operationalWaits, mayAnswerInChat, mayReadWait, memberWaitsOf, type WaitStanding } from "./member-waits.ts";
 import { mayActOn, standingOn } from "./reply-owner.ts";
 
 const ROSTER: Record<string, Role> = { ada: "driver", bob: "driver", olga: "admin" };
@@ -58,4 +58,12 @@ test("in an organisation an approval nobody asked for is carded to an Admin who 
   // An owner the bot cannot write to directly: no direct door, and the chat they drove the agent from is where it goes.
   const owned = approvalChatTarget(approval("bob"), deps);
   assert.deepEqual([owned.direct, owned.unowned, owned.askedHere("dingtalk:bob"), owned.askedHere("feishu:olga")], [null, false, true, false]);
+});
+
+test("the team's operational list excludes expired receipts from pending drafts", () => {
+  const rows = operationalWaits({
+    approvals: () => [], secrets: () => [], handovers: () => [],
+    drafts: () => ["expired", "waiting"].map(status => ({ agentId: "solo", principalId: "ada", status, createdAt: status })),
+  }, { principalId: "olga", all: false, role: "admin", sees: { agent: () => true } }, world());
+  assert.deepEqual(rows, [{ agentId: "solo", kind: "draft", at: "waiting" }]);
 });

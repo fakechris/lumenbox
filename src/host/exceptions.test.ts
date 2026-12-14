@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import { readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { attentionFor, isDecision } from "./attention.ts";
-import { ExceptionLedger, groupExceptions, KEEP_RESOLVED_MS, LEDGER_KIND, noteJobEnd, noteRoutineEnd, noteRoutineStall, noteTurnEnd, noteUrgentEvent, retryException, type RetryDeps } from "./exceptions.ts";
+import { ExceptionLedger, groupExceptions, KEEP_RESOLVED_MS, LEDGER_KIND, noteJobEnd, noteRoutineHelp, noteRoutineEnd, noteRoutineStall, noteTurnEnd, noteUrgentEvent, retryException, type RetryDeps } from "./exceptions.ts";
 import type { NamedStall } from "./routine-stall.ts";
 import { noteDelivery } from "../web/exception-routes.ts";
 
@@ -308,7 +308,9 @@ test("ordinary routine recovery belongs to the covered alerts across restart and
     const a = restarted.list().find(e => e.work?.alertIds?.includes("A"))!;
     assert.equal(a.work?.run, "original");
     assert.equal(a.attempt, 2);
-    noteRoutineEnd(restarted, "watch", "ada", "done", undefined, undefined, ["B"]);
+    noteRoutineHelp(restarted, "watch", "ada", "input", "chris", ["B"]);
+    noteRoutineEnd(restarted, "watch", "ada", "noop", undefined, undefined, ["B"]);
+    assert.equal(restarted.list().some(e => e.help?.alertId === "B" && !e.resolvedAt), true);
     restarted.compact();
     assert.deepEqual(pending(), ["A"]);
     noteRoutineEnd(restarted, "watch", "ada", "done", undefined, undefined, ["A"]);
@@ -334,8 +336,15 @@ test("the host refuses name-only retries of uncertain or scoped work before reco
 });
 
 test("reading a connector preserves retry eligibility, writing requires reconciliation", async () => {
-  const { noteRoutineAction } = await import("./routine-retry-policy.ts");
+  const { noteRoutineAction, preserveRoutineRun } = await import("./routine-retry-policy.ts");
   const run: import("./routine-outcome.ts").RoutineRunMarks = { state: "taken" };
+  assert.equal(preserveRoutineRun({ ...run, trigger: "event" }), true);
+  assert.equal(preserveRoutineRun(run), false);
+  for (const name of ["bash", "browser_act", "DeliverFile"]) {
+    const taken = { ...run };
+    noteRoutineAction(taken, name, {});
+    assert.equal(preserveRoutineRun(taken), true);
+  }
   noteRoutineAction(run, "computer", { actions: [{ action: "screenshot" }] });
   for (const name of ["computer", "RunOnHost", "local_run", "local_copy"]) {
     const other = { ...run };

@@ -2,6 +2,11 @@ import { isDesktopWrite } from "./computer-vision.ts";
 import { sideEffectOf } from "./side-effects.ts";
 import type { RoutineRunMarks } from "./routine-outcome.ts";
 
+/** A new invocation cannot safely replace this one. Keep the original request and its receipts. */
+export function preserveRoutineRun(run?: RoutineRunMarks): boolean {
+  return !!(run && (run.reconcile || run.parked || run.resumedFrom || run.trigger === "event"));
+}
+
 /** A failed turn may have crossed a boundary already. This affects replay only, never admission. */
 export function noteRoutineAction(run: RoutineRunMarks | undefined, name: string, input: Record<string, unknown>): void {
   if (!run || run.reconcile || run.state !== "taken") return;
