@@ -1060,7 +1060,7 @@ export async function compactHistory(options: {
   // agent's own wire, not abort the turn before compaction even starts.
   let summaryRuntime: { client: Anthropic; profile: ProviderProfile };
   try {
-    summaryRuntime = summaryRuntimeFor(provider, client);
+    summaryRuntime = isForkConversation(conversation) ? { profile: provider, client } : summaryRuntimeFor(provider, client);
   } catch (error) {
     log(
       `summary provider unusable (${error instanceof Error ? error.message : String(error)}); ` +
@@ -1408,7 +1408,7 @@ async function runContextTurn(agent: AgentRecord, inbound: readonly InboundMessa
   const activeFork = isForkConversation(conversation)
     ? deps.pendingWork?.forks?.byChildConversation(agent.id, conversation)
     : undefined;
-  const forkRuntime = resolveForkRuntime(activeFork?.mode, deps.provider, client);
+  const forkRuntime = resolveForkRuntime(inbound[0]?.childScope?.runtime ? undefined : activeFork?.mode, deps.provider, client);
   client = forkRuntime.client;
   const provider = forkRuntime.provider ?? FULL_CLAUDE;
   let answering = provider;
@@ -1593,7 +1593,7 @@ async function runContextTurn(agent: AgentRecord, inbound: readonly InboundMessa
     conversation === MAIN_CONVERSATION
       ? undefined
       : deps.scopes?.boundTo(conversation, conversationIdFor);
-  const listed = narrowTools(scope?.tools ?? agent.profile.tools, chatScope?.tools);
+  const listed = narrowTools(narrowTools(scope?.tools ?? agent.profile.tools, chatScope?.tools), inbound[0]?.childScope?.tools);
   // An explicit list written before ShowUI existed froze without it (INV-1276): eight agents on one
   // box said "that is Ada's tool". A list that lets the agent ask the person lets it show them a
   // card — the same class of tool — so the upgrade happens here, at resolution, not on disk.
@@ -3388,7 +3388,7 @@ ${outcome.text}`;
             pendingWork: deps.pendingWork,
             orchestrations: deps.orchestrations, createBesideBatch: deps.createBesideBatch,
             mcpFace: deps.mcpFace,
-            ...(deps.modelRelay !== undefined ? { modelRelay: deps.modelRelay, delegateProvider: answering } : {}),
+            ...(deps.modelRelay !== undefined ? { modelRelay: deps.modelRelay, delegateProvider: answering, ...(effectiveTools ? { childTools: effectiveTools } : {}) } : {}),
             ...(deps.delegateSessions !== undefined ? { delegateSessions: deps.delegateSessions } : {}),
             ...(deps.acpDelegates !== undefined ? { acpDelegates: deps.acpDelegates } : {}),
             ...(deps.boxKind !== undefined ? { boxKind: deps.boxKind } : {}), ...(deps.boxWorkDir !== undefined ? { boxWorkDir: deps.boxWorkDir } : {}), ...(deps.boxEngines !== undefined ? { boxEngines: deps.boxEngines } : {}),

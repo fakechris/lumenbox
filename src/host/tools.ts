@@ -89,6 +89,7 @@ import type { McpView } from "./mcp.ts";
 import { MCP_FACE_TOKEN_VARIABLE, type McpFace } from "./mcp-face.ts";
 import { dedupe, dedupeKey, describeFrom, memoryRef, validateRecord } from "./memory.ts"; import { recallMatches } from "./memory-relevance.ts"; import { recallable } from "./memory-scope.ts"; import { orgItemId, type OrgKnowledge } from "./org-knowledge.ts"; import { alreadyPending, forTeamTier, pendingNotice, teamReviewOn } from "./team-memory-review.ts";
 import { guardMemoryCandidate } from "./memory-guard.ts";
+import { childScope } from "./child-scope.ts";
 import type { ModelRelay } from "./model-relay.ts";
 import { type OAuthGate, type OAuthProvider, oauthProvider, scrubToken, tokenHeaders } from "./oauth.ts";
 import { dingtalkWrite, feishuWrite } from "./office-write-tools.ts";
@@ -352,6 +353,7 @@ export interface ToolContext extends TellContext {
   mcpFace?: McpFace;
   /** The model relay: a delegated engine's model traffic through the host, no key in the box. */
   modelRelay?: ModelRelay;
+  childTools?: readonly string[];
   delegateProvider?: import("./provider.ts").ProviderProfile;
   /** Session capsules: when an engine's own thread is resumed and when it is rotated. */
   delegateSessions?: DelegateSessions;
@@ -2553,6 +2555,7 @@ export async function dispatchTool(
   }
 
   noteRoutineAction(context.routineRunOf?.(context.conversation ?? MAIN_CONVERSATION), name, input);
+  context.orchestrations?.beforeAction(context.conversation ?? MAIN_CONVERSATION, executionTarget(name, input), input);
   switch (name) {
     case "TaskProgress": return runTaskProgressTool(input, context);
     // Reached only when the turn engine did not intercept it, which means it was not offered:
@@ -2825,7 +2828,7 @@ export async function dispatchTool(
         agentId: context.agent.id,
         agentName: context.agent.profile.name,
         parent: context.conversation ?? MAIN_CONVERSATION,
-        plan: parsed.plan, workId: context.workId, taskId:context.taskBinding?.taskId, principalId: context.caller?.userId,
+        scope: childScope(context), plan: parsed.plan, workId: context.workId, taskId:context.taskBinding?.taskId, principalId: context.caller?.userId,
       });
       return { text: submitted.text };
     }

@@ -21,7 +21,7 @@ import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
 
 useTempDirCleanup();
 
-type RunChild = (agentId: string, conversation: string, brief: string) => Promise<string>;
+type RunChild = import("./orchestrate.ts").OrchestrationDeps["runChild"];
 
 function harness(confirmAt?: number, isCancelled?: (work: string) => boolean) {
   const dir = tempDir("agentbox-orchestrate-");
@@ -360,4 +360,56 @@ test("successful items cannot hide a failed summary", async () => {
   assert.match(h.delivered[0]!.text, /partial .*summary failed[\s\S]*context exceeded/);
   const last = JSON.parse(readFileSync(join(h.dir, "pending-work.jsonl"), "utf8").trim().split("\n").at(-1)!);
   assert.equal(last.how, "partial");
+});
+
+test("identical plans keep distinct work and caller through approval and restart, including the reducer", async () => {
+  const h = harness(1);
+  const first = h.make(answering().runChild);
+  const approvals = ["one", "two"].map(workId => {
+    const scope = { workId, principalId: workId, tools: ["read_file"], boxId: "team", runtime: "pinned" };
+    const row = first.submit({ ...who, workId, principalId: workId, scope, plan: plan(2, true) });
+    assert.ok(row.approval);
+    return row.approval.id;
+  });
+  assert.equal(h.ledger().open().length, 2);
+  const calls: string[] = [];
+  const next = h.make(async (_a, _c, _b, workId, _p, scope, id) => {
+    calls.push(JSON.stringify([workId, scope, id?.split("/").at(-1)]));
+    return 'ok\nHANDOFF: {"status":"done","reason":"ok"}';
+  });
+  for (const id of new Set(approvals)) {
+    h.policy.grant(id);
+    next.settleApproval(id, { how: "allowed", by: "user", scope: "once" });
+    await next.idle();
+  }
+  for (const workId of ["one", "two"]) for (const index of ["0", "1", "-1"]) {
+    assert.ok(calls.includes(JSON.stringify([workId, { workId, principalId: workId, tools: ["read_file"], boxId: "team", runtime: "pinned" }, index])));
+  }
+});
+
+test("a crash after an opaque action reconciles that item and runs only untouched work", async () => {
+  const h = harness();
+  const first = h.make(async (_a, conversation) => {
+    first.beforeAction(conversation, "bash", { command: "sync" });
+    return new Promise<string>(() => {});
+  }, 1);
+  first.submit({ ...who, plan: plan(2) });
+  const child = answering();
+  const next = h.make(child.runChild);
+  next.recover();
+  await next.idle();
+  assert.equal(child.briefs.length, 1);
+  assert.match(child.briefs[0]!, /Item 2 of 2/);
+  assert.match(h.delivered[0]!.text, /partial.*[\s\S]*Check the original receipt/);
+});
+
+test("revoked child endpoint or changed box cannot receive delegated context", async () => {
+  const { runtimeId, childRuntime } = await import("./child-scope.ts");
+  const provider = resolveProvider("anthropic");
+  const primary = { provider, client: {} as Anthropic };
+  const scope = { runtime: runtimeId(provider), boxId: "team" };
+  const other = { ...primary, provider: { ...provider, baseUrl: "https://other.invalid" } };
+  assert.throws(() => childRuntime(scope, "team", other, []), /no longer authorized/);
+  assert.throws(() => childRuntime(scope, "other", primary, []), /box changed/);
+  assert.deepEqual(childRuntime(scope, "team", primary, [other]), { runtime: primary, fallbacks: [] });
 });

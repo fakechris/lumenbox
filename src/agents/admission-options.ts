@@ -30,6 +30,7 @@ export interface SendFromUserOptions {
   routineRunId?: string;
   /** A goal continuation's marker; see `InboundMessage.goal`. */
   goal?: GoalMarker;
+  childScope?: import("../host/child-scope.ts").ChildScope;
   taskBinding?: TaskBinding;
   principalId?: string;
   onQueued?: (id: string, receivedAt: string) => void;

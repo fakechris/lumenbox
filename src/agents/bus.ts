@@ -91,7 +91,6 @@ interface OpeningTurn { inbound: InboundMessage[]; custody?: TurnCustody; starte
 function isSteering(message: InboundMessage): boolean {
   return message.fromId === "user" && message.steerable !== false;
 }
-
 export class AgentBus {
   /** Recent sends per sender→recipient, for the repeat check in `send`. */
   private readonly recentSends = new Map<string, { text: string; at: number }[]>();
@@ -500,7 +499,7 @@ export class AgentBus {
       ...(options.lane !== undefined ? { lane: options.lane } : {}),
       ...(options.toolScope !== undefined ? { toolScope: options.toolScope } : {}), ...(options.routineRunId !== undefined ? { routineRunId: options.routineRunId } : {}),
       ...(options.goal !== undefined ? { goal: options.goal } : {}),
-      ...(options.taskBinding !== undefined ? { taskBinding: options.taskBinding } : {}),
+      ...(options.childScope ? { childScope: options.childScope } : {}), ...(options.taskBinding !== undefined ? { taskBinding: options.taskBinding } : {}),
     }, options.onQueued, options.onAdmitted);
   }
 
@@ -630,7 +629,7 @@ export class AgentBus {
    * so it opens a turn of its own once the conversation is free, where the agent reads it
    * as what it is: a late report, not an instruction.
    */
-  deliverSystem(agentId: string, text: string, conversation: string = MAIN_CONVERSATION, related?: WorkStamp | string, asked?: boolean, wordOf?: string, principalId?: string, maxTextLength = AGENT_MESSAGE_MAX_LENGTH): Delivery {
+  deliverSystem(agentId: string, text: string, conversation: string = MAIN_CONVERSATION, related?: WorkStamp | string, asked?: boolean, wordOf?: string, principalId?: string, options?: SystemOptions): Delivery {
     const work = typeof related === "string" ? this.workAttention?.forId(agentId, conversation, related) : related;
     if (related && this.workAttention && (!work || !this.workAttention.valid(work, agentId))) {
       // Retain a late result for diagnosis, drop it at once, and never reinterpret it as new work. Said as what it is: no sequence (INV-2850).
@@ -642,11 +641,11 @@ export class AgentBus {
       id: randomUUID(),
       fromId: SYSTEM_SENDER,
       fromName: SYSTEM_SENDER,
-      text: clampMessage(text, maxTextLength),
+      text: clampMessage(text, options?.maxTextLength ?? AGENT_MESSAGE_MAX_LENGTH),
       priority: false,
       receivedAt: new Date().toISOString(),
       ...(conversation !== MAIN_CONVERSATION ? { conversation } : {}), ...(asked === true ? { asked: true as const } : {}), // the card's standing (INV-1844)
-      ...(wordOf !== undefined ? { wordOf } : {}), ...(principalId !== undefined ? { principalId } : {}),
+      ...(wordOf !== undefined ? { wordOf } : {}), ...(principalId !== undefined ? { principalId, ...(options?.orgReader ? { orgReader: options.orgReader } : {}) } : {}),
     });
     void this.wake(agentId);
     return { how: "queued", seq };
@@ -997,3 +996,4 @@ export class AgentBus {
     return total;
   }
 }
+type SystemOptions = { maxTextLength?: number; orgReader?: InboundMessage["orgReader"] };

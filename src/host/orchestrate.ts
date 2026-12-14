@@ -111,6 +111,8 @@ export function reduceBrief(plan: OrchestrationPlan, results: readonly ItemResul
   return `The last step of "${plan.brief}".\n\n${(plan.reduce ?? "").split("{{results}}").join(answers)}`;
 }
 
+import { requiresReconciliation } from "./routine-retry-policy.ts";
+type ChildScope = import("./child-scope.ts").ChildScope;
 export interface OrchestrationDeps {
   returnFor?: (agentId:string,conversation:string,workId:string) => import("../agents/work-attention.ts").WorkReturn | undefined;
   isCancelled?: (workId: string) => boolean;
@@ -123,11 +125,11 @@ export interface OrchestrationDeps {
    * Runs one sub-agent turn in a fork conversation of the agent and returns its final message,
    * handoff line included. Throws when the turn could not run.
    */
-  runChild: (agentId: string, conversation: string, brief: string, workId?: string, parent?: string) => Promise<string>;
+  runChild: (agentId: string, conversation: string, brief: string, workId?: string, parent?: string, scope?: ChildScope, itemId?: string) => Promise<string>;
   /** Reads the handoff line off a child's answer (tools.ts `readHandoff`). */
   readHandoff: (text: string) => { status: "done" | "partial" | "blocked" | "unstated"; body: string; reason?: string };
   /** Queues a system note durably in the conversation; returns whether it was admitted. */
-  deliver: (agentId: string, text: string, conversation: string, workId?: string) => boolean;
+  deliver: (agentId: string, text: string, conversation: string, workId?: string, scope?: ChildScope) => boolean;
   /** Where each plan's answers are kept, one file per plan hash. Resolved when first needed. */
   resultsDir: string | (() => string);
   confirmAt?: number;
@@ -150,6 +152,7 @@ export interface PlanBoard {
 }
 
 interface Running {
+  scope?: ChildScope;
   workId?: string;
   id: string;
   agentId: string;
@@ -180,6 +183,17 @@ export function orchestrationSettings(env: NodeJS.ProcessEnv): Pick<Orchestratio
 }
 
 export class Orchestrations {
+  private readonly executing = new Map<string, { running: Running; index: number }>();
+
+  // On interruption a recorded receipt always wins. Until then, do not repeat an uncertain write.
+  beforeAction(conversation: string, name: string, input: Record<string, unknown>) {
+    const item = this.executing.get(conversation);
+    if (!item || !requiresReconciliation(name, input)) return;
+    this.keep(item.running, { index: item.index, status: "blocked",
+      text: `Interrupted during ${name} in ${conversation}. Check the original receipt before doing more work. Do not repeat the operation.` });
+    this.executing.delete(conversation);
+  }
+
   private readonly active = new Map<string, Promise<void>>();
 
   constructor(private readonly deps: OrchestrationDeps) {}
@@ -228,18 +242,18 @@ export class Orchestrations {
     const plan = work.data?.plan as OrchestrationPlan | undefined;
     if (plan === undefined || !Array.isArray(plan.items)) return undefined;
     const cards = Array.isArray(work.data?.cards) ? (work.data.cards as unknown[]).map(String) : [];
-    return { workId: work.workId, id: work.id, agentId: work.agentId, parent: work.parent, plan, hash: String(work.data?.hash ?? planHash(plan)), cards };
+    return { ...(work.data?.scope ? { scope: work.data.scope as ChildScope } : {}), workId: work.workId, id: work.id, agentId: work.agentId, parent: work.parent, plan, hash: String(work.data?.hash ?? planHash(plan)), cards };
   }
 
   /**
    * Takes a plan from a turn. Returns what the model is told, and the approval when the person has
    * to confirm first. A plan identical to one still open is not started twice.
    */
-  submit(input: { taskId?:string; workId?: string; principalId?: string | undefined; agentId: string; agentName: string; parent: string; plan: OrchestrationPlan }): { text: string; approval?: { id: string } } {
+  submit(input: { scope?: ChildScope; taskId?:string; workId?: string; principalId?: string | undefined; agentId: string; agentName: string; parent: string; plan: OrchestrationPlan }): { text: string; approval?: { id: string } } {
     if (input.workId && this.deps.isCancelled?.(input.workId)) return {text:"Work cancelled; no plan was started."};
     const hash = planHash(input.plan);
     const calls = planCalls(input.plan);
-    const already = this.open().find(work => work.agentId === input.agentId && work.data?.hash === hash);
+    const already = this.open().find(work => work.agentId === input.agentId && work.parent === input.parent && work.workId === input.workId && work.data?.hash === hash && JSON.stringify(work.data.scope) === JSON.stringify(input.scope));
     if (already !== undefined) {
       return {
         text:
@@ -269,7 +283,7 @@ export class Orchestrations {
       parent: input.parent,
       child: `plan:${hash}`,
       brief: input.plan.brief,
-      data: { plan: input.plan, hash, ...(approval !== undefined ? { approvalId: approval.id } : {}) },
+      data: { plan: input.plan, hash, ...(input.scope ? { scope: input.scope } : {}), ...(approval !== undefined ? { approvalId: approval.id } : {}) },
     });
     let cards: string[] = [];
     try {
@@ -291,7 +305,7 @@ export class Orchestrations {
           `resubmit, poll, or predict it.`,
       };
     }
-    this.start({ workId: input.workId, id, agentId: input.agentId, parent: input.parent, plan: input.plan, hash, cards });
+    this.start({ ...(input.scope ? { scope: input.scope } : {}), workId: input.workId, id, agentId: input.agentId, parent: input.parent, plan: input.plan, hash, cards });
     return {
       text:
         `Started ${calls} sub-agent turn(s) for "${input.plan.brief}" in the background. The result arrives ` +
@@ -311,7 +325,7 @@ export class Orchestrations {
         continue;
       }
       const words = planEnded(running.plan.brief, ending);
-      if (this.deps.deliver(work.agentId, words.agent, work.parent, work.workId)) {
+      if (this.deps.deliver(work.agentId, words.agent, work.parent, work.workId, running.scope)) {
         this.deps.pendingWork.dropped(work.id, ending.how);
         for (const card of running.cards) this.deps.board?.settle(card, "failed", words.card);
       }
@@ -335,7 +349,7 @@ export class Orchestrations {
         continue;
       }
       if (waiting.has(String(work.data.approvalId))) continue;
-      if (this.deps.deliver(work.agentId, `[The plan "${running.plan.brief}" was waiting for a confirmation that is gone after a restart; nothing ran. Submit it again if it is still wanted.]`, work.parent, work.workId)) {
+      if (this.deps.deliver(work.agentId, `[The plan "${running.plan.brief}" was waiting for a confirmation that is gone after a restart; nothing ran. Submit it again if it is still wanted.]`, work.parent, work.workId, running.scope)) {
         this.deps.pendingWork.dropped(work.id, "restart");
         for (const card of running.cards) this.deps.board?.settle(card, "failed", "its confirmation was lost in a restart; nothing ran");
         outcome.closed += 1;
@@ -359,14 +373,17 @@ export class Orchestrations {
   }
 
   private async runOne(running: Running, index: number, brief: string): Promise<ItemResult> {
-    const conversation = `fork/${running.parent}-plan-${running.hash.slice(0, 8)}-${index < 0 ? "reduce" : index + 1}-${Date.now().toString(36)}`;
+    const conversation = `fork/${running.parent}-plan-${running.id}-${index < 0 ? "reduce" : index + 1}-${Date.now().toString(36)}`;
+    this.executing.set(conversation, { running, index });
     try {
-      const said = await this.deps.runChild(running.agentId, conversation, brief, running.workId, running.parent);
+      const said = await this.deps.runChild(running.agentId, conversation, brief, running.workId, running.parent, running.scope, `${running.id}/${index}`);
       const handoff = this.deps.readHandoff(said);
       const text = handoff.body.trim() === "" ? "(said nothing)" : handoff.body.trim();
       return { index, status: handoff.status, text: handoff.reason !== undefined && handoff.status !== "done" ? `${text}\n(${handoff.reason})` : text };
     } catch (error) {
       return { index, status: "failed", text: error instanceof Error ? error.message : String(error) };
+    } finally {
+      this.executing.delete(conversation);
     }
   }
 
@@ -416,7 +433,7 @@ export class Orchestrations {
               return `--- item ${result.index + 1}: ${running.plan.items[result.index] ?? ""} (${result.status}) ---\n${text}`;
             })
             .join("\n\n")}`;
-    if (this.deps.deliver(running.agentId, body, running.parent, running.workId)) {
+    if (this.deps.deliver(running.agentId, body, running.parent, running.workId, running.scope)) {
       this.deps.pendingWork.commit([{ id: running.id, how: outcome, why: status }]);
       if (running.cards.length === running.plan.items.length) running.cards.forEach((card, index) => { const item = known.get(index); if (item !== undefined) this.deps.board?.settle(card, item.status, item.text); });
       else for (const card of running.cards) this.deps.board?.settle(card, outcome === "failed" || incomplete ? "failed" : outcome, status);

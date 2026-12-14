@@ -119,6 +119,7 @@ import { intersectTools } from "./catalog.ts";
 import { DisplayLease } from "../box/display-lease.ts";
 import { AttachedBoxProvisioner, resolveBoxProvisioner, type BoxProvisioner } from "../box/provisioner.ts";
 import { type BoxEntry, desktopIndexOn, tokenOf } from "../box/boxes.ts";
+import { planChild, childAdmission, childRuntime } from "./child-scope.ts";
 import { classifyBox, type BoxClass } from "../box/access.ts";
 import type { ResolutionConfig, DesktopResources } from "../protocol/index.ts";
 import { stopAgent } from "./stop.ts";
@@ -958,20 +959,10 @@ export class Orchestrator {
         : new Orchestrations({ returnFor: (a,c,id) => this.bus.workAttention?.returnTo(a,c,id), isCancelled: id => !!this.bus.workAttention?.cancelled(id),
             pendingWork: this.pendingWork,
             policy: this.policy,
-            // Fork children retain their admitted work while keeping separate histories.
-            runChild: async (agentId, conversation, brief, workId, parent) => {
-              const work = workId ? this.bus.workAttention?.forId(agentId, parent ?? "main", workId) : undefined;
-              if (workId && !work) throw new Error("Plan work is cancelled or no longer admitted");
-              this.bus.sendFromUser(agentId, brief, { conversation, ...(work ? {work} : {}), steerable: false, origin: "host:orchestrate", maxTextLength: brief.length });
-              await this.bus.runExclusive(agentId, { conversation });
-              return (this.registry.readTranscript(agentId, conversation) as { role?: string; kind?: string; text?: string }[])
-                .filter(entry => entry.role === "assistant" && entry.kind === undefined && typeof entry.text === "string")
-                .map(entry => entry.text as string)
-                .join("\n\n");
-            },
+            runChild: (...args) => planChild(this.bus, this.registry)(...args),
             readHandoff, ...(this.tasks !== undefined ? { board: planCards(this.tasks) } : {}), // a plan from a turn working a task: its items are cards that task waits on (INV-1740)
             // The chat limit would silently omit the last items from an assembled report.
-            deliver: (a, report, c, id) => told(this.bus.deliverSystem(a, report, c, id, undefined, undefined, undefined, report.length), a),
+            deliver: (a, report, c, id, scope) => told(this.bus.deliverSystem(a, report, c, id, undefined, undefined, scope?.principalId, { maxTextLength: report.length, orgReader: scope?.orgReader }), a),
             ...orchestrationSettings(process.env),
             resultsDir: () => process.env.AGENTBOX_ORCHESTRATIONS ?? join(agentboxHome(), "orchestrations"),
             log: line => console.error(`[orchestrate] ${line}`),
@@ -1807,6 +1798,11 @@ export class Orchestrator {
     conversation: string,
     acknowledge: () => void, { turnId, executionId }: Pick<TurnDeps, "turnId" | "executionId">
   ): Promise<TurnOutcome> {
+    // A resume or continuation may carry only the conversation. Restore the original admission.
+    if (conversation.startsWith("fork/") && inbound[0] && !inbound[0].childScope) {
+      const fork = this.pendingWork?.forks?.byChildConversation(agent.id, conversation);
+      if (fork?.childScope) inbound = [{ ...inbound[0], ...childAdmission(fork.childScope, fork.id) }, ...inbound.slice(1)];
+    }
     const principalId = inbound[0]?.principalId; await this.turnOpening(agent.id, inbound).catch(() => undefined);
     return this.executionCaller.run({
       agentId: agent.id,
@@ -1838,7 +1834,9 @@ export class Orchestrator {
 
     // Agent identity and runtime are separate: an agent may name its own provider or
     // model, and gets its own client for it. Absent, it runs on the installation's.
-    const runtime = this.runtimeForAgent(agent);
+    const primary = this.runtimeForAgent(agent);
+    const { runtime, fallbacks } = childRuntime(inbound[0]?.childScope, agentBoxId, primary,
+      this.fallbackRuntimes.for(fallbackNames(agent.profile.fallbackProviders, loadConfig(() => {}).fallbackProviders, primary.provider)));
 
     return runTurn(agent, inbound, signal, {
       ...ends,
@@ -1859,7 +1857,7 @@ export class Orchestrator {
         ? { callerIdentities: this.options.principalIdentities(this.callerFor(agent.id)!.userId!) ?? [] }
         : {}),
       skills,
-      client: runtime.client, fallbacks: this.fallbackRuntimes.for(fallbackNames(agent.profile.fallbackProviders, loadConfig(() => {}).fallbackProviders, runtime.provider)),
+      client: runtime.client, fallbacks,
       registry: this.registry,
       files: this.files,
       routineRunOf: (c, id) => this.scheduler.liveRunIn(c, id),
