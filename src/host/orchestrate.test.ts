@@ -79,6 +79,33 @@ function plan(items: number, reduce = false): OrchestrationPlan {
 
 const who = { agentId: "ada", agentName: "Ada", parent: "main" };
 
+test("an open plan keeps its original scope across turns, fallback and restart", async t => {
+  const h = harness(1);
+  t.after(h.cleanup);
+  const scope = {
+    boxId: "team", principalId: "member", workId: "work", tools: ["read_file", "ls"], runtime: "original",
+    binding: { taskId: "task", role: "child" as const,
+      parent: { conversation: "main", turnId: "one", workId: "work", forkId: "" } },
+  };
+  const input = { ...who, plan: plan(2), workId: "work", scope };
+  const child = answering();
+  const approval = h.make(child.runChild).submit(input).approval!;
+  const next = h.make(child.runChild);
+  const retry = { ...input, scope: { ...scope, runtime: "fallback", tools: ["ls", "read_file"],
+    binding: { ...scope.binding, parent: { ...scope.binding.parent, turnId: "two" } } } };
+  assert.match(next.submit(retry).text, /already waiting/);
+  assert.deepEqual(h.ledger().open()[0]?.data?.scope, scope);
+  h.policy.grant(approval.id);
+  next.settleApproval(approval.id, { how: "allowed", by: "user", scope: "once" });
+  assert.match(next.submit(retry).text, /already running/);
+  await next.idle();
+  assert.equal(child.briefs.length, 2);
+  for (const change of [{}, { principalId: "other" }, { boxId: "other" }, { tools: [] }, { tools: undefined },
+    { orgReader: { member: "other", gateway: true } }, { binding: { ...scope.binding, taskId: "other" } }]) {
+    assert.ok(next.submit({ ...input, scope: { ...scope, ...change } }).approval);
+  }
+});
+
 test("a plan is data: missing pieces are refused with the reason", () => {
   assert.match((parsePlan({ items: ["a"], prompt: "{{item}}" }) as { problem: string }).problem, /needs a brief/);
   assert.match((parsePlan({ brief: "b", items: [], prompt: "{{item}}" }) as { problem: string }).problem, /at least one item/);
