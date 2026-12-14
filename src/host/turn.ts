@@ -1697,12 +1697,11 @@ async function runContextTurn(agent: AgentRecord, inbound: readonly InboundMessa
     "<host_context>\nAssembled by the host for this turn: the tasks, plan, memory and roster " +
     "that would otherwise be system text. Not the person's words — the request is the " +
     `message above.\n\n${volatile}\n</host_context>`;
-  const system: Anthropic.TextBlockParam[] = volatileInTail
-    ? [{ type: "text", text: promptParts.stable }]
-    : [
-        { type: "text", text: promptParts.stable, ...cache },
-        { type: "text", text: promptParts.volatile + forkLine, ...cache },
-      ];
+  // A fallback can change the model inside a turn. Keep the model ID out of history and Box state.
+  const stable = () => `${promptParts.stable}\n\nCurrent model ID: ${JSON.stringify(answering.model)}`;
+  const identity = (): Anthropic.TextBlockParam => ({ type: "text", text: stable(), ...cache });
+  let system = [identity()];
+  if (!volatileInTail) system.push({ type: "text", text: promptParts.volatile + forkLine, ...cache });
 
   // A stop belongs to the turn that was running. Clearing it as the next turn starts means a
   // person's next instruction is not silently refused — which would read as the agent having broken
@@ -2082,7 +2081,7 @@ ${outcome.text}`;
   // `promptHash`, and it moves with skills, MCP servers and the lane. Compared with the previous turn in this conversation
   // so the ledger says *which* part moved. Record and compare only: nothing here changes the prompt.
   const promptFingerprint: PromptFingerprint = {
-    stable: promptHashOf(promptParts.stable),
+    stable: promptHashOf(stable()),
     volatile: promptHashOf(promptParts.volatile),
     tools: promptHashOf(toolsFingerprintOf(tools)),
   };
@@ -2165,7 +2164,7 @@ ${outcome.text}`;
     // same code with newer state, not a different prompt.
     model: provider.model,
     build: buildInfo(),
-    promptHash: promptHashOf(promptParts.stable, promptParts.volatile),
+    promptHash: promptHashOf(stable(), promptParts.volatile),
     promptFingerprint,
     ...(promptChanged !== undefined ? { promptChanged } : {}),
     volatileInTail,
@@ -2591,7 +2590,18 @@ ${outcome.text}`;
       // Everything else: was this a failure a retry could fix? A long turn is exposed to a dropped
       // connection precisely because it holds one open the longest, and before this a single blip
       // ended the turn and the work with it.
-      const fallback = classifyFailure(error) === "usage_limit" ? nextFallback(deps.fallbacks ?? [], triedProviders) : undefined; if (fallback !== undefined) { triedProviders.add(fallbackKey(fallback.provider)); const line = switchLine(answering, fallback.provider); client = fallback.client; answering = fallback.provider; console.error(`[turn] ${agent.profile.name}: ${line}`); emit({ type: "retrying", agentId: agent.id, round, attempt: attempts, delayMs: 0, kind: "usage_limit", discardPartial: outputProduced, detail: line }); round -= 1; continue; } const retry = decideRetry({ // before it: the round goes on with another provider, its messages and all (INV-1578)
+      const fallback = classifyFailure(error) === "usage_limit" ? nextFallback(deps.fallbacks ?? [], triedProviders) : undefined;
+      if (fallback !== undefined) {
+        triedProviders.add(fallbackKey(fallback.provider));
+        const line = switchLine(answering, fallback.provider);
+        client = fallback.client;
+        answering = fallback.provider;
+        system = [identity(), ...system.slice(1)];
+        console.error(`[turn] ${agent.profile.name}: ${line}`); emit({ type: "retrying", agentId: agent.id, round, attempt: attempts, delayMs: 0, kind: "usage_limit", discardPartial: outputProduced, detail: line });
+        round -= 1;
+        continue;
+      }
+      const retry = decideRetry({ // before it: the round goes on with another provider, its messages and all (INV-1578)
         error,
         attempt: recoveries.attempt,
         preserveRun: preserveRoutineRun(deps.routineRunOf?.(conversation, workId)),
