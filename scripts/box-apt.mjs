@@ -8,7 +8,7 @@
  *
  * Now each release checks first. In the digest-pinned base, natively on each architecture, it
  * resolves every `RUN apt-install <group>` of the Dockerfile against Debian's signed indexes. That
- * covers each group's named packages, every transitive dependency and every security update. It
+ * covers packages apt would fetch. Inherited packages otherwise follow the base digest. It
  * writes one lock per group: name, version, architecture, the .deb's SHA-256, size and the
  * archive it came from. The locks sit in the build context, so they are build inputs. The
  * same resolution yields the same inputs, which reuse the published Box. A changed one (a

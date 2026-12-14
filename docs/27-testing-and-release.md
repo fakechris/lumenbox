@@ -89,7 +89,13 @@ resources, so changes to those files do count. An unchanged context reuses the v
 version and digest without publishing any tags. Select **refresh_runtime** to rebuild system
 packages even if the inputs match.
 
-Debian's packages are part of those inputs, checked on every run, never by the calendar (INV-3087).
+Debian packages come from two sources (INV-3087, INV-3097). Packages inherited unchanged from the
+base, for example libc6 when apt finds it sufficient, follow the pinned Dockerfile digest. Dependabot
+checks for digest updates on its daily schedule. Review the distribution version on both platforms and
+merge the update before releasing to include those fixes. A new digest invalidates existing receipts
+and triggers a Box rebuild. A scheduled check alone does not deliver patches.
+
+For packages apt needs to fetch, each release checks the available versions.
 Before the preflight, one `apt-check` job per architecture runs on that architecture's own runner. Each
 resolves every `RUN apt-install <group>` of the Dockerfile in the digest-pinned base against Debian's
 signed indexes, with dependencies and security updates included (`scripts/box-apt.mjs`). Each writes

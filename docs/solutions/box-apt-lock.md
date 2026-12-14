@@ -19,7 +19,8 @@ both ways.
 (`scripts/box-apt.mjs resolve <arch>`, the `apt-check` job of the release workflow). Each
 `RUN apt-install <group> …` of the Dockerfile is resolved against the signed indexes
 (`apt-get update --error-on=any`, `Signed-By` sources, no `Release` without `InRelease`). The result
-covers the named packages, every transitive dependency and every security update. It is written as one
+covers the packages apt would fetch, including dependencies it needs to install or upgrade.
+Packages already satisfied by the base follow its separate digest update cycle. The resolver writes one
 lock per group under `docker/box/apt-lock/<arch>/`. Each row holds the name, version, architecture,
 .deb SHA-256, size and archive. The locks are build inputs, so the same resolution gives the same
 `com.lumenbox.inputs` and reuses the published Box. The check time, index dates and digests go in
