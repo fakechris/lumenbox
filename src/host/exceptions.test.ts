@@ -301,14 +301,15 @@ test("ordinary routine recovery belongs to the covered alerts across restart and
     noteRoutineEnd(ledger, "watch", "ada", result, "missing", undefined, ["A"], "again");
     ledger.compact();
     const restarted = new ExceptionLedger(join(dir, "exceptions.jsonl"));
-    const pending = () => restarted.list().filter(e => !e.resolvedAt).map(e => e.work?.alertId).sort();
+    const pending = () => restarted.list().filter(e => !e.resolvedAt).flatMap(e => e.work?.alertIds ?? []).sort();
     noteRoutineEnd(restarted, "watch", "ada", "noop", undefined, undefined, ["C"]);
     noteRoutineEnd(restarted, "watch", "ada", "done", undefined, undefined, []);
     assert.deepEqual(pending(), ["A", "B"]);
-    const a = restarted.list().find(e => e.work?.alertId === "A")!;
+    const a = restarted.list().find(e => e.work?.alertIds?.includes("A"))!;
     assert.equal(a.work?.run, "original");
     assert.equal(a.attempt, 2);
     noteRoutineEnd(restarted, "watch", "ada", "done", undefined, undefined, ["B"]);
+    restarted.compact();
     assert.deepEqual(pending(), ["A"]);
     noteRoutineEnd(restarted, "watch", "ada", "done", undefined, undefined, ["A"]);
     assert.deepEqual(pending(), []);

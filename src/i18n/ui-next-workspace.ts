@@ -7,7 +7,7 @@ export const UI_NEXT_WORKSPACE: Record<string, readonly [zh: string, en: string]
   "ui.next.resolve.taskDetail": ["无需处理。", "No action needed."],
   "ui.next.resolve.noticeDetail": ["读完即可标为已读。", "Mark as read when finished."],
   "ui.next.resolve.helpDetail": ["这条求助没有记录可直接回答的问题。请先查看运行记录。关闭求助不会批准发送或重新运行。", "No direct question was recorded. Check the run first. Closing this request does not approve a send or rerun the work."],
-  "ui.next.resolve.checkRun": ["请核对 {name} 的处理结果", "Check the outcome of {name}"],
+  "ui.next.resolve.checkRun": ["请核对{name}的处理结果", "Check the outcome of {name}"],
   "ui.next.resolve.inspectDetail": ["重新运行可能重复操作或处理其他告警。请先查看原来的记录。", "Rerunning could repeat an action or process other alerts. Check the original run first."],
   "ui.next.resolve.unknown": ["{name}没有报告本次结果", "{name} did not report an outcome"],
   "ui.next.resolve.unreportedDetail": ["部分操作可能已经完成。请先核对运行记录，避免重复发送。", "Some actions may already have completed. Check the run before repeating a send."],

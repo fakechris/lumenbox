@@ -84,11 +84,6 @@ export class RoutineIncidents {
     }
   }
 
-  retryScope(key: string, run?: string): string[] | undefined {
-    const origin = run && this.origins.get(run);
-    return origin && origin.key === key ? origin.ids : undefined;
-  }
-
   connect(outbox: import("./outbox.ts").Outbox, budget: import("./push-budget.ts").PushBudget): void {
     this.outbox = outbox;
     for (const row of outbox.entries()) {

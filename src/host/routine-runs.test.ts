@@ -265,8 +265,9 @@ test("a retry is held by the run that failed: once another run of the routine is
   });
   const line = (record: Omit<RunRecord, "slug">) => live.note({ slug: "brief", ...record });
   // Run A fails on a passing cause and waits for its retry.
-  line({ at: "2026-08-20T09:00:00.000Z", event: "started", run: "run-a", agent: "ada" });
-  line({ at: "2026-08-20T09:00:05.000Z", event: "finished", run: "run-a", agent: "ada", result: "failed", reason: "ECONNRESET", retrying: 1 });
+  line({ at: "2026-08-20T09:00:00.000Z", event: "started", run: "run-a", agent: "ada", alertIds: ["A", "B"] });
+  line({ at: "2026-08-20T09:00:05.000Z", event: "finished", run: "run-a", agent: "ada", result: "failed", reason: "ECONNRESET", retrying: 1, outcomeAlerts: ["A"] });
+  assert.deepEqual(live.retryScope("brief", "run-a"), ["A"]);
   assert.equal(live.awaits("brief", "run-a"), true);
   // A person runs it by hand meanwhile; that run fails the same way and waits for a retry of its own.
   line({ at: "2026-08-20T09:00:20.000Z", event: "started", run: "run-b", agent: "ada", manual: true });

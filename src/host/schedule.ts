@@ -397,7 +397,8 @@ export class Scheduler {
     const ended = this.stalls.of(run.key);
     const conversation = routineConversation(skill.slug);
     run.conversation = conversation;
-    const assigned = run.alertIds ?? this.incidents.retryScope(run.key, started.retryOf) ?? this.checks.assigned(run.key, started).filter(id => !this.incidents.done(run.key, id) && !this.incidents.unresolved(run.key, [id]));
+    const candidates = started.retryOf ? this.live.retryScope(run.key, started.retryOf) : this.checks.assigned(run.key, started);
+    const assigned = run.alertIds ?? candidates.filter(id => !this.incidents.done(run.key, id) && !this.incidents.unresolved(run.key, [id]));
     const triggerLength = prompt.length - (run.historyLength ?? 0);
     prompt += this.incidents.bind(run, agent, assigned);
     if (this.deps.requestHelp) run.requestHelp = (kind, ids) => this.deps.requestHelp!(run.key, agent, kind, ids ?? assigned, {

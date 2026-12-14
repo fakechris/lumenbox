@@ -142,7 +142,7 @@ export class LiveRuns {
     this.open.delete(key);
     if (record.retrying === undefined) return;
     this.retries.set(key, {
-      ...(record.outcomeAlerts ? { ids: record.outcomeAlerts } : {}),
+      ids: record.outcomeAlerts ?? started?.alertIds ?? [],
       of: record.run ?? key, n: record.retrying, dueAt: Date.parse(record.at) + routineRetryDelayMs(record.retrying), agent: record.agent ?? started?.agent ?? "",
       ...(record.reason !== undefined ? { reason: record.reason } : {}), ...(record.code !== undefined ? { code: record.code } : {}),
       ...(started?.deliver !== undefined ? { deliver: started.deliver } : {}),
@@ -235,6 +235,12 @@ export class LiveRuns {
     if (outcome.result !== "failed" || !passingFailure(outcome.reason)) return undefined;
     const n = (taken ?? 0) + 1;
     return n <= ROUTINE_RETRIES && this.doors.holds.holdOf(key) === undefined ? n : undefined;
+  }
+
+  /** Never widen a retry of a subset to the original batch or today's entire backlog. */
+  retryScope(key: string, run: string): string[] {
+    const retry = this.retries.get(key);
+    return retry?.of === run ? retry.ids ?? [] : [];
   }
 
   /** Whether the routine is still waiting for the retry of this run: false once another run took its place, or the retry was closed. */
