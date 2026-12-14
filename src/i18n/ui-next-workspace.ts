@@ -31,7 +31,7 @@ export const UI_NEXT_WORKSPACE: Record<string, readonly [zh: string, en: string]
   "ui.next.resolve.read": ["标为已读", "Mark as read"],
   "ui.next.resolve.retryFailed": ["未能重新启动，提醒已保留。", "Could not start. This notice stays open."],
   "ui.next.review.routes": ["外发权限","Outbound permissions"],
-  "ui.next.review.routeScope": ["授权允许此智能体的当前版本今后通过声明的路径外发，包括宿主发送工具。此次操作不会发送消息或重跑命令。","Allow future sends by this agent and version to the selected destination, including through host delivery. This does not send or replay anything."],
+  "ui.next.review.routeScope": ["允许此智能体按当前版本向选定目标发送消息，也适用于机器的发送工具。本次只授权，不发送消息，也不重跑命令。","Allow future sends by this agent and version to the selected destination, including through host delivery. This does not send or replay anything."],
   "ui.next.review.grantRoute": ["授权当前版本","Grant current version"],
   "ui.next.review.routeGranted": ["已授权，未发送","Granted without sending"],
   "ui.next.review.inspect": ["负责人复盘","Owner review"],
