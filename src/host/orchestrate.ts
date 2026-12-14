@@ -116,11 +116,49 @@ export function itemBrief(plan: OrchestrationPlan, index: number): string {
   );
 }
 
-export function reduceBrief(plan: OrchestrationPlan, results: readonly ItemResult[]): string {
-  const answers = results
-    .map(result => `--- item ${result.index + 1}: ${plan.items[result.index] ?? ""} (${result.status}) ---\n${result.text}`)
-    .join("\n\n");
-  return `The last step of "${plan.brief}".\n\n${(plan.reduce ?? "").split("{{results}}").join(answers)}`;
+// A transport accepting arbitrary message lengths does not imply an unbounded model window.
+// Keep short reports intact. If necessary share space across items so the tail is represented too.
+const REDUCE_CHARS = 64 * 1024;
+function clipped(text: string, limit: number) {
+  return text.length <= limit ? text : text.slice(0, limit - 1) + "…";
+}
+
+function itemReports(plan: OrchestrationPlan, results: readonly ItemResult[], budget: number) {
+  const size = results.reduce((total, r) => total + (plan.items[r.index]?.length ?? 0) + r.text.length + 40, 0);
+  const capacity = Math.floor((budget - 200) / 32);
+  const omitted = Math.max(0, results.length - capacity);
+  const visible = omitted ? [...results.slice(0, Math.ceil(capacity / 2)), ...results.slice(-Math.floor(capacity / 2))] : results;
+  const perItem = size <= budget ? Infinity : Math.floor((budget - 200) / Math.max(1, visible.length));
+  const rows: string[] = [];
+  let truncated = omitted > 0;
+  for (const result of visible) {
+    if (perItem < 80) {
+      const prefix = `#${result.index + 1} ${result.status}: `;
+      rows.push(prefix + clipped(result.text, perItem - prefix.length - 2));
+      truncated = true;
+      continue;
+    }
+    const name = plan.items[result.index] ?? "";
+    const label = clipped(name, Math.max(8, Math.floor(perItem / 4)));
+    const header = `--- item ${result.index + 1}: ${label} (${result.status}) ---\n`;
+    const text = clipped(result.text, Math.max(16, perItem - header.length - 2));
+    truncated ||= label !== name || text !== result.text;
+    rows.push(header + text);
+  }
+  const body = rows.join("\n\n");
+  if (!truncated && body.length <= budget) return { text: body, truncated: false };
+  const notice = `[Item reports truncated. ${results.length} items in total. ${omitted} middle items omitted. State any gaps. Do not infer missing facts or repeat actions.]\n`;
+  return { text: notice + clipped(body, budget - notice.length), truncated: true };
+}
+
+function reduction(plan: OrchestrationPlan, results: readonly ItemResult[]) {
+  const parts = (plan.reduce ?? "").split("{{results}}");
+  parts[0] = `The last step of "${plan.brief}".\n\n${parts[0]}`;
+  if (parts.length < 2) return undefined;
+  const room = Math.floor((REDUCE_CHARS - parts.join("").length) / (parts.length - 1));
+  if (room < 512) return undefined;
+  const reports = itemReports(plan, results, room);
+  return { brief: parts.join(reports.text), truncated: reports.truncated };
 }
 
 import { requiresReconciliation } from "./routine-retry-policy.ts";
@@ -395,7 +433,10 @@ export class Orchestrations {
       const said = await this.deps.runChild(running.agentId, conversation, brief, running.workId, running.parent, itemScope(running.scope, index), `${running.id}/${index}`);
       const handoff = this.deps.readHandoff(said);
       const text = handoff.body.trim() === "" ? "(said nothing)" : handoff.body.trim();
-      return { index, status: handoff.status, text: handoff.reason !== undefined && handoff.status !== "done" ? `${text}\n(${handoff.reason})` : text };
+      if (handoff.reason === undefined || handoff.status === "done") return { index, status: handoff.status, text };
+      // Item cards use the first line of the answer. A reducer has no card and its preview can be clipped.
+      const reason = `(${handoff.reason})`;
+      return { index, status: handoff.status, text: index < 0 ? `${reason}\n${text}` : `${text}\n${reason}` };
     } catch (error) {
       return { index, status: "failed", text: error instanceof Error ? error.message : String(error) };
     } finally {
@@ -429,7 +470,12 @@ export class Orchestrations {
     if (running.plan.reduce !== undefined) {
       summary = known.get(-1);
       if (summary === undefined) {
-        summary = await this.runOne(running, -1, reduceBrief(running.plan, items));
+        const input = reduction(running.plan, items);
+        summary = input ? await this.runOne(running, -1, input.brief)
+          : { index: -1, status: "failed", text: "The summary instructions leave no room for item reports." };
+        if (input?.truncated && summary.status === "done") {
+          summary = { ...summary, status: "partial", text: "Summary based on truncated item reports.\n" + summary.text };
+        }
         if (running.workId && this.deps.isCancelled?.(running.workId)) return;
         this.keep(running, summary);
       }
@@ -440,15 +486,14 @@ export class Orchestrations {
     const outcome = incomplete && counts.result === "done" ? "partial" : counts.result;
     const status = incomplete ? `${outcome} (${counts.doneCount} of ${items.length} items done; summary ${incomplete})` : describeRunResult(counts);
     const header = `[The plan "${running.plan.brief}" finished ${status}.`;
-    const body =
-      summary !== undefined
-        ? `${header} The summary:]\n\n${summary.text}`
-        : `${header}]\n\n${items
-            .map(result => {
-              const text = result.text.length > ITEM_REPORT_CHARS ? `${result.text.slice(0, ITEM_REPORT_CHARS)}\n… (cut at ${ITEM_REPORT_CHARS} characters)` : result.text;
-              return `--- item ${result.index + 1}: ${running.plan.items[result.index] ?? ""} (${result.status}) ---\n${text}`;
-            })
-            .join("\n\n")}`;
+    const body = summary?.status === "done"
+      ? `${header} The summary:]\n\n${summary.text}`
+      : summary
+        ? `${header} Keep these results. Do not repeat completed actions.]\n${clipped(summary.text, ITEM_REPORT_CHARS)}\n\n${itemReports(running.plan, items, REDUCE_CHARS).text}`
+        : `${header}]\n\n${items.map(result => {
+            const text = result.text.length > ITEM_REPORT_CHARS ? `${result.text.slice(0, ITEM_REPORT_CHARS)}\n… (cut at ${ITEM_REPORT_CHARS} characters)` : result.text;
+            return `--- item ${result.index + 1}: ${running.plan.items[result.index] ?? ""} (${result.status}) ---\n${text}`;
+          }).join("\n\n")}`;
     if (this.deps.deliver(running.agentId, body, running.parent, running.workId, running.scope)) {
       this.deps.pendingWork.commit([{ id: running.id, how: outcome, why: status }]);
       if (running.cards.length === running.plan.items.length) running.cards.forEach((card, index) => { const item = known.get(index); if (item !== undefined) this.deps.board?.settle(card, item.status, item.text); });

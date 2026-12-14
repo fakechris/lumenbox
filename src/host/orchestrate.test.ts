@@ -376,19 +376,6 @@ test("the reducer and parent receive complete plan messages beyond chat length",
   }
 });
 
-test("successful items cannot hide a failed summary", async () => {
-  const h = harness();
-  const host = h.make(async (_agent, _conversation, brief) => {
-    if (brief.includes("The last step of")) throw new Error("context exceeded");
-    return 'price\nHANDOFF: {"status":"done","reason":"ok"}';
-  });
-  host.submit({ ...who, plan: plan(3, true) });
-  await host.idle();
-  assert.match(h.delivered[0]!.text, /partial .*summary failed[\s\S]*context exceeded/);
-  const last = JSON.parse(readFileSync(join(h.dir, "pending-work.jsonl"), "utf8").trim().split("\n").at(-1)!);
-  assert.equal(last.how, "partial");
-});
-
 test("identical plans keep distinct work and caller through approval and restart, including the reducer", async () => {
   const h = harness(1);
   const first = h.make(answering().runChild);
@@ -439,4 +426,39 @@ test("revoked child endpoint or changed box cannot receive delegated context", a
   assert.throws(() => childRuntime(scope, "team", other, []), /no longer authorized/);
   assert.throws(() => childRuntime(scope, "other", primary, []), /box changed/);
   assert.deepEqual(childRuntime(scope, "team", primary, [other]), { runtime: primary, fallbacks: [] });
+});
+
+test("a failed reducer returns item receipts and its error without repeating actions", async t => {
+  const h = harness();
+  t.after(h.cleanup);
+  let calls = 0, reduction = "";
+  const host = h.make(async (_agent, _conversation, brief) => {
+    const n = /Item (\d+) of/.exec(brief)?.[1];
+    if (!n) { reduction = brief; throw Error("context exceeded"); }
+    calls++;
+    return `receipt-${n} ${"x".repeat(9000)}\nHANDOFF: {"status":"done","reason":"ok"}`;
+  });
+  host.submit({ ...who, plan: plan(80, true) });
+  await host.idle();
+  assert.equal(calls, 80);
+  const report = h.delivered[0]!.text;
+  assert.ok(reduction.length <= 65536);
+  const last = JSON.parse(readFileSync(join(h.dir, "pending-work.jsonl"), "utf8").trim().split("\n").at(-1)!);
+  assert.equal(last.how, "partial");
+  assert.match(report, /partial .*summary failed[\s\S]*context exceeded/);
+  for (const text of [reduction, report]) {
+    assert.match(text, /truncated/);
+    for (let n = 1; n <= 80; n++) assert.ok(text.includes(`receipt-${n} `));
+  }
+});
+
+test("a blocked reducer cannot hide completed or unresolved items", async t => {
+  const h = harness();
+  t.after(h.cleanup);
+  const host = h.make(async (_a, _c, brief) => brief.includes("The last step")
+    ? 'x'.repeat(8000) + 'No ranking\nHANDOFF: {"status":"blocked","reason":"missing source"}'
+    : 'vendor price 42\nHANDOFF: {"status":"done","reason":"ok"}');
+  host.submit({ ...who, plan: plan(2, true) });
+  await host.idle();
+  assert.match(h.delivered[0]!.text, /missing source[\s\S]*vendor price 42/);
 });
