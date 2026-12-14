@@ -80,6 +80,8 @@ export interface AttentionItem {
   duty?: { kind: import("./routine-help.ts").HelpKind; version: number; process: string; alertId?: string };
   /** The task's stage by the table in task-stage.ts (INV-1464), on items that are about a task. */
   stage?: TaskStage;
+  /** The request has no registered continuation and is back with its requester. */
+  requestWait?: "handoff";
   /** For a question asked in a task's conversation: the work that waits on the person through it, which has no item of its own (INV-2750). */
   tasks?: string[];
   /** For a question: whom an answer goes to and the choices offered, so it can be answered where it is listed (INV-1825). */
@@ -659,9 +661,9 @@ export function attentionFor(input: AttentionInput): Attention {
       continue;
     }
     if (isMe(task.requester)) {
-      if (!later && stages[task.id] === "person/blocked" && requestWait(task) === "handoff") {
+      if (!answered && !later && stages[task.id] === "person/blocked" && requestWait(task) === "handoff") {
         mine.push({
-          kind: "waiting", decision: true, ref: task.id, stage: stages[task.id], title: task.title,
+          kind: "waiting", requestWait: "handoff", decision: true, ref: task.id, stage: stages[task.id], title: task.title,
           detail: "No continuation is scheduled. Open the original conversation to continue this request.",
           ignored: { code: "stays-stopped" },
           ...(task.assigneeId ? { with: input.nameOf(task.assigneeId) } : {}),

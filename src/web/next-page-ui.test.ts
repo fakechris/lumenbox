@@ -1882,8 +1882,10 @@ test("a draft, a proposal to close, and a nudge are decided on their own inbox r
   // Work that waits on the person is answered on its row, with the buttons its card has (INV-2189): drawn by the same two functions.
   const waiting = [{ id: "t5", status: "blocked", ask: { kind: "do" } }, { id: "t6", status: "review", reading: { phase: "review" } }];
   const t = (key: string) => key;
+  const owedText = pageFunction("owedText", { t, next: { rows: [] } });
+  assert.equal(owedText({ kind: "waiting", requestWait: "handoff", detail: "fallback" }), "ui.wr.blocker.handoff");
   const inboxRow = pageFunction("inboxRow", {
-    el, t, itemTitle: titleOf(), owedText: pageFunction("owedText", { t, next: { rows: [] } }), initial: () => "A", isTask: () => true, openPanel: () => {}, openChat: () => {}, failed: () => {}, settle: () => {}, inboxPlace: () => null,
+    el, t, itemTitle: titleOf(), owedText, initial: () => "A", isTask: () => true, openPanel: () => {}, openChat: () => {}, failed: () => {}, settle: () => {}, inboxPlace: () => null,
     postJson: (path: string, body: unknown) => { posted.push([path, body]); return Promise.resolve({}); },
     next: { rows: waiting }, nextNeedOf: nextLogic.nextNeedOf, canOperateInstallation: () => true, openSettingsPane: (pane: string) => posted.push(["settings", pane]),
     laterButton: () => el("button", "act", "Remind me later"), refreshSoon: () => {},
