@@ -4,7 +4,7 @@
  * the person afterwards, which "Needs you" must say; `reload` reloads the page after the step and checks it all again.
  * Every step is also held to the rules in walk-page.mjs `invariants`. The words are scripts/lib/walk-script.mjs's.
  */
-import { needsCount, observeInboxAnswer, until } from "./walk-page.mjs";
+import { needsCount, observeInboxAnswer, readQuestionLanding, until } from "./walk-page.mjs";
 import { FILE, SETUP } from "./walk-script.mjs";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -534,12 +534,12 @@ export const STEPS = [
       c.questionId = await row.getAttribute("data-question-id");
       if (!c.questionId) throw new Error("Inbox question did not expose its stable questionId");
       await row.locator(".open").click();
-      const card = c.page.locator(`.ask[data-question-id="${c.questionId}"]`);
-      await card.waitFor({ state: "visible", timeout: 10000 });
-      await c.page.waitForTimeout(300);
-      const cardBox = await card.boundingBox(), viewBox = await c.page.locator("#view").boundingBox();
-      c.questionCardLandingBox = { card: cardBox, view: viewBox };
-      c.questionCardOnLanding = Boolean(cardBox && viewBox && cardBox.y + cardBox.height > viewBox.y && cardBox.y < viewBox.y + viewBox.height);
+      const target = { questionId: c.questionId, conversation: c.questionTopic };
+      await until(c.page, async () => (await c.page.evaluate(readQuestionLanding, target)).card, 10000, 50);
+      await c.page.evaluate(() => render()); // The landed card must keep its position when replaced by a background redraw.
+      const landing = await c.page.evaluate(readQuestionLanding, target);
+      c.questionCardLandingBox = landing;
+      c.questionCardOnLanding = Boolean(landing.card && landing.view && landing.card.bottom > landing.view.top && landing.card.top < landing.view.bottom);
     },
     expect: async (c, seen) => [...want(has(seen.asks, c.s.region), `no question "${c.s.region}" in the thread: ${JSON.stringify(seen.asks)}`),
       ...want(Boolean(c.questionId), "Inbox navigation did not focus the original question by stable id"),
@@ -569,7 +569,15 @@ export const STEPS = [
       const submitted = c.page.waitForResponse(response => new URL(response.url()).pathname === "/api/prompt"
         && response.request().method() === "POST" && response.request().postDataJSON()?.questionId === c.questionId,
       { timeout: 5000 }).catch(() => null);
-      await row.locator(".question-answer button").click();
+      const send = row.locator(".question-answer button");
+      await send.hover();
+      await c.page.mouse.down();
+      try {
+        // A live Inbox refresh can land while the person's button is down.
+        await c.page.evaluate(async () => { await sliceRead("attention"); render(); });
+      } finally {
+        await c.page.mouse.up();
+      }
       c.said.push(c.w.askAnswer); c.questionTopicMessages.push(c.w.askAnswer);
       await until(c.page, () => c.page.evaluate(() => {
         const { formGone, needsGone } = window.__walkInboxAnswer;
