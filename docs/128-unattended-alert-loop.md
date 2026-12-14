@@ -31,10 +31,12 @@ done (INV-3004). 中文版：[128-unattended-alert-loop.zh](128-unattended-alert
    Then, in Automations, press **Try the check** once and turn the routine on. It runs every 15
    minutes, and at once whenever something calls its URL (shown in Settings → Automations).
 
-To let it send a message outside — to an operations chat, say — add an `outbound:` line to the
-routine (`send_alert:dingtalk:<chat id>`) and approve that version when its first message waits in
-the Outbox. Without an approved target it writes recommendations; a send it tries with a shell
-command is refused and the run ends blocked. Apply the template to every agent that should run the
+For host delivery declare `outbound: send_alert:dingtalk:<chat id>` and approve the
+routine version using the Outbox or Automation settings. Until all declared routes are approved,
+sandbox shell commands run offline. A command requiring the network (`network: true`) is refused
+before launch and the run records the block. A skill with its own CLI can instead keep its
+normal command policy without declaring a host route. Verify delivery with the sender’s receipt.
+Apply the template to every agent that should run the
 loop: each agent has its own computer, so each has its own routine, cursor and run history.
 
 The old "Critical alert watch" routine stays in the template: it only reads and recommends.
@@ -119,6 +121,6 @@ the runs cost a turn each.
 5. Switch the model to a wrong endpoint for two windows. Check the routine is not paused, the
    webhook gets one `run.failed`, and the first good run sends one `run.failed.resolved` and one
    recovery line.
-6. Switch to `act` only after the above, and approve the `outbound:` target's first message from
-   the Outbox. Check a send from a shell command is refused.
+6. Switch to `act` only after these checks. Before approval, verify a command with
+   `network: true` is refused before launch. Then approve the first declared message in the Outbox.
 7. After a day, read the run history: every run has an outcome, and no run is unreported.

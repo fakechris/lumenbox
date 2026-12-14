@@ -66,6 +66,10 @@ export const ROUTINE_GUIDE = [
  * that one is in every prompt of a box without this skill, and a check is something an agent looks up when it writes one.
  */
 const ROUTINE_CHECK_GUIDE = [
+  "Keep scripts and definitions in the skill folder. Changes there invalidate version approvals.",
+  'In routine bash calls use `mkdir -p "$LUMENBOX_ROUTINE_STATE"` and store logs and cursors there.',
+  "Read state as data. Never source or execute it. Set network=true when a command needs the network.",
+  "",
   "If most windows will find nothing to do — watching a queue, an inbox, a page — give it a check, so those",
   "windows cost no turn: `check: check.sh` names a script in the skill's own folder. The host runs it in the",
   "box before each timed window, as `sh check.sh <dir>`, where `<dir>` is a directory of the routine's own",

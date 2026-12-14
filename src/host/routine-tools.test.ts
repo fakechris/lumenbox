@@ -47,7 +47,7 @@ function call(id: string, name: string, input: Record<string, unknown>): Anthrop
   } as unknown as Anthropic.Message;
 }
 
-test("routineAllowsTool withholds orchestration fan-out tools on unattended turns unless declared (INV-2957)", () => {
+test("routineAllowsTool withholds orchestration fan-out tools on unbound wakes unless declared (INV-2957)", () => {
   for (const name of ["Fork", "Orchestrate", "Delegate", "SendToAgent"]) {
     assert.ok(ROUTINE_DEFAULT_WITHHELD_TOOLS.has(name), `${name} is withheld by default`);
     assert.equal(routineAllowsTool(name, undefined, true), false, `${name} is withheld on unattended turn without allowed-tools`);
@@ -113,7 +113,7 @@ test("formatForkPrompt and formatForkSteerPrompt preserve routine delegation con
   assert.match(FORK_PROMPT_LINE, /host:fork/, "child fork prompt explains host:fork relay standing");
 });
 
-test("unattended routine turn withholds Fork, Orchestrate, Delegate, and SendToAgent unless allowed-tools declares them (INV-2957)", async () => {
+test("an unbound synthetic turn withholds Fork, Orchestrate, Delegate, and SendToAgent unless allowed-tools declares them (INV-2957)", async () => {
   const offeredByCase: Record<string, string[]> = {};
 
   // 1) Unattended routine without allowed-tools: orchestration tools withheld.

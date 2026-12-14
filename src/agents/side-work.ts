@@ -60,5 +60,6 @@ export function isSideWork(focus: WorkAttention | undefined, agentId: string, me
 /** The first sender's messages, in order: one colleague's errand per side turn. */
 export function sideBatch(ready: readonly InboundMessage[]): InboundMessage[] {
   const first = ready[0];
-  return first === undefined ? [] : ready.filter(message => message.fromId === first.fromId && message.work?.id === first.work?.id);
+  if (!first || first.childScope) return first ? [first] : [];
+  return ready.filter(message => !message.childScope && message.fromId === first.fromId && message.work?.id === first.work?.id);
 }

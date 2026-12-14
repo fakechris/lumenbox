@@ -1,5 +1,6 @@
 /** Host-owned delegation boundary. Never parse these fields out of a model's brief. */
 import { createHash } from "node:crypto";
+import { isRoutineConversation } from "./routine-session.ts";
 import type { ToolContext } from "./tools.ts";
 import type { Runtime } from "./provider-fallback.ts";
 import { workerSlots } from "../config-custom-models.ts";
@@ -13,6 +14,7 @@ export interface ChildScope {
   workId?: string;
   boxId?: string;
   tools?: readonly string[];
+  routineParent?: { agentId: string; conversation: string; hostOutbound?: boolean };
   binding?: TaskBinding;
   runtime?: string;
   worker?: WorkerRoute;
@@ -85,10 +87,20 @@ export function itemScope(scope: ChildScope | undefined, index: number) {
   return choice ? { ...base, worker: choice } : base;
 }
 
+/** A peer retains its own identity, runtime and policy. Carry only the routine's constraints. */
+export function routinePeerScope(context: ToolContext): ChildScope | undefined {
+  const parent = context.routineParent ?? (context.conversation && isRoutineConversation(context.conversation)
+    ? { agentId: context.agent.id, conversation: context.conversation, hostOutbound: context.routineRunOf?.(context.conversation)?.hostOutbound }
+    : undefined);
+  if (!parent) return undefined;
+  return { routineParent: parent, tools: context.childTools, boxId: context.registry?.boxOf?.(context.agent.id)?.id };
+}
+
 export function childScope(context: ToolContext): ChildScope {
   const boxId = context.registry?.boxOf?.(context.agent.id)?.id;
   return {
     ...(boxId ? { boxId } : {}),
+    ...routinePeerScope(context),
     ...(context.workId ? { workId: context.workId } : {}),
     ...(context.caller?.userId ? { principalId: context.caller.userId } : {}),
     ...(context.caller?.orgReader ? { orgReader: context.caller.orgReader } : {}),

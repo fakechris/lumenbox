@@ -35,7 +35,7 @@ test("the incident's shapes: prose without a declaration is unreported and reach
     // The incident's send: a bare shell command to the declared chat. Refused before it reaches the box; the run is blocked
     // on the spot, and the `done` it declares afterwards does not change that.
     w.plans.push([
-      { call: "bash", input: { command: SEND } },
+      { call: "bash", input: { command: SEND, network: true } },
       { call: "ReportRoutineOutcome", input: { outcome: "done", reason: "sent A1" } },
       { say: "Sent." },
     ]);

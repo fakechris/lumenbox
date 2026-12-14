@@ -187,17 +187,12 @@ export class AgentBus {
     toId: string;
     text: string;
     priority?: boolean;
-    work?: WorkStamp; expectResult?: boolean;
+    work?: WorkStamp; expectResult?: boolean; childScope?: InboundMessage["childScope"];
     /** The sending turn was one somebody asked for (turn-standing.ts). */
     asked?: boolean;
     relayed?: boolean;
-  /**
-   * How many turns this message is from a person (INV-1277): 0 when the sending turn was
-   * opened by a person, else one more than the inbound that woke the sender. The bus refuses a
-   * send past the budget, so two agents correcting each other's numbers stop and wait for
-   * someone instead of running until their context is cut.
-   */
-  hops?: number;
+    /** Chain budget (INV-1277). Zero for a person, otherwise one more than the inbound hop count. */
+    hops?: number;
   }): string {
     const text = clampMessage(input.text ?? "", AGENT_MESSAGE_MAX_LENGTH);
     if (text.length === 0) return "Message was empty; nothing was sent.";
@@ -253,6 +248,7 @@ export class AgentBus {
     const message: InboundMessage = {
       ...(work ? { work } : {}), ...(!expectsResult ? {informational: true as const} : {}), ...(input.asked === true ? { asked: true as const } : {}),
       ...(work?.owner === target.id ? { conversation: work.conversation } : {}),
+      ...(input.childScope ? { childScope: input.childScope, steerable: false } : {}),
       id: randomUUID(),
       fromId: input.fromId,
       fromName,

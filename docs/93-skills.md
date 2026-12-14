@@ -151,7 +151,7 @@ refused, because the description is the only thing read when choosing a skill.
 | `max_runs` | How many timed runs a scheduled routine has before it is ended (§4). | It never ends by count. | Not a whole number from 1; set without a `schedule`. |
 | `for` | The id of the task a scheduled routine serves (`t12`); the routine is ended when that task is done or dropped (§4). | It serves no task. | More than one id; set without a `schedule`. |
 | `check` | A script in the skill's own folder (`check.sh`, `scripts/check.sh`) the host runs in the box before each timed window; when it says nothing changed, no turn starts (§4). | Every window runs. | A path outside the skill's folder, or one that would need quoting; set without a `schedule`. |
-| `handling` | `read-only` limits the model to read_file, list_dir, NothingToSay and ReportRoutineOutcome, intersected with the declared tools. The host can still execute the installed check. | `act` keeps the declared scope. | Any other value. |
+| `handling` | `read-only` intersects the agent’s tools and any explicit list with built-in observation capabilities. Mixed tools such as Jobs, arbitrary shell, delegation and unknown operations are excluded. The skill note lists removed entries. Run reporting and checkpoints stay available. The host can still execute the installed check. | `act` keeps the declared scope. | Any other value. |
 | `process` | Group routines with this business process name in the same sandbox. The run history records the parsed instructions’ revision and a reference to the input message. | — | — |
 | `process_owners` | Comma-separated names displayed together for the process. These names grant no access. | — | — |
 | `process_role` | The runner’s role in the process, such as collection or triage. Use `agent` to assign the runner. | — | — |
@@ -170,6 +170,23 @@ refused, because the description is the only thing read when choosing a skill.
 | `on_boot` | A shell line run once each time the box connects — a reboot, a recreate, an image upgrade (§2b). It must finish. It is not an agent turn. | — | The line names nothing a rebuild keeps (§2b). |
 | `daemon` | A shell line the host keeps running in the box. Started when the box connects, and again when it exits (§2b). | — | The line names nothing a rebuild keeps (§2b). |
 | `restart` | `always` brings the daemon back after it exits. `no` starts it once per connect. | `always` when `daemon` is set. | Any other word, or set without `daemon`. |
+
+A live run may use the agent’s existing collaboration tools unless restricted by the skill or agent.
+Forks and teammates inherit the tool intersection. Teammates keep their own identity and
+policy. A teammate needs both its own approval and the originator’s for a declared routine’s
+unrestricted shell launch. Unbound background triggers retain their previous limits.
+
+In routine shell calls, create `"$LUMENBOX_ROUTINE_STATE"` with `mkdir -p` for mutable logs,
+cursors and caches. This durable path is scoped to the box and routine. Move existing state
+there and update its writers before approving the new version. Treat state as data, never code.
+All files inside the skill folder still count towards its approved version, regardless of extension.
+
+For a skill using host delivery (`outbound`), the host can check the exact destination on a
+structured send. It cannot identify a CLI recipient. Pending full approval of this version,
+local sandbox shell calls run with networking disabled. Use `network: true` to require network
+access before starting. An unmet requirement blocks the run without creating a draft.
+A grant never overrides the agent’s command policy. Skills without host delivery retain
+their own CLI and their existing command policy. A successful exit alone proves no delivery.
 
 Advice that never refuses (`authoringHints`, shown for a skill with `authored_by`): a
 description that says what but not when, and an unattended skill whose body points at "the
