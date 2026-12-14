@@ -360,7 +360,11 @@ export class AcpDelegates {
         continue;
       }
       if (known === undefined) {
-        this.settle(watch, "failed", "the box no longer has this session, and a session is not re-run");
+        // A rebuilt or updated box (INV-3086: the new default image may not carry this engine) keeps
+        // the record and the work tree as they are; nothing is replayed and no other engine takes it.
+        this.settle(watch, "failed",
+          `the box no longer has this session, and a session is not re-run: its record and the files it changed stay as they are, and no other engine took it over. ` +
+          `To go on, give ${item.data.engine} a new brief with Delegate; if the box no longer carries ${item.data.engine}, Delegate offers to install it at its pinned version first`);
         continue;
       }
       // Detached: a record from before the restart. Load it, in its own cwd, with the same command.

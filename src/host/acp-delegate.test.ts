@@ -305,6 +305,9 @@ test("after a host restart a running session is watched again; after a box resta
     const spoke4 = Date.now() + 5_000;
     while (notes4.length === 0 && Date.now() < spoke4) await new Promise(resolve => setTimeout(resolve, 20));
     assert.match(notes4[0] ?? "", /failed.*no longer has this session/i);
+    // A box updated to an image without this engine (INV-3086): the record stays, nothing is
+    // replayed or handed to another engine, and the way on is named.
+    assert.match(notes4[0] ?? "", /no other engine took it over.*new brief with Delegate.*install it at its pinned version/);
     reborn.shutdown();
   } finally {
     f.cleanup();

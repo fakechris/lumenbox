@@ -5,21 +5,26 @@
  * and a model offered `claude` there would delegate to an engine that is not in the box. Where the
  * box's image says nothing about its engines (`engines` undefined), every preset is offered, which
  * is the definition every agent had before this existed, byte for byte.
+ *
+ * An engine the image installs on request (INV-3086: Claude Code and MCode on the default image) is
+ * offered and said to be not there yet, and its session form is promised only once it is installed.
  */
 import type Anthropic from "@anthropic-ai/sdk";
 import { ASYNC_CONTRACT } from "./async-contract.ts";
-import { presetsIn } from "./presets.ts";
+import { onRequestIn, presetsIn, type OfferedEngines } from "./presets.ts";
 
-export function delegateTool(engines?: readonly string[]): Anthropic.Tool {
+export function delegateTool(engines?: OfferedEngines): Anthropic.Tool {
   const presets = presetsIn(engines);
-  const sessions = presets.filter(preset => preset.acp !== undefined).map(preset => preset.name);
+  const onRequest = onRequestIn(engines);
+  const sessions = presets.filter(preset => preset.acp !== undefined && !onRequest.includes(preset.name)).map(preset => preset.name);
+  const laterSessions = presets.filter(preset => preset.acp !== undefined && onRequest.includes(preset.name)).map(preset => preset.name);
   return {
     name: "Delegate",
     description:
       "Hand a self-contained piece of work to a specialist engine installed in your " +
       "box — deep work on a repository, where reading dozens of files and iterating " +
       "against tests is the job itself. Available engines: " +
-      presets.map(preset => `${preset.name} (${preset.summary})`).join(" ") +
+      presets.map(preset => `${preset.name} (${preset.summary}${onRequest.includes(preset.name) ? " Not in this box until installed: ask the person, then use `install`." : ""})`).join(" ") +
       "\n\nIt runs as a background job and you get a job id back. " + ASYNC_CONTRACT +
       " `Jobs` shows how far it is and what it did. Say what done looks like — the engine cannot " +
       "ask you a question, so an ambiguous brief comes back as confident work on the " +
@@ -34,7 +39,9 @@ export function delegateTool(engines?: readonly string[]): Anthropic.Tool {
         ") the engine stays up between briefs: you get a session id, you are told when a brief " +
         "finishes, and meanwhile you can `steer` it with a correction, `cancel` the brief, give it " +
         "the next brief with `session_id` + `prompt`, or `close` it. Its permission questions go " +
-        "to the person through the usual approval."),
+        "to the person through the usual approval.") +
+      (laterSessions.length === 0 ? "" :
+        `\n\n${laterSessions.join(", ")} can run with mode "session" only once installed; until then it has no session here.`),
     input_schema: {
       type: "object",
       properties: {
@@ -94,6 +101,6 @@ export function delegateTool(engines?: readonly string[]): Anthropic.Tool {
 }
 
 /** The turn's tool list with `Delegate` described for this box's engines; untouched where they are unknown. */
-export function delegateIn(tools: Anthropic.Tool[], engines: readonly string[] | undefined): Anthropic.Tool[] {
+export function delegateIn(tools: Anthropic.Tool[], engines: OfferedEngines | undefined): Anthropic.Tool[] {
   return engines === undefined ? tools : tools.map(tool => (tool.name === "Delegate" ? delegateTool(engines) : tool));
 }

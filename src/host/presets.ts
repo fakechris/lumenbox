@@ -124,7 +124,12 @@ export function engineMissing(preset: Preset, paths: BoxPaths, found: string): s
     `Ask the person whether to install it (${pkg} ${version}, a few minutes, kept on the work ` +
     `volume) and if they say yes call Delegate again with \`install: true\`.`;
   if (paths.pinnedEngine === undefined) {
-    return `The ${preset.name} engine is not in this box. ${ask} Or an operator bakes it into the image with a version named at build.`;
+    // The default image carries opencode and pi only (INV-3086): a brief, or an earlier task, that
+    // names another engine gets this sentence, and nothing else is started in its place.
+    return (
+      `The ${preset.name} engine is not in this box: its image does not carry it and it has not been installed here. ` +
+      `${ask} No other engine is run in its place. Or an operator bakes it into the image with a version named at build.`
+    );
   }
   return (
     `The pinned ${preset.name} ${version} is not installed in this box (${found.trim() || "the probe found nothing"}). ` +
@@ -555,6 +560,30 @@ export function enginesCarried(contract: HealthResult["contract"]): readonly str
   return carried.length > 0 ? carried : undefined;
 }
 
+/**
+ * The engines a box offers to Delegate, carried first, with the ones it does not carry but installs
+ * on request named in `onRequest` (INV-3086). Still a list of names, so everything that only asks
+ * "may this engine be named here" reads it as before; the Delegate definition reads `onRequest` to
+ * say which are not there yet, and never promises a session from an engine that is not installed.
+ */
+export type OfferedEngines = readonly string[] & { readonly onRequest?: readonly string[] };
+
+/**
+ * The engines the image says may be installed on request (`onRequest` in its contract): only known
+ * presets, and never one it also carries — the carried version wins. Empty for an image that names
+ * none, which is every image before INV-3086 and the commercial pi-only image.
+ */
+export function enginesOnRequest(contract: HealthResult["contract"]): readonly string[] {
+  const listed = contract?.onRequest;
+  const named: readonly string[] = Array.isArray(listed) ? listed : [];
+  return PRESETS.filter(preset => named.includes(preset.name) && (contract?.engines?.[preset.name] ?? "") === "").map(preset => preset.name);
+}
+
+/** Which of a box's offered engines are installed on request rather than carried; none where that is not said. */
+export function onRequestIn(engines: OfferedEngines | undefined): readonly string[] {
+  return engines?.onRequest ?? [];
+}
+
 const OFFICIAL_IMAGE = `${BOX_IMAGE_REPO}:`;
 const UNSTATED_ENGINES = "这台沙盒没有说明它带着哪些引擎";
 
@@ -565,12 +594,22 @@ const UNSTATED_ENGINES = "这台沙盒没有说明它带着哪些引擎";
  * install-on-demand, and every preset is offered. Provenance applies only when the file is
  * absent. An official image we placed, or the person's own machine, still offers every preset.
  * Anything else offers none, and says so once. An empty list is not a refused connection.
+ *
+ * An image that names engines `onRequest` (INV-3086) offers those too, after what it carries and
+ * marked as such (`OfferedEngines`): Delegate's own probe then finds them installed or offers the
+ * install, so what is discovered is what is actually in the box.
  */
 export function enginesOffered(
   health: { contract?: HealthResult["contract"]; headless?: boolean },
   placed: { kind?: string; image?: string }
-): readonly string[] | undefined {
-  if (health.contract !== undefined) return enginesCarried(health.contract);
+): OfferedEngines | undefined {
+  if (health.contract !== undefined) {
+    const carried = enginesCarried(health.contract);
+    const onRequest = enginesOnRequest(health.contract);
+    // An image carrying nothing (an unpinned local build) stays install-on-demand for every preset.
+    if (onRequest.length === 0 || carried === undefined) return carried;
+    return Object.assign([...carried, ...onRequest], { onRequest });
+  }
   if (placed.kind === "host" || health.headless === true) return undefined;
   if (typeof placed.image === "string" && (placed.image.startsWith(OFFICIAL_IMAGE) || placed.image.startsWith(`${BOX_IMAGE_REPO}@sha256:`))) return undefined;
   console.error(`[box] ${UNSTATED_ENGINES}`);

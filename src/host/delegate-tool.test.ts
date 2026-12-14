@@ -46,6 +46,23 @@ test("what the image carries is what is offered; an image that says nothing keep
   assert.deepEqual(enumOf(piOnly), ["pi"]);
   for (const absent of ["opencode", "claude", "mcode"]) assert.doesNotMatch(piOnly.description ?? "", new RegExp(`\\b${absent} \\(`), `${absent} is not described as available`);
   assert.doesNotMatch(piOnly.description ?? "", /mode "session"/, "no engine here has a session form, so none is promised");
+
+  // The default image from INV-3086: opencode and pi carried, Claude Code and MCode installed on request.
+  const lean = { contract: 1, engines: { opencode: "1.18.25", claude: "", pi: "0.85.1", mcode: "" }, onRequest: ["claude", "mcode"] };
+  const offered = enginesOffered({ contract: lean }, { kind: "docker" });
+  assert.deepEqual([...(offered ?? [])], ["opencode", "pi", "claude", "mcode"], "carried first, then what installs on request");
+  assert.deepEqual(offered?.onRequest, ["claude", "mcode"]);
+  const leanTool = delegateTool(offered);
+  assert.deepEqual(enumOf(leanTool), ALL, "every engine may be named: the probe finds it installed or offers the install");
+  for (const later of ["claude", "mcode"]) assert.match(leanTool.description ?? "", new RegExp(`\\b${later} \\([^)]*Not in this box until installed`), `${later} is offered as not there yet`);
+  for (const carried of ["opencode", "pi"]) assert.doesNotMatch(leanTool.description ?? "", new RegExp(`\\b${carried} \\([^)]*Not in this box until installed`));
+  assert.doesNotMatch(leanTool.description ?? "", /With mode "session"/, "no installed engine has a session form, so none is promised now");
+  assert.match(leanTool.description ?? "", /mcode can run with mode "session" only once installed/);
+  // Installed afterwards, the engine is found by the probe; an image baking it in carries it, and its session is promised.
+  assert.match(delegateTool(enginesOffered({ contract: { ...lean, engines: { ...lean.engines, mcode: "0.6.12" }, onRequest: ["claude", "mcode"] } }, { kind: "docker" })).description ?? "", /With mode "session" \(engines that support it: mcode\)/, "a carried version wins over onRequest");
+  // Older images and the commercial pi-only image name nothing on request: unchanged.
+  assert.deepEqual(enginesOffered({ contract: { ...pinned, onRequest: [] } }, { kind: "docker" }), ["pi"]);
+  assert.deepEqual(enginesOffered({ contract: { ...pinned, onRequest: ["claude-code"] } }, { kind: "docker" }), ["pi"], "an unknown name offers nothing");
 });
 
 test("a missing contract offers every preset only for an official image or the person's machine", () => {

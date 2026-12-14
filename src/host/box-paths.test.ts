@@ -205,7 +205,7 @@ test("on a host box an engine the person installed themselves is never run in th
     assert.equal(run.code, 127);
     assert.doesNotMatch(run.out, /^own/m, "the person's engine did not run");
     assert.match(run.out, /the pinned claude 2\.1\.250 is not installed/);
-    assert.match(engineMissing(claude, DOCKER_BOX_PATHS, ""), /^The claude engine is not in this box\. .*Or an operator bakes it into the image/);
+    assert.match(engineMissing(claude, DOCKER_BOX_PATHS, ""), /^The claude engine is not in this box: its image does not carry it .*install: true.*No other engine is run in its place\. Or an operator bakes it into the image/);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

@@ -290,6 +290,8 @@ RUN printf '\n%s\n' \
 # pi runs without install hooks. mcode needs its native sqlite install hook.
 # Pin every enabled engine so an upgrade cannot change delegated work underneath an installation.
 # Pass e.g. --build-arg OPENCODE_VERSION=0.4.2 at build time. Empty pins leave engines disabled.
+# A release pins opencode and pi only (scripts/image-release.mjs, INV-3086); claude and mcode keep
+# their stages so LUMENBOX_RELEASE_ENGINES can still bake them in, and cost nothing when unpinned.
 # Skills are linked into the engines' search paths. Relay credentials are supplied per run and never enter the image.
 # mcode needs Node 22.19+ and a temporary MINIMAX_DATA_DIR for its per-run profile (INV-1233).
 FROM runtime AS engine-opencode
@@ -442,9 +444,24 @@ RUN set -e; \
 # The image contract: what this build carries, readable by boxd (in /health) and by the host
 # at box up, so "which engines does this box have" is a fact the box states rather than a
 # probe. Versions are the build args above; empty means not carried.
-RUN mkdir -p /etc/lumenbox \
-    && printf '{"contract":1,"engines":{"opencode":"%s","claude":"%s","pi":"%s","mcode":"%s"},"builtAt":"%s"}\n' \
-       "$OPENCODE_VERSION" "$CLAUDE_CODE_VERSION" "$PI_VERSION" "$MCODE_VERSION" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+#
+# `onRequest` names the engines this image does not carry but a host may offer to install, at
+# the host's pinned version on the work volume (INV-3086). The release default carries opencode
+# and pi and offers claude and mcode this way; a commercial pi-only build offers none. An engine
+# named here is never also carried, and a host that predates the field simply does not offer it.
+ARG ENGINES_ON_REQUEST=""
+RUN set -e; mkdir -p /etc/lumenbox; onRequest=""; \
+    for engine in $(printf '%s' "$ENGINES_ON_REQUEST" | tr ',' ' '); do \
+      case "$engine" in \
+        opencode) carried="$OPENCODE_VERSION" ;; claude) carried="$CLAUDE_CODE_VERSION" ;; \
+        pi) carried="$PI_VERSION" ;; mcode) carried="$MCODE_VERSION" ;; \
+        *) echo "ENGINES_ON_REQUEST names $engine, which is not an engine" >&2; exit 1 ;; \
+      esac; \
+      if [ -n "$carried" ]; then echo "ENGINES_ON_REQUEST names $engine, which this image carries" >&2; exit 1; fi; \
+      onRequest="${onRequest:+$onRequest,}\"$engine\""; \
+    done; \
+    printf '{"contract":1,"engines":{"opencode":"%s","claude":"%s","pi":"%s","mcode":"%s"},"onRequest":[%s],"builtAt":"%s"}\n' \
+       "$OPENCODE_VERSION" "$CLAUDE_CODE_VERSION" "$PI_VERSION" "$MCODE_VERSION" "$onRequest" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
        > /etc/lumenbox/contract.json
 
 # Independent layers so one new bundle does not invalidate its siblings.

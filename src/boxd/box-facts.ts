@@ -10,8 +10,8 @@ export function containerMemory(): { memory_bytes?: number } {
 }
 
 /** The image's own statement of what it carries; read once, absent on older images. */
-let contractCache: { contract: number; engines: Record<string, string>; builtAt?: string } | null | undefined;
-export function imageContract(): { contract: number; engines: Record<string, string>; builtAt?: string } | undefined {
+let contractCache: { contract: number; engines: Record<string, string>; onRequest?: string[]; builtAt?: string } | null | undefined;
+export function imageContract(): { contract: number; engines: Record<string, string>; onRequest?: string[]; builtAt?: string } | undefined {
   if (contractCache === undefined) {
     try {
       contractCache = JSON.parse(readFileSync("/etc/lumenbox/contract.json", "utf8")) as typeof contractCache;
