@@ -39,7 +39,7 @@ export async function routineReview(scheduler: Scheduler, body: Record<string, u
   if (!by || typeof slug !== "string" || typeof boxId !== "string" || !boxId || !slug) return denied;
   const key = scheduler.keyOf({ slug, boxId });
   const row = (await scheduler.status({ includeListeners: true })).find(r => r.slug === slug && r.boxId === boxId);
-  const routes = action === "routes" || action === "grantRoute";
+  const routes = action === "routes" || action === "grantRoute" || action === "releaseRoutes";
   if (!row || (routes ? !row.hostOutbound || deps.signedIn?.() !== by : !row.process)) return denied;
   const runner = scheduler.runnerDecision({ slug, boxId, ...(row.agent ? { runAs: row.agent } : {}) });
   const agent = runner.agent;
@@ -53,8 +53,19 @@ export async function routineReview(scheduler: Scheduler, body: Record<string, u
   if (routes) {
     if (deps.signedIn?.() !== by || !deps.grants) return denied;
     if (!live?.contentHash || live.unverified || live.slug !== slug || live.boxId !== boxId ||
-        !live.declared?.length || row.historyUnavailable || scheduler.revisions.unavailable) return stale;
+        row.historyUnavailable || scheduler.revisions.unavailable) return stale;
     const contentHash = live.contentHash;
+    if (!live.declared?.length) {
+      const binding = scheduler.routes.active(key);
+      if (!binding) return stale;
+      if (action === "routes") return { status: 200, body: { agent, contentHash, binding, routes: [] } };
+      if (action !== "releaseRoutes" || body.binding !== binding || body.agent !== agent ||
+          body.contentHash !== contentHash || scheduler.inFlight(key)) return stale;
+      deps.revoke(slug, agent, by);
+      return scheduler.routes.release(key, binding, by, agent, contentHash)
+        ? { status: 200, body: { released: true } } : stale;
+    }
+    if (action === "releaseRoutes") return stale;
     if (action === "routes") return { status: 200, body: { agent, contentHash, routes: live.declared } };
     const selected = live.declared.find(d => d.action === body.operation && d.channel === body.channel && d.target === body.target);
     if (body.agent !== agent || body.contentHash !== contentHash || !selected || scheduler.inFlight(key)) return stale;

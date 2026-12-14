@@ -131,6 +131,18 @@ function routineRoutePanel(box, routine) {
     open.disabled = true;
     postJson("/api/schedules/review", Object.assign({ action: "routes" }, scope)).then(function (data) {
       panel.replaceChildren(el("p", "why", t("ui.next.review.routeScope") + " · " + data.agent + " · " + data.contentHash.slice(0, 12)));
+      if (data.binding && !data.routes.length) {
+        var release = el("button", "act", t("ui.next.review.releaseRoutes"));
+        panel.replaceChildren(el("p", "why", t("ui.next.review.releaseScope") + " · " + data.agent + " · " + data.contentHash.slice(0, 12)), release);
+        release.addEventListener("click", function () {
+          release.disabled = true;
+          postJson("/api/schedules/review", Object.assign({ action: "releaseRoutes", agent: data.agent, contentHash: data.contentHash,
+            binding: data.binding }, scope)).then(function () {
+            panel.replaceChildren(el("p", "why", t("ui.next.review.routesReleased")));
+          }, function (error) { release.disabled = false; failed(error); });
+        });
+        return;
+      }
       data.routes.forEach(function (route) {
         var grant = el("button", "act", [t("ui.next.review.grantRoute"), route.action, route.channel, route.target].join(" · "));
         grant.addEventListener("click", function () {

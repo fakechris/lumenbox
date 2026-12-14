@@ -283,3 +283,66 @@ test("dispatch repeats the live run scope on direct and gateway calls", async ()
   }
   assert.deepEqual(w.ran, []);
 });
+
+test("unapproved routes restrict network tools across both dispatch paths, independent of consent tier", async () => {
+  const w = world();
+  const run: RoutineRunMarks = { state: "taken", hostOutbound: true };
+  let dispatched = 0;
+  const context = { ...w.context, routineRunOf: () => run, mcp: {
+    owns: (name: string) => name === "vendor__query",
+    call: async () => { dispatched++; },
+  }, fetchPage: () => { dispatched++; } } as unknown as ToolContext;
+  for (const tool of ["WebSearch", "WebFetch", "ReadFeishuDoc", "connector_request", "DingTalkWrite", "FeishuWrite",
+    "browser_open", "computer", "local_run", "RunOnHost", "vendor__query", "UseMcpTool"]) {
+    const result = await dispatchTool(tool, { tool: "vendor__query", arguments: {}, method: "GET" }, context);
+    assert.match(result.text, /not been approved by a person/, tool + " " + result.text);
+  }
+  assert.equal(dispatched, 0);
+  assert.equal(w.ran.length, 0);
+  assert.ok(run.parked);
+});
+
+test("child refusals mark only the originating live run even across work IDs", async () => {
+  const { hostExtrasForTurn } = await import("./routine-outbound.ts");
+  const { childScope } = await import("./child-scope.ts");
+  for (const conversation of ["fork/one", "peer-ada", "main"]) {
+    const w = world();
+    const initial: RoutineRunMarks & { id: string } = { state: "taken", id: "original", hostOutbound: true };
+    let live = initial;
+    const deps = { ...w.context, routineRunOf: (_conversation: string, _workId?: string) => live };
+    const origin = childScope({ ...deps, routineRunId: live.id }).routineParent!;
+    const child = { ...w.context, ...hostExtrasForTurn(deps, false, "child-work", origin), routineParent: origin, conversation };
+    assert.equal(child.routineRunOf?.(origin.conversation), undefined, "no authority to declare the parent outcome");
+    assert.equal((await dispatchTool("bash", { command: "worker", network: true }, child)).isError, true);
+    initial.declared = { outcome: "done" };
+    const end = routineRunEnd<{ result: "done" | "blocked"; reason?: string }>({ result: "done" }, initial, undefined);
+    assert.equal(end.result, "blocked");
+    assert.match(end.reason!, /not been approved/);
+    initial.state = "ended";
+    live = { state: "taken", id: "replacement" };
+    assert.equal((await dispatchTool("WebFetch", {}, child)).isError, true);
+    assert.equal(live.parked, undefined, "a stale child cannot block a new run of the same slug");
+  }
+});
+
+test("absence in a later catalog cannot erase a managed routine's policy, including after a damaged replay", async () => {
+  const { appendFileSync } = await import("node:fs");
+  const { RoutineRouteBindings } = await import("./routine-route-bindings.ts");
+  const path = join(tempDir("route-replay-"), "routes");
+  const w = world();
+  const key = "box-1/ops-watch";
+  let bindings = new RoutineRouteBindings(path);
+  w.context.routineOutbound!.required = (_slug, _agent, declared) => bindings.required(key, declared);
+  assert.equal((await w.bash("opaque", true)).isError, true);
+  w.skill.outbound = undefined;
+  w.files[DIR + "/SKILL.md"] = "---\nname: Ops watch\n---\nUpdated";
+  bindings = new RoutineRouteBindings(path);
+  assert.equal(bindings.required("another-box/ops-watch"), false);
+  assert.equal((await w.bash("opaque", true)).isError, true);
+  assert.ok(!w.ran.length);
+  assert.match((await w.bash("pwd")).text, /Network isolated/);
+  appendFileSync(path, "{torn");
+  bindings = new RoutineRouteBindings(path);
+  assert.equal((await w.bash("opaque", true)).isError, true);
+  assert.throws(() => bindings.epoch(key), /unavailable/);
+});

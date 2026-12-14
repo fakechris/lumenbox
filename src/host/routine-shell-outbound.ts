@@ -1,7 +1,8 @@
 /** Enforce capabilities before launch. The host cannot infer a CLI's effect or recipient. */
 import { createHash } from "node:crypto";
+import { routineExternal } from "./side-effects.ts";
 import { requestedSecrets } from "./sandbox-secrets.ts";
-import type { PolicyRequest } from "./policy.ts";
+import type { PolicyGate, PolicyRequest } from "./policy.ts";
 import { routineStateDir } from "./box-paths.ts";
 import { markRoutineParked } from "./routine-outcome.ts";
 import { routineOfConversation } from "./routine-session.ts";
@@ -10,42 +11,59 @@ import type { ToolContext } from "./tools.ts";
 type ToolRequest = Extract<PolicyRequest, { kind: "tool" }>;
 type Launch = { request: ToolRequest; offline?: boolean; notice?: string; stateDir?: string; cwdFile?: string; restore?: boolean };
 
-export async function routineShellGate(request: ToolRequest, context: ToolContext): Promise<Launch | { refused: string }> {
-  if (request.tool !== "bash" && request.tool !== "Delegate") return { request };
+type LaunchContext = Pick<ToolContext, "routineParent" | "routineOriginOf" | "conversation" | "routineRunOf" |
+  "routineOutbound" | "boxKind" | "boxWorkDir" | "defaultCwd" | "mcp"> & {
+  agent: { id: string };
+  registry?: ToolContext["registry"];
+  policy?: Partial<Pick<PolicyGate, "checkRoutineOutbound">>;
+  check?: { hostOutbound?: boolean; boxId?: string };
+};
+
+export async function routineShellGate(request: ToolRequest, context: LaunchContext): Promise<Launch | { refused: string }> {
+  const mcp = !!request.gateway || context.mcp?.owns(request.tool);
+  // Structured sends have a separate exact-route check and approval queue.
+  if (!mcp && (request.tool === "SendRoutineMessage" || !routineExternal(request.tool))) return { request };
   const input = request.input;
-  if (request.tool === "Delegate" && typeof input.session_id === "string" && input.session_id &&
+  if (!mcp && request.tool === "Delegate" && typeof input.session_id === "string" && input.session_id &&
       (input.close === true || input.cancel === true)) return { request };
   const conversation = context.routineParent?.conversation ?? context.conversation ?? "";
   const slug = routineOfConversation(conversation);
   if (slug === undefined) return { request };
   const stateDir = routineStateDir({ kind: context.boxKind, workDir: context.boxWorkDir }, slug) + "/data";
   const { routineOutbound: bridge, policy, agent } = context;
-  const run = context.routineRunOf?.(conversation);
-  const bound = context.routineParent?.hostOutbound || run?.hostOutbound;
+  const runOf = context.routineParent ? context.routineOriginOf : context.routineRunOf;
+  const run = runOf?.(conversation);
+  const bound = context.check?.hostOutbound || context.routineParent?.hostOutbound || run?.hostOutbound;
   const origin = context.routineParent?.agentId ?? agent.id;
-  const declared = await bridge?.declared(slug, origin);
-  // No host delivery contract: the skill uses the agent's normal command policy.
-  if (!bound && !declared?.length) return { request, stateDir };
-
   const restricted = (reason: string): Launch | { refused: string } => {
     const why = reason + " The signed-in owner can review this version under Automations → Outbound permissions.";
-    if (request.tool === "bash" && context.boxKind !== "host" && input.network !== true &&
+    if (!mcp && request.tool === "bash" && context.boxKind !== "host" && input.network !== true &&
         !input.desktop && !requestedSecrets(input.secrets, input.secret_stdin).names.length) {
       const session = createHash("sha256").update(JSON.stringify([agent.id, context.conversation])).digest("hex");
-      const cwdFile = input.background === true ? undefined : stateDir + "/.cwd-" + session;
-      return { request, stateDir, cwdFile, restore: !input.cwd && !context.defaultCwd, offline: true, notice: "Network isolated. " + why + "\n" };
+      const cwdFile = context.check || input.background === true ? undefined : stateDir + "/.cwd-" + session;
+      return { request, stateDir, cwdFile, restore: !input.cwd && !context.defaultCwd, offline: true, notice: "Network isolated for this shell command only. " + why + "\n" };
     }
-    markRoutineParked(context.routineRunOf, conversation, { reason: "Network launch refused. " + why });
-    return { refused: "Outcome: refused — no command ran. " + why };
+    if (!run?.parked?.draftId) markRoutineParked(runOf, conversation, { reason: "Network launch refused. " + why });
+    return { refused: "Outcome: refused — " + (request.tool === "bash" ? "no command ran. " : "tool did not run. ") + why };
   };
 
-  const resolved = await bridge?.resolve(slug, agent.id);
-  const boxId = context.registry?.boxOf?.(agent.id)?.id;
-  if (!policy || !declared?.length || !resolved?.contentHash || resolved.unverified || resolved.slug !== slug ||
+  const unreadable = "The current routine definition or its outbound permissions could not be verified.";
+  let declared: readonly import("./routine-grants.ts").RoutineOutboundDeclaration[] | undefined;
+  let resolved: import("./routine-outbound.ts").RoutineOutboundResolution | undefined;
+  try {
+    declared = bridge ? await bridge.declared(slug, origin) : undefined;
+    const required = bridge?.required?.(slug, origin, !!declared?.length);
+    if (!bound && !required && !declared?.length) return { request, stateDir };
+    resolved = await bridge?.resolve(slug, agent.id);
+  } catch { return restricted(unreadable); }
+  if (context.routineParent?.runId && run?.state !== "taken")
+    return restricted("The originating routine run is no longer active.");
+  const boxId = context.check?.boxId ?? context.registry?.boxOf?.(agent.id)?.id;
+  if (!policy?.checkRoutineOutbound || !declared?.length || !resolved?.contentHash || resolved.unverified || resolved.slug !== slug ||
       (boxId && resolved.boxId !== boxId) || declared.length !== resolved.declared?.length ||
       declared.some(({ action, channel, target }) => !resolved.declared?.some(d =>
         d.action === action && d.channel === channel && d.target === target))) {
-    return restricted("The current routine definition or its outbound permissions could not be verified.");
+    return restricted(unreadable);
   }
   // The shell is opaque. A partial grant cannot unlock it. Target-level enforcement
   // and delivery receipts are available only for structured host sends.

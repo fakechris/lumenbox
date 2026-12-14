@@ -432,6 +432,34 @@ test("a missing host channel cannot change an approved routine draft into a diff
   } finally { h.cleanup(); }
 });
 
+test("uncertain, queued and concurrent deliveries block rewrites on this run and route only", async () => {
+  for (const mode of ["unknown", "exception", "queued"]) {
+    const h = makeHarness({});
+    try {
+      const declaration = h.skill.outbound![0]!;
+      const marks: RoutineRunMarks = { state: "taken", declared: { outcome: "done" } };
+      const context = { ...h.context, routineRunOf: () => marks };
+      const bridge = context.routineOutbound!;
+      h.routineGrants.approve({ slug: "daily-brief", agentId: "agent-ada", contentHash: h.currentHash(), grants: [declaration], by: "user:ada" });
+      let attempts = 0;
+      bridge.deliver = async () => {
+        attempts++;
+        if (mode === "exception") throw new Error("no receipt");
+        return { delivered: false, queued: mode === "queued" };
+      };
+      const send = (body: string) => dispatchRoutineOutbound(context, { ...declaration, body, why: "report" });
+      for (const result of [...await Promise.all([send("A"), send("reworded")]), await send("new wording")]) {
+        assert.equal(result.outcome, "unknown");
+        assert.match(result.text, /Do not resend/);
+        assert.doesNotMatch(result.text, /Outcome: failed/);
+      }
+      assert.equal(attempts, 1);
+      assert.equal(routineRunEnd({ result: "done" as const }, marks, undefined).result, "blocked");
+      assert.equal(h.outbox.waiting().length, 0);
+    } finally { h.cleanup(); }
+  }
+});
+
 test("only a confirmed retry of the same direct send clears its hold, independently of drafts", async () => {
   const h = makeHarness({});
   try {

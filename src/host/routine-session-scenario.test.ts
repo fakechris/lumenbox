@@ -268,21 +268,29 @@ test("a scheduled peer inherits only the intersection and cannot launch on an un
   const parsed = parseSchedule("@every 1d");
   assert.ok("schedule" in parsed);
   const dir = tempDir("routine-peer-");
-  let sent = false, attempts = 0;
+  let sent = false, attempts = 0, reported = false;
+  let peerDone!: () => void;
+  const peerFinished = new Promise<void>(resolve => { peerDone = resolve; });
   const reports: string[] = [], launched: string[] = [], rosters: string[][] = [];
   const episode = await runEpisode({
     team: [{ name: "Nova" }, { name: "Rex", tools: ["bash", "read_file", "write_file"] }], says: [],
     shell: async command => { launched.push(command); return { stdout: "", stderr: "", exit_code: 0, timed_out: false }; },
-    script: ({ agent, offered, messages }) => {
+    script: async ({ agent, offered, messages }) => {
       if (agent === "Rex") {
         rosters.push(offered);
         if (!attempts++) return { call: "bash", input: { command: "opaque", network: true } };
         reports.push(JSON.stringify(messages.at(-1)));
+        peerDone();
         return { say: "Review complete." };
       }
       if (!sent) {
         sent = true;
         return { call: "SendToAgent", input: { target_id: "Rex", message: "Check the records", expect_result: false } };
+      }
+      await peerFinished;
+      if (!reported) {
+        reported = true;
+        return { call: "ReportRoutineOutcome", input: { outcome: "done" } };
       }
       return { say: "Recorded." };
     },
@@ -291,9 +299,12 @@ test("a scheduled peer inherits only the intersection and cannot launch on an un
         slug: "sync", name: "Sync", path: "/home/box/work/skills/sync/SKILL.md", schedule: parsed.schedule,
         hostOutbound: true, allowedTools: ["SendToAgent", "bash", "read_file", "Fork"], whenIdle: "run",
       }]);
-      assert.deepEqual(await world.start().runNow("sync"), { ok: true });
+      const scheduler = world.start();
+      assert.deepEqual(await scheduler.runNow("sync"), { ok: true });
       await world.settled();
       await conversationIdle(bus, registry.resolve("Rex").id, "main");
+      assert.equal(scheduler.runs("sync")[0]?.outcome, "blocked");
+      assert.match(scheduler.runs("sync")[0]?.reason ?? "", /could not be verified/);
     },
   });
   episode.cleanup();

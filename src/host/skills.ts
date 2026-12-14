@@ -12,8 +12,8 @@ import { residenceFrom, type Residence } from "./skill-residence.ts";
 import { routineCheckFrom } from "./routine-check.ts";
 import { type RoutineEnd, routineEndFrom } from "./routine-end.ts";
 import { type RoutineOutboundDeclaration, routineOutboundFrom } from "./routine-grants.ts";
-import { declaredTools, routineReadTool } from "./side-effects.ts";
-import { DESKTOP_TOOLS, declaresDesktop } from "./desktop-tools.ts";
+import { declaredTools, routineReadDefaults, routineReadTool } from "./side-effects.ts";
+import { declaresDesktop } from "./desktop-tools.ts";
 import { engineToolNames } from "./engine-tools.ts";
 import { DOCKER_BOX_PATHS } from "./box-paths.ts";
 import { type Urgency, urgencyOf } from "./event-urgency.ts";
@@ -605,7 +605,7 @@ export function skillFrom(
       ...(parsed.meta.escalate !== undefined && parsed.meta.escalate.trim() !== "" ? { escalate: parsed.meta.escalate.trim() } : {}),
       ...(handling ? { handling } : {}),
       ...(handling === "read-only" ? {
-        allowedTools: (allowed?.tools ?? declaredTools().filter(name => !DESKTOP_TOOLS.has(name))).filter(routineReadTool),
+        allowedTools: (allowed?.tools ?? routineReadDefaults()).filter(routineReadTool),
       } : allowed !== undefined ? { allowedTools: allowed.tools } : {}),
       ...(skillNeedsFrom(parsed.meta) !== undefined ? { needs: skillNeedsFrom(parsed.meta)! } : {}),
       ...(setup.setup !== undefined ? { setup: setup.setup } : {}),

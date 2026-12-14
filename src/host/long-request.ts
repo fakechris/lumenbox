@@ -66,6 +66,7 @@ type AlertPolicy = (task: Task, limit: "continuations" | "deadline") => boolean;
 
 /** Registration and dispatch share the organisation's policy and deduplicated alerts. */
 export function runLimit(task: Task, limits: LongRequestLimits, spent: LongRequestLimits, alerts?: AlertPolicy) {
+  if (limits.continuations === 0) return "continuations"; // Explicitly disabled even in alert-only organisations.
   if (spent.continuations >= limits.continuations && !alerts?.(task, "continuations")) return "continuations";
   if (spent.activeMs >= limits.activeMs && !alerts?.(task, "deadline")) return "deadline";
   return undefined;

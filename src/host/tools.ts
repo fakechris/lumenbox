@@ -340,7 +340,7 @@ export interface ToolContext extends TellContext {
   /** The fork ledger (docs/32). Absent means forks are not recorded — tests, or nobody. */
   pendingWork?: PendingWork;
   /** Verbatim triggering user request forwarded by the host to spawned forks (INV-2603); the routine Run that opened the turn, if one did (INV-2974). */
-  forwardedRequest?: string; routineRunId?: string;
+  forwardedRequest?: string; routineRunId?: string; routineOriginOf?: RoutineRunOf;
   /** Optional poll/wait overrides for fork approval bubbling tests (INV-2603). */
   forkConsentOptions?: { pollMs?: number; waitMs?: number };
   /** Execution mode (`explore` read-only vs `execute`) and bound working dir for a fork child (INV-2605). */
@@ -2510,15 +2510,12 @@ export async function dispatchTool(
   if (createsPersonResponse(name, input) && context.personCanAnswer !== true && !forkRefusal) {
     return { text: `${name} is unavailable without a live person on this turn. Continue without creating a request or card.`, isError: true };
   }
+  const gated = await routineShellGate(toolGateRequest(name, input, context), context); if ("refused" in gated) return { text: gated.refused, isError: true };
   // This computer's tools ask the gate themselves, once, after deciding what is reachable (local-tools.ts); never in a fork.
   if (isLocalCall(name) && !isForkConversation(context.conversation)) {
     noteRoutineAction(context.routineRunOf?.(context.conversation ?? MAIN_CONVERSATION), name, input);
     return localTool(name, input, context, { box: boxOfAgent(context), unavailable: HOST_EXECUTION_UNAVAILABLE, ...callFor(context) });
   }
-  // Before the switch, so no tool added later can bypass it. A refusal comes back as a tool error:
-  // the model sees why, and can stop or ask, rather than retrying into a wall.
-  // Who is calling, for whom, on which task and machine: one request (run-later-gate.ts), asked again by a file tool whose write runs later (INV-1861).
-  const gated = await routineShellGate(toolGateRequest(name, input, context), context); if ("refused" in gated) return { text: gated.refused, isError: true };
   // SendRoutineMessage checks the same request once it has the verified definition and destination.
   const gateRequest = gated.request, decision = name === ROUTINE_OUTBOUND_TOOL ? undefined : context.policy?.check(gateRequest);
   if (decision !== undefined && !decision.allow) {

@@ -46,51 +46,51 @@ export interface SideEffect {
   action?: string;
 }
 
-const DECLARED: Record<string, SideEffect & { mixed?: boolean }> = {
+const DECLARED: Record<string, SideEffect & { mixed?: boolean; external?: boolean; routineDefault?: boolean }> = {
   // Looks.
   FindMcpTool: { tier: "observe" },
-  read_file: { tier: "observe" },
-  list_dir: { tier: "observe" },
+  read_file: { routineDefault: true, tier: "observe" },
+  list_dir: { routineDefault: true, tier: "observe" },
   Teammates: { tier: "observe" },
   Jobs: { tier: "observe", mixed: true },
   ReadHistory: { tier: "observe" }, SearchHistory: { tier: "observe" }, // every conversation it may read (INV-1751)
   ReadKept: { tier: "observe" },
   OtherThreads: { tier: "observe" },
   Recall: { tier: "observe" },
-  WebFetch: { tier: "observe" },
-  PoppyDiscover: { tier: "observe" },
+  WebFetch: { external: true, tier: "observe" },
+  PoppyDiscover: { external: true, tier: "observe" },
   // Decided per call by its method, like connector_request (sideEffectOf); this is the default.
   PoppyRequest: { tier: "reach", action: "send a signed request to a company" },
-  PoppyStatus: { tier: "observe" },
+  PoppyStatus: { external: true, tier: "observe" },
   // A message the agent wrote, sent to a company's own agent: past the box, to somebody else.
   PoppyConverse: { tier: "reach", action: "send a message to a company's agent" },
-  WebSearch: { tier: "observe" },
-  ReadFeishuDoc: { tier: "observe" },
+  WebSearch: { external: true, tier: "observe" },
+  ReadFeishuDoc: { external: true, tier: "observe" },
   WaitForControl: { tier: "observe", mixed: true },
   // Ends the turn with nothing delivered; the reason goes in the record (INV-775).
-  NothingToSay: { tier: "observe" },
-  browser_pages: { tier: "observe", mixed: true },
-  browser_snapshot: { tier: "observe" },
-  browser_verify_write: { tier: "observe" },
+  NothingToSay: { routineDefault: true, tier: "observe" },
+  browser_pages: { external: true, tier: "observe", mixed: true },
+  browser_snapshot: { external: true, tier: "observe" },
+  browser_verify_write: { external: true, tier: "observe" },
   RunOperation: { tier: "reach", action: "replay a taught browser operation" },
-  browser_read: { tier: "observe" },
-  browser_scroll: { tier: "observe", mixed: true },
-  browser_wait_for: { tier: "observe" },
+  browser_read: { external: true, tier: "observe" },
+  browser_scroll: { external: true, tier: "observe", mixed: true },
+  browser_wait_for: { external: true, tier: "observe" },
 
   // The box, the agent's own records, the board, the team, and the person who asked.
-  bash: { tier: "self" },
+  bash: { external: true, tier: "self" },
   edit_file: { tier: "self" },
   write_file: { tier: "self" },
-  computer: { tier: "self" },
-  browser_open: { tier: "self" },
-  browser_act: { tier: "self" },
+  computer: { external: true, tier: "self" },
+  browser_open: { external: true, tier: "self" },
+  browser_act: { external: true, tier: "self" },
   Fork: { tier: "self" },
   // The fan-out itself is the agent's own work; a large one asks the person through its own gate.
   Orchestrate: { tier: "self" },
-  Delegate: { tier: "self" },
+  Delegate: { external: true, tier: "self" },
   SetPlan: { tier: "self" },
   Checkpoint: { tier: "self" },
-  ReportRoutineOutcome: { tier: "self" },
+  ReportRoutineOutcome: { routineDefault: true, tier: "self" },
   SendRoutineMessage: { tier: "reach" },
   SetTodos: { tier: "self" },
   ClaimWork: { tier: "self" },
@@ -100,7 +100,7 @@ const DECLARED: Record<string, SideEffect & { mixed?: boolean }> = {
   TaskProgress: { tier: "self" },
   Tasks: { tier: "self" },
   // Copies a file off the box onto the task's record and, in a chat, into the outbox for the person who asked (INV-1663).
-  DeliverFile: { tier: "self" },
+  DeliverFile: { external: true, tier: "self" },
   // Records the member's own desktop and keeps the report beside the board (INV-1925).
   Verify: { tier: "self" },
   HandBack: { tier: "self" },
@@ -129,19 +129,29 @@ const DECLARED: Record<string, SideEffect & { mixed?: boolean }> = {
   browser_upload: { tier: "reach", action: "upload a file from the box to a web page" },
   // Office writes (INV-754): the person's own documents, tables, tasks and calendar are `self`;
   // the call is raised to `reach` when it names anyone else — see `sideEffectOf`.
-  FeishuWrite: { tier: "self" },
-  DingTalkWrite: { tier: "self" },
+  FeishuWrite: { external: true, tier: "self" },
+  DingTalkWrite: { external: true, tier: "self" },
 
   // Authority.
   RunOnHost: { tier: "credential", action: "run a command on the person's own machine" },
   // This computer (INV-2394): reading a connected folder is a read; a copy out and a command ask by themselves (local-consent.ts).
   local_files: { tier: "observe", mixed: true },
-  local_copy: { tier: "self", action: "copy a file between this computer and the sandbox" },
+  local_copy: { external: true, tier: "self", action: "copy a file between this computer and the sandbox" },
   local_run: { tier: "credential", action: "run a command on this computer" },
   browser_fill_secret: { tier: "credential", action: "type a stored secret into a web page" },
   CreateAgent: { tier: "credential", action: "create a new agent with its own tools" },
   UpdateAgent: { tier: "credential", action: "change an agent's tools or instructions" },
 };
+
+/** Reading a remote URL can transmit data. Consent tier and network access are independent. */
+export function routineExternal(name: string): boolean {
+  const entry = Object.hasOwn(DECLARED, name) ? DECLARED[name] : undefined;
+  return !entry || !!entry.external || entry.tier === "reach" || entry.tier === "credential" || entry.tier === "irreversible";
+}
+
+export function routineReadDefaults(): string[] {
+  return declaredTools().filter(name => DECLARED[name]?.routineDefault);
+}
 
 /** A tool-level scope must cover every input, including actions such as Jobs.kill. */
 export function routineReadTool(name: string): boolean {
@@ -182,7 +192,10 @@ export function sideEffectOf(tool: string, input: Record<string, unknown> = {}):
     return { tier: "self" };
   }
   const declared = DECLARED[tool];
-  if (declared !== undefined) return declared.mixed ? { tier: declared.tier } : declared;
+  if (declared !== undefined) {
+    const { tier, action } = declared;
+    return action === undefined ? { tier } : { tier, action };
+  }
   // A delegated engine's own tool, as the MCP face names what it does not map: read by what it
   // maps to here, so an engine reading a file is not counted as reaching outside. Unmapped, it is
   // an engine tool we cannot see into, which is `reach` like any other.

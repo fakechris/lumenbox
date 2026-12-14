@@ -27,7 +27,7 @@ class Node {
 
 const t = (key: string, args?: Record<string, unknown>) => tr(key, "en", args as Record<string, string>);
 
-function page(role: "driver" | "viewer", hostOutbound = false) {
+function page(role: "driver" | "viewer", hostOutbound = false, binding?: string) {
   const posts: { path: string; body: unknown }[] = [];
   // The server's state: untried until the one trial, which a cursor-keeping script answers run, then skip.
   let check: Record<string, unknown> = { path: "check.sh", ready: false, failures: 0 };
@@ -43,7 +43,7 @@ function page(role: "driver" | "viewer", hostOutbound = false) {
     postJson: (path: string, body: unknown) => {
       posts.push({ path, body: JSON.parse(JSON.stringify(body)) });
       if (path === "/api/schedules/review") return Promise.resolve({ agent: "ada", contentHash: "version1",
-        routes: [{ action: "send_alert", channel: "team", target: "room" }] });
+        binding, routes: binding ? [] : [{ action: "send_alert", channel: "team", target: "room" }] });
       check = { path: "check.sh", ready: true, failures: 0, triedChanged: "2026-12-07T09:00:00Z", triedUnchanged: "2026-12-07T09:00:01Z" };
       return Promise.resolve({ ok: true, tried: [{ verdict: "changed", said: "1 new order" }, { verdict: "unchanged" }], check });
     },
@@ -97,4 +97,18 @@ test("an owner can inspect a declared route and grant just that version without 
     { action: "grantRoute", slug: "order-watch", boxId: "ops", agent: "ada", contentHash: "version1", operation: "send_alert", channel: "team", target: "room" },
   ]);
   assert.match(at.text(), /Granted without sending/);
+});
+
+test("a removed declaration requires a separate release with the reviewed binding and version", async () => {
+  const at = page("driver", true, "binding-1");
+  await at.open();
+  at.button("ui.next.review.routes")!.handlers.get("click")!();
+  await at.settle();
+  assert.equal(at.posts.length, 1);
+  assert.equal(at.button("ui.next.review.grantRoute"), undefined);
+  at.button("ui.next.review.releaseRoutes")!.handlers.get("click")!();
+  await at.settle();
+  assert.deepEqual(at.posts[1]?.body, { action: "releaseRoutes", slug: "order-watch", boxId: "ops",
+    agent: "ada", contentHash: "version1", binding: "binding-1" });
+  assert.match(at.text(), /Normal permissions restored/);
 });
