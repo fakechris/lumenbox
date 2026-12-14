@@ -1,5 +1,10 @@
 ## What was wrong
 
+<!-- For host controls, compare with the original request and prior acceptance (AGENTS.md).
+     Link the decision evidence. Which old path must still work, which action must still be
+     refused, and which host observations distinguish them? Account for each displaced criterion.
+     For a new hard decision, include the counterexample check and its limits. -->
+
 ## What changed
 
 ## How it was verified
