@@ -256,3 +256,15 @@ test("a partial answer already shown does not stop the retry, but is flagged", (
   });
   assert.equal(decision.retry, true);
 });
+
+test("a routine can wait through a gateway outage on the same request without replaying tools (INV-3070)", () => {
+  const failed = { error: { status: 503 }, attempt: CAPACITY_POLICY.maxAttempts, aborted: false, outputProduced: true };
+  assert.equal(decideRetry(failed).retry, false);
+  const routine = { ...failed, preserveRun: true };
+  for (const [extra, delay] of [60_000, 120_000, 240_000].entries()) {
+    assert.equal(decideRetry({ ...routine, attempt: routine.attempt + extra }).delayMs, delay);
+  }
+  assert.equal(decideRetry({ ...routine, attempt: routine.attempt + 3 }).retry, false);
+  assert.equal(decideRetry({ ...routine, aborted: true }).retry, false);
+  assert.equal(decideRetry({ ...routine, error: { status: 401 } }).retry, false);
+});

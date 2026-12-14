@@ -30,6 +30,7 @@
  * rate limit.
  */
 
+import { ROUTINE_RETRIES, routineRetryDelayMs } from "./routine-retry.ts";
 import { envNumber } from "../config.ts";
 import { dispositionOf } from "./disposition.ts";
 import { providerErrorType } from "./failure-taxonomy.ts";
@@ -451,6 +452,8 @@ export interface RetryDecision {
 }
 
 export interface RetryInput {
+  /** Spend the scheduled backoffs here when replaying the routine would lose scope or repeat effects. */
+  preserveRun?: boolean;
   error: unknown;
   /** 1-based; the attempt that just failed. */
   attempt: number;
@@ -493,6 +496,13 @@ export function decideRetry(input: RetryInput): RetryDecision {
   }
 
   if (input.attempt >= policy.maxAttempts) {
+    // Only the provider request failed. The existing abort signal, retry ledger and tool results
+    // stay with this turn. No new trigger, tool dispatch or scheduler retry is created.
+    const extra = input.attempt - policy.maxAttempts + 1;
+    if (input.preserveRun && policy.maxAttempts > 1 && extra <= ROUTINE_RETRIES) {
+      return { retry: true, delayMs: routineRetryDelayMs(extra), kind, serverPaced: false,
+        reason: "waiting for the provider to resume the current routine with its original receipts" };
+    }
     return {
       retry: false,
       delayMs: 0,

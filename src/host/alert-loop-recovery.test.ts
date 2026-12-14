@@ -155,3 +155,22 @@ test("INV-3007: unscoped webhook help can be resolved by a subsequent success", 
     assert.ok(!routineEntries(w).some(e => e.help && !e.resolvedAt));
   });
 });
+
+test("gateway errors after bash keep the original webhook and tool result without a second read (INV-3070)", { timeout: 30000 }, async () => {
+  await withAlertLoop(async w => {
+    const fail = () => { throw Object.assign(new Error("service unavailable"), { status: 503 }); };
+    w.feed.set("A1", "A1 original data");
+    const [read] = handled(["A1"]);
+    w.plans.push([read!, fail, fail, ({ opening, lastResult }) => {
+      assert.match(opening, /event-37/);
+      assert.match(lastResult, /A1 original data/);
+      return { call: "ReportRoutineOutcome", input: { outcome: "done", alertIds: ["A1"], reason: "handled A1" } };
+    }, { say: "Handled." }]);
+    await w.webhook("event-37");
+    await w.settle();
+    assert.deepEqual(w.runs().map(run => run.outcome), ["done"]);
+    assert.equal(w.commands.filter(command => command === SOURCE).length, 1);
+    assert.deepEqual(events(w), []);
+    assert.deepEqual(routineEntries(w), []);
+  });
+});

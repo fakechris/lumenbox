@@ -126,7 +126,7 @@ export function exceptionKey(failure: Omit<Failure, "reason"> & { reason: string
   // A routine's skipped windows are one entry whatever stood in the way of each: the reason is where it stands now.
   const sort = failure.help ? JSON.stringify(["help", failure.help.kind, failure.help.owner, ...(failure.help.alertId ? [failure.help.alertId] : [])])
     : failure.skip !== undefined ? "skipped" : failure.ended === true ? "ended" : failure.urgent === true ? "urgent" : failure.notice === true ? "notice" : classifyFailure(failure.reason);
-  const scope = failure.work?.alertIds?.length ? ["alerts"] : failure.work?.inspect ? ["inspect"] : [];
+  const scope = failure.work?.alertIds?.length ? [failure.work.code === "delivery_unconfirmed" ? "delivery" : "alerts"] : failure.work?.inspect ? ["inspect"] : [];
   return [failure.kind, failure.agent ?? "", failure.task ?? failure.conversation ?? "", failure.subject, sort, ...scope].join("\u0000");
 }
 
@@ -209,16 +209,18 @@ export class ExceptionLedger {
    * The same thing worked: every open entry it matches is resolved. A job matches by its command
    * in its conversation; a turn by its conversation; a delivery by its chat; a routine by its slug.
    */
-  succeeded(match: { alertIds?: string[]; includeHelp?: boolean; kind: ExceptionKind; subject: string; agent?: string; conversation?: string; skipped?: true; note?: string }): ExceptionEntry[] {
+  succeeded(match: { alertIds?: string[]; routineDone?: boolean; kind: ExceptionKind; subject: string; agent?: string; conversation?: string; skipped?: true; note?: string }): ExceptionEntry[] {
     const matching = this.list().filter(entry =>
       // An urgent event is a person's to close: the routine running well afterwards does not take it off the list.
-      (!entry.help || match.includeHelp === true && (!entry.help.alertId || match.alertIds?.includes(entry.help.alertId))) && (entry.urgent !== true || entry.skip !== undefined) &&
+      (!entry.help || match.routineDone === true && (!entry.help.alertId || match.alertIds?.includes(entry.help.alertId))) && (entry.urgent !== true || entry.skip !== undefined) &&
       entry.resolvedAt === undefined && entry.kind === match.kind && entry.subject === match.subject && (match.skipped !== true || entry.skip !== undefined) &&
       (match.agent === undefined || entry.agent === match.agent) && (match.conversation === undefined || entry.conversation === match.conversation)
     );
     // One failure window can cover many alerts. Closing part of it must not emit a recovery.
-    const covered = new Set(match.includeHelp ? match.alertIds : []);
+    const covered = new Set(match.alertIds);
     const open = matching.filter(entry => {
+      // No action needed on an alert says nothing about a previous report reaching its destination.
+      if (entry.work?.code === "delivery_unconfirmed" && !match.routineDone) return false;
       const ids = entry.work?.alertIds;
       if (!ids?.length) return !entry.work?.inspect;
       const remaining = ids.filter(id => !covered.has(id));
@@ -435,7 +437,7 @@ export function noteRoutineEnd(ledger: ExceptionLedger, slug: string, agent: str
     const entry = ledger.failed({ kind: "routine", agent, subject: slug, reason: reason ?? fallback, outcome: result, work });
     if (result === "unreported" && !entry.handedAt) ledger.hand(entry.id, "host");
   } else if (isRoutineSuccess(result)) {
-    ledger.succeeded({ kind: "routine", subject: slug, agent, ...(alertIds ? { alertIds } : {}), includeHelp: result === "done" });
+    ledger.succeeded({ kind: "routine", subject: slug, agent, ...(alertIds ? { alertIds } : {}), routineDone: result === "done" });
   }
 }
 

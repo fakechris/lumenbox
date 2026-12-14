@@ -58,6 +58,7 @@ import { type MissedEvents, notRun, OBSERVING, type Refused, standsDown } from "
 import { listenerMatches } from "./routine-kinds.ts";
 export { listenerMatches, type Hooked, type Listening, type RoutineMode, type Scheduled } from "./routine-kinds.ts";
 
+import { preserveRoutineRun } from "./routine-retry-policy.ts";
 import type { NamedFailure } from "./routine-retry.ts";
 import type { RoutineLifecycleEvent, RoutineLifecycleListener } from "./routine-lifecycle.ts";
 export { type NamedFailure, passingFailure, ROUTINE_RETRIES, routineRetryDelayMs } from "./routine-retry.ts";
@@ -443,7 +444,7 @@ export class Scheduler {
           outcome = { result: "blocked", code: "help_risk", reason: "Delivery needs a receipt check before retrying." };
         }
         if (!this.live.end(run, outcome)) return; // one ending for a run (INV-2850)
-        const inspect = !!(run.reconcile || run.parked || run.resumedFrom || run.trigger === "event");
+        const inspect = preserveRoutineRun(run);
         const retrying = inspect || tookNothing(outcome.code) ? undefined : this.live.retryOwed(run.key, outcome, started.retry);
         const ids = this.checks.covered(started, assigned, outcome.result, run.declared?.alertIds);
         this.record(run.key, "finished", {
