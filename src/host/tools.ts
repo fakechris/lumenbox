@@ -3086,7 +3086,7 @@ export async function dispatchTool(
 
       let started: Awaited<ReturnType<typeof box.startJob>>;
       try {
-        started = await box.startJob(delegateCommand(preset, paths, preset.run(quoteForShell(briefed), relayModel ?? delegateModel(), extraArgs, paths)), {
+        started = await box.startJob(delegateCommand(preset, paths, preset.run(quoteForShell(briefed), relayModel ?? delegateModel(), extraArgs, paths, relayKey !== undefined)), {
           ...(input.cwd ? { cwd: String(input.cwd) } : {}),
           ...(Object.keys(jobEnv).length > 0 ? { env: jobEnv } : {}),
           ...(context.boxOwner !== undefined ? { owner: context.boxOwner } : {}),

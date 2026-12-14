@@ -206,7 +206,7 @@ test("Pi and OpenCode delegate on the requesting runtime across a global switch 
   let active = profiles[0]!;
   const { applyCustomModelSlots, customSlotCredential } = await import("../config-custom-models.ts");
   const { providerForCustomSlot } = await import("./provider.ts");
-  const slot = { name: "team", model: "model1", baseUrl: providers[1]!.url, wire: "openai" as const, key: "test1" };
+  const slot = { name: "team", model: "vendor/model1", baseUrl: providers[1]!.url, wire: "openai" as const, key: "test1" };
   applyCustomModelSlots({ activityLimit: 400, customModelSlots: [slot] });
   const selected = providerForCustomSlot(slot);
   const relay = new ModelRelay({ provider: () => active, key: p => customSlotCredential(p.keyEnv) ?? p.keyEnv });
@@ -233,9 +233,9 @@ test("Pi and OpenCode delegate on the requesting runtime across a global switch 
       assert.match(result.text, /Delegated to/);
     }
     assert.equal(commands.length, 2);
-    for (const command of commands) assert.match(command, /model1/);
+    for (const command of commands) assert.ok(command.includes("lumenbox/vendor/model1"));
     assert.equal(files.filter(text => /openai/.test(text) && /model1/.test(text)).length, 2);
-    const send = (route: ReturnType<ModelRelay["active"]>[number], model = "model1") =>
+    const send = (route: ReturnType<ModelRelay["active"]>[number], model = "vendor/model1") =>
       call(host.url + "/relay/" + route.key + "/v1/chat/completions", {
         headers: { authorization: "Bearer " + route.token }, body: JSON.stringify({ model, messages: [] }),
       });

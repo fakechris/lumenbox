@@ -161,7 +161,7 @@ export interface Preset {
    * upgrade is, measured on mcode's ACP, is docs/81 (INV-1234): a session per delegation,
    * permission questions to the policy gate, steer and cancel as the engine's own calls.
    */
-  run: (quotedPrompt: string, model?: string, extraArgs?: string, paths?: BoxPaths) => string;
+  run: (quotedPrompt: string, model?: string, extraArgs?: string, paths?: BoxPaths, builtInRelay?: boolean) => string;
   /**
    * Where this engine looks for reusable methods, if it does, on this box. The box's own
    * skills directory is linked here (`skillsLink`): at install on a Docker box, before each
@@ -252,8 +252,11 @@ PRESETS_MUTABLE.push(...([
     // The model is `provider/model` to opencode. A bare id is the relay's model and is named
     // under the relay's own provider entry (relayConfig below); a qualified id — an operator's
     // AGENTBOX_RELAY_MODEL naming a catalogue provider — passes through as written.
-    run: (quoted, model, extraArgs) =>
-      `opencode run --auto ${MACHINE_OUTPUT.opencode}${model ? ` -m ${model.includes("/") ? model : `${OPENCODE_RELAY_PROVIDER}/${model}`}` : ""}${extraArgs ? ` ${extraArgs}` : ""} ${quoted}`,
+    run: (quoted, model, extraArgs, _paths, builtInRelay) => {
+      // Internal ids can contain a slash. Only an external relay can name a catalogue provider.
+      const id = builtInRelay || !model?.includes("/") ? `${OPENCODE_RELAY_PROVIDER}/${model}` : model;
+      return `opencode run --auto ${MACHINE_OUTPUT.opencode}${model ? ` -m ${builtInRelay ? quoteForShell(id) : id}` : ""}${extraArgs ? ` ${extraArgs}` : ""} ${quoted}`;
+    },
     skillsMount: paths => `${paths.homes.opencode}/skill`,
     wires: ["anthropic", "openai"],
     // Measured on 1.18.25: opencode ignores ANTHROPIC_BASE_URL/OPENAI_BASE_URL — its endpoints
