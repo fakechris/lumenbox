@@ -10,6 +10,7 @@
  * offered and said to be not there yet, and its session form is promised only once it is installed.
  */
 import type Anthropic from "@anthropic-ai/sdk";
+import { workerFields } from "./child-scope.ts";
 import { ASYNC_CONTRACT } from "./async-contract.ts";
 import { onRequestIn, presetsIn, type OfferedEngines } from "./presets.ts";
 
@@ -45,6 +46,7 @@ export function delegateTool(engines?: OfferedEngines): Anthropic.Tool {
     input_schema: {
       type: "object",
       properties: {
+        ...workerFields(),
         preset: {
           type: "string",
           enum: presets.map(preset => preset.name),

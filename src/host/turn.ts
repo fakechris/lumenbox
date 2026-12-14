@@ -3390,7 +3390,7 @@ ${outcome.text}`;
             pendingWork: deps.pendingWork,
             orchestrations: deps.orchestrations, createBesideBatch: deps.createBesideBatch,
             mcpFace: deps.mcpFace,
-            modelRelay: deps.modelRelay, delegateProvider: answering, ...(effectiveTools ? { childTools: effectiveTools } : {}),
+            modelRelay: deps.modelRelay, delegateProvider: answering, workerGrant: inbound[0]?.childScope?.worker, ...(effectiveTools ? { childTools: effectiveTools } : {}),
             ...(deps.delegateSessions !== undefined ? { delegateSessions: deps.delegateSessions } : {}),
             ...(deps.acpDelegates !== undefined ? { acpDelegates: deps.acpDelegates } : {}),
             ...(deps.boxKind !== undefined ? { boxKind: deps.boxKind } : {}), ...(deps.boxWorkDir !== undefined ? { boxWorkDir: deps.boxWorkDir } : {}), ...(deps.boxEngines !== undefined ? { boxEngines: deps.boxEngines } : {}),

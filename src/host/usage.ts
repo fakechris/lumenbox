@@ -118,6 +118,7 @@ export interface UsageRecord {
   /** The fork ledger id (`pw-…`) and execution mode when this turn ran inside a fork child (INV-2605). */
   forkId?: string;
   workerModel?: string;
+  engine?: string;
   forkMode?: "explore" | "execute";
   /**
    * The box the agent lives in, by name, and the door the conversation came through

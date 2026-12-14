@@ -42,6 +42,7 @@ export interface AcpDelegateDeps {
   policy?: PolicyGate;
   /** The note to the agent that delegated, in the conversation it delegated from. */
   deliver: (agentId: string, text: string, conversation: string, workId?: string) => void;
+  onClose?: (jobId: string) => void;
   log?: (line: string) => void;
   now?: () => number;
   /** How long one events poll waits in the box before answering empty. */
@@ -126,6 +127,7 @@ export class AcpDelegates {
   /** Stops watching everything without touching the engines: what a host does on its way out. The records stay, for reattach. */
   stop(): void {
     for (const watch of this.watches.values()) watch.stopped = true;
+    for (const id of this.watches.keys()) this.deps.onClose?.(id);
     this.watches.clear();
   }
 
@@ -316,7 +318,7 @@ export class AcpDelegates {
     watch.closing = (async () => {
       await cleanupBox(watch.box).acpClose({ session_id: watch.jobId });
       watch.stopped = true;
-      this.watches.delete(watch.jobId);
+      this.watches.delete(watch.jobId); this.deps.onClose?.(watch.jobId);
       if (watch.inFlight !== undefined) this.settle(watch, "aborted", reason);
     })();
     try { await watch.closing; } finally { watch.closing = undefined; }
@@ -436,7 +438,7 @@ export class AcpDelegates {
       if (!page.running) {
         // The engine is gone. A brief in flight is failed; the watch ends either way.
         watch.stopped = true;
-        this.watches.delete(watch.jobId);
+        this.watches.delete(watch.jobId); this.deps.onClose?.(watch.jobId);
         if (watch.inFlight !== undefined) this.settle(watch, "failed", `the engine exited (${page.exit_code ?? "unknown"}) before answering`);
         return;
       }
@@ -472,7 +474,7 @@ export class AcpDelegates {
     }
     if (event.kind === "exit") {
       watch.stopped = true;
-      this.watches.delete(watch.jobId);
+      this.watches.delete(watch.jobId); this.deps.onClose?.(watch.jobId);
       if (watch.inFlight !== undefined) this.settle(watch, "failed", `the engine exited (${event.exit_code ?? "unknown"}) before answering`);
     }
   }

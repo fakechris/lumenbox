@@ -89,7 +89,8 @@ import type { McpView } from "./mcp.ts";
 import { MCP_FACE_TOKEN_VARIABLE, type McpFace } from "./mcp-face.ts";
 import { dedupe, dedupeKey, describeFrom, memoryRef, validateRecord } from "./memory.ts"; import { recallMatches } from "./memory-relevance.ts"; import { recallable } from "./memory-scope.ts"; import { orgItemId, type OrgKnowledge } from "./org-knowledge.ts"; import { alreadyPending, forTeamTier, pendingNotice, teamReviewOn } from "./team-memory-review.ts";
 import { guardMemoryCandidate } from "./memory-guard.ts";
-import { routedScope, workerFields } from "./child-scope.ts";
+import { routePaths } from "./box-paths.ts";
+import { delegateRoute, routedScope, workerFields, runtimeId } from "./child-scope.ts";
 import type { ModelRelay } from "./model-relay.ts";
 import { type OAuthGate, type OAuthProvider, oauthProvider, scrubToken, tokenHeaders } from "./oauth.ts";
 import { dingtalkWrite, feishuWrite } from "./office-write-tools.ts";
@@ -354,6 +355,7 @@ export interface ToolContext extends TellContext {
   /** The model relay: a delegated engine's model traffic through the host, no key in the box. */
   modelRelay?: ModelRelay;
   childTools?: readonly string[];
+  workerGrant?: import("./child-scope.ts").WorkerRoute;
   delegateProvider?: import("./provider.ts").ProviderProfile;
   /** Session capsules: when an engine's own thread is resumed and when it is rotated. */
   delegateSessions?: DelegateSessions;
@@ -2852,11 +2854,14 @@ export async function dispatchTool(
       const prompt = String(input.prompt ?? "").trim();
       // Acting on an open session (docs/81): steer, cancel, close, or the next brief.
       if (typeof input.session_id === "string" && input.session_id !== "") {
+        if (input.workerModel !== undefined && !input.cancel && !input.close) return { text: "An open session keeps its model. Start a new session to change it.", isError: true };
         return actOnDelegateSession(context, preset.name, input as Record<string, unknown>, prompt);
       }
       if (prompt === "") {
         return { text: "Delegating needs a brief; the engine cannot ask you what you meant.", isError: true };
       }
+      const chosen = delegateRoute(context, input.workerModel);
+      if (chosen.isError) return chosen;
       const sessionMode = input.mode === "session";
       if (sessionMode && preset.acp === undefined) {
         return { text: `${preset.name} has no session form; run it as a job, or pick ${offered.filter(p => p.acp !== undefined).map(p => p.name).join(", ") || "an engine that has one"}.`, isError: true };
@@ -2896,11 +2901,16 @@ export async function dispatchTool(
       // job, unless the box is attached and cannot reach the host. An engine that cannot
       // speak the provider's wire is refused here, not after its first failed call.
       let env = delegateEnv(preset, paths);
+      if (chosen.route && (Object.keys(env).length || !context.modelRelay || context.boxKind === "attached"))
+        return { text: "This engine cannot reach the selected profile through the host relay. Use Fork or handle the work here.", isError: true };
+      let destination = "";
+      let enginePaths = paths;
       let relayKey: string | undefined;
       let relayFile: { file: string; content: string } | undefined;
       let relayModel: string | undefined;
       if (Object.keys(env).length === 0 && context.modelRelay !== undefined && context.boxKind !== "attached") {
-        const provider = context.delegateProvider ?? context.modelRelay.defaultProfile();
+        const provider = chosen.provider ?? context.delegateProvider ?? context.modelRelay.defaultProfile();
+        destination = runtimeId(provider);
         const wire = provider.wire === "openai" ? "openai" : "anthropic";
         if (!preset.wires.includes(wire)) {
           return {
@@ -2911,9 +2921,9 @@ export async function dispatchTool(
             isError: true,
           };
         }
-        relayModel = delegateModel() ?? provider.model;
+        relayModel = chosen.route ? provider.model : delegateModel() ?? provider.model;
         const minted = context.modelRelay.mint({
-          provider, model: relayModel,
+          provider, model: relayModel, authorized: chosen.authorized,
           agentId: context.agent.id,
           agentName: context.agent.profile.name,
           conversation: context.conversation ?? MAIN_CONVERSATION,
@@ -2923,13 +2933,16 @@ export async function dispatchTool(
         if ("error" in minted) return { text: minted.error, isError: true };
         relayKey = minted.route.key;
         env = preset.relayEnv(minted.url, minted.route.token, relayModel, paths);
-        const config = preset.relayConfig?.(minted.url, "LUMENBOX_RELAY_TOKEN", wire, relayModel, paths);
+        enginePaths = routePaths(paths, preset.name, relayKey, env);
+        const config = preset.relayConfig?.(minted.url, "LUMENBOX_RELAY_TOKEN", wire, relayModel, enginePaths);
         if (config !== undefined) {
           relayFile = config;
           Object.assign(env, config.env);
         }
       }
 
+      let bound = false;
+      try {
       // The job id is ours (docs/32 slice two): minted here, recorded in the ledger before the
       // box hears of it, and handed to boxd, which makes a repeated start idempotent.
       const jobId = `job-${randomBytes(8).toString("hex")}`;
@@ -2944,6 +2957,7 @@ export async function dispatchTool(
           return { text: "A session needs the host's relay, which an attached box cannot reach; run the engine as a job.", isError: true };
         }
         try {
+          if (relayFile) await box.writeFile(relayFile.file, relayFile.content);
           const started = await context.acpDelegates!.start(
             {
               box,
@@ -2951,7 +2965,7 @@ export async function dispatchTool(
               agentName: context.agent.profile.name,
               conversation: context.conversation ?? MAIN_CONVERSATION,
               engine: preset.name,
-              command: delegateCommand(preset, paths, preset.acp!.command(relayModel ?? delegateModel(), paths)),
+              command: delegateCommand(preset, enginePaths, preset.acp!.command(relayModel ?? delegateModel(), enginePaths)),
               cwd: input.cwd ? String(input.cwd) : paths.work,
               env,
               // A session has no face yet; the report comes back as a file (INV-1261).
@@ -2963,6 +2977,7 @@ export async function dispatchTool(
             jobId
           );
           if (relayKey !== undefined) context.modelRelay?.bindJob(relayKey, started.jobId);
+          bound = true;
           return {
             text:
               `Opened a ${preset.name} session as ${started.jobId} and gave it the brief.\n` +
@@ -2990,7 +3005,7 @@ export async function dispatchTool(
             // Which engine's report to read when the job ends (INV-908).
             // The engine, and where it worked: what settling needs to read its report and
             // ask git whether the code landed (INV-1258).
-            data: { engine: preset.name, report: reportFile, ...(input.cwd ? { cwd: String(input.cwd) } : {}) },
+            data: { engine: preset.name, report: reportFile, model: relayModel, workerModel: chosen.route?.name, ...(input.cwd ? { cwd: String(input.cwd) } : {}) },
           });
         } catch (error) {
           return {
@@ -3070,7 +3085,7 @@ export async function dispatchTool(
           conversation: context.conversation ?? MAIN_CONVERSATION,
           preset: preset.name,
           cwd: input.cwd ? String(input.cwd) : "~",
-          model: relayModel ?? delegateModel() ?? "default",
+          model: [destination, relayModel ?? delegateModel() ?? "default"].filter(Boolean).join("/"),
         });
         extraArgs = [extraArgs, preset.session(capsule.id, capsule.resumed)].filter(part => part !== undefined && part !== "").join(" ");
         sessionNote = capsule.resumed
@@ -3092,7 +3107,7 @@ export async function dispatchTool(
 
       let started: Awaited<ReturnType<typeof box.startJob>>;
       try {
-        started = await box.startJob(delegateCommand(preset, paths, preset.run(quoteForShell(briefed), relayModel ?? delegateModel(), extraArgs, paths, relayKey !== undefined)), {
+        started = await box.startJob(delegateCommand(preset, enginePaths, preset.run(quoteForShell(briefed), relayModel ?? delegateModel(), extraArgs, enginePaths, relayKey !== undefined)), {
           ...(input.cwd ? { cwd: String(input.cwd) } : {}),
           ...(Object.keys(jobEnv).length > 0 ? { env: jobEnv } : {}),
           ...(context.boxOwner !== undefined ? { owner: context.boxOwner } : {}),
@@ -3107,6 +3122,7 @@ export async function dispatchTool(
       }
       // A box from before slice two mints its own id; the ledger then follows the box's.
       if (relayKey !== undefined) context.modelRelay?.bindJob(relayKey, started.job_id);
+      bound = true;
       if (started.job_id !== jobId) {
         if (routeKey !== undefined) context.mcpFace?.bindJob(routeKey, started.job_id);
         if (pendingId !== undefined) {
@@ -3122,7 +3138,7 @@ export async function dispatchTool(
           faceNote +
           sessionNote +
           (relayKey !== undefined
-            ? `Its model traffic goes through this host to ${relayModel ?? "the configured model"}; the host set its ANTHROPIC_BASE_URL, token and model for this run, so there is nothing for you to export and no key to ask anyone for; its spend is recorded here as yours.\n`
+            ? `Its model traffic goes through this host to ${relayModel ?? "the configured model"}; the host supplied a per-run route and token, so there is nothing for you to export and no key to ask anyone for; its spend is recorded here as yours.\n`
             : Object.keys(env).length > 0
               ? "It is billed through this installation, so its spend is on the same budget as yours.\n"
               : context.boxKind === "attached"
@@ -3132,6 +3148,9 @@ export async function dispatchTool(
           `${ASYNC_CONTRACT} It is doing the work; you are still the one who ` +
           `has to check it did the right thing.`,
       };
+      } finally {
+        if (!bound && relayKey) context.modelRelay?.revoke(relayKey, "delegation did not start");
+      }
     }
 
     case "Jobs": return jobsTool(input, context, requireBox(context), () => personStopped(context));

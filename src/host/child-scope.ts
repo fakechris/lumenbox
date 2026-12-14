@@ -45,16 +45,32 @@ export function checkWorker(route: WorkerRoute) {
   return profile;
 }
 
-function select(name: unknown) {
+export function selectWorker(name: unknown) {
   const profile = workerProfile(name);
   return { name: profile.customModelSlot!, runtime: runtimeId(profile) };
+}
+
+export function delegateRoute(context: ToolContext, name: unknown) {
+  try {
+    const route = name === undefined ? context.workerGrant : selectWorker(name);
+    if (!route) return {};
+    if (context.workerGrant && route.runtime !== context.workerGrant.runtime)
+      throw new Error("Only the parent can change the worker destination.");
+    const provider = checkWorker(route);
+    const authorized = () => {
+      try { checkWorker(route); return true; } catch { return false; }
+    };
+    return { route, provider, authorized };
+  } catch (error) {
+    return { text: String(error), isError: true };
+  }
 }
 
 export function routedScope(context: ToolContext, input: Record<string, unknown>, summary = false) {
   try {
     const scope = childScope(context);
-    if (input.workerModel !== undefined) scope.worker = select(input.workerModel);
-    if (summary && input.summaryModel !== undefined) scope.summaryWorker = select(input.summaryModel);
+    if (input.workerModel !== undefined) scope.worker = selectWorker(input.workerModel);
+    if (summary && input.summaryModel !== undefined) scope.summaryWorker = selectWorker(input.summaryModel);
     if ((scope.worker || scope.summaryWorker) && !scope.runtime) throw new Error("Parent model unavailable.");
     return { scope };
   } catch (error) {
