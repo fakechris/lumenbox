@@ -417,7 +417,10 @@ export class Orchestrations {
       const said = await this.deps.runChild(running.agentId, conversation, brief, running.workId, running.parent, itemScope(running.scope, index), `${running.id}/${index}`);
       const handoff = this.deps.readHandoff(said);
       const text = handoff.body.trim() === "" ? "(said nothing)" : handoff.body.trim();
-      return { index, status: handoff.status, text: handoff.reason !== undefined && handoff.status !== "done" ? `(${handoff.reason})\n${text}` : text };
+      if (handoff.reason === undefined || handoff.status === "done") return { index, status: handoff.status, text };
+      // Item cards use the first line of the answer. A reducer has no card and its preview can be clipped.
+      const reason = `(${handoff.reason})`;
+      return { index, status: handoff.status, text: index < 0 ? `${reason}\n${text}` : `${text}\n${reason}` };
     } catch (error) {
       return { index, status: "failed", text: error instanceof Error ? error.message : String(error) };
     } finally {
