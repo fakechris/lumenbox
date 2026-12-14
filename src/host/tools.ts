@@ -352,6 +352,7 @@ export interface ToolContext extends TellContext {
   mcpFace?: McpFace;
   /** The model relay: a delegated engine's model traffic through the host, no key in the box. */
   modelRelay?: ModelRelay;
+  delegateProvider?: import("./provider.ts").ProviderProfile;
   /** Session capsules: when an engine's own thread is resumed and when it is rotated. */
   delegateSessions?: DelegateSessions;
   /** Engines kept alive as sessions (docs/81), for presets with an ACP form. */
@@ -2893,7 +2894,8 @@ export async function dispatchTool(
       let relayFile: { file: string; content: string } | undefined;
       let relayModel: string | undefined;
       if (Object.keys(env).length === 0 && context.modelRelay !== undefined && context.boxKind !== "attached") {
-        const wire = context.modelRelay.wire();
+        const provider = context.delegateProvider ?? context.modelRelay.defaultProfile();
+        const wire = provider.wire === "openai" ? "openai" : "anthropic";
         if (!preset.wires.includes(wire)) {
           return {
             text:
@@ -2903,7 +2905,9 @@ export async function dispatchTool(
             isError: true,
           };
         }
+        relayModel = delegateModel() ?? provider.model;
         const minted = context.modelRelay.mint({
+          provider, model: relayModel,
           agentId: context.agent.id,
           agentName: context.agent.profile.name,
           conversation: context.conversation ?? MAIN_CONVERSATION,
@@ -2912,7 +2916,6 @@ export async function dispatchTool(
         });
         if ("error" in minted) return { text: minted.error, isError: true };
         relayKey = minted.route.key;
-        relayModel = delegateModel() ?? context.modelRelay.model();
         env = preset.relayEnv(minted.url, minted.route.token, relayModel, paths);
         const config = preset.relayConfig?.(minted.url, "LUMENBOX_RELAY_TOKEN", wire, relayModel, paths);
         if (config !== undefined) {

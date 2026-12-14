@@ -3388,7 +3388,7 @@ ${outcome.text}`;
             pendingWork: deps.pendingWork,
             orchestrations: deps.orchestrations, createBesideBatch: deps.createBesideBatch,
             mcpFace: deps.mcpFace,
-            ...(deps.modelRelay !== undefined ? { modelRelay: deps.modelRelay } : {}),
+            ...(deps.modelRelay !== undefined ? { modelRelay: deps.modelRelay, delegateProvider: answering } : {}),
             ...(deps.delegateSessions !== undefined ? { delegateSessions: deps.delegateSessions } : {}),
             ...(deps.acpDelegates !== undefined ? { acpDelegates: deps.acpDelegates } : {}),
             ...(deps.boxKind !== undefined ? { boxKind: deps.boxKind } : {}), ...(deps.boxWorkDir !== undefined ? { boxWorkDir: deps.boxWorkDir } : {}), ...(deps.boxEngines !== undefined ? { boxEngines: deps.boxEngines } : {}),

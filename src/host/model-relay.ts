@@ -18,8 +18,9 @@
  * a row in usage.jsonl with the agent, the work and the job on it (kind `delegate`).
  */
 
-import { randomBytes, timingSafeEqual } from "node:crypto";
+import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { agentSlot } from "../config-custom-models.ts";
 import type { ProviderProfile } from "./provider.ts";
 import type { UsageLog, UsageMetering } from "./usage.ts";
 
@@ -125,9 +126,19 @@ export function countUsage(body: string): Counted {
   return counted;
 }
 
+// Keep credentials out of routes. A named slot can change behind the same key reference.
+function revision(profile: ProviderProfile, key: string | undefined): string | undefined {
+  if (!key) return;
+  const slot = profile.customModelSlot ? agentSlot(profile.customModelSlot) : undefined;
+  if (profile.customModelSlot && (!slot || slot.baseUrl !== profile.baseUrl ||
+      (slot.wire ?? "anthropic") !== (profile.wire ?? "anthropic") || (slot.auth ?? "bearer") !== profile.auth)) return;
+  return createHash("sha256").update(JSON.stringify([key, slot?.model])).digest("hex");
+}
+
 export class ModelRelay {
   /** Where the box reaches this host; set by the web server once it listens. */
   baseUrl: string | undefined;
+  private readonly bindings = new WeakMap<RelayRoute, { profile: ProviderProfile; revision: string; model?: string }>();
   private readonly routes = new Map<string, RelayRoute>();
   private readonly requests = new Map<string,Set<AbortController>>();
   private readonly now: () => number;
@@ -136,17 +147,13 @@ export class ModelRelay {
     this.now = deps.now ?? (() => Date.now());
   }
 
-  /** The provider's wire, as a preset needs to know it to speak through the relay. */
-  wire(): "anthropic" | "openai" {
-    return this.deps.provider().wire === "openai" ? "openai" : "anthropic";
-  }
-
-  /** The model the provider is configured for, in the provider's own name. */
-  model(): string {
-    return this.deps.provider().model;
+  defaultProfile(): ProviderProfile {
+    return this.deps.provider();
   }
 
   mint(input: {
+    provider?: ProviderProfile;
+    model?: string;
     agentId: string;
     agentName: string;
     conversation: string;
@@ -157,8 +164,9 @@ export class ModelRelay {
     if (this.baseUrl === undefined) {
       return { error: "The model relay has no address yet (the web server has not said where the box can reach it)." };
     }
-    const profile = this.deps.provider();
-    if (this.deps.key(profile) === undefined) {
+    const profile = { ...(input.provider ?? this.defaultProfile()) };
+    const version = revision(profile, this.deps.key(profile));
+    if (!version) {
       return { error: `The relay has no credential for ${profile.label}: set ${profile.keyEnv} on the host.` };
     }
     const now = this.now();
@@ -176,6 +184,7 @@ export class ModelRelay {
       inFlight: 0,
       calls: 0,
     };
+    this.bindings.set(route, { profile, revision: version, ...(input.model ? { model: input.model } : {}) });
     this.routes.set(route.key, route);
     this.deps.log?.(`relay route ${route.key} minted for ${input.agentName} (${input.preset} → ${profile.label})`);
     return { route, url: `${this.baseUrl.replace(/\/$/, "")}/relay/${route.key}` };
@@ -248,13 +257,6 @@ export class ModelRelay {
       res.end(JSON.stringify({ error: { message: `${IN_FLIGHT_LIMIT} requests are already in flight on this route.` } }));
       return;
     }
-    const profile = this.deps.provider();
-    const key = this.deps.key(profile);
-    if (key === undefined) {
-      res.writeHead(502, { "content-type": "application/json" });
-      res.end(JSON.stringify({ error: { message: `The host has no credential for ${profile.label}.` } }));
-      return;
-    }
     const chunks: Buffer[] = [];
     let size = 0;
     for await (const chunk of req) {
@@ -268,7 +270,19 @@ export class ModelRelay {
       chunks.push(buffer);
     }
     const body = Buffer.concat(chunks);
-    let model = profile.model;
+    // Revalidate after reading the body. A global default change cannot redirect a live job.
+    const binding = this.bindings.get(route);
+    const key = binding && this.deps.key(binding.profile);
+    if (!binding || !key || this.routes.get(route.key) !== route ||
+        (route.workId && this.deps.isCancelled?.(route.workId)) ||
+        revision(binding.profile, key) !== binding.revision) {
+      this.revoke(route.key, "delegated configuration is no longer available");
+      res.writeHead(403, { "content-type": "application/json" });
+      res.end(JSON.stringify({ error: { message: "Delegated model access changed. Return to the requesting agent." } }));
+      return;
+    }
+    const { profile } = binding;
+    let model = binding.model ?? profile.model;
     try {
       const parsed = JSON.parse(body.toString("utf8")) as { model?: unknown };
       if (typeof parsed.model === "string" && parsed.model !== "") model = parsed.model;
@@ -276,6 +290,11 @@ export class ModelRelay {
       // Not JSON, or empty: a models listing.
     }
 
+    if (binding.model && model !== binding.model) {
+      res.writeHead(403, { "content-type": "application/json" });
+      res.end(JSON.stringify({ error: { message: "This model is outside the delegation." } }));
+      return;
+    }
     const upstream = `${(profile.baseUrl ?? "https://api.anthropic.com").replace(/\/$/, "")}${suffix}`;
     const headers: Record<string, string> = {};
     for (const name of ["content-type", "accept", "anthropic-version", "anthropic-beta", "user-agent", "x-stainless-lang", "x-app"]) {
@@ -294,6 +313,7 @@ export class ModelRelay {
     let response: Response;
     try {
       response = await doFetch(upstream, {
+        redirect: "error",
         method: req.method ?? "POST",
         headers,
         ...(req.method === "GET" || req.method === "HEAD" ? {} : { body }),
