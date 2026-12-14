@@ -117,6 +117,7 @@ export interface UsageRecord {
   conversation?: string;
   /** The fork ledger id (`pw-…`) and execution mode when this turn ran inside a fork child (INV-2605). */
   forkId?: string;
+  workerModel?: string;
   forkMode?: "explore" | "execute";
   /**
    * The box the agent lives in, by name, and the door the conversation came through
@@ -470,6 +471,7 @@ export class UsageLog {
    */
   recordAside(options: {
     kind: UsageKind;
+    workerModel?: string;
     agentId: string;
     agentName: string;
     provider: string;
@@ -482,6 +484,7 @@ export class UsageLog {
   }): void {
     this.record({
       kind: options.kind,
+      ...(options.workerModel ? { workerModel: options.workerModel } : {}),
       agentId: options.agentId,
       agentName: options.agentName,
       provider: options.provider,

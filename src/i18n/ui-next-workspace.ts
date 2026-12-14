@@ -214,6 +214,7 @@ export const UI_NEXT_WORKSPACE: Record<string, readonly [zh: string, en: string]
   "ui.next.model.option.contextWindow": ["上下文窗口", "Context window"],
   "ui.next.model.option.maxTokens": ["最大输出 token 数", "Maximum output tokens"],
   "ui.next.model.option.promptCaching": ["提示缓存", "Prompt caching"],
+  "ui.next.model.option.allowWorkers": ["允许所有智能体把子任务和相关数据发给此模型（不影响故障备用）", "Allow all agents to send delegated work and its data to this model (independent of failover)"],
   "ui.next.model.option.adaptiveThinking": ["自适应思考", "Adaptive thinking"],
   "ui.next.model.option.effort": ["支持推理强度", "Reasoning effort support"],
   "ui.next.model.customSlot": ["Custom 配置", "Custom configuration"],

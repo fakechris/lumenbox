@@ -2,7 +2,8 @@
 import { createHash } from "node:crypto";
 import type { ToolContext } from "./tools.ts";
 import type { Runtime } from "./provider-fallback.ts";
-import type { ProviderProfile } from "./provider.ts";
+import { workerSlots } from "../config-custom-models.ts";
+import { createClient, providerForCustomSlot, type ProviderProfile } from "./provider.ts";
 import type { TaskBinding } from "./execution-binding.ts";
 import type { MemberStamp } from "./org-reads.ts";
 
@@ -14,10 +15,58 @@ export interface ChildScope {
   tools?: readonly string[];
   binding?: TaskBinding;
   runtime?: string;
+  worker?: WorkerRoute;
+  summaryWorker?: WorkerRoute;
 }
 
 export function runtimeId(p: ProviderProfile): string {
   return createHash("sha256").update(JSON.stringify([p.label, p.customModelSlot, p.baseUrl, p.keyEnv, p.wire, p.auth, p.model])).digest("hex");
+}
+
+export interface WorkerRoute { name: string; runtime: string }
+
+export function workerFields(summary = false) {
+  const names = workerSlots().map(s => s.name);
+  if (!names.length) return {};
+  const field = { type: "string", enum: names };
+  return { workerModel: { ...field, description: "Approved worker profile. Omit to inherit." },
+    ...(summary ? { summaryModel: { ...field, description: "Reducer profile. Omit to inherit the parent." } } : {}) };
+}
+
+export function workerProfile(name: unknown) {
+  const slot = workerSlots().find(s => s.name === name);
+  if (!slot) throw new Error("Worker model unavailable or not authorized. Choose an offered profile or handle the work yourself.");
+  return providerForCustomSlot(slot);
+}
+
+export function checkWorker(route: WorkerRoute) {
+  const profile = workerProfile(route.name);
+  if (runtimeId(profile) !== route.runtime) throw new Error("Worker destination changed. Return this work to its owner.");
+  return profile;
+}
+
+function select(name: unknown) {
+  const profile = workerProfile(name);
+  return { name: profile.customModelSlot!, runtime: runtimeId(profile) };
+}
+
+export function routedScope(context: ToolContext, input: Record<string, unknown>, summary = false) {
+  try {
+    const scope = childScope(context);
+    if (input.workerModel !== undefined) scope.worker = select(input.workerModel);
+    if (summary && input.summaryModel !== undefined) scope.summaryWorker = select(input.summaryModel);
+    if ((scope.worker || scope.summaryWorker) && !scope.runtime) throw new Error("Parent model unavailable.");
+    return { scope };
+  } catch (error) {
+    return { text: String(error), isError: true };
+  }
+}
+
+export function itemScope(scope: ChildScope | undefined, index: number) {
+  if (!scope?.summaryWorker && !scope?.worker) return scope;
+  const { worker, summaryWorker, ...base } = scope;
+  const choice = index < 0 ? summaryWorker : worker;
+  return choice ? { ...base, worker: choice } : base;
 }
 
 export function childScope(context: ToolContext): ChildScope {
@@ -56,6 +105,11 @@ export function childRuntime(scope: ChildScope | undefined, boxId: string, prima
   if (!scope?.runtime) return { runtime: primary, fallbacks };
   const runtime = [primary, ...fallbacks].find(r => runtimeId(r.provider) === scope.runtime);
   if (!runtime) throw new Error("The delegated model configuration is no longer authorized. Return this work to its owner.");
+  if (scope.worker) {
+    const route = scope.worker;
+    const provider = checkWorker(route);
+    return { runtime: { provider, client: createClient(provider, () => checkWorker(route)) }, fallbacks: [] };
+  }
   return { runtime, fallbacks: [] };
 }
 

@@ -630,10 +630,11 @@ export function keylessStart(
 function clientFor(
   profile: ProviderProfile,
   key: string | undefined,
-  options?: { maxRetries?: number; timeout?: number }
+  options?: { maxRetries?: number; timeout?: number },
+  authorize?: () => void,
 ): Anthropic {
   // Past the account's rest (INV-1577): an account out of usage is not called again until it may be back.
-  return gateClient(withRedaction(withRequestHeaders(wireClientFor(profile, key, options), profile)), accountOf(profile, key), profile.label);
+  return gateClient(withRedaction(withRequestHeaders(wireClientFor(profile, key, options), profile, authorize)), accountOf(profile, key), profile.label);
 }
 
 /** What every request says it is, unless Settings names something else (INV-2325). */
@@ -661,13 +662,14 @@ export function clientUserAgent(): string {
  * coding agent. The session id goes only to a profile that asks for one, under its own header; a
  * request outside any conversation gets the installation's background session.
  */
-function withRequestHeaders(client: Anthropic, profile: ProviderProfile): Anthropic {
+function withRequestHeaders(client: Anthropic, profile: ProviderProfile, authorize?: () => void): Anthropic {
   const messages = client.messages as unknown as Record<string, unknown>;
   for (const method of ["create", "stream"] as const) {
     const original = messages[method];
     if (typeof original !== "function") continue;
     const bound = (original as (...args: unknown[]) => unknown).bind(messages);
     messages[method] = (params: unknown, options?: { headers?: Record<string, string> } & Record<string, unknown>, ...rest: unknown[]) => {
+      authorize?.();
       const headers: Record<string, string> = { "User-Agent": clientUserAgent() };
       if (profile.sessionHeader !== undefined) headers[profile.sessionHeader] = modelSessionId(process.env.AGENTBOX_HOME ?? "");
       return bound(params, { ...options, headers: { ...headers, ...options?.headers } }, ...rest);
@@ -756,8 +758,12 @@ function wireClientFor(
  */
 export const ANTHROPIC_API_VERSION = "2023-06-01";
 
-export function createClient(profile: ProviderProfile): Anthropic {
-  return clientFor(profile, providerApiKey(profile.keyEnv));
+export function createClient(profile: ProviderProfile, authorize?: () => void): Anthropic {
+  const key = providerApiKey(profile.keyEnv);
+  return clientFor(profile, key, undefined, authorize && (() => {
+    authorize();
+    if (providerApiKey(profile.keyEnv) !== key) throw new Error("Worker credential changed. Return this work to its owner.");
+  }));
 }
 
 /** Whether a preset has a key to call it with (INV-1578): a fallback without one is no fallback. */

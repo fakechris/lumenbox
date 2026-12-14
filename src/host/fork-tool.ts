@@ -17,7 +17,7 @@ import { holdThroughPause, pausedJoinText } from "./fork-pause.ts";
 import { type CommitHow, forkTag } from "./pending-work.ts";
 import { holdThroughUrgent } from "./urgent-hold.ts";
 import type { ToolOutcome } from "./tool-outcome.ts";
-import { childAdmission, childScope } from "./child-scope.ts";
+import { childAdmission, childScope, routedScope, workerFields } from "./child-scope.ts";
 import { collectForkConfigurationNotices, FORK_PREFIX, MAX_FORKS, SILENCE_TOOL, type ToolContext } from "./tools.ts";
 import { TURN_FAILED_LEAD } from "./transient.ts";
 import {
@@ -465,6 +465,7 @@ export function forkTool(): Anthropic.Tool {
     input_schema: {
       type: "object",
       properties: {
+        ...workerFields(),
         action: { type: "string", enum: [...FORK_ACTIONS] },
         briefs: {
           type: "array",
@@ -608,6 +609,8 @@ export async function runForkTool(input: Record<string, unknown>, context: ToolC
     return { text: `Unknown Fork action "${action}". Use ${FORK_ACTIONS.map(name => `"${name}"`).join(", ")}.`, isError: true };
   }
 
+  const route = routedScope(context, input);
+  if (!route.scope) return route;
   const specs = parseForkSpecs(input.briefs ?? input.workers);
   if (specs.length === 0) {
     return { text: "Fork needs at least one brief.", isError: true };
@@ -748,7 +751,7 @@ export async function runForkTool(input: Record<string, unknown>, context: ToolC
     });
     let result: string;
     try {
-      const scope = childScope(context);
+      const scope = route.scope;
       const seq = context.bus.sendFromUser(context.agent.id, promptText, {
         conversation,
         maxTextLength: promptText.length,
