@@ -10,6 +10,7 @@
  *     pollute business delivery chats.
  */
 
+import { createHash } from "node:crypto";
 import { posix } from "node:path";
 import type Anthropic from "@anthropic-ai/sdk";
 import { currentTaskOf } from "./autonomy-level.ts";
@@ -336,13 +337,18 @@ export async function dispatchRoutineOutbound(
       ...(resolved.boxId ? { boxId: resolved.boxId } : {}),
       declaration,
     });
+    const key = createHash("sha256").update(JSON.stringify([resolved.boxId, resolved.contentHash, grantVerdict.proof.id, declaration.action, declaration.channel, declaration.target, body])).digest("hex");
     const sent = run?.incident ? await run.incident.send(chatKey, declaration.action, body, deliver) : await deliver();
     if (sent.delivered) {
+      run?.failedDeliveries?.delete(key);
       return {
         text: `Outcome: delivered — authorized by routine grant ${grantVerdict.proof.id}; sent to ${chatKey}.`,
       };
     }
-    markRoutineParked(context.routineRunOf, conversation, { reason: sent.why ?? "Delivery unconfirmed" });
+    if (run) {
+      run.failedDeliveries ??= new Map();
+      run.failedDeliveries.set(key, sent.why ?? "Delivery unconfirmed");
+    }
     return {
       text: `Outcome: failed — host delivery to ${chatKey} failed: ${sent.why ?? "the chat door did not confirm delivery"}.`,
       isError: true,

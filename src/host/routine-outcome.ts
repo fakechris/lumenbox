@@ -112,6 +112,8 @@ export interface RoutineRunMarks {
   state: "taken" | "ended";
   requestHelp?: (kind: HelpKind, ids?: string[]) => void;
   declared?: RoutineOutcomeDeclaration;
+  /** Direct attempts still lacking confirmation, separate from consent and command refusals. */
+  failedDeliveries?: Map<string, string>;
   /** A send the host held back: parked in the Outbox (`draftId`), or a shell send the outbound gate refused (INV-2973). */
   parked?: { draftId?: string; reason: string };
 }
@@ -207,6 +209,9 @@ export function routineRunEnd<T extends { result: RunResult; reason?: string; co
   const end = resolveRoutineOutcome(base, marks?.declared, silent);
   if (marks?.parked?.draftId && end.result !== "failed" && !end.code && !marks.declared?.needsHuman)
     return { ...end, result: "blocked", code: "outbox_pending", reason: marks.parked.reason };
+  const failed = marks?.failedDeliveries?.values().next().value;
+  if (failed !== undefined && !marks?.parked && (end.result === "done" || end.result === "noop" || end.result === "unreported") && !end.code)
+    return { ...end, result: "blocked", code: "delivery_unconfirmed", reason: failed };
   return marks?.parked !== undefined && end.result !== "failed" && end.result !== "blocked" ? { ...end, result: "blocked", reason: marks.parked.reason } : end;
 }
 

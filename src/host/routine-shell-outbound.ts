@@ -68,7 +68,7 @@ export async function routineShellGate(request: ToolRequest, context: ToolContex
   const command = String(request.input.command ?? "");
   const reached = declarationsReached(command, declared, resolved);
   if (reached.length === 0) return { request };
-  const next = "No command ran. Report the missing permission. Do not switch tools or senders.";
+  const next = "No command ran. The signed-in owner can review declared targets under Automations → Outbound permissions. Keep the original tool and sender.";
   // A refused send blocks the run, on the Run as it is refused: a `done` declared later in the run does not undo it (INV-2973).
   const refuse = (refused: string) => {
     markRoutineParked(context.routineRunOf, conversation, { reason: `command referencing a declared target refused: ${refused.replace(/^Outcome: refused — /, "").slice(0, 200)}` });

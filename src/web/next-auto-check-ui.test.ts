@@ -17,6 +17,7 @@ class Node {
   style = {};
   className = "";
   constructor(readonly tag: string, readonly cls = "", public textContent = "") {}
+  replaceChildren(...children: Node[]) { this.children = children; }
   appendChild(child: Node) { this.children.push(child); }
   addEventListener(name: string, run: () => void) { this.handlers.set(name, run); }
   setAttribute() {}
@@ -26,7 +27,7 @@ class Node {
 
 const t = (key: string, args?: Record<string, unknown>) => tr(key, "en", args as Record<string, string>);
 
-function page(role: "driver" | "viewer") {
+function page(role: "driver" | "viewer", hostOutbound = false) {
   const posts: { path: string; body: unknown }[] = [];
   // The server's state: untried until the one trial, which a cursor-keeping script answers run, then skip.
   let check: Record<string, unknown> = { path: "check.sh", ready: false, failures: 0 };
@@ -37,10 +38,12 @@ function page(role: "driver" | "viewer") {
     canOperateInstallation: () => false, canDriveAgents: () => role !== "viewer",
     toast: () => {}, failed: (error: Error) => { throw error; }, setTimeout: () => 0, clearTimeout: () => {},
     getJson: (path: string) => Promise.resolve(path === "/api/schedules"
-      ? { schedules: [{ slug: "order-watch", name: "Order watch", kind: "schedule", paused: false, mode: "auto", modeDefaulted: false, observed: [], check }], runnerAgents: [] }
+      ? { defaultBox: "ops", schedules: [{ hostOutbound, slug: "order-watch", name: "Order watch", kind: "schedule", paused: false, mode: "auto", modeDefaulted: false, observed: [], check }], runnerAgents: [] }
       : { runs: [{ at: "2026-12-07T09:20:00Z", outcome: "unchanged" }, { at: "2026-12-07T09:10:00Z", outcome: "done", check: "failed", checkSaid: "it exited 6" }] }),
     postJson: (path: string, body: unknown) => {
       posts.push({ path, body: JSON.parse(JSON.stringify(body)) });
+      if (path === "/api/schedules/review") return Promise.resolve({ agent: "ada", contentHash: "version1",
+        routes: [{ action: "send_alert", channel: "team", target: "room" }] });
       check = { path: "check.sh", ready: true, failures: 0, triedChanged: "2026-12-07T09:00:00Z", triedUnchanged: "2026-12-07T09:00:01Z" };
       return Promise.resolve({ ok: true, tried: [{ verdict: "changed", said: "1 new order" }, { verdict: "unchanged" }], check });
     },
@@ -50,7 +53,7 @@ function page(role: "driver" | "viewer") {
   const settle = async () => { for (let i = 0; i < 6; i++) await new Promise(resolve => setImmediate(resolve)); };
   const open = async () => { vm.runInContext("render()", context); await settle(); view.all().find(node => node.cls === "row")!.children[0]!.handlers.get("click")!(); await settle(); };
   const tryButton = () => view.all().filter(node => node.tag === "button" && node.textContent === t("ui.next.auto.check.try"));
-  return { posts, settle, open, tryButton, text: () => view.text() };
+  return { posts, settle, open, tryButton, button: (key: string) => view.all().find(node => node.tag === "button" && node.textContent.startsWith(t(key))), text: () => view.text() };
 }
 
 test("an open routine with a check says it is not relied on yet; Try the check shows both answers and then that it is relied on", async () => {
@@ -74,4 +77,24 @@ test("a viewer reads where a routine's check stands and is not offered the trial
   await at.open();
   assert.match(at.text(), /Not relied on yet/);
   assert.equal(at.tryButton().length, 0);
+});
+
+test("an owner can inspect a declared route and grant just that version without sending or replaying", async () => {
+  for (const at of [page("driver"), page("viewer", true)]) {
+    await at.open();
+    assert.equal(at.button("ui.next.review.routes"), undefined);
+  }
+  const at = page("driver", true);
+  await at.open();
+  at.button("ui.next.review.routes")!.handlers.get("click")!();
+  await at.settle();
+  assert.equal(at.posts.length, 1);
+  assert.match(at.text(), /send_alert · team · room/);
+  at.button("ui.next.review.grantRoute")!.handlers.get("click")!();
+  await at.settle();
+  assert.deepEqual(at.posts.map(post => post.body), [
+    { action: "routes", slug: "order-watch", boxId: "ops" },
+    { action: "grantRoute", slug: "order-watch", boxId: "ops", agent: "ada", contentHash: "version1", operation: "send_alert", channel: "team", target: "room" },
+  ]);
+  assert.match(at.text(), /Granted without sending/);
 });

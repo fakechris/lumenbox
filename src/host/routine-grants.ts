@@ -190,6 +190,15 @@ export function isSignedInPerson(by: string): boolean {
   return /^user:\S+$/.test(by);
 }
 
+/** Only coalesce a person's approvals for the same agent and exact version. */
+export function approveRoutineRoute(ledger: Pick<RoutineGrantLedger, "activeProof" | "approve">, agentId: string,
+  route: { slug: string; contentHash: string; declaration: RoutineOutboundDeclaration }, by: string): RoutineGrantProof {
+  const { slug, contentHash, declaration } = route;
+  const current = ledger.activeProof(slug, agentId);
+  const grants = current?.contentHash === contentHash ? [...current.grants, declaration] : [declaration];
+  return ledger.approve({ slug, agentId, contentHash, grants, by });
+}
+
 export interface RoutineOutboundCheck {
   slug: string;
   agentId?: string;

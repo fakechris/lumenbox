@@ -144,7 +144,7 @@ export class OutboxDrafts {
 
   /** Writes a draft down; it waits until its consent record is answered. */
   record(draft: Omit<Draft, "status" | "createdAt">): Draft {
-    const kept: Omit<Draft, "status"> = { ...draft, body: draft.body.slice(0, 8000), why: draft.why.slice(0, 300), createdAt: this.now().toISOString() };
+    const kept: Omit<Draft, "status"> = { ...draft, body: draft.routine ? draft.body : draft.body.slice(0, 8000), why: draft.why.slice(0, 300), createdAt: this.now().toISOString() };
     this.append({ event: "drafted", draft: kept });
     return { ...kept, status: "waiting" };
   }
@@ -212,7 +212,7 @@ export class OutboxDrafts {
       event: "decided", id, by, at: this.now().toISOString(),
       decision: answer.decision === "reject" ? "rejected" : "approved",
       ...(answer.decision === "reject" ? { reason: answer.reason.trim().slice(0, 300) } : {}),
-      ...(answer.decision === "edit" && answer.body !== draft.body ? { body: answer.body.slice(0, 8000) } : {}),
+      ...(answer.decision === "edit" && answer.body !== draft.body ? { body: draft.routine ? answer.body : answer.body.slice(0, 8000) } : {}),
     });
     return { ok: true, draft: this.get(id)! };
   }

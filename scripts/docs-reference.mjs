@@ -162,10 +162,13 @@ async function renderTools(zh = false) {
     .map(tool => {
       const { tier, consent } = tierOf(tool.name, sideEffectOf, tierAsks);
       const { needs, fork } = when.get(tool.name);
-      const offered = zh
+      const routineSend = tool.name === "SendRoutineMessage";
+      const offered = routineSend
+        ? (zh ? "例程未列 allowed-tools 时须声明 outbound，已列时须包含该工具；分支里没有" : "routine declares outbound or explicitly lists the tool in allowed-tools; an explicit list must include it; not in a fork")
+        : zh
         ? [needs.length === 0 ? "总是" : `需要${needs.map(needZh).join("、")}`, ...(fork ? [] : ["分支里没有"])].join("；")
         : [needs.length === 0 ? "always" : `needs ${needs.join(", ")}`, ...(fork ? [] : ["not in a fork"])].join("; ");
-      const roster = RESIDENT_TOOLS.has(tool.name) || GATEWAY_TOOLS.has(tool.name) ? "resident" : "deferred";
+      const roster = routineSend || RESIDENT_TOOLS.has(tool.name) || GATEWAY_TOOLS.has(tool.name) ? "resident" : "deferred";
       const sets = Object.entries(toolsets).filter(([, list]) => list.includes(tool.name)).map(([set]) => set).join(", ");
       const params = Object.keys(tool.input_schema?.properties ?? {}).map(p => `\`${p}\``).join(", ");
       return [`\`${tool.name}\``, firstSentence(tool.description), tier, zh ? consent.replace(/\byes\b/g, "是").replace(/\bno\b/g, "否").replace("by call", "按调用") : consent, offered, roster, sets || "—", params || "—"];
