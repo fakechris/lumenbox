@@ -61,7 +61,7 @@ import { ModelRelay } from "./model-relay.ts";
 import { DelegateSessions } from "./delegate-sessions.ts"; import { enginesOffered } from "./presets.ts";
 import { EXTENSIONS_SERVER, Extensions, extensionsDir } from "./extensions.ts";
 import { Effects } from "./effects.ts"; import { pendingReminders, reminderPrompt } from "./reminders.ts";
-import { Orchestrations } from "./orchestrate.ts"; import { planCards } from "./plan-cards.ts"; import { watchDependencies } from "./task-deps.ts";
+import { Orchestrations, orchestrationSettings } from "./orchestrate.ts"; import { planCards } from "./plan-cards.ts"; import { watchDependencies } from "./task-deps.ts";
 import { FileVersions } from "./files.ts";
 import {
   giveUpNote,
@@ -962,7 +962,7 @@ export class Orchestrator {
             runChild: async (agentId, conversation, brief, workId, parent) => {
               const work = workId ? this.bus.workAttention?.forId(agentId, parent ?? "main", workId) : undefined;
               if (workId && !work) throw new Error("Plan work is cancelled or no longer admitted");
-              this.bus.sendFromUser(agentId, brief, { conversation, ...(work ? {work} : {}), steerable: false, origin: "host:orchestrate" });
+              this.bus.sendFromUser(agentId, brief, { conversation, ...(work ? {work} : {}), steerable: false, origin: "host:orchestrate", maxTextLength: brief.length });
               await this.bus.runExclusive(agentId, { conversation });
               return (this.registry.readTranscript(agentId, conversation) as { role?: string; kind?: string; text?: string }[])
                 .filter(entry => entry.role === "assistant" && entry.kind === undefined && typeof entry.text === "string")
@@ -970,7 +970,9 @@ export class Orchestrator {
                 .join("\n\n");
             },
             readHandoff, ...(this.tasks !== undefined ? { board: planCards(this.tasks) } : {}), // a plan from a turn working a task: its items are cards that task waits on (INV-1740)
-            deliver: this.tell,
+            // The chat limit would silently omit the last items from an assembled report.
+            deliver: (a, report, c, id) => told(this.bus.deliverSystem(a, report, c, id, undefined, undefined, undefined, report.length), a),
+            ...orchestrationSettings(process.env),
             resultsDir: () => process.env.AGENTBOX_ORCHESTRATIONS ?? join(agentboxHome(), "orchestrations"),
             log: line => console.error(`[orchestrate] ${line}`),
           });

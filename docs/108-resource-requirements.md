@@ -2,7 +2,7 @@
      title: Resource requirements and capacity sizing
      family: guide
      status: current
-     updated: 2026-12-05
+     updated: 2026-12-13
 -->
 # Resource requirements and capacity sizing
 
@@ -20,6 +20,21 @@ cluster and a personal machine. Every default below comes from the deployment ma
 | **Kubernetes box pod** (one per box or per tenant) | Unset by default (`staticPolicy`); recommend `2` request / `4` limit on shared nodes | **`4Gi` request and limit** by default (`AGENTBOX_K8S_MEMORY`, includes `1Gi` `/dev/shm`); `2Gi` practical minimum for a single desktop | Organisation sandbox: **`20Gi` total** by default, two `10Gi` RWO PVCs (`work`, `config`; `AGENTBOX_K8S_STORAGE`). Control-plane tenant: **`30Gi`**, a third for `hostd`. Plus ~1.6 GB node image cache |
 | **Desktop app (remote connections only)** | 2+ cores (< 5% of one core when idle) | ~0.4–1.2 GB steady state; renderer auto-recycles above `2048 MB` (`LUMENBOX_MEMGUARD_MB`) | ~380 MB unpacked app (~140 MB `.dmg`), ~1–2 GB free space including logs and local state |
 | **Desktop app + local Docker box** | Box capped at `max(2, floor(engine_cores / 2))` cores (`AGENTBOX_CPUS`); **4 cores minimum, 8+ cores recommended** on the machine | Box capped at `4g` (`AGENTBOX_MEMORY`); **8 GB RAM minimum, 16 GB+ recommended** on the machine | ~0.4 GB app + ~1.6 GB box image + Docker volumes; **10 GB free minimum, 25 GB+ recommended** |
+
+### Sizing parallel work
+
+Each `Orchestrate` plan runs up to four items at once by default. Set
+`AGENTBOX_ORCHESTRATE_CONCURRENCY` on the host to a positive integer and restart it to
+change the number of slots per plan. For example, with eight slots a 500-item plan can
+work on eight items while the rest wait. Simultaneous plans each have their own slots.
+Choose a value that fits the provider's rate limits and the box's available memory.
+The list must fit the model's tool call and the combined answers must fit the receiving
+model's context. Ask for concise item reports or use smaller plans for long answers.
+
+Item count alone does not require approval by default. To opt in, set
+`AGENTBOX_ORCHESTRATE_CONFIRM_AT=20` to request confirmation above 20 child turns,
+including any final summary. Zero or an invalid nonempty threshold asks for every plan. Existing pending approvals still
+need an answer. Tool permissions and any configured spending limits continue to apply.
 
 ## 2. Kubernetes deployments
 

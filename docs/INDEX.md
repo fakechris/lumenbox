@@ -78,7 +78,7 @@ this file and the headers disagree. Edit the header, not this table.
 | [100-evaluation](100-evaluation.md) | The evaluation report: one corpus, k attempts, four numbers | current | 2026-12-04 |
 | [103-acceptance-stories](103-acceptance-stories.md) | Acceptance stories: the user-goal checks a release is walked through | current | 2026-11-24 |
 | [105-terminal-benchmark](105-terminal-benchmark.md) | LumenBox on a public terminal benchmark: the Harbor adapter, the eval toolset, and the first run | current | 2026-11-27 |
-| [108-resource-requirements](108-resource-requirements.md) | Resource requirements and capacity sizing | current | 2026-12-05 |
+| [108-resource-requirements](108-resource-requirements.md) | Resource requirements and capacity sizing | current | 2026-12-13 |
 | [119-personal-agent-benchmark](119-personal-agent-benchmark.md) | LumenBox on a personal-assistant Harbor benchmark: MCP bridge, L5 eval mode, and 14-task baseline | current | 2026-12-04 |
 | [12-upgrades](12-upgrades.md) | Upgrading somebody's box | current | 2026-11-24 |
 | [124-personal-onboarding](124-personal-onboarding.md) | LumenBox 个人版上手：从安装到第一个文件 | current | 2026-12-08 |

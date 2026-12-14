@@ -970,8 +970,8 @@ export function buildTools(
           "into more independent pieces than Fork takes at once (twelve), or that should survive a " +
           "restart: the plan is kept, and answers already in are reused rather than re-run.\n\n" +
           "It always runs behind your turn: end your turn after calling it, and the result arrives here " +
-          "as one message. Past 20 sub-agent turns the person is asked to confirm first, and nothing runs " +
-          "until they do. The plan is data — items and briefs, no code. Make each item self-contained " +
+          "as one message. Work queues automatically unless the host requires confirmation. " +
+          "The plan is data — items and briefs, no code. Make each item self-contained " +
           "(a file, a URL, a name), and say in `expect` exactly what each answer must contain so the " +
           "reducer can combine them.",
         input_schema: {
