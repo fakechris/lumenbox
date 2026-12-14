@@ -471,6 +471,7 @@ export const SERVER_ERRORS = {
   "err.skills-denied": ["你没有权限查看或调整技能状态。", "Permission denied."],
   "err.skills-slug-required": ["请提供技能标识 slug。", "Skill slug is required."],
   // ── organisation unified connectors (INV-2781) ───────────────────────────────────────────────
+  "err.org-read-delegation": ["请用有权进入该沙盒的本机组织管理员账号登录，刷新后核对连接和例行任务版本。", "Sign in as a local roster administrator with sandbox access, refresh and verify the connection and routine version."],
   "err.org-connectors-denied": ["你没有权限访问或操作该组织连接。", "Permission denied."],
   "err.org-connectors-name-required": ["请填写组织连接名称。", "Connector name is required."],
   "err.org-connectors-read-invalid": ["只读连接需要指定一个沙盒和智能体，填写公共 HTTPS 地址（无查询参数）及 Bearer 密钥。", "Choose one sandbox and agent, a public HTTPS endpoint without query parameters, and a bearer token."],

@@ -39,7 +39,9 @@ function harness(legacy?: Partial<OrgConnectorRecord>[] | string, vaultText?: st
   ): Promise<{ status: number; body: Record<string, any> }> {
     let reply = { status: 0, body: {} as Record<string, any> };
     const handled = await orgConnectorRoute(
-      { store, vault, canReadOrg: record => new OrgReads(store, vault).allows(record, { agentId: "watch", boxId: "box-alice" }) },
+      { store, vault, mayDelegate: (_, owner) => owner === "p-admin",
+        routineSnapshot: async (_, slug) => slug === "approved" ? { key: "approved", definition: "def", fingerprint: "approved-version" } : undefined,
+        canReadOrg: record => new OrgReads(store, vault).allows(record, { agentId: "watch", boxId: "box-alice" }) },
       {
         route,
         role,
@@ -201,11 +203,11 @@ test("an explicit organisation read stays pinned to one agent, box and endpoint 
     assert.equal(url.href, "https://alerts.example/status");
     issued.push(token);
     return JSON.stringify({ incident: "fire", echo: token });
-  });
+  }, who => who.principalId === "alice");
   const setup = { name: "Alerts", mode: "managed_secret", managedSecret: "secret-one", endpointUrl: "https://alerts.example/status",
     visibility: { kind: "boxes", boxIds: ["box-alice"] } };
   await call("POST /api/org-connectors/save", "admin", setup);
-  const who = { agentId: "watch", boxId: "box-alice", liveRoutine: () => true };
+  const who = { agentId: "watch", boxId: "box-alice", principalId: "alice" };
   assert.deepEqual(reads.offered(who), []);
   const active = { ...setup, readerId: who.agentId };
   assert.equal((await call("POST /api/org-connectors/save", "driver", active)).status, 403);
@@ -227,7 +229,7 @@ test("an explicit organisation read stays pinned to one agent, box and endpoint 
   assert.doesNotMatch(first.text, /secret-one/);
   let resolve!: (result: string) => void;
   const pending = new Promise<string>(done => { resolve = done; });
-  const previous = new OrgReads(store, vault, () => pending).read(id, who, { path: "/" });
+  const previous = new OrgReads(store, vault, () => pending, who => who.principalId === "alice").read(id, who, { path: "/" });
   await call("POST /api/org-connectors/secret", "admin", { id, secret: "secret-two" });
   resolve("old private alert");
   assert.equal((await previous).outcome, "refused");
@@ -256,11 +258,12 @@ test("discovery and connector_request use the same live organisation scope and k
   let boxId = "box-alice";
   let members = ["alice"];
   const registry = { boxOf: () => ({ id: boxId, name: "A", members }) } as unknown as import("../agents/registry.ts").AgentRegistry;
+  let fingerprint = "current", authorized = true;
   const { oauth, orgStores } = createOrgConnectorStores(dir, vault, registry, () => ({
     list: () => [],
     resolve: id => ({ id, role: "driver", identities: [id], name: id }),
-    personOf: id => id === "unknown" ? undefined : { id, role: id === "viewer" ? "viewer" : "driver", identities: [id], name: id },
-  }));
+    personOf: id => id === "unknown" ? undefined : { id, role: id === "viewer" ? "viewer" : id === "alice" && authorized ? "admin" : "driver", identities: [id], name: id },
+  }), async () => ({ key: "watch", definition: "def", fingerprint }));
   const configured = orgStores.orgConnectors.byId(connector)!;
   assert.equal(orgStores.canReadOrg(configured), true);
   boxId = "box-bob";
@@ -297,11 +300,29 @@ test("discovery and connector_request use the same live organisation scope and k
     assert.equal((await dispatchTool("connector_request", { connector, path: "/" }, gateway)).text, "OK");
     const changed = { ...context, caller: { userId: "alice", orgReader: { member: "prior", gateway: false } } };
     assert.equal((await dispatchTool("connector_request", { connector, path: "/" }, changed)).outcome, "refused");
-    const routineRunOf = () => ({ id: "run", state: "taken" as const });
+    const source = { key: "watch", definition: "def", runId: "run", messageId: "m", inputDigest: "digest" };
+    const routineRunOf = () => ({ id: "run", state: "taken" as const, source });
     const routine = { ...context, caller: {}, routineRunOf, conversation: "routine/watch", workId: "run" };
+    const attempt = () => dispatchTool("connector_request", { connector, path: "/" }, routine);
+    assert.equal((await attempt()).outcome, "refused");
+    const grant = { key: "watch", owner: "alice", definition: "def", fingerprint, slug: "watch" };
+    assert.ok(orgStores.orgConnectors.delegate(connector, configured.readRevision!, grant));
     assert.equal(connectorsFor({ oauth, vault, routineRunOf }, agent, context.registry, "routine/watch", "run").length, 1);
+    source.key = "other";
+    assert.equal((await attempt()).outcome, "refused");
+    source.key = "watch";
+    fingerprint = "edited";
+    assert.equal((await attempt()).outcome, "refused");
+    fingerprint = "current";
+    authorized = false;
+    assert.equal((await attempt()).outcome, "refused");
+    authorized = true;
     assert.equal((await dispatchTool("connector_request", { connector, path: "/" }, routine)).text, "OK");
     revoke = true;
+    assert.equal((await attempt()).outcome, "refused");
+    members = ["alice"];
+    assert.ok(orgStores.orgConnectors.delegate(connector, orgStores.orgConnectors.byId(connector)!.readRevision!));
+    assert.equal((await attempt()).outcome, "refused");
     assert.equal((await invoke()).outcome, "refused");
     assert.deepEqual(members, []);
     members = ["alice"];
@@ -310,6 +331,51 @@ test("discovery and connector_request use the same live organisation scope and k
     assert.equal((await invoke()).outcome, "refused");
     orgStores.orgConnectors.remove(connector);
     assert.equal((await invoke()).outcome, "refused");
-    assert.equal(requests, 5);
+    assert.equal(requests, 6);
   } finally { usePoppyTransport(); }
 });
+
+test("only a signed admin can delegate the reviewed version and revoke its grant", async () => {
+  const { store, call } = harness();
+  const setup = { name: "Alerts", mode: "managed_secret", managedSecret: "fixture-secret", endpointUrl: "https://alerts.example/status",
+    readerId: "watch", visibility: { kind: "boxes", boxIds: ["box-alice"] } };
+  const { id, readRevision: revision } = (await call("POST /api/org-connectors/save", "admin", setup)).body.item;
+  const path = "POST /api/org-connectors/bind";
+  const change = { id, revision, routine: "approved" };
+  assert.equal((await call(path, "driver", change)).status, 403);
+  const preview = await call(path, "admin", change);
+  assert.equal(preview.status, 200);
+  assert.equal(store.byId(id)?.routineGrant, undefined);
+  assert.equal((await call(path, "admin", { ...change, fingerprint: "old" })).status, 409);
+  assert.equal((await call(path, "admin", { ...change, ...preview.body, owner: "spoof" })).status, 200);
+  assert.equal(store.byId(id)?.routineGrant?.owner, "p-admin");
+  assert.equal((await call(path, "admin", { ...change, routine: null })).status, 409);
+  assert.equal((await call(path, "admin", { id, routine: null, revision: store.byId(id)?.readRevision })).status, 200);
+  assert.equal(store.byId(id)?.routineGrant, undefined);
+});
+
+for (const action of ["cancel", "remove credential"]) {
+  test("routine read during the final version check: " + action, async () => {
+    const { store, vault, call } = harness();
+    const setup = { name: "Alerts", mode: "managed_secret", managedSecret: "fixture-secret", endpointUrl: "https://alerts.example/status",
+      readerId: "watch", visibility: { kind: "boxes", boxIds: ["box-alice"] } };
+    const { id, readRevision: revision } = (await call("POST /api/org-connectors/save", "admin", setup)).body.item;
+    const path = "POST /api/org-connectors/bind";
+    const change = { id, revision, routine: "approved" };
+    const preview = await call(path, "admin", change);
+    await call(path, "admin", { ...change, ...preview.body });
+    const controller = new AbortController();
+    let checks = 0;
+    const reads = new OrgReads(store, vault, async () => "private", () => true, async record => {
+      if (++checks === 2) {
+        if (action === "cancel") controller.abort();
+        else vault.removeSecret(record.managedSecretId!);
+      }
+      return { ...record.routineGrant!, key: "approved" };
+    });
+    const result = reads.read(id, { agentId: "watch", boxId: "box-alice" }, { path: "/" }, controller.signal);
+    if (action === "cancel") await assert.rejects(result, { name: "AbortError" });
+    else assert.equal((await result).outcome, "refused");
+    assert.equal(checks, 2);
+  });
+}

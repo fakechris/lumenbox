@@ -101,6 +101,7 @@ export function parseRoutineOutcomeInput(
  * whose indices a compaction or a rollover in the middle of the run moves.
  */
 export interface RoutineRunMarks {
+  source?: import("./routine-process.ts").RoutineOrigin;
   alertIds?: string[];
   clarifying?: boolean;
   incident?: import("./routine-incidents.ts").IncidentActions;

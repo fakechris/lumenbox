@@ -355,7 +355,7 @@ import { type DecisionWorld, decisionNames, decisionsFor, viewerOf } from "./dec
 import { type ApprovalAnswerDeps, type ChatAnswerDeps, answerApproval, answerFolderRequest, answerFromChat } from "./approval-answer.ts";
 import { broadcastSettlements, pendingEvent } from "./approval-broadcast.ts";
 import type { SecretAnswerDeps, SecretRequest } from "./secret-requests.ts"; import { secretAsker, secretRequestRoute } from "./secret-routes.ts";
-import { appConnectorRoute, createOrgConnectorStores, hasChannelCredentials, isAppConnectorRoute, summarizeChatChannels } from "./app-connector-routes.ts";
+import { readerSnapshot, appConnectorRoute, createOrgConnectorStores, hasChannelCredentials, isAppConnectorRoute, summarizeChatChannels } from "./app-connector-routes.ts";
 import { migrateOrgConnectorSecrets } from "../host/org-connectors.ts";
 import { buildServerTopologyDeps } from "./topology-routes.ts";
 import { securityCenterDeps, securityCenterRoute } from "./security-center-routes.ts";
@@ -652,7 +652,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
   // Every record write and model request hides what this vault holds (INV-1186).
   setRedactionSource(() => vault.redactionEntries());
   // The OAuth gate over it (INV-422): tokens minted and refreshed here, never shown.
-  const { oauth, orgStores } = createOrgConnectorStores(agentboxHome(), vault, registry, () => principals);
+  const { oauth, orgStores } = createOrgConnectorStores(agentboxHome(), vault, registry, () => { principals.reload(); return principals; }, readerSnapshot(() => orchestrator));
   const skillsPrefs = new SkillsPrefsStore(agentboxHome());
   // Memory as a person sees and corrects it (INV-426): reads the registry's files, writes retractions and edits with a version check, audits to memory-audit.jsonl.
   const memoryAdmin = new MemoryAdmin(registry, join(agentboxHome(), "memory-audit.jsonl"));
