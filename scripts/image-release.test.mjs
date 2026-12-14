@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { checkDelta, platformLayers } from "./image-delta.mjs";
+import { checkDelta, deltaReport, formalBaseline, layerComponents, platformLayers, platformManifest, releasedBox, reportLine, summaryTable } from "./image-delta.mjs";
 import { ENGINE_PINS, engineBuildArgs, publicationTarget, publishedEngineContract, publishImage, publishImageDigest, releaseEngineBuildArgs, releaseEngines, requireDeclaredEngines, requireReleasePlatforms } from "./image-release.mjs";
 
 test("a native build pushes only its platform by digest without applying tags", () => {
@@ -186,6 +186,84 @@ test("large incremental downloads warn without blocking promotion", () => {
   assert.match(messages.pop(), /^::warning .*linux\/arm64.*1430\.70 MiB.*exceeds 32 MiB/);
   assert.throws(() => platformLayers("repo", "repo:latest", "amd64", inspect), /Expected one/);
   assert.throws(() => platformLayers("repo", "broken", "arm64", () => ({ layers: [{}] })), /Invalid layers/);
+});
+
+test("a release measures each architecture against the Box the last published App release pinned, not latest", () => {
+  const repo = "fakechris/lumenbox";
+  const id = c => `sha256:${c.repeat(64)}`;
+  const notes = (box, digest) => `## Box image\n\nPull ${repo}:${box}.\n\nBox image: \`${repo}:${box}\` (\`${digest}\`)\n`;
+  // The arm64 history INV-3085 was opened for: 0.5.2 pushed its Box (and moved latest), then its
+  // release failed. Sizes reproduce the recorded 937.92 MiB against 0.5.1 and 3.46 MiB against 0.5.2.
+  const daemon = 3628073;
+  const runtime = 983480402 - daemon;
+  const images = {
+    [id("1")]: [{ digest: id("a"), size: 900000000 }, { digest: id("b"), size: 2000000 }], // Box 0.5.1
+    [id("2")]: [{ digest: id("c"), size: runtime }, { digest: id("b"), size: 2000000 }], // Box 0.5.2, never released
+    [id("3")]: [{ digest: id("c"), size: runtime }, { digest: id("d"), size: daemon }, { digest: id("d"), size: daemon }], // candidate; d listed twice
+  };
+  // Each index digest names its image by its first hex digit; so does each platform manifest under it.
+  const platform = (image, arch) => `sha256:${image}${arch === "amd64" ? "a" : "b"}${"0".repeat(62)}`;
+  const inspect = ref => {
+    const at = ref.split("@")[1];
+    if (images[at]) {
+      return { manifests: [{ platform: { os: "unknown", architecture: "unknown" }, digest: id("f") },
+        ...["amd64", "arm64"].map(arch => ({ platform: { os: "linux", architecture: arch }, digest: platform(at[7], arch) }))] };
+    }
+    return { layers: images[id(at[7])] };
+  };
+  const released = [
+    { tag_name: "v0.5.0", draft: false, prerelease: false, body: notes("0.5.0", id("0")) },
+    { tag_name: "v0.5.1", draft: false, prerelease: false, body: notes("0.5.1", id("1")) },
+    { tag_name: "v0.5.2", draft: true, prerelease: false, body: notes("0.5.2", id("2")) }, // the failed run's leftover draft
+    { tag_name: "v0.5.3-rc.1", draft: false, prerelease: true, body: notes("0.5.2", id("2")) },
+  ];
+
+  // Skipping a version: 0.5.2 has no published release, so 0.5.3 is compared with 0.5.1.
+  const base = formalBaseline(released, "0.5.3", repo);
+  assert.deepEqual(base, { app: "0.5.1", box: "0.5.1", digest: id("1") });
+  for (const arch of ["amd64", "arm64"]) {
+    const next = platformManifest(repo, `${repo}@${id("3")}`, arch, inspect);
+    assert.deepEqual(next.order, [id("c"), id("d"), id("d")]);
+    const components = layerComponents(next.order, { history: [
+      { created_by: "ARG APT_EPOCH", empty_layer: true },
+      { created_by: "RUN /bin/sh -c apt-get install -y chromium # buildkit" },
+      { created_by: "COPY boxd.cjs /opt/lumenbox/ # buildkit" },
+      { created_by: "COPY boxd.cjs /opt/lumenbox/ # buildkit" },
+    ] });
+    const report = deltaReport(platformLayers(repo, `${repo}@${base.digest}`, arch, inspect), next.layers, arch, components);
+    assert.equal(report.bytes, 983480402, "a blob listed twice is downloaded once");
+    assert.deepEqual([report.added, report.layers, report.reused], [2, 2, 0]);
+    assert.equal(report.largest.component, "apt-get install -y chromium");
+    assert.match(reportLine(report, base), new RegExp(`^::warning title=Large Box update::linux/${arch}: manifest estimate vs Box 0\\.5\\.1 \\(App 0\\.5\\.1\\): 2/2 new blobs, 937\\.92 MiB new`));
+    // What measuring against latest (0.5.2) said, and why it was wrong.
+    const wrong = deltaReport(platformLayers(repo, `${repo}@${id("2")}`, arch, inspect), next.layers, arch);
+    assert.equal((wrong.bytes / 1048576).toFixed(2), "3.46");
+    assert.doesNotMatch(reportLine(wrong, { app: "0.5.2", box: "0.5.2" }), /::warning/, "small updates only inform");
+  }
+
+  // A whole Box reused across App releases: the App names the older Box, and the same image costs nothing.
+  const reused = formalBaseline([{ tag_name: "v0.5.4", draft: false, prerelease: false, body: notes("0.5.1", id("1")) }], "0.5.5", repo);
+  assert.deepEqual(reused, { app: "0.5.4", box: "0.5.1", digest: id("1") });
+  const same = deltaReport(platformLayers(repo, `${repo}@${id("1")}`, "arm64", inspect), platformLayers(repo, `${repo}@${id("1")}`, "arm64", inspect), "arm64");
+  assert.deepEqual([same.bytes, same.added, same.reused, same.largest], [0, 0, 2, undefined]);
+  assert.doesNotMatch(reportLine(same, reused), /::warning/);
+
+  // No baseline is said as such, with the cold-client download, never as zero.
+  for (const [releases, why] of [[[], /no published App release before 0\.5\.3/], [[{ tag_name: "v0.4.9", draft: false, prerelease: false, body: "notes" }], /App 0\.4\.9 release notes do not name/]]) {
+    const missing = formalBaseline(releases, "0.5.3", repo);
+    assert.equal(missing.digest, undefined);
+    const cold = deltaReport(undefined, platformLayers(repo, `${repo}@${id("3")}`, "amd64", inspect), "amd64");
+    assert.equal(cold.total, 983480402, "a cold client downloads every distinct compressed blob");
+    const line = reportLine(cold, missing);
+    assert.match(line, /^::warning title=Box delta unknown::linux\/amd64: /);
+    assert.match(line, why);
+    assert.match(line, /not zero\)\. A client without the previous Box downloads 937\.92 MiB compressed/);
+    assert.match(summaryTable([cold], missing), /\| linux\/amd64 \| 937\.92 \| unknown \|/);
+  }
+  assert.match(summaryTable([deltaReport(new Map(), new Map([[id("e"), 1048576]]), "arm64")], base), /pinned by App 0\.5\.1.*\n[\s\S]*\| linux\/arm64 \| 1\.00 \| 1\.00 \| 1\/1 \| 0 \| 1\.00 MiB: unknown \|/);
+  assert.equal(releasedBox(notes("0.5.1", id("1")), "someone/else"), undefined, "a pin for another repository is not ours");
+  assert.equal(layerComponents([id("c")], { history: [] }).size, 0, "history that does not line up names nothing");
+  assert.throws(() => formalBaseline(released, "0.5", repo), /Invalid App version/);
 });
 
 test("registry transfer streams only missing compressed layers and validates both length and digest", async () => {

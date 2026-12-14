@@ -166,13 +166,6 @@ jobs:
           DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
         run: printf '%s' "$DOCKERHUB_TOKEN" | docker login --username "$DOCKERHUB_USERNAME" --password-stdin
         shell: bash
-      - name: Report estimated incremental downloads by architecture
-        if: needs.preflight.outputs.reuse == 'false'
-        run: |
-          for arch in amd64 arm64; do
-            node scripts/image-delta.mjs "$IMAGE" "$arch" "$(<image-digests/digest-$arch/image-digest)" ||
-              echo "::warning::Could not estimate the incremental download for $arch"
-          done
       - name: Publish the multi-architecture image
         if: needs.preflight.outputs.reuse == 'false'
         run: |
@@ -192,6 +185,15 @@ jobs:
           digest="sha256:$(sha256sum index.json | cut -d' ' -f1)"
           [[ -z "$REUSED_DIGEST" || "$digest" == "$REUSED_DIGEST" ]]
           echo "digest=$digest" >> "$GITHUB_OUTPUT"
+      # Against the Box the last published App release pinned, never `latest` (INV-3085). Runs for
+      # a reused Box too: an image reused from a failed release is still new to every user.
+      - name: Report incremental downloads against the last published release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BOX_DIGEST: ${{ steps.pin.outputs.digest }}
+        run: |
+          node scripts/image-delta.mjs "$IMAGE" "$IMAGE@$BOX_DIGEST" "$VERSION" ||
+            echo "::warning title=Box delta unknown::Could not compare Box $BOX_VERSION with the last published release; the download size is unknown, not zero."
       - name: Check the published Linux image
         env:
           AGENTBOX_IMAGE_REPO: ${{ env.IMAGE }}
