@@ -226,7 +226,7 @@ export function approvalOf(result: object): { approval?: { id: string } } {
  * a person's grant matches the same click asked again.
  */
 async function guardClick(box: Box, actions: readonly ComputerAction[], options: BoxOptions, guard: Guard | undefined, mode: "shadow" | "on", ask: JevAsk, jev: SwitchDeps): Promise<ComputerResult | undefined> {
-  const first = actions.find(action => isWrite(action)) as { action?: string; coordinate?: [number, number] } | undefined;
+  const first = actions.find(isDesktopWrite) as { action?: string; coordinate?: [number, number] } | undefined;
   if (first?.action !== "click" || !Array.isArray(first.coordinate)) return undefined;
   const [x, y] = first.coordinate;
   const frame = await box.computer([{ action: "screenshot" } as ComputerAction], { ...options, expect: undefined, jpeg: true, mark: { x: Math.max(0, x - 40), y: Math.max(0, y - 20), width: 80, height: 40 } });
@@ -259,7 +259,7 @@ async function guardClick(box: Box, actions: readonly ComputerAction[], options:
   return { ...refused(gate.reason), screenshot: frame.screenshot, ...(gate.approvalId !== undefined ? { approval_id: gate.approvalId } : {}) } as ComputerResult;
 }
 
-const isWrite = (action: ComputerAction) => !["screenshot", "screenshot_window", "cursor_position", "list_windows", "list_elements", "wait", "wait_until"].includes(String((action as { action?: unknown }).action));
+export const isDesktopWrite = (action: ComputerAction) => !["screenshot", "screenshot_window", "cursor_position", "list_windows", "list_elements", "wait", "wait_until"].includes(String((action as { action?: unknown }).action));
 
 function refused(error: string): ComputerResult {
   return { outcome: "refused", success: false, screenshot: "", error, action_count: 0, duration_ms: 0, progress: { executed_count: 0, dispatch: "not_started" } } as ComputerResult;

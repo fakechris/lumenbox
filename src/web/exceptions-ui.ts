@@ -21,7 +21,7 @@ export const EXCEPTIONS_JS = `(function () {
       ? (e.handedAt ? '<span class="warn">{{ui.exceptions.handed-to}} ' + esc(e.handedBy || "") + "</span>" : '<span class="danger">{{ui.exceptions.open}}</span>')
       : '<span class="dim">' + (e.resolution === "dismissed" ? "{{ui.exceptions.dismissed}}" : "{{ui.exceptions.resolved}}") + " " + esc(when(e.resolvedAt)) + "</span>";
     var acts = open
-      ? '<button class="btn sm" data-exc-retry="' + esc(e.id) + '">{{ui.exceptions.retry}}</button>' +
+      ? (e.retryable === false || e.operational ? "" : '<button class="btn sm" data-exc-retry="' + esc(e.id) + '">{{ui.exceptions.retry}}</button>') +
         (e.handedAt ? "" : '<button class="btn sm ghost" data-exc-hand="' + esc(e.id) + '">{{ui.exceptions.hand-to-me}}</button>') +
         '<button class="btn sm ghost" data-exc-dismiss="' + esc(e.id) + '">{{ui.exceptions.dismiss}}</button>'
       : "";

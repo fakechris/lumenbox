@@ -14,7 +14,8 @@
 import { dutyAction, startingDuty, dutyChoices, type DutyDeps } from "./routine-duty.ts";
 import { maySeeHelp } from "../host/routine-help.ts";
 import type { BoxClient } from "../box/client.ts";
-import { type ExceptionLedger, groupExceptions, retryException, type RetryDeps } from "../host/exceptions.ts";
+import { canRetryException } from "../host/routine-retry-policy.ts";
+import { type ExceptionEntry, type ExceptionLedger, groupExceptions, retryException, type RetryDeps } from "../host/exceptions.ts";
 import type { WatchedJob } from "../host/job-watch.ts";
 import { apiError } from "./api-error.ts";
 
@@ -37,8 +38,8 @@ export interface ExceptionRouteDeps {
 
 export async function exceptionRoute(route: string, deps: ExceptionRouteDeps): Promise<{ status: number; body: unknown } | undefined> {
   if (route === "GET /api/exceptions") {
-    const entries = deps.ledger.list().filter(entry => deps.mayRead(entry.agent)).flatMap(entry => {
-      if (maySeeHelp(entry.help, deps.viewer?.person, deps.viewer?.admin)) return [entry];
+    const entries = deps.ledger.list().filter(entry => deps.mayRead(entry.agent)).flatMap<ExceptionEntry & { operational?: boolean; retryable?: boolean }>(entry => {
+      if (maySeeHelp(entry.help, deps.viewer?.person, deps.viewer?.admin)) return [canRetryException(entry) ? entry : { ...entry, retryable: false }];
       if (!deps.viewer?.admin || !deps.viewer.person || !entry.help || entry.resolvedAt) return [];
       const { id, kind, subject, attempt, at, firstAt, agent } = entry;
       // Operators may close an incident without inspecting private questions or handoffs.
@@ -49,7 +50,8 @@ export async function exceptionRoute(route: string, deps: ExceptionRouteDeps): P
     // The newest open entry of each task, for the Retry on its card.
     const byTask: Record<string, string> = {};
     // A task still blocked (INV-1740) gets none: its card says what it waits on, and a Retry would be refused.
-    for (const entry of entries) if (entry.task !== undefined && entry.resolvedAt === undefined && byTask[entry.task] === undefined && deps.retry.notReady?.(entry.task) === undefined) byTask[entry.task] = entry.id;
+    for (const entry of entries) if (entry.retryable !== false && !entry.operational &&
+      entry.task !== undefined && entry.resolvedAt === undefined && byTask[entry.task] === undefined && deps.retry.notReady?.(entry.task) === undefined) byTask[entry.task] = entry.id;
     return { status: 200, body: { ...(shifts ? { shifts, canRepair: deps.viewer?.admin === true } : {}), open: entries.filter(entry => entry.resolvedAt === undefined).length, groups: groupExceptions(entries, deps.titleOf), byTask } };
   }
   const action = /^POST \/api\/exceptions\/(retry|hand|dismiss|duty)$/.exec(route)?.[1];

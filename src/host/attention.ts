@@ -1,3 +1,4 @@
+import { canRetryException, type RoutineWork } from "./routine-retry-policy.ts";
 import { handler } from "./routine-help.ts";
 import { taskAudience } from "./task-audience.ts";
 /**
@@ -82,7 +83,7 @@ export interface AttentionItem {
   tasks?: string[];
   /** For a question: whom an answer goes to and the choices offered, so it can be answered where it is listed (INV-1825). */
   choice?: { id: string; question: string };
-  resolution?: { kind: "notice" | "task" | "retry" | "unreported" | "help"; subject?: string; help?: string };
+  resolution?: { kind: "notice" | "task" | "inspect" | "retry" | "unreported" | "help"; subject?: string; help?: string };
   answer?: { agentId: string; conversation: string; options?: string[]; questionId?: string }; // questionId: an AskUser question's own id, which a phone's answer names (INV-2214)
   /** An Outbox draft (INV-1739), whole: the page shows the words, the target, the background and the case. */
   /** The member's own request, read from its note (INV-1923): what is in the way, the action, the sentences. */
@@ -162,7 +163,7 @@ export interface AttentionInput {
   /** Teammate chains the bus stopped (INV-1277): no person is in them, so anyone who reaches either agent may restart one (web/decisions.ts filters by reach). */
   paused?: readonly { fromName: string; toName: string; hops: number; at: string; fromId: string }[];
   /** Failures a person took on with Hand to me (INV-1741): theirs to settle — retry, fix or dismiss — from the Issues view. */
-  exceptionsHanded?: readonly { outcome?: string; id: string; kind: string; subject: string; reason: string; attempt: number; task?: string; handedBy?: string; agent?: string }[];
+  exceptionsHanded?: readonly { work?: RoutineWork; outcome?: string; id: string; kind: string; subject: string; reason: string; attempt: number; task?: string; handedBy?: string; agent?: string }[];
   /** Routines the host stopped (INV-1665): failing K times in a row is one reason. Everyone's, since a person must turn it back on. */
   routinesHeld?: readonly { slug: string; name: string; at: string; by: string; code: string; reason: string; agentId?: string; boxId?: string; key?: string }[];
   /** Routines whose windows keep being skipped (INV-2646): the exception list's open entries of that sort, one each however many windows. */
@@ -485,7 +486,7 @@ export function attentionFor(input: AttentionInput): Attention {
     const routine = entry.kind === "routine" ? routineOfKey(entry.subject) : undefined;
     mine.push({ kind: "exception", ref: entry.id, ignored: { code: "failure-stays" },
       ...said(entry.task !== undefined ? "retry-task" : "retry", { kind: entry.kind, n: entry.attempt, what: entry.subject.slice(0, 80), ...(entry.task !== undefined ? { id: entry.task } : {}) }), detail: `${entry.reason}${entry.handedBy !== undefined ? ` · handed to ${entry.handedBy}` : ""}; retry it or dismiss it in Issues`,
-      ...(routine !== undefined ? { resolution: { kind: entry.outcome === "unreported" ? "unreported" as const : "retry" as const, subject: routine.slug },
+      ...(routine !== undefined ? { resolution: { kind: entry.outcome === "unreported" ? "unreported" as const : canRetryException(entry) ? "retry" as const : "inspect" as const, subject: routine.slug },
         routine: { slug: routine.slug, ...(routine.boxId !== undefined ? { boxId: routine.boxId } : {}) } } : {}),
       ...(entry.agent !== undefined ? { agentId: entry.agent } : {}), place: { view: "system" } });
   }

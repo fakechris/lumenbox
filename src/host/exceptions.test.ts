@@ -293,3 +293,57 @@ test("an urgent event is one entry for its routine that only a person closes: a 
     assert.deepEqual(ledger.list().filter(entry => entry.resolvedAt === undefined), []);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+
+test("ordinary routine recovery belongs to the covered alerts across restart and compaction (INV-3062)", () => {
+  for (const result of ["unreported", "failed", "blocked"]) {
+    const { ledger, dir } = fixture();
+    noteRoutineEnd(ledger, "watch", "ada", result, "missing", undefined, ["A", "B"], "original");
+    noteRoutineEnd(ledger, "watch", "ada", result, "missing", undefined, ["A"], "again");
+    ledger.compact();
+    const restarted = new ExceptionLedger(join(dir, "exceptions.jsonl"));
+    const pending = () => restarted.list().filter(e => !e.resolvedAt).flatMap(e => e.work?.alertIds ?? []).sort();
+    noteRoutineEnd(restarted, "watch", "ada", "noop", undefined, undefined, ["C"]);
+    noteRoutineEnd(restarted, "watch", "ada", "done", undefined, undefined, []);
+    assert.deepEqual(pending(), ["A", "B"]);
+    const a = restarted.list().find(e => e.work?.alertIds?.includes("A"))!;
+    assert.equal(a.work?.run, "original");
+    assert.equal(a.attempt, 2);
+    noteRoutineEnd(restarted, "watch", "ada", "done", undefined, undefined, ["B"]);
+    restarted.compact();
+    assert.deepEqual(pending(), ["A"]);
+    noteRoutineEnd(restarted, "watch", "ada", "done", undefined, undefined, ["A"]);
+    assert.deepEqual(pending(), []);
+  }
+});
+
+test("the host refuses name-only retries of uncertain or scoped work before recording a retry (INV-3063)", async () => {
+  const { ledger } = fixture(), { deps, calls } = retryDeps();
+  noteRoutineEnd(ledger, "unknown", "ada", "unreported", "missing");
+  noteRoutineEnd(ledger, "incident", "ada", "failed", "timeout", undefined, ["A"], "r");
+  noteRoutineEnd(ledger, "delivery", "ada", "blocked", "timeout", "delivery_unconfirmed");
+  noteRoutineEnd(ledger, "external", "ada", "failed", "timeout", undefined, [], "r2", true);
+  noteRoutineEnd(ledger, "external", "ada", "done", undefined);
+  noteRoutineEnd(ledger, "delivery", "ada", "noop", undefined);
+  assert.equal(ledger.list().filter(e => !e.resolvedAt).length, 4);
+  ledger.compact();
+  for (const e of ledger.list()) {
+    assert.equal((await retryException(ledger, e.id, "Chris", deps)).ok, false);
+    assert.equal(ledger.get(e.id)?.retriedAt, undefined);
+  }
+  assert.deepEqual(calls, []);
+});
+
+test("reading a connector preserves retry eligibility, writing requires reconciliation", async () => {
+  const { noteRoutineAction } = await import("./routine-retry-policy.ts");
+  const run: import("./routine-outcome.ts").RoutineRunMarks = { state: "taken" };
+  noteRoutineAction(run, "computer", { actions: [{ action: "screenshot" }] });
+  for (const name of ["computer", "RunOnHost", "local_run", "local_copy"]) {
+    const other = { ...run };
+    noteRoutineAction(other, name, { actions: [{ action: "click" }] });
+    assert.equal(other.reconcile, true, name);
+  }
+  noteRoutineAction(run, "connector_request", { method: "GET" });
+  assert.equal(run.reconcile, undefined);
+  noteRoutineAction(run, "connector_request", { method: "POST" });
+  assert.equal(run.reconcile, true);
+});
