@@ -118,5 +118,6 @@ export interface InboundMessage {
    */
   goal?: GoalMarker;
   requestOf?:string;
+  childScope?: import("../host/child-scope.ts").ChildScope;
   taskBinding?: TaskBinding;
 }

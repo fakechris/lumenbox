@@ -1,0 +1,74 @@
+/** Host-owned delegation boundary. Never parse these fields out of a model's brief. */
+import { createHash } from "node:crypto";
+import type { ToolContext } from "./tools.ts";
+import type { Runtime } from "./provider-fallback.ts";
+import type { ProviderProfile } from "./provider.ts";
+import type { TaskBinding } from "./execution-binding.ts";
+import type { MemberStamp } from "./org-reads.ts";
+
+export interface ChildScope {
+  principalId?: string;
+  orgReader?: MemberStamp;
+  workId?: string;
+  boxId?: string;
+  tools?: readonly string[];
+  binding?: TaskBinding;
+  runtime?: string;
+}
+
+export function runtimeId(p: ProviderProfile): string {
+  return createHash("sha256").update(JSON.stringify([p.label, p.customModelSlot, p.baseUrl, p.keyEnv, p.wire, p.auth, p.model])).digest("hex");
+}
+
+export function childScope(context: ToolContext): ChildScope {
+  const boxId = context.registry?.boxOf?.(context.agent.id)?.id;
+  return {
+    ...(boxId ? { boxId } : {}),
+    ...(context.workId ? { workId: context.workId } : {}),
+    ...(context.caller?.userId ? { principalId: context.caller.userId } : {}),
+    ...(context.caller?.orgReader ? { orgReader: context.caller.orgReader } : {}),
+    ...(context.childTools ? { tools: context.childTools } : {}),
+    ...(context.delegateProvider ? { runtime: runtimeId(context.delegateProvider) } : {}),
+    ...(context.taskBinding && context.turnId && context.workId ? {
+      binding: {
+        taskId: context.taskBinding.taskId, role: "child",
+        ...(context.taskBinding.progressAdmission ? { progressAdmission: { ...context.taskBinding.progressAdmission, kind: "child" } } : {}),
+        parent: { conversation: context.conversation ?? "main", turnId: context.turnId, workId: context.workId, forkId: "" },
+      },
+    } : {}),
+  };
+}
+
+export function childAdmission(scope: ChildScope | undefined, id: string) {
+  if (!scope) return {};
+  const { principalId, orgReader, binding } = scope;
+  return {
+    childScope: scope,
+    ...(principalId ? { principalId } : {}),
+    ...(orgReader ? { orgReader } : {}),
+    ...(binding?.parent ? { taskBinding: { ...binding, parent: { ...binding.parent, forkId: id } } } : {}),
+  };
+}
+
+// Re-resolve against the current authorized runtimes. Never substitute the new default on recovery.
+export function childRuntime(scope: ChildScope | undefined, boxId: string, primary: Runtime, fallbacks: readonly Runtime[]) {
+  if (scope?.boxId && scope.boxId !== boxId) throw new Error("The delegated box changed. Return this work to its owner.");
+  if (!scope?.runtime) return { runtime: primary, fallbacks };
+  const runtime = [primary, ...fallbacks].find(r => runtimeId(r.provider) === scope.runtime);
+  if (!runtime) throw new Error("The delegated model configuration is no longer authorized. Return this work to its owner.");
+  return { runtime, fallbacks: [] };
+}
+
+// Fork children retain their admitted work while keeping separate histories.
+export function planChild(bus: ToolContext["bus"], registry: ToolContext["registry"]): import("./orchestrate.ts").OrchestrationDeps["runChild"] {
+  return async (agentId, conversation, brief, workId, parent, scope, itemId) => {
+    const work = workId ? bus.workAttention?.forId(agentId, parent ?? "main", workId) : undefined;
+    if (workId && !work) throw new Error("Plan work is cancelled or no longer admitted");
+    bus.sendFromUser(agentId, brief, { conversation, ...childAdmission(scope, itemId ?? conversation), ...(work ? {work} : {}), steerable: false, origin: "host:orchestrate", maxTextLength: brief.length });
+    await bus.runExclusive(agentId, { conversation });
+    return (registry.readTranscript(agentId, conversation) as { role?: string; kind?: string; text?: string }[])
+      .filter(entry => entry.role === "assistant" && entry.kind === undefined && typeof entry.text === "string")
+      .map(entry => entry.text as string)
+      .join("\n\n");
+  };
+}
