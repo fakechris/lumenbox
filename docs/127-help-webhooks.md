@@ -20,8 +20,10 @@ page). Each entry there is one failure window: the same thing failing again coun
 and the entry closes when the same thing works again or a person dismisses it. An event is an entry
 opening, and its resolution is the entry closing. What was told as open is kept on disk (`help-webhook-told.json`):
 after a restart, once the host has started, an entry or condition that cleared while it was down is
-told cleared once, and one still open is not told again. So a routine failing ten times in a row is one
-`run.failed` and, when it next succeeds, one `run.failed.resolved`.
+told cleared once, and one still open is not told again. A transient error being retried stays in run history until retries end.
+Repeated failures of the same kind for one alert share a window. Completing another alert
+cannot clear it. Without an alert ID, a healthy run can clear a service failure, but it cannot
+confirm a previous uncertain send. Dismissing an entry records a human decision, not delivery.
 
 Three things need a person without failing, and the host watches them itself: an approval still
 waiting fifteen minutes after it was asked (it expires at sixty), a chain of agents the bus stopped,

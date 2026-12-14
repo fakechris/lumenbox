@@ -321,7 +321,9 @@ test("the host refuses name-only retries of uncertain or scoped work before reco
   noteRoutineEnd(ledger, "incident", "ada", "failed", "timeout", undefined, ["A"], "r");
   noteRoutineEnd(ledger, "delivery", "ada", "blocked", "timeout", "delivery_unconfirmed");
   noteRoutineEnd(ledger, "external", "ada", "failed", "timeout", undefined, [], "r2", true);
-  noteRoutineEnd(ledger, "external", "ada", "failed", "timeout");
+  noteRoutineEnd(ledger, "external", "ada", "done", undefined);
+  noteRoutineEnd(ledger, "delivery", "ada", "noop", undefined);
+  assert.equal(ledger.list().filter(e => !e.resolvedAt).length, 4);
   ledger.compact();
   for (const e of ledger.list()) {
     assert.equal((await retryException(ledger, e.id, "Chris", deps)).ok, false);

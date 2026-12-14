@@ -1520,10 +1520,11 @@ test("two webhook calls that pass the check before a run together start one run;
 function retryWorld(path: string | null = null) {
   const world = {
     clock: at("2026-12-08T09:00:10Z"), outcome: { result: "failed", reason: "its turn failed (network)" } as { result: "failed" | "done"; reason?: string },
-    ran: 0, told: [] as string[], busy: undefined as RoutineReason | undefined,
+    ran: 0, noted: [] as string[], told: [] as string[], busy: undefined as RoutineReason | undefined,
     skill: { slug: "brief", name: "Brief", path: "/p", schedule: scheduleOf("0 9 * * *"), timezone: "UTC", deliver: "feishu:oc_x" } as Scheduled,
     open() {
       const scheduler = new Scheduler({ due: async () => [world.skill], defaultAgent: () => "ada", path, now: () => world.clock, log: () => {}, busy: () => world.busy,
+        finished: (_, _agent, result) => world.noted.push(String(result)),
         run: async () => { world.ran += 1; return world.outcome; } });
       scheduler.onLifecycle = event => { world.told.push(event.kind === "failed" ? `failed: ${event.failure.reason} → ${event.failure.deliver}` : event.kind); };
       return scheduler;
@@ -1533,6 +1534,25 @@ function retryWorld(path: string | null = null) {
   };
   return world;
 }
+
+test("temporary faults reach the exception ledger only after recovery ends (INV-3064)", async () => {
+  for (const recovers of [true, false]) {
+    mock.timers.enable({ apis: ["setTimeout"] });
+    try {
+      const world = retryWorld(), scheduler = world.open();
+      await scheduler.tick();
+      await turn();
+      assert.deepEqual(world.noted, []);
+      await world.wait(60_000);
+      await world.wait(120_000);
+      assert.deepEqual(world.noted, []);
+      if (recovers) world.outcome = { result: "done" };
+      await world.wait(240_000);
+      assert.deepEqual(world.noted, [recovers ? "done" : "failed"]);
+      assert.equal(world.ran, 4);
+    } finally { mock.timers.reset(); }
+  }
+});
 
 test("a retry that cannot start ends its run as the failure it was: said once, counted, and no longer retrying on the run list", async () => {
   mock.timers.enable({ apis: ["setTimeout"] });
@@ -1544,6 +1564,7 @@ test("a retry that cannot start ends its run as the failure it was: said once, c
 
     world.busy = { code: "member_busy", text: "its chat is waiting on an earlier request" };
     await world.wait(60_000);
+    assert.deepEqual(world.noted, ["failed"]);
     assert.equal(world.ran, 1, "the retry did not start");
     assert.deepEqual(world.told, ["failed: its turn failed (network) → feishu:oc_x"], "so the failure is said, to the routine's chat");
     assert.equal((await scheduler.status())[0]?.failures, 1, "and is one of the failures in a row that pause it");
@@ -1579,6 +1600,7 @@ test("a host that restarts while a retry is waiting closes that run as failed at
     const third = world.open();
     await third.tick();
     await world.wait(600_000);
+    assert.deepEqual(world.noted, ["failed"]);
     assert.deepEqual([world.told.length, third.holds.streakOf("brief"), third.runs("brief").length, world.ran], [1, 1, 1, 1], "a second restart reads the same and says nothing more");
   } finally {
     mock.timers.reset();

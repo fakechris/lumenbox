@@ -80,6 +80,7 @@ export type RunToken = Run;
 interface Retry {
   /** The id of the run that failed. A run from before runs had ids is named by its routine. */
   of: string;
+  ids?: string[];
   n: number;
   dueAt: number;
   agent: string;
@@ -115,7 +116,7 @@ export interface LiveDoors {
   failed: (failure: NamedFailure) => void;
   retry: (skill: Routine, n: number, of: string) => Promise<Started>;
   /** The exception list's line for a run that ended: the scheduler's `finished`. */
-  noted?: (skill: Routine, agent: string, outcome: Outcome) => void;
+  noted?: (skill: Routine, agent: string, outcome: Outcome, ids?: string[], run?: string) => void;
   /** Whether the agent runs continuously (an organisation's, INV-3003): its routine is not held for failing unless a person chose so. */
   continuous?: (agent: string) => boolean;
 }
@@ -141,6 +142,7 @@ export class LiveRuns {
     this.open.delete(key);
     if (record.retrying === undefined) return;
     this.retries.set(key, {
+      ...(record.outcomeAlerts ? { ids: record.outcomeAlerts } : {}),
       of: record.run ?? key, n: record.retrying, dueAt: Date.parse(record.at) + routineRetryDelayMs(record.retrying), agent: record.agent ?? started?.agent ?? "",
       ...(record.reason !== undefined ? { reason: record.reason } : {}), ...(record.code !== undefined ? { code: record.code } : {}),
       ...(started?.deliver !== undefined ? { deliver: started.deliver } : {}),
@@ -196,7 +198,7 @@ export class LiveRuns {
       const skill = routineOf(key), agent = started.agent ?? "";
       const outcome = { result: "failed" as const, code: INTERRUPTED, reason: CUT_BY_RESTART };
       this.doors.record(key, "finished", { agent, ...(started.run ? { run: started.run } : {}), ...outcome });
-      try { this.doors.noted?.(skill, agent, outcome); this.doors.failed(buildNamedFailure(skill, agent, outcome.reason, started.deliver, undefined)); } catch (error) {
+      try { this.doors.noted?.(skill, agent, outcome, started.alertIds, started.run); this.doors.failed(buildNamedFailure(skill, agent, outcome.reason, started.deliver, undefined)); } catch (error) {
         this.doors.log(`${skill.name}: could not say its run was cut by a restart (${error instanceof Error ? error.message : String(error)})`);
       }
     }
@@ -264,6 +266,8 @@ export class LiveRuns {
     this.doors.log(`${skill.name}: retry ${retry.n} did not start — ${why}`);
     const outcome = { result: "failed" as const, ...(retry.reason !== undefined ? { reason: retry.reason } : {}), ...(retry.code !== undefined ? { code: retry.code } : {}) };
     this.doors.record(key, "finished", { retry: retry.n, ...(retry.of !== key ? { retryOf: retry.of } : {}), agent: retry.agent, ...outcome });
+    try { this.doors.noted?.(skill, retry.agent, outcome, retry.ids, retry.of); }
+    catch (error) { this.doors.log("Could not record the failed retry: " + String(error)); }
     this.settle(skill, key, retry.agent, outcome, retry.deliver);
   }
 

@@ -125,7 +125,8 @@ export function exceptionKey(failure: Omit<Failure, "reason"> & { reason: string
   // A routine's skipped windows are one entry whatever stood in the way of each: the reason is where it stands now.
   const sort = failure.help ? JSON.stringify(["help", failure.help.kind, failure.help.owner, ...(failure.help.alertId ? [failure.help.alertId] : [])])
     : failure.skip !== undefined ? "skipped" : failure.ended === true ? "ended" : failure.urgent === true ? "urgent" : failure.notice === true ? "notice" : classifyFailure(failure.reason);
-  return [failure.kind, failure.agent ?? "", failure.task ?? failure.conversation ?? "", failure.subject, sort, ...(failure.work?.alertId ? [JSON.stringify(failure.work.alertId)] : [])].join("\u0000");
+  const scope = failure.work?.alertId ? [JSON.stringify(failure.work.alertId)] : failure.work?.inspect ? ["inspect"] : [];
+  return [failure.kind, failure.agent ?? "", failure.task ?? failure.conversation ?? "", failure.subject, sort, ...scope].join("\u0000");
 }
 
 const episodeId = (key: string, at: string) => `x${createHash("sha256").update(`${key}\u0000${at}`).digest("hex").slice(0, 12)}`;
@@ -210,7 +211,7 @@ export class ExceptionLedger {
   succeeded(match: { alertIds?: string[]; includeHelp?: boolean; kind: ExceptionKind; subject: string; agent?: string; conversation?: string; skipped?: true; note?: string }): ExceptionEntry[] {
     const open = this.list().filter(entry =>
       // An urgent event is a person's to close: the routine running well afterwards does not take it off the list.
-      (!entry.work?.alertId || match.includeHelp === true && match.alertIds?.includes(entry.work.alertId)) &&
+      (entry.work?.alertId ? match.includeHelp === true && match.alertIds?.includes(entry.work.alertId) : !entry.work?.inspect) &&
       (!entry.help || match.includeHelp === true && (!entry.help.alertId || match.alertIds?.includes(entry.help.alertId))) && (entry.urgent !== true || entry.skip !== undefined) &&
       entry.resolvedAt === undefined && entry.kind === match.kind && entry.subject === match.subject && (match.skipped !== true || entry.skip !== undefined) &&
       (match.agent === undefined || entry.agent === match.agent) && (match.conversation === undefined || entry.conversation === match.conversation)
@@ -296,8 +297,7 @@ export class ExceptionLedger {
           Object.assign(open, { attempt: open.attempt + (line.again === true ? 0 : 1), at: line.at, reason: line.reason, ...(line.task !== undefined ? { task: line.task } : {}) });
           if (line.skip !== undefined) Object.assign(open, { attempt: line.skip.count, skip: line.skip });
           if (line.urgent === true) open.urgent = true; else delete open.urgent;
-          if (line.work && open.work && (!canRetryException(line) || !canRetryException(open))) open.work.inspect = true;
-          if (line.outcome !== undefined) open.outcome = line.outcome;
+          if (line.outcome !== undefined && open.outcome !== "unreported") open.outcome = line.outcome;
           continue;
         }
         const entry: ExceptionEntry = {
@@ -419,7 +419,7 @@ export function noteRoutineEnd(ledger: ExceptionLedger, slug: string, agent: str
   if (result === "unreported" || result === "failed" || result === "blocked") {
     const fallback = result === "unreported" ? "the run ended without saying how it went" : result === "blocked" ? "the run was blocked" : "the run failed";
     for (const alertId of new Set(alertIds?.length ? alertIds : [undefined])) {
-      const work = { ...(inspect ? { inspect } : {}), ...(alertId ? { alertId } : {}), ...(run ? { run } : {}), ...(code ? { code } : {}) };
+      const work = { ...(inspect || code === "delivery_unconfirmed" || code === "interrupted" ? { inspect: true } : {}), ...(alertId ? { alertId } : {}), ...(run ? { run } : {}), ...(code ? { code } : {}) };
       const entry = ledger.failed({ kind: "routine", agent, subject: slug, reason: reason ?? fallback, outcome: result, work });
       if (result === "unreported" && !entry.handedAt) ledger.hand(entry.id, "host");
     }

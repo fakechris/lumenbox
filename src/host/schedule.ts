@@ -107,7 +107,8 @@ export class Scheduler {
    */
   private readonly live: LiveRuns = new LiveRuns({ holds: this.holds, now: () => this.now(), log: line => this.log(line), record: (key, event, extra) => this.record(key, event, extra),
     failed: failure => { this.failExplain?.(failure); this.onLifecycle?.({ kind: "failed", failure }); }, retry: (skill, n, of) => this.runNow(skill.slug, skill.boxId, n, of),
-    noted: (skill, agent, outcome) => this.deps.finished?.(skill, agent, outcome.result, outcome.reason, outcome.code), continuous: agent => this.continuous(agent) });
+    noted: (skill, agent, outcome, ids, run) => this.deps.finished?.(skill, agent, outcome.result, outcome.reason, outcome.code, ids, run),
+    continuous: agent => this.continuous(agent) });
   /** When each routine was last turned back on: a person doing that by hand is somebody around (INV-741). */
   private readonly resumedAt = new Map<string, Date>();
   /** Routine lifecycle notification hooks (legacy per-kind hooks + unified `onLifecycle`). */
@@ -455,7 +456,7 @@ export class Scheduler {
           ...(outcome.tokens !== undefined ? { tokens: outcome.tokens } : this.deps.spentSinceAgent !== undefined ? { tokens: this.deps.spentSinceAgent(startedAt.getTime(), agent) } : {}),
         });
         // A turn that never started is not the routine failing: no issue and no Retry, as it is no pause either.
-        if (!tookNothing(outcome.code) && !(response && outcome.code === "desktop_unavailable")) {
+        if (retrying === undefined && !tookNothing(outcome.code) && !(response && outcome.code === "desktop_unavailable")) {
           try { this.deps.finished?.(skill, agent, outcome.result, outcome.reason, outcome.code, ids, run.id, inspect); } catch (error) { this.log(`${skill.name}: could not note the end (${error instanceof Error ? error.message : String(error)})`); }
         }
         // A failure that is retried is counted and said when its retry is over, or cannot start (routine-runs-live.ts, INV-2843).
