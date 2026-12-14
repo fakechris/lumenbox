@@ -127,6 +127,7 @@ test("an automatic continuation cannot move to a later request generation or epo
         assert.equal(h.tasks.get(task.id)!.workRoot!.state[changed], 2);
         const loop = boundary === "restart" ? h.restart() : h.loop;
         if (boundary !== "timer") loop.consider(h.tasks.get(task.id)!);
+        assert.equal(loop.resumeGoal({ agentId: state.owner, conversation: CONV, workId: state.id }), false, "bare id cannot take the new timer");
         if (boundary === "replace") assert.ok(timer.cancelled, "new request must not inherit the old retry delay");
         if (!queued) {
           timer.fn(); // even an already dispatched callback cannot run for its replacement

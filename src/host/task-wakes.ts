@@ -22,7 +22,7 @@
 
 import { existsSync, readFileSync } from "node:fs";
 import { writeSnapshot } from "../snapshot-file.ts";
-import type { WorkAttention } from "../agents/work-attention.ts";
+import type { WorkAttention, WorkStamp } from "../agents/work-attention.ts";
 import type { PendingWork } from "./pending-work.ts";
 import { awaitsPerson, workOf } from "./person-word.ts";
 import { actedSince } from "./task-meaning.ts";
@@ -78,12 +78,12 @@ export function taskDueNote(task: Dated, which: "due" | "snooze"): string {
  * The bus drops a note whose work has ended (it reads as a late result), so an ended one is left off and the note goes
  * as the host's own — behind whatever else the conversation is on, like any other host note.
  */
-export function liveWorkOf(attention: Pick<WorkAttention, "forId" | "get"> | undefined, task: Task, board: Pick<TaskStore, "get">): string | undefined {
+export function liveWorkOf(attention: Pick<WorkAttention, "forId" | "get"> | undefined, task: Task, board: Pick<TaskStore, "get">): WorkStamp | undefined {
   if (attention === undefined || task.assigneeId === undefined) return undefined;
   const conversation = task.conversation ?? "main", current = attention.get(task.assigneeId, conversation);
   const part = current?.taskId !== undefined && (current.taskId === task.id || board.get(current.taskId)?.blockedBy?.includes(task.id) === true);
   const id = workOf(task) ?? (part ? current!.id : undefined);
-  return id !== undefined && attention.forId(task.assigneeId, conversation, id) !== undefined ? id : undefined;
+  return id === undefined ? undefined : attention.forId(task.assigneeId, conversation, id);
 }
 
 /**
@@ -100,11 +100,11 @@ export function taskAgeingNote(task: Task, reason: "overdue" | "idle", archiveAt
 }
 
 /** A note to an agent about a task, due now: written to the pending-work ledger, delivered by `Effects.deliverDue`, held while the agent is paused. */
-export function writeTaskWake(ledger: Pick<PendingWork, "prepare">, wake: { task: Task; agentId: string; child: "task-due" | "task-ageing"; text: string; workId?: string | undefined }, now: Date): void {
-  const { task, workId } = wake;
+export function writeTaskWake(ledger: Pick<PendingWork, "prepare">, wake: { task: Task; agentId: string; child: "task-due" | "task-ageing"; text: string; work?: WorkStamp | undefined }, now: Date): void {
+  const { task, work } = wake;
   ledger.prepare({
-    agentId: wake.agentId, kind: "reminder", parent: task.conversation ?? "main", child: wake.child, brief: `${task.id} ${task.title}`, ...(workId !== undefined ? { workId } : {}),
-    data: { text: wake.text, at: now.toISOString(), verbatim: true, taskId: task.id },
+    agentId: wake.agentId, kind: "reminder", parent: task.conversation ?? "main", child: wake.child, brief: `${task.id} ${task.title}`, ...(work ? { workId: work.id } : {}),
+    data: { text: wake.text, at: now.toISOString(), verbatim: true, taskId: task.id, ...(work ? { work } : {}) },
     now,
   });
 }
@@ -146,7 +146,7 @@ export interface TaskWakeDeps {
    * The work the task belongs to, when it is still the assignee's live work in that conversation (`liveWorkOf`). The note
    * then travels as part of it and is not held behind it; without one it waits its turn like any other host note.
    */
-  workOf?: (task: Dated & { assigneeId: string }) => string | undefined;
+  workOf?: (task: Dated & { assigneeId: string }) => WorkStamp | undefined;
   log?: (line: string) => void;
 }
 
@@ -166,7 +166,13 @@ export function sweepTaskWakes(deps: TaskWakeDeps, now: Date = new Date()): numb
     const which = came(task.snoozeUntil) ? "snooze" : came(task.due) ? "due" : undefined;
     if (which === undefined) continue;
     const date = `${task.due ?? ""}|${task.snoozeUntil ?? ""}`;
-    if (deps.marks.get(task.id) === date) continue;
+    const previous = deps.marks.get(task.id);
+    if (previous === date) continue;
+    const work = deps.workOf?.({ ...task, assigneeId: task.assigneeId });
+    // Once per scheduled request revision. Losing focus must never downgrade a bound wake to a host note.
+    if (!work && (task.workRoot?.state.wait === "scheduled" || previous?.startsWith(date + "|"))) continue;
+    const mark = work ? date + "|" + JSON.stringify([work.id, work.owner, work.conversation, work.taskId, work.epoch, work.generation]) : date;
+    if (previous === mark) continue;
     // Somebody has moved the task since the date came — a person answered the request it was, the agent itself worked on
     // it: whoever that was has seen it, and the agent already had its turn or is about to. The date is spent, not owed.
     // "Somebody" is the agent or a person (`actedAt`, task-meaning.ts): the host's own lines — a blocker closing, a mandate check, a
@@ -176,8 +182,8 @@ export function sweepTaskWakes(deps: TaskWakeDeps, now: Date = new Date()): numb
       continue;
     }
     try {
-      writeTaskWake(deps.ledger, { task, agentId: task.assigneeId, child: "task-due", text: taskDueNote(task, which), workId: deps.workOf?.({ ...task, assigneeId: task.assigneeId }) }, now);
-      deps.marks.set(task.id, date, known);
+      writeTaskWake(deps.ledger, { task, agentId: task.assigneeId, child: "task-due", text: taskDueNote(task, which), work }, now);
+      deps.marks.set(task.id, mark, known);
       count += 1;
     } catch (error) {
       deps.log?.(`tasks: the wake for ${task.id} could not be written down (${error instanceof Error ? error.message : String(error)}); tried again next pass`);

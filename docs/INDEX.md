@@ -38,7 +38,7 @@ this file and the headers disagree. Edit the header, not this table.
 | [92-web-ui](92-web-ui.md) | The web UI's visual rules: type, spacing, components | current | 2026-11-30 |
 | [93-skills](93-skills.md) | Skills: the SKILL.md contract, where skills live, and how a skill becomes a routine | current | 2026-12-07 |
 | [94-catalog](94-catalog.md) | The catalog: experts, crews, connectors and shelf templates | current | 2026-11-29 |
-| [99-user-work](99-user-work.md) | A person's work: requests, work, and what happens inside it | current | 2026-12-05 |
+| [99-user-work](99-user-work.md) | A person's work: requests, work, and what happens inside it | current | 2026-12-14 |
 | [glossary](glossary.md) | Glossary and controlled vocabulary | current | 2026-11-30 |
 
 ## manual
@@ -136,7 +136,7 @@ this file and the headers disagree. Edit the header, not this table.
 | [26-inbound-reliability](26-inbound-reliability.md) | Inbound reliability: what a message goes through, and what mature harnesses do | current | 2026-11-01 |
 | [29-bot-templates](29-bot-templates.md) | Bot templates: the bot packs itself, the new bot installs itself | current | 2026-11-05 |
 | [30-multi-box](30-multi-box.md) | Many boxes, one host: the multi-box mode | current | 2026-11-06 |
-| [31-harness-review](31-harness-review.md) | The turn engine, reviewed against the incident and three references | current | 2026-12-14 |
+| [31-harness-review](31-harness-review.md) | The turn engine, reviewed against the incident and three references | current | 2026-09-26 |
 | [32-coordination-protocol](32-coordination-protocol.md) | Coordination as protocol, slice one: a fork ledger that survives restarts, and fenced children | current | 2026-12-03 |
 | [33-mcp-face](33-mcp-face.md) | The box gets an MCP face: a per-job route on the host, never a credential in the box | current | 2026-11-06 |
 | [34-extensions](34-extensions.md) | Extensions: the edges you can edit without restarting the core (R36) | current | 2026-09-29 |

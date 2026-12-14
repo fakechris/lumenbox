@@ -21,7 +21,7 @@
  */
 import { missingDelivery } from "./work-brief.ts";
 import { envNumber } from "../config.ts";
-import { ownsRequest } from "./request-settlement.ts";
+import { automaticAnswer, ownsRequest } from "./request-settlement.ts";
 import { type Pursuit, pursuitControlsCard, taskStatusFor } from "./goal-mode.ts";
 import { applyWithdrawal } from "./mandate.ts";
 import { AGING_ACTOR, GOAL_GATE_ACTOR, HARNESS_ACTORS, isBookkeeper, mayDeliverOn, resolveOrigin, type TaskChangeOrigin } from "./task-actors.ts";
@@ -446,7 +446,7 @@ function followRoot(task: Task, phase: string | undefined, by: string, now: Date
   // An ordinary continuation belongs to its request. Save both in the same task snapshot.
   // Independent goals and a pause imposed by a person or a limit keep their own gate.
   const root = task.workRoot, p = task.pursuit;
-  if (root?.automatic && p?.completion === "answer" && p.workId === root.state.id && ownsRequest(task, root.state)) {
+  if (automaticAnswer(task) && p && root && p.workId === root.state.id && ownsRequest(task, root.state)) {
     const project = (status: Pursuit["status"], note: string) => pursue(task, {
       door: "pursuit", note, change: current => ({
         ...current, status, pausedReason: status === "paused" ? "needs_person" : undefined,

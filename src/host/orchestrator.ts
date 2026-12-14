@@ -9,7 +9,7 @@ import { taskAttentionChanged, wakeOnPersonWord } from "./task-attention.ts"; im
 import { continueAcrossBudget, longRequestLimits } from "./long-request.ts";
 import { summarizeTaskProgress } from "./task-progress.ts";
 import { progressLines } from "./task-progress-view.ts";
-import { WorkAttention, workStateConversation } from "../agents/work-attention.ts";
+import { WorkAttention, type WorkStamp, workStateConversation } from "../agents/work-attention.ts";
 import { randomUUID } from "node:crypto";
 import { auditConversation, auditCurrent, isAuditConversation } from "./audit-context.ts";
 import { admitProgressMessage } from "./progress-admission.ts";
@@ -2337,7 +2337,7 @@ export class Orchestrator {
     return stopAgent(this.policy, this.bus, agentId, by, sendNow);
   }
 
-  private readonly tell = (agentId: string, text: string, conversation: string, workId?: string) => told(this.bus.deliverSystem(agentId, text, conversation, workId), agentId);
+  private readonly tell = (agentId: string, text: string, conversation: string, related?: string | WorkStamp) => told(this.bus.deliverSystem(agentId, text, conversation, related), agentId);
 
   /** `submit`, with a refusal thrown. */
   prompt(...message: Parameters<Orchestrator["submit"]>): Promise<void> { return this.submit(...message).then(orThrow); }

@@ -1,5 +1,5 @@
 import { notStarted, type GoalRefusal, type NotStarted } from "../agents/turn-outcome.ts";
-import { continuationClaim, type ContinuationClaim, dispatchablePursuit, requestWait, sameContinuation } from "./request-settlement.ts";
+import { automaticAnswer, continuationClaim, type ContinuationClaim, dispatchablePursuit, requestWait, sameContinuation } from "./request-settlement.ts";
 import { progressScope } from "./task-progress.ts";
 /**
  * The continuation loop of goal mode (docs/74 §3.3, §3.5–3.8, §7 R4–R6 and R10–R11; INV-770).
@@ -261,7 +261,7 @@ export class GoalLoop {
     if (task === undefined) return turn.goal === undefined ? undefined : false;
     const key = this.keyOf(task), pursuit = task.pursuit;
     if (key === undefined || !pursuit || !dispatchablePursuit(task) || pursuit.workId !== turn.workId || key.agentId !== turn.agentId || key.conversation !== (turn.conversation ?? MAIN_CONVERSATION)) return false;
-    if (turn.goal && !sameContinuation(task, turn.goal)) return false;
+    if (turn.goal ? !sameContinuation(task, turn.goal) : automaticAnswer(task)) return false;
     this.cancelPending(task.id);
     const reason = this.limitReached(task);
     return { ...continuationClaim(task), progressScope: progressScope(task), seq: ++this.seq, personSeq: this.personSeq.get(this.convKey(key.agentId, key.conversation)) ?? 0, ...(reason === undefined ? {} : { finishOnly: true, reason }) };
@@ -564,7 +564,7 @@ export class GoalLoop {
 
     // A request carried across turn budgets ends the way any request does: the agent answered (INV-1823).
     const nextSlice = requestWait(task) === "plan";
-    if (pursuit.completion === "answer" && task.workRoot?.automatic && !nextSlice && !budgetSlice) {
+    if (automaticAnswer(task) && !nextSlice && !budgetSlice) {
       // The root transition owns completion. Account for a slice waiting on another event.
       this.deps.tasks.setPursuit(task.id, current => ({
         ...current, spent: { ...current.spent, activeMs: current.spent.activeMs + elapsed, cost: Math.max(current.spent.cost, cost) },

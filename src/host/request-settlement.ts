@@ -4,7 +4,7 @@
  * Only the board can prove a scheduled wake or an active continuation.
  * Model output, tool names, and other tasks in the conversation are not inputs.
  */
-import { WORK_WAITS, type CurrentWork, type WorkStamp, type WorkWait } from "../agents/work-attention.ts";
+import { sameRequest, WORK_WAITS, type CurrentWork, type WorkStamp, type WorkWait } from "../agents/work-attention.ts";
 import { actedSince, openWait } from "./task-meaning.ts";
 import { dateWakesAssignee } from "./task-wakes.ts";
 import type { Task } from "./tasks.ts";
@@ -29,10 +29,8 @@ export function ownsRequest(task: Carrier, work: WorkStamp): boolean {
   const root = task.workRoot, state = root?.state;
   return !!state && !root?.cancellation && !state.unresolved && state.status !== "cancelled" &&
     !task.mandate?.withdrawn && !task.mandate?.stale && task.status !== "done" && task.status !== "dropped" &&
-    task.id === work.taskId && state.taskId === work.taskId && state.id === work.id &&
-    state.epoch === work.epoch && state.generation === work.generation &&
-    state.owner === work.owner && task.assigneeId === work.owner &&
-    state.conversation === work.conversation && (task.conversation ?? "main") === work.conversation;
+    sameRequest(state, work) && task.id === work.taskId && task.assigneeId === work.owner &&
+    (task.conversation ?? "main") === work.conversation;
 }
 
 function registration(work: WorkStamp, task: Carrier | undefined, now: number, immediate: boolean) {
@@ -67,13 +65,13 @@ export interface ContinuationClaim {
   workId: string;
   request?: WorkStamp;
 }
-function automaticAnswer(task: Task): boolean {
+export function automaticAnswer(task: Task): task is Task & Required<Pick<Task, "pursuit" | "workRoot">> {
   return task.pursuit?.completion === "answer" && task.workRoot?.automatic === true;
 }
 export function continuationClaim(task: Task): ContinuationClaim {
   const claim = { taskId: task.id, workId: task.pursuit!.workId };
   if (!automaticAnswer(task)) return claim;
-  const { id, taskId, generation, epoch, owner, conversation } = task.workRoot!.state;
+  const { id, taskId, generation, epoch, owner, conversation } = task.workRoot.state;
   return { ...claim, request: { id, taskId, generation, epoch, owner, conversation } };
 }
 export function sameContinuation(task: Task, claim: ContinuationClaim): boolean {
@@ -87,7 +85,7 @@ export function sameContinuation(task: Task, claim: ContinuationClaim): boolean 
 export function dispatchablePursuit(task: Task): boolean {
   if (task.pursuit?.status !== "active") return false;
   if (!automaticAnswer(task)) return true;
-  const state = task.workRoot!.state;
+  const state = task.workRoot.state;
   if (registration(state, task, -Infinity, true) !== "plan") return false;
   if (state.status === "running") return true;
   const wait = requestWait(task);

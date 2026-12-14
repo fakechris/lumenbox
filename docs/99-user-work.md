@@ -3,7 +3,7 @@
      family: spec
      status: current
      domain: user-work
-     updated: 2026-12-05
+     updated: 2026-12-14
 -->
 # 99. A person's work: requests, work, and what happens inside it
 
@@ -59,7 +59,7 @@ finished). Both are fields of work:
 
 | Field | Values | Meaning |
 |---|---|---|
-| `completion` | `answer` | Finished when a turn ends with the agent's reply. The default for a request. |
+| `completion` | `answer` | Finished once the agent has answered and no work remains outstanding for this request. The default for a request. |
 |  | `gate` | Finished when the checklist is proven to an independent verifier (docs/74). What `/goal` asks for. |
 | `limits` | slices, active time, optional token budget | The ceiling on unattended continuation. Installation default from `longWork`; a person may set it per work. |
 
@@ -88,10 +88,17 @@ everything else is a reason.
 | Execution | `queued` → `running` ⇄ `waiting` → `finished` \| `stopped` | The lifecycle module, from facts the host observed: a turn started, a turn ended and how, a dependency opened or closed, a person stopped it |
 | Acceptance | `none` → `submitted` → `accepted` \| `changes-requested` | The delivery commands (`submit`, `accept`, `request changes`), each by the party allowed to give it |
 
-`waiting` always carries one reason from a closed list — the person's answer, an approval, a tool or
-computer that is unavailable, a collaborator's result, a running command, the next slice, an
-interruption — and each reason names what ends it. A wait that nothing can end is a defect in the
-list, not a state.
+Each `waiting` reason in `WORK_WAITS` names the event that ends it and whether another slice may run.
+The agent chooses whether to request another slice with `SetTodos.next=continue`. The wording of
+a reply never forces a tool or a retry. The host checks authority and budget, then reads the
+registration back from the board. A `plan` wait needs an active pursuit. A `scheduled` wait needs
+a date that will wake the assignee. A question, approval or dependency waits for its own event.
+
+The host binds each automatic continuation to the request, task, owner, conversation, generation
+and epoch that authorised it. It checks that identity again before executing or recovering the work.
+A stale wake cannot authorise a later revision of the same request. An unfinished plan without a
+valid registration returns to the person as `handoff` for explicit continuation. Child reports
+without a verdict go back to the parent for assessment. Acceptance remains a separate decision.
 
 Today the same facts are spread over `Task.status`, the root's `status` and `wait`, the pursuit's
 `status`, the delivery record, the check plans and the request states, and `taskStage` reconciles

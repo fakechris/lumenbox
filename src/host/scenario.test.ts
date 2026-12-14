@@ -7805,7 +7805,9 @@ test("a task waiting on something outside must say when to look again; when its 
         return steps.shift() ?? { say: "Noted." };
       },
       drive: async ({ bus, registry, frontId, say }) => {
-        const effects = new Effects({ pendingWork, policy, mcp: () => undefined, deliver: (agentId, text, conversation, workId) => bus.deliverSystem(agentId, text, conversation, workId) !== undefined || bus.inboxless });
+        const effects = new Effects({ pendingWork, policy, mcp: () => undefined,
+          returnFor: (a, c, id) => bus.workAttention?.returnTo(a, c, id),
+          deliver: (agentId, text, conversation, related) => bus.deliverSystem(agentId, text, conversation, related) !== undefined || bus.inboxless });
         const marks = () => new TaskWakeMarks(join(dir, "task-wakes.json"));
         /** One pass of the host's minute: dates that came are written down, what is due is delivered, the bus runs. */
         const minute = async (paused = false) => {

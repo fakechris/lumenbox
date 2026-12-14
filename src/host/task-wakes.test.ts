@@ -4,6 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { rmSync } from "node:fs";
 import { join } from "node:path";
+import { Effects } from "./effects.ts";
 import { PendingWork } from "./pending-work.ts";
 import { pendingReminders } from "./reminders.ts";
 import { sweepTaskWakes, TaskWakeMarks, waitingNeedsReview } from "./task-wakes.ts";
@@ -57,6 +58,33 @@ test("a due date or a snooze that has come is written down for the assignee once
     const snoozed = board.find(candidate => candidate.id === "t6")!;
     assert.equal(pass([snoozed], new Date("2026-12-08T00:01:00Z")), 1, "the end of a snooze wakes the assignee as well");
     assert.match(String(new PendingWork(ledgerPath).open().at(-1)!.data?.text), /was put off until 2026-12-08T00:00:00Z, and that time has come/);
+
+    // A restart between the board sweep and the inbox cannot assign yesterday's note to today's request.
+    for (const field of ["generation", "epoch"] as const) {
+      const ledger = () => new PendingWork(join(dir, field + ".jsonl"));
+      const stamp = { id: "w", owner: "a1", taskId: due.id, conversation: "feishu-oc_1", epoch: 1, generation: 1 };
+      const fresh = { ...stamp, [field]: 2 };
+      const sweep = (work: typeof stamp) => sweepTaskWakes({
+        tasks: [due], ledger: ledger(), marks: new TaskWakeMarks(join(dir, field + "-marks.json")),
+        workOf: () => work, isAgent: () => true,
+      }, NOW);
+      const delivered: unknown[] = [];
+      const deliver = () => new Effects({
+        pendingWork: ledger(), now: () => NOW, mcp: () => undefined,
+        policy: { pending: () => [], requestConfirmation: () => assert.fail() },
+        returnFor: () => ({ work: fresh, conversation: fresh.conversation }),
+        deliver: (_agent, _text, _parent, work) => { delivered.push(work); return true; },
+      }).deliverDue();
+      assert.equal(sweep(stamp), 1);
+      ledger().prepare({ kind: "reminder", child: "task-due", parent: stamp.conversation, agentId: stamp.owner,
+        workId: stamp.id, brief: "legacy", data: { at: NOW.toISOString(), taskId: due.id }, now: NOW });
+      assert.equal(deliver(), 0);
+      assert.deepEqual(ledger().open(), []);
+      assert.equal(sweep(fresh), 1);
+      assert.equal(deliver(), 1);
+      assert.equal(sweep(fresh), 0);
+      assert.deepEqual(delivered, [fresh]);
+    }
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

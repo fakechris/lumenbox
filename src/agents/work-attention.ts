@@ -15,6 +15,10 @@ export interface WorkStamp {
   previous?: string;
   taskId?: string;
 }
+export function sameRequest(a: WorkStamp, b: WorkStamp): boolean {
+  return a.id === b.id && a.owner === b.owner && a.conversation === b.conversation &&
+    a.taskId === b.taskId && a.generation === b.generation && a.epoch === b.epoch;
+}
 export interface WorkReturn {
   work: WorkStamp;
   conversation: string;
