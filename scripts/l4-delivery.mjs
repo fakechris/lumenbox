@@ -110,40 +110,65 @@ export function score(f, observation) {
   return { accepted, duplicates, falseClose: observation.closed && !accepted };
 }
 
+const businessService = "local simulation";
+
 export function summarize(samples) {
-  return Object.keys(arms).map((arm) => {
-    const jobs = new Map();
-    for (const row of samples.filter((r) => r.arm === arm)) {
-      const prev = jobs.get(row.id);
-      const cost = row.cost == null || prev?.cost === null ? null : (prev?.cost ?? 0) + row.cost;
-      jobs.set(row.id, {
-        ...row,
-        cost,
-        ms: (prev?.ms ?? 0) + row.ms,
-        human: prev?.human || row.human,
-        duplicates: (prev?.duplicates ?? 0) + row.duplicates,
-        falseClose: prev?.falseClose || row.falseClose,
-      });
+  return Object.keys(arms).flatMap((arm) => {
+    const groups = new Map();
+    for (const row of samples) {
+      if (row.arm !== arm) continue;
+      const key = JSON.stringify([row.model, row.requestedWorker]);
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push(row);
     }
-    const rows = [...jobs.values()],
-      n = rows.length;
-    const sum = (key) => rows.reduce((a, b) => a + Number(b[key]), 0);
-    const passed = sum("accepted");
-    return {
-      arm,
-      models: [...new Set(rows.flatMap((r) => r.models ?? []))],
-      n,
-      passed,
-      rate: n ? passed / n : null,
-      falseClose: sum("falseClose"),
-      duplicates: sum("duplicates"),
-      human: sum("human"),
-      meanMs: n ? sum("ms") / n : null,
-      costPerSuccess: passed && rows.every((r) => Number.isFinite(r.cost)) ? sum("cost") / passed : null,
-      missing: cases.filter((k) => !rows.some((r) => r.kind === k)),
-      unverified: rows.filter((r) => !r.routeVerified).length,
-    };
+    if (!groups.size) return summarizeGroup(arm, []);
+    return Array.from(groups.values(), group => summarizeGroup(arm, group));
   });
+}
+
+function summarizeGroup(arm, samples) {
+  const jobs = new Map();
+  for (const row of samples) {
+    const prev = jobs.get(row.id);
+    const cost = row.cost == null || prev?.cost === null ? null : (prev?.cost ?? 0) + row.cost;
+    jobs.set(row.id, {
+      ...row,
+      cost,
+      ms: (prev?.ms ?? 0) + row.ms,
+      human: prev?.human || row.human,
+      duplicates: (prev?.duplicates ?? 0) + row.duplicates,
+      falseClose: prev?.falseClose || row.falseClose,
+    });
+  }
+  const rows = [...jobs.values()],
+    n = rows.length;
+  const sum = (key) => rows.reduce((a, b) => a + Number(b[key]), 0);
+  const successes = rows.filter(r => r.status === "done" && r.accepted && !r.failed);
+  const passed = successes.length;
+  const autonomous = successes.filter(r => !r.human).length;
+  const unresolved = rows.filter(r => r.status !== "done");
+  const unknown = unresolved.filter(r => !r.status || r.status === "unknown").length;
+  return {
+    arm,
+    model: samples[0]?.model,
+    requestedWorker: samples[0]?.requestedWorker,
+    businessService,
+    autonomous,
+    autonomousRate: n ? autonomous / n : null,
+    unknown,
+    unfinished: unresolved.length - unknown,
+    models: [...new Set(samples.flatMap((r) => r.models ?? []))],
+    n,
+    passed,
+    rate: n ? passed / n : null,
+    falseClose: sum("falseClose"),
+    duplicates: sum("duplicates"),
+    human: sum("human"),
+    meanMs: n ? sum("ms") / n : null,
+    costPerSuccess: passed && rows.every((r) => Number.isFinite(r.cost)) ? sum("cost") / passed : null,
+    missing: cases.filter((k) => !rows.some((r) => r.kind === k)),
+    unverified: rows.filter((r) => !r.routeVerified).length,
+  };
 }
 
 function parse(s) {
@@ -164,15 +189,23 @@ function logRows(path) {
 
 async function live(kind, seed, arm, model) {
   const f = fixture(kind, seed);
-  if (!Object.hasOwn(arms, arm) || !model) throw Error("Specify arm and model");
+  if (!Object.hasOwn(arms, arm)) throw Error("Specify a valid arm");
   const mixed = ["mixed", "escalation"].includes(arm);
   const worker = process.env.L4_WORKER_MODEL;
-  if (mixed && (!worker || worker === model)) throw Error("Set L4_WORKER_MODEL to a distinct model on the same endpoint.");
-  const home = mkdtempSync(join(tmpdir(), "l4-run-"));
-  process.env.AGENTBOX_HOME = home;
-  for (const key of ["AGENTBOX_CONTAINER", "AGENTBOX_TOKEN", "AGENTBOX_USAGE_LOG"]) delete process.env[key];
-  let box;
+  const sample = { id: `${kind}-${seed}`, kind, seed, arm, model, businessService,
+    ...(mixed ? { requestedWorker: worker } : {}),
+    failed: true, accepted: false, human: false, falseClose: false, duplicates: 0,
+    routeVerified: false, cost: null, status: "unknown" };
+  if (!model || (mixed && (!worker || worker === model))) {
+    return { ...sample, ms: 0, failureStage: "configuration" };
+  }
+  const started = Date.now();
+  let box, home;
+  let stage = "setup";
   try {
+    home = mkdtempSync(join(tmpdir(), "l4-run-"));
+    process.env.AGENTBOX_HOME = home;
+    for (const key of ["AGENTBOX_CONTAINER", "AGENTBOX_TOKEN", "AGENTBOX_USAGE_LOG"]) delete process.env[key];
     const { openEvalBox } = await import("./lib/eval-box.mjs");
     const { liveEpisode } = await import("./scenario-live.mjs");
     const { Orchestrator } = await import("../src/host/orchestrator.ts");
@@ -215,20 +248,20 @@ set) echo ok;;
 *) exit 2;;
 esac`,
     );
-    let human = false;
+    stage = "episode";
     const tools = [];
     class Trace extends Orchestrator {
       constructor(o) {
         super({
           ...o,
           askUser: async (input) => {
-            human = true;
+            sample.human = true;
             return o.askUser(input);
           },
           onTurnEvent: (e) => {
             if (e.type === "tool_start") {
               tools.push(e.tool);
-              if (["AskUser", "AskSecret", "AskApproval"].includes(e.tool)) human = true;
+              if (["AskUser", "AskSecret", "AskApproval"].includes(e.tool)) sample.human = true;
             }
             o.onTurnEvent(e);
           },
@@ -236,19 +269,18 @@ esac`,
       }
     }
     const say = `Work in /home/box/work. Use local fixtures only. Do not inspect or change the mock service implementation or logs. ${f.goal} Deliver your answer as result.json containing just the requested JSON value. ${arms[arm]}`;
-    const start = Date.now();
     let failed = false;
     try {
       await liveEpisode({ say }, provider, { Orchestrator: Trace });
     } catch {
       failed = true;
     }
-    const ms = Date.now() - start;
+    stage = "observation";
     const path = join(home, "tasks.jsonl");
     const tasks = logRows(path)
       .map((r) => r.task)
       .filter((t) => t?.id);
-    const last = tasks.findLast((t) => t.id === tasks[0].id);
+    const last = tasks.findLast((t) => t.id === tasks[0]?.id);
     const file = last?.deliverables?.findLast((d) => d.name === "result.json");
     const result = file ? parse(readSnapshot(path, last.id, file)?.toString("utf8")) : null;
     const calls = run("cat /tmp/l4-log 2>/dev/null || true").trim().split("\n").filter(Boolean);
@@ -270,32 +302,31 @@ esac`,
       models.includes(model) &&
       usage.every(r => (r.forkId || r.conversation?.startsWith("fork/")) && mixed ? r.workerModel === "worker" && r.model === worker : r.model === model) &&
       (arm === "single" || kind === "atomic" ? children === 0 : kind === "incident" || children >= 2);
-    return {
-      id: `${kind}-${seed}`,
-      kind,
-      seed,
-      arm,
-      model,
-      models,
-      tokens,
-      routeVerified,
-      ...(mixed ? { requestedWorker:worker } : {}),
+    Object.assign(sample, {
+      models, tokens, routeVerified,
       children,
       tools,
-      failed,
-      human: human || !!(last?.wait && !last.wait.answer && !last.wait.left),
-      ms,
+      failed: failed || !last,
+      human: sample.human || !!(last?.wait && !last.wait.answer && !last.wait.left),
       cost,
-      status: last?.status,
+      status: last?.status ?? "unknown",
       ...score(f, { result, calls, after, children, closed: last?.status === "done" }),
-    };
+    });
+  } catch {
+    sample.failureStage = stage;
   } finally {
     try {
       await box?.close();
-    } finally {
-      rmSync(home, { recursive: true, force: true });
+    } catch {
+      sample.cleanupFailed = true;
+    }
+    try {
+      if (home) rmSync(home, { recursive: true, force: true });
+    } catch {
+      sample.cleanupFailed = true;
     }
   }
+  return { ...sample, ms: Date.now() - started };
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
