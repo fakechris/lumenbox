@@ -21,7 +21,13 @@ export class RoutineRevisions {
   private readonly log: Decision[] = [];
   private uncertain = false;
   constructor(private readonly path?: string) {
-    this.reload();
+    try { this.reload(); }
+    catch {
+      // A missing row could have revoked a grant. Keep the file intact and never activate a partial history.
+      this.log.length = 0;
+      this.uncertain = true;
+      console.error("[routines] Cannot verify guidance history. Restore the revisions file before using guidance or send grants.", path);
+    }
   }
 
   private reload() {
@@ -57,6 +63,25 @@ export class RoutineRevisions {
 
   head(scope: RevisionKey) { return this.history(scope).at(-1)?.id ?? scope.base; }
 
+  /** Audit parents never change. Undo traverses the content that was restored, not the undo event. */
+  previous(scope: RevisionKey) {
+    const history = this.history(scope);
+    const byId = new Map(history.map(row => [row.id, row]));
+    let active = history.at(-1);
+    const seen = new Set<string>();
+    while (active?.restored) {
+      if (seen.has(active.id)) return;
+      seen.add(active.id);
+      active = byId.get(active.restored);
+    }
+    return active?.parent;
+  }
+
+  inactive(scope: RevisionKey) {
+    const last = this.log.findLast(r => r.key === scope.key && r.agent === scope.agent);
+    return !!last?.text && last.base !== scope.base && !this.history(scope).length;
+  }
+
   /** Every transition, including a rollback, has a fresh identity. A past send grant cannot reactivate. */
   change(scope: RevisionKey, expected: string, by: string, proposal: { text: string; evidence: string; samples: string[] } | { restore: string }) {
     if (this.uncertain || !by || expected !== this.head(scope)) return undefined;
@@ -72,7 +97,7 @@ export class RoutineRevisions {
       try { appendLineDurably(this.path, JSON.stringify(row)); }
       catch (error) {
         this.uncertain = true;
-        this.reload();
+        try { this.reload(); } catch { this.log.length = 0; throw error; }
         this.uncertain = false;
         throw error;
       }

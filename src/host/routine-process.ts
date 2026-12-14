@@ -9,6 +9,7 @@ export interface RoutineProcess {
   /** Parsed SKILL.md, including the instructions. Never used as an approval fingerprint. */
   revision: string;
   amendment?: string;
+  guidanceInactive?: boolean;
   /** Complete definition read for this run, including helper scripts. */
   definition?: string;
 }

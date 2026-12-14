@@ -141,7 +141,7 @@ function routineReviewPanel(box, routine) {
     if (row.tools.length) {
       var detail = el("details");
       detail.appendChild(el("summary", "", label("tools")));
-      row.tools.forEach(function (tool) { detail.appendChild(el("p", "why", [tool.name, tool.status, tool.output].filter(Boolean).join(" · "))); });
+      row.tools.forEach(function (tool) { detail.appendChild(el("p", "why", [tool.name, tool.status, tool.replayed === false && label("withheld"), tool.output].filter(Boolean).join(" · "))); });
       panel.appendChild(detail);
     }
   }
@@ -151,9 +151,10 @@ function routineReviewPanel(box, routine) {
   if (!data) return;
   line(label("current") + " " + (data.current || label("none")));
   data.history.forEach(function (row) { line([row.at, row.by, row.id.slice(0, 12), row.restored && label("rollback"), row.text].filter(Boolean).join(" · ")); });
-  if (data.history.length) {
+  if (data.inactive) line(label("inactive"));
+  if (data.previous) {
     line(label("revoke"));
-    button("rollback", { version: data.version, restore: data.history[data.history.length - 1].parent });
+    button("rollback", { version: data.version, restore: data.previous });
   }
   if (!data.comparisons) {
     if (data.failure) evidence(data.failure);
@@ -174,6 +175,7 @@ function routineReviewPanel(box, routine) {
     });
   });
   line(label("revoke"));
+  line(label("authority"));
   button("approve", { version: data.version, ticket: data.ticket });
 }
 
@@ -225,6 +227,7 @@ function autoRuns(routine) {
     line.appendChild(el("span", "", needs ? t("ui.local.run.needs", { command: run.reason }) : said));
     if (run.process) {
       var receipt = [run.process.name, run.process.role, run.agentName || run.agent, t("ui.next.auto.version") + " " + run.process.revision.slice(0, 12)];
+      if (run.process.guidanceInactive) receipt.push(t("ui.next.review.inactive"));
       if (run.process.amendment) receipt.push(t("ui.next.review.revision") + " " + run.process.amendment.slice(0, 12));
       if (run.source) receipt.push(t("ui.next.auto.input") + " " + run.source.messageId);
       line.appendChild(el("span", "why", receipt.filter(Boolean).join(" · ")));
