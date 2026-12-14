@@ -644,6 +644,7 @@ export class Orchestrator {
     for (const entry of this.registry.listBoxes()) {
       if (!this.boxClients.has(entry.id)) continue;
       const { skills } = await this.skillsFor(entry.id).refresh();
+      for (const s of skills) if (s.outbound?.length) this.scheduler.routes.required(this.scheduler.keyOf({ slug: s.slug, boxId: entry.id }), true);
       out.push({ boxId: entry.id, skills });
     }
     return out;
@@ -683,7 +684,7 @@ export class Orchestrator {
     allowed: skill => !this.governance.revoked(routineResource(skill)),
     homeBox: () => this.registry.box.id, // its routines keep their bare slug in the run ledger; another box's are told apart (INV-2756)
     precheck: async (skill, agent) => this.credentials.forRoutine(skill, agent), // skipped and held with missing_credentials (INV-1666)
-    check: boxCheck(this), // its own check before a window, in its box and as its agent (routine-check.ts, INV-2653)
+    check: boxCheck(this, () => routineOutboundForHost(this, this.options)),
     idle: { lastPersonAt: boxId => lastPersonMessage(this.bus.heard, this.registry.agentsIn(boxId ?? this.registry.box.id).map(agent => agent.id)), continuous: id => this.spendLimits?.alertsOnly(id) === true }, spentSinceAgent: (sinceMs, agentId) => this.usage.spentSinceAgent(sinceMs, agentId), workDirOf: agent => workDir(this.registry.tryGet(agent) !== undefined ? this.boxEntryOf(agent) : undefined), // the run's prompt names its box's (INV-1737)
     due: async () => [...this.heartbeats(), ...(await this.skillsEverywhere()).flatMap(({ boxId, skills }) => routinesOf(boxId, skills).scheduled)],
     hooked: async () => (await this.skillsEverywhere()).flatMap(({ boxId, skills }) => routinesOf(boxId, skills).hooked),

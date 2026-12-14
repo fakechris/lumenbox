@@ -45,6 +45,7 @@ import { IDLE_OWNER, idleDays, idleReason, type IdledRoutine } from "./routine-i
 import { hostDown, missedWindows, type NamedStall, type RoutineStall, RoutineStalls, skippedNote, stallListed, tellNow } from "./routine-stall.ts";
 import { listenerPrompt, routineOffered, routineToolScope, triggerPrompt } from "./routine-prompt.ts";
 import { RoutineIncidents, webhookAlert } from "./routine-incidents.ts";
+import { RoutineRouteBindings } from "./routine-route-bindings.ts";
 import { RoutineRevisions, supplement } from "./routine-revisions.ts";
 import { routineSource } from "./routine-process.ts";
 import { reportedLine, routineConversation, runRecord } from "./routine-session.ts";
@@ -84,19 +85,14 @@ export function scheduleLogPath(): string {
 import type { SchedulerDeps, RunEnd } from "./schedule-deps.ts";
 export type { SchedulerDeps } from "./schedule-deps.ts";
 
-/**
- * Fires scheduled skills, one at a time per skill.
- *
- * Ticks every thirty seconds against minute-resolution schedules, so a window is checked twice and
- * `isDue` is what stops it firing twice — a checker that ticked exactly on the minute would miss
- * windows whenever the event loop was busy, which for a daily report means a day with no report.
- */
+/** Ticks twice per minute so a busy event loop cannot silently lose a daily window. */
 export class Scheduler {
   private timer: NodeJS.Timeout | undefined;
   /** Everything below is by routine key (routine-ledger.ts, INV-2756): two boxes' routines of one slug are two routines. */
   private readonly now: () => Date;
   private readonly log: (line: string) => void;
   readonly revisions: RoutineRevisions;
+  readonly routes: RoutineRouteBindings;
   private readonly ledger: RunLedger;
   /** The ledger as read and written, newest last, so the run list needs no second read of the file (INV-1665). */
   private readonly records: RunRecord[] = [];
@@ -144,6 +140,7 @@ export class Scheduler {
     this.now = deps.now ?? (() => new Date());
     this.log = deps.log ?? (() => {});
     const path = deps.path === null ? undefined : (deps.path ?? scheduleLogPath());
+    this.routes = new RoutineRouteBindings(path && path + ".routes");
     this.revisions = new RoutineRevisions(path && path + ".revisions");
     this.ledger = new RunLedger(path, () => deps.homeBox?.(), this.log);
     this.loadHistory();
@@ -398,7 +395,9 @@ export class Scheduler {
     const ended = this.stalls.of(run.key);
     const conversation = routineConversation(skill.slug);
     run.conversation = conversation;
-    run.hostOutbound = skill.hostOutbound;
+    run.routineSlug = skill.slug;
+    run.hostOutbound = this.routes.required(run.key, skill.hostOutbound);
+    if (this.routes.unavailable) start = async () => ({ result: "failed", code: "definition_unavailable", reason: "Cannot verify outbound permissions. Restore the host routine ledger." });
     run.toolScope = routineOffered(skill.allowedTools);
     const original = started.retryOf ? this.live.retryOrigin(run.key, started.retryOf) : undefined;
     const candidates = started.retryOf ? original?.ids ?? [] : this.checks.assigned(run.key, started);
@@ -675,7 +674,7 @@ export class Scheduler {
       described: describeSchedule(skill.schedule),
       schedule: skill.schedule.source,
       agent: skill.runAs,
-      ...(skill.hostOutbound ? { hostOutbound: true } : {}), ...(skill.process ? { process: skill.process } : {}), ...(this.revisions.unavailable ? { historyUnavailable: true as const } : {}),
+      ...(this.routes.required(k(skill), skill.hostOutbound) ? { hostOutbound: true } : {}), ...(skill.process ? { process: skill.process } : {}), ...(this.revisions.unavailable || this.routes.unavailable ? { historyUnavailable: true as const } : {}),
       timezone: skill.timezone,
       deliver: skill.deliver,
       deliverWhen: skill.deliverWhen,
@@ -711,7 +710,7 @@ export class Scheduler {
           described: event.kind === "webhook" ? "when its webhook is called" : event.skill.match,
           schedule: kind,
           agent: skill.runAs,
-          ...(skill.hostOutbound ? { hostOutbound: true } : {}), ...(skill.process ? { process: skill.process } : {}), ...(this.revisions.unavailable ? { historyUnavailable: true as const } : {}),
+          ...(this.routes.required(k(skill), skill.hostOutbound) ? { hostOutbound: true } : {}), ...(skill.process ? { process: skill.process } : {}), ...(this.revisions.unavailable || this.routes.unavailable ? { historyUnavailable: true as const } : {}),
           timezone: undefined,
           deliver: hook?.deliver,
           deliverWhen: hook?.deliverWhen,

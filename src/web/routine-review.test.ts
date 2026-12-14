@@ -251,3 +251,62 @@ test("an owner grants a declared route without a draft, command, send or process
   assert.deepEqual(proof?.grants, declared);
   assert.equal(proof?.contentHash, next.contentHash);
 });
+
+test("removing the last route across a restart requires a current owner release, even without a prior grant", async () => {
+  const path = join(tempDir("route-binding-"), "runs");
+  const hook = { slug: "watch", boxId: "ops", name: "Watch", path: "/watch", webhook: true as const, hostOutbound: true };
+  const seen: boolean[] = [];
+  const boot = () => new Scheduler({ path, homeBox: () => "home", defaultAgent: () => "ada", due: async () => [], hooked: async () => [hook],
+    run: async (_agent, _prompt, _delivery, _slug, _tools, _when, _id, _origin, _urgency, run) => {
+      seen.push(!!run?.hostOutbound);
+      return { result: "done" };
+    } });
+  const fire = async (scheduler: Scheduler) => {
+    const answer = await scheduler.fireWebhook(hook, "event", undefined, { wait: true });
+    assert.ok(answer.ok, JSON.stringify(answer));
+  };
+  await fire(boot());
+  hook.hostOutbound = false;
+  let scheduler = boot();
+  await fire(scheduler);
+  assert.deepEqual(seen, [true, true]);
+  let owner = "chris", version = "edited", revoked = 0, oldCatalog = false;
+  const grants = new RoutineGrantLedger({ path: path + ".grants" });
+  const review = (action: string, fields = {}) => routineReview(scheduler, { slug: hook.slug, boxId: hook.boxId, action, ...fields }, {
+    owner: () => owner, person: () => "chris", signedIn: () => "chris", allowed: () => true, grants,
+    refresh: async () => {
+      hook.hostOutbound = oldCatalog;
+      return oldCatalog ? { outbound: [{ action: "send_alert" as const, channel: "team", target: "room" }] } : {};
+    },
+    resolve: async () => ({ slug: hook.slug, boxId: hook.boxId, contentHash: version, dir: "/watch", files: { "SKILL.md": version } }),
+    entries: () => [], draft: async () => assert.fail(), revoke: () => { revoked++; },
+  });
+  const peek = await review("routes");
+  assert.equal(peek.status, 200);
+  const ticket = peek.body as { agent: string; binding: string; contentHash: string };
+  assert.ok(ticket.binding);
+  owner = "another";
+  assert.equal((await review("releaseRoutes", ticket)).status, 403);
+  owner = "chris";
+  version = "other";
+  assert.equal((await review("releaseRoutes", ticket)).status, 409);
+  version = "edited";
+  assert.equal((await review("releaseRoutes", { ...ticket, binding: "old" })).status, 409);
+  version = "---\nagent: other\n---\n";
+  assert.equal((await review("releaseRoutes", { ...ticket, contentHash: version })).status, 409);
+  version = "edited";
+  oldCatalog = true;
+  assert.equal((await review("releaseRoutes", ticket)).status, 409);
+  oldCatalog = false;
+  assert.equal((await review("releaseRoutes", ticket)).status, 200);
+  assert.equal((await scheduler.status({ includeListeners: true })).find(r => r.slug === hook.slug)?.hostOutbound, undefined);
+  assert.equal(revoked, 1);
+  await fire(boot());
+  assert.deepEqual(seen, [true, true, false]);
+  hook.hostOutbound = true;
+  await fire(boot());
+  hook.hostOutbound = false;
+  scheduler = boot();
+  assert.equal((await review("releaseRoutes", ticket)).status, 409);
+  assert.equal(revoked, 1);
+});

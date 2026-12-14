@@ -57,6 +57,7 @@ test("check: names a script inside the skill's own folder, and only on a schedul
   assert.deepEqual(readOnly.skill.allowedTools, ["read_file", "ReportRoutineOutcome"]);
   const defaults = skill("schedule: @every 10m\nhandling: read-only\n");
   assert.ok("skill" in defaults && defaults.skill.allowedTools && !declaresDesktop(defaults.skill.allowedTools));
+  assert.deepEqual(defaults.skill.allowedTools, ["read_file", "list_dir", "NothingToSay", "ReportRoutineOutcome"]);
   const browser = skill("schedule: @every 10m\nhandling: read-only\nallowed-tools: browser_snapshot, browser_pages\n");
   assert.ok("skill" in browser);
   assert.deepEqual(browser.skill.allowedTools, ["browser_snapshot"]);
@@ -137,6 +138,8 @@ test("a check runs in the routine's box as its agent, through that agent's gate,
   assert.ok(trials[0]!.startsWith("rm -rf /tmp/routine-check-orders && mkdir -p /tmp/routine-check-orders && ") && trials[1]!.startsWith("mkdir -p /tmp/routine-check-orders && "), "a trial runs in a scratch directory, never the routine's");
   assert.ok(trials.every(command => command.includes("export LUMENBOX_CHECK_TRIAL=1")));
   assert.equal(trials[2], trials[0], "and its lines are the same at every trial, so an approval given always covers the next one");
+  await check({ ...skill, hostOutbound: true }, "Ada");
+  assert.match(calls.at(-1)!.command, /seccomp_load/, "a scheduler check cannot use an unapproved network either");
   const failing = boxCheck({ registry: { resolve: () => { throw new Error("no such agent"); }, boxOwnerTokenFor: () => undefined }, boxFor: () => undefined, boxEntryOf: () => ({ kind: "docker" }), policy });
   assert.equal((await failing(skill, "Nobody")).verdict, "failed", "and it answers, never throws: a check that cannot run must not stop the window");
 });

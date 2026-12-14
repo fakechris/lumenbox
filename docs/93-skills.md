@@ -151,7 +151,7 @@ refused, because the description is the only thing read when choosing a skill.
 | `max_runs` | How many timed runs a scheduled routine has before it is ended (§4). | It never ends by count. | Not a whole number from 1; set without a `schedule`. |
 | `for` | The id of the task a scheduled routine serves (`t12`); the routine is ended when that task is done or dropped (§4). | It serves no task. | More than one id; set without a `schedule`. |
 | `check` | A script in the skill's own folder (`check.sh`, `scripts/check.sh`) the host runs in the box before each timed window; when it says nothing changed, no turn starts (§4). | Every window runs. | A path outside the skill's folder, or one that would need quoting; set without a `schedule`. |
-| `handling` | `read-only` intersects the agent’s tools and any explicit list with built-in observation capabilities. Mixed tools such as Jobs, arbitrary shell, delegation and unknown operations are excluded. The skill note lists removed entries. Run reporting and checkpoints stay available. The host can still execute the installed check. | `act` keeps the declared scope. | Any other value. |
+| `handling` | `read-only` defaults to file reads, directory listings, silence and run reports. Explicitly list other observation tools such as WebSearch and ReadHistory to use them within the agent’s permissions. Mixed tools such as Jobs, arbitrary shell, delegation and unknown operations are excluded. The skill note lists removed entries. Run reporting and checkpoints stay available. The host can still execute the installed check. | `act` keeps the declared scope. | Any other value. |
 | `process` | Group routines with this business process name in the same sandbox. The run history records the parsed instructions’ revision and a reference to the input message. | — | — |
 | `process_owners` | Comma-separated names displayed together for the process. These names grant no access. | — | — |
 | `process_role` | The runner’s role in the process, such as collection or triage. Use `agent` to assign the runner. | — | — |
@@ -183,10 +183,20 @@ All files inside the skill folder still count towards its approved version, rega
 
 For a skill using host delivery (`outbound`), the host can check the exact destination on a
 structured send. It cannot identify a CLI recipient. Pending full approval of this version,
-local sandbox shell calls run with networking disabled. Use `network: true` to require network
+sandbox commands and prechecks run with networking disabled. Tools that can transmit data,
+including remote reads, browser actions, MCP and document writes, require the current grants.
+Use `network: true` to require network
 access before starting. An unmet requirement blocks the run without creating a draft.
 A grant never overrides the agent’s command policy. Skills without host delivery retain
 their own CLI and their existing command policy. A successful exit alone proves no delivery.
+
+The host remembers a declared route requirement per box and routine across restarts, even
+before the first approval. Deleting the last declaration leaves the restriction in place.
+After reviewing the files, the signed-in owner can remove it under Automation → Outbound
+permissions when the routine is idle. This retires old grants and restores ordinary command
+permissions, including network access. The action sends nothing. If a send lacks confirmation,
+check the recipient’s receipt. The same run holds another send to that destination for the
+same action even when its wording changes.
 
 Advice that never refuses (`authoringHints`, shown for a skill with `authored_by`): a
 description that says what but not when, and an unattended skill whose body points at "the

@@ -268,13 +268,16 @@ test("initial and resumed requests honour the same alert-only policy for count a
     const task = tasks.create({ title: "request", assigneeId: "a", requester: "person", conversation: "main", workRoot: { automatic: true, state } })!;
     const slice = { taskId: task.id, workId: "w", agentId: "a", conversation: "main", worked: !requested, requested, origin: "person" as const };
     const seen: string[] = [];
-    const admit = (alerts: boolean) => continueAcrossBudget(tasks, slice, { continuations: 0, activeMs: 100 }, alerts ? (_, limit) => !!seen.push(limit) : undefined);
+    const admit = (alerts: boolean, continuations = 0) => continueAcrossBudget(tasks, slice, { continuations, activeMs: 100 }, alerts ? (_, limit) => !!seen.push(limit) : undefined);
     assert.equal(admit(false), false);
-    assert.equal(admit(true), true);
-    tasks.setPursuit(task.id, p => ({ ...p, status: "complete", spent: { ...p.spent, activeMs: 105 } }), "answered");
+    assert.equal(admit(true), false);
+    assert.equal(admit(true, 1), true);
+    tasks.setPursuit(task.id, p => ({ ...p, status: "complete", spent: { ...p.spent, continuations: 1, activeMs: 105 } }), "answered");
     assert.equal(admit(false), false);
-    assert.equal(admit(true), true);
-    assert.deepEqual(seen, ["continuations", "continuations", "deadline"]);
+    assert.equal(admit(true), false);
+    assert.equal(admit(false, 1), false);
+    assert.equal(admit(true, 1), true);
+    assert.deepEqual(seen, ["continuations", "deadline"]);
     assert.equal(tasks.get(task.id)?.pursuit?.spent.activeMs, 105);
   }
 });

@@ -283,3 +283,110 @@ test("dispatch repeats the live run scope on direct and gateway calls", async ()
   }
   assert.deepEqual(w.ran, []);
 });
+
+test("unapproved routes restrict network tools across both dispatch paths, independent of consent tier", async () => {
+  const w = world();
+  const run: RoutineRunMarks = { state: "taken", hostOutbound: true };
+  let dispatched = 0;
+  const context = { ...w.context, routineRunOf: () => run, mcp: {
+    owns: (name: string) => name === "vendor__query",
+    call: async () => { dispatched++; },
+  }, fetchPage: () => { dispatched++; } } as unknown as ToolContext;
+  for (const tool of ["WebSearch", "WebFetch", "ReadFeishuDoc", "connector_request", "DingTalkWrite", "FeishuWrite",
+    "browser_open", "computer", "local_run", "RunOnHost", "vendor__query", "UseMcpTool"]) {
+    const result = await dispatchTool(tool, { tool: "vendor__query", arguments: {}, method: "GET" }, context);
+    assert.match(result.text, /not been approved by a person/, tool + " " + result.text);
+  }
+  assert.equal(dispatched, 0);
+  assert.equal(w.ran.length, 0);
+  assert.ok(run.parked);
+});
+
+test("child refusals mark only the originating live run even across work IDs", async () => {
+  const { hostExtrasForTurn } = await import("./routine-outbound.ts");
+  const { childScope } = await import("./child-scope.ts");
+  const { observedReplay } = await import("./execution-observer.ts");
+  for (const conversation of ["fork/one", "peer-ada", "main"]) {
+    const w = world();
+    const initial: RoutineRunMarks & { id: string } = { state: "taken", id: "original", hostOutbound: true };
+    let live = initial;
+    const deps = { ...w.context, routineRunOf: (_conversation: string, _workId?: string) => live };
+    const origin = childScope({ ...deps, routineRunId: live.id }).routineParent!;
+    const child = { ...w.context, ...hostExtrasForTurn(deps, false, "child-work", origin), conversation };
+    assert.equal(child.routineRunOf?.(origin.conversation), undefined, "no authority to declare the parent outcome");
+    const replay = await observedReplay("browser_open", { url: "https://example.invalid" }, child, () => {});
+    assert.match(replay.text, /not been approved/);
+    assert.ok(initial.parked);
+    delete initial.parked;
+    assert.equal((await dispatchTool("bash", { command: "worker", network: true }, child)).isError, true);
+    initial.declared = { outcome: "done" };
+    const end = routineRunEnd<{ result: "done" | "blocked"; reason?: string }>({ result: "done" }, initial, undefined);
+    assert.equal(end.result, "blocked");
+    assert.match(end.reason!, /not been approved/);
+    initial.state = "ended";
+    live = { state: "taken", id: "replacement" };
+    assert.equal((await dispatchTool("WebFetch", {}, child)).isError, true);
+    assert.equal(live.parked, undefined, "a stale child cannot block a new run of the same slug");
+  }
+});
+
+test("absence in a later catalog cannot erase a managed routine's policy, including after a damaged replay", async () => {
+  const { appendFileSync } = await import("node:fs");
+  const { RoutineRouteBindings } = await import("./routine-route-bindings.ts");
+  const path = join(tempDir("route-replay-"), "routes");
+  const w = world();
+  const key = "box-1/ops-watch";
+  let bindings = new RoutineRouteBindings(path);
+  w.context.routineOutbound!.required = (_slug, _agent, declared) => bindings.required(key, declared);
+  assert.equal((await w.bash("opaque", true)).isError, true);
+  w.skill.outbound = undefined;
+  w.files[DIR + "/SKILL.md"] = "---\nname: Ops watch\n---\nUpdated";
+  bindings = new RoutineRouteBindings(path);
+  assert.equal(bindings.required("another-box/ops-watch"), false);
+  assert.equal((await w.bash("opaque", true)).isError, true);
+  assert.ok(!w.ran.length);
+  assert.match((await w.bash("pwd")).text, /Network isolated/);
+  appendFileSync(path, "{torn");
+  bindings = new RoutineRouteBindings(path);
+  assert.equal((await w.bash("opaque", true)).isError, true);
+  assert.throws(() => bindings.epoch(key), /unavailable/);
+});
+
+test("a failed first append leaves a recoverable restriction even with no bytes in the ledger", async () => {
+  const { mkdirSync, rmdirSync, readFileSync, writeFileSync } = await import("node:fs");
+  const { RoutineRouteBindings } = await import("./routine-route-bindings.ts");
+  const path = join(tempDir("bind-failure-"), "routes"), key = "watch@ops";
+  const bindings = new RoutineRouteBindings(path);
+  mkdirSync(path);
+  assert.ok(bindings.required(key, true));
+  assert.ok(bindings.unavailable);
+  rmdirSync(path);
+  const pending = readFileSync(path + ".pending");
+  const recovered = new RoutineRouteBindings(path);
+  const binding = recovered.active(key);
+  assert.ok(binding);
+  assert.equal(recovered.required(key, false), true);
+  writeFileSync(path + ".pending", pending); // crash between append and unlink
+  assert.equal(new RoutineRouteBindings(path).active(key), binding);
+  assert.equal(readFileSync(path, "utf8").trim().split("\n").length, 1);
+  writeFileSync(path + ".pending", "{");
+  assert.ok(new RoutineRouteBindings(path).unavailable);
+});
+
+test("checks, runs and delegated scopes use the catalog slug even when conversation names collide", async () => {
+  const { routineShellGate } = await import("./routine-shell-outbound.ts");
+  const { routinePeerScope } = await import("./child-scope.ts");
+  const w = world();
+  const slug = "ops+watch", agentId = w.context.agent.id;
+  w.skill.slug = slug;
+  const { contentHash } = (await w.context.routineOutbound!.resolve(slug, agentId))!;
+  w.routineGrants.approve({ agentId, slug, by: "user:chris", contentHash, grants: w.skill.outbound! });
+  const request = { kind: "tool" as const, agentId, agentName: "Ada", tool: "bash", input: { command: "probe", network: true } };
+  const run: RoutineRunMarks = { state: "taken", routineSlug: slug, hostOutbound: true };
+  const active = { ...w.context, routineRunOf: () => run };
+  const child = { ...w.context, conversation: "fork/other", routineParent: routinePeerScope(active)!.routineParent };
+  for (const ctx of [{ ...w.context, check: { slug, hostOutbound: true } }, active, child]) {
+    const verdict = await routineShellGate(request, ctx);
+    assert.ok("request" in verdict && verdict.request.routineOutbound?.slug === slug);
+  }
+});
