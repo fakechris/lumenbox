@@ -141,6 +141,8 @@ test("unattended routine turn withholds Fork, Orchestrate, Delegate, and SendToA
   }
   assert.ok(offeredByCase.withoutScope!.includes("read_file"), "regular box tools remain offered");
 
+  assert.ok(!offeredByCase.withoutScope!.includes("SendRoutineMessage"), "an open tool list does not opt into host delivery");
+
   // 2) Unattended routine explicitly listing Fork & SendToAgent in allowed-tools: those are offered, others stay withheld.
   const withExplicit = await runEpisode({
     team: [{ name: "Nova" }, { name: "Rex" }],
@@ -151,7 +153,7 @@ test("unattended routine turn withholds Fork, Orchestrate, Delegate, and SendToA
         steerable: false,
         lane: "background",
         synthetic: true,
-        toolScope: ["read_file", "Fork", "SendToAgent"],
+        toolScope: ["read_file", "Fork", "SendToAgent", "SendRoutineMessage"],
       });
       await bus.runExclusive(frontId, { conversation: "routine/cluster-watch" });
     },
@@ -161,6 +163,7 @@ test("unattended routine turn withholds Fork, Orchestrate, Delegate, and SendToA
     }),
   });
   withExplicit.cleanup();
+  assert.ok(offeredByCase.withExplicit!.includes("SendRoutineMessage"));
 
   assert.ok(offeredByCase.withExplicit!.includes("Fork"), "explicit Fork in allowed-tools is offered");
   assert.ok(offeredByCase.withExplicit!.includes("SendToAgent"), "explicit SendToAgent in allowed-tools is offered");

@@ -240,3 +240,23 @@ test("an expired routine send is a durable receipt, never an approval or a resen
   assert.equal(reopen().get(draft.id)?.status, "expired");
   assert.deepEqual(w.sent, []);
 });
+
+test("approval of a routine draft cannot substitute a channel in another sandbox", async () => {
+  const w = world();
+  try {
+    const { carryDraft } = await import("./outbox-carry.ts");
+    const deliver = carryDraft({
+      channelBox: () => "another", push: async () => assert.fail("wrong sender"),
+      outbox: { pending: () => [], dropped: () => assert.fail() },
+    });
+    const target = "feishu:oc_customer";
+    w.drafts.connect({ chatFor: () => target, deliver, tell: () => {} });
+    const draft = w.draft({ target, routine: { slug: "brief", boxId: "original", contentHash: "v1", reason: "no_grant",
+      declaration: { action: "send_message", channel: "feishu", target: "oc_customer" } } });
+    await w.drafts.settled(draft.approvalId, { how: "allowed", scope: "once", by: "owner" });
+    const disk = new OutboxDrafts(join(w.root, "outbox-drafts.jsonl"));
+    assert.match(disk.attention()[0]?.delivery?.detail ?? "", /another sandbox/);
+    assert.equal(disk.acknowledge(draft.id, "owner"), true);
+    assert.deepEqual(disk.attention(), []);
+  } finally { w.cleanup(); }
+});

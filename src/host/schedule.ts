@@ -375,7 +375,7 @@ export class Scheduler {
    * routine taken for this run (`LiveRuns.begin`), which the run gives back as it ends.
    */
   private async launch(
-    skill: { process?: import("./routine-process.ts").RoutineProcess; slug: string; name: string; boxId?: string; urgency?: Urgency; escalate?: string },
+    skill: { hostOutbound?: boolean; process?: import("./routine-process.ts").RoutineProcess; slug: string; name: string; boxId?: string; urgency?: Urgency; escalate?: string },
     agent: string,
     run: RunToken,
     prompt: string,
@@ -398,6 +398,7 @@ export class Scheduler {
     const ended = this.stalls.of(run.key);
     const conversation = routineConversation(skill.slug);
     run.conversation = conversation;
+    run.hostOutbound = skill.hostOutbound;
     const original = started.retryOf ? this.live.retryOrigin(run.key, started.retryOf) : undefined;
     const candidates = started.retryOf ? original?.ids ?? [] : this.checks.assigned(run.key, started);
     const assigned = run.alertIds ?? candidates.filter(id => !this.incidents.done(run.key, id) && !this.incidents.unresolved(run.key, [id]));
@@ -673,7 +674,7 @@ export class Scheduler {
       described: describeSchedule(skill.schedule),
       schedule: skill.schedule.source,
       agent: skill.runAs,
-      ...(skill.process ? { process: skill.process } : {}), ...(this.revisions.unavailable ? { historyUnavailable: true as const } : {}),
+      ...(skill.hostOutbound ? { hostOutbound: true } : {}), ...(skill.process ? { process: skill.process } : {}), ...(this.revisions.unavailable ? { historyUnavailable: true as const } : {}),
       timezone: skill.timezone,
       deliver: skill.deliver,
       deliverWhen: skill.deliverWhen,
@@ -709,7 +710,7 @@ export class Scheduler {
           described: event.kind === "webhook" ? "when its webhook is called" : event.skill.match,
           schedule: kind,
           agent: skill.runAs,
-          ...(skill.process ? { process: skill.process } : {}), ...(this.revisions.unavailable ? { historyUnavailable: true as const } : {}),
+          ...(skill.hostOutbound ? { hostOutbound: true } : {}), ...(skill.process ? { process: skill.process } : {}), ...(this.revisions.unavailable ? { historyUnavailable: true as const } : {}),
           timezone: undefined,
           deliver: hook?.deliver,
           deliverWhen: hook?.deliverWhen,

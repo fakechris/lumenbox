@@ -87,7 +87,7 @@ function world(agentId = "agent-ada", extra: Record<string, string> = {}) {
     drafts: outbox, policy, routineGrants, resolveRoutine: bridge.resolve, readJson: async () => ({ id: draftId, decision: "approve_and_grant", ...body }),
     mayAnswer: () => true, by: () => "Chris", decider: () => "user:chris",
   });
-  return { files, ran, bash, context, routineGrants, outbox, approveOnPage, box };
+  return { files, ran, bash, context, routineGrants, outbox, approveOnPage, box, skill };
 }
 
 test("a routine's bare shell send to its declared chat waits for a person's grant, runs under it, and stops again once a script is edited (INV-2972)", async () => {
@@ -96,7 +96,7 @@ test("a routine's bare shell send to its declared chat waits for a person's gran
   const first = await w.bash(SEND);
   assert.equal(first.isError, true, first.text);
   assert.match(first.text, /not been approved by a person/);
-  assert.match(first.text, /SendRoutineMessage/);
+  assert.doesNotMatch(first.text, /SendRoutineMessage/);
   assert.deepEqual(w.ran, [], "nothing ran without a grant");
 
   // The same send through the gate parks a draft; a person approves this version on the page.
@@ -169,10 +169,24 @@ test("a shell send refused by the outbound gate blocks its run, and a later decl
   const refused = await dispatchTool("bash", { command: SEND }, context);
   assert.equal(refused.isError, true);
   assert.deepEqual(w.ran, [], "nothing was sent");
-  assert.match(run.parked?.reason ?? "", /shell send to a declared chat was refused/);
+  assert.match(run.parked?.reason ?? "", /command referencing a declared target refused/);
   assert.equal(run.parked?.draftId, undefined, "a refusal parks no draft");
   dispatchRoutineOutcome({ outcome: "done" }, "routine/ops-watch", () => run);
   const end = routineRunEnd<{ result: "done" | "blocked"; reason?: string }>({ result: "done" }, run, undefined);
   assert.equal(end.result, "blocked");
-  assert.match(end.reason ?? "", /shell send to a declared chat was refused/);
+  assert.match(end.reason ?? "", /command referencing a declared target refused/);
+});
+
+test("a skill without host delivery keeps its tools and normal command policy", async () => {
+  const w = world();
+  w.skill.outbound = undefined;
+  w.files[DIR + "/SKILL.md"] = "---\nname: Ops watch\n---\nUse the service client.";
+  for (const command of ["vendor-cli query cid_ops", "sh scripts/alert.sh", "custom-service notify cid_ops"]) {
+    assert.ok(!(await w.bash(command)).isError);
+    assert.equal(w.ran.at(-1), command);
+  }
+  assert.deepEqual(w.outbox.waiting(), []);
+  w.context.policy!.stop("agent-ada", "owner");
+  assert.equal((await w.bash("vendor-cli query cid_ops")).isError, true);
+  assert.equal(w.ran.length, 3);
 });

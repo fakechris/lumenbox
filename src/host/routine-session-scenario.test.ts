@@ -223,3 +223,32 @@ test("a read-only delegation can reach a human without any chat or approval tool
     },
   });
 });
+
+test("only explicit skill settings select the host sender across a real scheduler turn", async () => {
+  const { parseSkillFile, skillFrom } = await import("./skills.ts");
+  const { routinesOf } = await import("./routine-kinds.ts");
+  for (const [header, expected] of [["", false], ["outbound: send_alert:feishu:oc_ops", true],
+    ["outbound: send_alert:feishu:oc_ops\nallowed-tools: bash", false], ["allowed-tools: bash, SendRoutineMessage", true]] as const) {
+    const parsed = skillFrom("sync", parseSkillFile("---\nname: Sync\ndescription: Check service\nschedule: @every 15m\n" + header + "\n---\nUse the configured service client."));
+    assert.ok("skill" in parsed);
+    const [schedule] = routinesOf("default", [parsed.skill]).scheduled;
+    const dir = tempDir("sender-scope-");
+    const observations: boolean[] = [];
+    const episode = await runEpisode({
+      team: [{ name: "Nova" }], says: [],
+      script: ({ offered, messages }) => {
+        observations.push(offered.includes("SendRoutineMessage"));
+        if (JSON.stringify(messages.at(-1)).includes("Routine outcome recorded")) return { say: "no external action" };
+        return { call: "ReportRoutineOutcome", input: { outcome: "noop", reason: "no changes" } };
+      },
+      drive: async ({ bus, registry, frontId }) => {
+        const world = await routineWorld({ bus, registry, frontId }, dir, () => [{ ...schedule, boxId: undefined }]);
+        assert.deepEqual(await world.start().runNow("sync"), { ok: true });
+        await world.settled();
+        assert.deepEqual(world.pushed, []);
+      },
+    });
+    episode.cleanup();
+    assert.ok(observations.length && observations.every(observed => observed === expected), header + JSON.stringify(observations));
+  }
+});

@@ -176,6 +176,10 @@ test("unapproved routine outbound send is intercepted into Outbox (blocked) and 
     });
     assert.match(second.text, /Outcome: blocked — already parked in Outbox as ob-/);
     assert.equal(h.outbox.waiting().length, 1);
+    await dispatchRoutineOutbound(h.context, {
+      action: "send_message", channel: "feishu", target: "oc_customer", body: "Second event.", why: "Change",
+    });
+    assert.deepEqual(h.outbox.waiting().map(d => d.body).sort(), ["Morning report: all green.", "Second event."]);
   } finally {
     h.cleanup();
   }
@@ -410,4 +414,57 @@ test("an Outbox approval owns the input wait without suppressing a separate risk
   assert.deepEqual(routineRunEnd({ result: "done" as const }, marks, undefined), { result: "blocked", code: "outbox_pending", reason: "pending" });
   dispatchRoutineOutcome({ outcome: "blocked", needsHuman: "risk" }, "routine/daily", () => marks);
   assert.deepEqual(opened, ["risk"]);
+});
+
+test("a missing host channel cannot change an approved routine draft into a different send", async () => {
+  const h = makeHarness({});
+  try {
+    const told: string[] = [];
+    h.outbox.connect({ chatFor: () => undefined, deliver: async () => assert.fail(), tell: (_a, _c, text) => told.push(text) });
+    await dispatchRoutineOutbound(h.context, {
+      action: "send_message", channel: "feishu", target: "oc_customer", body: "private message", why: "report",
+    });
+    const draft = h.outbox.waiting()[0]!;
+    await h.outbox.settled(draft.approvalId, { how: "allowed", scope: "once", by: "owner" });
+    assert.equal(h.outbox.attention()[0]?.delivery?.delivered, false);
+    assert.doesNotMatch(told.join(""), /private message|find another way/);
+    assert.deepEqual(await h.outbox.resumeApproved(), []);
+  } finally { h.cleanup(); }
+});
+
+test("only a confirmed retry of the same direct send clears its hold, independently of drafts", async () => {
+  const h = makeHarness({});
+  try {
+    const declaration = { action: "send_message" as const, channel: "feishu", target: "oc_customer" };
+    const marks: RoutineRunMarks = { state: "taken", declared: { outcome: "done" } };
+    const context = { ...h.context, routineRunOf: () => marks };
+    const bridge = context.routineOutbound!;
+    const deliver = bridge.deliver;
+    h.routineGrants.approve({ slug: "daily-brief", agentId: "agent-ada", contentHash: h.currentHash(), grants: [declaration], by: "user:ada" });
+    const send = (body: string) => dispatchRoutineOutbound(context, { ...declaration, body, why: "report" });
+    const end = () => routineRunEnd({ result: "done" as const, code: undefined }, marks, undefined);
+    bridge.deliver = async () => ({ delivered: false, notSent: true, why: "no channel" });
+    await send("A"); await send("B");
+    assert.equal(end().code, "delivery_unconfirmed");
+    bridge.deliver = deliver;
+    await send("A");
+    assert.equal(end().result, "blocked");
+    await send("B");
+    assert.equal(end().result, "done");
+    marks.parked = { draftId: "ob-x", reason: "approval" };
+    await send("B");
+    assert.equal(end().code, "outbox_pending");
+  } finally { h.cleanup(); }
+});
+
+test("routine drafts preserve and distinguish long bodies even beyond the preview", async () => {
+  const h = makeHarness({});
+  try {
+    const prefix = "x".repeat(8000);
+    for (const suffix of ["A", "A", "B"]) await dispatchRoutineOutbound(h.context, {
+      action: "send_message", channel: "feishu", target: "oc_customer", body: prefix + suffix, why: "report",
+    });
+    assert.deepEqual(h.outbox.waiting().map(d => d.body), [prefix + "A", prefix + "B"]);
+    assert.equal(h.policy.pending().length, 2);
+  } finally { h.cleanup(); }
 });

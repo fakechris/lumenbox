@@ -2043,7 +2043,8 @@ ${outcome.text}`;
     .filter(tool => !audit || AUDIT_READ_TOOLS.has(tool.name));
   const routineOutcomeOffered = isRoutineConversation(conversation) && !isForkConversation(conversation) && !audit;
   const baseRoster = applyRoutineOutcomeRoster(splitRoster(toolsInBox(delegateIn(offered, deps.boxEngines), { kind: deps.boxKind, workDir: deps.boxWorkDir }), silenceOffered), routineOutcomeOffered);
-  const roster = applyRoutineOutboundRoster(baseRoster, routineOutcomeOffered && (routineScope === undefined || routineScope.has(ROUTINE_OUTBOUND_TOOL)));
+  const roster = applyRoutineOutboundRoster(baseRoster, routineOutcomeOffered &&
+    (routineScope?.has(ROUTINE_OUTBOUND_TOOL) ?? deps.routineRunOf?.(conversation, workId)?.hostOutbound === true));
   const deferred = roster.deferred;
   const tools: Anthropic.Tool[] = [...roster.resident, ...directMcp, ...gatewayTools(deferred)]
     .filter(tool => routineAllowsGatewayTool(tool.name, routineScope, deferred))
@@ -3288,7 +3289,7 @@ ${outcome.text}`;
       else if (blockedCapability) outcome = { text: "Not executed: this user work is waiting for its required tool. No unrelated work may replace it.", isError: true };
       else if (audit && (!auditValid() || !auditToolAllowed(audit, toolUse.name, toolInput))) {
         outcome = { text: "Review refused: this audit may only read its current evidence. It cannot create probe tasks, change work, send messages or write memory.", isError: true };
-      } else if (isolated || (routineScope !== undefined && !canDispatch) || missing.known(calledTool) || ((effectiveTools !== undefined || PERSON_FACING_TOOLS.has(toolUse.name) || (deps.evalMode === true && EVAL_WITHHELD_TOOLS.has(toolUse.name))) && !offeredHere || !!work && requiredComputerTool && !offeredCapability)) {
+      } else if (isolated || (calledTool === ROUTINE_OUTBOUND_TOOL && !offeredCapability) || (routineScope !== undefined && !canDispatch) || missing.known(calledTool) || ((effectiveTools !== undefined || PERSON_FACING_TOOLS.has(toolUse.name) || (deps.evalMode === true && EVAL_WITHHELD_TOOLS.has(toolUse.name))) && !offeredHere || !!work && requiredComputerTool && !offeredCapability)) {
         if (work && !isolated && requiredComputerTool) { bus.workAttention?.capability(work, agent.id, calledTool, false); if (!missing.note(calledTool, "not offered in this run")) blockedCapability = calledTool; }
         outcome = { text: isolated ? `Tools are disabled in ${contextMode} context.` : missing.known(calledTool) ? missing.answer(calledTool) : calledTool === "RunOnHost" && !deps.hostRunner?.enabled ? HOST_EXECUTION_UNAVAILABLE : "This tool is unavailable in the current execution context.", isError: true };
       } else if (goal?.verify !== undefined && toolUse.name === "bash" && !commandIsConfirmed(goal, String((toolInput as { command?: unknown }).command ?? ""))) {

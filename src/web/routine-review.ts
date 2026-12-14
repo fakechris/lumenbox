@@ -1,6 +1,6 @@
 import type { Orchestrator } from "../host/orchestrator.ts";
 import { routineOutboundForHost, type RoutineOutboundBridge } from "../host/routine-outbound.ts";
-import { routineContentHash } from "../host/routine-grants.ts";
+import { approveRoutineRoute, routineContentHash, type RoutineGrantLedger } from "../host/routine-grants.ts";
 import { processOf } from "../host/routine-process.ts";
 import { parseSkillFile } from "../host/skills.ts";
 import { compareRoutine, sampleOf } from "../host/routine-replay.ts";
@@ -10,6 +10,8 @@ import { apiError } from "./api-error.ts";
 
 type ReviewDeps = {
   person: () => string | undefined;
+  signedIn?: () => string | undefined;
+  grants?: Pick<RoutineGrantLedger, "activeProof" | "approve">;
   owner: (agent: string) => string | undefined;
   allowed: (agent: string, box: string) => boolean;
   resolve: RoutineOutboundBridge["resolve"];
@@ -20,9 +22,9 @@ type ReviewDeps = {
 type Ticket = { by: string; version: string; fingerprint: string; ticket: string; text: string; evidence: string; samples: string[] };
 const proposals = new WeakMap<Scheduler, Map<string, Ticket>>();
 
-export function reviewDeps(host: Orchestrator, person: ReviewDeps["person"], owner: ReviewDeps["owner"], allowed: ReviewDeps["allowed"]): ReviewDeps {
+export function reviewDeps(host: Orchestrator, person: ReviewDeps["person"], owner: ReviewDeps["owner"], allowed: ReviewDeps["allowed"], signedIn: ReviewDeps["person"]): ReviewDeps {
   return {
-    person, owner, allowed, resolve: routineOutboundForHost(host, {}).resolve,
+    person, owner, allowed, signedIn, grants: host.routineGrants, resolve: routineOutboundForHost(host, {}).resolve,
     entries: (agent, conversation) => host.registry.readAllContextTranscripts(agent, conversation),
     draft: (agent, text, by) => host.draftText(agent, text, { userId: by }),
     revoke: (slug, agent, by) => { host.routineGrants.revoke(slug, by, "Routine revision changed", agent); },
@@ -37,7 +39,8 @@ export async function routineReview(scheduler: Scheduler, body: Record<string, u
   if (!by || typeof slug !== "string" || typeof boxId !== "string" || !boxId || !slug) return denied;
   const key = scheduler.keyOf({ slug, boxId });
   const row = (await scheduler.status({ includeListeners: true })).find(r => r.slug === slug && r.boxId === boxId);
-  if (!row?.process) return denied;
+  const routes = action === "routes" || action === "grantRoute";
+  if (!row || (routes ? !row.hostOutbound || deps.signedIn?.() !== by : !row.process)) return denied;
   const runner = scheduler.runnerDecision({ slug, boxId, ...(row.agent ? { runAs: row.agent } : {}) });
   const agent = runner.agent;
   if (!agent || runner.reason) return denied;
@@ -45,6 +48,20 @@ export async function routineReview(scheduler: Scheduler, body: Record<string, u
   if (!allowed()) return denied;
   const live = await deps.resolve(slug, agent);
   if (!allowed()) return denied;
+  // An explicit owner decision about the declared route. No command or message is
+  // reconstructed, dispatched or replayed, even if a matching draft is waiting.
+  if (routes) {
+    if (deps.signedIn?.() !== by || !deps.grants) return denied;
+    if (!live?.contentHash || live.unverified || live.slug !== slug || live.boxId !== boxId ||
+        !live.declared?.length || row.historyUnavailable || scheduler.revisions.unavailable) return stale;
+    const contentHash = live.contentHash;
+    if (action === "routes") return { status: 200, body: { agent, contentHash, routes: live.declared } };
+    const selected = live.declared.find(d => d.action === body.operation && d.channel === body.channel && d.target === body.target);
+    if (body.agent !== agent || body.contentHash !== contentHash || !selected || scheduler.inFlight(key)) return stale;
+    approveRoutineRoute(deps.grants, agent, { slug, contentHash, declaration: selected }, "user:" + by);
+    return { status: 200, body: { granted: true } };
+  }
+  if (!row.process) return denied;
   const file = live?.files["SKILL.md"];
   const revision = row.process.revision;
   if (!live?.contentHash || live.unverified || live.boxId !== boxId || !file || processOf(parseSkillFile(file)).process?.revision !== revision) return stale;

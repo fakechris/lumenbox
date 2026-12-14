@@ -76,7 +76,7 @@
 | `RunOnHost` | Run a command on the person's own computer — the machine LumenBox runs on, outside your box. | credential | 是: “run a command on the person's own machine” | 需要主机执行器；分支里没有 | resident | — | `command`, `why`, `secrets` |
 | `RunOperation` | Run a taught operation: a skill whose folder holds operation.json replays its browser (and desktop) steps with no model, and returns its output as JSON. | reach | 是: “replay a taught browser operation” | 需要一台 box | deferred | — | `skill`, `input` |
 | `SearchHistory` | Search every recorded conversation of yours and your teammates' for exact words or a regex, newest first. | observe | 否 | 总是 | deferred | desk, web, code, team | `words`, `regex`, `since`, `agent`, `conversation`, `kinds` |
-| `SendRoutineMessage` | Send an external message from a routine through the host's declarative outbound gate instead of raw shell IM CLIs. | reach | 是 | 总是；分支里没有 | deferred | — | `action`, `channel`, `target`, `body`, `why` |
+| `SendRoutineMessage` | Deliver through a host channel when the routine requests it. | reach | 是 | 例程未列 allowed-tools 时须声明 outbound，已列时须包含该工具；分支里没有 | resident | — | `action`, `channel`, `target`, `body`, `why` |
 | `SendToAgent` | By default, the current work awaits the result. | self | 否 | 总是；分支里没有 | resident | desk, web, code, team | `expect_result`, `target_id`, `message`, `priority` |
 | `SetPlan` | Write or replace your plan for the work you are doing. | self | 否 | 总是 | deferred | desk, web, code, team | `plan` |
 | `SetTodos` | Publish your steps before multi-step work and keep them current. | self | 否 | 总是 | resident | desk, web, code, team | `next`, `todos` |

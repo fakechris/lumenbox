@@ -123,6 +123,29 @@ function autoForm() {
   return form;
 }
 
+function routineRoutePanel(box, routine) {
+  var panel = el("section", "setting"), open = el("button", "act", t("ui.next.review.routes"));
+  var scope = { slug: routine.slug, boxId: routine.boxId || auto.home };
+  panel.appendChild(open); box.appendChild(panel);
+  open.addEventListener("click", function () {
+    open.disabled = true;
+    postJson("/api/schedules/review", Object.assign({ action: "routes" }, scope)).then(function (data) {
+      panel.replaceChildren(el("p", "why", t("ui.next.review.routeScope") + " · " + data.agent + " · " + data.contentHash.slice(0, 12)));
+      data.routes.forEach(function (route) {
+        var grant = el("button", "act", [t("ui.next.review.grantRoute"), route.action, route.channel, route.target].join(" · "));
+        grant.addEventListener("click", function () {
+          grant.disabled = true;
+          postJson("/api/schedules/review", Object.assign({ action: "grantRoute", agent: data.agent, contentHash: data.contentHash,
+            operation: route.action, channel: route.channel, target: route.target }, scope)).then(function () {
+            grant.textContent = t("ui.next.review.routeGranted"); toast(grant.textContent);
+          }, function (error) { grant.disabled = false; failed(error); });
+        });
+        panel.appendChild(grant);
+      });
+    }, function (error) { open.disabled = false; failed(error); });
+  });
+}
+
 function routineReviewPanel(box, routine) {
   var key = autoKey(routine), state = auto.review && auto.review.key === key ? auto.review : null;
   var panel = el("section", "setting");
@@ -201,6 +224,7 @@ function routineReviewPanel(box, routine) {
 function autoRuns(routine) {
   var box = el("div", "runs");
   autoDetailHead(box, routine);
+  if (routine.hostOutbound && !routine.historyUnavailable && canDriveAgents()) routineRoutePanel(box, routine);
   if (routine.historyUnavailable) box.appendChild(el("p", "warn", t("ui.next.review.unavailable")));
   else if (routine.process && canDriveAgents()) routineReviewPanel(box, routine);
   if (!auto.runs) {

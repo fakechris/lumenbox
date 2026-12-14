@@ -47,6 +47,7 @@ type Started = { ok: true } | { ok: false; reason: string };
 export interface Run {
   onAdmitted?: () => void;
   reconcile?: boolean;
+  hostOutbound?: boolean;
   clarifying?: boolean;
   historyLength?: number;
   resumedFrom?: string;

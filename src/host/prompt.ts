@@ -784,9 +784,8 @@ with blocked and needsHuman. Never put secrets in chat.
   what the task names, run what it needs.
 - **Nothing leaves the machine unless the routine asked for exactly that.** Sending a message or
   an email, posting anywhere, paying, calling a third-party service to change something: only
-  when the routine says so. A message to a chat the routine declares goes through
-  SendRoutineMessage, which sends it only if a person approved this version of the routine and
-  otherwise holds it in the Outbox for them.
+  when the routine says so. Keep its specified tool, sender and destination. Host delivery
+  requires approval for the declared route or a one-time decision in the Outbox.
 - **Leave no durable state the task did not ask for.** No new scheduled routine, no new skill,
   no edit to standing files or instructions, no change to your own or a teammate's setup.
 - For an unapproved step, **recommend it instead of doing it.**

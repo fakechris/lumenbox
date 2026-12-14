@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { join } from "node:path";
 import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
 import { Scheduler } from "../host/schedule.ts";
-import { routineContentHash } from "../host/routine-grants.ts";
+import { RoutineGrantLedger, routineContentHash } from "../host/routine-grants.ts";
 import { parseSkillFile } from "../host/skills.ts";
 import { processOf } from "../host/routine-process.ts";
 import { routineReview } from "./routine-review.ts";
@@ -209,4 +209,45 @@ test("damaged history leaves the host available without reactivating partial gui
   assert.equal((await scheduler.status())[0]?.historyUnavailable, true);
   assert.throws(() => scheduler.revisions.grantHash("watch", "mia", "old"), /unavailable/);
   assert.equal(readFileSync(path + ".revisions", "utf8"), damaged);
+});
+
+test("an owner grants a declared route without a draft, command, send or process review", async () => {
+  const root = tempDir("route-approval-");
+  const file = join(root, "grants");
+  const grants = new RoutineGrantLedger({ path: file });
+  const files = { "SKILL.md": "v1" };
+  const declared = [{ action: "send_alert" as const, channel: "team", target: "room" }];
+  const hook = { slug: "watch", boxId: "ops", name: "Watch", path: "/watch", webhook: true as const, hostOutbound: true };
+  const scheduler = new Scheduler({ path: join(root, "runs"), homeBox: () => "home", defaultAgent: () => "ada",
+    due: async () => [], hooked: async () => [hook], run: async () => assert.fail("approval cannot start a run") });
+  let signedIn: string | undefined = "owner", allowed = true, loseAccess = false;
+  const review = (action: string, data = {}) => routineReview(scheduler, { slug: "watch", boxId: "ops", action, ...data }, {
+    person: () => "owner", signedIn: () => signedIn, owner: () => "owner", allowed: () => allowed, grants,
+    resolve: async () => {
+      if (loseAccess) allowed = false;
+      return { boxId: "ops", slug: "watch", files, declared, contentHash: routineContentHash(files), dir: "/watch" };
+    },
+    entries: () => [], draft: async () => assert.fail(), revoke: () => assert.fail(),
+  });
+  const peek = await review("routes");
+  assert.equal(peek.status, 200);
+  const { agent, contentHash } = peek.body as { agent: string; contentHash: string };
+  const selected = { agent, contentHash, operation: "send_alert", channel: "team", target: "room" };
+  for (const change of [{ agent: "other" }, { target: "different" }, { channel: "elsewhere" }, { operation: "send_message" }])
+    assert.equal((await review("grantRoute", { ...selected, ...change })).status, 409);
+  signedIn = undefined;
+  assert.equal((await review("grantRoute", selected)).status, 403);
+  signedIn = "owner";
+  loseAccess = true;
+  assert.equal((await review("grantRoute", selected)).status, 403);
+  loseAccess = false; allowed = true;
+  files["SKILL.md"] = "v2";
+  assert.equal((await review("grantRoute", selected)).status, 409);
+  assert.equal(grants.list().length, 0);
+  const next = { ...selected, contentHash: routineContentHash(files) };
+  assert.equal((await review("grantRoute", next)).status, 200);
+  const proof = new RoutineGrantLedger({ path: file }).activeProof("watch", "ada");
+  assert.equal(proof?.by, "user:owner");
+  assert.deepEqual(proof?.grants, declared);
+  assert.equal(proof?.contentHash, next.contentHash);
 });

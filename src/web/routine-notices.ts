@@ -57,6 +57,7 @@ export interface RoutineNoticeDeps {
 
 /** Host-side chat delivery helpers for routines: cross-box room guard, daily push budget, and grant-bound outbound pushes (INV-541, INV-1576, INV-2960). */
 export function routineChatDeliveries(deps: {
+  channelBox?: (channel: string) => string | undefined;
   registry: Pick<AgentRegistry, "tryGet" | "boxOf" | "listBoxes" | "agentsIn" | "readTranscript">;
   pushBudget: Pick<PushBudget, "admit" | "perDayOf">;
   chats: () => Pick<ChannelManager, "tryPushToChat"> | undefined;
@@ -89,6 +90,8 @@ export function routineChatDeliveries(deps: {
       return door.tryPushToChat(chatKey, text, { kind: "notice", ...(incident ? { incident } : {}), about: `report from ${fromAgentId ?? "a routine"}`, urgent: exempt === true, ...(fromAgentId !== undefined ? { from: fromAgentId } : {}) });
     },
     deliverRoutineOutbound: async (chatKey: string, text: string, meta: import("../host/routine-outbound.ts").RoutineDelivery) => {
+      const owner = deps.channelBox?.(meta.declaration.channel);
+      if (owner && owner !== meta.boxId) return { delivered: false, notSent: true, why: "The channel belongs to another Box. Check the sender." };
       const refused = crossBoxRefusal(chatKey, meta.agentId);
       if (refused !== undefined) return { delivered: false, notSent: true, why: refused };
       const door = deps.chats();
