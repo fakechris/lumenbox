@@ -397,12 +397,16 @@ export class Orchestrations {
       summary = known.get(-1);
       if (summary === undefined) {
         summary = await this.runOne(running, -1, reduceBrief(running.plan, items));
+        if (running.workId && this.deps.isCancelled?.(running.workId)) return;
         this.keep(running, summary);
       }
     }
     // Done, partial or failed, with the counts (INV-1404): "done" no longer covers "done except two".
     const counts = planResult(items);
-    const header = `[The plan "${running.plan.brief}" finished ${describeRunResult(counts)}.`;
+    const incomplete = summary?.status === "done" ? undefined : summary?.status;
+    const outcome = incomplete && counts.result === "done" ? "partial" : counts.result;
+    const status = incomplete ? `${outcome} (${counts.doneCount} of ${items.length} items done; summary ${incomplete})` : describeRunResult(counts);
+    const header = `[The plan "${running.plan.brief}" finished ${status}.`;
     const body =
       summary !== undefined
         ? `${header} The summary:]\n\n${summary.text}`
@@ -413,9 +417,9 @@ export class Orchestrations {
             })
             .join("\n\n")}`;
     if (this.deps.deliver(running.agentId, body, running.parent, running.workId)) {
-      this.deps.pendingWork.commit([{ id: running.id, how: counts.result, why: describeRunResult(counts) }]);
+      this.deps.pendingWork.commit([{ id: running.id, how: outcome, why: status }]);
       if (running.cards.length === running.plan.items.length) running.cards.forEach((card, index) => { const item = known.get(index); if (item !== undefined) this.deps.board?.settle(card, item.status, item.text); });
-      else for (const card of running.cards) this.deps.board?.settle(card, counts.result === "failed" ? "failed" : "done", describeRunResult(counts));
+      else for (const card of running.cards) this.deps.board?.settle(card, outcome === "failed" || incomplete ? "failed" : outcome, status);
     } else {
       this.log(`plan ${running.hash}: finished, but the result could not be delivered; it stays open for the next start`);
     }

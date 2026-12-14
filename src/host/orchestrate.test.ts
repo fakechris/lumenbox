@@ -4,8 +4,14 @@
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { rmSync } from "node:fs";
+import { readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
+import type Anthropic from "@anthropic-ai/sdk";
+import { AgentRegistry } from "../agents/registry.ts";
+import { Orchestrator } from "./orchestrator.ts";
+import { resolveProvider } from "./provider.ts";
+import { neutralBrief } from "./testing/brief.ts";
+import { fakeModel, type FakeCall } from "./testing/fake-model.ts";
 import { itemBrief, Orchestrations, orchestrationSettings, parsePlan, planCalls, type OrchestrationPlan } from "./orchestrate.ts";
 import { PendingWork } from "./pending-work.ts";
 import { PolicyGate } from "./policy.ts";
@@ -305,4 +311,53 @@ test("host settings tune concurrency and opt in to volume approval independently
     assert.ok(host.submit({ ...who, plan: plan(21, true) }).approval);
     assert.equal(child.briefs.length, 21);
   } finally { h.cleanup(); }
+});
+
+test("the reducer and parent receive complete plan messages beyond chat length", async () => {
+  const dir = tempDir("agentbox-plan-messages-");
+  const registry = new AgentRegistry(join(dir, "agents"));
+  const agent = registry.create({ name: "Ada", description: "Survey prices" });
+  let reducer = "", parent = "";
+  const respond = ({ params }: FakeCall): Anthropic.Message => {
+    const brief = neutralBrief(params.system);
+    if (brief) return brief as Anthropic.Message;
+    const body = JSON.stringify(params.messages.at(-1)?.content);
+    const item = /Item (\d+) of/.exec(body)?.[1];
+    let answer = "ack";
+    if (item) answer = "x".repeat(3000) + `end-${item}!`;
+    else if (body.includes("The last step of")) {
+      reducer = body;
+      answer = "y".repeat(8500) + "summary-end!";
+    } else parent = body;
+    return { id: "m", type: "message", role: "assistant", model: "scripted", stop_reason: "end_turn", stop_sequence: null,
+      usage: { input_tokens: 10, output_tokens: 10 }, content: [{ type: "text", text: answer + '\nHANDOFF: {"status":"done","reason":"ok"}' }] } as Anthropic.Message;
+  };
+  const previous = process.env.AGENTBOX_HOME;
+  process.env.AGENTBOX_HOME = join(dir, "results");
+  try {
+    const app = new Orchestrator({ registry, client: fakeModel(respond, { create: respond }), provider: resolveProvider("anthropic"),
+      useBox: false, pendingWork: new PendingWork(join(dir, "ledger.jsonl")) });
+    assert.ok(app.orchestrations);
+    app.orchestrations.submit({ ...who, agentId: agent.id, plan: plan(3, true) });
+    await app.orchestrations.idle();
+    await app.bus.idle(10000);
+    for (const id of [1, 2, 3]) assert.ok(reducer.includes(`end-${id}!`));
+    assert.match(parent, /summary-end!/);
+  } finally {
+    if (previous === undefined) delete process.env.AGENTBOX_HOME;
+    else process.env.AGENTBOX_HOME = previous;
+  }
+});
+
+test("successful items cannot hide a failed summary", async () => {
+  const h = harness();
+  const host = h.make(async (_agent, _conversation, brief) => {
+    if (brief.includes("The last step of")) throw new Error("context exceeded");
+    return 'price\nHANDOFF: {"status":"done","reason":"ok"}';
+  });
+  host.submit({ ...who, plan: plan(3, true) });
+  await host.idle();
+  assert.match(h.delivered[0]!.text, /partial .*summary failed[\s\S]*context exceeded/);
+  const last = JSON.parse(readFileSync(join(h.dir, "pending-work.jsonl"), "utf8").trim().split("\n").at(-1)!);
+  assert.equal(last.how, "partial");
 });
