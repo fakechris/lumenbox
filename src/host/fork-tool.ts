@@ -233,6 +233,11 @@ export function parentWakeMessage(
   interruptedJoin = false
 ): string {
   const tag = forkId !== undefined ? `${forkTag(forkId)} ` : "";
+  if (handoffStatus === "unstated") {
+    const priority = interruptedJoin ? "Respect the newer instruction first. " : "";
+    return tag + "A fork you started has finished its turn without a verdict. " + priority +
+      "You still own the request. Check the evidence and continue any outstanding work without repeating completed actions.\n\n" + text;
+  }
   const pauseHint =
     forkId !== undefined && (handoffStatus === "blocked" || handoffStatus === "partial")
       ? ` This fork paused (${handoffStatus}). If your context, memory, or existing authorization lets you decide, ` +

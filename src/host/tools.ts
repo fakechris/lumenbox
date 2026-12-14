@@ -1454,20 +1454,14 @@ export function buildTools(
     {
       name: "SetTodos",
       description:
-        "Set out the steps you are about to take, and keep them current as you take them. Call " +
-        "this *before* the work when a question needs you to go and find something out — the " +
-        "list is how anyone watching knows what you are doing now and what is left, and it is " +
-        "how you know it yourself after summarisation. It does not need a list to already " +
-        "exist; the first call creates one.\n\n" +
-        "Send the whole list every time, not a change to " +
-        "it. Keep it accurate in both directions: an item left pending after you finished it will " +
-        "make you redo the work, and one marked done that is not will make you skip it.\n\n" +
-        "You get the stored list back, so you can see what it now holds. Whole-list replacement " +
-        "is the only mode — there is no way to amend one item, and a partial list silently " +
-        "discards everything you left out. To clear it, pass an empty list.",
+        "Publish your steps before multi-step work and keep them current. Send the entire list each time. " +
+        "Omitted steps are removed. An empty list clears it. Returns the stored list. " +
+        "A plan alone schedules nothing. To request another turn for this request, set next to continue on the last update. " +
+        "Use the current task's due date for a later check. Wait for host confirmation before reporting registration.",
       input_schema: {
         type: "object",
         properties: {
+          next: { type: "string", enum: ["continue", "stop"], description: "continue requests a bounded continuation when this turn ends with actionable steps. Default stop." },
           todos: {
             type: "array",
             description: "The complete list, in the order you intend to work through it.",
@@ -4312,10 +4306,14 @@ export async function dispatchTool(
       });
       const rejected = validateTodos(todos);
       if (rejected !== undefined) return { text: rejected.reason, isError: true };
+      if (input.next !== undefined && input.next !== "continue" && input.next !== "stop")
+        return { text: "Unknown next action. Use continue or stop.", isError: true };
+      if (input.next === "continue" && !todos.some(todo => todo.status === "doing" || todo.status === "pending"))
+        return { text: "Continuation requires an actionable step. No change made.", isError: true };
       context.registry.writeTodos(context.agent.id, todos, context.conversation);
       // The whole new list, echoed back. The system prompt is built once per turn, so this is what
       // makes an update at round 5 visible at round 300.
-      return { text: describeTodos(todos) };
+      return { text: describeTodos(todos), nextStep: input.next === "continue" ? "continue" : "stop" };
     }
 
     case "CreateAgent": {

@@ -16,7 +16,8 @@
  * that forgets to ask is exactly what this is for, a sweep (`WaitingSweep`) finds any work left in that state and
  * ends it, on its second look so that something on its way has time to land.
  */
-import type { CurrentWork, WorkStamp } from "../agents/work-attention.ts";
+import { requestOutcome } from "./request-settlement.ts";
+import type { CurrentWork, WorkStamp, WorkWait } from "../agents/work-attention.ts";
 import type { OpenFork } from "./pending-work.ts";
 import { closesWithTurn } from "./task-attention.ts";
 import type { Task } from "./tasks.ts";
@@ -119,7 +120,7 @@ export interface WaitingWorld extends OwedWorld {
     all(): CurrentWork[];
     byId(id: string): CurrentWork | undefined;
     get(agent: string, conversation: string): CurrentWork | undefined;
-    settle(stamp: WorkStamp, status: CurrentWork["status"], reason?: string): void;
+    settle(stamp: WorkStamp, status: CurrentWork["status"], reason?: string, wait?: WorkWait): void;
   };
   /** Whether a turn holds the owner's conversation now. */
   active(agentId: string, conversation: string): boolean;
@@ -132,7 +133,7 @@ export interface WaitingWorld extends OwedWorld {
 /** Said of a work that ended because what it waited for ended without a message. */
 export const NOTHING_OWED = "what it waited for ended without a message";
 
-export type Reconsidered = "ended" | "owed" | "running" | "not-waiting";
+export type Reconsidered = "returned" | "ended" | "owed" | "running" | "not-waiting";
 
 /** Whether `work` waits for related work it is no longer owed anything of; `owed` and `running` say why not. */
 function stranded(world: WaitingWorld, work: CurrentWork | undefined): Reconsidered {
@@ -149,6 +150,13 @@ function stranded(world: WaitingWorld, work: CurrentWork | undefined): Reconside
 export function reconsider(world: WaitingWorld, workId: string, now: Date = new Date()): Reconsidered {
   const work = world.attention.byId(workId), state = stranded(world, work);
   if (state !== "ended" || work === undefined) return state;
+  if (work.onDrain === "reassess") {
+    const result = requestOutcome({ work, how: "done", now: now.getTime(), owed: false, unfinished: true,
+      confirmation: false, requested: false }, () => work.taskId ? world.tasks?.get(work.taskId) : undefined);
+    world.attention.settle(work, result.status, result.reason, result.wait);
+    world.wake(work.owner);
+    return "returned";
+  }
   world.attention.settle(work, "answered", NOTHING_OWED);
   // The card says why, where a person reads what became of the request: on its history and so in the feed.
   const card = work.taskId === undefined ? undefined : world.tasks?.get(work.taskId);

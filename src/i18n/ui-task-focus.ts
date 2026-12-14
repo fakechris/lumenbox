@@ -5,6 +5,8 @@ export const UI_TASK_FOCUS: Record<string, readonly [string, string]> = {
   "ui.wr.blocker.capability": ["缺少完成这项工作所需的工具或环境。", "A tool or environment required for this work is unavailable."],
   "ui.wr.blocker.confirmation": ["等待你的回答或确认。", "Waiting for your answer or confirmation."],
   "ui.wr.blocker.dependency": ["等待关联工作的结果。", "Waiting for related work to return."],
+  "ui.wr.blocker.handoff": ["未安排续跑。如果这仍是当前请求，在原对话单独发送「继续」即可接着做。", "No continuation was scheduled. If this is still the current request, send “continue” by itself in the original chat."],
+  "ui.wr.blocker.scheduled": ["已登记任务复查时间", "Waiting for the registered task date"],
   "ui.wr.blocker.plan": ["执行计划仍有未完成的步骤。", "The execution plan still has unfinished steps."],
   "ui.wr.blocker.execution": ["本轮未完成工作，需要继续执行。", "This execution did not finish the work; continuation is needed."],
   "ui.wr.blocker.empty_output": ["模型没有回复，本轮已结束。请再问一次。", "The turn ended without a reply from the model. Ask again."],

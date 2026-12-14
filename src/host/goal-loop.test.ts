@@ -104,6 +104,86 @@ const CONV = "feishu-private";
 /** A continuation wake as the bus hands it to the turn. */
 const inbound = (goal: GoalMarker) => ({ id: `g${goal.seq}`, fromId: "user", fromName: "user", text: "", priority: false, receivedAt: "", synthetic: true as const, goal });
 
+test("an automatic continuation cannot move to a later request generation or epoch, even for the same task", () => {
+  for (const changed of ["generation", "epoch"] as const) {
+    for (const boundary of ["timer", "replace", "queue", "restart"]) {
+      const queued = boundary === "queue" || boundary === "restart";
+      const h = harness();
+      try {
+        const state = {
+          id: "request", taskId: "t2", owner: "nova", conversation: CONV, generation: 1, epoch: 1,
+          status: "waiting" as const, wait: "plan" as const, messages: ["m"], peers: [], awaiting: [],
+        };
+        const task = h.tasks.create({
+          requester: "person", title: "request", assigneeId: state.owner, conversation: CONV,
+          workRoot: { automatic: true, state },
+          pursuit: newPursuit({ objective: "request", workId: state.id, completion: "answer" }),
+        })!;
+        h.loop.consider(task);
+        const timer = h.timers.find(t => !t.cancelled)!;
+        if (queued) h.fire();
+        const old = h.wakes[0]?.goal;
+        h.tasks.workRoots.save([{ ...state, [changed]: 2 }], []);
+        assert.equal(h.tasks.get(task.id)!.workRoot!.state[changed], 2);
+        const loop = boundary === "restart" ? h.restart() : h.loop;
+        if (boundary !== "timer") loop.consider(h.tasks.get(task.id)!);
+        if (boundary === "replace") assert.ok(timer.cancelled, "new request must not inherit the old retry delay");
+        if (!queued) {
+          timer.fn(); // even an already dispatched callback cannot run for its replacement
+          assert.equal(h.wakes.length, 0);
+        }
+        h.fire();
+        const wakes = h.wakes.filter(w => w.goal?.taskId === task.id);
+        assert.equal(wakes.length, queued ? 2 : 1);
+        const fresh = wakes.at(-1)!.goal!;
+        assert.equal(fresh.request?.[changed], 2);
+        if (old) {
+          assert.equal(loop.turnStarting(state.owner, CONV, [inbound(old)]), false, changed);
+          assert.equal(loop.resumeGoal({ agentId: state.owner, conversation: CONV, workId: state.id, goal: old }), false, changed);
+          const { request: _request, ...legacy } = old;
+          assert.equal(loop.turnStarting(state.owner, CONV, [inbound(legacy)]), false, "no stamp");
+        }
+        const admitted = loop.resumeGoal({ agentId: state.owner, conversation: CONV, workId: state.id, goal: fresh });
+        assert.ok(admitted && admitted.request?.[changed] === 2);
+        assert.equal(loop.turnStarting(state.owner, CONV, [inbound(admitted)]), true, changed);
+      } finally { h.cleanup(); }
+    }
+  }
+});
+
+test("a returned request cannot be restarted by an old timer, inbox message or active pursuit on disk", () => {
+  for (const boundary of ["timer", "inbox", "restart"]) {
+    const h = harness();
+    try {
+      const state = {
+        id: "request", taskId: "t2", owner: "nova", conversation: CONV, generation: 1, epoch: 1,
+        status: "waiting" as const, wait: "plan" as const, messages: ["m"], peers: [], awaiting: [],
+      };
+      const task = h.tasks.create({
+        requester: "person", title: "request", assigneeId: state.owner, conversation: CONV,
+        workRoot: { automatic: true, state },
+        pursuit: newPursuit({ objective: "request", workId: state.id, completion: "answer" }),
+      })!;
+      const focus = new WorkAttention(undefined, () => 1, h.tasks.workRoots);
+      assert.equal(focus.byId(state.id)?.wait, "plan");
+      h.loop.consider(task);
+      assert.equal(h.armed(), 1);
+      if (boundary === "inbox") h.fire();
+      focus.settle(state, "waiting", "returned", "handoff");
+      assert.equal(h.tasks.get(task.id)?.workRoot?.state.wait, "handoff");
+      if (boundary === "restart") h.restart();
+      h.fire();
+      if (boundary === "inbox") {
+        assert.equal(h.wakes.length, 1);
+        assert.equal(h.loop.turnStarting(state.owner, CONV, [inbound(h.wakes[0]!.goal!)]), false);
+      } else {
+        assert.deepEqual(h.wakes.map(wake => wake.goal?.taskId), boundary === "restart" ? [h.task.id] : [], boundary);
+      }
+      assert.equal(h.loop.resumeGoal({ agentId: state.owner, conversation: CONV, workId: state.id }), false);
+    } finally { h.cleanup(); }
+  }
+});
+
 test("whether a paused Goal can be picked up is asked without changing it, and is the answer the press gets (INV-2853)", () => {
   let stopped = false;
   const focus = new WorkAttention();

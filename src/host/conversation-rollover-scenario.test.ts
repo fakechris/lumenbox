@@ -80,8 +80,12 @@ test("a conversation compacted to the bound is given one handoff written from th
       const record = () => registry.readTranscript(frontId, thread) as (SummaryEntry | HistoryEntry)[];
       const summariesOf = (entries: readonly HistoryEntry[]) => entries.filter((entry): entry is SummaryEntry & { handoff?: { rollover?: boolean } } => "kind" in entry && entry.kind === "summary");
       const handoffs = () => summariesOf(record()).filter(entry => entry.handoff?.rollover === true);
-      /** A stretch of work and then the person again: enough that the turn it opens compacts. */
-      const worked = async (line: string) => { for (const entry of work(record().length)) registry.appendTranscript(frontId, entry, thread); await say(line); };
+      /** The person explicitly continues the same request after enough work to compact it. */
+      const worked = async (line: string) => {
+        for (const entry of work(record().length)) registry.appendTranscript(frontId, entry, thread);
+        await say(line, "continue");
+        assert.equal(bus.workAttention!.get(frontId, "main")?.id, stamp.id, "the same request spans every stretch");
+      };
       /**
        * What a conversation keeps outside its transcript. The turn that follows is the person speaking, which
        * moves the work's own bookkeeping as any message does, so the work is read by what a new stretch could
@@ -103,7 +107,7 @@ test("a conversation compacted to the bound is given one handoff written from th
       const before = held(), recordBefore = record(), pageBefore = registry.readTranscript(frontId);
       assert.deepEqual([before.state.todos?.length, before.state.checkpoints?.length, before.state.plan !== undefined], [2, 1, true], "a plan, two todos and a checkpoint are kept outside the transcript");
       assert.deepEqual([before.work.status, bus.workAttention!.get(frontId, "main")?.reason], ["waiting", "waiting for confirmation"], "and the work is held open on the question the agent asked");
-      await say("Before you go on: where does the first-day task stand, and what is still open?");
+      await say("Before you go on: where does the first-day task stand, and what is still open?", "continue");
 
       // One handoff, written by the host before the model was asked anything about the new message.
       assert.equal(writerRead.length, 1, "the turn after the bound opened a new stretch: one handoff was written");
@@ -141,11 +145,11 @@ test("a conversation compacted to the bound is given one handoff written from th
 
       // It goes on from there as any conversation does: no second handoff until the bound is reached again.
       const first = answered.chars;
-      await say("Good. Carry on with section three.");
+      await say("Good. Carry on with section three.", "continue");
       assert.equal(writerRead.length, 1, "the next turn opens nothing");
       for (let pass = 2; pass <= MAX_SUMMARY_GENERATIONS; pass++) await worked(`Day ${MAX_SUMMARY_GENERATIONS + pass}: carry on.`);
       assert.equal(writerRead.length, 1, "nor does any turn before the summary is at the bound again");
-      await say("A week on: where does the first-day task stand?");
+      await say("A week on: where does the first-day task stand?", "continue");
       assert.equal(writerRead.length, 2, "then one more, once");
       assert.doesNotMatch(writerRead[1]!, /SUMMARY-\d|HANDOFF-1|new stretch of this conversation/, "written from the record again, not from the handoff before it");
       const later = turns.at(-1)!;

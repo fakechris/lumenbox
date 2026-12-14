@@ -1,9 +1,10 @@
 /** Durable root ownership lives on task snapshots; focus is a projection, not another task store. */
+import { restoredRequest } from "./request-settlement.ts";
 import { requestControls } from "./request-controls.ts";
 import { createHash } from "node:crypto";
 import { redactText } from "./secret-redaction.ts";
 import type { InboundMessage } from "../agents/admitted-message.ts";
-import { personMessage, type WorkAttention } from "../agents/work-attention.ts";
+import { asksToContinue, isBareContinue, joinsCurrentRequest, personMessage, type WorkAttention } from "../agents/work-attention.ts";
 import { transition } from "./task-transition.ts";
 import type { Task, TaskStore } from "./tasks.ts";
 import type { CancelledWork, CurrentWork, RootPersistence } from "../agents/work-attention.ts";
@@ -15,7 +16,6 @@ export function continuationRefused(code: ContinuationRefusal): NotStarted {
   return notStarted(code, SERVER_ERRORS[`err.${code}`].join(" / "));
 }
 export type PreparedMessage = { message: InboundMessage; duplicate?: boolean; admission?: number };
-const isBareContinue = (text: string): boolean => /^(?:继续|continue)[.!。！]?$/iu.test(text.trim());
 export interface RootRequest {
   id: string;
   hash: string;
@@ -128,7 +128,7 @@ export class TaskWorkRoots implements RootPersistence {
     for (const held of this.tasks())
       if (soundRoot(held)) {
         const task = strandedPlan(held) ? this.release(held) : held;
-        records.push(task.workRoot.state);
+        records.push(restoredRequest(task, task.workRoot.state));
         if (task.workRoot.cancellation) cancellations.push(task.workRoot.cancellation);
         this.written.set(task.id, JSON.stringify(task.workRoot));
       }
@@ -253,16 +253,15 @@ export class TaskWorkRoots implements RootPersistence {
     if (explicit?.principal && explicit.principal !== (message.principalId ?? "web"))
       throw new Error("The work belongs to another principal; admit a separate request");
     const previous = focus.get(agentId, conversation);
-    const asksToContinue = message.workRelation === "continue" || (message.workRelation !== "new" && isBareContinue(message.text));
-    const refused = asksToContinue && !explicit ? this.checkPreviousContinuation(previous, message.principalId ?? "web", focus) : undefined;
+    const requested = asksToContinue(message);
+    const refused = requested && !explicit ? this.checkPreviousContinuation(previous, message.principalId ?? "web", focus) : undefined;
     if (refused) return refused;
     let continuing =
       explicit && focus.valid(explicit, agentId)
         ? explicit
         : !selected &&
-            message.workRelation !== "new" &&
-            message.steerable !== false &&
             previous &&
+            joinsCurrentRequest(message, previous) &&
             focus.valid(previous, agentId) &&
             (previous.principal ?? "web") === (message.principalId ?? "web")
           ? previous
@@ -271,7 +270,7 @@ export class TaskWorkRoots implements RootPersistence {
       throw new Error("There is no live work to continue; select new work explicitly");
     let task = tasks.find(row => row.id === continuing?.taskId) ?? selected;
     if (task?.pursuit?.completion === "answer" && task.pursuit.status === "paused" && task.pursuit.pausedReason !== "needs_person") {
-      if (selected || message.work || asksToContinue)
+      if (selected || message.work || requested)
         return continuationRefused("work-continue-paused");
       // An unrelated request must not inherit the paused pursuit or spend its allowance.
       continuing = undefined;

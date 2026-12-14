@@ -38,7 +38,7 @@ export { CREDENTIAL_KINDS, DEVICE_SCOPES, SCOPES, SCOPE_NAMES, SERVICE_SCOPES } 
 export type { ClientTokenKind, CredentialKind, Param, Schema, Scope } from "./schema-types.ts";
 
 /** "1.<revision>": raised by every addition (docs/106 §4.1). The surface ratchet refuses an addition that leaves it. */
-export const API_REVISION = 29;
+export const API_REVISION = 30;
 export const API_VERSION = `1.${API_REVISION}`;
 export const API_PREFIX = "/api/v1";
 
@@ -192,12 +192,12 @@ export const SCHEMAS = {
     needsPerson: flag("Whether its `stage` cannot move without a person (a `person/` stage). Present with `stage`. Not `waitsOnMe`: that one is about the caller."),
     waitReason: known([
       "Why it waits, when its work waits (docs/99 §4, the page's own reason): `queue`, `interrupted`, `focus` (set aside for a newer request),",
-      "`capability` (a tool or computer is unavailable), `confirmation`, `dependency` (related work), `plan` (steps left), `execution` (not finished this round),",
+      "`capability` (a tool or computer is unavailable), `confirmation`, `dependency` (related work), `plan` (registered continuation), `scheduled` (task date), `handoff` (no continuation), `execution` (not finished this round),",
       "or how its last turn ended when that holds it: `empty_output`, `failed`, `model_auth_rejected`. Absent when it does not wait, and with `stage`.",
     ].join(" "), WAIT_REASONS),
     waitEndsWhen: known([
       "What ends that wait, one per `waitReason`: `turn-comes` (queue), `resumed` (interrupted), `focus-returns` (focus), `tool-available` (capability),",
-      "`person-answers` (confirmation), `result-arrives` (dependency), `next-slice` (plan, execution), `person-asks-again` (empty_output),",
+      "`person-answers` (confirmation), `result-arrives` (dependency), `next-slice` (plan), `date-arrives` (scheduled), `person-decides` (handoff, execution), `person-asks-again` (empty_output),",
       "`person-decides` (failed), `credentials-replaced` (model_auth_rejected). Present with `waitReason`.",
     ].join(" "), WAIT_ENDINGS),
     settled: known([

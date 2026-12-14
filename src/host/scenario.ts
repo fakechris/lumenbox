@@ -366,8 +366,6 @@ export interface EpisodeOptions {
   mcp?: McpManager;
   /** The fork ledger (docs/32): what Delegate records and the Jobs tool settles (INV-908). */
   pendingWork?: PendingWork;
-  /** Told of a promise that went out with nothing registered to wake the agent for it (INV-2652), as the orchestrator's exception list is. */
-  unheldPromise?: (agentId: string, conversation: string, said: string) => void;
   /** A task board for the turns (INV-769): the Tasks and Goal tools need one to act on. */
   tasks?: TaskStore; resultChecks?: import("./result-check-policy.ts").ResultChecks;
   /** Where an Outbox draft waits for the person (INV-1739). */
@@ -435,7 +433,11 @@ export interface EpisodeOptions {
   askSecret?: import("./tools.ts").ToolContext["askSecret"];
   /** Where a question goes besides the page: a scenario with chat doors passes it to them (INV-2221). */
   askUser?: (input: { agentId: string; agentName: string; question: string }) => string | undefined;
-  drive?: (context: { bus: AgentBus; registry: AgentRegistry; frontId: string; files: Map<string, string>; surfaces: ReadonlyMap<string, SurfaceRecord>; say: (line: string) => Promise<void> ; goalLoop?: GoalLoop }) => Promise<void>;
+  drive?: (context: {
+    bus: AgentBus; registry: AgentRegistry; frontId: string; files: Map<string, string>;
+    surfaces: ReadonlyMap<string, SurfaceRecord>; goalLoop?: GoalLoop;
+    say: (line: string, workRelation?: "new" | "continue") => Promise<void>;
+  }) => Promise<void>;
 }
 
 /**
@@ -584,7 +586,7 @@ export async function runEpisode(options: EpisodeOptions): Promise<EpisodeResult
       ...(options.tasks !== undefined ? { tasks: options.tasks } : {}), ...(options.resultChecks ? { resultChecks: options.resultChecks } : {}),
       ...(options.outbox !== undefined ? { outbox: options.outbox } : {}), ...(options.tell !== undefined ? { tell: options.tell } : {}),
       ...(options.routineOutbound !== undefined ? { routineOutbound: options.routineOutbound } : {}),
-      ...(options.pendingWork !== undefined ? { pendingWork: options.pendingWork } : {}), ...(options.unheldPromise !== undefined ? { unheldPromise: options.unheldPromise } : {}),
+      ...(options.pendingWork !== undefined ? { pendingWork: options.pendingWork } : {}),
       ...(acpDelegates !== undefined ? { acpDelegates } : {}),
       ...(options.spendLimits !== undefined ? { spendLimits: options.spendLimits } : {}),
       ...(jobWatch !== undefined ? { jobWatch } : {}),
@@ -655,9 +657,9 @@ export async function runEpisode(options: EpisodeOptions): Promise<EpisodeResult
   jobWatch = options.jobWatch?.({ bus, box });
   goalGate = options.goalGate?.({ bus, registry, tasks: options.tasks, files });
 
-  const say = async (line: string): Promise<void> => {
+  const say = async (line: string, workRelation?: "new" | "continue"): Promise<void> => {
     const before = registry.readTranscript(front.id).length;
-    bus.sendFromUser(front.id, line, options.principalId !== undefined ? { principalId: options.principalId } : {});
+    bus.sendFromUser(front.id, line, { workRelation, principalId: options.principalId });
     await bus.wake(front.id);
     await bus.idle();
     if (rememberer === undefined) return;

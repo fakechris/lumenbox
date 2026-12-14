@@ -16,7 +16,7 @@
  * informational — those are for the person's conversation, and they wait for it.
  */
 import type { InboundMessage } from "./admitted-message.ts";
-import type { WorkAttention } from "./work-attention.ts";
+import { WORK_WAITS, type WorkAttention } from "./work-attention.ts";
 import { personMessage } from "./work-attention.ts";
 
 /** The key side work serialises on. Never a conversation's name: nothing is written under it. */
@@ -54,11 +54,8 @@ export function isSideWork(focus: WorkAttention | undefined, agentId: string, me
   // Something that may go where it was addressed goes there: a result the person's work is waiting for.
   if (focus.cancelledMessage(message) || focus.eligible(agentId, conversation, message)) return false;
   const held = focus.get(agentId, conversation);
-  return held?.status === "waiting" && held.wait !== undefined && OUTSIDE_WAITS.has(held.wait);
+  return held?.status === "waiting" && held.wait !== undefined && WORK_WAITS[held.wait].side;
 }
-
-/** Waits that end when somebody or something else acts. `execution` and `queue` end by the host's own next step. */
-const OUTSIDE_WAITS: ReadonlySet<string> = new Set(["confirmation", "capability", "dependency", "plan", "focus", "interrupted"]);
 
 /** The first sender's messages, in order: one colleague's errand per side turn. */
 export function sideBatch(ready: readonly InboundMessage[]): InboundMessage[] {

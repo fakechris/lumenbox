@@ -34,10 +34,48 @@ export interface CancelledWork extends WorkStamp {
   sourceMessages?: string[];
   resources: StopResource[];
 }
-export type WorkWait = "queue" | "interrupted" | "focus" | "capability" | "confirmation" | "dependency" | "plan" | "execution";
+/** Shared by admission, the side lane, recovery, dispatch and every reader.
+ * A plan can wait on a slice only with a receipt from the continuation loop. */
+type WaitPolicy = {
+  endsWhen: string;
+  /** Whether an active answer pursuit may dispatch while this wait owns the request. */
+  dispatch: boolean;
+  side: boolean;
+  custody: boolean;
+  proof: "pursuit" | "date" | "event";
+  join: "explicit" | "conversation";
+};
+export const WORK_WAITS = {
+  queue:        { endsWhen: "turn-comes",      dispatch: false, side: false, custody: false, proof: "event",   join: "conversation" },
+  interrupted:  { endsWhen: "resumed",         dispatch: true,  side: true,  custody: true,  proof: "event",   join: "conversation" },
+  focus:        { endsWhen: "focus-returns",   dispatch: false, side: true,  custody: false, proof: "event",   join: "conversation" },
+  capability:   { endsWhen: "tool-available",  dispatch: false, side: true,  custody: true,  proof: "event",   join: "conversation" },
+  confirmation: { endsWhen: "person-answers",  dispatch: false, side: true,  custody: true,  proof: "event",   join: "conversation" },
+  dependency:   { endsWhen: "result-arrives",  dispatch: false, side: true,  custody: true,  proof: "event",   join: "conversation" },
+  plan:         { endsWhen: "next-slice",      dispatch: true,  side: false, custody: true,  proof: "pursuit", join: "conversation" },
+  execution:    { endsWhen: "person-decides",  dispatch: true,  side: false, custody: true,  proof: "event",   join: "conversation" },
+  scheduled:    { endsWhen: "date-arrives",    dispatch: false, side: true,  custody: true,  proof: "date",    join: "conversation" },
+  handoff:      { endsWhen: "person-decides",  dispatch: false, side: true,  custody: true,  proof: "event",   join: "explicit" },
+  empty_output: { endsWhen: "person-asks-again", dispatch: true,  side: true, custody: true, proof: "event", join: "conversation" },
+  failed:       { endsWhen: "person-decides", dispatch: true,  side: true, custody: true, proof: "event", join: "conversation" },
+  model_auth_rejected: { endsWhen: "credentials-replaced", dispatch: false, side: true, custody: true, proof: "event", join: "conversation" },
+} as const satisfies Record<string, WaitPolicy>;
+export type WorkWait = keyof typeof WORK_WAITS;
+export const isBareContinue = (text: string): boolean => /^(?:继续|continue)[.!。！]?$/iu.test(text.trim());
+export const asksToContinue = (message: InboundMessage): boolean =>
+  message.workRelation === "continue" || (message.workRelation !== "new" && isBareContinue(message.text));
+export function joinsCurrentRequest(message: InboundMessage, previous: CurrentWork): boolean {
+  return message.workRelation !== "new" && message.steerable !== false &&
+    (asksToContinue(message) || !explicitContinuation(previous));
+}
+export function explicitContinuation(state: CurrentWork): boolean {
+  return state.status === "waiting" && state.wait !== undefined && WORK_WAITS[state.wait].join === "explicit";
+}
 export const MODEL_AUTH_REJECTED = "model_auth_rejected";
 export interface CurrentWork extends WorkStamp {
   wait?: WorkWait;
+  /** A quiet dependency settlement must return outstanding work, never close it. */
+  onDrain?: "reassess";
   unresolved?: true;
   principal?: string;
   status: "running" | "waiting" | "answered" | "cancelled";
@@ -66,7 +104,7 @@ export interface RootPersistence {
 }
 
 const WORK_STATUSES = ["running", "waiting", "answered", "cancelled"];
-const WORK_WAITS = ["queue", "interrupted", "focus", "capability", "confirmation", "dependency", "plan", "execution"];
+
 const RESOURCE_STATES = ["requested", "confirmed", "unconfirmed"];
 const isStrings = (value: unknown): boolean => Array.isArray(value) && value.every(item => typeof item === "string" && item.length > 0);
 const isCount = (value: unknown): boolean => Number.isInteger(value) && (value as number) >= 0;
@@ -88,7 +126,8 @@ function validRecord(row: CurrentWork): boolean {
     isStrings(row.peers) &&
     isStrings(row.awaiting ?? []) &&
     WORK_STATUSES.includes(row.status) &&
-    (row.wait === undefined || WORK_WAITS.includes(row.wait)) &&
+    (row.wait === undefined || typeof row.wait === "string" && Object.hasOwn(WORK_WAITS, row.wait)) &&
+    (row.onDrain === undefined || row.onDrain === "reassess") &&
     (row.unresolved === undefined || row.unresolved === true) &&
     (row.executions === undefined ||
       (Array.isArray(row.executions) &&
@@ -192,25 +231,6 @@ function afterRestart(row: CurrentWork): CurrentWork {
 export function waitHow(how: string, person: boolean, tools: number, auth: boolean, connection: boolean): string {
   if (auth) return MODEL_AUTH_REJECTED;
   return (person || (connection && how === "failed" && tools === 0)) ? "done" : how;
-}
-
-/**
- * Why a person's work is still open when its turn ends, and what kind of wait that is — or neither,
- * when it is answered. The order is the order of what a person most needs to hear first.
- */
-export function whyWaiting(turn: {
-  lacking?: string;
-  how: string;
-  confirmationPending: boolean;
-  pendingPeers: boolean;
-  unfinished: boolean;
-}): [string | undefined, WorkWait | undefined] {
-  if (turn.lacking !== undefined) return ["required tool unavailable: " + turn.lacking, "capability"];
-  if (turn.how === "waiting_confirmation" || (turn.how === "done" && turn.confirmationPending)) return ["waiting for confirmation", "confirmation"];
-  if (turn.how !== "done") return [turn.how, "execution"];
-  if (turn.pendingPeers) return ["waiting for related work", "dependency"];
-  if (turn.unfinished) return ["unfinished plan", "plan"];
-  return [undefined, undefined];
 }
 
 export class WorkAttention {
@@ -345,7 +365,7 @@ export class WorkAttention {
       this.persistence?.started?.(humans.map(message => message.id));
       const admitted = this.roots.get(first.work.id)!,
         previous = this.current.get(keyOf(agent, conversation));
-      if (previous && previous.id !== admitted.id && previous.status !== "answered" && previous.status !== "cancelled") {
+      if (previous && previous.id !== admitted.id && !explicitContinuation(previous) && previous.status !== "answered" && previous.status !== "cancelled") {
         previous.status = "waiting";
         previous.wait = "focus";
         previous.reason = "Focus moved to another request";
@@ -355,6 +375,7 @@ export class WorkAttention {
         status: "running" as const,
         reason: undefined,
         wait: undefined,
+        onDrain: undefined,
         generation: previous && previous.id !== admitted.id ? this.generation(agent, conversation) + 1 : admitted.generation,
       };
       this.roots.set(next.id, next);
@@ -372,13 +393,14 @@ export class WorkAttention {
       previous &&
       this.valid(previous, agent) &&
       (previous.principal === undefined || previous.principal === first.principalId) &&
-      first.steerable !== false;
+      joinsCurrentRequest(first, previous);
     const next: CurrentWork = reuse
       ? {
           ...previous,
           principal: first.principalId ?? previous.principal,
           messages: [...new Set([...previous.messages, ...humans.map(m => m.id)])].slice(-128),
           status: "running",
+          wait: undefined, onDrain: undefined,
           reason: undefined,
         }
       : {
@@ -416,6 +438,8 @@ export class WorkAttention {
       }
       known.taskId ??= taskId;
       known.status = "running";
+      known.wait = undefined;
+      known.onDrain = undefined;
       known.reason = undefined;
       this.save();
       return this.stamp(known);
@@ -583,12 +607,13 @@ export class WorkAttention {
     work.told = [...(work.told ?? []), { at, text: text.slice(0, 200) }].slice(-TOLD_KEPT);
     this.save();
   }
-  settle(stamp: WorkStamp, status: CurrentWork["status"], reason?: string, wait?: WorkWait): void {
+  settle(stamp: WorkStamp, status: CurrentWork["status"], reason?: string, wait?: WorkWait, onDrain?: "reassess"): void {
     const value = this.live(stamp);
     if (!value) return;
     value.status = status;
     value.reason = reason;
     value.wait = status === "waiting" ? wait : undefined;
+    value.onDrain = value.wait === "dependency" ? onDrain : undefined;
     this.save();
   }
   cancelled(id: string): CancelledWork | undefined {

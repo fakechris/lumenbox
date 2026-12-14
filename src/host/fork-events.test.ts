@@ -56,9 +56,11 @@ test("a fork's chain is written as it happens and read back whole by the next ho
   }
 });
 
-test("a child that reports anything but done is stuck, with its word; one still out is counted as running", () => {
+test("an unfinished run keeps its handoff distinct from its lifecycle and clears it on resume", () => {
   const forks = new ForkEvents(null);
-  forks.spawned({ id: "pw-1", agentId: "a1", parent: "main", child: "fork/main-z-1", brief: "a", taskId: "t2" });
+  const instructions = "check ".repeat(21) + "return the receipt";
+  forks.spawned({ id: "pw-1", agentId: "a1", parent: "main", child: "fork/main-z-1", brief: instructions, taskId: "t2" });
+  assert.equal(forks.get("pw-1")?.scope, instructions, "the last instruction survives a short title");
   forks.spawned({ id: "pw-2", agentId: "a1", parent: "main", child: "fork/main-z-2", brief: "b", taskId: "t2" });
   forks.reported("pw-1", "partial", "half the rows");
   const seen: string[] = [];
@@ -67,6 +69,14 @@ test("a child that reports anything but done is stuck, with its word; one still 
   assert.deepEqual(forks.ofTask("t2").map(fork => [fork.status, fork.reason]), [["stuck", "partial: half the rows"], ["running", undefined]]);
   assert.equal(forks.tallyLine("t2"), "分了 2 个子任务，0 个完成，1 个仍在进行。");
   assert.deepEqual(seen, [], "only events on a known fork reach a listener");
+  assert.deepEqual(forks.get("pw-1")?.handoff, { status: "partial", detail: "half the rows" });
+  forks.resumed("a1", "fork/main-z-1");
+  assert.equal(forks.get("pw-1")?.handoff, undefined);
+  forks.reported("pw-1", "unstated");
+  forks.settled("pw-1", "merged", "late");
+  assert.deepEqual(forks.get("pw-1")?.handoff, { status: "unstated" });
+  forks.reported("pw-2", "blocked", "missing input");
+  assert.deepEqual(forks.get("pw-2")?.handoff, { status: "blocked", detail: "missing input" });
 });
 
 test("structured handoff contract fields, waiting/resumed transitions, steering, and cancellation persist across reload (INV-2603)", () => {

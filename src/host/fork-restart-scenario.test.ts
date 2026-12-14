@@ -24,7 +24,7 @@ import type { ForkChild } from "./fork-events.ts";
 import { Orchestrator } from "./orchestrator.ts";
 import { MAX_RESUMES } from "./resume.ts";
 import { type FakeCall, fakeModel } from "./testing/fake-model.ts";
-import { wakeSources } from "./wake-sources.ts";
+import { owedTo } from "./work-owed.ts";
 
 import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
 
@@ -406,9 +406,11 @@ for (const pausedWhen of ["before the fork starts", "in the middle of the fork's
       assert.deepEqual(second.pendingWork!.open().filter(item => item.kind === "fork").map(item => item.id), [fork.id], "the ledger still holds it");
       assert.equal(forksOf(second, f.ada.id)[0]!.status, "waiting");
       assert.equal(count(f.parentSaw.join("\n"), "A fork you started"), 0, "and the parent has been handed nothing");
-      // A promise the parent made on this fork is still held by something that will wake it (INV-2652).
-      const sources = wakeSources({ agentId: f.ada.id, agentName: "Ada", conversation: "main", now: Date.now(), ledger: second.pendingWork!.open() });
-      assert.deepEqual(sources.map(source => [source.kind, source.id]), [["fork", fork.id]]);
+      // Only the parent's own debt survives the restart.
+      const owner = second.bus.workAttention?.get(f.ada.id, "main");
+      assert.ok(owner);
+      const debt = owedTo({ approvals: () => [], queued: () => 0, ledger: () => second.pendingWork!.open() }, owner);
+      assert.deepEqual(debt.ledger, ["fork:" + fork.id]);
 
       assert.equal(await pausesOf(second).resume(f.ada.id, "Chris"), true);
       await settled(() => second.pendingWork!.open().length === 0, "the fork settled after the resume", 15_000);

@@ -1,4 +1,5 @@
 import { notStarted, type GoalRefusal, type NotStarted } from "../agents/turn-outcome.ts";
+import { continuationClaim, type ContinuationClaim, dispatchablePursuit, requestWait, sameContinuation } from "./request-settlement.ts";
 import { progressScope } from "./task-progress.ts";
 /**
  * The continuation loop of goal mode (docs/74 §3.3, §3.5–3.8, §7 R4–R6 and R10–R11; INV-770).
@@ -145,13 +146,13 @@ export interface GoalLoopDeps {
   schedule?: (fn: () => void, ms: number) => { cancel: () => void };
 }
 
-interface Key {
-  taskId: string;
+interface Key extends ContinuationClaim {
   agentId: string;
   conversation: string;
 }
 
 interface Pending {
+  key: Key;
   seq: number;
   wait: () => Promise<void>;
   cancel: () => void;
@@ -180,8 +181,8 @@ export class GoalLoop {
   }
 
   private keyOf(task: Task): Key | undefined {
-    if (task.assigneeId === undefined || task.conversation === undefined) return undefined;
-    return { taskId: task.id, agentId: task.assigneeId, conversation: task.conversation };
+    if (!task.pursuit || task.assigneeId === undefined || task.conversation === undefined) return undefined;
+    return { ...continuationClaim(task), agentId: task.assigneeId, conversation: task.conversation };
   }
 
   private convKey(agentId: string, conversation: string): string {
@@ -190,7 +191,7 @@ export class GoalLoop {
 
   /** Every pursuit that is running, keyed for the loop. */
   private activePursuits(): Task[] {
-    return this.deps.tasks.list().filter(task => task.pursuit?.status === "active" && this.keyOf(task) !== undefined);
+    return this.deps.tasks.list().filter(task => dispatchablePursuit(task) && this.keyOf(task) !== undefined);
   }
 
   // ── The three facts the orchestrator feeds ────────────────────────────────────────────
@@ -241,7 +242,7 @@ export class GoalLoop {
       return wanted ? undefined : "goal-verification-stale";
     }
     const task = this.deps.tasks.get(marker.taskId);
-    const stillActive = task?.pursuit?.status === "active" && task.pursuit.workId === marker.workId && task.assigneeId === agentId && task.conversation === conversation;
+    const stillActive = task?.pursuit !== undefined && dispatchablePursuit(task) && sameContinuation(task, marker) && task.assigneeId === agentId && task.conversation === conversation;
     const current = (this.personSeq.get(key) ?? 0) === marker.personSeq;
     const latest = this.pending.get(marker.taskId) === undefined && !this.running.has(marker.taskId);
     if (!stillActive || !current || !latest) {
@@ -259,10 +260,11 @@ export class GoalLoop {
     const task = turn.goal === undefined ? this.deps.tasks.list().find(t => t.pursuit !== undefined && t.pursuit.workId === turn.workId) : this.deps.tasks.get(turn.goal.taskId);
     if (task === undefined) return turn.goal === undefined ? undefined : false;
     const key = this.keyOf(task), pursuit = task.pursuit;
-    if (key === undefined || pursuit?.status !== "active" || pursuit.workId !== turn.workId || key.agentId !== turn.agentId || key.conversation !== (turn.conversation ?? MAIN_CONVERSATION)) return false;
+    if (key === undefined || !pursuit || !dispatchablePursuit(task) || pursuit.workId !== turn.workId || key.agentId !== turn.agentId || key.conversation !== (turn.conversation ?? MAIN_CONVERSATION)) return false;
+    if (turn.goal && !sameContinuation(task, turn.goal)) return false;
     this.cancelPending(task.id);
     const reason = this.limitReached(task);
-    return { taskId: task.id, progressScope: progressScope(task), workId: pursuit.workId, seq: ++this.seq, personSeq: this.personSeq.get(this.convKey(key.agentId, key.conversation)) ?? 0, ...(reason === undefined ? {} : { finishOnly: true, reason }) };
+    return { ...continuationClaim(task), progressScope: progressScope(task), seq: ++this.seq, personSeq: this.personSeq.get(this.convKey(key.agentId, key.conversation)) ?? 0, ...(reason === undefined ? {} : { finishOnly: true, reason }) };
   }
 
   /** On startup: every active pursuit is looked at again (its counters live on the board). */
@@ -294,7 +296,14 @@ export class GoalLoop {
     if (problem !== undefined && problem !== "other-work") return problem;
     if (task !== undefined && this.deps.revalidate?.(task) === false) return "not-authorized";
     if (problem !== undefined) return problem;
-    this.deps.tasks.setPursuit(id, p => ({ ...p, status: "active", pausedReason: undefined, spent: { ...p.spent, errorStreak: 0 } }), "resumed by the original requester", requester);
+    const resumed = this.deps.tasks.setPursuit(id, p => ({ ...p, status: "active", pausedReason: undefined, spent: { ...p.spent, errorStreak: 0 } }), "resumed by the original requester", requester);
+    if (!resumed) return "not-resumable";
+    // On recovery a paused plan had no wake. Only an explicit resume can register it again.
+    const root = resumed.task.workRoot;
+    if (root?.automatic && root.state.wait === "handoff" && root.state.id === resumed.task.pursuit?.workId) {
+      this.deps.bus.workAttention?.settle(root.state, "waiting", "unfinished plan", "plan");
+      this.consider(this.deps.tasks.get(id)!);
+    }
     return undefined;
   }
 
@@ -358,7 +367,9 @@ export class GoalLoop {
   consider(task: Task): void {
     const key = this.keyOf(task);
     const pursuit = task.pursuit;
-    if (key === undefined || pursuit === undefined || pursuit.status !== "active") { this.release(task.id); return; }
+    if (key === undefined || pursuit === undefined || !dispatchablePursuit(task)) { this.cancelPending(task.id); this.release(task.id); return; }
+    const pending = this.pending.get(task.id);
+    if (pending && !sameContinuation(task, pending.key)) this.cancelPending(task.id);
     if (this.pending.has(task.id) || this.running.has(task.id)) return;
     const blocked = this.inTheWay(key, pursuit);
     if (blocked !== undefined) { this.hold(task, blocked); return; }
@@ -381,7 +392,7 @@ export class GoalLoop {
       finally { resolve(); }
     }, delay);
     this.pending.set(key.taskId, {
-      seq,
+      key, seq,
       wait: () => { timer.ref?.(); return settled; },
       cancel: () => { timer.cancel(); resolve(); },
     });
@@ -407,6 +418,13 @@ export class GoalLoop {
    * nothing arranged there would arm a second continuation whose presence refuses this one's turn.
    */
   private start(key: Key, seq: number, personSeq: number): void {
+    if (this.pending.get(key.taskId)?.seq !== seq) return;
+    const current = this.deps.tasks.get(key.taskId);
+    if (current && !sameContinuation(current, key)) {
+      this.cancelPending(key.taskId);
+      this.consider(current);
+      return;
+    }
     let sent = false;
     try {
       sent = this.send(key, seq, personSeq);
@@ -420,7 +438,7 @@ export class GoalLoop {
   private send(key: Key, seq: number, personSeq: number): boolean {
     const task = this.deps.tasks.get(key.taskId);
     const pursuit = task?.pursuit;
-    if (task === undefined || pursuit === undefined || pursuit.status !== "active") { this.release(key.taskId); return false; }
+    if (task === undefined || pursuit === undefined || !dispatchablePursuit(task)) { this.release(key.taskId); return false; }
     // Re-checked at the moment of starting, not only when scheduled: a person may have spoken
     // during the delay (then the sequence moved and this wake is dropped at turnStarting; their
     // turn's end reconsiders the goal), or a turn may have begun.
@@ -449,8 +467,7 @@ export class GoalLoop {
       return false;
     }
     const marker: GoalMarker = {
-      taskId: task.id, progressScope: progressScope(task),
-      workId: pursuit.workId,
+      taskId: key.taskId, workId: key.workId, ...(key.request ? { request: key.request } : {}), progressScope: progressScope(task),
       seq,
       personSeq,
       ...(limit !== undefined ? { finishOnly: true as const, reason: limit } : {}),
@@ -498,7 +515,7 @@ export class GoalLoop {
     try { if (this.deps.modelRecoveryRoot !== undefined) budget = new ModelRetries(this.deps.modelRecoveryRoot, pursuit.workId); }
     catch { this.deps.tasks.setPursuit(task.id, p => ({ ...p, status: "paused", pausedReason: "error" }), "Goal cost could not be reconciled"); await this.tell(task, "The Goal is paused because its recorded model cost could not be reconciled. Inspect the recovery ledger before resuming."); return; }
     const cost = accountedGoalCost(pursuit.spent.cost, report.cost ?? 0, budget);
-    if (pursuit.status !== "active" || (run !== undefined && (task.assigneeId !== run.agentId || task.conversation !== run.conversation))) {
+    if (pursuit.status !== "active" || !sameContinuation(task, marker) || (run !== undefined && (task.assigneeId !== run.agentId || task.conversation !== run.conversation))) {
       this.deps.tasks.setPursuit(task.id, p => ({ ...p, spent: { ...p.spent, cost: Math.max(p.spent.cost, cost), activeMs: p.spent.activeMs + elapsed } }), "executor ended after Goal ownership moved; cost only");
       return;
     }
@@ -546,7 +563,15 @@ export class GoalLoop {
     }
 
     // A request carried across turn budgets ends the way any request does: the agent answered (INV-1823).
-    if (pursuit.completion === "answer" && !budgetSlice) {
+    const nextSlice = requestWait(task) === "plan";
+    if (pursuit.completion === "answer" && task.workRoot?.automatic && !nextSlice && !budgetSlice) {
+      // The root transition owns completion. Account for a slice waiting on another event.
+      this.deps.tasks.setPursuit(task.id, current => ({
+        ...current, spent: { ...current.spent, activeMs: current.spent.activeMs + elapsed, cost: Math.max(current.spent.cost, cost) },
+      }), "slice ended awaiting the request's next event");
+      return;
+    }
+    if (pursuit.completion === "answer" && !budgetSlice && !nextSlice) {
       this.deps.tasks.setPursuit(task.id, current => ({ ...current, status: "complete", spent: { ...current.spent, errorStreak: 0, idleStreak: 0, activeMs: current.spent.activeMs + elapsed, cost: Math.max(current.spent.cost, cost) } }), `answered after ${pursuit.spent.continuations} continuation(s)`);
       this.deps.log(`goal ${task.id}: the request was answered after ${pursuit.spent.continuations} continuation(s)`);
       // Its work is settled unless the turn left something open — a question, a plan, a peer's result, or a blocked wait.
@@ -563,7 +588,7 @@ export class GoalLoop {
     // new and failed also leaves. Without one, the hash rule stands.
     const experiment = await this.judgeExperiment(task, pursuit, report);
     const currentTask = this.deps.tasks.get(task.id);
-    if (currentTask?.pursuit?.status !== "active" || currentTask.pursuit.workId !== marker.workId || currentTask.assigneeId !== task.assigneeId || currentTask.conversation !== task.conversation) return;
+    if (currentTask?.pursuit?.status !== "active" || !sameContinuation(currentTask, marker) || currentTask.assigneeId !== task.assigneeId || currentTask.conversation !== task.conversation) return;
     const repeatStreak = experiment?.kind === "repeat" ? (pursuit.spent.repeatStreak ?? 0) + 1 : 0;
     const stop: PausedReason | undefined = idleStreak >= ANTI_SPIN_LIMIT ? "anti_spin" : this.deps.judgeExperiment !== undefined ? (repeatStreak >= REPEAT_LIMIT ? "repeating" : undefined) : stallStreak >= STALL_LIMIT ? "stalled" : undefined;
     this.deps.tasks.setPursuit(

@@ -210,3 +210,50 @@ test("a submission on the last model call is reported as delivered, not unfinish
     assert.match(transcript.findLast(row => row.text)?.text ?? "", /submitted/i);
   } finally { result.cleanup(); }
 });
+
+test("an explicit continuation uses the same bounded request across early returns, independently of prose", async () => {
+  for (const end of ["budget", "stop", "resume", "done"] as const) {
+    const tasks = new TaskStore(join(tempDir("requested-slices-"), "tasks.jsonl"));
+    const returns = end === "stop" || end === "resume";
+    let updates = 0, replies = 0;
+    const episode = await runEpisode({
+      team: [{ name: "Nova", tools: ["SetTodos"] }], says: [], tasks, goalLoop: loop([]),
+      longWork: { continuations: end === "budget" ? 0 : 3 },
+      script: () => {
+        if (updates > replies) {
+          replies++;
+          return { say: replies === 1 ? "Finished." : "我稍后再查。" };
+        }
+        updates++;
+        const next = updates < (returns ? 2 : 3) ? "continue" : "stop";
+        return { call: "SetTodos", input: { next, todos: [{ text: "step " + updates, status: updates < 3 ? "doing" : "done" }] } };
+      },
+      drive: async ({ say, bus }) => {
+        await say("Check the files in stages.");
+        if (end !== "budget") await settled(() => tasks.list()[0]?.pursuit?.status === (returns ? "paused" : "complete"), 4000);
+        if (returns) {
+          await bus.idle();
+          assert.equal(tasks.list()[0]?.pursuit?.pausedReason, "needs_person");
+          assert.equal(tasks.list()[0]?.workRoot?.state.wait, "handoff");
+          if (end === "resume") await say("Finish the last step.", "continue");
+        }
+        await bus.idle();
+      },
+    });
+    try {
+      const [task] = tasks.list();
+      assert.equal(tasks.list().length, 1);
+      assert.equal(replies, { budget: 1, stop: 2, resume: 3, done: 3 }[end]);
+      assert.equal(task!.workRoot!.state.status, end === "done" || end === "resume" ? "answered" : "waiting");
+      if (end !== "budget") {
+        assert.equal(task!.pursuit?.workId, task!.workRoot!.state.id);
+        assert.equal(task!.pursuit?.spent.continuations, end === "resume" ? 1 : replies - 1);
+        assert.equal(task!.pursuit?.status, end === "stop" ? "paused" : "complete");
+      } else assert.equal(task!.pursuit, undefined);
+      if (end === "budget" || end === "stop") {
+        assert.notEqual(task!.status, "done");
+        assert.equal(task!.workRoot!.state.wait, "handoff");
+      }
+    } finally { episode.cleanup(); }
+  }
+});

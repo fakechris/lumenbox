@@ -4,7 +4,7 @@
  * A due date and a snooze used to reach only the requester: the ageing sweep asks a person "close,
  * downgrade or continue?" (task-aging-sweep.ts), and the agent holding the task heard nothing. So a
  * card saying "waiting on the supplier, due Friday" was a promise to look again on Friday that nothing
- * kept. Now the date is a wake source (wake-sources.ts `task-due`): when it comes, the assignee is
+ * kept. Now the date is a wake source: when it comes, the assignee is
  * told once, in the task's conversation, through the same durable record a reminder uses — written to
  * the pending-work ledger first, delivered by `Effects.deliverDue`, kept across a restart, and held in
  * the inbox while the agent is paused, so it arrives when the agent is resumed and not before.

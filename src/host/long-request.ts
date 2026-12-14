@@ -8,7 +8,7 @@
  * answering, and the continuation loop that already exists carries it — with the same stops for
  * spinning, repeating, a count of slices and active time.
  *
- * One function, called from the turn at the budget line. It decides; the loop does the rest.
+ * The same admission is used at the budget line and for an explicit continuation request.
  */
 import { DEFAULT_PURSUIT_LIMITS, newPursuit } from "./goal-mode.ts";
 import { SYSTEM_SENDER } from "../agents/senders.ts";
@@ -44,6 +44,8 @@ export function longRequestLimits(configured?: { continuations?: unknown; active
 }
 
 export interface BudgetSlice {
+  /** The last SetTodos explicitly asked for another slice with actionable steps. */
+  requested?: boolean;
   /** The task the request was admitted under. */
   taskId?: string;
   turnId?: string;
@@ -63,25 +65,27 @@ export const sliceOrigin = (personSpoke: boolean, inbound: readonly { fromId: st
 /** True when the host will continue this request itself; the turn then says so instead of handing back. */
 export function continueAcrossBudget(tasks: TaskStore, slice: BudgetSlice, limits: LongRequestLimits): boolean {
   const task = slice.taskId === undefined ? undefined : tasks.get(slice.taskId);
-  if (task === undefined || !slice.worked || limits.continuations <= 0) return false;
+  if (task === undefined || (!slice.worked && !slice.requested) || limits.continuations <= 0) return false;
   // Only a request the host itself recorded for this agent in this conversation: a card somebody
   // made by hand, a subtask or an internal record keeps the hand-back it always had.
   const root = task.workRoot;
   if (root?.automatic !== true || root.state.id !== slice.workId || root.cancellation !== undefined) return false;
+  if (task.mandate?.withdrawn || task.mandate?.stale || root.state.unresolved || root.state.status === "cancelled") return false;
   if (task.assigneeId !== slice.agentId || (task.conversation ?? "main") !== slice.conversation) return false;
 
   // A delivery can be the last call in a slice. Its turn cannot reclaim it as unfinished work.
   if (slice.turnId !== undefined && task.delivery?.deliveredTurn === slice.turnId) return false;
 
+  const note = slice.requested ? "continuation requested with the plan" : "the request reached its turn budget with work done; the host continues it";
   if (task.pursuit === undefined) {
     const pursuit = newPursuit({ objective: task.description ?? task.title, workId: slice.workId, completion: "answer", limits });
-    return tasks.setPursuit(task.id, current => current, "the request reached its turn budget with work done; the host continues it", undefined, undefined, pursuit) !== undefined;
+    return tasks.setPursuit(task.id, current => current, note, undefined, undefined, pursuit) !== undefined;
   }
-  // A request that was answered, taken up again, and ran long a second time: the same allowance, not a fresh one.
+  // A request taken up again after an answer: the same allowance, not a fresh one.
   // A card that ended is reopened only when the person's own word started the slice; the host's or an agent's
   // continuation is refused by the board (ended-card-stays-ended) and the turn hands back as it always did.
   const pursuit = task.pursuit;
-  if (pursuit.completion !== "answer" || pursuit.status !== "complete") return false;
+  if (pursuit.workId !== slice.workId || pursuit.completion !== "answer" || pursuit.status !== "complete") return false;
   if (pursuit.spent.continuations >= pursuit.limits.continuations || pursuit.spent.activeMs >= pursuit.limits.activeMs) return false;
   return tasks.setPursuit(task.id, current => ({ ...current, status: "active" }), "taken up again and reached its turn budget; the host continues it", undefined, undefined, undefined, slice.origin) !== undefined;
 }

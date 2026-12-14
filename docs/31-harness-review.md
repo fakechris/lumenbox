@@ -2,9 +2,19 @@
      title: The turn engine, reviewed against the incident and three references
      family: decision
      status: current
-     updated: 2026-09-26
+     updated: 2026-12-14
 -->
 # 31 — The turn engine, reviewed against the incident and three references
+
+**Execution contract (INV-3091, supersedes the reply guards in §1e).**
+The agent selects its next action. `SetTodos` can request another slice with `next=continue`.
+The host checks the request identity, authority, budget and persisted registration.
+An unfinished checklist without a registered continuation returns to the person.
+Only a registered pursuit or an eligible task date justifies the corresponding automatic wait.
+A question, approval or dependent result has its own explicit wait. An acceptance review follows delivery.
+See `src/host/request-settlement.ts` and `WORK_WAITS` in `src/agents/work-attention.ts`.
+The original design below is historical. Wording checks belong in offline evaluation.
+The live closing nudge handles empty output only.
 
 **Status: built 2026-09-02 (`feat/turn-engine`), the same evening the plan was approved.** What
 shipped, against §5's order: 1a the interim line (`interim` event, delivered by the channel

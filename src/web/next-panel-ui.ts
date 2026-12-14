@@ -91,6 +91,13 @@ function needBlock(task) {
     if (task.mayAccept !== false) acts.appendChild(accept); // only for whom the press would be taken (INV-2941)
     acts.appendChild(changes);
     if (store.ui.forms["changes:" + task.id]) { if (acts.childNodes.length) box.appendChild(acts); changesForm(); return box; }
+  } else if (task.reading?.blocker?.kind === "handoff" && (!task.reading.pausedReason || task.reading.pausedReason === "needs_person") && !nextNeedOf(task)) {
+    box.appendChild(el("div", "", t("ui.wr.blocker.handoff")));
+    if (task.assigneeId) {
+      var back = el("button", "act-primary", t("ui.next.act.openChat"));
+      back.addEventListener("click", function () { closePanel(); showConversation(task.assigneeId, task.conversation || "main"); });
+      acts.appendChild(back);
+    }
   } else if (nextNeedOf(task)) {
     // The agent's request and its buttons, drawn by the same code as the card in the conversation (next-need-ui.ts).
     if (task.ask) box.appendChild(el("b", "", task.ask.title));

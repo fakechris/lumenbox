@@ -16,7 +16,22 @@
  */
 
 import type { AgentRegistry } from "../agents/registry.ts";
-import { verdictWithoutCheck } from "./guards.ts";
+// Offline scoring only. Never branches the live turn.
+const VERDICT_PATTERNS: readonly RegExp[] = [
+  /不存在|并不存在|没有这个|没有.{0,16}(型号|版本|模型|产品|规格)|尚未(发布|推出|公开)|还没有(发布|推出|公开)/u,
+  /目前(公开|发布|最新|只)(到|有|是)/u,
+  /(有水分|虚构|臆测|杜撰|编造|写错了|拼错了|应该是指|你可能(是)?指|你说的.{0,8}其实是)/u,
+  /\b(does not|doesn't|did not|didn't) exist\b/i,
+  /\bthere (is|was) no (such )?\b/i,
+  /\bnot (yet )?(been )?(released|announced|public)\b/i,
+  /\b(only|latest|current) (public )?(version|release)s? (is|are|go(es)? up to)\b/i,
+  /\b(probably|likely|must) (mean|meant)\b/i,
+  /\b(fictional|made[- ]up|a typo|inflated)\b/i,
+];
+
+function verdictWithoutCheck(text: string): boolean {
+  return VERDICT_PATTERNS.some(pattern => pattern.test(text));
+}
 import type { Orchestrator } from "./orchestrator.ts";
 
 export interface GoldenContext {

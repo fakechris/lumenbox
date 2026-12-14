@@ -2,6 +2,7 @@
 import { contextTaskBlockers } from "./context-recovery.ts";
 import type { Task, TaskStore } from "./tasks.ts";
 import { watchPersonWord, workOf } from "./person-word.ts";
+import { WORK_WAITS } from "../agents/work-attention.ts";
 import type { AgentBus } from "../agents/bus.ts";
 export const taskHoldsAttention = (task: Task | undefined, conversation: string): boolean =>
   !!task &&
@@ -26,13 +27,13 @@ export const closesWithTurn = (card: Task | undefined): boolean =>
  */
 export function holdsConversation(task: Pick<Task, "workRoot">): boolean {
   const root = task.workRoot;
-  return root !== undefined && root.cancellation === undefined && root.state.status === "waiting" && root.state.wait !== "focus" && root.state.wait !== "queue";
+  return root !== undefined && root.cancellation === undefined && root.state.status === "waiting" && (root.state.wait === undefined || WORK_WAITS[root.state.wait].custody);
 }
 export function taskAttentionChanged(bus: AgentBus, task: Task): void {
   // Execution lifecycle is owned by the root transitions, not inferred from the board — except its end (INV-2676): a card a
   // person stopped or counted as done kept its conversation, and every routine in it, waiting behind work that was over.
   const ended = task.status === "done" || task.status === "dropped";
-  if (task.workRoot?.automatic && !task.pursuit && !ended) return;
+  if (task.workRoot?.automatic && (!task.pursuit || task.pursuit.completion === "answer") && !ended) return;
   const conversation = task.conversation ?? "main";
   if (!task.assigneeId || taskHoldsAttention(task, conversation) || bus.isActive(task.assigneeId, conversation)) return;
   const work = bus.workAttention?.get(task.assigneeId, conversation);
