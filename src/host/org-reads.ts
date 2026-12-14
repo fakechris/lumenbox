@@ -52,7 +52,7 @@ export class OrgReads {
     if (!grant || !this.snapshot) return false;
     const current = await this.snapshot(record, grant.slug).catch(() => undefined);
     return current?.fingerprint === grant.fingerprint && current?.definition === grant.definition &&
-      this.store.byId(record.id)?.readRevision === record.readRevision && this.authorized(who, record);
+      this.store.byId(record.id)?.readRevision === record.readRevision && this.authorized(who, record) && this.allows(record, who);
   }
 
   allows(record: OrgConnectorRecord, who: Reader): boolean {
@@ -77,6 +77,7 @@ export class OrgReads {
       const raw = await this.get(readEndpoint(record.endpointUrl)!, token, signal);
       const current = this.store.byId(id);
       if (!current || current.readRevision !== record.readRevision || !await this.current(current, who)) return refused;
+      signal?.throwIfAborted();
       this.store.noteRead(id, true);
       const clean = raw.split(token).join("<redacted>");
       return { outcome: "ok", text: clean.length > 20_000 ? clean.slice(0, 20_000) + "\n[truncated]" : clean };

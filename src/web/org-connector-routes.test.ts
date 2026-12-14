@@ -353,3 +353,29 @@ test("only a signed admin can delegate the reviewed version and revoke its grant
   assert.equal((await call(path, "admin", { id, routine: null, revision: store.byId(id)?.readRevision })).status, 200);
   assert.equal(store.byId(id)?.routineGrant, undefined);
 });
+
+for (const action of ["cancel", "remove credential"]) {
+  test("routine read during the final version check: " + action, async () => {
+    const { store, vault, call } = harness();
+    const setup = { name: "Alerts", mode: "managed_secret", managedSecret: "fixture-secret", endpointUrl: "https://alerts.example/status",
+      readerId: "watch", visibility: { kind: "boxes", boxIds: ["box-alice"] } };
+    const { id, readRevision: revision } = (await call("POST /api/org-connectors/save", "admin", setup)).body.item;
+    const path = "POST /api/org-connectors/bind";
+    const change = { id, revision, routine: "approved" };
+    const preview = await call(path, "admin", change);
+    await call(path, "admin", { ...change, ...preview.body });
+    const controller = new AbortController();
+    let checks = 0;
+    const reads = new OrgReads(store, vault, async () => "private", () => true, async record => {
+      if (++checks === 2) {
+        if (action === "cancel") controller.abort();
+        else vault.removeSecret(record.managedSecretId!);
+      }
+      return { ...record.routineGrant!, key: "approved" };
+    });
+    const result = reads.read(id, { agentId: "watch", boxId: "box-alice" }, { path: "/" }, controller.signal);
+    if (action === "cancel") await assert.rejects(result, { name: "AbortError" });
+    else assert.equal((await result).outcome, "refused");
+    assert.equal(checks, 2);
+  });
+}
