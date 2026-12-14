@@ -171,6 +171,7 @@ import { outboundRedactor, redactEvent, redactResult } from "./redact-outbound.t
 import { executionTarget, lookupPair, splitRoster, sharedRoutineScope } from "./tool-roster.ts";
 import { narrowTools, toolAllowed } from "./scopes.ts";
 import { conversationIdFor, MAIN_CONVERSATION } from "../agents/registry.ts";
+import { checkWorker } from "./child-scope.ts";
 import { effortConfig, summaryRuntimeFor, type Effort, type ProviderProfile } from "./provider.ts";
 import { type LocalReach, offersLocal } from "./local-reach.ts";
 
@@ -2515,6 +2516,8 @@ ${outcome.text}`;
     let response: Anthropic.Message;
     textAt = undefined;
     try {
+    const route = inbound[0]?.childScope?.worker;
+    if (route) checkWorker(route);
     const stream = client.messages.stream(
       {
         model: answering.model,
@@ -2746,6 +2749,7 @@ ${outcome.text}`;
       // child costable, which is the case an estimate cares about most.
       conversation,
       ...(activeFork !== undefined ? { forkId: activeFork.id } : {}),
+      ...(inbound[0]?.childScope?.worker ? { workerModel: answering.customModelSlot } : {}),
       ...(activeFork?.mode !== undefined ? { forkMode: activeFork.mode } : {}),
       // Who this spend is on behalf of. Absent when no person drove it — a wake, a
       // scheduled run — which is exactly what byPrincipalSince groups separately.
@@ -3388,7 +3392,7 @@ ${outcome.text}`;
             pendingWork: deps.pendingWork,
             orchestrations: deps.orchestrations, createBesideBatch: deps.createBesideBatch,
             mcpFace: deps.mcpFace,
-            ...(deps.modelRelay !== undefined ? { modelRelay: deps.modelRelay, delegateProvider: answering, ...(effectiveTools ? { childTools: effectiveTools } : {}) } : {}),
+            modelRelay: deps.modelRelay, delegateProvider: answering, ...(effectiveTools ? { childTools: effectiveTools } : {}),
             ...(deps.delegateSessions !== undefined ? { delegateSessions: deps.delegateSessions } : {}),
             ...(deps.acpDelegates !== undefined ? { acpDelegates: deps.acpDelegates } : {}),
             ...(deps.boxKind !== undefined ? { boxKind: deps.boxKind } : {}), ...(deps.boxWorkDir !== undefined ? { boxWorkDir: deps.boxWorkDir } : {}), ...(deps.boxEngines !== undefined ? { boxEngines: deps.boxEngines } : {}),

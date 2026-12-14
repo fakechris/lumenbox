@@ -256,3 +256,47 @@ test("Pi and OpenCode delegate on the requesting runtime across a global switch 
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test("worker and reducer bind distinct approved slots, including after restart, without inheriting fallback authority", async () => {
+  const { DEFAULT_CONFIG } = await import("../config.ts");
+  const { applyCustomModelSlots } = await import("../config-custom-models.ts");
+  const { providerForCustomSlot, createClient } = await import("./provider.ts");
+  const { childRuntime, routedScope, itemScope, workerFields } = await import("./child-scope.ts");
+  const seen: string[] = [];
+  const servers = await Promise.all(["A", "B"].map(name => listen((req, res) => {
+    seen.push(name + ":" + req.headers.authorization);
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end('{"id":"x","type":"message","role":"assistant","content":[],"usage":{"input_tokens":1,"output_tokens":2}}');
+  })));
+  const a = { name: "A", baseUrl: servers[0]!.url, model: "lead", key: "keyA", allowWorkers: true };
+  const b = { name: "B", baseUrl: servers[1]!.url, model: "worker", key: "keyB", allowWorkers: true };
+  const apply = (slot: typeof b) => applyCustomModelSlots({ ...DEFAULT_CONFIG, customModelSlots: [a, slot] });
+  try {
+    apply(b);
+    const provider = providerForCustomSlot(a);
+    const primary = { provider, client: createClient(provider) };
+    const ctx = { delegateProvider: provider } as import("./tools.ts").ToolContext;
+    const scope = routedScope(ctx, {workerModel:"B", summaryModel:"A"}, true).scope!;
+    const recovered = JSON.parse(JSON.stringify(scope));
+    assert.doesNotMatch(JSON.stringify([scope,workerFields(true)]), /keyB|127\.0\.0\.1/);
+    const ask = async (scope: typeof recovered) => {
+      const { runtime } = childRuntime(scope, "team", primary, []);
+      await runtime.client.messages.create({ model: runtime.provider.model, max_tokens: 4, messages: [{ role: "user", content: "hello" }] });
+    };
+    await ask(undefined);
+    await ask(itemScope(recovered, 0));
+    await ask(itemScope(recovered, -1));
+    await ask(itemScope(routedScope(ctx, {workerModel:"B"}, true).scope, -1));
+    assert.deepEqual(seen, ["A:Bearer keyA", "B:Bearer keyB", "A:Bearer keyA", "A:Bearer keyA"]);
+    assert.ok(routedScope(ctx,{workerModel:servers[0]!.url}).isError);
+    apply({...b, baseUrl:a.baseUrl});
+    await assert.rejects(ask(scope), /destination changed/);
+    apply({...b, allowWorkers:false});
+    assert.ok(routedScope(ctx,{workerModel:"B"}).isError);
+    assert.throws(() => childRuntime(scope, "team", primary, [{ ...primary, provider: providerForCustomSlot(b) }]), /not authorized/);
+    assert.equal(seen.length,4);
+  } finally {
+    applyCustomModelSlots();
+    for (const server of servers) server.close();
+  }
+});

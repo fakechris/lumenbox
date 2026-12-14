@@ -112,7 +112,7 @@ export function reduceBrief(plan: OrchestrationPlan, results: readonly ItemResul
 }
 
 import { requiresReconciliation } from "./routine-retry-policy.ts";
-type ChildScope = import("./child-scope.ts").ChildScope;
+import { itemScope, type ChildScope } from "./child-scope.ts";
 export interface OrchestrationDeps {
   returnFor?: (agentId:string,conversation:string,workId:string) => import("../agents/work-attention.ts").WorkReturn | undefined;
   isCancelled?: (workId: string) => boolean;
@@ -376,7 +376,7 @@ export class Orchestrations {
     const conversation = `fork/${running.parent}-plan-${running.id}-${index < 0 ? "reduce" : index + 1}-${Date.now().toString(36)}`;
     this.executing.set(conversation, { running, index });
     try {
-      const said = await this.deps.runChild(running.agentId, conversation, brief, running.workId, running.parent, running.scope, `${running.id}/${index}`);
+      const said = await this.deps.runChild(running.agentId, conversation, brief, running.workId, running.parent, itemScope(running.scope, index), `${running.id}/${index}`);
       const handoff = this.deps.readHandoff(said);
       const text = handoff.body.trim() === "" ? "(said nothing)" : handoff.body.trim();
       return { index, status: handoff.status, text: handoff.reason !== undefined && handoff.status !== "done" ? `${text}\n(${handoff.reason})` : text };

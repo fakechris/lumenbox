@@ -165,8 +165,9 @@ function logRows(path) {
 async function live(kind, seed, arm, model) {
   const f = fixture(kind, seed);
   if (!Object.hasOwn(arms, arm) || !model) throw Error("Specify arm and model");
-  if (["mixed", "escalation"].includes(arm))
-    throw Error("Named worker routing unavailable. Leave this arm unmeasured.");
+  const mixed = ["mixed", "escalation"].includes(arm);
+  const worker = process.env.L4_WORKER_MODEL;
+  if (mixed && (!worker || worker === model)) throw Error("Set L4_WORKER_MODEL to a distinct model on the same endpoint.");
   const home = mkdtempSync(join(tmpdir(), "l4-run-"));
   process.env.AGENTBOX_HOME = home;
   for (const key of ["AGENTBOX_CONTAINER", "AGENTBOX_TOKEN", "AGENTBOX_USAGE_LOG"]) delete process.env[key];
@@ -181,6 +182,13 @@ async function live(kind, seed, arm, model) {
     const provider = { ...resolveProvider("openai"), model };
     if (provider.baseUrl !== "https://api.openai.com/v1" || !process.env[provider.keyEnv])
       throw Error("Expected direct OpenAI configuration");
+    if (mixed) {
+      const { applyCustomModelSlots } = await import("../src/config-custom-models.ts");
+      const { DEFAULT_CONFIG } = await import("../src/config.ts");
+      applyCustomModelSlots({ ...DEFAULT_CONFIG, customModelSlots: [
+        {name:"worker", model:worker, key:process.env[provider.keyEnv], wire:"openai", baseUrl:provider.baseUrl, allowWorkers:true},
+      ]});
+    }
     box = await openEvalBox({
       argv: ["--box", "create"],
       isolated: true,
@@ -259,8 +267,8 @@ esac`,
       ]),
     );
     const routeVerified =
-      models.length === 1 &&
-      models[0] === model &&
+      models.includes(model) &&
+      usage.every(r => r.forkId && mixed ? r.workerModel === "worker" && r.model === worker : r.model === model) &&
       (arm === "single" || kind === "atomic" ? children === 0 : kind === "incident" || children >= 2);
     return {
       id: `${kind}-${seed}`,
@@ -271,6 +279,7 @@ esac`,
       models,
       tokens,
       routeVerified,
+      ...(mixed ? { requestedWorker:worker } : {}),
       children,
       tools,
       failed,

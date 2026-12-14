@@ -89,7 +89,7 @@ import type { McpView } from "./mcp.ts";
 import { MCP_FACE_TOKEN_VARIABLE, type McpFace } from "./mcp-face.ts";
 import { dedupe, dedupeKey, describeFrom, memoryRef, validateRecord } from "./memory.ts"; import { recallMatches } from "./memory-relevance.ts"; import { recallable } from "./memory-scope.ts"; import { orgItemId, type OrgKnowledge } from "./org-knowledge.ts"; import { alreadyPending, forTeamTier, pendingNotice, teamReviewOn } from "./team-memory-review.ts";
 import { guardMemoryCandidate } from "./memory-guard.ts";
-import { childScope } from "./child-scope.ts";
+import { routedScope, workerFields } from "./child-scope.ts";
 import type { ModelRelay } from "./model-relay.ts";
 import { type OAuthGate, type OAuthProvider, oauthProvider, scrubToken, tokenHeaders } from "./oauth.ts";
 import { dingtalkWrite, feishuWrite } from "./office-write-tools.ts";
@@ -980,6 +980,7 @@ export function buildTools(
         input_schema: {
           type: "object",
           properties: {
+            ...workerFields(true),
             brief: { type: "string", description: "What the whole job is for, in one line. The person sees it when asked to confirm." },
             items: { type: "array", items: { type: "string" }, description: "One entry per sub-agent: the thing it looks at." },
             prompt: { type: "string", description: "What each sub-agent is asked. Must contain {{item}}, replaced by its item." },
@@ -2824,11 +2825,13 @@ export async function dispatchTool(
       }
       const parsed = parsePlan(input);
       if ("problem" in parsed) return { text: parsed.problem, isError: true };
+      const route = routedScope(context, input, true);
+      if (!route.scope) return route;
       const submitted = context.orchestrations.submit({
         agentId: context.agent.id,
         agentName: context.agent.profile.name,
         parent: context.conversation ?? MAIN_CONVERSATION,
-        scope: childScope(context), plan: parsed.plan, workId: context.workId, taskId:context.taskBinding?.taskId, principalId: context.caller?.userId,
+        scope: route.scope, plan: parsed.plan, workId: context.workId, taskId:context.taskBinding?.taskId, principalId: context.caller?.userId,
       });
       return { text: submitted.text };
     }
