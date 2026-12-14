@@ -90,6 +90,18 @@ export function planHash(plan: OrchestrationPlan): string {
   return createHash("sha256").update(canonical).digest("hex").slice(0, 16);
 }
 
+// The admitted run retains its original model and turn. A later turn can only discover
+// that it is still open, never replace that execution scope.
+function planBoundary(scope?: ChildScope, principalId?: unknown, taskId?: unknown) {
+  return JSON.stringify([
+    principalId ?? scope?.principalId, scope?.principalId,
+    scope?.orgReader?.member, scope?.orgReader?.gateway,
+    scope?.boxId, scope?.workId,
+    scope?.tools && [...new Set(scope.tools)].sort(),
+    taskId ?? scope?.binding?.taskId, scope?.binding?.taskId, scope?.binding?.role,
+  ]);
+}
+
 /** How many sub-agent turns a plan costs. */
 export function planCalls(plan: OrchestrationPlan): number {
   return plan.items.length + (plan.reduce !== undefined ? 1 : 0);
@@ -253,7 +265,11 @@ export class Orchestrations {
     if (input.workId && this.deps.isCancelled?.(input.workId)) return {text:"Work cancelled; no plan was started."};
     const hash = planHash(input.plan);
     const calls = planCalls(input.plan);
-    const already = this.open().find(work => work.agentId === input.agentId && work.parent === input.parent && work.workId === input.workId && work.data?.hash === hash && JSON.stringify(work.data.scope) === JSON.stringify(input.scope));
+    const boundary = planBoundary(input.scope, input.principalId, input.taskId);
+    const already = this.open().find(work =>
+      work.agentId === input.agentId && work.parent === input.parent && work.workId === input.workId &&
+      work.data?.hash === hash &&
+      planBoundary(work.data.scope as ChildScope | undefined, work.data.principalId, work.data.taskId) === boundary);
     if (already !== undefined) {
       return {
         text:
@@ -283,7 +299,7 @@ export class Orchestrations {
       parent: input.parent,
       child: `plan:${hash}`,
       brief: input.plan.brief,
-      data: { plan: input.plan, hash, ...(input.scope ? { scope: input.scope } : {}), ...(approval !== undefined ? { approvalId: approval.id } : {}) },
+      data: { plan: input.plan, hash, principalId: input.principalId, taskId: input.taskId, ...(input.scope ? { scope: input.scope } : {}), ...(approval !== undefined ? { approvalId: approval.id } : {}) },
     });
     let cards: string[] = [];
     try {
