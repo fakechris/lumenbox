@@ -12,6 +12,7 @@ on:
       - scripts/build-hostd.mjs
       - scripts/build-image.mjs
       - scripts/box-apt.mjs
+      - scripts/box-browser-check.sh
       - scripts/box-release.mjs
       - scripts/box-version-matrix.mjs
       - scripts/image-delta.mjs
@@ -33,6 +34,7 @@ on:
       - scripts/build-hostd.mjs
       - scripts/build-image.mjs
       - scripts/box-apt.mjs
+      - scripts/box-browser-check.sh
       - scripts/box-release.mjs
       - scripts/box-version-matrix.mjs
       - scripts/image-delta.mjs
@@ -110,6 +112,10 @@ jobs:
           }
           console.log(`verified ${image}: ${platform}; declared engine versions and installed commands match`);
           NODE
+      - name: Open a Chinese page and find its rendered window on the sandbox desktop
+        run: |
+          docker run --rm --init --network none -i -u box -e HOME=/home/box \
+            --entrypoint xvfb-run "$AGENTBOX_IMAGE_REPO:latest" -a sh <scripts/box-browser-check.sh
       - name: Check out the stable host client (v0.5.1)
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:

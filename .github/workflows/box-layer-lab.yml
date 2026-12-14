@@ -8,6 +8,7 @@ on:
       - scripts/box-apt.mjs
       - docker/box/apt-install
       - scripts/box-transfer.mjs
+      - scripts/image-delta.mjs
       - scripts/box-release.mjs
       - scripts/image-release.mjs
       - docker/box/Dockerfile
@@ -25,7 +26,9 @@ jobs:
           - arch: arm64
             runner: ubuntu-24.04-arm
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 100
+    # Seven builds: three uncached (baseline, cold, refresh) and four from the baseline's cache
+    # (daemon, engine, default, chromium; INV-3088 added the last two, about a Chromium install more).
+    timeout-minutes: 140
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:

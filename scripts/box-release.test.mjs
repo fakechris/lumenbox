@@ -5,7 +5,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { boxInputs, previousIndex, releasePlan } from "./box-release.mjs";
-import { aptGroups, prepareLocalLocks, requireVerifiedLocks, resolveArch, resolverScript, UNLOCKED } from "./box-apt.mjs";
+import { aptGroups, baseImage, prepareLocalLocks, requireVerifiedLocks, resolveArch, resolverScript, UNLOCKED } from "./box-apt.mjs";
 
 test("App provenance alone reuses both platforms while payloads and runtime pins invalidate reuse", t => {
   const fail = stderr => () => { throw Object.assign(new Error(stderr), { stderr }); };
@@ -158,6 +158,40 @@ test("every apt group in the Box's Dockerfile installs from its own architecture
     assert.ok(dockerfile.includes(copy), `${name} installs from the lock copied just before it`);
   }
   assert.doesNotMatch(dockerfile, /apt-get (update|install)|APT_EPOCH/, "every apt install goes through a lock, and the calendar is not an input");
+
+  // INV-3088. One Debian digest, and every stage descends from it.
+  const stages = dockerfile.split(/^(?=FROM )/m).filter(text => text.startsWith("FROM ")).map(text => {
+    const [, from, name] = text.match(/^FROM (\S+) AS (\S+)/) ?? assert.fail(`unnamed stage: ${text.split("\n")[0]}`);
+    return { from, name, text, apt: /^RUN apt-install /m.test(text) };
+  });
+  const stage = name => stages.find(s => s.name === name) ?? assert.fail(`no stage ${name}`);
+  assert.equal(dockerfile.match(/@sha256:[a-f0-9]{64}/g)?.length, 1, "the Debian digest is written once");
+  assert.equal(stages[0].from, baseImage(dockerfile));
+  assert.ok(stages.slice(1).every(s => stages.some(parent => parent.name === s.from)), "no stage starts from a second base");
+  // The resolver resolves groups cumulatively in file order, so they must lie on one chain.
+  const chain = stages.filter(s => s.apt);
+  assert.deepEqual(chain.map(s => s.name), ["system", "runtime"]);
+  assert.equal(stage("system").from, stages[0].name);
+  assert.equal(stage("runtime").from, "system");
+  assert.equal(stage("box").from, "runtime");
+  // Engines build from the base plus Node, never from the desktop or the browser.
+  const engines = stages.filter(s => s.name.startsWith("engine-") && s.name !== "engine-build");
+  assert.deepEqual(engines.map(s => s.name).sort(), ["engine-claude", "engine-mcode", "engine-opencode", "engine-pi"]);
+  for (const engine of engines) assert.equal(engine.from, "engine-build", `${engine.name} starts from engine-build`);
+  assert.equal(stage("engine-build").from, stages[0].name);
+  assert.doesNotMatch(stage("engine-build").text, /^(RUN|COPY (?!--link --from=system ))/m, "engine-build only copies Node in from system");
+
+  // Chromium is the last group and the last runtime layer: after Python and uv, before the payloads.
+  const runtime = stage("runtime").text;
+  assert.equal(groups.at(-1).name, "chromium");
+  const browser = runtime.indexOf("RUN apt-install chromium ");
+  assert.ok(runtime.indexOf("pip install") < browser && runtime.indexOf("UV_VERSION") < browser, "Chromium comes after Python and uv");
+  assert.doesNotMatch(runtime.slice(browser).split("\n").slice(1).join("\n"), /^(RUN|COPY|ADD) /m, "nothing in the runtime is rebuilt by a browser update");
+  assert.ok(runtime.indexOf("policies/managed/agentbox.json") < browser, "the policy layer is not rebuilt by a browser update");
+  for (const check of ["test -s /etc/chromium/policies/managed/agentbox.json", "test -x /usr/bin/chromium", "test -u /usr/lib/chromium/chrome-sandbox"]) {
+    assert.ok(runtime.slice(browser).includes(check), `the browser layer checks: ${check}`);
+  }
+  assert.match(stage("box").text, /^COPY box-chrome \/usr\/local\/bin\/box-chrome$/m, "the launcher script is a payload, after the browser");
   const missing = mkdtempSync(join(tmpdir(), "box-apt-real-"));
   try {
     writeFileSync(join(missing, "Dockerfile"), dockerfile);
