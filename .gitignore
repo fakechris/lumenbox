@@ -15,6 +15,9 @@ docker/box/package.json
 docker/box/check-documents.cjs
 /vendor/
 docker/box/a2ui.js
+# Debian package locks and their receipt, written per architecture by scripts/box-apt.mjs on every
+# release check (INV-3087). A lock describes the archive at one moment, so it is never committed.
+docker/box/apt-lock/
 
 *.log
 *.webp

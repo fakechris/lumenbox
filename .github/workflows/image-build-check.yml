@@ -11,6 +11,7 @@ on:
       - scripts/build-boxd.mjs
       - scripts/build-hostd.mjs
       - scripts/build-image.mjs
+      - scripts/box-apt.mjs
       - scripts/box-release.mjs
       - scripts/box-version-matrix.mjs
       - scripts/image-delta.mjs
@@ -31,6 +32,7 @@ on:
       - scripts/build-boxd.mjs
       - scripts/build-hostd.mjs
       - scripts/build-image.mjs
+      - scripts/box-apt.mjs
       - scripts/box-release.mjs
       - scripts/box-version-matrix.mjs
       - scripts/image-delta.mjs
@@ -69,6 +71,15 @@ jobs:
           cache: false
       - run: npm ci
       - run: npm run build:box
+      - name: Resolve the Debian packages natively in the pinned base
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: node scripts/box-apt.mjs resolve "$ARCH"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: apt-lock-${{ matrix.arch }}
+          path: docker/box/apt-lock/${{ matrix.arch }}
+          if-no-files-found: error
       - name: Build image locally with release pins (no push)
         env:
           LUMENBOX_RELEASE_IMAGE: '1'

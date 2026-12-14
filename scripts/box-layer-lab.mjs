@@ -3,9 +3,10 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { appendFileSync, closeSync, cpSync, openSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, closeSync, cpSync, openSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { requireLockArgs, resolveArch } from "./box-apt.mjs";
 import { boxInputs, releasePlan } from "./box-release.mjs";
 import { releaseEngineBuildArgs } from "./image-release.mjs";
 import { platformLayers } from "./image-delta.mjs";
@@ -22,7 +23,7 @@ const dir = mkdtempSync(join(tmpdir(), "box-layer-"));
 const context = join(dir, "box");
 const config = join(dir, "buildkit.toml");
 // Exercise sibling isolation on the opt-in full image. The native image matrix checks the default pair.
-const pins = releaseEngineBuildArgs({ LUMENBOX_RELEASE_ENGINES: "opencode,claude,pi,mcode" });
+const pins = [...requireLockArgs, ...releaseEngineBuildArgs({ LUMENBOX_RELEASE_ENGINES: "opencode,claude,pi,mcode" })];
 const results = { arch, commit: execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim(), samples: {} };
 const save = () => writeFileSync(report, JSON.stringify(results, null, 2) + "\n");
 let url;
@@ -97,6 +98,17 @@ try {
   save();
   writeFileSync(pkgPath, pkg);
   writeFileSync(daemon, original);
+  // Debian checked a second time (INV-3087), beside the context so the samples below are untouched.
+  // Equal locks mean equal inputs and the baseline digest reused. Unequal only if Debian published between.
+  const again = join(dir, "recheck");
+  mkdirSync(again);
+  writeFileSync(join(again, "Dockerfile"), readFileSync(join(context, "Dockerfile")));
+  const recheck = resolveArch(again, arch);
+  const locks = Object.keys(recheck.groups).map(group => join("apt-lock", arch, group + ".lock"));
+  const same = locks.every(lock => readFileSync(join(again, lock), "utf8") === readFileSync(join(context, lock), "utf8"));
+  results.samples.recheck = { checkedAt: recheck.checkedAt, sameLocks: same, digest: same ? results.samples.baseline.digest : "rebuild" };
+  console.log("recheck", same ? "same Debian packages: inputs and digest reused" : "Debian changed between the two checks");
+  save();
   appendFileSync(daemon, "\n// daemon change\n");
   await sample("daemon");
   writeFileSync(daemon, original);

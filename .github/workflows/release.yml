@@ -28,9 +28,41 @@ env:
   VERSION: ${{ inputs.version }}
 
 jobs:
+  # Debian's packages for the Box, checked on every release, on each architecture's own runner, in
+  # the pinned base (INV-3087). The locks are build inputs; when they were checked is not. A check
+  # that cannot finish fails the release instead of passing as "no change".
+  apt-check:
+    name: Debian packages (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    strategy:
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@39370e3970a6d050c480ffad4ff0ed4d3fdee5af # v4.1.0
+        with:
+          node-version: '22'
+      - name: Resolve every apt group natively in the pinned base
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: node scripts/box-apt.mjs resolve "$ARCH"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: apt-lock-${{ matrix.arch }}
+          path: docker/box/apt-lock/${{ matrix.arch }}
+          retention-days: 7
+          if-no-files-found: error
+
   preflight:
+    needs: apt-check
     outputs:
-      epoch: ${{ steps.plan.outputs.epoch }}
       reuse: ${{ steps.plan.outputs.reuse }}
       version: ${{ steps.plan.outputs.version }}
       inputs: ${{ steps.plan.outputs.inputs }}
@@ -70,6 +102,14 @@ jobs:
           cache: false
       - run: npm ci
       - run: npm run build:box
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: apt-lock-amd64
+          path: docker/box/apt-lock/amd64
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: apt-lock-arm64
+          path: docker/box/apt-lock/arm64
       - name: Compare Box payloads with the published index
         id: plan
         env:
@@ -119,7 +159,6 @@ jobs:
       - name: Push the native build by digest
         env:
           ARCH: ${{ matrix.arch }}
-          BOX_APT_EPOCH: ${{ needs.preflight.outputs.epoch }}
           BOX_INPUTS: ${{ needs.preflight.outputs.inputs }}
           REFRESH_RUNTIME: ${{ inputs.refresh_runtime }}
           AGENTBOX_IMAGE_REPO: ${{ env.IMAGE }}

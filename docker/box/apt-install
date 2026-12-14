@@ -1,0 +1,52 @@
+#!/bin/sh
+# apt-install <group> <package>...: one Dockerfile apt group, installed from its lock (INV-3087).
+#
+# /etc/lumenbox/apt-lock/<group>.lock is written by scripts/box-apt.mjs, which resolved the group
+# in this same pinned base against Debian's signed indexes. Each row has a name, version, arch,
+# sha256, size, archive and file. Every row is installed at exactly that version. Every .deb is
+# checked against its SHA-256 before dpkg sees it. If Debian has moved on since the check (the
+# version is gone, or a digest differs), the build fails here rather than ship something nobody
+# checked. A lock reading `unlocked` is a local developer build: Debian's current versions, as
+# before.
+set -eu
+group="$1"
+shift
+lock="/etc/lumenbox/apt-lock/$group.lock"
+fail() { echo "apt-install $group: $*" >&2; exit 1; }
+export DEBIAN_FRONTEND=noninteractive
+apt-get update -qq --error-on=any
+
+# No lock at all is a plain `docker build docker/box`; a release build never gets here without one
+# (scripts/build-image.mjs refuses it first).
+if [ ! -f "$lock" ] || [ "$(head -n 1 "$lock")" = "unlocked" ]; then
+  [ "${REQUIRE_APT_LOCK:-0}" != 1 ] || fail "missing release lock"
+  echo "apt-install $group: unlocked local build, installing Debian's current versions" >&2
+  apt-get install -y --no-install-recommends "$@"
+else
+  rows=$(grep -v '^#' "$lock" | grep -v '^$' || true)
+  if [ -n "$rows" ]; then
+    manual_before=$(apt-mark showmanual)
+    pins=$(printf '%s\n' "$rows" | cut -f1,2 | tr '\t' '=')
+    # shellcheck disable=SC2086 # one word per name=version, validated by the resolver
+    apt-get install -y --no-install-recommends --download-only $pins
+    printf '%s\n' "$rows" | awk -F '\t' '{ print $4 "  /var/cache/apt/archives/" $7 }' | sha256sum -c --quiet - \
+      || fail "a downloaded package does not match its locked SHA-256"
+    # shellcheck disable=SC2086
+    apt-get install -y --no-install-recommends --no-download $pins
+    printf '%s\n' "$rows" | while IFS="$(printf '\t')" read -r name version _; do
+      got=$(dpkg-query -W -f='${Version}' "$name" 2>/dev/null || true)
+      [ "$got" = "$version" ] || fail "$name is ${got:-not installed}; the lock says $version"
+    done
+    # A plain install marks only what was named as manual; keep it that way for the dependencies.
+    named=$(printf '%s\n' "$@")
+    auto=$(printf '%s\n' "$rows" | cut -f1 | grep -vxF "$named" | grep -vxF "$manual_before" || true)
+    # shellcheck disable=SC2086
+    [ -z "$auto" ] || apt-mark auto $auto >/dev/null
+  fi
+fi
+
+for name in "$@"; do
+  dpkg-query -W -f='${Status}' "$name" 2>/dev/null | grep -q 'install ok installed' || fail "$name is not installed"
+done
+apt-get clean
+rm -rf /var/lib/apt/lists/*

@@ -24,27 +24,37 @@ ENV DEBIAN_FRONTEND=noninteractive \
 # 1. The computer-use toolchain. xdotool synthesizes input, ffmpeg captures the
 #    framebuffer, xrandr/xdpyinfo report geometry, xmodmap lends keycodes to
 #    unmapped Unicode characters.
-# Refresh apt and Chromium on the first release in each seven-day interval, even with a warm BuildKit cache.
-ARG APT_EPOCH=local
-RUN apt-get update && apt-get install -y --no-install-recommends \
+#
+# Every apt group below is `RUN apt-install <group> <packages>`, installed from the lock COPY'd
+# just before it (INV-3087). A release resolves each group natively per architecture, in this
+# base, against Debian's signed indexes, before it builds (scripts/box-apt.mjs). A lock changes
+# when a package changes, including a dependency or a security update, and never because a week
+# went by. So an unchanged Debian keeps every layer, and an update rebuilds from its own group.
+# Locks are per architecture. A local build without a recent check has none, or `unlocked`
+# placeholders, and installs Debian's current versions: the trailing `*` lets a lock be absent
+# (beside apt-install, which is always there), so a plain `docker build docker/box` still works.
+ARG TARGETARCH
+ARG REQUIRE_APT_LOCK=0
+COPY --chmod=0755 apt-install /usr/local/sbin/apt-install
+COPY apt-install apt-lock/${TARGETARCH}/desktop.lock* /etc/lumenbox/apt-lock/
+RUN apt-install desktop \
       xvfb x11vnc xdotool xauth x11-xserver-utils x11-utils xinput \
       x11-apps \
       ffmpeg \
       xfwm4 xfconf dbus-x11 \
       at-spi2-core python3-gi gir1.2-atspi-2.0 \
       novnc websockify \
-      fonts-dejavu-core fonts-noto-color-emoji \
-    && rm -rf /var/lib/apt/lists/*
+      fonts-dejavu-core fonts-noto-color-emoji
 
 # 2. General-purpose tools the agents reach for through the bash tool.
-RUN apt-get update && apt-get install -y --no-install-recommends \
+COPY apt-install apt-lock/${TARGETARCH}/tools.lock* /etc/lumenbox/apt-lock/
+RUN apt-install tools \
       ca-certificates curl wget gnupg \
       git jq ripgrep less vim-tiny procps psmisc \
       python3 python3-venv \
       poppler-utils \
       sudo tini snoopy \
       tzdata \
-    && rm -rf /var/lib/apt/lists/* \
     # ripgrep starts one thread per core by default, so on a twelve-core engine every agent scan
     # ran seven (2026-11-04). Two by default; an explicit -j still wins (INV-1557).
     # And a search of the workspace does not walk the box's own job logs and spool — even with
@@ -85,10 +95,10 @@ RUN dpkgArch="$(dpkg --print-architecture)" \
     && node -e "if (typeof WebSocket !== \"function\") { throw new Error(\"no WebSocket global\") }"
 
 # 4. Chromium for browser work. Installed from Debian rather than Google's repo so
-#    the image builds on both amd64 and arm64.
-RUN apt-get update && apt-get install -y --no-install-recommends \
-      chromium chromium-sandbox \
-    && rm -rf /var/lib/apt/lists/*
+#    the image builds on both amd64 and arm64. Its own group, so a browser security update
+#    rebuilds from here and leaves the desktop and tools layers alone.
+COPY apt-install apt-lock/${TARGETARCH}/chromium.lock* /etc/lumenbox/apt-lock/
+RUN apt-install chromium chromium chromium-sandbox
 
 # 5. Two unprivileged users, not one.
 #
@@ -176,12 +186,12 @@ EXPOSE 1337 7777
 #    the shared framebuffer and there is nothing behind them to blend with. picom gives
 #    every window an off-screen buffer and combines them, which is what makes a
 #    translucent dock (and shadows, and rounded corners) possible at all.
-RUN apt-get update && apt-get install -y --no-install-recommends \
+COPY apt-install apt-lock/${TARGETARCH}/desktop-apps.lock* /etc/lumenbox/apt-lock/
+RUN apt-install desktop-apps \
       xterm xfce4-terminal thunar pcmanfm wmctrl dconf-cli \
       picom plank \
       autocutsel xclip \
-      adwaita-icon-theme tango-icon-theme fonts-noto-cjk \
-    && rm -rf /var/lib/apt/lists/*
+      adwaita-icon-theme tango-icon-theme fonts-noto-cjk
 
 # A wallpaper, generated rather than shipped: ffmpeg is already here, and a real
 # gradient is the difference between a desktop that looks configured and one that looks
@@ -243,8 +253,8 @@ RUN mkdir -p /home/box/Desktop /home/box/.config/pcmanfm/default \
     && cp -a /home/box/Desktop /home/box/.config /usr/local/share/agentbox/skel/
 
 # X-Resource client identities are required for fail-closed idle desktop reclamation.
-RUN apt-get update && apt-get install -y --no-install-recommends python3-xlib \
-    && rm -rf /var/lib/apt/lists/*
+COPY apt-install apt-lock/${TARGETARCH}/xlib.lock* /etc/lumenbox/apt-lock/
+RUN apt-install xlib python3-xlib
 
 # Real Office/PDF writers, including their pinned transitive dependencies. Install into
 # Debian's local Python directory: both ordinary python3 and system desktop scripts keep

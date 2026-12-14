@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { aptGroups, baseImage, writeLocks } from "./box-apt.mjs";
 import { checkDelta, deltaReport, formalBaseline, layerComponents, platformLayers, platformManifest, releasedBox, reportLine, summaryTable } from "./image-delta.mjs";
 import { ENGINE_PINS, engineBuildArgs, publicationTarget, publishedEngineContract, publishImage, publishImageDigest, releaseEngineBuildArgs, releaseEngines, releaseOnRequest, requireDeclaredEngines, requireReleasePlatforms } from "./image-release.mjs";
 
@@ -90,19 +91,33 @@ test("the release digest CLI passes the checked-in pins to Docker", { skip: proc
   writeFileSync(docker, '#!/bin/sh\nprintf "%s\\n" "$@" > "$DOCKER_ARGS_FILE"\n', { mode: 0o700 });
 
   const root = fileURLToPath(new URL("..", import.meta.url));
-  const result = spawnSync(process.execPath, [fileURLToPath(new URL("./build-image.mjs", import.meta.url)), "--push-by-digest", "linux/amd64", join(dir, "metadata.json")], {
+  // The real Dockerfile in a context of its own, so a check can be made up without touching docker/box.
+  const context = join(dir, "box");
+  mkdirSync(context);
+  const dockerfile = readFileSync(new URL("../docker/box/Dockerfile", import.meta.url), "utf8");
+  writeFileSync(join(context, "Dockerfile"), dockerfile);
+  const build = () => spawnSync(process.execPath, [fileURLToPath(new URL("./build-image.mjs", import.meta.url)), "--push-by-digest", "linux/amd64", join(dir, "metadata.json")], {
     cwd: root,
     encoding: "utf8",
     env: {
       ...process.env,
       PATH: [dir, process.env.PATH].filter(Boolean).join(delimiter),
       DOCKER_ARGS_FILE: argsFile,
+      LUMENBOX_BOX_CONTEXT: context,
       OPENCODE_VERSION: "",
       CLAUDE_CODE_VERSION: "",
       PI_VERSION: "",
       MCODE_VERSION: "",
     },
   });
+  // INV-3087: no check of Debian's packages for this architecture, no release build, and Docker is never called.
+  const unchecked = build();
+  assert.notEqual(unchecked.status, 0);
+  assert.match(unchecked.stderr, /linux\/amd64: Debian packages were not checked for this build/);
+  assert.ok(!existsSync(argsFile));
+  const locks = Object.fromEntries(aptGroups(dockerfile).map(group => [group.name, []]));
+  writeLocks(context, "amd64", { base: baseImage(dockerfile), resolution: { keyring: "a".repeat(64), indexes: [], locks }, checkedAt: Date.now() });
+  const result = build();
   assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
   const args = readFileSync(argsFile, "utf8").trimEnd().split("\n");
   const pins = JSON.parse(readFileSync(new URL("../docker/box/engine-versions.json", import.meta.url), "utf8"));
@@ -110,9 +125,11 @@ test("the release digest CLI passes the checked-in pins to Docker", { skip: proc
   for (const name of ["OPENCODE_VERSION", "PI_VERSION"]) assert.ok(args.includes(`${name}=${pins[name]}`), `${name} reaches Docker`);
   for (const name of ["CLAUDE_CODE_VERSION", "MCODE_VERSION"]) assert.ok(!args.some(arg => arg.startsWith(`${name}=`)), `${name} is installed on request, not built (INV-3086)`);
   assert.ok(args.includes("ENGINES_ON_REQUEST=claude,mcode"));
+  assert.ok(args.includes("REQUIRE_APT_LOCK=1"));
   assert.ok(args.includes("type=image,name=fakechris/lumenbox,push-by-digest=true,name-canonical=true,push=true"));
   assert.ok(args.includes("type=registry,ref=fakechris/lumenbox:buildcache-amd64,mode=max"));
-  assert.equal(args.at(-1), "docker/box");
+  assert.equal(args.at(-1), context);
+  assert.ok(!args.some(arg => arg.startsWith("APT_EPOCH=")), "the calendar is not a build input");
 });
 
 test("the no-push image check watches every source input to the box build", () => {
