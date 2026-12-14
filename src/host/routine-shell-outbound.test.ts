@@ -220,6 +220,17 @@ test("network isolation follows the grant even with opaque commands, children an
     }
   }
   assert.equal(w.outbox.waiting().length, 0);
+  for (const secrets of [[], ["", "  "]]) {
+    const result = await dispatchTool("bash", { command: "pwd", secrets }, w.context);
+    assert.match(result.text, /Network isolated/);
+  }
+  const { routineShellGate } = await import("./routine-shell-outbound.ts");
+  const { toolGateRequest } = await import("./run-later-gate.ts");
+  for (const input of [{ close: true }, { cancel: true }]) {
+    const ask = (session_id: string) => routineShellGate(toolGateRequest("Delegate", { ...input, session_id }, w.context), w.context);
+    assert.ok("request" in await ask("existing"));
+    assert.ok("refused" in await ask(""));
+  }
   const host = await dispatchTool("bash", { command: "opaque" }, { ...w.context, boxKind: "host" });
   assert.equal(host.isError, true);
   const missing = await dispatchTool("bash", { command: "opaque", network: true }, {
@@ -243,12 +254,20 @@ test("partial approval, withdrawal, a different box and a stop cannot unlock an 
   assert.ok(!(await w.bash("worker", true)).isError);
   const foreign = { ...w.context, registry: { boxOf: () => ({ id: "elsewhere" }) } } as unknown as ToolContext;
   assert.equal((await dispatchTool("bash", { command: "worker", network: true }, foreign)).isError, true);
+  const { routinePeerScope } = await import("./child-scope.ts");
+  const constraints = routinePeerScope({ ...w.context, childTools: ["bash"] });
+  const peer = { ...w.context, conversation: "main", agent: { ...w.context.agent, id: "peer" }, routineParent: constraints?.routineParent };
+  const requireNetwork = () => dispatchTool("bash", { command: "work", network: true }, peer);
+  assert.equal((await requireNetwork()).isError, true, "the origin's grant is not the peer's");
+  w.routineGrants.approve({ ...proof, agentId: "peer", grants: w.skill.outbound });
+  assert.ok(!(await requireNetwork()).isError);
   assert.equal(w.routineGrants.revoke(proof.slug, proof.by, undefined, proof.agentId), true);
+  assert.equal((await requireNetwork()).isError, true, "the peer cannot lend its grant back");
   assert.equal((await w.bash("worker", true)).isError, true);
   w.routineGrants.approve({ ...proof, grants: w.skill.outbound });
   w.context.policy!.stop("agent-ada", "owner");
   assert.equal((await w.bash("worker", true)).isError, true);
-  assert.deepEqual(w.ran, ["worker"]);
+  assert.deepEqual(w.ran, ["worker", "work"]);
 });
 
 test("dispatch repeats the live run scope on direct and gateway calls", async () => {

@@ -121,6 +121,6 @@ the runs cost a turn each.
 5. Switch the model to a wrong endpoint for two windows. Check the routine is not paused, the
    webhook gets one `run.failed`, and the first good run sends one `run.failed.resolved` and one
    recovery line.
-6. Switch to `act` only after the above, and approve the `outbound:` target's first message from
-   the Outbox. Revoke the grant and verify a command requiring network access is refused before launch.
+6. Switch to `act` only after these checks. Before approval, verify a command with
+   `network: true` is refused before launch. Then approve the first declared message in the Outbox.
 7. After a day, read the run history: every run has an outcome, and no run is unreported.

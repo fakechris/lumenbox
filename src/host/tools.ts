@@ -90,7 +90,7 @@ import { MCP_FACE_TOKEN_VARIABLE, type McpFace } from "./mcp-face.ts";
 import { dedupe, dedupeKey, describeFrom, memoryRef, validateRecord } from "./memory.ts"; import { recallMatches } from "./memory-relevance.ts"; import { recallable } from "./memory-scope.ts"; import { orgItemId, type OrgKnowledge } from "./org-knowledge.ts"; import { alreadyPending, forTeamTier, pendingNotice, teamReviewOn } from "./team-memory-review.ts";
 import { guardMemoryCandidate } from "./memory-guard.ts";
 import { routePaths } from "./box-paths.ts";
-import { delegateRoute, routedScope, workerFields, runtimeId } from "./child-scope.ts";
+import { delegateRoute, routinePeerScope, routedScope, workerFields, runtimeId } from "./child-scope.ts";
 import type { ModelRelay } from "./model-relay.ts";
 import { type OAuthGate, type OAuthProvider, oauthProvider, scrubToken, tokenHeaders } from "./oauth.ts";
 import { dingtalkWrite, feishuWrite } from "./office-write-tools.ts";
@@ -4231,7 +4231,7 @@ export async function dispatchTool(
       if (wake !== undefined && !wake.allow) return { text: wake.reason, isError: true };
 
       const ack = context.bus.send({
-        fromId: context.agent.id,
+        fromId: context.agent.id, childScope: routinePeerScope(context),
         toId: targetId,
         text: String(input.message ?? ""),
         priority: input.priority === true, work: context.work, expectResult: input.expect_result !== false, asked: context.unrequested !== true,

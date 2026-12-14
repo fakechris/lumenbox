@@ -172,7 +172,9 @@ refused, because the description is the only thing read when choosing a skill.
 | `restart` | `always` brings the daemon back after it exits. `no` starts it once per connect. | `always` when `daemon` is set. | Any other word, or set without `daemon`. |
 
 A live run may use the agent’s existing collaboration tools unless restricted by the skill or agent.
-Its forked work inherits the intersection. Unbound background triggers retain their previous limits.
+Forks and teammates inherit the tool intersection. Teammates keep their own identity and
+policy. A teammate needs both its own approval and the originator’s for a declared routine’s
+unrestricted shell launch. Unbound background triggers retain their previous limits.
 
 In routine shell calls, create `"$LUMENBOX_ROUTINE_STATE"` with `mkdir -p` for mutable logs,
 cursors and caches. This durable path is scoped to the box and routine. Move existing state

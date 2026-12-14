@@ -1981,9 +1981,7 @@ ${outcome.text}`;
   } satisfies TranscriptEntry, conversation);
 
   const unattended = !personOpened && inbound.length > 0 && inbound.every(m => m.fromId === "user" && m.synthetic === true && laneOf(m) === "background");
-  // Narrowed only when every message opening this turn came from a routine that declared its
-  // tools. A person's message carries no scope, so a turn a person drives is never narrowed, and
-  // two routines batched into one turn get only what both named.
+  // A live run keeps its scope on a continuation without the trigger.
   const routineRun = isRoutineConversation(conversation) ? deps.routineRunOf?.(conversation, workId) : undefined;
   const bound = routineRun?.state === "taken" && routineRun.id === workId;
   const shared = sharedRoutineScope(inbound);
@@ -2134,7 +2132,9 @@ ${outcome.text}`;
     if (peerRecord === undefined) return;
     const names = [peer.fromId.toLowerCase(), (peerRecord?.profile.name ?? peer.fromName).toLowerCase()];
     if (names.some(name => messagedThisTurn.has(name))) return;
-    const ack = deps.bus.send({ fromId: agent.id, toId: peer.fromId, text, relayed: true, hops: chainHops, work, asked: !unrequestedTurn(inbound, work, personOpened, registry) });
+    const origin = inbound[0]?.childScope;
+    const childScope = origin?.routineParent ? { routineParent: origin.routineParent, tools: origin.tools, boxId: origin.boxId } : undefined;
+    const ack = deps.bus.send({ fromId: agent.id, toId: peer.fromId, text, relayed: true, hops: chainHops, work, childScope, asked: !unrequestedTurn(inbound, work, personOpened, registry) });
     console.error(`[turn] ${agent.profile.name}: prose reply carried to ${peer.fromName}: ${ack.slice(0, 80)}`);
   };
   let closingNudged = false;

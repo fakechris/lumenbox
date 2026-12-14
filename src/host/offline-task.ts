@@ -1,3 +1,4 @@
+import { requestedSecrets } from "./sandbox-secrets.ts";
 import { handsBack } from "./autonomy-level.ts";
 import type { ToolContext, ToolOutcome } from "./tools.ts";
 
@@ -14,7 +15,7 @@ export function offlineRefusal(name: string, input: Record<string, unknown>, con
     return { isError: true, outcome: "refused", text: "Offline task. Register the download with DeliverFile instead of attaching files to a message." };
   if (local.has(name)) return undefined;
   if (name === "Tasks" && handsBack(name, input, task.id) && input.action !== "propose_close" && !input.assignee && !input.assignee_id) return undefined;
-  if (name === "bash" && context.boxKind !== "host" && !input.network && !input.desktop && !input.secrets && !input.secret_stdin) return undefined;
+  if (name === "bash" && context.boxKind !== "host" && !input.network && !input.desktop && !requestedSecrets(input.secrets, input.secret_stdin).names.length) return undefined;
   return { isError: true, outcome: "refused", text: "Offline task. Use local files and the sandbox shell only. No external tools, credentials or network access." };
 }
 
@@ -36,14 +37,20 @@ os.execv("/bin/bash", ["bash", "--noprofile", "--norc", "-c", sys.argv[1], "bash
 
 const quote = (value: string) => "'" + value.replaceAll("'", "'\\''") + "'";
 
-export function taskCommand(command: string, context: Pick<ToolContext, "tasks" | "taskBinding">, launch?: { offline?: boolean; stateDir?: string }): string {
+export function taskCommand(command: string, context: Pick<ToolContext, "tasks" | "taskBinding">, launch?: { offline?: boolean; stateDir?: string; cwdFile?: string; restore?: boolean }): string {
   if (!launch?.offline && !(context.taskBinding && context.tasks?.get(context.taskBinding.taskId)?.offline)) return command;
   const state = launch?.stateDir ? " LUMENBOX_ROUTINE_STATE=" + quote(launch.stateDir) : "";
   // boxd persists the outer shell's cwd. Pass back only a directory, never source
   // a script or restore variables from the confined process in the outer shell.
+  // A restricted routine persists only pwd inside the filter. Never source saved exports.
+  const directory = launch?.cwdFile ? `readonly __cwd_file=${quote(launch.cwdFile)}
+mkdir -p -- "$LUMENBOX_ROUTINE_STATE" || exit 1
+${launch.restore ? 'if IFS= read -r here 2>/dev/null < "$__cwd_file" && [[ "$here" == /* ]]; then builtin cd -- "$here" || exit 1; fi' : ""}
+trap 'builtin pwd -P > "$__cwd_file"' EXIT
+` : "";
   const script = `readonly __offline_dir="$1"; shift
 if [[ -n "$__offline_dir" ]]; then trap 'builtin pwd -P > "$__offline_dir"' EXIT; fi
-${command}`;
+${directory}${command}`;
   return `__offline_run() {
   local marker next rc
   marker=$(/usr/bin/mktemp /tmp/lb-cwd.XXXXXXXX 2>/dev/null) || marker=""

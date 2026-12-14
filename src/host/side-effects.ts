@@ -69,7 +69,7 @@ const DECLARED: Record<string, SideEffect & { mixed?: boolean }> = {
   WaitForControl: { tier: "observe", mixed: true },
   // Ends the turn with nothing delivered; the reason goes in the record (INV-775).
   NothingToSay: { tier: "observe" },
-  browser_pages: { tier: "observe" },
+  browser_pages: { tier: "observe", mixed: true },
   browser_snapshot: { tier: "observe" },
   browser_verify_write: { tier: "observe" },
   RunOperation: { tier: "reach", action: "replay a taught browser operation" },

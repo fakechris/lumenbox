@@ -262,3 +262,42 @@ test("only explicit skill settings select the host sender across a real schedule
     }
   }
 });
+
+test("a scheduled peer inherits only the intersection and cannot launch on an unapproved route", async () => {
+  const { parseSchedule } = await import("./schedule.ts");
+  const parsed = parseSchedule("@every 1d");
+  assert.ok("schedule" in parsed);
+  const dir = tempDir("routine-peer-");
+  let sent = false, attempts = 0;
+  const reports: string[] = [], launched: string[] = [], rosters: string[][] = [];
+  const episode = await runEpisode({
+    team: [{ name: "Nova" }, { name: "Rex", tools: ["bash", "read_file", "write_file"] }], says: [],
+    shell: async command => { launched.push(command); return { stdout: "", stderr: "", exit_code: 0, timed_out: false }; },
+    script: ({ agent, offered, messages }) => {
+      if (agent === "Rex") {
+        rosters.push(offered);
+        if (!attempts++) return { call: "bash", input: { command: "opaque", network: true } };
+        reports.push(JSON.stringify(messages.at(-1)));
+        return { say: "Review complete." };
+      }
+      if (!sent) {
+        sent = true;
+        return { call: "SendToAgent", input: { target_id: "Rex", message: "Check the records", expect_result: false } };
+      }
+      return { say: "Recorded." };
+    },
+    drive: async ({ bus, registry, frontId }) => {
+      const world = await routineWorld({ bus, registry, frontId }, dir, () => [{
+        slug: "sync", name: "Sync", path: "/home/box/work/skills/sync/SKILL.md", schedule: parsed.schedule,
+        hostOutbound: true, allowedTools: ["SendToAgent", "bash", "read_file", "Fork"], whenIdle: "run",
+      }]);
+      assert.deepEqual(await world.start().runNow("sync"), { ok: true });
+      await world.settled();
+      await conversationIdle(bus, registry.resolve("Rex").id, "main");
+    },
+  });
+  episode.cleanup();
+  assert.ok(rosters.length && rosters.every(row => row.includes("read_file") && !row.includes("Fork") && !row.includes("write_file")));
+  assert.match(reports.join(""), /could not be verified/);
+  assert.deepEqual(launched, []);
+});
