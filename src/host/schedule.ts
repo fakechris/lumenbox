@@ -375,7 +375,7 @@ export class Scheduler {
    * routine taken for this run (`LiveRuns.begin`), which the run gives back as it ends.
    */
   private async launch(
-    skill: { hostOutbound?: boolean; process?: import("./routine-process.ts").RoutineProcess; slug: string; name: string; boxId?: string; urgency?: Urgency; escalate?: string },
+    skill: { allowedTools?: readonly string[]; hostOutbound?: boolean; process?: import("./routine-process.ts").RoutineProcess; slug: string; name: string; boxId?: string; urgency?: Urgency; escalate?: string },
     agent: string,
     run: RunToken,
     prompt: string,
@@ -399,6 +399,7 @@ export class Scheduler {
     const conversation = routineConversation(skill.slug);
     run.conversation = conversation;
     run.hostOutbound = skill.hostOutbound;
+    run.toolScope = routineOffered(skill.allowedTools);
     const original = started.retryOf ? this.live.retryOrigin(run.key, started.retryOf) : undefined;
     const candidates = started.retryOf ? original?.ids ?? [] : this.checks.assigned(run.key, started);
     const assigned = run.alertIds ?? candidates.filter(id => !this.incidents.done(run.key, id) && !this.incidents.unresolved(run.key, [id]));

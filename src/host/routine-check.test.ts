@@ -54,6 +54,10 @@ test("check: names a script inside the skill's own folder, and only on a schedul
   const readOnly = skill("schedule: @every 10m\nhandling: read-only\nallowed-tools: bash, Fork, read_file, ReportRoutineOutcome\n");
   assert.ok("skill" in readOnly);
   assert.deepEqual(readOnly.skill.allowedTools, ["read_file", "ReportRoutineOutcome"]);
+  const reads = skill("schedule: @every 10m\nhandling: read-only\nallowed-tools: WebSearch, ReadFeishuDoc, ReadHistory, Jobs, Fork, write_file, mcp__some__read, local_files\n");
+  assert.ok("skill" in reads);
+  assert.deepEqual(new Set(reads.skill.allowedTools), new Set(["WebSearch", "ReadFeishuDoc", "ReadHistory"]));
+  for (const name of ["Jobs", "Fork", "write_file", "some__read", "local_files"]) assert.ok(reads.note?.includes(name), name);
   assert.ok("problem" in skill("handling: readonly\n"));
   const unscheduled = skill("check: check.sh\n");
   assert.ok("problem" in unscheduled && /no schedule/.test(unscheduled.problem));

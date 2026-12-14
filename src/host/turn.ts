@@ -1984,7 +1984,12 @@ ${outcome.text}`;
   // Narrowed only when every message opening this turn came from a routine that declared its
   // tools. A person's message carries no scope, so a turn a person drives is never narrowed, and
   // two routines batched into one turn get only what both named.
-  const routineScope = sharedRoutineScope(inbound);
+  const routineRun = isRoutineConversation(conversation) ? deps.routineRunOf?.(conversation, workId) : undefined;
+  const bound = routineRun?.state === "taken" && routineRun.id === workId;
+  const shared = sharedRoutineScope(inbound);
+  const routineScope = bound && routineRun.toolScope ? new Set(routineRun.toolScope.filter(t => !shared || shared.has(t))) : shared;
+  const unbound = !bound && (unattended || (isRoutineConversation(conversation) && !personOpened));
+  const childTools = routineScope ? narrowTools(effectiveTools, [...routineScope]) : effectiveTools;
   // MCP tools of this box (INV-2806) narrowed by bundles + allowlist (INV-439, INV-2720).
   const boxServers = deps.bundles?.forBox(registry.boxOf(agent.id))?.mcpServers, mcp = deps.mcp?.forBox(registry.boxOf(agent.id).id);
   const currentAllowedMcp = () => (deps.templateSetup !== undefined ? [] : (mcp?.toolsFor(boxServers) ?? [])).filter(tool => toolAllowed(effectiveTools, tool.name) && (!routineScope || routineScope.has(tool.name)));
@@ -2038,8 +2043,7 @@ ${outcome.text}`;
     // wherever a person opened the turn and is reading for the answer.
     .filter(tool => silenceOffered || tool.name !== SILENCE_TOOL)
     .filter(tool => isRoutineConversation(conversation) || (tool.name !== ROUTINE_OUTCOME_TOOL && tool.name !== ROUTINE_OUTBOUND_TOOL))
-    // Routine scope (INV-691) + default withholding of fan-out tools on unattended routines (INV-2957).
-    .filter(tool => routineAllowsTool(tool.name, routineScope, unattended || (isRoutineConversation(conversation) && !personOpened)))
+    .filter(tool => routineAllowsTool(tool.name, routineScope, unbound))
     .filter(tool => !audit || AUDIT_READ_TOOLS.has(tool.name));
   const routineOutcomeOffered = isRoutineConversation(conversation) && !isForkConversation(conversation) && !audit;
   const baseRoster = applyRoutineOutcomeRoster(splitRoster(toolsInBox(delegateIn(offered, deps.boxEngines), { kind: deps.boxKind, workDir: deps.boxWorkDir }), silenceOffered), routineOutcomeOffered);
@@ -3289,7 +3293,7 @@ ${outcome.text}`;
       else if (blockedCapability) outcome = { text: "Not executed: this user work is waiting for its required tool. No unrelated work may replace it.", isError: true };
       else if (audit && (!auditValid() || !auditToolAllowed(audit, toolUse.name, toolInput))) {
         outcome = { text: "Review refused: this audit may only read its current evidence. It cannot create probe tasks, change work, send messages or write memory.", isError: true };
-      } else if (isolated || (calledTool === ROUTINE_OUTBOUND_TOOL && !offeredCapability) || (routineScope !== undefined && !canDispatch) || missing.known(calledTool) || ((effectiveTools !== undefined || PERSON_FACING_TOOLS.has(toolUse.name) || (deps.evalMode === true && EVAL_WITHHELD_TOOLS.has(toolUse.name))) && !offeredHere || !!work && requiredComputerTool && !offeredCapability)) {
+      } else if (isolated || (calledTool === ROUTINE_OUTBOUND_TOOL && !offeredCapability) || !routineAllowsTool(calledTool, undefined, unbound && !routineScope) || (routineScope !== undefined && !canDispatch) || missing.known(calledTool) || ((effectiveTools !== undefined || PERSON_FACING_TOOLS.has(toolUse.name) || (deps.evalMode === true && EVAL_WITHHELD_TOOLS.has(toolUse.name))) && !offeredHere || !!work && requiredComputerTool && !offeredCapability)) {
         if (work && !isolated && requiredComputerTool) { bus.workAttention?.capability(work, agent.id, calledTool, false); if (!missing.note(calledTool, "not offered in this run")) blockedCapability = calledTool; }
         outcome = { text: isolated ? `Tools are disabled in ${contextMode} context.` : missing.known(calledTool) ? missing.answer(calledTool) : calledTool === "RunOnHost" && !deps.hostRunner?.enabled ? HOST_EXECUTION_UNAVAILABLE : "This tool is unavailable in the current execution context.", isError: true };
       } else if (goal?.verify !== undefined && toolUse.name === "bash" && !commandIsConfirmed(goal, String((toolInput as { command?: unknown }).command ?? ""))) {
@@ -3376,7 +3380,7 @@ ${outcome.text}`;
             pendingWork: deps.pendingWork,
             orchestrations: deps.orchestrations, createBesideBatch: deps.createBesideBatch,
             mcpFace: deps.mcpFace,
-            modelRelay: deps.modelRelay, delegateProvider: answering, workerGrant: inbound[0]?.childScope?.worker, ...(effectiveTools ? { childTools: effectiveTools } : {}),
+            modelRelay: deps.modelRelay, delegateProvider: answering, workerGrant: inbound[0]?.childScope?.worker, childTools, routineParent: inbound[0]?.childScope?.routineParent,
             ...(deps.delegateSessions !== undefined ? { delegateSessions: deps.delegateSessions } : {}),
             ...(deps.acpDelegates !== undefined ? { acpDelegates: deps.acpDelegates } : {}),
             ...(deps.boxKind !== undefined ? { boxKind: deps.boxKind } : {}), ...(deps.boxWorkDir !== undefined ? { boxWorkDir: deps.boxWorkDir } : {}), ...(deps.boxEngines !== undefined ? { boxEngines: deps.boxEngines } : {}),

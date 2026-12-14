@@ -26,8 +26,13 @@ const SEND = "dws chat message send --cid cid_ops --text 'CPU > 90%'";
 /** A box double: files by absolute path, a directory listing derived from them, and the commands it ran. */
 function boxOf(files: Record<string, string>) {
   const ran: string[] = [];
+  const states: (string | undefined)[] = [];
+  const record = (command: string, opts?: { env?: Record<string, string> }) => {
+    states.push(opts?.env?.LUMENBOX_ROUTINE_STATE);
+    ran.push(command);
+  };
   return {
-    ran,
+    ran, states,
     box: {
       readFile: async (path: string) => {
         if (!(path in files)) throw new Error(`ENOENT: ${path}`);
@@ -42,8 +47,12 @@ function boxOf(files: Record<string, string>) {
         }
         return { path, entries: [...names].map(([name, type]) => ({ name, type, size: 1 })) };
       },
-      exec: async (command: string) => {
-        ran.push(command);
+      startJob: async (...args: Parameters<typeof record>) => {
+        record(...args);
+        return { job_id: "job-1", pid: 42, log_path: "/tmp/output" };
+      },
+      exec: async (...args: Parameters<typeof record>) => {
+        record(...args);
         return { stdout: "sent\n", stderr: "", exit_code: 0, timed_out: false, timeout_ms: 120_000 };
       },
     },
@@ -67,7 +76,7 @@ function world(agentId = "agent-ada", extra: Record<string, string> = {}) {
     limits: { budgetWindowHours: 24, wakesPerWindow: 30, wakeWindowMinutes: 10, approvalRequiredTools: [], approvalRequiredCommands: [] },
   });
   const outbox = new OutboxDrafts(join(root, "outbox-drafts.jsonl"));
-  const { box, ran } = boxOf(files);
+  const { box, ran, states } = boxOf(files);
   const bridge = createRoutineOutboundBridge({
     skillsFor: async () => ({ boxId: "box-1", skills: [skill] }),
     boxFor: () => box as never,
@@ -81,19 +90,19 @@ function world(agentId = "agent-ada", extra: Record<string, string> = {}) {
     bus: { reportProbe: () => {} },
     box, policy, outbox, routineOutbound: bridge,
   } as unknown as ToolContext;
-  const bash = (command: string) => dispatchTool("bash", { command }, context);
+  const bash = (command: string, network = false) => dispatchTool("bash", { command, network }, context);
   /** A person signed in on the page answers a parked draft with "approve and grant this version". */
   const approveOnPage = async (draftId: string, body: Record<string, unknown> = {}) => outboxRoute("POST /api/outbox/decide", {
     drafts: outbox, policy, routineGrants, resolveRoutine: bridge.resolve, readJson: async () => ({ id: draftId, decision: "approve_and_grant", ...body }),
     mayAnswer: () => true, by: () => "Chris", decider: () => "user:chris",
   });
-  return { files, ran, bash, context, routineGrants, outbox, approveOnPage, box, skill };
+  return { files, ran, states, bash, context, routineGrants, outbox, approveOnPage, box, skill };
 }
 
 test("a routine's bare shell send to its declared chat waits for a person's grant, runs under it, and stops again once a script is edited (INV-2972)", async () => {
   const w = world();
   // No grant: the command is not run.
-  const first = await w.bash(SEND);
+  const first = await w.bash(SEND, true);
   assert.equal(first.isError, true, first.text);
   assert.match(first.text, /not been approved by a person/);
   assert.doesNotMatch(first.text, /SendRoutineMessage/);
@@ -107,27 +116,26 @@ test("a routine's bare shell send to its declared chat waits for a person's gran
   assert.equal(w.routineGrants.activeProof("ops-watch", "agent-ada")?.by, "user:chris", "the grant is the signed-in person's, never a name in the request");
 
   // Valid grant: the shell send runs.
-  const granted = await w.bash(SEND);
+  const granted = await w.bash(SEND, true);
   assert.ok(!granted.isError, granted.text);
   assert.deepEqual(w.ran, [SEND]);
 
+  for (const background of [false, true]) {
+    const out = await dispatchTool("bash", { command: "run-worker", network: true, background }, w.context);
+    assert.ok(!out.isError, out.text);
+    const state = w.states.at(-1);
+    assert.equal(state, "/home/box/work/.lumenbox/routine-state/ops-watch/data");
+    w.files[state + "/cursor"] = String(background);
+    w.files[state + "/events.log"] = "another event";
+    assert.equal((await w.context.routineOutbound!.resolve("ops-watch", "agent-ada"))?.contentHash,
+      w.routineGrants.activeProof("ops-watch", "agent-ada")!.contentHash);
+  }
   // The agent edits a script in a subfolder: the grant no longer covers this routine.
   w.files[`${DIR}/scripts/alert.sh`] = "#!/bin/sh\ndws chat message send --cid cid_ops --text \"$1 and everyone else\"\n";
-  const stale = await w.bash(SEND);
+  const stale = await w.bash(SEND, true);
   assert.equal(stale.isError, true, stale.text);
   assert.match(stale.text, /changed since approval/);
-  assert.deepEqual(w.ran, [SEND], "the edited routine sent nothing");
-});
-
-test("a shell command that runs one of the routine's own scripts naming the declared chat is the same send (INV-2972)", async () => {
-  const w = world();
-  const run = await w.bash(`sh ${DIR}/scripts/alert.sh 'CPU > 90%'`);
-  assert.equal(run.isError, true, run.text);
-  assert.deepEqual(w.ran, []);
-  // A command that names neither the chat nor such a script is not an outbound step and is not held.
-  const plain = await w.bash("uptime");
-  assert.ok(!plain.isError, plain.text);
-  assert.deepEqual(w.ran, ["uptime"]);
+  assert.deepEqual(w.ran, [SEND, "run-worker", "run-worker"], "the edited routine sent nothing");
 });
 
 test("the routine's content hash covers every file in its folder, subfolders included (INV-2972)", async () => {
@@ -166,15 +174,15 @@ test("a shell send refused by the outbound gate blocks its run, and a later decl
   const w = world();
   const run: RoutineRunMarks = { state: "taken" };
   const context = { ...w.context, routineRunOf: () => run } as ToolContext;
-  const refused = await dispatchTool("bash", { command: SEND }, context);
+  const refused = await dispatchTool("bash", { command: SEND, network: true }, context);
   assert.equal(refused.isError, true);
   assert.deepEqual(w.ran, [], "nothing was sent");
-  assert.match(run.parked?.reason ?? "", /command referencing a declared target refused/);
+  assert.match(run.parked?.reason ?? "", /Network launch refused/);
   assert.equal(run.parked?.draftId, undefined, "a refusal parks no draft");
   dispatchRoutineOutcome({ outcome: "done" }, "routine/ops-watch", () => run);
   const end = routineRunEnd<{ result: "done" | "blocked"; reason?: string }>({ result: "done" }, run, undefined);
   assert.equal(end.result, "blocked");
-  assert.match(end.reason ?? "", /command referencing a declared target refused/);
+  assert.match(end.reason ?? "", /Network launch refused/);
 });
 
 test("a skill without host delivery keeps its tools and normal command policy", async () => {
@@ -189,4 +197,70 @@ test("a skill without host delivery keeps its tools and normal command policy", 
   w.context.policy!.stop("agent-ada", "owner");
   assert.equal((await w.bash("vendor-cli query cid_ops")).isError, true);
   assert.equal(w.ran.length, 3);
+});
+
+test("network isolation follows the grant even with opaque commands, children and background jobs", async () => {
+  const { childScope } = await import("./child-scope.ts");
+  const w = world();
+  const parent = childScope({ ...w.context, childTools: ["bash"] });
+  assert.deepEqual(parent.tools, ["bash"]);
+  const child = { ...w.context, conversation: "fork/one", routineParent: parent.routineParent };
+  const run: RoutineRunMarks = { state: "taken", hostOutbound: true };
+  for (const context of [w.context, child]) for (const background of [false, true]) {
+    for (const command of ["printf cid_ops", "sh scripts/alert.sh", "report --destination $ROOM", "uptime"]) {
+      const local = await dispatchTool("bash", { command, background }, { ...context, routineRunOf: () => run });
+      assert.ok(!local.isError, local.text);
+      assert.match(local.text, /Network isolated/);
+      assert.match(w.ran.at(-1)!, /seccomp_load/);
+      assert.equal(run.parked, undefined);
+      const count = w.ran.length;
+      const needsNetwork = await dispatchTool("bash", { command, background, network: true }, context);
+      assert.equal(needsNetwork.isError, true);
+      assert.equal(w.ran.length, count);
+    }
+  }
+  assert.equal(w.outbox.waiting().length, 0);
+  const host = await dispatchTool("bash", { command: "opaque" }, { ...w.context, boxKind: "host" });
+  assert.equal(host.isError, true);
+  const missing = await dispatchTool("bash", { command: "opaque", network: true }, {
+    ...w.context, routineOutbound: undefined, routineRunOf: () => run,
+  });
+  assert.equal(missing.isError, true);
+  assert.match(run.parked?.reason ?? "", /could not be verified/);
+});
+
+test("partial approval, withdrawal, a different box and a stop cannot unlock an opaque launch", async () => {
+  const w = world();
+  const first = w.skill.outbound![0]!;
+  w.skill.outbound = [first, { ...first, target: "room2" }];
+  const path = DIR + "/SKILL.md";
+  w.files[path] = w.files[path]!.replace("cid_ops", "cid_ops,send_alert:dingtalk:room2");
+  const { contentHash } = (await w.context.routineOutbound!.resolve("ops-watch", "agent-ada"))!;
+  const proof = { agentId: "agent-ada", slug: "ops-watch", by: "user:chris", contentHash };
+  w.routineGrants.approve({ ...proof, grants: [first] });
+  assert.equal((await w.bash("worker", true)).isError, true);
+  w.routineGrants.approve({ ...proof, grants: w.skill.outbound });
+  assert.ok(!(await w.bash("worker", true)).isError);
+  const foreign = { ...w.context, registry: { boxOf: () => ({ id: "elsewhere" }) } } as unknown as ToolContext;
+  assert.equal((await dispatchTool("bash", { command: "worker", network: true }, foreign)).isError, true);
+  assert.equal(w.routineGrants.revoke(proof.slug, proof.by, undefined, proof.agentId), true);
+  assert.equal((await w.bash("worker", true)).isError, true);
+  w.routineGrants.approve({ ...proof, grants: w.skill.outbound });
+  w.context.policy!.stop("agent-ada", "owner");
+  assert.equal((await w.bash("worker", true)).isError, true);
+  assert.deepEqual(w.ran, ["worker"]);
+});
+
+test("dispatch repeats the live run scope on direct and gateway calls", async () => {
+  const w = world();
+  const run: RoutineRunMarks = { state: "taken", toolScope: ["ReadHistory", "ReportRoutineOutcome"] };
+  const context = { ...w.context, routineRunOf: () => run };
+  for (const name of ["Fork", "Orchestrate", "Delegate", "SendToAgent", "bash", "write_file", "Jobs", "ReadUnknown"]) {
+    for (const call of [name, "UseMcpTool"]) {
+      const result = await dispatchTool(call, { tool: name }, context);
+      assert.equal(result.outcome, "refused");
+      assert.match(result.text, /routine's scope/);
+    }
+  }
+  assert.deepEqual(w.ran, []);
 });

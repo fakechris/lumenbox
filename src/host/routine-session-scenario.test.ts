@@ -227,17 +227,19 @@ test("a read-only delegation can reach a human without any chat or approval tool
 test("only explicit skill settings select the host sender across a real scheduler turn", async () => {
   const { parseSkillFile, skillFrom } = await import("./skills.ts");
   const { routinesOf } = await import("./routine-kinds.ts");
-  for (const [header, expected] of [["", false], ["outbound: send_alert:feishu:oc_ops", true],
-    ["outbound: send_alert:feishu:oc_ops\nallowed-tools: bash", false], ["allowed-tools: bash, SendRoutineMessage", true]] as const) {
+  for (const [header, expected, restricted] of [["", false, false], ["outbound: send_alert:feishu:oc_ops", true, false],
+    ["allowed-tools: Fork", false, false], ["", false, true], ["handling: read-only\nallowed-tools: WebFetch, Fork, write_file", false, false],
+    ["outbound: send_alert:feishu:oc_ops\nallowed-tools: bash", false, false], ["allowed-tools: bash, SendRoutineMessage", true, false]] as const) {
     const parsed = skillFrom("sync", parseSkillFile("---\nname: Sync\ndescription: Check service\nschedule: @every 15m\n" + header + "\n---\nUse the configured service client."));
     assert.ok("skill" in parsed);
     const [schedule] = routinesOf("default", [parsed.skill]).scheduled;
+    assert.ok(schedule);
     const dir = tempDir("sender-scope-");
-    const observations: boolean[] = [];
+    const observations: string[][] = [];
     const episode = await runEpisode({
-      team: [{ name: "Nova" }], says: [],
+      team: [{ name: "Nova", ...(restricted ? { tools: ["ReportRoutineOutcome", "read_file"] } : {}) }], says: [],
       script: ({ offered, messages }) => {
-        observations.push(offered.includes("SendRoutineMessage"));
+        observations.push(offered);
         if (JSON.stringify(messages.at(-1)).includes("Routine outcome recorded")) return { say: "no external action" };
         return { call: "ReportRoutineOutcome", input: { outcome: "noop", reason: "no changes" } };
       },
@@ -249,6 +251,14 @@ test("only explicit skill settings select the host sender across a real schedule
       },
     });
     episode.cleanup();
-    assert.ok(observations.length && observations.every(observed => observed === expected), header + JSON.stringify(observations));
+    assert.ok(observations.length);
+    for (const offered of observations) {
+      assert.equal(offered.includes("SendRoutineMessage"), expected, header);
+      assert.equal(offered.includes("Fork"), !restricted && (schedule.allowedTools?.includes("Fork") ?? true), header + JSON.stringify(offered));
+      if (header.includes("read-only")) {
+        assert.ok(offered.includes("WebFetch"));
+        assert.ok(!offered.includes("write_file"));
+      }
+    }
   }
 });

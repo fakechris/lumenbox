@@ -107,6 +107,7 @@ export interface RoutineRunMarks {
   resumedFrom?: string;
   reconcile?: boolean;
   hostOutbound?: boolean;
+  toolScope?: readonly string[];
   clarifying?: boolean;
   incident?: import("./routine-incidents.ts").IncidentActions;
   state: "taken" | "ended";

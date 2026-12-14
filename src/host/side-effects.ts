@@ -46,13 +46,13 @@ export interface SideEffect {
   action?: string;
 }
 
-const DECLARED: Record<string, SideEffect> = {
+const DECLARED: Record<string, SideEffect & { mixed?: boolean }> = {
   // Looks.
   FindMcpTool: { tier: "observe" },
   read_file: { tier: "observe" },
   list_dir: { tier: "observe" },
   Teammates: { tier: "observe" },
-  Jobs: { tier: "observe" },
+  Jobs: { tier: "observe", mixed: true },
   ReadHistory: { tier: "observe" }, SearchHistory: { tier: "observe" }, // every conversation it may read (INV-1751)
   ReadKept: { tier: "observe" },
   OtherThreads: { tier: "observe" },
@@ -66,7 +66,7 @@ const DECLARED: Record<string, SideEffect> = {
   PoppyConverse: { tier: "reach", action: "send a message to a company's agent" },
   WebSearch: { tier: "observe" },
   ReadFeishuDoc: { tier: "observe" },
-  WaitForControl: { tier: "observe" },
+  WaitForControl: { tier: "observe", mixed: true },
   // Ends the turn with nothing delivered; the reason goes in the record (INV-775).
   NothingToSay: { tier: "observe" },
   browser_pages: { tier: "observe" },
@@ -74,7 +74,7 @@ const DECLARED: Record<string, SideEffect> = {
   browser_verify_write: { tier: "observe" },
   RunOperation: { tier: "reach", action: "replay a taught browser operation" },
   browser_read: { tier: "observe" },
-  browser_scroll: { tier: "observe" },
+  browser_scroll: { tier: "observe", mixed: true },
   browser_wait_for: { tier: "observe" },
 
   // The box, the agent's own records, the board, the team, and the person who asked.
@@ -135,13 +135,20 @@ const DECLARED: Record<string, SideEffect> = {
   // Authority.
   RunOnHost: { tier: "credential", action: "run a command on the person's own machine" },
   // This computer (INV-2394): reading a connected folder is a read; a copy out and a command ask by themselves (local-consent.ts).
-  local_files: { tier: "observe" },
+  local_files: { tier: "observe", mixed: true },
   local_copy: { tier: "self", action: "copy a file between this computer and the sandbox" },
   local_run: { tier: "credential", action: "run a command on this computer" },
   browser_fill_secret: { tier: "credential", action: "type a stored secret into a web page" },
   CreateAgent: { tier: "credential", action: "create a new agent with its own tools" },
   UpdateAgent: { tier: "credential", action: "change an agent's tools or instructions" },
 };
+
+/** A tool-level scope must cover every input, including actions such as Jobs.kill. */
+export function routineReadTool(name: string): boolean {
+  const capability = DECLARED[name];
+  return name === "ReportRoutineOutcome" || name === "Checkpoint" ||
+    (capability?.tier === "observe" && !capability.mixed);
+}
 
 /** Every tool this file declares, for the guard that holds it to the real tool list. */
 export function declaredTools(): readonly string[] {
@@ -175,7 +182,7 @@ export function sideEffectOf(tool: string, input: Record<string, unknown> = {}):
     return { tier: "self" };
   }
   const declared = DECLARED[tool];
-  if (declared !== undefined) return declared;
+  if (declared !== undefined) return declared.mixed ? { tier: declared.tier } : declared;
   // A delegated engine's own tool, as the MCP face names what it does not map: read by what it
   // maps to here, so an engine reading a file is not counted as reaching outside. Unmapped, it is
   // an engine tool we cannot see into, which is `reach` like any other.

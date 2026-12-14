@@ -48,6 +48,7 @@ export interface Run {
   onAdmitted?: () => void;
   reconcile?: boolean;
   hostOutbound?: boolean;
+  toolScope?: readonly string[];
   clarifying?: boolean;
   historyLength?: number;
   resumedFrom?: string;
