@@ -6,7 +6,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { rmSync } from "node:fs";
 import { join } from "node:path";
-import { itemBrief, Orchestrations, parsePlan, planCalls, type OrchestrationPlan } from "./orchestrate.ts";
+import { itemBrief, Orchestrations, orchestrationSettings, parsePlan, planCalls, type OrchestrationPlan } from "./orchestrate.ts";
 import { PendingWork } from "./pending-work.ts";
 import { PolicyGate } from "./policy.ts";
 import { dispatchTool, readHandoff } from "./tools.ts";
@@ -17,7 +17,7 @@ useTempDirCleanup();
 
 type RunChild = (agentId: string, conversation: string, brief: string) => Promise<string>;
 
-function harness(confirmAt = 20) {
+function harness(confirmAt?: number, isCancelled?: (work: string) => boolean) {
   const dir = tempDir("agentbox-orchestrate-");
   const policy = new PolicyGate({
     path: join(dir, "policy.jsonl"),
@@ -25,7 +25,7 @@ function harness(confirmAt = 20) {
     spentSince: () => 0,
   });
   const delivered: { agentId: string; text: string; conversation: string }[] = [];
-  const make = (runChild: RunChild, concurrency = 4) =>
+  const make = (runChild: RunChild, concurrency?: number, threshold = confirmAt) =>
     new Orchestrations({
       pendingWork: new PendingWork(join(dir, "pending-work.jsonl")),
       policy,
@@ -33,8 +33,9 @@ function harness(confirmAt = 20) {
       readHandoff,
       deliver: (agentId, text, conversation) => { delivered.push({ agentId, text, conversation }); return true; },
       resultsDir: join(dir, "orchestrations"),
-      confirmAt,
-      concurrency,
+      ...(threshold !== undefined ? { confirmAt: threshold } : {}),
+      ...(concurrency !== undefined ? { concurrency } : {}),
+      ...(isCancelled ? { isCancelled } : {}),
     });
   return { dir, policy, delivered, make, ledger: () => new PendingWork(join(dir, "pending-work.jsonl")), cleanup: () => rmSync(dir, { recursive: true, force: true }) };
 }
@@ -120,7 +121,7 @@ test("with a reduce brief the reducer sees every answer and its summary is what 
 });
 
 test("past the threshold nothing runs until the person confirms; a second submit does not ask twice", async () => {
-  const h = harness();
+  const h = harness(20);
   try {
     const child = answering();
     const orchestrations = h.make(child.runChild);
@@ -146,7 +147,7 @@ test("past the threshold nothing runs until the person confirms; a second submit
 });
 
 test("a declined plan runs nothing and says so", async () => {
-  const h = harness();
+  const h = harness(20);
   try {
     const child = answering();
     const orchestrations = h.make(child.runChild);
@@ -161,7 +162,7 @@ test("a declined plan runs nothing and says so", async () => {
 });
 
 test("30 items and a summary with a restart in the middle cost exactly 31 sub-agent turns", async () => {
-  const h = harness(100);
+  const h = harness();
   try {
     // The first process answers twelve items, then dies with its four workers mid-turn.
     let firstCalls = 0;
@@ -205,7 +206,7 @@ test("answers belong to one run: a finished plan asked again runs afresh, and an
 });
 
 test("two plans whose confirmation reads the same both start when it is granted", async () => {
-  const h = harness();
+  const h = harness(20);
   try {
     const child = answering();
     const orchestrations = h.make(child.runChild);
@@ -229,7 +230,7 @@ test("a plan whose confirmation is gone after a restart is reported and closed; 
   const h = harness();
   try {
     const child = answering();
-    const { approval } = h.make(child.runChild).submit({ ...who, plan: plan(25) });
+    const { approval } = h.make(child.runChild, 4, 20).submit({ ...who, plan: plan(25) });
     assert.deepEqual(h.make(child.runChild).recover(), { resumed: 0, closed: 0 });
     h.policy.deny(approval!.id);
     assert.deepEqual(h.make(child.runChild).recover(), { resumed: 0, closed: 1 });
@@ -253,4 +254,55 @@ test("a fork cannot submit a plan, and Orchestrate is withheld from forks", asyn
   );
   assert.equal(outcome.isError, true);
   assert.equal(submitted, 0);
+});
+
+test("batch size alone never parks a plan, including the reducer (INV-3072)", async () => {
+  const h = harness();
+  try {
+    for (const [size, reduce] of [[20, true], [21, false], [501, true]] as const) {
+      const child = answering(), host = h.make(child.runChild);
+      const started = await dispatchTool("Orchestrate", { ...plan(size, reduce) }, {
+        agent: { id: "ada", profile: { name: "Ada" } }, conversation: "main", orchestrations: host,
+      } as unknown as Parameters<typeof dispatchTool>[2]);
+      assert.match(started.text, /Started/);
+      await host.idle();
+      assert.equal(child.briefs.length, size + Number(reduce));
+      assert.equal(child.peak(), 4);
+      if (reduce) assert.ok(child.briefs.at(-1)!.includes("answer for " + size));
+      assert.equal(h.ledger().open().length, 0);
+    }
+    assert.equal(h.policy.pending().length, 0);
+    assert.equal(h.delivered.length, 3);
+  } finally { h.cleanup(); }
+});
+
+test("stopping a large batch prevents further dispatch and reduction", async () => {
+  let stopped = false, calls = 0;
+  const h = harness(undefined, () => stopped);
+  try {
+    const host = h.make(async () => {
+      calls++;
+      stopped = true;
+      return "stopped";
+    }, 1);
+    host.submit({ ...who, workId: "w", plan: plan(201, true) });
+    await host.idle();
+    assert.equal(calls, 1);
+    assert.equal(h.delivered.length, 0);
+  } finally { h.cleanup(); }
+});
+
+test("host settings tune concurrency and opt in to volume approval independently", async () => {
+  assert.deepEqual(orchestrationSettings({}), {});
+  assert.deepEqual(orchestrationSettings({ AGENTBOX_ORCHESTRATE_CONFIRM_AT: "invalid" }), { confirmAt: 0 });
+  const settings = orchestrationSettings({ AGENTBOX_ORCHESTRATE_CONCURRENCY: "7", AGENTBOX_ORCHESTRATE_CONFIRM_AT: "21" });
+  const h = harness(settings.confirmAt);
+  try {
+    const child = answering(), host = h.make(child.runChild, settings.concurrency);
+    assert.equal(host.submit({ ...who, plan: plan(21) }).approval, undefined);
+    await host.idle();
+    assert.equal(child.peak(), 7);
+    assert.ok(host.submit({ ...who, plan: plan(21, true) }).approval);
+    assert.equal(child.briefs.length, 21);
+  } finally { h.cleanup(); }
 });

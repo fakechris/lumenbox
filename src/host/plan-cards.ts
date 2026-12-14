@@ -9,21 +9,23 @@
  * plan's one result message is what wakes the parent (task-deps.ts skips its release wake: the cards
  * are closed as `plan`).
  *
- * Past `ORCHESTRATE_CONFIRM_AT` items a plan is a batch, and a card per item would bury the board:
+ * Past `ITEM_CARD_LIMIT` items a plan is a batch, and a card per item would bury the board:
  * it gets one card for the whole plan instead. A plan submitted with no task in hand leaves no cards.
  */
 
 import { currentTaskOf } from "./autonomy-level.ts";
-import { ORCHESTRATE_CONFIRM_AT, type PlanBoard } from "./orchestrate.ts";
+import type { PlanBoard } from "./orchestrate.ts";
 import { PLAN_ACTOR } from "./task-deps.ts";
 import type { TaskStore } from "./tasks.ts";
+
+const ITEM_CARD_LIMIT = 20;
 
 export function planCards(tasks: TaskStore): PlanBoard {
   return {
     open({ agentId, parent, plan,taskId, recorded }) {
       const task = currentTaskOf({ agent: { id: agentId }, conversation: parent, tasks, ...(taskId?{taskBinding:{taskId}}:{}) });
       if (task === undefined) return [];
-      const titles = plan.items.length <= ORCHESTRATE_CONFIRM_AT
+      const titles = plan.items.length <= ITEM_CARD_LIMIT
         ? plan.items.map((item, index) => `${plan.brief} — ${index + 1}/${plan.items.length}: ${item}`)
         : [`${plan.brief} — all ${plan.items.length} items`];
       const cards = titles

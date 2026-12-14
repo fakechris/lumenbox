@@ -61,7 +61,7 @@ import { ModelRelay } from "./model-relay.ts";
 import { DelegateSessions } from "./delegate-sessions.ts"; import { enginesOffered } from "./presets.ts";
 import { EXTENSIONS_SERVER, Extensions, extensionsDir } from "./extensions.ts";
 import { Effects } from "./effects.ts"; import { pendingReminders, reminderPrompt } from "./reminders.ts";
-import { Orchestrations } from "./orchestrate.ts"; import { planCards } from "./plan-cards.ts"; import { watchDependencies } from "./task-deps.ts";
+import { Orchestrations, orchestrationSettings } from "./orchestrate.ts"; import { planCards } from "./plan-cards.ts"; import { watchDependencies } from "./task-deps.ts";
 import { FileVersions } from "./files.ts";
 import {
   giveUpNote,
@@ -971,6 +971,7 @@ export class Orchestrator {
             },
             readHandoff, ...(this.tasks !== undefined ? { board: planCards(this.tasks) } : {}), // a plan from a turn working a task: its items are cards that task waits on (INV-1740)
             deliver: this.tell,
+            ...orchestrationSettings(process.env),
             resultsDir: () => process.env.AGENTBOX_ORCHESTRATIONS ?? join(agentboxHome(), "orchestrations"),
             log: line => console.error(`[orchestrate] ${line}`),
           });

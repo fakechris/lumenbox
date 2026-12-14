@@ -6,7 +6,7 @@
  * turn and the model schedules them by hand. Thirty items and a summary meant batches the model had
  * to track itself, and a restart made it forget which batches had finished. A **plan** says the
  * whole job at once — the items, what to ask about each, what to do with the answers — so the
- * harness can count it, ask the person when it is large, run it with bounded concurrency, and pick
+ * harness can count it, apply any configured confirmation policy, run it with bounded concurrency, and pick
  * it back up after a restart without re-running what finished.
  *
  * The plan is data, not code. Manus Cue's workflow addon lets the model write JavaScript for this
@@ -16,7 +16,7 @@
  * deterministically by construction; what it gives up is branching, which "N items → answers →
  * one summary" does not need.
  *
- * - **Counted exactly.** Calls = items + the reducer. Above `confirmAt` the person confirms first
+ * - **Counted exactly.** Calls = items + the reducer. With an explicit threshold, above `confirmAt` the person confirms first
  *   (`Policy.requestConfirmation`, the INV-861 path); nothing runs until they do.
  * - **Idempotent by position, within one run.** Each item's answer is kept under the run (its ledger
  *   record) and its index, so a plan resumed after a restart runs only the items without an answer,
@@ -38,10 +38,6 @@ import type { OpenFork, PendingWork } from "./pending-work.ts";
 import { describeRunResult, planResult } from "./run-result.ts";
 import type { PendingApproval } from "./policy.ts";
 
-/** Above this many sub-agent calls the person confirms before anything runs. */
-export const ORCHESTRATE_CONFIRM_AT = 20;
-/** A plan may not name more items than this: past it, it is a batch job, not a fan-out. */
-export const MAX_ORCHESTRATE_ITEMS = 200;
 /** Items running at once, by default. Each is a full model turn. */
 export const ORCHESTRATE_CONCURRENCY = 4;
 /** How much of one item's answer reaches the parent when there is no reducer. */
@@ -67,12 +63,12 @@ interface ItemResult {
 }
 
 /** Reads a plan from tool input, or says what is wrong with it. */
-export function parsePlan(input: Record<string, unknown>, maxItems = MAX_ORCHESTRATE_ITEMS): { plan: OrchestrationPlan } | { problem: string } {
+export function parsePlan(input: Record<string, unknown>, maxItems?: number): { plan: OrchestrationPlan } | { problem: string } {
   const text = (key: string) => (typeof input[key] === "string" ? (input[key] as string).trim() : "");
   const items = Array.isArray(input.items) ? input.items.map(item => String(item).trim()).filter(item => item !== "") : [];
   if (text("brief") === "") return { problem: "A plan needs a brief: what the whole job is for." };
   if (items.length === 0) return { problem: "A plan needs at least one item." };
-  if (items.length > maxItems) return { problem: `${items.length} items is more than the ${maxItems} a plan may hold. Split the job, or narrow it.` };
+  if (maxItems !== undefined && items.length > maxItems) return { problem: `${items.length} items is more than the ${maxItems} a plan may hold. Split the job, or narrow it.` };
   if (!text("prompt").includes("{{item}}")) return { problem: "The prompt must contain {{item}}, where each item goes." };
   if (text("reduce") !== "" && !text("reduce").includes("{{results}}")) {
     return { problem: "The reduce brief must contain {{results}}, where the items' answers go." };
@@ -164,6 +160,25 @@ interface Running {
   cards: string[];
 }
 
+/** Only the operator can set these values. An invalid explicit threshold must not silently waive approval. */
+export function orchestrationSettings(env: NodeJS.ProcessEnv): Pick<OrchestrationDeps, "concurrency" | "confirmAt"> {
+  const settings: Pick<OrchestrationDeps, "concurrency" | "confirmAt"> = {};
+  const slots = env.AGENTBOX_ORCHESTRATE_CONCURRENCY?.trim();
+  if (slots) {
+    if (Number.isSafeInteger(Number(slots)) && Number(slots) > 0) settings.concurrency = Number(slots);
+    else console.error(`[config] Invalid AGENTBOX_ORCHESTRATE_CONCURRENCY, using ${ORCHESTRATE_CONCURRENCY}`);
+  }
+  const threshold = env.AGENTBOX_ORCHESTRATE_CONFIRM_AT?.trim();
+  if (threshold) {
+    if (Number.isSafeInteger(Number(threshold)) && Number(threshold) >= 0) settings.confirmAt = Number(threshold);
+    else {
+      console.error("[config] Invalid AGENTBOX_ORCHESTRATE_CONFIRM_AT, asking before every plan");
+      settings.confirmAt = 0;
+    }
+  }
+  return settings;
+}
+
 export class Orchestrations {
   private readonly active = new Map<string, Promise<void>>();
 
@@ -232,7 +247,7 @@ export class Orchestrations {
           `arrive here as one message. Do not submit it again.`,
       };
     }
-    const confirmAt = this.deps.confirmAt ?? ORCHESTRATE_CONFIRM_AT;
+    const confirmAt = this.deps.confirmAt ?? Infinity;
     const needsConfirm = calls > confirmAt;
     const approval = needsConfirm
       ? this.deps.policy.requestConfirmation({
