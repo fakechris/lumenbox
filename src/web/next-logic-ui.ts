@@ -26,6 +26,7 @@ function nextStateOf(row: { status: string; receipt?: unknown; reading?: { phase
   if (phase === "checking") return { key: "checking", tone: "run" };
   if (phase === "working") return { key: "running", tone: "run" };
   if (phase === "queued") return { key: "queued", tone: "run" };
+  if (blocker === "handoff") return { key: "handoff", tone: "need" };
   if (blocker === "empty_output") return { key: "noReply", tone: "need" };
   // Waiting on a tool or after a failure is stuck; waiting on the person is theirs to answer.
   if (["capability", "failed", "interrupted", "model_auth_rejected"].includes(blocker)) return { key: "stuck", tone: "stuck" };
@@ -33,7 +34,7 @@ function nextStateOf(row: { status: string; receipt?: unknown; reading?: { phase
   if (phase === "needs" && row.receipt && row.status === "blocked") return { key: "answered", tone: "run" };
   if (phase === "needs" || blocker === "confirmation") return { key: "answer", tone: "need" };
   // A request between two slices of its own is still being worked on.
-  if (blocker === "execution" && row.status === "doing") return { key: "running", tone: "run" };
+  if (blocker === "plan") return { key: "running", tone: "run" };
   return { key: "waiting", tone: "idle" };
 }
 
@@ -46,7 +47,7 @@ function nextGroupOf(stateKey: string, owed = false): string {
   if (stateKey === "paused") return "others";
   if (owed) return "you";
   if (stateKey === "running" || stateKey === "queued" || stateKey === "checking" || stateKey === "waiting" || stateKey === "answered") return "running";
-  if (stateKey === "answer" || stateKey === "stuck" || stateKey === "proposal" || stateKey === "noReply" || stateKey === "review") return "others";
+  if (stateKey === "handoff" || stateKey === "answer" || stateKey === "stuck" || stateKey === "proposal" || stateKey === "noReply" || stateKey === "review") return "others";
   return "done";
 }
 

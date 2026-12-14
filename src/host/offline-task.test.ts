@@ -35,6 +35,13 @@ test("unrelated successes cannot make a blocked action look active (INV-3015)", 
   assert.match(facts.suffix(true, false), /refused/);
   facts.record("bash", extract, { text: "ok" });
   assert.equal(facts.suffix(false, false), "");
+  const update = { action: "update", id: "t1", due: "2099-01-01T10:30:00Z", note: "private note" };
+  facts.record("Tasks", update, { text: "paused", isError: true });
+  facts.record("Tasks", { ...update, id: "t2" }, { text: "ok" });
+  assert.match(facts.suffix(false, true), /任务日期更新失败/);
+  assert.doesNotMatch(facts.suffix(false, true), /private note|t1|2099/);
+  facts.record("Tasks", { ...update, due: "2099-01-01T11:00:00Z" }, { text: "ok" });
+  assert.equal(facts.suffix(false, true), "", "a corrected date for that same task clears the notice");
   facts.record("alerts__close", {}, { text: "", isError: true, approval: { id: "ap1" } });
   assert.match(facts.suffix(false, false), /awaiting approval/);
 });

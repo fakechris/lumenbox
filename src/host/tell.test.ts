@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { satisfies } from "./action-claims.ts";
 import { GOAL_BOOKKEEPING_TOOLS } from "./goal-mode.ts";
 import { PushBudget } from "./push-budget.ts";
 import { QuietQueue } from "./quiet-delivery.ts";
@@ -162,7 +161,7 @@ test("a Tell waits on an open question of the same turn, and on nothing else", (
 test("telling is not finishing: a Tell is no filed answer, no work done, and no evidence that anything was sent or checked", () => {
   assert.equal(BOOKKEEPING_TOOLS.has(TELL), false, "prose beside a Tell is not promoted to the turn's answer");
   assert.equal(GOAL_BOOKKEEPING_TOOLS.has(TELL), true, "a continuation that only told the person something did no work");
-  assert.deepEqual((["send", "save", "schedule", "check"] as const).filter(claim => satisfies(claim, TELL)), [], "\"I sent it\" is not backed by having told the person");
+
   assert.equal(PERSON_FACING_TOOLS.has(TELL), true, "withheld, like a question, on a turn no person is party to");
 });
 

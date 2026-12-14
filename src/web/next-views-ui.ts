@@ -34,6 +34,7 @@ function ignoredLine(ignored) {
 
 /** What an inbox item asks, in the page's own words where the server's are bookkeeping. */
 function owedText(item) {
+  if (item.requestWait === "handoff") return t("ui.wr.blocker.handoff");
   if (item.expired) return t("ui.next.resolve.expired." + item.resolution.help, { at: new Date(item.expired.at).toLocaleString() });
   if (item.choice) return item.choice.question.split("\\n").slice(1).join("\\n").trim();
   if (item.resolution && item.resolution.kind !== "retry") return t("ui.next.resolve." + item.resolution.kind + "Detail");

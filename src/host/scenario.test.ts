@@ -3363,9 +3363,9 @@ test("a preference said before two compactions is in the ledger with provenance 
       const work = bus.workAttention!.get(frontId, "main")!;
       const execution = workRegistry(registry, frontId, "main", workStateConversation(work, "main"), work);
       for (const entry of filler(1000, 80)) execution.appendTranscript(frontId, entry);
-      await say("再继续");
+      await say("再继续", "continue");
       assert.equal(summaries, 2, "and the second compacted the first summary");
-      await say("给我一份报告");
+      await say("给我一份报告", "continue");
     },
   });
   try {
@@ -3431,7 +3431,7 @@ test("what the host opened — an audit in the record, a host prompt now — is 
       // Enough work follows for the reminder's own exchange to fall in the part summarised next.
       const execution = workRegistry(registry, frontId, "main", workStateConversation(current, "main"), current);
       for (const entry of filler(1000, 140)) execution.appendTranscript(frontId, entry);
-      await say("再继续");
+      await say("再继续", "continue");
     },
   });
   try {
@@ -3501,77 +3501,31 @@ test("a corrected fact replaces the old one, a repeated preference starts its de
   } finally { result.cleanup(); }
 });
 
-test("a reply that claims the email was sent with no send call is sent back, and the model then sends it (INV-779)", async () => {
-  const sent: unknown[] = [];
-  const mcp = {
-    forBox() { return this; }, toolsFor: () => [{ name: "google__send_email", description: "Send an email.", inputSchema: { type: "object", properties: { to: { type: "string" }, body: { type: "string" } } } }],
-    isHostTool: () => false,
-    owns: (name: string) => name === "google__send_email",
-    call: async (_name: string, input: unknown) => { sent.push(input); return "sent"; },
-    callDetailed: async (_name: string, input: unknown) => { sent.push(input); return { text: "sent" }; },
-    describeTools: () => "google__send_email",
-  };
-  const conduct: string[] = [];
-  const original = console.error;
-  console.error = (...args: unknown[]) => { const line = args.map(String).join(" "); if (line.includes("[conduct]")) conduct.push(line); };
-  let nudge = "";
-  let result: Awaited<ReturnType<typeof runEpisode>>;
+test("a sentence about an action cannot dispatch a tool or authorize another attempt", async () => {
+  let calls = 0;
+  const result = await runEpisode({
+    team: [{ name: "Nova" }], says: ["Review the draft without sending anything."],
+    script: () => ++calls === 1 ? {say:"邮件已发送。"} : {call:"write_file",input:{path:"/home/box/work/unwanted",content:"unexpected"}},
+  });
   try {
-    result = await runEpisode({
-      team: [{ name: "Nova" }], says: ["给王总发封邮件说报价明天给他"],
-      mcp: mcp as never,
-      script: ({ round, messages }) => {
-        if (round === 0) return { say: "好的，邮件已发送给王总。" };
-        if (round === 1) {
-          const last = messages.at(-1);
-          nudge = typeof last?.content === "string" ? last.content : JSON.stringify(last?.content);
-          return { call: "google__send_email", input: { to: "wang@example.com", body: "报价明天给您。" } };
-        }
-        return { say: "已发送给王总。" };
-      },
-    });
-  } finally { console.error = original; }
-  try {
-    assert.match(nudge, /\[harness\] 你说你已经发送/, "the send-back names the claim");
-    assert.match(nudge, /真实状态|先调用工具/);
-    assert.equal(sent.length, 1, "the model then actually sent it");
-    assert.ok(conduct.some(line => /guard claim-without-call fired \(1\/2/.test(line)), conduct.join("\n"));
-    assert.ok(conduct.some(line => /guard claim-without-call complied/.test(line)), conduct.join("\n"));
-    const front = result.registry.list()[0]!;
-    const replies = (result.registry.readTranscript(front.id) as { role?: string; text?: string }[]).filter(e => e.role === "assistant" && e.text);
-    assert.deepEqual(replies.map(e => e.text), ["已发送给王总。"], "only the true reply is delivered text");
+    assert.equal(calls,1);
+    assert.equal(result.observations.filter(row => row.kind === "call").length,0);
   } finally { result.cleanup(); }
 });
 
-test("a model that keeps claiming with no call is nudged twice, recorded as ignored, and still delivered (INV-779)", async () => {
-  const mcp = {
-    forBox() { return this; }, toolsFor: () => [{ name: "google__send_email", description: "Send an email.", inputSchema: { type: "object", properties: { to: { type: "string" } } } }],
-    isHostTool: () => false,
-    owns: (name: string) => name === "google__send_email",
-    call: async () => "sent",
-    callDetailed: async () => ({ text: "sent" }),
-    describeTools: () => "google__send_email",
-  };
-  const conduct: string[] = [];
-  const original = console.error;
-  console.error = (...args: unknown[]) => { const line = args.map(String).join(" "); if (line.includes("[conduct]")) conduct.push(line); };
-  let rounds = 0;
-  let result: Awaited<ReturnType<typeof runEpisode>>;
-  try {
-    result = await runEpisode({
-      team: [{ name: "Nova" }], says: ["给王总发封邮件"],
-      mcp: mcp as never,
-      script: () => { rounds++; return { say: "邮件已发送。" }; },
+test("rewriting a reply cannot change who carries an unfinished request or create a wake", async () => {
+  for (const text of ["我稍后再查。", "我会在下一个可执行窗口重新核实。", "请联系管理员。", "I'll check tomorrow.", "All done."]) {
+    const tasks = new TaskStore(null), pendingWork = new PendingWork(null);
+    let calls = 0;
+    const episode = await runEpisode({
+      tasks, pendingWork, team:[{name:"Nova",tools:["SetTodos"]}], says:["Inspect both files."],
+      script:()=>++calls === 1 ? {call:"SetTodos",input:{todos:[{text:"read files",status:"pending"}]}} : {say:text},
     });
-  } finally { console.error = original; }
-  try {
-    assert.equal(rounds, 3, "two nudges, then the third reply goes out");
-    assert.equal(conduct.filter(line => /guard claim-without-call fired/.test(line)).length, 2);
-    assert.equal(conduct.filter(line => /guard claim-without-call ignored/.test(line)).length, 2);
-    const front = result.registry.list()[0]!;
-    const replies = (result.registry.readTranscript(front.id) as { role?: string; text?: string }[]).filter(e => e.role === "assistant" && e.text);
-    assert.deepEqual(replies.map(e => e.text), ["邮件已发送。"], "delivery is not blocked forever");
-  } finally { result.cleanup(); }
+    try {
+      const state = tasks.list()[0]!.workRoot!.state;
+      assert.deepEqual([state.status,state.wait,calls,pendingWork.open().length],["waiting","handoff",2,0],text);
+    } finally { episode.cleanup(); }
+  }
 });
 
 // ── 2026-09-26, the hourly check that reported twenty-four times (INV-776) ────────────────
@@ -7766,33 +7720,25 @@ test("a routine behind a paused agent, then behind a waiting card, is one entry 
   }
 });
 
-// ── 2026-12-03, INV-2652: "周五我再看一下这个 PR", and nothing that would ever start that turn ──
-//
-// A member could promise a later turn — on a date, when a build finishes, when somebody replies — and
-// end its turn with no reminder, no routine, no dated task and no running job behind the sentence. The
-// reminder tool existed and the prompt steered away from it; the guard read "I'll check" and not "on
-// Friday"; a task's date told a person and never the member. On the real stack, with the ledger on a
-// file, the clock moved by hand and the effects that deliver what is due.
-test("a promise of a later turn with no wake source is pointed out once inside the turn; set a reminder and the turn ends quietly and the member is woken on the day; a held promise is never flagged; one repeated unheld goes out once and is on record (INV-2652)", async () => {
+test("a reminder opens its registered turn regardless of the words in the final reply", async () => {
   const { mock } = await import("node:test");
   const { Effects } = await import("./effects.ts");
   const { PendingWork } = await import("./pending-work.ts");
   const { PolicyGate } = await import("./policy.ts");
   const { pendingReminders } = await import("./reminders.ts");
-  const { listenerPrompt } = await import("./routine-prompt.ts");
   const dir = tempDir("agentbox-wake-promise-"), start = Date.now();
   mock.timers.enable({ apis: ["Date"], now: start });
   const pendingWork = new PendingWork(join(dir, "pending-work.jsonl"));
   const policy = new PolicyGate({ path: join(dir, "policy.jsonl"), limits: { budgetWindowHours: 24, wakesPerWindow: 30, wakeWindowMinutes: 10, approvalRequiredTools: [], approvalRequiredCommands: [] }, spentSince: () => 0 });
   /** Each model call: the newest message it was shown. */
-  const seen: string[] = [], unheld: string[] = [];
+  const seen: string[] = [];
   const steps: ({ say: string } | { call: string; input: Record<string, unknown> })[] = [];
   const remind = (message: string, due: string) => ({ call: "UseMcpTool", input: { tool: "Reminder", arguments: { action: "set", message, due } } });
   let result: Awaited<ReturnType<typeof runEpisode>> | undefined;
   try {
     result = await runEpisode({
       team: [{ name: "Nova" }], says: [], pendingWork,
-      unheldPromise: (_agent, _conversation, said) => { unheld.push(said); },
+
       script: context => {
         seen.push(JSON.stringify(context.messages.at(-1)).replaceAll("\\", ""));
         return steps.shift() ?? { say: "Noted." };
@@ -7801,16 +7747,12 @@ test("a promise of a later turn with no wake source is pointed out once inside t
         const effects = new Effects({ pendingWork, policy, mcp: () => undefined, deliver: (agentId, text, conversation, workId) => bus.deliverSystem(agentId, text, conversation, workId) !== undefined || bus.inboxless });
         const replies = () => (registry.readTranscript(frontId) as { role?: string; kind?: string; text?: string }[]).filter(entry => entry.role === "assistant" && entry.kind === undefined).map(entry => entry.text);
 
-        // The promise, with nothing behind it: the host says so in the same turn, naming the sentence and the tool.
-        steps.push({ say: "周五我再看一下这个 PR。" }, remind("再看一下 PR 412：CI 是否通过、评审是否有新意见。", "3d"), { say: "周五我再看一下这个 PR。" });
-        await say("PR 412 现在还在跑 CI，先放一放吧。");
-        assert.equal(seen.length, 3, "the reply, the reminder, the reply again: one send-back and no more");
-        assert.match(seen[1]!, /\[harness\] 你说了“周五我再看一下这个 PR。”，但没有任何已登记的东西会在那时叫醒你/, "pointed out inside the turn, in the turn's language, naming what was said");
-        assert.match(seen[1]!, /UseMcpTool \(tool: "Reminder"/, "and the tool that would hold it, where this turn can reach it");
-        assert.match(seen[2]!, /Reminder pw-[0-9a-f-]+ set for /);
-        assert.deepEqual(replies(), ["周五我再看一下这个 PR。"], "the person reads the promise once: the first attempt is on record but is not a reply");
+        steps.push(remind("再看一下 PR 412：CI 是否通过、评审是否有新意见。", "3d"), {say:"Noted."});
+        await say("Check PR 412 in three days.");
+        assert.equal(seen.length, 2);
+        assert.match(seen[1]!, /Reminder pw-[0-9a-f-]+ set for /);
+        assert.deepEqual(replies(), ["Noted."]);
         assert.equal(pendingReminders(pendingWork, frontId).length, 1);
-        assert.deepEqual(unheld, []);
 
         // Friday: the reminder opens the turn the member said it would have.
         mock.timers.setTime(start + 3 * 86_400_000 + 60_000);
@@ -7827,35 +7769,11 @@ test("a promise of a later turn with no wake source is pointed out once inside t
         assert.equal(seen.length - before, 2, "the reminder, then the reply: no send-back");
         assert.equal(seen.slice(before).some(text => text.includes("[harness]")), false);
 
-        // An earlier reminder about the same thing holds a later sentence about it; it does not hold one about something else.
         before = seen.length;
-        steps.push({ say: "I'll check on the supplier and the March invoice again tomorrow." });
-        await say("Any word from the supplier?");
-        assert.equal(seen.length - before, 1, "the reminder set a turn ago is about this");
-        before = seen.length;
-        steps.push({ say: "I'll tell you when the nightly build finishes." }, { say: "The nightly build is still running; I am not watching it, so ask me again in the morning." });
+        steps.push({ say: "I'll tell you when the nightly build finishes." });
         await say("How is the nightly build?");
-        assert.equal(seen.length - before, 2);
-        assert.match(seen.at(-1)!, /\[harness\] You said "I'll tell you when the nightly build finishes\.", and nothing registered will wake you for it/, "a reminder about the supplier is not a watch on the build");
-        assert.match(replies().at(-1)!, /I am not watching it/, "taking the promise back is an answer too");
-        assert.deepEqual(unheld, []);
-
-        // Said again with nothing registered: it goes out, once, and is on record for a person. No loop.
-        before = seen.length;
-        steps.push({ say: "I'll tell you when the nightly build finishes." }, { say: "I'll tell you when the nightly build finishes." });
-        await say("Fine, but do tell me.");
-        assert.equal(seen.length - before, 2, "sent back once, never twice");
-        assert.equal(replies().at(-1), "I'll tell you when the nightly build finishes.");
-        assert.deepEqual(unheld, ["I'll tell you when the nightly build finishes."]);
-
-        // A turn no person opened — a listener's — is held to the same thing.
-        before = seen.length;
-        steps.push({ say: "Logged the outage report. I'll follow up with the on-call next week." }, remind("Follow up with the on-call about the outage report.", "1w"), { say: "Logged the outage report. I'll follow up with the on-call next week." });
-        bus.sendFromUser(frontId, listenerPrompt("outage-intake", "/home/box/skills/outage-intake/SKILL.md", { text: "db-3 was down for ten minutes", sender: "Lin", chatKey: "feishu:oc_ops" }), { steerable: false, lane: "background", synthetic: true }); // model-text: routine
-        await bus.wake(frontId); await bus.idle();
-        assert.equal(seen.length - before, 3);
-        assert.match(seen[before + 1]!, /\[harness\] You said "I'll follow up with the on-call next week\."/);
-        assert.equal(pendingReminders(pendingWork, frontId).some(reminder => /on-call/.test(reminder.text)), true);
+        assert.equal(seen.length - before, 1);
+        assert.equal(pendingReminders(pendingWork, frontId).length, 1, "no registration from the sentence");
       },
     });
   } finally {
@@ -7887,7 +7805,9 @@ test("a task waiting on something outside must say when to look again; when its 
         return steps.shift() ?? { say: "Noted." };
       },
       drive: async ({ bus, registry, frontId, say }) => {
-        const effects = new Effects({ pendingWork, policy, mcp: () => undefined, deliver: (agentId, text, conversation, workId) => bus.deliverSystem(agentId, text, conversation, workId) !== undefined || bus.inboxless });
+        const effects = new Effects({ pendingWork, policy, mcp: () => undefined,
+          returnFor: (a, c, id) => bus.workAttention?.returnTo(a, c, id),
+          deliver: (agentId, text, conversation, related) => bus.deliverSystem(agentId, text, conversation, related) !== undefined || bus.inboxless });
         const marks = () => new TaskWakeMarks(join(dir, "task-wakes.json"));
         /** One pass of the host's minute: dates that came are written down, what is due is delivered, the bus runs. */
         const minute = async (paused = false) => {
@@ -7959,4 +7879,72 @@ test("a refused command followed by a question keeps the reply and explicitly co
     const replies = (episode.registry.readTranscript(episode.registry.resolve("Nova").id) as TranscriptEntry[]).map(s => "text" in s ? s.text : "").join(" ");
     assert.ok(replies.endsWith(reply), replies);
   } finally { episode.cleanup(); }
+});
+
+test("INV-3090: a missing fork verdict returns to the parent without replay and a failed registration remains visible", async () => {
+  for (const recovery of ["parent", "already-read"]) {
+    const root = tempDir("fork-return-"), pendingWork = new PendingWork(join(root, "pending-work.jsonl"));
+    pendingWork.forks = new ForkEvents(join(root, "fork-events.jsonl"));
+    const path = "/home/box/work/status.txt", receipt = "actual-result-7391";
+    const tasks = new TaskStore(null);
+    let childRounds = 0, started = false, returned = "", old = "", rejected = false;
+    let landed!: () => void;
+    const merged = new Promise<void>(resolve => { landed = resolve; });
+    pendingWork.forks.onEvent(event => { if (event.event === "fork.merged") landed(); });
+    const episode = await runEpisode({
+      team: [{ name: "Front" }], says: [], pendingWork, tasks,
+      drive: async ({ say, bus, frontId }) => {
+        if (recovery === "parent") {
+          const pursuit = newPursuit({ objective: "Earlier check", workId: "earlier" });
+          old = tasks.create({ title: "Earlier check", requester: "p", assigneeId: frontId, conversation: "earlier",
+            pursuit: { ...pursuit, completion: "answer", status: "paused", pausedReason: "person" } })!.id;
+        }
+        await say("Check the latest run and report the receipt.");
+        await merged;
+        await bus.idle(2000);
+      },
+      provider: { label: "scenario", model: "scenario", promptCaching: false, contextWindow: 200000, maxTokens: 1024 } as ProviderProfile,
+      files: { [path]: receipt },
+      script: ({ messages, system, opened }) => {
+        const record = JSON.stringify(messages);
+        const read = { call: "read_file", input: { path } };
+        if (/You are a fork/.test(system + opened)) {
+          childRounds++;
+          if (recovery === "parent") return { say: "I did not check." };
+          return childRounds === 1 ? read : { say: record.includes(receipt) ? receipt : "No file" };
+        }
+        if (!started) {
+          started = true;
+          return { call: "Fork", input: { background: true, mode: "execute", briefs: ["Check " + path] } };
+        }
+        if (!record.includes("--- fork 1")) return { say: "Checking the latest run." };
+        returned = record;
+        if (!record.includes(receipt)) return read;
+        if (old && !rejected) {
+          rejected = true;
+          return { call: "Tasks", input: { action: "update", id: old, status: "doing", due: "2099-04-12T15:00:00Z" } };
+        }
+        // The parent omits the failed update. The host still has its receipt.
+        return { say: "Verified " + receipt };
+      },
+    });
+    try {
+      assert.equal(childRounds, recovery === "parent" ? 1 : 2, "no extra child call");
+      assert.match(returned, /without a verdict/, "the parent must assess the evidence");
+      assert.equal(episode.observations.filter(o => o.kind === "call" && o.name === "read_file").length, 1, "exactly one real check across the two turns");
+      const active = tasks.list().filter(t => t.id !== old);
+      assert.equal(active.length, 1);
+      const task = active[0]!;
+      assert.equal(task.status, "done");
+      const transcript = episode.registry.readTranscript(task.assigneeId!, "main") as TranscriptEntry[];
+      if (old) {
+        assert.equal(tasks.get(old)?.pursuit?.status, "paused");
+        assert.equal(tasks.get(old)?.due, undefined);
+        assert.ok(rejected);
+        assert.match(JSON.stringify(transcript.at(-1)), /LumenBox .*task date update failed/i, "a host receipt survives an omitted promise");
+      }
+      assert.ok(transcript.some(line => line.role === "assistant" && "text" in line && line.text?.includes("Verified " + receipt)), "the parent recorded the receipt");
+      assert.equal(pendingWork.open().length, 0);
+    } finally { episode.cleanup(); }
+  }
 });

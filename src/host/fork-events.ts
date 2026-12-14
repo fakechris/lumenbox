@@ -99,6 +99,7 @@ export interface ForkChild {
   waitingApprovalId?: string;
   taskId?: string;
   status: ForkStatus;
+  handoff?: { status: string; detail?: string };
   /** The handoff's status word when it reported anything other than done, or the tool the fence refused. */
   reason?: string;
   lastAt: string;
@@ -133,7 +134,7 @@ export function forkEventsPath(ledgerPath = pendingWorkPath()): string {
   return join(dirname(ledgerPath), "fork-events.jsonl");
 }
 
-function statusOf(steps: ForkChild["steps"]): { status: ForkStatus; reason?: string; waitingFor?: string; waitingApprovalId?: string } {
+function statusOf(steps: ForkChild["steps"]): Pick<ForkChild, "status" | "reason" | "waitingFor" | "waitingApprovalId" | "handoff"> {
   const cancelled = steps.find(step => step.event === "fork.cancelled");
   if (cancelled !== undefined) return { status: "cancelled", ...(cancelled.detail !== undefined ? { reason: cancelled.detail } : {}) };
   if (steps.some(step => step.event === "fork.dropped")) return { status: "dropped" };
@@ -151,6 +152,7 @@ function statusOf(steps: ForkChild["steps"]): { status: ForkStatus; reason?: str
     if (reported !== undefined) {
       return {
         status: "stuck",
+        handoff: { status: reported.status ?? "unstated", ...(reported.detail ? { detail: reported.detail } : {}) },
         reason: reported.detail !== undefined ? `${reported.status}: ${reported.detail}` : reported.status ?? "unstated",
       };
     }
@@ -215,15 +217,17 @@ export class ForkEvents {
     },
     now = new Date()
   ): void {
+    const brief = input.brief.replace(/\s+/g, " ").trim().slice(0, 120);
+    const scope = input.scope ?? (brief !== input.brief.trim() ? input.brief : undefined);
     this.record({
       event: "fork.spawned",
       id: input.id,
       agentId: input.agentId,
       parent: input.parent,
       child: input.child,
-      brief: input.brief.replace(/\s+/g, " ").trim().slice(0, 120),
+      brief,
       ...(input.title !== undefined && input.title !== "" ? { title: input.title.slice(0, 120) } : {}),
-      ...(input.scope !== undefined && input.scope !== "" ? { scope: input.scope.slice(0, 1000) } : {}),
+      ...(scope !== undefined && scope !== "" ? { scope: scope.slice(0, 1000) } : {}),
       ...(input.doNotTouch !== undefined && input.doNotTouch.length > 0 ? { doNotTouch: input.doNotTouch.slice(0, 20) } : {}),
       ...(input.doneWhen !== undefined && input.doneWhen !== "" ? { doneWhen: input.doneWhen.slice(0, 400) } : {}),
       ...(input.childScope ? { childScope: input.childScope } : {}), ...(input.forwardedRequest !== undefined && input.forwardedRequest !== "" ? { forwardedRequest: input.forwardedRequest } : {}),
@@ -391,8 +395,9 @@ export class ForkEvents {
     if (event.worktreeStatus !== undefined && event.worktreeStatus !== "") fork.worktreeStatus = event.worktreeStatus;
     fork.steps.push({ event: event.event, at: event.at, ...(event.status !== undefined ? { status: event.status } : {}), ...(event.detail !== undefined ? { detail: event.detail } : {}) });
     fork.lastAt = event.at;
-    const { status, reason, waitingFor, waitingApprovalId } = statusOf(fork.steps);
+    const { status, reason, waitingFor, waitingApprovalId, handoff } = statusOf(fork.steps);
     fork.status = status;
+    if (handoff) fork.handoff = handoff; else delete fork.handoff;
     if (reason !== undefined) fork.reason = reason; else delete fork.reason;
     if (waitingFor !== undefined) fork.waitingFor = waitingFor; else delete fork.waitingFor;
     if (waitingApprovalId !== undefined) fork.waitingApprovalId = waitingApprovalId; else delete fork.waitingApprovalId;

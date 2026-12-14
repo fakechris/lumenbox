@@ -1,10 +1,11 @@
 /** One read contract for user work. It explains existing facts; it grants no execution authority. */
+import { requestWait } from "./request-settlement.ts";
 import type { Task } from "./tasks.ts";
 import { taskStage, type StageWorld } from "./task-stage.ts";
 import { blockedFor } from "./task-meaning.ts";
 import type { CheckSnapshot } from "./result-check-policy.ts";
 import { evidenceDigest, type VerificationRecord } from "./review-dispatch.ts";
-import { MODEL_AUTH_REJECTED, type WorkWait } from "../agents/work-attention.ts";
+import { WORK_WAITS, type WorkWait } from "../agents/work-attention.ts";
 import type { PausedReason } from "./goal-mode.ts";
 
 export interface WorkWaitReading { kind: WaitReason; tools: string[]; endsWhen: (typeof WAIT_ENDS)[WaitReason] }
@@ -64,34 +65,19 @@ export function workReference(
  * or how its last turn ended when that is what holds it. A reason with nothing to end it is a defect
  * here, not a state; the page and `/api/v1` both read this table.
  */
-export const WAIT_ENDS = {
-  queue: "turn-comes", // the agent finishes what is ahead of it
-  interrupted: "resumed", // it is picked up again
-  focus: "focus-returns", // the person's newer request is done
-  capability: "tool-available", // the tool or computer it lacks is there again
-  confirmation: "person-answers",
-  dependency: "result-arrives", // the related work's result comes back
-  plan: "next-slice",
-  execution: "next-slice",
-  empty_output: "person-asks-again",
-  failed: "person-decides",
-  [MODEL_AUTH_REJECTED]: "credentials-replaced",
-} as const satisfies Record<WorkWait | "empty_output" | "failed" | typeof MODEL_AUTH_REJECTED, string>;
+export const WAIT_ENDS = Object.fromEntries(Object.entries(WORK_WAITS).map(([key, policy]) => [key, policy.endsWhen])) as {
+  [K in WorkWait]: (typeof WORK_WAITS)[K]["endsWhen"]
+};
 export type WaitReason = keyof typeof WAIT_ENDS;
 export const WAIT_REASONS = Object.keys(WAIT_ENDS) as WaitReason[];
 export const WAIT_ENDINGS = [...new Set(Object.values(WAIT_ENDS))];
 
 /** What a piece of work waits on now, read off its root, or undefined when its root does not wait. */
-export function workWait(task: Pick<Task, "workRoot">, stage: Pick<StageWorld, "questionPending">): WorkWaitReading | undefined {
+export function workWait(task: Task, stage: Pick<StageWorld, "questionPending">): WorkWaitReading | undefined {
   const root = task.workRoot?.state;
   if (root?.status !== "waiting") return undefined;
-  const ending =
-    root.reason === "failed" || root.reason === MODEL_AUTH_REJECTED
-      ? root.reason
-      : root.reason === "empty_output"
-        ? stage.questionPending ? "confirmation" : "empty_output"
-        : undefined;
-  const kind: WaitReason = ending ?? (root.reason === "aborted" ? "interrupted" : (root.wait ?? "execution"));
+  const wait = requestWait(task) ?? "execution";
+  const kind = wait === "empty_output" && stage.questionPending ? "confirmation" : wait;
   return { kind, tools: [...new Set((root.unavailable ?? []).map(row => row.tool))], endsWhen: WAIT_ENDS[kind] };
 }
 

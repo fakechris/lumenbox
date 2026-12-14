@@ -9,7 +9,7 @@ import { taskAttentionChanged, wakeOnPersonWord } from "./task-attention.ts"; im
 import { continueAcrossBudget, longRequestLimits } from "./long-request.ts";
 import { summarizeTaskProgress } from "./task-progress.ts";
 import { progressLines } from "./task-progress-view.ts";
-import { WorkAttention, workStateConversation } from "../agents/work-attention.ts";
+import { WorkAttention, type WorkStamp, workStateConversation } from "../agents/work-attention.ts";
 import { randomUUID } from "node:crypto";
 import { auditConversation, auditCurrent, isAuditConversation } from "./audit-context.ts";
 import { admitProgressMessage } from "./progress-admission.ts";
@@ -37,7 +37,7 @@ import { boxCheck } from "./routine-check.ts";
 import { routinesOf } from "./routine-kinds.ts";
 import { BorrowedDesktops, turnDesktop } from "./borrowed-desktop.ts";
 import { desktopLostNote } from "./routine-desktop.ts";
-import { routineBusy } from "./routine-start.ts"; import { ExceptionLedger, routineReports, noteRoutineEnded, noteRoutineStall, noteTurnEnd, noteUnheldPromise } from "./exceptions.ts";
+import { routineBusy } from "./routine-start.ts"; import { ExceptionLedger, routineReports, noteRoutineEnded, noteRoutineStall, noteTurnEnd } from "./exceptions.ts";
 import { learningsDir } from "./learnings.ts";
 import { boxLearningsDir } from "./site-learnings.ts";
 import { replyAfter, replyForMessage, silenceAfter, silenceForMessage } from "./reply.ts";
@@ -1921,7 +1921,7 @@ export class Orchestrator {
       boxEngines: this.boxEngines.get(this.boxEntryOf(agent.id).id),
       // The same cheap profile the summariser and the note-taker use: choosing memories is the least interesting work here.
       selectMemory: prompt => this.askCheaply(agent, prompt),
-      unheldPromise: (agentId, conversation, said) => noteUnheldPromise(this.exceptions, agentId, conversation, said),
+
       resultChecks: this.resultChecks, skillProvenance: this.skillProvenance, jobWatch: this.jobWatch, verifications: this.verifications, syncStanding: agentId => this.memoryMirror.sync(agentId), person: principalId => this.renderPerson(principalId), orgKnowledge: this.orgKnowledge, conflicts: this.conflicts, outbox: this.outboxDrafts, ...(this.spendLimits !== undefined ? { spendLimits: this.spendLimits } : {}),
       ...(this.templateSetups.has(agent.id) ? { templateSetup: this.templateSetups.get(agent.id)! } : {}),
       templates: this.templates, hooks: this.hooks,
@@ -2337,7 +2337,7 @@ export class Orchestrator {
     return stopAgent(this.policy, this.bus, agentId, by, sendNow);
   }
 
-  private readonly tell = (agentId: string, text: string, conversation: string, workId?: string) => told(this.bus.deliverSystem(agentId, text, conversation, workId), agentId);
+  private readonly tell = (agentId: string, text: string, conversation: string, related?: string | WorkStamp) => told(this.bus.deliverSystem(agentId, text, conversation, related), agentId);
 
   /** `submit`, with a refusal thrown. */
   prompt(...message: Parameters<Orchestrator["submit"]>): Promise<void> { return this.submit(...message).then(orThrow); }

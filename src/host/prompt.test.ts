@@ -145,7 +145,7 @@ test("what a result tells you is said to every configuration: it holds for every
 test("one section names each thing that outlives a turn, who moves it and how it comes back; it can be withheld, and a fork is not sent it (INV-2655)", () => {
   // The rules about tasks, forks, routines, questions and reminders were each in a tool's description and nowhere as a
   // whole, so "I'll look again on Friday" was said with nothing registered to open that turn. The host now refuses that
-  // at the end of a turn (wake-sources.ts); this is the same rule said before the guard has to.
+  // through an actual registration, independent of how the reply describes it.
   const context = { agent: { id: "a", profile: { name: "Ada", description: "", createdAt: "", updatedAt: "" } } as never, teammates: [], memory: [], resolution: undefined, agentsRoot: "/tmp", hasBox: true };
   const { stable } = buildSystemPromptParts(context);
   const start = stable.indexOf("# Work that outlives a turn");

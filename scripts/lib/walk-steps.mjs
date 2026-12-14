@@ -2196,6 +2196,33 @@ export const STEPS = [
   {
     // INV-2676: a background run was reachable only from the conversation that sent it; from the work it was sent out for,
     // nobody could see which runs it had.
+    name: "an unfinished request without a wake explains how to continue on its own panel",
+    when: c => c.meta.hostWork !== undefined,
+    act: async c => {
+      await c.open();
+      await until(c.page, async () => c.page.evaluate(() => chat.loadedFor === chat.agentId), 10000, 50);
+      const progress = async () => (await c.get(`/api/progress?agent=${c.meta.agent}&conversation=main`)).attention;
+      await c.send(c.w.planOnly);
+      await c.idle();
+      c.planBefore = await progress();
+      await c.page.locator('[data-nav="work"]').click();
+      await c.page.fill("#work-find", c.w.planOnly);
+      await c.page.locator("#view .row", { hasText: c.w.planOnly }).first().locator("button.open").click({ timeout: 10000 });
+      const panel = c.page.locator("#panel-inner");
+      await panel.getByText(c.t("ui.wr.blocker.handoff"), { exact: true }).first().waitFor({ timeout: 10000 });
+      await panel.getByRole("button", { name: c.t("ui.next.act.openChat"), exact: true }).first().click({ timeout: 10000 });
+      await c.send(c.w.resumePlan);
+      await c.idle();
+      c.planAfter = await progress();
+    },
+    expect: async c => [
+      ...want(c.planBefore?.wait === "handoff", "a written promise created a wake or hid unfinished work"),
+      ...want(c.planBefore?.taskId && c.planAfter?.taskId === c.planBefore.taskId && c.planAfter?.status === "answered",
+        `continuing lost the original work: ${JSON.stringify([c.planBefore, c.planAfter])}`),
+    ],
+    needs: 0,
+  },
+  {
     name: "work that sent out two background runs lists both on its panel; one opens the inspector, which names the work and leads back to it",
     when: c => c.meta.hostWork !== undefined,
     act: async c => {
@@ -2209,6 +2236,14 @@ export const STEPS = [
       // The work the runs were sent out for is the one this conversation was on: the request itself, or what it continued.
       const sent = () => c.page.evaluate(() => (chat.forks || []).filter(fork => / [AB]$/.test(fork.title)).map(fork => fork.taskId || ""));
       await until(c.page, async () => (await sent()).filter(Boolean).length === 2, 20000, 200);
+      const missing = c.page.locator(".thread .fork-chip").filter({ has: c.page.locator(".fork-chip-title", { hasText: / B$/ }) }).first();
+      await missing.locator(".fork-chip-badge", { hasText: c.t("ui.next.fork.unstated") }).waitFor({ timeout: 15000 });
+      c.missingReason = await missing.locator(".fork-chip-sub").innerText();
+      await missing.click();
+      const pane = c.page.locator(".fork-pane");
+      await pane.getByText(c.t("ui.next.fork.noVerdict"), { exact: true }).waitFor({ timeout: 10000 });
+      await pane.getByRole("button", { name: c.t("ui.next.fork.latest") }).click();
+      c.closedMissing = await pane.isHidden();
       c.pairWork = (await c.get(`/api/tasks/item?task=${(await sent())[0]}`)).task;
       // As a person finds it: All work, by its words.
       await c.page.locator('[data-nav="work"]').click();
@@ -2236,6 +2271,8 @@ export const STEPS = [
       await c.open();
     },
     expect: async c => [
+      ...want(c.closedMissing && c.missingReason === c.t("ui.next.fork.noVerdict"), "missing verdict must lead back to the main conversation"),
+      ...want(c.pairChips.some(chip => / B$/.test(chip.title) && chip.state === c.t("ui.next.fork.unstated") && !chip.did.includes("unstated")), "a missing verdict is not a blocker"),
       ...want(c.pairChips?.length === 2 && c.pairHeading === 1, `the panel does not list the two runs under "${c.t("ui.next.panel.forks", { n: c.pairListed })}": ${JSON.stringify(c.pairChips)}`),
       ...want((c.pairChips ?? []).every(chip => chip.title && chip.did && chip.state), `a run's row lacks its state, its title or what it did last: ${JSON.stringify(c.pairChips)}`),
       ...want(c.pairPanelClosed === true && c.pairInspector === c.pairChips?.[0]?.title, `the run did not open in the inspector: "${c.pairInspector}"`),

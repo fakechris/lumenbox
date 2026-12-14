@@ -1,3 +1,4 @@
+import type { ContinuationClaim } from "./request-settlement.ts";
 /**
  * Goal mode, the object and the door (docs/74, INV-769).
  *
@@ -522,11 +523,10 @@ export function goalCommand(deps: GoalCommandDeps, input: GoalCommandInput): Goa
 /**
  * What a continuation wake carries (INV-770). `seq` and `personSeq` are how the loop tells a
  * wake that still applies from one a person's message overtook while it waited in the queue.
+ * The inherited claim also binds automatic work to its durable request revision across restarts.
  */
-export interface GoalMarker {
+export interface GoalMarker extends ContinuationClaim {
   progressScope?: import("./task-progress.ts").ProgressScope;
-  taskId: string;
-  workId: string;
   seq: number;
   personSeq: number;
   /** One round, no tools: say what is done and what is left, because a limit is reached. */

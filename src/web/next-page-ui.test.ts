@@ -326,7 +326,10 @@ test("one word per row: whose move it is decides the word (docs/99 §4)", () => 
   assert.equal(nextLogic.nextGroupOf("answered"), "running");
   assert.equal(word("needs", "capability"), "stuck", "a missing tool is not a question for the person");
   assert.equal(word("waiting", "failed"), "stuck");
-  assert.equal(word("waiting", "execution", "doing"), "running", "between two slices of its own it is still being worked on");
+  assert.equal(word("waiting", "execution", "doing"), "waiting", "never imply an unregistered wake is running");
+  assert.equal(word("needs", "handoff", "doing"), "handoff");
+  assert.equal(word("waiting", "scheduled", "doing"), "waiting");
+  assert.equal(word("waiting", "plan", "doing"), "running", "between two slices of its own it is still being worked on");
   assert.equal(word("waiting", "dependency"), "waiting");
   const paused = { ...row("needs", "plan"), reading: { phase: "needs", pausedReason: "continuations" as const }, history: [{ options: ["continue"] }] };
   assert.equal(nextLogic.nextStateOf(paused).key, "paused", "a reached limit takes precedence over an unfinished plan");
@@ -1879,8 +1882,10 @@ test("a draft, a proposal to close, and a nudge are decided on their own inbox r
   // Work that waits on the person is answered on its row, with the buttons its card has (INV-2189): drawn by the same two functions.
   const waiting = [{ id: "t5", status: "blocked", ask: { kind: "do" } }, { id: "t6", status: "review", reading: { phase: "review" } }];
   const t = (key: string) => key;
+  const owedText = pageFunction("owedText", { t, next: { rows: [] } });
+  assert.equal(owedText({ kind: "waiting", requestWait: "handoff", detail: "fallback" }), "ui.wr.blocker.handoff");
   const inboxRow = pageFunction("inboxRow", {
-    el, t, itemTitle: titleOf(), owedText: pageFunction("owedText", { t, next: { rows: [] } }), initial: () => "A", isTask: () => true, openPanel: () => {}, openChat: () => {}, failed: () => {}, settle: () => {}, inboxPlace: () => null,
+    el, t, itemTitle: titleOf(), owedText, initial: () => "A", isTask: () => true, openPanel: () => {}, openChat: () => {}, failed: () => {}, settle: () => {}, inboxPlace: () => null,
     postJson: (path: string, body: unknown) => { posted.push([path, body]); return Promise.resolve({}); },
     next: { rows: waiting }, nextNeedOf: nextLogic.nextNeedOf, canOperateInstallation: () => true, openSettingsPane: (pane: string) => posted.push(["settings", pane]),
     laterButton: () => el("button", "act", "Remind me later"), refreshSoon: () => {},
@@ -4484,6 +4489,29 @@ test("inline parallel worker pills, idle background summary bar, and right-pane 
   const donePane = (sandbox.forkInspectorBlock as (a: unknown) => Fake)({ id: "ada", name: "Ada" });
   const doneActs = donePane.kids[0]!.kids.find(k => k.cls === "fork-pane-acts");
   assert.ok(!doneActs?.kids.some(k => k.dataset.forkGuide === "pw-2"), "a done fork has no actionable Guide control");
+
+  // The worker classification survives the inspector and task panel, but not a later resume.
+  const show = sandbox.forkDisplay as (f: unknown) => {status:string; reason:string};
+  const base = { status: "stuck", reason: "unstated" };
+  assert.equal(show({ ...base, handoff: { status: "unstated" } }).reason, "ui.next.fork.noVerdict");
+  assert.equal(show({ ...base, handoff: { status: "partial" } }).status, "partial");
+  assert.equal(show({ ...base, handoff: { status: "blocked", detail: "missing input" } }).reason, "missing input");
+  const update = sandbox.upsertChatFork as (fork: unknown) => void;
+  update({ ...base, id: "pw-2", handoff: { status: "unstated" } });
+  const followUpPane = (sandbox.forkInspectorBlock as (a: unknown) => Fake)({ id: "ada", name: "Ada" });
+  const buttons = followUpPane.kids[0]!.kids.find(k => k.cls === "fork-pane-acts")!.kids;
+  const anchored = Object.assign(chat, { anchorRead: { message: "old" } as unknown, tail: 100, jump: false });
+  let reads = 0;
+  sandbox.clearChatJump = () => {};
+  sandbox.loadThread = () => { reads++; };
+  buttons.find(k => k.text === "ui.next.fork.latest")!.listeners.click![0]!();
+  assert.deepEqual([reads, anchored.anchorRead, anchored.tail, anchored.jump], [1, null, 0, true]);
+  const draft = buttons.find(k => k.dataset.forkGuide === "pw-2")!;
+  composerInput.value = "keep this draft";
+  draft.listeners.click![0]!();
+  assert.match(composerInput.value, /ui.next.fork.verify.*Remaining iOS[\s\S]*keep this draft/);
+  update({ id: "pw-2", status: "running" });
+  assert.equal(show(chat.forks[1]).reason, undefined);
 
   // 4. Settling remaining fork via SSE hides the background bar cleanly (no ghost running state).
   (sandbox.handleForkEvent as (ev: unknown) => boolean)({

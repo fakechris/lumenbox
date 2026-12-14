@@ -10,6 +10,7 @@
  * `idle` means it waits for something to happen. Derived every time, never stored.
  */
 
+import { requestWait } from "./request-settlement.ts";
 import {workRootSummary} from "./work-root-store.ts";
 import { choiceOf } from "./task-meaning.ts";
 import type { Task } from "./tasks.ts";
@@ -72,6 +73,7 @@ export function taskStage(task: Pick<Task, "status" | "history" | "mandate" | "p
   if (world.questionPending || asksWithOptions || staleMandate) return "person/answer";
   if (task.status === "review") return (world.checkPending ?? world.reviewerIsAgent) === true ? "review" : "person/review";
   if (task.status === "blocked") return "person/blocked";
+  if (requestWait(task) === "handoff") return "person/blocked";
   const root=workRootSummary(task);
   if(root?.automatic){
     if(root.phase==="cancelled")return "ended";

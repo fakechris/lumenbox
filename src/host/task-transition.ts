@@ -21,6 +21,7 @@
  */
 import { missingDelivery } from "./work-brief.ts";
 import { envNumber } from "../config.ts";
+import { automaticAnswer, ownsRequest } from "./request-settlement.ts";
 import { type Pursuit, pursuitControlsCard, taskStatusFor } from "./goal-mode.ts";
 import { applyWithdrawal } from "./mandate.ts";
 import { AGING_ACTOR, GOAL_GATE_ACTOR, HARNESS_ACTORS, isBookkeeper, mayDeliverOn, resolveOrigin, type TaskChangeOrigin } from "./task-actors.ts";
@@ -441,7 +442,23 @@ export const ROOT_FOLLOWS: Partial<Record<TaskStatus, Record<string, TaskStatus>
   doing: { cancelled: "dropped" },
 };
 
-function followRoot(task: Task, phase: string | undefined, by: string, now: Date): Transition {
+function followRoot(task: Task, phase: string | undefined, by: string, now: Date, world: TransitionWorld): Transition {
+  // An ordinary continuation belongs to its request. Save both in the same task snapshot.
+  // Independent goals and a pause imposed by a person or a limit keep their own gate.
+  const root = task.workRoot, p = task.pursuit;
+  if (automaticAnswer(task) && p && root && p.workId === root.state.id && ownsRequest(task, root.state)) {
+    const project = (status: Pursuit["status"], note: string) => pursue(task, {
+      door: "pursuit", note, change: current => ({
+        ...current, status, pausedReason: status === "paused" ? "needs_person" : undefined,
+      }),
+    }, by, now, world);
+    if (p.status === "active" && phase === "waiting" && root.state.wait === "handoff")
+      return project("paused", "request returned to the person");
+    if (p.status === "paused" && p.pausedReason === "needs_person" && phase === "running")
+      return project("active", "request taken up again");
+    if (p.status === "active" && phase === "answered")
+      return project("complete", "request answered");
+  }
   const status = task.pursuit !== undefined || phase === undefined ? undefined : ROOT_FOLLOWS[task.status]?.[phase];
   if (status === undefined) return refuse("root-leaves-the-card", `${task.id} is ${task.status}; its work root being ${phase ?? "absent"} does not move it.`);
   const at = now.toISOString();
@@ -583,7 +600,7 @@ function through(task: Task, move: TaskMove, by: string, now: Date, world: Trans
     case "update": return update(task, move.changes, by, move.run, now, world);
     case "pursuit": return pursue(task, move, by, now, world);
     case "recovery": return recover(task, move, by, now);
-    case "root": return followRoot(task, move.phase, by, now);
+    case "root": return followRoot(task, move.phase, by, now, world);
     case "release": return release(task, move.note, by, now);
     case "withdraw": return withdraw(task, move.reason, by, now);
     case "nudge": return nudge(task, move.reason, now);

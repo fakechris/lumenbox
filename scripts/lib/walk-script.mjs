@@ -23,6 +23,7 @@ export const WORDS = {
     sendNowBusy: "读一下年度报告", sendNowFirst: "先看五月的收据", sendNowSecond: "再核对五月的退款",
     streamed: "查一下登录为什么失败", midway: "我记得我是管理员啊",
     later: "催一下合同盖章", two: "建两个", local: "在本机的文件夹里跑一下 npm test", attach: "看看这个文件", sendCopy: "把草稿作为文件发给我",
+    planOnly: "整理两份草稿", resumePlan: "继续",
     workerStart: "启动并行子任务检查文件", workerFollowup: "补充一条无关说明", workerPair: "把这个文件分给两个后台子任务核对",
     setup: "把 aimdr 配好", setupAgain: "把 aimdr 配好，再试一次", slowRead: "用一句话说说进度",
     modelConnect: "再发一次，看看模型连不连得上",
@@ -43,6 +44,7 @@ export const WORDS = {
     sendNowBusy: "Read the annual report", sendNowFirst: "Check May's receipts first", sendNowSecond: "Then check May's refunds",
     streamed: "Find out why sign-in fails", midway: "I am an admin, I think",
     later: "Chase the contract stamp", two: "Create two", local: "Run npm test in my folder on this computer", attach: "Have a look at this file", sendCopy: "Send me the draft as a file",
+    planOnly: "Organize two drafts", resumePlan: "continue",
     workerStart: "Start a background worker to check the file", workerFollowup: "One unrelated follow-up", workerPair: "Split checking this file between two background runs",
     setup: "Set up aimdr", setupAgain: "Set up aimdr again", slowRead: "Give me the progress in one line",
     modelConnect: "Send this again and see if the model connects",
@@ -53,8 +55,6 @@ export const WORDS = {
 /**
  * An asking message taller than the window (INV-2871): a long report, one paragraph an item, and at its end the one thing only
  * the person can do. The pill brings that end into view; centring such a message would leave both ends outside the window.
- * The paragraphs claim nothing was checked or verified: the host answers an agent that says so without a tool call by sending
- * the model a second request, which is a turn this script does not have a reply for.
  */
 const LONG_END = { zh: "剩下一步只有你能做：下载十一月的发票。", en: "One step is left that only you can do: download November's invoice." };
 const longReport = (lang, item) => [...Array.from({ length: 40 }, (_, n) => item(n + 1)), LONG_END[lang]].join("\n\n");
@@ -127,7 +127,14 @@ const text = (words, extra = {}) => ({ type: "text", text: words, ...extra });
  */
 export function reply(lang, said, turn) {
   const w = WORDS[lang], s = SAYS[lang], has = words => said.includes(words), { rounds, done, taskOf } = turn;
+  if (has(w.planOnly) || said.trim() === w.resumePlan) {
+    const resumed = said.trim() === w.resumePlan;
+    return rounds < 1
+      ? [call("SetTodos", { todos: [{ text: w.planOnly, status: resumed ? "done" : "doing" }] }, resumed ? "finishedList" : "openList")]
+      : [text(resumed ? s.closed : (lang === "zh" ? "我稍后再查。" : "I'll look again later."))];
+  }
   const workerPath = /^## Assignment: (?:文件检查|File check)[^\r\n]*\n(?:读取文件|Read the file): (\/[^\r\n]+)/m.exec(said)?.[1];
+  if (workerPath && /^## Assignment: (?:文件检查|File check) B$/m.test(said)) return [text(lang === "zh" ? "没有执行核对。" : "No check was made.")];
   if (workerPath) {
     return rounds < 1
       ? [call("read_file", { path: workerPath }, "workerRead")]
