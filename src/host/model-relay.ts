@@ -138,7 +138,7 @@ function revision(profile: ProviderProfile, key: string | undefined): string | u
 export class ModelRelay {
   /** Where the box reaches this host; set by the web server once it listens. */
   baseUrl: string | undefined;
-  private readonly bindings = new WeakMap<RelayRoute, { profile: ProviderProfile; revision: string; model?: string }>();
+  private readonly bindings = new WeakMap<RelayRoute, { profile: ProviderProfile; revision: string; model?: string; authorized?: () => boolean }>();
   private readonly routes = new Map<string, RelayRoute>();
   private readonly requests = new Map<string,Set<AbortController>>();
   private readonly now: () => number;
@@ -151,7 +151,12 @@ export class ModelRelay {
     return this.deps.provider();
   }
 
+  endJob(jobId: string) {
+    for (const route of this.routes.values()) if (route.jobId === jobId) this.revoke(route.key, "delegation ended");
+  }
+
   mint(input: {
+    authorized?: () => boolean;
     provider?: ProviderProfile;
     model?: string;
     agentId: string;
@@ -184,7 +189,7 @@ export class ModelRelay {
       inFlight: 0,
       calls: 0,
     };
-    this.bindings.set(route, { profile, revision: version, ...(input.model ? { model: input.model } : {}) });
+    this.bindings.set(route, { profile, authorized: input.authorized, revision: version, ...(input.model ? { model: input.model } : {}) });
     this.routes.set(route.key, route);
     this.deps.log?.(`relay route ${route.key} minted for ${input.agentName} (${input.preset} → ${profile.label})`);
     return { route, url: `${this.baseUrl.replace(/\/$/, "")}/relay/${route.key}` };
@@ -273,7 +278,7 @@ export class ModelRelay {
     // Revalidate after reading the body. A global default change cannot redirect a live job.
     const binding = this.bindings.get(route);
     const key = binding && this.deps.key(binding.profile);
-    if (!binding || !key || this.routes.get(route.key) !== route ||
+    if (!binding || !key || binding.authorized?.() === false || this.routes.get(route.key) !== route ||
         (route.workId && this.deps.isCancelled?.(route.workId)) ||
         revision(binding.profile, key) !== binding.revision) {
       this.revoke(route.key, "delegated configuration is no longer available");
@@ -363,7 +368,8 @@ export class ModelRelay {
       const usage = this.deps.usage?.();
       if (usage !== undefined && response.status < 400) {
         usage.record({
-          kind: "delegate",
+          kind: "delegate", engine: route.preset,
+          ...(binding.authorized ? { workerModel: profile.customModelSlot } : {}),
           agentId: route.agentId,
           agentName: route.agentName,
           ...(route.workId !== undefined ? { workId: route.workId } : {}),

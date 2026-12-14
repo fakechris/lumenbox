@@ -987,6 +987,7 @@ export class Orchestrator {
       deliver: (agentId, text, conversation, workId) => {
         this.bus.deliverSystem(agentId, text, conversation, workId);
       },
+      onClose: id => this.modelRelay.endJob(id),
       log: line => console.error(`[acp] ${line}`),
     });
     this.modelRelay = new ModelRelay({ isCancelled: id => !!this.bus.workAttention?.cancelled(id),
@@ -995,6 +996,7 @@ export class Orchestrator {
       usage: () => this.usage,
       log: line => console.error(`[model-relay] ${line}`),
     });
+    this.pendingWork?.onSettled(item => { if (item.kind === "delegate" && !item.data?.mode) this.modelRelay.endJob(item.child); });
     const inbox = options.inbox === null ? undefined : (options.inbox ??
       new Inbox<InboundMessage>(inboxPath(), line => console.error(`[inbox] ${line}`)));
     // A crash between turn.begin and inbox.start leaves both records. The turn owns

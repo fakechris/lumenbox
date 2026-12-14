@@ -198,7 +198,7 @@ test("Pi and OpenCode delegate on the requesting runtime across a global switch 
   const agent = registry.create({ name: "Ada" });
   const seen: string[] = [];
   const providers = await Promise.all(["A", "B", "C"].map(id => listen((req, res) => {
-    seen.push(id + ":" + req.headers.authorization);
+    seen.push(id + ":" + (req.headers.authorization ?? req.headers["x-api-key"]));
     res.writeHead(200, { "content-type": "application/json" });
     res.end('{"usage":{"prompt_tokens":1,"completion_tokens":2}}');
   })));
@@ -217,10 +217,10 @@ test("Pi and OpenCode delegate on the requesting runtime across a global switch 
     void relay.proxy(req, res, route, match[2]!);
   });
   relay.baseUrl = host.url;
-  const files: string[] = [], commands: string[] = [];
+  const locations: string[] = [], files: string[] = [], commands: string[] = [];
   const box = {
     exec: async () => ({ stdout: "installed", exit_code: 0 }),
-    writeFile: async (_path: string, text: string) => { files.push(text); },
+    writeFile: async (_path: string, text: string) => { locations.push(_path); files.push(text); },
     startJob: async (command: string, options: { jobId: string }) => {
       commands.push(command);
       return { job_id: options.jobId, log_path: "/tmp/log" };
@@ -248,6 +248,33 @@ test("Pi and OpenCode delegate on the requesting runtime across a global switch 
     applyCustomModelSlots({ activityLimit: 400, customModelSlots: [{ ...slot, key: "rotated" }] });
     for (const route of routes) assert.equal((await send(route)).status, 403);
     assert.deepEqual(seen, Array(4).fill("B:Bearer test1"));
+    applyCustomModelSlots({ activityLimit: 400, customModelSlots: [{ ...slot, allowWorkers: true }] });
+    const start = (preset: string, workerModel?: string) => dispatchTool("Delegate", { preset, prompt:"check", workerModel },
+      { agent, registry, box, boxKind:"docker", modelRelay:relay, delegateProvider: profiles[0], workId:"original" } as never);
+    const calls = await Promise.all(["pi","opencode"].flatMap(p => [start(p), start(p,"team")]));
+    assert.ok(calls.every(c=>!c.isError));
+    assert.equal(new Set(locations).size, 6, "each concurrent job uses a different config");
+    assert.equal(commands.filter(c=>c.includes("export XDG_DATA_HOME=") && c.includes("mktemp -d")).length, 3);
+    assert.equal(commands.filter(c=>c.includes("export PI_CODING_AGENT_DIR=")).length, 3);
+    const concurrent = relay.active();
+    assert.equal(concurrent.length, 4);
+    for (const route of concurrent) {
+      assert.equal(route.workId,"original");
+      const i = locations.findIndex(p => p.includes(route.key));
+      assert.ok(i >= 0);
+      const chosen = files[i]!.includes("vendor/model1");
+      assert.equal((await send(route, chosen ? "vendor/model1" : "model0")).status,200);
+    }
+    assert.deepEqual(seen.slice(4).sort(),["A:test0","A:test0","B:Bearer test1","B:Bearer test1"]);
+    applyCustomModelSlots({ activityLimit: 400, customModelSlots: [slot] });
+    for (const route of concurrent) {
+      const i = locations.findIndex(p => p.includes(route.key));
+      if (files[i]!.includes("vendor/model1")) assert.equal((await send(route)).status,403);
+      else relay.endJob(route.jobId!);
+    }
+    assert.equal(seen.length,8);
+    assert.ok((await start("pi","team")).isError);
+    assert.equal(commands.length,6);
     assert.equal(relay.active().length, 0);
   } finally {
     host.close();

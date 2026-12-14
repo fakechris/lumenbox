@@ -83,6 +83,14 @@ export function skillsLink(preset: Preset, paths: BoxPaths): string | undefined 
  * per agent (a host box), the skills linked into this agent's home first.
  */
 export function delegateCommand(preset: Preset, paths: BoxPaths, command: string): string {
+  // Native confinement sets the agent's base environment after the caller's. Stay inside
+  // that state directory, but use a private config and a temporary database per invocation.
+  if (paths.routeRoot) {
+    const root = quoteForShell(paths.routeRoot);
+    const setup = preset.name === "pi" ? `export PI_CODING_AGENT_DIR=${root}` :
+      `export XDG_CONFIG_HOME=${root}; db=$(mktemp -d ${root}/data.XXXXXXXX) || exit 1; export XDG_DATA_HOME="$db"; trap 'rm -rf -- "$db"' EXIT`;
+    command = `( ${setup}; ${command} )`;
+  }
   const link = paths.skillsAtRun ? skillsLink(preset, paths) : undefined;
   const body = link !== undefined ? `${link} && ${command}` : command;
   const at = paths.pinnedEngine?.(preset.program);
@@ -275,10 +283,10 @@ PRESETS_MUTABLE.push(...([
       LUMENBOX_RELAY_URL: baseUrl,
       LUMENBOX_RELAY_TOKEN: token,
     }),
-    // opencode's global config, merged under the per-job OPENCODE_CONFIG face file (the image
+    // opencode's job-local config, merged under the per-job OPENCODE_CONFIG face file (the image
     // ships none, so nothing of the operator's is overwritten). The route and token are `{env:}`
     // references — opencode substitutes them anywhere in the text — so the file's content is the
-    // same for every job of one model and two jobs writing it at once cannot cross their routes.
+    // same for every job of one model. Separate config roots isolate different models and wires.
     // The SDK package follows the wire: both are bundled with opencode.
     relayConfig: (_url, tokenVar, wire, model, paths) => ({
       file: `${paths.homes.opencode}/opencode.json`,
