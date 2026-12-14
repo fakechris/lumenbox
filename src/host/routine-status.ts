@@ -5,6 +5,7 @@ import type { DeliverWhen } from "./routine-resolve.ts";
 import type { RoutineHold } from "./routine-runs.ts";
 
 export interface RoutineStatus {
+  historyUnavailable?: true;
   process?: import("./routine-process.ts").RoutineProcess;
   slug: string;
   name: string;

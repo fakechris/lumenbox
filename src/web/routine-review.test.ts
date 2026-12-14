@@ -204,8 +204,9 @@ test("damaged history leaves the host available without reactivating partial gui
   const row = ledger.change(scope, scope.base, "owner", { text: "first", evidence: "", samples: [] })!;
   const damaged = JSON.stringify(row) + "\nnot-json\n" + JSON.stringify({ ...row, id: "second", parent: row.id }) + "\n";
   writeFileSync(path + ".revisions", damaged);
-  const scheduler = new Scheduler({ path, defaultAgent: () => "mia", due: async () => [], run: async () => {} });
-  assert.deepEqual(await scheduler.status(), []);
+  const scheduler = new Scheduler({ path, defaultAgent: () => "mia", due: async () => [], run: async () => {},
+    hooked: async () => [{ slug: "watch", name: "Watch", path: "/watch", webhook: true }] });
+  assert.equal((await scheduler.status())[0]?.historyUnavailable, true);
   assert.throws(() => scheduler.revisions.grantHash("watch", "mia", "old"), /unavailable/);
   assert.equal(readFileSync(path + ".revisions", "utf8"), damaged);
 });

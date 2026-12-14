@@ -34,6 +34,7 @@ function ignoredLine(ignored) {
 
 /** What an inbox item asks, in the page's own words where the server's are bookkeeping. */
 function owedText(item) {
+  if (item.expired) return t("ui.next.resolve.expired." + item.resolution.help, { at: new Date(item.expired.at).toLocaleString() });
   if (item.choice) return item.choice.question.split("\\n").slice(1).join("\\n").trim();
   if (item.resolution && item.resolution.kind !== "retry") return t("ui.next.resolve." + item.resolution.kind + "Detail");
   if (item.kind === "review") {
@@ -71,6 +72,7 @@ function titleVars(parts) {
   return vars;
 }
 function itemTitle(item) {
+  if (item.expired) return t("ui.next.resolve.missed", { name: item.resolution.subject, target: item.expired.target });
   if (item.choice) return item.choice.question.split("\\n")[0];
   if (item.resolution && item.resolution.kind === "task") return t("ui.next.resolve.task", { title: item.resolution.subject });
   if (item.resolution && item.resolution.kind === "help") return item.resolution.subject + " · " + t("ui.next.duty." + item.resolution.help);
@@ -331,7 +333,8 @@ function inboxRow(item, readOnly) {
       var button = el("button", "act", t("ui.next.resolve." + label));
       button.addEventListener("click", function () {
         acts.querySelectorAll("button").forEach(function (other) { other.disabled = true; });
-        postJson("/api/exceptions/" + action, { id: item.ref }).then(function (result) {
+        postJson(item.expired ? "/api/outbox/decide" : "/api/exceptions/" + action,
+          item.expired ? { id: item.ref, decision: "acknowledge" } : { id: item.ref }).then(function (result) {
           if (result && result.ok === false) {
             under.replaceChildren(el("p", "why", result.detail || t("ui.next.resolve.retryFailed")));
             acts.querySelectorAll("button").forEach(function (other) { other.disabled = false; });

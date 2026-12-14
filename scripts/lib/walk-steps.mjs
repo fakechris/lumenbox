@@ -173,6 +173,26 @@ export const STEPS = [
     needs: 0,
   },
   {
+    name: "expired routine approval is an unread receipt and marking it read cannot send it",
+    when: c => !!c.meta.expiredRoutine,
+    act: async c => {
+      await c.page.locator("#needs-meta .side-to-read").click({ timeout: 8000 });
+      const row = c.page.locator("#view .row[data-to-read]", { hasText: "dingtalk:walk-brief" });
+      c.missedText = await row.innerText({ timeout: 8000 });
+      c.missedActions = await row.locator(".acts button").count();
+      const done = c.page.waitForResponse(response => response.url().endsWith("/api/outbox/decide"));
+      await row.getByText(c.t("ui.next.resolve.read"), { exact: true }).click({ timeout: 5000 });
+      c.missedRead = (await done).ok();
+      await c.open();
+    },
+    expect: async c => [
+      ...want(c.missedRead && c.missedActions === 1 && !c.missedText.includes("private draft"), "the receipt exposed draft content or had another action"),
+      ...want(inc(c.missedText, c.lang === "zh" ? "未发送" : "was not sent"), "delivery outcome missing"),
+      ...want(!(await c.get("/api/attention")).unread.some(i => i.ref === c.meta.expiredRoutine), "read receipt returned"),
+    ],
+    needs: 0,
+  },
+  {
     // INV-2738 (docs/121 §3): what carries a safe default is to read, never counted; it says what happens by itself, and has its one button.
     name: "a close proposal is to read: Needs you does not count it, and the inbox lists it under For your information, saying when it closes, with Keep it open",
     when: c => c.meta.closing !== undefined,

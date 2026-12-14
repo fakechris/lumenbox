@@ -2909,7 +2909,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
   const decisionName = decisionNames(id => registry.tryGet(id)?.profile.name, principals);
   const decisionWorld = {
     waitStanding,
-    tasks: () => orchestrator.tasks?.list() ?? [], questions: () => questions.list(), approvals: () => orchestrator.policy.pending(), drafts: () => orchestrator.outboxDrafts.waiting(),
+    tasks: () => orchestrator.tasks?.list() ?? [], questions: () => questions.list(), approvals: () => orchestrator.policy.pending(), drafts: () => orchestrator.outboxDrafts.attention(),
     paused: () => orchestrator.bus.pausedChains(), exceptions: () => orchestrator.exceptions.list(), undeliverable: help.problems, unsentReplies: replyViews.listFor, unanswered: () => involuteUnanswered,
     routinesHeld: async () => (await orchestrator.scheduler.status()).filter(entry => entry.hold !== undefined).map(entry => ({ slug: entry.slug, name: entry.name, ...entry.hold!, ...(entry.boxId !== undefined ? { boxId: entry.boxId } : {}), ...(entry.agent !== undefined ? { agentId: entry.agent } : {}) })),
     nameOf: decisionName, personIds: () => new Set(principals.list().flatMap(person => [person.id, ...person.identities])),

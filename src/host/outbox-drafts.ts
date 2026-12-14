@@ -88,6 +88,7 @@ export interface Draft {
   createdAt: string;
   /** `expired`: nobody answered in the time it could wait. `withdrawn`: what it was for ended first. Neither is a person's answer. */
   status: "waiting" | "approved" | "rejected" | "expired" | "withdrawn";
+  seenAt?: string;
   decidedAt?: string;
   decidedBy?: string;
   reason?: string;
@@ -101,6 +102,7 @@ export interface Draft {
 type Line =
   | { event: "drafted"; draft: Omit<Draft, "status"> }
   | { event: "decided"; id: string; decision: "approved" | "rejected" | "expired" | "withdrawn"; by: string; at: string; reason?: string; body?: string }
+  | { event: "seen"; id: string; at: string; by: string }
   | { event: "delivered"; id: string; delivery: Delivery };
 
 /** What the host does with an answered draft: carry it, tell the agent, note it on the task. */
@@ -120,6 +122,10 @@ export type Decision =
   | { decision: "approve" }
   | { decision: "edit"; body: string }
   | { decision: "reject"; reason: string };
+
+export function missedRoutineSend(draft: Draft): boolean {
+  return draft.status === "expired" && !!draft.routine && !draft.delivery && !draft.seenAt;
+}
 
 export class OutboxDrafts {
   private world: OutboxWorld | undefined;
@@ -153,6 +159,18 @@ export class OutboxDrafts {
   /** Every draft still waiting for a person, oldest first. */
   waiting(): Draft[] {
     return this.list().filter(draft => draft.status === "waiting");
+  }
+
+  /** This is an informational receipt. It never reopens consent or dispatches the draft. */
+  attention(): Draft[] {
+    return this.list().filter(draft => draft.status === "waiting" || missedRoutineSend(draft));
+  }
+
+  acknowledge(id: string, by: string): boolean {
+    const draft = this.get(id);
+    if (!draft || !missedRoutineSend(draft)) return false;
+    this.append({ event: "seen", id, by, at: this.now().toISOString() });
+    return true;
   }
 
   /** Finds an existing waiting routine outbound draft matching the same target and version hash (INV-2816 dedup). */
@@ -292,7 +310,8 @@ export class OutboxDrafts {
       if (line.event === "decided") {
         if (draft.status !== "waiting") continue; // the first answer stands
         Object.assign(draft, { status: line.decision, decidedAt: line.at, decidedBy: line.by }, line.reason !== undefined ? { reason: line.reason } : {}, line.body !== undefined ? { body: line.body, edited: true } : {});
-      } else draft.delivery = line.delivery;
+      } else if (line.event === "seen") draft.seenAt = line.at;
+      else draft.delivery = line.delivery;
     }
     return drafts;
   }

@@ -201,7 +201,8 @@ function routineReviewPanel(box, routine) {
 function autoRuns(routine) {
   var box = el("div", "runs");
   autoDetailHead(box, routine);
-  if (routine.process && canDriveAgents()) routineReviewPanel(box, routine);
+  if (routine.historyUnavailable) box.appendChild(el("p", "warn", t("ui.next.review.unavailable")));
+  else if (routine.process && canDriveAgents()) routineReviewPanel(box, routine);
   if (!auto.runs) {
     box.appendChild(el("p", "why", t("ui.next.auto.reading")));
     getJson(runsPath(routine)).then(function (got) { if (auto.open === autoKey(routine)) { auto.runs = got; render(); } }, failed);
