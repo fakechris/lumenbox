@@ -260,7 +260,7 @@ test("a release measures each architecture against the Box the last published Ap
     assert.match(line, /not zero\)\. A client without the previous Box downloads 937\.92 MiB compressed/);
     assert.match(summaryTable([cold], missing), /\| linux\/amd64 \| 937\.92 \| unknown \|/);
   }
-  assert.match(summaryTable([deltaReport(new Map(), new Map([[id("e"), 1048576]]), "arm64")], base), /pinned by App 0\.5\.1.*\n[^]*\| linux\/arm64 \| 1\.00 \| 1\.00 \| 1\/1 \| 0 \| 1\.00 MiB: unknown \|/);
+  assert.match(summaryTable([deltaReport(new Map(), new Map([[id("e"), 1048576]]), "arm64")], base), /pinned by App 0\.5\.1.*\n[\s\S]*\| linux\/arm64 \| 1\.00 \| 1\.00 \| 1\/1 \| 0 \| 1\.00 MiB: unknown \|/);
   assert.equal(releasedBox(notes("0.5.1", id("1")), "someone/else"), undefined, "a pin for another repository is not ours");
   assert.equal(layerComponents([id("c")], { history: [] }).size, 0, "history that does not line up names nothing");
   assert.throws(() => formalBaseline(released, "0.5", repo), /Invalid App version/);
