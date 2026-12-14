@@ -4,7 +4,7 @@
  * the person afterwards, which "Needs you" must say; `reload` reloads the page after the step and checks it all again.
  * Every step is also held to the rules in walk-page.mjs `invariants`. The words are scripts/lib/walk-script.mjs's.
  */
-import { needsCount, until } from "./walk-page.mjs";
+import { needsCount, observeInboxAnswer, until } from "./walk-page.mjs";
 import { FILE, SETUP } from "./walk-script.mjs";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -560,14 +560,26 @@ export const STEPS = [
     needs: 1,
   },
   {
-    name: "answered by typing: the question leaves Needs you within a second",
+    name: "answered by typing: the question leaves Needs you within 1.5 seconds of Send",
     act: async c => {
-      const at = Date.now(); const needs = c.page.locator("#needs"); await needs.waitFor({ state: "visible", timeout: 10000 }); await needs.click();
-      const row = c.page.locator("#view .row", { hasText: c.s.region }).first(); await row.waitFor({ state: "visible", timeout: 10000 });
+      await c.page.locator("#needs").click({ timeout: 10000 });
+      const row = c.page.locator(`#view .row[data-question-id=${JSON.stringify(c.questionId)}]`);
       await row.locator(".question-answer textarea").fill(c.w.askAnswer);
+      await c.page.evaluate(observeInboxAnswer, c.questionId);
+      const submitted = c.page.waitForResponse(response => new URL(response.url()).pathname === "/api/prompt"
+        && response.request().method() === "POST" && response.request().postDataJSON()?.questionId === c.questionId,
+      { timeout: 5000 }).catch(() => null);
       await row.locator(".question-answer button").click();
       c.said.push(c.w.askAnswer); c.questionTopicMessages.push(c.w.askAnswer);
-      c.cleared = await until(c.page, async () => !(await c.seen()).needsText, 5000, 50); c.clearedIn = Date.now() - at;
+      await until(c.page, () => c.page.evaluate(() => {
+        const { formGone, needsGone } = window.__walkInboxAnswer;
+        return formGone !== null && needsGone !== null;
+      }), 5000, 50);
+      c.answerTiming = await c.page.evaluate(() => window.__walkInboxAnswer);
+      const response = await submitted, sent = response?.request().postDataJSON();
+      c.answerSubmission = { status: response?.status(), topic: sent?.conversation };
+      c.answerAccepted = response?.status() === 202 && sent.agent === c.meta.agent
+        && sent.conversation === c.questionTopic && sent.text === c.w.askAnswer;
       await c.page.locator("#agents .agent", { hasText: "Ada" }).first().click(); await c.idle();
       const topic = c.page.locator(`[data-topic="${c.questionTopic}"]`);
       await until(c.page, async () => {
@@ -576,14 +588,22 @@ export const STEPS = [
         c.questionTopicText = await body.innerText();
         return inc(c.questionTopicText, c.w.askAnswer) && inc(c.questionTopicText, c.s.regionDone);
       }, 15000, 50);
+      const entriesFor = async conversation => {
+        const transcript = await c.get(`/api/transcript?sync=1&agent=${encodeURIComponent(c.meta.agent)}&conversation=${encodeURIComponent(conversation)}`);
+        return (transcript.entries ?? []).filter(entry => entry.role === "user" && entry.text === c.w.askAnswer).length;
+      };
+      c.answerCopies = { topic: await entriesFor(c.questionTopic), main: await entriesFor("main") };
       await topic.locator(".topic-foot button").click();
       await until(c.page, async () => (await topic.locator(".topic-body").count()) === 0, 5000, 50);
       c.said = c.said.filter(text => !c.questionTopicMessages.includes(text) || text === c.questionTopicFirstLine);
     },
-    expect: async (c, seen) => [...want(c.cleared && c.clearedIn <= 1500, `Needs you ${c.cleared ? `cleared after ${c.clearedIn} ms` : "was still shown after 5 s"}`),
+    expect: async c => [
+      ...want(c.answerAccepted, `the original question's answer was not admitted: ${JSON.stringify(c.answerSubmission)}`),
+      ...want(c.answerCopies.topic === 1 && c.answerCopies.main === 0, `answer copies by conversation: ${JSON.stringify(c.answerCopies)}`),
+      ...want(Object.values(c.answerTiming).every(ms => ms !== null && ms <= 1500), `form and Needs you badge removal after Send (ms): ${JSON.stringify(c.answerTiming)}`),
       ...want(inc(c.questionTopicText, c.s.regionDone), `the topic omitted the agent's reply after the answer: ${JSON.stringify(c.questionTopicText)}`)],
     needs: 0,
-    note: c => `cleared ${c.clearedIn} ms after sending`,
+    note: c => `form cleared in ${Math.round(c.answerTiming.formGone)} ms, Needs you in ${Math.round(c.answerTiming.needsGone)} ms after Send; original topic has one answer`,
   },
   {
     name: "an Inbox answer refreshes its already-open non-main topic and it stays collapsed",
