@@ -395,7 +395,9 @@ export class Scheduler {
     const ended = this.stalls.of(run.key);
     const conversation = routineConversation(skill.slug);
     run.conversation = conversation;
+    run.routineSlug = skill.slug;
     run.hostOutbound = this.routes.required(run.key, skill.hostOutbound);
+    if (this.routes.unavailable) start = async () => ({ result: "failed", code: "definition_unavailable", reason: "Cannot verify outbound permissions. Restore the host routine ledger." });
     run.toolScope = routineOffered(skill.allowedTools);
     const original = started.retryOf ? this.live.retryOrigin(run.key, started.retryOf) : undefined;
     const candidates = started.retryOf ? original?.ids ?? [] : this.checks.assigned(run.key, started);
@@ -672,7 +674,7 @@ export class Scheduler {
       described: describeSchedule(skill.schedule),
       schedule: skill.schedule.source,
       agent: skill.runAs,
-      ...(this.routes.required(k(skill), skill.hostOutbound) ? { hostOutbound: true } : {}), ...(skill.process ? { process: skill.process } : {}), ...(this.revisions.unavailable ? { historyUnavailable: true as const } : {}),
+      ...(this.routes.required(k(skill), skill.hostOutbound) ? { hostOutbound: true } : {}), ...(skill.process ? { process: skill.process } : {}), ...(this.revisions.unavailable || this.routes.unavailable ? { historyUnavailable: true as const } : {}),
       timezone: skill.timezone,
       deliver: skill.deliver,
       deliverWhen: skill.deliverWhen,
@@ -708,7 +710,7 @@ export class Scheduler {
           described: event.kind === "webhook" ? "when its webhook is called" : event.skill.match,
           schedule: kind,
           agent: skill.runAs,
-          ...(this.routes.required(k(skill), skill.hostOutbound) ? { hostOutbound: true } : {}), ...(skill.process ? { process: skill.process } : {}), ...(this.revisions.unavailable ? { historyUnavailable: true as const } : {}),
+          ...(this.routes.required(k(skill), skill.hostOutbound) ? { hostOutbound: true } : {}), ...(skill.process ? { process: skill.process } : {}), ...(this.revisions.unavailable || this.routes.unavailable ? { historyUnavailable: true as const } : {}),
           timezone: undefined,
           deliver: hook?.deliver,
           deliverWhen: hook?.deliverWhen,

@@ -1,7 +1,7 @@
 /** The host remembers entry into managed delivery even before a first grant exists.
  * A disappearing file or a different runner cannot opt the box's routine back out. */
 import { randomUUID } from "node:crypto";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { appendLineDurably, readRecords, type LedgerKind } from "./jsonl.ts";
 
@@ -22,10 +22,34 @@ export class RoutineRouteBindings {
           throw new Error("Invalid routine binding");
         this.apply(row);
       }
+      this.recoverBind(path);
     } catch {
       this.uncertain = true;
       console.error("[routines] Cannot verify outbound history. Restore the route bindings before enabling network access.");
     }
+  }
+
+  get unavailable() { return this.uncertain; }
+
+  // A first append can fail without leaving even a torn line. Replay only a
+  // pending restriction, never an owner release. A partial marker is a fault.
+  private recoverBind(path: string) {
+    const marker = path + ".pending";
+    let text: string;
+    try { text = readFileSync(marker, "utf8"); }
+    catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
+      throw error;
+    }
+    const row = JSON.parse(text) as Change;
+    if (!row?.id || !row.key || row.release !== undefined) throw new Error("Invalid pending binding");
+    const last = this.latest.get(row.key);
+    if (last?.id !== row.id) {
+      if (row.previous !== last?.id) throw new Error("Conflicting pending binding");
+      appendLineDurably(path, JSON.stringify(row));
+      this.apply(row);
+    } else if (last.release) throw new Error("Conflicting release");
+    unlinkSync(marker);
   }
 
   private apply(row: Change) {
@@ -38,7 +62,10 @@ export class RoutineRouteBindings {
     try {
       if (this.path) {
         mkdirSync(dirname(this.path), { recursive: true });
-        appendLineDurably(this.path, JSON.stringify(row));
+        const marker = this.path + ".pending", record = JSON.stringify(row);
+        if (!release) writeFileSync(marker, record, { flag: "wx", mode: 0o600, flush: true });
+        appendLineDurably(this.path, record);
+        if (!release) unlinkSync(marker);
       }
       this.apply(row);
       return true;

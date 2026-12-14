@@ -16,7 +16,7 @@ type LaunchContext = Pick<ToolContext, "routineParent" | "routineOriginOf" | "co
   agent: { id: string };
   registry?: ToolContext["registry"];
   policy?: Partial<Pick<PolicyGate, "checkRoutineOutbound">>;
-  check?: { hostOutbound?: boolean; boxId?: string };
+  check?: { slug: string; hostOutbound?: boolean; boxId?: string };
 };
 
 export async function routineShellGate(request: ToolRequest, context: LaunchContext): Promise<Launch | { refused: string }> {
@@ -27,12 +27,12 @@ export async function routineShellGate(request: ToolRequest, context: LaunchCont
   if (!mcp && request.tool === "Delegate" && typeof input.session_id === "string" && input.session_id &&
       (input.close === true || input.cancel === true)) return { request };
   const conversation = context.routineParent?.conversation ?? context.conversation ?? "";
-  const slug = routineOfConversation(conversation);
+  const runOf = context.routineParent ? context.routineOriginOf : context.routineRunOf;
+  const run = runOf?.(conversation);
+  const slug = context.check?.slug ?? context.routineParent?.routineSlug ?? run?.routineSlug ?? routineOfConversation(conversation);
   if (slug === undefined) return { request };
   const stateDir = routineStateDir({ kind: context.boxKind, workDir: context.boxWorkDir }, slug) + "/data";
   const { routineOutbound: bridge, policy, agent } = context;
-  const runOf = context.routineParent ? context.routineOriginOf : context.routineRunOf;
-  const run = runOf?.(conversation);
   const bound = context.check?.hostOutbound || context.routineParent?.hostOutbound || run?.hostOutbound;
   const origin = context.routineParent?.agentId ?? agent.id;
   const restricted = (reason: string): Launch | { refused: string } => {
@@ -53,6 +53,11 @@ export async function routineShellGate(request: ToolRequest, context: LaunchCont
   try {
     declared = bridge ? await bridge.declared(slug, origin) : undefined;
     const required = bridge?.required?.(slug, origin, !!declared?.length);
+    if (bridge?.unavailable?.()) {
+      const reason = "Cannot verify outbound permissions. Restore the host routine ledger before running commands.";
+      if (!run?.parked?.draftId) markRoutineParked(runOf, conversation, { reason });
+      return { refused: "Outcome: refused — " + reason };
+    }
     if (!bound && !required && !declared?.length) return { request, stateDir };
     resolved = await bridge?.resolve(slug, agent.id);
   } catch { return restricted(unreadable); }

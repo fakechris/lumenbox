@@ -14,7 +14,7 @@ export interface ChildScope {
   workId?: string;
   boxId?: string;
   tools?: readonly string[];
-  routineParent?: { runId?: string; agentId: string; conversation: string; hostOutbound?: boolean };
+  routineParent?: { routineSlug?: string; runId?: string; agentId: string; conversation: string; hostOutbound?: boolean };
   binding?: TaskBinding;
   runtime?: string;
   worker?: WorkerRoute;
@@ -89,8 +89,9 @@ export function itemScope(scope: ChildScope | undefined, index: number) {
 
 /** A peer retains its own identity, runtime and policy. Carry only the routine's constraints. */
 export function routinePeerScope(context: ToolContext): ChildScope | undefined {
+  const run = context.conversation ? context.routineRunOf?.(context.conversation) : undefined;
   const parent = context.routineParent ?? (context.conversation && isRoutineConversation(context.conversation)
-    ? { runId: context.routineRunId, agentId: context.agent.id, conversation: context.conversation, hostOutbound: context.routineRunOf?.(context.conversation)?.hostOutbound }
+    ? { runId: context.routineRunId, agentId: context.agent.id, conversation: context.conversation, routineSlug: run?.routineSlug, hostOutbound: run?.hostOutbound }
     : undefined);
   if (!parent) return undefined;
   return { routineParent: parent, tools: context.childTools, boxId: context.registry?.boxOf?.(context.agent.id)?.id };

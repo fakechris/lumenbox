@@ -106,6 +106,7 @@ export interface RoutineRunMarks {
   readonly trigger?: import("./routine-runs-live.ts").RunTrigger;
   resumedFrom?: string;
   reconcile?: boolean;
+  routineSlug?: string;
   hostOutbound?: boolean;
   toolScope?: readonly string[];
   clarifying?: boolean;

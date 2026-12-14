@@ -14,6 +14,7 @@ type ReviewDeps = {
   grants?: Pick<RoutineGrantLedger, "activeProof" | "approve">;
   owner: (agent: string) => string | undefined;
   allowed: (agent: string, box: string) => boolean;
+  refresh?: (boxId: string, slug: string) => Promise<Pick<import("../host/skills.ts").Skill, "outbound"> | undefined>;
   resolve: RoutineOutboundBridge["resolve"];
   entries: (agent: string, conversation: string) => readonly unknown[];
   draft: (agent: string, text: string, by: string) => Promise<string>;
@@ -25,6 +26,7 @@ const proposals = new WeakMap<Scheduler, Map<string, Ticket>>();
 export function reviewDeps(host: Orchestrator, person: ReviewDeps["person"], owner: ReviewDeps["owner"], allowed: ReviewDeps["allowed"], signedIn: ReviewDeps["person"]): ReviewDeps {
   return {
     person, owner, allowed, signedIn, grants: host.routineGrants, resolve: routineOutboundForHost(host, {}).resolve,
+    refresh: async (boxId, slug) => (await host.skillsFor(boxId).refresh(true)).skills.find(skill => skill.slug === slug),
     entries: (agent, conversation) => host.registry.readAllContextTranscripts(agent, conversation),
     draft: (agent, text, by) => host.draftText(agent, text, { userId: by }),
     revoke: (slug, agent, by) => { host.routineGrants.revoke(slug, by, "Routine revision changed", agent); },
@@ -46,6 +48,9 @@ export async function routineReview(scheduler: Scheduler, body: Record<string, u
   if (!agent || runner.reason) return denied;
   const allowed = () => deps.person() === by && deps.owner(agent) === by && deps.allowed(agent, boxId);
   if (!allowed()) return denied;
+  // Replace any cached declaration before release. A failed refresh may still
+  // return the previous catalog, so also compare it with the verified files.
+  const cached = routes ? await deps.refresh?.(boxId, slug) : undefined;
   const live = await deps.resolve(slug, agent);
   if (!allowed()) return denied;
   // An explicit owner decision about the declared route. No command or message is
@@ -54,6 +59,11 @@ export async function routineReview(scheduler: Scheduler, body: Record<string, u
     if (deps.signedIn?.() !== by || !deps.grants) return denied;
     if (!live?.contentHash || live.unverified || live.slug !== slug || live.boxId !== boxId ||
         row.historyUnavailable || scheduler.revisions.unavailable) return stale;
+    const file = live.files["SKILL.md"];
+    if (!file || (deps.refresh && (!cached || !!cached.outbound?.length !== !!live.declared?.length))) return stale;
+    const runAs = parseSkillFile(file).meta.agent?.trim() || undefined;
+    const verified = scheduler.runnerDecision({ slug, boxId, runAs });
+    if (verified.reason || verified.agent !== agent || !allowed()) return stale;
     const contentHash = live.contentHash;
     if (!live.declared?.length) {
       const binding = scheduler.routes.active(key);

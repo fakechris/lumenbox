@@ -270,10 +270,14 @@ test("removing the last route across a restart requires a current owner release,
   let scheduler = boot();
   await fire(scheduler);
   assert.deepEqual(seen, [true, true]);
-  let owner = "chris", version = "edited", revoked = 0;
+  let owner = "chris", version = "edited", revoked = 0, oldCatalog = false;
   const grants = new RoutineGrantLedger({ path: path + ".grants" });
   const review = (action: string, fields = {}) => routineReview(scheduler, { slug: hook.slug, boxId: hook.boxId, action, ...fields }, {
     owner: () => owner, person: () => "chris", signedIn: () => "chris", allowed: () => true, grants,
+    refresh: async () => {
+      hook.hostOutbound = oldCatalog;
+      return oldCatalog ? { outbound: [{ action: "send_alert" as const, channel: "team", target: "room" }] } : {};
+    },
     resolve: async () => ({ slug: hook.slug, boxId: hook.boxId, contentHash: version, dir: "/watch", files: { "SKILL.md": version } }),
     entries: () => [], draft: async () => assert.fail(), revoke: () => { revoked++; },
   });
@@ -288,7 +292,14 @@ test("removing the last route across a restart requires a current owner release,
   assert.equal((await review("releaseRoutes", ticket)).status, 409);
   version = "edited";
   assert.equal((await review("releaseRoutes", { ...ticket, binding: "old" })).status, 409);
+  version = "---\nagent: other\n---\n";
+  assert.equal((await review("releaseRoutes", { ...ticket, contentHash: version })).status, 409);
+  version = "edited";
+  oldCatalog = true;
+  assert.equal((await review("releaseRoutes", ticket)).status, 409);
+  oldCatalog = false;
   assert.equal((await review("releaseRoutes", ticket)).status, 200);
+  assert.equal((await scheduler.status({ includeListeners: true })).find(r => r.slug === hook.slug)?.hostOutbound, undefined);
   assert.equal(revoked, 1);
   await fire(boot());
   assert.deepEqual(seen, [true, true, false]);

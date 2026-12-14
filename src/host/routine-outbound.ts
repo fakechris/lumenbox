@@ -59,6 +59,7 @@ export interface RoutineOutboundResolution {
 }
 
 export interface RoutineOutboundBridge {
+  unavailable?(): boolean;
   required?(slug: string, agentId: string, declared: boolean): boolean;
   /** What the routine declares it sends, from the skill catalog without reading its files; undefined when it declares nothing. */
   declared(slug: string, agentId: string): Promise<readonly RoutineOutboundDeclaration[] | undefined>;
@@ -177,15 +178,16 @@ export async function computeRoutineContentHash(box: RoutineFiles, skill: { path
 export function hostExtrasForTurn<T extends { orgKnowledge?: unknown; outbox?: unknown; routineOutbound?: unknown; routineRunOf?: (conversation: string, workId?: string) => { id: string } | undefined }>(
   deps: T,
   isolated: boolean, workId?: string, parent?: ToolContext["routineParent"]
-): Pick<T, "orgKnowledge" | "outbox" | "routineOutbound" | "routineRunOf"> & { routineOriginOf?: T["routineRunOf"] } {
+): Pick<T, "orgKnowledge" | "outbox" | "routineOutbound" | "routineRunOf"> & { routineOriginOf?: T["routineRunOf"]; routineParent?: ToolContext["routineParent"] } {
   // The live routine Run, so the outcome and Outbox tools record on it as they are called (INV-2973).
   const run = deps.routineRunOf === undefined ? {} : { routineRunOf: ((conversation: string) => {
     const active = deps.routineRunOf?.(conversation, workId);
     return workId === undefined || active?.id === workId ? active : undefined;
   }) as T["routineRunOf"] };
-  if (isolated) return run;
+  const scope = parent ? { ...run, routineParent: parent } : run;
+  if (isolated) return scope;
   return {
-    ...run,
+    ...scope,
     // A child can record a refusal on the exact originating run. Never let it
     // report outcomes or make structured sends under that run's identity.
     ...(parent?.runId ? { routineOriginOf: ((conversation: string) => {
@@ -281,7 +283,7 @@ export async function dispatchRoutineOutbound(
   if (!isRoutineConversation(conversation)) {
     return { text: `Outcome: refused — ${ROUTINE_OUTBOUND_TOOL} is only available inside a routine run.`, isError: true };
   }
-  const slug = routineOfConversation(conversation);
+  const slug = context.routineRunOf?.(conversation)?.routineSlug ?? routineOfConversation(conversation);
   if (slug === undefined) {
     return { text: `Outcome: refused — could not determine routine slug for conversation "${conversation}".`, isError: true };
   }
@@ -451,6 +453,7 @@ export function routineOutboundForHost(
       return { boxId: entry.id, skills: (await host.skillsFor(entry.id).refresh()).skills };
     },
     boxFor: id => host.boxClient(id),
+    unavailable: () => !!host.scheduler?.routes.unavailable,
     required: (slug, agent, declared) => host.scheduler?.routes.required(host.scheduler.keyOf({ slug, boxId: host.boxEntryOf(agent).id }), declared) ?? declared,
     grantHash: (slug, agent, boxId, hash) => {
       if (!host.scheduler || !hash) return hash;
@@ -467,12 +470,14 @@ export function routineOutboundForHost(
 export function createRoutineOutboundBridge(deps: {
   skillsFor: (agentId: string) => Promise<{ boxId?: string; skills: readonly Skill[] }>;
   boxFor: (agentId: string) => BoxClient | undefined;
+  unavailable?: () => boolean;
   required?: RoutineOutboundBridge["required"];
   grantHash?: (slug: string, agent: string, box: string | undefined, hash: string) => string;
   ownerOf?: (agentId: string) => string | undefined;
   deliver?: (chatKey: string, text: string, meta: RoutineDelivery) => Promise<import("./routine-resolve.ts").DeliveryOutcome>;
 }): RoutineOutboundBridge {
   return {
+    unavailable: deps.unavailable,
     required: deps.required,
     async declared(slug, agentId) {
       const { skills } = await deps.skillsFor(agentId);
