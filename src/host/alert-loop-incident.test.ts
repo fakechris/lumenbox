@@ -42,7 +42,8 @@ test("the incident's shapes: prose without a declaration is unreported and reach
     await w.windows(1);
     await w.settle();
     assert.equal(w.last().outcome, "blocked", "a later done cannot overwrite the refusal");
-    assert.match(w.last().reason ?? "", /shell send to a declared chat was refused/);
+    assert.match(w.last().reason ?? "", /not been approved by a person/);
+    assert.doesNotMatch(w.last().reason ?? "", /SendRoutineMessage/, "a refusal must not prescribe a replacement sender");
     assert.ok(!w.commands.some(command => command.includes("dws chat")), "nothing reached the box's shell");
     assert.deepEqual(w.chat, [], "and nothing reached the chat");
     assert.match(w.openings.at(-1)!, /An earlier run .* did not finish/, "the unreported run did not move the cursor");
