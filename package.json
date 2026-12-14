@@ -136,5 +136,9 @@
       "allowToChangeInstallationDirectory": true,
       "perMachine": false
     }
+  },
+  "boxImage": {
+    "version": "0.5.2",
+    "digest": "sha256:fa9baebc15676c445852231eb2da47ef746ab3b4711f5bd7449281950e3b9786"
   }
 }
