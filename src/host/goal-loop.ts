@@ -29,6 +29,7 @@ import { MAIN_CONVERSATION } from "../agents/registry.ts";
 import type { AgentBus, InboundMessage } from "../agents/bus.ts";
 import type { SendFromUserOptions } from "../agents/admission-options.ts";
 import type { Task, TaskStore } from "./tasks.ts";
+import { continueAcrossBudget, runLimit, type BudgetSlice, type LongRequestLimits } from "./long-request.ts";
 import { appendExperiment, continuationNotice, type Experiment, experimentPrompt, finishOnlyNotice, GOAL_BOOKKEEPING_TOOLS, parseExperiment, type GoalMarker, type PausedReason, type Pursuit, stopNotice } from "./goal-mode.ts";
 import { stateHashOf } from "./progress.ts";
 import type { DurableState } from "./durable.ts";
@@ -167,7 +168,12 @@ export class GoalLoop {
   private readonly held = new Map<string, { since?: number; checks: number; told: boolean; announced?: string; cancel: () => void }>();
   private seq = 0;
 
-  constructor(private readonly deps: GoalLoopDeps) {}
+  constructor(private readonly deps: GoalLoopDeps) {
+    // A dependency drain can restore a plan without changing the card's board status.
+    deps.tasks.onWorkChange(task => {
+      if (task.workRoot?.state.wait === "plan" && automaticAnswer(task)) this.consider(task);
+    });
+  }
 
   private now(): number {
     return (this.deps.now?.() ?? new Date()).getTime();
@@ -406,10 +412,14 @@ export class GoalLoop {
     });
   }
 
+  registerContinuation(slice: BudgetSlice, limits: LongRequestLimits): boolean {
+    return continueAcrossBudget(this.deps.tasks, slice, limits, this.deps.onlyAlerts);
+  }
+
   private limitReached(task: Task): "continuations" | "deadline" | "budget" | undefined {
     const pursuit = task.pursuit!;
-    if (pursuit.spent.continuations >= pursuit.limits.continuations && !this.deps.onlyAlerts?.(task, "continuations")) return "continuations";
-    if (pursuit.spent.activeMs >= pursuit.limits.activeMs && !this.deps.onlyAlerts?.(task, "deadline")) return "deadline";
+    const limit = runLimit(task, pursuit.limits, pursuit.spent, this.deps.onlyAlerts);
+    if (limit) return limit;
     let held = 0, known = 0;
     if (pursuit.limits.budget !== undefined && this.deps.modelRecoveryRoot !== undefined) {
       try { const budget = new ModelRetries(this.deps.modelRecoveryRoot, pursuit.workId); held = budget.heldCost; known = budget.knownCost; }
@@ -528,7 +538,8 @@ export class GoalLoop {
       if (current?.pursuit?.workId !== marker.workId) return true;
       if (current.pursuit.status === "active" && sameContinuation(current, marker) &&
           current.assigneeId === (run?.agentId ?? task.assigneeId) && current.conversation === (run?.conversation ?? task.conversation)) return false;
-      this.deps.tasks.setPursuit(task.id, p => ({ ...p, spent: { ...p.spent, cost: Math.max(p.spent.cost, cost), activeMs: p.spent.activeMs + elapsed } }), "executor ended after Goal ownership moved; cost only");
+      this.deps.tasks.setPursuit(task.id, p => ({ ...p, spent: { ...p.spent, cost: Math.max(p.spent.cost, cost), activeMs: p.spent.activeMs + elapsed } }),
+        current.pursuit.status === "complete" ? "request completed; recorded slice cost and time" : "slice no longer active; recorded cost and time");
       return true;
     };
     if (moved(task)) return;

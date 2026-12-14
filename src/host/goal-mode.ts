@@ -389,6 +389,7 @@ function escapeXml(text: string): string {
 }
 
 export interface GoalCommandDeps {
+  resumeAnswer?: (id: string, requester: string) => string | undefined;
   tasks: TaskStore;
   /** The person may drive this agent's box at all (the same rule as `/new`). */
   mayUse: () => boolean;
@@ -452,6 +453,12 @@ export function goalCommand(deps: GoalCommandDeps, input: GoalCommandInput): Goa
     if (deps.isStopped?.() || current.mandate?.withdrawn || current.workRoot?.cancellation) return { text: "此目标已被停止或撤权，不能继续。" };
     if (current.pursuit!.status !== "paused") return { text: `目标 ${current.id} 正在推进（${current.pursuit!.status}），无需 resume。` };
     const pursuit = current.pursuit!;
+    if (pursuit.completion === "answer" && current.workRoot?.automatic) {
+      if (current.workRoot.state.wait === "scheduled") return { text: "请求在等待任务日期，到期后自动继续。" };
+      if (!deps.resumeAnswer) return { text: "请在原会话的任务卡上恢复请求。" };
+      const problem = deps.resumeAnswer(current.id, input.requester);
+      return { text: problem ? "请求未恢复（" + problem + "）。请检查任务卡。" : "已从原进度继续请求 " + current.id + "。" };
+    }
     if (pursuit.spent.continuations >= pursuit.limits.continuations || pursuit.spent.activeMs >= pursuit.limits.activeMs) {
       return { text: `目标 ${current.id} 的总续跑额度已用尽，不会继续。请查看已保存的进度，明确剩余范围后再安排。` };
     }

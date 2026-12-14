@@ -12,7 +12,7 @@
  */
 import { DEFAULT_PURSUIT_LIMITS, newPursuit } from "./goal-mode.ts";
 import { SYSTEM_SENDER } from "../agents/senders.ts";
-import type { TaskChangeOrigin, TaskStore } from "./tasks.ts";
+import type { Task, TaskChangeOrigin, TaskStore } from "./tasks.ts";
 
 export interface LongRequestLimits { continuations: number; activeMs: number }
 
@@ -62,10 +62,19 @@ export interface BudgetSlice {
 export const sliceOrigin = (personSpoke: boolean, inbound: readonly { fromId: string }[]): TaskChangeOrigin =>
   personSpoke ? "person" : inbound.some(message => message.fromId !== "user" && message.fromId !== SYSTEM_SENDER) ? "agent" : "system";
 
+type AlertPolicy = (task: Task, limit: "continuations" | "deadline") => boolean;
+
+/** Registration and dispatch share the organisation's policy and deduplicated alerts. */
+export function runLimit(task: Task, limits: LongRequestLimits, spent: LongRequestLimits, alerts?: AlertPolicy) {
+  if (spent.continuations >= limits.continuations && !alerts?.(task, "continuations")) return "continuations";
+  if (spent.activeMs >= limits.activeMs && !alerts?.(task, "deadline")) return "deadline";
+  return undefined;
+}
+
 /** True when the host will continue this request itself; the turn then says so instead of handing back. */
-export function continueAcrossBudget(tasks: TaskStore, slice: BudgetSlice, limits: LongRequestLimits): boolean {
+export function continueAcrossBudget(tasks: TaskStore, slice: BudgetSlice, limits: LongRequestLimits, alerts?: AlertPolicy): boolean {
   const task = slice.taskId === undefined ? undefined : tasks.get(slice.taskId);
-  if (task === undefined || (!slice.worked && !slice.requested) || limits.continuations <= 0) return false;
+  if (task === undefined || (!slice.worked && !slice.requested)) return false;
   // Only a request the host itself recorded for this agent in this conversation: a card somebody
   // made by hand, a subtask or an internal record keeps the hand-back it always had.
   const root = task.workRoot;
@@ -78,6 +87,7 @@ export function continueAcrossBudget(tasks: TaskStore, slice: BudgetSlice, limit
 
   const note = slice.requested ? "continuation requested with the plan" : "the request reached its turn budget with work done; the host continues it";
   if (task.pursuit === undefined) {
+    if (runLimit(task, limits, { continuations: 0, activeMs: 0 }, alerts)) return false;
     const pursuit = newPursuit({ objective: task.description ?? task.title, workId: slice.workId, completion: "answer", limits });
     return tasks.setPursuit(task.id, current => current, note, undefined, undefined, pursuit) !== undefined;
   }
@@ -86,6 +96,6 @@ export function continueAcrossBudget(tasks: TaskStore, slice: BudgetSlice, limit
   // continuation is refused by the board (ended-card-stays-ended) and the turn hands back as it always did.
   const pursuit = task.pursuit;
   if (pursuit.workId !== slice.workId || pursuit.completion !== "answer" || pursuit.status !== "complete") return false;
-  if (pursuit.spent.continuations >= pursuit.limits.continuations || pursuit.spent.activeMs >= pursuit.limits.activeMs) return false;
+  if (runLimit(task, { ...pursuit.limits, continuations: limits.continuations <= 0 ? 0 : pursuit.limits.continuations }, pursuit.spent, alerts)) return false;
   return tasks.setPursuit(task.id, current => ({ ...current, status: "active" }), "taken up again and reached its turn budget; the host continues it", undefined, undefined, undefined, slice.origin) !== undefined;
 }

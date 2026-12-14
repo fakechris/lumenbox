@@ -6,7 +6,7 @@ import { ResultChecks } from "./result-check-policy.ts";
 import { runResultCheck } from "./result-check-runner.ts"; import { settleDelivered, settleReviews, type SettleWorld } from "./review-settle.ts";
 import { requestsResultCheck } from "./task-delivery.ts";
 import { taskAttentionChanged, wakeOnPersonWord } from "./task-attention.ts"; import { workOf } from "./person-word.ts"; import { taskHasStanding } from "./turn-standing.ts"; import { HeardRecord } from "../agents/heard-record.ts";
-import { continueAcrossBudget, longRequestLimits } from "./long-request.ts";
+import { longRequestLimits } from "./long-request.ts";
 import { summarizeTaskProgress } from "./task-progress.ts";
 import { progressLines } from "./task-progress-view.ts";
 import { WorkAttention, type WorkStamp, workStateConversation } from "../agents/work-attention.ts";
@@ -1937,7 +1937,7 @@ export class Orchestrator {
       // Watched on the way past rather than subscribed to elsewhere: a turn that gave up
       // in a loop is the fourth pitfall source, and this is the one place that has the
       // report, the agent and what it was asked to do all in hand.
-      continueAcrossBudget: slice => this.tasks !== undefined && this.goalLoop !== undefined && continueAcrossBudget(this.tasks, slice, longRequestLimits(loadConfig().longWork, loadConfig().effort)),
+      continueAcrossBudget: slice => this.goalLoop !== undefined && this.goalLoop.registerContinuation(slice, longRequestLimits(loadConfig().longWork, loadConfig().effort)),
       ...(this.goalGate !== undefined ? { goalGate: this.goalGate } : {}),
       onEvent: event => {
         if (!inbound.some(message => message.audit) && event.type === "stuck" && event.agentId === agent.id) {

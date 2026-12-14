@@ -1264,11 +1264,10 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
         try { agent = input.agentName === undefined ? undefined : registry.resolve(input.agentName); }
         catch { return { text: "找不到目标 agent；没有修改目标。" }; }
         if (agent === undefined) return { text: "找不到目标 agent；没有修改目标。" };
-        const principal = principals.resolve(input.identity);
-        const conversation = conversationIdFor(input.conversationKey);
+        const principal = principals.resolve(input.identity), conversation = conversationIdFor(input.conversationKey);
         const agentId = agent.id;
         return goalCommand({
-          tasks: orchestrator.tasks!,
+          tasks: orchestrator.tasks!, resumeAnswer: orchestrator.goalLoop?.resumeAnswerGoal.bind(orchestrator.goalLoop),
           mayUse: () => mayEnterBox(registry.boxOf(agentId), principal.id),
           isStopped: () => orchestrator.policy.isStopped(agentId),
           contextMode: () => registry.contextMode(agentId, conversation),

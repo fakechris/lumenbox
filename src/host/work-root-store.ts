@@ -128,7 +128,14 @@ export class TaskWorkRoots implements RootPersistence {
     for (const held of this.tasks())
       if (soundRoot(held)) {
         const task = strandedPlan(held) ? this.release(held) : held;
-        records.push(restoredRequest(task, task.workRoot.state));
+        const state = restoredRequest(task, task.workRoot.state);
+        // Reconcile older active answer pursuits with the same transition used on a live wait.
+        if (state.status === "waiting" && task.pursuit?.completion === "answer" && task.pursuit.status === "active") {
+          const snapshot = { ...task, workRoot: { ...task.workRoot, state } };
+          const projected = followRoot(snapshot);
+          if (projected !== snapshot) this.write(projected);
+        }
+        records.push(state);
         if (task.workRoot.cancellation) cancellations.push(task.workRoot.cancellation);
         this.written.set(task.id, JSON.stringify(task.workRoot));
       }

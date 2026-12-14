@@ -6,7 +6,7 @@ import type { AgentRegistry } from "../agents/registry.ts";
 import { WorkAttention, type CurrentWork } from "../agents/work-attention.ts";
 import { ModelRetries } from "./model-retries.ts";
 import { TaskStore } from "./tasks.ts";
-import { goalCommand, newPursuit, type GoalMarker } from "./goal-mode.ts";
+import { pursuitBlockers, goalCommand, newPursuit, type GoalMarker } from "./goal-mode.ts";
 import { ANTI_SPIN_LIMIT, CONTINUATION_DELAY_MS, GoalLoop, runGoalTurn, HELD_NOTICE_MS, HELD_RECHECK_MAX_MS, HELD_RECHECK_MS, MAX_CONTINUATION_RETRIES, RETRY_BACKOFF_MS, STALL_LIMIT, isWorkingTool, type GoalLoopDeps } from "./goal-loop.ts";
 import { notifyGoal } from "./goal-loop.ts";
 import { Vault } from "./vault.ts";
@@ -901,3 +901,41 @@ test("a scheduled wake settles on dispatch or cancellation and excludes held wor
     assert.equal(h.loop.scheduledWake(), undefined);
   } finally { h.cleanup(); }
 });
+
+for (const wait of ["scheduled", "capability", "model_auth_rejected", "dependency"] as const)
+  test("request waits project real continuation state: " + wait, () => {
+    const h = harness();
+    try {
+      h.tasks.setPursuit(h.task.id, p => ({ ...p, status: "cleared" }), "other goal finished");
+      const state: CurrentWork = { id: "request", taskId: "t2", owner: "nova", conversation: CONV, generation: 1, epoch: 1,
+        status: "running", messages: ["m"], peers: [], awaiting: [] };
+      const task = h.tasks.create({ requester: "person", title: "request", assigneeId: state.owner, conversation: CONV,
+        due: wait === "scheduled" ? "2099-01-01T00:00:00Z" : undefined, workRoot: { automatic: true, state },
+        pursuit: newPursuit({ objective: "result", workId: state.id, completion: "answer" }) })!;
+      const focus = new WorkAttention(undefined, () => 1, h.tasks.workRoots);
+      h.attachFocus(focus);
+      focus.settle(state, "waiting", wait, wait);
+      assert.equal(h.fire(), 0);
+      if (wait === "dependency") {
+        focus.settle(state, "waiting", "continue", "plan");
+      } else {
+        assert.deepEqual(pursuitBlockers(h.tasks.list(), CONV), []);
+        const restored = new WorkAttention(undefined, () => 1, h.tasks.workRoots);
+        h.attachFocus(restored);
+        assert.equal(restored.byId(state.id)?.wait, wait);
+        const resume = () => goalCommand({
+          tasks: h.tasks, mayUse: () => true, contextMode: () => "normal", blockers: () => [],
+          resumeAnswer: (id, by) => h.loop.resumeAnswerGoal(id, by),
+        }, { agentId: state.owner, conversation: CONV, requester: task.requester, operationId: "resume", privateChat: true, text: "/goal resume" });
+        if (wait === "scheduled") {
+          assert.match(resume().text, /等待任务日期/);
+          assert.equal(h.loop.resumeAnswerGoal(task.id, task.requester), "not-resumable");
+          assert.equal(h.fire(), 0);
+          return;
+        }
+        assert.match(resume().text, /已从原进度继续/);
+      }
+      h.fire();
+      assert.equal(h.wakes.filter(w => w.goal?.taskId === task.id).length, 1);
+    } finally { h.cleanup(); }
+  });

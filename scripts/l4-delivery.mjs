@@ -187,6 +187,17 @@ function logRows(path) {
     : [];
 }
 
+// Keep diagnoses useful without logging a provider response, prompt, command, path or key.
+export function failureDetail(error) {
+  const code = ["ENOTDIR", "ENOENT", "ECONNRESET", "ECONNREFUSED", "ETIMEDOUT", "EACCES", "ENOSPC", "ENOTFOUND", "EAI_AGAIN"].includes(error?.code) ? error.code : undefined;
+  const status = Number.isInteger(error?.status) && error.status >= 400 && error.status <= 599 ? error.status : undefined;
+  const known = ["Expected direct OpenAI configuration", "Disposable box required", "fetch failed", "Connection error."];
+  const message = known.includes(error?.message) ? error.message : undefined;
+  const kind = error instanceof TypeError ? "TypeError" : error instanceof SyntaxError ? "SyntaxError" : "Error";
+  const location = error?.stack?.match?.(/\b(l4-delivery|eval-box|scenario-live)\.mjs:\d+:\d+/)?.[0];
+  return [kind, code, status && "HTTP " + status, message, location].filter(Boolean).join(" ");
+}
+
 async function live(kind, seed, arm, model) {
   const f = fixture(kind, seed);
   if (!Object.hasOwn(arms, arm)) throw Error("Specify a valid arm");
@@ -197,7 +208,7 @@ async function live(kind, seed, arm, model) {
     failed: true, accepted: false, human: false, falseClose: false, duplicates: 0,
     routeVerified: false, cost: null, status: "unknown" };
   if (!model || (mixed && (!worker || worker === model))) {
-    return { ...sample, ms: 0, failureStage: "configuration" };
+    return { ...sample, ms: 0, failureStage: "configuration", failureError: !model ? "Missing model" : "A distinct worker model is required" };
   }
   const started = Date.now();
   let box, home;
@@ -272,7 +283,9 @@ esac`,
     let failed = false;
     try {
       await liveEpisode({ say }, provider, { Orchestrator: Trace });
-    } catch {
+    } catch (error) {
+      sample.failureStage = stage;
+      sample.failureError = failureDetail(error);
       failed = true;
     }
     stage = "observation";
@@ -302,6 +315,7 @@ esac`,
       models.includes(model) &&
       usage.every(r => (r.forkId || r.conversation?.startsWith("fork/")) && mixed ? r.workerModel === "worker" && r.model === worker : r.model === model) &&
       (arm === "single" || kind === "atomic" ? children === 0 : kind === "incident" || children >= 2);
+    if (!last && !failed) Object.assign(sample, { failureStage: stage, failureError: "Missing task snapshot" });
     Object.assign(sample, {
       models, tokens, routeVerified,
       children,
@@ -312,8 +326,9 @@ esac`,
       status: last?.status ?? "unknown",
       ...score(f, { result, calls, after, children, closed: last?.status === "done" }),
     });
-  } catch {
+  } catch (error) {
     sample.failureStage = stage;
+    sample.failureError = failureDetail(error);
   } finally {
     try {
       await box?.close();

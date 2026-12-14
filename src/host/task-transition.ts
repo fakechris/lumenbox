@@ -21,6 +21,7 @@
  */
 import { missingDelivery } from "./work-brief.ts";
 import { envNumber } from "../config.ts";
+import { WORK_WAITS } from "../agents/work-attention.ts";
 import { automaticAnswer, ownsRequest } from "./request-settlement.ts";
 import { type Pursuit, pursuitControlsCard, taskStatusFor } from "./goal-mode.ts";
 import { applyWithdrawal } from "./mandate.ts";
@@ -447,13 +448,15 @@ function followRoot(task: Task, phase: string | undefined, by: string, now: Date
   // Independent goals and a pause imposed by a person or a limit keep their own gate.
   const root = task.workRoot, p = task.pursuit;
   if (automaticAnswer(task) && p && root && p.workId === root.state.id && ownsRequest(task, root.state)) {
-    const project = (status: Pursuit["status"], note: string) => pursue(task, {
+    const project = (status: Pursuit["status"], note: string, pausedReason?: Pursuit["pausedReason"]) => pursue(task, {
       door: "pursuit", note, change: current => ({
-        ...current, status, pausedReason: status === "paused" ? "needs_person" : undefined,
+        ...current, status, pausedReason,
       }),
     }, by, now, world);
-    if (p.status === "active" && phase === "waiting" && root.state.wait === "handoff")
-      return project("paused", "request returned to the person");
+    if (p.status === "active" && phase === "waiting") {
+      const wait = root.state.wait, policy = wait && WORK_WAITS[wait];
+      if (policy && "pause" in policy) return project("paused", "request waiting: " + wait, policy.pause);
+    }
     if (p.status === "paused" && p.pausedReason === "needs_person" && phase === "running")
       return project("active", "request taken up again");
     if (p.status === "active" && phase === "answered")

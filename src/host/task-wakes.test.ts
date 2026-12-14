@@ -90,6 +90,11 @@ test("a due date or a snooze that has come is written down for the assignee once
       ledger().prepare({ kind: "reminder", child: "task-due", parent: stamp.conversation, agentId: stamp.owner,
         workId: stamp.id, brief: "legacy", data: { at: NOW.toISOString(), taskId: due.id, text: "stale", verbatim: true }, now: NOW });
       assert.equal(deliver(), 0, "the delivery loop cannot mint a stamp");
+      const parked = { ...due, workRoot: { state: { ...stamp, status: "waiting" as const, wait: "scheduled" as const, messages: [], peers: [], awaiting: [] } } };
+      for (let i = 0; i < 2; i++) {
+        assert.equal(sweepTaskWakes({ tasks: [parked], ledger: ledger(), marks, isAgent: () => true }, NOW), 0);
+        assert.deepEqual(ledger().open(), [], "an unfocused request leaves no unbound reminder open");
+      }
       assert.equal(sweep(fresh), 1);
       assert.match(String(ledger().open()[0]?.data?.text), /is due now/);
       assert.equal(sweep(fresh), 0);

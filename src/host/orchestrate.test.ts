@@ -98,6 +98,10 @@ test("an open plan keeps its original scope across turns, fallback and restart",
   h.policy.grant(approval.id);
   next.settleApproval(approval.id, { how: "allowed", by: "user", scope: "once" });
   assert.match(next.submit(retry).text, /already running/);
+  for (const route of ["worker", "summaryWorker"]) {
+    const changed = { ...input, scope: { ...scope, [route]: { name: "other", runtime: "other" } } };
+    assert.match(next.submit(changed).text, /model change was not applied/);
+  }
   await next.idle();
   assert.equal(child.briefs.length, 2);
   for (const change of [{}, { principalId: "other" }, { boxId: "other" }, { tools: [] }, { tools: undefined },
@@ -461,4 +465,17 @@ test("a blocked reducer cannot hide completed or unresolved items", async t => {
   host.submit({ ...who, plan: plan(2, true) });
   await host.idle();
   assert.match(h.delivered[0]!.text, /missing source[\s\S]*vendor price 42/);
+});
+
+test("unreduced results share a bounded parent message including item labels and plan title", async t => {
+  const h = harness();
+  t.after(h.cleanup);
+  const host = h.make(async (_a, _c, brief) => "receipt-" + /Item (\d+) of/.exec(brief)?.[1] + " " + "x".repeat(5000));
+  host.submit({ ...who, plan: { ...plan(80), brief: "b".repeat(70000) } });
+  await host.idle();
+  const report = h.delivered[0]!.text;
+  assert.ok(report.length <= 65536);
+  assert.match(report, /truncated/);
+  assert.match(report, /receipt-1 /);
+  assert.match(report, /receipt-80 /);
 });
