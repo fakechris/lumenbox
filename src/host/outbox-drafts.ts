@@ -376,3 +376,12 @@ function deliveredText(draft: Draft): string {
   if (draft.delivery?.delivered !== true) return `[Outbox ${draft.id}: approved by ${draft.decidedBy ?? "the person"}, but it could not be delivered — ${draft.delivery?.detail ?? "no reason given"}. Nothing was sent. Say so on the task, or find another way to reach ${draft.target}.]`;
   return `[Outbox ${draft.id}: ${draft.decidedBy ?? "the person"} approved your message${draft.edited === true ? " after changing it — the words sent were theirs" : ""}, and it was delivered to ${draft.delivery.where}. It is on the task's record. Do not send it again; carry on with the task.]${draft.edited === true ? `\n\nWhat was sent:\n${draft.body}` : ""}`;
 }
+
+/** Only a configured channel with a send operation can carry a host draft. */
+export function draftChatFor(channels: { adapterFor(key: string): { sendToChat?: unknown } | undefined },
+  conversations: { chatKeyFor(conversation: string): string | undefined }) {
+  return (draft: Draft) => chatTarget(draft, {
+    canSend: key => channels.adapterFor(key)?.sendToChat !== undefined,
+    chatOf: conversation => conversations.chatKeyFor(conversation),
+  });
+}
