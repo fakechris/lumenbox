@@ -349,19 +349,6 @@ test("the reducer and parent receive complete plan messages beyond chat length",
   }
 });
 
-test("successful items cannot hide a failed summary", async () => {
-  const h = harness();
-  const host = h.make(async (_agent, _conversation, brief) => {
-    if (brief.includes("The last step of")) throw new Error("context exceeded");
-    return 'price\nHANDOFF: {"status":"done","reason":"ok"}';
-  });
-  host.submit({ ...who, plan: plan(3, true) });
-  await host.idle();
-  assert.match(h.delivered[0]!.text, /partial .*summary failed[\s\S]*context exceeded/);
-  const last = JSON.parse(readFileSync(join(h.dir, "pending-work.jsonl"), "utf8").trim().split("\n").at(-1)!);
-  assert.equal(last.how, "partial");
-});
-
 test("identical plans keep distinct work and caller through approval and restart, including the reducer", async () => {
   const h = harness(1);
   const first = h.make(answering().runChild);
@@ -429,7 +416,9 @@ test("a failed reducer returns item receipts and its error without repeating act
   assert.equal(calls, 80);
   const report = h.delivered[0]!.text;
   assert.ok(reduction.length <= 65536);
-  assert.match(report, /summary failed[\s\S]*context exceeded/);
+  const last = JSON.parse(readFileSync(join(h.dir, "pending-work.jsonl"), "utf8").trim().split("\n").at(-1)!);
+  assert.equal(last.how, "partial");
+  assert.match(report, /partial .*summary failed[\s\S]*context exceeded/);
   for (const text of [reduction, report]) {
     assert.match(text, /truncated/);
     for (let n = 1; n <= 80; n++) assert.ok(text.includes(`receipt-${n} `));
@@ -440,7 +429,7 @@ test("a blocked reducer cannot hide completed or unresolved items", async t => {
   const h = harness();
   t.after(h.cleanup);
   const host = h.make(async (_a, _c, brief) => brief.includes("The last step")
-    ? 'No ranking\nHANDOFF: {"status":"blocked","reason":"missing source"}'
+    ? 'x'.repeat(8000) + 'No ranking\nHANDOFF: {"status":"blocked","reason":"missing source"}'
     : 'vendor price 42\nHANDOFF: {"status":"done","reason":"ok"}');
   host.submit({ ...who, plan: plan(2, true) });
   await host.idle();

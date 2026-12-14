@@ -113,10 +113,19 @@ function clipped(text: string, limit: number) {
 
 function itemReports(plan: OrchestrationPlan, results: readonly ItemResult[], budget: number) {
   const size = results.reduce((total, r) => total + (plan.items[r.index]?.length ?? 0) + r.text.length + 40, 0);
-  const perItem = size <= budget ? Infinity : Math.floor((budget - 160) / Math.max(1, results.length));
+  const capacity = Math.floor((budget - 200) / 32);
+  const omitted = Math.max(0, results.length - capacity);
+  const visible = omitted ? [...results.slice(0, Math.ceil(capacity / 2)), ...results.slice(-Math.floor(capacity / 2))] : results;
+  const perItem = size <= budget ? Infinity : Math.floor((budget - 200) / Math.max(1, visible.length));
   const rows: string[] = [];
-  let truncated = false;
-  for (const result of results) {
+  let truncated = omitted > 0;
+  for (const result of visible) {
+    if (perItem < 80) {
+      const prefix = `#${result.index + 1} ${result.status}: `;
+      rows.push(prefix + clipped(result.text, perItem - prefix.length - 2));
+      truncated = true;
+      continue;
+    }
     const name = plan.items[result.index] ?? "";
     const label = clipped(name, Math.max(8, Math.floor(perItem / 4)));
     const header = `--- item ${result.index + 1}: ${label} (${result.status}) ---\n`;
@@ -126,7 +135,7 @@ function itemReports(plan: OrchestrationPlan, results: readonly ItemResult[], bu
   }
   const body = rows.join("\n\n");
   if (!truncated && body.length <= budget) return { text: body, truncated: false };
-  const notice = `[Item reports truncated. ${results.length} items in total. State any gaps. Do not infer missing facts or repeat actions.]\n`;
+  const notice = `[Item reports truncated. ${results.length} items in total. ${omitted} middle items omitted. State any gaps. Do not infer missing facts or repeat actions.]\n`;
   return { text: notice + clipped(body, budget - notice.length), truncated: true };
 }
 
@@ -408,7 +417,7 @@ export class Orchestrations {
       const said = await this.deps.runChild(running.agentId, conversation, brief, running.workId, running.parent, itemScope(running.scope, index), `${running.id}/${index}`);
       const handoff = this.deps.readHandoff(said);
       const text = handoff.body.trim() === "" ? "(said nothing)" : handoff.body.trim();
-      return { index, status: handoff.status, text: handoff.reason !== undefined && handoff.status !== "done" ? `${text}\n(${handoff.reason})` : text };
+      return { index, status: handoff.status, text: handoff.reason !== undefined && handoff.status !== "done" ? `(${handoff.reason})\n${text}` : text };
     } catch (error) {
       return { index, status: "failed", text: error instanceof Error ? error.message : String(error) };
     } finally {
