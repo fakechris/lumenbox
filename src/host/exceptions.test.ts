@@ -293,3 +293,24 @@ test("an urgent event is one entry for its routine that only a person closes: a 
     assert.deepEqual(ledger.list().filter(entry => entry.resolvedAt === undefined), []);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+
+test("ordinary routine recovery belongs to the covered alerts across restart and compaction (INV-3062)", () => {
+  for (const result of ["unreported", "failed", "blocked"]) {
+    const { ledger, dir } = fixture();
+    noteRoutineEnd(ledger, "watch", "ada", result, "missing", undefined, ["A", "B"], "original");
+    noteRoutineEnd(ledger, "watch", "ada", result, "missing", undefined, ["A"], "again");
+    ledger.compact();
+    const restarted = new ExceptionLedger(join(dir, "exceptions.jsonl"));
+    const pending = () => restarted.list().filter(e => !e.resolvedAt).map(e => e.work?.alertId).sort();
+    noteRoutineEnd(restarted, "watch", "ada", "noop", undefined, undefined, ["C"]);
+    noteRoutineEnd(restarted, "watch", "ada", "done", undefined, undefined, []);
+    assert.deepEqual(pending(), ["A", "B"]);
+    const a = restarted.list().find(e => e.work?.alertId === "A")!;
+    assert.equal(a.work?.run, "original");
+    assert.equal(a.attempt, 2);
+    noteRoutineEnd(restarted, "watch", "ada", "done", undefined, undefined, ["B"]);
+    assert.deepEqual(pending(), ["A"]);
+    noteRoutineEnd(restarted, "watch", "ada", "done", undefined, undefined, ["A"]);
+    assert.deepEqual(pending(), []);
+  }
+});

@@ -458,7 +458,7 @@ export class Scheduler {
         });
         // A turn that never started is not the routine failing: no issue and no Retry, as it is no pause either.
         if (!tookNothing(outcome.code) && !(response && outcome.code === "desktop_unavailable")) {
-          try { this.deps.finished?.(skill, agent, outcome.result, outcome.reason, outcome.code, ids); } catch (error) { this.log(`${skill.name}: could not note the end (${error instanceof Error ? error.message : String(error)})`); }
+          try { this.deps.finished?.(skill, agent, outcome.result, outcome.reason, outcome.code, ids, run.id); } catch (error) { this.log(`${skill.name}: could not note the end (${error instanceof Error ? error.message : String(error)})`); }
         }
         // A failure that is retried is counted and said when its retry is over, or cannot start (routine-runs-live.ts, INV-2843).
         if (retrying !== undefined) this.live.retryLater(skill, run.key); else this.live.settle(skill, run.key, agent, outcome, started.deliver);
