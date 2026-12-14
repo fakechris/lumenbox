@@ -60,6 +60,14 @@ jobs:
       - run: npm ci
       - name: Require the standard Apple Silicon runner
         run: test "$(uname -m)" = arm64
+      - name: Pin the already-published Box for this recovery candidate
+        env:
+          BOX_VERSION: '0.5.2'
+          BOX_DIGEST: sha256:fa9baebc15676c445852231eb2da47ef746ab3b4711f5bd7449281950e3b9786
+        run: |
+          test "$(jq -r .version package.json)" = "$BOX_VERSION"
+          jq '.boxImage = {version: env.BOX_VERSION, digest: env.BOX_DIGEST}' package.json > package.tmp
+          mv package.tmp package.json
       - run: npm run build
       - name: Install Chromium for release-check
         run: npx playwright-core install chromium
@@ -96,3 +104,11 @@ jobs:
           node scripts/onboarding-e2e.mjs --version "$version" \
             --dmg "release-assets/LumenBox-$version-arm64.dmg" --sums release-assets/SHA256SUMS \
             --phases nodocker --allow-unnotarized --run-dir "$RUNNER_TEMP/lumenbox-onboarding"
+      - name: Record candidate source
+        run: git rev-parse HEAD > release-assets/source-sha.txt
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: mac-recovery-candidate
+          path: release-assets
+          if-no-files-found: error
+          compression-level: 0

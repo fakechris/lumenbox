@@ -8,11 +8,11 @@ on:
         required: true
         type: string
       refresh_runtime:
-        description: Rebuild Box without cached layers for an intentional system refresh
+        description: Must be false for the GitHub-only recovery
         type: boolean
         default: false
       publish:
-        description: Publish the GitHub release immediately instead of leaving it as a draft
+        description: Must be true; recovery does not create drafts
         type: boolean
         default: false
 
@@ -26,12 +26,11 @@ concurrency:
 env:
   IMAGE: fakechris/lumenbox
   VERSION: ${{ inputs.version }}
+  RECOVERY_BOX_DIGEST: sha256:fa9baebc15676c445852231eb2da47ef746ab3b4711f5bd7449281950e3b9786
 
 jobs:
   preflight:
     outputs:
-      epoch: ${{ steps.plan.outputs.epoch }}
-      reuse: ${{ steps.plan.outputs.reuse }}
       version: ${{ steps.plan.outputs.version }}
       inputs: ${{ steps.plan.outputs.inputs }}
       digest: ${{ steps.plan.outputs.digest }}
@@ -45,7 +44,12 @@ jobs:
       - name: Validate the version and check for an existing release
         env:
           GH_TOKEN: ${{ github.token }}
+          PUBLISH: ${{ inputs.publish }}
+          REFRESH_RUNTIME: ${{ inputs.refresh_runtime }}
         run: |
+          test "$VERSION" = "0.5.2"
+          test "$PUBLISH" = "true"
+          test "$REFRESH_RUNTIME" = "false"
           [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
           expected=$(jq -er '.version' package.json)
           if [[ "$VERSION" != "$expected" ]]; then
@@ -75,70 +79,18 @@ jobs:
         env:
           REFRESH_RUNTIME: ${{ inputs.refresh_runtime }}
         run: node scripts/box-release.mjs
-      - name: Preserve the exact context for both native builders
-        if: steps.plan.outputs.reuse == 'false'
-        run: tar -cf box-context.tar docker/box
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        if: steps.plan.outputs.reuse == 'false'
-        with:
-          name: box-context
-          path: box-context.tar
-          retention-days: 1
-          if-no-files-found: error
-
-  image:
-    needs: [preflight, mac]
-    name: Image (${{ matrix.arch }})
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 60
-    strategy:
-      matrix:
-        include:
-          - arch: amd64
-            runner: ubuntu-24.04
-          - arch: arm64
-            runner: ubuntu-24.04-arm
-    steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@39370e3970a6d050c480ffad4ff0ed4d3fdee5af # v4.1.0
-        with:
-          node-version: '22'
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        with:
-          name: box-context
-      - run: tar -xf box-context.tar
-      - uses: docker/setup-buildx-action@e468171a9de216ec08956ac3ada2f0791b6bd435 # v3.11.1
-      - name: Log in to Docker Hub
+      - name: Require the exact Box to be reused
         env:
-          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
-          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
-        run: printf '%s' "$DOCKERHUB_TOKEN" | docker login --username "$DOCKERHUB_USERNAME" --password-stdin
-        shell: bash
-      - name: Push the native build by digest
-        env:
-          ARCH: ${{ matrix.arch }}
-          BOX_APT_EPOCH: ${{ needs.preflight.outputs.epoch }}
-          BOX_INPUTS: ${{ needs.preflight.outputs.inputs }}
-          REFRESH_RUNTIME: ${{ inputs.refresh_runtime }}
-          AGENTBOX_IMAGE_REPO: ${{ env.IMAGE }}
+          REUSE: ${{ steps.plan.outputs.reuse }}
+          BOX_VERSION: ${{ steps.plan.outputs.version }}
+          BOX_DIGEST: ${{ steps.plan.outputs.digest }}
         run: |
-          metadata="$RUNNER_TEMP/image.json"
-          node scripts/build-image.mjs --push-by-digest "linux/$ARCH" "$metadata"
-          jq -er '."containerimage.digest" | select(test("^sha256:[0-9a-f]{64}$"))' "$metadata" > image-digest
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: digest-${{ matrix.arch }}
-          path: image-digest
-          if-no-files-found: error
+          test "$REUSE" = "true"
+          test "$BOX_VERSION" = "$VERSION"
+          test "$BOX_DIGEST" = "$RECOVERY_BOX_DIGEST"
 
   image-manifest:
-    needs: [preflight, image]
-    if: >-
-      !cancelled() && needs.preflight.result == 'success' &&
-      ((needs.preflight.outputs.reuse == 'true' && needs.image.result == 'skipped') ||
-       (needs.preflight.outputs.reuse == 'false' && needs.image.result == 'success'))
+    needs: preflight
     env:
       BOX_VERSION: ${{ needs.preflight.outputs.version }}
       BOX_INPUTS: ${{ needs.preflight.outputs.inputs }}
@@ -153,35 +105,7 @@ jobs:
       - uses: actions/setup-node@39370e3970a6d050c480ffad4ff0ed4d3fdee5af # v4.1.0
         with:
           node-version: '22'
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        if: needs.preflight.outputs.reuse == 'false'
-        with:
-          pattern: digest-*
-          path: image-digests
-      - uses: docker/setup-buildx-action@e468171a9de216ec08956ac3ada2f0791b6bd435 # v3.11.1
-      - name: Log in to Docker Hub
-        if: needs.preflight.outputs.reuse == 'false'
-        env:
-          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
-          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
-        run: printf '%s' "$DOCKERHUB_TOKEN" | docker login --username "$DOCKERHUB_USERNAME" --password-stdin
-        shell: bash
-      - name: Report estimated incremental downloads by architecture
-        if: needs.preflight.outputs.reuse == 'false'
-        run: |
-          for arch in amd64 arm64; do
-            node scripts/image-delta.mjs "$IMAGE" "$arch" "$(<image-digests/digest-$arch/image-digest)" ||
-              echo "::warning::Could not estimate the incremental download for $arch"
-          done
-      - name: Publish the multi-architecture image
-        if: needs.preflight.outputs.reuse == 'false'
-        run: |
-          amd64=$(<image-digests/digest-amd64/image-digest)
-          arm64=$(<image-digests/digest-arm64/image-digest)
-          [[ "$amd64" =~ ^sha256:[0-9a-f]{64}$ && "$arm64" =~ ^sha256:[0-9a-f]{64}$ ]]
-          docker buildx imagetools create --tag "$IMAGE:$BOX_VERSION" --tag "$IMAGE:latest" \
-            --annotation "index:com.lumenbox.inputs=$BOX_INPUTS" \
-            --annotation "index:org.opencontainers.image.version=$BOX_VERSION" "$IMAGE@$amd64" "$IMAGE@$arm64"
+      - uses: docker/setup-buildx-action@e468171a9de216ec08956ac3ada2f0791b6cd435 # v3.11.1
       - name: Resolve the recommended multi-platform digest
         id: pin
         env:
@@ -191,6 +115,9 @@ jobs:
           jq -e '.annotations["com.lumenbox.inputs"] == env.BOX_INPUTS and .annotations["org.opencontainers.image.version"] == env.BOX_VERSION' index.json
           digest="sha256:$(sha256sum index.json | cut -d' ' -f1)"
           [[ -z "$REUSED_DIGEST" || "$digest" == "$REUSED_DIGEST" ]]
+          test "$digest" = "$RECOVERY_BOX_DIGEST"
+          docker buildx imagetools inspect --raw "$IMAGE:latest" > latest.json
+          cmp index.json latest.json
           echo "digest=$digest" >> "$GITHUB_OUTPUT"
       - name: Check the published Linux image
         env:
@@ -198,14 +125,15 @@ jobs:
           BOX_DIGEST: ${{ steps.pin.outputs.digest }}
         run: node scripts/release-check.mjs --image-only
 
-  # Validate the Mac candidate before pushing anything. Only the final, digest-pinned
-  # build uploads installers. App-only releases run the packaging steps once.
-  mac:
-    needs: preflight
+  # Build against the existing public Box; there is no Docker write job on this ref.
+  mac-final:
+    needs: [preflight, image-manifest]
     runs-on: macos-15
-    if: needs.preflight.outputs.reuse == 'false'
     timeout-minutes: 150
-    steps: &mac_steps
+    env:
+      BOX_VERSION: ${{ needs.preflight.outputs.version }}
+      BOX_DIGEST: ${{ needs.image-manifest.outputs.digest }}
+    steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           persist-credentials: false
@@ -215,7 +143,6 @@ jobs:
           cache: npm
       - run: npm ci
       - name: Pin the verified Box in the app package
-        if: github.job == 'mac-final'
         run: |
           [[ "$BOX_DIGEST" =~ ^sha256:[0-9a-f]{64}$ && "$BOX_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
           jq '.boxImage = {version: env.BOX_VERSION, digest: env.BOX_DIGEST}' package.json > package.tmp
@@ -235,7 +162,6 @@ jobs:
           LUMENBOX_MAC_SIGNING: adhoc
         run: node scripts/release-check.mjs
       - name: Collect the Apple Silicon installers, checksums and licenses
-        if: github.job == 'mac-final'
         run: |
           mkdir -p release-assets
           for name in "LumenBox-$VERSION-arm64.dmg" "LumenBox-$VERSION-arm64-mac.zip"; do
@@ -247,23 +173,19 @@ jobs:
           cp dist/third-party-licenses.txt release-assets/
           cd release-assets
           shasum -a 256 LumenBox-*.dmg LumenBox-*.zip > SHA256SUMS
+      - name: Verify first launch from the checked DMG without Docker
+        run: |
+          shasum -a 256 -c SHA256SUMS
+          node ../scripts/onboarding-e2e.mjs --version "$VERSION" \
+            --dmg "LumenBox-$VERSION-arm64.dmg" --sums SHA256SUMS \
+            --phases nodocker --allow-unnotarized --run-dir "$RUNNER_TEMP/lumenbox-onboarding"
+        working-directory: release-assets
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        if: github.job == 'mac-final'
         with:
           name: mac-installers
           path: release-assets
           if-no-files-found: error
           compression-level: 0
-
-  mac-final:
-    needs: [preflight, image-manifest]
-    if: "!cancelled() && needs.preflight.result == 'success' && needs.image-manifest.result == 'success'"
-    runs-on: macos-15
-    timeout-minutes: 150
-    env:
-      BOX_VERSION: ${{ needs.preflight.outputs.version }}
-      BOX_DIGEST: ${{ needs.image-manifest.outputs.digest }}
-    steps: *mac_steps
 
   release:
     needs: [preflight, mac-final, image-manifest]
@@ -286,9 +208,9 @@ jobs:
       - name: Create the GitHub release for the built commit
         env:
           GH_TOKEN: ${{ github.token }}
-          PUBLISH: ${{ inputs.publish }}
         run: |
           tag="v$VERSION"
+          (cd release-assets && sha256sum -c SHA256SUMS)
           refs=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$tag" --jq '.[].ref')
           releases=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[].tag_name')
           if grep -Fxq "refs/tags/$tag" <<< "$refs" || grep -Fxq "$tag" <<< "$releases"; then
@@ -297,9 +219,7 @@ jobs:
           fi
           sed "/^## Box image/,$ s|$IMAGE:$VERSION\>|$IMAGE:$BOX_VERSION|g" "docs/releases/$tag.md" > notes.md
           printf '\nBox image: `%s:%s` (`%s`)\n' "$IMAGE" "$BOX_VERSION" "$BOX_DIGEST" >> notes.md
-          args=()
-          if [[ "$PUBLISH" != true ]]; then args+=(--draft); fi
           gh release create "$tag" --target "$GITHUB_SHA" --title "$tag" \
-            --notes-file notes.md "${args[@]}" \
+            --notes-file notes.md \
             release-assets/"LumenBox-$VERSION-arm64.dmg" release-assets/"LumenBox-$VERSION-arm64-mac.zip" \
             release-assets/SHA256SUMS release-assets/third-party-licenses.txt
