@@ -53,7 +53,7 @@ function questionCard(page: Record<string, (...args: any[]) => any>, questionId:
 }
 
 test("what was typed for one question stays with that question when the list above it changes, and is dropped when its question is gone (04-F4)", () => {
-  const globals: Record<string, unknown> = { document: { activeElement: null }, el, t: (key: string) => key, sendQuestionAnswer: () => {} };
+  const globals: Record<string, unknown> = { document: { activeElement: null }, el, t: (key: string) => key, sendQuestionAnswer: () => {}, holdAnswerPress: () => {} };
   const page = pageFunctions([...EDITS, "questionAnswerForm"], globals);
   const draw = (...ids: string[]) => { const view = el("div"); for (const id of ids) view.appendChild(questionCard(page, id)); return view; };
   // Two questions with the same box; the person typed into the second.

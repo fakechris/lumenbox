@@ -33,6 +33,19 @@ export function observeInboxAnswer(questionId) {
   }, true);
 }
 
+/** Read both boxes synchronously; a redraw can detach a locator's handle before boundingBox runs. */
+export function readQuestionLanding({ questionId, conversation }) {
+  const view = document.getElementById("view");
+  const topic = view.querySelector(`[data-topic="${CSS.escape(conversation)}"]`);
+  const card = topic?.querySelector(`.ask.landed[data-question-id="${CSS.escape(questionId)}"]`);
+  const bounds = node => {
+    if (!node?.getClientRects().length) return null;
+    const { top, bottom } = node.getBoundingClientRect();
+    return { top, bottom };
+  };
+  return { card: bounds(card), view: bounds(view) };
+}
+
 /**
  * The page has caught up with the conversation it has open: no working line, no message of the person's still being sent, and
  * no re-read of the thread in flight. Run in the page (`page.evaluate`); the names are the page's own (next-chat-ui.ts,
