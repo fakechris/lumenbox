@@ -26,6 +26,7 @@ test("retries keep earlier costs, human help, false closure and duplicate effect
     arm: "single",
     kind: "sync",
     id: "sync-1",
+    status: "done",
     ms: 10,
     cost: 3,
     accepted: false,
@@ -53,10 +54,11 @@ test("assigned model pairs keep separate denominators including unknown and unfi
   const groups = summarize([
     { ...row, failed: true, status: undefined, accepted: false },
     { ...row, id: "sync-2", status: "blocked", accepted: false },
+    { ...row, id: "sync-3", status: "doing" },
     { ...row, model: "b" }, { ...row, requestedWorker: "x", human: true },
   ]).filter(r => r.arm === "mixed");
   assert.deepEqual(groups.map(r => [r.model, r.requestedWorker, r.n, r.unknown, r.unfinished, r.autonomousRate]),
-    [["a","w",2,1,1,0], ["b","w",1,0,0,1], ["a","x",1,0,0,0]]);
+    [["a","w",3,1,2,0], ["b","w",1,0,0,1], ["a","x",1,0,0,0]]);
   assert.equal(groups[0].businessService, "local simulation");
 });
 
@@ -66,6 +68,9 @@ test("setup failure still prints a single failed sample", async () => {
   const cli = fileURLToPath(new URL("./l4-delivery.mjs", import.meta.url));
   const row = JSON.parse(execFileSync(process.execPath, [cli, "alerts", "37", "single", "example"],
     { env: { TMPDIR: cli }, encoding: "utf8" }));
+  const mixed = JSON.parse(execFileSync(process.execPath, [cli, "alerts", "37", "mixed", "example"],
+    { env: {}, encoding: "utf8" }));
+  assert.equal(mixed.failureStage, "configuration");
   assert.equal(row.failureStage, "setup");
   assert.equal(row.businessService, "local simulation");
   const [group] = summarize([row]);

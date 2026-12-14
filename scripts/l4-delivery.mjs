@@ -143,10 +143,10 @@ function summarizeGroup(arm, samples) {
   const rows = [...jobs.values()],
     n = rows.length;
   const sum = (key) => rows.reduce((a, b) => a + Number(b[key]), 0);
-  const successes = rows.filter(r => r.accepted && !r.failed);
+  const successes = rows.filter(r => r.status === "done" && r.accepted && !r.failed);
   const passed = successes.length;
   const autonomous = successes.filter(r => !r.human).length;
-  const unresolved = rows.filter(r => !r.accepted || r.failed);
+  const unresolved = rows.filter(r => r.status !== "done");
   const unknown = unresolved.filter(r => !r.status || r.status === "unknown").length;
   return {
     arm,
@@ -156,7 +156,7 @@ function summarizeGroup(arm, samples) {
     autonomous,
     autonomousRate: n ? autonomous / n : null,
     unknown,
-    unfinished: unresolved.filter(r => r.status && !["unknown", "done"].includes(r.status)).length,
+    unfinished: unresolved.length - unknown,
     models: [...new Set(samples.flatMap((r) => r.models ?? []))],
     n,
     passed,
@@ -189,14 +189,16 @@ function logRows(path) {
 
 async function live(kind, seed, arm, model) {
   const f = fixture(kind, seed);
-  if (!Object.hasOwn(arms, arm) || !model) throw Error("Specify arm and model");
+  if (!Object.hasOwn(arms, arm)) throw Error("Specify a valid arm");
   const mixed = ["mixed", "escalation"].includes(arm);
   const worker = process.env.L4_WORKER_MODEL;
-  if (mixed && (!worker || worker === model)) throw Error("Set L4_WORKER_MODEL to a distinct model on the same endpoint.");
   const sample = { id: `${kind}-${seed}`, kind, seed, arm, model, businessService,
     ...(mixed ? { requestedWorker: worker } : {}),
     failed: true, accepted: false, human: false, falseClose: false, duplicates: 0,
     routeVerified: false, cost: null, status: "unknown" };
+  if (!model || (mixed && (!worker || worker === model))) {
+    return { ...sample, ms: 0, failureStage: "configuration" };
+  }
   const started = Date.now();
   let box, home;
   let stage = "setup";
