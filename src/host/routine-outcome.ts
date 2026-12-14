@@ -103,6 +103,7 @@ export function parseRoutineOutcomeInput(
 export interface RoutineRunMarks {
   source?: import("./routine-process.ts").RoutineOrigin;
   alertIds?: string[];
+  reconcile?: boolean;
   clarifying?: boolean;
   incident?: import("./routine-incidents.ts").IncidentActions;
   state: "taken" | "ended";

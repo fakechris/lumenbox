@@ -5,6 +5,7 @@ import { deliveryTool, reviewerInspectionRefusal } from "./task-delivery-tools.t
 import { isDeliveryAction } from "./task-delivery.ts"; import { evidenceDigest } from "./review-dispatch.ts";
 import { executionTarget } from "./tool-roster.ts"; import { resolveAllowedMcpTools, type AllowedMcpTools } from "./mcp-view.ts";
 import { TASK_PROGRESS_TOOL, runTaskProgressTool } from "./task-progress-tool.ts";
+import { noteRoutineAction } from "./routine-retry-policy.ts";
 import { ROUTINE_OUTCOME_TOOL, type RoutineRunOf, dispatchRoutineOutcome, routineOutcomeToolDefinition } from "./routine-outcome.ts";
 import { ROUTINE_OUTBOUND_TOOL, type RoutineOutboundBridge, dispatchRoutineOutbound, routineOutboundToolDefinition } from "./routine-outbound.ts"; import { routineShellGate } from "./routine-shell-outbound.ts";
 import { boxErrorOutcome, type ToolOutcome } from "./tool-outcome.ts";
@@ -2547,6 +2548,7 @@ export async function dispatchTool(
     catch (error) { return { text: error instanceof Error ? error.message : String(error), isError: true, unavailable: name }; }
   }
 
+  noteRoutineAction(context.routineRunOf?.(context.conversation ?? MAIN_CONVERSATION), name, input);
   switch (name) {
     case "TaskProgress": return runTaskProgressTool(input, context);
     // Reached only when the turn engine did not intercept it, which means it was not offered:

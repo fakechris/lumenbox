@@ -74,6 +74,7 @@ function itemTitle(item) {
   if (item.choice) return item.choice.question.split("\\n")[0];
   if (item.resolution && item.resolution.kind === "task") return t("ui.next.resolve.task", { title: item.resolution.subject });
   if (item.resolution && item.resolution.kind === "help") return item.resolution.subject + " · " + t("ui.next.duty." + item.resolution.help);
+  if (item.resolution && item.resolution.kind === "inspect") return t("ui.next.resolve.checkRun", { name: item.resolution.subject });
   if (item.resolution && item.resolution.kind === "unreported") return t("ui.next.resolve.unknown", { name: item.resolution.subject });
   if (item.stall) return stallTitle(item.stall);
   var parts = item.titleParts, key = parts ? "ui.next.title." + parts.code : "";
@@ -341,7 +342,7 @@ function inboxRow(item, readOnly) {
       });
       acts.appendChild(button);
     }
-    if (mode === "unreported" || mode === "retry" || mode === "help") {
+    if (mode === "inspect" || mode === "unreported" || mode === "retry" || mode === "help") {
       var inspect = el("button", "act", t("ui.next.resolve.inspect"));
       inspect.addEventListener("click", function () {
         showNoticeRuns(item, inspect, under);

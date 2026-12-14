@@ -29,6 +29,7 @@
 
 import { createHash } from "node:crypto";
 import { handler, shiftNotice, type DutyEvent, helpText, isHelpKind, type RoutineHelp, type HelpKind } from "./routine-help.ts";
+import { canRetryException, type RoutineWork } from "./routine-retry-policy.ts";
 import { isRoutineSuccess } from "./run-result.ts";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
@@ -81,7 +82,7 @@ export interface ExceptionEntry {
   help?: RoutineHelp;
   /** How a routine run that failed ended, as its outcome said (INV-3000): what the help event for the episode is called. */
   outcome?: RunOutcome;
-  work?: { run?: string; alertId?: string; code?: string };
+  work?: RoutineWork;
 }
 
 export type RunOutcome = "failed" | "blocked" | "unreported";
@@ -105,7 +106,7 @@ export interface Failure {
   /** What the open entry already counted, in new words (INV-2855): an urgent event first listed as being worked on, then as not taken. It rewords the entry and counts nothing. */
   again?: true;
   outcome?: RunOutcome;
-  work?: { run?: string; alertId?: string; code?: string };
+  work?: RoutineWork;
 }
 
 type Line =
@@ -295,6 +296,7 @@ export class ExceptionLedger {
           Object.assign(open, { attempt: open.attempt + (line.again === true ? 0 : 1), at: line.at, reason: line.reason, ...(line.task !== undefined ? { task: line.task } : {}) });
           if (line.skip !== undefined) Object.assign(open, { attempt: line.skip.count, skip: line.skip });
           if (line.urgent === true) open.urgent = true; else delete open.urgent;
+          if (line.work && open.work && (!canRetryException(line) || !canRetryException(open))) open.work.inspect = true;
           if (line.outcome !== undefined) open.outcome = line.outcome;
           continue;
         }
@@ -411,13 +413,13 @@ export function noteRoutineHelp(ledger: ExceptionLedger, slug: string, agent: st
   }
 }
 
-export function noteRoutineEnd(ledger: ExceptionLedger, slug: string, agent: string, result: string | undefined, reason: string | undefined, code?: string, alertIds?: string[], run?: string): void {
+export function noteRoutineEnd(ledger: ExceptionLedger, slug: string, agent: string, result: string | undefined, reason: string | undefined, code?: string, alertIds?: string[], run?: string, inspect?: boolean): void {
   const kind = code?.startsWith("help_") ? code.slice(5) : undefined;
   if (result === "blocked" && (code === "outbox_pending" || isHelpKind(kind) || code === "awaiting_clarification")) return; // persisted synchronously before the tool acknowledged it
   if (result === "unreported" || result === "failed" || result === "blocked") {
     const fallback = result === "unreported" ? "the run ended without saying how it went" : result === "blocked" ? "the run was blocked" : "the run failed";
     for (const alertId of new Set(alertIds?.length ? alertIds : [undefined])) {
-      const work = { ...(alertId ? { alertId } : {}), ...(run ? { run } : {}), ...(code ? { code } : {}) };
+      const work = { ...(inspect ? { inspect } : {}), ...(alertId ? { alertId } : {}), ...(run ? { run } : {}), ...(code ? { code } : {}) };
       const entry = ledger.failed({ kind: "routine", agent, subject: slug, reason: reason ?? fallback, outcome: result, work });
       if (result === "unreported" && !entry.handedAt) ledger.hand(entry.id, "host");
     }
@@ -486,6 +488,7 @@ export async function retryException(ledger: ExceptionLedger, id: string, by: st
   if (entry.resolvedAt !== undefined) return { ok: false, detail: "already resolved" };
   const blocked = (entry.kind === "turn" || entry.kind === "job") && entry.task !== undefined ? deps.notReady?.(entry.task) : undefined;
   if (blocked !== undefined) return { ok: false, detail: blocked };
+  if (!canRetryException(entry)) return { ok: false, detail: "Check the original run and receipts before repeating any actions." };
   ledger.retried(id, by);
   const failed = (reason: string): RetryOutcome => {
     ledger.failedAgain(id, reason);
@@ -587,6 +590,6 @@ export function routineReports(ledger: () => ExceptionLedger, owner: (agent: str
   key: (skill: { slug: string; boxId?: string }) => string): Pick<import("./schedule-deps.ts").SchedulerDeps, "requestHelp" | "finished"> {
   return {
     requestHelp: (name, agent, kind, ids, origin) => noteRoutineHelp(ledger(), name, agent, kind, owner(agent), ids, origin),
-    finished: (skill, agent, result, reason, code, ids, run) => noteRoutineEnd(ledger(), key(skill), agent, result, reason, code, ids, run),
+    finished: (skill, agent, result, reason, code, ids, run, inspect) => noteRoutineEnd(ledger(), key(skill), agent, result, reason, code, ids, run, inspect),
   };
 }

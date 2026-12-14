@@ -146,7 +146,6 @@ export class Scheduler {
     this.ledger = new RunLedger(path, () => deps.homeBox?.(), this.log);
     this.loadHistory();
   }
-
   /**
    * Reads back when each schedule last ran.
    *
@@ -189,12 +188,10 @@ export class Scheduler {
     this.records.push(record);
     if (this.records.length > 20_000) this.records.splice(0, this.records.length - 10_000);
   }
-
   /** Never stops firing over bookkeeping: a lost line costs a window that may repeat after a restart, as this file once always did. */
   private record(key: string, event: RunRecord["event"], extra: Omit<RunRecord, "slug" | "at" | "event"> = {}): void {
     this.remember(this.ledger.append(key, event, this.now().toISOString(), extra));
   }
-
   /** A routine's key in all of the scheduler's state: its slug in the installation's own box, else its slug and box. */
   keyOf(routine: { slug: string; boxId?: string | undefined }): string {
     return this.ledger.key(routine);
@@ -443,7 +440,8 @@ export class Scheduler {
           outcome = { result: "blocked", code: "help_risk", reason: "Delivery needs a receipt check before retrying." };
         }
         if (!this.live.end(run, outcome)) return; // one ending for a run (INV-2850)
-        const retrying = this.live.retryOwed(run.key, outcome, started.retry);
+        const inspect = !!(run.reconcile || run.parked || run.resumedFrom || run.trigger === "event");
+        const retrying = inspect ? undefined : this.live.retryOwed(run.key, outcome, started.retry);
         const ids = this.checks.covered(started, assigned, outcome.result, run.declared?.alertIds);
         this.record(run.key, "finished", {
           ...(assigned.length || ids.length ? { outcomeAlerts: ids } : {}),
@@ -458,7 +456,7 @@ export class Scheduler {
         });
         // A turn that never started is not the routine failing: no issue and no Retry, as it is no pause either.
         if (!tookNothing(outcome.code) && !(response && outcome.code === "desktop_unavailable")) {
-          try { this.deps.finished?.(skill, agent, outcome.result, outcome.reason, outcome.code, ids, run.id); } catch (error) { this.log(`${skill.name}: could not note the end (${error instanceof Error ? error.message : String(error)})`); }
+          try { this.deps.finished?.(skill, agent, outcome.result, outcome.reason, outcome.code, ids, run.id, inspect); } catch (error) { this.log(`${skill.name}: could not note the end (${error instanceof Error ? error.message : String(error)})`); }
         }
         // A failure that is retried is counted and said when its retry is over, or cannot start (routine-runs-live.ts, INV-2843).
         if (retrying !== undefined) this.live.retryLater(skill, run.key); else this.live.settle(skill, run.key, agent, outcome, started.deliver);

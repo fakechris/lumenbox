@@ -56,7 +56,7 @@ export interface SchedulerDeps {
   requestHelp?: (key: string, agent: string, kind: import("./routine-help.ts").HelpKind, ids?: string[], origin?: import("./routine-help.ts").HelpOrigin) => void;
   definition?: (agent: string, slug: string, revision: string | undefined) => Promise<string | undefined>;
   readInput?: (agent: string, conversation: string) => readonly unknown[];
-  finished?: (skill: { slug: string; name: string }, agent: string, result: RunResult | undefined, reason: string | undefined, code?: string, ids?: string[], run?: string) => void;
+  finished?: (skill: { slug: string; name: string }, agent: string, result: RunResult | undefined, reason: string | undefined, code?: string, ids?: string[], run?: string, inspect?: boolean) => void;
   /** A due window did not run and the routine's stall stands at this (INV-2646): the exception list's one entry. `over`: a run started and ended it, or the routine was switched off or removed. */
   stalled?: (stall: NamedStall, over?: "started" | "off" | "missed") => void;
   /** A routine reached the end its file declares (routine-end.ts, INV-2654): once, when the host first sees it. */

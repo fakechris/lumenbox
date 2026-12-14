@@ -314,3 +314,27 @@ test("ordinary routine recovery belongs to the covered alerts across restart and
     assert.deepEqual(pending(), []);
   }
 });
+
+test("the host refuses name-only retries of uncertain or scoped work before recording a retry (INV-3063)", async () => {
+  const { ledger } = fixture(), { deps, calls } = retryDeps();
+  noteRoutineEnd(ledger, "unknown", "ada", "unreported", "missing");
+  noteRoutineEnd(ledger, "incident", "ada", "failed", "timeout", undefined, ["A"], "r");
+  noteRoutineEnd(ledger, "delivery", "ada", "blocked", "timeout", "delivery_unconfirmed");
+  noteRoutineEnd(ledger, "external", "ada", "failed", "timeout", undefined, [], "r2", true);
+  noteRoutineEnd(ledger, "external", "ada", "failed", "timeout");
+  ledger.compact();
+  for (const e of ledger.list()) {
+    assert.equal((await retryException(ledger, e.id, "Chris", deps)).ok, false);
+    assert.equal(ledger.get(e.id)?.retriedAt, undefined);
+  }
+  assert.deepEqual(calls, []);
+});
+
+test("reading a connector preserves retry eligibility, writing requires reconciliation", async () => {
+  const { noteRoutineAction } = await import("./routine-retry-policy.ts");
+  const run: import("./routine-outcome.ts").RoutineRunMarks = { state: "taken" };
+  noteRoutineAction(run, "connector_request", { method: "GET" });
+  assert.equal(run.reconcile, undefined);
+  noteRoutineAction(run, "connector_request", { method: "POST" });
+  assert.equal(run.reconcile, true);
+});
