@@ -102,6 +102,21 @@ export function modelProbeProfile(name: string, live: ProviderProfile, config: A
   return { ...choice, baseUrl };
 }
 
+export function fallbackPresets(active: ProviderProfile, config: AgentboxConfig) {
+  const presets = modelPresets(active).filter(p => p.name !== "custom").map(({ name, label, model, keyPresent, keySource }) =>
+    ({ name, label, model, hasKey: keyPresent, keySource }));
+  const slots = visibleCustomSlots(config);
+  const alias = agentSlotName("custom", config);
+  for (const slot of slots) {
+    const row = { label: "Custom / " + slot.name, model: slot.model ?? "", hasKey: slot.keyPresent, keySource: slot.keySource };
+    presets.push({ ...row, name: "custom:" + slot.name });
+    for (const name of ["custom", "compatible"]) {
+      if (slot.name === alias && config.fallbackProviders?.includes(name)) presets.push({ ...row, name });
+    }
+  }
+  return presets;
+}
+
 export function visibleCustomSlots(config: AgentboxConfig) {
   return configuredCustomSlots(config).map(({ name, model, baseUrl, wire, key, ...options }) => {
     const legacy = name === DEFAULT_CUSTOM_MODEL_SLOT ? resolveProviderPreset("custom")! : undefined;
@@ -143,11 +158,13 @@ function customSlotEdit(body: Record<string, unknown>, config: AgentboxConfig): 
   return { slot, slots: existing ? slots.map(value => value === existing ? slot : value) : [...slots, slot] } as const;
 }
 
-export function customSlotSave(body: Record<string, unknown>, config: AgentboxConfig, agents: readonly { profile: { provider?: string } }[] = []) {
+export function customSlotSave(body: Record<string, unknown>, config: AgentboxConfig, agents: readonly { profile: { provider?: string; fallbackProviders?: readonly string[] } }[] = []) {
   if (body.deleteCustomModelSlot !== undefined) {
     const slot = config.customModelSlots?.find(s => s.name === body.deleteCustomModelSlot);
     if (!slot || slot.name === DEFAULT_CUSTOM_MODEL_SLOT) return { refused: apiError("custom-slot-unknown") } as const;
-    const referenced = agents.some(a => agentSlotName(a.profile.provider ?? "", config)?.toLowerCase() === slot.name.toLowerCase());
+    const uses = (name: string) => agentSlotName(name, config)?.toLowerCase() === slot.name.toLowerCase();
+    const referenced = config.fallbackProviders?.some(uses) || agents.some(({ profile }) =>
+      uses(profile.provider ?? "") || profile.fallbackProviders?.some(uses));
     const selected = config.customModelSlot === slot.name;
     if (referenced || (selected && (config.provider === "custom" || config.provider === "compatible"))) return { refused: apiError("custom-slot-in-use") } as const;
     return { legacyKey: false, changes: { ...(selected ? { customModelSlot: null } : {}), customModelSlots: bindLegacyAgents(config.customModelSlots!.filter(s => s !== slot), config) } } as const;

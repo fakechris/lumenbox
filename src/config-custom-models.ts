@@ -1,3 +1,4 @@
+import { readJsonObject, writeSnapshot } from "./snapshot-file.ts";
 import type { AgentboxConfig } from "./config.ts";
 
 export const DEFAULT_CUSTOM_MODEL_SLOT = "default";
@@ -100,4 +101,24 @@ export function agentSlot(name: string) {
 
 export function customSlotCredential(ref: string): string | undefined {
   return applied?.customModelSlots?.find(slot => customSlotKeyRef(slot.name) === ref)?.key;
+}
+
+/** Freeze the pre-upgrade selection before an agent can run. Never write a probe or stale snapshot to disk. */
+export function pinLegacyCustom(config: AgentboxConfig, configPath: () => string) {
+  if (!config.customModelSlots?.length || config.customModelSlots.some(slot => slot.legacyAgents)) return;
+  const slots: CustomModelSlot[] = bindLegacyAgents(customModelSlots(config), config);
+  const path = configPath(), raw = readJsonObject(path);
+  if (typeof raw !== "string" && Array.isArray(raw.customModelSlots) &&
+      raw.customModelSlot === config.customModelSlot && raw.provider === config.provider &&
+      JSON.stringify(savedCustomSlots(raw.customModelSlots)) === JSON.stringify(config.customModelSlots)) {
+    const pinned = slots.find(slot => slot.legacyAgents)!;
+    // Keep unrecognised slot fields, including settings from a newer client.
+    let found = false;
+    for (const slot of raw.customModelSlots) {
+      if (slot?.name === pinned.name) { slot.legacyAgents = true; found = true; break; }
+    }
+    if (!found) raw.customModelSlots.unshift(pinned);
+    writeSnapshot(path, JSON.stringify(raw, null, 2) + "\n", 0o600);
+  }
+  config.customModelSlots = slots;
 }

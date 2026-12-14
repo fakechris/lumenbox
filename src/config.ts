@@ -19,7 +19,7 @@ import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { MINIMAX_CN_KEY, migrateMinimaxGlobalKey } from "./config-migrations.ts";
-import { applyCustomModelSlots, customSlotCredential, customSlotName, savedCustomSlots, type CustomModelSlot } from "./config-custom-models.ts";
+import { pinLegacyCustom, applyCustomModelSlots, customSlotCredential, customSlotName, savedCustomSlots, type CustomModelSlot } from "./config-custom-models.ts";
 import { readInvolute } from "./config-involute.ts";
 import { readJsonObject, setAside, writeSnapshot } from "./snapshot-file.ts";
 
@@ -741,7 +741,7 @@ function readEnvMap(
  * Node starts is decided, so these only affect our own lookups. Migrations go first (INV-2079).
  */
 export function applyConfigEnv(config: AgentboxConfig, log: (line: string) => void = () => {}): void {
-  applyCustomModelSlots(config);
+  pinLegacyCustom(config, configPath); applyCustomModelSlots(config);
   const migrated = migrateMinimaxGlobalKey(config, process.env, appliedFromConfig.has(MINIMAX_CN_KEY), env => saveConfig({ env }), log);
   for (const [key, value] of configEnvEntries(migrated)) {
     if (process.env[key] === undefined) {
@@ -776,7 +776,7 @@ export function configCredentialSource(key: string): "saved" | "environment" | n
  * removed when the file no longer names it. Nothing else in process.env is touched.
  */
 export function reapplyConfigEnv(config: AgentboxConfig): { locked: string[] } {
-  applyCustomModelSlots(config);
+  pinLegacyCustom(config, configPath); applyCustomModelSlots(config);
   const next = new Map(configEnvEntries(config));
   const locked: string[] = [];
   for (const key of [...appliedFromConfig]) {

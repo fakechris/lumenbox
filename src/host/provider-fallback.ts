@@ -17,8 +17,9 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type Anthropic from "@anthropic-ai/sdk";
+import { agentSlotName } from "../config-custom-models.ts";
 import { agentboxHome } from "../config.ts";
-import { accountFor, createClient, resolveProvider, resolveProviderPreset, type ProviderProfile } from "./provider.ts";
+import { accountFor, createClient, providerForChoice, resolveProviderPreset, type ProviderProfile } from "./provider.ts";
 import { providerRests, type ProviderRests } from "./provider-rest.ts";
 import type { Rates } from "./spend.ts";
 
@@ -32,7 +33,12 @@ export interface Runtime {
 /** The names to fall back to: the agent's own list, else the installation's; at most three, never the primary. */
 export function fallbackNames(agentList: readonly string[] | undefined, installationList: readonly string[] | undefined, primary: ProviderProfile): string[] {
   const names = (agentList !== undefined && agentList.length > 0 ? agentList : installationList ?? []).map(name => name.trim()).filter(Boolean);
-  return [...new Set(names)].filter(name => resolveProviderPreset(name.toLowerCase())?.label !== primary.label).slice(0, MAX_FALLBACKS);
+  return [...new Set(names)].filter(name => {
+    const slot = agentSlotName(name);
+    if (slot === undefined) return resolveProviderPreset(name.toLowerCase())?.label !== primary.label;
+    const current = primary.customModelSlot ?? (primary.label === resolveProviderPreset("custom")!.label ? "default" : undefined);
+    return current === undefined || slot.toLowerCase() !== current.toLowerCase();
+  }).slice(0, MAX_FALLBACKS);
 }
 
 /** Clients for fallback providers, built once each. A preset with no key is left out and said once. */
@@ -48,7 +54,7 @@ export class FallbackRuntimes {
       if (!this.cache.has(name)) {
         try {
           const preset = name.toLowerCase();
-          const provider = preset === "custom" || preset === "compatible" ? resolveProvider(preset) : resolveProviderPreset(preset);
+          const provider = agentSlotName(name) !== undefined ? providerForChoice(name, resolveProviderPreset("custom")!) : resolveProviderPreset(preset);
           if (!provider) throw new Error(`Unknown provider "${name}".`);
           this.cache.set(name, { client: this.build(provider), provider });
         } catch (error) {
@@ -69,7 +75,7 @@ export function nextFallback(fallbacks: readonly Runtime[], tried: ReadonlySet<s
 }
 
 export function keyOf(provider: ProviderProfile): string {
-  return `${provider.label}\0${provider.model}\0${provider.baseUrl ?? ""}`;
+  return `${provider.label}\0${provider.model}\0${provider.baseUrl ?? ""}${provider.customModelSlot ? "\0" + provider.customModelSlot : ""}`;
 }
 
 /** The chat line for a switch: who answers now, and at what price where one is configured. */
