@@ -2,12 +2,11 @@
 #
 # Deliberately not systemd-based: a plain entrypoint script that supervises a
 # handful of processes is easier to debug and does not need a privileged container.
-# Pinned by digest, not by tag: `debian:12-slim` moves, so two builds a month apart are
-# two different base systems and "it worked last week" stops being evidence. The tag is
-# kept in the comment because the digest says nothing to a person reading it.
+# Pinned by digest, not by tag: a floating tag moves, so two builds a month apart are
+# two different base systems and "it worked last week" stops being evidence.
 #
 # A frozen digest with nothing to unfreeze it is a slow-motion CVE, so the pairing is the
-# point: .github/dependabot.yml watches this file weekly and opens the PR that moves the
+# point: .github/dependabot.yml watches this file daily and opens the PR that moves the
 # digest, and scripts/release-check.mjs refuses a build whose base is not pinned.
 #
 # The digest is written once, here. Every stage below starts from `debian-base`, so the runtime and
@@ -17,7 +16,7 @@
 # and Chromium last) → `box`. Each engine is built in `engine-build`: the shared base plus Node,
 # copied by content from `system`, so a Chromium or desktop update never reruns an engine install
 # and the engine layers a user already has stay byte-identical.
-# debian:12-slim as of 2026-09-01
+# Verify /etc/os-release in the pinned image when reviewing a digest update.
 FROM debian@sha256:3cda3ca472ce45507a5109c6a3907093e24d9ae67d55954c9a07a45665dafba2 AS debian-base
 
 FROM debian-base AS system

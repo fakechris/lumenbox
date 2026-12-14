@@ -102,6 +102,12 @@ test("a release checks Debian per architecture; the same answer reuses the Box, 
     manifests: ["amd64", "arm64"].map(architecture => ({ platform: { os: "linux", architecture } })),
   });
 
+  const bumped = DOCKERFILE.replace(BASE, "debian@sha256:" + "4".repeat(64));
+  writeFileSync(join(root, "Dockerfile"), bumped);
+  assert.throws(() => requireVerifiedLocks(root, ["amd64"], window1), /lock was resolved in/);
+  assert.equal(releasePlan("0.5.1", check(window1), published).reuse, false);
+  writeFileSync(join(root, "Dockerfile"), DOCKERFILE);
+
   // The next window's first release checks again. Debian moved its index date, not a package, so it reuses the Box.
   const again = check(window1 + 8 * day, { date: "Mon, 15 Dec 2026 10:00:00 UTC" });
   assert.equal(again, first, "the time of the check is not a build input");
@@ -198,4 +204,11 @@ test("every apt group in the Box's Dockerfile installs from its own architecture
     mkdirSync(join(missing, "apt-lock"));
     assert.throws(() => requireVerifiedLocks(missing, ["arm64"]), /linux\/arm64: Debian packages were not checked/);
   } finally { rmSync(missing, { recursive: true, force: true }); }
+});
+
+test("the digest for packages inherited from Debian has its own daily update check", () => {
+  const config = readFileSync(new URL("../.github/dependabot.yml", import.meta.url), "utf8");
+  const docker = config.split(/^  - package-ecosystem: /m).find(entry => entry.startsWith("docker\n"));
+  assert.match(docker ?? "", /^    directory: "\/docker\/box"$/m);
+  assert.match(docker ?? "", /^    schedule:\n      interval: daily$/m);
 });
