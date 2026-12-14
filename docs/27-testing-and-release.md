@@ -3,7 +3,7 @@
      family: spec
      status: current
      domain: testing-and-release
-     updated: 2026-12-02
+     updated: 2026-12-14
 -->
 # Testing and release stability: ours, against OpenClaw and Hermes
 
@@ -88,6 +88,17 @@ and commit stamps do not trigger a rebuild. The image includes the Host bundle a
 resources, so changes to those files do count. An unchanged context reuses the verified
 version and digest without publishing any tags. Select **refresh_runtime** to rebuild system
 packages even if the inputs match.
+
+Debian's packages are part of those inputs, checked on every run, never by the calendar (INV-3087).
+Before the preflight, one `apt-check` job per architecture runs on that architecture's own runner. Each
+resolves every `RUN apt-install <group>` of the Dockerfile in the digest-pinned base against Debian's
+signed indexes, with dependencies and security updates included (`scripts/box-apt.mjs`). Each writes
+a lock per group under `docker/box/apt-lock/<arch>/`. A second release with the same packages has the
+same inputs and reuses the Box, so an App-only release adds no Box bytes. A changed package, even only
+a dependency, rebuilds from its own group, and the image installs exactly the locked versions after
+checking each digest. When the check ran is recorded in a receipt that is not an input. A build refuses
+a check over 24 hours old, and a check that cannot finish fails the release rather than passing as
+unchanged. The pitfall and how to verify it: `docs/solutions/box-apt-lock.md`.
 
 For new images, the workflow checks a Mac candidate before the first push. Native runners
 publish both architectures using separate registry caches. A download estimate above 32 MiB
