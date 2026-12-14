@@ -187,3 +187,72 @@ test("revoking cancelled work aborts its in-flight model transport and refuses n
   assert.equal(relay.authenticate(first.route.key,{authorization:`Bearer ${first.route.token}`}),undefined);
   assert.ok(relay.authenticate(second.route.key,{authorization:`Bearer ${second.route.token}`}));
 });
+
+test("Pi and OpenCode delegate on the requesting runtime across a global switch and stop on rotation", async () => {
+  const { dispatchTool } = await import("./tools.ts");
+  const { AgentRegistry } = await import("../agents/registry.ts");
+  const { tempDir } = await import("../testing/temp-dir.ts");
+  const { rmSync } = await import("node:fs");
+  const root = tempDir("relay-selection-");
+  const registry = new AgentRegistry(root);
+  const agent = registry.create({ name: "Ada" });
+  const seen: string[] = [];
+  const providers = await Promise.all(["A", "B", "C"].map(id => listen((req, res) => {
+    seen.push(id + ":" + req.headers.authorization);
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end('{"usage":{"prompt_tokens":1,"completion_tokens":2}}');
+  })));
+  const profiles = providers.map(({ url }, i) => ({ ...PROFILE, baseUrl: url, keyEnv: "test" + i, model: "model" + i }));
+  let active = profiles[0]!;
+  const { applyCustomModelSlots, customSlotCredential } = await import("../config-custom-models.ts");
+  const { providerForCustomSlot } = await import("./provider.ts");
+  const slot = { name: "team", model: "vendor/model1", baseUrl: providers[1]!.url, wire: "openai" as const, key: "test1" };
+  applyCustomModelSlots({ activityLimit: 400, customModelSlots: [slot] });
+  const selected = providerForCustomSlot(slot);
+  const relay = new ModelRelay({ provider: () => active, key: p => customSlotCredential(p.keyEnv) ?? p.keyEnv });
+  const host = await listen((req, res) => {
+    const match = RELAY_PATH.exec(req.url ?? "");
+    const route = match && relay.authenticate(match[1]!, req.headers);
+    if (!match || !route) return void res.writeHead(401).end();
+    void relay.proxy(req, res, route, match[2]!);
+  });
+  relay.baseUrl = host.url;
+  const files: string[] = [], commands: string[] = [];
+  const box = {
+    exec: async () => ({ stdout: "installed", exit_code: 0 }),
+    writeFile: async (_path: string, text: string) => { files.push(text); },
+    startJob: async (command: string, options: { jobId: string }) => {
+      commands.push(command);
+      return { job_id: options.jobId, log_path: "/tmp/log" };
+    },
+  };
+  try {
+    for (const preset of ["pi", "opencode"]) {
+      const result = await dispatchTool("Delegate", { preset, prompt: "check" },
+        { agent, registry, box, boxKind: "docker", modelRelay: relay, delegateProvider: selected } as never);
+      assert.match(result.text, /Delegated to/);
+    }
+    assert.equal(commands.length, 2);
+    for (const command of commands) assert.ok(command.includes("lumenbox/vendor/model1"));
+    assert.equal(files.filter(text => /openai/.test(text) && /model1/.test(text)).length, 2);
+    const send = (route: ReturnType<ModelRelay["active"]>[number], model = "vendor/model1") =>
+      call(host.url + "/relay/" + route.key + "/v1/chat/completions", {
+        headers: { authorization: "Bearer " + route.token }, body: JSON.stringify({ model, messages: [] }),
+      });
+    const routes = relay.active();
+    assert.equal(routes.length, 2);
+    for (const route of routes) assert.equal((await send(route)).status, 200);
+    active = profiles[2]!;
+    for (const route of routes) assert.equal((await send(route)).status, 200);
+    assert.equal((await send(routes[0]!, "different")).status, 403);
+    applyCustomModelSlots({ activityLimit: 400, customModelSlots: [{ ...slot, key: "rotated" }] });
+    for (const route of routes) assert.equal((await send(route)).status, 403);
+    assert.deepEqual(seen, Array(4).fill("B:Bearer test1"));
+    assert.equal(relay.active().length, 0);
+  } finally {
+    host.close();
+    applyCustomModelSlots();
+    for (const endpoint of providers) endpoint.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
