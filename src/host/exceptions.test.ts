@@ -336,6 +336,12 @@ test("the host refuses name-only retries of uncertain or scoped work before reco
 test("reading a connector preserves retry eligibility, writing requires reconciliation", async () => {
   const { noteRoutineAction } = await import("./routine-retry-policy.ts");
   const run: import("./routine-outcome.ts").RoutineRunMarks = { state: "taken" };
+  noteRoutineAction(run, "computer", { actions: [{ action: "screenshot" }] });
+  for (const name of ["computer", "RunOnHost", "local_run", "local_copy"]) {
+    const other = { ...run };
+    noteRoutineAction(other, name, { actions: [{ action: "click" }] });
+    assert.equal(other.reconcile, true, name);
+  }
   noteRoutineAction(run, "connector_request", { method: "GET" });
   assert.equal(run.reconcile, undefined);
   noteRoutineAction(run, "connector_request", { method: "POST" });

@@ -107,7 +107,7 @@ export class Scheduler {
    */
   private readonly live: LiveRuns = new LiveRuns({ holds: this.holds, now: () => this.now(), log: line => this.log(line), record: (key, event, extra) => this.record(key, event, extra),
     failed: failure => { this.failExplain?.(failure); this.onLifecycle?.({ kind: "failed", failure }); }, retry: (skill, n, of) => this.runNow(skill.slug, skill.boxId, n, of),
-    noted: (skill, agent, outcome, ids, run) => this.deps.finished?.(skill, agent, outcome.result, outcome.reason, outcome.code, ids, run),
+    noted: (skill, agent, outcome, ids, run, inspect) => this.deps.finished?.(skill, agent, outcome.result, outcome.reason, outcome.code, ids, run, inspect),
     continuous: agent => this.continuous(agent) });
   /** When each routine was last turned back on: a person doing that by hand is somebody around (INV-741). */
   private readonly resumedAt = new Map<string, Date>();
@@ -397,7 +397,8 @@ export class Scheduler {
     const ended = this.stalls.of(run.key);
     const conversation = routineConversation(skill.slug);
     run.conversation = conversation;
-    const candidates = started.retryOf ? this.live.retryScope(run.key, started.retryOf) : this.checks.assigned(run.key, started);
+    const original = started.retryOf ? this.live.retryOrigin(run.key, started.retryOf) : undefined;
+    const candidates = started.retryOf ? original?.ids ?? [] : this.checks.assigned(run.key, started);
     const assigned = run.alertIds ?? candidates.filter(id => !this.incidents.done(run.key, id) && !this.incidents.unresolved(run.key, [id]));
     const triggerLength = prompt.length - (run.historyLength ?? 0);
     prompt += this.incidents.bind(run, agent, assigned);
@@ -443,7 +444,7 @@ export class Scheduler {
         }
         if (!this.live.end(run, outcome)) return; // one ending for a run (INV-2850)
         const inspect = !!(run.reconcile || run.parked || run.resumedFrom || run.trigger === "event");
-        const retrying = inspect ? undefined : this.live.retryOwed(run.key, outcome, started.retry);
+        const retrying = inspect || tookNothing(outcome.code) ? undefined : this.live.retryOwed(run.key, outcome, started.retry);
         const ids = this.checks.covered(started, assigned, outcome.result, run.declared?.alertIds);
         this.record(run.key, "finished", {
           ...(assigned.length || ids.length ? { outcomeAlerts: ids } : {}),
@@ -456,12 +457,8 @@ export class Scheduler {
           // The run's own turns' tokens when it says (INV-2153); the agent's since the start only for a runner that cannot.
           ...(outcome.tokens !== undefined ? { tokens: outcome.tokens } : this.deps.spentSinceAgent !== undefined ? { tokens: this.deps.spentSinceAgent(startedAt.getTime(), agent) } : {}),
         });
-        // A turn that never started is not the routine failing: no issue and no Retry, as it is no pause either.
-        if (retrying === undefined && !tookNothing(outcome.code) && !(response && outcome.code === "desktop_unavailable")) {
-          try { this.deps.finished?.(skill, agent, outcome.result, outcome.reason, outcome.code, ids, run.id, inspect); } catch (error) { this.log(`${skill.name}: could not note the end (${error instanceof Error ? error.message : String(error)})`); }
-        }
-        // A failure that is retried is counted and said when its retry is over, or cannot start (routine-runs-live.ts, INV-2843).
-        if (retrying !== undefined) this.live.retryLater(skill, run.key); else this.live.settle(skill, run.key, agent, outcome, started.deliver);
+        if (retrying !== undefined) this.live.retryLater(skill, run.key);
+        else this.live.finish(skill, run.key, agent, outcome, started.deliver, original, run.id, ids, inspect, !!response);
       })
       .then(() => outcome) };
   }

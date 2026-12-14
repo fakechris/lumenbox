@@ -1,3 +1,4 @@
+import { isDesktopWrite } from "./computer-vision.ts";
 import { sideEffectOf } from "./side-effects.ts";
 import type { RoutineRunMarks } from "./routine-outcome.ts";
 
@@ -5,11 +6,12 @@ import type { RoutineRunMarks } from "./routine-outcome.ts";
 export function noteRoutineAction(run: RoutineRunMarks | undefined, name: string, input: Record<string, unknown>): void {
   if (!run || run.reconcile || run.state !== "taken") return;
   const { tier } = sideEffectOf(name, input);
-  if (tier !== "observe" && tier !== "self" || opaque.has(name)) run.reconcile = true;
+  if (tier !== "observe" && tier !== "self" || opaque.has(name) ||
+    (name === "computer" && Array.isArray(input.actions) && input.actions.some(action => action && isDesktopWrite(action)))) run.reconcile = true;
 }
 
 // These local tools can also act externally without giving the scheduler a replayable operation.
-const opaque = new Set(["bash", "browser_act", "Fork", "Orchestrate", "Delegate", "DeliverFile", "FeishuWrite", "DingTalkWrite"]);
+const opaque = new Set(["local_copy", "bash", "browser_act", "Fork", "Orchestrate", "Delegate", "DeliverFile", "FeishuWrite", "DingTalkWrite"]);
 
 export type RoutineWork = { run?: string; alertIds?: string[]; code?: string; inspect?: boolean };
 

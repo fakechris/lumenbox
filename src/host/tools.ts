@@ -2509,7 +2509,10 @@ export async function dispatchTool(
     return { text: `${name} is unavailable without a live person on this turn. Continue without creating a request or card.`, isError: true };
   }
   // This computer's tools ask the gate themselves, once, after deciding what is reachable (local-tools.ts); never in a fork.
-  if (isLocalCall(name) && !isForkConversation(context.conversation)) return localTool(name, input, context, { box: boxOfAgent(context), unavailable: HOST_EXECUTION_UNAVAILABLE, ...callFor(context) });
+  if (isLocalCall(name) && !isForkConversation(context.conversation)) {
+    noteRoutineAction(context.routineRunOf?.(context.conversation ?? MAIN_CONVERSATION), name, input);
+    return localTool(name, input, context, { box: boxOfAgent(context), unavailable: HOST_EXECUTION_UNAVAILABLE, ...callFor(context) });
+  }
   // Before the switch, so no tool added later can bypass it. A refusal comes back as a tool error:
   // the model sees why, and can stop or ask, rather than retrying into a wall.
   // Who is calling, for whom, on which task and machine: one request (run-later-gate.ts), asked again by a file tool whose write runs later (INV-1861).

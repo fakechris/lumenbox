@@ -116,7 +116,7 @@ export interface LiveDoors {
   failed: (failure: NamedFailure) => void;
   retry: (skill: Routine, n: number, of: string) => Promise<Started>;
   /** The exception list's line for a run that ended: the scheduler's `finished`. */
-  noted?: (skill: Routine, agent: string, outcome: Outcome, ids?: string[], run?: string) => void;
+  noted?: (skill: Routine, agent: string, outcome: Outcome, ids?: string[], run?: string, inspect?: boolean) => void;
   /** Whether the agent runs continuously (an organisation's, INV-3003): its routine is not held for failing unless a person chose so. */
   continuous?: (agent: string) => boolean;
 }
@@ -238,9 +238,9 @@ export class LiveRuns {
   }
 
   /** Never widen a retry of a subset to the original batch or today's entire backlog. */
-  retryScope(key: string, run: string): string[] {
+  retryOrigin(key: string, run: string): Retry | undefined {
     const retry = this.retries.get(key);
-    return retry?.of === run ? retry.ids ?? [] : [];
+    return retry?.of === run ? retry : undefined;
   }
 
   /** Whether the routine is still waiting for the retry of this run: false once another run took its place, or the retry was closed. */
@@ -269,6 +269,24 @@ export class LiveRuns {
     const retry = this.retries.get(key), skill = retry?.skill ?? routine;
     if (retry === undefined || skill === undefined) return;
     this.forget(key);
+    this.missedRetry(key, skill, retry, why);
+  }
+
+  finish(skill: Routine, key: string, agent: string, outcome: Outcome, deliver: string | undefined,
+    original: Retry | undefined, run: string, ids: string[], inspect: boolean, response: boolean): void {
+    // Scheduling consumed the pending retry, but admission can still decline its turn.
+    if (tookNothing(outcome.code)) {
+      if (original) this.missedRetry(key, skill, original, outcome.code);
+      return;
+    }
+    if (!(response && outcome.code === "desktop_unavailable")) {
+      try { this.doors.noted?.(skill, agent, outcome, ids, run, inspect); }
+      catch (error) { this.doors.log(skill.name + ": could not note the end: " + String(error)); }
+    }
+    this.settle(skill, key, agent, outcome, deliver);
+  }
+
+  private missedRetry(key: string, skill: Routine, retry: Retry, why: string): void {
     this.doors.log(`${skill.name}: retry ${retry.n} did not start — ${why}`);
     const outcome = { result: "failed" as const, ...(retry.reason !== undefined ? { reason: retry.reason } : {}), ...(retry.code !== undefined ? { code: retry.code } : {}) };
     this.doors.record(key, "finished", { retry: retry.n, ...(retry.of !== key ? { retryOf: retry.of } : {}), agent: retry.agent, ...outcome });

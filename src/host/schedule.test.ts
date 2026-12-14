@@ -1519,7 +1519,7 @@ test("two webhook calls that pass the check before a run together start one run;
 /** A daily routine whose runs fail on the network until told otherwise, with what a person was told and the retry timer under the test's hand. */
 function retryWorld(path: string | null = null) {
   const world = {
-    clock: at("2026-12-08T09:00:10Z"), outcome: { result: "failed", reason: "its turn failed (network)" } as { result: "failed" | "done"; reason?: string },
+    clock: at("2026-12-08T09:00:10Z"), outcome: { result: "failed", reason: "its turn failed (network)" } as { result: "failed" | "done"; reason?: string; code?: string },
     ran: 0, noted: [] as string[], told: [] as string[], busy: undefined as RoutineReason | undefined,
     skill: { slug: "brief", name: "Brief", path: "/p", schedule: scheduleOf("0 9 * * *"), timezone: "UTC", deliver: "feishu:oc_x" } as Scheduled,
     open() {
@@ -1552,6 +1552,20 @@ test("temporary faults reach the exception ledger only after recovery ends (INV-
       assert.equal(world.ran, 4);
     } finally { mock.timers.reset(); }
   }
+});
+
+test("a retry declined after launch reports the original failure once", async () => {
+  mock.timers.enable({ apis: ["setTimeout"] });
+  try {
+    const world = retryWorld(), scheduler = world.open();
+    await scheduler.tick();
+    await turn();
+    world.outcome = { result: "failed", code: NOT_STARTED, reason: "paused" };
+    await world.wait(60_000);
+    assert.equal(world.ran, 2);
+    assert.deepEqual(world.noted, ["failed"]);
+    assert.deepEqual(world.told, ["failed: its turn failed (network) → feishu:oc_x"]);
+  } finally { mock.timers.reset(); }
 });
 
 test("a retry that cannot start ends its run as the failure it was: said once, counted, and no longer retrying on the run list", async () => {

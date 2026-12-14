@@ -267,7 +267,7 @@ test("a retry is held by the run that failed: once another run of the routine is
   // Run A fails on a passing cause and waits for its retry.
   line({ at: "2026-08-20T09:00:00.000Z", event: "started", run: "run-a", agent: "ada", alertIds: ["A", "B"] });
   line({ at: "2026-08-20T09:00:05.000Z", event: "finished", run: "run-a", agent: "ada", result: "failed", reason: "ECONNRESET", retrying: 1, outcomeAlerts: ["A"] });
-  assert.deepEqual(live.retryScope("brief", "run-a"), ["A"]);
+  assert.deepEqual(live.retryOrigin("brief", "run-a")?.ids, ["A"]);
   assert.equal(live.awaits("brief", "run-a"), true);
   // A person runs it by hand meanwhile; that run fails the same way and waits for a retry of its own.
   line({ at: "2026-08-20T09:00:20.000Z", event: "started", run: "run-b", agent: "ada", manual: true });
