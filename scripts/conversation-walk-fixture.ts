@@ -38,6 +38,15 @@ const linkedSignIn = "web:chris-linked";
 new Principals().save([{ id: "chris", name: "Chris", role: "admin", identities: ["web:chris", linkedSignIn] }]);
 const registry = new AgentRegistry(join(agentboxHome(), "agents"));
 const ada = registry.create({ name: "Ada" });
+const { OutboxDrafts, OUTBOX_FILE } = await from("src/host/outbox-drafts.ts");
+const receipts = new OutboxDrafts(join(agentboxHome(), OUTBOX_FILE));
+const expiredRoutine = receipts.attention ? receipts.newId() : undefined;
+if (expiredRoutine) {
+  receipts.record({ id: expiredRoutine, agentId: ada.id, agentName: "Ada", principalId: "chris", conversation: "routine/brief",
+    approvalId: "walk-expiry", kind: "message", target: "dingtalk:walk-brief", body: "private draft", why: "report",
+    routine: { slug: "brief", contentHash: "v1", reason: "target_not_declared", declaration: { channel: "dingtalk", action: "send_message", target: "walk-brief" } } });
+  await receipts.settled("walk-expiry", { how: "expired", by: "host" });
+}
 let unsentReply: { chatKey: string; failedWork: string; question: { id: string; title: string } } | undefined;
 if (process.env.WALK_REPLY_FIXTURE === "1" && existsSync(join(root, "src/web/unsent-replies.ts"))) {
   const { Deliveries, deliveriesPath } = await from("src/host/deliveries.ts");
@@ -405,5 +414,5 @@ const attach = existsSync(join(root, "src/web/next-attach-ui.ts")); // a file ca
 const ask = existsSync(join(root, "src/web/next-ask-ui.ts")); // one card for secrets and settings (INV-2496)
 const keptLimit = existsSync(join(root, "src/host/kept-limit.ts")); // the kept files' limit (INV-2769)
 const memberWaits = existsSync(join(root, "src/web/member-waits.ts"));
-process.stdout.write(JSON.stringify({ base, agent: ada.id, model: modelUrl, folder, lab, attach, ask, keptLimit, hostWork, events, closing, nudged, linkedSignIn, unsentReply, budgetPrompt, stopPrompt, resumePrompt, memberWaits, memberPrompt }) + "\n");
+process.stdout.write(JSON.stringify({ base, agent: ada.id, model: modelUrl, folder, lab, attach, ask, keptLimit, hostWork, events, closing, nudged, expiredRoutine, linkedSignIn, unsentReply, budgetPrompt, stopPrompt, resumePrompt, memberWaits, memberPrompt }) + "\n");
 process.on("SIGTERM", () => { stop(); model.close(); process.exit(); });

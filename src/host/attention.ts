@@ -28,7 +28,7 @@ import { describeStale } from "./mandate.ts";
 import { currentFlag } from "./task-flag.ts"; import { choiceOf } from "./task-meaning.ts";
 import { claimedButNotDelivered } from "./task-deliverables.ts";
 import { DOCKER_WORK } from "./box-paths.ts"; import { openBlockers } from "./task-deps.ts";
-import type { Draft } from "./outbox-drafts.ts";
+import { missedRoutineSend, type Draft } from "./outbox-drafts.ts";
 import { askLines, askOf, type PersonAsk } from "./person-ask.ts"; import { receiptOf } from "./person-word.ts";
 import { questionsOn, STAGE_LABEL, stageWorldOf, type TaskStage, taskStage } from "./task-stage.ts";
 import { routineOfKey } from "./routine-ledger.ts";
@@ -83,11 +83,12 @@ export interface AttentionItem {
   tasks?: string[];
   /** For a question: whom an answer goes to and the choices offered, so it can be answered where it is listed (INV-1825). */
   choice?: { id: string; question: string };
-  resolution?: { kind: "notice" | "task" | "inspect" | "retry" | "unreported" | "help"; subject?: string; help?: string };
+  resolution?: { kind: "expired" | "notice" | "task" | "inspect" | "retry" | "unreported" | "help"; subject?: string; help?: string };
   answer?: { agentId: string; conversation: string; options?: string[]; questionId?: string }; // questionId: an AskUser question's own id, which a phone's answer names (INV-2214)
   /** An Outbox draft (INV-1739), whole: the page shows the words, the target, the background and the case. */
   /** The member's own request, read from its note (INV-1923): what is in the way, the action, the sentences. */
   ask?: PersonAsk;
+  expired?: { target: string; at: string };
   draft?: Pick<Draft, "id" | "kind" | "target" | "body" | "why" | "background" | "taskId" | "level" | "agentName" | "createdAt" | "routine">;
   /** Routine identity when this item can rerun a missed/blocked routine window from Needs you (INV-2960). */
   routine?: { slug: string; boxId?: string; missed?: number; since?: string };
@@ -342,6 +343,16 @@ export function attentionFor(input: AttentionInput): Attention {
   const drafted = new Set((input.outbox ?? []).map(draft => draft.approvalId));
   const asked = new Map((input.approvals ?? []).map(approval => [approval.id, approval.requestedAt]));
   for (const draft of input.outbox ?? []) {
+    if (draft.status !== "waiting") {
+      if (draft.routine && missedRoutineSend(draft)) {
+        const { slug, reason } = draft.routine;
+        mine.push({ kind: "exception", decision: false, ref: draft.id, agentId: draft.agentId, with: draft.agentName,
+          ...(draft.unowned ? { unowned: true as const } : {}), ignored: { code: "nothing" },
+          title: slug + " was not sent to " + draft.target, detail: "Approval expired. Nothing was sent.",
+          resolution: { kind: "expired", subject: slug, help: reason }, expired: { target: draft.target, at: draft.createdAt } });
+      }
+      continue;
+    }
     // A draft is its approval's consent, so it expires with it (approval-wait.ts).
     const refusedAt = plus(asked.get(draft.approvalId) ?? draft.createdAt, APPROVAL_MAX_AGE_MS);
     mine.push({

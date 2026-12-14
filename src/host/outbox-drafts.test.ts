@@ -210,3 +210,33 @@ test("the person's list shows a draft once, as itself, as a decision — never a
     assert.equal(isDecision(answer.mine[0]!), true, "counted in the strip's N decisions");
   } finally { w.cleanup(); }
 });
+
+test("an expired routine send is a durable receipt, never an approval or a resend (INV-3061)", async () => {
+  const w = world();
+  const { outboxRoute } = await import("../web/outbox-routes.ts");
+  const draft = w.draft({ target: "feishu:ops", principalId: "owner",
+    routine: { slug: "brief", contentHash: "old", declaration: { action: "send_message", channel: "feishu", target: "ops" }, reason: "target_not_declared" } });
+  const read = (mayAnswer: boolean) => outboxRoute("POST /api/outbox/decide", {
+    drafts: w.drafts, policy: w.policy, readJson: async () => ({ id: draft.id, decision: "acknowledge" }),
+    mayAnswer: () => mayAnswer, by: () => "owner", decider: () => "user:owner",
+  });
+  assert.equal((await read(true))!.status, 409);
+  const plain = w.draft();
+  for (const d of [draft, plain]) w.policy.end(d.approvalId, { how: "expired", by: "host" });
+  await w.settle();
+  const reopen = () => new OutboxDrafts(join(w.root, "outbox-drafts.jsonl"));
+  assert.deepEqual(reopen().waiting(), []);
+  const inbox = attentionFor({ principalId: "owner", identities: [], tasks: [], questions: [], nameOf: id => id,
+    checkPending: () => false, outbox: reopen().attention() });
+  assert.deepEqual(inbox.mine, []);
+  assert.equal(inbox.unread.length, 1);
+  const item = inbox.unread[0]!;
+  assert.equal(item.expired?.target, draft.target);
+  assert.equal(item.resolution?.help, "target_not_declared");
+  assert.equal(JSON.stringify(item).includes(draft.body), false);
+  assert.equal((await read(false))!.status, 404);
+  assert.equal((await read(true))!.status, 200);
+  assert.deepEqual(reopen().attention(), []);
+  assert.equal(reopen().get(draft.id)?.status, "expired");
+  assert.deepEqual(w.sent, []);
+});

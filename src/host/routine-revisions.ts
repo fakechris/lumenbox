@@ -20,6 +20,7 @@ export function supplement(text: string) {
 export class RoutineRevisions {
   private readonly log: Decision[] = [];
   private uncertain = false;
+  get unavailable(): boolean { return this.uncertain; }
   constructor(private readonly path?: string) {
     try { this.reload(); }
     catch {

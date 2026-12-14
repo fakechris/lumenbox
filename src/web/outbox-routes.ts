@@ -15,7 +15,7 @@ import { type OutboxAnswerChoice, answerDraft } from "./outbox-answer.ts";
 export async function outboxRoute(
   route: string,
   deps: {
-    drafts: Pick<OutboxDrafts, "get" | "decide" | "waiting">;
+    drafts: Pick<OutboxDrafts, "get" | "decide" | "waiting" | "acknowledge">;
     policy: Pick<PolicyGate, "pending" | "grant" | "deny">;
     resolveRoutine?: RoutineOutboundBridge["resolve"];
     routineGrants?: Pick<RoutineGrantLedger, "approve" | "activeProof">;
@@ -33,6 +33,8 @@ export async function outboxRoute(
   const body = await deps.readJson();
   const draft = deps.drafts.get(String(body.id ?? ""));
   if (draft === undefined || !deps.mayAnswer(draft)) return { status: 404, body: apiError("outbox-unknown") };
+  if (body.decision === "acknowledge") return deps.drafts.acknowledge(draft.id, deps.decider())
+    ? { status: 200, body: { ok: true } } : { status: 409, body: apiError("outbox-settled") };
   const answer: OutboxAnswerChoice | undefined =
     body.decision === "approve" ? { decision: "approve" }
       : body.decision === "approve_and_grant" ? { decision: "approve_and_grant" }
