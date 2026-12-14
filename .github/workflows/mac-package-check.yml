@@ -52,6 +52,7 @@ jobs:
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
+          ref: fd1fcab454d310e73391e8c9f6822d4965b3f11b
           persist-credentials: false
       - uses: actions/setup-node@39370e3970a6d050c480ffad4ff0ed4d3fdee5af # v4.1.0
         with:
@@ -96,3 +97,52 @@ jobs:
           node scripts/onboarding-e2e.mjs --version "$version" \
             --dmg "release-assets/LumenBox-$version-arm64.dmg" --sums release-assets/SHA256SUMS \
             --phases nodocker --allow-unnotarized --run-dir "$RUNNER_TEMP/lumenbox-onboarding"
+      - name: Encrypt the isolated Mac upgrade candidate
+        env:
+          RECIPIENT: |
+            -----BEGIN CERTIFICATE-----
+            MIIESzCCArOgAwIBAgIUO3yPaH0IaNGf3eKtPmD9R1blBmkwDQYJKoZIhvcNAQEL
+            BQAwNTEzMDEGA1UEAwwqTHVtZW5Cb3ggMC41LjMgaXNvbGF0ZWQgY2FuZGlkYXRl
+            IHRyYW5zZmVyMB4XDTI2MTIxNDA4MzQwMVoXDTI2MTIxNzA4MzQwMVowNTEzMDEG
+            A1UEAwwqTHVtZW5Cb3ggMC41LjMgaXNvbGF0ZWQgY2FuZGlkYXRlIHRyYW5zZmVy
+            MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEA1Jj8pl/7D+8hW8btC4Jv
+            y8jxhp4semgV8f7K0Kqj053ldBK3b1jvJ9Wwqb0ZWtsvQMdbkczmXgeyOXqPKpd/
+            FYLpS3wNzbk4MhDZLtdQfypyJuaeMdJjEXpvDqqKTJV97HEU0kYXKwIytuVQhP7x
+            4/44vG1FyqszyYtuMh84XJ9/2oI0sn6KSBFMP+TQ5gEDDEKBMGl1gg+fmqJvjX3Z
+            NjrdqGq2BEPlNoSFZvmXdhgzQxyw7/W8RSTS+OB7x7V1PvY9788hR9+vk43wXVZd
+            n7Yb6Bp3NOh8v8xa0jUk0/4UeB2pK7SRoSQBrgjwCeMbFt2MNbaN9u+ahzaMpr7+
+            /KVhg5DE6aSSyAJxlYz789j+O4qUspYRk5SpJk6lJWz3I4lmb9UW6EtfiXxc0g3E
+            pCCHokWWjtklUVJaM9RTMAXiYhVf/M8ja+vk2nQZuS0t6CvHVyEv/RNL3Ul6yMvg
+            dmF0yaGFfYKP7egKi5W8P/q9gtj1dAxMNB1zbf9rAQ/hAgMBAAGjUzBRMB0GA1Ud
+            DgQWBBQ72LBOEYi/zPFNZzHfdD9E5HeNnzAfBgNVHSMEGDAWgBQ72LBOEYi/zPFN
+            ZzHfdD9E5HeNnzAPBgNVHRMBAf8EBTADAQH/MA0GCSqGSIb3DQEBCwUAA4IBgQAS
+            83n4+L95ltzmFqqt/UEhfqFULZIC2aTHneEIwB4N8n5L89bOkuVdRMPl1Zm3So9O
+            fijCPdKzpBiUoe7WlmEfs9orNc7N84Xdyoco8hliFhyePgKl7aKfbHxUUhvLn4M/
+            akDF6invP2NsN6aRib+CcbVNqT1VCi/D/GtsY6ivHI3mNyzm1RL82RJlWmLgdB7y
+            kdRaJR8hl8Y8refagsdrYPJvqffeSBsHR0UOgClP1qyKFD9MztGBw5WsYfBW/Qk4
+            /BkhPJehEeGQ8PClCGYcgtZD7b2HFOKOsbg2c7rArIUo2sCormB60RwtCld9fqt6
+            nyVw6nQF/wdZLlwcpKGYYDeGG808hEsiTvYq9egQ52bviGvmHMpngyNaDbk6xKCW
+            Ahvgh3AztS98t+ueunWLwk8KFTxC3Gf/mtJgska6ft+gXGsTfp0p2+qkMtYS8geA
+            eKTU11YpPJ3yZl7GFZbJsHqNY4l7hVhdT34FJ2TqerTX0RKEmZOWWNSZQxOpONg=
+            -----END CERTIFICATE-----
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = fd1fcab454d310e73391e8c9f6822d4965b3f11b
+          printf '%s\n' "$RECIPIENT" > "$RUNNER_TEMP/recipient.pem"
+          git show --no-patch --format='commit=%H%ntree=%T' > release-assets/SOURCE
+          printf 'run=https://github.com/%s/actions/runs/%s/attempts/%s\nworkflow_commit=%s\n' \
+            "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$GITHUB_WORKFLOW_SHA" >> release-assets/SOURCE
+          cp dist/third-party-licenses.txt release-assets/
+          cd release-assets
+          shasum -a 256 -c SHA256SUMS
+          grep -F '  LumenBox-0.5.3-arm64.dmg' SHA256SUMS > DMG-SHA256SUMS
+          tar -cf - LumenBox-0.5.3-arm64.dmg DMG-SHA256SUMS SOURCE third-party-licenses.txt |
+            /opt/homebrew/opt/openssl@3/bin/openssl cms -encrypt -stream -binary -aes-256-gcm -outform DER \
+              -out "$RUNNER_TEMP/lumenbox-v053-candidate.cms" "$RUNNER_TEMP/recipient.pem"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: encrypted-mac-candidate-fd1fcab4
+          path: ${{ runner.temp }}/lumenbox-v053-candidate.cms
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
