@@ -10,6 +10,7 @@
  * in, with that chat's history, as before.
  */
 
+import { isHelpCode } from "./routine-help.ts";
 import type { TurnOutcome } from "../agents/turn-outcome.ts";
 import { randomUUID } from "node:crypto";
 import { routineSource } from "./routine-process.ts";
@@ -199,7 +200,7 @@ export async function runRoutine(host: RoutineRunHost, run: RoutineRunInput): Pr
   const said = replyAfter(entries, before).trim(), silent = silenceAfter(entries, before);
   // What the run declared and what the host held were recorded on the Run as the tools were called (INV-2973).
   const resolvedEnd = routine !== undefined ? routineRunEnd(ended(), run.run, silent?.silent) : ended();
-  if (resolvedEnd.code?.startsWith("help_")) return resolvedEnd;
+  if (isHelpCode(resolvedEnd.code)) return resolvedEnd;
   const reported = routine !== undefined ? reportedLine(said, silent?.silent) : undefined;
   if (run.run?.clarifying) return {
     ...resolvedEnd, ...(reported ? { said: reported } : {}),
@@ -270,5 +271,5 @@ export async function runRoutineAndSay(host: RoutineRunHost, run: Pick<RoutineRu
   const silent = silenceAfter(entries, before);
   const resolvedEnd = routine !== undefined ? routineRunEnd(ended(), run.run, silent?.silent) : ended();
   if (run.run?.resources?.active === false) return { ...resolvedEnd, result: "failed", code: "interrupted", said: "" };
-  return { ...resolvedEnd, said: resolvedEnd.code?.startsWith("help_") ? "" : said };
+  return { ...resolvedEnd, said: isHelpCode(resolvedEnd.code) ? "" : said };
 }

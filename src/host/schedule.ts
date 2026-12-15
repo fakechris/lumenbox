@@ -38,7 +38,7 @@ import { envNumber } from "../config.ts";
 import { waitForWebhookRun, webhookPrompt, webhookResult, type WebhookReply } from "./webhooks.ts";
 import { RunLedger, type RoutinePlace } from "./routine-ledger.ts";
 import { MISSING_CREDENTIALS } from "./credential-coverage.ts";
-import { RoutineHolds, previousPolicy, runsOf, tookNothing, type RoutineHold, type RoutineReason, type RoutineRun, type RunRecord } from "./routine-runs.ts";
+import { NOT_STARTED, RoutineHolds, previousPolicy, runsOf, tookNothing, type RoutineHold, type RoutineReason, type RoutineRun, type RunRecord } from "./routine-runs.ts";
 import { upcomingFires } from "./schedule-time.ts";
 import { backedOffUntil, laterOf } from "./routine-backoff.ts";
 import { IDLE_OWNER, idleDays, idleReason, type IdledRoutine } from "./routine-idle.ts";
@@ -431,9 +431,7 @@ export class Scheduler {
     return { completion: launch
       .then(result => {
         if (result) outcome = result;
-        if (response && !unavailable && !tookNothing(result?.code) && result?.code !== "desktop_unavailable") {
-          response.duty.accept(run.clarifying ? result?.said : undefined);
-        }
+        if (response && run.clarifying && run.admitted && result?.said) response.duty.accept(result.said);
       })
       .catch(error => {
         // Reported. A run that failed comes round again; only a passing cause is retried before that (below).
@@ -450,6 +448,7 @@ export class Scheduler {
           this.live.end(run);
           return;
         }
+        if (response && !run.admitted) outcome = { result: "failed", code: NOT_STARTED, reason: outcome.reason ?? "The answer was not admitted." };
         if (run.clarifying && (outcome.result === "done" || outcome.result === "noop")) {
           outcome = { ...outcome, result: "blocked", code: "awaiting_clarification", reason: "Waiting for clarification." };
         }
@@ -478,7 +477,7 @@ export class Scheduler {
         }
         if (!this.live.end(run, outcome)) return;
         if (retrying !== undefined) this.live.retryLater(skill, run.key);
-        else this.live.finish(skill, run.key, agent, outcome, started.deliver, original, run.id, ids, inspect, !!response);
+        else this.live.finish(skill, run.key, agent, outcome, started.deliver, original, run.id, ids, inspect);
       })
       .then(() => outcome) };
   }
