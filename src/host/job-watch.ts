@@ -45,6 +45,7 @@ const RETRY_MS = 15_000;
 const RECORD_CAP = 40;
 
 export interface WatchedJob {
+  owner?: "ordinary";
   execution?: import("./routine-execution.ts").ExecutionRef;
   work?: WorkStamp;
   agentId: string;
@@ -254,7 +255,7 @@ export class JobWatch {
       ledger.prepare({
         kind: JOB_WAKE, agentId: job.agentId, parent: job.conversation, child: `wake:${job.jobId}`, brief: job.command, ...(job.work ? { workId: job.work.id } : {}),
         data: {
-          ...(job.execution ? { execution: job.execution } : {}), jobId: job.jobId, command: job.command.slice(0, 2_000), startedAt: job.startedAt, onEnd: job.onEnd ?? "wake_on_failure",
+          ...(job.execution ? { execution: job.execution } : { owner: job.owner }), jobId: job.jobId, command: job.command.slice(0, 2_000), startedAt: job.startedAt, onEnd: job.onEnd ?? "wake_on_failure",
           ...(job.wakeWhen !== undefined ? { wakeWhen: job.wakeWhen } : {}), ...(job.capped === false ? { capped: false } : {}), ...(job.work ? { work: job.work } : {}),
         },
       });

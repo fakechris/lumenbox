@@ -209,9 +209,9 @@ test("a skill without host delivery keeps its tools and normal command policy", 
 test("network isolation follows the grant even with opaque commands, children and background jobs", async () => {
   const { childScope } = await import("./child-scope.ts");
   const w = world();
-  const parent = childScope({ ...w.context, childTools: ["bash"] });
+  const parent = childScope({ ...w.context, routineRunId: "current", childTools: ["bash"] });
   assert.deepEqual(parent.tools, ["bash"]);
-  const child = { ...w.context, conversation: "fork/one", routineParent: parent.routineParent };
+  const child = { ...w.context, conversation: "fork/one", routineParent: parent.routineParent, routineOriginOf: () => run };
   const run: RoutineRunMarks = { id: "current", state: "taken", routineSlug: "ops-watch", hostOutbound: true };
   for (const context of [w.context, child]) for (const background of [false, true]) {
     for (const command of ["printf cid_ops", "sh scripts/alert.sh", "report --destination $ROOM", "uptime"]) {
@@ -224,6 +224,7 @@ test("network isolation follows the grant even with opaque commands, children an
       const needsNetwork = await dispatchTool("bash", { command, background, network: true }, context);
       assert.equal(needsNetwork.isError, true);
       assert.equal(w.ran.length, count);
+      if (context === child) { assert.ok(run.parked); delete run.parked; }
     }
   }
   assert.equal(w.outbox.waiting().length, 0);
@@ -262,8 +263,9 @@ test("partial approval, withdrawal, a different box and a stop cannot unlock an 
   const foreign = { ...w.context, registry: { boxOf: () => ({ id: "elsewhere" }) } } as unknown as ToolContext;
   assert.equal((await dispatchTool("bash", { command: "worker", network: true }, foreign)).isError, true);
   const { routinePeerScope } = await import("./child-scope.ts");
-  const constraints = routinePeerScope({ ...w.context, childTools: ["bash"] });
-  const peer = { ...w.context, conversation: "main", agent: { ...w.context.agent, id: "peer" }, routineParent: constraints?.routineParent };
+  const constraints = routinePeerScope({ ...w.context, routineRunId: "current", childTools: ["bash"] });
+  const parentRun: RoutineRunMarks & { id: string } = { id: "current", routineSlug: "ops-watch", state: "taken" };
+  const peer = { ...w.context, routineOriginOf: () => parentRun, conversation: "main", agent: { ...w.context.agent, id: "peer" }, routineParent: constraints?.routineParent };
   const requireNetwork = () => dispatchTool("bash", { command: "work", network: true }, peer);
   assert.equal((await requireNetwork()).isError, true, "the origin's grant is not the peer's");
   w.routineGrants.approve({ ...proof, agentId: "peer", grants: w.skill.outbound });
@@ -390,8 +392,8 @@ test("checks, runs and delegated scopes use the catalog slug even when conversat
   w.routineGrants.approve({ agentId, slug, by: "user:chris", contentHash, grants: w.skill.outbound! });
   const request = { kind: "tool" as const, agentId, agentName: "Ada", tool: "bash", input: { command: "probe", network: true } };
   const run: RoutineRunMarks = { id: "current", state: "taken", routineSlug: slug, hostOutbound: true };
-  const active = { ...w.context, routineRunOf: () => run };
-  const child = { ...w.context, conversation: "fork/other", routineParent: routinePeerScope(active)!.routineParent };
+  const active = { ...w.context, routineRunId: "current", routineRunOf: () => run };
+  const child = { ...w.context, conversation: "fork/other", routineOriginOf: () => run, routineParent: routinePeerScope(active)!.routineParent };
   for (const ctx of [{ ...w.context, check: { slug, hostOutbound: true } }, active, child]) {
     const verdict = await routineShellGate(request, ctx);
     assert.ok("request" in verdict && verdict.request.routineOutbound?.slug === slug);

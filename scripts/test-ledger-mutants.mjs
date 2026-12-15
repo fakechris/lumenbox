@@ -9,12 +9,12 @@ import { hermeticEnv } from "./test-env.mjs";
 
 const source = fileURLToPath(new URL("../", import.meta.url));
 const mutants = [
+  { name: "drop-human-admission", file: "src/agents/routine-identity.ts", from: "owner || message.childScope || personMessage(message)", to: "owner || message.childScope", witness: "a human request queued", test: "src/host/routine-recovery.test.ts" },
   { name: "infer-nondelivery-from-text", file: "src/channels/outbox-sender.ts", from: "!(error instanceof NotDelivered)", to: "!(error instanceof NotDelivered) && !/forbidden|timeout/i.test(String(error))", witness: "a post-dispatch exception", test: "src/channels/outbox-sender.test.ts" },
-  { name: "drop-human-admission", file: "src/agents/routine-identity.ts", from: "!personMessage(message) && legacyRoutineLane", to: "legacyRoutineLane", witness: "a human request queued", test: "src/host/routine-recovery.test.ts" },
   { name: "forget-unknown-effect", file: "src/host/routine-incidents.ts", from: 'record.effect === "unknown"', to: 'false', witness: "unknown CLI actions", test: "src/host/routine-incidents.test.ts" },
   { name: "accept-unconfirmed-isolation", file: "src/host/routine-resources.ts", from: "return results.every(Boolean);", to: "return true;", witness: "unverified prior processes", test: "src/host/routine-recovery.test.ts" },
   { name: "stale-execution-owner", file: "src/host/routine-execution.ts", from: "current.boot !== extra.boot", to: "false", witness: "only the owning boot", test: "src/host/routine-recovery.test.ts" },
-  { name: "forget-execution-on-child", file: "src/host/resume-shape.ts", from: "!turn.routineRunId && !legacyRoutineLane", to: "!legacyRoutineLane", witness: "step cleanup can retry", test: "src/host/routine-recovery.test.ts" },
+  { name: "forget-execution-on-child", file: "src/host/resume-shape.ts", from: "!turn.routineRunId && !(owner?.kind", to: "!(owner?.kind", witness: "step cleanup can retry", test: "src/host/routine-recovery.test.ts" },
   { name: "orphan-job-wake", file: "src/host/job-watch.ts", from: "if (inheritedRoutine(row))", to: "if (false)", witness: "the wake a job's end owes", test: "src/host/job-watch.test.ts" },
   { name: "mark-current-checkpoint-stale", file: "src/host/routine-authority.ts", from: "entry.policyGeneration === generation", to: "false", witness: "a resumed routine rebuilds only its own history", test: "src/host/routine-outcome.test.ts" },
   { name: "close-before-resume-admission", file: "src/host/orchestrator.ts", from: "this.bus.sendFromUser(agent.id, resumePrompt(turn.about, turn.at), {", to: 'this.turns?.end(turn.id, "resumed"); this.bus.sendFromUser(agent.id, resumePrompt(turn.about, turn.at), {', witness: "recovery admission failure", test: "src/host/admission-handoff.sweep.ts" },

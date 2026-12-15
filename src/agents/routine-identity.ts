@@ -13,12 +13,15 @@ export function legacyRoutineLane(conversation: string): boolean {
 }
 
 export function inheritedRoutine(row: { parent: string; data?: Record<string, unknown> }) {
-  return row.data?.execution !== undefined || legacyRoutineLane(row.parent);
+  return row.data?.execution !== undefined || (row.data?.owner !== "ordinary" && legacyRoutineLane(row.parent));
 }
 
 /** A previous boot can leave an original admission or an already queued
  * continuation, even after closing its turn ledger. Neither owns recovery. */
 export function schedulerAdmission(message: InboundMessage): boolean {
-  return message.routineRunId !== undefined || !!message.childScope?.routineParent ||
-    (!personMessage(message) && legacyRoutineLane(message.conversation ?? ""));
+  const owner = message.resumeOf?.recoveryOwner;
+  if (message.routineRunId || message.resumeOf?.routineRunId || message.childScope?.routineParent ||
+      (owner?.kind === "child" && owner.scope.routineParent)) return true;
+  if (owner || message.childScope || personMessage(message)) return false;
+  return legacyRoutineLane(message.conversation ?? "");
 }

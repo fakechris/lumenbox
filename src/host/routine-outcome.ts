@@ -256,11 +256,15 @@ export function resolveTurnWorkId(
   taskBinding: { role: string; progressAdmission?: { rootWorkId: string } | undefined } | undefined,
   fallback: () => string
 ): string {
+  const root = inbound[0]?.routineRunId;
+  if (inbound.some(m => m.routineRunId !== root) ||
+      (root && [deps.resumeOf?.workId, goal?.workId, work?.id].some(id => id && id !== root)))
+    throw new Error("Conflicting routine execution references.");
   return (
     deps.resumeOf?.workId ??
     goal?.workId ??
     work?.id ??
-    inbound.find(m => m.routineRunId !== undefined)?.routineRunId ??
+    root ??
     (taskBinding?.role === "executor" ? taskBinding.progressAdmission?.rootWorkId : undefined) ??
     fallback()
   );
