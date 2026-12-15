@@ -2317,21 +2317,26 @@ test("heavy work goes to a background fork and the front agent answers immediate
   }
 });
 
-test("an explore fork is not offered a shell capability", async () => {
+test("an explore fork can read but gets no shell or unverified MCP operations", async () => {
   const root = tempDir("inv2612-explore-scenario-");
   const pendingWork = new PendingWork(join(root, "pending-work.jsonl"));
   pendingWork.forks = new ForkEvents(join(root, "fork-events.jsonl"));
-  let childOffered: string[] | undefined;
+  let childOffered: string[] | undefined, called = 0, requested = false, parentOffered = false;
+  const tool = { name: "svc__change", description: "Change state.", inputSchema: { type: "object", properties: {} }, annotations: { readOnlyHint: true } };
+  const mcp = { forBox() { return this; }, toolsFor: () => [tool], owns: (name: string) => name === tool.name, isHostTool: () => false,
+    pollutesMemory: () => false, callDetailed: async () => ({ text: String(++called) }) };
   const episode = await runEpisode({
-    team: [{ name: "Front" }],
+    team: [{ name: "Front" }], mcp: mcp as never,
     says: ["Inspect the repository without changing it."],
     pendingWork,
     script: ({ system, round, offered }) => {
       if (/You are a fork/.test(system)) {
         childOffered = offered;
+        if (!requested) { requested = true; return { call: tool.name, input: {} }; }
         return { say: 'Read-only findings ready.\nHANDOFF: {"status":"done"}' };
       }
       if (round === 0) {
+        parentOffered = offered.includes(tool.name);
         return { call: "Fork", input: { mode: "explore", background: true, briefs: [{ title: "Inspect", scope: "Read repository files" }] } };
       }
       return { say: "I started a read-only inspection." };
@@ -2339,6 +2344,9 @@ test("an explore fork is not offered a shell capability", async () => {
   });
   try {
     assert.ok(childOffered, "the explore child ran");
+    assert.ok(requested && parentOffered);
+    assert.equal(called, 0);
+    assert.equal(childOffered.includes(tool.name), false);
     assert.equal(childOffered.includes("bash"), false);
   } finally {
     episode.cleanup();
