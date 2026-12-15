@@ -300,11 +300,13 @@ test("a kept worktree nobody came back for: an empty one is removed and its fork
         id, agentId: agent.id, parent: "main", child: `fork/main-${id}`, brief: `piece ${id}`, mode: "execute", cwd: repo,
         worktreePath: worktree.path, worktreeBranch: worktree.branch, worktreeRepoRoot: worktree.repoRoot, worktreeBaseRef: worktree.baseRef,
       }, when);
-      forks.reported(id, "blocked", "waiting for a choice", when);
+      forks.reported(id, "blocked", "expired: stop unconfirmed in a document", when);
       return worktree;
     };
     const empty = await stopped("pw-kept-empty", longAgo);
     const holding = await stopped("pw-kept-work", longAgo);
+    const uncertain = await stopped("pw-uncertain", longAgo);
+    forks.reported("pw-uncertain", "stuck", "translated status", longAgo);
     const recent = await stopped("pw-kept-recent", new Date());
     writeFileSync(join(holding.path, "notes.txt"), "half a fix\n", "utf8");
 
@@ -313,7 +315,9 @@ test("a kept worktree nobody came back for: an empty one is removed and its fork
     assert.equal(forks.get("pw-kept-empty")?.status, "cancelled", "and its fork is closed, so a steer cannot start it in a worktree that is gone");
     assert.equal(existsSync(join(holding.path, "notes.txt")), true, "work that is nowhere else is never removed");
     assert.equal(forks.get("pw-kept-work")?.status, "stuck", "it can still be steered on");
-    assert.match(forks.get("pw-kept-work")?.reason ?? "", /^blocked: expired: its worktree still holds work/);
+    assert.equal(forks.get("pw-kept-work")?.handoff?.detail, "expired: stop unconfirmed in a document");
+    assert.equal(forks.get("pw-kept-work")?.steps.at(-1)?.event, "fork.retained");
+    assert.equal(existsSync(uncertain.path), true);
     assert.equal(existsSync(recent.path), true, "one still inside its keeping period is left alone");
     assert.equal(forks.get("pw-kept-recent")?.status, "stuck");
     await bus.idle();
@@ -321,7 +325,8 @@ test("a kept worktree nobody came back for: an empty one is removed and its fork
     assert.match(told[0]!, /\[fork pw-kept-work\].*still holds work that is nowhere else.*not cleaned up for you/s);
 
     // Looked at again — the next spawn, the next start: nothing more is removed and nothing is said twice.
-    assert.deepEqual(await expireKeptWorktrees(context), { removed: [], kept: [] });
+    pendingWork.forks = new ForkEvents(join(root, "fork-events.jsonl"));
+    assert.deepEqual(await expireKeptWorktrees(context, Date.now() + KEPT_WORKTREE_MS * 2), { removed: ["pw-kept-recent"], kept: [] });
     await bus.idle();
     assert.equal(told.length, 1);
   } finally {
