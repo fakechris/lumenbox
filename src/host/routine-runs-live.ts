@@ -38,7 +38,7 @@ import type { RunResult } from "./run-result.ts";
 import type { RoutineOutcomeDeclaration } from "./routine-outcome.ts";
 
 type Routine = { slug: string; name: string; boxId?: string; urgency?: Urgency; escalate?: string };
-type Outcome = { result?: RunResult | undefined; reason?: string | undefined; code?: string | undefined };
+type Outcome = { modelFailure?: string; result?: RunResult | undefined; reason?: string | undefined; code?: string | undefined };
 type Started = { ok: true } | { ok: false; reason: string };
 
 /**
@@ -286,7 +286,7 @@ export class LiveRuns {
 
   /** Which retry a run that ended this way is owed, when it is: `taken` is the retry that run itself was. */
   retryOwed(key: string, outcome: Outcome, taken: number | undefined): number | undefined {
-    if (outcome.result !== "failed" || !passingFailure(outcome.reason)) return undefined;
+    if (outcome.result !== "failed" || outcome.code !== undefined || !passingFailure(outcome.modelFailure)) return undefined;
     const n = (taken ?? 0) + 1;
     return n <= ROUTINE_RETRIES && this.doors.holds.holdOf(key) === undefined ? n : undefined;
   }

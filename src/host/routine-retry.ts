@@ -6,7 +6,6 @@
 import type { Locale } from "../i18n/locale.ts";
 import { tr } from "../i18n/messages.ts";
 import type { Urgency } from "./event-urgency.ts";
-import { classifyFailure } from "./failure-taxonomy.ts";
 import type { RoutineHold } from "./routine-runs.ts";
 
 /**
@@ -18,11 +17,9 @@ export const ROUTINE_RETRIES = 3;
 export function routineRetryDelayMs(retry: number): number {
   return 60_000 * 2 ** Math.max(0, retry - 1);
 }
-/** Whether a failed run's reason names a cause that waiting can fix. */
-export function passingFailure(reason: string | undefined): boolean {
-  if (reason === undefined) return false;
-  if (/\((rate_limit|network|timeout)\)/.test(reason)) return true;
-  const category = classifyFailure(reason);
+/** Only a structured model failure can authorize a new attempt. The
+ * human-readable reason, including model-reported errors, is never parsed. */
+export function passingFailure(category: string | undefined): boolean {
   return category === "rate_limit" || category === "network" || category === "timeout";
 }
 
