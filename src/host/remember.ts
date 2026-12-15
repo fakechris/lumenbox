@@ -21,6 +21,7 @@
  * future turn and crowds out what matters. The sentinel is explicit and the parser honours it.
  */
 
+import { officeConnector } from "./office-write.ts";
 import { isRoutineConversation } from "../agents/routine-identity.ts";
 import type Anthropic from "@anthropic-ai/sdk";
 import type { AgentRegistry } from "../agents/registry.ts";
@@ -118,7 +119,7 @@ const EXTERNAL_CONTENT_TOOLS = new Set(["WebFetch", "WebSearch", "ReadFeishuDoc"
 
 /** Whether a built-in tool's result is outside content (INV-894). Every `browser_*` tool returns page state. */
 export function readsExternalContent(tool: string): boolean {
-  return EXTERNAL_CONTENT_TOOLS.has(tool) || tool.startsWith("browser_");
+  return officeConnector(tool) !== undefined || EXTERNAL_CONTENT_TOOLS.has(tool) || tool.startsWith("browser_");
 }
 
 /** Whether any of these transcript entries called a tool the predicate calls outside content. */
