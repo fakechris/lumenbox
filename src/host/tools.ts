@@ -2481,7 +2481,7 @@ export async function dispatchTool(
   if (createsPersonResponse(name, input) && context.personCanAnswer !== true && !forkRefusal) {
     return { text: `${name} is unavailable without a live person on this turn. Continue without creating a request or card.`, isError: true };
   }
-  const gated = await routineShellGate(toolGateRequest(name, input, context), context); if ("refused" in gated) return { text: gated.refused, isError: true };
+  const gated = await routineShellGate(toolGateRequest(name, input, context), context); if ("refused" in gated) return { text: gated.refused, isError: true, outcome: "refused" };
   if (owner?.resources) context = owner.resources.bind(context, expired, async () => {
     if (gated.offline) return true;
     const latest = await routineShellGate(toolGateRequest(name, input, context), context);

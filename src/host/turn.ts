@@ -1440,7 +1440,7 @@ async function runContextTurn(agent: AgentRecord, inbound: readonly InboundMessa
   const sideWork = inbound.some(message => message.side === true);
   const quietGoal = goal !== undefined && (goal.finishOnly || deps.tasks?.get(goal.taskId)?.pursuit?.completion !== "answer");
   let taskBinding = admittedTaskBinding({ agentId: agent.id, conversation, inbound, tasks: deps.tasks, goal, resume: deps.resumeOf });
-  const workId = resolveTurnWorkId(deps, inbound, conversation, work, goal, taskBinding, randomUUID);
+  const workId = resolveTurnWorkId(deps, inbound, work, goal, taskBinding, randomUUID);
   const executionId = deps.executionId ?? randomUUID(), attempt = deps.resumeOf?.attempt ?? 1;
   const personStopped = () => signal.reason === PERSON_STOP || step.stepSignal.reason === PERSON_STOP || step.request?.by === "person";
   if (deps.tasks && !taskBinding && hasAdmittedTask({ agentId: agent.id, conversation, inbound, tasks: deps.tasks, goal, resume: deps.resumeOf }))
@@ -2029,13 +2029,13 @@ ${outcome.text}`;
     // Deliberate silence is for turns nobody is waiting on (INV-775): withheld, not refused,
     // wherever a person opened the turn and is reading for the answer.
     .filter(tool => silenceOffered || tool.name !== SILENCE_TOOL)
-    .filter(tool => isRoutineConversation(conversation) || (tool.name !== ROUTINE_OUTCOME_TOOL && tool.name !== ROUTINE_OUTBOUND_TOOL))
+    .filter(tool => bound || (tool.name !== ROUTINE_OUTCOME_TOOL && tool.name !== ROUTINE_OUTBOUND_TOOL))
     .filter(tool => routineAllowsTool(tool.name, routineScope, unbound))
     .filter(tool => !audit || AUDIT_READ_TOOLS.has(tool.name));
-  const routineOutcomeOffered = isRoutineConversation(conversation) && !isForkConversation(conversation) && !audit;
+  const routineOutcomeOffered = bound && routineRun === openingRun && !!policyView && !activeFork;
   const baseRoster = applyRoutineOutcomeRoster(splitRoster(toolsInBox(delegateIn(offered, deps.boxEngines), { kind: deps.boxKind, workDir: deps.boxWorkDir }), silenceOffered), routineOutcomeOffered);
   const roster = applyRoutineOutboundRoster(baseRoster, routineOutcomeOffered &&
-    (routineScope?.has(ROUTINE_OUTBOUND_TOOL) ?? deps.routineRunOf?.(conversation, workId)?.hostOutbound === true));
+    (routineScope?.has(ROUTINE_OUTBOUND_TOOL) ?? routineRun.hostOutbound === true));
   const deferred = roster.deferred;
   const tools: Anthropic.Tool[] = [...roster.resident, ...directMcp, ...gatewayTools(deferred)]
     .filter(tool => routineAllowsGatewayTool(tool.name, routineScope, deferred))
