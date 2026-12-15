@@ -27,6 +27,7 @@ const mutants = [
   { name: "settle-before-delivery", file: "src/host/pending-work.ts", sites: 2, from: "if (!admitted) continue;", to: "if (false) continue;", witness: "parent delivery must precede settlement", test: "src/host/ledger-faults.test.ts" },
   { name: "repeat-policy-notice", file: "src/host/routine-authority.ts", from: "changed.length ?", to: "true ?", witness: "a routine's runs keep their cursor", test: "src/host/routine-session.test.ts" },
   { name: "reinject-previous-report", file: "src/host/routine-session.ts", from: "[policy ${run.authority", to: "${run.said} [policy ${run.authority", witness: "the run record is a few lines", test: "src/host/routine-session.test.ts" },
+  { name: "unreviewed-wake", file: "src/host/job-watch-host.ts", from: 'origin: "host:jobs",', to: '', witness: "every production user admission", test: "src/host/admission-boundary.test.ts" },
   { name: "ignore-grant-invalidation", file: "src/host/routine-authority.ts", from: "run.hostOutbound, binding.mode, grants]", to: "run.hostOutbound, binding.mode]", witness: "policy inspection returns the offered snapshot", test: "src/host/routine-outcome.test.ts" },
 ];
 
@@ -52,7 +53,7 @@ for (const test of new Set(mutants.map(m => m.test))) {
 for (const mutant of mutants) {
   const root = mkdtempSync(join(tmpdir(), "ledger-mutant-"));
   try {
-    for (const path of ["src", "scripts", "package.json"]) cpSync(join(source, path), join(root, path), { recursive: true });
+    for (const path of ["src", "scripts", "package.json", "tsconfig.json"]) cpSync(join(source, path), join(root, path), { recursive: true });
     symlinkSync(join(source, "node_modules"), join(root, "node_modules"), "dir");
     const path = join(root, mutant.file);
     const text = readFileSync(path, "utf8");
