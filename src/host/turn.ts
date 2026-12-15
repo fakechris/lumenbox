@@ -1623,8 +1623,10 @@ async function runContextTurn(agent: AgentRecord, inbound: readonly InboundMessa
   // Built once, and the volatile half rebuilt on every continuation — see `rebuildVolatile`. The
   // stable half never changes for one agent, so it is fixed here.
   const routineContext = isRoutineConversation(conversation) && deps.routineRunOf?.(conversation, workId)?.id === workId;
-  const transcript = registry.readTranscript(agent.id, conversation) as TranscriptEntry[];
-  const priorEntries = routineContext ? runBoundary(transcript, workId) : 0;
+  const readHistory = () => {
+    const entries = registry.readTranscript(agent.id, conversation) as TranscriptEntry[];
+    return routineContext ? entries.slice(runBoundary(entries, workId)) : entries;
+  };
   const buildParts = (recallToUse: typeof memoryRecall) =>
     buildSystemPromptParts({
       agent,
@@ -1636,7 +1638,7 @@ async function runContextTurn(agent: AgentRecord, inbound: readonly InboundMessa
       sharedMemoryRecall: routineContext ? historicalRecall(sharedMemoryRecall) : sharedMemoryRecall,
       skills: offeredSkills,
       place: placeOf(registry, agent.id, deps.bundles),
-      transcript: registry.readTranscript(agent.id, conversation).slice(priorEntries),
+      transcript: readHistory(),
       heard: isolated || work ? [] : registry.readHeard(agent.id, conversation),
       // Read fresh, which is what makes the plan and the todo list survive a compaction: they are in
       // the prompt rather than in the history a summary replaces.
@@ -1720,7 +1722,7 @@ async function runContextTurn(agent: AgentRecord, inbound: readonly InboundMessa
 
   if (!audit && await deps.rollover?.open({ registry: deps.registry, view: registry, agentId: agent.id, conversation, history: historyConversation, signal, principal: inbound[0]?.principalId }))
     pendingSummaries.delete(`${agent.id}/${historyConversation}`); // prepared against the old summary
-  let history = transcript.slice(priorEntries);
+  let history = readHistory();
 
   // A resumed turn re-executes the safe half of an interrupted tool batch instead of guessing at it. The
   // trailing assistant entry's tool_use blocks are the durable record of what was asked — nothing here mutates
@@ -2266,7 +2268,7 @@ ${outcome.text}`;
     if (audit) return; // A check has no unbudgeted summarizer or memory-selection calls.
     if (deps.hooks?.has("PreCompact")) await deps.hooks.run("PreCompact", { session_id: turnId, agent_name: agent.profile.name, trigger: "auto" });
     history = await compactHistory({
-      history: registry.readTranscript(agent.id, conversation).slice(priorEntries) as TranscriptEntry[], agent, registry, client, provider: answering,
+      history: readHistory(), agent, registry, client, provider: answering,
       log: line => console.error(`[compaction] ${agent.profile.name}: ${line}`),
       onCompacted: event => emit({ ...event, agentId: agent.id }), conversation: historyConversation, meter,
       ...(deps.onSummarised === undefined ? {} : { onSummarised: entries => deps.onSummarised?.(agent.id, conversation, entries) }),
