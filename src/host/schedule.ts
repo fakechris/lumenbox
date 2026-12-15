@@ -640,7 +640,7 @@ export class Scheduler {
         this.skip(skill, away);
         this.hold(skill, away);
         this.stalled(skill, agent);
-        if (skill.deliver !== undefined) idled.push({ slug: skill.slug, name: skill.name, deliver: skill.deliver });
+        if (skill.deliver !== undefined) idled.push({ agent, boxId: skill.boxId, slug: skill.slug, name: skill.name, deliver: skill.deliver });
         continue;
       }
       if (await this.refusal(skill, agent) !== undefined) { this.stalled(skill, agent); continue; }
