@@ -149,6 +149,7 @@ test("while its computer cannot be asked, a job is not read as running: the work
   assert.equal(h.attention.byId(stamp.id)!.status, "waiting", "waiting for its computer is not waiting on nothing: the sweep leaves it");
 
   // The box answers again: the job is still running.
+  h.attention.settle(stamp, "waiting", "translated or revised status", "capability");
   mode = "running";
   await until(() => h.attention.byId(stamp.id)!.wait === "dependency");
   const back = h.tasks.get(card)!;
