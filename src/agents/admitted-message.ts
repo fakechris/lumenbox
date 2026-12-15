@@ -13,6 +13,8 @@ export interface InboundMessage {
   jobBatch?: import("./job-receipt.ts").JobBatch;
   /** Explicit transport relation; no component infers task ownership from conversation activity. */
   workRelation?: "new" | "continue";
+  /** Parsed at a person's admission, never reinterpreted from replayed text. */
+  continuationCommand?: true;
   /** Host-stamped root work. Agent tools cannot choose its identity or participants. */
   work?: import("./work-attention.ts").WorkStamp; informational?: true;
   /** Host-only review snapshot; persisted with admission, never parsed from model prose. */

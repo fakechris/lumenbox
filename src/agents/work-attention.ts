@@ -67,9 +67,8 @@ export const WORK_WAITS = {
   model_auth_rejected: { endsWhen: "credentials-replaced", dispatch: false, pause: "error", side: true, custody: true, proof: "event", join: "conversation" },
 } as const satisfies Record<string, WaitPolicy>;
 export type WorkWait = keyof typeof WORK_WAITS;
-export const isBareContinue = (text: string): boolean => /^(?:继续|continue)[.!。！]?$/iu.test(text.trim());
 export const asksToContinue = (message: InboundMessage): boolean =>
-  message.workRelation === "continue" || (message.workRelation !== "new" && isBareContinue(message.text));
+  personMessage(message) && (message.workRelation === "continue" || (message.workRelation === undefined && message.continuationCommand === true));
 export function joinsCurrentRequest(message: InboundMessage, previous: CurrentWork): boolean {
   return message.workRelation !== "new" && message.steerable !== false &&
     (asksToContinue(message) || !explicitContinuation(previous));
