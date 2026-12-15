@@ -3556,7 +3556,7 @@ ${outcome.text}`;
     // Yield only when the entire batch repeated refusals the model has already seen.
     if (work && !blockedCapability && repeated.length === toolUses.length && repeated.length > 0) {
       blockedCapability = repeated[0]!;
-      if (work.owner !== agent.id) bus.workAttention?.capability(work, agent.id, blockedCapability, "not-offered");
+      bus.workAttention?.capability(work, agent.id, blockedCapability, "not-offered");
     }
     if (blockedCapability) {
       const text = toolUnavailableNote(chinese, blockedCapability, repeated.length === toolUses.length);

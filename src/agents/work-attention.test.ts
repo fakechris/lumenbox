@@ -120,6 +120,8 @@ test("status questions preserve each participant's capability blocker until its 
   focus.capability(stamp,"Zed","computer","not-offered");
   assert.equal(focus.get("Mia","main")!.unavailable!.length,3);
   focus.begin("Mia","main",[{...user("status"),text:"What is blocking the installation?"}]);
+  assert.equal(focus.get("Mia","main")!.unavailable!.length,3);
+  focus.begin("Mia","main",[{...user("resume"),workRelation:"continue"}]);
   assert.equal(focus.get("Mia","main")!.unavailable!.length,2);
   focus.capability(stamp,"Zed","read_file",true);
   assert.deepEqual(focus.get("Mia","main")!.unavailable,[{participant:"Mia",tool:"bash"}]);

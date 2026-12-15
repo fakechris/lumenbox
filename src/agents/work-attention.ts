@@ -388,7 +388,7 @@ export class WorkAttention {
         onDrain: undefined,
         generation: previous && previous.id !== admitted.id ? this.generation(agent, conversation) + 1 : admitted.generation,
       };
-      this.dropRefusals(next);
+      if (asksToContinue(first)) this.dropRefusals(next);
       this.roots.set(next.id, next);
       this.current.set(keyOf(agent, conversation), next);
       this.save();
@@ -429,13 +429,13 @@ export class WorkAttention {
           peers: [],
           awaiting: [],
         };
-    this.dropRefusals(next);
+    if (asksToContinue(first)) this.dropRefusals(next);
     this.current.set(keyOf(agent, conversation), next);
     this.roots.set(next.id, next);
     this.save();
     return this.stamp(next);
   }
-  /** A fresh person turn may propose an alternative without restoring an unoffered tool. */
+  /** Explicit resumption may propose an alternative without restoring an unoffered tool. */
   private dropRefusals(work: CurrentWork): void {
     if (!work.unavailable?.some(block => block.refused)) return;
     const failures = work.unavailable.filter(block => !block.refused);
