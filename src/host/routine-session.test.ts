@@ -40,12 +40,14 @@ test("a routine's runs keep their cursor in its own conversation through a repla
     // What each run was shown: the cursor in its prompt, and its opening message.
     const cursors: number[] = [], openings: string[] = [], other: string[] = [];
     const reply = (content: unknown[], stop: string) => ({ id: "r", type: "message", role: "assistant", model: "test", content, stop_reason: stop, stop_sequence: null, usage: { input_tokens: 40, output_tokens: 2 } }) as never;
+    const policies: string[] = [];
     const model = () => fakeModel(({ params }) => {
       const sent = JSON.stringify(params.messages), shown = JSON.stringify(params.system) + sent;
       if (!sent.includes("[scheduled]")) { other.push(sent.slice(0, 120)); return reply([{ type: "text", text: "Hello." }], "end_turn"); }
       if (JSON.stringify(params.messages.at(-1)).includes("tool_result")) return reply([{ type: "text", text: `Queue checked, ${cursors.length} so far.` }], "end_turn");
       cursors.push(Number(/\*\*cursor\*\*[^\n]*?: (\d+)/.exec(shown.replace(/\\n/g, "\n"))?.[1] ?? 0));
       openings.push(sent);
+      policies.push(JSON.stringify(params.system));
       return reply([
         { type: "tool_use", id: `c${cursors.length}`, name: "Checkpoint", input: { name: "cursor", value: String(cursors.length), partial: false } },
         { type: "tool_use", id: `o${cursors.length}`, name: "ReportRoutineOutcome", input: { outcome: "done", summary: `checked ${cursors.length}` } },
@@ -65,12 +67,20 @@ test("a routine's runs keep their cursor in its own conversation through a repla
     assert.match(openings[0]!, /\[run record\].*No earlier run is on record\./);
     assert.deepEqual(registry.readTranscript(mia.id), [], "the main conversation holds nothing of any run");
 
+    // Carry an obsolete delivery instruction into a new host. It must neither
+    // suppress fresh route evidence nor require wiping the business checkpoint.
+    registry.appendTranscript(mia.id, {
+      role: "assistant", text: "Prior refusal: only the old relay can publish. Receipt A remains uncertain.", at: new Date().toISOString(),
+    }, session);
     // The host restarts: another process over the same files.
     host.scheduler.stop();
     registry = new AgentRegistry(agents);
     host = new Orchestrator({ registry, useBox: false, inbox: null, mcp: null, hooks: null, extensions: null, client: model() });
     const before = registry.readTranscript(mia.id, session).length;
     assert.equal((await run())?.outcome, "done");
+    assert.match(openings.at(-1)!, /Receipt A remains uncertain/);
+    assert.match(policies.at(-1)!, /No host route binding at admission/);
+    assert.doesNotMatch(policies.at(-1)!, /only the old relay/);
     assert.equal(cursors.at(-1), runs, "after a restart the run reads the cursor written before it");
     assert.ok(registry.readTranscript(mia.id, session).length > before, "in the same conversation");
     assert.match(openings.at(-1)!, new RegExp(`reported: Queue checked, ${runs} so far\\.`), "with the record of the runs before the restart");

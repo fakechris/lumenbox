@@ -76,7 +76,7 @@ import {
   type InterruptedTurnApproval,
   openTurnFor,
 } from "./resume.ts";
-import { cutBeforeFirstStep, resumeMarkerOf } from "./resume-shape.ts";
+import { cutBeforeFirstStep, resumeMarkerOf, recoveryTurns } from "./resume-shape.ts";
 import { approvalsHolding, describeHolding, openTurnsOf } from "./approval-wait.ts"; import { OUTBOX_FILE, OutboxDrafts } from "./outbox-drafts.ts";
 import { workReviewer } from "./work-brief.ts";
 import { AgentRegistry, type AgentRecord } from "../agents/registry.ts"; import { permissionsInEffect } from "../agents/config-versions.ts";
@@ -2019,7 +2019,7 @@ export class Orchestrator {
   }
 
   resumeInterrupted(only?: (turn: InterruptedTurn) => boolean): { resumed: number; abandoned: number; parked?: number } {
-    const outstanding = (only === undefined ? this.turns?.left() : this.turns?.left({ includeForks: true }).filter(only)) ?? []; // what an earlier run left (INV-2852); a fork's turn only by name (fork-recovery.ts)
+    const outstanding = recoveryTurns(this.turns, this.steps, only);
     let resumed = 0;
     let abandoned = 0;
     let parked = 0;

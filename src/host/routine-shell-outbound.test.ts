@@ -390,3 +390,23 @@ test("checks, runs and delegated scopes use the catalog slug even when conversat
     assert.ok("request" in verdict && verdict.request.routineOutbound?.slug === slug);
   }
 });
+
+test("a previous host draft does not bind the skill sender or authorize replay (INV-3121)", async () => {
+  const w = world();
+  w.skill.outbound = undefined;
+  w.files[DIR + "/SKILL.md"] = "---\nname: Ops watch\n---\nUse the service client.";
+  const old = await dispatchRoutineOutbound(w.context, {
+    action: "send_alert", channel: "dingtalk", target: "cid_ops", body: "previous incident", why: "older host",
+  });
+  assert.match(old.text, /parked in Outbox/);
+  const pending = w.outbox.waiting().map(d => d.id);
+  assert.equal(pending.length, 1);
+  assert.equal(w.outbox.waiting()[0]?.routine?.reason, "target_not_declared");
+  const command = "vendor-client publish new-item";
+  assert.ok(!(await w.bash(command, true)).isError);
+  assert.deepEqual(w.ran, [command]);
+  assert.deepEqual(w.outbox.waiting().map(d => d.id), pending);
+  w.context.policy!.stop("agent-ada", "owner");
+  assert.equal((await w.bash(command, true)).isError, true);
+  assert.deepEqual(w.ran, [command]);
+});

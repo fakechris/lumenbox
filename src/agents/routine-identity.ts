@@ -1,0 +1,14 @@
+import type { InboundMessage } from "./admitted-message.ts";
+
+/** Reserved scheduler namespace. Forks and ordinary conversations have separate owners. */
+export const ROUTINE_PREFIX = "routine/";
+export function isRoutineConversation(conversation: string): boolean {
+  return conversation.startsWith(ROUTINE_PREFIX);
+}
+
+/** A previous boot can leave an original admission or an already queued
+ * continuation, even after closing its turn ledger. Neither owns recovery. */
+export function schedulerAdmission(message: InboundMessage): boolean {
+  return message.routineRunId !== undefined ||
+    (message.resumeOf !== undefined && isRoutineConversation(message.conversation ?? ""));
+}

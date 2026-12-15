@@ -29,15 +29,12 @@ import type { Checkpoint } from "./durable.ts";
 import { isRoutineTrigger } from "./legacy-host-prompts.ts";
 import type { RoutineRun } from "./routine-runs.ts";
 
-const PREFIX = "routine/";
+import { ROUTINE_PREFIX as PREFIX, isRoutineConversation } from "../agents/routine-identity.ts";
+export { isRoutineConversation };
 
 /** The conversation a routine's runs happen in. The slug decides it, so a restart finds the same one. */
 export function routineConversation(slug: string): string {
   return PREFIX + conversationIdFor(slug);
-}
-
-export function isRoutineConversation(conversation: string): boolean {
-  return conversation.startsWith(PREFIX);
 }
 
 /** The routine whose own conversation this is, by its slug; undefined for any other conversation. */
