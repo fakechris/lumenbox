@@ -214,6 +214,11 @@ const MAX_MALFORMED_RETRIES = 1;
  */
 const FILED_ANSWER_FLOOR = 80;
 
+export function rejectedInput(error: unknown): boolean {
+  const status = (error as { status?: unknown } | null)?.status;
+  return status === 400 || status === 413 || status === 422;
+}
+
 /** What kind of "too big" a provider is complaining about, or undefined if it is not that. */
 export type Overflow = "context-window" | "too-many-images" | "refused-image";
 
@@ -2564,11 +2569,8 @@ ${outcome.text}`;
       if (step.pending) { round -= 1; continue; }
       if (signal.aborted) throw new TurnAborted();
       if (spendHit !== undefined) { round -= 1; continue; } // hand back before another paid attempt
-      // The request did not fit. This is recoverable and must be recovered from: the alternative is
-      // a turn that dies mid-task, which is the worst moment to find out. Shed what can be shed and
-      // retry the same round — the estimate is only an estimate, so the proactive guard above will
-      // sometimes be wrong and this is what catches it.
-      const overflow = classifyOverflow(error);
+      // Descriptive hints may select relief only for a rejected input before any output.
+      const overflow = !outputProduced && rejectedInput(error) ? classifyOverflow(error) : undefined;
       if (overflow !== undefined && shed < MAX_SHED_ATTEMPTS) {
         shed += 1;
         const relief = shedForRetry(messages, overflow, imageRefusalOf(error) ?? "");
