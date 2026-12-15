@@ -9,6 +9,7 @@ import { hermeticEnv } from "./test-env.mjs";
 
 const source = fileURLToPath(new URL("../", import.meta.url));
 const mutants = [
+  { name: "unreviewed-wake", file: "src/host/job-watch-host.ts", from: 'origin: "host:jobs",', to: '', witness: "every production user admission", test: "src/host/admission-boundary.test.ts" },
   { name: "infer-nondelivery-from-text", file: "src/channels/outbox-sender.ts", from: "!receipt.incident && conversationGone(error)", to: "conversationGone(error)", witness: "a post-dispatch exception", test: "src/channels/outbox-sender.test.ts" },
   { name: "drop-human-admission", file: "src/agents/routine-identity.ts", from: "!personMessage(message) && legacyRoutineLane", to: "legacyRoutineLane", witness: "a human request queued", test: "src/host/routine-recovery.test.ts" },
   { name: "forget-unknown-effect", file: "src/host/routine-incidents.ts", from: 'record.effect === "unknown"', to: 'false', witness: "unknown CLI actions", test: "src/host/routine-incidents.test.ts" },
@@ -52,7 +53,7 @@ for (const test of new Set(mutants.map(m => m.test))) {
 for (const mutant of mutants) {
   const root = mkdtempSync(join(tmpdir(), "ledger-mutant-"));
   try {
-    for (const path of ["src", "scripts", "package.json"]) cpSync(join(source, path), join(root, path), { recursive: true });
+    for (const path of ["src", "scripts", "package.json", "tsconfig.json"]) cpSync(join(source, path), join(root, path), { recursive: true });
     symlinkSync(join(source, "node_modules"), join(root, "node_modules"), "dir");
     const path = join(root, mutant.file);
     const text = readFileSync(path, "utf8");
