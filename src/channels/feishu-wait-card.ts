@@ -57,7 +57,7 @@ export function renderApprovalCard(card: ApprovalCardState, chatKey?: string): o
         elements: [
           {
             tag: "plain_text",
-            content: `${card.stakes} 直接回复"允许"或"拒绝"也可以。`,
+            content: `${card.stakes} 也可回复 /consent ${card.approvalId} 允许 或 /consent ${card.approvalId} 拒绝。`,
           },
         ],
       },

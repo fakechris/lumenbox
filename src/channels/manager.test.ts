@@ -603,6 +603,7 @@ function chatApprovals() {
       const decision = gate.check({ kind: "tool", agentId: "agent-1", agentName: "Ada", tool: "bash", input: { command } });
       return (!decision.allow && decision.approval?.id) as string;
     },
+    outside: () => gate.requestConfirmation({ agentId: "agent-1", agentName: "Ada", description: "send" }).id,
     waiting: (approvalId: string) => gate.pending().some(item => item.id === approvalId),
     answer: (approvalId: string, reply: "once" | "always" | "session" | "deny", identity: string) => answerFromChat(deps, { approvalId, reply, identity }),
     decided: () => (existsSync(path) ? readFileSync(path, "utf8") : "").trim().split("\n").filter(Boolean)
@@ -612,7 +613,21 @@ function chatApprovals() {
   };
 }
 
-test("a one-word reply answers the approval that was pushed to that chat, as the person, and the agent goes on (INV-2342)", async () => {
+test("chat cannot approve a step-up request, and refusal remains available", () => {
+  const approvals = chatApprovals();
+  try {
+    const id = approvals.outside();
+    for (const scope of ["once", "session", "always"] as const) {
+      assert.match(approvals.answer(id, scope, "telegram:7") ?? "", /应用|app/);
+      assert.ok(approvals.waiting(id));
+    }
+    assert.deepEqual(approvals.decided(), []);
+    approvals.answer(id, "deny", "telegram:7");
+    assert.equal(approvals.waiting(id), false);
+  } finally { approvals.cleanup(); }
+});
+
+test("a targeted reply answers the approval that was pushed to that chat, as the person, and the agent goes on (INV-2342)", async () => {
   const adapter = testAdapter();
   const approvals = chatApprovals();
   const manager = new ChannelManager({
@@ -630,10 +645,15 @@ test("a one-word reply answers the approval that was pushed to that chat, as the
     await manager.idle();
     assert.deepEqual(approvals.decided(), [], "with nothing pending, a word is not a decision");
 
-    // Push an approval to this chat, then a one-word reply answers it — no turn.
+    // Only a targeted request answers the approval.
     const id = approvals.ask("download from unlisted host");
     manager.notifyApproval("agent-1", id, "Ada", "download from unlisted host");
-    const reply = await adapter.inject({ identity: "telegram:7", senderLabel: "c", text: "Allow" });
+    await manager.idle();
+    for (const text of ["Allow", "always", "session", "好", "ok", "y"]) {
+      await adapter.inject({ identity: "telegram:7", senderLabel: "c", text });
+      assert.deepEqual(approvals.decided(), []);
+    }
+    const reply = await adapter.inject({ identity: "telegram:7", senderLabel: "c", text: "/consent " + id + " Allow" });
     assert.deepEqual(approvals.decided(), ["approval-granted user:p-ada channel:telegram"], "case-insensitive, answered once, by the person and through which door");
     assert.equal(approvals.told.length, 1, "the agent is told, as from the page: nobody has to message it to retry");
     assert.match(approvals.told[0]!.text, /download from unlisted host/);
@@ -650,7 +670,8 @@ test("a one-word reply answers the approval that was pushed to that chat, as the
       manager.remember("agent-1", "telegram", identity);
       const asked = approvals.ask(what);
       manager.notifyApproval("agent-1", asked, "Ada", what);
-      return (await adapter.inject({ identity, senderLabel: "s", text })) ?? "";
+      await new Promise(resolve => setImmediate(resolve));
+      return (await adapter.inject({ identity, senderLabel: "s", text: "/consent " + asked + " " + text })) ?? "";
     };
     assert.match(await reply2("telegram:stranger", "allow", "a third download"), /关联|linked/);
     assert.equal(approvals.decided().length, 1, "an answer from somebody who may not drive is not taken");
@@ -1507,8 +1528,8 @@ test("a pushed approval answered from the app leaves the chat reply saying so", 
   await started(manager);
   manager.remember("agent-1", "telegram", "telegram:7");
   manager.notifyApproval("agent-1", "appr-1", "Ada", "do the thing");
-  const reply = await adapter.inject({ identity: "telegram:7", senderLabel: "c", text: "deny" });
-  assert.match(reply ?? "", /no longer waiting/);
+  const reply = await adapter.inject({ identity: "telegram:7", senderLabel: "c", text: "/consent appr-1 deny" });
+  assert.match(reply ?? "", /不在等|no longer waiting/);
 });
 
 test("an agent's question lands in the thread that asked, not loose in the room", async () => {
@@ -2023,8 +2044,9 @@ test("可以 closes the task waiting on this person; with nothing waiting it is 
   await adapter.inject({ ...room, messageId: "m1", text: "汇总报表" });
   await manager.idle();
 
-  // The work went to review; the person's word is the verdict.
-  const verdict = await adapter.inject({ ...room, messageId: "m2", text: "可以" });
+  await adapter.inject({ ...room, messageId: "stale", text: "/accept t62" });
+  assert.deepEqual(accepts, []);
+  const verdict = await adapter.inject({ ...room, messageId: "m2", text: "/accept t63" });
   assert.deepEqual(accepts, [{ taskId: "t63", identity: "feishu:ou_1" }]);
   assert.match(String(verdict ?? ""), /t63 算完成了/);
 
@@ -3093,7 +3115,7 @@ test("card interactions continue their recorded task and unavailable cards canno
 });
 
 // INV-2828: the word was matched to "the approval last pushed to this person", wherever they said it, and the slot outlived its approval.
-test("a one-word reply answers only the approval pushed to the chat it is said in, and only while that approval waits", async () => {
+test("a targeted reply answers only the approval pushed to the chat it is said in, and only while that approval waits", async () => {
   const adapter = testAdapter();
   const approvals = chatApprovals();
   const asked: string[] = [], blockers: string[][] = [];
@@ -3117,7 +3139,9 @@ test("a one-word reply answers only the approval pushed to the chat it is said i
     assert.deepEqual(approvals.decided(), [], "a word in another chat decides nothing");
     assert.deepEqual(asked, ["chat-b: ok"], "and is delivered there as the message it was");
     await adapter.inject({ identity: "telegram:7", senderLabel: "c", text: "ok", chatKey: "chat-a" });
-    assert.deepEqual(approvals.decided(), ["approval-granted user:p-ada channel:telegram"], "in the chat it was pushed to, the word answers it");
+    assert.deepEqual(approvals.decided(), []);
+    await adapter.inject({ identity: "telegram:7", senderLabel: "c", text: "/consent " + first + " 允许", chatKey: "chat-a" });
+    assert.deepEqual(approvals.decided(), ["approval-granted user:p-ada channel:telegram"]);
 
     // Answered somewhere else (the page, a phone). A decision word that follows in that chat is told so, once; after that a word is a message.
     const second = approvals.ask("delete the staging database");
@@ -3128,7 +3152,7 @@ test("a one-word reply answers only the approval pushed to the chat it is said i
     await manager.idle();
     assert.deepEqual(asked, ["chat-b: ok"], "in another chat the word was never about it");
     const gone = await adapter.inject({ identity: "telegram:7", senderLabel: "c", text: "ok", chatKey: "chat-a" });
-    assert.match(gone ?? "", /no longer waiting/, "where it was pushed, the person learns it was already answered");
+    assert.match(gone ?? "", /不在等|no longer waiting/, "where it was pushed, the person learns it was already answered");
     await adapter.inject({ identity: "telegram:7", senderLabel: "c", text: "ok", chatKey: "chat-a" });
     await manager.idle();
     assert.deepEqual(asked, ["chat-b: ok", "chat-a: ok"], "told once: the next word there reaches the agent as the person's message");
