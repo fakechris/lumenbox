@@ -26,7 +26,7 @@ import type { ActionVerification, ComputerProgress, Outcome, WaitOutcome, ActExp
 import { spawn } from "node:child_process";
 import { inputValueHash, sameSensitiveInput, type SensitiveInput, type SensitiveInputApproval } from "../protocol/sensitive-input.ts";
 import { realpathSync, statSync } from "node:fs";
-import { BOX_CDP_HOST, CdpError, CdpSession, closeTarget, listTargets, openTarget, type CdpTarget } from "./cdp.ts";
+import { BOX_CDP_HOST, CdpError, CdpTransportError, CdpSession, closeTarget, listTargets, openTarget, type CdpTarget } from "./cdp.ts";
 import { sameEndpointBinding, type BrowserEndpointRegistry, type EndpointBinding } from "./browser-endpoints.ts";
 import { MAX_NODES, MAX_READ_CHARS, READ_SCRIPT, snapshotScript, findScript, MUTATIONS_SCRIPT, STALE_MUTATIONS } from "./browser-snapshot.ts";
 import { ActionabilityError, actionabilityRefusal, assertElementActionable } from "./browser-actionability.ts";
@@ -1628,7 +1628,7 @@ export class BrowserService {
         // Not up yet. The deadline is the only thing that decides to give up.
       }
     }
-    throw new CdpError(
+    throw new CdpTransportError(
       `The browser did not start on desktop ${display} within ` +
         `${BROWSER_START_TIMEOUT_MS / 1000}s. Try \`box-doctor\` to see what is wrong with the box.`
     );

@@ -79,7 +79,7 @@ import { containerMemory, imageContract } from "./box-facts.ts";
 import { CdpError } from "./cdp.ts";
 import { TeachService, TeachBindingConflict, defaultInputSpawner } from "./teach-service.ts";
 import { copyTeachBinding, isDisplayIndex } from "../protocol/index.ts";
-import { HEADLESS_NOTE, headlessFetch, withRecovery } from "./browser-recovery.ts";
+import { isReadOnlyOp, withRecovery } from "./browser-recovery.ts";
 import { detectDisplay, getDisplay, parseDisplayNum } from "../cua/display.ts";
 import { readClipboard, writeClipboard } from "./clipboard-service.ts";
 import { startBoxEgress } from "./browser-egress.ts";
@@ -500,12 +500,12 @@ const browserRoute = async (body: BrowserRequest): Promise<BrowserResponse> => d
       scopes.assertActive(body.executionScope);
       displays.assertControl(display, body);
       displays.assertOwner(display, body.owner);
-      if (!["snapshot", "read", "wait", "check"].includes(body.op)) displays.assertAgentControls(display);
+      if (body.op === "pages" || !isReadOnlyOp(body.op)) displays.assertAgentControls(display);
     };
     authorize();
     displays.markWorkload(display);
     const desktop = await displays.ensure(display, body.owner); // as the owner just checked: an ensure for nobody on a claimed desktop fails its start
-    if (!["snapshot", "read", "wait", "check", "pages"].includes(body.op)) desktop.executor.invalidateElements();
+    if (!isReadOnlyOp(body.op)) desktop.executor.invalidateElements();
     const localRecovery = endpoints.resolve(display).kind === "local";
     const executeBrowserOp = async (): Promise<BrowserResponse> => {
     authorize();
@@ -563,7 +563,7 @@ const browserRoute = async (body: BrowserRequest): Promise<BrowserResponse> => d
     };
     const browserOp = async (): Promise<BrowserResponse> => withCdpAuthority(authorize, async () => {
       const result = await executeBrowserOp();
-      const writes = !["snapshot", "read", "wait", "check", "pages"].includes(body.op);
+      const writes = !isReadOnlyOp(body.op);
       const progress = result.progress ?? (writes ? { executed_count: 1, dispatch: "sent" as const } : undefined);
             try { authorize(); }
       catch (error) {
@@ -576,16 +576,13 @@ const browserRoute = async (body: BrowserRequest): Promise<BrowserResponse> => d
     if (!localRecovery) {
       return browserOp();
     }
-    // Retry and degrade (INV-146): a read that lost the browser is retried once after
-    // re-attaching; a write is never repeated and comes back unknown; a browser that
-    // stays down degrades `open` to a fetch without a browser, said as such.
     const recovered = await withRecovery(body.op, browserOp, { forget: () => { if (endpoints.resolve(display).kind === "local") browser.forget(display); }, log });
     if (recovered.kind === "ok") {
       if (recovered.recovered === undefined) return recovered.result;
       const said =
         recovered.recovered === "connection"
           ? "The browser connection had dropped; it was re-attached and this is a fresh read."
-          : "The page was still loading on the first try; this is the second.";
+          : "The debugger rejected the first read. This is the second.";
       return { ...recovered.result, note: [recovered.result.note, said].filter(Boolean).join(" ") };
     }
     if (recovered.kind === "unknown") {
@@ -598,14 +595,6 @@ const browserRoute = async (body: BrowserRequest): Promise<BrowserResponse> => d
           `The browser connection failed while ${body.op} was in flight (${recovered.error.message}). ` +
           "It may or may not have happened: take a snapshot and look before repeating it.",
       };
-    }
-    const url = String(body.url ?? "");
-    if (body.op === "open" && /^https?:\/\//.test(url) && endpoints.resolve(display).kind === "local") {
-      log(`browser open: browser unavailable, degrading to a headless fetch of ${url}`);
-      const page = await headlessFetch(url);
-      authorize();
-      if (endpoints.resolve(display).kind !== "local") throw new HttpError(409, "Desktop attachment changed during fallback");
-      return { url: page.url, title: page.title, snapshot: "", text: page.text, outcome: "unknown", note: `${HEADLESS_NOTE} (${recovered.error.message})` };
     }
     throw recovered.error;
   });
