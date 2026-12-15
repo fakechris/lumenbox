@@ -265,8 +265,8 @@ test("a recovered watch reports an observation that could not be recorded", asyn
   } finally { watch.stop(); }
 });
 
-test("implicit exit-0 wakes for the same work are capped to stop runaway polling loops while failures still wake", async () => {
-  const { IMPLICIT_OK_WAKE_CAP, MERGE_WINDOW_MS } = await import("./job-watch.ts");
+test("parallel job endings share a wake without consuming the last job’s notification", async () => {
+  const { MERGE_WINDOW_MS } = await import("./job-watch.ts");
   assert.equal(MERGE_WINDOW_MS, 30_000);
   const woken: string[] = [];
   const work = { id: "work-poll", owner: "a1", conversation: "main", generation: 1, epoch: 1 };
@@ -287,17 +287,16 @@ test("implicit exit-0 wakes for the same work are capped to stop runaway polling
     wake: async (_agent, _conv, text) => { woken.push(text); },
   });
   try {
-    for (const id of ["j1", "j2", "j3", "j4"]) {
-      watch.watch({ agentId: "a1", conversation: "main", work, jobId: id, command: "timeout 45 curl -s x", onEnd: "wake", implicitWake: true });
-      await new Promise(r => setTimeout(r, 15));
+    for (const id of ["j1", "j2", "j3"]) {
+      watch.watch({ agentId: "a1", conversation: "main", work, jobId: id, command: "build", onEnd: "wake" });
     }
-    assert.equal(woken.length, IMPLICIT_OK_WAKE_CAP, "4th consecutive implicit exit-0 wake must be downgraded to record");
-    const recorded = watch.takeRecorded("a1", "main", "work-poll");
-    assert.deepEqual(recorded.map(r => r.jobId), ["j4"]);
-
-    // A non-zero failure still wakes even after the exit-0 cap was reached.
-    watch.watch({ agentId: "a1", conversation: "main", work, jobId: "j5", command: "timeout 45 curl -s x", onEnd: "wake", implicitWake: true });
-    await settle(() => woken.length === IMPLICIT_OK_WAKE_CAP + 1);
+    await settle(() => woken.length === 1);
+    for (const id of ["j1", "j2", "j3"]) assert.ok(woken[0]!.includes(id));
+    for (const id of ["j4", "j5"]) {
+      watch.watch({ agentId: "a1", conversation: "main", work, jobId: id, command: "deploy", onEnd: "wake" });
+      await settle(() => woken.at(-1)?.includes(id) === true);
+    }
+    assert.deepEqual(watch.takeRecorded("a1", "main", "work-poll"), []);
     assert.match(woken.at(-1)!, /download failed/);
   } finally { watch.stop(); }
 });
@@ -325,10 +324,9 @@ test("a job that ends after the host reconnected to the same boxd still wakes it
   }
 });
 
-test("the cap on wakes nobody chose survives a restart: a polling loop that reached it is not woken again by the next host (INV-2852)", async () => {
+test("a fourth notification remains owed after restart (INV-2814)", async () => {
   const { join } = await import("node:path");
   const { PendingWork } = await import("./pending-work.ts");
-  const { IMPLICIT_OK_WAKE_CAP } = await import("./job-watch.ts");
   const dir = tempDir("agentbox-job-wake-cap-");
   try {
     const path = join(dir, "pending-work.jsonl");
@@ -349,19 +347,19 @@ test("the cap on wakes nobody chose survives a restart: a polling loop that reac
     // The first host: three polls end and wake the agent, which starts a fourth; the host stops while that one runs.
     const first = host(id => id !== "j4");
     for (const id of ["j1", "j2", "j3"]) {
-      first.watch({ agentId: "a1", conversation: "main", work, jobId: id, command: "timeout 45 curl -s x", onEnd: "wake", implicitWake: true });
+      first.watch({ agentId: "a1", conversation: "main", work, jobId: id, command: "timeout 45 curl -s x", onEnd: "wake" });
       await settle(() => woken.length === Number(id.slice(1)));
     }
-    first.watch({ agentId: "a1", conversation: "main", work, jobId: "j4", command: "timeout 45 curl -s x", onEnd: "wake", implicitWake: true });
+    first.watch({ agentId: "a1", conversation: "main", work, jobId: "j4", command: "timeout 45 curl -s x", onEnd: "wake" });
     first.stop();
-    assert.equal(woken.length, IMPLICIT_OK_WAKE_CAP);
+    assert.equal(woken.length, 3);
 
-    // The next host finds the fourth owed, and the job has ended meanwhile: the cap still holds.
+    // The next host finds the fourth owed, and the job has ended meanwhile: the notification is still due.
     const second = host(() => true);
     try {
       assert.equal(second.recover(), 1);
-      await settle(() => second.takeRecorded("a1", "main", "work-poll").length === 1 || woken.length > IMPLICIT_OK_WAKE_CAP);
-      assert.equal(woken.length, IMPLICIT_OK_WAKE_CAP, "the fourth is put on the record for the agent's next turn, not a fourth wake");
+      await settle(() => woken.length === 4);
+      assert.match(woken[3]!, /j4/);
     } finally { second.stop(); }
   } finally { (await import("node:fs")).rmSync(dir, { recursive: true, force: true }); }
 });

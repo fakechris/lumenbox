@@ -35,7 +35,7 @@
 import { describeSchedule, nextFire, type Schedule } from "./schedule-time.ts";
 import { RoutineOnce } from "./routine-once.ts";
 import { envNumber } from "../config.ts";
-import { waitForWebhookRun, webhookPrompt } from "./webhooks.ts";
+import { waitForWebhookRun, webhookPrompt, webhookResult, type WebhookReply } from "./webhooks.ts";
 import { RunLedger, type RoutinePlace } from "./routine-ledger.ts";
 import { MISSING_CREDENTIALS } from "./credential-coverage.ts";
 import { RoutineHolds, previousPolicy, runsOf, tookNothing, type RoutineHold, type RoutineReason, type RoutineRun, type RunRecord } from "./routine-runs.ts";
@@ -181,7 +181,6 @@ export class Scheduler {
     return this.live.persist(key, event, extra, fields =>
       this.remember(this.ledger.append(key, event, this.now().toISOString(), fields)));
   }
-  /** A routine's key in all of the scheduler's state: its slug in the installation's own box, else its slug and box. */
   keyOf(routine: { slug: string; boxId?: string | undefined }): string {
     return this.ledger.key(routine);
   }
@@ -443,17 +442,20 @@ export class Scheduler {
         outcome = { result: "failed", reason };
       })
       .finally(async () => {
+        const tokens = this.executions.usage(run, outcome.tokens, () => this.deps.spentSinceAgent?.(startedAt.getTime(), agent), this.log);
         if (!await run.resources!.close()) {
           const reason = "Could not confirm process exit. Reconnect the sandbox and verify isolation before retrying.";
           this.live.fault(run.key, agent, reason);
-          outcome = { result: "failed", code: "isolation_unconfirmed", reason };
+          outcome = { result: "failed", code: "isolation_unconfirmed", reason, tokens };
           this.live.end(run);
           return;
         }
         if (run.clarifying && (outcome.result === "done" || outcome.result === "noop")) {
           outcome = { ...outcome, result: "blocked", code: "awaiting_clarification", reason: "Waiting for clarification." };
         }
-        if (this.incidents.unresolved(run.key, assigned) && outcome.code !== "help_risk") {
+        if (this.executions.open.get(run.key)?.pendingEffects?.length) {
+          outcome = { ...outcome, result: "blocked", code: "delivery_unconfirmed", reason: "Verify each unresolved action in Automations." };
+        } else if (this.incidents.unresolved(run.key, assigned) && outcome.code !== "help_risk") {
           try { run.requestHelp?.("risk", assigned); } catch (error) { this.log("Unable to record delivery help: " + String(error)); }
           outcome = { result: "blocked", code: "help_risk", reason: "Delivery needs a receipt check before retrying." };
         }
@@ -469,11 +471,9 @@ export class Scheduler {
           ...(outcome.result !== undefined ? { result: outcome.result } : {}),
           ...(outcome.code !== undefined ? { code: outcome.code } : {}), ...(outcome.reason !== undefined ? { reason: outcome.reason.slice(0, 300) } : {}),
           ...(outcome.said !== undefined ? { said: outcome.said } : {}),
-          ms: this.now().getTime() - startedAt.getTime(),
-          // The run's own turns' tokens when it says (INV-2153); the agent's since the start only for a runner that cannot.
-          ...(outcome.tokens !== undefined ? { tokens: outcome.tokens } : this.deps.spentSinceAgent !== undefined ? { tokens: this.deps.spentSinceAgent(startedAt.getTime(), agent) } : {}),
+          ms: this.now().getTime() - startedAt.getTime(), ...(tokens !== undefined ? { tokens } : {}),
         })) {
-          outcome = { result: "failed", code: "journal_unavailable", reason: this.live.faultOf(run.key) ?? "Lost execution ownership." };
+          outcome = { result: "failed", code: "journal_unavailable", tokens, reason: this.live.faultOf(run.key) ?? "Lost execution ownership." };
           return;
         }
         if (!this.live.end(run, outcome)) return;
@@ -775,7 +775,7 @@ export class Scheduler {
    * `wait` asks for the caller's own reply, optionally until a monotonic deadline; refusal
    * checks must still finish before telling the caller that a run was accepted.
    */
-  async fireWebhook({ slug, boxId }: RoutinePlace, body: string, from?: string, options: { wait?: true | number } = {}): Promise<{ ok: true; said?: string; pending?: true } | { ok: false; reason: string; recorded?: true }> {
+  async fireWebhook({ slug, boxId }: RoutinePlace, body: string, from?: string, options: { wait?: true | number } = {}): Promise<WebhookReply> {
     const hooked = (this.deps.hooked === undefined ? [] : await this.deps.hooked().catch(() => [])).filter(candidate => candidate.slug === slug && (boxId === undefined || this.keyOf(candidate) === this.keyOf({ slug, boxId })));
     if (hooked.length > 1) return { ok: false, reason: `More than one box has a webhook routine "${slug}"; its URL must name the box.` };
     const skill = hooked[0];
@@ -786,14 +786,19 @@ export class Scheduler {
     const called = { source: "webhook" as const, agent, skill, subject: body.trim() !== "" ? body : `called${from !== undefined ? ` by ${from}` : ""}`, ...(skill.deliver !== undefined ? { replyTo: skill.deliver } : {}) };
     const key = this.key(skill), down = standsDown(skill, this.holds.holdOf(key));
     if (down !== undefined) return this.undelivered(called, down);
-    // Refused rather than queued: a shortcut pressed twice on a train should not stack two runs
-    // of the same routine, and the second press is nearly always the same content.
     // An urgent call does not wait behind this routine's own run: that run makes way for it.
     await this.live.closeCut(() => skill, this.deps.scopeBox, key);
     const alertId = webhookAlert(body);
-    const duplicate = () => this.incidents.ignored(key, alertId, this.live.activeFor(key));
+    const duplicate = (): WebhookReply | undefined => {
+      const ignored = this.incidents.ignored(key, alertId, this.live.activeFor(key));
+      if (!ignored) return;
+      this.record(key, "skipped", { agent, ...ignored });
+      if (ignored.code === "alert-done") return { ok: true };
+      if (ignored.code === "in-progress") return { ok: true, pending: true };
+      return { ok: false, reason: "Previous delivery is unconfirmed. Verify the receipt before retrying." };
+    };
     const skip = duplicate();
-    if (skip) { this.record(key, "skipped", { agent, ...skip }); return { ok: true }; }
+    if (skip) return skip;
     const going = { ok: false as const, reason: `${skill.name} is already running.` };
     if (this.live.running(key) && !(await this.yields(skill, agent))) return going;
     if (skill.mode === "observe") {
@@ -809,7 +814,7 @@ export class Scheduler {
     if (busy !== undefined) return this.undelivered(called, busy);
     // Taken here, with nothing awaited before the start: a second call that passed the checks above meanwhile is refused.
     const late = duplicate();
-    if (late) { this.record(key, "skipped", { agent, ...late }); return { ok: true }; }
+    if (late) return late;
     const taken = this.live.begin(key, "event");
     if (taken === undefined) return going;
     if (alertId) taken.alertIds = [alertId];
@@ -827,26 +832,18 @@ export class Scheduler {
     if (options.wait !== undefined && this.deps.runAndSay !== undefined) {
       const runAndSay = this.deps.runAndSay;
       let said: string | undefined;
-      let failure: string | undefined;
       const { completion: run, declined } = await this.launch(skill, agent, taken, prompt, async input => {
-        try {
-          const got = await runAndSay(agent, input, skill.allowedTools, skill.slug, taken);
-          if (typeof got === "string") { said = got; return taken.alertIds ? { result: "done" as const } : undefined; }
-          if ("code" in got && got.code?.startsWith("help_")) { failure = got.reason ?? "This routine needs your help."; return got; }
-          if ("code" in got) { failure = `${skill.name} did not run: its agent is busy with an earlier request; send it again later.`; return got; }
-          said = got.said;
-          const { said: _said, ...ended } = got;
-          const line = skill.process && reportedLine(said);
-          return line ? { ...ended, said: line } : ended;
-        } catch (error) {
-          failure = error instanceof Error ? error.message : String(error);
-          throw error;
-        }
+        const got = await runAndSay(agent, input, skill.allowedTools, skill.slug, taken);
+        if (typeof got === "string") { said = got; return { result: "done" as const }; }
+        if (!("said" in got)) return got;
+        said = got.said;
+        const { said: _said, ...ended } = got;
+        const line = skill.process && reportedLine(said);
+        return line ? { ...ended, said: line } : ended;
       }, deliver);
       if (declined) return { ok: false, reason: declined };
       this.event({ ...called, runId: taken.id }, run);
-      const result = run.then(end => end.result === "failed" ? { ok: false as const, reason: failure ?? "Routine failed." } :
-        failure === undefined ? { ok: true as const, ...(said !== undefined ? { said } : {}) } : { ok: false as const, reason: failure });
+      const result = run.then(end => webhookResult(skill.name, end, said));
       return typeof options.wait === "number" ? waitForWebhookRun(result, options.wait) : result;
     }
 

@@ -31,7 +31,7 @@ import { forkedFrom, ownRun, type RunResult } from "./run-result.ts";
 import { type LiveOwedWorld, settleWork, workOfRun } from "./work-owed.ts";
 
 /** `found`: what the run told a person — its report as its chat got it, or with no chat what it said — for the event it is (event-intake.ts). */
-export type RoutineEnd = { result: RunResult; reason?: string; code?: string; tokens?: number; said?: string; found?: string };
+export type RoutineEnd = { result: RunResult; reason?: string; code?: string; modelFailure?: string; tokens?: number; said?: string; found?: string };
 
 /** What a run needs from the host around it, narrowed so an episode on the real stack can stand in for the orchestrator. */
 /** The last lines a chat's conversation holds, oldest first: what the routine judge reads (INV-776). */
@@ -245,10 +245,14 @@ export async function runRoutine(host: RoutineRunHost, run: RoutineRunInput): Pr
       // No door configured is not a delivery: the result stays retryable.
       deliverToChat: async (chatKey, text, fromAgentId) => {
         if (!door) return { delivered: false, why: "no chat door is configured" };
-        if (!run.run?.incident) run.run?.activity?.({ kind: "attempt", tool: "deliverToChat", id: randomUUID() });
         if (run.run) run.run.reconcile = true;
         const send = (incident?: string) => door(chatKey, text, fromAgentId, urgent, incident);
-        return run.run?.incident ? run.run.incident.send(chatKey, "deliver_report", text, send) : send();
+        if (run.run?.incident) return run.run.incident.send(chatKey, "deliver_report", text, send);
+        const id = randomUUID();
+        run.run?.activity?.({ kind: "attempt", tool: "deliverToChat", id });
+        const result = await send();
+        run.run?.activity?.({ kind: "result", id, outcome: result.delivered || result.queued ? "ok" : result.notSent ? "refused" : "unknown" });
+        return result;
       },
     }
   );

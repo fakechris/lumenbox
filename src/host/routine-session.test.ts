@@ -44,7 +44,7 @@ test("a routine's runs keep their cursor in its own conversation through a repla
     const model = () => fakeModel(({ params }) => {
       const sent = JSON.stringify(params.messages), shown = JSON.stringify(params.system) + sent;
       if (!sent.includes("[scheduled]")) { other.push(sent.slice(0, 120)); return reply([{ type: "text", text: "Hello." }], "end_turn"); }
-      if (JSON.stringify(params.messages.at(-1)).includes("tool_result")) return reply([{ type: "text", text: `Queue checked, ${cursors.length} so far.` }], "end_turn");
+      if (JSON.stringify(params.messages.at(-1)).includes("tool_result")) return reply([{ type: "text", text: `Queue checked, ${cursors.length} so far.\n## Next week\n- Schedule follow up on pending invoice` }], "end_turn");
       cursors.push(Number(/\*\*cursor\*\*[^\n]*?: (\d+)/.exec(shown.replace(/\\n/g, "\n"))?.[1] ?? 0));
       openings.push(sent);
       policies.push(JSON.stringify(params.system));
@@ -58,6 +58,8 @@ test("a routine's runs keep their cursor in its own conversation through a repla
 
     const runs = SESSION_RUNS + 2;
     for (let n = 0; n < runs; n++) assert.equal((await run())?.outcome, "done");
+    assert.ok(host.commitments.lastFor(slug)?.checks[0]?.missing.includes("card"));
+    assert.deepEqual(other, [], "a gap in a report never starts a second turn");
     assert.deepEqual(cursors, Array.from({ length: runs }, (_, n) => n), "each run was shown the cursor the one before it wrote, across the replaced transcript");
     assert.equal(registry.contextStore(mia.id, session).current().epoch, 1, `after ${SESSION_RUNS} runs the next one opened a new stretch`);
     assert.equal((registry.readTranscript(mia.id, session) as { text?: string }[]).filter(entry => entry.text?.startsWith("[scheduled]")).length, 2, "which holds only the runs since");

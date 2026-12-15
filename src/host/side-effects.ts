@@ -46,36 +46,36 @@ export interface SideEffect {
   action?: string;
 }
 
-const DECLARED: Record<string, SideEffect & { mixed?: boolean; external?: boolean; routineDefault?: boolean }> = {
+const DECLARED: Record<string, SideEffect & { mixed?: boolean; external?: boolean; routineDefault?: boolean; explore?: true }> = {
   // Looks.
-  FindMcpTool: { tier: "observe" },
-  read_file: { routineDefault: true, tier: "observe" },
-  list_dir: { routineDefault: true, tier: "observe" },
-  Teammates: { tier: "observe" },
+  FindMcpTool: { explore: true, tier: "observe" },
+  read_file: { explore: true, routineDefault: true, tier: "observe" },
+  list_dir: { explore: true, routineDefault: true, tier: "observe" },
+  Teammates: { explore: true, tier: "observe" },
   Jobs: { tier: "observe", mixed: true },
-  ReadHistory: { tier: "observe" }, SearchHistory: { tier: "observe" }, // every conversation it may read (INV-1751)
-  ReadKept: { tier: "observe" },
+  ReadHistory: { explore: true, tier: "observe" }, SearchHistory: { explore: true, tier: "observe" }, // every conversation it may read (INV-1751)
+  ReadKept: { explore: true, tier: "observe" },
   OtherThreads: { tier: "observe" },
-  Recall: { tier: "observe" },
-  WebFetch: { external: true, tier: "observe" },
-  PoppyDiscover: { external: true, tier: "observe" },
+  Recall: { explore: true, tier: "observe" },
+  WebFetch: { explore: true, external: true, tier: "observe" },
+  PoppyDiscover: { explore: true, external: true, tier: "observe" },
   // Decided per call by its method, like connector_request (sideEffectOf); this is the default.
   PoppyRequest: { tier: "reach", action: "send a signed request to a company" },
-  PoppyStatus: { external: true, tier: "observe" },
+  PoppyStatus: { explore: true, external: true, tier: "observe" },
   // A message the agent wrote, sent to a company's own agent: past the box, to somebody else.
   PoppyConverse: { tier: "reach", action: "send a message to a company's agent" },
-  WebSearch: { external: true, tier: "observe" },
-  ReadFeishuDoc: { external: true, tier: "observe" },
+  WebSearch: { explore: true, external: true, tier: "observe" },
+  ReadFeishuDoc: { explore: true, external: true, tier: "observe" },
   WaitForControl: { tier: "observe", mixed: true },
   // Ends the turn with nothing delivered; the reason goes in the record (INV-775).
   NothingToSay: { routineDefault: true, tier: "observe" },
   browser_pages: { external: true, tier: "observe", mixed: true },
-  browser_snapshot: { external: true, tier: "observe" },
+  browser_snapshot: { explore: true, external: true, tier: "observe" },
   browser_verify_write: { external: true, tier: "observe" },
   RunOperation: { tier: "reach", action: "replay a taught browser operation" },
-  browser_read: { external: true, tier: "observe" },
+  browser_read: { explore: true, external: true, tier: "observe" },
   browser_scroll: { external: true, tier: "observe", mixed: true },
-  browser_wait_for: { external: true, tier: "observe" },
+  browser_wait_for: { explore: true, external: true, tier: "observe" },
 
   // The box, the agent's own records, the board, the team, and the person who asked.
   bash: { external: true, tier: "self" },
@@ -158,6 +158,14 @@ export function routineReadTool(name: string): boolean {
   const capability = DECLARED[name];
   return name === "ReportRoutineOutcome" || name === "Checkpoint" ||
     (capability?.tier === "observe" && !capability.mixed);
+}
+
+/** A read-only worker only gets opted-in observations. Method-scoped tools
+ * must also pass the same effect check on their actual arguments at dispatch. */
+export function exploreAllows(name: string, input: Record<string, unknown> = {}): boolean {
+  if (name === "connector_request" || name === "PoppyRequest") return sideEffectOf(name, input).tier === "observe";
+  const entry = Object.hasOwn(DECLARED, name) ? DECLARED[name] : undefined;
+  return entry?.explore === true && entry.tier === "observe" && !entry.mixed;
 }
 
 /** Every tool this file declares, for the guard that holds it to the real tool list. */

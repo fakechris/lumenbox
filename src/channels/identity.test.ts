@@ -140,30 +140,41 @@ test("a custom door can be removed; the grandfathered ones cannot", () => {
   }
 });
 
-test("a door answers in the rooms its rules name, and stays out of the rest (INV-429)", () => {
-  // [Support] is auto-joined, [Internal] never, and a room nobody can name is refused
-  // while an allowlist is in force — the case that decides whether an allowlist means
-  // anything on the rooms it was written for.
-  const rules = { allow: ["[Support]", "客服"], deny: ["[Internal]"] };
-  assert.equal(roomDecision(rules, "[Support] billing"), "answer");
-  assert.equal(roomDecision(rules, "客服 · 一线"), "answer");
-  assert.equal(roomDecision(rules, "[support] lowercase is the same room"), "answer");
-  assert.equal(roomDecision(rules, "[Internal] leadership"), "refuse");
-  assert.equal(roomDecision(rules, "random chat"), "refuse", "an allowlist excludes what it does not name");
-  assert.equal(roomDecision(rules, undefined), "unknown", "and a room we cannot name is not quietly admitted");
+test("room decisions require exact stable keys for the configured door", () => {
+  const rules = { by: "chatKey" as const, allow: ["team:A", "team:B"], deny: ["team:B"] };
+  assert.equal(roomDecision(rules, "team", "team:A"), "answer");
+  assert.equal(roomDecision(rules, "team", "team:B"), "refuse");
+  for (const key of ["team:a", "team:AB", "team:C"]) assert.equal(roomDecision(rules, "team", key), "refuse");
+  for (const key of [undefined, "", "other:A", "team:"]) assert.equal(roomDecision(rules, "team", key), "unknown");
+  const blocked = { ...rules, allow: [] };
+  assert.equal(roomDecision(blocked, "team", "team:B"), "refuse");
+  assert.equal(roomDecision(blocked, "team", "team:C"), "answer");
+  assert.equal(roomDecision(blocked, "team", undefined), "unknown");
+  assert.equal(roomDecision(undefined, "team", undefined), "answer");
+  assert.equal(roomDecision({ allow: [], deny: [] }, "team", undefined), "answer");
+  for (const deny of [["team:B"], ["[Internal]"], ["   "]]) {
+    assert.equal(roomDecision({ allow: [], deny }, "team", "team:A"), "migrate");
+  }
+  assert.equal(roomDecision({ ...rules, deny: ["another:B"] }, "team", "team:A"), "migrate");
+});
 
-  // Deny wins over allow, because the list that says "never" was written about a mistake.
-  assert.equal(roomDecision({ allow: ["[Internal] ok"], deny: ["[Internal]"] }, "[Internal] ok"), "refuse");
-
-  // Deny only: everything else is answered, including rooms we cannot name.
-  const denyOnly = { allow: [], deny: ["[Internal]"] };
-  assert.equal(roomDecision(denyOnly, "[Internal] leadership"), "refuse");
-  assert.equal(roomDecision(denyOnly, "anything else"), "answer");
-  assert.equal(roomDecision(denyOnly, undefined), "answer");
-
-  // No rules at all is what every door did before this existed.
-  assert.equal(roomDecision(undefined, "[Internal] leadership"), "answer");
-  assert.equal(roomDecision({ allow: [], deny: [] }, undefined), "answer");
-  // Blank entries are typos, not rules: they must not match everything.
-  assert.equal(roomDecision({ allow: ["  "], deny: [] }, "anything"), "refuse");
+test("legacy rules survive edits, stay closed and migrate only with verified IDs", () => {
+  const { path, cleanup } = tempPath();
+  try {
+    const door = { id: "team", type: "feishu" as const };
+    const autoJoin = { by: "chatKey" as const, allow: ["team:A"], deny: ["team:B"] };
+    const rows = upsertChannelRecord(path, { ...door, autoJoin, guest: "off" }, "box");
+    const row = rows.find(r => r.id === door.id)!;
+    assert.deepEqual(row.autoJoin, autoJoin);
+    row.autoJoin = { allow: ["team:A"], deny: [] };
+    writeFileSync(path, JSON.stringify({ channels: rows }));
+    const changed = upsertChannelRecord(path, { ...door, name: "Support" }, "box").find(r => r.id === door.id)!;
+    assert.equal(roomDecision(changed.autoJoin, "team", "team:A"), "migrate");
+    assert.throws(() => upsertChannelRecord(path, { ...door, autoJoin: row.autoJoin }, "box"), /chatKey/);
+    upsertChannelRecord(path, { ...door, autoJoin }, "box");
+    const active = ensureChannelRecords(path, "box").find(r => r.id === door.id)!;
+    assert.equal(active.guest, "off");
+    assert.equal(roomDecision(active.autoJoin, "team", "team:A"), "answer");
+    assert.equal(roomDecision(active.autoJoin, "team", "team:B"), "refuse");
+  } finally { cleanup(); }
 });

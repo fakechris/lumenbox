@@ -12,9 +12,11 @@ export interface ExecutionRef {
   parent?: string;
 }
 export type Activity =
+  | { kind: "usage"; tokens: number }
   | { kind: "scope"; scope: import("./routine-resources.ts").ProcessScope }
   | { kind: "policy"; stamp: PolicyStamp }
   | { kind: "attempt"; tool: string; id: string }
+  | { kind: "result"; id: string; outcome: import("../protocol/index.ts").Outcome; delivery?: import("../protocol/index.ts").Delivery }
   | { kind: "fork" | "job"; ref: ExecutionRef };
 export interface ExecutionOwner {
   resources?: import("./routine-resources.ts").RoutineResources;
@@ -50,6 +52,20 @@ export class RoutineExecutions {
     return this.current && record.boot === this.boot ? "active" : "interrupted";
   }
 
+  /** Capture consumption before cleanup. Neither the legacy estimate nor
+   * checkpoint I/O may prevent resource revocation. */
+  usage(run: ExecutionOwner & { id: string; state: string }, actual: number | undefined, estimate: () => number | undefined,
+    log: (message: string) => void): number | undefined {
+    let tokens = actual;
+    try {
+      tokens ??= estimate();
+      if (tokens !== undefined && run.state !== "ended") run.activity?.({ kind: "usage", tokens });
+    } catch (error) {
+      log(`Usage checkpoint failed for ${run.id} (${tokens ?? "unknown"} tokens): ${String(error)}`);
+    }
+    return tokens;
+  }
+
   result(id: string) { return this.byId.get(id); }
 
   /** Fold only committed facts. Late finishes and receipts never consume another window. */
@@ -65,8 +81,14 @@ export class RoutineExecutions {
     if (!start || row.run !== start.run) return;
     if (row.event === "execution") {
       if (start.boot !== row.boot) return;
-      const updated = { ...start,
-        ...(row.activity?.kind === "scope" ? { scopes: [...(start.scopes ?? []), row.activity.scope] } : {}), ...(row.activity?.kind === "attempt" ? { effect: "unknown" as const } : {}),
+      const activity = row.activity;
+      let pendingEffects = start.pendingEffects;
+      if (activity?.kind === "attempt") pendingEffects = [...(pendingEffects ?? []), { id: activity.id, tool: activity.tool }];
+      // The desktop can confirm delivery while the business postcondition stays unknown.
+      // Do not replay verified input or turn its unknown postcondition into a success.
+      if (activity?.kind === "result" && (activity.outcome !== "unknown" || activity.delivery === "delivered_verified")) pendingEffects = pendingEffects?.filter(a => a.id !== activity.id);
+      const updated = { ...start, pendingEffects, ...(activity?.kind === "usage" ? { tokens: activity.tokens } : {}),
+        ...(activity?.kind === "scope" ? { scopes: [...(start.scopes ?? []), activity.scope] } : {}),
         ...(row.activity?.kind === "policy" ? { authority: row.activity.stamp } : {}) };
       this.running.set(key, updated);
       if (row.run) this.byId.set(row.run, updated);
@@ -98,9 +120,10 @@ export class RoutineExecutions {
       if (!current || current.run !== extra.run || current.boot !== extra.boot) return false;
       const recovery = current.boot !== this.boot;
       if (recovery && (event !== "finished" || extra.code !== "interrupted")) return false;
-      commit({ ...extra, boot: this.boot, ...(current.execution ? { execution: current.execution } : {}),
-        ...(recovery || extra.code === "interrupted" ? { recovered: true, ...(current.authority ? { authority: current.authority } : {}),
-          ...(current.effect || !current.execution ? { effect: "unknown" as const } : {}) } : {}) });
+      commit({ ...(event === "finished" && current.tokens !== undefined ? { tokens: current.tokens } : {}), ...extra, boot: this.boot, ...(current.execution ? { execution: current.execution } : {}),
+        ...(recovery || extra.code === "interrupted" ? { recovered: true, ...(current.authority ? { authority: current.authority } : {}) } : {}),
+        ...(event === "finished" && (current.pendingEffects?.length || !current.execution)
+          ? { effect: "unknown" as const, pendingEffects: current.pendingEffects } : {}) });
     } else commit(extra);
     return true;
   }

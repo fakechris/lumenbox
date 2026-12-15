@@ -128,7 +128,7 @@ export const CHAT_COMMANDS: readonly ChatCommand[] = [
       { syntax: "本次会话", words: ["allow session", "session", "本次会话"], does: { zh: "本次会话内允许。", en: "allow it for this session" } },
       { syntax: "拒绝", words: ["deny", "refuse", "reject", "no", "n", "拒绝", "不"], does: { zh: "拒绝。", en: "refuse" } },
     ],
-    summary: { zh: "回答正在等你的同意请求。", en: "Answer the consent that is waiting for you." },
+    summary: { zh: "请在 /consent 审批编号 后填写决定。", en: "Use these decisions after /consent and the approval ID." },
     doors: "every",
     who: "asked",
     when: { zh: "有一个同意请求在等你时。", en: "while a consent is waiting for you." },
@@ -136,7 +136,7 @@ export const CHAT_COMMANDS: readonly ChatCommand[] = [
   },
   {
     key: "upgrade",
-    forms: [{ syntax: "升级", words: ["upgrade", "/upgrade", "升级", "确认升级", "同意升级"] }],
+    forms: [{ syntax: "/upgrade <id>", pattern: /^\/upgrade\s+([a-f0-9]{12})$/i }],
     summary: { zh: "批准 box 正在请示的升级。", en: "Approve the upgrade the box has asked about." },
     doors: "every",
     who: "admin",
@@ -194,7 +194,10 @@ export const CHAT_COMMANDS: readonly ChatCommand[] = [
   {
     key: "continue",
     claims: /^\/continue(?:\s|$)/u,
-    forms: [{ syntax: "/continue <任务号> <内容>" }],
+    forms: [
+      { syntax: "/continue <任务号> <内容>", does: { zh: "给指定任务追加内容。", en: "Add an instruction to the named task." } },
+      { syntax: "继续 / continue", pattern: /^(?:继续|continue)[.!。！]?$/iu, does: { zh: "继续自己的当前请求，仍受暂停和撤回约束。", en: "Continue your current request, subject to pause and withdrawal." } },
+    ],
     summary: { zh: "给你正在进行的任务追加一句。", en: "Add an instruction to a task of yours that is running." },
     doors: "every",
     who: "owner",
@@ -217,7 +220,7 @@ export const CHAT_COMMANDS: readonly ChatCommand[] = [
     doors: "every",
     who: "asked",
     answered: "wire",
-    usage: "用法：/consent 审批编号 允许（也可回复「一直允许」或「拒绝」）。",
+    usage: "请点对应卡片，或发送 /consent 审批编号 允许（也可将允许换成一直允许、本次会话或拒绝）。",
   },
   {
     key: "stop",
@@ -229,7 +232,7 @@ export const CHAT_COMMANDS: readonly ChatCommand[] = [
   },
   {
     key: "accept",
-    forms: [{ syntax: "可以", words: ["可以", "好了", "好的", "好", "收到", "没问题", "通过", "验收通过", "就这样", "ok", "okay", "lgtm", "辛苦了"] }],
+    forms: [{ syntax: "/accept <任务编号>", pattern: /^\/accept\s+([a-z0-9_-]+)$/i }],
     summary: { zh: "验收等你确认的那个任务。", en: "Accept the task that is waiting on you." },
     doors: "every",
     who: "asked",
@@ -306,6 +309,10 @@ const claims = (key: string, text: string): boolean => chatCommand(key).claims!.
 
 // ── the parsers the manager and the host dispatch through ─────────────────────────────
 
+export function isBareContinue(text: string): boolean {
+  return pattern("continue", "继续 / continue").test(text.trim());
+}
+
 export function isContextCommand(text: string): boolean {
   return claims("new", text);
 }
@@ -335,13 +342,7 @@ export function isPlainRetry(text: string): boolean {
 /** How a one-word reply on a chat answers a pending approval. */
 export type ApprovalReply = "once" | "always" | "session" | "deny";
 
-/**
- * Reads a whole message as an approval answer, or nothing.
- *
- * The message must be *only* the verb — "allow" answers, "allow the download" does not,
- * because the second is a person talking about the request, not deciding it, and a
- * loose match would approve a dangerous action from an offhand sentence.
- */
+/** Parses the decision argument. A bare verb never selects a pending request. */
 export function parseApprovalReply(text: string): ApprovalReply | undefined {
   const t = text.trim().toLowerCase().replace(/[.!]+$/, "");
   if (words("approve", "允许").includes(t)) return "once";
@@ -381,9 +382,8 @@ export function parseScopeRequest(text: string): ScopeRequest | undefined {
  * a box, so "upgrade the deploy script" must never be read as consent. The English word is the
  * one the notice itself prints (`UPGRADE_WORD`), and a test holds the two together.
  */
-export function parseUpgradeApproval(text: string): boolean {
-  const t = text.trim().toLowerCase().replace(/[.!?。!?~]+$/, "");
-  return words("upgrade").includes(t);
+export function parseUpgradeApproval(text: string): string | undefined {
+  return pattern("upgrade").exec(text.trim())?.[1]?.toLowerCase();
 }
 
 /** A whole message asking to see the board; a sentence *about* the board ("看板上加一条") is work. */
@@ -437,14 +437,9 @@ export function parseStopRequest(text: string): boolean {
   return words("stop").includes(t);
 }
 
-/**
- * A whole message that means "I accept this work". Whole-message only — "可以再快点吗" is a
- * question that contains an acceptance word, and accepting on it would close work the person was
- * pushing back on.
- */
-export function parseAcceptance(text: string): boolean {
-  const t = text.trim().toLowerCase().replace(/[.!。!~,,]+$/, "");
-  return words("accept").includes(t);
+/** Only an explicit task identifier can close review. */
+export function parseAcceptance(text: string): string | undefined {
+  return pattern("accept").exec(text.trim())?.[1];
 }
 
 /** 「屏幕」is a look, not a task; "看看屏幕上的报错" is a person talking about the screen. */

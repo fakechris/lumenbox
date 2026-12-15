@@ -19,7 +19,7 @@ test("every idempotency declaration names a tool that exists (INV-868)", () => {
 
 test("the tools a resume leans on are declared under their real names (INV-868)", () => {
   assert.deepEqual(idempotencyOf("read_file"), { kind: "read" });
-  assert.deepEqual(idempotencyOf("write_file"), { kind: "idempotent", key: "path" });
+  assert.deepEqual(idempotencyOf("write_file"), { kind: "unsafe" });
   assert.deepEqual(idempotencyOf("edit_file"), { kind: "unsafe" }, "an edit applied twice is two edits");
   assert.deepEqual(idempotencyOf("bash"), { kind: "unsafe" });
 });

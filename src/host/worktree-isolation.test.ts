@@ -14,10 +14,10 @@ import { ForkEvents } from "./fork-events.ts";
 import { PendingWork } from "./pending-work.ts";
 import type { ProviderProfile } from "./provider.ts";
 import { buildTools, dispatchTool, type ToolContext } from "./tools.ts";
+import { exploreAllows, declaredTools, sideEffectOf } from "./side-effects.ts";
 import { runTurn } from "./turn.ts";
 import { UsageLog } from "./usage.ts";
 import {
-  isExploreMutatingCall,
   provisionForkWorktree,
   resolveChildToolPath,
   resolveForkRuntime,
@@ -300,11 +300,13 @@ test("a kept worktree nobody came back for: an empty one is removed and its fork
         id, agentId: agent.id, parent: "main", child: `fork/main-${id}`, brief: `piece ${id}`, mode: "execute", cwd: repo,
         worktreePath: worktree.path, worktreeBranch: worktree.branch, worktreeRepoRoot: worktree.repoRoot, worktreeBaseRef: worktree.baseRef,
       }, when);
-      forks.reported(id, "blocked", "waiting for a choice", when);
+      forks.reported(id, "blocked", "expired: stop unconfirmed in a document", when);
       return worktree;
     };
     const empty = await stopped("pw-kept-empty", longAgo);
     const holding = await stopped("pw-kept-work", longAgo);
+    const uncertain = await stopped("pw-uncertain", longAgo);
+    forks.reported("pw-uncertain", "stuck", "translated status", longAgo);
     const recent = await stopped("pw-kept-recent", new Date());
     writeFileSync(join(holding.path, "notes.txt"), "half a fix\n", "utf8");
 
@@ -313,7 +315,9 @@ test("a kept worktree nobody came back for: an empty one is removed and its fork
     assert.equal(forks.get("pw-kept-empty")?.status, "cancelled", "and its fork is closed, so a steer cannot start it in a worktree that is gone");
     assert.equal(existsSync(join(holding.path, "notes.txt")), true, "work that is nowhere else is never removed");
     assert.equal(forks.get("pw-kept-work")?.status, "stuck", "it can still be steered on");
-    assert.match(forks.get("pw-kept-work")?.reason ?? "", /^blocked: expired: its worktree still holds work/);
+    assert.equal(forks.get("pw-kept-work")?.handoff?.detail, "expired: stop unconfirmed in a document");
+    assert.equal(forks.get("pw-kept-work")?.steps.at(-1)?.event, "fork.retained");
+    assert.equal(existsSync(uncertain.path), true);
     assert.equal(existsSync(recent.path), true, "one still inside its keeping period is left alone");
     assert.equal(forks.get("pw-kept-recent")?.status, "stuck");
     await bus.idle();
@@ -321,7 +325,8 @@ test("a kept worktree nobody came back for: an empty one is removed and its fork
     assert.match(told[0]!, /\[fork pw-kept-work\].*still holds work that is nowhere else.*not cleaned up for you/s);
 
     // Looked at again — the next spawn, the next start: nothing more is removed and nothing is said twice.
-    assert.deepEqual(await expireKeptWorktrees(context), { removed: [], kept: [] });
+    pendingWork.forks = new ForkEvents(join(root, "fork-events.jsonl"));
+    assert.deepEqual(await expireKeptWorktrees(context, Date.now() + KEPT_WORKTREE_MS * 2), { removed: ["pw-kept-recent"], kept: [] });
     await bus.idle();
     assert.equal(told.length, 1);
   } finally {
@@ -548,10 +553,15 @@ test("explore mode strips mutating tools, routes to lightweight model with clean
   assert.equal(exploreNames.has("list_dir"), true);
   assert.equal(exploreNames.has("bash"), false);
 
-  assert.ok(isExploreMutatingCall("bash", {}));
-  assert.ok(isExploreMutatingCall("write_file", { path: "a.txt", content: "x" }));
-  assert.ok(isExploreMutatingCall("connector_request", { method: "POST", url: "https://api.example.com" }));
-  assert.equal(isExploreMutatingCall("connector_request", { method: "GET", url: "https://api.example.com" }), undefined);
+  for (const name of exploreNames) assert.ok(exploreAllows(name), name);
+  for (const name of declaredTools()) {
+    if (sideEffectOf(name).tier !== "observe") assert.ok(!exploreAllows(name), name);
+  }
+  for (const method of ["POST", "PUT", "PATCH", "DELETE"]) {
+    assert.ok(!exploreAllows("connector_request", { method }));
+    assert.ok(!exploreAllows("PoppyRequest", { method }));
+  }
+  assert.ok(exploreAllows("connector_request", { method: "GET" }));
   assert.equal(resolveChildToolPath("src/a.ts", "/work/.worktrees/pw-1"), "/work/.worktrees/pw-1/src/a.ts");
   assert.equal(resolveChildToolPath("/abs/a.ts", "/work/.worktrees/pw-1"), "/abs/a.ts");
 
@@ -882,5 +892,21 @@ test("explore fork withholds bash and refuses its use without shell side effects
     assert.equal(rows[0]?.model, "claude-haiku-4-5");
   } finally {
     rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("explore rejects unproven operations before policy or execution, including gateways", async () => {
+  const context = {
+    agent: { id: "child" }, conversation: "fork/main-test", forkMode: "explore",
+    policy: { check: () => assert.fail("an out-of-scope action reached approval") },
+    deferredTools: [{ name: "RunOperation" }, { name: "connector_request" }],
+  } as unknown as ToolContext;
+  for (const name of ["RunOperation", "unknown", "engine:read_file", "svc__write", "Jobs", "browser_pages", "UseMcpTool", "connector_request"]) {
+    const result = await dispatchTool(name, { tool: "svc__write", method: "POST" }, context);
+    assert.equal(result.outcome, "refused", name);
+  }
+  for (const tool of ["RunOperation", "connector_request"]) {
+    const result = await dispatchTool("UseMcpTool", { tool, arguments: { method: "POST" } }, context);
+    assert.equal(result.outcome, "refused", tool);
   }
 });

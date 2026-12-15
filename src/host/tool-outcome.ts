@@ -12,6 +12,7 @@ export interface ToolOutcome {
   /** Acknowledge the result only after its transcript entry is durable. */
   afterPersist?: () => Promise<void>;
   /** Structured execution outcome, separate from business verification. */
+  delivery?: import("../protocol/index.ts").Delivery;
   outcome?: Outcome; unavailable?: string; // host preflight failed before dispatch; never inferred from an uncertain write
   /**
    * Fork ledger ids to commit once this result is durably in the parent's transcript

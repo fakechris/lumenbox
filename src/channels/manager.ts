@@ -40,7 +40,7 @@ import { type Addressed, type EndedWaitCard, type SentWaitCard, WaitCards } from
 import { claimsReference, contextMode, isContextCommand, isGoalCommand, isPlainRetry, isRecoveryCommand, isRetryCommand, parseAcceptance, parseAddress, parseBind, parseBoardRequest, parseContinuation, parseDesktopRequest, parseDigestRequest, parseHelpRequest, parseMeetingJoinRequest, parseRecoveryCommand, parseRosterRequest, parseSchedulesRequest, parseScopeRequest, parseScreenRequest, parseStopRequest, parseUpgradeApproval, renderHelp, chatCommand } from "./commands.ts";
 export { parseAcceptance, parseAddress, parseApprovalReply, parseBind, parseBoardRequest, parseDesktopRequest, parseDigestRequest, parseMeetingJoinRequest, parseRosterRequest, parseSchedulesRequest, parseScopeRequest, parseScreenRequest, parseStopRequest, parseUpgradeApproval, type ApprovalReply, type DigestRequest, type ScopeRequest } from "./commands.ts";
 import type { ApprovalReply } from "./commands.ts";
-import { roomDecision } from "./identity.ts"; import { personChatKey } from "./person-chat.ts";
+import { type RoomRules, roomDecision } from "./identity.ts"; import { personChatKey } from "./person-chat.ts";
 import type { Ingress } from "./ingress.ts";
 import type { Messages } from "./messages.ts";
 import { randomUUID } from "node:crypto";
@@ -103,10 +103,9 @@ export interface InboundMessage {
    * (a Telegram chat id already is one).
    */
   chatKey?: string;
-  /**
-   * The room's own name, when the adapter knows it — what a door's room rules match on
-   * (INV-429). Absent is normal for a direct message and for platforms that do not say.
-   */
+  /** Stable room identity from the wire, independent of routing or sender fallbacks. */
+  roomKey?: string;
+  /** Display only. */
   chatName?: string;
   /**
    * The wire's own id for this message, when it has one. It is what a reply anchors
@@ -415,7 +414,7 @@ export interface ChannelManagerDeps extends ReplyOutcomeDeps {
   /** The door's group-message rule (identity.ts `groupMessages`). Absent means `all`. */
   groupMessagesFor?: (adapterName: string) => "all" | "addressed" | undefined;
   /** The door's room rules and guest switch (INV-429), by adapter name. */
-  roomRulesFor?: (adapterName: string) => { allow: string[]; deny: string[] } | undefined;
+  roomRulesFor?: (adapterName: string) => RoomRules | undefined;
   guestFor?: (adapterName: string) => "on" | "off" | undefined;
   guestTurn?: (adapterName: string, message: InboundMessage) => Promise<{ reply?: string } | undefined>; // a guest's addressed group message: a guest turn when the host says so, `reply` undefined for silence; undefined means knock (INV-1708)
   /**
@@ -556,10 +555,10 @@ export interface ChannelManagerDeps extends ReplyOutcomeDeps {
    * pending, "upgrade" is somebody talking about upgrading.
    */
   upgrade?: {
-    /** The image waiting on a decision, or undefined when nothing is. */
+    /** The notice id waiting on a decision, or undefined when nothing is. */
     waiting: () => string | undefined;
     /** Records this person's approval of the waiting image. Returns the line the chat sees. */
-    approve: (identity: string) => string;
+    approve: (identity: string, noticeId: string) => string;
   };
   /**
    * This chat's scope binding: what bounds every task the chat drives. Each returns
@@ -798,13 +797,13 @@ export class ChannelManager {
   }
 
   private startAdapter(adapter: ChannelAdapter): void {
-    // A button in a room is pressable by whoever the room trusts to drive — the same set the text verbs trust — checked at press time, not at render time, because a card
-    // outlives the moment it was posted.
     adapter.onApprovalAction?.(async press => {
       if (!this.deps.mayDrive(press.identity)) return undefined;
+      if (!this.waitCards.addressedTo(press.approvalId, adapter.name, press.identity)) return CONSENT_GONE;
       const result = this.waitCards.tryApproval(press.approvalId, this.awaitingApproval,
         () => this.deps.answerApproval?.(press.approvalId, press.reply, press.identity),
         () => this.deps.approvalWaiting?.(press.approvalId) === true);
+      if (!result.settled && result.line) await adapter.send(press.identity, result.line);
       return result.settled ? result.line ?? CONSENT_GONE : undefined;
     });
     adapter
@@ -995,8 +994,7 @@ export class ChannelManager {
   }
 
   /**
-   * Pushes a pending approval to whoever last drove this agent from a chat, and
-   * remembers it so a one-word reply from them answers it. Nothing when the agent was
+   * Pushes a pending approval and remembers its target. Nothing when the agent was
    * not driven from a channel — the web page covers that. False when it reached no chat.
    */
   notifyApproval(agentId: string, approvalId: string, agentName: string, description: string, action?: string, agentCase?: string,
@@ -1267,6 +1265,16 @@ export class ChannelManager {
     adapter: ChannelAdapter,
     message: InboundMessage
   ): Promise<string | undefined> {
+    // Room policy applies before invite redemption, guest admission and work.
+    const key = message.chatKey && message.roomKey !== message.chatKey ? undefined : message.roomKey;
+    const room = message.privateChat === true ? "answer" : roomDecision(this.deps.roomRulesFor?.(adapter.name), adapter.name, key);
+    if (room !== "answer") {
+      if (message.messageId !== undefined) this.deps.ingress?.decided(message.messageId, "refused", message.identity);
+      this.deps.log(room === "migrate"
+        ? "channel " + adapter.name + ": group access paused. Replace legacy or invalid autoJoin rules with verified chatKeys in channels.json (docs/50 I3)."
+        : "channel " + adapter.name + ": group access refused by room policy (" + room + ")");
+      return undefined;
+    }
     // Button labels are data, not commands such as "停" or "桌面".
     if (message.questionId !== undefined) message = { ...message, text: `/answer ${message.questionId} ${message.text}` };
     // An invite code is checked before the allow list: the sender not being on it yet
@@ -1276,19 +1284,6 @@ export class ChannelManager {
       // A fate, or the catch-up sweep re-offers the code every ten minutes for two hours.
       if (message.messageId !== undefined) this.deps.ingress?.decided(message.messageId, "admitted");
       return this.deps.bind(code, message.identity, message.senderLabel);
-    }
-
-    // Which rooms this door answers in (INV-429). Before identity, before the knock:
-    // a room the operator kept out is not a place to explain oneself in; a direct message is in no room (INV-2225).
-    const room = message.privateChat === true ? "answer" : roomDecision(this.deps.roomRulesFor?.(adapter.name), message.chatName);
-    if (room !== "answer" && message.chatKey !== undefined) {
-      if (message.messageId !== undefined) this.deps.ingress?.decided(message.messageId, "refused", message.identity);
-      this.deps.log(
-        room === "refuse"
-          ? `channel ${adapter.name}: not answering in ${message.chatName ?? message.chatKey} — the door's room rules exclude it`
-          : `channel ${adapter.name}: ${message.chatKey} has an allowlist and no readable name; staying out of it`
-      );
-      return undefined;
     }
 
     if (message.admittedByDoor !== true && !this.deps.mayDrive(message.identity)) {
@@ -1488,16 +1483,11 @@ export class ChannelManager {
     const consent = this.waitCards.answerApprovalText(adapter.name, message, this.awaitingApproval, pending, this.deps.answerApproval);
     if (consent !== undefined) return consent;
 
-    // The one verb that authorises destroying something. Three gates, in this order:
-    // there has to be a question pending (otherwise the word is somebody talking about
-    // upgrading, not answering), the person has to be an admin (a driver commands agents
-    // inside the rules; replacing the machine they run on is changing the rules), and
-    // only then is the decision recorded. Checked before the running-work routing, like
-    // every other verb, so answering while a task runs is not read as steering it.
-    if (parseUpgradeApproval(message.text) && this.deps.upgrade !== undefined) {
-      if (this.deps.upgrade.waiting() === undefined) return NO_UPGRADE_WAITING;
-      if (this.deps.mayAdmin?.(message.identity) !== true) return UPGRADE_IS_ADMIN_CALL;
-      return this.deps.upgrade.approve(message.identity);
+    const notice = parseUpgradeApproval(message.text);
+    if (notice !== undefined) {
+      if (message.admittedByDoor || this.deps.mayAdmin?.(message.identity) !== true) return UPGRADE_IS_ADMIN_CALL;
+      if (this.deps.upgrade?.waiting() !== notice) return NO_UPGRADE_WAITING;
+      return this.deps.upgrade.approve(message.identity, notice);
     }
 
     // The scope verbs change what every task in this chat may do: reading is open,
@@ -1639,8 +1629,8 @@ export class ChannelManager {
     } else if (answering === undefined && parseStopRequest(text)) {
       return NOTHING_RUNNING;
     } else if (answering === undefined && parseAcceptance(text)) {
-      // "可以" with a task waiting on this person closes it; with nothing waiting it is chat.
-      const waiting = this.lastTask.get(conversationKey);
+      const waiting = parseAcceptance(text);
+      if (waiting !== this.lastTask.get(conversationKey)) return "请核对这段对话中等待验收的任务编号。";
       if (waiting !== undefined && this.deps.board?.accept !== undefined) {
         const verdict = this.deps.board.accept(waiting, message.identity);
         if (verdict === "done") {
@@ -1648,6 +1638,7 @@ export class ChannelManager {
           return accepted(waiting);
         }
       }
+      return "这项任务未验收，请在应用里核对任务状态和验收人。";
     }
 
     // Explicit references retain their agent; otherwise the door owns the default.
@@ -1746,7 +1737,7 @@ export class ChannelManager {
    */
   private readonly runningWork = new Map<string, { agentName: string | undefined; identity: string; adapterName: string; taskId?: string }[]>();
 
-  /** The conversation's most recent board task — what an acceptance word refers to. */
+  /** The task a targeted review command can accept in this conversation. */
   private readonly lastTask = new Map<string, string>();
 
   /** Explicit question bindings. Ordinary messages neither consume nor answer them. */
