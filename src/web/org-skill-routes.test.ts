@@ -229,12 +229,12 @@ test("admin only on every route, an organisation only; publish from an upload, a
   }
 });
 
-test("a skill whose check cannot survive a rebuild is refused at publish and at a member's offer, in the asker's language; where its install goes is a warning the member hears too", async () => {
+test("opaque setup checks are disclosed to the publisher and the admin reviewing an offer", async () => {
   const library = new OrgSkills(tempDir("agentbox-org-skill-routes-"), { mode: () => "organisation" });
   let role: Role = "admin";
   let body: Record<string, unknown> = {};
   const skill = (installed: string, install = "npm install -g dws") => `---\nname: DWS\ndescription: Use when asked about DingTalk.\ninstall: ${install}\ninstalled: ${installed}\n---\n\nbody\n`;
-  const boxFiles: Record<string, string> = { "/w/skills/dws/SKILL.md": skill("test -x /usr/local/bin/dws") };
+  const boxFiles: Record<string, string> = { "/w/skills/dws/SKILL.md": skill("command -v dws", "sh install.sh") };
   const box = {
     listDir: async (path: string) => ({ entries: Object.keys(boxFiles).filter(key => key.startsWith(`${path}/`)).map(key => ({ name: key.slice(path.length + 1).split("/")[0]!, type: key.slice(path.length + 1).includes("/") ? "directory" : "file" })) }),
     readFile: async (path: string) => ({ content: boxFiles[path]! }),
@@ -249,10 +249,8 @@ test("a skill whose check cannot survive a rebuild is refused at publish and at 
 
   body = { files: { "SKILL.md": skill("test -x /usr/local/bin/dws") } };
   const published = await call("POST /api/org-skills/publish");
-  assert.equal(published!.status, 400);
-  assert.equal(said(published, "en").code, "org-skill-unkept");
-  assert.match(said(published, "en").error, /^Not published: the check line installed: test -x \/usr\/local\/bin\/dws looks at nothing on the work volume.* \$LUMENBOX_TOOLS\/bin/);
-  assert.match(said(published, "zh").error, /^不能发布：检查行 installed: test -x \/usr\/local\/bin\/dws 看的地方不在工作卷上.*\$LUMENBOX_TOOLS\/bin/);
+  assert.equal(published!.status, 200);
+  assert.ok((published!.body as {warnings:string[]}).warnings.length);
   body = { files: { "SKILL.md": skill("command -v dws").replace("installed: command -v dws\n", "") } };
   const unpaired = await call("POST /api/org-skills/publish");
   assert.equal(said(unpaired, "en").code, "org-skill-invalid", "an install with no check is refused as it always was");
@@ -261,17 +259,20 @@ test("a skill whose check cannot survive a rebuild is refused at publish and at 
   role = "driver";
   body = { box: "b1", skill: "dws" };
   const offered = await call("POST /api/org-skills/offer");
-  assert.deepEqual([offered!.status, said(offered, "zh").code], [400, "org-skill-unkept"]);
-  assert.match(said(offered, "zh").error, /^不能发布：检查行 installed: test -x \/usr\/local\/bin\/dws/);
-  assert.deepEqual(library.offers(), [], "nothing is kept for review");
+  assert.equal(offered!.status, 200);
+  assert.ok((offered!.body as {warnings:string[]}).warnings.length);
+  role = "admin";
+  const offers = (await call("GET /api/org-skills/offers"))!.body as {offers:{warnings:string[]}[]};
+  assert.ok(offers.offers[0]!.warnings.length);
 
-  // Fixed as the refusal says: offered, with the install's sudo told to the member as it is to the Admin.
+  role = "driver";
   boxFiles["/w/skills/dws/SKILL.md"] = skill('test -x "$LUMENBOX_TOOLS/bin/dws"', "sudo npm install -g dws");
   const fixed = (await call("POST /api/org-skills/offer"))!;
   assert.equal(fixed.status, 200, JSON.stringify(fixed.body));
   assert.match((fixed.body as { warnings: string[] }).warnings.join(" "), /^install: uses sudo/);
   role = "admin";
   const review = (await call("GET /api/org-skills/offers"))!.body as { offers: { warnings: string[]; setup: { install: { check: string }; programs: string[]; stateDir: string } }[] };
-  assert.match(review.offers[0]!.warnings.join(" "), /^install: uses sudo/);
-  assert.deepEqual([review.offers[0]!.setup.programs, review.offers[0]!.setup.stateDir], [["$LUMENBOX_TOOLS/bin/dws"], "$LUMENBOX_TOOLS/state/dws"], "the review shows what it installs and where");
+  const updated = review.offers.find(o => o.setup.programs.length)!;
+  assert.match(updated.warnings.join(" "), /^install: uses sudo/);
+  assert.deepEqual([updated.setup.programs, updated.setup.stateDir], [["$LUMENBOX_TOOLS/bin/dws"], "$LUMENBOX_TOOLS/state/dws"], "the review shows what it installs and where");
 });
