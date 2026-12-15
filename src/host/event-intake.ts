@@ -399,8 +399,8 @@ export class EventIntake {
     if (with_.carried !== true) await this.say(event, text, about);
     for (const chat of new Set(answering.map(conversation => this.chatOf(event.agentId, conversation)))) {
       if (chat === undefined || chat === event.replyTo) continue;
-      const meanwhile = tr("event.urgent.meanwhile", deps.localeOf(chat), { what, agent: who, subject: event.subject });
-      await deps.toChat(chat, meanwhile, { agentId: event.agentId, urgent: true, about }).catch(() => undefined);
+      const meanwhile = tr("event.urgent.meanwhile", deps.localeOf(chat), { agent: who });
+      await deps.toChat(chat, meanwhile, { agentId: event.agentId, urgent: true, about: "concurrent work" }).catch(() => undefined);
     }
   }
 

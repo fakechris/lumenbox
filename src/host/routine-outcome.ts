@@ -102,6 +102,7 @@ export function parseRoutineOutcomeInput(
  * whose indices a compaction or a rollover in the middle of the run moves.
  */
 export interface RoutineRunMarks extends AuthorityCarrier {
+  id?: string;
   source?: import("./routine-process.ts").RoutineOrigin;
   alertIds?: string[];
   readonly trigger?: import("./routine-runs-live.ts").RunTrigger;
@@ -246,11 +247,10 @@ export function applyRoutineOutcomeRoster(
   return { resident: [...roster.resident, routineOutcomeToolDefinition()], deferred };
 }
 
-/** Resolves the turn's workId, inheriting only an admitted routine Run.id (INV-2958). */
+/** Only the admitted routine reference identifies a run. A conversation can host other turns. */
 export function resolveTurnWorkId(
-  deps: { resumeOf?: { workId?: string } | undefined; routineRunOf?: ((conversation: string) => { id: string } | undefined) | undefined },
+  deps: { resumeOf?: { workId?: string } | undefined },
   inbound: readonly { routineRunId?: string | undefined }[],
-  conversation: string,
   work: { id: string } | undefined,
   goal: { workId: string } | undefined,
   taskBinding: { role: string; progressAdmission?: { rootWorkId: string } | undefined } | undefined,

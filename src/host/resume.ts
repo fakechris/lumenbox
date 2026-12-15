@@ -32,7 +32,7 @@ import type { ExecutionStepRecord, ExecutionSelectionRecord, ExecutionMaintenanc
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import type { GoalMarker } from "./goal-mode.ts";
 import type { AgentVersion } from "./agent-version.ts";
-import { appendLine, archiveSettled, archivePaths, type LedgerKind } from "./jsonl.ts";
+import { appendLineDurably, appendLine, archiveSettled, archivePaths, type LedgerKind } from "./jsonl.ts";
 import { Notifier } from "./notifier.ts";
 import { redactDeep } from "./secret-redaction.ts";
 import { dirname, join } from "node:path";
@@ -748,7 +748,10 @@ export const STEP_LEDGER_KIND: LedgerKind = "queue";
 
 const STEP_COMPACT_AT = envNumber("AGENTBOX_STEP_LEDGER_COMPACT_AT", 5_000);
 
+type Source = import("./egress-taint.ts").TaintSource;
 type StepRecord =
+  | { turnId: string; event: "tracking" }
+  | { turnId: string; event: "source"; source: Source }
   | { turnId: string; event: "pending"; toolUseId: string; name: string; at: string }
   | { turnId: string; event: "settled"; toolUseId: string; at: string }
   | { turnId: string; event: "awaiting_approval"; toolUseId: string; approvalId: string; at: string }
@@ -792,6 +795,24 @@ export class StepLedger {
   /** Written before the call is dispatched. */
   pending(turnId: string, toolUseId: string, name: string, now = new Date()): void {
     this.append({ turnId, event: "pending", toolUseId, name, at: now.toISOString() }, true);
+  }
+
+  /** Proves tracking preceded the first model call, even when no tool ran.
+   * Missing evidence recovers as unknown. This alone is never a dispatched step. */
+  beginTracking(turnId: string): void {
+    this.append({turnId, event:"tracking"});
+  }
+
+  /** Persist the category only. A failed checkpoint must stop dispatch before the read. */
+  markSource(turnId: string, source: Source): void {
+    this.append({turnId, event:"source", source}, true);
+  }
+
+  sourcesOf(id: string): Source[] {
+    const records = this.read().filter(record => record.turnId === id);
+    if (!records.some(r => r.event === "tracking")) return ["unknown"];
+    return records.flatMap(record => record.event !== "source" ? [] :
+      [record.source === "outside" || record.source === "vault" ? record.source : "unknown"]);
   }
 
   /** Written after the call's result is in the transcript. */
@@ -842,6 +863,7 @@ export class StepLedger {
   private openByTurn(): Map<string, Map<string, OpenStep>> {
     const turns = new Map<string, Map<string, OpenStep>>();
     for (const record of this.read()) {
+      if (record.event === "source" || record.event === "tracking") continue;
       let open = turns.get(record.turnId);
       if (open === undefined) {
         open = new Map();
@@ -865,7 +887,7 @@ export class StepLedger {
     if (this.path === undefined) return true;
     try {
       mkdirSync(dirname(this.path), { recursive: true });
-      appendLine(this.path, JSON.stringify(redactDeep(record)));
+      (record.event === "source" ? appendLineDurably : appendLine)(this.path, JSON.stringify(redactDeep(record)));
       this.lines += 1;
       return true;
     } catch (error) {

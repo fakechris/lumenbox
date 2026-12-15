@@ -386,7 +386,6 @@ test("durable owners distinguish human prompts, child scopes and retired routine
   assert.deepEqual(resumeMarkerOf(live[1]!).recoveryOwner, { kind: "child", scope });
   for (const turn of live) assert.equal(schedulerAdmission({ ...base, synthetic: true, resumeOf: resumeMarkerOf(turn) } as unknown as InboundMessage), false);
   assert.equal(routinePeerScope(base as unknown as Parameters<typeof routinePeerScope>[0]), undefined);
-  const deps = { routineRunOf: () => ({ id: "different" }) };
-  assert.equal(resolveTurnWorkId(deps, [{}], base.conversation, undefined, undefined, undefined, () => "new"), "new");
-  assert.throws(() => resolveTurnWorkId(deps, [{ routineRunId: "one" }, { routineRunId: "two" }], base.conversation, undefined, undefined, undefined, () => "new"));
+  assert.equal(resolveTurnWorkId({}, [{}], undefined, undefined, undefined, () => "new"), "new");
+  assert.throws(() => resolveTurnWorkId({}, [{ routineRunId: "one" }, { routineRunId: "two" }], undefined, undefined, undefined, () => "new"));
 });
