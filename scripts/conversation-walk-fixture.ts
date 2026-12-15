@@ -138,14 +138,14 @@ if (existsSync(join(root, "src/host/event-ledger.ts"))) {
     readTranscript: (_agent: string, conversation: string) => said.get(conversation) ?? [], replyFor: () => (lang === "zh" ? "本周新增 12 个订阅。" : "12 new subscribers this week."),
     parked: () => false, toChat: async () => ({ delivered: true }), toPeople: async () => ({ delivered: true }), localeOf: () => lang, nameOf: () => "Ada",
   });
-  const asked = (subject: string, fork: (typeof forks)[number]) => intake.answer({ agentId: ada.id, conversation: "feishu-oc_walk", replyTo: "feishu:oc_walk", subject }, async () => {
-    intake.forkEvent({ event: "fork.spawned", id: fork.id }, fork);
+  const asked = (subject: string, fork: (typeof forks)[number]) => intake.answer({ agentId: ada.id, conversation: "feishu-oc_walk", replyTo: "feishu:oc_walk", messageId: "ask-" + fork.id, subject }, async () => {
+    intake.forkEvent({ event: "fork.spawned", id: fork.id, causes: [{ id: "ask-" + fork.id }] }, fork);
     return lang === "zh" ? "好的，我在后台做。" : "On it.";
   });
   const words = lang === "zh" ? "这个月新增了多少订阅？" : "How many people subscribed this month?";
   await asked(lang === "zh" ? "这周新增了多少订阅？" : "How many people subscribed this week?", forks[1]!);
   forks[1]!.status = "done";
-  said.set("feishu-oc_walk", [{ role: "user", text: `${forkTag("pw-walk-2")} A fork you started has finished`, causedBy: ["walk-wake"] }]);
+  said.set("feishu-oc_walk", [{ role: "user", text: `${forkTag("pw-walk-2")} A fork you started has finished`, causedBy: ["walk-wake"], forkReceipts: [{ id: "pw-walk-2", message: "walk-wake" }] }]);
   intake.forkEvent({ event: "fork.merged", id: "pw-walk-2" }, forks[1]!);
   await new Promise(resolve => setTimeout(resolve, 50));
   await asked(words, forks[0]!);

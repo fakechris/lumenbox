@@ -102,6 +102,7 @@ export function parseRoutineOutcomeInput(
  * whose indices a compaction or a rollover in the middle of the run moves.
  */
 export interface RoutineRunMarks extends AuthorityCarrier {
+  id?: string;
   source?: import("./routine-process.ts").RoutineOrigin;
   alertIds?: string[];
   readonly trigger?: import("./routine-runs-live.ts").RunTrigger;
@@ -246,22 +247,24 @@ export function applyRoutineOutcomeRoster(
   return { resident: [...roster.resident, routineOutcomeToolDefinition()], deferred };
 }
 
-/** Resolves the turn's workId, inheriting the active routine Run.id when in a routine conversation (INV-2958). */
+/** Only the admitted routine reference identifies a run. A conversation can host other turns. */
 export function resolveTurnWorkId(
-  deps: { resumeOf?: { workId?: string } | undefined; routineRunOf?: ((conversation: string) => { id: string } | undefined) | undefined },
+  deps: { resumeOf?: { workId?: string } | undefined },
   inbound: readonly { routineRunId?: string | undefined }[],
-  conversation: string,
   work: { id: string } | undefined,
   goal: { workId: string } | undefined,
   taskBinding: { role: string; progressAdmission?: { rootWorkId: string } | undefined } | undefined,
   fallback: () => string
 ): string {
+  const root = inbound[0]?.routineRunId;
+  if (inbound.some(m => m.routineRunId !== root) ||
+      (root && [deps.resumeOf?.workId, goal?.workId, work?.id].some(id => id && id !== root)))
+    throw new Error("Conflicting routine execution references.");
   return (
     deps.resumeOf?.workId ??
     goal?.workId ??
     work?.id ??
-    inbound.find(m => m.routineRunId !== undefined)?.routineRunId ??
-    deps.routineRunOf?.(conversation)?.id ??
+    root ??
     (taskBinding?.role === "executor" ? taskBinding.progressAdmission?.rootWorkId : undefined) ??
     fallback()
   );

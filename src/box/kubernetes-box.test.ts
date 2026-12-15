@@ -314,7 +314,8 @@ test("kubernetes is a server's backend: the desktop app refuses it, and docker s
   t.after(() => rmSync(home, { recursive: true, force: true }));
   writeFileSync(join(home, "token"), "box-token");
   const record = { id: "box_1", owner: "alice", request: "r", name: "personal-1", tokenFile: join(home, "token"), status: "ready" as const, createdAt: "" };
-  await provisionedBoxDriver(false, { api: cluster.api, env: { AGENTBOX_BOX_BACKEND: "kubernetes" } }).start(record);
+  await provisionedBoxDriver(false, { api: cluster.api, approvalKey: () => "test-public", env: { AGENTBOX_BOX_BACKEND: "kubernetes" } }).start(record);
+  assert.equal(Buffer.from(cluster.secrets.get("personal-1-tokens")!.data.BOXD_BROWSER_APPROVAL_KEY!, "base64").toString(), "test-public");
   assert.deepEqual([...cluster.pvcs.keys()].sort(), ["personal-1-config", "personal-1-work"]);
   const pod = cluster.pods.get("personal-1")!;
   assert.deepEqual((pod.spec.volumes as { name: string }[]).map(({ name }) => name), ["work", "config", "shm"]);

@@ -44,7 +44,8 @@ export async function awaitDelegatedConsent(
   options: DelegatedConsentOptions = {}
 ): Promise<DelegatedConsent> {
   if (options.cancelled?.()) return {allow:false,reason:"Work cancelled"};
-  if (policy === undefined) return { allow: true };
+  if (policy === undefined) return { allow: false, reason: "Delegated permission checks are unavailable. Restore the host policy service before retrying." };
+  if (!request.engineTool.trim()) return { allow: false, reason: "The engine did not identify the operation. Supply a structured tool name." };
   const tool = mapEngineTool(request.engineTool, request.input);
   const now = options.now ?? (() => Date.now());
   const ask = (waited?: ReturnType<PolicyGate["settlements"]["wait"]>) =>

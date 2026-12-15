@@ -281,6 +281,25 @@ test("webhook callers see a rejected journal admission in both modes", async () 
   assert.equal(calls, 0);
 });
 
+test("two live runs with a shared conversation require a matching execution identity", async () => {
+  const parsed = parseSchedule("@every 30m");
+  assert.ok("schedule" in parsed);
+  const started: string[] = [];
+  let release!: () => void;
+  const hold = new Promise<void>(resolve => { release = resolve; });
+  const scheduler = new Scheduler({
+    path: null, defaultAgent: box => box, homeBox: () => "home",
+    due: async () => ["one", "two"].map(boxId => ({ boxId, slug: "watch", name: "Watch", path: "/p", schedule: parsed.schedule })),
+    run: async (...args) => { started.push(args[9]!.id); await hold; },
+  });
+  try {
+    for (const box of ["one", "two"]) assert.ok((await scheduler.runNow("watch", box)).ok);
+    assert.equal(started.length, 2);
+    assert.equal(scheduler.liveRunIn("routine/watch"), undefined);
+    assert.equal(scheduler.liveRunIn("routine/watch", "wrong"), undefined);
+    for (const id of started) assert.equal(scheduler.liveRunIn("routine/watch", id)?.id, id);
+  } finally { release(); }
+});
 test("an unconfirmed operation blocks new windows and other alert ids until each attempt is verified", async () => {
   const { routineAction } = await import("./routine-retry-policy.ts");
   const path = join(tempDir("uncertain-"), "ledger");
@@ -349,6 +368,27 @@ test("only verified delivery discharges a desktop attempt when the business post
   assert.deepEqual(ledger.open.get("watch")?.pendingEffects?.map(e => e.id), ["unknown", "delivery_uncertain", "delivered_unverified"]);
 });
 
+test("durable owners distinguish human prompts, child scopes and retired routines under the same name", async () => {
+  const dir = tempDir("routine-owners-"), path = join(dir, "turns");
+  const old = new TurnLedger(path);
+  const base = { agentId: "ada", conversation: "routine/watch", about: "same" };
+  old.begin({ ...base, id: "legacy" });
+  old.begin({ ...base, id: "person", recoveryOwner: { kind: "person" } });
+  const scope = { tools: ["read_file"], principalId: "chris" };
+  old.begin({ ...base, id: "child", recoveryOwner: { kind: "child", scope } });
+  old.begin({ ...base, id: "retired", routineRunId: "gone", recoveryOwner: { kind: "person" } });
+  const { resumeMarkerOf } = await import("./resume-shape.ts");
+  const { schedulerAdmission } = await import("../agents/routine-identity.ts");
+  const { routinePeerScope } = await import("./child-scope.ts");
+  const { resolveTurnWorkId } = await import("./routine-outcome.ts");
+  const live = recoveryTurns(new TurnLedger(path));
+  assert.deepEqual(live.map(t => t.id), ["person", "child"]);
+  assert.deepEqual(resumeMarkerOf(live[1]!).recoveryOwner, { kind: "child", scope });
+  for (const turn of live) assert.equal(schedulerAdmission({ ...base, synthetic: true, resumeOf: resumeMarkerOf(turn) } as unknown as InboundMessage), false);
+  assert.equal(routinePeerScope(base as unknown as Parameters<typeof routinePeerScope>[0]), undefined);
+  assert.equal(resolveTurnWorkId({}, [{}], undefined, undefined, undefined, () => "new"), "new");
+  assert.throws(() => resolveTurnWorkId({}, [{ routineRunId: "one" }, { routineRunId: "two" }], undefined, undefined, undefined, () => "new"));
+});
 test("a legacy interrupted run without a scope journal differs from a journal proving no lease", async () => {
   const { retireProcesses } = await import("./routine-resources.ts");
   const start = { event: "started" as const, slug: "watch", at: new Date().toISOString(), agent: "ada", run: "legacy" };

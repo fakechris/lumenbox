@@ -26,7 +26,8 @@ function toolsSaved(rows, agentTools, perms) {
     listed[row.name] = true;
     if (row.value === "off") return;
     tools.push(row.name);
-    if (row.value !== row.inherited) own[row.name] = row.value;
+    // A temporary floor must not erase a person's explicit request for approval.
+    if (row.value !== row.inherited || (row.value === "ask" && perms.tools && perms.tools[row.name] === "ask")) own[row.name] = row.value;
   });
   (agentTools || []).forEach(function (name) { if (!listed[name]) tools.push(name); });
   var permissions = {};

@@ -10,6 +10,7 @@
  * in, with that chat's history, as before.
  */
 
+import { isHelpCode } from "./routine-help.ts";
 import type { TurnOutcome } from "../agents/turn-outcome.ts";
 import { randomUUID } from "node:crypto";
 import { routineSource } from "./routine-process.ts";
@@ -31,7 +32,7 @@ import { forkedFrom, ownRun, type RunResult } from "./run-result.ts";
 import { type LiveOwedWorld, settleWork, workOfRun } from "./work-owed.ts";
 
 /** `found`: what the run told a person — its report as its chat got it, or with no chat what it said — for the event it is (event-intake.ts). */
-export type RoutineEnd = { result: RunResult; reason?: string; code?: string; tokens?: number; said?: string; found?: string };
+export type RoutineEnd = { result: RunResult; reason?: string; code?: string; modelFailure?: string; tokens?: number; said?: string; found?: string };
 
 /** What a run needs from the host around it, narrowed so an episode on the real stack can stand in for the orchestrator. */
 /** The last lines a chat's conversation holds, oldest first: what the routine judge reads (INV-776). */
@@ -129,7 +130,7 @@ async function execute(host: RoutineRunHost, run: RoutineRunInput) {
   const record = host.registry.resolve(run.agent), agentId = record.id;
   const routine = run.origin === undefined ? run.slug ?? run.identity : undefined;
   const conversation = routine !== undefined ? routineConversation(routine) : run.deliver !== undefined ? conversationIdFor(run.deliver) : MAIN_CONVERSATION;
-  if (host.desktops?.wants(agentId, conversation, run.toolScope) !== true) return during(host, run, record, routine, conversation);
+  if (host.desktops?.wants(agentId, run.toolScope) !== true) return during(host, run, record, routine, conversation);
   // Borrowed before the turn, the loan written down before anything is awaited; given back once the run's turns are over.
   const lent = host.desktops.borrow(agentId, conversation);
   try {
@@ -176,7 +177,7 @@ async function during(host: RoutineRunHost, run: RoutineRunInput, record: AgentR
   } else {
     await host.settleIn(agentId, conversation);
   }
-  const unstarted = run.origin !== undefined ? undefined : routineNotStarted(host.bus, agentId, conversation, run.prompt, record.profile.name);
+  const unstarted = run.origin !== undefined ? undefined : routineNotStarted(host.bus, agentId, conversation, messageId, record.profile.name);
   const entries = host.registry.readTranscript(agentId, conversation);
   const ended = (): RoutineEnd => ownRun(host.turns, host.usage, messageId, { agentId, conversations: forkedFrom(host.forks?.(agentId) ?? [], conversation, sinceMs), sinceMs });
   const stale = (): boolean => stamp !== undefined && host.generations!.stale(stamp, `routine ${run.slug ?? run.identity ?? "ad-hoc"} delivery`);
@@ -199,7 +200,7 @@ export async function runRoutine(host: RoutineRunHost, run: RoutineRunInput): Pr
   const said = replyAfter(entries, before).trim(), silent = silenceAfter(entries, before);
   // What the run declared and what the host held were recorded on the Run as the tools were called (INV-2973).
   const resolvedEnd = routine !== undefined ? routineRunEnd(ended(), run.run, silent?.silent) : ended();
-  if (resolvedEnd.code?.startsWith("help_")) return resolvedEnd;
+  if (isHelpCode(resolvedEnd.code)) return resolvedEnd;
   const reported = routine !== undefined ? reportedLine(said, silent?.silent) : undefined;
   if (run.run?.clarifying) return {
     ...resolvedEnd, ...(reported ? { said: reported } : {}),
@@ -270,5 +271,5 @@ export async function runRoutineAndSay(host: RoutineRunHost, run: Pick<RoutineRu
   const silent = silenceAfter(entries, before);
   const resolvedEnd = routine !== undefined ? routineRunEnd(ended(), run.run, silent?.silent) : ended();
   if (run.run?.resources?.active === false) return { ...resolvedEnd, result: "failed", code: "interrupted", said: "" };
-  return { ...resolvedEnd, said: resolvedEnd.code?.startsWith("help_") ? "" : said };
+  return { ...resolvedEnd, said: isHelpCode(resolvedEnd.code) ? "" : said };
 }

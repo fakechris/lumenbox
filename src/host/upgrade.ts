@@ -34,7 +34,12 @@ export const STALE_WAIT_HOURS = 24 * 7;
  * failure this prevents is the one that started all of this: a message that names a verb
  * nothing handles reads exactly like a working feature right up until somebody uses it.
  */
-export const UPGRADE_WORD = "upgrade";
+export const UPGRADE_WORD = "/upgrade";
+
+export function upgradePrompt(id: string, target: string, current = "an older image"): string {
+  return `Your box lacks required protocol or feature support. Update the box to ${target} (it runs ${current}). ` +
+    `Settings → Boxes → Apply update, or reply "${UPGRADE_WORD} ${id}". It waits for work in progress and keeps the box's files and browser logins.`;
+}
 
 /**
  * How long people get between being told and the box going down.

@@ -6,7 +6,6 @@
 import type { Locale } from "../i18n/locale.ts";
 import { tr } from "../i18n/messages.ts";
 import type { Urgency } from "./event-urgency.ts";
-import { classifyFailure } from "./failure-taxonomy.ts";
 import type { RoutineHold } from "./routine-runs.ts";
 
 /**
@@ -18,11 +17,9 @@ export const ROUTINE_RETRIES = 3;
 export function routineRetryDelayMs(retry: number): number {
   return 60_000 * 2 ** Math.max(0, retry - 1);
 }
-/** Whether a failed run's reason names a cause that waiting can fix. */
-export function passingFailure(reason: string | undefined): boolean {
-  if (reason === undefined) return false;
-  if (/\((rate_limit|network|timeout)\)/.test(reason)) return true;
-  const category = classifyFailure(reason);
+/** Only a structured model failure can authorize a new attempt. The
+ * human-readable reason, including model-reported errors, is never parsed. */
+export function passingFailure(category: string | undefined): boolean {
   return category === "rate_limit" || category === "network" || category === "timeout";
 }
 
@@ -68,6 +65,7 @@ export function buildNamedFailure(
  */
 export async function explainFailure(
   deps: {
+    escalationChat?: string;
     toChat: (chatKey: string, text: string, agentId?: string) => Promise<{ delivered: boolean; why?: string }>;
     toPeople: (agentId: string | undefined, text: (locale: Locale) => string) => Promise<{ delivered: boolean; why?: string }>;
     raised?: (text: string) => void;
@@ -81,7 +79,7 @@ export async function explainFailure(
   const text = (locale: Locale): string => tr(key, locale, { routine: failure.name, reason: failure.reason });
   deps.onPage?.(text);
   // Decouple failure escalation from business deliver (INV-2960): route to explicit escalate chat or owner/admins, never business deliver.
-  const escalateChat = failure.escalate !== undefined && failure.escalate.includes(":") ? failure.escalate : undefined;
+  const escalateChat = deps.escalationChat;
   const sent = await (escalateChat !== undefined ? deps.toChat(escalateChat, text(deps.localeOf(escalateChat)), failure.agent) : deps.toPeople(failure.agent, text))
     .catch((error: unknown) => ({ delivered: false, why: error instanceof Error ? error.message : String(error) }));
   if (!sent.delivered) deps.log(`${failure.name}: failed (${failure.reason}), and nobody was told (${sent.why ?? "no reason given"})`);
@@ -96,12 +94,12 @@ export async function explainFailure(
  * runs failed and since when.
  */
 export async function explainRecovery(
-  deps: Pick<Parameters<typeof explainFailure>[0], "toChat" | "toPeople" | "localeOf" | "log" | "onPage">,
+  deps: Pick<Parameters<typeof explainFailure>[0], "escalationChat" | "toChat" | "toPeople" | "localeOf" | "log" | "onPage">,
   recovered: { name: string; agent?: string; escalate?: string; failures: number; since?: string }
 ): Promise<void> {
   const text = (locale: Locale): string => tr("routine.recovered", locale, { routine: recovered.name, failures: String(recovered.failures), since: recovered.since?.slice(0, 16).replace("T", " ") ?? "?" });
   deps.onPage?.(text);
-  const chat = recovered.escalate !== undefined && recovered.escalate.includes(":") ? recovered.escalate : undefined;
+  const chat = deps.escalationChat;
   const sent = await (chat !== undefined ? deps.toChat(chat, text(deps.localeOf(chat)), recovered.agent) : deps.toPeople(recovered.agent, text))
     .catch((error: unknown) => ({ delivered: false, why: error instanceof Error ? error.message : String(error) }));
   if (!sent.delivered) deps.log(`${recovered.name}: running again, and nobody was told (${sent.why ?? "no reason given"})`);

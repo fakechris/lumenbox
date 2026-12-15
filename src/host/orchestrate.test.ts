@@ -369,7 +369,7 @@ test("the reducer and parent receive complete plan messages beyond chat length",
     const app = new Orchestrator({ registry, client: fakeModel(respond, { create: respond }), provider: resolveProvider("anthropic"),
       useBox: false, pendingWork: new PendingWork(join(dir, "ledger.jsonl")) });
     assert.ok(app.orchestrations);
-    app.orchestrations.submit({ ...who, agentId: agent.id, plan: plan(3, true) });
+    app.orchestrations.submit({ ...who, agentId: agent.id, plan: plan(3, true), scope: { tools: ["read_file"] } });
     await app.orchestrations.idle();
     await app.bus.idle(10000);
     for (const id of [1, 2, 3]) assert.ok(reducer.includes(`end-${id}!`));

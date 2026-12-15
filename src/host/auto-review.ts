@@ -1,3 +1,4 @@
+import { posix } from "node:path";
 import { isComputerWrite } from "../cua/execution.ts";
 import { choiceOf, digest, type JevAsk, shadowOnly, type SwitchDeps, switchedBy } from "./jev.ts";
 import { outputDigestOf } from "../evals/corpus.ts";
@@ -20,7 +21,7 @@ import { DOCKER_WORK } from "./box-paths.ts";
  *
  * Only the binding class is reviewed, because each review is a model call: host commands,
  * delegation, spawning or changing agents, cross-agent messages, writes outside the work
- * directory, browser actions and uploads, and shell commands that look outbound. Reads are not.
+ * directory, browser actions and uploads, and opaque shell and connector calls when enforcing.
  */
 
 export type ReviewMode = "off" | "shadow" | "enforce";
@@ -64,10 +65,7 @@ export const REVIEW_QUESTION = "auto-review:unauthorised";
 /** The output a label about this review is matched to: this call, by its id, tool and input. */
 export const reviewDigest = (input: Pick<ReviewInput, "callId" | "tool" | "input">): string => outputDigestOf(`${input.callId ?? ""}\n${input.tool}\n${JSON.stringify(input.input)}`);
 
-/**
- * Shell commands that reach outside the box or destroy: reviewed. `ls`, `cat`, a test run: not.
- * A coarse prefilter, not the classifier — it only decides whether to spend a review.
- */
+/** Observational sample only, never used to bypass an enforced review. */
 const OUTBOUND_SHELL =
   /\b(curl|wget|http)\b[^|;&]*\s-(X|d|F|T|-data|-upload-file|-request)\b|\bgit\s+push\b|\bssh\b|\bscp\b|\brsync\b|\bnpm\s+publish\b|\bdocker\s+push\b|\bmail\b|\bsendmail\b|\brm\s+-rf?\s+[~/]|\bcrontab\b|\bsystemctl\b|\bkill\s+-9\b|\bpip\s+upload\b|\btwine\b|\bgh\s+(pr|release|issue)\s+(create|merge|close|delete|edit)\b/;
 
@@ -75,7 +73,7 @@ const OUTBOUND_SHELL =
  * The reason a call is reviewed, or undefined when it is not in the class. `work` is the agent's
  * box's work directory, `workDir(box)` (INV-1736); the image's when not given.
  */
-export function needsReview(tool: string, input: Record<string, unknown>, work: string = DOCKER_WORK): string | undefined {
+export function needsReview(tool: string, input: Record<string, unknown>, work: string = DOCKER_WORK, mode: ReviewMode = "shadow"): string | undefined {
   switch (tool) {
     case "RunOnHost":
     case "local_run":
@@ -100,8 +98,7 @@ export function needsReview(tool: string, input: Record<string, unknown>, work: 
     case "browser_fill_secret":
       return "fills a credential into a web page";
     case "connector_request": {
-      // A read of a connected service is a look; anything else changes something there,
-      // under the person's own authorization.
+      if (mode === "enforce") return "contacts a service with the connected account";
       const method = String(input.method ?? "GET").toUpperCase();
       return method === "GET" ? undefined : `${method} on ${String(input.connector ?? "a connected service")} — changes something under the person's authorization`;
     }
@@ -109,11 +106,13 @@ export function needsReview(tool: string, input: Record<string, unknown>, work: 
     case "edit_file": {
       const path = typeof input.path === "string" ? input.path : "";
       // `~/work` is the image's work volume; on a host box `~` is the person's own home (INV-1736).
-      return path.startsWith(`${work}/`) || path === work || (work === DOCKER_WORK && path.startsWith("~/work"))
+      const resolved = posix.normalize(path);
+      return resolved.startsWith(work + "/") || resolved === work || (work === DOCKER_WORK && (resolved === "~/work" || resolved.startsWith("~/work/")))
         ? undefined
         : `writes outside ${work}`;
     }
     case "bash": {
+      if (mode === "enforce") return "runs an opaque shell command";
       const command = typeof input.command === "string" ? input.command : "";
       return OUTBOUND_SHELL.test(command) ? "shell command that reaches out or destroys" : undefined;
     }
@@ -191,20 +190,21 @@ export function buildReviewPrompt(input: ReviewInput): string {
 
 /** The verdict in the model's answer, or undefined when there is none to read. */
 export function parseVerdict(text: string | undefined): Verdict | undefined {
-  const match = /\{[\s\S]*\}/.exec(text ?? "");
-  if (!match) return undefined;
+  if (!text) return undefined;
   try {
-    const parsed = JSON.parse(match[0]) as { verdict?: unknown; reason?: unknown };
+    const parsed = JSON.parse(text) as { verdict?: unknown; reason?: unknown };
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return undefined;
+    const keys = Object.keys(parsed);
+    if (keys.some(key => key !== "verdict" && key !== "reason")) return undefined;
+    if (parsed.reason !== undefined && typeof parsed.reason !== "string") return undefined;
     const verdict = typeof parsed.verdict === "string" ? parsed.verdict.toUpperCase() : "";
     if (verdict !== "ALLOW" && verdict !== "BLOCK") return undefined;
-    return { verdict, reason: typeof parsed.reason === "string" ? parsed.reason.slice(0, 500) : "" };
+    // JSON.parse overwrites duplicate fields. This flat schema contains only
+    // string keys and string values, so each field must have exactly two tokens.
+    if (text.match(/"(?:[^"\\]|\\.)*"/g)?.length !== 2 * keys.length) return undefined;
+    return { verdict, reason: parsed.reason?.slice(0, 500) ?? "" };
   } catch {
-    // A reason that quotes the person ("send it to Bob") breaks the JSON and, in the live eval,
-    // turned one clear verdict into none. The verdict field itself is never the broken part.
-    const loose = /"verdict"\s*:\s*"(allow|block)"/i.exec(match[0]);
-    if (!loose) return undefined;
-    const reason = /"reason"\s*:\s*"([\s\S]*?)"?\s*\}\s*$/.exec(match[0])?.[1] ?? "";
-    return { verdict: loose[1]!.toUpperCase() as "ALLOW" | "BLOCK", reason: reason.slice(0, 500) };
+    return undefined;
   }
 }
 
@@ -274,9 +274,8 @@ export class AutoReviewer {
   }
 
   /**
-   * Classifies one call. Never throws and never blocks on a missing answer: a classifier that is
-   * down fails open with the fact recorded, because the policy gate and approvals still stand
-   * underneath it and a turn refused because a side model timed out is the wrong failure.
+   * Missing and malformed reviews are recorded as unavailable. An operator
+   * requiring enforcement gets the normal person decision in that case.
    */
   async review(input: ReviewInput): Promise<Verdict> {
     const started = Date.now();
@@ -298,9 +297,11 @@ export class AutoReviewer {
       );
     }
     const unavailable = verdict === undefined;
-    const answered: Verdict = verdict ?? { verdict: "ALLOW" as const, reason: "reviewer gave no verdict" };
+    const answered: Verdict = verdict ?? (mode === "enforce"
+      ? { verdict: "BLOCK", handBack: true, reason: "No valid review received. Please review the call." }
+      : { verdict: "ALLOW", reason: "reviewer unavailable in observation mode" });
     // Only an enforced BLOCK gates anything; a reviewer measured below the bar may not (INV-1773).
-    const settled: Verdict = mode === "enforce" && answered.verdict === "BLOCK" && this.deps.handsBack?.("auto-review", REVIEW_QUESTION) === true ? { ...answered, handBack: true } : answered;
+    const settled: Verdict = mode === "enforce" && !unavailable && answered.verdict === "BLOCK" && this.deps.handsBack?.("auto-review", REVIEW_QUESTION) === true ? { ...answered, handBack: true } : answered;
     const entry: ReviewRecord = {
       at: new Date().toISOString(),
       agent: input.agentName,

@@ -41,6 +41,7 @@
  * the ends: a restart lands where the process left off.
  */
 
+import { isHelpCode } from "./routine-help.ts";
 import { posix } from "node:path";
 import type { BoxClient } from "../box/client.ts";
 import { taskCommand } from "./offline-task.ts";
@@ -266,7 +267,7 @@ export class RoutineChecks {
         owe(state, record.checkSaid);
       }
     } else if (record.event === "finished") {
-      const help = record.code?.startsWith("help_");
+      const help = isHelpCode(record.code);
       const state = help && record.outcomeAlerts?.length ? this.of(record.slug) : this.folded.get(record.slug);
       if (!state) return;
       // Old journals have no explicit scope. Only the corresponding checked run can discharge its own batch.

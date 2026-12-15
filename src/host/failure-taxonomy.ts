@@ -143,6 +143,6 @@ export const RECOMMENDED_ACTION: Record<FailureCategory, string> = {
   context_overflow: "compact or shed history, then continue; do not resend the same request",
   tool_error: "read the tool's output and change the call; do not repeat it verbatim",
   model_refusal: "rephrase the task or take a different route; a second identical ask is a loop",
-  wire_protocol_error: "check the custom model wire protocol setting (anthropic vs openai); tool arguments arrived incomplete or empty",
+  wire_protocol_error: "tool arguments arrived incomplete or empty; verify the model output, gateway and client handling",
   unknown: "read the message; if it repeats, report it rather than retry",
 };

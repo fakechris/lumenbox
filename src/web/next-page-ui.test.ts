@@ -2319,6 +2319,9 @@ test("a tool is allowed, asked about or off; a floor removes the choices below i
   assert.equal(state("read_file", "code", ["bash"]).value, "off", "left out of the agent's list");
   assert.deepEqual(state("browser_upload", "web", null).choices, ["ask", "off"], "the organisation's floor cannot be gone below");
   const forced = plain(toolStateOf("RunOperation", "other", null, perms, { RunOperation: { effect: "ask" } }, never)) as { inherited: string };
+  const ownAsk = { tools: { FeishuWrite: "ask" } };
+  const covered = toolStateOf("FeishuWrite", "other", null, ownAsk, { FeishuWrite: { effect: "ask" } }, never);
+  assert.deepEqual(plain(toolsSaved([covered], null, ownAsk)).toolPermissions, ownAsk, "a temporary floor preserves an explicit ask");
   assert.equal(forced.inherited, "ask", "and what it forces is not saved as the agent's own choice");
   assert.deepEqual(state("RunOnHost", "other", null).choices, ["off"]);
   assert.deepEqual(state("AskUser", "team", null).choices, ["allow", "off"], "asking before asking is not a choice");

@@ -76,10 +76,10 @@ export type PolicyRequest =
   /** About to run a tool. Asked with the tool's real input, before anything happens. */
   | {
       kind: "tool";
-      gateway?: Record<string, unknown>;
+      gateway?: Record<string, unknown>; external?: true;
       defaultTaskLevel?: boolean;
       /** Set only by the host launch path that also applies the offline process wrapper. */
-      shellOffline?: true;
+      shellOffline?: true; reportPath?: string;
       agentId: string;
       agentName: string;
       tool: string;
@@ -115,7 +115,7 @@ export type PolicyRequest =
        * an approval whatever the configured lists say, and the description the person reads
        * (and the fingerprint binds) carries it, so consent is to *that* button on *that* page.
        */
-      irreversible?: string; taskLevel?: 1 | 2 | 3 | 4 | 5; why?: string; // why (INV-1651): the agent's one-line case, shown as its claim, never in the fingerprint; taskLevel (INV-1650): the level of the task this call serves; outward calls ask below L5 and are refused below L3; set by dispatch from the board
+      desktopBatch?: true; irreversible?: string; taskLevel?: 1 | 2 | 3 | 4 | 5; why?: string; // why (INV-1651): the agent's one-line case, shown as its claim, never in the fingerprint; taskLevel (INV-1650): the level of the task this call serves; outward calls ask below L5 and are refused below L3; set by dispatch from the board
       /** The agent lives on the person's own machine (INV-438): a write there asks unless an operator's allow rule lifts it (INV-1700). Set by dispatch, never by the model. */
       onHostBox?: true; returnTo?: WorkReturn; runLater?: RunLaterFinding; // runLater (INV-1861): a file that is run later, found by its contents (a package.json's scripts); set by dispatch — a path alone is judged here
       /** The turn this call belongs to, for the taint rule (INV-1309): set by dispatch, never by the model. */
@@ -545,10 +545,12 @@ export class PolicyGate {
     // forces the approval below with the rule on the card; allow lifts only the
     // operator's own approval lists — never a host command, never the box's
     // irreversible finding, which are not the operator's to lift.
-    // The agent's own settings (INV-1664) are rules on the same path: the strictest of the
-    // operator's and the agent's decides, so an agent's "allow" — which makes no rule — never
-    // loosens what the operator asked for.
-    const caller = { ...(request.principalId !== undefined ? { id: request.principalId } : {}), ...(request.principalName !== undefined ? { name: request.principalName } : {}), agentId: request.agentId, agentName: request.agentName };
+    // Agent settings can only tighten operator rules (INV-1664).
+    const caller = {
+      onHostBox: !!request.onHostBox, external: !!(request.external || request.gateway),
+      ...(request.principalId !== undefined ? { id: request.principalId } : {}), ...(request.principalName !== undefined ? { name: request.principalName } : {}),
+      agentId: request.agentId, agentName: request.agentName
+    };
     const decisionFor = (tool: string, input: Record<string, unknown>) => {
       const own = agentRulesFor({ id: request.agentId, name: request.agentName }, this.agentPermissions?.(request.agentId, request.turnId), tool);
       return this.rules ? this.rules.decide(tool, input, caller, own) : decidingRule(own, tool, input, caller);
@@ -581,7 +583,7 @@ export class PolicyGate {
     const networkShell = request.tool === "bash" && !request.defaultTaskLevel && !request.shellOffline;
     const byLevel = request.taskLevel !== undefined && !coveredDefault ? levelAllows(request.taskLevel, networkShell ? "reach" : tier) : "allow";
     if (byLevel === "deny") return { decision: { allow: false, reason: `This task is at L${request.taskLevel}: it stops before acting on the world — hand back what you have (a summary at L1, a plan at L2) and say what the next step would be.` } };
-    if (routineGrant !== undefined && !routineGrant.allowed) return { decision: { allow: false, reason: routineGrant.message } };
+    if (routineGrant !== undefined && !routineGrant.allowed) return { decision: { allow: false, reason: routineGrant.message, outboxAsk: true } };
     const hostBoxAsk = request.onHostBox === true ? hostBoxWrite(request.tool, request.input) : undefined;
     const defaultAlwaysAsk = this.approvalDefaultMode(request.principalId) === "always_ask" && !handsBack(request.tool, request.input, undefined);
     const configuredAsk = this.needsApproval(request) || (gate === "enforce" && tierWouldAsk) || defaultAlwaysAsk || byLevel === "ask" || hostBoxAsk !== undefined || later !== undefined;
@@ -638,14 +640,14 @@ export class PolicyGate {
     const actionFingerprint = fingerprintOf(subject, description + (inputKey === undefined ? "" : `\0${inputKey}\0${reused!.nonce}`));
     const fingerprint = request.returnTo ? fingerprintOf(subject, actionFingerprint + "\0" + JSON.stringify(request.returnTo)) : actionFingerprint;
     const inputGrant = inputKey === undefined ? undefined : { key: inputKey, fingerprint };
-    // Operator rules and configured per-call approvals continue to take precedence.
+
     if (reused?.id !== undefined && reused.fingerprint !== undefined && rule?.effect !== "ask" && !this.needsApproval({ ...request, irreversible: undefined }) &&
         !(gate === "enforce" && tierAsks(effect.tier))) {
       return { decision: { allow: true }, consequence: { at: this.now().toISOString(), kind: "approval-used", id: reused.id },
         inputGrant: { key: inputKey!, fingerprint: reused.fingerprint } };
     }
 
-    // Standing and session grants still record each use.
+
     const standing = this.always.get(actionFingerprint);
     if (standing && exactLocalMatch(standing, request.agentId, request.local)) {
       return {
@@ -701,7 +703,7 @@ export class PolicyGate {
       ...(later !== undefined ? { action: runLaterAction(later), runLater: later } : effect.action !== undefined ? { action: effect.action } : {}),
       requestedAt: this.now().toISOString(), tier, ...cardOf({ why: request.why, taskLevel: request.taskLevel, phrase: consentPhrases(request.tool, request.input), local: request.local }),
       // A write on this computer is answered once (INV-2394), like a tainted turn's call.
-      ...(this.lastTaint !== undefined || (request.local !== undefined && request.local.kind !== "run") ? { onceOnly: true as const } : {}),
+      ...(this.lastTaint !== undefined || request.desktopBatch || (request.local !== undefined && request.local.kind !== "run") ? { onceOnly: true as const } : {}),
       ...(request.harnessResumes === true ? { harnessResumes: true } : {}),
     };
     this.awaiting.set(fingerprint, approval);

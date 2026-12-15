@@ -140,8 +140,8 @@ export function routineOwner(context: Pick<Context, "routineParent" | "routineOr
 export function childExecution(context: Context, kind: "job" | "fork", id: string) {
   const run = routineOwner(context);
   if (!run?.execution) {
-    if (context.routineParent?.runId || context.routineRunId) throw new Error("No active routine execution for this child.");
-    return {};
+    if (context.routineParent || context.routineRunId) throw new Error("No active routine execution for this child.");
+    return { owner: "ordinary" as const };
   }
   const ref = { ...run.execution, parent: context.turnId ?? run.execution.id, id };
   run.activity?.({ kind, ref });

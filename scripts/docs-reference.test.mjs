@@ -28,7 +28,15 @@ test("the tool page lists exactly what buildTools offers with everything switche
   } finally {
     delete process.env[key];
   }
-  const page = (await renderReference()).find(p => p.path === PAGES.tools).text;
+  const pages = await renderReference();
+  const page = pages.find(p => p.path === PAGES.tools).text;
+  const references = pages.filter(p => p.path.includes("reference-tools."));
+  assert.equal(references.length, 2);
+  for (const ref of references) {
+    const row = ref.text.split("\n").find(line => line.startsWith("| `FeishuWrite`"));
+    assert.match(row, /bitable_search: self/, ref.path);
+    assert.match(row, /bitable_search: (no|否)/, ref.path);
+  }
   const listed = [...page.matchAll(/^\| `([^`]+)` \|/gm)].map(match => match[1]);
   assert.equal(listed.length, offered.length, "one row per tool");
   assert.deepEqual([...listed].sort(), [...offered].sort());

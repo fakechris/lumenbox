@@ -216,14 +216,16 @@ test("a workspace that changed during verification voids it, whatever the verifi
   } finally { h.cleanup(); }
 });
 
-test("after a restart a goal left verifying finds its verdict in the transcript, or is rejected as interrupted", async () => {
+test("a restart cannot manufacture a verdict from a transcript or charge a rejection", async () => {
   const h = harness();
   try {
     await h.gate.claim(h.task.id, "nova", EVIDENCE, ACCOUNT);
     h.setTranscript([{ role: "user", text: "…", host: true }, { role: "assistant", kind: "blocks", blocks: [{ type: "text", text: REPORT_PASS }] }]);
     const fresh = new GoalGate((h.gate as unknown as { deps: GoalGateDeps }).deps);
     assert.equal(await fresh.rearm(), 1);
-    assert.equal(h.pursuit().status, "complete", "the verdict on the record is applied");
+    assert.equal(h.pursuit().status, "active", "text is not a terminal report");
+    assert.equal(h.pursuit().spent.rejections, 0);
+    assert.equal(await fresh.rearm(), 0);
 
     const again = harness();
     try {
@@ -232,7 +234,7 @@ test("after a restart a goal left verifying finds its verdict in the transcript,
       const restarted = new GoalGate((again.gate as unknown as { deps: GoalGateDeps }).deps);
       assert.equal(await restarted.rearm(), 1);
       assert.equal(again.pursuit().status, "active", "no verdict: failed closed, back to the loop");
-      assert.equal(again.pursuit().spent.rejections, 1);
+      assert.equal(again.pursuit().spent.rejections, 0);
       assert.match(again.pursuit().lastVerdict?.nextAction ?? "", /interrupted by a restart/);
       assert.match(again.told.at(-1) ?? "", /验证被中断/);
     } finally { again.cleanup(); }
@@ -250,7 +252,7 @@ test("the verifier's spend lands on the goal's bill (INV-772)", async () => {
 });
 
 
-test("a repo-clean item is answered by git: tracked changes refuse the claim with the counts, a clean or unknown tree does not (INV-1258)", async () => {
+test("a repo-clean item is answered by git: tracked changes refuse the claim with the counts, a clean tree does not (INV-1258)", async () => {
   let state: Awaited<ReturnType<NonNullable<GoalGateDeps["worktree"]>>> = { kind: "repo", modified: 2, untracked: 1, unpushed: 3 };
   const asked: string[] = [];
   const h = harness({ worktree: async path => { asked.push(path); return state; } });
@@ -270,14 +272,45 @@ test("a repo-clean item is answered by git: tracked changes refuse the claim wit
   } finally { h.cleanup(); }
 });
 
-test("a repo-clean item over a tree git cannot see is unknown, and unknown refuses nothing (INV-1258)", async () => {
-  const h = harness({ worktree: async () => ({ kind: "unknown", why: "git did not answer within 10s" }) });
+test("an unavailable required check defers the claim without charging a rejection (INV-1258)", async () => {
+  let restored = false;
+  const h = harness({ worktree: async () => restored ? { kind: "repo", modified: 0, untracked: 0 } : { kind: "unknown", why: "git did not answer within 10s" } });
   try {
     h.tasks.setPursuit(h.task.id, pursuit => ({ ...pursuit, checklist: [...pursuit.checklist, { id: "c9", text: "committed", check: { kind: "repo-clean", path: "/r" } }] }), "repo-clean item");
+    assert.equal((await h.gate.claim(h.task.id, "nova", EVIDENCE, ACCOUNT)).accepted, false);
+    assert.equal(h.wakes.length, 0);
+    assert.equal(h.pursuit().spent.rejections, 0);
+    restored = true;
     assert.equal((await h.gate.claim(h.task.id, "nova", EVIDENCE, ACCOUNT)).accepted, true);
   } finally { h.cleanup(); }
 });
 
+test("mandatory artifact evidence must remain available through settlement", async () => {
+  let online = false;
+  const h = harness({ manifest: async () => {
+    if (!online) throw new Error("workspace offline");
+    return new Map([["/home/box/work/q3.md", "a"]]);
+  } });
+  try {
+    assert.equal((await h.gate.claim(h.task.id, "nova", EVIDENCE, ACCOUNT)).accepted, false);
+    assert.equal(h.wakes.length, 0);
+    online = true;
+    assert.equal((await h.gate.claim(h.task.id, "nova", EVIDENCE, ACCOUNT)).accepted, true);
+    online = false;
+    await h.gate.verifierEnded({ marker: h.wakes[0]!.goal!, how: "done", worked: true, finalText: REPORT_PASS });
+    assert.equal(h.pursuit().status, "verifying");
+    online = true;
+    await h.gate.verifierEnded({ marker: h.wakes.at(-1)!.goal!, how: "done", worked: true, finalText: REPORT_PASS });
+    assert.equal(h.pursuit().status, "complete");
+  } finally { h.cleanup(); }
+});
+
+test("duplicate verdict fields do not settle a goal", () => {
+  assert.equal(parseGoalVerdict(REPORT_PASS.replace(" — q3.md, 2.1 KB", ""), CHECKLIST)?.passed, false);
+  for (const extra of ["Item c1: contradicted", "Integrity: suspect", "Status: incomplete"]) {
+    assert.equal(parseGoalVerdict(REPORT_PASS + "\n" + extra, CHECKLIST), undefined);
+  }
+});
 
 test("a verifier cannot settle after transfer or a person changing authority during its manifest read", async () => {
   for (const change of ["transfer", "pause", "replace"] as const) {
@@ -288,7 +321,8 @@ test("a verifier cannot settle after transfer or a person changing authority dur
       const original = h.wakes[0]!.goal!;
       h.tasks.setPursuit(h.task.id, p => ({ ...p, status: "active", verifying: undefined }), "person restarted claim");
       await h.gate.claim(h.task.id, "nova", EVIDENCE, ACCOUNT);
-      await h.gate.verifierEnded({ marker: original, how: "done", worked: true, finalText: REPORT_PASS });
+      assert.equal(h.gate.verifierMayRun([{ goal: original } as never]), false);
+      await h.gate.verifierEnded({ marker: original, conversation: h.pursuit().verifying!.conversation, how: "done", worked: true, finalText: REPORT_PASS });
       assert.equal(h.pursuit().status, "verifying", "late prior claim report cannot settle the new claim");
       if (change === "transfer") h.tasks.update(h.task.id, { assigneeId: "other" }, "principal-user");
       else block = true;

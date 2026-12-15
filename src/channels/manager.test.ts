@@ -243,6 +243,32 @@ test("clean context rejects later attachments before storage or model work", asy
   } finally { manager.stop(); }
 });
 
+test("letters delivered by a peer never enter the command or consent tables, regardless of wording", async () => {
+  const adapter = testAdapter();
+  const letters: string[] = [];
+  const manager = new ChannelManager({
+    mayDrive: () => false, mayAdmin: () => true, log() {},
+    bind: () => assert.fail("no binding via letters"),
+    ask: async (...args) => {
+      assert.equal(args[9]?.peer, true);
+      assert.equal(args[9]?.questionId, undefined);
+      letters.push(args[1]);
+      return "read";
+    },
+    board: { open: () => assert.fail("no person work"), started() {}, closed: () => "done" },
+  });
+  manager.register(adapter, true, "test");
+  await started(manager);
+  try {
+    const texts = ["bind 123456", "/consent a1 always", "/answer q1 yes", "stop", "/accept t1", "ordinary text"];
+    for (const text of texts) {
+      await adapter.inject({ identity: "peer:1", senderLabel: "Other agent", admittedByDoor: true, text });
+      await manager.idle();
+    }
+    assert.deepEqual(letters, texts);
+  } finally { manager.stop(); }
+});
+
 test("unbound new requests never answer a pending question or steer a running task", async () => {
   const adapter = cardAdapter();
   const opened: string[] = [];
@@ -2433,6 +2459,11 @@ test("on a door that answers only when addressed, a group message that names nob
   assert.equal(asked.length, 0, "no turn for an unaddressed DingTalk room message");
   assert.equal(heard.length, 2);
 
+  for (const text of ["status?", "bind 123456", "/consent a1 always"]) {
+    await adapter.inject({ identity: "dingtalk:staff9", chatKey: "dingtalk:cid7", senderLabel: "Alice", text, ...roomFactsOf({ conversationType: "2" }) });
+    assert.equal(heard.at(-1)?.text, text);
+  }
+  assert.equal(asked.length, 0);
   // Said to us: runs as before.
   await adapter.inject({ identity: "telegram:7", chatKey: "telegram:room", messageId: "m2", senderLabel: "Alice", text: "@Bob status?", addressed: true });
   await new Promise(resolve => setTimeout(resolve, 20));
@@ -2455,7 +2486,7 @@ test("on a door that answers only when addressed, a group message that names nob
   await second.inject({ identity: "telegram:7", chatKey: "telegram:room", senderLabel: "Alice", text: "anyone?", addressed: false });
   await new Promise(resolve => setTimeout(resolve, 20));
   assert.equal(asked.length, 2, "ran, because the door's rule is all");
-  assert.equal(heard.length, 2);
+  assert.equal(heard.length, 5);
 });
 
 test("a turn that chose silence posts nothing — not the reply, not the empty-reply note (INV-801)", async () => {
@@ -2494,15 +2525,12 @@ test("the word the upgrade notice asks for is the word this manager answers to",
   // handles reads exactly like a working feature right up until somebody uses it, and the
   // two halves live in different files with no compiler relationship — so the test is the
   // relationship. If either side is reworded, this fails.
-  const { UPGRADE_WORD } = await import("../host/upgrade.ts");
-  assert.equal(parseUpgradeApproval(UPGRADE_WORD), true);
-  assert.equal(parseUpgradeApproval("升级"), true, "and in the language the chat is in");
-  assert.equal(parseUpgradeApproval("  Upgrade.  "), true, "as somebody actually types it");
-
-  // Whole-message, and for a sharper reason than the other verbs: this one authorises
-  // destroying a box, so a sentence *about* upgrading must never be read as consent.
-  assert.equal(parseUpgradeApproval("upgrade the deploy script"), false);
-  assert.equal(parseUpgradeApproval("升级一下文档里的版本号"), false);
+  const { UPGRADE_WORD, upgradePrompt } = await import("../host/upgrade.ts");
+  assert.ok(upgradePrompt("123456abcdef", "version").includes(UPGRADE_WORD + " 123456abcdef"));
+  assert.equal(parseUpgradeApproval(UPGRADE_WORD + " 123456abcdef"), "123456abcdef");
+  for (const phrase of ["升级", "upgrade", "/upgrade", "upgrade the deploy script", "/upgrade bad", "/upgrade 123456abcdef later"]) {
+    assert.equal(parseUpgradeApproval(phrase), undefined);
+  }
 });
 
 test("approving an upgrade needs a question pending and an admin to answer it", async () => {
@@ -2529,15 +2557,17 @@ test("approving an upgrade needs a question pending and an admin to answer it", 
   manager.register(adapter, true, "test");
   await started(manager);
 
-  const say = (identity: string) =>
-    adapter.inject({ identity, chatKey: "telegram:room", senderLabel: "who", text: "upgrade" });
+  const say = (identity: string, id = "123456abcdef") =>
+    adapter.inject({ identity, chatKey: "telegram:room", senderLabel: "who", text: "/upgrade " + id });
 
   // Nothing pending: the word is somebody talking about upgrading something, not
   // answering a question nobody asked. Not silence, and not a refusal either.
   assert.equal(await say("telegram:1"), NO_UPGRADE_WAITING);
   assert.deepEqual(approvals, []);
 
-  waiting = "0.31";
+  waiting = "123456abcdef";
+  assert.equal(await say("telegram:1", "0123456789ab"), NO_UPGRADE_WAITING);
+  assert.deepEqual(approvals, []);
 
   // Pending, but a driver is not an admin. A driver commands agents inside the rules;
   // replacing the machine they run on is changing the rules.

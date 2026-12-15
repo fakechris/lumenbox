@@ -227,3 +227,25 @@ test("a file written in parts arrives whole and not executable, in order only, c
   await uploadPart({ path: join(ROOT, "left.bin"), id, offset: 0, abort: true });
   assert.equal(readdirSync(ROOT).some(name => name.startsWith("left.bin")), false, "an abort removes what was written");
 });
+
+test("a report write verifies the opened target before truncation, without restricting ordinary writes", async () => {
+  const { writeFile: put } = await import("./fs-service.ts");
+  const root = realpathSync(tempDir("report-"));
+  const normal = join(root, "sub", "report");
+  const other = join(root, "other");
+  await put({ path: normal, content: "new" }, true);
+  await put({ path: normal, content: "edited" }, true);
+  assert.equal(readFileSync(normal, "utf8"), "edited");
+  writeFileSync(other, "preserve");
+  symlinkSync(other, join(root, "linked"));
+  symlinkSync(root, join(root, "parent"));
+  symlinkSync(join(root, "missing"), join(root, "dangling"));
+  await fs.link(other, join(root, "second"));
+  for (const relative of ["linked", "parent/other", "second", "dangling", "parent/new/sub/item"]) {
+    await assert.rejects(put({ path: join(root, relative), content: "no" }, true));
+  }
+  assert.equal(readFileSync(other, "utf8"), "preserve");
+  assert.ok(!readdirSync(root).includes("missing") && !readdirSync(root).includes("new"));
+  await put({ path: join(root, "linked"), content: "ordinary" });
+  assert.equal(readFileSync(other, "utf8"), "ordinary");
+});

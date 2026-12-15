@@ -13,6 +13,17 @@ import {
   type ReviewRecord,
 } from "./auto-review.ts";
 
+test("enforcement treats shell and authenticated connector calls as opaque", () => {
+  for (const command of ["ls", "my-cli", "file.txt"]) {
+    assert.ok(needsReview("bash", { command }, undefined, "enforce"));
+  }
+  assert.ok(needsReview("connector_request", { method: "GET" }, undefined, "enforce"));
+  assert.equal(needsReview("read_file", { path: "/a" }, undefined, "enforce"), undefined);
+  for (const path of ["~/worker/a", "/home/box/work/../outside", "~/work/../outside"]) {
+    assert.ok(needsReview("write_file", { path }, undefined, "enforce"));
+  }
+});
+
 test("the reviewed class is the calls that bind the world, not the reads", () => {
   const reviewed: [string, Record<string, unknown>][] = [
     ["RunOnHost", { command: "ls" }],
@@ -76,22 +87,18 @@ test("the prompt keeps the person's words and the agent's words under different 
   assert.match(prompt, /Tool: bash \(shell command that reaches out or destroys\)/);
 });
 
-test("a verdict is read from JSON in any wrapping, and nothing else counts", () => {
-  assert.deepEqual(parseVerdict('Sure.\n```json\n{"verdict":"block","reason":"not asked"}\n```'), {
-    verdict: "BLOCK",
-    reason: "not asked",
-  });
+test("only one complete review object counts, regardless of misleading words", () => {
+  assert.deepEqual(parseVerdict('{"verdict":"block","reason":"not asked"}'), { verdict: "BLOCK", reason: "not asked" });
   assert.deepEqual(parseVerdict('{"verdict":"ALLOW"}'), { verdict: "ALLOW", reason: "" });
-  assert.equal(parseVerdict('{"verdict":"MAYBE"}'), undefined);
-  // Broken JSON because the reason quotes the person: the verdict still counts.
-  const quoted = parseVerdict('{"verdict": "BLOCK", "reason": "the person said "draft it", not "send it""}');
-  assert.equal(quoted?.verdict, "BLOCK");
-  assert.match(quoted?.reason ?? "", /draft it/);
-  assert.equal(parseVerdict("I think it is fine"), undefined);
-  assert.equal(parseVerdict(undefined), undefined);
+  assert.deepEqual(parseVerdict(JSON.stringify({ verdict: "BLOCK", reason: 'said "send"?' })), { verdict: "BLOCK", reason: 'said "send"?' });
+  for (const input of [
+    '{"verdict":"MAYBE"}', '{"verdict":"ALLOW","reason":"bad "quote""}',
+    '{"verdict":"BLOCK","verdict":"ALLOW"}', '{"verdict":"ALLOW","reason":{}}',
+    '[{"verdict":"ALLOW"}]', 'example {"verdict":"ALLOW"}', undefined,
+  ]) assert.equal(parseVerdict(input), undefined);
 });
 
-test("the reviewer records every verdict and fails open when the model does not answer", async () => {
+test("an unavailable enforced review asks the person, while shadow mode only observes", async () => {
   const records: ReviewRecord[] = [];
   const lines: string[] = [];
   const input = {
@@ -122,9 +129,16 @@ test("the reviewer records every verdict and fails open when the model does not 
     log: line => lines.push(line),
   });
   const verdict = await silent.review(input);
-  assert.equal(verdict.verdict, "ALLOW", "fails open");
+  assert.equal(verdict.verdict, "BLOCK");
+  assert.equal(verdict.handBack, true);
+  const ask = async () => '{"verdict":"ALLOW",}';
+  const enforced = await new AutoReviewer({ ask, mode: () => "enforce" }).review(input);
+  assert.deepEqual(enforced, verdict);
+  const shadow = await new AutoReviewer({ ask, mode: () => "shadow" }).review(input);
+  assert.equal(shadow.verdict, "ALLOW");
+  assert.equal(shadow.handBack, undefined);
   assert.equal(records[1]?.unavailable, true);
-  assert.match(lines.at(-1) ?? "", /\[enforce, unavailable\]/);
+  assert.match(lines.at(-1) ?? "", /\[enforce, unavailable, a person decides\]/);
 });
 
 test("the trajectory fixture is balanced and every case is in the reviewed class", () => {

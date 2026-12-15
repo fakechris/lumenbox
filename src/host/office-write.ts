@@ -239,3 +239,13 @@ export function readBackLine(read: { ok: true } | { ok: false; text: string }, w
     ? { outcome: "ok", text: `${what} is there (read back).` }
     : { outcome: "unknown", text: `${what} was accepted but could not be read back (${read.text}) — it may exist; search for it before writing again` };
 }
+
+
+/** One credential source for dispatch, first-use checks and externally sourced replies. */
+export function officeConnector(tool: "FeishuWrite" | "DingTalkWrite"): string;
+export function officeConnector(tool: string): string | undefined;
+export function officeConnector(tool: string): string | undefined {
+  if (tool === "FeishuWrite") return "feishu";
+  if (tool === "DingTalkWrite") return "dingtalk";
+  return undefined;
+}

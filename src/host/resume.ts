@@ -32,7 +32,7 @@ import type { ExecutionStepRecord, ExecutionSelectionRecord, ExecutionMaintenanc
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import type { GoalMarker } from "./goal-mode.ts";
 import type { AgentVersion } from "./agent-version.ts";
-import { appendLine, archiveSettled, archivePaths, type LedgerKind } from "./jsonl.ts";
+import { appendLineDurably, appendLine, archiveSettled, archivePaths, type LedgerKind } from "./jsonl.ts";
 import { Notifier } from "./notifier.ts";
 import { redactDeep } from "./secret-redaction.ts";
 import { dirname, join } from "node:path";
@@ -100,6 +100,7 @@ interface BeginRecord {
    * Optional because records written before the field existed have to keep replaying, and an
    * id synthesised for them would join their rows to nothing while looking like a grouping.
    */
+  recoveryOwner?: RecoveryOwner;
   routineRunId?: string;
   workId?: string;
   goal?: GoalMarker;
@@ -165,6 +166,7 @@ interface EndRecord {
   how: string;
   /** The failure class, when `how` is failed (failure-taxonomy.ts). */
   category?: string;
+  modelFailure?: string;
   /**
    * What this turn read and kept, as the self-describing pointers say it (INV-659, INV-665).
    *
@@ -222,11 +224,14 @@ type LedgerRecord = BeginRecord | EndRecord | CleanRecord | EndingRecord | Execu
 /** How the approval a turn was parked on ended, for the result its waiting call is given. `gone`: it no longer waits and nothing says how. */
 export interface InterruptedTurnApproval { id: string; how: "allowed" | "refused" | "expired" | "gone" }
 
+export type RecoveryOwner = { kind: "person" } | { kind: "child"; scope: import("./child-scope.ts").ChildScope };
+
 /** Persisted on the recovery admission, so a second restart retains its lineage. */
 export interface ResumeMarker {
   taskBinding?: TaskBinding;
   id: string;
   attempt: number;
+  recoveryOwner?: RecoveryOwner;
   routineRunId?: string;
   workId?: string;
   personCanAnswer?: true;
@@ -267,6 +272,7 @@ export interface InterruptedTurn {
    * case: it goes into the begin record and never comes out of this shape, so the lineage
    * exists on disk and never reaches the code that resumes.
    */
+  recoveryOwner?: RecoveryOwner;
   routineRunId?: string;
   workId?: string;
   goal?: GoalMarker;
@@ -320,6 +326,7 @@ export class TurnLedger {
     about: string;
     id: string;
     resumeOf?: string;
+    recoveryOwner?: RecoveryOwner;
     routineRunId?: string;
     workId?: string;
     goal?: GoalMarker;
@@ -351,6 +358,7 @@ export class TurnLedger {
       agentId: options.agentId,
       at: (options.now ?? new Date()).toISOString(), boot: this.boot,
       ...(options.resumeOf !== undefined ? { resumeOf: options.resumeOf } : {}),
+      ...(options.recoveryOwner ? { recoveryOwner: options.recoveryOwner } : {}),
       ...(options.routineRunId ? { routineRunId: options.routineRunId } : {}), ...(options.workId !== undefined ? { workId: options.workId } : {}),
       ...(options.goal !== undefined ? { goal: options.goal } : {}),
       ...(options.personCanAnswer === true ? { personCanAnswer: true as const } : {}),
@@ -445,13 +453,14 @@ export class TurnLedger {
   }
 
   /** Records that a turn is over, however it ended. */
-  end(id: string, how: string, now = new Date(), category?: string, evidence?: readonly KeptEvidence[]): void {
+  end(id: string, how: string, now = new Date(), category?: string, evidence?: readonly KeptEvidence[], modelFailure?: string): void {
     this.append({
       id,
       event: "end",
       at: now.toISOString(),
       how,
       ...(category !== undefined ? { category } : {}),
+      ...(modelFailure !== undefined ? { modelFailure } : {}),
       ...(evidence !== undefined && evidence.length > 0 ? { evidence: [...evidence] } : {}),
     });
     this.executionCommitted(id); this.pendingExecution.delete(id);
@@ -535,6 +544,7 @@ export class TurnLedger {
           ...(record.conversation !== undefined ? { conversation: record.conversation } : {}),
           ...(record.contextEpoch !== undefined ? { contextEpoch: record.contextEpoch } : {}),
           ...(record.contextMode !== undefined ? { contextMode: record.contextMode } : {}),
+          ...(record.recoveryOwner ? { recoveryOwner: record.recoveryOwner } : {}),
           ...(record.routineRunId ? { routineRunId: record.routineRunId } : {}), ...(record.workId !== undefined ? { workId: record.workId } : {}),
           ...(record.goal !== undefined ? { goal: record.goal } : {}),
           ...(record.personCanAnswer === true ? { personCanAnswer: true as const } : {}),
@@ -583,12 +593,12 @@ export class TurnLedger {
    * result and cost are read from. By the message's id rather than by agent and time, so a neighbouring
    * chat of the same agent that failed meanwhile is not taken for the routine's turn.
    */
-  turnsOf(messageId: string): { ids: Set<string>; ends: { how: string; category?: string }[] } {
+  turnsOf(messageId: string): { ids: Set<string>; ends: { how: string; category?: string; modelFailure?: string }[] } {
     const ids = new Set<string>();
-    const ends: { how: string; category?: string }[] = [];
+    const ends: { how: string; category?: string; modelFailure?: string }[] = [];
     for (const record of this.read()) {
       if (record.event === "begin" && (record.causedBy?.includes(messageId) === true || (record.resumeOf !== undefined && ids.has(record.resumeOf)))) ids.add(record.id);
-      else if (record.event === "end" && ids.has(record.id)) ends.push({ how: record.how, ...(record.category !== undefined ? { category: record.category } : {}) });
+      else if (record.event === "end" && ids.has(record.id)) ends.push({ how: record.how, ...(record.modelFailure ? { modelFailure: record.modelFailure } : {}), ...(record.category !== undefined ? { category: record.category } : {}) });
     }
     return { ids, ends };
   }
@@ -738,7 +748,10 @@ export const STEP_LEDGER_KIND: LedgerKind = "queue";
 
 const STEP_COMPACT_AT = envNumber("AGENTBOX_STEP_LEDGER_COMPACT_AT", 5_000);
 
+type Source = import("./egress-taint.ts").TaintSource;
 type StepRecord =
+  | { turnId: string; event: "tracking" }
+  | { turnId: string; event: "source"; source: Source }
   | { turnId: string; event: "pending"; toolUseId: string; name: string; at: string }
   | { turnId: string; event: "settled"; toolUseId: string; at: string }
   | { turnId: string; event: "awaiting_approval"; toolUseId: string; approvalId: string; at: string }
@@ -782,6 +795,24 @@ export class StepLedger {
   /** Written before the call is dispatched. */
   pending(turnId: string, toolUseId: string, name: string, now = new Date()): void {
     this.append({ turnId, event: "pending", toolUseId, name, at: now.toISOString() }, true);
+  }
+
+  /** Proves tracking preceded the first model call, even when no tool ran.
+   * Missing evidence recovers as unknown. This alone is never a dispatched step. */
+  beginTracking(turnId: string): void {
+    this.append({turnId, event:"tracking"});
+  }
+
+  /** Persist the category only. A failed checkpoint must stop dispatch before the read. */
+  markSource(turnId: string, source: Source): void {
+    this.append({turnId, event:"source", source}, true);
+  }
+
+  sourcesOf(id: string): Source[] {
+    const records = this.read().filter(record => record.turnId === id);
+    if (!records.some(r => r.event === "tracking")) return ["unknown"];
+    return records.flatMap(record => record.event !== "source" ? [] :
+      [record.source === "outside" || record.source === "vault" ? record.source : "unknown"]);
   }
 
   /** Written after the call's result is in the transcript. */
@@ -832,6 +863,7 @@ export class StepLedger {
   private openByTurn(): Map<string, Map<string, OpenStep>> {
     const turns = new Map<string, Map<string, OpenStep>>();
     for (const record of this.read()) {
+      if (record.event === "source" || record.event === "tracking") continue;
       let open = turns.get(record.turnId);
       if (open === undefined) {
         open = new Map();
@@ -855,7 +887,7 @@ export class StepLedger {
     if (this.path === undefined) return true;
     try {
       mkdirSync(dirname(this.path), { recursive: true });
-      appendLine(this.path, JSON.stringify(redactDeep(record)));
+      (record.event === "source" ? appendLineDurably : appendLine)(this.path, JSON.stringify(redactDeep(record)));
       this.lines += 1;
       return true;
     } catch (error) {

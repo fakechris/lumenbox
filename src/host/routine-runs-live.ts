@@ -38,7 +38,7 @@ import type { RunResult } from "./run-result.ts";
 import type { RoutineOutcomeDeclaration } from "./routine-outcome.ts";
 
 type Routine = { slug: string; name: string; boxId?: string; urgency?: Urgency; escalate?: string };
-type Outcome = { result?: RunResult | undefined; reason?: string | undefined; code?: string | undefined };
+type Outcome = { modelFailure?: string; result?: RunResult | undefined; reason?: string | undefined; code?: string | undefined };
 type Started = { ok: true } | { ok: false; reason: string };
 
 /**
@@ -49,6 +49,7 @@ type Started = { ok: true } | { ok: false; reason: string };
  */
 export interface Run extends AuthorityCarrier {
   onAdmitted?: () => void;
+  admitted?: true;
   reconcile?: boolean;
   routineSlug?: string;
   hostOutbound?: boolean;
@@ -270,8 +271,14 @@ export class LiveRuns {
 
   /** Resolve a late child by the original run even when two boxes share a conversation name. */
   activeIn(conversation: string, workId?: string): Run | undefined {
-    for (const run of this.going.values()) if (run.conversation === conversation && (!workId || run.id === workId)) return run;
-    return undefined;
+    let found: Run | undefined;
+    for (const run of this.going.values()) {
+      if (run.conversation !== conversation) continue;
+      if (workId !== undefined) { if (run.id === workId) return run; continue; }
+      if (found) return undefined; // ambiguous inspection across boxes
+      found = run;
+    }
+    return found;
   }
 
   /**
@@ -286,7 +293,7 @@ export class LiveRuns {
 
   /** Which retry a run that ended this way is owed, when it is: `taken` is the retry that run itself was. */
   retryOwed(key: string, outcome: Outcome, taken: number | undefined): number | undefined {
-    if (outcome.result !== "failed" || !passingFailure(outcome.reason)) return undefined;
+    if (outcome.result !== "failed" || outcome.code !== undefined || !passingFailure(outcome.modelFailure)) return undefined;
     const n = (taken ?? 0) + 1;
     return n <= ROUTINE_RETRIES && this.doors.holds.holdOf(key) === undefined ? n : undefined;
   }
@@ -327,16 +334,14 @@ export class LiveRuns {
   }
 
   finish(skill: Routine, key: string, agent: string, outcome: Outcome, deliver: string | undefined,
-    original: Retry | undefined, run: string, ids: string[], inspect: boolean, response: boolean): void {
+    original: Retry | undefined, run: string, ids: string[], inspect: boolean): void {
     // Scheduling consumed the pending retry, but admission can still decline its turn.
     if (tookNothing(outcome.code)) {
       if (original) this.missedRetry(key, skill, original, outcome.code);
       return;
     }
-    if (!(response && outcome.code === "desktop_unavailable")) {
-      try { this.doors.noted?.(skill, agent, outcome, ids, run, inspect); }
-      catch (error) { this.doors.log(skill.name + ": could not note the end: " + String(error)); }
-    }
+    try { this.doors.noted?.(skill, agent, outcome, ids, run, inspect); }
+    catch (error) { this.doors.log(skill.name + ": could not note the end: " + String(error)); }
     this.settle(skill, key, agent, outcome, deliver);
   }
 

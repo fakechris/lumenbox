@@ -9,7 +9,7 @@ import { taskAttentionChanged, wakeOnPersonWord } from "./task-attention.ts"; im
 import { longRequestLimits } from "./long-request.ts";
 import { summarizeTaskProgress } from "./task-progress.ts";
 import { progressLines } from "./task-progress-view.ts";
-import { WorkAttention, type WorkStamp, workStateConversation } from "../agents/work-attention.ts";
+import { userAdmission, WorkAttention, type WorkStamp, workStateConversation } from "../agents/work-attention.ts";
 import { randomUUID } from "node:crypto";
 import { auditConversation, auditCurrent, isAuditConversation } from "./audit-context.ts";
 import { admitProgressMessage } from "./progress-admission.ts";
@@ -153,14 +153,15 @@ import { conversationIdle } from "../agents/conversation-idle.ts";
 import type { HostProcessDeps, HostRunner } from "./host-runner.ts";
 import type { Vault } from "./vault.ts";
 import type { OAuthGate } from "./oauth.ts";
-import { readsExternalContent, Rememberer, summariseExchange, turnReadOutside } from "./remember.ts"; import { inboundChannel } from "./model-text.ts";
+import { readsExternalContent, Rememberer, summariseExchange, turnReadOutside } from "./remember.ts";
 import type { HistoryEntry } from "./compaction.ts";
 import { memoryRef } from "./memory.ts";
 import type { PitfallSource } from "./pitfalls.ts";
 import { type OrgSkillRoot, SkillCache } from "./skills.ts";
 import { parseSchedule, type Schedule, type Scheduled, Scheduler } from "./schedule.ts"; import { lastPersonMessage } from "./routine-idle.ts"; import { goalLimitAlerts } from "./continuous-work.ts";
-import { heartbeatAgentOf, heartbeatItems, heartbeatSlug, readStanding, standingBoxDir } from "./standing.ts";
-import { UsageLog } from "./usage.ts"; import type { SpendLimits } from "./spend-limits.ts"; import { PersonRecords } from "./person.ts"; import { ORG_KNOWLEDGE_FILE, OrgKnowledge } from "./org-knowledge.ts"; import { MEMORY_CONFLICTS_FILE, MemoryConflicts } from "./memory-conflicts.ts"; import { boxRegistrationModeAt } from "./installation.ts"; import { principalsPath } from "./principals.ts";
+import { bindHeartbeat } from "./routine-runner.ts";
+import { heartbeatItems, heartbeatSlug, readStanding, standingBoxDir } from "./standing.ts";
+import { UsageLog } from "./usage.ts"; import type { SpendLimits } from "./spend-limits.ts"; import { PersonRecords } from "./person.ts"; import { ORG_KNOWLEDGE_FILE, OrgKnowledge } from "./org-knowledge.ts"; import { MEMORY_CONFLICTS_FILE, MemoryConflicts } from "./memory-conflicts.ts"; import { boxRegistrationModeAt } from "./installation.ts"; import { Principals, principalsPath } from "./principals.ts";
 import { AcpDelegates } from "./acp-delegate.ts";
 import { worktreeState } from "./worktree-state.ts";
 import { CredentialChecks } from "./credential-waits.ts";
@@ -353,14 +354,14 @@ export class Orchestrator {
         continue;
       }
       if (heartbeatItems(text).length === 0) continue;
-      out.push({
+      out.push(bindHeartbeat({
         slug: heartbeatSlug(agent.id),
         name: `${agent.profile.name}'s heartbeat`,
         path: `${standingBoxDir(agent.id, standingRoot(this.boxEntryOf(agent.id)))}/HEARTBEAT.md`,
         schedule: HEARTBEAT_SCHEDULE,
         runAs: agent.id,
         boxId: this.registry.boxOf(agent.id).id,
-      });
+      }, agent.id, agent.profile.name));
     }
     return out;
   }
@@ -705,12 +706,11 @@ export class Orchestrator {
     // A skill runs on the box its file is in, as that box's first agent; the installation's first agent only when the box has none.
     defaultAgent: boxId =>
       (boxId !== undefined ? this.registry.agentsIn(boxId)[0]?.id : undefined) ?? this.registry.list()[0]?.id,
-    // A heartbeat is the agent's own routine — its HEARTBEAT.md — so it runs as that agent, as a skill runs as its writer.
-    writerOf: slug => {
-      const owner = heartbeatAgentOf(slug);
-      if (owner === undefined) return this.skillProvenance.writerOf(slug);
-      const agent = this.registry.tryGet(owner);
-      return agent === undefined ? undefined : { agentId: agent.id, agentName: agent.profile.name };
+    writerOf: (slug, boxId) => {
+      const writer = this.skillProvenance.writerOf(slug);
+      if (!writer || !this.registry.tryGet(writer.agentId)) return;
+      if (boxId && this.registry.boxOf(writer.agentId).id !== boxId) return;
+      return writer;
     },
     // So the scheduler can tell "agent: Ada" from "agent: <somebody else>" — the gate it applies to a name that came out of a writable file.
     resolveAgent: name => {
@@ -837,9 +837,9 @@ export class Orchestrator {
     if (this.tasks !== undefined) this.tasks.onChange(task => this.maybeLearnFrom(task));
     this.scopes = options.scopes === null ? undefined : (options.scopes ?? new ScopeStore());
     this.bundles = options.bundles ?? new BundleStore();
-    this.rules =
-      options.rules ??
-      new RuleStore(undefined, change => this.policy.notifyRulesLoaded(change), line => console.error(`[rules] ${line}`));
+    this.registry = options.registry ?? new AgentRegistry();
+    this.rules = options.rules ??
+      new RuleStore(undefined, change => this.policy.notifyRulesLoaded(change), line => console.error(`[rules] ${line}`), () => ({ agents: this.registry.list().map(a => ({id: a.id, name: a.profile.name})), principals: new Principals().list() }), join(agentboxHome(), "rule-subjects"));
     this.mcpFromConfig = options.mcp === undefined;
     const mcpLog = (line: string) => console.error(`[mcp] ${this.options.vault ? outboundRedactor(this.options.vault.heldValues())(line) : line}`);
     this.mcp =
@@ -904,7 +904,6 @@ export class Orchestrator {
             })(),
             log: line => console.error(`[hooks] ${line}`),
           }));
-    this.registry = options.registry ?? new AgentRegistry();
     this.borrowed = new BorrowedDesktops({ lease: this.display, registry: this.registry, boxFor: agentId => this.boxFor(agentId), boxById: boxId => this.boxClients.get(boxId),
       path: join(agentboxHome(), "borrowed-desktops.json"), log: line => console.error(`[desktop] ${line}`) });
     this.templateImportPlanner = new TemplateImportPlanner(this.registry, new TemplateRecipePathStore(), boxId => this.boxClientById(boxId));
@@ -1802,11 +1801,16 @@ export class Orchestrator {
     conversation: string,
     acknowledge: () => void, { turnId, executionId }: Pick<TurnDeps, "turnId" | "executionId">
   ): Promise<TurnOutcome> {
-    // A resume or continuation may carry only the conversation. Restore the original admission.
-    if (conversation.startsWith("fork/") && inbound[0] && !inbound[0].childScope) {
-      const fork = this.pendingWork?.forks?.byChildConversation(agent.id, conversation);
-      if (fork?.childScope) inbound = [{ ...inbound[0], ...childAdmission(fork.childScope, fork.id) }, ...inbound.slice(1)];
+    const first = inbound[0], owner = first?.resumeOf?.recoveryOwner;
+    if (first && owner?.kind === "child") {
+      const ref = first.resumeOf?.taskBinding?.parent?.forkId ?? first.resumeOf!.id;
+      inbound = [{ ...first, ...childAdmission(owner.scope, ref) }, ...inbound.slice(1)];
     }
+    if (isForkChild(conversation) && !inbound[0]?.childScope) {
+      throw new Error("Missing child admission. Review the original work with the parent before starting a new fork.");
+    }
+    if (inbound[0]?.childScope?.routineParent && !inbound[0].childScope.routineParent.runId)
+      throw new Error("The parent routine execution cannot be verified. Start from its next authorized run.");
     const principalId = inbound[0]?.principalId; await this.turnOpening(agent.id, inbound).catch(() => undefined);
     return this.executionCaller.run({
       agentId: agent.id,
@@ -2392,7 +2396,7 @@ export class Orchestrator {
       void this.rememberer
         .record({
           agentId: agent.id,
-          text: summariseExchange(text, said, options.synthetic === true || inboundChannel({ fromId: "user", text, ...(options.origin !== undefined ? { origin: options.origin } : {}) }) !== "person" ? "host" : "person"),
+          ...summariseExchange(text, said, userAdmission(options)),
           ref,
           conversation,
           ...(external ? { external: true } : {}),
@@ -2547,8 +2551,8 @@ export class Orchestrator {
         (this.registry.readTranscript(agentId, conversation) as { role?: string; kind?: string; text?: string }[])
           .filter(entry => entry.role === "assistant" && entry.kind === undefined && typeof entry.text === "string")
           .at(-1)?.text,
-      deliver: this.tell,
-      noteQueued: (agentId, conversation, tag) => this.bus.hasQueuedText(agentId, conversation, tag),
+      deliver: (a, text, c, w, forkReceipt) => told(this.bus.deliverSystem(a, text, c, w, undefined, undefined, undefined, { forkReceipt }), a),
+      noteQueued: (a, c, id) => this.bus.hasQueuedFork(a, c, { forkReceipt: id }),
       agentExists: agentId => this.registry.tryGet(agentId) !== undefined,
       // An engine's report is read the same way after a restart as during a run (INV-908).
       settleExited: async (fork, status) => this.noteJobEnded(fork.child, { ...status, running: false }),

@@ -31,9 +31,11 @@
 import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join, resolve, sep } from "node:path";
+import { isAbsolute, join, resolve, sep } from "node:path";
 import { agentboxHome } from "../config.ts";
+import { bindRule, type RuleDirectory } from "./rule-subjects.ts";
 import { fieldValue, isRuleEffect, RULE_EFFECTS, RULE_FIELDS, ruleField, type RuleEffect, type RuleFieldTarget } from "./rules-grammar.ts";
+import { DOCKER_HOME } from "./box-paths.ts";
 import { plainWords, prefixCovers } from "./command-prefix.ts";
 import { namesTool } from "./local-tool-names.ts";
 
@@ -120,8 +122,12 @@ export function parseRuleFile(id: string, content: string): { rule?: Rule; probl
   };
 }
 
-function expandHome(path: string): string {
-  return path === "~" || path.startsWith("~/") ? `${homedir()}${path.slice(1)}` : path;
+function expandHome(path: string, home: string): string {
+  return path === "~" || path.startsWith("~/") ? `${home}${path.slice(1)}` : path;
+}
+
+export function hasFileTarget(tool: string): boolean {
+  return ["read_file", "write_file", "edit_file", "list_dir", "browser_upload"].includes(tool);
 }
 
 function hostMatches(host: string, patterns: readonly string[]): boolean {
@@ -150,6 +156,8 @@ export interface RuleCaller {
   /** The agent making the call, for a rule with an `agent:` matcher (INV-1664). */
   agentId?: string;
   agentName?: string;
+  onHostBox?: boolean;
+  external?: boolean;
 }
 
 export function ruleMatches(
@@ -161,19 +169,12 @@ export function ruleMatches(
   const agents = rule.agents ?? [];
   const paths = rule.paths ?? [];
   if (rule.tools.length === 0 && rule.commands.length === 0 && rule.hosts.length === 0 && paths.length === 0 && rule.principals.length === 0 && agents.length === 0) return false;
-  if (agents.length > 0) {
-    // The same fail-closed shape as a principal: a rule about one agent never reaches a call nobody named.
-    const calling = [caller?.agentId, caller?.agentName].filter((value): value is string => value !== undefined && value !== "").map(value => value.toLowerCase());
-    if (!agents.some(value => calling.includes(value.toLowerCase()))) return false;
-  }
-  if (rule.principals.length > 0) {
-    // Fail closed on an unattributed turn: a schedule, a webhook and a restart all arrive
-    // with nobody attached, and a person's standing allowance is not theirs to inherit.
-    const named = [caller?.id, caller?.name].filter((value): value is string => value !== undefined && value !== "");
-    if (named.length === 0) return false;
-    const wanted = rule.principals.map(value => value.toLowerCase());
-    if (!named.some(value => wanted.includes(value.toLowerCase()))) return false;
-  }
+  const matches = (values: readonly string[], id?: string, name?: string) => {
+    if (!values.length) return true;
+    if (rule.effect === "allow") return !!id && values.includes(id);
+    return values.some(value => [id,name].some(s => !!s && s.toLowerCase() === value.toLowerCase()));
+  };
+  if (!matches(agents, caller?.agentId, caller?.agentName) || !matches(rule.principals, caller?.id, caller?.name)) return false;
   if (rule.tools.length > 0 && !rule.tools.includes("*") && !namesTool(rule.tools, tool)) return false; // a rule naming RunOnHost names local_run (INV-2394)
   if (rule.commands.length > 0) {
     const command = typeof input.command === "string" ? input.command.trim() : "";
@@ -182,13 +183,27 @@ export function ruleMatches(
       : command.startsWith(prefix))) return false;
   }
   if (rule.hosts.length > 0) {
+    // Only these built-ins consume a top-level URL as their destination. A caller
+    // adding an unused field or an opaque service argument cannot earn an allow.
+    if (rule.effect === "allow" && (caller?.external || !["WebFetch", "browser_open", "PoppyRequest"].includes(tool))) return false;
     const host = hostOfInput(input);
     if (host === undefined || !hostMatches(host, rule.hosts)) return false;
   }
   if (paths.length > 0) {
-    // Resolved, so `~/proj/../.ssh` is judged where it lands; a call with no path never matches.
-    const path = typeof input.path === "string" && input.path !== "" ? resolve(expandHome(input.path)) : undefined;
-    if (path === undefined || !paths.some(dir => { const base = resolve(expandHome(dir)); return path === base || path.startsWith(base.endsWith(sep) ? base : `${base}${sep}`); })) return false;
+    if (rule.effect === "allow" && (caller?.external || !hasFileTarget(tool))) return false;
+    const raw = input.path;
+    if (typeof raw !== "string" || !raw) return false;
+    const home = caller?.onHostBox === false ? DOCKER_HOME : homedir();
+    // Boxd resolves a literal path. It never expands a shell tilde. Worktree
+    // relative paths are anchored by dispatch. An unknown cwd cannot grant an allow.
+    if (rule.effect === "allow" && !isAbsolute(raw)) return false;
+    const path = resolve(expandHome(raw, home));
+    if (!paths.some(dir => {
+      const target = expandHome(dir, home);
+      if (rule.effect === "allow" && !isAbsolute(target)) return false;
+      const base = resolve(target);
+      return path === base || path.startsWith(base.endsWith(sep) ? base : base + sep);
+    })) return false;
   }
   return true;
 }
@@ -230,7 +245,9 @@ export class RuleStore {
     private readonly dir: string = rulesDir(),
     /** Told once when the set of rules changes, with what it became — the audit row. */
     private readonly onChange: (change: { hash: string; ids: string[]; problems: { id: string; problem: string }[] }) => void = () => {},
-    private readonly log: (line: string) => void = () => {}
+    private readonly log: (line: string) => void = () => {},
+    private readonly directory?: RuleDirectory,
+    private readonly bindings = join(dir, ".subjects")
   ) {
     this.reload();
   }
@@ -249,7 +266,10 @@ export class RuleStore {
           continue;
         }
         const parsed = parseRuleFile(id, content);
-        if (parsed.rule !== undefined) rules.push(parsed.rule);
+        if (parsed.rule !== undefined) {
+          try { rules.push(bindRule(parsed.rule, this.bindings, this.directory)); }
+          catch { problems.push({ id, problem: "Cannot verify allowance identity. Check the roster, use exact registered ids and ensure the identity bindings directory is writable." }); }
+        }
         else problems.push({ id, problem: parsed.problem ?? "invalid" });
       }
     }

@@ -452,6 +452,7 @@ class OpenAIWireStream {
 
 export class OpenAIWireError extends Error {
   readonly parameterError: boolean;
+  readonly error?: { code: unknown; type: unknown };
 
   constructor(readonly status: number, detail: string) {
     super(`${status} ${detail.slice(0, 2000)}`);
@@ -459,6 +460,7 @@ export class OpenAIWireError extends Error {
     if (status >= 400 && status < 500) {
       try {
         const error = JSON.parse(detail)?.error;
+        this.error = { code: error?.code, type: error?.type };
         this.parameterError = Boolean(error?.param) || error?.code === "unsupported_parameter";
       } catch { /* Non-JSON gateway errors have no parameter metadata. */ }
     }

@@ -41,6 +41,7 @@ export type RoutineWork = { run?: string; alertIds?: string[]; code?: string; in
 
 /** A name-only manual retry cannot restore an event's input, alert scope or an uncertain side effect. */
 export function canRetryException(entry: { kind: string; work?: RoutineWork; outcome?: string; help?: unknown }): boolean {
+  if (entry.kind === "job") return false; // A display excerpt has neither a replay recipe nor authorization.
   if (entry.kind !== "routine") return true;
   return !(entry.outcome && !entry.work) && !entry.help && entry.outcome !== "unreported" && !entry.work?.alertIds?.length && !entry.work?.inspect &&
     entry.work?.code !== "interrupted" && entry.work?.code !== "delivery_unconfirmed";

@@ -1,4 +1,5 @@
 /** A decision replay has a text model and frozen observations. It has no dispatch, Box, chat or queue handle. */
+import { isHelpCode } from "./routine-help.ts";
 import { randomUUID } from "node:crypto";
 import type { RoutineRun } from "./routine-runs.ts";
 import { originalPrompt } from "./routine-help.ts";
@@ -54,7 +55,7 @@ export function sampleOf(run: RoutineRun, entries: readonly unknown[], guidance:
   const observed = {
     input: input ? clean(input) : undefined, definition: run.process?.definition, message: source?.messageId,
     run: run.run, at: run.at, result: run.outcome, code: run.code, reason: clean(run.reason ?? ""), answer: clean(run.said ?? "").slice(0, 1600),
-    requestedHelp: run.code?.startsWith("help_") ?? false, sends: [...actions.values()], tools: visible, gaps: [...new Set(gaps)],
+    requestedHelp: isHelpCode(run.code), sends: [...actions.values()], tools: visible, gaps: [...new Set(gaps)],
   };
   // Never give the replay model the original disposition, answer, send result or target verdict.
   const observations = visible.filter(t => t.replayed);

@@ -49,10 +49,14 @@ export const RULE_FIELDS: readonly RuleField[] = [
   { key: "tool", aliases: ["tools"], target: "tools", list: true, required: false, matcher: true, means: "Tool names, or * for any tool.", example: "bash, RunOnHost" },
   { key: "command", aliases: ["commands"], target: "commands", list: true, required: false, matcher: true,
     means: "For bash / RunOnHost: allow requires a prefix of complete literal words in a simple command. ask and deny match text prefixes, including compound commands.", example: "jira comment" },
-  { key: "host", aliases: ["hosts"], target: "hosts", list: true, lowercase: true, required: false, matcher: true, means: "For a tool whose input carries a URL (browser_open, WebFetch): the URL's host, exact or *.example.com.", example: "*.atlassian.net" },
-  { key: "path", aliases: ["paths"], target: "paths", list: true, required: false, matcher: true, means: "For a tool whose input carries a path (write_file, edit_file): the path is this directory or under it; `~` is the home directory (INV-1700).", example: "~/proj" },
-  { key: "principal", aliases: ["principals"], target: "principals", list: true, required: false, matcher: true, means: "Only while the turn runs for one of these people, by principal id or name (INV-156). A turn nobody is attributed to — a schedule, a webhook, a restart — never matches.", example: "Chris" },
-  { key: "agent", aliases: ["agents"], target: "agents", list: true, required: false, matcher: true, means: "Only for these agents' own calls, by id or name (INV-1664). A call by any other agent, or by nobody in particular, never matches.", example: "Nova" },
+  { key: "host", aliases: ["hosts"], target: "hosts", list: true, lowercase: true, required: false, matcher: true,
+    means: "For browser_open, WebFetch and PoppyRequest, the requested URL's host, exact or *.example.com. Shell commands and redirects need network controls.", example: "*.atlassian.net" },
+  { key: "path", aliases: ["paths"], target: "paths", list: true, required: false, matcher: true,
+    means: "File tools only. Match the requested absolute path under this directory. In rules ~ means the execution home. Filesystem controls govern symlinks.", example: "~/proj" },
+  { key: "principal", aliases: ["principals"], target: "principals", list: true, required: false, matcher: true,
+    means: "Only while the turn runs for one of these people, by principal id or name (INV-156). Allow rules bind a unique registered name to its id on first load. Use registered ids to resolve a collision. A turn nobody is attributed to — a schedule, a webhook, a restart — never matches.", example: "Chris" },
+  { key: "agent", aliases: ["agents"], target: "agents", list: true, required: false, matcher: true,
+    means: "Only for these agents' own calls, by id or name (INV-1664). Allow rules bind names once, just like principal. A call by any other agent, or by nobody in particular, never matches.", example: "Nova" },
 ];
 
 /** The body: the standing instruction the reviewer reads. Required, because a rule nobody can read is a rule nobody can follow. */

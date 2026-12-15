@@ -276,3 +276,19 @@ test("a create that cannot be read back is unknown, and says to search before wr
     assert.ok(out.isError && dup.isError, "the task list is empty in the stub, so the second try reads back the same way");
   } finally { stub.restore(); }
 });
+
+test("a lost connector write reply returns unknown after one attempt, even with a caller-supplied key", async () => {
+  const prior = globalThis.fetch;
+  let attempts = 0;
+  globalThis.fetch = async () => { attempts++; throw new Error("lost reply"); };
+  try {
+    for (const method of ["GET", "PUT", "DELETE", "POST", "PATCH"]) {
+      for (const headers of [{}, { "Idempotency-Key": "ticket" }]) {
+        attempts = 0;
+        const result = await dispatchTool("connector_request", { connector: "feishu", method, headers, path: "/item" }, context([]));
+        assert.equal(result.outcome, "unknown");
+        assert.equal(attempts, method === "GET" ? 2 : 1, method);
+      }
+    }
+  } finally { globalThis.fetch = prior; }
+});

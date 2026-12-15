@@ -20,7 +20,7 @@ import { ignoredText } from "./attention.ts";
 import { Deliveries, type Delivery } from "./deliveries.ts";
 import { DeliveryRecovery, type UnsentReply } from "./delivery-recovery.ts";
 import { describePurpose } from "./outbound.ts";
-import { Outbox, OUTBOX_MAX_ATTEMPTS, outboundId } from "./outbox.ts";
+import { NotDelivered, Outbox, OUTBOX_MAX_ATTEMPTS, outboundId } from "./outbox.ts";
 import { carryDraft, unsendDraft } from "./outbox-carry.ts";
 import { DRAFT_RESUME_MS, OutboxDrafts } from "./outbox-drafts.ts";
 import { PolicyGate } from "./policy.ts";
@@ -207,7 +207,7 @@ function draftWorld() {
     const policy = new PolicyGate({ path: join(dir, "policy.jsonl"), now: () => new Date(clock), spentSince: () => 0 });
     const outbox = new Outbox(join(dir, "outbox.jsonl"));
     const sender = new OutboxSender(outbox, () => {}, async () => {}, () => new Date(clock));
-    const adapter = { sendToChat: async (_chatKey: string, text: string) => { if (door.fails > 0) { door.fails -= 1; throw new Error("vendor 502"); } door.sent.push(text); } };
+    const adapter = { sendToChat: async (_chatKey: string, text: string) => { if (door.fails > 0) { door.fails -= 1; throw new NotDelivered("rejected before dispatch"); } door.sent.push(text); } };
     const push = (chatKey: string, text: string, purpose: Parameters<OutboxSender["send"]>[0]["purpose"]) => sender.send({ adapter, chatKey, text, purpose });
     drafts.connect({ chatFor: () => "feishu:oc_room", deliver: carryDraft({ push, outbox }), unsent: draft => unsendDraft(outbox, draft), tell: (_agent, _conversation, text) => told.push(text), note: (_task, text) => notes.push(text) });
     const finishing: Promise<unknown>[] = [];

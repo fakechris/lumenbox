@@ -29,7 +29,7 @@ const PRICES = `---\nname: Price watch\ndescription: Use when prices are to be c
 test("an agent-written routine with no mode observes; one asked for ten nights runs ten and says once that it ended; a person's routine is unchanged (INV-2654)", { timeout: 120_000 }, async () => {
   const { mock } = await import("node:test");
   const { Scheduler } = await import("./schedule.ts");
-  const { runRoutine } = await import("./routine-run.ts");
+  const { runRoutine } = await import("./scenario-routine.ts");
   const { RoutineResultLedger } = await import("./routine-resolve.ts");
   const { routinesOf } = await import("./routine-kinds.ts");
   const { parseSkillFile, skillFrom } = await import("./skills.ts");
@@ -78,7 +78,7 @@ test("an agent-written routine with no mode observes; one asked for ten nights r
         const boot = () => {
           const scheduler = new Scheduler({
             due: async () => routines(),
-            run: (agent, prompt, deliver, slug, toolScope, deliverWhen, identity, origin) => {
+            run: (agent, prompt, deliver, slug, toolScope, deliverWhen, identity, origin, urgency, liveRun) => {
               const run = runRoutine({
                 registry, bus, usage: { spentByTurns: () => 0 },
                 prompt: (id, text, options) => registry.withContext(id, options.conversation ?? "main", async () => {
@@ -87,7 +87,7 @@ test("an agent-written routine with no mode observes; one asked for ten nights r
                 }),
                 settleIn: (agentId, conversation) => conversationIdle(bus, agentId, conversation),
                 delivery: () => ({ ledger: results, recentChat: () => [], deliverToChat: async () => ({ delivered: true }) }),
-              }, { agent, prompt, deliver, slug, toolScope, deliverWhen, identity, origin });
+              }, { agent, prompt, deliver, slug, toolScope, deliverWhen, identity, origin, urgency, run: liveRun });
               pending.push(run.catch(() => {}));
               return run;
             },

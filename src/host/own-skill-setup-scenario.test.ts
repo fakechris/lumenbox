@@ -103,7 +103,7 @@ test("a box's own skill declares its tool: rebuilt over the volume without it, t
           }),
           settleIn: (agentId, conversation) => conversationIdle(bus, agentId, conversation),
         }, { agent: frontId, prompt: "[scheduled] hello-report: say who Hello says is signed in.", slug: "hello-report",
-          run: { id: "timed", key: "hello-report", conversation: "routine/hello-report", trigger: "window", state: "taken" } });
+          run: { id: "timed", routineSlug: "hello-report", key: "hello-report", conversation: "routine/hello-report", trigger: "window", state: "taken" } });
         await looked;
         await host.skillsFor().refresh();
       };

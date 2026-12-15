@@ -9,12 +9,12 @@ import { hermeticEnv } from "./test-env.mjs";
 
 const source = fileURLToPath(new URL("../", import.meta.url));
 const mutants = [
-  { name: "infer-nondelivery-from-text", file: "src/channels/outbox-sender.ts", from: "!receipt.incident && conversationGone(error)", to: "conversationGone(error)", witness: "a post-dispatch exception", test: "src/channels/outbox-sender.test.ts" },
-  { name: "drop-human-admission", file: "src/agents/routine-identity.ts", from: "!personMessage(message) && legacyRoutineLane", to: "legacyRoutineLane", witness: "a human request queued", test: "src/host/routine-recovery.test.ts" },
+  { name: "drop-human-admission", file: "src/agents/routine-identity.ts", from: "owner || message.childScope || personMessage(message)", to: "owner || message.childScope", witness: "a human request queued", test: "src/host/routine-recovery.test.ts" },
+  { name: "infer-nondelivery-from-text", file: "src/channels/outbox-sender.ts", from: "!(error instanceof NotDelivered)", to: "!(error instanceof NotDelivered) && !/forbidden|timeout/i.test(String(error))", witness: "a post-dispatch exception", test: "src/channels/outbox-sender.test.ts" },
   { name: "forget-unknown-effect", file: "src/host/routine-incidents.ts", from: 'record.effect === "unknown"', to: 'false', witness: "unknown CLI actions", test: "src/host/routine-incidents.test.ts" },
   { name: "accept-unconfirmed-isolation", file: "src/host/routine-resources.ts", from: "return results.every(Boolean);", to: "return true;", witness: "unverified prior processes", test: "src/host/routine-recovery.test.ts" },
   { name: "stale-execution-owner", file: "src/host/routine-execution.ts", from: "current.boot !== extra.boot", to: "false", witness: "only the owning boot", test: "src/host/routine-recovery.test.ts" },
-  { name: "forget-execution-on-child", file: "src/host/resume-shape.ts", from: "!turn.routineRunId && !legacyRoutineLane", to: "!legacyRoutineLane", witness: "step cleanup can retry", test: "src/host/routine-recovery.test.ts" },
+  { name: "forget-execution-on-child", file: "src/host/resume-shape.ts", from: "!turn.routineRunId && !(owner?.kind", to: "!(owner?.kind", witness: "step cleanup can retry", test: "src/host/routine-recovery.test.ts" },
   { name: "orphan-job-wake", file: "src/host/job-watch.ts", from: "if (inheritedRoutine(row))", to: "if (false)", witness: "the wake a job's end owes", test: "src/host/job-watch.test.ts" },
   { name: "mark-current-checkpoint-stale", file: "src/host/routine-authority.ts", from: "entry.policyGeneration === generation", to: "false", witness: "a resumed routine rebuilds only its own history", test: "src/host/routine-outcome.test.ts" },
   { name: "close-before-resume-admission", file: "src/host/orchestrator.ts", from: "this.bus.sendFromUser(agent.id, resumePrompt(turn.about, turn.at), {", to: 'this.turns?.end(turn.id, "resumed"); this.bus.sendFromUser(agent.id, resumePrompt(turn.about, turn.at), {', witness: "recovery admission failure", test: "src/host/admission-handoff.sweep.ts" },
@@ -27,6 +27,7 @@ const mutants = [
   { name: "settle-before-delivery", file: "src/host/pending-work.ts", sites: 2, from: "if (!admitted) continue;", to: "if (false) continue;", witness: "parent delivery must precede settlement", test: "src/host/ledger-faults.test.ts" },
   { name: "repeat-policy-notice", file: "src/host/routine-authority.ts", from: "changed.length ?", to: "true ?", witness: "a routine's runs keep their cursor", test: "src/host/routine-session.test.ts" },
   { name: "reinject-previous-report", file: "src/host/routine-session.ts", from: "[policy ${run.authority", to: "${run.said} [policy ${run.authority", witness: "the run record is a few lines", test: "src/host/routine-session.test.ts" },
+  { name: "unreviewed-wake", file: "src/host/job-watch-host.ts", from: 'origin: "host:jobs",', to: '', witness: "every production user admission", test: "src/host/admission-boundary.test.ts" },
   { name: "ignore-grant-invalidation", file: "src/host/routine-authority.ts", from: "run.hostOutbound, binding.mode, grants]", to: "run.hostOutbound, binding.mode]", witness: "policy inspection returns the offered snapshot", test: "src/host/routine-outcome.test.ts" },
 ];
 
@@ -52,7 +53,7 @@ for (const test of new Set(mutants.map(m => m.test))) {
 for (const mutant of mutants) {
   const root = mkdtempSync(join(tmpdir(), "ledger-mutant-"));
   try {
-    for (const path of ["src", "scripts", "package.json"]) cpSync(join(source, path), join(root, path), { recursive: true });
+    for (const path of ["src", "scripts", "package.json", "tsconfig.json"]) cpSync(join(source, path), join(root, path), { recursive: true });
     symlinkSync(join(source, "node_modules"), join(root, "node_modules"), "dir");
     const path = join(root, mutant.file);
     const text = readFileSync(path, "utf8");

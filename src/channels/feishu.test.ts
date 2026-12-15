@@ -7,7 +7,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { statusText } from "./status-line.ts";
-import { FeishuChannel, SOCKET_RETRY_MS, classifySocketLine, conversationKeyFor, isAddressed, withDeadline, meetingInvitePrompt, parseMeetingInvite, looksLikeMarkdown, markdownPost, renderApprovalCard, renderCard, renderQuestionCard, renderSurfaceCard, splitChatKey, surfacePressText } from "./feishu.ts";
+import { FeishuChannel, SOCKET_RETRY_MS, SOCKET_READY_TIMEOUT_MS, followSocket, conversationKeyFor, isAddressed, withDeadline, meetingInvitePrompt, parseMeetingInvite, looksLikeMarkdown, markdownPost, renderApprovalCard, renderCard, renderQuestionCard, renderSurfaceCard, splitChatKey, surfacePressText } from "./feishu.ts";
 import type { TaskCardState } from "./manager.ts";
 
 interface CardShape {
@@ -233,6 +233,19 @@ test("a thread is the conversation; a direct chat still is", () => {
     key({ chat_id: "oc_1", chat_type: "group", message_id: "om_g" }),
     key({ chat_id: "oc_1", chat_type: "group", message_id: "om_h" })
   );
+});
+
+test("error wording is not evidence that Feishu rejected a write", async () => {
+  for (const chat of ["feishu:oc_room", "feishu:oc_room:om_root"]) {
+    const adapter = new FeishuChannel("a", "b", () => {});
+    let calls = 0;
+    (adapter as unknown as { post: unknown }).post = async () => {
+      calls++;
+      throw new Error("invalid content in acknowledgement");
+    };
+    await assert.rejects(adapter.sendToChat(chat, "**bold** plan"), /invalid content/);
+    assert.equal(calls, 1);
+  }
 });
 
 test("a push to a topic thread rides as a reply to its root", async () => {
@@ -672,15 +685,35 @@ test("a second door mints its own namespace: nothing it says collides with the f
   });
 });
 
-test("the SDK's log lines are the socket's only witness, read correctly", () => {
-  // Roadmap R35: after a restart the vendor refuses the connect for ~a minute and
-  // the SDK logs once and gives up. The retry loop keys on these classifications.
-  assert.equal(classifySocketLine("[ws] ws connect failed"), "failed");
-  assert.equal(classifySocketLine("connection failed: ECONNRESET"), "failed");
-  assert.equal(classifySocketLine("[ws] ws client ready"), "ready");
-  // The HTTP client's constructor logs this; it says nothing about the socket.
-  assert.equal(classifySocketLine("client ready"), undefined);
-  assert.equal(classifySocketLine("[ws] heartbeat"), undefined);
+test("only the current socket can report readiness or restart a failed connection", t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const clients: Parameters<Parameters<typeof followSocket>[0]>[0][] = [];
+  const states: string[] = [];
+  let closed = 0;
+  const socket = followSocket(events => {
+    clients.push(events);
+    return { start: async () => {}, close() { closed++; events.onReconnecting(); } };
+  }, state => states.push(state));
+  const first = clients[0]!;
+  first.onError(new Error("ws client ready"));
+  first.onReady();
+  assert.deepEqual(states, ["connecting", "lost"]);
+  t.mock.timers.tick(SOCKET_RETRY_MS[0]);
+  clients[1]!.onReady();
+  first.onError(new Error("late"));
+  t.mock.timers.tick(SOCKET_READY_TIMEOUT_MS);
+  assert.deepEqual(states, ["connecting", "lost", "connecting", "ready"]);
+  clients[1]!.onReconnecting();
+  clients[1]!.onReconnected();
+  assert.deepEqual(states.slice(-2), ["lost", "ready"]);
+  socket.reopen();
+  clients[1]!.onReady();
+  t.mock.timers.tick(SOCKET_READY_TIMEOUT_MS);
+  assert.equal(states.at(-1), "lost");
+  socket.stop();
+  t.mock.timers.tick(100_000);
+  assert.equal(closed, 3);
+  assert.equal(clients.length, 3);
   // The schedule is patient enough to outlast the vendor's window.
   assert.ok(SOCKET_RETRY_MS.reduce((a, b) => a + b, 0) >= 60_000);
 });
@@ -947,7 +980,7 @@ test("a group message is addressed by a mention of the bot or a reply to it, and
   assert.equal(isAddressed({ chat_type: "group" }, "ou_bot", ours), false, "names nobody");
   assert.equal(isAddressed({ chat_type: "group", parent_id: "om_bot" }, "ou_bot", ours), true, "a reply to what we said");
   assert.equal(isAddressed({ chat_type: "group", root_id: "om_bot" }, "ou_bot", ours), true, "inside a topic we opened");
-  assert.equal(isAddressed({ chat_type: "group" }, undefined, ours), undefined, "unknown, and the manager fails open");
+  assert.equal(isAddressed({ chat_type: "group" }, undefined, ours), undefined, "unknown, so the group policy applies");
 });
 
 test("the task card streams the reply while it is written, and drops it when settled", async () => {
@@ -961,9 +994,18 @@ test("the task card streams the reply while it is written, and drops it when set
 });
 
 // ── the silent socket (2026-09-13) ─────────────────────────────────────────────────
-test("the SDK's own reconnect attempts are recognised, not dropped with the heartbeats", () => {
-  assert.equal(classifySocketLine("ws unable to connect to the server after trying 3 times\")"), "retrying");
-  assert.equal(classifySocketLine("[ws] reconnect"), undefined);
+test("stopped connections cannot reopen or initiate catch-up", async () => {
+  const states: string[] = [];
+  let late!: () => void;
+  const socket = followSocket(events => {
+    late = events.onReady;
+    return { start: async () => { throw new Error("late start failure"); }, close() {} };
+  }, state => states.push(state));
+  socket.stop();
+  socket.reopen();
+  late();
+  await Promise.resolve();
+  assert.deepEqual(states, ["connecting"]);
 });
 
 test("withDeadline gives a hung call a name and an end", async () => {

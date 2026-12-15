@@ -21,12 +21,13 @@
  * future turn and crowds out what matters. The sentinel is explicit and the parser honours it.
  */
 
+import { officeConnector } from "./office-write.ts";
 import { isRoutineConversation } from "../agents/routine-identity.ts";
 import type Anthropic from "@anthropic-ai/sdk";
 import type { AgentRegistry } from "../agents/registry.ts";
 import { envNumber } from "../config.ts";
 import { effortConfig } from "./provider.ts";
-import { beforeWake, type HistoryEntry, personAuthoredText } from "./compaction.ts";
+import { type HistoryEntry, personAuthoredText } from "./compaction.ts";
 import { buildEpisodePrompt, dedupe, dedupeKey, type MemoryRecord, memoryRef, parseEpisode, scoreOf, selectRelevant } from "./memory.ts";
 import { buildExtractionPrompt, describeDrops, parseExtraction, recordsOfExtraction } from "./memory-extract.ts";
 import { guardMemoryCandidate } from "./memory-guard.ts";
@@ -118,7 +119,7 @@ const EXTERNAL_CONTENT_TOOLS = new Set(["WebFetch", "WebSearch", "ReadFeishuDoc"
 
 /** Whether a built-in tool's result is outside content (INV-894). Every `browser_*` tool returns page state. */
 export function readsExternalContent(tool: string): boolean {
-  return EXTERNAL_CONTENT_TOOLS.has(tool) || tool.startsWith("browser_");
+  return officeConnector(tool) !== undefined || EXTERNAL_CONTENT_TOOLS.has(tool) || tool.startsWith("browser_");
 }
 
 /** Whether any of these transcript entries called a tool the predicate calls outside content. */
@@ -146,6 +147,7 @@ export function turnReadOutside(transcript: readonly HistoryEntry[], before: num
 }
 
 export interface Exchange {
+  personWords?: string;
   agentId: string;
   /**
    * The exchange called a tool that reads outside content (INV-894). It is not extracted
@@ -170,6 +172,7 @@ export interface Exchange {
 
 /** One exchange waiting for its batch, with everything the batch will need. */
 interface PendingExchange {
+  personWords?: string;
   text: string;
   principal?: string;
   ref?: string;
@@ -342,7 +345,7 @@ export class Rememberer {
     }
     const batch = this.pending.get(exchange.agentId) ?? [];
     batch.push({
-      text: exchange.text,
+      text: exchange.text, personWords: exchange.personWords,
       principal: exchange.principal,
       ref: exchange.ref,
       conversation: exchange.conversation,
@@ -379,7 +382,7 @@ export class Rememberer {
         payerOf(members.map(item => item.principal)),
         members.map(item => item.ref),
         () => members.some(item => item.guard()),
-        { keep, episodeGuard: () => members.every(item => item.guard()) }
+        { said: members.map(item => item.personWords), keep, episodeGuard: () => members.every(item => item.guard()) }
       );
     });
     // The guards were captured per member; the scope this call runs in is only the last
@@ -439,7 +442,7 @@ export class Rememberer {
       let live = true;
       const guard = () => live && contextGuard();
       try {
-        const extraction = this.extract(agentId, exchanges.map(item => item.text), undefined, exchanges.map(item => item.ref), guard, { stateChangesFirst: true });
+        const extraction = this.extract(agentId, exchanges.map(item => item.text), undefined, exchanges.map(item => item.ref), guard, { said: exchanges.map(item => item.personWords), stateChangesFirst: true });
         const outcome = await Promise.race([extraction, timeout]);
         if (outcome === "timeout") {
           live = false;
@@ -495,6 +498,7 @@ export class Rememberer {
     refs: readonly (string | undefined)[] = [],
     guard: () => boolean = () => true,
     options: {
+      said?: readonly (string | undefined)[];
       stateChangesFirst?: boolean;
       /** Per record, after the model answers: false drops it (INV-1214). */
       keep?: (record: MemoryRecord) => boolean;
@@ -524,7 +528,7 @@ export class Rememberer {
     let items: ReturnType<typeof parseExtraction>["items"];
     try {
       const reply = await this.ask(agentId, buildExtractionPrompt(combined, candidates, options), principal);
-      const parsed = parseExtraction(reply, { candidates, said: exchanges.map(personWordsOf), refs: citable, live });
+      const parsed = parseExtraction(reply, { candidates, said: options.said ?? [], refs: citable, live });
       items = parsed.items;
       const lost = describeDrops(parsed.dropped);
       if (lost !== undefined) this.log(`extraction dropped ${lost}`);
@@ -560,18 +564,34 @@ export class Rememberer {
       return refused === undefined;
     });
     if (fresh.length > 0 || confirms.length > 0) {
-      const judged = fresh.length > 0 ? await this.judge(agentId, combined, fresh, known, principal) : dispose([], [], known);
+      const targets = new Map(items.flatMap(item => item.op === "correct" && item.target ? [[item.text, item.target] as const] : []));
+      const judged = fresh.length > 0 ? await this.judge(agentId, combined, fresh, live, targets, principal) : dispose([], [], live);
       if (!guard()) return;
       for (const line of judged.log) this.log(`memory judge: ${line}`);
-      // A correction withdraws its line only when its replacement was kept: a held replacement
-      // waits for a person, and the old line stands until then.
+      // The offered note must still be the same live version when the judge returns.
+      // A deliberate fact, deleted line or newer correction cannot be replaced.
+      const current = new Map(dedupe(this.deps.registry.readMemoryRecords(agentId)).map(record => [dedupeKey(record.text), record]));
+      const unchanged = (target: MemoryRecord) => JSON.stringify(current.get(dedupeKey(target.text))) === JSON.stringify(target);
+      const withdrawn = new Set<string>();
+      judged.keep = judged.keep.filter(record => {
+        const target = targets.get(record.text);
+        if (!target) return !current.has(dedupeKey(record.text));
+        const key = dedupeKey(target.text);
+        if (target.kind !== "note" || !unchanged(target) || withdrawn.has(key) || current.has(dedupeKey(record.text))) {
+          judged.held.push({ ...record, held: { question: "contradicts", confidence: 0 } });
+          return false;
+        }
+        withdrawn.add(key);
+        return true;
+      });
       const keptTexts = new Set(judged.keep.map(record => record.text));
-      const withdrawn = new Set(judged.retractions.map(record => dedupeKey(record.text)));
-      const retractions = corrections.filter(correction => keptTexts.has(correction.record.text) && !withdrawn.has(dedupeKey(correction.retraction.text))).map(correction => correction.retraction);
-      for (const retraction of retractions) withdrawn.add(dedupeKey(retraction.text));
-      // A line withdrawn in this batch is not brought back by a confirm in the same batch.
-      const confirmed = confirms.filter(record => !withdrawn.has(dedupeKey(record.text)));
-      const writes = [...retractions, ...judged.retractions, ...judged.keep, ...judged.refreshed, ...confirmed, ...judged.held];
+      const retractions = corrections.filter(correction => keptTexts.has(correction.record.text)).map(correction => correction.retraction);
+      const confirmed = [...confirms, ...judged.refreshed].filter(record => {
+        const key = dedupeKey(record.text);
+        const target = live.find(line => line.text === record.text);
+        return target?.kind === "note" && !withdrawn.has(key) && unchanged(target);
+      });
+      const writes = [...retractions, ...judged.keep, ...confirmed, ...judged.held];
       if (writes.length > 0) this.deps.registry.appendMemoryRecords(agentId, writes);
       if (judged.keep.length > 0) this.deps.onKept?.(agentId, judged.keep, principal);
       const also = [
@@ -703,7 +723,7 @@ export class Rememberer {
    * The four questions, then what becomes of each candidate. A judge that cannot answer holds
    * everything it was asked about: a candidate nobody judged is not a candidate anybody cleared.
    */
-  private async judge(agentId: string, conversation: string, candidates: MemoryRecord[], known: readonly MemoryRecord[], principal?: string): Promise<ReturnType<typeof dispose>> {
+  private async judge(agentId: string, conversation: string, candidates: MemoryRecord[], known: readonly MemoryRecord[], targets: ReadonlyMap<string, MemoryRecord>, principal?: string): Promise<ReturnType<typeof dispose>> {
     const own = this.deps.judge ?? modelJudge(prompt => this.ask(agentId, prompt, principal, 2048));
     const input = { conversation, candidates: candidates.map(record => record.text), known: known.map(record => record.text) };
     try {
@@ -719,7 +739,7 @@ export class Rememberer {
         this.deps.judges?.record({ at, agent: agentId, ...provenanceOf(item.question, named, item.digest), judged: item.verdict, confidence });
       });
       const judge = by.path === "jev" ? "jev" as const : "memory-judge" as const;
-      return dispose(candidates, verdicts, known, new Date(), question => this.deps.judges?.handsBack(judge, `memory-judge:${question}`) === true);
+      return dispose(candidates, verdicts, known, new Date(), question => this.deps.judges?.handsBack(judge, `memory-judge:${question}`) === true, targets);
     } catch (error) {
       this.log(`the memory judge did not answer (${error instanceof Error ? error.message : String(error)}); holding ${candidates.length} candidate(s)`);
       return dispose(candidates, [], known);
@@ -766,30 +786,14 @@ export const NOT_THE_PERSON = "The host or a teammate wrote this, not a person";
  * looking for durable preferences and decisions, and a page of shell output is where it goes to
  * hallucinate a fact about a filename. `by` is who wrote what opened it; the caller knows, the text does not.
  */
-export function summariseExchange(inbound: string, outbound: string, by: "person" | "host" = "person", limit = 4_000): string {
+export function summariseExchange(inbound: string, outbound: string, by: "person" | "host", limit = 4_000): Pick<Exchange, "text" | "personWords"> {
   const trim = (text: string) => {
     const clean = text.trim().replace(/\s+\n/g, "\n");
     return clean.length > limit ? `${clean.slice(0, limit)}…` : clean;
   };
-  return [`${by === "person" ? THEY_SAID : NOT_THE_PERSON}: ${trim(inbound)}`, `You replied: ${trim(outbound)}`].join("\n\n");
-}
-
-/**
- * The person's own words in one exchange as the extractor is shown it, or undefined when none of
- * it is theirs (INV-733). A quote is checked against this and nothing else.
- *
- * Only an exchange that *opens* with `They said` has any: both shapes above put what opened the
- * turn first, and only the opening is the person's. A `They said` further down was written by the
- * agent, which is not the person however it is headed. The words end where the reply begins, and
- * a wake the host appended to the message is not theirs either.
- */
-export function personWordsOf(exchange: string): string | undefined {
-  const head = `${THEY_SAID}: `;
-  if (!exchange.startsWith(head)) return undefined;
-  const body = exchange.slice(head.length);
-  const end = body.indexOf("\n\nYou replied: ");
-  const theirs = beforeWake(end < 0 ? body : body.slice(0, end)).trim();
-  return theirs === "" ? undefined : theirs;
+  const opening = trim(inbound);
+  const text = (by === "person" ? THEY_SAID : NOT_THE_PERSON) + ": " + opening + "\n\nYou replied: " + trim(outbound);
+  return by === "person" ? { text, personWords: inbound.trim().slice(0, limit) } : { text };
 }
 
 function watermarkKey(agentId: string, conversation: string): string {
@@ -808,12 +812,16 @@ export function exchangesOf(
   entries: readonly HistoryEntry[],
   conversation: string,
   external: (tool: string) => boolean = readsExternalContent
-): { text: string; ref: string; at: string }[] {
+): { text: string; ref: string; at: string; personWords?: string }[] {
   // Grouped first and rendered after, only for the exchanges shown (INV-1566): rendering every entry
   // of a 36k-entry record to keep the last 30 made ~200 MB of strings per flush.
   const lineOf = (entry: HistoryEntry): string | undefined => {
     // Whose words a user entry holds is `personAuthoredText`'s call, not the role's: the role is only what opens a turn.
-    if (!("kind" in entry)) return `${entry.role !== "user" ? "You replied" : personAuthoredText(entry) !== undefined ? THEY_SAID : NOT_THE_PERSON}: ${entry.text.trim()}`;
+    if (!("kind" in entry)) {
+      if (entry.role !== "user") return "You replied: " + entry.text.trim();
+      const own = personAuthoredText(entry);
+      return own === undefined ? NOT_THE_PERSON + ": " + entry.text.trim() : THEY_SAID + ": " + own.trim();
+    }
     if (entry.kind !== "blocks") return undefined;
     const said = entry.blocks
       .filter((block): block is { type: "text"; text: string } => (block as { type?: string }).type === "text")
@@ -854,6 +862,7 @@ export function exchangesOf(
     const joined = group.entries.map(entry => lineOf(entry)!).join("\n\n");
     const text = joined.length > share ? `${joined.slice(0, share)}…` : joined;
     const when = group.first === "" ? new Date() : new Date(group.first);
-    return { text, ref: memoryRef(conversation, Number.isNaN(when.getTime()) ? new Date() : when), at: group.last };
+    const personWords = personAuthoredText(group.entries[0]!)?.trim().slice(0, share);
+    return { text, personWords, ref: memoryRef(conversation, Number.isNaN(when.getTime()) ? new Date() : when), at: group.last };
   });
 }

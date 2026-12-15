@@ -52,7 +52,7 @@ import { type MissedEvents, type Refused, UndeliveredEvents, type Undelivered, u
 import { SUPERSEDED, type Urgency } from "./event-urgency.ts";
 import { readHandoff } from "./fork-handoff.ts";
 import { appendLine, type LedgerKind } from "./jsonl.ts";
-import { forkTag, isForkChild } from "./pending-work.ts";
+import { isForkChild } from "./pending-work.ts";
 import { CUT_BY_RESTART, INTERRUPTED, tookNothing } from "./routine-runs.ts";
 import { isRoutineConversation } from "./routine-session.ts";
 import { wayOut } from "./routine-stall.ts";
@@ -175,7 +175,7 @@ export interface EventIntakeDeps {
    * Into a chat. `owed`: somebody asked and is waiting — not counted, never held. `urgent`: past the quiet window and
    * the daily allowance, counted as what needs a person.
    */
-  toChat: (chatKey: string, text: string, how: { agentId: string; owed?: true; urgent?: true; about: string }) => Promise<Sent>;
+  toChat: (chatKey: string, text: string, how: { agentId: string; owed?: true; urgent?: true; about: string; eventReceipt?: string }) => Promise<Sent>;
   /** The agent's own person, or the admins, each in their own language, as what needs a person. */
   toPeople: (agentId: string, text: (locale: Locale) => string, about: string) => Promise<Sent>;
   /** Lists an urgent event under "Needs you". `again`: an event already listed, in new words — it is not one more event. */
@@ -257,11 +257,13 @@ export class EventIntake {
     return input.replyTo !== undefined ? tr("event.accepted", this.deps.localeOf(input.replyTo), { agent: this.deps.nameOf(event.agentId) }) : reply;
   }
 
-  /** A fork's life, as fork-events.ts tells it: one started in an open event's conversation is that event's, and one that ended owes its result. */
-  forkEvent(step: { event: string; id: string }, fork: ForkSeen): void {
+  /** A fork's life, as fork-events.ts tells it: only an actual cause can attach a fork, and one that ended owes its result. */
+  forkEvent(step: { event: string; id: string; causes?: import("./fork-events.ts").ForkEvent["causes"] }, fork: ForkSeen): void {
     if (step.event === "fork.spawned") {
-      const event = [...this.events.values()].findLast(row => row.open && row.source === "channel" && row.agentId === fork.agentId && row.conversation === fork.parent);
-      if (event !== undefined) this.write({ e: "fork", id: event.id, fork: fork.id, state: "pending", at: this.now() });
+      const matches = [...this.events.values()].filter(row => row.open && row.source === "channel" && row.agentId === fork.agentId &&
+        row.conversation === fork.parent && step.causes?.some(cause => cause.id === row.messageId || (cause.forkReceipt && row.forks[cause.forkReceipt] === "pending")));
+      const event = matches[0];
+      if (matches.length === 1 && event !== undefined) this.write({ e: "fork", id: event.id, fork: fork.id, state: "pending", at: this.now() });
       return;
     }
     if (step.event !== "fork.merged" && step.event !== "fork.dropped" && step.event !== "fork.cancelled") return;
@@ -399,8 +401,8 @@ export class EventIntake {
     if (with_.carried !== true) await this.say(event, text, about);
     for (const chat of new Set(answering.map(conversation => this.chatOf(event.agentId, conversation)))) {
       if (chat === undefined || chat === event.replyTo) continue;
-      const meanwhile = tr("event.urgent.meanwhile", deps.localeOf(chat), { what, agent: who, subject: event.subject });
-      await deps.toChat(chat, meanwhile, { agentId: event.agentId, urgent: true, about }).catch(() => undefined);
+      const meanwhile = tr("event.urgent.meanwhile", deps.localeOf(chat), { agent: who });
+      await deps.toChat(chat, meanwhile, { agentId: event.agentId, urgent: true, about: "concurrent work" }).catch(() => undefined);
     }
   }
 
@@ -411,17 +413,16 @@ export class EventIntake {
       if (event.forks[id] !== "pending") continue;
       const fork = forks.find(row => row.id === id);
       if (fork !== undefined && (fork.status === "running" || fork.status === "waiting")) { running.push(id); continue; }
-      if (fork === undefined || (fork.status !== "dropped" && this.wakeTurns(event, id).length === 0)) this.write({ e: "fork", id: event.id, fork: id, state: "settled", at: this.now() });
+      if (fork !== undefined && (fork.status !== "dropped" && this.wakeTurns(event, id).length === 0)) this.write({ e: "fork", id: event.id, fork: id, state: "settled", at: this.now() });
     }
     return running;
   }
 
   /** The messages that told the agent about a fork after the turn that started it: its findings arriving late, or word that it was dropped. */
   private wakeTurns(event: EventRecord, forkId: string): string[] {
-    const tag = forkTag(forkId);
-    return (this.deps.readTranscript(event.agentId, event.conversation) as { role?: string; text?: string; causedBy?: readonly string[] }[])
-      .filter(entry => entry.role === "user" && typeof entry.text === "string" && entry.text.includes(tag) && !(event.messageId !== undefined && entry.causedBy?.includes(event.messageId)))
-      .flatMap(entry => entry.causedBy ?? []);
+    return (this.deps.readTranscript(event.agentId, event.conversation) as { role?: string; causedBy?: readonly string[]; forkReceipts?: { id: string; message: string }[] }[])
+      .flatMap(entry => entry.role === "user" ? (entry.forkReceipts ?? []).flatMap(r =>
+        r.id === forkId && r.message !== event.messageId && entry.causedBy?.includes(r.message) ? [r.message] : []) : []);
   }
 
   /** Delivers what an event's finished forks came to, each once, to where the event came from. */
@@ -435,18 +436,22 @@ export class EventIntake {
     const event = this.events.get(id), { deps } = this;
     if (event === undefined || !event.open) return;
     const who = deps.nameOf(event.agentId);
-    const send = (text: string, about: string): Promise<Sent> =>
-      (event.replyTo !== undefined ? deps.toChat(event.replyTo, text, { agentId: event.agentId, owed: true, about }) : deps.toPeople(event.agentId, () => text, about))
+    const send = (text: string, about: string, forkId: string, kind: "lost" | "result"): Promise<Sent> =>
+      (event.replyTo !== undefined ? deps.toChat(event.replyTo, text, { agentId: event.agentId, owed: true, about, eventReceipt: JSON.stringify([event.id, forkId, kind]) }) : deps.toPeople(event.agentId, () => text, about))
         .catch((error: unknown) => ({ delivered: false, why: error instanceof Error ? error.message : String(error) }));
     const locale = event.replyTo !== undefined ? deps.localeOf(event.replyTo) : "en";
     for (const forkId of Object.keys(event.forks)) {
       if (event.forks[forkId] !== "pending") continue;
+      if (event.steps.some(step => step.how === "delivered" && step.forks?.includes(forkId))) {
+        this.write({ e: "fork", id, fork: forkId, state: "settled", at: this.now() });
+        continue;
+      }
       const fork = deps.forks(event.agentId).find(row => row.id === forkId);
       if (fork !== undefined && (fork.status === "running" || fork.status === "waiting")) continue;
       const dropped = fork === undefined || fork.status === "dropped";
       // Said before the agent's own turn on it: the fact is the host's, whatever the agent then makes of it.
       if (dropped && !event.steps.some(step => step.how === "lost" && step.forks?.includes(forkId))) {
-        const sent = await send(tr("event.lost", locale, { agent: who, subject: event.subject }), `lost work: ${event.id}`);
+        const sent = await send(tr("event.lost", locale, { agent: who, subject: event.subject }), `lost work: ${event.id}`, forkId, "lost");
         if (!sent.delivered) { deps.log?.(`event ${id}: its work was lost and the asker could not be told (${sent.why ?? "no reason given"}); kept for the next start`); continue; }
         this.step(id, "lost", { forks: [forkId] }, false);
       }
@@ -467,7 +472,7 @@ export class EventIntake {
       };
       const result = said !== "" ? said : fallback();
       if (result !== "") {
-        const sent = await send(result, `result: ${event.id}`);
+        const sent = await send(result, `result: ${event.id}`, forkId, "result");
         if (!sent.delivered) { deps.log?.(`event ${id}: its result did not reach ${event.replyTo ?? "anybody"} (${sent.why ?? "no reason given"}); kept for the next start`); continue; }
         this.step(id, "delivered", { forks: [forkId] }, false);
       }

@@ -8,6 +8,7 @@
  * has to name the box.
  */
 
+import { randomBytes } from "node:crypto";
 import type { WriteAdminAct } from "../host/admin-ledger.ts";
 import { unrecorded } from "./admin-act.ts";
 import { BACKUP_BY_DEFAULT, type ImageState, applyUpdate, dockerUpdateDeps, managedImageState, needsBoxUpgrade, resetBox } from "../box/box-update.ts";
@@ -29,14 +30,14 @@ export interface BoxUpdateDeps {
   apply?: (manager: BoxManager, options: { whenIdle: boolean; backup: boolean; interrupt?: boolean }) => ReturnType<typeof applyUpdate>;
 }
 
-export interface UpgradeNotice { image: string; runningId?: string }
+export interface UpgradeNotice { id: string; image: string; runningId?: string }
 
 export function upgradeNotice(previous: UpgradeNotice | undefined, state: ImageState | undefined): UpgradeNotice | undefined {
   if (!state) return previous;
   const same = previous?.image === state.expectedRef && (!state.runningId || previous.runningId === state.runningId);
   if (same && (!state.runningId || (state.available && state.compatibility === "unknown"))) return previous;
   if (!needsBoxUpgrade(state)) return undefined;
-  return same ? previous : { image: state.expectedRef, runningId: state.runningId };
+  return same ? previous : { id: randomBytes(6).toString("hex"), image: state.expectedRef, runningId: state.runningId };
 }
 
 export class BoxUpdateService {

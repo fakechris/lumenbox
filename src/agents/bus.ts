@@ -95,7 +95,7 @@ function isSteering(message: InboundMessage): boolean {
 }
 export class AgentBus {
   /** Recent sends per sender→recipient, for the repeat check in `send`. */
-  private readonly recentSends = new Map<string, { text: string; at: number }[]>();
+  private readonly recentSends = new Map<string, { text: string; at: number; scope: string }[]>();
   /** Chains the budget stopped, keyed sender→recipient; cleared when a person-opened turn sends. */
   private readonly paused = new Map<string, PausedChain>();
   private readonly pending = new Map<string, InboundMessage[]>(); readonly batchLimits = batchLimitsFrom(); // how much one turn takes (INV-1572)
@@ -135,13 +135,6 @@ export class AgentBus {
     readonly workAttention?: WorkAttention, private readonly userWork?: UserWork
   ) { this.onEvent = isolated(onEvent, error => console.error(`[bus] an event listener failed: ${String(error)}`)); this.exits = new TurnExits(this.onEvent, this.flight); } // told in isolation: a failing listener fails no turn (INV-2848)
 
-  /**
-   * Re-queues work that was accepted but never begun, and says what it found.
-   *
-   * Called once at startup. Only unstarted messages are here — a turn marks its messages started
-   * before anything runs — so nothing replayed has executed anything, and re-queueing it cannot
-   * duplicate a side effect.
-   */
   resourcePause: (agentId: string) => ReturnType<typeof readPause> = () => undefined;
   /** Who said each message a turn starts on, as the host knows it (heard-record.ts, INV-1845). */
   heard?: import("./heard-record.ts").HeardRecord;
@@ -151,6 +144,7 @@ export class AgentBus {
   private ownFrom: number | undefined; // the first admission this process made
   /** Set by a host that is still recovering (start-gate.ts, INV-2852): no turn runs before it resolves, and what is admitted meanwhile stays queued. */ holdUntil?: Promise<unknown>;
   private inboxReplayed = false;
+  /** Requeue unstarted admissions once at startup, retaining their original owner. */
   recover(): number {
     const pending = this.inbox?.pending() ?? [];
     let restored = 0;
@@ -210,14 +204,12 @@ export class AgentBus {
     const fromName = sender?.profile.name ?? input.fromId;
     const priority = input.priority ?? false;
 
-    // The same words to the same teammate within a few minutes is a repeat, not news: two
-    // days of a Grok team showed dozens of turns whose only output was "duplicate FYI,
-    // staying quiet" — each a wake, a prompt and a bill. Refused here with the reason, so
-    // the sender learns the rule instead of the recipient paying for it.
+    // Duplicate suppression applies only within one admitted request and one delivery mode.
     const recentKey = `${input.fromId}→${input.toId}`;
     const now = Date.now();
     const recent = (this.recentSends.get(recentKey) ?? []).filter(entry => now - entry.at < DUPLICATE_SEND_WINDOW_MS);
-    const repeat = recent.find(entry => entry.text === text);
+    const scope = JSON.stringify([input.work?.id, input.work?.generation, input.work?.epoch, input.childScope, input.expectResult !== false, priority, input.relayed === true]);
+    const repeat = recent.find(entry => entry.text === text && entry.scope === scope);
     if (repeat !== undefined) {
       this.recentSends.set(recentKey, recent);
       return (
@@ -260,7 +252,7 @@ export class AgentBus {
     };
 
     this.enqueue(input.toId, message);
-    recent.push({ text, at: now });
+    recent.push({ text, at: now, scope });
     this.recentSends.set(recentKey, recent.slice(-20));
     this.onEvent({
       type: "message_sent",
@@ -297,7 +289,7 @@ export class AgentBus {
     if (this.workAttention && !this.workAttention.eligible(target.id, message.conversation ?? MAIN_CONVERSATION, message) && !isSideWork(this.workAttention, target.id, message)) return `${promise} Held while their current user work is unfinished; priority does not interrupt it. Do not poll or ask for receipt.`;
     if (!expectsResult) return `${promise} This is informational; no result is awaited and no acknowledgement reply is requested.`;
     return priority
-      ? `${promise} Marked priority, so it interrupts their current non-user work and wakes them now.`
+      ? `${promise} Marked priority. Work serving a person is not interrupted.`
       : promise;
   }
 
@@ -421,7 +413,7 @@ export class AgentBus {
     // conversation — a priority note in the team room does not abort a Telegram task.
     const key = workerKey(agentId, message.conversation ?? MAIN_CONVERSATION);
     const running = this.active.get(key);
-    if (running && !running.userDriven) requestInterrupt(running, { by: "priority_message", reason: "priority_message" });
+    if (running && !running.userDriven && (!running.forPerson || personMessage(message))) requestInterrupt(running, { by: "priority_message", reason: "priority_message" });
     return admission;
   }
 
@@ -456,14 +448,10 @@ export class AgentBus {
     return this.inbox === undefined;
   }
 
-  /** Whether a durable, unstarted message in this conversation contains the text. */
-  hasQueuedText(agentId: string, conversation: string, needle: string): boolean {
-    return (this.inbox?.pending() ?? []).some(
-      item =>
-        item.agentId === agentId &&
-        (item.message.conversation ?? MAIN_CONVERSATION) === conversation &&
-        item.message.text.includes(needle)
-    );
+  hasQueuedFork(agentId: string, conversation: string, ref: { inboxSeq: number } | { forkReceipt: string }): boolean {
+    return !!this.inbox?.pending().some(row => row.agentId === agentId &&
+      (row.message.conversation ?? MAIN_CONVERSATION) === conversation &&
+      ("inboxSeq" in ref ? row.seq === ref.inboxSeq : row.message.forkReceipt === ref.forkReceipt));
   }
 
   /**
@@ -641,6 +629,8 @@ export class AgentBus {
       id: randomUUID(),
       fromId: SYSTEM_SENDER,
       fromName: SYSTEM_SENDER,
+      ...(options?.routineRunId ? { routineRunId: options.routineRunId } : {}),
+      ...(options?.forkReceipt ? { forkReceipt: options.forkReceipt } : {}),
       text: clampMessage(text, options?.maxTextLength ?? AGENT_MESSAGE_MAX_LENGTH),
       priority: false,
       receivedAt: new Date().toISOString(),
@@ -663,9 +653,7 @@ export class AgentBus {
       .filter(message =>
         (message.conversation ?? MAIN_CONVERSATION) === conversation &&
         message.fromId === "user" && message.synthetic !== true &&
-        // Only what steering will not take: a channel request (steerable false) keeps its own
-        // turn and so is never seen by this one. A steerable message is steering's, and while a
-        // turn is finishing R8 leaves it for the next turn on purpose.
+        // Only channel requests queued for their own turn. Steering owns steerable messages.
         message.steerable === false &&
         // Inclusive: a message stamped in the same millisecond the request went out was not in it.
         message.receivedAt >= since &&
@@ -966,12 +954,7 @@ export class AgentBus {
     await Promise.all(loops);
   }
 
-  /**
-   * Resolves once no agent has a turn in flight and no message is queued.
-   *
-   * Loops rather than awaiting once, because a finishing turn can send a message
-   * that wakes another agent, which is the whole point of the system.
-   */
+  /** Wait for turns and their queued follow-ups to drain. An idle bus is not evidence of an answered request. */
   async idle(timeoutMs = 10 * 60_000): Promise<void> {
     const deadline = Date.now() + timeoutMs;
     while (Date.now() < deadline) {
@@ -996,4 +979,4 @@ export class AgentBus {
     return total;
   }
 }
-type SystemOptions = { maxTextLength?: number; orgReader?: InboundMessage["orgReader"] };
+type SystemOptions = { forkReceipt?: string; routineRunId?: string; maxTextLength?: number; orgReader?: InboundMessage["orgReader"] };

@@ -10,6 +10,7 @@ export type AdmissionKind = "person" | "host" | "peer-request" | "peer-notice";
 export interface InboundMessage {
   admissionKind?: AdmissionKind; // absent on older inbox entries
   orgReader?: import("../host/org-reads.ts").MemberStamp;
+  forkReceipt?: string; // Host-issued parent report, never reconstructed from its display text.
   jobBatch?: import("./job-receipt.ts").JobBatch;
   /** Explicit transport relation; no component infers task ownership from conversation activity. */
   workRelation?: "new" | "continue";

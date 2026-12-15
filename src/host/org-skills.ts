@@ -20,8 +20,7 @@
  *   box carries one), or a value the vault holds; `scope: agent`, which names one box's agent;
  *   and a schedule or a trigger — published to everybody it would be a routine started in every
  *   box, and switching one on is each person's act (docs/29); `on_boot` or `daemon`, which would
- *   start a process in every box (docs/93 §2b); and a check line that looks at
- *   nothing a rebuild keeps (`unkeptCheck`, org-skill-gate.ts).
+ *   start a process in every box (docs/93 §2b).
  * - **A member offers one of their own** (docs/109 §6, as knowledge is promoted — org-promotion.ts):
  *   `offer` keeps the files under `org-skills/.offers/<id>/` and writes an `offer` line. Held: it
  *   is placed in no box and read by no agent. An Admin sees the files and what the checks say, and
@@ -38,7 +37,6 @@ import { dirname, join } from "node:path";
 import { namesControlSurface } from "./control-surfaces.ts";
 import type { InstallationMode } from "./installation.ts";
 import { appendLineDurably, type LedgerKind } from "./jsonl.ts";
-import { unkeptCheck } from "./org-skill-gate.ts";
 import { scanText } from "./secret-scan.ts";
 import { IMPORT_MAX_FILE_BYTES, IMPORT_MAX_FILES, IMPORT_MAX_TOTAL_BYTES } from "./skill-import.ts";
 import { MAX_DESCRIPTION_CHARS, parseSkillFile, SKILL_FILENAME, skillFrom, slugify } from "./skills.ts";
@@ -112,7 +110,7 @@ export interface OrgSkill {
   source: string;
 }
 
-export type OrgSkillRefusal = "personal" | "invalid" | "credential" | "unkept" | "unknown" | "unchanged";
+export type OrgSkillRefusal = "personal" | "invalid" | "credential" | "unknown" | "unchanged";
 export type OrgOfferResult = { ok: true; offer: OrgSkillOffer; skill?: OrgSkill } | { ok: false; code: OrgSkillRefusal; why: string };
 export type OrgSkillResult = { ok: true; skill: OrgSkill } | { ok: false; code: OrgSkillRefusal; why: string };
 
@@ -130,7 +128,7 @@ export function digestOf(files: SkillFiles): string {
  * Why these files are not published as `slug`, or undefined. `held` is the vault's values, by
  * name: one of them verbatim in a file is a credential whatever it is shaped like.
  */
-export function publishRefusal(slug: string, files: SkillFiles, held: ReadonlyMap<string, string> = new Map()): { code: "invalid" | "credential" | "unkept"; why: string } | undefined {
+export function publishRefusal(slug: string, files: SkillFiles, held: ReadonlyMap<string, string> = new Map()): { code: "invalid" | "credential"; why: string } | undefined {
   const invalid = (why: string) => ({ code: "invalid" as const, why });
   if (!SLUG.test(slug)) return invalid(`"${slug}" cannot be a skill's directory name: lowercase letters, digits, . _ and -, starting with a letter or a digit.`);
   const paths = Object.keys(files);
@@ -166,9 +164,6 @@ export function publishRefusal(slug: string, files: SkillFiles, held: ReadonlyMa
   if (read.skill.residence !== undefined) {
     return invalid(`${slug}: it declares on_boot or daemon. Published to everybody it would start a process in every box; publish the program and its install, and let each box's own skill declare on_boot and daemon.`);
   }
-  // The check line itself, for `why`: the words around it are the route's, in the reader's language.
-  const unkept = unkeptCheck(files);
-  if (unkept !== undefined) return { code: "unkept", why: unkept };
   return undefined;
 }
 

@@ -1,6 +1,5 @@
 /** Host-owned delegation boundary. Never parse these fields out of a model's brief. */
 import { createHash } from "node:crypto";
-import { isRoutineConversation } from "./routine-session.ts";
 import type { ToolContext } from "./tools.ts";
 import type { Runtime } from "./provider-fallback.ts";
 import { workerSlots } from "../config-custom-models.ts";
@@ -89,11 +88,12 @@ export function itemScope(scope: ChildScope | undefined, index: number) {
 
 /** A peer retains its own identity, runtime and policy. Carry only the routine's constraints. */
 export function routinePeerScope(context: ToolContext): ChildScope | undefined {
-  const run = context.conversation ? context.routineRunOf?.(context.conversation) : undefined;
-  const parent = context.routineParent ?? (context.conversation && isRoutineConversation(context.conversation)
+  const run = context.conversation && context.routineRunId ? context.routineRunOf?.(context.conversation) : undefined;
+  const parent = context.routineParent ?? (context.conversation && context.routineRunId
     ? { runId: context.routineRunId, agentId: context.agent.id, conversation: context.conversation, routineSlug: run?.routineSlug, hostOutbound: run?.hostOutbound }
     : undefined);
   if (!parent) return undefined;
+  if (!parent.runId) throw new Error("Missing delegated routine identity.");
   return { routineParent: parent, tools: context.childTools, boxId: context.registry?.boxOf?.(context.agent.id)?.id };
 }
 
