@@ -210,10 +210,7 @@ export class AgentBus {
     const fromName = sender?.profile.name ?? input.fromId;
     const priority = input.priority ?? false;
 
-    // The same words to the same teammate within a few minutes is a repeat, not news: two
-    // days of a Grok team showed dozens of turns whose only output was "duplicate FYI,
-    // staying quiet" — each a wake, a prompt and a bill. Refused here with the reason, so
-    // the sender learns the rule instead of the recipient paying for it.
+    // Duplicate suppression applies only within one admitted request and one delivery mode.
     const recentKey = `${input.fromId}→${input.toId}`;
     const now = Date.now();
     const recent = (this.recentSends.get(recentKey) ?? []).filter(entry => now - entry.at < DUPLICATE_SEND_WINDOW_MS);
