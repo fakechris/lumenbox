@@ -171,7 +171,7 @@ import { turnLimitReport, budgetWarning, replayNote, TurnBudget, type TurnBudget
 import { writePathKey, writePaths } from "./write-path.ts";
 import { outboundRedactor, redactEvent, redactResult } from "./redact-outbound.ts";
 import { executionTarget, lookupPair, splitRoster, sharedRoutineScope } from "./tool-roster.ts";
-import { narrowTools, toolAllowed } from "./scopes.ts";
+import { ALL_MCP_TOOLS, isMcpEntry, narrowTools, toolAllowed } from "./scopes.ts";
 import { conversationIdFor, MAIN_CONVERSATION } from "../agents/registry.ts";
 import { effortConfig, summaryRuntimeFor, type Effort, type ProviderProfile } from "./provider.ts";
 import { type LocalReach, offersLocal } from "./local-reach.ts";
@@ -2014,7 +2014,9 @@ ${outcome.text}`;
         description: tool.description,
         input_schema: tool.inputSchema as Anthropic.Tool["input_schema"],
       }));
-  const gatewayTools = (deferred: readonly Anthropic.Tool[]) => lookupPair(mcpOverBudget ? allowedMcp.length : 0, deferred);
+  const canDiscover = !effectiveTools || effectiveTools.some(t => t === ALL_MCP_TOOLS || isMcpEntry(t));
+  const discovering = canDiscover && activeFork?.mode !== "explore" && mcp?.pendingDiscovery?.(deps.bundles?.forBox(registry.boxOf(agent.id))?.mcpServers);
+  const gatewayTools = (deferred: readonly Anthropic.Tool[]) => lookupPair(mcpOverBudget ? allowedMcp.length : 0, deferred, discovering);
 
   if (routineScope !== undefined) {
     console.error(`[tools] ${agent.profile.name}: routine declared its tools; offering only ${[...routineScope].join(", ") || "none"}`);
@@ -2025,10 +2027,7 @@ ${outcome.text}`;
     provider.vision,
     effectiveTools,
     { legacy: deps.hostRunner?.enabled === true, folders: isForkConversation(conversation) ? [] : offersLocal(deps.local, agent.id) }, // the old door, or this computer (INV-2394)
-    // The desktop is offered only in the main conversation: an agent has one screen, the operator is watching
-    // the team room's, and a side chat driving it would fight for pixels with the room. Side conversations keep
-    // shell, files and the rest and do their work headless — which is what lets them run at the same time as
-    // the room. And only when the box gave it one: a host box (INV-438) has no desktop at all.
+    // A side chat needs an explicit desktop loan.
     desktopOffered,
     deps.docReader !== undefined,
     deps.templates !== undefined,
@@ -3310,6 +3309,7 @@ ${outcome.text}`;
       else if (audit && (!auditValid() || !auditToolAllowed(audit, toolUse.name, toolInput))) {
         outcome = { text: "Review refused: this audit may only read its current evidence. It cannot create probe tasks, change work, send messages or write memory.", isError: true };
       } else if (isolated || !canDispatch || !routineAllowsTool(calledTool, undefined, unbound && !routineScope) || missing.known(calledTool)) {
+        if (activeFork && !canDispatch) deps.pendingWork?.forks?.fenced(agent.id, conversation, calledTool);
         if (work && !isolated && requiredComputerTool) { bus.workAttention?.capability(work, agent.id, calledTool, false); if (!missing.note(calledTool, "not offered in this run")) blockedCapability = calledTool; }
         outcome = { text: isolated ? `Tools are disabled in ${contextMode} context.` : missing.known(calledTool) ? missing.answer(calledTool) : unavailableMessage(calledTool, toolUse.name, !!box, !!deps.hostRunner?.enabled), isError: true };
       } else if (goal?.verify !== undefined && toolUse.name === "bash" && !commandIsConfirmed(goal, String((toolInput as { command?: unknown }).command ?? ""))) {
