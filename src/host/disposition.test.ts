@@ -1,14 +1,15 @@
 /**
  * Vendor codes are not one kind of 429 (INV-1612).
  *
- * The phrase scan still catches the sentences we already knew. What it cannot see is a code
- * that never appears in the message: OpenAI's error.code, Anthropic's details.error_code,
+ * The retry controller requires a protocol fact, including codes
+ * that never appear in the message: OpenAI's error.code, Anthropic's details.error_code,
  * a numeric 2056. A rate code also has to beat a quota sentence sitting next to it, or a
  * 2062 that mentions the plan would rest the account.
  */
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { OpenAIWireError } from "./openai-wire.ts";
 import { dispositionOf } from "./disposition.ts";
 import { classifyFailure, decideRetry } from "./transient.ts";
 
@@ -65,4 +66,11 @@ test("an unknown 429 stays capacity and does not rest the account", () => {
   assert.equal(dispositionOf(unknown), undefined);
   assert.equal(classifyFailure(unknown), "capacity");
   assert.equal(noRetry(unknown).retry, true);
+});
+
+test("OpenAI error metadata survives long details, without parsing quoted diagnostics as codes", () => {
+  for (const [code, expected] of [["insufficient_quota", "quota_hold"], ["rate_limit_exceeded", "retry_after"], ["other", undefined]]) {
+    const detail = JSON.stringify({ error: { message: "insufficient_quota".repeat(200), code } });
+    assert.equal(dispositionOf(new OpenAIWireError(429, detail)), expected);
+  }
 });

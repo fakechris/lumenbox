@@ -28,7 +28,7 @@ import { HookRunner } from "./hooks.ts";
 import type { BoxClient } from "../box/client.ts";
 import { DisplayLease } from "../box/display-lease.ts";
 import {
-  classifyOverflow,
+  classifyOverflow, rejectedInput,
   isTruncatedByContext,
   historyToMessages,
   runTurn,
@@ -1053,7 +1053,7 @@ function stubClientRejectingLargeRequests(
   return fakeModel(
     ({ params }) => {
       const refusal = rejectWhile(params);
-      if (refusal !== undefined) throw new Error(refusal);
+      if (refusal !== undefined) throw Object.assign(new Error(refusal), { status: 400 });
       return replies[Math.min(served++, replies.length - 1)]!;
     },
     { capture }
@@ -1217,9 +1217,9 @@ test("a turn that overflows mid-way on context window sheds tool results and fin
         );
         if (hasLongToolResult && !rejectedOnce) {
           rejectedOnce = true;
-          throw new Error(
+          throw Object.assign(new Error(
             '400 {"type":"error","error":{"type":"invalid_request_error","message":"invalid params, context window exceeds limit (2013)"},"request_id":"06f19a6acde5861557ae9996ecf863c7"}'
-          );
+          ), { status: 400 });
         }
         return replies[params.messages.length > 2 ? 1 : 0]!;
       },
@@ -4634,4 +4634,12 @@ test("a side conversation cannot dispatch an unoffered tool even when its agent 
       assert.equal(calls.some(call => call.kind === "computer"), offered);
     }
   } finally { cleanup(); }
+});
+
+test("request shedding requires an input rejection regardless of the echoed phrase", () => {
+  for (const message of ["prompt is too long", "invalid image content", "too many images"]) {
+    for (const status of [undefined, 400, 401, 403, 413, 422, 429, 500]) {
+      assert.equal(rejectedInput(Object.assign(new Error(message), { status })), [400, 413, 422].includes(status ?? 0));
+    }
+  }
 });
