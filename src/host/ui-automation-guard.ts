@@ -69,9 +69,12 @@ export interface GuardVerdict {
  * gets retried with a different spelling — which is both a wasted turn and the behaviour
  * this exists to prevent.
  */
-export function guardShellCommand(command: string, report?: (probe: Probe) => void): GuardVerdict {
+export function guardShellCommand(command: string, report?: (probe: Probe) => void, privateWorkspace = false): GuardVerdict {
   // A reach for this machine's credentials or past the box (INV-1553): refused, and said to a person.
   const probe = probeOf(command);
+  // The workspace grant covers its own screen and searching its own files. It
+  // conveys no authority over infrastructure, other processes or stored cookies.
+  if (privateWorkspace && (!probe || probe.kind === "credential-search")) return {};
   if (probe !== undefined) { report?.(probe); return { refusal: probeRefusal(probe) }; }
   if (BROWSER_CONTROL.test(command)) {
     return {

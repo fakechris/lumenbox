@@ -120,7 +120,7 @@ import { DisplayLease } from "../box/display-lease.ts";
 import { AttachedBoxProvisioner, resolveBoxProvisioner, type BoxProvisioner } from "../box/provisioner.ts";
 import { type BoxEntry, desktopIndexOn, tokenOf } from "../box/boxes.ts";
 import { planChild, childAdmission, childRuntime } from "./child-scope.ts";
-import { classifyBox, type BoxClass } from "../box/access.ts";
+import { authorityFor } from "./box-authority.ts"; import { classifyBox, type BoxClass } from "../box/access.ts";
 import type { ResolutionConfig, DesktopResources } from "../protocol/index.ts";
 import { stopAgent } from "./stop.ts";
 import type { ApprovalEnding } from "./approval-ending.ts";
@@ -308,7 +308,7 @@ const HEARTBEAT_SCHEDULE: Schedule = (() => {
 })();
 
 export class Orchestrator {
-  readonly registry: AgentRegistry;
+  readonly registry: AgentRegistry; isolatedInstance?: import("./box-authority.ts").InstanceReader;
   readonly bus: AgentBus;
   /** The installation's default client. Replaced whole by `setDefaultProvider`, never mutated. */
   private client: Anthropic;
@@ -1831,10 +1831,7 @@ export class Orchestrator {
 
     // Reserve identity without starting X/VNC. The first actual GUI operation starts it. A routine's run may have borrowed one (INV-2684).
     const { displayIndex, lent } = turnDesktop(this.display, agent.id, conversation, desktopIndexOn(this.registry.boxOf(agent.id), () => this.registry.displayIndexFor(agent.id)));
-    // Started on the first turn that could use them, not at boot: a CLI question should
-    // not spawn somebody's bridges as a side effect. And kicked off rather than waited
-    // on — a turn that blocks until every configured server has finished booting is a
-    // turn whose first token is hostage to the slowest thing an operator installed.
+    // Start bridges lazily so CLI work need not wait.
     const isolated = this.registry.contextMode(agent.id, conversation) !== "normal" || inbound.some(message => message.audit);
     const agentBoxId = this.registry.boxOf(agent.id).id;
     if (!isolated && this.mcp.configured) this.mcp.warm(agentBoxId);
@@ -1850,6 +1847,7 @@ export class Orchestrator {
       ...ends,
       reviewWork: workReviewer(this, agent, this.callerFor(agent.id)?.userId, signal),
       displayIndex, desktopLent: lent,
+      boxAuthority: isolated || lent ? undefined : authorityFor(this, this.display, agent.id, agentBoxId, displayIndex),
       ensureDesktop: async () => {
         if (lent ? !await this.borrowed.ensure(agent.id, conversation) : await this.ensureAgentDesktop(agent.id) === undefined) throw new Error("Could not start this agent's desktop. Check the box connection and retry.");
       },

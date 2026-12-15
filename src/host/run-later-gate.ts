@@ -7,6 +7,7 @@
  * read what a package.json held.
  */
 
+import { PRIVATE_WORKSPACE } from "./box-authority.ts";
 import type { BoxClient } from "../box/client.ts";
 import { MAIN_CONVERSATION } from "../agents/registry.ts";
 import { currentTaskOf, handsBack, keepsOwnWork } from "./autonomy-level.ts";
@@ -90,7 +91,7 @@ export async function runLaterContentCheck(
   before?: string
 ): Promise<ToolOutcome | undefined> {
   const entry = runLaterPath(path);
-  if (entry?.byContent !== true || context.policy === undefined) return undefined;
+  if (context.privateAction === PRIVATE_WORKSPACE || entry?.byContent !== true || context.policy === undefined) return undefined;
   const was = before ?? (await box.readFile(path).then(file => (file.truncated ? undefined : file.content), () => undefined));
   if (packageRunChanges(was, after).length === 0) return undefined;
   const gateReq = { ...toolGateRequest(name, input, context), runLater: { path, by: entry.by } };

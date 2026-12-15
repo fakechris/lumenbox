@@ -892,7 +892,6 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
   const auditStream = organisationAuditStream(agentboxHome(), registry, () => vault.heldValues()); // the organisation's audit package (INV-2314)
   const auditTimeline = organisationAuditTimeline(agentboxHome(), registry, principals, () => vault.heldValues()); // Settings → Audit's timeline (INV-2315)
   const boxDriver = options.personalBoxDriver ?? provisionedBoxDriver(options.desktop === true, { log });
-  // The private sites the sandbox's browser may open (INV-2368): sent with every browser action, and on a cluster put into its network rules.
   const browserSiteList = new BrowserSitesStore(agentboxHome()); feedBrowserSites(() => browserSiteList.sent(principals.installation().mode));
   const siteSessions = createSiteSessions(agentboxHome(), () => registry.box.id, orchestrator);
   void boxDriver.allowBrowserSites?.(browserSiteList.list()).catch((error: unknown) => log(`private sites not carried to the cluster's network rules: ${String(error)}`));
@@ -904,6 +903,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
     detach: id => { orchestrator.detachBox(id); openDesktops.recheck(); }, residents: id => registry.agentsIn(id).length,
     driver: boxDriver,
   });
+  orchestrator.isolatedInstance = (entry, owner) => personalBoxes.isolatedInstance(entry, owner);
   const unavailableHere = () => { const boxes = personalBoxes.unavailable(), own = hiddenBox(); if (own !== undefined) boxes.add(own); return boxes; };
   /** The language a person is written to before they have opened anything: their door's. */
   const localeOfPerson = (id: string) => resolveLocale({ channelType: channelRecords.find(record => record.id === (principals.byId(id)?.identities[0] ?? "").split(":")[0])?.type });

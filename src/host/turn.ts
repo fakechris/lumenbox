@@ -453,7 +453,7 @@ export interface TurnDeps {
   box: BoxClient | undefined;
   /** Which desktop this agent drives. Each agent has its own; a routine's run may borrow one (`desktopLent`, docs/120). */
   displayIndex?: number;
-  desktopLent?: boolean;
+  desktopLent?: boolean; boxAuthority?: ToolContext["boxAuthority"];
   ensureDesktop?: () => Promise<void>;
   /** Presented on every box call, so the box can refuse another agent's desktop. */
   boxOwner?: string;
@@ -3340,7 +3340,7 @@ ${outcome.text}`;
             display: deps.display,
             displayIndex: deps.displayIndex,
             ensureDesktop: deps.ensureDesktop,
-            boxOwner: deps.boxOwner,
+            boxOwner: deps.boxOwner, boxAuthority: deps.boxAuthority,
             // A fork gets no host runner and no MCP client (docs/32 §2): a forged call for
             // either lands on "unknown tool" rather than on a person or a credential.
             hostRunner: isForkConversation(conversation) ? undefined : deps.hostRunner, local: isForkConversation(conversation) ? undefined : deps.local,
