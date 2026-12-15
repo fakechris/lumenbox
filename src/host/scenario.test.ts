@@ -364,10 +364,10 @@ test("user installation resumes to a verified artifact after failure; a hundred 
       }
       assert.doesNotMatch(system + JSON.stringify(messages), /OLD AUDIT OBJECTIVE|UNRELATED PEER/, "old work is not execution context");
       if (rounds++ === 0) return { call: "SetTodos", input: { todos: [{ text: "Install the provided package", status: "doing" }] } };
-      if (rounds === 2) return { call: "bash", input: { command: "ls ~/Downloads" } };
-      if (rounds === 3) return { call: "bash", input: { command: 'echo "installed-package" > /home/box/work/skills/package/SKILL.md' } };
-      if (rounds === 4) return { call: "read_file", input: { path: "/home/box/work/skills/package/SKILL.md" } };
-      if (rounds === 5) {
+      if (rounds <= 3) return { call: "bash", input: { command: "ls ~/Downloads" } };
+      if (rounds === 4) return { call: "bash", input: { command: 'echo "installed-package" > /home/box/work/skills/package/SKILL.md' } };
+      if (rounds === 5) return { call: "read_file", input: { path: "/home/box/work/skills/package/SKILL.md" } };
+      if (rounds === 6) {
         const blocks = messages.flatMap(message => Array.isArray(message.content) ? message.content : []);
         const read = blocks.find(block => block.type === "tool_use" && block.name === "read_file");
         assert.ok(read && read.type === "tool_use", "the requested artifact was read through the tool");
@@ -388,13 +388,13 @@ test("user installation resumes to a verified artifact after failure; a hundred 
       assert.equal(work.status, "waiting"); assert.match(work.reason!, /bash/);
       for (let i = 0; i < 100; i++) bus.send({ fromId: registry.resolve("Zed").id, toId: frontId, text: `UNRELATED PEER ${i}`, priority: true });
       await bus.idle();
-      assert.equal(rounds, 2, "a missing capability produces one bounded stop; the peers add no round to the person's work");
+      assert.equal(rounds, 3, "repeating an unavailable capability produces a bounded stop; the peers add no round to the person's work");
       assert.equal(reported, false, "and answering them did not move or settle it");
       assert.equal(focus.get(frontId, "main")!.status, "waiting");
       assert.equal(tasks.list().filter(task=>!task.workRoot?.automatic).length, 0,"no probe work was created beside the user request");
       assert.equal(registry.readDurableState(frontId, workStateConversation(work, "main")).todos?.[0]?.text, "Install the provided package");
       assert.equal(registry.readDurableState(frontId).todos?.[0]?.text, "OLD AUDIT OBJECTIVE", "old record remains intact, but is not the current plan");
-      assert.match(JSON.stringify(registry.readTranscript(frontId)), /required bash tool is unavailable/);
+      assert.match(JSON.stringify(registry.readTranscript(frontId)), /repeated requests for unavailable tools including bash/);
       registry.update(frontId, { tools: ["SetTodos", "Tasks", "bash", "read_file", "NothingToSay"] });
       bus.sendFromUser(frontId, "The tool is available now; continue the package installation", { messageId: "continue-install" });
       await bus.wake(frontId); await bus.idle();
@@ -407,6 +407,30 @@ test("user installation resumes to a verified artifact after failure; a hundred 
       assert.equal(tasks.list().filter(task=>!task.workRoot?.automatic).length, 0, "neither recovery nor queued peers create audit probes");
       assert.deepEqual([...handledPeers].sort((a, b) => a - b), Array.from({ length: 100 }, (_, i) => i), "every held message is eventually delivered, not silently dropped");
       assert.equal(bus.heldCount(frontId, "main"), 0);
+    },
+  });
+  episode.cleanup();
+});
+
+test("a refused tool cannot freeze a request completed through an offered alternative (INV-3185)", async () => {
+  const { WorkAttention } = await import("../agents/work-attention.ts");
+  const focus = new WorkAttention(); let rounds = 0;
+  const episode = await runEpisode({
+    workAttention: focus, team: [{ name: "Mia", tools: ["write_file"] }], says: [],
+    script: () => {
+      if (rounds++ === 0) return { call: "bash", input: { command: "echo denied" } };
+      if (rounds === 2) return { calls: [
+        { call: "bash", input: { command: "echo denied" } },
+        { call: "write_file", input: { path: "/home/box/work/report", content: "written" } },
+      ] };
+      return { say: "Report written." };
+    },
+    drive: async ({ bus, frontId, files }) => {
+      bus.sendFromUser(frontId, "Write report", { messageId: "alternate" });
+      await bus.wake(frontId); await bus.idle();
+      assert.equal(files.get("/home/box/work/report"), "written");
+      assert.equal(focus.get(frontId, "main")!.unavailable, undefined);
+      assert.equal(focus.get(frontId, "main")!.status, "answered");
     },
   });
   episode.cleanup();

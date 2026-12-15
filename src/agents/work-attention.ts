@@ -85,7 +85,7 @@ export interface CurrentWork extends WorkStamp {
   principal?: string;
   status: "running" | "waiting" | "answered" | "cancelled";
   reason?: string;
-  unavailable?: { participant: string; tool: string }[];
+  unavailable?: { participant: string; tool: string; refused?: true }[];
   messages: string[];
   peers: string[];
   awaiting: string[];
@@ -388,6 +388,7 @@ export class WorkAttention {
         onDrain: undefined,
         generation: previous && previous.id !== admitted.id ? this.generation(agent, conversation) + 1 : admitted.generation,
       };
+      if (asksToContinue(first)) this.dropRefusals(next);
       this.roots.set(next.id, next);
       this.current.set(keyOf(agent, conversation), next);
       this.save();
@@ -428,10 +429,17 @@ export class WorkAttention {
           peers: [],
           awaiting: [],
         };
+    if (asksToContinue(first)) this.dropRefusals(next);
     this.current.set(keyOf(agent, conversation), next);
     this.roots.set(next.id, next);
     this.save();
     return this.stamp(next);
+  }
+  /** Explicit resumption may propose an alternative without restoring an unoffered tool. */
+  private dropRefusals(work: CurrentWork): void {
+    if (!work.unavailable?.some(block => block.refused)) return;
+    const failures = work.unavailable.filter(block => !block.refused);
+    work.unavailable = failures.length ? failures : undefined;
   }
   /** Explicitly reclaim a paused request after other work has finished. Persist focus and wait together. */
   resumePlan(stamp: WorkStamp): boolean {
@@ -611,11 +619,16 @@ export class WorkAttention {
       this.save();
     }
   }
-  capability(stamp: WorkStamp, participant: string, tool: string, available: boolean): void {
+  capability(stamp: WorkStamp, participant: string, tool: string, available: boolean | "not-offered"): void {
     const work = this.live(stamp);
     if (!work || !this.valid(stamp, participant)) return;
     const before = work.unavailable ?? [],
       kept = before.filter(block => block.participant !== participant || block.tool !== tool);
+    // A scope refusal must never replace an observed capability failure.
+    if (available === "not-offered") {
+      if (kept.length === before.length) { work.unavailable = [...before, { participant, tool, refused: true }]; this.save(); }
+      return;
+    }
     if (!available) kept.push({ participant, tool });
     if (!available || kept.length !== before.length) {
       work.unavailable = kept.length ? kept : undefined;
