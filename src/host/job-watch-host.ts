@@ -1,3 +1,4 @@
+import { resultScope } from "./derived-execution.ts";
 import type { AgentBus } from "../agents/bus.ts";
 import type { ExceptionLedger } from "./exceptions.ts";
 import { noteJobEnd } from "./exceptions.ts";
@@ -110,13 +111,19 @@ export function createJobWatch(host: WatchHost, box: JobWatchDeps["box"],
     released: job => { if (job.work) { host.bus.workAttention?.release(job.work, job.jobId); again(job.work.id); } },
     ended: (job, end) => noteJobEnd(host.exceptions, job, end),
     withdraw: (agent, conversation, id, work) => host.bus.withdrawJobReceipt(agent, conversation, id, work),
-    wake: async (agent, conversation, text, work, receipts, execution) => {
+    wake: async (agent, conversation, text, work, receipts, execution, scope) => {
       if (closed()) return;
       await host.registry.withContext(agent, conversation, async () => {
-        const run = execution && host.scheduler?.liveRunIn(conversation, execution.root);
+        const run = execution && host.scheduler?.liveRunIn(scope?.routineParent?.conversation ?? conversation, execution.root);
         if (execution && (!run || run.execution?.boot !== execution.boot || run.resources?.active === false || run.state !== "taken")) return;
-        host.bus.sendFromUser(agent, text, { conversation, work, execution: run || work ? { kind: "derived", source: "job", id: run?.id ?? work!.id } : {kind:"host", source:"notice"},
-          ...(run ? { routineRunId: run.id, ...(run.toolScope ? { toolScope: run.toolScope } : {}) } : {}), steerable: false, lane: "background", synthetic: true,
+        if (work && !host.bus.workAttention?.valid(work, agent)) return;
+        const receipt = resultScope(scope, agent, conversation);
+        const owner = receipt.childScope?.routineParent ? undefined : run;
+        const id = owner?.id ?? work?.id;
+        host.bus.sendFromUser(agent, text, { conversation, work, ...receipt, execution: id
+            ? { kind: "derived", source: "job", id }
+            : scope?.lineage ? { kind: "derived", source: "child", id: scope.lineage.id } : {kind:"host", source:"notice"},
+          ...(owner ? { routineRunId: owner.id, toolScope: owner.toolScope } : {}), steerable: false, lane: "background", synthetic: true,
           origin: "host:jobs", ...(receipts ? { jobBatch: { work, receipts } } : {}) });
         await host.bus.runExclusive(agent, { userDriven: true, conversation });
       });

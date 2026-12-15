@@ -414,3 +414,20 @@ test("delegate_submit: a report that does not check out is sent back with every 
   assert.equal(report?.verdict, "done", "kept past the route's end, for settling");
   assert.equal(face.takeReport("job-9"), undefined, "taken once");
 });
+
+test("a delegated route rechecks the execution after the async pre-call hook", async () => {
+  let authorized = true, calls = 0;
+  const face = new McpFace({
+    mcp: () => fakeManager(["a__x"], async () => { calls++; return "ok"; }),
+    jobsOf: () => undefined, auditPath: null,
+    hooks: { has: () => true, run: async () => { authorized = false; return {}; } } as never,
+  });
+  face.baseUrl = "http://127.0.0.1:1";
+  const minted = face.mint({ agentId:"a1", agentName:"Ada", conversation:"main", requested:["a__x"], allowedMcp:["a__x"], authorized:() => authorized });
+  assert.ok("route" in minted);
+  const {route} = minted;
+  assert.ok(face.authenticate(route.key, route.token));
+  await assert.rejects(face.toolsFor(route)[0]!.run({}, "a1"), /cancelled/);
+  assert.equal(calls, 0);
+  assert.equal(face.authenticate(route.key, route.token), undefined);
+});

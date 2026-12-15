@@ -1,6 +1,7 @@
 /** The schedule ledger owns routine execution. Its other consumers only project a decision.
  * A boot is one lifetime under the home lock. No timeouts or leases between local workers.
  */
+import { followScope } from "./derived-execution.ts";
 import { randomUUID } from "node:crypto";
 import type { RunRecord } from "./routine-runs.ts";
 import type { PolicyStamp } from "./routine-authority.ts";
@@ -141,9 +142,9 @@ export function childExecution(context: Context, kind: "job" | "fork", id: strin
   const run = routineOwner(context);
   if (!run?.execution) {
     if (context.routineParent || context.routineRunId) throw new Error("No active routine execution for this child.");
-    return { owner: "ordinary" as const };
+    return { owner: "ordinary" as const, scope: followScope(context) };
   }
   const ref = { ...run.execution, parent: context.turnId ?? run.execution.id, id };
   run.activity?.({ kind, ref });
-  return { execution: ref };
+  return { execution: ref, scope: followScope(context) };
 }

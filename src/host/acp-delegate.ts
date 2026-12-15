@@ -34,14 +34,16 @@ import { describeWorktree, worktreeState } from "./worktree-state.ts";
 
 export type AcpBox = Pick<BoxClient, "acpOpen" | "acpSend" | "acpReply" | "acpEvents" | "acpClose" | "acpSessions"> & Partial<Pick<BoxClient, "exec" | "readFile">>;
 
+type Scope = import("./child-scope.ts").ChildScope;
 export interface AcpDelegateDeps {
+  current?: (agent: string, scope: Scope) => boolean;
   returnFor?: (agentId:string,conversation:string,workId:string) => import("../agents/work-attention.ts").WorkReturn | undefined;
   cancelledResource?: (workId:string,resource:StopResource)=>void;
   isCancelled?: (workId: string) => boolean;
   pendingWork?: PendingWork;
   policy?: PolicyGate;
   /** The note to the agent that delegated, in the conversation it delegated from. */
-  deliver: (agentId: string, text: string, conversation: string, workId?: string) => void;
+  deliver: (agentId: string, text: string, conversation: string, workId?: string, scope?: Scope) => void;
   onClose?: (jobId: string) => void;
   log?: (line: string) => void;
   now?: () => number;
@@ -65,6 +67,7 @@ export const CANCEL_GRACE_MS = 15_000;
 
 /** What the record of a brief carries for a session, beside `engine` (pending-work `data`). */
 export interface SessionData {
+  scope?: Scope;
   mode: "session";
   engineSessionId: string;
   cwd: string;
@@ -84,7 +87,7 @@ interface Watch {
   cwd: string;
   report: string;
   /** The brief in flight, if any: its prompt's rpc id and what the engine has said so far. */
-  inFlight?: { workId?: string; promptRpcId: number; brief: string; text: string };
+  inFlight?: { scope?: Scope; workId?: string; promptRpcId: number; brief: string; text: string };
   since: number;
   stopped: boolean;
   closing?: Promise<void>;
@@ -92,6 +95,7 @@ interface Watch {
 }
 
 export interface StartInput {
+  scope?: Scope;
   box: AcpBox;
   agentId: string;
   agentName: string;
@@ -137,9 +141,10 @@ export class AcpDelegates {
    * be written closes the session again, because a brief nobody can settle must not run.
    */
   async start(input: StartInput, jobId: string): Promise<{ jobId: string; engineSessionId: string; logPath: string }> {
-    if (input.workId && this.deps.isCancelled?.(input.workId)) throw new Error("Work cancelled");
+    if (this.stale(input.agentId, input)) throw new Error("Work cancelled");
     // Persist the client-chosen session id before dispatch: a lost response is outcome unknown.
-    const opening=this.deps.pendingWork?.prepare({kind:"delegate",agentId:input.agentId,parent:input.conversation,child:jobId,workId:input.workId,brief:`${input.engine}: opening session`,data:{mode:"opening-session",engine:input.engine,cwd:input.cwd}});
+    const opening=this.deps.pendingWork?.prepare({kind:"delegate",agentId:input.agentId,parent:input.conversation,child:jobId,workId:input.workId,brief:`${input.engine}: opening session`,
+      data:{scope:input.scope,mode:"opening-session",engine:input.engine,cwd:input.cwd}});
     const opened = await input.box.acpOpen({
       session_id: jobId,
       command: input.command,
@@ -150,13 +155,13 @@ export class AcpDelegates {
       actor: `agent:${input.agentId}`,
     });
     if(opening)this.deps.pendingWork?.admitted(opening,undefined);
-    if (input.workId && this.deps.isCancelled?.(input.workId)) {
+    if (this.stale(input.agentId, input)) {
       const resource:StopResource={kind:"delegate",id:opening ?? jobId,agentId:input.agentId,state:"unconfirmed",detail:"Session opened after cancellation"};
-      this.deps.cancelledResource?.(input.workId,resource);
+      if (input.workId) this.deps.cancelledResource?.(input.workId,resource);
       try{
         const raw=cleanupBox(input.box);await raw.acpClose({session_id:jobId});
         const running=(await raw.acpSessions()).sessions.some(row=>row.session_id===jobId && row.running);
-        this.deps.cancelledResource?.(input.workId,{...resource,state:running?"requested":"confirmed"});
+        if (input.workId) this.deps.cancelledResource?.(input.workId,{...resource,state:running?"requested":"confirmed"});
         if(!running && opening)this.deps.pendingWork?.dropped(opening,"cancelled");
       }catch{/* retain the durable unconfirmed session for recovery */}
       throw new Error("Work cancelled while the session opened");
@@ -175,7 +180,7 @@ export class AcpDelegates {
     };
     this.watches.set(jobId, watch);
     try {
-      await this.brief(watch, input.prompt, { engine: input.engine, workId: input.workId, turnId: input.turnId }, opening);
+      await this.brief(watch, input.prompt, { engine: input.engine, workId: input.workId, turnId: input.turnId, scope: input.scope }, opening);
       if(opening)this.deps.pendingWork?.dropped(opening,"unrecorded");
     } catch (error) {
       this.watches.delete(jobId);
@@ -187,24 +192,27 @@ export class AcpDelegates {
   }
 
   /** A further brief on an open session: refused while one is in flight. */
-  async continueWith(jobId: string, prompt: string, extra: { engine: string; workId?: string; turnId?: string }): Promise<void> {
+  private stale(agent: string, info: { workId?: string; scope?: Scope }) {
+    return !!(info.workId && this.deps.isCancelled?.(info.workId)) || !!(info.scope && !this.deps.current?.(agent, info.scope));
+  }
+  async continueWith(jobId: string, prompt: string, extra: { engine: string; scope?: Scope; workId?: string; turnId?: string }): Promise<void> {
     const watch = this.watches.get(jobId);
     if (watch === undefined) throw new Error(`${jobId} is not an open delegate session on this host`);
     if (watch.inFlight !== undefined) throw new Error(`${jobId} is still working on its current brief; steer it, or wait for it to finish`);
     await this.brief(watch, prompt, extra);
   }
 
-  private async brief(watch: Watch, prompt: string, extra: { engine: string; workId?: string; turnId?: string }, opening?: string): Promise<void> {
+  private async brief(watch: Watch, prompt: string, extra: { engine: string; scope?: Scope; workId?: string; turnId?: string }, opening?: string): Promise<void> {
     if (watch.closing || watch.stopped) throw new Error(`${watch.jobId} is closing or closed; start a new session for new work`);
-    if (extra.workId && this.deps.isCancelled?.(extra.workId)) throw new Error("Work cancelled");
+    if (this.stale(watch.agentId, extra)) throw new Error("Work cancelled");
     // Reserve ownership before transport yields: cancellation of an older work must
     // see this new brief even while its send acknowledgement is still pending.
     const admission = opening ?? this.deps.pendingWork?.prepare({
       agentId: watch.agentId, kind: "delegate", parent: watch.conversation, child: watch.jobId,
       workId: extra.workId, turnId: extra.turnId, brief: `${extra.engine}: sending ${prompt}`,
-      data: { mode: "opening-session", engine: extra.engine, cwd: watch.cwd },
+      data: { scope: extra.scope, mode: "opening-session", engine: extra.engine, cwd: watch.cwd },
     });
-    const reservation = { workId: extra.workId, promptRpcId: -1, brief: `${extra.engine}: ${prompt}`, text: "" };
+    const reservation = { scope: extra.scope, workId: extra.workId, promptRpcId: -1, brief: `${extra.engine}: ${prompt}`, text: "" };
     watch.inFlight = reservation;
     watch.admitting = (async () => {
     const sent = await watch.box.acpSend({
@@ -214,7 +222,7 @@ export class AcpDelegates {
     });
     if (watch.stopped || watch.closing || watch.inFlight !== reservation) throw new Error("The session closed while admitting the brief");
     const promptRpcId = sent.rpc_id!;
-    const data: SessionData & { engine: string } = { engine: extra.engine, mode: "session", engineSessionId: watch.engineSessionId, cwd: watch.cwd, promptRpcId, report: watch.report };
+    const data: SessionData & { engine: string } = { scope: extra.scope, engine: extra.engine, mode: "session", engineSessionId: watch.engineSessionId, cwd: watch.cwd, promptRpcId, report: watch.report };
     const id = this.deps.pendingWork?.prepare({
       agentId: watch.agentId,
       kind: "delegate",
@@ -228,7 +236,7 @@ export class AcpDelegates {
     if (id !== undefined) this.deps.pendingWork?.admitted(id, undefined);
     if (admission) this.deps.pendingWork?.dropped(admission, "unrecorded");
     reservation.promptRpcId = promptRpcId;
-    if (extra.workId && this.deps.isCancelled?.(extra.workId)) await this.cancel(watch.jobId);
+    if (this.stale(watch.agentId, extra)) await this.cancel(watch.jobId);
     })();
     try { await watch.admitting; }
     catch (error) {
@@ -250,6 +258,7 @@ export class AcpDelegates {
     if (watch === undefined) throw new Error(`${jobId} is not an open delegate session on this host`);
     if (watch.stopped || watch.closing || watch.admitting) throw new Error(`${jobId} is changing state. Check the session before steering it.`);
     if (!watch.inFlight) return "idle";
+    if (this.stale(watch.agentId, watch.inFlight)) throw new Error("Delegate work ended");
     const key = createHash("sha256").update(`${jobId}\0${watch.inFlight?.promptRpcId ?? 0}\0${text}`).digest("hex").slice(0, 16);
     const sent = await watch.box.acpSend({
       session_id: jobId,
@@ -343,7 +352,7 @@ export class AcpDelegates {
       return;
     }
     for (const item of items) {
-      if (item.workId && this.deps.isCancelled?.(item.workId)) { await box.acpClose({session_id:item.jobId}).catch(() => undefined); continue; }
+      if (this.stale(item.agentId, { workId: item.workId, scope: item.data.scope })) { await box.acpClose({session_id:item.jobId}).catch(() => undefined); continue; }
       if (this.watches.has(item.jobId)) continue;
       const known = sessions.find(s => s.session_id === item.jobId);
       const watch: Watch = {
@@ -357,7 +366,7 @@ export class AcpDelegates {
         report: recordedReportFile(item.data as unknown as Record<string, unknown>, item.jobId),
         since: 0,
         stopped: false,
-        inFlight: { workId: item.workId, promptRpcId: item.data.promptRpcId, brief: item.brief, text: "" },
+        inFlight: { scope: item.data.scope, workId: item.workId, promptRpcId: item.data.promptRpcId, brief: item.brief, text: "" },
       };
       if (known?.running === true) {
         this.watches.set(item.jobId, watch);
@@ -485,7 +494,7 @@ export class AcpDelegates {
   /** The engine asked something. Only a permission question is answered; anything else is refused by name. */
   private async engineAsks(watch: Watch, message: Record<string, unknown>): Promise<void> {
     const rpcId = message.id as number | string;
-    if (watch.inFlight?.workId && this.deps.isCancelled?.(watch.inFlight.workId)) { await watch.box.acpReply({session_id:watch.jobId,rpc_id:rpcId,error:{code:-32000,message:"Work cancelled"}}); return; }
+    if (watch.inFlight && this.stale(watch.agentId, watch.inFlight)) { await cleanupBox(watch.box).acpReply({session_id:watch.jobId,rpc_id:rpcId,error:{code:-32000,message:"Work cancelled"}}); return; }
     if (message.method !== "session/request_permission") {
       await watch.box.acpReply({ session_id: watch.jobId, rpc_id: rpcId, error: { code: -32601, message: `${String(message.method)} is not something this host answers` } }).catch(() => undefined);
       return;
@@ -500,7 +509,7 @@ export class AcpDelegates {
     const reply = (optionId?: string) => watch.box.acpReply({ session_id: watch.jobId, rpc_id: rpcId,
       result: { outcome: optionId ? { outcome: "selected", optionId } : { outcome: "cancelled" } } }).catch(() => undefined);
     const flight = watch.inFlight;
-    const cancelled = () => !!watch.closing || watch.stopped || watch.inFlight !== flight || (!!flight?.workId && !!this.deps.isCancelled?.(flight.workId));
+    const cancelled = () => !!watch.closing || watch.stopped || watch.inFlight !== flight || (!!flight && this.stale(watch.agentId, flight));
     if (!flight || cancelled() || params.sessionId !== watch.engineSessionId || !params.toolCall || !allowOnce) {
       await reply(deny);
       return;
@@ -533,17 +542,17 @@ export class AcpDelegates {
     if (inFlight === undefined) return;
     // Asked after the engine's word, never instead of it (INV-1258); the commit waits for git.
     void (async () => {
-      const worktree = watch.box.exec !== undefined ? await worktreeState(watch.box as Pick<BoxClient, "exec">, watch.cwd) : undefined;
+      const worktree = !this.stale(watch.agentId, inFlight) && watch.box.exec !== undefined ? await worktreeState(watch.box as Pick<BoxClient, "exec">, watch.cwd) : undefined;
       // The report comes back as a file in the session form (INV-1261); read before the event decides.
-      const delivery = watch.box.readFile !== undefined ? await readReportFile(watch.box as Pick<BoxClient, "readFile">, watch.report) : undefined;
+      const delivery = !this.stale(watch.agentId, inFlight) && watch.box.readFile !== undefined ? await readReportFile(watch.box as Pick<BoxClient, "readFile">, watch.report) : undefined;
       const judged = judgeWithReport({ outcome, why }, delivery);
       const committed = this.deps.pendingWork?.commitDelegate(watch.jobId, judged.outcome, { why: judged.why, ...(worktree !== undefined ? { worktree: describeWorktree(worktree) } : {}) }) ?? true;
-      if (!committed) return;
+      if (!committed || this.stale(watch.agentId, inFlight)) return;
       const answer = judged.outcome === "done" && inFlight.text.trim() !== "" ? ` Its answer: ${inFlight.text.trim().slice(0, 1_500)}` : "";
       this.deps.deliver(
         watch.agentId,
         `${delegateEndedNote(watch.jobId, inFlight.brief, { ...judged, ...(worktree !== undefined ? { worktree } : {}), ...(delivery !== undefined ? { delivery } : {}) })}${answer}${watch.stopped ? "" : ` [The session stays open: continue it with Delegate session_id=${watch.jobId}, or close it.]`}`,
-        watch.conversation, inFlight.workId
+        watch.conversation, inFlight.workId, inFlight.scope
       );
     })();
   }

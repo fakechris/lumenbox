@@ -3,6 +3,7 @@ import { toolResultBlock, ExecutionNotice } from "./tool-outcome.ts";
 import { commitToolResults } from "./tool-outcome.ts";
 import { hadAnswered, toolUnavailableNote } from "./turn-closing.ts";
 import type { ResultChecks } from "./result-check-policy.ts";
+import { bindExecution, followScope } from "./derived-execution.ts";
 import {workBox} from "./work-executor.ts";
 import { closesWithTurn, planHolds } from "./task-attention.ts"; import { owedCount, owedTo } from "./work-owed.ts";
 import { POPPY_TOOLS } from "./poppy-tools.ts";
@@ -167,7 +168,7 @@ import { changeNotice, readStanding, takeChanges } from "./standing.ts";
 import type { McpManager } from "./mcp.ts";
 import { TOOL_BUDGET_WARNING } from "./mcp.ts";
 import { imageRefusalOf, replaceRefusedImages } from "./image-refusal.ts";
-import { turnLimitReport, budgetWarning, replayNote, TurnBudget, type TurnBudgetConfig } from "./turn-budget.ts";
+import { deliveryReceipt, turnLimitReport, budgetWarning, replayNote, TurnBudget, type TurnBudgetConfig } from "./turn-budget.ts";
 import { writePathKey, writePaths } from "./write-path.ts";
 import { outboundRedactor, redactEvent, redactResult } from "./redact-outbound.ts";
 import { executionTarget, lookupPair, splitRoster, sharedRoutineScope } from "./tool-roster.ts";
@@ -1440,10 +1441,12 @@ async function runContextTurn(agent: AgentRecord, inbound: readonly InboundMessa
   const quietGoal = goal !== undefined && (goal.finishOnly || deps.tasks?.get(goal.taskId)?.pursuit?.completion !== "answer");
   let taskBinding = admittedTaskBinding({ agentId: agent.id, conversation, inbound, tasks: deps.tasks, goal, resume: deps.resumeOf });
   const workId = resolveTurnWorkId(deps, inbound, work, goal, taskBinding, randomUUID);
+  const executionCheck = bindExecution(deps, agent.id, conversation, inbound, workId, work);
   const executionId = deps.executionId ?? randomUUID(), attempt = deps.resumeOf?.attempt ?? 1;
   const personStopped = () => signal.reason === PERSON_STOP || step.stepSignal.reason === PERSON_STOP || step.request?.by === "person";
   if (deps.tasks && !taskBinding && hasAdmittedTask({ agentId: agent.id, conversation, inbound, tasks: deps.tasks, goal, resume: deps.resumeOf }))
     throw new Error("The admitted task binding is no longer valid; no task tool was dispatched.");
+  if (!executionCheck.current()) throw new TurnAborted();
   const progressAccess = { agent: (id: string) => registry.has(id) && registry.boxOf(id).id === registry.boxOf(agent.id).id, box: (id: string) => id === registry.boxOf(agent.id).id };
   let progressContext = openProgressContext(deps.tasks, taskBinding, { agentId: agent.id, conversation, turnId, executionId, boxId: registry.boxOf(agent.id).id, workId, access: progressAccess, resuming: !!deps.resumeOf });
   // Built once, here: the only place that knows all four things an aside is attributed to.
@@ -1597,7 +1600,7 @@ async function runContextTurn(agent: AgentRecord, inbound: readonly InboundMessa
     conversation === MAIN_CONVERSATION
       ? undefined
       : deps.scopes?.boundTo(conversation, conversationIdFor);
-  const narrowed = narrowTools(narrowTools(scope?.tools ?? agent.profile.tools, chatScope?.tools), inbound[0]?.childScope?.tools);
+  const narrowed = narrowTools(narrowTools(scope?.tools ?? agent.profile.tools, chatScope?.tools), executionCheck.tools());
   // A template setup turn holds files and memory and a way to ask, nothing that reaches out
   // (docs/29 §5.3): the recipe it is installing is third-party text, and installing yourself
   // is not a reason to message anyone. The same narrowing applies when offering and executing tools.
@@ -1646,7 +1649,7 @@ async function runContextTurn(agent: AgentRecord, inbound: readonly InboundMessa
     agent,
     registry,
     bus,
-    box: workBox(box, work, agent.id, conversation, bus, deps.pendingWork), work, historyConversation, side: sideWork,
+    executionCheck, box: workBox(box, work, agent.id, conversation, bus, deps.pendingWork, executionCheck), work, historyConversation, side: sideWork,
     files: deps.files,
     claims: deps.claims,
     policy: deps.policy,
@@ -2127,7 +2130,7 @@ ${outcome.text}`;
     const names = [peer.fromId.toLowerCase(), (peerRecord?.profile.name ?? peer.fromName).toLowerCase()];
     if (names.some(name => messagedThisTurn.has(name))) return;
     const origin = inbound[0]?.childScope;
-    const childScope = origin?.routineParent ? { routineParent: origin.routineParent, tools: origin.tools, boxId: origin.boxId } : undefined;
+    const childScope = origin && { routineParent: origin.routineParent, tools: origin.tools, boxId: origin.boxId, lineage: origin.lineage };
     const ack = deps.bus.send({ fromId: agent.id, toId: peer.fromId, text, relayed: true, hops: chainHops, work, childScope, asked: !unrequestedTurn(inbound, work, personOpened, registry) });
     console.error(`[turn] ${agent.profile.name}: prose reply carried to ${peer.fromName}: ${ack.slice(0, 80)}`);
   };
@@ -2390,7 +2393,6 @@ ${outcome.text}`;
       return;
     }
 
-    if (work && !bus.workAttention!.valid(work, agent.id)) throw new TurnAborted();
     if (!auditValid()) return;
     emit({ type: "round", agentId: agent.id, round });
 
@@ -2462,6 +2464,7 @@ ${outcome.text}`;
     }
 
     let outputProduced = false;
+    if (!executionCheck.current()) throw new TurnAborted();
     const attemptControl = new AbortController();
 
     if (audit) {
@@ -2764,6 +2767,7 @@ ${outcome.text}`;
     }; // Priced before it is written, so the day's first row is not counted twice when the ledger is read back (INV-1615).
     const spendVerdict = deps.spendLimits?.note(usageRow); deps.usage?.record(usageRow); if (spendVerdict?.kind === "warn") spendWarning = spendVerdict.text; else if (spendVerdict !== undefined && spendVerdict.kind !== "ok") spendHit ??= spendVerdict;
 
+    if (!executionCheck.current()) throw new TurnAborted();
     // A response the context squeezed rather than finished. Discarded, never appended: a tool call cut mid-JSON
     // is not evidence of anything, and an answer cut mid-sentence would be continued as though it were
     // finished. Its cost is already on the books — the usage record above is written before this classification
@@ -3202,6 +3206,7 @@ ${outcome.text}`;
     const runOne = async (
       toolUse: Anthropic.ToolUseBlock
     ): Promise<{ block: Anthropic.ToolResultBlockParam } & Pick<ToolOutcome, "recordAs" | "commit" | "afterPersist">> => {
+      if (!executionCheck.current()) throw new TurnAborted();
       const takeArgs = toolUse.input as { action?: unknown; id?: unknown };
       const progressBefore = toolUse.name === "Tasks" && takeArgs?.action === "take" && typeof takeArgs.id === "string" ? deps.tasks?.get(takeArgs.id) : undefined;
       let callBinding = taskBinding;
@@ -3329,7 +3334,7 @@ ${outcome.text}`;
             agent,
             registry,
             bus,
-            box: workBox(box, work, agent.id, conversation, bus, deps.pendingWork), signal: calledTool === "RunOnHost" ? modelSignal : stepSignal,
+            executionCheck, box: workBox(box, work, agent.id, conversation, bus, deps.pendingWork, executionCheck, calledTool), signal: calledTool === "RunOnHost" ? modelSignal : stepSignal,
             files: deps.files,
             claims: deps.claims,
             policy: deps.policy, ...(reviewAsks !== undefined ? { reviewAsks } : {}),
@@ -3395,6 +3400,8 @@ ${outcome.text}`;
         }
         }
       }
+      // A call can itself complete the request. Always settle its receipt, but
+      // do not start callbacks or post-call hooks after losing custody.
       const routed = work && outcome.unavailable ? (bus.workAttention?.capability(work, agent.id, outcome.unavailable, false), missing.route(outcome.unavailable, outcome.text)) : undefined;
       if (routed) outcome = { ...outcome, text: routed }; else if (work && outcome.unavailable) blockedCapability = outcome.unavailable; // an eval run goes on (host/missing-tools.ts)
       if (work && requiredComputerTool && !outcome.isError) bus.workAttention?.capability(work, agent.id, calledTool, true);
@@ -3410,13 +3417,14 @@ ${outcome.text}`;
       // what follows — a confirmation, a background job, a reminder — is recorded by effects.ts
       // and delivered to this conversation later. A fork's effects are dropped: a fork neither
       // asks a person nor outlives its parent's turn.
-      if (outcome.effects?.length && deps.effects && !isForkConversation(conversation)) {
+      if (outcome.effects?.length && deps.effects && !isForkConversation(conversation) && executionCheck.current()) {
         const applied = deps.effects.apply({
           agentId: agent.id,
           agentName: agent.profile.name,
           conversation,
           tool: outcome.effectsFrom ?? toolUse.name,
           effects: outcome.effects, workId, principalId: deps.caller?.userId,
+          scope: followScope({ executionCheck, childTools, caller: deps.caller, routineParent: inbound[0]?.childScope?.routineParent, routineRunId: rootRun, agent, conversation }),
         });
         if (applied.notes.length) outcome = { ...outcome, text: `${outcome.text}\n\n${applied.notes.join("\n")}` };
       }
@@ -3466,7 +3474,7 @@ ${outcome.text}`;
       }
       // PostToolUse hooks see the result; a block here is a note appended for the model, which is
       // what Claude Code does with a hook's stderr on exit 2.
-      if (!audit && !blockedCapability && canDispatch && deps.hooks?.has("PostToolUse", toolUse.name)) {
+      if (!audit && !blockedCapability && canDispatch && deps.hooks?.has("PostToolUse", toolUse.name) && executionCheck.current()) {
         const hook = await deps.hooks.run("PostToolUse", {
           session_id: turnId,
           agent_name: agent.profile.name,
@@ -3499,7 +3507,7 @@ ${outcome.text}`;
       return { block: toolResultBlock(use.id, { text: notRun(why), isError: true }) };
     }
     function cut(): BatchCut | undefined {
-      return step.pending ? "send_now" : signal.aborted || work && !bus.workAttention!.valid(work, agent.id) ? "stopped" : undefined;
+      return step.pending ? "send_now" : signal.aborted || !executionCheck.current() ? "stopped" : undefined;
     }
     const done = await runToolBatch(toolUses, PARALLEL_SAFE_TOOLS, PARALLEL_TOOL_LIMIT, runOne, skippedTool, cut);
     // Which call was which, so a kept result says what produced it. The block carries the
@@ -3545,7 +3553,14 @@ ${outcome.text}`;
     // Fork findings and job receipts now have a durable reader.
     await commitToolResults(done, deps.pendingWork);
     schemaGuard.throwIfTripped();
-    if (cut() === "stopped") throw new TurnAborted();
+    if (cut() === "stopped") {
+      const receipt = !signal.aborted && deliveryReceipt(deps.tasks?.get(work?.taskId ?? taskBinding?.taskId ?? ""), turnId, chinese);
+      if (!receipt) throw new TurnAborted();
+      registry.appendTranscript(agent.id, { role: "assistant", text: receipt, at: new Date().toISOString(), turnId, executionId, attempt, textThrough } satisfies TranscriptEntry, conversation);
+      emit({ type: "text", agentId: agent.id, agentName: agent.profile.name, delta: receipt });
+      say(receipt, "reply");
+      return;
+    }
 
     for (const tool of unavailable) refused.add(tool);
     // A refused call says nothing about whether the other calls can make progress.

@@ -45,6 +45,7 @@ const RETRY_MS = 15_000;
 const RECORD_CAP = 40;
 
 export interface WatchedJob {
+  scope?: import("./child-scope.ts").ChildScope;
   owner?: "ordinary";
   execution?: import("./routine-execution.ts").ExecutionRef;
   work?: WorkStamp;
@@ -97,7 +98,7 @@ export interface JobWatchDeps {
   /** The box the job runs on; undefined when none is connected, which ends the watch. */
   box: (agentId?: string) => JobWatchBox | undefined;
   /** Tells the agent, in its conversation, as a host message. */
-  wake: (agentId: string, conversation: string, text: string, work?: WorkStamp, receipts?: JobReceipt[], execution?: WatchedJob["execution"]) => Promise<void>;
+  wake: (agentId: string, conversation: string, text: string, work?: WorkStamp, receipts?: JobReceipt[], execution?: WatchedJob["execution"], scope?: WatchedJob["scope"]) => Promise<void>;
   withdraw?: (agentId: string, conversation: string, jobId: string, work?: WorkStamp) => void;
   /** The current generation of the agent's box (INV-1476); absent means generations are not tracked. */
   generation?: (agentId: string) => number;
@@ -219,7 +220,7 @@ export class JobWatch {
       // The box cannot say what became of the job: a wake that was promised is still owed, as the fact that nobody knows (INV-2851).
       // It used to be told only for a watch taken up after a restart; any other watch ended here in silence, its wake owed until the next start.
       if (job.work && this.deps.isCancelled?.(job.work.id)) { this.paid(watched, "gone"); return; }
-      if (recovered || this.owes(watched)) await this.deps.wake(job.agentId, job.conversation, lostJobNote(watched, detail, recovered), job.work, undefined, job.execution).then(() => this.paid(watched, "told"), () => undefined);
+      if (recovered || this.owes(watched)) await this.deps.wake(job.agentId, job.conversation, lostJobNote(watched, detail, recovered), job.work, undefined, job.execution, job.scope).then(() => this.paid(watched, "told"), () => undefined);
     }).finally(() => { this.open.delete(job.jobId); this.reached(watched); this.release(watched); });
   }
 
@@ -255,6 +256,7 @@ export class JobWatch {
       ledger.prepare({
         kind: JOB_WAKE, agentId: job.agentId, parent: job.conversation, child: `wake:${job.jobId}`, brief: job.command, ...(job.work ? { workId: job.work.id } : {}),
         data: {
+          ...(job.scope ? { scope: job.scope } : {}),
           ...(job.execution ? { execution: job.execution } : { owner: job.owner }), jobId: job.jobId, command: job.command.slice(0, 2_000), startedAt: job.startedAt, onEnd: job.onEnd ?? "wake_on_failure",
           ...(job.wakeWhen !== undefined ? { wakeWhen: job.wakeWhen } : {}), ...(job.capped === false ? { capped: false } : {}), ...(job.work ? { work: job.work } : {}),
         },
@@ -294,6 +296,7 @@ export class JobWatch {
       }
       const onEnd = data.onEnd === "wake" || data.onEnd === "wake_on_failure" ? data.onEnd : undefined;
       this.watch({
+        ...(data.scope ? { scope: data.scope as WatchedJob["scope"] } : {}),
         agentId: row.agentId, conversation: row.parent, jobId: data.jobId, command: String(data.command ?? row.brief),
         startedAt: typeof data.startedAt === "number" ? data.startedAt : Date.parse(row.at),
         ...(onEnd !== undefined ? { onEnd } : {}), ...(typeof data.wakeWhen === "string" ? { wakeWhen: data.wakeWhen } : {}),
@@ -393,7 +396,7 @@ export class JobWatch {
 
   /** The first wake in a window starts the timer; the rest join it; one message goes when it fires. */
   private hold(job: WatchedJob, note: string): Promise<void> {
-    const key = `${job.agentId}/${job.conversation}/${job.execution?.root ?? ""}/${job.work?.id ?? ""}/${job.work?.generation ?? 0}/${job.work?.epoch ?? 0}`;
+    const key = `${job.agentId}/${job.conversation}/${job.execution?.root ?? ""}/${job.work?.id ?? ""}/${job.work?.generation ?? 0}/${job.work?.epoch ?? 0}/${JSON.stringify(job.scope)}`;
     const window = this.deps.mergeMs ?? MERGE_WINDOW_MS;
     const already = this.held.get(key);
     if (already) {
@@ -414,7 +417,7 @@ export class JobWatch {
         return;
       }
       const receipts = unread.map(entry => ({ jobId: entry.job.jobId, note: entry.note }));
-      void this.deps.wake(job.agentId, job.conversation, mergedEndsNote(receipts.map(r => r.note)), job.work, receipts, job.execution)
+      void this.deps.wake(job.agentId, job.conversation, mergedEndsNote(receipts.map(r => r.note)), job.work, receipts, job.execution, job.scope)
         .then(() => { for (const entry of unread) this.paid(entry.job, "told"); })
         .catch(error => this.deps.log(`job watch wake for ${job.agentId}: ${error}`))
         .finally(resolve);

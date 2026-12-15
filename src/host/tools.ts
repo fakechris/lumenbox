@@ -127,6 +127,7 @@ import { runLaterContentCheck, toolGateRequest } from "./run-later-gate.ts";
 import type { Vault } from "./vault.ts";
 import { canSearch, type FetchedPage, fetchPage, guardUrl, isSearchEngine, MAX_TEXT, pageReadOutcome, searchWeb, WebError } from "./web.ts";
 import { poppyCall, poppyJoin, poppyToolDefinitions } from "./poppy-tools.ts";
+import { currentExecution, followScope, type ExecutionCheck } from "./derived-execution.ts";
 import { interruptedCommand, unlessStopped } from "./stop.ts";
 import { stopAndConfirmJob } from "./job-watch.ts";
 import { afterCommit, withWritePath, writePathKey, writePaths } from "./write-path.ts";
@@ -141,6 +142,7 @@ function foregroundWindowMs(): number {
 }
 
 export interface ToolContext extends TellContext {
+  executionCheck?: ExecutionCheck;
   forkCauses?: import("./fork-events.ts").ForkEvent["causes"];
   delegation?: import("./work-brief.ts").ReadDelegation;
   /** A live person opened this invocation and can answer a new request. */
@@ -2448,8 +2450,13 @@ export async function dispatchTool(
   context: ToolContext
 ): Promise<ToolOutcome> {
   const owner = routineOwner(context);
-  const expired = () => !!(context.routineParent?.runId || context.routineRunId) && (owner?.state !== "taken" || owner.resources?.active === false || routineOwner(context) !== owner);
-  const stopped = { text: "Routine execution is no longer active.", outcome: "refused", isError: true } as const;
+  const target = executionTarget(name, input);
+  // The lookup surface and a Run's own reporting endpoint are injected by the
+  // host, independently of the agent's configurable capabilities.
+  const hostEndpoint = target === "FindMcpTool" || (owner && !context.routineParent && target === ROUTINE_OUTCOME_TOOL);
+  const expired = () => !currentExecution(context.executionCheck, hostEndpoint ? undefined : target) ||
+    !!(context.routineParent?.runId || context.routineRunId) && (owner?.state !== "taken" || owner.resources?.active === false || routineOwner(context) !== owner);
+  const stopped = { text: "Execution or tool grant is no longer active.", outcome: "refused", isError: true } as const;
   if (expired()) return stopped;
   const scope = owner?.toolScope;
   if (owner && context.routineParent && context.childTools && !context.childTools.includes(executionTarget(name, input)) &&
@@ -2897,7 +2904,7 @@ async function invokeTool(name: string, input: Record<string, unknown>, context:
         }
         relayModel = chosen.route ? provider.model : delegateModel() ?? provider.model;
         const minted = context.modelRelay.mint({
-          provider, model: relayModel, authorized: chosen.authorized,
+          provider, model: relayModel, authorized: () => currentExecution(context.executionCheck, "Delegate") && chosen.authorized?.() !== false,
           agentId: context.agent.id,
           agentName: context.agent.profile.name,
           conversation: context.conversation ?? MAIN_CONVERSATION,
@@ -2946,7 +2953,7 @@ async function invokeTool(name: string, input: Record<string, unknown>, context:
               prompt: `${prompt}\n\n${deliveryInstructions("file", reportFile)}`, report: reportFile,
               ...(context.workId !== undefined ? { workId: context.workId } : {}),
               ...(context.turnId !== undefined ? { turnId: context.turnId } : {}),
-              ...callFor(context, jobId),
+              scope: followScope(context), ...callFor(context, jobId),
             },
             jobId
           );
@@ -3013,6 +3020,7 @@ async function invokeTool(name: string, input: Record<string, unknown>, context:
           faceNote = "MCP tools are not reachable from this box (it is attached over the network), so the engine has none.\n";
         } else {
           const minted = context.mcpFace.mint({
+            authorized: target => currentExecution(context.executionCheck, "Delegate") && currentExecution(context.executionCheck, target),
             agentId: context.agent.id,
             agentName: context.agent.profile.name,
             conversation: context.conversation ?? MAIN_CONVERSATION,

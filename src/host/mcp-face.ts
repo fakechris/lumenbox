@@ -65,6 +65,7 @@ export interface McpRoute {
   agentName: string;
   conversation: string;
   workId?: string;
+  authorized?: (target?: string) => boolean;
   jobId?: string;
   /** Exact tool names, expanded at mint. */
   allowed: string[];
@@ -156,6 +157,7 @@ export class McpFace {
     agentName: string;
     conversation: string;
     workId?: string;
+    authorized?: McpRoute["authorized"];
     requested: readonly string[];
     allowedMcp: readonly string[];
     /** Serve the engine's permission prompts too (Claude Code's `--permission-prompt-tool`). */
@@ -182,6 +184,7 @@ export class McpFace {
       agentName: input.agentName,
       conversation: input.conversation,
       ...(input.workId !== undefined ? { workId: input.workId } : {}),
+      authorized: input.authorized,
       allowed: expanded.allowed,
       ...(input.permission === true ? { permission: true as const } : {}),
       ...(input.submit === true ? { submit: true as const } : {}),
@@ -228,17 +231,22 @@ export class McpFace {
     return count;
   }
 
+  private expired(route: McpRoute, target?: string) {
+    return this.routes.get(route.key) !== route || this.now() > Math.min(route.leaseUntil, route.ceiling) ||
+      (!!route.workId && !!this.deps.isCancelled?.(route.workId)) || route.authorized?.(target) === false;
+  }
+
   /** Path parsing, then the bearer, then the lease: one 401 for every way to be wrong. */
   authenticate(key: string, presented: string | undefined): McpRoute | undefined {
     const route = this.routes.get(key);
     if (route === undefined || presented === undefined || presented === "") return undefined;
-    if (route.workId && this.deps.isCancelled?.(route.workId)) { this.revoke(key,"work cancelled"); return undefined; }
     if (!sameSecret(route.token, presented)) return undefined;
     const now = this.now();
     if (now > route.leaseUntil || now > route.ceiling) {
       this.revoke(key, now > route.ceiling ? "ceiling reached" : "lease lapsed");
       return undefined;
     }
+    if (this.expired(route)) { this.revoke(key,"execution revoked"); return undefined; }
     return route;
   }
 
@@ -255,11 +263,11 @@ export class McpFace {
   async renew(): Promise<void> {
     const now = this.now();
     for (const route of [...this.routes.values()]) {
-      if (route.workId && this.deps.isCancelled?.(route.workId)) { this.revoke(route.key,"work cancelled"); continue; }
       if (now > route.ceiling) {
         this.revoke(route.key, "ceiling reached");
         continue;
       }
+      if (this.expired(route)) { this.revoke(route.key,"execution revoked"); continue; }
       if (route.jobId === undefined) continue;
       let jobs: { job_id: string; running?: boolean; status?: string }[] | undefined;
       try {
@@ -339,6 +347,7 @@ export class McpFace {
               },
               readOnly: false,
               run: async input => {
+                if (this.expired(route)) throw new Error("Delegation ended");
                 const checked = validateDelegateReport(input);
                 if ("errors" in checked) throw new Error(`Report not accepted:\n- ${checked.errors.join("\n- ")}\nFix these and call delegate_submit again.`);
                 if (route.jobId !== undefined) this.reports.set(route.jobId, checked.report);
@@ -373,18 +382,20 @@ export class McpFace {
    * `{"behavior":"deny","message":…}`.
    */
   private async permit(route: McpRoute, engineTool: string, input: Record<string, unknown>): Promise<string> {
+    if (this.expired(route)) return JSON.stringify({behavior:"deny", message:"Delegation ended"});
     const allow = JSON.stringify({ behavior: "allow", updatedInput: input });
     const deny = (message: string) => JSON.stringify({ behavior: "deny", message });
     // The waiting is shared with the ACP session's permission question (delegated-consent.ts).
     const consent = await awaitDelegatedConsent(
       this.deps.policy,
       { agentId: route.agentId, agentName: route.agentName, ...(route.jobId !== undefined ? { jobId: route.jobId } : {}), engineTool, input, ...(route.workId ? {returnTo:this.deps.returnFor?.(route.agentId,route.conversation,route.workId)} : {}) },
-      { cancelled: () => !!route.workId && !!this.deps.isCancelled?.(route.workId), now: () => this.now(), pollMs: this.deps.pollMs, log: line => this.deps.log?.(`route ${route.key}: ${line}`), by: "mcp-face" }
+      { cancelled: () => this.expired(route), now: () => this.now(), pollMs: this.deps.pollMs, log: line => this.deps.log?.(`route ${route.key}: ${line}`), by: "mcp-face" }
     );
-    return consent.allow ? (route.workId && this.deps.isCancelled?.(route.workId) ? deny("Work cancelled") : allow) : deny(consent.reason);
+    return consent.allow ? (this.expired(route) ? deny("Work cancelled") : allow) : deny(consent.reason);
   }
 
   private async call(route: McpRoute, name: string, input: Record<string, unknown>): Promise<string> {
+    if (this.expired(route, name)) throw new Error("Delegation ended");
     if (route.inFlight >= IN_FLIGHT_LIMIT) {
       throw new Error(`${IN_FLIGHT_LIMIT} calls are already in flight on this route; wait for one to finish.`);
     }
@@ -414,8 +425,9 @@ export class McpFace {
       }
       const manager = this.deps.mcp(route.agentId);
       if (manager === undefined) throw new Error("No MCP servers are connected on the host.");
-      if (route.workId && this.deps.isCancelled?.(route.workId)) throw new Error("Work cancelled");
+      if (this.expired(route, name)) throw new Error("Work cancelled");
       text = await manager.call(name, input);
+      if (this.expired(route, name)) throw new Error("Delegation ended during the call");
       if (text.length > RESULT_MAX_CHARS) text = `${text.slice(0, RESULT_MAX_CHARS)}\n[clamped to ${RESULT_MAX_CHARS} characters]`;
       if (this.deps.hooks?.has("PostToolUse", name)) {
         const hook = await this.deps.hooks.run("PostToolUse", {

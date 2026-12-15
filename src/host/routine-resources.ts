@@ -1,3 +1,4 @@
+import { cleanupBox } from "./work-executor.ts";
 import type { BoxClient } from "../box/client.ts";
 import type { ToolContext } from "./tools.ts";
 import type { ExecutionOwner } from "./routine-execution.ts";
@@ -80,6 +81,7 @@ export class RoutineResources {
   bind(context: ToolContext, expired: () => boolean, stillAllowed?: () => Promise<boolean>): ToolContext {
     const box = context.box;
     if (!box) return context;
+    const client = cleanupBox(box);
     const check = () => {
       if (!this.active || expired() || context.signal?.aborted || context.policy?.isStopped(context.agent.id)) throw new Error("Routine execution stopped.");
     };
@@ -91,13 +93,13 @@ export class RoutineResources {
           return async (input: unknown, options = {}) => {
             check();
             // A fork can be cancelled without stopping the parent or a sibling.
-            const key = context.signal ?? target;
+            const key = context.signal ?? client;
             const group = this.desktopLeases.get(key) ?? new Map<ScopeBox, Promise<ProcessScope>>();
             this.desktopLeases.set(key, group);
-            let lease = group.get(target);
+            let lease = group.get(client);
             if (!lease) {
-              lease = this.open(target, context.agent.id, context.signal);
-              group.set(target, lease);
+              lease = this.open(client, context.agent.id, context.signal);
+              group.set(client, lease);
             }
             const { id: executionScope } = await lease;
             check();
@@ -109,15 +111,15 @@ export class RoutineResources {
         if (name === "exec" || name === "startJob") {
           return async (command: string, options = {}) => {
             check();
-            const lease = this.leases.get(target) ?? this.open(target, context.agent.id);
-            this.leases.set(target, lease);
+            const lease = this.leases.get(client) ?? this.open(client, context.agent.id);
+            this.leases.set(client, lease);
             const { id } = await lease;
             if (context.verifyPrivate) await context.verifyPrivate();
             if (stillAllowed && !await stillAllowed()) throw new Error("Launch permission changed before dispatch.");
             check();
             const result = await method.call(receiver, command, { ...options, scope: id });
             const job = name === "startJob" ? result : result?.still_running;
-            if (job) this.launched.set(job, target);
+            if (job) this.launched.set(job, client);
             return result;
           };
         }

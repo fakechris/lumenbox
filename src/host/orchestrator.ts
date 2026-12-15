@@ -60,7 +60,7 @@ import { McpFace } from "./mcp-face.ts";
 import { ModelRelay } from "./model-relay.ts";
 import { DelegateSessions } from "./delegate-sessions.ts"; import { enginesOffered } from "./presets.ts";
 import { EXTENSIONS_SERVER, Extensions, extensionsDir } from "./extensions.ts";
-import { Effects } from "./effects.ts"; import { pendingReminders, reminderPrompt } from "./reminders.ts";
+import { Effects } from "./effects.ts"; import { handoff } from "./execution-handoff.ts"; import { pendingReminders } from "./reminders.ts";
 import { Orchestrations, orchestrationSettings } from "./orchestrate.ts"; import { planCards } from "./plan-cards.ts"; import { watchDependencies } from "./task-deps.ts";
 import { FileVersions } from "./files.ts";
 import {
@@ -948,8 +948,8 @@ export class Orchestrator {
             pendingWork: this.pendingWork,
             policy: this.policy,
             mcp: () => this.mcp,
-            deliver: this.tell,
-            log: line => console.error(`[effects] ${line}`), report: due => this.scheduler.once({ agent: due.agentId, prompt: reminderPrompt(due), deliver: due.chat, identity: `reminder:${due.id}`, origin: "host:reminder" }),
+            ...this.handoff,
+            log: line => console.error(`[effects] ${line}`),
           });
     if (this.extensions !== undefined) {
       this.extensions.onJobDone = (jobId, text, ok) => this.effects?.jobDone(EXTENSIONS_SERVER, jobId, text, ok) ?? false;
@@ -963,7 +963,7 @@ export class Orchestrator {
             runChild: (...args) => planChild(this.bus, this.registry)(...args),
             readHandoff, ...(this.tasks !== undefined ? { board: planCards(this.tasks) } : {}), // a plan from a turn working a task: its items are cards that task waits on (INV-1740)
             // The chat limit would silently omit the last items from an assembled report.
-            deliver: (a, report, c, id, scope) => told(this.bus.deliverSystem(a, report, c, id, undefined, undefined, scope?.principalId, { maxTextLength: report.length, orgReader: scope?.orgReader }), a),
+            deliver: (a, report, c, id, scope) => this.handoff.deliver(a, report, c, id, scope, undefined, report.length),
             ...orchestrationSettings(process.env),
             resultsDir: () => process.env.AGENTBOX_ORCHESTRATIONS ?? join(agentboxHome(), "orchestrations"),
             log: line => console.error(`[orchestrate] ${line}`),
@@ -985,9 +985,7 @@ export class Orchestrator {
     this.acpDelegates = new AcpDelegates({ cancelledResource:(id,row)=>this.bus.workAttention?.cleanup(id,[row]), returnFor: (a,c,id) => this.bus.workAttention?.returnTo(a,c,id), isCancelled: id => !!this.bus.workAttention?.cancelled(id),
       ...(this.pendingWork !== undefined ? { pendingWork: this.pendingWork } : {}),
       policy: this.policy,
-      deliver: (agentId, text, conversation, workId) => {
-        this.bus.deliverSystem(agentId, text, conversation, workId);
-      },
+      deliver: this.handoff.deliver, current: this.handoff.current,
       onClose: id => this.modelRelay.endJob(id),
       log: line => console.error(`[acp] ${line}`),
     });
@@ -2341,7 +2339,7 @@ export class Orchestrator {
     return stopAgent(this.policy, this.bus, agentId, by, sendNow);
   }
 
-  private readonly tell = (agentId: string, text: string, conversation: string, related?: string | WorkStamp) => told(this.bus.deliverSystem(agentId, text, conversation, related), agentId);
+  private readonly handoff = handoff(this, () => this.routineHost());
 
   /** `submit`, with a refusal thrown. */
   prompt(...message: Parameters<Orchestrator["submit"]>): Promise<void> { return this.submit(...message).then(orThrow); }
@@ -2435,7 +2433,7 @@ export class Orchestrator {
       { job_id: jobId, ...(status ?? {}) }
     );
     if (settled === undefined) return false;
-    this.bus.deliverSystem(open.agentId, delegateEndedNote(jobId, open.brief, settled), open.parent, open.workId);
+    this.handoff.deliver(open.agentId, delegateEndedNote(jobId, open.brief, settled), open.parent, open.workId, open.data?.scope as import("./child-scope.ts").ChildScope | undefined);
     return true;
   }
 
@@ -2465,7 +2463,8 @@ export class Orchestrator {
   private routineHost(): RoutineRunHost {
     return buildRoutineHost({
       registry: this.registry, bus: this.bus, turns: this.turns, usage: this.usage, generations: this.generations, borrowed: this.borrowed, owed: owedWorldOf(this),
-      prompt: (agent, text, options) => this.prompt(agent, text, undefined, options), settleIn: (agentId, conversation) => this.settleIn(agentId, conversation),
+      prompt: (agent, text, options) => this.prompt(agent, text, options.childScope?.principalId ? {userId: options.childScope.principalId} : undefined, options),
+      settleIn: (agentId, conversation) => this.settleIn(agentId, conversation),
       forks: agentId => this.pendingWork?.forks?.children(agentId) ?? [], ...(this.options.routineChat !== undefined ? { chatOf: this.options.routineChat } : {}),
       reconcile: (slug, _agent, agentId, _conversation, said) => this.reconcileRoutineCommitments(slug, agentId, said),
       routineResults: this.routineResults, recentChatLines: (id, conv, n) => this.recentChatLines(id, conv, n),

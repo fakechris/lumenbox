@@ -109,6 +109,8 @@ export interface RoutineRunHost {
 type Unstarted = { result: "failed"; code: string; reason: string };
 
 export interface RoutineRunInput {
+  scope?: import("./child-scope.ts").ChildScope;
+  current?: () => boolean;
   agent: string;
   prompt: string;
   deliver?: string | undefined;
@@ -154,11 +156,13 @@ async function during(host: RoutineRunHost, run: RoutineRunInput, record: AgentR
   const stamp = host.generations?.stamp(host.registry.boxOf(agentId).id);
   // Taken before the turn: "what it said" is everything past this point, and why a reply survives a restart.
   const before = host.registry.readTranscript(agentId, conversation).length;
+  if (run.current?.() === false) throw new Error("Reminder request no longer active");
   await host.prompt(run.agent, run.prompt, {
+    ...(run.scope ? { childScope: run.scope, orgReader: run.scope.orgReader } : {}),
     ...(run.run?.onAdmitted ? { onAdmitted: run.run.onAdmitted } : {}),
     steerable: false,
     lane: "background",
-    execution: routine !== undefined ? {kind:"derived",source:"routine",id:runId} : {kind:"root",source:"scheduler",subject:agentId},
+    execution: run.scope?.lineage ? { kind:"derived", source:"child", id:run.scope.lineage.id } : routine !== undefined ? {kind:"derived",source:"routine",id:runId} : {kind:"root",source:"scheduler",subject:agentId},
     synthetic: true, // model-text: routine
     conversation,
     messageId,
@@ -246,6 +250,7 @@ export async function runRoutine(host: RoutineRunHost, run: RoutineRunInput): Pr
       ...doors, ...(reconcile !== undefined ? { reconcile } : {}),
       // No door configured is not a delivery: the result stays retryable.
       deliverToChat: async (chatKey, text, fromAgentId) => {
+        if (run.current?.() === false) return { delivered: false, notSent: true, why: "Reminder request ended" };
         if (!door) return { delivered: false, why: "no chat door is configured" };
         if (run.run) run.run.reconcile = true;
         const send = (incident?: string) => door(chatKey, text, fromAgentId, urgent, incident);
