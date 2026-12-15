@@ -5,14 +5,13 @@ import { requestedSecrets } from "./sandbox-secrets.ts";
 import type { PolicyGate, PolicyRequest } from "./policy.ts";
 import { routineStateDir } from "./box-paths.ts";
 import { markRoutineParked } from "./routine-outcome.ts";
-import { routineOfConversation } from "./routine-session.ts";
 import { sameRoutes } from "./routine-authority.ts";
 import type { ToolContext } from "./tools.ts";
 
 type ToolRequest = Extract<PolicyRequest, { kind: "tool" }>;
 type Launch = { request: ToolRequest; offline?: boolean; notice?: string; stateDir?: string; cwdFile?: string; restore?: boolean };
 
-type LaunchContext = Pick<ToolContext, "routineParent" | "routineOriginOf" | "conversation" | "routineRunOf" |
+type LaunchContext = Pick<ToolContext, "routineRunId" | "routineParent" | "routineOriginOf" | "conversation" | "routineRunOf" |
   "tasks" | "taskBinding" | "routineOutbound" | "boxKind" | "boxWorkDir" | "defaultCwd" | "mcp"> & {
   agent: { id: string };
   registry?: ToolContext["registry"];
@@ -46,8 +45,12 @@ async function resolveLaunch(request: ToolRequest, context: LaunchContext): Prom
   const conversation = context.routineParent?.conversation ?? context.conversation ?? "";
   const runOf = context.routineParent ? context.routineOriginOf : context.routineRunOf;
   const run = runOf?.(conversation);
-  const slug = context.check?.slug ?? context.routineParent?.routineSlug ?? run?.routineSlug ?? routineOfConversation(conversation);
-  if (slug === undefined) return { request };
+  if (!context.check && !context.routineParent && !context.routineRunId && !run) return { request };
+  const slug = context.check?.slug ?? run?.routineSlug ?? context.routineParent?.routineSlug;
+  const expected = context.routineParent?.runId ?? context.routineRunId;
+  if (!slug || (expected && (run?.id !== expected || run.state !== "taken")) ||
+      (run && context.routineParent?.routineSlug && context.routineParent.routineSlug !== run.routineSlug))
+    return { refused: "Outcome: refused — no matching live routine definition for this launch." };
   const stateDir = routineStateDir({ kind: context.boxKind, workDir: context.boxWorkDir }, slug) + "/data";
   const { routineOutbound: bridge, policy, agent } = context;
   const bound = context.check?.hostOutbound || context.routineParent?.hostOutbound || run?.hostOutbound;

@@ -383,8 +383,7 @@ export class AgentBus {
     onQueued?: (id: string, receivedAt: string) => void,
     onAdmitted?: (id: string, receivedAt: string) => void,
   ): number | undefined | NotStarted {
-    // Recorded before it is queued, and before the sender is told anything. The other order would
-    // acknowledge work that is not yet written down, which is the whole failure being fixed.
+    // Persist before queueing or acknowledging. Only a fresh human admission can unpause a chain.
     if (!this.resourceAllowed(message)) throw Error("This resource was stopped by the operator.");
     if (personMessage(message) && !message.workRelation && isBareContinue(message.text)) message = { ...message, continuationCommand: true };
     const prepared=this.userWork?.prepare(agentId,message);

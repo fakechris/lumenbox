@@ -23,7 +23,6 @@ import {
   routineOutboundFrom,
 } from "./routine-grants.ts";
 import { processOf } from "./routine-process.ts";
-import { isRoutineConversation, routineOfConversation } from "./routine-session.ts";
 import { markRoutineParked } from "./routine-outcome.ts";
 import type { BoxClient } from "../box/client.ts";
 import { parseSkillFile, type Skill } from "./skills.ts";
@@ -280,12 +279,10 @@ export async function dispatchRoutineOutbound(
   input: Record<string, unknown>
 ): Promise<ToolOutcome> {
   const conversation = context.conversation ?? "main";
-  if (!isRoutineConversation(conversation)) {
+  const run = context.routineRunOf?.(conversation);
+  const slug = run?.routineSlug;
+  if (!slug || !run?.id || run.id !== context.routineRunId || context.routineParent || run.state !== "taken") {
     return { text: `Outcome: refused — ${ROUTINE_OUTBOUND_TOOL} is only available inside a routine run.`, isError: true };
-  }
-  const slug = context.routineRunOf?.(conversation)?.routineSlug ?? routineOfConversation(conversation);
-  if (slug === undefined) {
-    return { text: `Outcome: refused — could not determine routine slug for conversation "${conversation}".`, isError: true };
   }
   const body = String(input.body ?? "");
   const why = String(input.why ?? "").trim();
@@ -311,11 +308,9 @@ export async function dispatchRoutineOutbound(
 
   const { toolGateRequest } = await import("./run-later-gate.ts");
   const resolved = await bridge.resolve(slug, context.agent.id);
-  const run = context.routineRunOf?.(conversation);
-  if (context.routineRunOf) {
-    if (run?.state !== "taken" || run.resources?.active === false || context.policy.isStopped(context.agent.id) || run.clarifying || run.declared?.needsHuman) {
-      return { text: "Outcome: refused — the run ended or requested help. Nothing was sent.", isError: true };
-    }
+  if (context.routineRunOf?.(conversation) !== run || run.state !== "taken" || run.resources?.active === false ||
+      context.policy.isStopped(context.agent.id) || run.clarifying || run.declared?.needsHuman) {
+    return { text: "Outcome: refused — the run ended or requested help. Nothing was sent.", isError: true };
   }
   if (resolved === undefined || resolved.unverified !== undefined) {
     const why = resolved?.unverified === undefined ? "" : ` (${resolved.unverified})`;
@@ -382,9 +377,7 @@ export async function dispatchRoutineOutbound(
 
   // Hard operator deny (rules.yaml deny, spend/stop, etc.) stays refused and does NOT park in Outbox.
   if (!decision.allow && !decision.outboxAsk && decision.approval === undefined) {
-    if (grantVerdict.allowed || decision.reason !== grantVerdict.message) {
-      return { text: `Outcome: refused — ${decision.reason}`, isError: true };
-    }
+    return { text: `Outcome: refused — ${decision.reason}`, isError: true };
   }
 
   // Unapproved routine, changed content hash, undeclared target, or taint/ask: intercept into Outbox.

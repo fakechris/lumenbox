@@ -59,6 +59,11 @@ function boxOf(files: Record<string, string>) {
   };
 }
 
+function sending(context: ToolContext): ToolContext {
+  const run: RoutineRunMarks = { state:"taken", id:"send", routineSlug:"ops-watch" };
+  return {...context, routineRunId:"send", routineRunOf:() => run};
+}
+
 function world(agentId = "agent-ada", extra: Record<string, string> = {}) {
   const root = tempDir("agentbox-routine-shell-");
   const files: Record<string, string> = {
@@ -83,9 +88,11 @@ function world(agentId = "agent-ada", extra: Record<string, string> = {}) {
     ownerOf: () => "user-chris",
     deliver: async () => ({ delivered: true }),
   });
+  const live: RoutineRunMarks = { state: "taken", routineSlug: "ops-watch" };
   const context = {
     agent: { id: agentId, profile: { name: "Ada" } },
     conversation: "routine/ops-watch",
+    routineRunOf: (c: string) => c === "routine/ops-watch" ? live : undefined,
     registry: { boxOf: () => ({ id: "box-1", name: "box" }) },
     bus: { reportProbe: () => {} },
     box, policy, outbox, routineOutbound: bridge,
@@ -109,7 +116,7 @@ test("a routine's bare shell send to its declared chat waits for a person's gran
   assert.deepEqual(w.ran, [], "nothing ran without a grant");
 
   // The same send through the gate parks a draft; a person approves this version on the page.
-  const parked = await dispatchRoutineOutbound(w.context, { action: "send_alert", channel: "dingtalk", target: "cid_ops", body: "CPU > 90%", why: "the alert" });
+  const parked = await dispatchRoutineOutbound(sending(w.context), { action: "send_alert", channel: "dingtalk", target: "cid_ops", body: "CPU > 90%", why: "the alert" });
   assert.match(parked.text, /parked in Outbox/);
   const answered = await w.approveOnPage(w.outbox.waiting()[0]!.id, { by: "agent:ada" });
   assert.equal(answered?.status, 200);
@@ -154,7 +161,7 @@ test("a file the host cannot read in full makes the routine unverifiable: nothin
   const w = world();
   const read = w.box.readFile;
   w.box.readFile = async (path: string) => ({ ...(await read(path)), truncated: path.endsWith("alert.sh") });
-  const out = await dispatchRoutineOutbound(w.context, { action: "send_alert", channel: "dingtalk", target: "cid_ops", body: "CPU > 90%", why: "the alert" });
+  const out = await dispatchRoutineOutbound(sending(w.context), { action: "send_alert", channel: "dingtalk", target: "cid_ops", body: "CPU > 90%", why: "the alert" });
   assert.equal(out.isError, true, out.text);
   assert.match(out.text, /could not be verified/);
   assert.equal(w.outbox.waiting().length, 0);
@@ -162,7 +169,7 @@ test("a file the host cannot read in full makes the routine unverifiable: nothin
 
 test("a grant approved for one agent's routine does not cover another agent's routine of the same name and files (INV-2972)", async () => {
   const a = world("agent-ada");
-  await dispatchRoutineOutbound(a.context, { action: "send_alert", channel: "dingtalk", target: "cid_ops", body: "CPU > 90%", why: "the alert" });
+  await dispatchRoutineOutbound(sending(a.context), { action: "send_alert", channel: "dingtalk", target: "cid_ops", body: "CPU > 90%", why: "the alert" });
   await a.approveOnPage(a.outbox.waiting()[0]!.id);
   const proof = a.routineGrants.activeProof("ops-watch", "agent-ada")!;
   assert.equal(a.routineGrants.activeProof("ops-watch", "agent-bob"), undefined);
@@ -172,7 +179,7 @@ test("a grant approved for one agent's routine does not cover another agent's ro
 
 test("a shell send refused by the outbound gate blocks its run, and a later declared `done` in the same run cannot overwrite it (INV-2973)", async () => {
   const w = world();
-  const run: RoutineRunMarks = { state: "taken" };
+  const run: RoutineRunMarks = { state: "taken", routineSlug: "ops-watch" };
   const context = { ...w.context, routineRunOf: () => run } as ToolContext;
   const refused = await dispatchTool("bash", { command: SEND, network: true }, context);
   assert.equal(refused.isError, true);
@@ -205,7 +212,7 @@ test("network isolation follows the grant even with opaque commands, children an
   const parent = childScope({ ...w.context, childTools: ["bash"] });
   assert.deepEqual(parent.tools, ["bash"]);
   const child = { ...w.context, conversation: "fork/one", routineParent: parent.routineParent };
-  const run: RoutineRunMarks = { state: "taken", hostOutbound: true };
+  const run: RoutineRunMarks = { state: "taken", routineSlug: "ops-watch", hostOutbound: true };
   for (const context of [w.context, child]) for (const background of [false, true]) {
     for (const command of ["printf cid_ops", "sh scripts/alert.sh", "report --destination $ROOM", "uptime"]) {
       const local = await dispatchTool("bash", { command, background }, { ...context, routineRunOf: () => run });
@@ -286,7 +293,7 @@ test("dispatch repeats the live run scope on direct and gateway calls", async ()
 
 test("unapproved routes restrict network tools across both dispatch paths, independent of consent tier", async () => {
   const w = world();
-  const run: RoutineRunMarks = { state: "taken", hostOutbound: true };
+  const run: RoutineRunMarks = { state: "taken", routineSlug: "ops-watch", hostOutbound: true };
   let dispatched = 0;
   const context = { ...w.context, routineRunOf: () => run, mcp: {
     owns: (name: string) => name === "vendor__query",
@@ -308,7 +315,7 @@ test("child refusals mark only the originating live run even across work IDs", a
   const { observedReplay } = await import("./execution-observer.ts");
   for (const conversation of ["fork/one", "peer-ada", "main"]) {
     const w = world();
-    const initial: RoutineRunMarks & { id: string } = { state: "taken", id: "original", hostOutbound: true };
+    const initial: RoutineRunMarks & { id: string } = { state: "taken", routineSlug: "ops-watch", id: "original", hostOutbound: true };
     let live = initial;
     const deps = { ...w.context, routineRunOf: (_conversation: string, _workId?: string) => live };
     const origin = childScope({ ...deps, routineRunId: live.id }).routineParent!;
@@ -395,7 +402,7 @@ test("a previous host draft does not bind the skill sender or authorize replay (
   const w = world();
   w.skill.outbound = undefined;
   w.files[DIR + "/SKILL.md"] = "---\nname: Ops watch\n---\nUse the service client.";
-  const old = await dispatchRoutineOutbound(w.context, {
+  const old = await dispatchRoutineOutbound(sending(w.context), {
     action: "send_alert", channel: "dingtalk", target: "cid_ops", body: "previous incident", why: "older host",
   });
   assert.match(old.text, /parked in Outbox/);

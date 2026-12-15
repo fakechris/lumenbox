@@ -129,7 +129,7 @@ async function execute(host: RoutineRunHost, run: RoutineRunInput) {
   const record = host.registry.resolve(run.agent), agentId = record.id;
   const routine = run.origin === undefined ? run.slug ?? run.identity : undefined;
   const conversation = routine !== undefined ? routineConversation(routine) : run.deliver !== undefined ? conversationIdFor(run.deliver) : MAIN_CONVERSATION;
-  if (host.desktops?.wants(agentId, conversation, run.toolScope) !== true) return during(host, run, record, routine, conversation);
+  if (host.desktops?.wants(agentId, run.toolScope) !== true) return during(host, run, record, routine, conversation);
   // Borrowed before the turn, the loan written down before anything is awaited; given back once the run's turns are over.
   const lent = host.desktops.borrow(agentId, conversation);
   try {

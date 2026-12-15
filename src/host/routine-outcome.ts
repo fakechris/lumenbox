@@ -102,6 +102,7 @@ export function parseRoutineOutcomeInput(
  * whose indices a compaction or a rollover in the middle of the run moves.
  */
 export interface RoutineRunMarks extends AuthorityCarrier {
+  id?: string;
   source?: import("./routine-process.ts").RoutineOrigin;
   alertIds?: string[];
   readonly trigger?: import("./routine-runs-live.ts").RunTrigger;
