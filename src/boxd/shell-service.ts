@@ -408,7 +408,7 @@ export type Adopt = (input: { child: ChildProcess; command: string; head: Buffer
  * `confine` is the native box's sandbox (confinement.ts, INV-1700): given, the shell is started
  * inside it or not at all, and a failure that looks like one of its refusals says so.
  */
-export function runShell(request: ExecRequest, pinned: Record<string, string> = {}, adopt?: Adopt, confine?: Confine): Promise<ExecResult> {
+export function runShell(request: ExecRequest, pinned: Record<string, string> = {}, adopt?: Adopt, confine?: Confine, onSpawn?: (child: ChildProcess) => void): Promise<ExecResult> {
   const command = request.command?.trim();
   if (!command) {
     return Promise.reject(new Error("command must be a non-empty string"));
@@ -464,6 +464,7 @@ export function runShell(request: ExecRequest, pinned: Record<string, string> = 
       detached: true,
     });
 
+    onSpawn?.(child);
     // One spool pair per command, named by time and a short random suffix so two
     // concurrent commands cannot collide.
     const runId = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;

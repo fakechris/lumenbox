@@ -363,7 +363,7 @@ export function reportWhenDone(
   const cancelled = (): boolean => CANCELLED_FORKS.has(target.id);
   const tell = (status: Handoff["status"] | "failed", result: string): void => {
     const scope = context.pendingWork?.forks?.get(target.id)?.childScope;
-    if ((context.routineRunId || scope?.routineParent?.runId) && routineOwner(context)?.state !== "taken") {
+    if ((context.routineRunId || scope?.routineParent?.runId) && (routineOwner(context)?.state !== "taken" || routineOwner(context)?.resources?.active === false)) {
       context.pendingWork?.commit([{ id: target.id, how: "late" }]);
       return;
     }

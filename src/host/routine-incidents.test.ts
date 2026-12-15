@@ -233,3 +233,64 @@ test("closing A settles that occurrence across restart without closing B", async
   assert.equal(next.incidents.done("watch", "A"), true);
   assert.equal(next.incidents.done("watch", "B"), false);
 });
+
+test("unknown CLI actions reserve only assigned alerts across restarts until verified (INV-3127)", async () => {
+  const { RoutineIncidents } = await import("./routine-incidents.ts");
+  const rows: import("./routine-runs.ts").RunRecord[] = [];
+  const base = { slug: "watch", agent: "ada", run: "old", at: new Date().toISOString() };
+  rows.push({ ...base, event: "started", alertIds: ["a", "b"] }, { ...base, event: "finished", result: "failed", code: "interrupted", effect: "unknown" });
+  const read = () => {
+    const ledger = new RoutineIncidents((origin, receipt) => rows.push({ ...base, event: "receipt", alertIds: origin.ids, receipt }));
+    for (const row of rows) ledger.note(row);
+    return ledger;
+  };
+  const first = read();
+  assert.equal(first.ignored("watch", "a")?.code, "awaiting-receipt");
+  assert.equal(first.ignored("watch", "c"), undefined);
+  const [hold] = first.waiting("watch");
+  assert.deepEqual(hold?.ids, ["a", "b"]);
+  assert.ok(first.confirm("watch", "old", hold!.receipt.id, true, "owner", () => true));
+  assert.equal(read().ignored("watch", "b")?.code, "alert-done");
+  assert.deepEqual(read().waiting("watch"), []);
+});
+
+test("verifying an opaque action and a pending transport are independent in either order", async () => {
+  const { RoutineIncidents } = await import("./routine-incidents.ts");
+  for (const effectFirst of [true, false]) {
+    const base = { slug: "watch", agent: "ada", run: "old", at: new Date().toISOString(), alertIds: ["a"] };
+    const ledger = new RoutineIncidents((_, receipt) => ledger.note({ ...base, event: "receipt", receipt }));
+    ledger.note({ ...base, event: "started" });
+    ledger.note({ ...base, event: "execution", activity: { kind: "attempt", tool: "bash", id: "a" } });
+    ledger.note({ ...base, event: "receipt", receipt: { kind: "send", id: "s", status: "pending", attempt: "old" } });
+    ledger.note({ ...base, event: "finished", effect: "unknown" });
+    const opaque = ledger.waiting("watch").find(x => x.receipt.kind === "effect")?.receipt.id;
+    assert.ok(opaque);
+    const order = effectFirst ? [opaque, "s"] : ["s", opaque];
+    for (const id of order) {
+      assert.ok(ledger.waiting("watch").some(row => row.receipt.id === id));
+      assert.ok(ledger.confirm("watch", "old", id, true, "owner", () => true));
+    }
+    assert.deepEqual(ledger.waiting("watch"), []);
+  }
+});
+
+test("a queued report cannot lend queue status to a later payload", async () => {
+  const { RoutineIncidents } = await import("./routine-incidents.ts");
+  const ledger = new RoutineIncidents((origin, receipt) => ledger.note({
+    slug: origin.key, agent: origin.agent, run: origin.run, alertIds: [], at: new Date().toISOString(), event: "receipt", receipt,
+  }));
+  const send = async (id: string, body: string) => {
+    const run: import("./routine-runs-live.ts").Run = { id, state: "taken", trigger: "window", key: "watch" };
+    ledger.bind(run, "ada", []);
+    return run.incident!.send("chat", "report", body, async () => {
+      assert.equal(id, "first");
+      return { delivered: false, queued: true };
+    });
+  };
+  assert.ok((await send("first", "A")).queued);
+  const next = await send("second", "B");
+  assert.ok(next.notSent && !next.queued);
+  const other: import("./routine-runs-live.ts").Run = { id: "independent", state: "taken", trigger: "window", key: "watch" };
+  ledger.bind(other, "ada", []);
+  assert.ok((await other.incident!.send("other", "report", "B", async () => ({ delivered: true }))).delivered);
+});

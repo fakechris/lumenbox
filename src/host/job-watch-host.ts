@@ -113,7 +113,7 @@ export function createJobWatch(host: WatchHost, box: JobWatchDeps["box"],
       if (closed()) return;
       await host.registry.withContext(agent, conversation, async () => {
         const run = execution && host.scheduler?.liveRunIn(conversation, execution.root);
-        if (execution && (!run || run.execution?.boot !== execution.boot || run.state !== "taken")) return;
+        if (execution && (!run || run.execution?.boot !== execution.boot || run.resources?.active === false || run.state !== "taken")) return;
         host.bus.sendFromUser(agent, text, { conversation, work,
           ...(run ? { routineRunId: run.id, ...(run.toolScope ? { toolScope: run.toolScope } : {}) } : {}), steerable: false, lane: "background", synthetic: true,
           origin: "host:jobs", ...(receipts ? { jobBatch: { work, receipts } } : {}) });

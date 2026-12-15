@@ -251,14 +251,26 @@ function autoRuns(routine) {
     if (auto.open !== autoKey(routine) || next.view !== "auto" || auto.draft) return;
     getJson(runsPath(routine)).then(function (got) { if (auto.open === autoKey(routine) && next.view === "auto" && !auto.draft) { auto.runs = got; render(); } }, function () {});
   }, busy ? 3000 : 15000);
+  if (auto.runs.isolationRun && canDriveAgents()) {
+    var cutRun = auto.runs.isolationRun, verify = el("button", "act", t("ui.next.auto.stoppedVerified"));
+    box.appendChild(el("p", "why", t("ui.next.auto.isolationCheck") + " " + cutRun));
+    verify.addEventListener("click", function () {
+      if (!window.confirm(t("ui.next.auto.isolationCheck"))) return;
+      verify.disabled = true;
+      postJson("/api/schedules/receipt", { slug: routine.slug, boxId: routine.boxId, run: cutRun, verifiedStopped: true }).then(function () {
+        auto.runs = null; reloadAuto();
+      }, function (error) { verify.disabled = false; failed(error); });
+    });
+    box.appendChild(verify);
+  }
   (auto.runs.waiting || []).forEach(function (run) {
-    var item = run.receipt, line = el("div", "fact");
-    line.appendChild(el("span", "why", [run.ids.join(", "), item.destination, item.action].join(" · ")));
+    var item = run.receipt, line = el("div", "fact"), effect = item.kind === "effect";
+    line.appendChild(el("span", "why", [run.ids.join(", "), item.destination, effect ? run.run : item.action].filter(Boolean).join(" · ")));
     box.appendChild(line);
     if (!canDriveAgents()) return;
-    line.appendChild(el("span", "why", t(run.operational ? "ui.next.auto.verifyOperator" : "ui.next.auto.verifyDelivery")));
+    line.appendChild(el("span", "why", t(effect ? "ui.next.auto.verifyEffect" : run.operational ? "ui.next.auto.verifyOperator" : "ui.next.auto.verifyDelivery")));
     [true, false].forEach(function (delivered) {
-      var confirm = el("button", "act", t(delivered ? "ui.next.auto.sent" : "ui.next.auto.unsent"));
+      var confirm = el("button", "act", t(effect ? (delivered ? "ui.next.auto.effectDone" : "ui.next.auto.effectAbsent") : delivered ? "ui.next.auto.sent" : "ui.next.auto.unsent"));
       confirm.addEventListener("click", function () {
         confirm.disabled = true;
         postJson("/api/schedules/receipt", { slug: routine.slug, boxId: routine.boxId, run: run.run, id: item.id, delivered: delivered }).then(function () {

@@ -313,7 +313,7 @@ export async function dispatchRoutineOutbound(
   const resolved = await bridge.resolve(slug, context.agent.id);
   const run = context.routineRunOf?.(conversation);
   if (context.routineRunOf) {
-    if (run?.state !== "taken" || run.clarifying || run.declared?.needsHuman) {
+    if (run?.state !== "taken" || run.resources?.active === false || context.policy.isStopped(context.agent.id) || run.clarifying || run.declared?.needsHuman) {
       return { text: "Outcome: refused — the run ended or requested help. Nothing was sent.", isError: true };
     }
   }

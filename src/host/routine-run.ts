@@ -206,6 +206,7 @@ export async function runRoutine(host: RoutineRunHost, run: RoutineRunInput): Pr
     ...(resolvedEnd.result === "done" || resolvedEnd.result === "noop"
       ? { result: "blocked" as const, code: "awaiting_clarification", reason: "Waiting for clarification." } : {}),
   };
+  if (run.run?.resources?.active === false) return { ...resolvedEnd, result: "failed", code: "interrupted" };
   const end: RoutineEnd = { ...resolvedEnd, ...(reported !== undefined ? { said: reported } : {}) };
   // The box was reconnected under the run (INV-1476): its result is the old incarnation's and is not delivered.
   if (stale()) return end;
@@ -244,7 +245,7 @@ export async function runRoutine(host: RoutineRunHost, run: RoutineRunInput): Pr
       // No door configured is not a delivery: the result stays retryable.
       deliverToChat: async (chatKey, text, fromAgentId) => {
         if (!door) return { delivered: false, why: "no chat door is configured" };
-        run.run?.activity?.({ kind: "attempt", tool: "deliverToChat", id: randomUUID() });
+        if (!run.run?.incident) run.run?.activity?.({ kind: "attempt", tool: "deliverToChat", id: randomUUID() });
         if (run.run) run.run.reconcile = true;
         const send = (incident?: string) => door(chatKey, text, fromAgentId, urgent, incident);
         return run.run?.incident ? run.run.incident.send(chatKey, "deliver_report", text, send) : send();
@@ -264,5 +265,6 @@ export async function runRoutineAndSay(host: RoutineRunHost, run: Pick<RoutineRu
   const said = replyForMessage(entries, messageId, host.bus.heard === undefined ? undefined : turn => host.bus.heard!.saidIn(agentId, turn)).trim();
   const silent = silenceAfter(entries, before);
   const resolvedEnd = routine !== undefined ? routineRunEnd(ended(), run.run, silent?.silent) : ended();
+  if (run.run?.resources?.active === false) return { ...resolvedEnd, result: "failed", code: "interrupted", said: "" };
   return { ...resolvedEnd, said: resolvedEnd.code?.startsWith("help_") ? "" : said };
 }

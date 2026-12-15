@@ -250,6 +250,7 @@ export class JobService {
     scrubbedEnv: NodeJS.ProcessEnv;
     /** A caller-minted id; the same id twice returns the running job instead of a second one. */
     jobId?: string;
+    onSpawn?: (child: ChildProcess) => void;
     /** Called once when the job has ended, however it ended. Errors in it are the caller's. */
     onSettled?: () => void;
     /** Who asked (`agent:<id>`), for the per-agent limit and so the host can stop an agent's jobs by owner. */
@@ -301,6 +302,7 @@ export class JobService {
       }
     );
 
+    input.onSpawn?.(child);
     return this.track(child, jobId, input.command, logPath, log, input.onSettled, 0, input.actor);
   }
 

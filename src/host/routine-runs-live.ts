@@ -25,6 +25,7 @@
  * window is, to its routines, a host that was not running (`gap`).
  */
 
+import { retireProcesses, type ScopeBox } from "./routine-resources.ts";
 import { RoutineExecutions } from "./routine-execution.ts";
 import type { AuthorityCarrier } from "./routine-authority.ts";
 import type { MissedEvents } from "./event-undelivered.ts";
@@ -143,6 +144,8 @@ export class LiveRuns {
     const started = this.executions.open.get(key);
     this.executions.note(record);
     if (record.event !== "started" && record.event !== "finished") return;
+    this.needsIsolationCheck.delete(key);
+    this.faults.delete(key);
     this.forget(key);
     if (record.event === "started") return;
     if (record.retrying === undefined) return;
@@ -197,11 +200,32 @@ export class LiveRuns {
    * today's report was not coming. It is now one `finished` line, failed as interrupted, noted and said like any other
    * failure — but not counted toward a pause, because the routine did not fail. Written once: the next start finds it ended.
    */
-  closeCut(routineOf: (key: string) => Routine, only?: string): void {
+  private readonly needsIsolationCheck = new Map<string, string>();
+
+  isolationPending(key: string) {
+    const row = this.executions.open.get(key);
+    return row?.run && row.scopes?.length && !this.going.has(key) && this.needsIsolationCheck.get(key) === row.run
+      ? { run: row.run, agent: row.agent } : undefined;
+  }
+
+  attestIsolation(key: string, run: string, by: string) {
+    const row = this.executions.open.get(key);
+    if (!row || this.isolationPending(key)?.run !== run || !by) return false;
+    return this.doors.record(key, "finished", { run, by, ...(row.boot ? { boot: row.boot } : {}), ...(row.agent ? { agent: row.agent } : {}),
+      result: "failed", code: INTERRUPTED, reason: "Operator verified prior processes stopped. Delivery still requires its own evidence." }) === true;
+  }
+
+  async closeCut(routineOf: (key: string) => Routine, boxFor?: (agent: string) => ScopeBox | undefined, only?: string) {
     for (const [key, started] of [...this.executions.open]) {
       if (only !== undefined && only !== key) continue;
-      if (this.executions.decision(started.run) === "active" || this.going.has(key)) continue; // this process's own run
+      if (this.going.has(key) || (this.executions.decision(started.run) === "active" && !this.faultOf(key))) continue; // this process's own run
       const skill = routineOf(key), agent = started.agent ?? "";
+      if (started.scopes?.length && !await retireProcesses(started, boxFor)) {
+        if (this.executions.open.get(key)?.run !== started.run || !this.executions.current) continue;
+        if (started.run) this.needsIsolationCheck.set(key, started.run);
+        this.fault(key, agent, "Cannot confirm that the previous processes stopped. Reconnect the original sandbox or verify isolation before retrying.");
+        continue;
+      }
       const outcome = { result: "failed" as const, code: INTERRUPTED, reason: CUT_BY_RESTART };
       if (this.doors.record(key, "finished", { agent, ...(started.boot ? { boot: started.boot } : {}), ...(started.run ? { run: started.run } : {}), ...outcome }) === false) continue;
       try { this.doors.noted?.(skill, agent, outcome, started.alertIds, started.run); this.doors.failed(buildNamedFailure(skill, agent, outcome.reason, started.deliver, undefined)); } catch (error) {
@@ -215,6 +239,30 @@ export class LiveRuns {
     if (missed !== undefined) run.missed = missed;
     return missed?.note ?? "";
   }
+
+  persist(key: string, event: RunRecord["event"], extra: Omit<RunRecord, "slug" | "at" | "event">,
+    commit: (fields: Omit<RunRecord, "slug" | "at" | "event">) => void) {
+    try {
+      return this.executions.write(key, event, extra, commit);
+    } catch (error) {
+      const reason = "Routine journal unavailable. Check storage and permissions before retrying.";
+      const run = this.activeFor(key);
+      if (run && run.id === extra.run && (event === "started" || event === "finished")) this.end(run);
+      this.fault(key, extra.agent ?? this.executions.open.get(key)?.agent ?? "", reason);
+      if (event !== "started" && event !== "finished") throw error;
+      return false;
+    }
+  }
+
+  private readonly faults = new Map<string, string>();
+  fault(key: string, agent: string, reason: string) {
+    if (this.faults.get(key) === reason) return;
+    this.faults.set(key, reason);
+    this.doors.log(key + ": " + reason);
+    try { this.doors.failed(buildNamedFailure({ slug: key, name: key }, agent, reason, undefined, undefined)); }
+    catch { this.doors.log("Could not record the routine fault notification."); }
+  }
+  faultOf(key: string) { return this.faults.get(key); }
 
   running(key: string): boolean { return this.going.has(key) || this.executions.open.has(key); }
 

@@ -2162,7 +2162,7 @@ ${outcome.text}`;
   let malformedRetries = 0;
   const chinese = readsAsChinese(inbound.map(message => message.text).join("\n"));
 
-  const rootRun = routineRun?.id ?? inbound[0]?.childScope?.routineParent?.runId;
+  const rootRun = openingRun?.id ?? inbound[0]?.childScope?.routineParent?.runId;
   if (isForkConversation(conversation)) {
     deps.pendingWork?.forks?.started(agent.id, conversation, new Date(), answering.model);
   }
@@ -3378,7 +3378,7 @@ ${outcome.text}`;
             scopes: deps.scopes,
             mcp,
             ...(isForkConversation(conversation) ? {} : forwardedFor(inbound, history)),
-            ...(deps.routineRunOf?.(conversation, workId)?.id === workId ? { routineRunId: workId } : {}),
+            ...(rootRun ? { routineRunId: rootRun } : {}),
             ...(activeFork?.mode !== undefined ? { forkMode: activeFork.mode } : {}),
             ...((activeFork?.worktreePath ?? activeFork?.cwd) !== undefined
               ? { defaultCwd: activeFork!.worktreePath ?? activeFork!.cwd }

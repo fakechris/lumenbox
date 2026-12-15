@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, readFileSync, renameSync, rmdirSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
+import { TestBus } from "../agents/testing/bus.ts";
 import { Inbox } from "../agents/inbox.ts";
 import type { InboundMessage } from "../agents/admitted-message.ts";
 import { AgentRegistry } from "../agents/registry.ts";
@@ -113,6 +114,12 @@ test("only the owning boot can finish a routine, and an attempted effect survive
   assert.equal((await second.runNow("watch")).ok, false);
   await second.tick();
   assert.equal(second.executions.result(run.id)?.effect, "unknown");
+  const next = scheduler();
+  const [unknown] = next.incidents.waiting("watch");
+  assert.equal(unknown?.run, run.id);
+  assert.deepEqual(await next.runNow("watch"), { ok: false, reason: "Previous action unconfirmed. Verify the result in Automations before retrying." });
+  assert.ok(next.incidents.confirm("watch", run.id, unknown!.receipt.id, false, "owner", () => true));
+  assert.equal(scheduler().incidents.reviewRequired("watch"), false);
   assert.equal(first.liveRunIn("routine/watch"), undefined);
   assert.equal((await dispatchTool("read_file", {}, context)).outcome, "refused");
   assert.throws(() => run.activity!({ kind: "attempt", id: "late", tool: "opaque" }));
@@ -122,4 +129,142 @@ test("only the owning boot can finish a routine, and an attempted effect survive
   assert.equal(starts, 1);
   const rows = readFileSync(path, "utf8").trim().split("\n").map(line => JSON.parse(line));
   assert.deepEqual(rows.filter(row => row.event === "finished").map(row => [row.run, row.code, row.boot]), [[run.id, "interrupted", second.executions.boot]]);
+});
+
+test("ordinary delivery reserves the destination before transport and survives a changed body (INV-3127)", async () => {
+  const path = join(tempDir("report-"), "schedule");
+  const parsed = parseSchedule("@every 30m");
+  assert.ok("schedule" in parsed);
+  let attempts = 0, starts = 0, now = Date.now();
+  const make = () => new Scheduler({
+    path, now: () => new Date(now), defaultAgent: () => "ada",
+    due: async () => [{ slug: "report", name: "Report", path: "/p", schedule: parsed.schedule }],
+    run: async (...args) => {
+      starts++;
+      const current = args[9]!;
+      await current.incident!.send("room", "report", "body " + current.id, async () => {
+        attempts++;
+        assert.match(readFileSync(path, "utf8"), /"status":"pending"/);
+        if (attempts === 1) throw Error("lost reply");
+        return { delivered: true };
+      });
+    }
+  });
+  await make().runNow("report");
+  await new Promise(resolve => setImmediate(resolve));
+  const next = make(), row = next.incidents.waiting("report")[0]!;
+  // A manual replay is refused. A fresh scheduled window may do independent work.
+  assert.equal((await next.runNow("report")).ok, false);
+  now += 3600000;
+  await next.tick();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(starts, 2);
+  assert.equal(attempts, 1);
+  assert.equal(next.incidents.confirm("report", row.run, row.receipt.id, true, "other", () => false), false);
+  assert.ok(next.incidents.confirm("report", row.run, row.receipt.id, true, "owner", () => true));
+  assert.ok((await make().runNow("report")).ok);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(attempts, 2);
+  assert.deepEqual(make().incidents.waiting("report"), []);
+});
+
+test("a human request queued beside a retired routine admission survives restart (INV-3128)", () => {
+  const dir = tempDir("routine-human-");
+  const registry = new AgentRegistry(join(dir, "agents"));
+  const agent = registry.create({ name: "Ada" }).id;
+  const inbox = () => new Inbox<InboundMessage>(join(dir, "inbox"));
+  const old = inbox();
+  const base = { fromId: "user", fromName: "user", conversation: "routine/watch", priority: false, receivedAt: new Date().toISOString(), text: "same" };
+  old.admit(agent, { ...base, id: "person" });
+  old.admit(agent, { ...base, id: "trigger", routineRunId: "old" });
+  old.admit(agent, { ...base, id: "host", synthetic: true });
+  const bus = new TestBus(registry, async () => assert.fail(), undefined, inbox());
+  bus.holdUntil = new Promise(() => {});
+  assert.equal(bus.recover(), 1);
+  assert.deepEqual(inbox().pending().map(row => row.message.id), ["person"]);
+});
+
+for (const point of ["start", "finish"]) test("journal fault at " + point + " is visible and does not strand ownership", async () => {
+  const dir = tempDir("journal-fault-"), path = join(dir, "runs"), saved = join(dir, "saved");
+  const parsed = parseSchedule("@every 30m");
+  assert.ok("schedule" in parsed);
+  let calls = 0;
+  const failures: string[] = [];
+  const scheduler = new Scheduler({
+    path, defaultAgent: () => "ada", now: () => new Date("2026-11-10T12:00:00Z"),
+    due: async () => [{ slug: "watch", name: "Watch", path: "/p", schedule: parsed.schedule }],
+    run: async () => {
+      calls++;
+      if (point === "finish" && calls === 1) { renameSync(path, saved); mkdirSync(path); }
+    },
+  });
+  scheduler.failExplain = failure => failures.push(failure.reason);
+  if (point === "start") mkdirSync(path);
+  await scheduler.tick();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(calls, point === "start" ? 0 : 1);
+  assert.equal(scheduler.liveRunIn("routine/watch"), undefined);
+  assert.match(failures[0]!, /journal unavailable/);
+  rmdirSync(path);
+  if (point === "finish") renameSync(saved, path);
+  await scheduler.tick();
+  assert.equal(scheduler.inFlight("watch"), false);
+  assert.equal((await scheduler.runNow("watch")).ok, true);
+});
+
+test("unverified prior processes block takeover and an isolation check cannot settle delivery", async () => {
+  const path = join(tempDir("cut-scope-"), "ledger");
+  const parsed = parseSchedule("@every 30m");
+  assert.ok("schedule" in parsed);
+  let starts = 0, connected = false;
+  const newHost = () => new Scheduler({
+    path, defaultAgent: () => "ada", now: () => new Date("2026-11-10T12:00:00Z"),
+    due: async () => [{ slug: "watch", name: "Watch", path: "/p", schedule: parsed.schedule }],
+    scopeBox: () => ({ executionScope: async (action, id) => ({ confirmed: connected && action === "close" && id === "box/id" }) }),
+    run: async (...args) => {
+      starts++;
+      const run = args[9]!;
+      run.activity!({ kind: "attempt", tool: "bash", id: "attempt" });
+      run.activity!({ kind: "scope", scope: { agent: "ada", id: "box/id" } });
+      await new Promise(() => {});
+    },
+  });
+  const old = newHost();
+  await old.tick();
+  const id = old.liveRunIn("routine/watch")!.id;
+  const next = newHost();
+  await next.tick();
+  assert.equal((await next.runNow("watch")).ok, false);
+  assert.equal(next.isolationPending("watch")?.run, id);
+  assert.equal(next.attestIsolation("watch", "wrong", "operator"), false);
+  const { routineRunsRoute } = await import("../web/routine-runs-routes.ts");
+  const verify = (admin: boolean) => routineRunsRoute("POST /api/schedules/receipt", new URL("http://localhost/"), next, {
+    readJson: async () => ({ slug: "watch", run: id, verifiedStopped: true }),
+    refused: () => false, by: () => "owner", owner: () => "owner", operator: () => admin, mayReadBox: () => true, mayReadAgent: () => true,
+    agentOf: id => ({ id, name: id }), conversationOf: () => "main",
+  });
+  assert.equal((await verify(false))?.status, 403);
+  assert.equal((await verify(true))?.status, 200);
+  assert.equal(next.isolationPending("watch"), undefined);
+  connected = true;
+  const restored = newHost();
+  await restored.tick();
+  assert.equal((await restored.runNow("watch")).ok, false);
+  assert.equal(restored.incidents.waiting("watch")[0]?.run, id);
+  assert.equal(starts, 1);
+});
+
+test("webhook callers see a rejected journal admission in both modes", async () => {
+  const path = join(tempDir("hook-fault-"), "ledger");
+  const hook = { slug: "watch", name: "Watch", path: "/p", webhook: true };
+  let calls = 0;
+  const scheduler = new Scheduler({ path, defaultAgent: () => "ada", due: async () => [], hooked: async () => [hook],
+    run: async () => { calls++; }, runAndSay: async () => { calls++; return ""; } });
+  mkdirSync(path);
+  for (const options of [{}, { wait: true as const }]) {
+    const reply = await scheduler.fireWebhook(hook, "event", undefined, options);
+    assert.ok(!reply.ok && reply.reason.includes("journal unavailable"));
+    assert.equal(scheduler.inFlight("watch"), false);
+  }
+  assert.equal(calls, 0);
 });

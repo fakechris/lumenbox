@@ -47,6 +47,9 @@ export async function routineRunsRoute(
       const agent = deps.agentOf(row.agent)?.id;
       return agent && mayConfirm(agent, by);
     }).map(row => deps.owner?.(deps.agentOf(row.agent)!.id) ? row : { ...row, operational: true }) : [];
+    const isolation = by && deps.operator?.() ? scheduler.isolationPending(scheduler.keyOf({ slug, boxId: boxId ?? read.boxId })) : undefined;
+    const agent = isolation?.agent && deps.agentOf(isolation.agent)?.id;
+    if (agent && isolation && deps.mayReadAgent(agent)) Object.assign(read, { isolationRun: isolation.run });
     return { status: 200, body: waiting.length ? { ...read, waiting } : read };
   }
   if (route === "POST /api/schedules/review" && deps.review) {
@@ -61,6 +64,11 @@ export async function routineRunsRoute(
     const boxId = typeof body.boxId === "string" && body.boxId ? body.boxId : undefined;
     if (!by || !deps.mayReadBox(boxId)) return { status: 403, body: apiError("box-not-yours") };
     const key = scheduler.keyOf({ slug: String(body.slug ?? ""), boxId });
+    if (body.verifiedStopped === true) {
+      const pending = scheduler.isolationPending(key), agent = pending?.agent && deps.agentOf(pending.agent)?.id;
+      if (!deps.operator?.() || !agent || !deps.mayReadAgent(agent)) return { status: 403, body: apiError("box-not-yours") };
+      return scheduler.attestIsolation(key, String(body.run), by) ? { status: 200, body: { ok: true } } : { status: 409, body: apiError("routine-receipt-unavailable") };
+    }
     const confirmed = typeof body.delivered === "boolean" && scheduler.incidents.confirm(key, String(body.run), String(body.id), body.delivered, by, agent => {
       const id = deps.agentOf(agent)?.id;
       return !!id && mayConfirm(id, by);
