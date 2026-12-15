@@ -1,7 +1,4 @@
-/**
- * An organisation skill's check lines must look at something a rebuild keeps (INV-2747): refused at
- * publish and at an offer when they cannot; where an install puts things stays a warning.
- */
+/** An opaque check raises a review warning at publish and offer time (INV-3179). */
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
