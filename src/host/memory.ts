@@ -407,15 +407,20 @@ export function recall(
 
   const kept: MemoryRecord[] = [];
   let used = 0;
-  for (const { record } of ranked) {
-    // A rephrasing of something already kept adds nothing and costs a slot (A3): it is
-    // omitted like a budget casualty, and still listed by head, so it is not hidden.
-    if (collapse && kept.some(seen => nearDuplicate(seen.text, record.text))) continue;
+  // Similarity ranks for diversity. It cannot prove that two records say
+  // the same thing. Fill spare budget with deferred records.
+  const deferred: MemoryRecord[] = [];
+  const take = (record: MemoryRecord) => {
     const cost = record.text.length + 4; // the bullet and newline it is rendered with
-    if (used + cost > budget && (options.strictBudget || kept.length > 0)) continue;
+    if (used + cost > budget && (options.strictBudget || kept.length > 0)) return;
     kept.push(record);
     used += cost;
+  };
+  for (const { record } of ranked) {
+    if (collapse && kept.some(seen => nearDuplicate(seen.text, record.text))) deferred.push(record);
+    else take(record);
   }
+  for (const record of deferred) take(record);
   // Chronological for the prompt even though selection was by score: a model reading a list of
   // facts benefits from knowing which came after which, and the scoring has already decided *which*
   // facts it sees.
@@ -764,13 +769,7 @@ export async function chooseRelevant(options: {
     .sort((a, b) => b.score - a.score || b.record.at.localeCompare(a.record.at))
     .slice(0, MAX_SELECTION_CANDIDATES).map(entry => entry.record);
   const lexical = selectRelevant(options.query, deduped, 20);
-  const candidates: MemoryRecord[] = [];
-  // The selector is shown one phrasing of each fact, not six: a list padded with rephrasings crowds out the sixtieth distinct fact, which may be the one asked about.
-  for (const record of [...byScore, ...lexical]) {
-    if (candidates.includes(record)) continue;
-    if (candidates.some(seen => nearDuplicate(seen.text, record.text))) continue;
-    candidates.push(record);
-  }
+  const candidates = [...new Set([...byScore, ...lexical])];
 
   try {
     const own = async () => { // the selector; the decision model replaces it when its switch says so (INV-1414)

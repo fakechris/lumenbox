@@ -50,39 +50,6 @@ export interface WorktreeLanding {
   uniqueCommits?: number;
 }
 
-/** Capabilities unavailable to `mode: "explore"` read-only forks (both offer and dispatch fence). */
-export const EXPLORE_WITHHELD_TOOLS: ReadonlySet<string> = new Set([
-  "bash",
-  "write_file",
-  "edit_file",
-  "FeishuWrite",
-  "DingTalkWrite",
-  "computer",
-  "browser_act",
-  "browser_upload",
-  "browser_fill_secret",
-  "PackTemplate",
-  "Delegate",
-  "Jobs",
-  "Outbox",
-  "OrgCorrection",
-  "Operation",
-]);
-
-/** Returns a refusal message when an `explore` fork attempts a mutating tool or non-GET connector call. */
-export function isExploreMutatingCall(name: string, input: Record<string, unknown>): string | undefined {
-  if (EXPLORE_WITHHELD_TOOLS.has(name)) {
-    return `${name} is not available in explore mode (read-only). Report findings back to the parent turn so an execute fork can make changes.`;
-  }
-  if (name === "connector_request") {
-    const method = String(input.method ?? "GET").trim().toUpperCase();
-    if (method !== "GET" && method !== "HEAD") {
-      return `connector_request ${method} is not available in explore mode (read-only). Only GET/HEAD calls are permitted.`;
-    }
-  }
-  return undefined;
-}
-
 /**
  * Resolves the model client and profile for a fork child:
  * - `mode: "explore"` routes through the installation's lightweight/summary runtime when configured

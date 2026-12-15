@@ -265,7 +265,7 @@ function autoRuns(routine) {
   }
   (auto.runs.waiting || []).forEach(function (run) {
     var item = run.receipt, line = el("div", "fact"), effect = item.kind === "effect";
-    line.appendChild(el("span", "why", [run.ids.join(", "), item.destination, effect ? run.run : item.action].filter(Boolean).join(" · ")));
+    line.appendChild(el("span", "why", [run.ids.join(", "), item.destination, effect ? [item.action, item.detail, run.run].filter(Boolean).join(" · ") : item.action].filter(Boolean).join(" · ")));
     box.appendChild(line);
     if (!canDriveAgents()) return;
     line.appendChild(el("span", "why", t(effect ? "ui.next.auto.verifyEffect" : run.operational ? "ui.next.auto.verifyOperator" : "ui.next.auto.verifyDelivery")));

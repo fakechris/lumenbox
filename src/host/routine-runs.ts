@@ -43,6 +43,7 @@ export interface RunRecord {
   boot?: string;
   execution?: import("./routine-execution.ts").ExecutionRef;
   activity?: import("./routine-execution.ts").Activity;
+  pendingEffects?: { id: string; tool: string }[];
   recovered?: boolean;
   effect?: "unknown";
   definition?: string;
@@ -205,7 +206,7 @@ export function runsOf(records: readonly RunRecord[], slug: string, options: { l
       if (open !== undefined) open.outcome = "interrupted";
       open = { at: record.at, outcome: "running", ...(record.process || record.alertIds ? pick(record, ["run", "trigger", "process", "source", "alertIds"]) : {}),
         ...pick(record, ["agent", "deliver", "manual", "retry", "conversation", "check", "checkSaid"]) };
-      if (record.run && record.alertIds) byRun.set(record.run, open);
+      if (record.run) byRun.set(record.run, open);
       runs.push(open);
     } else if (record.event === "finished") {
       const run = open ?? (runs.push({ at: record.at, outcome: "done" }), runs[runs.length - 1]!);
