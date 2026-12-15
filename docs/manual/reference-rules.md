@@ -20,7 +20,7 @@ One Markdown file per rule under ~/.agentbox/rules (AGENTBOX_RULES overrides the
 | `name` | — | one value | no | no | What the rule is called on a consent card and in the audit; the file name when absent. |
 | `effect` | — | one value | yes | no | One of allow, ask, deny. |
 | `tool` | `tools` | comma-separated list | no | yes | Tool names, or * for any tool. |
-| `command` | `commands` | comma-separated list | no | yes | For bash / RunOnHost: the command must start with one of these prefixes. |
+| `command` | `commands` | comma-separated list | no | yes | For bash / RunOnHost: allow requires a prefix of complete literal words in a simple command. ask and deny match text prefixes, including compound commands. |
 | `host` | `hosts` | comma-separated list, case-insensitive | no | yes | For browser_open, WebFetch and PoppyRequest, the requested URL's host, exact or *.example.com. Shell commands and redirects need network controls. |
 | `path` | `paths` | comma-separated list | no | yes | File tools only. Match the requested absolute path under this directory. In rules ~ means the execution home. Filesystem controls govern symlinks. |
 | `principal` | `principals` | comma-separated list | no | yes | Only while the turn runs for one of these people, by principal id or name (INV-156). A turn nobody is attributed to — a schedule, a webhook, a restart — never matches. |
