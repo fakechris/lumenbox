@@ -2043,13 +2043,13 @@ ${outcome.text}`;
     // Deliberate silence is for turns nobody is waiting on (INV-775): withheld, not refused,
     // wherever a person opened the turn and is reading for the answer.
     .filter(tool => silenceOffered || tool.name !== SILENCE_TOOL)
-    .filter(tool => isRoutineConversation(conversation) || (tool.name !== ROUTINE_OUTCOME_TOOL && tool.name !== ROUTINE_OUTBOUND_TOOL))
+    .filter(tool => bound || (tool.name !== ROUTINE_OUTCOME_TOOL && tool.name !== ROUTINE_OUTBOUND_TOOL))
     .filter(tool => routineAllowsTool(tool.name, routineScope, unbound))
     .filter(tool => !audit || AUDIT_READ_TOOLS.has(tool.name));
-  const routineOutcomeOffered = isRoutineConversation(conversation) && !isForkConversation(conversation) && !audit;
+  const routineOutcomeOffered = bound && routineRun === openingRun && !!policyView && !activeFork;
   const baseRoster = applyRoutineOutcomeRoster(splitRoster(toolsInBox(delegateIn(offered, deps.boxEngines), { kind: deps.boxKind, workDir: deps.boxWorkDir }), silenceOffered), routineOutcomeOffered);
   const roster = applyRoutineOutboundRoster(baseRoster, routineOutcomeOffered &&
-    (routineScope?.has(ROUTINE_OUTBOUND_TOOL) ?? deps.routineRunOf?.(conversation, workId)?.hostOutbound === true));
+    (routineScope?.has(ROUTINE_OUTBOUND_TOOL) ?? routineRun.hostOutbound === true));
   const deferred = roster.deferred;
   const tools: Anthropic.Tool[] = [...roster.resident, ...directMcp, ...gatewayTools(deferred)]
     .filter(tool => routineAllowsGatewayTool(tool.name, routineScope, deferred))
