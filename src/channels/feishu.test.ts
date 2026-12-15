@@ -980,7 +980,7 @@ test("a group message is addressed by a mention of the bot or a reply to it, and
   assert.equal(isAddressed({ chat_type: "group" }, "ou_bot", ours), false, "names nobody");
   assert.equal(isAddressed({ chat_type: "group", parent_id: "om_bot" }, "ou_bot", ours), true, "a reply to what we said");
   assert.equal(isAddressed({ chat_type: "group", root_id: "om_bot" }, "ou_bot", ours), true, "inside a topic we opened");
-  assert.equal(isAddressed({ chat_type: "group" }, undefined, ours), undefined, "unknown, and the manager fails open");
+  assert.equal(isAddressed({ chat_type: "group" }, undefined, ours), undefined, "unknown, so the group policy applies");
 });
 
 test("the task card streams the reply while it is written, and drops it when settled", async () => {

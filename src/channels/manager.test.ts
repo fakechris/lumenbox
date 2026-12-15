@@ -243,6 +243,32 @@ test("clean context rejects later attachments before storage or model work", asy
   } finally { manager.stop(); }
 });
 
+test("letters delivered by a peer never enter the command or consent tables, regardless of wording", async () => {
+  const adapter = testAdapter();
+  const letters: string[] = [];
+  const manager = new ChannelManager({
+    mayDrive: () => false, mayAdmin: () => true, log() {},
+    bind: () => assert.fail("no binding via letters"),
+    ask: async (...args) => {
+      assert.equal(args[9]?.peer, true);
+      assert.equal(args[9]?.questionId, undefined);
+      letters.push(args[1]);
+      return "read";
+    },
+    board: { open: () => assert.fail("no person work"), started() {}, closed: () => "done" },
+  });
+  manager.register(adapter, true, "test");
+  await started(manager);
+  try {
+    const texts = ["bind 123456", "/consent a1 always", "/answer q1 yes", "stop", "/accept t1", "ordinary text"];
+    for (const text of texts) {
+      await adapter.inject({ identity: "peer:1", senderLabel: "Other agent", admittedByDoor: true, text });
+      await manager.idle();
+    }
+    assert.deepEqual(letters, texts);
+  } finally { manager.stop(); }
+});
+
 test("unbound new requests never answer a pending question or steer a running task", async () => {
   const adapter = cardAdapter();
   const opened: string[] = [];
@@ -2433,6 +2459,11 @@ test("on a door that answers only when addressed, a group message that names nob
   assert.equal(asked.length, 0, "no turn for an unaddressed DingTalk room message");
   assert.equal(heard.length, 2);
 
+  for (const text of ["status?", "bind 123456", "/consent a1 always"]) {
+    await adapter.inject({ identity: "dingtalk:staff9", chatKey: "dingtalk:cid7", senderLabel: "Alice", text, ...roomFactsOf({ conversationType: "2" }) });
+    assert.equal(heard.at(-1)?.text, text);
+  }
+  assert.equal(asked.length, 0);
   // Said to us: runs as before.
   await adapter.inject({ identity: "telegram:7", chatKey: "telegram:room", messageId: "m2", senderLabel: "Alice", text: "@Bob status?", addressed: true });
   await new Promise(resolve => setTimeout(resolve, 20));
@@ -2455,7 +2486,7 @@ test("on a door that answers only when addressed, a group message that names nob
   await second.inject({ identity: "telegram:7", chatKey: "telegram:room", senderLabel: "Alice", text: "anyone?", addressed: false });
   await new Promise(resolve => setTimeout(resolve, 20));
   assert.equal(asked.length, 2, "ran, because the door's rule is all");
-  assert.equal(heard.length, 2);
+  assert.equal(heard.length, 5);
 });
 
 test("a turn that chose silence posts nothing — not the reply, not the empty-reply note (INV-801)", async () => {
