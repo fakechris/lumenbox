@@ -3,9 +3,12 @@
      family: spec
      status: current
      domain: skills
-     updated: 2026-12-07
+     updated: 2026-12-15
 -->
 # Skills: the SKILL.md contract, where skills live, and how a skill becomes a routine
+
+> [Box authority](130-box-authority.md) takes precedence for permissions inside and
+> across Boxes. Verify implementation separately for the version in use.
 
 This is the one home of what a skill is. The parser is `src/host/skills.ts`; the scheduler,
 listener and webhook runner are `src/host/schedule.ts`; the starters are
