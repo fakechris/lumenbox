@@ -6,7 +6,7 @@ import type { ResultChecks } from "./result-check-policy.ts";
 import {workBox} from "./work-executor.ts";
 import { closesWithTurn, planHolds } from "./task-attention.ts"; import { owedCount, owedTo } from "./work-owed.ts";
 import { POPPY_TOOLS } from "./poppy-tools.ts";
-import { needsComputer } from "./tool-capabilities.ts"; import { EVAL_WITHHELD_TOOLS, MissingTools } from "./missing-tools.ts";
+import { needsComputer, unavailableMessage } from "./tool-capabilities.ts"; import { EVAL_WITHHELD_TOOLS, MissingTools } from "./missing-tools.ts";
 import { SIDE_TURN_NOTE, sideTurnBudget } from "../agents/side-work.ts";
 import { requestOutcome } from "./request-settlement.ts";
 import { waitHow, workHistoryConversation, workRegistry } from "../agents/work-attention.ts";
@@ -141,7 +141,7 @@ import {
   PERSON_RESPONSE_TOOLS,
   SILENCE_TOOL,
   PARALLEL_TOOL_LIMIT,
-  buildTools, toolOffers, toolsInBox, HOST_EXECUTION_UNAVAILABLE, routineAllowsTool, routineAllowsGatewayTool,
+  buildTools, toolOffers, toolsInBox, routineAllowsTool, routineAllowsGatewayTool,
   dispatchTool, boxErrorOutcome,
   type ToolContext,
   type ToolOutcome,
@@ -3256,7 +3256,7 @@ ${outcome.text}`;
       const offeredCapability = tools.some(tool => tool.name === calledTool) || deferred.some(tool => tool.name === calledTool);
       const requiredComputerTool = needsComputer(calledTool);
       const offeredHere = tools.some(tool => tool.name === toolUse.name) || deferred.some(tool => tool.name === toolUse.name) || allowedMcp.some(tool => tool.name === toolUse.name);
-      const canDispatch = offeredHere && (routineScope === undefined || calledTool === toolUse.name || routineScope.has(calledTool)) && (!work || !requiredComputerTool || offeredCapability);
+      const canDispatch = offeredHere && (calledTool === toolUse.name || offeredCapability || currentAllowedMcp().some(tool => tool.name === calledTool));
       const targetInput = toolUse.name === "UseMcpTool" ? (toolInput.arguments ?? {}) as Record<string, unknown> : toolInput;
       const reviewWhy =
         isolated || deps.autoReview === undefined
@@ -3309,9 +3309,9 @@ ${outcome.text}`;
       else if (blockedCapability) outcome = { text: "Not executed: this user work is waiting for its required tool. No unrelated work may replace it.", isError: true };
       else if (audit && (!auditValid() || !auditToolAllowed(audit, toolUse.name, toolInput))) {
         outcome = { text: "Review refused: this audit may only read its current evidence. It cannot create probe tasks, change work, send messages or write memory.", isError: true };
-      } else if (isolated || (calledTool === ROUTINE_OUTBOUND_TOOL && !offeredCapability) || !routineAllowsTool(calledTool, undefined, unbound && !routineScope) || (routineScope !== undefined && !canDispatch) || missing.known(calledTool) || ((effectiveTools !== undefined || PERSON_FACING_TOOLS.has(toolUse.name) || (deps.evalMode === true && EVAL_WITHHELD_TOOLS.has(toolUse.name))) && !offeredHere || !!work && requiredComputerTool && !offeredCapability)) {
+      } else if (isolated || !canDispatch || !routineAllowsTool(calledTool, undefined, unbound && !routineScope) || missing.known(calledTool)) {
         if (work && !isolated && requiredComputerTool) { bus.workAttention?.capability(work, agent.id, calledTool, false); if (!missing.note(calledTool, "not offered in this run")) blockedCapability = calledTool; }
-        outcome = { text: isolated ? `Tools are disabled in ${contextMode} context.` : missing.known(calledTool) ? missing.answer(calledTool) : calledTool === "RunOnHost" && !deps.hostRunner?.enabled ? HOST_EXECUTION_UNAVAILABLE : "This tool is unavailable in the current execution context.", isError: true };
+        outcome = { text: isolated ? `Tools are disabled in ${contextMode} context.` : missing.known(calledTool) ? missing.answer(calledTool) : unavailableMessage(calledTool, toolUse.name, !!box, !!deps.hostRunner?.enabled), isError: true };
       } else if (goal?.verify !== undefined && toolUse.name === "bash" && !commandIsConfirmed(goal, String((toolInput as { command?: unknown }).command ?? ""))) {
         // A verifier runs what the person confirmed and nothing else (review R3): the checklist
         // was written by a model, and a model-written command is a proposal until a person says.
