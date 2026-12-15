@@ -242,12 +242,14 @@ export class AcpDelegates {
 
   /**
    * The engine's own steer, keyed so a repeat is a repeat. `delivered` is the engine saying it
-   * took the text into the running turn — not that it changed course; `idle` is the engine
-   * saying there is no turn to steer, which the tool turns into a new brief.
+   * took the text into the running turn. Only the local session record can establish idle.
+   * An unconfirmed steer must never start a second brief.
    */
   async steer(jobId: string, text: string): Promise<"delivered" | "duplicate" | "idle"> {
     const watch = this.watches.get(jobId);
     if (watch === undefined) throw new Error(`${jobId} is not an open delegate session on this host`);
+    if (watch.stopped || watch.closing || watch.admitting) throw new Error(`${jobId} is changing state. Check the session before steering it.`);
+    if (!watch.inFlight) return "idle";
     const key = createHash("sha256").update(`${jobId}\0${watch.inFlight?.promptRpcId ?? 0}\0${text}`).digest("hex").slice(0, 16);
     const sent = await watch.box.acpSend({
       session_id: jobId,
@@ -258,11 +260,12 @@ export class AcpDelegates {
     if (answer === undefined) throw new Error(`${jobId} did not answer the steer in time`);
     if (answer.error !== undefined) {
       const message = String((answer.error as { message?: unknown }).message ?? "");
-      if (/active ACP prompt Turn/i.test(message)) return "idle";
       throw new Error(`${jobId} refused the steer: ${message}`);
     }
     const mode = String((answer.result as { mode?: unknown })?.mode ?? "");
-    return mode === "duplicate" ? "duplicate" : "delivered";
+    if (mode === "duplicate") return "duplicate";
+    if (mode === "steered") return "delivered";
+    throw new Error(`${jobId} did not confirm the steer. Check the session before retrying.`);
   }
 
   /**
@@ -487,20 +490,34 @@ export class AcpDelegates {
       await watch.box.acpReply({ session_id: watch.jobId, rpc_id: rpcId, error: { code: -32601, message: `${String(message.method)} is not something this host answers` } }).catch(() => undefined);
       return;
     }
-    const params = (message.params ?? {}) as { toolCall?: { name?: string; title?: string; rawInput?: unknown }; options?: { optionId: string; kind: string }[] };
-    const engineTool = params.toolCall?.name ?? params.toolCall?.title ?? "tool";
-    const input = params.toolCall?.rawInput !== null && typeof params.toolCall?.rawInput === "object" ? (params.toolCall.rawInput as Record<string, unknown>) : {};
-    const allowOnce = params.options?.find(o => o.kind === "allow_once")?.optionId ?? "allow-once";
-    const deny = params.options?.find(o => o.kind === "reject_once")?.optionId ?? "deny";
+    const params = (message.params ?? {}) as { sessionId?: string; toolCall?: { name?: string; title?: string; rawInput?: unknown }; options?: { optionId: string; kind: string }[] };
+    const options = Array.isArray(params.options) ? params.options : [];
+    const choice = (kind: string) => {
+      const id = options.find(o => o?.kind === kind)?.optionId;
+      return typeof id === "string" && id && options.filter(o => o?.optionId === id).length === 1 ? id : undefined;
+    };
+    const allowOnce = choice("allow_once"), deny = choice("reject_once");
+    const reply = (optionId?: string) => watch.box.acpReply({ session_id: watch.jobId, rpc_id: rpcId,
+      result: { outcome: optionId ? { outcome: "selected", optionId } : { outcome: "cancelled" } } }).catch(() => undefined);
+    const flight = watch.inFlight;
+    const cancelled = () => !!watch.closing || watch.stopped || watch.inFlight !== flight || (!!flight?.workId && !!this.deps.isCancelled?.(flight.workId));
+    if (!flight || cancelled() || params.sessionId !== watch.engineSessionId || !params.toolCall || !allowOnce) {
+      await reply(deny);
+      return;
+    }
+    const name = params.toolCall.name;
+    const engineTool = typeof name === "string" ? name.trim() : "";
+    const raw = params.toolCall.rawInput;
+    const input = raw && typeof raw === "object" && !Array.isArray(raw) ? raw as Record<string, unknown> : {};
     const consent = await awaitDelegatedConsent(
       this.deps.policy,
-      { agentId: watch.agentId, agentName: watch.agentName, jobId: watch.jobId, engineTool, input, ...(watch.inFlight?.workId ? {returnTo:this.deps.returnFor?.(watch.agentId,watch.conversation,watch.inFlight.workId)} : {}) },
-      { cancelled: () => !!watch.inFlight?.workId && !!this.deps.isCancelled?.(watch.inFlight.workId), now: this.deps.now, pollMs: this.deps.consentPollMs, waitMs: this.deps.consentWaitMs, log: this.deps.log, by: "acp-delegate" }
+      { agentId: watch.agentId, agentName: watch.agentName, jobId: watch.jobId, engineTool, input,
+        ...(flight.workId ? {returnTo:this.deps.returnFor?.(watch.agentId,watch.conversation,flight.workId)} : {}) },
+      { cancelled, now: this.deps.now, pollMs: this.deps.consentPollMs, waitMs: this.deps.consentWaitMs, log: this.deps.log, by: "acp-delegate" }
     );
     if (watch.stopped) return;
-    // Never allow-always: a grant that lives inside the engine is one the gate never sees again.
-    const optionId = consent.allow && !(watch.inFlight?.workId && this.deps.isCancelled?.(watch.inFlight.workId)) ? allowOnce : deny;
-    await watch.box.acpReply({ session_id: watch.jobId, rpc_id: rpcId, result: { outcome: { outcome: "selected", optionId } } }).catch(() => undefined);
+    await reply(consent.allow && !cancelled() ? allowOnce : deny);
+    if (cancelled()) return;
     if (!consent.allow && consent.timedOut === true) {
       // The engine would hold the turn open for ever on a question nobody answered (measured);
       // the host ends it instead, and the brief settles as aborted when the engine confirms.

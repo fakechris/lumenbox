@@ -4,6 +4,8 @@
  * skills are stored; `routinesOf` is the one reading of a box's skills into them.
  */
 
+import { runInNewContext } from "node:vm";
+import { createHash } from "node:crypto";
 import type { Refused } from "./event-undelivered.ts";
 import type { Urgency } from "./event-urgency.ts";
 import type { RoutineEnd } from "./routine-end.ts";
@@ -116,13 +118,21 @@ export interface RoutineEvent {
   carried?: true;
 }
 
+/** Same id from another room or for another routine is a different admission. */
+export function listenerReceipt(key: string, chat: string, messageId?: string): string | undefined {
+  return messageId ? createHash("sha256").update(JSON.stringify([key, chat, messageId])).digest("hex") : undefined;
+}
+
 /** Whether a message matches a listener's `match:` — a /regex/flags, or a phrase, case-insensitively. */
-export function listenerMatches(match: string, text: string): boolean {
+export function listenerMatches(match: string, text: string, failed?: () => void): boolean {
   const regex = /^\/(.*)\/([a-z]*)$/s.exec(match);
   if (regex !== null) {
     try {
-      return new RegExp(regex[1]!, regex[2]).test(text);
+      // Constant program. Only strings cross the boundary. A timed execution
+      // bounds synchronous matching. The VM is not a sandbox for author code.
+      return runInNewContext("new RegExp(pattern, flags).test(text)", { pattern: regex[1], flags: regex[2], text }, { timeout: 25 }) === true;
     } catch {
+      failed?.();
       return false;
     }
   }

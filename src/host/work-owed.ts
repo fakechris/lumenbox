@@ -143,14 +143,13 @@ function stranded(world: WaitingWorld, work: CurrentWork | undefined): Reconside
 }
 
 /**
- * Looks again at a work that waits for related work. Owed nothing, with no turn running, it ends as a turn with
- * nothing pending ends it: answered, its card told why and closed by the board's own rule for a turn that ended, and
- * what the conversation held behind it let through.
+ * A quiet dependency drain can close only a request its owner already answered.
+ * Older work without a disposition goes back through settlement, never straight to done.
  */
 export function reconsider(world: WaitingWorld, workId: string, now: Date = new Date()): Reconsidered {
   const work = world.attention.byId(workId), state = stranded(world, work);
   if (state !== "ended" || work === undefined) return state;
-  if (work.onDrain) {
+  if (work.onDrain !== "answered") {
     const result = requestOutcome({ work, how: "done", now: now.getTime(), owed: false, unfinished: true,
       confirmation: false, requested: work.onDrain === "continue" }, () => work.taskId ? world.tasks?.get(work.taskId) : undefined);
     world.attention.settle(work, result.status, result.reason, result.wait);

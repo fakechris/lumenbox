@@ -1186,15 +1186,25 @@ export function turnReminderFor(model: string, personText: string, hasSkills = f
 }
 
 export function buildTurnPrompt(inbound: readonly InboundMessage[]): string {
+  return turnOpener(inbound).text;
+}
+
+export function turnOpener(inbound: readonly InboundMessage[]) {
   const fromUser = inbound.filter(message => message.fromId === "user");
   const fromPeers = inbound.filter(message => message.fromId !== "user");
 
-  const parts: string[] = [];
-  if (fromUser.length > 0) {
-    parts.push(fromUser.map(asModelSees).join("\n\n")); // the model can tell who is asking (INV-1571), labelled by the channel table (INV-1579)
-  }
+  const parts: string[] = [], personRanges: [number, number][] = [];
+  let offset = 0;
+  if (fromUser.length) parts.push(fromUser.map(message => {
+    const text = asModelSees(message);
+    if (message.admissionKind === "person" && message.origin === undefined && !message.synthetic)
+      personRanges.push([offset, offset + text.length]);
+    offset += text.length + 2;
+    return text;
+  }).join("\n\n"));
   if (fromPeers.length > 0) {
     parts.push(buildWakePrompt(fromPeers));
   }
-  return parts.join("\n\n---\n\n");
+  const text = parts.join("\n\n---\n\n");
+  return inbound.every(message => message.admissionKind === undefined) ? { text } : { text, personRanges };
 }

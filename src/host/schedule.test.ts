@@ -1017,7 +1017,7 @@ test("a waiting webhook whose turn never started is told it did not run, and thr
     for (let call = 0; call < 3; call++) {
       const fired = await scheduler.fireWebhook({ slug: hook.slug }, "payload", undefined, { wait: true });
       assert.equal(fired.ok, false, "never {ok:true} with empty text");
-      assert.match(!fired.ok ? fired.reason : "", /Intake did not run: its agent is busy with an earlier request; send it again later/);
+      assert.match(!fired.ok ? fired.reason : "", /Intake did not start. Review its status in Automations before retrying/);
       assert.doesNotMatch(!fired.ok ? fired.reason : "", /secret plan/, "the caller holds the routine's secret, not the chat: no wait reason");
       assert.equal(scheduler.runs(hook.slug)[0]?.outcome, "failed");
       assert.match(scheduler.runs(hook.slug)[0]?.reason ?? "", /its turn did not start/);
@@ -1259,7 +1259,7 @@ test("an urgent call to a routine that is still running takes its place instead 
 test("failExplain fires on non-retrying routine failures and holds, but stays quiet while auto-retrying passing failures", async () => {
   const dir = tempDir("routine-fail-explain-");
   try {
-    let result: { result: "failed" | "done"; reason?: string } = { result: "failed", reason: "its turn failed (network)" };
+    let result: { result: "failed" | "done"; reason?: string; modelFailure?: string } = { result: "failed", modelFailure: "network", reason: "its turn failed (network)" };
     const parsed = parseSchedule("@every 1h");
     if (!("schedule" in parsed)) throw new Error(parsed.problem);
     const failed: { slug: string; reason: string; held: boolean; deliver?: string }[] = [];
@@ -1519,7 +1519,7 @@ test("two webhook calls that pass the check before a run together start one run;
 /** A daily routine whose runs fail on the network until told otherwise, with what a person was told and the retry timer under the test's hand. */
 function retryWorld(path: string | null = null) {
   const world = {
-    clock: at("2026-12-08T09:00:10Z"), outcome: { result: "failed", reason: "its turn failed (network)" } as { result: "failed" | "done"; reason?: string; code?: string },
+    clock: at("2026-12-08T09:00:10Z"), outcome: { result: "failed", modelFailure: "network", reason: "its turn failed (network)" } as { result: "failed" | "done"; reason?: string; modelFailure?: string; code?: string },
     ran: 0, noted: [] as string[], told: [] as string[], busy: undefined as RoutineReason | undefined,
     skill: { slug: "brief", name: "Brief", path: "/p", schedule: scheduleOf("0 9 * * *"), timezone: "UTC", deliver: "feishu:oc_x" } as Scheduled,
     open() {
@@ -1675,7 +1675,7 @@ test("a run by hand and a retry leave a schedule's phase alone after a restart, 
   mock.timers.enable({ apis: ["setTimeout"] });
   try {
     const path = join(tempDir("agentbox-phase-"), "schedules.jsonl");
-    let clock = at("2026-12-08T06:30:00Z"), outcome: { result: "done" | "failed"; reason?: string } = { result: "failed", reason: "its turn failed (network)" };
+    let clock = at("2026-12-08T06:30:00Z"), outcome: { result: "done" | "failed"; reason?: string; modelFailure?: string } = { result: "failed", modelFailure: "network", reason: "its turn failed (network)" };
     const skill = { slug: "daily", name: "Daily", path: "/p", schedule: scheduleOf("@every 24h") };
     const open = () => new Scheduler({ due: async () => [skill], defaultAgent: () => "ada", path, now: () => clock, log: () => {}, run: async () => outcome });
     const scheduler = open();
@@ -1802,4 +1802,35 @@ test("rerunMissed never resumes a hold and consumes only the missed window shown
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("listener identity follows durable admission across restart, not reads, text or bare message IDs", async () => {
+  const path = join(tempDir("listener-admission-"), "runs");
+  let fail = true;
+  const seen: string[] = [];
+  const open = () => new Scheduler({
+    path, due: async () => [], defaultAgent: () => "ada",
+    listeners: async () => {
+      if (fail) { fail = false; throw new Error("offline"); }
+      return ["a", "b"].map(slug => ({ slug, name: slug, path: "/p", match: "/observe/i" }));
+    },
+    run: async (_agent, _prompt, chat) => { seen.push(chat!); return { result: "done" }; },
+  });
+  const first = open(), message = { chatKey: "test:room", messageId: "unique-id", text: "observe" };
+  assert.deepEqual(await first.heard(message), []);
+  assert.deepEqual(await first.heard(message), ["a", "b"]);
+  await new Promise(resolve => setImmediate(resolve));
+  const next = open();
+  assert.deepEqual(await next.heard({ ...message, text: "observe again" }), []);
+  assert.deepEqual(await next.heard({ ...message, chatKey: "test:other" }), ["a", "b"]);
+  assert.deepEqual(seen, ["test:room", "test:room", "test:other", "test:other"]);
+  assert.equal(readFileSync(path, "utf8").includes(message.messageId), false);
+});
+
+test("a listener pattern cannot hold the scheduler indefinitely", async () => {
+  const { listenerMatches } = await import("./routine-kinds.ts");
+  let failed = false;
+  assert.equal(listenerMatches("/^(a+)+$/", "a".repeat(64) + "b", () => { failed = true; }), false);
+  assert.equal(failed, true);
+  assert.equal(listenerMatches("/a+/i", "A"), true);
 });

@@ -136,7 +136,7 @@ export const CHAT_COMMANDS: readonly ChatCommand[] = [
   },
   {
     key: "upgrade",
-    forms: [{ syntax: "升级", words: ["upgrade", "/upgrade", "升级", "确认升级", "同意升级"] }],
+    forms: [{ syntax: "/upgrade <id>", pattern: /^\/upgrade\s+([a-f0-9]{12})$/i }],
     summary: { zh: "批准 box 正在请示的升级。", en: "Approve the upgrade the box has asked about." },
     doors: "every",
     who: "admin",
@@ -382,9 +382,8 @@ export function parseScopeRequest(text: string): ScopeRequest | undefined {
  * a box, so "upgrade the deploy script" must never be read as consent. The English word is the
  * one the notice itself prints (`UPGRADE_WORD`), and a test holds the two together.
  */
-export function parseUpgradeApproval(text: string): boolean {
-  const t = text.trim().toLowerCase().replace(/[.!?。!?~]+$/, "");
-  return words("upgrade").includes(t);
+export function parseUpgradeApproval(text: string): string | undefined {
+  return pattern("upgrade").exec(text.trim())?.[1]?.toLowerCase();
 }
 
 /** A whole message asking to see the board; a sentence *about* the board ("看板上加一条") is work. */

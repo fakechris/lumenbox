@@ -9,16 +9,13 @@
  * - `isInAtList`: whether the robot is in the message's @ list.
  * - `conversationTitle`: the group's title, present only in a group (群聊时才有的会话标题).
  *
- * On `addressed`: the stream topic this adapter subscribes to delivers, in a group, only the
- * messages that @ the robot (see `TOPIC` in dingtalk.ts), so a group frame is addressed unless
- * the wire says plainly that it is not (`isInAtList: false`). That keeps the answer true if a
- * robot is ever granted every group message, and fails open — the manager's reading of absent —
- * when the flag is missing.
+ * The stream topic does not replace explicit evidence of a mention. The
+ * default all-messages policy still admits messages with missing flags.
  */
 
 import type { InboundMessage } from "./manager.ts";
 
-export type RoomFacts = Pick<InboundMessage, "privateChat" | "addressed" | "chatName">;
+export type RoomFacts = Pick<InboundMessage, "privateChat" | "addressed" | "chatName" | "roomKey">;
 
 export function roomFactsOf(message: {
   conversationType?: string;
@@ -29,7 +26,7 @@ export function roomFactsOf(message: {
   const title = typeof message.conversationTitle === "string" ? message.conversationTitle.trim() : "";
   return {
     ...(message.conversationType === "2" ? { privateChat: false } : {}),
-    addressed: message.isInAtList !== false,
+    ...(typeof message.isInAtList === "boolean" ? { addressed: message.isInAtList } : {}),
     ...(title !== "" ? { chatName: title } : {}),
   };
 }

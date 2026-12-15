@@ -72,13 +72,18 @@ function norm(value: unknown): string | undefined {
   return /^\d+$/.test(trimmed) ? trimmed : trimmed.toLowerCase();
 }
 
-/** Parenthetical vendor codes, and a known code that survived only as text in a stringified body. */
-function harvestText(text: string, codes: Set<string>): void {
-  for (const match of text.matchAll(/\((2056|2062)\)/g)) codes.add(match[1]!);
-  const lower = text.toLowerCase();
-  for (const code of TYPED_CODES) {
-    if (!/^\d+$/.test(code) && lower.includes(code)) codes.add(code);
+/** MiniMax's 429 adapter. The SDK may retain only the status-prefixed JSON envelope. */
+function rateCode(record: Record<string, unknown>): string | undefined {
+  if (record.status !== 429) return;
+  let body = record.error;
+  const text = record.message;
+  if (body === undefined && typeof text === "string" && text.startsWith("429 {")) {
+    try { body = JSON.parse(text.slice(4)); } catch { return; }
   }
+  const envelope = body as { error?: unknown } | null;
+  const detail = (envelope?.error ?? body) as { message?: unknown } | null;
+  const message = body === undefined ? text : detail?.message;
+  return typeof message === "string" ? /\((2056|2062)\)\s*$/.exec(message)?.[1] : undefined;
 }
 
 function headerText(headers: object, name: string): string | undefined {
@@ -109,10 +114,6 @@ function readsRetryAfter(record: Record<string, unknown>): boolean {
 }
 
 function walk(value: unknown, into: Walk, seen: Set<unknown>, depth: number): void {
-  if (typeof value === "string") {
-    harvestText(value, into.codes);
-    return;
-  }
   if (value === null || typeof value !== "object" || depth > MAX_DEPTH) return;
   if (seen.has(value)) return;
   seen.add(value);
@@ -123,7 +124,8 @@ function walk(value: unknown, into: Walk, seen: Set<unknown>, depth: number): vo
   }
   const typed = norm(record.type);
   if (typed !== undefined && TYPED_CODES.has(typed)) into.codes.add(typed);
-  if (typeof record.message === "string") harvestText(record.message, into.codes);
+  const rate = rateCode(record);
+  if (rate !== undefined) into.codes.add(rate);
   if (!into.retryAfter && readsRetryAfter(record)) into.retryAfter = true;
   if (record.details !== undefined) walk(record.details, into, seen, depth + 1);
   if (record.error !== undefined) walk(record.error, into, seen, depth + 1);

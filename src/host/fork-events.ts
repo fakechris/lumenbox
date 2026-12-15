@@ -34,6 +34,7 @@ export type ForkEventKind =
   | "fork.cancelled"
   | "fork.fenced"
   | "fork.reported"
+  | "fork.retained"
   | "fork.merged"
   | "fork.dropped";
 
@@ -167,6 +168,13 @@ function statusOf(steps: ForkChild["steps"]): Pick<ForkChild, "status" | "reason
     };
   }
   return { status: "running" };
+}
+
+// Only the host records "stuck" when stop cannot be confirmed. Handoff status
+// from a child is restricted to done, partial, blocked or unstated.
+export function stopUnconfirmed(fork: Pick<ForkChild, "steps">): boolean {
+  return fork.steps.some(step => step.event === "fork.reported" && step.status === "stuck") &&
+    !fork.steps.some(step => step.event === "fork.cancelled");
 }
 
 export class ForkEvents {
@@ -317,6 +325,10 @@ export class ForkEvents {
   fenced(agentId: string, child: string, tool: string, now = new Date()): void {
     const fork = this.childOf(agentId, child);
     if (fork !== undefined) this.record({ event: "fork.fenced", id: fork.id, detail: tool, at: now.toISOString() });
+  }
+
+  retained(id: string, worktreeStatus: string, now: Date): void {
+    this.record({ event: "fork.retained", id, worktreeStatus: boundWorktreeStatus(worktreeStatus), at: now.toISOString() });
   }
 
   reported(id: string, status: string, reason?: string, now = new Date(), worktreeStatus?: string, report?: string): void {

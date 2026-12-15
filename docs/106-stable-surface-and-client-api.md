@@ -935,7 +935,7 @@ the page. What was decided here:
 - **Resuming is stepped up, pausing is not.** Stopping is always safe; resuming lets the agent spend again, so it takes
   the device's proof (decision `resume`, the agent's id as the item), as allowing an outside action does. An Admin's
   script cannot resume.
-- **Which inbox items offer `resume`.** `spend-limit` and `boundary-probe` — the agents LumenBox paused — while the agent
+- **Which inbox items offer `resume`.** `spend-limit` and legacy paused `boundary-probe` items (new matches only notify), while the agent
   is paused still, to an Admin who reaches it; anyone else is offered `open-on-page`. A `paused` item is not an agent pause:
   it is a chain the bus stopped between two agents, and is answered with a message, as before. A pause a person made is
   not an inbox item. Resumed, the spend line's item goes at once (SpendLimits lists only agents still paused), and the

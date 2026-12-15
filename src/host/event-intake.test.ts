@@ -587,3 +587,27 @@ test("a finished routine still answers its event after a crash before event sett
   await next.recover();
   assert.equal(next.list()[0]!.steps.at(-1)?.how, "answered");
 });
+
+test("a missing fork is lost, not a completed answer. A delivery recorded before settlement does not repeat", async () => {
+  const dir = tempDir("event-gap-");
+  for (const delivered of [true, false]) {
+    const path = join(dir, String(delivered));
+    const { writeFileSync } = await import("node:fs");
+    const event = { id: "evt", at: new Date().toISOString(), e: "received", source: "channel", agentId: "nova", conversation: "main", replyTo: "test:room", subject: "result", urgency: "normal" };
+    writeFileSync(path, [event, { e: "fork", id: event.id, fork: "pw", state: "pending", at: event.at },
+      ...(delivered ? [{ e: "step", id: event.id, at: event.at, how: "accepted", forks: ["pw"] },
+        { e: "step", id: event.id, at: event.at, how: "delivered", forks: ["pw"] }] : [])].map(r => JSON.stringify(r)).join("\n") + "\n");
+    const { intake, world } = intakeOver(path);
+    await intake.recover();
+    assert.equal(world.chat.length, delivered ? 0 : 1);
+    assert.equal(intake.get("evt")!.steps.at(-1)?.how, delivered ? "delivered" : "lost");
+    assert.equal(intake.get("evt")!.open, false);
+  }
+});
+
+test("a webhook held for an unknown action points to verification without disclosing the private cause", async () => {
+  const { notRun } = await import("./event-undelivered.ts");
+  const answer = notRun("Test", { code: "delivery_unconfirmed", text: "private" });
+  assert.match(answer.reason, /Verify/);
+  assert.doesNotMatch(answer.reason, /busy|private/);
+});

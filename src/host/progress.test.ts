@@ -23,6 +23,14 @@ import {
 
 const round = (signatures: string[], stateHash = "s0"): RoundRecord => ({ signatures, stateHash });
 
+test("only changed observations count, including on the last round", () => {
+  for (const changed of [true, false]) {
+    const rounds = ["a", "a", changed ? "b" : "a", undefined].map(resultHash => ({ ...round(["read"]), resultHash }));
+    assert.equal(detectLoop(rounds) === undefined, changed);
+    assert.equal(classifyLimit(rounds).kind, changed ? "progressing" : "looping");
+  }
+});
+
 test("the same call with the same arguments, repeatedly, is a loop", () => {
   const call = signatureOf("bash", { command: "ls /tmp" });
   const rounds = [round([call]), round([call]), round([call]), round([call])];
