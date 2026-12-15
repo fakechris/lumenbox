@@ -66,7 +66,7 @@ import {
   loopReport,
   MAX_CONTINUATIONS,
   signatureOf,
-  stateHashOf, resultHashOf,
+  stateHashOf, RoundOutcomes, activityHash,
   type RoundRecord,
 } from "./progress.ts";
 import {
@@ -2233,7 +2233,7 @@ ${outcome.text}`;
         conversation,
         how: endedHow === "waiting_confirmation" && !questionDelivered ? "empty_output" : endedHow ?? "failed", ...(stoppedBy !== undefined ? { stopReason: stoppedBy } : {}),
         ...(yieldedToPerson ? { yieldedToPerson: true as const } : {}),
-        worked: [...toolsUsedThisTurn].some(isWorkingTool), activity: resultHashOf(rounds),
+        worked: [...toolsUsedThisTurn].some(isWorkingTool), activity: activityHash(rounds),
         cost: weightedCost(turnUsage, provider.tokenWeights ?? DEFAULT_TOKEN_WEIGHTS) + asideCost,
         ...(lastFinalText !== undefined ? { finalText: lastFinalText } : {}),
       });
@@ -3198,7 +3198,7 @@ ${outcome.text}`;
      * ledger past the end of the batch: it closes when the person answers, so a restart in
      * the meantime parks on the answer instead of continuing as if nothing were pending.
      */
-    const awaitingPerson = new Set<string>(), replayed = new Set<string>();
+    const awaitingPerson = new Set<string>(), observations = new RoundOutcomes();
     const runOne = async (
       toolUse: Anthropic.ToolUseBlock
     ): Promise<{ block: Anthropic.ToolResultBlockParam } & Pick<ToolOutcome, "recordAs" | "commit" | "afterPersist">> => {
@@ -3316,7 +3316,6 @@ ${outcome.text}`;
         // Refusals are not fresh observations (INV-3181).
         const replay = needsFreshObservation(toolUse.name, (toolUse.input ?? {}) as Record<string, unknown>, allowedMcp) ? undefined : budget.replayFor(toolUse.name, toolUse.input ?? {});
         if (replay !== undefined) {
-          replayed.add(toolUse.id);
           const previous = (Array.isArray(replay) ? replay : []).find((part): part is Anthropic.TextBlockParam => (part as { type?: string }).type === "text");
           outcome = { isError: true, text: `Outcome: refused — repeat limit reached; this call was not executed. Current effects are unverified; reconcile the target before further action. Historical result:\n${previous?.text ?? ""}\n\n${replayNote(toolUse.name, budget.repeatsOf(toolUse.name, toolUse.input ?? {}) + 1, chinese)}` };
           toolSpan?.end({}, new Error("repeat limit reached"));
@@ -3385,6 +3384,7 @@ ${outcome.text}`;
             callsThisTurn,
           }
         );
+        observations.record(toolUse.id, toolUse.name, toolUse.input, outcome);
         toolSpan?.end(); }
         } catch (error) {
           outcome = {
@@ -3508,8 +3508,7 @@ ${outcome.text}`;
     for (const entry of done) {
       results.push(redactResult(entry.block, redactHost));
     }
-    const observed = results.filter(result => !replayed.has(result.tool_use_id));
-    const resultHash = observed.length ? resultHashOf(observed) : undefined;
+    const evidence = observations.finish(results);
     if ((budgetWarningDue || spendWarning !== undefined) && results.length > 0) {
       const lines = [...(budgetWarningDue ? [budgetWarning(budget, chinese)] : []), ...(spendWarning !== undefined ? [spendWarning] : [])]; budgetWarningDue = false; spendWarning = undefined; // and the spend reminder, the same way (INV-1615)
       const last = results[results.length - 1]!;
@@ -3592,10 +3591,10 @@ ${outcome.text}`;
 
     rounds.push({
       signatures: toolUses.map(use => signatureOf(use.name, use.input)),
-      stateHash: stateHashOf(registry.readDurableState(agent.id, conversation)), resultHash,
+      stateHash: stateHashOf(registry.readDurableState(agent.id, conversation)), ...evidence,
     });
 
-    const loop = detectLoop(rounds);
+    const loop = detectLoop(rounds, budget.repeatCeiling);
     if (loop !== undefined) {
       const report = withCheckpoints(loopReport(loop, round + 1), registry.readDurableState(agent.id, conversation));
       registry.appendTranscript(agent.id, {

@@ -9,6 +9,8 @@ export interface ToolOutcome {
   snapshotId?: string; url?: string; sent?: boolean; navigated?: boolean; // browser batch step evidence
   /** Explicit disposition on the last successful whole-plan write. */
   nextStep?: "continue" | "stop";
+  /** Process status before rendering output. Never parse console text for progress. */
+  processStatus?: number | "timeout" | "running" | "unknown";
   text: string;
   /** Acknowledge the result only after its transcript entry is durable. */
   afterPersist?: () => Promise<void>;

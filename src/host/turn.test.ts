@@ -1914,7 +1914,7 @@ test("a looping agent is stopped early, with the repeated call named", async () 
     assert.ok(last && !("kind" in last));
     // The call is quoted, which is worth more to whoever reads this than an adjective.
     assert.match(last.text, /same `bash` call with the same/);
-    assert.match(last.text, /That is a loop rather than slow[\s\S]*progress/);
+    assert.ok(last.text.includes(String(capture.params.length)), "report includes the stopping round");
   } finally {
     cleanup();
   }

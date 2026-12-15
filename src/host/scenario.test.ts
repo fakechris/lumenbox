@@ -1349,6 +1349,19 @@ test("changing file progress is read fresh after repeated observations, while wr
   } finally { episode.cleanup(); }
 });
 
+test("INV-3200: a scripted model repeating the same failed command with volatile diagnostics stops at the loop threshold", async () => {
+  let rounds = 0, executed = 0;
+  const episode = await runEpisode({
+    team: [{ name: "Nova" }], says: ["Check the build."],
+    shell: (async () => ({ stdout: "", stderr: `elapsed ${++executed} ms`, exit_code: 1, timed_out: false })) as never,
+    script: () => ++rounds > 4 ? { say: "No further attempts." } : { call: "bash", input: { command: "make check" } },
+  });
+  try {
+    assert.equal(rounds, 4);
+    assert.equal(executed, 3);
+  } finally { episode.cleanup(); }
+});
+
 test("an identical read observing changing results can reach its final response without intervening plan edits", async () => {
   let executed = 0, finished = false;
   const tool = { name: "state__inspect", description: "Inspect current state.", inputSchema: { type: "object", properties: {} }, annotations: { readOnlyHint: true } };
