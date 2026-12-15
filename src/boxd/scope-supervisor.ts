@@ -5,7 +5,7 @@ import type { Duplex } from "node:stream";
 // across process groups. It runs with an empty environment, outside the payload's shell.
 // The private pipe is closed before exec. EOF without a final receipt proves nothing.
 const supervisor = String.raw`
-import ctypes, json, os, signal, subprocess, sys
+import ctypes, json, os, select, signal, subprocess, sys
 libc = ctypes.CDLL(None, use_errno=True)
 if libc.prctl(36, 1, 0, 0, 0): raise OSError(ctypes.get_errno(), "subreaper")
 stopping = False
@@ -16,10 +16,12 @@ signal.signal(signal.SIGTERM, stop)
 if libc.prctl(1, signal.SIGTERM, 0, 0, 0): raise OSError(ctypes.get_errno(), "parent death signal")
 channel = os.fdopen(3, "rb", buffering=0)
 env = json.loads(channel.readline())
+def cancelled():
+    return stopping or bool(select.select([3], [], [], 0)[0])
 code = 143
-if os.getppid() == int(sys.argv[1]) and not stopping:
+if os.getppid() == int(sys.argv[1]) and not cancelled():
     child = subprocess.Popen(sys.argv[2:], env=env, close_fds=True)
-    while not stopping:
+    while not cancelled():
         try:
             code = child.wait(timeout=0.05)
             break
@@ -39,11 +41,15 @@ sys.exit(code if code >= 0 else 128-code)
 `;
 
 const receipts = new WeakMap<ChildProcess, Promise<boolean>>();
-const supervisors = new Map<number, ChildProcess>();
+const supervisors = new Map<number, Duplex>();
 export function receiptFor(child: ChildProcess) { return receipts.get(child); }
 export function stopSupervisor(pid: number): boolean {
-  const child = supervisors.get(pid);
-  return child !== undefined && child.kill("SIGTERM");
+  const pipe = supervisors.get(pid);
+  if (!pipe) return false;
+  // Half-close is observable even before Python installs its signal handlers.
+  // Keep reading until the supervisor confirms all descendants were reaped.
+  if (!pipe.writableEnded && !pipe.destroyed) pipe.end();
+  return true;
 }
 
 export function scopedSpawn(scoped: boolean, command: string, args: string[], options: SpawnOptions & { stdio: ["pipe" | "ignore", "pipe", "pipe"] }) {
@@ -55,7 +61,7 @@ export function scopedSpawn(scoped: boolean, command: string, args: string[], op
   if (launch && child.pid) {
     const pipe = child.stdio[3] as Duplex;
     const pid = child.pid;
-    supervisors.set(pid, child);
+    supervisors.set(pid, pipe);
     child.once("exit", () => supervisors.delete(pid));
     receipts.set(child, new Promise(resolve => {
       let result = "";
@@ -63,7 +69,7 @@ export function scopedSpawn(scoped: boolean, command: string, args: string[], op
       pipe.once("error", () => resolve(false));
       pipe.once("close", () => resolve(result === "reaped"));
     }));
-    pipe.end(JSON.stringify(options.env ?? {}) + "\n");
+    pipe.write(JSON.stringify(options.env ?? {}) + "\n");
   }
   return child as ChildProcess & { stdin: import("node:stream").Writable; stdout: import("node:stream").Readable; stderr: import("node:stream").Readable };
 }

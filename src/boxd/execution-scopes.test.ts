@@ -66,3 +66,14 @@ for (const end of ["normal", "cancel", "lost receipt"]) test("Linux scope subrea
   assert.equal(await scopes.close(id), end !== "lost receipt");
   if (end !== "lost receipt") assert.throws(() => process.kill(pid, 0), { code: "ESRCH" });
 });
+
+test("cancelling immediately after spawn still produces a Linux cleanup receipt", {
+  skip: process.platform !== "linux", timeout: 8000,
+}, async () => {
+  const scopes = new ExecutionScopes("boot"), id = scopes.open();
+  const child = scopedSpawn(true, "/bin/sleep", ["10"], {
+    detached: true, env: {}, stdio: ["ignore", "pipe", "pipe"],
+  });
+  scopes.tracker(id)(child);
+  assert.ok(await scopes.close(id));
+});
