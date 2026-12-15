@@ -1628,7 +1628,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
       // later process recover the answer: everything the agent says past `before` in this
       // conversation is the reply to this request, and the transcript is already durable.
       const owed = randomUUID();
-      const asked = { agentId: agent.id, subject: text, conversation, replyTo: threadKey ?? chatKey, messageId: origin?.messageId };
+      const asked = { agentId: agent.id, subject: text, conversation, replyTo: threadKey ?? chatKey, messageId: origin?.messageId ?? randomUUID() };
       return answerEvent(orchestrator.eventIntake, asked, () => replyRecovery.trackOriginal(owed, async () => {
       deliveries.open({
         id: owed, recoveryVersion: 1, kind: origin?.interaction ? "interaction" : "request", requestTitle: redactText(text.split("\n")[0] ?? "").slice(0, 200),
@@ -1649,7 +1649,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
       if (taskId !== undefined) {
         void orchestrator.retitleTask(agent.id, taskId, text).catch(() => {});
       }
-      const prompt = promptAdmission(broadcast, agent.id, origin?.messageId ?? randomUUID(), text, principal, conversation);
+      const prompt = promptAdmission(broadcast, agent.id, asked.messageId, text, principal, conversation);
       // The card's one-line answer to "what is it doing": each tool call as it starts,
       // for this agent in this conversation only. Coarse on purpose — a card is not a
       // transcript, and the transcript is where the real record already lives. The

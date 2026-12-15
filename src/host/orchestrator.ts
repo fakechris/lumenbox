@@ -2547,8 +2547,8 @@ export class Orchestrator {
         (this.registry.readTranscript(agentId, conversation) as { role?: string; kind?: string; text?: string }[])
           .filter(entry => entry.role === "assistant" && entry.kind === undefined && typeof entry.text === "string")
           .at(-1)?.text,
-      deliver: this.tell,
-      noteQueued: (agentId, conversation, tag) => this.bus.hasQueuedText(agentId, conversation, tag),
+      deliver: (a, text, c, w, forkReceipt) => told(this.bus.deliverSystem(a, text, c, w, undefined, undefined, undefined, { forkReceipt }), a),
+      noteQueued: (a, c, id) => this.bus.hasQueuedFork(a, c, { forkReceipt: id }),
       agentExists: agentId => this.registry.tryGet(agentId) !== undefined,
       // An engine's report is read the same way after a restart as during a run (INV-908).
       settleExited: async (fork, status) => this.noteJobEnded(fork.child, { ...status, running: false }),
