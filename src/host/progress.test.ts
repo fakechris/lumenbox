@@ -32,12 +32,13 @@ test("INV-3200: changing logs never renew a command with the same exit status", 
     return { ...round([signatureOf("bash", {})]), ...outcomes.finish([{ tool_use_id: "id", content: text }]) };
   };
   for (const status of [0, 1, "timeout"] as const) {
-    const repeated = Array.from({ length: 4 }, (_, i) => run(status, "elapsed " + i));
+    const repeated = Array.from({ length: 8 }, (_, i) => run(status, "elapsed " + i));
+    assert.ok(detectLoop(repeated.slice(0, 4), 12));
     assert.ok(detectLoop(repeated, 12));
     assert.equal(hasProgressed(repeated), false);
     assert.equal(classifyLimit(repeated).kind, "looping");
     assert.equal(activityHash(repeated), activityHash([run(status, "different")]));
-    const transitioned = [...repeated.slice(1), run(2, "elapsed 3")];
+    const transitioned = [...repeated.slice(1), run(status === 0 ? 2 : 0, "elapsed 7")];
     assert.equal(detectLoop(transitioned), undefined);
     assert.equal(hasProgressed(transitioned), true);
     assert.notEqual(activityHash(repeated), activityHash(transitioned));
