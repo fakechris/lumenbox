@@ -32,7 +32,7 @@ export interface BrowserBatchOutcome {
 }
 
 export interface BrowserBatchStepRun extends BrowserBatchOutcome {
-  sent?: boolean;
+  sent?: boolean; navigated?: boolean;
   snapshotId?: string;
   url?: string;
 }
@@ -142,17 +142,15 @@ export async function runBrowserActBatch(
     if (meta.snapshotId !== undefined) currentSnapshot = meta.snapshotId;
 
     if (
-      lastUrl !== undefined &&
-      meta.url !== undefined &&
-      meta.url !== lastUrl &&
+      (stepRun.navigated || (lastUrl !== undefined && meta.url !== lastUrl)) &&
       i < steps.length - 1
     ) {
       const skipped = steps.length - 1 - i;
       return {
-        outcome: "ok",
+        outcome: "unknown", isError: true,
         text:
           `Batch stopped after step ${i + 1}/${steps.length} (${label}) because the page navigated ` +
-          `from ${lastUrl} to ${meta.url}; skipped ${skipped} remaining step(s).\n` +
+          `from ${lastUrl ?? "the initial page"} to ${meta.url}; skipped ${skipped} remaining step(s).\n` +
           `Steps:\n${completed.join("\n")}\n\n${lastText}`,
       };
     }

@@ -3815,7 +3815,7 @@ async function invokeTool(name: string, input: Record<string, unknown>, context:
         }
         parts.push(result.snapshot);
         return { text: parts.join("\n\n"), outcome, delivery: result.progress?.delivery,
-          snapshotId: result.snapshot_id, url: result.url, sent: result.progress?.dispatch === "sent" &&
+          snapshotId: result.snapshot_id, url: result.url, navigated: result.navigated, sent: result.progress?.dispatch === "sent" &&
             result.progress.executed_count === 1 && (outcome === "ok" || result.verification?.source === "none"),
           ...(outcome === "unknown" ? { isError: true } : {}) };
       };

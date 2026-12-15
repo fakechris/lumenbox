@@ -119,7 +119,7 @@ test("short-circuits immediately on step failure and on mid-batch navigation", a
       };
     }
   );
-  assert.equal(navigated.isError, undefined);
+  assert.equal(navigated.outcome, "unknown");
   assert.deepEqual(executedNav, ["e1", "e2"]);
   assert.match(navigated.text, /because the page navigated/);
   assert.match(navigated.text, /skipped 1 remaining step/);
@@ -199,4 +199,14 @@ test("batch decisions depend on observed dispatch, never the page or diagnostic"
       assert.equal(attempts, sent && observed && !check ? 2 : 1);
     }
   }
+});
+
+test("navigation on step one stops the suffix even on the same URL", async () => {
+  let calls = 0;
+  const result = await runBrowserActBatch([{ action: "key" }, { action: "click" }], undefined, async () => {
+    calls++;
+    return { text: "", sent: true, navigated: true, url: "https://x.test/", snapshotId: "new", outcome: "ok" };
+  });
+  assert.equal(calls, 1);
+  assert.match(result.text, /skipped 1/);
 });
