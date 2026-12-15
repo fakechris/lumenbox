@@ -139,17 +139,9 @@ export class Scheduler {
     this.routes = new RoutineRouteBindings(path && path + ".routes");
     this.revisions = new RoutineRevisions(path && path + ".revisions");
     this.ledger = new RunLedger(path, () => deps.homeBox?.(), this.log);
+    this.executions.own(path);
     this.loadHistory();
   }
-  /**
-   * Reads back when each schedule last ran.
-   *
-   * Without this, `lastRun` was process-local and a restart meant: every cron window that had
-   * already fired in the current minute fired again, and every `@every` schedule became immediately
-   * due — so a box that restarts often runs its automations far more than they say. An unattended
-   * automation firing twice is not a cosmetic problem, it is a duplicate side effect nobody watched.
-   * Which lines account for a window is one rule, the same here as while running (`accountsWindow`, INV-2846).
-   */
   private loadHistory(): void {
     try {
       for (const record of this.ledger.read()) {
@@ -172,6 +164,7 @@ export class Scheduler {
   });
 
   private remember(record: RunRecord): void {
+    if (record.event === "execution") { this.live.note(record); return; }
     this.incidents.note(record);
     if (record.receipt?.kind === "notification" && record.receipt.status === "dismissed" && record.receipt.alertId)
       this.checks.dismiss(record.slug, record.receipt.alertId);
@@ -183,9 +176,10 @@ export class Scheduler {
     this.records.push(record);
     if (this.records.length > 20_000) this.records.splice(0, this.records.length - 10_000);
   }
-  /** Never stops firing over bookkeeping: a lost line costs a window that may repeat after a restart, as this file once always did. */
-  private record(key: string, event: RunRecord["event"], extra: Omit<RunRecord, "slug" | "at" | "event"> = {}): void {
-    this.remember(this.ledger.append(key, event, this.now().toISOString(), extra));
+  get executions() { return this.live.executions; }
+  private record(key: string, event: RunRecord["event"], extra: Omit<RunRecord, "slug" | "at" | "event"> = {}) {
+    return this.executions.write(key, event, extra, fields =>
+      this.remember(this.ledger.append(key, event, this.now().toISOString(), fields)));
   }
   /** A routine's key in all of the scheduler's state: its slug in the installation's own box, else its slug and box. */
   keyOf(routine: { slug: string; boxId?: string | undefined }): string {
@@ -379,7 +373,7 @@ export class Scheduler {
     // Await admission so callers can observe the run immediately, never the agent's work.
     const declined = () => { this.live.end(run); return { completion: Promise.resolve({} as Partial<RunEnd>) }; };
     if (this.deps.allowed?.(skill) === false) return declined();
-    const definition = (skill.process || this.deps.requestHelp || response) && this.deps.definition
+    const definition = this.deps.definition
       ? await this.deps.definition(agent, skill.slug, skill.process?.revision).catch(() => undefined) : undefined;
     if (run.state === "ended" || this.deps.allowed?.(skill) === false) return declined();
     if (response && (response.duty.valid?.() === false || (response.duty.origin?.runId && this.deps.definition &&
@@ -413,10 +407,15 @@ export class Scheduler {
       run.source.triggerLength = triggerLength;
       if (definition) run.source.definition = definition;
     }
-    this.record(run.key, "started", { run: run.id, agent, conversation, ...(run.source ? { trigger: run.trigger, source: run.source } : {}),
+    if (!this.record(run.key, "started", { run: run.id, agent, conversation, ...(definition ? { definition } : {}), ...(run.toolScope ? { scope: run.toolScope } : {}), trigger: run.trigger, ...(run.source ? { source: run.source } : {}),
       ...(skill.process ? { process: { ...skill.process, ...(definition ? { definition } : {}), ...(amendment ? { amendment: amendment.id } :
         definition && this.revisions.inactive({ key: run.key, agent, base: definition }) ? { guidanceInactive: true } : {}) } } : {}),
-      ...(assigned.length ? { alertIds: assigned } : {}), ...started });
+      ...(assigned.length ? { alertIds: assigned } : {}), ...started })) return declined();
+    const boot = this.executions.boot;
+    run.execution = { root: run.id, id: run.id, boot };
+    run.activity = activity => {
+      if (!this.record(run.key, "execution", { run: run.id, boot, activity })) throw new Error("Routine execution is no longer active.");
+    };
     this.stalled({ ...skill, ...started }, agent, "started", ended);
     let launch: Promise<void | RunEnd>;
     try { launch = start(prompt); } catch (error) { launch = Promise.reject(error); }
@@ -441,11 +440,11 @@ export class Scheduler {
           try { run.requestHelp?.("risk", assigned); } catch (error) { this.log("Unable to record delivery help: " + String(error)); }
           outcome = { result: "blocked", code: "help_risk", reason: "Delivery needs a receipt check before retrying." };
         }
-        if (!this.live.end(run, outcome)) return; // one ending for a run (INV-2850)
+        if (run.state === "ended") return;
         const inspect = preserveRoutineRun(run);
         const retrying = inspect || tookNothing(outcome.code) ? undefined : this.live.retryOwed(run.key, outcome, started.retry);
         const ids = this.checks.covered(started, assigned, outcome.result, run.declared?.alertIds);
-        this.record(run.key, "finished", {
+        if (!this.record(run.key, "finished", { boot,
           ...(run.authority ? { authority: run.authority.stamp } : {}),
           ...(assigned.length || ids.length ? { outcomeAlerts: ids } : {}),
           run: run.id, ...(retrying !== undefined ? { retrying } : {}),
@@ -456,7 +455,7 @@ export class Scheduler {
           ms: this.now().getTime() - startedAt.getTime(),
           // The run's own turns' tokens when it says (INV-2153); the agent's since the start only for a runner that cannot.
           ...(outcome.tokens !== undefined ? { tokens: outcome.tokens } : this.deps.spentSinceAgent !== undefined ? { tokens: this.deps.spentSinceAgent(startedAt.getTime(), agent) } : {}),
-        });
+        }) || !this.live.end(run, outcome)) return;
         if (retrying !== undefined) this.live.retryLater(skill, run.key);
         else this.live.finish(skill, run.key, agent, outcome, started.deliver, original, run.id, ids, inspect, !!response);
       })
@@ -551,7 +550,7 @@ export class Scheduler {
       fired.push(skill.slug);
       const record = this.past(skill, run);
       const prompt = listenerPrompt(skill.name, skill.path, { text: message.text, sender: message.senderLabel ?? "someone", chatKey: deliver }, routineOffered(skill.allowedTools)) + record;
-      this.event(heard, (await this.launch(skill, agent, run, prompt, input => this.deps.run(
+      this.event({ ...heard, runId: run.id }, (await this.launch(skill, agent, run, prompt, input => this.deps.run(
         agent,
         input,
         deliver,
@@ -790,6 +789,7 @@ export class Scheduler {
     // Refused rather than queued: a shortcut pressed twice on a train should not stack two runs
     // of the same routine, and the second press is nearly always the same content.
     // An urgent call does not wait behind this routine's own run: that run makes way for it.
+    this.live.closeCut(() => skill, key);
     const alertId = webhookAlert(body);
     const duplicate = () => this.incidents.ignored(key, alertId, this.live.activeFor(key));
     const skip = duplicate();
@@ -845,7 +845,7 @@ export class Scheduler {
           throw error;
         }
       }, deliver);
-      this.event(called, run);
+      this.event({ ...called, runId: taken.id }, run);
       const result = run.then(() => failure === undefined ? { ok: true as const, ...(said !== undefined ? { said } : {}) } : { ok: false as const, reason: failure });
       return typeof options.wait === "number" ? waitForWebhookRun(result, options.wait) : result;
     }
@@ -853,7 +853,7 @@ export class Scheduler {
     const { completion } = await this.launch(skill, agent, taken, prompt, input => this.deps.run(
       agent, input, skill.deliver, skill.slug, skill.allowedTools, skill.deliverWhen, undefined, undefined, skill.urgency, taken
     ), deliver);
-    this.event(called, completion);
+    this.event({ ...called, runId: taken.id }, completion);
     return { ok: true };
   }
 
@@ -983,7 +983,7 @@ export class Scheduler {
 
   /** The live Run currently executing in `conversation`, if any (INV-2958). */
   liveRunIn(conversation: string, workId?: string): RunToken | undefined {
-    return this.live.activeIn(conversation, workId);
+    return this.executions.current ? this.live.activeIn(conversation, workId) : undefined;
   }
 
   start(): void {

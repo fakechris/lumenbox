@@ -20,6 +20,7 @@
  * and each pick-up is counted (`resumed`) so it is not picked up forever.
  */
 
+import { inheritedRoutine } from "../agents/routine-identity.ts";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { randomUUID } from "node:crypto";
@@ -370,7 +371,7 @@ export class PendingWork {
     const kept = new Map<string, OpenFork>();
     const refused = new Map<string, string>();
     for (const fork of this.open()) {
-      if (fork.kind !== "fork" || !fork.background || deps.refusal === undefined) continue;
+      if (fork.kind !== "fork" || inheritedRoutine(fork) || !fork.background || deps.refusal === undefined) continue;
       if (!deps.agentExists(fork.agentId) || deps.noteQueued(fork.agentId, fork.parent, forkTag(fork.id))) continue;
       const why = deps.refusal(fork);
       if (why === undefined) kept.set(fork.child, fork);
@@ -384,6 +385,12 @@ export class PendingWork {
     for (const fork of this.open()) {
       // Effect records outlive a restart on purpose; effects.ts recovers them.
       if (!isForkLedgerKind(fork.kind)) continue;
+      if (inheritedRoutine(fork)) {
+        // Keep its evidence, but no continuation or partial-result wake into a later window.
+        this.dropped(fork.id, "restart", now);
+        dropped.push(fork);
+        continue;
+      }
       const tag = forkTag(fork.id);
       const exists = deps.agentExists(fork.agentId);
       if (fork.kind === "delegate") {

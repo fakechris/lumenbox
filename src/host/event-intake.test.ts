@@ -58,7 +58,7 @@ function intakeOver(path?: string, world: World = { active: new Set(), personTur
     localeOf: () => "en",
     nameOf: () => "Nova",
   };
-  return { intake: new EventIntake(deps), world };
+  return { intake: new EventIntake(deps), world, deps };
 }
 
 const tick = () => new Promise(resolve => setImmediate(resolve));
@@ -565,4 +565,20 @@ test("an event whose run a restart cut is closed with the run's own ending, and 
     await third.intake.recover();
     assert.equal(third.intake.list()[0]!.steps.length, closed.steps.length, "and a further start writes nothing more");
   } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("a finished routine still answers its event after a crash before event settlement (INV-3122)", async () => {
+  const path = join(tempDir("event-execution-"), "events.jsonl");
+  const { intake, deps } = intakeOver(path);
+  const { RoutineExecutions } = await import("./routine-execution.ts");
+  const executions = new RoutineExecutions();
+  const base = { slug: "watch", run: "run", at: new Date().toISOString(), boot: executions.boot };
+  executions.note({ ...base, event: "started" });
+  intake.take({ source: "webhook", runId: "run", agentId: "nova", conversation: "routine/watch", subject: "event" }, new Promise<never>(() => {}));
+  const next = new EventIntake({ ...deps, executions });
+  await next.recover();
+  assert.equal(next.list()[0]!.open, true);
+  executions.note({ ...base, event: "finished", result: "done" });
+  await next.recover();
+  assert.equal(next.list()[0]!.steps.at(-1)?.how, "answered");
 });

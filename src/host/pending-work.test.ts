@@ -331,3 +331,21 @@ test("after a restart an exited delegation is judged by its engine's report; wit
     cleanup();
   }
 });
+
+test("neither legacy nor bound routine forks resume or tell a later window (INV-3122)", async () => {
+  const path = join(tempDir("routine-forks-"), "pending.jsonl");
+  const before = new PendingWork(path);
+  for (const parent of ["routine/watch", "other"]) {
+    const data = parent === "other" ? { background: true, execution: { root: "old", parent: "turn", boot: "gone", id: "fork" } } : { background: true };
+    before.prepare({ agentId: "a1", parent, child: "fork/" + parent, brief: "old", data });
+    before.prepare({ agentId: "a1", kind: "delegate", parent, child: "job/" + parent, brief: "old", data });
+  }
+  const after = new PendingWork(path);
+  await after.sweep({
+    agentExists: () => true, noteQueued: () => false, refusal: () => undefined,
+    dropForkAdmissions: () => 0, endForkTurns: () => 0, lastWordsOf: () => undefined,
+    deliver: () => assert.fail("no orphan wake"), jobStatus: async () => undefined,
+  });
+  assert.deepEqual(after.resumable, []);
+  assert.deepEqual(new PendingWork(path).open(), []);
+});

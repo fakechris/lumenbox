@@ -9,6 +9,9 @@ import { hermeticEnv } from "./test-env.mjs";
 
 const source = fileURLToPath(new URL("../", import.meta.url));
 const mutants = [
+  { name: "stale-execution-owner", file: "src/host/routine-execution.ts", from: "current.boot !== extra.boot", to: "false", witness: "only the owning boot", test: "src/host/routine-recovery.test.ts" },
+  { name: "forget-execution-on-child", file: "src/host/resume-shape.ts", from: "!turn.routineRunId && !legacyRoutineLane", to: "!legacyRoutineLane", witness: "step cleanup can retry", test: "src/host/routine-recovery.test.ts" },
+  { name: "orphan-job-wake", file: "src/host/job-watch.ts", from: "if (inheritedRoutine(row))", to: "if (false)", witness: "the wake a job's end owes", test: "src/host/job-watch.test.ts" },
   { name: "mark-current-checkpoint-stale", file: "src/host/routine-authority.ts", from: "entry.policyGeneration === generation", to: "false", witness: "a resumed routine rebuilds only its own history", test: "src/host/routine-outcome.test.ts" },
   { name: "close-before-resume-admission", file: "src/host/orchestrator.ts", from: "this.bus.sendFromUser(agent.id, resumePrompt(turn.about, turn.at), {", to: 'this.turns?.end(turn.id, "resumed"); this.bus.sendFromUser(agent.id, resumePrompt(turn.about, turn.at), {', witness: "recovery admission failure", test: "src/host/admission-handoff.sweep.ts" },
   { name: "start-steering-before-record", file: "src/agents/bus.ts", from: "record?.(taken);", to: "this.inbox?.start(taken.map(message => message.admission)); record?.(taken);", witness: "SIGKILL at steering", test: "src/host/admission-handoff-kill-turn.sweep.ts" },

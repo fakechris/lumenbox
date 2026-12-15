@@ -100,6 +100,7 @@ interface BeginRecord {
    * Optional because records written before the field existed have to keep replaying, and an
    * id synthesised for them would join their rows to nothing while looking like a grouping.
    */
+  routineRunId?: string;
   workId?: string;
   goal?: GoalMarker;
   /** How many attempts have already been made at the original work, including this one. */
@@ -226,6 +227,7 @@ export interface ResumeMarker {
   taskBinding?: TaskBinding;
   id: string;
   attempt: number;
+  routineRunId?: string;
   workId?: string;
   personCanAnswer?: true;
   continues?: true;
@@ -265,6 +267,7 @@ export interface InterruptedTurn {
    * case: it goes into the begin record and never comes out of this shape, so the lineage
    * exists on disk and never reaches the code that resumes.
    */
+  routineRunId?: string;
   workId?: string;
   goal?: GoalMarker;
 }
@@ -317,6 +320,7 @@ export class TurnLedger {
     about: string;
     id: string;
     resumeOf?: string;
+    routineRunId?: string;
     workId?: string;
     goal?: GoalMarker;
     personCanAnswer?: boolean;
@@ -347,7 +351,7 @@ export class TurnLedger {
       agentId: options.agentId,
       at: (options.now ?? new Date()).toISOString(), boot: this.boot,
       ...(options.resumeOf !== undefined ? { resumeOf: options.resumeOf } : {}),
-      ...(options.workId !== undefined ? { workId: options.workId } : {}),
+      ...(options.routineRunId ? { routineRunId: options.routineRunId } : {}), ...(options.workId !== undefined ? { workId: options.workId } : {}),
       ...(options.goal !== undefined ? { goal: options.goal } : {}),
       ...(options.personCanAnswer === true ? { personCanAnswer: true as const } : {}),
       attempt: options.attempt ?? 1,
@@ -531,7 +535,7 @@ export class TurnLedger {
           ...(record.conversation !== undefined ? { conversation: record.conversation } : {}),
           ...(record.contextEpoch !== undefined ? { contextEpoch: record.contextEpoch } : {}),
           ...(record.contextMode !== undefined ? { contextMode: record.contextMode } : {}),
-          ...(record.workId !== undefined ? { workId: record.workId } : {}),
+          ...(record.routineRunId ? { routineRunId: record.routineRunId } : {}), ...(record.workId !== undefined ? { workId: record.workId } : {}),
           ...(record.goal !== undefined ? { goal: record.goal } : {}),
           ...(record.personCanAnswer === true ? { personCanAnswer: true as const } : {}),
         });

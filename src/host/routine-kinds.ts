@@ -106,6 +106,7 @@ export interface Listening {
  * held, or its agent could not (event-undelivered.ts). `carried`: its own report already took the words to `replyTo`.
  */
 export interface RoutineEvent {
+  runId?: string;
   source: "webhook" | "listener" | "routine";
   agent: string;
   skill: { slug: string; name: string; urgency?: Urgency };

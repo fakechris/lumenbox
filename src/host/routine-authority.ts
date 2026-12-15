@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { buildInfo } from "./build-info.ts";
 import type { RoutineRunMarks } from "./routine-outcome.ts";
 import { routineAuthority } from "./routine-prompt.ts";
+import type { ExecutionOwner } from "./routine-execution.ts";
 import type { ToolContext } from "./tools.ts";
 
 export interface PolicyStamp {
@@ -10,7 +11,7 @@ export interface PolicyStamp {
   tools: string;
   routes: string;
 }
-export interface AuthorityCarrier {
+export interface AuthorityCarrier extends ExecutionOwner {
   previousAuthority?: PolicyStamp | null | undefined;
   authority?: { stamp: PolicyStamp; text: string };
 }

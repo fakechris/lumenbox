@@ -12,7 +12,7 @@
  * the step ledger's to decide.
  */
 
-import { isRoutineConversation } from "../agents/routine-identity.ts";
+import { legacyRoutineLane } from "../agents/routine-identity.ts";
 import type { InterruptedTurn, TurnLedger, StepLedger } from "./resume.ts";
 
 interface Entry { role?: string; kind?: string; turnId?: string }
@@ -40,11 +40,13 @@ export function resumeMarkerOf(turn: InterruptedTurn) {
 /** Only the scheduler settles an interrupted routine. Retire its turn before
  * looking at approvals or replayable steps, even before the first scheduler tick.
  * Forks retain their separate, explicit owner. Never revisit this boot's turns. */
-export function recoveryTurns(turns?: TurnLedger, steps?: StepLedger, only?: (turn: InterruptedTurn) => boolean): InterruptedTurn[] {
+export function recoveryTurns(turns?: TurnLedger, steps?: StepLedger, only?: (turn: InterruptedTurn) => boolean, executions?: import("./routine-execution.ts").RoutineExecutions): InterruptedTurn[] {
   if (!turns) return [];
   const candidates = only ? turns.left({ includeForks: true }).filter(only) : turns.left();
   return candidates.filter(turn => {
-    if (!isRoutineConversation(turn.conversation ?? "")) return true;
+    const decision = executions?.decision(turn.routineRunId ?? turn.workId) ?? "unknown";
+    if (decision === "active") return false;
+    if (decision === "unknown" && !turn.routineRunId && !legacyRoutineLane(turn.conversation ?? "")) return true;
     // A failed close leaves cleanup discoverable on the next boot, never runnable.
     if (steps?.closed(turn.id) === false) return false;
     turns.end(turn.id, "routine-interrupted");

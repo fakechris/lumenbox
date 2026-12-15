@@ -12,7 +12,7 @@
 
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
-import { appendLine } from "./jsonl.ts";
+import { appendLine, appendLineDurably } from "./jsonl.ts";
 import { readRunLedger, type RunRecord } from "./routine-runs.ts";
 
 /** A routine as a key names it: its slug, and its box when that is not the installation's own. */
@@ -71,15 +71,15 @@ export class RunLedger {
     return readRunLedger(this.path).map(line => ({ ...line, slug: this.placed(line.slug, line.box) }));
   }
 
-  /** Writes one line of a routine and hands it back keyed. Never throws: a lost line costs a window that may repeat after a restart. */
+  /** Require execution records and receipts to commit before use. */
   append(key: string, event: RunRecord["event"], at: string, extra: Omit<RunRecord, "slug" | "at" | "event">): RunRecord {
     const { slug, boxId } = this.place(key);
     if (this.path !== undefined) {
       try {
         mkdirSync(dirname(this.path), { recursive: true });
-        appendLine(this.path, JSON.stringify({ slug, ...(boxId !== undefined ? { box: boxId } : {}), at, event, ...extra }));
+        (extra.execution || extra.recovered || event === "receipt" ? appendLineDurably : appendLine)(this.path, JSON.stringify({ slug, ...(boxId !== undefined ? { box: boxId } : {}), at, event, ...extra }));
       } catch (error) {
-        if (event === "receipt") throw error;
+        if (extra.execution || extra.recovered || event === "receipt") throw error;
         this.log(`${slug}: could not write the run history (${error instanceof Error ? error.message : String(error)})`);
       }
     }

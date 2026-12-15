@@ -857,7 +857,7 @@ export class Orchestrator {
       options.turns === null
         ? undefined
         : (options.turns ??
-          new TurnLedger(turnLedgerPath(), line => console.error(`[turns] ${line}`)));
+          new TurnLedger(turnLedgerPath(), line => console.error(`[turns] ${line}`), this.scheduler.executions.boot));
     this.steps =
       options.steps === null
         ? undefined
@@ -2019,7 +2019,7 @@ export class Orchestrator {
   }
 
   resumeInterrupted(only?: (turn: InterruptedTurn) => boolean): { resumed: number; abandoned: number; parked?: number } {
-    const outstanding = recoveryTurns(this.turns, this.steps, only);
+    const outstanding = recoveryTurns(this.turns, this.steps, only, this.scheduler.executions);
     let resumed = 0;
     let abandoned = 0;
     let parked = 0;

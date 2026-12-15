@@ -9,6 +9,7 @@ import type { WorkStamp } from "../agents/work-attention.ts";
 import { reconsider, STRANDED_GRACE_MS, WaitingSweep, type WaitingWorld } from "./work-owed.ts";
 
 interface WatchHost {
+  scheduler?: Pick<import("./schedule.ts").Scheduler, "liveRunIn">;
   bus: AgentBus;
   exceptions: ExceptionLedger;
   pendingWork?: PendingWork;
@@ -108,10 +109,13 @@ export function createJobWatch(host: WatchHost, box: JobWatchDeps["box"],
     released: job => { if (job.work) { host.bus.workAttention?.release(job.work, job.jobId); again(job.work.id); } },
     ended: (job, end) => noteJobEnd(host.exceptions, job, end),
     withdraw: (agent, conversation, id, work) => host.bus.withdrawJobReceipt(agent, conversation, id, work),
-    wake: async (agent, conversation, text, work, receipts) => {
+    wake: async (agent, conversation, text, work, receipts, execution) => {
       if (closed()) return;
       await host.registry.withContext(agent, conversation, async () => {
-        host.bus.sendFromUser(agent, text, { conversation, work, steerable: false, lane: "background", synthetic: true,
+        const run = execution && host.scheduler?.liveRunIn(conversation, execution.root);
+        if (execution && (!run || run.execution?.boot !== execution.boot || run.state !== "taken")) return;
+        host.bus.sendFromUser(agent, text, { conversation, work,
+          ...(run ? { routineRunId: run.id, ...(run.toolScope ? { toolScope: run.toolScope } : {}) } : {}), steerable: false, lane: "background", synthetic: true,
           origin: "host:jobs", ...(receipts ? { jobBatch: { work, receipts } } : {}) });
         await host.bus.runExclusive(agent, { userDriven: true, conversation });
       });

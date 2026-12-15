@@ -244,6 +244,7 @@ export async function runRoutine(host: RoutineRunHost, run: RoutineRunInput): Pr
       // No door configured is not a delivery: the result stays retryable.
       deliverToChat: async (chatKey, text, fromAgentId) => {
         if (!door) return { delivered: false, why: "no chat door is configured" };
+        run.run?.activity?.({ kind: "attempt", tool: "deliverToChat", id: randomUUID() });
         if (run.run) run.run.reconcile = true;
         const send = (incident?: string) => door(chatKey, text, fromAgentId, urgent, incident);
         return run.run?.incident ? run.run.incident.send(chatKey, "deliver_report", text, send) : send();

@@ -5,6 +5,7 @@ import { deliveryTool, reviewerInspectionRefusal } from "./task-delivery-tools.t
 import { isDeliveryAction } from "./task-delivery.ts"; import { evidenceDigest } from "./review-dispatch.ts";
 import { executionTarget } from "./tool-roster.ts"; import { resolveAllowedMcpTools, type AllowedMcpTools } from "./mcp-view.ts";
 import { TASK_PROGRESS_TOOL, runTaskProgressTool } from "./task-progress-tool.ts";
+import { childExecution, routineOwner } from "./routine-execution.ts";
 import { noteRoutineAction } from "./routine-retry-policy.ts";
 import { policySource } from "./routine-authority.ts";
 import { ROUTINE_OUTCOME_TOOL, type RoutineRunOf, dispatchRoutineOutcome, routineOutcomeToolDefinition } from "./routine-outcome.ts";
@@ -2486,7 +2487,11 @@ export async function dispatchTool(
   input: Record<string, unknown>,
   context: ToolContext
 ): Promise<ToolOutcome> {
-  const scope = context.routineRunOf?.(context.conversation ?? MAIN_CONVERSATION)?.toolScope;
+  const owner = routineOwner(context);
+  const expired = () => (context.routineParent?.runId || context.routineRunId) && (owner?.state !== "taken" || routineOwner(context) !== owner);
+  const stopped = { text: "Routine execution is no longer active.", outcome: "refused", isError: true } as const;
+  if (expired()) return stopped;
+  const scope = owner?.toolScope;
   if (scope && !scope.includes(executionTarget(name, input)) &&
       !(name === "FindMcpTool" && routineAllowsGatewayTool(name, new Set(scope), context.deferredTools ?? [])))
     return { text: "This tool is outside the current routine's scope.", outcome: "refused", isError: true };
@@ -2514,7 +2519,8 @@ export async function dispatchTool(
   const gated = await routineShellGate(toolGateRequest(name, input, context), context); if ("refused" in gated) return { text: gated.refused, isError: true };
   // This computer's tools ask the gate themselves, once, after deciding what is reachable (local-tools.ts); never in a fork.
   if (isLocalCall(name) && !isForkConversation(context.conversation)) {
-    noteRoutineAction(context.routineRunOf?.(context.conversation ?? MAIN_CONVERSATION), name, input);
+    if (expired()) return stopped;
+    noteRoutineAction(owner, name, input);
     return localTool(name, input, context, { box: boxOfAgent(context), unavailable: HOST_EXECUTION_UNAVAILABLE, ...callFor(context) });
   }
   // SendRoutineMessage checks the same request once it has the verified definition and destination.
@@ -2551,7 +2557,8 @@ export async function dispatchTool(
     catch (error) { return { text: error instanceof Error ? error.message : String(error), isError: true, unavailable: name }; }
   }
 
-  noteRoutineAction(context.routineRunOf?.(context.conversation ?? MAIN_CONVERSATION), name, input);
+  if (expired()) return stopped;
+  noteRoutineAction(owner, name, input);
   context.orchestrations?.beforeAction(context.conversation ?? MAIN_CONVERSATION, executionTarget(name, input), input);
   switch (name) {
     case "TaskProgress": return runTaskProgressTool(input, context);
@@ -2734,7 +2741,7 @@ export async function dispatchTool(
           jobId, actor: `agent:${context.agent.id}`, // the per-agent job limit and pause-by-owner (INV-1557)
           ...callFor(context, jobId),
         });
-        context.jobWatch?.watch({ /* watched only when asked (INV-1613); a chosen background job is the agent's own business, so the cap does not kill it */ agentId: context.agent.id, conversation: context.conversation ?? MAIN_CONVERSATION, ...(context.work ? { work: context.work } : {}), jobId: started.job_id, command, onEnd: parseOnEnd(input.on_end) ?? "record", ...(input.wake_when !== undefined ? { wakeWhen: String(input.wake_when) } : {}), capped: false });
+        context.jobWatch?.watch({ ...childExecution(context, "job", started.job_id), agentId: context.agent.id, conversation: context.conversation ?? MAIN_CONVERSATION, ...(context.work ? { work: context.work } : {}), jobId: started.job_id, command, onEnd: parseOnEnd(input.on_end) ?? "record", ...(input.wake_when !== undefined ? { wakeWhen: String(input.wake_when) } : {}), capped: false });
         return {
           text:
             (gated.notice ?? "") + `Started as ${started.job_id} (pid ${started.pid}).\n` +
@@ -2798,7 +2805,7 @@ export async function dispatchTool(
           agentId: context.agent.id,
           conversation: context.conversation ?? MAIN_CONVERSATION,
           ...(context.work ? { work: context.work } : {}),
-          jobId: result.still_running.job_id,
+          ...childExecution(context, "job", result.still_running.job_id), jobId: result.still_running.job_id,
           command,
           onEnd: ending.onEnd,
           ...(implicitWake ? { implicitWake: true } : {}),
@@ -2998,7 +3005,7 @@ export async function dispatchTool(
             // Which engine's report to read when the job ends (INV-908).
             // The engine, and where it worked: what settling needs to read its report and
             // ask git whether the code landed (INV-1258).
-            data: { engine: preset.name, report: reportFile, model: relayModel, workerModel: chosen.route?.name, ...(input.cwd ? { cwd: String(input.cwd) } : {}) },
+            data: { ...childExecution(context, "job", jobId), engine: preset.name, report: reportFile, model: relayModel, workerModel: chosen.route?.name, ...(input.cwd ? { cwd: String(input.cwd) } : {}) },
           });
         } catch (error) {
           return {

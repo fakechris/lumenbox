@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { isDesktopWrite } from "./computer-vision.ts";
 import { sideEffectOf } from "./side-effects.ts";
 import type { RoutineRunMarks } from "./routine-outcome.ts";
@@ -9,8 +10,9 @@ export function preserveRoutineRun(run?: RoutineRunMarks): boolean {
 
 /** A failed turn may have crossed a boundary already. This affects replay only, never admission. */
 export function noteRoutineAction(run: RoutineRunMarks | undefined, name: string, input: Record<string, unknown>): void {
-  if (!run || run.reconcile || run.state !== "taken") return;
-  if (requiresReconciliation(name, input)) run.reconcile = true;
+  if (!run || run.state !== "taken" || !requiresReconciliation(name, input)) return;
+  run.activity?.({ kind: "attempt", tool: name, id: randomUUID() });
+  run.reconcile = true;
 }
 
 export function requiresReconciliation(name: string, input: Record<string, unknown>): boolean {
