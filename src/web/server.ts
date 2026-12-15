@@ -242,7 +242,7 @@ import { SentRootsLedger, sentRootsPath } from "../channels/sent-roots.ts";
 import { poppyRoute } from "./poppy-routes.ts";
 import { isLive, isTaskStatus, type Task } from "../host/tasks.ts";
 import { UnknownAgentError } from "../host/task-agents.ts";
-import { adminRecipients, UPGRADE_WORD } from "../host/upgrade.ts";
+import { adminRecipients, upgradePrompt } from "../host/upgrade.ts";
 import { BoxUpdateService, boxUpdateRoute, upgradeNotice, type UpgradeNotice } from "./box-update-routes.ts";
 import { personRoute } from "./person-routes.ts";
 import { agentFactsRoute, agentWaits } from "./agent-facts.ts";
@@ -1460,11 +1460,12 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
     // update Settings → Boxes → Apply update runs (box-update.ts), which waits for work in
     // flight and keeps the volumes. Approving twice is harmless; a second start is refused.
     upgrade: {
-      waiting: () => upgradeWaiting?.image,
-      approve: identity => {
+      waiting: () => upgradeWaiting?.id,
+      approve: (identity, id) => {
         const waiting = upgradeWaiting;
-        if (waiting === undefined) return NO_UPGRADE_WAITING;
+        if (waiting?.id !== id || !boxUpdate.available() || upgradeNotice(waiting, boxUpdate.available()) !== waiting) return NO_UPGRADE_WAITING;
         const started = boxUpdate.start({ whenIdle: true, backup: false });
+        if (started) upgradeWaiting = undefined;
         log(`box update ${started ? "started" : "already running"}: ${waiting.image} by ${identity}`);
         return started ? `Updating the box to ${waiting.image}. It waits for work in progress first; files and logins stay. Progress: Settings → Boxes.` : "An update is already running; progress is in Settings → Boxes.";
       },
@@ -2380,7 +2381,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
       if (notice === upgradeWaiting || (notice && !boxUpdate.available())) return;
       upgradeWaiting = notice;
       if (!notice || !state) return;
-      const text = `Your box lacks required protocol or feature support. Update the box to ${state.expectedVersion ?? state.expectedRef} (it runs ${state.runningVersion ?? state.runningRef ?? "an older image"}). Settings → Boxes → Apply update, or reply "${UPGRADE_WORD}". It waits for work in progress and keeps the box's files and browser logins.`;
+      const text = upgradePrompt(notice.id, state.expectedVersion ?? state.expectedRef, state.runningVersion ?? state.runningRef);
       broadcast({ type: "error", boxId: registry.box.id, message: text });
       for (const { adapter, identity } of adminRecipients(principals.list())) void channels.push(adapter, identity, text);
       log(`box update available (${state.runningRef} -> ${state.expectedRef})`);
