@@ -115,7 +115,7 @@ export type PolicyRequest =
        * an approval whatever the configured lists say, and the description the person reads
        * (and the fingerprint binds) carries it, so consent is to *that* button on *that* page.
        */
-      irreversible?: string; taskLevel?: 1 | 2 | 3 | 4 | 5; why?: string; // why (INV-1651): the agent's one-line case, shown as its claim, never in the fingerprint; taskLevel (INV-1650): the level of the task this call serves; outward calls ask below L5 and are refused below L3; set by dispatch from the board
+      desktopBatch?: true; irreversible?: string; taskLevel?: 1 | 2 | 3 | 4 | 5; why?: string; // why (INV-1651): the agent's one-line case, shown as its claim, never in the fingerprint; taskLevel (INV-1650): the level of the task this call serves; outward calls ask below L5 and are refused below L3; set by dispatch from the board
       /** The agent lives on the person's own machine (INV-438): a write there asks unless an operator's allow rule lifts it (INV-1700). Set by dispatch, never by the model. */
       onHostBox?: true; returnTo?: WorkReturn; runLater?: RunLaterFinding; // runLater (INV-1861): a file that is run later, found by its contents (a package.json's scripts); set by dispatch — a path alone is judged here
       /** The turn this call belongs to, for the taint rule (INV-1309): set by dispatch, never by the model. */
@@ -640,14 +640,14 @@ export class PolicyGate {
     const actionFingerprint = fingerprintOf(subject, description + (inputKey === undefined ? "" : `\0${inputKey}\0${reused!.nonce}`));
     const fingerprint = request.returnTo ? fingerprintOf(subject, actionFingerprint + "\0" + JSON.stringify(request.returnTo)) : actionFingerprint;
     const inputGrant = inputKey === undefined ? undefined : { key: inputKey, fingerprint };
-    // Operator rules and configured per-call approvals continue to take precedence.
+
     if (reused?.id !== undefined && reused.fingerprint !== undefined && rule?.effect !== "ask" && !this.needsApproval({ ...request, irreversible: undefined }) &&
         !(gate === "enforce" && tierAsks(effect.tier))) {
       return { decision: { allow: true }, consequence: { at: this.now().toISOString(), kind: "approval-used", id: reused.id },
         inputGrant: { key: inputKey!, fingerprint: reused.fingerprint } };
     }
 
-    // Standing and session grants still record each use.
+
     const standing = this.always.get(actionFingerprint);
     if (standing && exactLocalMatch(standing, request.agentId, request.local)) {
       return {
@@ -703,7 +703,7 @@ export class PolicyGate {
       ...(later !== undefined ? { action: runLaterAction(later), runLater: later } : effect.action !== undefined ? { action: effect.action } : {}),
       requestedAt: this.now().toISOString(), tier, ...cardOf({ why: request.why, taskLevel: request.taskLevel, phrase: consentPhrases(request.tool, request.input), local: request.local }),
       // A write on this computer is answered once (INV-2394), like a tainted turn's call.
-      ...(this.lastTaint !== undefined || (request.local !== undefined && request.local.kind !== "run") ? { onceOnly: true as const } : {}),
+      ...(this.lastTaint !== undefined || request.desktopBatch || (request.local !== undefined && request.local.kind !== "run") ? { onceOnly: true as const } : {}),
       ...(request.harnessResumes === true ? { harnessResumes: true } : {}),
     };
     this.awaiting.set(fingerprint, approval);

@@ -10,9 +10,7 @@
  *     shows what `looks` describes or `seconds` run out.
  *   - `click_target` (INV-1419): the first action of its call, a control named in words; the host
  *     finds it on a fresh frame with a box question and sends an ordinary click at its centre.
- *   - the guard (INV-1420): before a batch whose first write is a click, the frame with a red box
- *     around the point; a control the decision model takes for send, pay, delete, publish or submit
- *     goes to the policy gate as irreversible, the way a browser click on one does.
+ *   - Guarded input asks once per batch. Only shadow diagnostics consult the screen.
  *
  * The rule from docs/85 holds throughout: an answer read off the screen may make the outcome more
  * careful — a check that fails, a wait that ends unknown, a person asked — and never less.
@@ -21,7 +19,6 @@
 import type { BoxClient } from "../box/client.ts";
 import type { ActionVerification, ComputerAction, ComputerResult, DesktopExpectation, ElementInfo } from "../protocol/index.ts";
 import { boxOf, choiceOf, defaultSwitchDeps, type JevAsk, modeFor, noulOf, type SwitchDeps } from "./jev.ts";
-import type { ToolContext } from "./tools.ts";
 
 type Box = Pick<BoxClient, "computer">;
 type BoxOptions = NonNullable<Parameters<BoxClient["computer"]>[1]>;
@@ -193,7 +190,7 @@ export async function choose(ask: JevAsk, elements: readonly ElementInfo[], targ
   return { why: `no listed control is "${target.slice(0, 120)}" confidently (${second.confidence.toFixed(2)})` };
 }
 
-/** At or above this, the guard's reading of a control sends the click to the policy gate. */
+/** Confidence threshold for shadow diagnostics. */
 export const GUARD_AT = 0.6;
 
 const GUARD_KINDS = {
@@ -205,13 +202,8 @@ const GUARD_KINDS = {
   other: "Anything else: navigation, opening, selecting, typing, closing, a toggle, a tab.",
 } as const;
 
-/** The gate for this call, from the tool's context: the same check a browser click the box found irreversible gets. */
-export function desktopGuard(context: Pick<ToolContext, "policy" | "agent" | "caller">, tool: string, input: Record<string, unknown>): Guard {
-  return finding => {
-    if (context.policy === undefined) return { allow: false, reason: `${finding}. A person has to approve this, and there is no approval channel here` };
-    const decision = context.policy.check({ kind: "tool", agentId: context.agent.id, agentName: context.agent.profile.name, tool, input, irreversible: finding, principalId: context.caller?.userId });
-    return decision.allow ? { allow: true } : { allow: false, reason: decision.reason, ...(decision.approval !== undefined ? { approvalId: decision.approval.id } : {}) };
-  };
+export function desktopGuardOn(jev: SwitchDeps = defaultSwitchDeps): boolean {
+  return jev.mode("computer_guard") === "on";
 }
 
 /** The approval a guarded call is waiting on, for the tool result to carry; nothing otherwise. */
@@ -220,12 +212,8 @@ export function approvalOf(result: object): { approval?: { id: string } } {
   return typeof id === "string" ? { approval: { id } } : {};
 }
 
-/**
- * The guard. Only a batch whose first write is a coordinate click is checked: a later click would
- * be judged on a screen the earlier writes have not yet changed. Worded without the confidence, so
- * a person's grant matches the same click asked again.
- */
-async function guardClick(box: Box, actions: readonly ComputerAction[], options: BoxOptions, guard: Guard | undefined, mode: "shadow" | "on", ask: JevAsk, jev: SwitchDeps): Promise<ComputerResult | undefined> {
+/** Diagnostic sample only. A later click cannot be read on a frame taken before the first write. */
+async function observeClick(box: Box, actions: readonly ComputerAction[], options: BoxOptions, ask: JevAsk, jev: SwitchDeps): Promise<void> {
   const first = actions.find(isDesktopWrite) as { action?: string; coordinate?: [number, number] } | undefined;
   if (first?.action !== "click" || !Array.isArray(first.coordinate)) return undefined;
   const [x, y] = first.coordinate;
@@ -248,15 +236,7 @@ async function guardClick(box: Box, actions: readonly ComputerAction[], options:
     return undefined;
   }
   const irreversible = kind !== "other" && confidence >= GUARD_AT;
-  if (mode === "shadow") {
-    jev.record({ at: new Date().toISOString(), point: "computer_guard", own: "unguarded", jev: irreversible ? kind : "other" });
-    return undefined;
-  }
-  if (!irreversible) return undefined;
-  const finding = `click at (${x}, ${y}) on a control that looks like it will ${kind === "other" ? "act" : kind} (desktop, read from the screen)`;
-  const gate = guard?.(finding) ?? { allow: false as const, reason: `${finding}. A person has to approve this, and there is no approval channel here` };
-  if (gate.allow) return undefined;
-  return { ...refused(gate.reason), screenshot: frame.screenshot, ...(gate.approvalId !== undefined ? { approval_id: gate.approvalId } : {}) } as ComputerResult;
+  jev.record({ at: new Date().toISOString(), point: "computer_guard", own: "unguarded", jev: irreversible ? kind : "other" });
 }
 
 export const isDesktopWrite = (action: ComputerAction) => !["screenshot", "screenshot_window", "cursor_position", "list_windows", "list_elements", "wait", "wait_until"].includes(String((action as { action?: unknown }).action));
@@ -332,10 +312,18 @@ export async function computerWithVision(box: Box, actions: readonly ComputerAct
     const note = `click_target "${target.slice(0, 80)}" clicked at (${found.x}, ${found.y}), confidence ${found.confidence.toFixed(2)}${outline === undefined ? "" : " (the outline named nothing)"}`;
     return { ...result, effect_detail: result.effect_detail === undefined ? note : `${note}; ${result.effect_detail}` };
   }
-  const guardMode = modeFor("computer_guard", jev);
-  if (guardMode.mode !== "off" && guardMode.ask !== undefined) {
-    const stopped = await guardClick(box, actions, boxOptions, guard, guardMode.mode, guardMode.ask, jev);
-    if (stopped !== undefined) return stopped;
+  if (actions.some(isDesktopWrite)) {
+    if (desktopGuardOn(jev)) {
+      const finding = "Desktop input: " + actions.map(a => a.action).join(" → ");
+      const gate = guard?.(finding);
+      if (!gate?.allow) return {
+        ...refused(gate?.reason ?? "Desktop input requires confirmation and there is no approval channel here"),
+        ...(gate?.approvalId ? {approval_id: gate.approvalId} : {}),
+      };
+    } else if (jev.mode("computer_guard") === "shadow") {
+      const ask = jev.client("computer_guard");
+      if (ask) await observeClick(box, actions, boxOptions, ask, jev).catch(() => jev.log("computer_guard: diagnostic frame unavailable"));
+    }
   }
   const { looks, ...rest } = boxOptions.expect ?? ({} as DesktopExpectation);
   // The box never sees `looks`: an older one would read an expectation it cannot check as a failure.
