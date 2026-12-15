@@ -43,7 +43,7 @@ test("each of the five sources enters the list under its task, and a success res
   try {
     assert.equal(LEDGER_KIND, "feed");
     noteTurnEnd(f.ledger, "ada", "c1", [{ lane: "user" }], new Error("429 Too Many Requests: the plan ran out"));
-    noteJobEnd(f.ledger, { agentId: "ada", conversation: "c1", command: "npm run build" }, { exit_code: 2, tail: "compiling\nerror TS2304: Cannot find name" });
+    noteJobEnd(f.ledger, { agentId: "ada", conversation: "c1", jobId: "build-id", command: "npm run build" }, { exit_code: 2, tail: "compiling\nerror TS2304: Cannot find name" });
     noteDelivery(f.ledger, "failed", { chatKey: "feishu:oc_room", error: "socket hang up" }, chatKey => (chatKey === "feishu:oc_room" ? "t7" : undefined));
     noteRoutineEnd(f.ledger, "morning-brief", "ada", "failed", "its turn failed (network)");
     f.ledger.failed({ kind: "box", subject: "box-1", reason: "connect ECONNREFUSED" });
@@ -61,7 +61,7 @@ test("each of the five sources enters the list under its task, and a success res
     assert.deepEqual(groups.slice(1).map(group => group.title).sort(), ["box", "routine"]);
 
     // Each source's success resolves its own entry and nothing else.
-    noteJobEnd(f.ledger, { agentId: "ada", conversation: "c1", command: "npm run build" }, { exit_code: 0, tail: "" });
+    noteJobEnd(f.ledger, { agentId: "ada", conversation: "c1", jobId: "build-id", command: "npm run build" }, { exit_code: 0, tail: "" });
     noteTurnEnd(f.ledger, "ada", "c1", [{ lane: "user" }]);
     noteDelivery(f.ledger, "sent", { chatKey: "feishu:oc_room" }, () => undefined);
     noteRoutineEnd(f.ledger, "morning-brief", "ada", "partial", undefined);
@@ -77,7 +77,7 @@ test("each of the five sources enters the list under its task, and a success res
 test("the same failure is one entry with a count; a new kind of reason or a break after a fix is a new one", () => {
   const f = fixture();
   try {
-    const job = { agentId: "ada", conversation: "c1", command: "pytest" };
+    const job = { agentId: "ada", conversation: "c1", jobId: "tests-id", command: "pytest" };
     noteJobEnd(f.ledger, job, { exit_code: 1, tail: "1 failed" });
     f.advance(60_000);
     noteJobEnd(f.ledger, job, { exit_code: 1, tail: "2 failed" });
@@ -363,4 +363,28 @@ test("reading a connector preserves retry eligibility, writing requires reconcil
   assert.equal(run.reconcile, undefined);
   noteRoutineAction(run, "connector_request", { method: "POST" });
   assert.equal(run.reconcile, true);
+});
+
+test("one command groups failures for display but only a matching job can discharge its own failure", () => {
+  const f = fixture();
+  try {
+    const report = (jobId: string, exit_code: number) => noteJobEnd(f.ledger,
+      { agentId: "ada", conversation: "c1", command: "make", jobId }, { exit_code, tail: "" });
+    report("a", 1); report("b", 1);
+    report("other", 0);
+    const [entry] = f.ledger.list();
+    assert.equal(entry?.attempt, 2);
+    assert.equal(entry?.resolvedAt, undefined);
+    f.ledger.compact();
+    report("a", 0);
+    assert.deepEqual(f.ledger.get(entry!.id)?.jobIds, ["b"]);
+    f.ledger.compact();
+    assert.equal(f.ledger.get(entry!.id)?.resolvedAt, undefined);
+    report("b", 0);
+    assert.equal(f.ledger.get(entry!.id)?.resolution, "succeeded");
+    f.advance(60_000);
+    noteJobEnd(f.ledger, { agentId: "ada", conversation: "c1", command: "make" }, { exit_code: 1, tail: "" });
+    report("new", 0);
+    assert.equal(f.ledger.list().filter(row => !row.resolvedAt).length, 1);
+  } finally { f.cleanup(); }
 });
