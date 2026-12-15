@@ -15,7 +15,7 @@ export type Activity =
   | { kind: "scope"; scope: import("./routine-resources.ts").ProcessScope }
   | { kind: "policy"; stamp: PolicyStamp }
   | { kind: "attempt"; tool: string; id: string }
-  | { kind: "result"; id: string; outcome: import("../protocol/index.ts").Outcome }
+  | { kind: "result"; id: string; outcome: import("../protocol/index.ts").Outcome; delivery?: import("../protocol/index.ts").Delivery }
   | { kind: "fork" | "job"; ref: ExecutionRef };
 export interface ExecutionOwner {
   resources?: import("./routine-resources.ts").RoutineResources;
@@ -69,7 +69,9 @@ export class RoutineExecutions {
       const activity = row.activity;
       let pendingEffects = start.pendingEffects;
       if (activity?.kind === "attempt") pendingEffects = [...(pendingEffects ?? []), { id: activity.id, tool: activity.tool }];
-      if (activity?.kind === "result" && activity.outcome !== "unknown") pendingEffects = pendingEffects?.filter(a => a.id !== activity.id);
+      // The desktop can confirm delivery while the business postcondition stays unknown.
+      // Do not replay verified input or turn its unknown postcondition into a success.
+      if (activity?.kind === "result" && (activity.outcome !== "unknown" || activity.delivery === "delivered_verified")) pendingEffects = pendingEffects?.filter(a => a.id !== activity.id);
       const updated = { ...start, pendingEffects,
         ...(activity?.kind === "scope" ? { scopes: [...(start.scopes ?? []), activity.scope] } : {}),
         ...(row.activity?.kind === "policy" ? { authority: row.activity.stamp } : {}) };

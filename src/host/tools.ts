@@ -16,7 +16,7 @@ export type { ToolOutcome } from "./tool-outcome.ts";
 import { isComputerWrite } from "../cua/execution.ts";
 import { inputValueHash, parseSensitiveInput, SENSITIVE_INPUT_TTL_MS } from "../protocol/sensitive-input.ts";
 import { approvalOf, computerWithVision, desktopGuard, visionActionSchema, visionExpectSchema } from "./computer-vision.ts";
-import { deliveryLine } from "../cua/delivery.ts";
+import { deliveryLine, deliveryOf } from "../cua/delivery.ts";
 import { formatExec } from "./exec-format.ts";
 import { type TellContext, tellTool, withTellTool } from "./tell.ts"; import { reminderTool, withReminderTool } from "./reminders.ts"; import { searchHistoryTool, withSearchHistoryTool } from "./search-history-tool.ts";
 import { isPollingCommand, isWaitOnly, onEndSchema, parseOnEnd } from "./job-end.ts"; import { VERIFY_TOOL, verifyTool, withVerifyTool } from "./verification-report.ts"; import { currentTaskOf, parseLevel, type Level } from "./autonomy-level.ts"; import { splitWhy, WHY_FIELD } from "./consent-case.ts"; import { describeDiscovery, DISCOVERY_FIELDS, parseDiscovery } from "./discovery.ts"; import type { JobWatch } from "./job-watch.ts"; import { deliverFileTool, withDeliverFileTool } from "./deliver-file-tool.ts"; import { promoteTool, withPromoteTool } from "./promote-tool.ts";
@@ -2720,6 +2720,8 @@ async function invokeTool(name: string, input: Record<string, unknown>, context:
 
       return {
         text: notes.join(" "), outcome, ...approvalOf(result),
+        delivery: result.progress?.delivery ?? (result.success && result.progress && result.outcome !== "unknown"
+          ? deliveryOf({ dispatch: result.progress.dispatch, effect: result.effect, verification: result.verification }) : undefined),
         images: result.screenshot
           ? [{ mediaType: result.screenshot_media_type ?? "image/webp", data: result.screenshot }]
           : undefined,
@@ -3650,6 +3652,7 @@ async function invokeTool(name: string, input: Record<string, unknown>, context:
         });
         const outcome = actionOutcome(result, true);
         return {
+          outcome, delivery: result.progress?.delivery,
           isError: outcome !== "ok",
           text: [
             `${outcomeLine(outcome)} Secret fill for ${secretId} into ${ref} was requested; inspect the redacted field before continuing.`,
@@ -3822,7 +3825,7 @@ async function invokeTool(name: string, input: Record<string, unknown>, context:
           );
         }
         parts.push(result.snapshot);
-        return { text: parts.join("\n\n"), outcome, ...(outcome === "unknown" ? { isError: true } : {}) };
+        return { text: parts.join("\n\n"), outcome, delivery: result.progress?.delivery, ...(outcome === "unknown" ? { isError: true } : {}) };
       };
       try {
         return afterCommit(writePathKey(context.agent.id, context.conversation), input, render(await box.browser(request)));

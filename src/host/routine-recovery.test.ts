@@ -327,3 +327,15 @@ test("restart folds only unmatched attempts, including two calls of the same too
     assert.deepEqual(row.pendingEffects, [{ id: "b", tool: "bash" }]);
   }));
 });
+
+test("only verified delivery discharges a desktop attempt when the business postcondition is unknown", async () => {
+  const { RoutineExecutions } = await import("./routine-execution.ts");
+  const ledger = new RoutineExecutions();
+  const base = { slug: "watch", run: "r", boot: "old", at: new Date().toISOString() };
+  ledger.note({ ...base, event: "started", execution: { boot: "old", id: "r", root: "r" } });
+  for (const delivery of ["unknown", "delivery_uncertain", "delivered_unverified", "delivered_verified"] as const) {
+    ledger.note({ ...base, event: "execution", activity: { kind: "attempt", id: delivery, tool: "computer" } });
+    ledger.note({ ...base, event: "execution", activity: { kind: "result", id: delivery, outcome: "unknown", delivery } });
+  }
+  assert.deepEqual(ledger.open.get("watch")?.pendingEffects?.map(e => e.id), ["unknown", "delivery_uncertain", "delivered_unverified"]);
+});

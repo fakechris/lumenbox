@@ -25,7 +25,7 @@ export async function routineAction(run: RoutineRunMarks | undefined, name: stri
   const result = await invoke();
   if (id && run?.state === "taken") {
     const outcome = result.outcome ?? (result.approval || result.unavailable ? "refused" : result.isError ? "failed" : "ok");
-    run.activity?.({ kind: "result", id, outcome });
+    run.activity?.({ kind: "result", id, outcome, delivery: result.delivery });
   }
   return result;
 }
