@@ -595,7 +595,7 @@ export async function runForkTool(input: Record<string, unknown>, context: ToolC
     const steerRoutine = known?.routineRunId !== undefined; // the Run its parent was opened by (INV-2974)
     const steerText = formatForkSteerPrompt(message, known?.forwardedRequest, context.agent.profile.name, steerRoutine);
     const seq = context.bus.sendFromUser(context.agent.id, steerText, {
-      conversation: target.child, ...childAdmission(inherited ?? childScope(context), target.id),
+      execution: {kind:"derived",source:"child",id:target.id}, conversation: target.child, ...childAdmission(inherited ?? childScope(context), target.id),
       maxTextLength: steerText.length,
       ...(context.work ? { work: context.work } : {}),
       steerable: false,
@@ -774,7 +774,7 @@ export async function runForkTool(input: Record<string, unknown>, context: ToolC
         conversation,
         maxTextLength: promptText.length,
         ...(context.work ? { work: context.work } : {}),
-        ...childAdmission(scope, forkId ?? conversation),
+        execution: {kind:"derived",source:"child",id:forkId ?? conversation}, ...childAdmission(scope, forkId ?? conversation),
         steerable: false,
         origin: "host:fork",
       });

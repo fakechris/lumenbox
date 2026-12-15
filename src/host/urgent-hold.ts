@@ -44,7 +44,8 @@ export async function holdThroughUrgent(context: Pick<ToolContext, "agent" | "bu
     if (cancelled()) return;
     context.pendingWork?.forks?.resumed(agent.id, conversation, "the urgent work is over");
     const fork = context.pendingWork?.forks?.byChildConversation(agent.id, conversation);
-    bus.sendFromUser(agent.id, urgentCutOffNote(), { conversation, ...(fork ? childAdmission(fork.childScope, fork.id) : {}), ...(context.work ? { work: context.work } : {}), steerable: false, origin: "host:fork" });
+    bus.sendFromUser(agent.id, urgentCutOffNote(), { execution: {kind:"derived",source:"child",id:fork?.id ?? context.work?.id ?? conversation},
+      conversation, ...(fork ? childAdmission(fork.childScope, fork.id) : {}), ...(context.work ? { work: context.work } : {}), steerable: false, origin: "host:fork" });
     await bus.runExclusive(agent.id, { conversation });
   }
 }

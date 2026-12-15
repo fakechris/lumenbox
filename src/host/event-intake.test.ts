@@ -1,3 +1,4 @@
+import { fixtureAdmission } from "../testing/admission.ts";
 /**
  * The one intake for events (INV-2643): what an urgent event may cut off and what it never does, what is done about
  * an event that could not be taken, and what the ledger keeps. The three ways an event is handled are shown on the
@@ -106,9 +107,9 @@ test("the bus stops only what was selected, and never a turn a person opened wha
       if (signal.aborted) aborted.push(conversation);
     });
     const routine = routineConversation("queue-check"), other = routineConversation("left-alone");
-    bus.sendFromUser(nova.id, "a person's question", { conversation: "feishu-oc_ops" });
-    bus.sendFromUser(nova.id, "[scheduled] check the queue", { conversation: routine, synthetic: true, lane: "background", steerable: false });
-    bus.sendFromUser(nova.id, "[scheduled] another", { conversation: other, synthetic: true, lane: "background", steerable: false });
+    bus.sendFromUser(nova.id, "a person's question", fixtureAdmission({ conversation: "feishu-oc_ops" }));
+    bus.sendFromUser(nova.id, "[scheduled] check the queue", fixtureAdmission({ conversation: routine, synthetic: true, lane: "background", steerable: false }));
+    bus.sendFromUser(nova.id, "[scheduled] another", fixtureAdmission({ conversation: other, synthetic: true, lane: "background", steerable: false }));
     const turns = [bus.runExclusive(nova.id, { userDriven: true, conversation: "feishu-oc_ops" }), bus.runExclusive(nova.id, { conversation: routine }), bus.runExclusive(nova.id, { conversation: other })];
     while (started.size < 3) await new Promise(resolve => setTimeout(resolve, 5));
     assert.deepEqual(bus.personTurnsOf(nova.id), ["feishu-oc_ops"]);

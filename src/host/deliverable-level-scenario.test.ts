@@ -1,3 +1,4 @@
+import { fixtureAdmission } from "../testing/admission.ts";
 /**
  * A task that asks for a file without naming one gets the file (INV-2321).
  *
@@ -64,7 +65,7 @@ async function walk(title: string, csv = CSV, explicitLevel?: 2) {
       const task = tasks.create({ title, ...(explicitLevel ? { level: explicitLevel } : {}), requester: "chris", assigneeId: frontId })!;
       taskId = task.id;
       tasks.update(task.id, { status: "doing" }, frontId);
-      bus.sendFromUser(frontId, title, { taskBinding: { taskId: task.id, role: "executor" } });
+      bus.sendFromUser(frontId, title, fixtureAdmission({ taskBinding: { taskId: task.id, role: "executor" } }));
       await bus.wake(frontId);
       await bus.idle();
     },

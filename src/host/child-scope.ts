@@ -147,7 +147,8 @@ export function planChild(bus: ToolContext["bus"], registry: ToolContext["regist
   return async (agentId, conversation, brief, workId, parent, scope, itemId) => {
     const work = workId ? bus.workAttention?.forId(agentId, parent ?? "main", workId) : undefined;
     if (workId && !work) throw new Error("Plan work is cancelled or no longer admitted");
-    bus.sendFromUser(agentId, brief, { conversation, ...childAdmission(scope, itemId ?? conversation), ...(work ? {work} : {}), steerable: false, origin: "host:orchestrate", maxTextLength: brief.length });
+    bus.sendFromUser(agentId, brief, { execution: {kind:"derived",source:"child",id:itemId ?? conversation},
+      conversation, ...childAdmission(scope, itemId ?? conversation), ...(work ? {work} : {}), steerable: false, origin: "host:orchestrate", maxTextLength: brief.length });
     await bus.runExclusive(agentId, { conversation });
     return (registry.readTranscript(agentId, conversation) as { role?: string; kind?: string; text?: string }[])
       .filter(entry => entry.role === "assistant" && entry.kind === undefined && typeof entry.text === "string")

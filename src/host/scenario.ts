@@ -1,3 +1,4 @@
+import { personRoot } from "../agents/principal-root.ts";
 import { executionDisagreement } from "./work-execution.ts";
 import { type BudgetSlice, longRequestLimits } from "./long-request.ts";
 import { taskAttentionChanged, wakeOnPersonWord } from "./task-attention.ts";
@@ -648,7 +649,8 @@ export async function runEpisode(options: EpisodeOptions): Promise<EpisodeResult
         })
       : undefined;
   // A task whose last blocker closed wakes its assignee (INV-1740), wired as the orchestrator wires it.
-  if (options.tasks !== undefined) watchDependencies(options.tasks, (task, text) => { bus.deliverSystem(task.assigneeId!, text, task.conversation ?? "main", workOf(task)); });
+  if (options.tasks !== undefined) watchDependencies(options.tasks, (task, text) => {
+    bus.deliverSystem(task.assigneeId!, text, task.conversation ?? "main", workOf(task), undefined, undefined, undefined, {taskBinding:{taskId:task.id,role:"executor"}}); });
   // A person's word on waiting work reaches its member and starts a turn (INV-1923), wired as the orchestrator wires it.
   if (options.tasks !== undefined) wakeOnPersonWord(options.tasks, bus, id => registry.has(id));
   goalLoop = options.goalLoop?.({ bus, registry, tasks: options.tasks, files });
@@ -661,7 +663,7 @@ export async function runEpisode(options: EpisodeOptions): Promise<EpisodeResult
 
   const say = async (line: string, workRelation?: "new" | "continue"): Promise<void> => {
     const before = registry.readTranscript(front.id).length;
-    bus.sendFromUser(front.id, line, { workRelation, principalId: options.principalId });
+    bus.sendFromUser(front.id, line, { execution: personRoot(options.principalId), workRelation, principalId: options.principalId });
     await bus.wake(front.id);
     await bus.idle();
     if (rememberer === undefined) return;

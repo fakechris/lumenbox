@@ -76,7 +76,7 @@ export async function holdThroughPause(
     if (bus.queuedCount(agent.id, conversation) === 0) {
       const fork = context.pendingWork?.forks?.byChildConversation(agent.id, conversation);
       bus.sendFromUser(agent.id, cutOffNote(pause), {
-        ...(fork?.childScope ? childAdmission(fork.childScope, fork.id) : {}),
+        execution: {kind:"derived",source:"child",id:fork?.id ?? context.work?.id ?? conversation}, ...(fork?.childScope ? childAdmission(fork.childScope, fork.id) : {}),
         conversation,
         ...(context.work ? { work: context.work } : {}),
         steerable: false,

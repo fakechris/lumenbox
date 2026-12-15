@@ -1,3 +1,4 @@
+import { fixturePrompt } from "../testing/admission.ts";
 /**
  * Run now and a due window start a real turn, or say why not (INV-2036). The failure this exists for:
  * a routine whose agent had an earlier request waiting in the same conversation showed "Done, 0 seconds,
@@ -20,7 +21,7 @@ import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
 
 useTempDirCleanup();
 
-const person = (id: string) => ({ id, fromId: "user", fromName: "Chris", principalId: "chris", text: "Install the package", priority: false, receivedAt: new Date().toISOString() });
+const person = (id: string) => ({ id, admissionKind: "person" as const, fromId: "user", fromName: "Chris", principalId: "chris", text: "Install the package", priority: false, receivedAt: new Date().toISOString() });
 
 async function finished(host: Orchestrator, slug: string) {
   for (let i = 0; i < 200 && host.scheduler.runs(slug)[0]?.outcome === "running"; i++) await new Promise(resolve => setTimeout(resolve, 5));
@@ -93,7 +94,7 @@ test("an auto routine's Run now is a real turn; with the chat held it is refused
     const paused = await host.scheduler.runNow(slug);
     assert.match(!paused.ok ? paused.reason : "", /did not run: Mia is paused; resume them/, "a paused member is refused at the click, not a run that waits for a resume");
     clearPause(registry.dirFor(mia.id));
-    await host.prompt(mia.id, "thanks");
+    await host.prompt(mia.id, "thanks", undefined, fixturePrompt(undefined, {}));
     assert.equal(calls, 3, "the person's next message is the only turn: the routine did not run late behind it");
     host.scheduler.stop();
   } finally {
@@ -132,7 +133,7 @@ test("a routine's result and tokens are its own turn's: a neighbouring chat that
     const slug = heartbeatSlug(mia.id);
     assert.deepEqual(await host.scheduler.runNow(slug), { ok: true });
     await new Promise(resolve => setTimeout(resolve, 20));
-    await host.prompt(mia.id, "side question", undefined, { conversation: "side" }).catch(() => {});
+    await host.prompt(mia.id, "side question", undefined, fixturePrompt(undefined, { conversation: "side" })).catch(() => {});
     const ran = await finished(host, slug);
     assert.equal(ran?.outcome, "done", `the routine's own turn succeeded: ${ran?.reason ?? ""}`);
     assert.equal(ran?.tokens, 100, "its 100 tokens, not the other chat's 50 as well");

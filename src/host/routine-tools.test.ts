@@ -1,3 +1,4 @@
+import { fixtureAdmission } from "../testing/admission.ts";
 import { registerScenarioRun } from "./scenario-routine.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -122,12 +123,12 @@ test("an unbound turn withholds delegation and run-only tools, a scheduled run g
     team: [{ name: "Nova" }, { name: "Rex" }],
     says: [],
     drive: async ({ bus, frontId }) => {
-      bus.sendFromUser(frontId, SCHEDULED_TRIGGER, {
+      bus.sendFromUser(frontId, SCHEDULED_TRIGGER, fixtureAdmission({
         conversation: "routine/cluster-watch",
         steerable: false,
         lane: "background",
         synthetic: true,
-      });
+      }));
       await bus.runExclusive(frontId, { conversation: "routine/cluster-watch" });
     },
     client: fakeModel(async ({ params }) => {
@@ -151,14 +152,14 @@ test("an unbound turn withholds delegation and run-only tools, a scheduled run g
     drive: async ({ bus, frontId }) => {
       const toolScope = ["read_file", "Fork", "SendToAgent", "SendRoutineMessage"];
       registerScenarioRun(bus, "routine/cluster-watch", "run-declared", toolScope);
-      bus.sendFromUser(frontId, SCHEDULED_TRIGGER, {
+      bus.sendFromUser(frontId, SCHEDULED_TRIGGER, fixtureAdmission({
         routineRunId: "run-declared",
         conversation: "routine/cluster-watch",
         steerable: false,
         lane: "background",
         synthetic: true,
         toolScope,
-      });
+      }));
       await bus.runExclusive(frontId, { conversation: "routine/cluster-watch" });
     },
     client: fakeModel(async ({ params }) => {
@@ -204,14 +205,14 @@ test("explicit Fork from a routine forwards delegation context on spawn and on s
     drive: async ({ bus, frontId }) => {
       frontAgentId = frontId;
       registerScenarioRun(bus, "routine/cluster-watch", "run-1", ["read_file", "Fork"]);
-      bus.sendFromUser(frontId, SCHEDULED_TRIGGER, {
+      bus.sendFromUser(frontId, SCHEDULED_TRIGGER, fixtureAdmission({
         conversation: "routine/cluster-watch",
         steerable: false,
         lane: "background",
         synthetic: true,
         toolScope: ["read_file", "Fork"],
         routineRunId: "run-1", // as runRoutine stamps it (routine-run.ts)
-      });
+      }));
       await bus.runExclusive(frontId, { conversation: "routine/cluster-watch" });
       const deadline = Date.now() + 8_000;
       while ((pendingWork.open().length > 0 || childMessages.length < 2) && Date.now() < deadline) {
@@ -292,7 +293,7 @@ test("a Fork from a routine outside routine/* gets its delegation on spawn and o
     drive: async ({ bus, frontId }) => {
       frontAgentId = frontId;
       registerScenarioRun(bus, "ops-room", "run-77", ["read_file", "Fork"]);
-      bus.sendFromUser(frontId, reworded, { conversation: "ops-room", steerable: false, lane: "background", synthetic: true, toolScope: ["read_file", "Fork"], routineRunId: "run-77" });
+      bus.sendFromUser(frontId, reworded, fixtureAdmission({ conversation: "ops-room", steerable: false, lane: "background", synthetic: true, toolScope: ["read_file", "Fork"], routineRunId: "run-77" }));
       await bus.runExclusive(frontId, { conversation: "ops-room" });
       const deadline = Date.now() + 8_000;
       while ((pendingWork.open().length > 0 || childMessages.length < 2) && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 25));

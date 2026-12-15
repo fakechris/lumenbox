@@ -1,3 +1,4 @@
+import { fixtureAdmission } from "../testing/admission.ts";
 /**
  * A pause while forks are out, on the real stack (INV-2639, docs/43).
  *
@@ -85,7 +86,7 @@ for (const background of [false, true]) {
             dirFor: id => registry.dirFor(id),
             interrupt: (ids, why) => bus.interruptAgents(ids, why),
             box: () => undefined,
-            tell: async (id, text) => { bus.sendFromUser(id, text, { synthetic: true, steerable: false }); },
+            tell: async (id, text) => { bus.sendFromUser(id, text, fixtureAdmission({ synthetic: true, steerable: false })); },
             wake: id => { void bus.wake(id); },
             receipt: () => {},
             log: () => {},
@@ -94,7 +95,7 @@ for (const background of [false, true]) {
           pauseBeforeStart = () => writePause(registry.dirFor(frontId), { by: "Chris", at: new Date().toISOString(), reason: "hold on" });
           const children = () => pendingWork.forks!.children(frontId);
 
-          bus.sendFromUser(frontId, "Look up alpha and beta.");
+          bus.sendFromUser(frontId, "Look up alpha and beta.", fixtureAdmission());
           void bus.wake(frontId);
           if (midTurn) {
             await settled(() => started === 2, "both forks at work");
@@ -183,14 +184,14 @@ test("a background fork whose turn fails once its agent is resumed is reported a
         dirFor: id => registry.dirFor(id),
         interrupt: (ids, why) => bus.interruptAgents(ids, why),
         box: () => undefined,
-        tell: async (id, text) => { bus.sendFromUser(id, text, { synthetic: true, steerable: false }); },
+        tell: async (id, text) => { bus.sendFromUser(id, text, fixtureAdmission({ synthetic: true, steerable: false })); },
         wake: id => { void bus.wake(id); },
         receipt: () => {},
         log: () => {},
       });
       const fork = () => pendingWork.forks!.children(frontId)[0];
 
-      bus.sendFromUser(frontId, "Look up epsilon.");
+      bus.sendFromUser(frontId, "Look up epsilon.", fixtureAdmission());
       void bus.wake(frontId);
       await settled(() => forkRounds === 2, "the fork is at work");
       await pauses.pause(frontId, "Chris", "hold on");

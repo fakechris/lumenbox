@@ -178,7 +178,7 @@ test("a human request queued beside a retired routine admission survives restart
   const inbox = () => new Inbox<InboundMessage>(join(dir, "inbox"));
   const old = inbox();
   const base = { fromId: "user", fromName: "user", conversation: "routine/watch", priority: false, receivedAt: new Date().toISOString(), text: "same" };
-  old.admit(agent, { ...base, id: "person" });
+  old.admit(agent, { ...base, admissionKind: "person", id: "person" });
   old.admit(agent, { ...base, id: "trigger", routineRunId: "old" });
   old.admit(agent, { ...base, id: "host", synthetic: true });
   const bus = new TestBus(registry, async () => assert.fail(), undefined, inbox());

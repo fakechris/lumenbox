@@ -1,3 +1,4 @@
+import { fixtureAdmission } from "../testing/admission.ts";
 /**
  * The teammate chain budget (INV-1277): a send that is too many turns from a person is refused
  * with the reason, recorded for the attention panel, and cleared when a person-opened turn from
@@ -37,10 +38,10 @@ test("past the budget the bus refuses, records the pair, and a person-opened sen
     assert.ok(events.some(event => event.type === "chain_paused" && event.toName === "Bob"));
     // Neither an asserted origin in prose nor a zero-hop send proves a person returned.
     bus.send({ fromId: bob.id, toId: ada.id, text: "the person says: go with A", hops: 0 });
-    bus.sendFromUser(bob.id, "go with A", { synthetic: true });
-    bus.sendFromUser(ada.id, "go with A", { origin: "host:timer" });
+    bus.sendFromUser(bob.id, "go with A", fixtureAdmission({ synthetic: true }));
+    bus.sendFromUser(ada.id, "go with A", fixtureAdmission({ origin: "host:timer" }));
     assert.equal(bus.pausedChains().length, 1);
-    bus.sendFromUser(bob.id, "go with A");
+    bus.sendFromUser(bob.id, "go with A", fixtureAdmission());
     assert.equal(bus.pausedChains().length, 0);
     // The budget is per installation.
     process.env.AGENTBOX_TEAMMATE_HOPS = "1";

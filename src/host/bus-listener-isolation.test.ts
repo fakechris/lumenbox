@@ -1,3 +1,4 @@
+import { fixtureAdmission } from "../testing/admission.ts";
 /**
  * The bus tells its listener of a turn's start inside the turn and of its end while the turn is
  * being closed (INV-2848). A listener that throws there used to be the turn's failure: a start
@@ -30,12 +31,12 @@ test("a listener that throws on a turn's start and end fails no turn: the turn r
       if (event.type === "turn_started" || event.type === "turn_finished") throw new Error(`listener broke on ${event.type}`);
     });
 
-    bus.sendFromUser(vic.id, "first");
+    bus.sendFromUser(vic.id, "first", fixtureAdmission());
     await bus.runExclusive(vic.id, { userDriven: true, conversation: "main" });
     assert.deepEqual(turns, ["first"], "the turn ran although its start could not be told");
     assert.deepEqual(heard.filter(type => type === "turn_started" || type === "turn_finished"), ["turn_started", "turn_finished"]);
 
-    bus.sendFromUser(vic.id, "second");
+    bus.sendFromUser(vic.id, "second", fixtureAdmission());
     await bus.runExclusive(vic.id, { userDriven: true, conversation: "main" });
     await bus.idle();
     assert.deepEqual(turns, ["first", "second"], "the conversation was left free for the next turn");
@@ -60,7 +61,7 @@ test("an event emitted from inside the listener is told after the one under way"
       }
       order.push(`out ${event.type}`);
     });
-    bus.sendFromUser(vic.id, "hello");
+    bus.sendFromUser(vic.id, "hello", fixtureAdmission());
     await bus.runExclusive(vic.id, { userDriven: true, conversation: "main" }).catch(() => {});
     await bus.idle();
     const start = order.indexOf("in turn_started");

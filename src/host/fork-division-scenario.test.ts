@@ -1,3 +1,4 @@
+import { fixtureAdmission } from "../testing/admission.ts";
 /**
  * The division of work, on the real stack (INV-1667, docs/43): the scripted agent takes a task and
  * forks it in two. One child finds the pricing and hands off done; the other tries to message the
@@ -157,7 +158,7 @@ test("real stack: compound directive spawns structured background forks with ver
     policy,
     drive: async ({ bus, frontId }) => {
       frontAgentId = frontId;
-      bus.sendFromUser(frontId, "1. Verify iOS flows; 2. Implement remaining items. Do not touch PR #15.");
+      bus.sendFromUser(frontId, "1. Verify iOS flows; 2. Implement remaining items. Do not touch PR #15.", fixtureAdmission());
       await bus.runExclusive(frontId, { userDriven: true });
       await child1Ready;
       const children = pendingWork.forks!.children(frontId);
@@ -171,7 +172,7 @@ test("real stack: compound directive spawns structured background forks with ver
       assert.equal(pendingWork.forks!.get(fork1Id)?.status, "waiting");
 
       // While child 1 is running/waiting, user sends a follow-up that parent steers into fork 1.
-      bus.sendFromUser(frontId, "Also check tablet layout while you are there.");
+      bus.sendFromUser(frontId, "Also check tablet layout while you are there.", fixtureAdmission());
       await bus.runExclusive(frontId, { userDriven: true });
 
       // Approve the bubbled request so child 1 resumes, consumes the steer, and completes.
@@ -241,7 +242,7 @@ test("real stack forwards and replays a complete request beyond the former cap (
     },
     drive: async ({ bus, frontId }) => {
       frontAgentId = frontId;
-      bus.sendFromUser(frontId, originalRequest);
+      bus.sendFromUser(frontId, originalRequest, fixtureAdmission());
       await bus.runExclusive(frontId, { userDriven: true });
       const deadline = Date.now() + 8_000;
       while (pendingWork.open().length > 0 && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 20));

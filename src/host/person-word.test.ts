@@ -116,7 +116,7 @@ test("a typed message answers the newest request waiting on whoever typed it, of
   const off = ask("Later", "Please tell me: the budget", "2026-11-30T12:00:00Z"); board.update(off, { snoozeUntil: "2999-01-01T00:00:00Z" }, "chris");
   const result = board.create({ title: "Export", requester: "chris", assigneeId: "mia" })!.id;
   board.deliveryCommand(result, "submit", "mia", { note: "Result: fixed.\nPlease check: the totals" });
-  const typed = (text: string, more: Record<string, unknown> = {}) => answerTyped(board, "mia", { id: text, fromId: "user", fromName: "user", text, priority: false, receivedAt: "", principalId: "chris", ...more } as never);
+  const typed = (text: string, more: Record<string, unknown> = {}) => answerTyped(board, "mia", { id: text, admissionKind: "person" as const, fromId: "user", fromName: "user", text, priority: false, receivedAt: "", principalId: "chris", ...more } as never);
   const said = (id: string) => receiptOf(board.get(id)!)?.text;
   typed("someone else speaking", { principalId: "dana" });
   typed("a press on a card", { steerable: false });

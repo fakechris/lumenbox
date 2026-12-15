@@ -1,3 +1,4 @@
+import { fixtureAdmission } from "../testing/admission.ts";
 /**
  * A task that stops at a plan can still hand the plan in (INV-2399).
  *
@@ -44,7 +45,7 @@ test("at L2 the agent reads the board, keeps its plan as a file and submits it o
       const task = tasks.create({ title: "分析一下这份日志，给出改进建议", level: 2, requester: "chris", assigneeId: frontId })!;
       taskId = task.id;
       tasks.update(task.id, { status: "doing" }, frontId);
-      bus.sendFromUser(frontId, task.title, { taskBinding: { taskId: task.id, role: "executor" } });
+      bus.sendFromUser(frontId, task.title, fixtureAdmission({ taskBinding: { taskId: task.id, role: "executor" } }));
       await bus.wake(frontId);
       await bus.idle();
     },
@@ -79,7 +80,7 @@ test("report writes and edits carry the authorized path only for restricted task
       drive: async ({ bus, frontId }) => {
         const task = tasks.create({ title: "Prepare report", requester: "chris", assigneeId: frontId, level })!;
         tasks.update(task.id, { status: "doing" }, frontId);
-        bus.sendFromUser(frontId, task.title, { taskBinding: { taskId: task.id, role: "executor" } });
+        bus.sendFromUser(frontId, task.title, fixtureAdmission({ taskBinding: { taskId: task.id, role: "executor" } }));
         await bus.wake(frontId); await bus.idle();
       },
     });

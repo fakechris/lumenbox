@@ -9,7 +9,7 @@ import { taskAttentionChanged, wakeOnPersonWord } from "./task-attention.ts"; im
 import { longRequestLimits } from "./long-request.ts";
 import { summarizeTaskProgress } from "./task-progress.ts";
 import { progressLines } from "./task-progress-view.ts";
-import { userAdmission, WorkAttention, type WorkStamp, workStateConversation } from "../agents/work-attention.ts";
+import { WorkAttention, type WorkStamp, workStateConversation } from "../agents/work-attention.ts";
 import { randomUUID } from "node:crypto";
 import { auditConversation, auditCurrent, isAuditConversation } from "./audit-context.ts";
 import { admitProgressMessage } from "./progress-admission.ts";
@@ -795,7 +795,7 @@ export class Orchestrator {
       checks: this.resultChecks, verifications: this.verifications, tasks: this.tasks,
       candidates: () => this.registry.list().filter(agent => !task.assigneeId || this.registry.boxOf(agent.id).id === this.registry.boxOf(task.assigneeId).id).map(agent => agent.id), nameOf: id => this.registry.tryGet(id)?.profile.name ?? id, isAgent: id => this.registry.has(id),
       read: async (current, path) => { const box = current.assigneeId ? this.boxFor(current.assigneeId) : undefined; if (!box) throw new Error("No computer is available for this check"); const file = await box.downloadFile(path); const bytes = Buffer.from(file.base64, "base64"); if (bytes.length !== file.size || bytes.length > 10 * 1024 * 1024) throw new Error("Incomplete or oversized file bytes"); return bytes; },
-      ask: async (reviewerId, prompt, audit, conversation) => { const messageId = randomUUID(); await this.prompt(reviewerId, prompt, undefined, { audit, conversation, messageId, steerable: false, lane: "background", origin: "host:audit" }); return this.replyForMessage(reviewerId, messageId, conversation); },
+      ask: async (reviewerId, prompt, audit, conversation) => { const messageId = randomUUID(); await this.prompt(reviewerId, prompt, undefined, { execution: {kind:"derived",source:"audit",id:audit.taskId}, audit, conversation, messageId, steerable: false, lane: "background", origin: "host:audit" }); return this.replyForMessage(reviewerId, messageId, conversation); },
       log: line => console.error(`[check] ${line}`),
     }).catch(error => console.error(`[check] ${task.id}: ${error instanceof Error ? error.message : String(error)}`)).finally(() => this.auditing.delete(task.id));
   }
@@ -1046,7 +1046,7 @@ export class Orchestrator {
       judgeExperiment: (prompt, agentId) => this.askCheaply(this.registry.get(agentId), prompt), // the ledger's one question per continuation (INV-1475)
       log: line => console.error(`[goal] ${line}`),
     });
-    if (this.tasks !== undefined) wakeOnPersonWord(this.tasks, this.bus, id => this.registry.has(id)); if (this.tasks !== undefined) this.tasks.onChange(task => { this.goalLoop?.onTaskChanged(task); taskAttentionChanged(this.bus, task); }); if (this.tasks !== undefined) watchDependencies(this.tasks, (task, text) => { this.bus.deliverSystem(task.assigneeId!, text, task.conversation ?? MAIN_CONVERSATION, workOf(task), taskHasStanding(task)); }); // a task whose last blocker closed wakes its assignee, as a late fork result does (INV-1740)
+    if (this.tasks !== undefined) wakeOnPersonWord(this.tasks, this.bus, id => this.registry.has(id)); if (this.tasks !== undefined) this.tasks.onChange(task => { this.goalLoop?.onTaskChanged(task); taskAttentionChanged(this.bus, task); }); if (this.tasks !== undefined) watchDependencies(this.tasks, (task, text) => { this.bus.deliverSystem(task.assigneeId!, text, task.conversation ?? MAIN_CONVERSATION, workOf(task), taskHasStanding(task), undefined, undefined, {taskBinding:{taskId:task.id,role:"executor"}}); }); // wake its assignee, as a late fork result does (INV-1740)
     this.goalGate = this.tasks === undefined ? undefined : new GoalGate({ modelRecoveryRoot: this.registry.root,
       tasks: this.tasks,
       registry: this.registry,
@@ -1698,7 +1698,7 @@ export class Orchestrator {
               "Routines you write stay paused. Then one line on what changed; do not recite the recipe." +
               (pending.bundles.length > 0 ? ` Capabilities this version expects that this box lacks: ${describeBundleGaps(pending.bundles).join("; ")}.` : ""),
             options.caller,
-            { steerable: false, lane: "background", synthetic: true } // model-text: cue
+            { execution: {kind:"root",source:"template",subject:options.caller?.userId ?? "local-owner"}, steerable: false, lane: "background", synthetic: true } // model-text: cue
           );
         } catch (error) {
           log(`import ${id}: update turn failed: ${error instanceof Error ? error.message : String(error)}`);
@@ -1744,7 +1744,7 @@ export class Orchestrator {
       });
       this.templateSetups.set(agent.id, id);
       try {
-        await this.prompt(agent.id, cue, options.caller, { steerable: false, lane: "background", synthetic: true }); // model-text: cue
+        await this.prompt(agent.id, cue, options.caller, { execution: {kind:"root",source:"template",subject:options.caller?.userId ?? "local-owner"}, steerable: false, lane: "background", synthetic: true }); // model-text: cue
       } catch (error) {
         log(`import ${id}: setup turn failed: ${error instanceof Error ? error.message : String(error)}`);
       } finally {
@@ -2082,7 +2082,7 @@ export class Orchestrator {
 
       const goal = this.goalLoop?.resumeGoal(turn);
       if (goal === false) { this.turns?.end(turn.id, "goal no longer active"); abandoned++; continue; }
-      this.bus.sendFromUser(agent.id, resumePrompt(turn.about, turn.at), { ...(goal === undefined ? {} : { goal }),
+      this.bus.sendFromUser(agent.id, resumePrompt(turn.about, turn.at), { execution: {kind:"derived",source:"resume",id:turn.id}, ...(goal === undefined ? {} : { goal }),
         synthetic: true, // model-text: resume
         ...(turn.principalId !== undefined ? { principalId: turn.principalId } : {}),
         resumeOf: resumeMarkerOf(turn),
@@ -2130,7 +2130,7 @@ export class Orchestrator {
     if (this.retireInterruptedCheck(turn)) return false;
     const goal = this.goalLoop?.resumeGoal(turn);
     if (goal === false) { this.turns?.end(turn.id, "goal no longer active"); return false; }
-    this.bus.sendFromUser(turn.agentId, continuationNote(turn.about), { ...(goal === undefined ? {} : { goal }),
+    this.bus.sendFromUser(turn.agentId, continuationNote(turn.about), { execution: {kind:"derived",source:"resume",id:turn.id}, ...(goal === undefined ? {} : { goal }),
       synthetic: true, // model-text: continuation
       ...(turn.principalId !== undefined ? { principalId: turn.principalId } : {}),
       ...(turn.conversation !== undefined ? { conversation: turn.conversation } : {}),
@@ -2350,8 +2350,8 @@ export class Orchestrator {
   async submit(
     agentIdOrName: string,
     text: string,
-    caller?: { userId?: string },
-    options: import("./prompt-options.ts").PromptOptions = {}
+    caller: { userId?: string } | undefined,
+    options: import("./prompt-options.ts").PromptOptions
   ): Promise<NotStarted | undefined> {
     if (isContextCommand(text) || isRecoveryCommand(text) || isRetryCommand(text) || isGoalCommand(text)) throw new Error("上下文控制命令只能通过已接入的独立私聊入口执行；不会让模型模拟切换或恢复。");
     const agent = this.registry.resolve(agentIdOrName);
@@ -2394,7 +2394,7 @@ export class Orchestrator {
       void this.rememberer
         .record({
           agentId: agent.id,
-          ...summariseExchange(text, said, userAdmission(options)),
+          ...summariseExchange(text, said, options.execution.source === "person" ? "person" : "host"),
           ref,
           conversation,
           ...(external ? { external: true } : {}),

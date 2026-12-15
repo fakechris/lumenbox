@@ -1,3 +1,4 @@
+import { fixtureAdmission } from "../testing/admission.ts";
 /**
  * Integration tests for the turn loop, with the model and the box stubbed.
  *
@@ -2087,7 +2088,7 @@ test("NothingToSay is withheld from a turn a person opened, and refused if calle
 
     await runTurn(
       ada,
-      [{ id: "m-person", fromId: "user", fromName: "user", text: "anything for me?", priority: false, receivedAt: "" }],
+      [{ id: "m-person", admissionKind: "person" as const, fromId: "user", fromName: "user", text: "anything for me?", priority: false, receivedAt: "" }],
       new AbortController().signal,
       { client, registry, bus, box: undefined, resolution: undefined }
     );
@@ -2526,7 +2527,7 @@ test("a user message during a running turn steers the next round instead of wait
     const bus = new TestBus(registry, async () => {});
     const box = {
       exec: async () => {
-        bus.sendFromUser(ada.id, "actually, also change the title");
+        bus.sendFromUser(ada.id, "actually, also change the title", fixtureAdmission());
         return { stdout: "ok", stderr: "", exit_code: 0, timed_out: false };
       },
     } as unknown as BoxClient;
@@ -2900,7 +2901,7 @@ test("auto-review in shadow mode records a verdict and changes nothing; enforce 
     const run = (mode: "shadow" | "enforce", capture: Capture, handBack = false) =>
       runTurn(
         ada,
-        [{ id: `m-${mode}`, fromId: "user", fromName: "user", text: "tidy the repo", priority: false, receivedAt: "" }],
+        [{ id: `m-${mode}`, admissionKind: "person" as const, fromId: "user", fromName: "user", text: "tidy the repo", priority: false, receivedAt: "" }],
         new AbortController().signal,
         {
           client: fakeModel(
@@ -3048,7 +3049,7 @@ test("steering is left queued while the model is finishing: a Stop hook's send-b
       ({ index }) => {
         if (index === 0) {
           // The user's follow-up lands while the model is producing its final text.
-          bus.sendFromUser(ada.id, "one more thing: rename it");
+          bus.sendFromUser(ada.id, "one more thing: rename it", fixtureAdmission());
           return message([textBlock("done")]);
         }
         return message([textBlock("goodbye")]);
@@ -3157,7 +3158,7 @@ test("the opening line beside the first tool calls is handed to the chat once, a
     );
     await runTurn(
       ada,
-      [{ id: "m-int", fromId: "user", fromName: "user", text: "GLM-5.3 和 Qwen3.8-27B 是新发布的吧", priority: false, receivedAt: "" }],
+      [{ id: "m-int", admissionKind: "person" as const, fromId: "user", fromName: "user", text: "GLM-5.3 和 Qwen3.8-27B 是新发布的吧", priority: false, receivedAt: "" }],
       new AbortController().signal,
       { client, registry, bus, box, resolution: undefined, onEvent: event => events.push(event as { type: string; text?: string }) }
     );
@@ -3301,7 +3302,7 @@ test("acknowledged, ran tools, ended silent: one closing nudge, then the result 
     );
     await runTurn(
       ada,
-      [{ id: "m-close", fromId: "user", fromName: "user", text: "看一下目录", priority: false, receivedAt: "" }],
+      [{ id: "m-close", admissionKind: "person" as const, fromId: "user", fromName: "user", text: "看一下目录", priority: false, receivedAt: "" }],
       new AbortController().signal,
       { client, registry, bus, box, resolution: undefined, provider: MINIMAX_PROFILE }
     );
@@ -3320,7 +3321,7 @@ test("acknowledged, ran tools, ended silent: one closing nudge, then the result 
     let requested = false;
     await runTurn(
       ada,
-      [{ id: "m-connect", fromId: "user", fromName: "user", text: "Connect the service", priority: false, receivedAt: "" }],
+      [{ id: "m-connect", admissionKind: "person" as const, fromId: "user", fromName: "user", text: "Connect the service", priority: false, receivedAt: "" }],
       new AbortController().signal,
       { client: needsSecret.client, registry, bus, box, resolution: undefined, provider: MINIMAX_PROFILE, askSecret: () => { requested = true; return "in the app"; } }
     );
@@ -3331,7 +3332,7 @@ test("acknowledged, ran tools, ended silent: one closing nudge, then the result 
     assert.equal(instructions.text, "Open the app to supply the service key securely.");
 
     const focus = new WorkAttention();
-    const request = { id: "m-connect-again", fromId: "user", fromName: "user", text: "Connect another service", priority: false, receivedAt: "" };
+    const request = { id: "m-connect-again", admissionKind: "person" as const, fromId: "user", fromName: "user", text: "Connect another service", priority: false, receivedAt: "" };
     const work = focus.begin(ada.id, "main", [request]);
     assert.ok(work);
     const silent = stubClient([message([textBlock("I'll check what is needed."), toolUseBlock("AskSecret", { id: "OTHER_KEY", description: "Needed to connect the other service." })], "tool_use"), message([]), message([])], { params: [] });
@@ -3570,7 +3571,7 @@ test("a background fork returns at once and its findings arrive in the parent as
       for (const m of inbound) woken.push(`${conversation}:${m.fromId}:${m.text.slice(0, 40)}`);
       await runTurn(agent, inbound, signal, { client, registry, bus, box: stubBox().box, resolution: undefined, conversation });
     });
-    bus.sendFromUser(ada.id, "how many files?");
+    bus.sendFromUser(ada.id, "how many files?", fixtureAdmission());
     await bus.wake(ada.id);
     await bus.idle();
     // The child ran in its fork conversation, and its findings came back to main as a system message.
@@ -4137,7 +4138,7 @@ test("a 15K analysis filed before a bookkeeping call is the channel's reply, not
     const interim: string[] = [];
     await runTurn(
       ada,
-      [{ id: "m-long", fromId: "user", fromName: "user", text: "帮我对比这两篇论文", priority: false, receivedAt: "" }],
+      [{ id: "m-long", admissionKind: "person" as const, fromId: "user", fromName: "user", text: "帮我对比这两篇论文", priority: false, receivedAt: "" }],
       new AbortController().signal,
       { client, registry, bus, box: undefined, resolution: undefined, onEvent: event => { if (event.type === "interim") interim.push(event.text); } }
     );
@@ -4171,7 +4172,7 @@ test("an identical read remains a current observation past the repeats budget", 
     const { client } = stubClient([read("t1"), read("t2"), read("t3"), message([textBlock("done")])], capture);
     await runTurn(
       ada,
-      [{ id: "m-rep", fromId: "user", fromName: "user", text: "read it", priority: false, receivedAt: "" }],
+      [{ id: "m-rep", admissionKind: "person" as const, fromId: "user", fromName: "user", text: "read it", priority: false, receivedAt: "" }],
       new AbortController().signal,
       { client, registry, bus, box, resolution: undefined, turnBudget: { calls: 60, repeats: 2 } }
     );
@@ -4482,7 +4483,7 @@ test("a model that leaves out one required field, in one batch or across rounds,
       const { client } = stubClient(replies, { params: [] });
       const ac = new AbortController();
       const outcome = await runForOutcome(ac.signal,
-        onEnd => runTurn(ada, [{ id, fromId: "user", fromName: "user", text: "go", priority: false, receivedAt: "" }], ac.signal,
+        onEnd => runTurn(ada, [{ id, admissionKind: "person" as const, fromId: "user", fromName: "user", text: "go", priority: false, receivedAt: "" }], ac.signal,
           { client, registry, bus, box, resolution: undefined, displayIndex: 1, onEnd }),
         () => {});
       const results = (registry.readTranscript(ada.id) as TranscriptEntry[]).filter(entry => "kind" in entry && entry.kind === "results");

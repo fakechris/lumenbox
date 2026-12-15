@@ -1,3 +1,4 @@
+import { fixturePrompt } from "../testing/admission.ts";
 /**
  * The organisation's skill library and its place in every box (INV-2222, docs/109 §6): published
  * once, read in every box, updated and withdrawn everywhere, read-only as far as the platform
@@ -140,7 +141,7 @@ test("published once: two boxes' agents list it and read it; an update and a wit
     assert.equal(readlinkSync(join(dirs.ann, "skills", "dingtalk-cli")), "../.lumenbox/org-skills/dingtalk-cli");
 
     // Both boxes' agents are told of it, and can read it.
-    for (const agent of [ada, vera]) await orchestrator.prompt(agent.id, "hi");
+    for (const agent of [ada, vera]) await orchestrator.prompt(agent.id, "hi", undefined, fixturePrompt(undefined, {}));
     for (const prompt of prompts) {
       assert.match(prompt, /\*\*DingTalk CLI\*\* — Use when the person asks for anything in DingTalk/);
       assert.ok(prompt.includes(`\`${ROOT}/dingtalk-cli/SKILL.md\``), "with the path it is read at");

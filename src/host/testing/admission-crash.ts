@@ -1,3 +1,4 @@
+import { fixtureAdmission, fixturePrompt } from "../../testing/admission.ts";
 /** Subprocess failpoints: only test code terminates the process, never the runtime. */
 import { join } from "node:path";
 import { AgentRegistry } from "../../agents/registry.ts";
@@ -32,7 +33,7 @@ const orch = new Orchestrator({
   mcp: null, hooks: null, tasks: null, extensions: null, pendingWork: null,
   client: fakeModel(() => {
     if (point !== "steering") return crash();
-    orch.bus.sendFromUser(agent.id, "STEERING_RECOVERY", { principalId: "alice", messageId: "steer-request" });
+    orch.bus.sendFromUser(agent.id, "STEERING_RECOVERY", fixtureAdmission({ principalId: "alice", messageId: "steer-request" }));
     return { id: "call", type: "message", role: "assistant", model: "test",
       content: [{ type: "tool_use", id: "read-1", name: "Teammates", input: {} }],
       stop_reason: "tool_use", stop_sequence: null, usage: { input_tokens: 10, output_tokens: 2 },
@@ -46,5 +47,5 @@ if (point.startsWith("resume-")) {
   await orch.settle();
   throw new Error("resume failpoint not reached");
 }
-await orch.prompt(agent.id, "hello", { userId: "alice" }, { messageId: "crash-request" });
+await orch.prompt(agent.id, "hello", { userId: "alice" }, fixturePrompt({ userId: "alice" }, { messageId: "crash-request" }));
 throw new Error("failpoint not reached");

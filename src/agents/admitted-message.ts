@@ -8,6 +8,7 @@ import type { Lane } from "./admission-options.ts";
 export type AdmissionKind = "person" | "host" | "peer-request" | "peer-notice";
 
 export interface InboundMessage {
+  execution?: import("./execution-ref.ts").ExecutionRef;
   admissionKind?: AdmissionKind; // absent on older inbox entries
   orgReader?: import("../host/org-reads.ts").MemberStamp;
   forkReceipt?: string; // Host-issued parent report, never reconstructed from its display text.

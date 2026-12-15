@@ -1,3 +1,4 @@
+import { fixtureAdmission } from "../testing/admission.ts";
 /**
  * The 2026-11-04 shape, on the real bus (INV-1613): one agent lets twenty short commands run on
  * past their window, two of them fail. Before, that was twenty turns; now the two failures share
@@ -41,7 +42,7 @@ test("twenty jobs, two failures: the agent is woken at most three times, and the
       mergeMs: 40,
       // The orchestrator's wiring: a host message on the background lane, then the agent's turn.
       wake: async (agentId, conversation, text) => {
-        bus.sendFromUser(agentId, text, { conversation, steerable: false, lane: "background", synthetic: true, origin: "host:jobs" });
+        bus.sendFromUser(agentId, text, fixtureAdmission({ conversation, steerable: false, lane: "background", synthetic: true, origin: "host:jobs" }));
         await bus.runExclusive(agentId, { userDriven: true, conversation });
       },
     });
@@ -83,7 +84,7 @@ test("a mixed receipt loses only a result read by its owning work, including on 
   const bus = new TestBus(registry, async () => {}, undefined, new Inbox<InboundMessage>(inboxPath));
   const work = { id: "fixture-work", owner: agent.id, conversation: "export", generation: 1, epoch: 0 };
   const receipts = [{ jobId: "export", note: "Export finished" }, { jobId: "verify", note: "Verification failed" }];
-  bus.sendFromUser(agent.id, "Both steps ended", { conversation: "export", work, origin: "host:jobs", jobBatch: { receipts, work } });
+  bus.sendFromUser(agent.id, "Both steps ended", fixtureAdmission({ conversation: "export", work, origin: "host:jobs", jobBatch: { receipts, work } }));
   bus.withdrawJobReceipt(other.id, "export", "export", work);
   bus.withdrawJobReceipt(agent.id, "another-chat", "export", work);
   bus.withdrawJobReceipt(agent.id, "export", "export", { ...work, generation: 2 });
@@ -106,8 +107,8 @@ test("an early recovery turn withdraws a result from the default conversation be
   const agent = registry.create({ name: "Tester" });
   const previous = new TestBus(registry, async () => {}, undefined, new Inbox<InboundMessage>(path));
   const receipts = [{ jobId: "export", note: "Export finished" }, { jobId: "verify", note: "Verification failed" }];
-  previous.sendFromUser(agent.id, "Both steps ended", { origin: "host:jobs", jobBatch: { receipts } });
-  previous.sendFromUser(agent.id, "Another request");
+  previous.sendFromUser(agent.id, "Both steps ended", fixtureAdmission({ origin: "host:jobs", jobBatch: { receipts } }));
+  previous.sendFromUser(agent.id, "Another request", fixtureAdmission());
   const restored: string[] = [];
   const bus = new TestBus(registry, async (_agent, messages) => { restored.push(...messages.map(m => m.text)); }, undefined, new Inbox<InboundMessage>(path));
   bus.withdrawJobReceipt(agent.id, "main", "export");

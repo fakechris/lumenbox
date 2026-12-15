@@ -1,3 +1,4 @@
+import { fixtureAdmission } from "../testing/admission.ts";
 /**
  * One answer to "is something running" (INV-2850): the set of turns in flight, written at a turn's start and at its one
  * exit, and read by every reader with the conversation named — this one, or any of the agent's.
@@ -37,7 +38,7 @@ test("an agent running in a chat thread, a routine or a fork is working for ever
   for (const conversation of ["chat/feishu-room", "routine/morning-brief", "fork/main-abc-1"]) {
     const w = world();
     try {
-      w.bus.sendFromUser(w.mia.id, "work here", { conversation, steerable: false, ...(conversation.startsWith("fork/") ? { origin: "host:fork" } : {}) });
+      w.bus.sendFromUser(w.mia.id, "work here", fixtureAdmission({ conversation, steerable: false, ...(conversation.startsWith("fork/") ? { origin: "host:fork" } : {}) }));
       const running = w.bus.runExclusive(w.mia.id, { conversation });
       await w.started();
       // "Any conversation of this agent": the row's working mark, /api/state's running, the box update's and removal's busy list.
@@ -93,7 +94,7 @@ test("two conversations of one agent in flight: one ending leaves the other runn
     const mia = registry.create({ name: "Mia" });
     const gates = new Map<string, () => void>();
     const bus = new TestBus(registry, (_agent, _inbound, _signal, conversation) => new Promise<void>(resolve => { gates.set(conversation, resolve); }));
-    bus.sendFromUser(mia.id, "long job"); bus.sendFromUser(mia.id, "quick question", { conversation: "chat/room" });
+    bus.sendFromUser(mia.id, "long job", fixtureAdmission()); bus.sendFromUser(mia.id, "quick question", fixtureAdmission({ conversation: "chat/room" }));
     const main = bus.runExclusive(mia.id, { conversation: "main" }), room = bus.runExclusive(mia.id, { conversation: "chat/room" });
     for (let i = 0; i < 50 && gates.size < 2; i++) await new Promise(resolve => setImmediate(resolve));
     assert.deepEqual(bus.activeConversationsOf(mia.id).sort(), ["chat/room", "main"]);
@@ -107,7 +108,7 @@ test("two conversations of one agent in flight: one ending leaves the other runn
 test("a turn continued in place is started under the id it began with: the ledger's turn and the bus's are one", async () => {
   const w = world();
   try {
-    w.bus.sendFromUser(w.mia.id, "carry on", { resumeOf: { id: "turn-from-before", attempt: 2, continues: true } as never, steerable: false });
+    w.bus.sendFromUser(w.mia.id, "carry on", fixtureAdmission({ resumeOf: { id: "turn-from-before", attempt: 2, continues: true } as never, steerable: false }));
     const running = w.bus.runExclusive(w.mia.id, { conversation: "main" });
     await w.started();
     const [entry] = w.bus.flight.of(w.mia.id);

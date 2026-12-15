@@ -1,3 +1,4 @@
+import { fixtureAdmission } from "../testing/admission.ts";
 /**
  * Seventy objects, some hundreds of tool calls, one plain request (INV-1823, INV-1776).
  *
@@ -117,7 +118,7 @@ async function run(faults: Faults) {
     script: script as never,
     drive: async ({ bus, frontId, files: episodeFiles }) => {
       files = episodeFiles;
-      bus.sendFromUser(frontId, `Link each of the ${COUNT} articles to its source where the source supports the claim. Leave the others alone.`);
+      bus.sendFromUser(frontId, `Link each of the ${COUNT} articles to its source where the source supports the claim. Leave the others alone.`, fixtureAdmission());
       await bus.wake(frontId);
       const task = () => tasks.list()[0];
       const until = Date.now() + 40_000;

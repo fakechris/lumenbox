@@ -1,3 +1,4 @@
+import { fixtureAdmission } from "../testing/admission.ts";
 /** A turn takes at most so many messages and so much text; the rest waits its turn, in order (INV-1572). */
 
 import { TestBus } from "./testing/bus.ts";
@@ -35,7 +36,7 @@ test("scenario: 1,000 queued notices drain eight at a time, in order, none lost;
     let bus!: AgentBus;
     const runner = async (_agent: unknown, inbound: readonly InboundMessage[]) => {
       turns.push({ lane: inbound[0]?.fromId === "user" ? "person" : "notices", texts: inbound.map(m => m.text), bytes: inbound.reduce((n, m) => n + Buffer.byteLength(m.text), 0) });
-      if (turns.length === 3) bus.sendFromUser(bob.id, "Chris: stop and summarise"); // arrives mid-backlog
+      if (turns.length === 3) bus.sendFromUser(bob.id, "Chris: stop and summarise", fixtureAdmission()); // arrives mid-backlog
       await tick();
     };
     bus = new TestBus(registry, runner as never);

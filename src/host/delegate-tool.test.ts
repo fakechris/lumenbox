@@ -1,3 +1,4 @@
+import { fixturePrompt } from "../testing/admission.ts";
 /**
  * `Delegate` offers the engines the box's image carries (INV-2359): a commercial image carrying pi
  * alone must not tell the model it may hand work to opencode, claude or mcode, and a delegation to
@@ -105,7 +106,7 @@ test("a foreign image with no contract still connects and offers no Delegate pre
     const client = fakeModel(() => reply([{ type: "text", text: "ok", citations: null } as Anthropic.ContentBlock], "end_turn"), { capture });
     const orchestrator = new Orchestrator({ registry, client, useBox: true, boxProvisioner: provisioner, inbox: null, turns: null, hooks: null, claims: null, tasks: null, scopes: null, mcp: null });
     assert.equal((await orchestrator.connectBox()).connected, true);
-    await orchestrator.prompt(ada.id, "what can you delegate");
+    await orchestrator.prompt(ada.id, "what can you delegate", undefined, fixturePrompt(undefined, {}));
     const offered = (capture.params[0]?.tools ?? []) as Anthropic.Tool[];
     assert.deepEqual(enumOf(offered.find(tool => tool.name === "Delegate")), []);
     assert.ok(lines.includes("[box] 这台沙盒没有说明它带着哪些引擎"));
@@ -138,7 +139,7 @@ test("a pi-only box: the first request offers Delegate with pi alone, and a dele
     const orchestrator = new Orchestrator({ registry, client, useBox: true, boxProvisioner: provisioner, inbox: null, turns: null, hooks: null, claims: null, tasks: null, scopes: null, mcp: null });
     assert.equal((await orchestrator.connectBox()).connected, true);
 
-    await orchestrator.prompt(ada.id, "delegate the lint fix");
+    await orchestrator.prompt(ada.id, "delegate the lint fix", undefined, fixturePrompt(undefined, {}));
     const offered = (capture.params[0]?.tools ?? []) as Anthropic.Tool[];
     assert.deepEqual(enumOf(offered.find(tool => tool.name === "Delegate")), ["pi"]);
 

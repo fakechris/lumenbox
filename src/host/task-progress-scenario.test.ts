@@ -1,3 +1,4 @@
+import { fixtureAdmission } from "../testing/admission.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type Anthropic from "@anthropic-ai/sdk";
@@ -45,12 +46,12 @@ test("real task turns keep 70 objects, 3 failures and only 8 independently check
     drive: async ({ bus, frontId }) => {
       const task = tasks.create({ title: "Inspect the collection", requester: "p", assigneeId: frontId, conversation: "main", pursuit: newPursuit({ objective: "Inspect 70 objects", workId: "business-work" }) })!;
       taskId = task.id;
-      bus.sendFromUser(frontId, "Inspect the retained collection", { goal: { taskId, workId: "business-work", seq: 1, personSeq: 0, progressScope: progressScope(task) } });
+      bus.sendFromUser(frontId, "Inspect the retained collection", fixtureAdmission({ goal: { taskId, workId: "business-work", seq: 1, personSeq: 0, progressScope: progressScope(task) } }));
       await bus.wake(frontId); await bus.idle();
       assert.equal(tasks.progress.file(oldFile, { agentId: frontId, conversation: "main", taskId }), false, "the finished executor cannot keep writing its file");
       tasks.setPursuit(taskId, pursuit => ({ ...pursuit, status: "verifying", verifying: { agentId: frontId, taskConversation: "main", conversation: "verification", attempt: 1, startedAt: new Date().toISOString() } }), "independent sample");
       phase = "verifier"; round = 0;
-      bus.sendFromUser(frontId, "Check eight actual object files", { conversation: "verification", toolScope: VERIFIER_TOOLS, goal: { taskId, workId: "business-work", seq: 2, personSeq: 0, progressScope: progressScope(tasks.get(taskId)!), verify: { conversation: "verification", attempt: 1, confirmedCommands: [] } } });
+      bus.sendFromUser(frontId, "Check eight actual object files", fixtureAdmission({ conversation: "verification", toolScope: VERIFIER_TOOLS, goal: { taskId, workId: "business-work", seq: 2, personSeq: 0, progressScope: progressScope(tasks.get(taskId)!), verify: { conversation: "verification", attempt: 1, confirmedCommands: [] } } }));
       await bus.wake(frontId); await bus.idle();
     },
   });
@@ -84,7 +85,7 @@ test("a delayed resume cannot recover progress authority by taking its Goal agai
       const binding = { taskId, role: "executor" as const, progressAdmission: admission };
       tasks.setPursuit(taskId, pursuit => ({ ...pursuit, status: "paused", pausedReason: "person" }), "pause");
       tasks.setPursuit(taskId, pursuit => ({ ...pursuit, status: "active", pausedReason: undefined }), "resume");
-      bus.sendFromUser(frontId, "A delayed automatic resume", { taskBinding: binding, resumeOf: { id: "old-turn", attempt: 2, workId: "goal-work", taskBinding: binding }, synthetic: true, origin: "host:recovery" });
+      bus.sendFromUser(frontId, "A delayed automatic resume", fixtureAdmission({ taskBinding: binding, resumeOf: { id: "old-turn", attempt: 2, workId: "goal-work", taskBinding: binding }, synthetic: true, origin: "host:recovery" }));
       await bus.wake(frontId); await bus.idle();
     },
   });

@@ -3,8 +3,10 @@ import { afterPreemption, isSideWork, SIDE_LANE, SIDE_SPENT_REASON, sideBatch } 
 import { TurnCustody } from "./turn-custody.ts";
 import { TurnExits, unfinishedNote, type StartedTurn } from "./turn-exit.ts";
 import { BEGIN_ATTEMPTS, causeOf, COMPLETED, failed, unhandled, type Delivery, type InterruptedBy, type NotStarted, type TurnOutcome } from "./turn-outcome.ts";
-import { messageWorkId, WorkAttention, personMessage, userAdmission, peerWorkConversation, type WorkStamp } from "./work-attention.ts";
-import type { Lane, SendFromUserOptions } from "./admission-options.ts";
+import { messageWorkId, WorkAttention, personMessage, peerWorkConversation, type WorkStamp } from "./work-attention.ts";
+import { validateExecution, type Admission } from "./execution-ref.ts";
+import { issuedHere } from "./principal-root.ts";
+import type { Lane } from "./admission-options.ts";
 import { schedulerAdmission } from "./routine-identity.ts";
 import type { InboundMessage } from "./admitted-message.ts";
 import { requestInterrupt, type ActiveTurn, type CurrentTurn } from "./active-turn.ts";
@@ -230,6 +232,7 @@ export class AgentBus {
     const work = input.work ? this.workAttention?.link(input.work, input.fromId, target.id, expectsResult) : undefined;
     if (input.work && !work) return "Not sent: the originating user work is no longer current or this sender was not admitted to it.";
     const message: InboundMessage = {
+      execution: { kind: "derived", source: "peer", id: work?.id ?? input.childScope?.routineParent?.runId ?? input.childScope?.workId ?? input.fromId },
       admissionKind: expectsResult ? "peer-request" : "peer-notice",
       ...(work ? { work } : {}), ...(!expectsResult ? {informational: true as const} : {}), ...(input.asked === true ? { asked: true as const } : {}),
       ...(work?.owner === target.id ? { conversation: work.conversation } : {}),
@@ -342,6 +345,7 @@ export class AgentBus {
       const work = inbound.find(message => message.fromId === senderId)?.work;
       if (work) this.workAttention?.link(work, agent.id, senderId);
       this.enqueue(senderId, {
+        ...(work ? { execution: { kind: "derived", source: "work", id: work.id } as const } : { execution: { kind: "host", source: "notice" } as const, toolScope: [], steerable: false }),
         ...(work ? { work, conversation: work.conversation } : {}),
         id: randomUUID(),
         fromId: SYSTEM_SENDER,
@@ -452,16 +456,19 @@ export class AgentBus {
    * durable inbox sequence when there is an inbox, so a caller that must record where its
    * message went (the fork ledger) can. A refusal by the work's state is thrown as an error with its reason.
    */
-  sendFromUser(agentId: string, text: string, options: SendFromUserOptions = {}): number | undefined {
+  sendFromUser(agentId: string, text: string, options: Admission): number | undefined {
     const admitted = this.admitFromUser(agentId, text, options);
     if (typeof admitted === "object") throw new Error(admitted.reason);
     return admitted;
   }
 
   /** The same, with a refusal by the work's state returned as the not-started outcome it is, for a caller that answers with its code. */
-  admitFromUser(agentId: string, text: string, options: SendFromUserOptions = {}): number | undefined | NotStarted {
+  admitFromUser(agentId: string, text: string, options: Admission): number | undefined | NotStarted {
+    if (!options || !validateExecution(options) || (options.execution.source === "person" && !issuedHere(options.execution)))
+      throw new Error("Admission requires a verified principal or a matching execution reference.");
+    const { execution } = options;
     return this.admit(agentId, {
-      admissionKind: userAdmission(options),
+      execution, admissionKind: execution.source === "person" ? "person" : "host",
       id: options.messageId ?? randomUUID(),
       ...(options.work ? {work: options.work} : {}), ...(options.workRelation?{workRelation:options.workRelation}:{}),
       ...(options.audit !== undefined ? { audit: options.audit } : {}),
@@ -478,7 +485,7 @@ export class AgentBus {
       ...(options.conversation !== undefined ? { conversation: options.conversation } : {}),
       ...(options.steerable === false ? { steerable: false } : {}),
       ...(options.lane !== undefined ? { lane: options.lane } : {}),
-      ...(options.toolScope !== undefined ? { toolScope: options.toolScope } : {}), ...(options.routineRunId !== undefined ? { routineRunId: options.routineRunId } : {}),
+      ...(execution.kind === "host" ? { toolScope: [], steerable: false } : options.toolScope !== undefined ? { toolScope: options.toolScope } : {}), ...(options.routineRunId !== undefined ? { routineRunId: options.routineRunId } : {}),
       ...(options.goal !== undefined ? { goal: options.goal } : {}),
       ...(options.childScope ? { childScope: options.childScope } : {}), ...(options.taskBinding !== undefined ? { taskBinding: options.taskBinding } : {}),
     }, options.onQueued, options.onAdmitted);
@@ -618,6 +625,14 @@ export class AgentBus {
       this.inbox?.drop(seq, "superseded"); return { how: "superseded" };
     }
     const seq = this.enqueue(agentId, {
+      ...(options?.taskBinding ? { taskBinding: options.taskBinding } : {}),
+      ...(options?.childScope ? { childScope: options.childScope } : {}),
+      execution: options?.routineRunId ? {kind:"derived", source:"routine", id: options.routineRunId}
+        : work ? {kind:"derived", source:"work", id: work.id}
+        : options?.taskBinding ? {kind:"derived", source:"task", id: options.taskBinding.taskId}
+        : options?.forkReceipt ? {kind:"derived", source:"child", id: options.forkReceipt}
+        : {kind:"host", source:"notice"},
+      ...(!work && !options?.routineRunId && !options?.taskBinding && !options?.forkReceipt ? { toolScope: [], steerable: false } : {}),
       ...(work ? {work} : {}),
       id: randomUUID(),
       fromId: SYSTEM_SENDER,
@@ -776,7 +791,8 @@ export class AgentBus {
   steerConversation(agentId: string, conversation: string, text: string, work?: WorkStamp): "delivered" | "idle" {
     const running = this.active.get(workerKey(agentId, conversation));
     if (running === undefined) return "idle";
-    this.sendFromUser(agentId, text, { conversation, ...(work ? { work } : {}), ...(running.principalId ? { principalId: running.principalId } : {}), steerable: true, origin: "host:fork" });
+    this.sendFromUser(agentId, text, { execution: {kind: "derived", source: "steer", id: running.turnId},
+      conversation, ...(work ? { work } : {}), ...(running.principalId ? { principalId: running.principalId } : {}), steerable: true, origin: "host:fork" });
     return "delivered";
   }
   cancelConversation(agentId: string, conversation: string): boolean {
@@ -973,4 +989,4 @@ export class AgentBus {
     return total;
   }
 }
-type SystemOptions = { forkReceipt?: string; routineRunId?: string; maxTextLength?: number; orgReader?: InboundMessage["orgReader"] };
+type SystemOptions = { taskBinding?: InboundMessage["taskBinding"]; childScope?: InboundMessage["childScope"]; forkReceipt?: string; routineRunId?: string; maxTextLength?: number; orgReader?: InboundMessage["orgReader"] };

@@ -1,3 +1,4 @@
+import { fixtureAdmission } from "../testing/admission.ts";
 /**
  * A box's own skill that brings its own tool, on the real stack with a scripted model (docs/43, INV-2746): the bus,
  * the registry, the routine runner and the host's set-up accounting (`attachOrgSkills` on a personal installation)
@@ -98,7 +99,7 @@ test("a box's own skill declares its tool: rebuilt over the volume without it, t
         await runRoutine({
           registry, bus, usage: { spentByTurns: () => 0 },
           prompt: (who, text, options) => registry.withContext(who, options.conversation ?? "main", async () => {
-            bus.sendFromUser(who, text, options);
+            bus.sendFromUser(who, text, fixtureAdmission(options));
             await bus.runExclusive(who, { userDriven: true, conversation: options.conversation ?? "main" });
           }),
           settleIn: (agentId, conversation) => conversationIdle(bus, agentId, conversation),

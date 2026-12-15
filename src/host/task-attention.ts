@@ -57,6 +57,6 @@ export function wakeOnPersonWord(tasks: TaskStore, bus: AgentBus, isAgent: (id: 
     const conversation = task.conversation ?? "main", id = workOf(task);
     const live = id !== undefined && bus.workAttention?.forId(task.assigneeId!, conversation, id) !== undefined;
     // Their words, carried in the host's voice, are still theirs: the transcript entry the member hears them under says who spoke (INV-2387).
-    bus.deliverSystem(task.assigneeId!, text, conversation, live ? id : undefined, true, by);
+    bus.deliverSystem(task.assigneeId!, text, conversation, live ? id : undefined, true, by, undefined, {taskBinding:{taskId:task.id,role:"executor"}});
   });
 }

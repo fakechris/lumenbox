@@ -1,3 +1,4 @@
+import { fixtureAdmission } from "../testing/admission.ts";
 /**
  * The 2026-11-04 shape, as an episode (INV-1615): an agent that spends the same each round and
  * never stops on its own. At its daily line the turn hands back, the agent is paused — the durable
@@ -49,7 +50,7 @@ test("fixed spend per round: paused at the daily line with one admin notice, no 
       assert.ok(readPause(reg.dirFor(frontId)) !== undefined, "paused at the daily line");
       assert.match(readPause(reg.dirFor(frontId))!.reason, /spend limit: 3\.00 of 3\.00 reached on 2026-11-04/);
       // Paused: a second message queues and opens no turn.
-      episodeBus.sendFromUser(frontId, "and this too");
+      episodeBus.sendFromUser(frontId, "and this too", fixtureAdmission());
       void episodeBus.wake(frontId);
       await new Promise(resolve => setTimeout(resolve, 200)); // idle() waits for an empty queue, and a paused agent's queue stays full on purpose
       assert.equal(episodeBus.pendingCount(frontId), 1, "the message waits in the queue");

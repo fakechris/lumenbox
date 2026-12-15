@@ -1,3 +1,4 @@
+import { fixturePrompt } from "../testing/admission.ts";
 /**
  * Two boxes through the orchestrator (docs/30 §4 Stage A): an agent's write lands in its own
  * box, its prompt lists its own box's skills, a scheduled skill on the attached box runs as an
@@ -148,7 +149,7 @@ test("two boxes: files, skills, desktops and memory follow the agent's box; a sc
     assert.deepEqual(orchestrator.boxStatus().map(status => [status.name, status.connected, status.agents]), [[registry.box.name, true, 1], ["grok", true, 1]]);
 
     // Vera's turn: her write and her memory land on grok; her prompt lists grok's skills only.
-    await orchestrator.prompt(vera.id, "hi");
+    await orchestrator.prompt(vera.id, "hi", undefined, fixturePrompt(undefined, {}));
     assert.equal(grokFiles.get("/home/box/work/note.md"), "hello from my own box", `grok: ${[...grokFiles.keys()].join(",")} own: ${[...ownFiles.keys()].join(",")} events: ${events.join(" | ")}`);
     assert.equal(ownFiles.has("/home/box/work/note.md"), false, "nothing crossed to the own box");
     assert.deepEqual(grokDisplays, [], "file-only turns must not start a desktop");
@@ -159,7 +160,7 @@ test("two boxes: files, skills, desktops and memory follow the agent's box; a sc
     assert.equal([...ownFiles.keys()].some(key => key.startsWith(`/home/box/work/memory/${vera.id}/`)), false);
 
     // Ada's turn is on the own box, with the own box's skills and desktop 1.
-    await orchestrator.prompt(ada.id, "hi");
+    await orchestrator.prompt(ada.id, "hi", undefined, fixturePrompt(undefined, {}));
     assert.equal(ownFiles.get("/home/box/work/note.md"), "hello from my own box");
     assert.deepEqual(ownDisplays, [], "file-only turns must not start a desktop");
     assert.match(seenSkills[1]!, /Own only/);
@@ -179,7 +180,7 @@ test("two boxes: files, skills, desktops and memory follow the agent's box; a sc
     assert.ok(digest !== undefined, JSON.stringify(scheduled));
     const runs: string[] = [];
     const original = orchestrator.prompt.bind(orchestrator);
-    (orchestrator as unknown as { prompt: typeof original }).prompt = async (agent: string, promptText: string, caller?: { userId?: string }, options?: Parameters<typeof original>[3]) => {
+    (orchestrator as unknown as { prompt: typeof original }).prompt = async (agent: string, promptText: string, caller: { userId?: string } | undefined, options: Parameters<typeof original>[3]) => {
       runs.push(registry.resolve(agent).profile.name);
       return original(agent, promptText, caller, options);
     };

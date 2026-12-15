@@ -1,3 +1,4 @@
+import { fixtureAdmission } from "../testing/admission.ts";
 /**
  * A turn continued after a restart is the person's own work, and their next message does not end it (INV-2950).
  *
@@ -44,10 +45,10 @@ test("a person's next message waits for the continued turn instead of cutting it
   const root = tempDir("agentbox-continued-turn-");
   try {
     const w = world(root);
-    w.bus.sendFromUser(w.ada.id, "[resumed] carry on", { conversation: CHAT, synthetic: true, steerable: false, resumeOf: { id: "t1", attempt: 2, continues: true } });
+    w.bus.sendFromUser(w.ada.id, "[resumed] carry on", fixtureAdmission({ conversation: CHAT, synthetic: true, steerable: false, resumeOf: { id: "t1", attempt: 2, continues: true } }));
     const woken = w.bus.wake(w.ada.id);
     await w.begun.promise;
-    w.bus.sendFromUser(w.ada.id, "what time is it", { conversation: CHAT, steerable: false });
+    w.bus.sendFromUser(w.ada.id, "what time is it", fixtureAdmission({ conversation: CHAT, steerable: false }));
     w.finish.resolve();
     await woken;
     await w.bus.idle();
@@ -59,10 +60,10 @@ test("a goal's continuation still makes way for the person", async () => {
   const root = tempDir("agentbox-continued-goal-");
   try {
     const w = world(root);
-    w.bus.sendFromUser(w.ada.id, "Continue working toward goal t7", { conversation: CHAT, synthetic: true, steerable: false, goal: { taskId: "t7", seq: 1, personSeq: 0 } as never, resumeOf: { id: "t1", attempt: 2 } });
+    w.bus.sendFromUser(w.ada.id, "Continue working toward goal t7", fixtureAdmission({ conversation: CHAT, synthetic: true, steerable: false, goal: { taskId: "t7", seq: 1, personSeq: 0 } as never, resumeOf: { id: "t1", attempt: 2 } }));
     const woken = w.bus.wake(w.ada.id);
     await w.begun.promise;
-    w.bus.sendFromUser(w.ada.id, "stop and look at this", { conversation: CHAT, steerable: false });
+    w.bus.sendFromUser(w.ada.id, "stop and look at this", fixtureAdmission({ conversation: CHAT, steerable: false }));
     w.finish.resolve();
     await woken;
     await w.bus.idle();

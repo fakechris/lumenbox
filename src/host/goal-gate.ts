@@ -42,7 +42,7 @@ export interface GoalGateDeps {
   modelRecoveryRoot?: string;
   registry: Pick<AgentRegistry, "readDurableState" | "readTranscript">;
   bus: {
-    sendFromUser(agentId: string, text: string, options: { conversation?: string; steerable?: boolean; lane?: "user" | "agent" | "background"; synthetic?: boolean; toolScope?: readonly string[]; goal?: GoalMarker }): number | undefined;
+    sendFromUser(agentId: string, text: string, options: { execution: import("../agents/execution-ref.ts").ExecutionRef; conversation?: string; steerable?: boolean; lane?: "user" | "agent" | "background"; synthetic?: boolean; toolScope?: readonly string[]; goal?: GoalMarker }): number | undefined;
     wake(agentId: string): Promise<void>;
   };
   /** The workspace as path→hash, when there is a box to ask. */
@@ -189,7 +189,7 @@ export class GoalGate {
       verify: { conversation: pursuit.verifying!.conversation, attempt: pursuit.verifying?.attempt ?? 1, confirmedCommands },
     };
     this.deps.bus.sendFromUser(agentId, verifierPrompt(task, chinese), {
-      conversation: pursuit.verifying!.conversation,
+      execution: { kind: "derived", source: "goal", id: marker.workId }, conversation: pursuit.verifying!.conversation,
       synthetic: true, // model-text: goal
       steerable: false,
       lane: "background",

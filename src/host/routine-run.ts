@@ -158,6 +158,7 @@ async function during(host: RoutineRunHost, run: RoutineRunInput, record: AgentR
     ...(run.run?.onAdmitted ? { onAdmitted: run.run.onAdmitted } : {}),
     steerable: false,
     lane: "background",
+    execution: routine !== undefined ? {kind:"derived",source:"routine",id:runId} : {kind:"root",source:"scheduler",subject:agentId},
     synthetic: true, // model-text: routine
     conversation,
     messageId,

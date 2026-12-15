@@ -27,7 +27,7 @@ import { progressScope } from "./task-progress.ts";
 import { accountedGoalCost, ModelRetries } from "./model-retries.ts";
 import { MAIN_CONVERSATION } from "../agents/registry.ts";
 import type { AgentBus, InboundMessage } from "../agents/bus.ts";
-import type { SendFromUserOptions } from "../agents/admission-options.ts";
+import type { Admission as SendFromUserOptions } from "../agents/execution-ref.ts";
 import type { Task, TaskStore } from "./tasks.ts";
 import { continueAcrossBudget, runLimit, type BudgetSlice, type LongRequestLimits } from "./long-request.ts";
 import { appendExperiment, continuationNotice, type Experiment, experimentPrompt, finishOnlyNotice, GOAL_BOOKKEEPING_TOOLS, parseExperiment, matchesVerification, type GoalMarker, type PausedReason, type Pursuit, stopNotice } from "./goal-mode.ts";
@@ -494,7 +494,7 @@ export class GoalLoop {
     try {
       const principalId = task.requester === "web" || task.requester === "host" ? undefined : task.requester;
       this.deps.bus.sendFromUser(key.agentId, text, {
-        conversation: key.conversation, synthetic: true, steerable: false,
+        execution: { kind: "derived", source: "goal", id: marker.workId }, conversation: key.conversation, synthetic: true, steerable: false,
         lane: "background", goal: marker, ...(principalId === undefined ? {} : { principalId }),
       }); // model-text: goal
     } catch (error) {

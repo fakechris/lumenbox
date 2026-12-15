@@ -1,3 +1,4 @@
+import { fixtureAdmission } from "../testing/admission.ts";
 /**
  * An answered request asks nothing of the person; only work set up to be accepted offers Confirm / Send back (docs/121 §5).
  *
@@ -74,7 +75,7 @@ test("an answered request ends on delivery however the turn ended; set-up accept
       await say(SHOW_FIRST);
       const criteria = tasks.create({ title: CRITERIA, requester: "web", assigneeId: frontId, conversation: "main", contract: { acceptance: "names every fix since 0.4.21" } })!;
       tasks.update(criteria.id, { status: "doing" }, frontId);
-      bus.sendFromUser(frontId, CRITERIA, { taskBinding: { taskId: criteria.id, role: "executor" } });
+      bus.sendFromUser(frontId, CRITERIA, fixtureAdmission({ taskBinding: { taskId: criteria.id, role: "executor" } }));
       await bus.wake(frontId); await bus.idle();
       await say(TOO_BIG);
       await new Promise(resolve => setImmediate(resolve)); // the settle rule has had its look (INV-1904)

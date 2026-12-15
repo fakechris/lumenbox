@@ -1,3 +1,4 @@
+import { fixtureAdmission } from "../testing/admission.ts";
 /**
  * A routine that drives a desktop borrows one of its own for each run, on the real stack with a scripted model (docs/43,
  * docs/120, INV-2684): real turns in the routine's own conversation and in the main one, the real tool dispatch, the real
@@ -139,7 +140,7 @@ test("a routine that declares a desktop borrows one per run with the login copie
             const run = runRoutine({
               registry, bus, usage: { spentByTurns: () => 0 }, desktops,
               prompt: (id, text, options) => registry.withContext(id, options.conversation ?? "main", async () => {
-                bus.sendFromUser(id, text, options);
+                bus.sendFromUser(id, text, fixtureAdmission(options));
                 await bus.runExclusive(id, { userDriven: true, conversation: options.conversation ?? "main" });
                 if (failing) throw new Error("the box went away in the middle of the run");
               }),
@@ -165,7 +166,7 @@ test("a routine that declares a desktop borrows one per run with the login copie
           await new Promise(resolve => setImmediate(resolve));
         };
         const person = async (line: string) => {
-          bus.sendFromUser(frontId, line);
+          bus.sendFromUser(frontId, line, fixtureAdmission());
           await bus.runExclusive(frontId, { userDriven: true, conversation: "main" });
         };
         const ledger = () => readFileSync(ledgerPath, "utf8").trim().split("\n").map(line => JSON.parse(line) as { slug: string; event: string; code?: string; result?: string; at: string });
