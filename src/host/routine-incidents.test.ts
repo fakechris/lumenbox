@@ -118,7 +118,7 @@ test("an interrupted webhook retains fork evidence and an owner can settle an un
   for (let i = 0; i < 11; i++) await fire(scheduler, "other-" + i);
   assert.ok(!scheduler.runs("collect", 10).some(row => row.run === original.id));
   assert.equal(scheduler.incidents.waiting("collect")[0]?.receipt.destination, "room");
-  await fire(scheduler);
+  assert.equal((await fire(scheduler)).ok, false, "an unresolved receipt cannot report completion");
   assert.equal(scheduler.runs("collect")[0]?.code, "awaiting-receipt");
   assert.equal(exceptions.list().filter(row => row.help?.alertId === "A" && !row.resolvedAt).length, 1);
   assert.equal((await confirm("other"))?.status, 409);
@@ -293,4 +293,22 @@ test("a queued report cannot lend queue status to a later payload", async () => 
   const other: import("./routine-runs-live.ts").Run = { id: "independent", state: "taken", trigger: "window", key: "watch" };
   ledger.bind(other, "ada", []);
   assert.ok((await other.incident!.send("other", "report", "B", async () => ({ delivered: true }))).delivered);
+});
+
+test("waiting webhooks expose only settled success and keep failure detail private (INV-3138)", async () => {
+  const hook = { slug: "wait", name: "Wait", path: "/p", webhook: true };
+  for (const result of ["blocked", "partial", "unreported", "failed", "noop", "done"] as const) {
+    const scheduler = new Scheduler({
+      path: join(tempDir("hook-"), "runs.jsonl"), due: async () => [], hooked: async () => [hook],
+      defaultAgent: () => "ada", log: () => {}, run: async () => {},
+      runAndSay: async () => ({ result, reason: "private", said: "reply", ...(result === "failed" ? { code: "interrupted" } : {}) }),
+    });
+    const answer = await scheduler.fireWebhook(hook, "payload", undefined, { wait: true });
+    if (result === "noop" || result === "done") assert.deepEqual(answer, { ok: true, said: "reply" });
+    else {
+      assert.ok(!answer.ok && answer.accepted);
+      assert.doesNotMatch(JSON.stringify(answer), /private|reply|busy/);
+      if (result === "failed") assert.match(answer.reason, /interrupted/);
+    }
+  }
 });
