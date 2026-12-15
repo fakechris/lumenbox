@@ -237,6 +237,7 @@ async function handleComputer(body: ComputerRequest): Promise<ComputerResult> {
   }
   const index = body.display ?? defaultDisplayIndex;
   const authorize = () => {
+    scopes.assertActive(body.executionScope);
     displays.assertControl(index, body);
     displays.assertOwner(index, body.owner);
     if (body.actions.some(isComputerWrite)) {
@@ -498,6 +499,7 @@ function environmentForCall(call: string | undefined): Record<string, string> {
 const browserRoute = async (body: BrowserRequest): Promise<BrowserResponse> => desktopOperations.run(body.display ?? defaultDisplayIndex, async () => {
     const display = body.display ?? defaultDisplayIndex;
     const authorize = () => {
+      scopes.assertActive(body.executionScope);
       displays.assertControl(display, body);
       displays.assertOwner(display, body.owner);
       if (!["snapshot", "read", "wait", "check"].includes(body.op)) displays.assertAgentControls(display);
@@ -988,8 +990,7 @@ function serveRecording(req: IncomingMessage, res: ServerResponse): void {
 const server = createServer((req, res) => {
   void (async () => {
     const url = (req.url ?? "/").split("?")[0] ?? "/";
-    const route = `${req.method ?? "GET"} ${url}`;
-
+    const { route, scopedDesktop, resourceRoute } = desktopOperations.classify(req.method, url);
     try {
       if (route === "GET /health") {
         // Unauthenticated so container health checks work without the token.
@@ -1049,8 +1050,8 @@ const server = createServer((req, res) => {
       const body = req.method === "GET" ? {} : await readBody(req);
       // Hold before any queue or OS await. The stop's final authorization observes
       // this generation change; a stop already committed finishes before new effects.
-      const resourceRoute = ["POST /computer", "POST /browser", "POST /exec", "POST /exec/scoped", "POST /clipboard/read", "POST /clipboard/write", "POST /record/start", "POST /record/stop", "POST /displays/ensure", "POST /displays/control", "POST /displays/pin"].includes(route);
       const scopedBody = typeof body === "object" && body !== null ? body as Record<string, unknown> : {};
+      if (scopedDesktop && !scopedBody.executionScope) throw new HttpError(400, "Missing desktop execution scope");
       const candidate = route.startsWith("POST /displays/") ? scopedBody.index : (scopedBody.display ?? defaultDisplayIndex);
       const index = typeof candidate === "number" ? candidate : Number.NaN;
       if (resourceRoute && !isDisplayIndex(index)) throw new HttpError(400, "Invalid display index");

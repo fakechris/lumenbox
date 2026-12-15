@@ -410,3 +410,34 @@ test("a previous host draft does not bind the skill sender or authorize replay (
   assert.equal((await w.bash(command, true)).isError, true);
   assert.deepEqual(w.ran, [command]);
 });
+
+test("only host enforced isolation exempts an opaque launch after vault use", async () => {
+  for (const background of [false, true]) {
+    const {context, ran} = world();
+    const c = {...context, conversation: "main", turnId: "t1"};
+    c.policy!.taint.mark("t1", "vault");
+    const local = await dispatchTool("bash", { command: "worker", network: false, background }, c);
+    assert.ok(!local.isError, local.text);
+    assert.match(ran[0]!, /seccomp_load/);
+    for (const extra of [{}, { network: true }, { desktop: true, network: false }]) {
+      const unverified = await dispatchTool("bash", { command: "worker", shellOffline: true, background, ...extra }, c);
+      assert.ok(unverified.approval, unverified.text);
+    }
+    assert.equal(ran.length, 1);
+  }
+});
+
+test("explicit L3 and L4 sandbox jobs stay offline or request network approval. An ordinary default task is unchanged", async () => {
+  for (const level of [3, 4, undefined] as const) for (const background of [false, true]) {
+    const {context, ran} = world();
+    const task = { id: "task", status: "active", level: level ?? 4, levelBy: level ? "user" : "rule" };
+    const tasks = { forAgent: () => [task], get: () => task } as unknown as ToolContext["tasks"];
+    const c: ToolContext = {...context, conversation: "main", tasks, taskBinding: {taskId: task.id, role: "executor"}};
+    const local = await dispatchTool("bash", {command: "worker", background}, c);
+    assert.ok(!local.isError, local.text);
+    assert.equal(ran[0]!.includes("seccomp_load"), level !== undefined);
+    const online = await dispatchTool("bash", {command: "worker", background, network: true}, c);
+    assert.equal(!!online.approval, level !== undefined, online.text);
+    assert.equal(ran.length, level === undefined ? 2 : 1);
+  }
+});

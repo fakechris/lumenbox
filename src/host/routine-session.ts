@@ -135,7 +135,10 @@ export function runRecord(runs: readonly RoutineRun[]): string {
   const ended = runs.filter(run => run.outcome !== "running" && run.outcome !== "skipped").slice(0, RECORD_RUNS);
   const lines = ended.map(run => {
     const how = run.outcome === "interrupted" ? "interrupted by a restart" : run.outcome;
-    const cause = run.effect === "unknown" ? "external result was unknown at interruption, check receipts before retrying" : run.code && causes.get(run.code);
+    const receipts = run.receipts?.filter(r => r.kind === "effect") ?? [];
+    const verified = receipts.map(r => [r.detail ?? "legacy", r.status]).slice(-20);
+    const cause = run.effect === "unknown" ? "an action lacked confirmation at close, check receipts before retrying" +
+      (verified.length ? ". Verification receipts (attempt, status): " + JSON.stringify(verified) : "") : run.code && causes.get(run.code);
     return `- ${run.at.slice(0, 16).replace("T", " ")}Z: ${how}${cause ? " (" + run.code + ", " + cause + ")" : ""} [policy ${run.authority?.generation ?? "legacy"}]`;
   });
   return [

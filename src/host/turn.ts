@@ -6,10 +6,10 @@ import type { ResultChecks } from "./result-check-policy.ts";
 import {workBox} from "./work-executor.ts";
 import { closesWithTurn, planHolds } from "./task-attention.ts"; import { owedCount, owedTo } from "./work-owed.ts";
 import { POPPY_TOOLS } from "./poppy-tools.ts";
-import { needsComputer } from "./tool-capabilities.ts"; import { EVAL_WITHHELD_TOOLS, MissingTools } from "./missing-tools.ts";
+import { needsComputer, unavailableMessage } from "./tool-capabilities.ts"; import { EVAL_WITHHELD_TOOLS, MissingTools } from "./missing-tools.ts";
 import { SIDE_TURN_NOTE, sideTurnBudget } from "../agents/side-work.ts";
 import { requestOutcome } from "./request-settlement.ts";
-import { waitHow, workHistoryConversation, workRegistry } from "../agents/work-attention.ts";
+import { personMessage, waitHow, workHistoryConversation, workRegistry } from "../agents/work-attention.ts";
 import { progressContext as openProgressContext, selectedProgressBinding } from "./progress-admission.ts";
 import { admittedTaskBinding, takenTaskBinding, hasAdmittedTask } from "./execution-binding.ts";
 import { observeExecution, observedReplay } from "./execution-observer.ts";
@@ -46,7 +46,7 @@ import type { Claims } from "./claims.ts";
 import type { FileVersions } from "./files.ts";
 import type { StepLedger, TurnLedger, ResumeMarker } from "./resume.ts";
 import { approvalOutcomeResult, changedPromptSegments, notStartedResult, outcomeUnknownResult, type PromptFingerprint } from "./resume.ts";
-import { safeToReplay, replaysToSameState } from "./replay-safety.ts";
+import { safeToReplay } from "./replay-safety.ts";
 import { missingDelivery, ReadDelegation, type ReviewWork } from "./work-brief.ts";
 import type { PendingWork } from "./pending-work.ts";
 import { admittedAudit, auditCurrent, auditToolAllowed, AUDIT_READ_TOOLS, isAuditConversation } from "./audit-context.ts";
@@ -77,7 +77,7 @@ import { chooseRelevant, memoryProjectionManifest, SHARED_CHAR_BUDGET, type Memo
 import { egressDeniedBlock, type NetworkEventLog } from "../egress/events.ts";
 import { needsReview, type ReviewInput, type ReviewMode, type Verdict } from "./auto-review.ts";
 import type { HookRunner } from "./hooks.ts";
-import { laneOf } from "../agents/bus.ts"; import { entryChannel, givesTasks, inboundChannel } from "./model-text.ts";
+import { laneOf } from "../agents/bus.ts"; import { inboundChannel } from "./model-text.ts";
 import { TEMPLATE_SETUP_TOOLS } from "./template.ts";
 import {
   activeWindow,
@@ -141,7 +141,7 @@ import {
   PERSON_RESPONSE_TOOLS,
   SILENCE_TOOL,
   PARALLEL_TOOL_LIMIT,
-  buildTools, toolOffers, toolsInBox, HOST_EXECUTION_UNAVAILABLE, routineAllowsTool, routineAllowsGatewayTool,
+  buildTools, toolOffers, toolsInBox, routineAllowsTool, routineAllowsGatewayTool,
   dispatchTool, boxErrorOutcome,
   type ToolContext,
   type ToolOutcome,
@@ -171,7 +171,7 @@ import { turnLimitReport, budgetWarning, replayNote, TurnBudget, type TurnBudget
 import { writePathKey, writePaths } from "./write-path.ts";
 import { outboundRedactor, redactEvent, redactResult } from "./redact-outbound.ts";
 import { executionTarget, lookupPair, splitRoster, sharedRoutineScope } from "./tool-roster.ts";
-import { narrowTools, toolAllowed } from "./scopes.ts";
+import { ALL_MCP_TOOLS, isMcpEntry, narrowTools, toolAllowed } from "./scopes.ts";
 import { conversationIdFor, MAIN_CONVERSATION } from "../agents/registry.ts";
 import { effortConfig, summaryRuntimeFor, type Effort, type ProviderProfile } from "./provider.ts";
 import { type LocalReach, offersLocal } from "./local-reach.ts";
@@ -1386,7 +1386,7 @@ async function runContextTurn(agent: AgentRecord, inbound: readonly InboundMessa
   let nextStep: ToolOutcome["nextStep"];
   const delegation = new ReadDelegation(); delegation.add(inbound);
   let blockedCapability: string | undefined; let confirmationPending = false, questionDelivered = false; const missing = new MissingTools(deps.evalMode === true);
-  const registry = workRegistry(deps.registry, agent.id, conversation, historyConversation, work, entry => personAuthoredText(entry as HistoryEntry) ?? (givesTasks(entryChannel(entry as HistoryEntry)) ? entry.text : undefined));
+  const registry = workRegistry(deps.registry, agent.id, conversation, historyConversation, work, entry => personAuthoredText(entry as HistoryEntry));
   const audit = admittedAudit(inbound);
   const auditValid = () => !audit || !!audit.planId && !!deps.tasks?.get(audit.taskId) && auditCurrent(audit, agent.id, conversation, deps.tasks) && deps.resultChecks?.active(deps.tasks.get(audit.taskId)!, audit.planId, agent.id) === true;
   if ((isAuditConversation(conversation) || inbound.some(message => message.origin === "host:audit")) && (!audit || !auditValid())) return;
@@ -1623,6 +1623,53 @@ async function runContextTurn(agent: AgentRecord, inbound: readonly InboundMessa
   // Project history against the same admission policy used to describe the final tool roster.
   const openingRun = isRoutineConversation(conversation) ? deps.routineRunOf?.(conversation, workId) : undefined;
   const routineContext = openingRun?.id === workId;
+  const rootRun = openingRun?.id ?? inbound[0]?.childScope?.routineParent?.runId;
+  const currentTools = () => buildTools(
+    box !== undefined,
+    provider.vision,
+    effectiveTools,
+    { legacy: deps.hostRunner?.enabled === true, folders: isForkConversation(conversation) ? [] : offersLocal(deps.local, agent.id) }, // the old door, or this computer (INV-2394)
+    // Side chats stay headless unless lent a display (INV-2655).
+    desktopOffered,
+    deps.docReader !== undefined,
+    deps.templates !== undefined,
+    isForkConversation(conversation),
+    // Connected services (INV-422): offered where a live grant covers this agent; in a fork,
+    // gated calls bubble approvals to the parent's Needs you queue (INV-2603).
+    connectorsFor(deps, agent, registry, conversation, workId),
+    activeFork?.mode
+  );
+  // A transcript proves a previous request, never present authority. Use the same
+  // current box and agent roster on both recovery paths, then dispatch under policy.
+  const replayScope = sharedRoutineScope(inbound);
+  const replayTools = replayScope ? narrowTools(effectiveTools, [...replayScope]) : effectiveTools;
+  const resumable = deps.resumeOf && !isolated
+    ? new Set(toolsInBox(currentTools(), { kind: deps.boxKind, workDir: deps.boxWorkDir }).map(t => t.name)) : undefined;
+  const canReplay = (name: string, input: Record<string, unknown>) =>
+    !signal?.aborted && safeToReplay(name, input) && resumable?.has(name) && toolAllowed(replayTools, name)
+    && (!isForkConversation(conversation) || !!activeFork) && !openingRun
+    && (!audit || (auditValid() && auditToolAllowed(audit, name, input)));
+  const replay = (call: Anthropic.ToolUseBlockParam, input: Record<string, unknown>) => observedReplay(call.name, input, {
+    forkMode: activeFork?.mode, childTools: replayTools, routineRunId: rootRun, signal,
+    agent,
+    registry,
+    bus,
+    box: workBox(box, work, agent.id, conversation, bus, deps.pendingWork), work, historyConversation, side: sideWork,
+    files: deps.files,
+    claims: deps.claims,
+    policy: deps.policy,
+    caller: deps.caller, ...hostExtrasForTurn(deps, isolated, workId, inbound[0]?.childScope?.routineParent),
+    ...(deps.callerName !== undefined ? { callerName: deps.callerName } : {}),
+    ...(deps.callerIdentities !== undefined ? { callerIdentities: deps.callerIdentities } : {}),
+    displayIndex: deps.displayIndex,
+    ensureDesktop: deps.ensureDesktop,
+    boxOwner: deps.boxOwner,
+    tasks: deps.tasks, taskBinding, progressContext,
+    turnId,
+    toolUseId: call.id,
+    conversation,
+    memorySources: inbound.map(message => `message:${message.id}`),
+  }, emit);
   const policyView = routineContext && openingRun.state === "taken" && !audit && !isolated
     ? await routinePolicy(openingRun, agent.id, registry.boxOf(agent.id)?.id, deps, effectiveTools) : undefined;
   const generation = policyView?.stamp.generation;
@@ -1742,29 +1789,10 @@ async function runContextTurn(agent: AgentRecord, inbound: readonly InboundMessa
       const replayed: Anthropic.ToolResultBlockParam[] = [];
       for (const call of calls) {
         const input = (call.input ?? {}) as Record<string, unknown>;
-        if (!safeToReplay(call.name, input)) continue;
+        if (!canReplay(call.name, input)) continue;
         // Through the current policy gate, like any call (INV-798): the transcript records
         // that the call was asked for, not that it was authorised.
-        const outcome = await observedReplay(call.name, input, {
-          agent,
-          registry,
-          bus,
-          box,
-          files: deps.files,
-          claims: deps.claims,
-          policy: deps.policy,
-          caller: deps.caller, ...hostExtrasForTurn(deps, isolated, workId, inbound[0]?.childScope?.routineParent),
-          ...(deps.callerName !== undefined ? { callerName: deps.callerName } : {}),
-          ...(deps.callerIdentities !== undefined ? { callerIdentities: deps.callerIdentities } : {}),
-          displayIndex: deps.displayIndex,
-          ensureDesktop: deps.ensureDesktop,
-          boxOwner: deps.boxOwner,
-          tasks: deps.tasks, taskBinding, progressContext,
-          turnId,
-          toolUseId: call.id,
-          conversation,
-          memorySources: inbound.map(message => `message:${message.id}`),
-        }, emit);
+        const outcome = await replay(call, input);
         replayed.push({
           type: "tool_result",
           tool_use_id: call.id,
@@ -1841,27 +1869,9 @@ async function runContextTurn(agent: AgentRecord, inbound: readonly InboundMessa
         } else if (step.approvalId !== undefined) {
           text = approvalOutcomeResult(call.name, approvalHow(step.approvalId));
           answeredHere.add(call.id);
-        } else if (safeToReplay(call.name, input) || replaysToSameState(call.name, input)) {
+        } else if (canReplay(call.name, input)) {
           answeredHere.add(call.id);
-          const outcome = await observedReplay(call.name, input, {
-            agent,
-            registry,
-            bus,
-            box: workBox(box, work, agent.id, conversation, bus, deps.pendingWork), signal,
-            files: deps.files,
-            claims: deps.claims,
-            policy: deps.policy,
-            caller: deps.caller, ...hostExtrasForTurn(deps, isolated, workId, inbound[0]?.childScope?.routineParent),
-            ...(deps.callerName !== undefined ? { callerName: deps.callerName } : {}),
-            displayIndex: deps.displayIndex,
-            ensureDesktop: deps.ensureDesktop,
-            boxOwner: deps.boxOwner,
-            tasks: deps.tasks, taskBinding, progressContext, work, historyConversation, side: sideWork,
-            turnId,
-            toolUseId: call.id,
-            conversation,
-            memorySources: inbound.map(message => `message:${message.id}`),
-          }, emit);
+          const outcome = await replay(call, input);
           if (outcome.approval !== undefined) {
             confirmationPending = true;
             // The gate asked a person. The same shape as a first run: the refusal is the
@@ -1926,7 +1936,7 @@ ${outcome.text}`;
   }
 
   // A person, as opposed to the harness wearing the person's shape: a timer, a webhook, a resume and a first run all arrive as `fromId: "user"`, which is only what opens a turn.
-  let personOpened = inbound.some(message => message.fromId === "user" && message.synthetic !== true);
+  let personOpened = inbound.some(personMessage);
   const cued = inbound.some(message => inboundChannel(message) === "cue"); // the host's text, set off by a person who is waiting on what it starts (INV-829)
   let personCanAnswer = personOpened || cued || inbound.some(message => message.goal !== undefined || message.resumeOf?.personCanAnswer === true);
   /**
@@ -1995,13 +2005,12 @@ ${outcome.text}`;
 
   const routineRun = isRoutineConversation(conversation) ? deps.routineRunOf?.(conversation, workId) : undefined;
   const bound = routineRun?.state === "taken" && routineRun.id === workId;
-  const shared = sharedRoutineScope(inbound);
-  const routineScope = bound && routineRun.toolScope ? new Set(routineRun.toolScope.filter(t => !shared || shared.has(t))) : shared;
+  const routineScope = bound && routineRun.toolScope ? new Set(routineRun.toolScope.filter(t => !replayScope || replayScope.has(t))) : replayScope;
   const unbound = !bound && (unattended || (isRoutineConversation(conversation) && !personOpened));
   const childTools = routineScope ? narrowTools(effectiveTools, [...routineScope]) : effectiveTools;
   // MCP tools of this box (INV-2806) narrowed by bundles + allowlist (INV-439, INV-2720).
-  const boxServers = deps.bundles?.forBox(registry.boxOf(agent.id))?.mcpServers, mcp = deps.mcp?.forBox(registry.boxOf(agent.id).id);
-  const currentAllowedMcp = () => (deps.templateSetup !== undefined ? [] : (mcp?.toolsFor(boxServers) ?? [])).filter(tool => toolAllowed(effectiveTools, tool.name) && (!routineScope || routineScope.has(tool.name)));
+  const home = registry.boxOf(agent.id), mcp = deps.templateSetup !== undefined || activeFork?.mode === "explore" ? undefined : deps.mcp?.forBox(home.id);
+  const currentAllowedMcp = () => (mcp?.toolsFor(deps.bundles?.forBox(home)?.mcpServers) ?? []).filter(tool => toolAllowed(effectiveTools, tool.name) && (!routineScope || routineScope.has(tool.name)));
   const allowedMcp = currentAllowedMcp();
   // Past a certain number they stop being a list and start being a document every turn pays
   // for; then they go behind the lookup pair (tool-roster.ts), which is also where the less-used
@@ -2014,35 +2023,16 @@ ${outcome.text}`;
         description: tool.description,
         input_schema: tool.inputSchema as Anthropic.Tool["input_schema"],
       }));
-  const gatewayTools = (deferred: readonly Anthropic.Tool[]) => lookupPair(mcpOverBudget ? allowedMcp.length : 0, deferred);
+  const canDiscover = !effectiveTools || effectiveTools.some(t => t === ALL_MCP_TOOLS || isMcpEntry(t));
+  const discovering = canDiscover && mcp?.pendingDiscovery?.(deps.bundles?.forBox(home)?.mcpServers);
+  const gatewayTools = (deferred: readonly Anthropic.Tool[]) => lookupPair(mcpOverBudget ? allowedMcp.length : 0, deferred, discovering);
 
   if (routineScope !== undefined) {
     console.error(`[tools] ${agent.profile.name}: routine declared its tools; offering only ${[...routineScope].join(", ") || "none"}`);
   }
 
-  const offered = buildTools(
-    box !== undefined,
-    provider.vision,
-    effectiveTools,
-    { legacy: deps.hostRunner?.enabled === true, folders: isForkConversation(conversation) ? [] : offersLocal(deps.local, agent.id) }, // the old door, or this computer (INV-2394)
-    // The desktop is offered only in the main conversation: an agent has one screen, the operator is watching
-    // the team room's, and a side chat driving it would fight for pixels with the room. Side conversations keep
-    // shell, files and the rest and do their work headless — which is what lets them run at the same time as
-    // the room. And only when the box gave it one: a host box (INV-438) has no desktop at all.
-    desktopOffered,
-    deps.docReader !== undefined,
-    deps.templates !== undefined,
-    isForkConversation(conversation),
-    // Connected services (INV-422): offered where a live grant covers this agent; in a fork,
-    // gated calls bubble approvals to the parent's Needs you queue (INV-2603).
-    connectorsFor(deps, agent, registry, conversation, workId),
-    activeFork?.mode
-  )
-    // Only an agent the person actually talks to may reach them (docs/42 §2). A worker created by another agent
-    // and woken only by teammates has a chat nobody is reading, and its question would sit there unseen; what
-    // it needs decided goes back to the sender instead. The test is the whole conversation, not this turn: the
-    // front agent woken by a worker's report is still the person's counterpart, and it is the one that has to
-    // be able to ask.
+  const offered = currentTools()
+    // Require a return path to a person before offering interactive tools.
     .filter(tool => (tool.name !== "TaskProgress" || deps.tasks !== undefined) && (!POPPY_TOOLS.has(tool.name) || deps.poppyManager !== undefined))
     .filter(tool => !(!personIsHere && PERSON_FACING_TOOLS.has(tool.name)))
     // Current human ingress gates person-response tools; eval mode withholds host-UI confirmation tools.
@@ -2162,7 +2152,6 @@ ${outcome.text}`;
   let malformedRetries = 0;
   const chinese = readsAsChinese(inbound.map(message => message.text).join("\n"));
 
-  const rootRun = openingRun?.id ?? inbound[0]?.childScope?.routineParent?.runId;
   if (isForkConversation(conversation)) {
     deps.pendingWork?.forks?.started(agent.id, conversation, new Date(), answering.model);
   }
@@ -2255,7 +2244,7 @@ ${outcome.text}`;
         conversation,
         how: endedHow === "waiting_confirmation" && !questionDelivered ? "empty_output" : endedHow ?? "failed", ...(stoppedBy !== undefined ? { stopReason: stoppedBy } : {}),
         ...(yieldedToPerson ? { yieldedToPerson: true as const } : {}),
-        worked: [...toolsUsedThisTurn].some(isWorkingTool),
+        worked: [...toolsUsedThisTurn].some(isWorkingTool), activity: resultHashOf(rounds),
         cost: weightedCost(turnUsage, provider.tokenWeights ?? DEFAULT_TOKEN_WEIGHTS) + asideCost,
         ...(lastFinalText !== undefined ? { finalText: lastFinalText } : {}),
       });
@@ -2366,14 +2355,14 @@ ${outcome.text}`;
       for (const batch of sendingNow ? messages.map(message => [message]) : [messages]) registry.appendTranscript(agent.id, {
         role: "user", text: buildTurnPrompt(batch), at: new Date().toISOString(),
         causedBy: batch.map(message => message.id),
-        ...(batch.some(message => message.fromId === "user" && message.synthetic !== true) ? { fromPerson: true as const } : {}), ...speakersOf(batch),
+        ...(batch.some(personMessage) ? { fromPerson: true as const } : {}), ...speakersOf(batch),
         turnId, executionId, attempt, textThrough,
       } satisfies TranscriptEntry, conversation);
     });
     if (steered.length > 0) {
       // A person who speaks into a turn nobody was waiting on is now waited on (review R6):
       // silence is withdrawn and the tool refuses from here.
-      if (steered.some(message => message.fromId === "user" && message.synthetic !== true)) {
+      if (steered.some(personMessage)) {
         personOpened = true;
         personCanAnswer = true;
         silenceOffered = false;
@@ -3256,7 +3245,7 @@ ${outcome.text}`;
       const offeredCapability = tools.some(tool => tool.name === calledTool) || deferred.some(tool => tool.name === calledTool);
       const requiredComputerTool = needsComputer(calledTool);
       const offeredHere = tools.some(tool => tool.name === toolUse.name) || deferred.some(tool => tool.name === toolUse.name) || allowedMcp.some(tool => tool.name === toolUse.name);
-      const canDispatch = offeredHere && (routineScope === undefined || calledTool === toolUse.name || routineScope.has(calledTool)) && (!work || !requiredComputerTool || offeredCapability);
+      const canDispatch = offeredHere && (calledTool === toolUse.name || offeredCapability || currentAllowedMcp().some(tool => tool.name === calledTool));
       const targetInput = toolUse.name === "UseMcpTool" ? (toolInput.arguments ?? {}) as Record<string, unknown> : toolInput;
       const reviewWhy =
         isolated || deps.autoReview === undefined
@@ -3309,9 +3298,10 @@ ${outcome.text}`;
       else if (blockedCapability) outcome = { text: "Not executed: this user work is waiting for its required tool. No unrelated work may replace it.", isError: true };
       else if (audit && (!auditValid() || !auditToolAllowed(audit, toolUse.name, toolInput))) {
         outcome = { text: "Review refused: this audit may only read its current evidence. It cannot create probe tasks, change work, send messages or write memory.", isError: true };
-      } else if (isolated || (calledTool === ROUTINE_OUTBOUND_TOOL && !offeredCapability) || !routineAllowsTool(calledTool, undefined, unbound && !routineScope) || (routineScope !== undefined && !canDispatch) || missing.known(calledTool) || ((effectiveTools !== undefined || PERSON_FACING_TOOLS.has(toolUse.name) || (deps.evalMode === true && EVAL_WITHHELD_TOOLS.has(toolUse.name))) && !offeredHere || !!work && requiredComputerTool && !offeredCapability)) {
+      } else if (isolated || !canDispatch || !routineAllowsTool(calledTool, undefined, unbound && !routineScope) || missing.known(calledTool)) {
+        if (activeFork && !canDispatch) deps.pendingWork?.forks?.fenced(agent.id, conversation, calledTool);
         if (work && !isolated && requiredComputerTool) { bus.workAttention?.capability(work, agent.id, calledTool, false); if (!missing.note(calledTool, "not offered in this run")) blockedCapability = calledTool; }
-        outcome = { text: isolated ? `Tools are disabled in ${contextMode} context.` : missing.known(calledTool) ? missing.answer(calledTool) : calledTool === "RunOnHost" && !deps.hostRunner?.enabled ? HOST_EXECUTION_UNAVAILABLE : "This tool is unavailable in the current execution context.", isError: true };
+        outcome = { text: isolated ? `Tools are disabled in ${contextMode} context.` : missing.known(calledTool) ? missing.answer(calledTool) : unavailableMessage(calledTool, toolUse.name, !!box, !!deps.hostRunner?.enabled), isError: true };
       } else if (goal?.verify !== undefined && toolUse.name === "bash" && !commandIsConfirmed(goal, String((toolInput as { command?: unknown }).command ?? ""))) {
         // A verifier runs what the person confirmed and nothing else (review R3): the checklist
         // was written by a model, and a model-written command is a proposal until a person says.

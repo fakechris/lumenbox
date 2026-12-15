@@ -121,8 +121,8 @@ export const CONSENT_BUTTONS = {
   deny: tr("consent.deny", DEFAULT_LOCALE),
 } as const;
 
-export function consentFallbackText(agentName: string, description: string, locale: Locale = DEFAULT_LOCALE): string {
-  return tr("consent.fallback", locale, {
+export function consentFallbackText(agentName: string, description: string, id: string, locale: Locale = DEFAULT_LOCALE): string {
+  return tr("consent.fallback", locale, { id,
     agent: agentName || tr("team", locale),
     description,
     stakes: tr("consent.stakes", locale),

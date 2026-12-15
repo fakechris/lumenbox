@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { AgentBus, type InboundMessage } from "../agents/bus.ts";
 import { AgentRegistry } from "../agents/registry.ts";
 import { Inbox } from "../agents/inbox.ts";
-import { WorkAttention } from "../agents/work-attention.ts";
+import { asksToContinue, WorkAttention } from "../agents/work-attention.ts";
 import { TaskStore } from "./tasks.ts";
 import { admitProgressMessage } from "./progress-admission.ts";
 import { currentTaskOf } from "./autonomy-level.ts";
@@ -226,6 +226,17 @@ test("superseded roots remain queryable and revocable after restart without revi
 	} finally {
 		f.cleanup();
 	}
+});
+
+test("continuation is a person command at admission, never inferred by reading replay text", () => {
+  const message = { ...human("m"), text: "继续" };
+  assert.equal(asksToContinue(message), false);
+  const command = { ...message, continuationCommand: true as const };
+  assert.equal(asksToContinue(command), true);
+  assert.equal(asksToContinue({ ...command, workRelation: "new" }), false);
+  assert.equal(asksToContinue({ ...command, fromId: "peer" }), false);
+  assert.equal(asksToContinue({ ...command, synthetic: true }), false);
+  assert.equal(asksToContinue({ ...message, workRelation: "continue", text: "Other words" }), true);
 });
 
 test("a bare continue after mandate withdrawal cannot silently become a new task", () => {

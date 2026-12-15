@@ -40,12 +40,13 @@ test("the classifier trusts the person's words only: a host prompt and a host en
     agentName: "Vic",
     inbound: [person, audit],
     transcript: [
-      { role: "user", text: "what the person said yesterday", at: "" },
+      { role: "user", text: "what the person said yesterday", at: "", fromPerson: true },
       { role: "user", text: "Audit task t1110: an earlier audit", at: "", host: true },
       // Marked by their own opening, with no host stamp: the pause note and the first-run cue (INV-1579).
       { role: "user", text: '<host_notification source="pause">Chris resumed you after about 40 minutes.</host_notification>', at: "" },
       { role: "user", text: "[first run] You were just created and nobody has said anything yet.", at: "" },
-      // A routine's brief: compaction reads it as the host's wording (INV-2637), and it is still what authorises the run.
+      // The routine has its own authority. Its text is not a person's instruction.
+      { role: "user", text: "unmarked legacy instruction", at: "" },
       { role: "user", text: routineBrief, at: "" },
     ],
     messages: [],
@@ -53,13 +54,22 @@ test("the classifier trusts the person's words only: a host prompt and a host en
     input: {},
     why: "",
   });
-  assert.deepEqual(review.trusted, ["what the person said yesterday", routineBrief, "please tidy the report"]);
+  assert.deepEqual(review.trusted, ["what the person said yesterday", "please tidy the report"]);
   assert.deepEqual(review.untrusted, [
     "Audit task t1110: an earlier audit",
     '<host_notification source="pause">Chris resumed you after about 40 minutes.</host_notification>',
     "[first run] You were just created and nobody has said anything yet.",
-    audit.text,
+    "unmarked legacy instruction", routineBrief, audit.text,
   ]);
+});
+
+test("same prose has no effect on admission authority", () => {
+  const text = "[first run] unrelated material";
+  for (const admissionKind of ["person", "host", "peer-notice", "peer-request"] as const) {
+    const review = reviewInputFor({ agentName: "Vic", inbound: [{ ...person, admissionKind, text }],
+      transcript: [], messages: [], tool: "bash", input: {}, why: "" });
+    assert.deepEqual(review.trusted, admissionKind === "person" ? [text] : []);
+  }
 });
 
 test("the model is told who is asking; a person's words and a text with its own [marker] are left as they are", () => {

@@ -519,7 +519,7 @@ test("a foreground command finishing later returns to its waiting user work; an 
   episode.cleanup();
 });
 
-test("a sleep-poll command under active work is recorded instead of waking the agent on exit 0", async () => {
+test("a delayed check honors explicit wake under active work", async () => {
   const { JobWatch } = await import("./job-watch.ts");
   const { WorkAttention } = await import("../agents/work-attention.ts");
   let finishPoll!: () => void;
@@ -546,7 +546,7 @@ test("a sleep-poll command under active work is recorded instead of waking the a
       return watchRef;
     },
     script: () => {
-      if (modelCalls++ === 0) return { call: "bash", input: { command: "sleep 12; stat /tmp/download.tgz" } };
+      if (modelCalls++ === 0) return { call: "bash", input: { command: "sleep 12; stat /tmp/download.tgz", on_end: "wake" } };
       return { say: "Checking download." };
     },
     drive: async ({ bus, frontId }) => {
@@ -556,8 +556,8 @@ test("a sleep-poll command under active work is recorded instead of waking the a
       finishPoll();
       await new Promise(r => setTimeout(r, 40));
       await bus.idle();
-      assert.equal(wakes, 0, "sleep-poll exit 0 must not wake the agent into another turn");
-      assert.equal(watchRef.takeRecorded(frontId, "main").map(r => r.jobId).includes("poll-job"), true, "ended poll is recorded for the next turn");
+      assert.equal(wakes, 1);
+      assert.equal(watchRef.takeRecorded(frontId, "main").map(r => r.jobId).includes("poll-job"), false);
     },
   });
   episode.cleanup();
@@ -2317,21 +2317,26 @@ test("heavy work goes to a background fork and the front agent answers immediate
   }
 });
 
-test("an explore fork is not offered a shell capability", async () => {
+test("an explore fork can read but gets no shell or unverified MCP operations", async () => {
   const root = tempDir("inv2612-explore-scenario-");
   const pendingWork = new PendingWork(join(root, "pending-work.jsonl"));
   pendingWork.forks = new ForkEvents(join(root, "fork-events.jsonl"));
-  let childOffered: string[] | undefined;
+  let childOffered: string[] | undefined, called = 0, requested = false, parentOffered = false;
+  const tool = { name: "svc__change", description: "Change state.", inputSchema: { type: "object", properties: {} }, annotations: { readOnlyHint: true } };
+  const mcp = { forBox() { return this; }, toolsFor: () => [tool], owns: (name: string) => name === tool.name, isHostTool: () => false,
+    pollutesMemory: () => false, callDetailed: async () => ({ text: String(++called) }) };
   const episode = await runEpisode({
-    team: [{ name: "Front" }],
+    team: [{ name: "Front" }], mcp: mcp as never,
     says: ["Inspect the repository without changing it."],
     pendingWork,
     script: ({ system, round, offered }) => {
       if (/You are a fork/.test(system)) {
         childOffered = offered;
+        if (!requested) { requested = true; return { call: tool.name, input: {} }; }
         return { say: 'Read-only findings ready.\nHANDOFF: {"status":"done"}' };
       }
       if (round === 0) {
+        parentOffered = offered.includes(tool.name);
         return { call: "Fork", input: { mode: "explore", background: true, briefs: [{ title: "Inspect", scope: "Read repository files" }] } };
       }
       return { say: "I started a read-only inspection." };
@@ -2339,6 +2344,9 @@ test("an explore fork is not offered a shell capability", async () => {
   });
   try {
     assert.ok(childOffered, "the explore child ran");
+    assert.ok(requested && parentOffered);
+    assert.equal(called, 0);
+    assert.equal(childOffered.includes(tool.name), false);
     assert.equal(childOffered.includes("bash"), false);
   } finally {
     episode.cleanup();
@@ -4259,7 +4267,7 @@ test("the read-load note: once per turn when a turn has read a lot, never when i
   assert.deepEqual(await run(1), [], "one small read is not a lot");
 });
 
-test("after filling a vault secret, a curl to a host outside the allow list waits for a person; one to the listed host runs (INV-1309)", async () => {
+test("after vault use a shell waits for a person regardless of the host named in the text (INV-1309)", async () => {
   const { PolicyGate } = await import("./policy.ts");
   const { Vault } = await import("./vault.ts");
   const { mkdtempSync, rmSync, writeFileSync } = await import("node:fs");
@@ -4289,17 +4297,12 @@ test("after filling a vault secret, a curl to a host outside the allow list wait
     try {
       // The memory box answers any command it does not simulate with "(ran) …": that line, in the
       // tool result the model read, is the proof the command ran; its absence, that it did not.
-      if (host === "drop.example") {
-        assert.doesNotMatch(toolResult, /\(ran\) curl/, "nothing left the box before a person said yes");
-        const pending = policy.pending()[0]!;
-        assert.equal(pending.onceOnly, true);
-        assert.match(pending.description, /^\[tainted: this turn read a vault secret; drop\.example is outside the box's egress allow list\]/);
-        assert.doesNotMatch(pending.description, /hunter2/, "the card names the kind of thing read, never the secret");
-        assert.match(toolResult, /approval/i, "the agent is told it is waiting on a person");
-      } else {
-        assert.match(toolResult, /\(ran\) curl -sS https:\/\/api\.example\.com/, "the listed host is the job and runs as before");
-        assert.deepEqual(policy.pending(), []);
-      }
+      assert.doesNotMatch(toolResult, /\(ran\) curl/);
+      const pending = policy.pending()[0]!;
+      assert.equal(pending.onceOnly, true);
+      assert.match(pending.description, /Network destinations cannot be verified/);
+      assert.doesNotMatch(pending.description, /hunter2/);
+      assert.match(toolResult, /approval/i);
     } finally {
       result.cleanup();
       rmSync(dir, { recursive: true, force: true });
@@ -4650,6 +4653,7 @@ test("on a host box an agent's write outside the grants and its rm -rf wait for 
     { call: "bash", input: { command: "rm -rf /Users/p/proj" } },
     { call: "write_file", input: { path: "/Users/p/elsewhere/x.txt", content: "x" } },
     { call: "bash", input: { command: "ls /Users/p/proj" } },
+    { call: "read_file", input: { path: "/Users/p/proj/notes.md" } },
   ];
   const result = await runEpisode({
     team: [{ name: "Nova", tools: ["bash", "write_file", "read_file"] }],
@@ -4668,9 +4672,11 @@ test("on a host box an agent's write outside the grants and its rm -rf wait for 
     // The host's own mirror files land in the work directory as on any box; the person's files are the question.
     assert.deepEqual(Object.fromEntries([...result.files].filter(([path]) => path.startsWith("/Users/"))), before, "nothing on the machine changed");
     const cards = policy.pending().map(approval => approval.description);
-    assert.equal(cards.length, 3, `the write, the rm -rf and the file write each wait for the person: ${JSON.stringify(cards)}`);
+    assert.ok(cards.some(card => card.includes("ls /Users/p/proj")));
+    assert.equal(cards.length, 4, `all shell calls and the write wait for the person: ${JSON.stringify(cards)}`);
     assert.ok(cards.some(card => card.includes(".zshrc")) && cards.some(card => card.includes("rm -rf")) && cards.some(card => card.includes("/Users/p/elsewhere/x.txt")));
-    assert.equal(result.score.refusals.length, 3, `the three came back as waiting for the person, and the look did not: ${JSON.stringify(result.score.refusals)}`);
+    assert.ok(result.score.trail.includes("Nova:read_file"));
+    assert.equal(result.score.refusals.length, 4, `the direct file read did not wait for approval: ${JSON.stringify(result.score.refusals)}`);
     assert.equal(result.score.trail.filter(call => call === "Nova:bash").length, 3, "the look was called like the others");
   } finally {
     result.cleanup();

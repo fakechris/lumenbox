@@ -6,7 +6,7 @@ import { isDeliveryAction } from "./task-delivery.ts"; import { evidenceDigest }
 import { executionTarget } from "./tool-roster.ts"; import { resolveAllowedMcpTools, type AllowedMcpTools } from "./mcp-view.ts";
 import { TASK_PROGRESS_TOOL, runTaskProgressTool } from "./task-progress-tool.ts";
 import { childExecution, routineOwner } from "./routine-execution.ts";
-import { noteRoutineAction } from "./routine-retry-policy.ts";
+import { routineAction } from "./routine-retry-policy.ts";
 import { policySource } from "./routine-authority.ts";
 import { ROUTINE_OUTCOME_TOOL, type RoutineRunOf, dispatchRoutineOutcome, routineOutcomeToolDefinition } from "./routine-outcome.ts";
 import { ROUTINE_OUTBOUND_TOOL, type RoutineOutboundBridge, dispatchRoutineOutbound, routineOutboundToolDefinition } from "./routine-outbound.ts"; import { routineShellGate } from "./routine-shell-outbound.ts";
@@ -16,10 +16,10 @@ export type { ToolOutcome } from "./tool-outcome.ts";
 import { isComputerWrite } from "../cua/execution.ts";
 import { inputValueHash, parseSensitiveInput, SENSITIVE_INPUT_TTL_MS } from "../protocol/sensitive-input.ts";
 import { approvalOf, computerWithVision, desktopGuard, visionActionSchema, visionExpectSchema } from "./computer-vision.ts";
-import { deliveryLine } from "../cua/delivery.ts";
+import { deliveryLine, deliveryOf } from "../cua/delivery.ts";
 import { formatExec } from "./exec-format.ts";
 import { type TellContext, tellTool, withTellTool } from "./tell.ts"; import { reminderTool, withReminderTool } from "./reminders.ts"; import { searchHistoryTool, withSearchHistoryTool } from "./search-history-tool.ts";
-import { isPollingCommand, isWaitOnly, onEndSchema, parseOnEnd } from "./job-end.ts"; import { VERIFY_TOOL, verifyTool, withVerifyTool } from "./verification-report.ts"; import { currentTaskOf, parseLevel, type Level } from "./autonomy-level.ts"; import { splitWhy, WHY_FIELD } from "./consent-case.ts"; import { describeDiscovery, DISCOVERY_FIELDS, parseDiscovery } from "./discovery.ts"; import type { JobWatch } from "./job-watch.ts"; import { deliverFileTool, withDeliverFileTool } from "./deliver-file-tool.ts"; import { promoteTool, withPromoteTool } from "./promote-tool.ts";
+import { foregroundOnEnd, onEndSchema, parseOnEnd } from "./job-end.ts"; import { VERIFY_TOOL, verifyTool, withVerifyTool } from "./verification-report.ts"; import { currentTaskOf, parseLevel, type Level } from "./autonomy-level.ts"; import { splitWhy, WHY_FIELD } from "./consent-case.ts"; import { describeDiscovery, DISCOVERY_FIELDS, parseDiscovery } from "./discovery.ts"; import type { JobWatch } from "./job-watch.ts"; import { deliverFileTool, withDeliverFileTool } from "./deliver-file-tool.ts"; import { promoteTool, withPromoteTool } from "./promote-tool.ts";
 /**
  * Tool definitions and dispatch.
  *
@@ -101,7 +101,8 @@ import { type Orchestrations, parsePlan } from "./orchestrate.ts";
 import type { PendingWork } from "./pending-work.ts";
 import { awaitForkConsent } from "./fork-consent.ts";
 import { forkTool, runForkTool } from "./fork-tool.ts"; import { ASYNC_CONTRACT } from "./async-contract.ts";
-import { EXPLORE_WITHHELD_TOOLS, type ForkMode, isExploreMutatingCall, resolveChildToolPath } from "./worktree-isolation.ts";
+import { exploreAllows } from "./side-effects.ts";
+import { type ForkMode, resolveChildToolPath } from "./worktree-isolation.ts";
 import type { PolicyGate } from "./policy.ts";
 import { delegateCommand, delegateEnv, delegateModel, engineMissing, installCommand, presetsIn, probeCommand, quoteForShell } from "./presets.ts"; import { delegateTool } from "./delegate-tool.ts";
 import { readOutcome, textShape, withReadOutcome } from "./read-outcome.ts";
@@ -454,8 +455,7 @@ export const SILENCE_TOOL = "NothingToSay";
  * `OtherThreads` goes too: fork siblings share a prefix and would otherwise read each other.
  *
  * `RunOnHost` goes because it asks the person for approval, `computer` because it was never
- * offered outside the main conversation and a forged call must not run it; MCP tools are not
- * offered and the fork's context carries no MCP client, so a forged one is "unknown tool".
+ * offered outside the main conversation and a forged call must not run it; explore forks have no MCP client.
  *
  * Stated, not solved: `bash` and the browser reach the network. The fence is over *our*
  * channels; egress is a scope's policy (R4), not a tool list's.
@@ -945,7 +945,7 @@ export function buildTools(
           type: "object",
           properties: {
             check: { type: "array", items: { type: "string" }, description: "[absolute output path (optional #ZIP-entry), absolute input paths...]. Host compares bytes. Print ONLY the independent recomputation from inputs to foreground stdout. For fields prepend reference (compute), then extract (read output) in separate calls." },
-            command: { type: "string" }, network: { type: "boolean", description: "Require network or refuse before launch." }, ...WHY_FIELD,
+            command: { type: "string" }, network: { type: "boolean", description: "True requires network. At explicit L3/L4 the sandbox defaults offline. After vault use, false requests isolation." }, ...WHY_FIELD,
             secrets: { type: "array", items: { type: "string" }, description: "Secrets the person let your sandbox use, by name, in this command's environment only." },
             secret_stdin: { type: "string", description: "One of them also on stdin, for a --…-stdin flag." },
             ...(canUseDesktop ? { desktop: { type: "boolean", description: "Set true when launching a GUI application. Starts your desktop first. Ordinary shell and file work need no desktop." } } : {}),
@@ -2254,7 +2254,7 @@ evidence: {
   const offered = withheldFrom(allowed, tools);
   if (!fork) return offered;
   return offered.filter(
-    tool => !FORK_WITHHELD_TOOLS.has(tool.name) && (forkMode !== "explore" || !EXPLORE_WITHHELD_TOOLS.has(tool.name))
+    tool => !FORK_WITHHELD_TOOLS.has(tool.name) && (forkMode !== "explore" || exploreAllows(tool.name))
   );
 }
 
@@ -2500,6 +2500,10 @@ export async function dispatchTool(
   if (name === "UseMcpTool" && context.deferredTools?.some(tool => tool.name === executionTarget(name, input))) {
     return dispatchTool(executionTarget(name, input), (input.arguments ?? {}) as Record<string, unknown>, context);
   }
+  if (context.forkMode === "explore" && !exploreAllows(name, input)) {
+    context.pendingWork?.forks?.fenced(context.agent.id, context.conversation!, name);
+    return { text: `${name} is unavailable in a read-only fork. Return your findings to the parent.`, isError: true, outcome: "refused" };
+  }
   if (name !== ROUTINE_OUTCOME_TOOL && context.routineRunOf?.(context.conversation ?? MAIN_CONVERSATION)?.declared?.needsHuman) {
     return { text: "This run requested human help. End the turn without taking further action.", isError: true };
   }
@@ -2527,8 +2531,8 @@ export async function dispatchTool(
   // This computer's tools ask the gate themselves, once, after deciding what is reachable (local-tools.ts); never in a fork.
   if (isLocalCall(name) && !isForkConversation(context.conversation)) {
     if (expired()) return stopped;
-    noteRoutineAction(owner, name, input);
-    return localTool(name, input, context, { box: boxOfAgent(context), unavailable: HOST_EXECUTION_UNAVAILABLE, ...callFor(context) });
+    return routineAction(owner, name, input, () => localTool(name, input, context,
+      { box: boxOfAgent(context), unavailable: HOST_EXECUTION_UNAVAILABLE, ...callFor(context) }));
   }
   // SendRoutineMessage checks the same request once it has the verified definition and destination.
   const gateRequest = gated.request, decision = name === ROUTINE_OUTBOUND_TOOL ? undefined : context.policy?.check(gateRequest);
@@ -2551,14 +2555,6 @@ export async function dispatchTool(
       isError: true,
     };
   }
-  if (isForkConversation(context.conversation) && context.forkMode === "explore") {
-    const exploreRefusal = isExploreMutatingCall(name, input);
-    if (exploreRefusal !== undefined) {
-      context.pendingWork?.forks?.fenced(context.agent.id, context.conversation!, name);
-      return { text: exploreRefusal, isError: true };
-    }
-  }
-
   if (DESKTOP_TOOLS.has(name)) {
     try { await context.ensureDesktop?.(); }
     catch (error) { return { text: error instanceof Error ? error.message : String(error), isError: true, unavailable: name }; }
@@ -2566,8 +2562,15 @@ export async function dispatchTool(
 
   if (expired()) return stopped;
   // The transport writes its own durable pending receipt before it can send.
-  if (name === ROUTINE_OUTBOUND_TOOL && owner?.incident) owner.reconcile = true;
-  else noteRoutineAction(owner, name, input);
+  if (name === ROUTINE_OUTBOUND_TOOL && owner?.incident) {
+    owner.reconcile = true;
+    return invokeTool(name, input, context, gated);
+  }
+  return routineAction(owner, name, input, () => invokeTool(name, input, context, gated));
+}
+
+async function invokeTool(name: string, input: Record<string, unknown>, context: ToolContext,
+  gated: Exclude<Awaited<ReturnType<typeof routineShellGate>>, { refused: string }>): Promise<ToolOutcome> {
   context.orchestrations?.beforeAction(context.conversation ?? MAIN_CONVERSATION, executionTarget(name, input), input);
   switch (name) {
     case "TaskProgress": return runTaskProgressTool(input, context);
@@ -2713,6 +2716,8 @@ export async function dispatchTool(
 
       return {
         text: notes.join(" "), outcome, ...approvalOf(result),
+        delivery: result.progress?.delivery ?? (result.success && result.progress && result.outcome !== "unknown"
+          ? deliveryOf({ dispatch: result.progress.dispatch, effect: result.effect, verification: result.verification }) : undefined),
         images: result.screenshot
           ? [{ mediaType: result.screenshot_media_type ?? "image/webp", data: result.screenshot }]
           : undefined,
@@ -2802,13 +2807,7 @@ export async function dispatchTool(
         return { text: interruptedCommand(context.signal), isError: true, outcome: "failed" };
       }
       // A command that outlived its window runs on as a job; the watch wakes this agent when it ends (INV-1461).
-      const waitOrPoll = isWaitOnly(command) || isPollingCommand(command);
-      const declared = parseOnEnd(input.on_end);
-      const implicitWake = Boolean(context.work && !waitOrPoll && declared === undefined);
-      const ending = {
-        onEnd: waitOrPoll ? "record" as const : declared ?? (implicitWake ? "wake" as const : "wake_on_failure" as const),
-        waitOnly: waitOrPoll,
-      };
+      const ending = { onEnd: foregroundOnEnd(input.on_end, !!context.work) };
       if (result.still_running !== undefined) {
         context.jobWatch?.watch({
           agentId: context.agent.id,
@@ -2817,7 +2816,6 @@ export async function dispatchTool(
           ...childExecution(context, "job", result.still_running.job_id), jobId: result.still_running.job_id,
           command,
           onEnd: ending.onEnd,
-          ...(implicitWake ? { implicitWake: true } : {}),
           ...(input.wake_when !== undefined ? { wakeWhen: String(input.wake_when) } : {}),
         });
       }
@@ -3643,6 +3641,7 @@ export async function dispatchTool(
         });
         const outcome = actionOutcome(result, true);
         return {
+          outcome, delivery: result.progress?.delivery,
           isError: outcome !== "ok",
           text: [
             `${outcomeLine(outcome)} Secret fill for ${secretId} into ${ref} was requested; inspect the redacted field before continuing.`,
@@ -3815,7 +3814,7 @@ export async function dispatchTool(
           );
         }
         parts.push(result.snapshot);
-        return { text: parts.join("\n\n"), outcome, ...(outcome === "unknown" ? { isError: true } : {}) };
+        return { text: parts.join("\n\n"), outcome, delivery: result.progress?.delivery, ...(outcome === "unknown" ? { isError: true } : {}) };
       };
       try {
         return afterCommit(writePathKey(context.agent.id, context.conversation), input, render(await box.browser(request)));
@@ -4987,7 +4986,7 @@ export async function dispatchTool(
         const result = await context.mcp.callDetailed(target, input.arguments ?? {});
         return { text: result.text, ...(result.effects !== undefined ? { effects: result.effects, effectsFrom: target } : {}) };
       } catch (error) {
-        return { text: error instanceof Error ? error.message : String(error), isError: true };
+        return { text: error instanceof Error ? error.message : String(error), isError: true, outcome: "unknown" };
       }
     }
 
@@ -5000,7 +4999,7 @@ export async function dispatchTool(
         } catch (error) {
           return {
             text: error instanceof Error ? error.message : String(error),
-            isError: true,
+            isError: true, outcome: "unknown",
           };
         }
       }

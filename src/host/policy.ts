@@ -32,7 +32,6 @@ import type { WorkReturn } from "../agents/work-attention.ts";
 
 import { hostBoxWrite } from "./host-box.ts"; import { runLaterOf, type RunLaterFinding } from "./run-later-paths.ts"; import { runLaterAction } from "./run-later-words.ts";
 import { SENSITIVE_INPUT_TTL_MS, type SensitiveInput } from "../protocol/sensitive-input.ts";
-import { classifyShell } from "./shell-readonly.ts";
 import { envNumber } from "../config.ts";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { appendLine, appendLineDurably, type LedgerKind } from "./jsonl.ts"; import { COMPACT_AT, compactPolicyLog } from "./policy-compact.ts";
@@ -45,7 +44,7 @@ import { askReasons, type GateVerdict, GateVerdicts, verdictOf } from "./gate-ve
 import { sideEffectOf, tierAsks, tierGateMode, type SideEffectTier, type TierGateMode } from "./side-effects.ts"; import { handsBack, levelAllows } from "./autonomy-level.ts";
 import { describeTaint, noteAllowedCall, type Taint, taintOf, TurnTaint } from "./egress-taint.ts";
 import { approvalReason, type Card, cardOf, describeRequest, fingerprintOf, tooLargeToApprove } from "./policy-describe.ts";import { consentPhrases, type Phrase } from "./activity-phrase.ts";
-import { describeLocalRule, type LocalAsk, type LocalRule, localRuleCovers, localRuleFingerprint, localRuleOf } from "./local-consent.ts";
+import { exactLocalMatch, localRunOf, describeLocalRule, type LocalAsk, type LocalRule, localRuleCovers, localRuleFingerprint, localRuleOf } from "./local-consent.ts";
 import { isHostCommand } from "./local-tool-names.ts";
 import { OnceGrants } from "./once-grants.ts";
 import { type RoutineGrantLedger, type RoutineGrantVerdict, type RoutineOutboundCheck, verifyRoutineOutbound } from "./routine-grants.ts";
@@ -79,6 +78,8 @@ export type PolicyRequest =
       kind: "tool";
       gateway?: Record<string, unknown>;
       defaultTaskLevel?: boolean;
+      /** Set only by the host launch path that also applies the offline process wrapper. */
+      shellOffline?: true;
       agentId: string;
       agentName: string;
       tool: string;
@@ -577,7 +578,8 @@ export class PolicyGate {
     // An approved, version-bound send satisfies the default L4 outward question only.
     // A person who explicitly chose a scope still gets exactly that scope.
     const coveredDefault = coveredSend && request.taskLevel === 4 && request.defaultTaskLevel;
-    const byLevel = request.taskLevel !== undefined && !coveredDefault ? levelAllows(request.taskLevel, tier) : "allow";
+    const networkShell = request.tool === "bash" && !request.defaultTaskLevel && !request.shellOffline;
+    const byLevel = request.taskLevel !== undefined && !coveredDefault ? levelAllows(request.taskLevel, networkShell ? "reach" : tier) : "allow";
     if (byLevel === "deny") return { decision: { allow: false, reason: `This task is at L${request.taskLevel}: it stops before acting on the world — hand back what you have (a summary at L1, a plan at L2) and say what the next step would be.` } };
     if (routineGrant !== undefined && !routineGrant.allowed) return { decision: { allow: false, reason: routineGrant.message } };
     const hostBoxAsk = request.onHostBox === true ? hostBoxWrite(request.tool, request.input) : undefined;
@@ -613,7 +615,8 @@ export class PolicyGate {
         ? `[delegated engine${request.delegated.jobId !== undefined ? ` ${request.delegated.jobId}` : ""}] ${describeRequest(request)}`
         : describeRequest(request);
     // The rule that asked is on the card, so the person knows why they are being asked; so is the taint.
-    const ruled = rule?.effect === "ask" ? `[rule ${rule.id}] ${described}` : described;
+    const launch = request.tool === "bash" && request.shellOffline ? `[network isolated] ${described}` : described;
+    const ruled = rule?.effect === "ask" ? `[rule ${rule.id}] ${launch}` : launch;
     const description = this.lastTaint !== undefined ? `${describeTaint(this.lastTaint)} ${ruled}` : ruled;
     // Refused outright, not truncated: see `tooLargeToApprove`.
     const tooLarge = tooLargeToApprove(description);
@@ -642,11 +645,9 @@ export class PolicyGate {
         inputGrant: { key: inputKey!, fingerprint: reused.fingerprint } };
     }
 
-    // A standing or session grant covers this exact action without being consumed.
-    // Each use still writes an approval-used row, so the audit trail says every time
-    // the grant did work, not only the day it was given.
+    // Standing and session grants still record each use.
     const standing = this.always.get(actionFingerprint);
-    if (standing !== undefined) {
+    if (standing && exactLocalMatch(standing, request.agentId, request.local)) {
       return {
         decision: { allow: true },
         inputGrant,
@@ -661,7 +662,7 @@ export class PolicyGate {
       return { decision: { allow: true }, inputGrant, consequence: { at: this.now().toISOString(), kind: "approval-used", id: localRule.id, rule: localRule.description } };
     }
     const sessionGrant = this.session.get(actionFingerprint);
-    if (sessionGrant !== undefined) {
+    if (sessionGrant && exactLocalMatch({agentId: sessionGrant.agentId, localRun: localRunOf(sessionGrant.local)}, request.agentId, request.local)) {
       return {
         decision: { allow: true },
         inputGrant,
@@ -788,13 +789,6 @@ export class PolicyGate {
 
   isStopped(agentId: string): boolean { return this.stopped.has(agentId); }
 
-  /**
-   * What the tier gate would have asked a person about, had it been enforcing (INV-691).
-   *
-   * Counted per tool over a window, with the most recent few actions as they were described, so a
-   * person deciding whether to turn enforcement on can see what it would have cost them: how
-   * often they would have been asked, and about what.
-   */
   tierShadow(windowDays = 7, include: (agentId: string) => boolean = () => true, includeText = true) {
     const since = new Date(this.now().getTime() - windowDays * 24 * 60 * 60_000).toISOString();
     return { mode: this.limits.tierGate ?? "shadow", ...shadowSummary(this.shadowAsks, since, include, includeText) };
@@ -814,17 +808,7 @@ export class PolicyGate {
   /** Everything waiting on a person, newest last. */
   pending(): PendingApproval[] { return [...this.awaiting.values()].sort((a, b) => a.requestedAt.localeCompare(b.requestedAt)); }
 
-  /**
-   * Grants one approval by id, at one of three scopes.
-   *
-   * "once" is consumed by its first use — the default, and the safest. "session"
-   * holds for this process's lifetime and dies with it. "always" holds until revoked
-   * and survives restarts. All three cover the *exact* action text the person read;
-   * none of them widens to a class of actions, because the fingerprint is the grant.
-   *
-   * Returns false for an unknown or already-answered id rather than throwing: the usual cause is a
-   * second click or a stale page, and neither deserves an error.
-   */
+  /** Grants an approval once, for this session or until revoked. Unknown ids do nothing. */
   grant(id: string, by = "user", scope: "once" | "session" | "always" = "once", as: { prefix?: boolean; note?: string } = {}): boolean {
     const found = [...this.awaiting.values()].find(approval => approval.id === id);
     if (found === undefined) return false;
@@ -848,6 +832,7 @@ export class PolicyGate {
       const grant: StandingGrant = {
         fingerprint: found.grantFingerprint ?? found.fingerprint,
         description: found.description,
+        ...(found.local ? {localRun: localRunOf(found.local)} : {}),
         agentId: found.agentId,
         grantedAt: at,
         id,
@@ -900,7 +885,11 @@ export class PolicyGate {
 
   /** Ends every standing rule and exact grant about one connected folder for one agent: the folder was disconnected (INV-2394). */
   revokeLocal(agentId: string, folder: string, by = "user"): number {
-    const about = (grant: StandingGrant) => grant.rule?.folder === folder || grant.description.endsWith(` (in ${folder})`) || grant.description.includes(` (in ${folder}/`);
+    const about = (grant: StandingGrant) => grant.rule?.folder === folder || grant.localRun?.folder === folder;
+    const ending = { how: "withdrawn", why: "wait-failed", by, reason: "Local folder disconnected" } as const;
+    for (const approval of this.pending()) if (approval.agentId === agentId && approval.local?.folder === folder) this.end(approval.id, ending);
+    for (const [key, a] of this.session) if (a.agentId === agentId && a.local?.folder === folder) this.session.delete(key);
+    for (const a of this.granted.revokeLocal(agentId, folder)) this.append(endedRow(this.now().toISOString(), a.id, ending));
     const ended = [...this.always.values()].filter(grant => grant.agentId === agentId && about(grant));
     for (const grant of ended) this.revokeStanding(grant.fingerprint, by);
     return ended.length;
@@ -952,12 +941,6 @@ export class PolicyGate {
     }
   }
 
-  /**
-   * Rebuilds current state from the log.
-   *
-   * The ordering matters and is why this is a replay rather than a snapshot read: an approval that
-   * was requested, granted and used is not pending, and only the sequence says so.
-   */
   private replay(): void {
     if (!existsSync(this.path)) return;
     let lines: string[];
@@ -1016,7 +999,7 @@ export class PolicyGate {
           this.verdicts.settle(event.id, "allowed");
           this.awaiting.delete(byId.get(event.id)?.fingerprint ?? event.fingerprint);
           const rule = event.rule === undefined ? undefined : localRuleOf(event.rule);
-          this.always.set(event.fingerprint, standingGrantOf(event, rule));
+          this.always.set(event.fingerprint, standingGrantOf(event, rule, byId.get(event.id)));
           break;
         }
         case "approval-revoked":

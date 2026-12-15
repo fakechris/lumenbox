@@ -102,6 +102,7 @@ export type ComputerAction =
     };
 
 export interface ComputerRequest extends DisplayGuardProjection {
+  executionScope?: string;
   actions: readonly ComputerAction[];
   expect?: DesktopExpectation;
   /**
@@ -919,6 +920,7 @@ export type { ClipboardReadRequest, ClipboardWriteRequest, ClipboardResult } fro
 import type { SiteSessionPayload } from "./browser-session.ts";
 
 export interface BrowserRequest extends DisplayGuardProjection {
+  executionScope?: string;
   display?: number;
   owner?: string;
   /** The call this action runs for (INV-784), as on ExecRequest: the browser's connections while it runs are attributed to it. */
