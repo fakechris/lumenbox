@@ -21,6 +21,7 @@
  * future turn and crowds out what matters. The sentinel is explicit and the parser honours it.
  */
 
+import { isRoutineConversation } from "../agents/routine-identity.ts";
 import type Anthropic from "@anthropic-ai/sdk";
 import type { AgentRegistry } from "../agents/registry.ts";
 import { envNumber } from "../config.ts";
@@ -331,6 +332,7 @@ export class Rememberer {
    * downstream depends on this finishing.
    */
   async record(exchange: Exchange): Promise<void> {
+    if (exchange.conversation && isRoutineConversation(exchange.conversation)) return;
     if (EXTRACT_EVERY <= 0) return;
     // Already covered by a compaction flush: batching it again would extract it twice.
     if (this.behindWatermark(exchange.agentId, exchange.conversation, exchange.at)) return;
@@ -400,6 +402,7 @@ export class Rememberer {
    * that fails or hangs past `FLUSH_TIMEOUT_MS` is one logged line.
    */
   async flush(agentId: string, conversation: string, entries: readonly HistoryEntry[]): Promise<void> {
+    if (isRoutineConversation(conversation)) return;
     if (EXTRACT_EVERY <= 0) return;
     const watermark = this.extractedThrough.get(watermarkKey(agentId, conversation));
     const fresh = entries.filter(entry => {

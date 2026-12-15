@@ -56,7 +56,8 @@ test("the alert loop routine declares what starts it, its check, minimal tools w
 
   const method = template.skills.find(candidate => candidate.slug === "alert-loop")!.files["SKILL.md"]!;
   for (const step of ["## 1. Fetch and de-duplicate", "## 2. Judge", "## 3. Act", "## 4. Check the fix", "## 5. Declare how the run ended"]) assert.ok(method.includes(step), step);
-  assert.match(method, /Never send it with a shell command/);
+  assert.doesNotMatch(method, /Never send it with a shell command|host\s+refuses/);
+  assert.match(method, /approved routine specifies/);
   assert.match(method, /needsHuman/);
 });
 

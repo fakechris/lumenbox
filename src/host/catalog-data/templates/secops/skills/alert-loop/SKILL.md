@@ -40,11 +40,9 @@ Never invent an alert, a number or a fact. When the source fails, say so and sto
 - `act`: fix what is inside your own box. When a fix needs more than one command,
   write it as a program in `/home/box/work/alert-loop/scripts/` and run it with `bash`;
   a program worth keeping is listed in `state.md` with what it fixes.
-- Anything outside the box - a message, a ticket, a change to another system - goes
-  only through `SendRoutineMessage` to a target the routine declares under
-  `outbound:` and a person has approved. Never send it with a shell command: the host
-  refuses that and the run ends blocked. Without an approved target, write it as a
-  recommendation.
+- For external actions use only the sender and destination the approved routine specifies.
+  For host delivery use `SendRoutineMessage` with an approved `outbound:` target.
+  If the requested action lacks permission, write a recommendation.
 
 ## 4. Check the fix
 

@@ -43,16 +43,14 @@ import type { KnowledgeFields } from "./memory-scope.ts";
 
 /** A single thing remembered. One JSON object per line, appended, never edited in place. Scope, surface, owner and evidence: memory-scope.ts (docs/98 §4). */
 export interface MemoryRecord extends KnowledgeFields {
+  policyGeneration?: string;
   at: string;
   kind: MemoryKind;
   text: string;
   types?: MemoryTypes; // the four type scores, 0..1 each, when the judge scored the line (INV-1472, memory-types.ts)
   source?: string; // how it got here: the tool that wrote it, or the turn it was extracted from; for a person
   /**
-   * The agent that learned it, on a shared record.
-   *
-   * Carried because it says how much weight to give the line: a fact from the agent whose job is
-   * checking things is not the same as one from the agent that was installing software at the time.
+   * The agent that learned a shared fact, so readers can weigh its source.
    * Absent on an agent's own memories, where it would only repeat what the file already says.
    */
   via?: string;

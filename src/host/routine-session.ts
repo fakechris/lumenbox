@@ -108,7 +108,7 @@ export function routineConversations(registry: Pick<AgentRegistry, "contextStore
 
 /** How many of its last runs a routine is told about. */
 export const RECORD_RUNS = 3;
-/** How much of what a run reported is kept on the run list, and so said back. */
+/** How much of what a run reported is kept on the audit list only. */
 export const REPORTED_CHARS = 200;
 
 /** What a run reported, as its record keeps it: its reply in one line, or that it had nothing to say. */
@@ -126,8 +126,7 @@ export function runRecord(runs: readonly RoutineRun[]): string {
   const ended = runs.filter(run => run.outcome !== "running" && run.outcome !== "skipped").slice(0, RECORD_RUNS);
   const lines = ended.map(run => {
     const how = run.outcome === "interrupted" ? "interrupted by a restart" : run.outcome;
-    const why = run.outcome !== "done" && run.outcome !== "noop" && run.reason !== undefined ? ` (${run.reason.replace(/\s+/g, " ").slice(0, REPORTED_CHARS)})` : "";
-    return `- ${run.at.slice(0, 16).replace("T", " ")}Z: ${how}${why}${run.said !== undefined ? ` — reported: ${run.said}` : ""}`;
+    return `- ${run.at.slice(0, 16).replace("T", " ")}Z: ${how} [expired permissions, policy ${run.authority?.generation ?? "legacy"}]`;
   });
   return [
     "",

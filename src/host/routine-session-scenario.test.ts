@@ -190,7 +190,7 @@ test("a routine that reports to a chat runs in its own conversation: the chat is
       assert.equal((registry.readTranscript(frontId, session) as { text?: string }[]).filter(entry => entry.text?.startsWith("[scheduled]")).length, 2, "the runs are in the routine's own conversation");
       assert.deepEqual(scheduler.runs("morning-brief").map(run => [run.outcome, run.said, run.conversation]), [2, 1].map(n => ["done", `Brief ${n}: 1) standup at ten 2) the overdue invoice`, session]), "and its run list says what each reported and where to read it");
       const openings = (registry.readTranscript(frontId, session) as { text?: string }[]).filter(entry => entry.text?.startsWith("[scheduled]"));
-      assert.match(JSON.stringify(openings.at(-1)), /\[run record\][^"]*Its last run, newest first:\\n- [^"]*: done — reported: Brief 1: /, "which the second run was told when it opened");
+      assert.match(JSON.stringify(openings.at(-1)), /\[run record\][^"]*Its last run, newest first:\\n- [^"]*: done \[expired permissions, policy /, "which the second run was told when it opened");
     },
   });
   try { assert.deepEqual(result.score.refusals, []); } finally { result.cleanup(); rmSync(dir, { recursive: true, force: true }); }

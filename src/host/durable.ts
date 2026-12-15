@@ -78,6 +78,7 @@ export interface DurableState {
  * checkpointed so the person gets the half rather than the silence.
  */
 export interface Checkpoint {
+  policyGeneration?: string;
   name: string;
   value: string;
   at: string;

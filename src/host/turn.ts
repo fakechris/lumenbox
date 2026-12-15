@@ -151,7 +151,7 @@ import { forwardedFor } from "./fork-handoff.ts";
 import { applyRoutineOutcomeRoster, resolveTurnWorkId, ROUTINE_OUTCOME_TOOL } from "./routine-outcome.ts";
 import { applyRoutineOutboundRoster, hostExtrasForTurn, ROUTINE_OUTBOUND_TOOL } from "./routine-outbound.ts";
 import { preserveRoutineRun } from "./routine-retry-policy.ts";
-import { routineAuthority } from "./routine-prompt.ts";
+import { describeAuthority, runBoundary, historicalState, historicalRecall } from "./routine-authority.ts";
 import { isRoutineConversation } from "./routine-session.ts";
 import { resolveForkRuntime } from "./worktree-isolation.ts";
 import type { HostRunner } from "./host-runner.ts"; import { TELL } from "./tell.ts";
@@ -1621,22 +1621,23 @@ async function runContextTurn(agent: AgentRecord, inbound: readonly InboundMessa
   const visibleSkillCount = visibleTo(offeredSkills, agent.profile.name).length;
   // Built once, and the volatile half rebuilt on every continuation — see `rebuildVolatile`. The
   // stable half never changes for one agent, so it is fixed here.
+  const routineContext = isRoutineConversation(conversation) && deps.routineRunOf?.(conversation, workId)?.id === workId;
   const buildParts = (recallToUse: typeof memoryRecall) =>
     buildSystemPromptParts({
       agent,
       teammates: isolated ? [] : teammatesOf(registry, agent.id),
       memory: ownMemory,
-      memoryRecall: recallToUse,
+      memoryRecall: routineContext ? historicalRecall(recallToUse) : recallToUse,
       memoryQuery,
       sharedMemory,
-      sharedMemoryRecall,
+      sharedMemoryRecall: routineContext ? historicalRecall(sharedMemoryRecall) : sharedMemoryRecall,
       skills: offeredSkills,
       place: placeOf(registry, agent.id, deps.bundles),
-      transcript: registry.readTranscript(agent.id, conversation),
+      transcript: routineContext ? [] : registry.readTranscript(agent.id, conversation),
       heard: isolated || work ? [] : registry.readHeard(agent.id, conversation),
       // Read fresh, which is what makes the plan and the todo list survive a compaction: they are in
       // the prompt rather than in the history a summary replaces.
-      durable: isolated ? {} : registry.readDurableState(agent.id, conversation),
+      durable: isolated ? {} : historicalState(registry.readDurableState(agent.id, conversation), routineContext),
       tasks: isolated ? [] : deps.tasks?.forAgent(agent.id).filter(task => !(sideWork && task.workRoot?.state.owner === agent.id && task.workRoot.state.status !== "answered" && task.workRoot.state.status !== "cancelled")).filter(task => (!work || task.id === taskBinding?.taskId || !!task.pursuit && task.conversation === conversation && !["complete", "cleared"].includes(task.pursuit.status)) && ( registry.contextVersion(agent.id, conversation) === 0 || (task.conversation ?? MAIN_CONVERSATION) === conversation)), ...(deps.tasks !== undefined ? { taskBoard: deps.tasks } : {}),
       resolution: deps.resolution,
       ...(deps.boxAccess !== undefined ? { boxAccess: deps.boxAccess } : {}),
@@ -1653,10 +1654,6 @@ async function runContextTurn(agent: AgentRecord, inbound: readonly InboundMessa
       ...(standing !== undefined ? { standing } : {}), ...(person !== undefined ? { person } : {}), ...(orgKnowledge !== undefined ? { orgKnowledge } : {}), ...(memoryConflicts !== undefined ? { memoryConflicts } : {}),
     });
   const builtPromptParts = buildParts(memoryRecall);
-  if (!isolated && !audit && isRoutineConversation(conversation)) {
-    const current = deps.routineRunOf?.(conversation, workId);
-    if (current?.state === "taken" && current.id === workId) builtPromptParts.stable += routineAuthority(current.hostOutbound);
-  }
   if (sideWork) builtPromptParts.stable += SIDE_TURN_NOTE;
   if (work?.isolated) builtPromptParts.stable += WORK_SCOPE_NOTE;
   const promptParts = isolated ? {
@@ -1720,7 +1717,9 @@ async function runContextTurn(agent: AgentRecord, inbound: readonly InboundMessa
 
   if (!audit && await deps.rollover?.open({ registry: deps.registry, view: registry, agentId: agent.id, conversation, history: historyConversation, signal, principal: inbound[0]?.principalId }))
     pendingSummaries.delete(`${agent.id}/${historyConversation}`); // prepared against the old summary
-  let history = registry.readTranscript(agent.id, conversation) as TranscriptEntry[];
+  const transcript = registry.readTranscript(agent.id, conversation) as TranscriptEntry[];
+  const priorEntries = routineContext ? runBoundary(transcript, turnId, continuing) : 0;
+  let history = transcript.slice(priorEntries);
 
   // A resumed turn re-executes the safe half of an interrupted tool batch instead of guessing at it. The
   // trailing assistant entry's tool_use blocks are the durable record of what was asked — nothing here mutates
@@ -2057,6 +2056,11 @@ ${outcome.text}`;
     .filter(tool => routineAllowsGatewayTool(tool.name, routineScope, deferred))
     .filter(tool => !audit || AUDIT_READ_TOOLS.has(tool.name));
 
+  if (bound && !audit && !isolated) {
+    routineRun.authority = await describeAuthority(routineRun, agent.id, registry.boxOf(agent.id)?.id, deps, [...tools, ...deferred, ...(mcpOverBudget && tools.some(t => t.name === "UseMcpTool") ? allowedMcp : [])]);
+    promptParts.stable += routineRun.authority.text;
+    system[0] = identity();
+  }
   // The per-turn reminder rides the API copy of the person's message only (docs/31 layer
   // 2b): the transcript keeps what the person said, and a later replay re-appends nothing.
   const opener = inbound.some(message => message.fromId === "user") ? turnReminderFor(provider.model, turnText, visibleSkillCount > 0) : undefined;
@@ -2260,7 +2264,7 @@ ${outcome.text}`;
     if (audit) return; // A check has no unbudgeted summarizer or memory-selection calls.
     if (deps.hooks?.has("PreCompact")) await deps.hooks.run("PreCompact", { session_id: turnId, agent_name: agent.profile.name, trigger: "auto" });
     history = await compactHistory({
-      history: registry.readTranscript(agent.id, conversation) as TranscriptEntry[], agent, registry, client, provider: answering,
+      history: registry.readTranscript(agent.id, conversation).slice(priorEntries) as TranscriptEntry[], agent, registry, client, provider: answering,
       log: line => console.error(`[compaction] ${agent.profile.name}: ${line}`),
       onCompacted: event => emit({ ...event, agentId: agent.id }), conversation: historyConversation, meter,
       ...(deps.onSummarised === undefined ? {} : { onSummarised: entries => deps.onSummarised?.(agent.id, conversation, entries) }),

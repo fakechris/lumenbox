@@ -6,7 +6,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { AgentRegistry } from "../agents/registry.ts";
 import { exportAudit } from "./audit-export.ts";
@@ -63,7 +63,7 @@ test("a routine's runs keep their cursor in its own conversation through a repla
     assert.equal((registry.readTranscript(mia.id, session) as { text?: string }[]).filter(entry => entry.text?.startsWith("[scheduled]")).length, 2, "which holds only the runs since");
     assert.equal(registry.readAllContextTranscripts(mia.id, session).some(entry => (entry as { kind?: string }).kind === "summary"), false, "and nothing was summarised to make room");
     assert.doesNotMatch(openings[SESSION_RUNS]!, /Queue checked, 1 so far/, "the first run of the new stretch is not sent the old one");
-    assert.match(openings[SESSION_RUNS]!, /\[run record\].*Its last 3 runs, newest first:\\n- [^"]*: done — reported: Queue checked, 6 so far\./, "but is told how its last runs ended and what they reported");
+    assert.match(openings[SESSION_RUNS]!, /done \[expired permissions, policy /);
     assert.match(openings[0]!, /\[run record\].*No earlier run is on record\./);
     assert.deepEqual(registry.readTranscript(mia.id), [], "the main conversation holds nothing of any run");
 
@@ -72,18 +72,34 @@ test("a routine's runs keep their cursor in its own conversation through a repla
     registry.appendTranscript(mia.id, {
       role: "assistant", text: "Prior refusal: only the old relay can publish. Receipt A remains uncertain.", at: new Date().toISOString(),
     }, session);
+    const ledger = join(dir, "schedules.jsonl");
+    const lines = readFileSync(ledger, "utf8").trim().split("\n").map(line => JSON.parse(line));
+    const last = lines.findLast(row => row.authority);
+    assert.ok(last?.authority.generation);
+    last.authority.host = "old-build";
+    last.authority.generation = "old";
+    last.said = "Never send from this routine";
+    writeFileSync(ledger, lines.map(row => JSON.stringify(row)).join("\n") + "\n");
+    const notes = registry.readDurableState(mia.id, session).checkpoints!;
+    assert.equal(notes[0]?.policyGeneration, policies.at(-1)!.match(/policy generation (\w+)/)?.[1]);
+    registry.writeCheckpoints(mia.id, [...notes, { name: "receipt", at: new Date().toISOString(), partial: true,
+      value: "Receipt A remains uncertain. Old relay only.", policyGeneration: "old" }], session);
     // The host restarts: another process over the same files.
     host.scheduler.stop();
     registry = new AgentRegistry(agents);
     host = new Orchestrator({ registry, useBox: false, inbox: null, mcp: null, hooks: null, extensions: null, client: model() });
     const before = registry.readTranscript(mia.id, session).length;
     assert.equal((await run())?.outcome, "done");
-    assert.match(openings.at(-1)!, /Receipt A remains uncertain/);
+    const request = policies.at(-1)! + openings.at(-1)!;
+    assert.match(request, /Receipt A remains uncertain. Old relay only. \[expired permissions, policy old\]/);
+    assert.match(request, /Permissions changed since the previous run: host/);
+    assert.doesNotMatch(request, /Prior refusal|Never send from this routine/);
     assert.match(policies.at(-1)!, /No host route binding at admission/);
     assert.doesNotMatch(policies.at(-1)!, /only the old relay/);
     assert.equal(cursors.at(-1), runs, "after a restart the run reads the cursor written before it");
     assert.ok(registry.readTranscript(mia.id, session).length > before, "in the same conversation");
-    assert.match(openings.at(-1)!, new RegExp(`reported: Queue checked, ${runs} so far\\.`), "with the record of the runs before the restart");
+    assert.equal((await run())?.outcome, "done");
+    assert.doesNotMatch(policies.at(-1)!, /Permissions changed since/);
 
     // Where a person finds it, and where nobody stumbles on it.
     assert.equal(host.scheduler.runs(slug)[0]?.conversation, session, "the run list names the conversation of each run");
@@ -120,7 +136,8 @@ test("the run record is a few lines however long the routine has run, and says w
   const record = runRecord([{ at: "2026-12-04T00:00:00.000Z", outcome: "skipped", reason: "Mia is paused" }, { at: "2026-12-04T00:00:00.000Z", outcome: "running" }, ...history]);
   assert.ok(record.length < 1_500, `bounded: ${record.length} characters for 500 runs`);
   assert.equal(record.split("\n- ").length - 1, 3, "its last three runs");
-  assert.match(record, /- 2026-12-03 00:00Z: failed \(x{200}\) — reported: Checked: 3 new orders\./, "a failure with why, cut to a line");
+  assert.match(record, /failed \[expired permissions, policy legacy\]/);
+  assert.doesNotMatch(record, /xxxx|Checked: 3/);
   assert.doesNotMatch(record, /skipped|running|paused/, "a window that did not run is said once, by the note about skipped windows, not here");
   assert.match(record, /Keep what the next run needs[^\n]*with Checkpoint/, "and it says where to keep what the next run needs");
 });

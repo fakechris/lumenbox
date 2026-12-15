@@ -8,6 +8,8 @@ import assert from "node:assert/strict";
 import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { AgentRegistry } from "../agents/registry.ts";
+import { describeAuthority, historicalRecall, runBoundary } from "./routine-authority.ts";
+import { RoutineGrantLedger, routineContentHash } from "./routine-grants.ts";
 import { ExceptionLedger, noteRoutineEnd } from "./exceptions.ts";
 import { PendingWork } from "./pending-work.ts";
 import { RoutineResultLedger } from "./routine-resolve.ts";
@@ -20,6 +22,43 @@ import { owedWorldOf, settleWork, workOfRun } from "./work-owed.ts";
 import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
 
 useTempDirCleanup();
+
+test("a resumed routine rebuilds only its own history and marks memory without changing the stored fact", () => {
+  const entries = ["past", "current", "current"].map(turnId => ({ role: "user" as const, text: "note", at: "", turnId }));
+  assert.equal(runBoundary(entries, "current", true), 1);
+  assert.equal(runBoundary(entries, "new", false), entries.length);
+  const fact = { at: "", kind: "fact" as const, text: "Use the old relay", policyGeneration: "v1" };
+  const projection = historicalRecall({ records: [fact], omitted: 0, excluded: 0, method: "empty" });
+  assert.match(projection.records[0]!.text, /expired permissions, policy v1/);
+  assert.equal(fact.text, "Use the old relay");
+});
+
+test("policy inspection returns the offered snapshot without declaring an outcome, and grants change its generation", async () => {
+  const slug = "daily", agentId = "agent-a", boxId = "box-a";
+  const dir = tempDir("policy-");
+  const ledger = new RoutineGrantLedger({ path: join(dir, "grants.jsonl") });
+  const files = { "SKILL.md": "daily" }, contentHash = routineContentHash(files);
+  const declared = [{ action: "post_update" as const, channel: "feishu", target: "ops" }];
+  const run: RoutineRunMarks = { state: "taken", hostOutbound: true, routineSlug: slug };
+  const read = () => describeAuthority(run, agentId, boxId, {
+    routineOutbound: { declared: async () => declared, resolve: async () => ({ slug, boxId, contentHash, declared, dir, files }) },
+    policy: { checkRoutineOutbound: check => ledger.verify(check) },
+  }, [{ name: ROUTINE_OUTCOME_TOOL }, { name: "read_file" }]);
+  const initial = await read();
+  assert.match(initial.text, /requires owner approval/);
+  run.previousAuthority = initial.stamp;
+  ledger.approve({ agentId, slug, grants: declared, contentHash, by: "user:owner" });
+  run.authority = await read();
+  assert.notEqual(run.authority.stamp.generation, initial.stamp.generation);
+  assert.match(run.authority.text, /Permissions changed since the previous run: routes/);
+  assert.match(run.authority.text, /"ops"\] approved/);
+  assert.doesNotMatch(run.authority.text, /\bbash\b/);
+  const inspect = () => dispatchRoutineOutcome({ outcome: "inspect" }, routineConversation(slug), () => run);
+  assert.deepEqual(inspect(), { text: run.authority.text });
+  assert.equal(run.declared, undefined);
+  run.state = "ended";
+  assert.ok(inspect().isError);
+});
 
 test("ReportRoutineOutcome validates outcomes, requires reasons on blocked/failed, and refuses non-routine conversations", () => {
   const def = routineOutcomeToolDefinition();
