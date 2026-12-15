@@ -24,9 +24,8 @@ export function personOfChatKey(chatKey: string): string | undefined {
 
 /**
  * A send that writes to a person first. A vendor's refusal (a 4xx that is not rate limiting: the
- * app may not start one-to-one chats, the person is outside its range) is worded so the outbox
- * reads it as a verdict (`conversationGone`): recorded once, shown with the other delivery
- * problems, not retried. Anything else is thrown as it came, and is tried again as any send is.
+ * app may not start one-to-one chats, the person is outside its range) is described for
+ * the reader only. The error wording never authorizes replay or closes the receipt.
  */
 export async function writingFirst(send: () => Promise<void>): Promise<void> {
   try { await send(); } catch (error) {

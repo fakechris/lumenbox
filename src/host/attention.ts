@@ -182,7 +182,7 @@ export interface AttentionInput {
    * who can act on all of it would be a strange kind of privacy.
    */
   /** Messages the host could not get into a chat after its retries (INV-1460): everyone's, since no person is in them yet. */
-  undeliverable?: readonly { id: string; chatKey: string; purpose: string; attempts: number; lastError?: string }[];
+  undeliverable?: readonly { id: string; chatKey: string; purpose: string; attempts: number; uncertain?: boolean; lastError?: string }[];
   /** Replies to a chat whose send was not confirmed and that are still owed (delivery-recovery.ts `unsent`, INV-2849). */
   unsentReplies?: readonly (UnsentReply & { standing?: UnsentStanding; ownerId?: string })[];
   /** The chat a task's conversation delivers to, so an undeliverable message is matched to its task (INV-1464). */
@@ -515,7 +515,9 @@ export function attentionFor(input: AttentionInput): Attention {
       kind: "undeliverable",
       ref: receipt.chatKey,
       ...said("door", { where: receipt.chatKey, what: receipt.purpose }), ignored: { code: "undelivered" },
-      detail: `${receipt.attempts} attempts${receipt.lastError !== undefined ? `; last: ${receipt.lastError}` : ""}; check the door, or the message stays pending`,
+      detail: receipt.uncertain
+        ? `Delivery unconfirmed (${receipt.id}). Check the destination before retrying.`
+        : `${receipt.attempts} attempts${receipt.lastError !== undefined ? `; last: ${receipt.lastError}` : ""}; check the door, or the message stays pending`,
       place: { view: "settings", pane: "doors" },
     });
   }
