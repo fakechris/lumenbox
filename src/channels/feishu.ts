@@ -216,15 +216,6 @@ export function markdownPost(text: string): string {
 export { looksLikeMarkdown } from "./markdown.ts";
 
 /**
- * Feishu words a malformed post as a content/format problem; the network words
- * itself otherwise. Only the former earns the plain-text fallback.
- */
-function isContentRefusal(error: unknown): boolean {
-  const detail = error instanceof Error ? error.message : String(error);
-  return /content|format|invalid|incorrect/i.test(detail);
-}
-
-/**
  * A chatKey split into the room and, when the key names one, the topic thread in it.
  *
  * `feishu:{chatId}` addresses the room; `feishu:{chatId}:{rootId}` addresses one topic
@@ -2079,21 +2070,10 @@ export class FeishuChannel implements ChannelAdapter {
     // Markdown or plain is decided once for the whole message: per-chunk decisions
     // would render a long message's plain halves with literal ** markers.
     const markdown = looksLikeMarkdown(text);
-    let degraded = false;
     for (let at = 0; at < text.length; at += FeishuChannel.CHUNK) {
       const chunk = text.slice(at, at + FeishuChannel.CHUNK);
-      if (markdown && !degraded) {
-        try {
-          await connectRetry(() => this.post(chatId, "post", markdownPost(chunk), anchor, chatKey));
-          continue;
-        } catch (error) {
-          // A refused post is about the formatting; the words still deserve
-          // delivery, so this chunk and every later one goes as plain text.
-          if (!isContentRefusal(error)) throw error;
-          degraded = true;
-        }
-      }
-      await connectRetry(() => this.post(chatId, "text", JSON.stringify({ text: chunk }), anchor, chatKey));
+      const content = markdown ? markdownPost(chunk) : JSON.stringify({ text: chunk });
+      await connectRetry(() => this.post(chatId, markdown ? "post" : "text", content, anchor, chatKey));
     }
   }
 
