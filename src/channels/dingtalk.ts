@@ -474,15 +474,6 @@ export class DingTalkChannel implements ChannelAdapter {
   private readonly cardPresses: CardPresses;
   private cardCounter = 0;
 
-  /**
-   * Texts just admitted, fingerprint → first-arrival ms. The wire mints a fresh
-   * msgId when a sender's client retries, so the msgId dedupe above cannot see a
-   * message that arrives twice within seconds — the words can. Observed: one paste
-   * delivered as two frames 0.9s apart under two msgIds, both admitted, the prompt
-   * written into the transcript twice. Memory-only, pruned by age and size.
-   */
-  private readonly recentTexts = new Map<string, number>();
-
   constructor(
     private readonly clientId: string,
     private readonly clientSecret: string,
@@ -639,31 +630,6 @@ export class DingTalkChannel implements ChannelAdapter {
   private discard(messageId: string | undefined, reason: string): void {
     this.log(`channel ${this.name}: dropped ${messageId ?? "?"} — ${reason}`);
     if (messageId !== undefined) this.ingress?.decided(messageId, "dropped", reason);
-  }
-
-  /**
-   * Whether these exact words landed in this room moments ago, recording first
-   * sights. Whitespace is collapsed because the two copies of one send differ in
-   * envelope (text vs rich text) more reliably than in spacing. A person who
-   * genuinely repeats a line inside the window loses the repeat — the cheap price
-   * of not running one prompt twice; the window is deliberately short.
-   */
-  private isRepeatedArrival(chatKey: string, text: string): boolean {
-    const REPEAT_WINDOW_MS = 10_000;
-    const now = Date.now();
-    const fingerprint = `${chatKey}\u0000${text.replace(/\s+/g, " ").trim()}`;
-    const seenAt = this.recentTexts.get(fingerprint);
-    // Refreshed on every admission, not just the first sight: a timestamp pinned at
-    // first-ever sight goes blind from the second occurrence onward — a retry 30s
-    // after the first pass reads as expired, and its own retry 1s later runs free.
-    this.recentTexts.set(fingerprint, now);
-    if (this.recentTexts.size > 512) {
-      for (const [key, at] of this.recentTexts) {
-        if (now - at > 60_000 || this.recentTexts.size > 512) this.recentTexts.delete(key);
-        else break;
-      }
-    }
-    return seenAt !== undefined && now - seenAt < REPEAT_WINDOW_MS;
   }
 
   /** An access token, cached to just shy of its stated expiry, fetched in one flight. */
@@ -882,7 +848,10 @@ export class DingTalkChannel implements ChannelAdapter {
       this.discard(inboundId !== "" ? inboundId : undefined, "no sender identity on the message");
       return;
     }
-    const messageId = typeof payload.msgId === "string" && payload.msgId !== "" ? payload.msgId : undefined;
+    // Use the same identity as the durable ingress log. When no business id is
+    // provided we can recognise only the same transport frame. Distinct ids may
+    // be independent instructions even if the same person sends identical text.
+    const messageId = inboundId || undefined;
     if (messageId !== undefined && this.alreadySeen(messageId)) {
       this.discard(messageId, "delivered more than once");
       return;
@@ -925,14 +894,6 @@ export class DingTalkChannel implements ChannelAdapter {
       const rendered = flattenRichText(payload.content?.richText);
       body = rendered.text.trim();
       embeddedPictures = rendered.pictureCodes;
-    }
-
-    // Ahead of the nudge and the turn: a retried send carries a fresh msgId, so
-    // this is the only net that catches it, and a caught duplicate should not
-    // spend picture downloads on its way out.
-    if (body !== "" && this.isRepeatedArrival(chatKey, body)) {
-      this.discard(messageId ?? transportId, "the same words arrived twice within seconds");
-      return;
     }
 
     if (body === "") {
