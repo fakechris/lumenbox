@@ -89,6 +89,7 @@ import { AGENT_NICE, reapSpool, runShell, withoutBoxToken } from "./shell-servic
 import { AcpOpenError, AcpService } from "./acp-service.ts";
 import { ExecutionScopes } from "./execution-scopes.ts";
 import { JobService } from "./job-service.ts"; import { JobLimitError, jobLimitsFrom } from "./job-limits.ts"; import { logLimitsFrom } from "./log-retention.ts"; import { diskSpace, outputLimitsFrom } from "./job-output-guard.ts";
+import { BrowserConsent } from "../protocol/browser-consent.ts";
 import { BrowserService, StaleSnapshotError, IrreversibleActionError } from "./browser-service.ts";
 import { handleSiteSessionOp } from "./browser-session-handoff.ts";
 import { BrowserEndpointRegistry, EndpointConflictError } from "./browser-endpoints.ts";
@@ -214,7 +215,7 @@ async function handleHealth(): Promise<HealthResult> {
     version: daemonBuild.version, build: daemonBuild,
     ...(imageContract() !== undefined ? { contract: imageContract()! } : {}),
     capabilities: offeredCapabilities(!HEADLESS || nativeScreen !== undefined),
-    protocol: BOXD_PROTOCOL, protocolMin: BOXD_CALLER_MIN, boot_id: BOOT_ID,
+    protocol: BOXD_PROTOCOL, protocolMin: BOXD_CALLER_MIN, boot_id: BOOT_ID, browserApprovalKey,
     ...(!HEADLESS || nativeScreen !== undefined ? { desktop_driver: nativeScreen?.capabilities ?? X11_DESKTOP_CAPABILITIES, desktop_contract: { version: 1 as const, snapshot_refs: true as const, final_observation: true as const, batch_progress: true as const } } : {}),
     display, work_dir: DOWNLOAD_ROOT,
     ...(HEADLESS ? { headless: true, confinement: confinement?.state() ?? { active: false, reason: "no confinement" } } : {}),
@@ -395,6 +396,7 @@ function proxyVnc(req: IncomingMessage, res: ServerResponse, path: string): void
 type Handler = (body: any) => Promise<unknown>;
 
 /** Background jobs live for the life of the daemon, like the shell sessions do. */
+const browserApprovalKey = process.env.BOXD_BROWSER_APPROVAL_KEY, consent = new BrowserConsent(BOOT_ID, browserApprovalKey);
 const scopes = new ExecutionScopes(BOOT_ID);
 const jobs = new JobService(undefined, jobLimitsFrom(process.env), logLimitsFrom(process.env), outputLimitsFrom(process.env), diskSpace); jobs.watchMemory(); jobs.watchLogs(); // per-job memory and per-agent limits (INV-1557)
 /** Delegated engines kept alive between prompts (INV-1234); same directory as the jobs. */
@@ -525,18 +527,11 @@ const browserRoute = async (body: BrowserRequest): Promise<BrowserResponse> => d
         const result = await browser.read(display);
         return { url: result.url, title: "", snapshot: "", text: result.text, ...(result.note !== undefined ? { note: result.note } : {}) };
       }
-      case "act":
-        return browser.act(display, String(body.action ?? ""), {
-          ...(body.ref !== undefined ? { ref: body.ref } : {}),
-          ...(body.text !== undefined ? { text: body.text } : {}),
-          ...(body.key !== undefined ? { key: body.key } : {}),
-          ...(body.replace !== undefined ? { replace: body.replace } : {}),
-          ...(body.snapshot !== undefined ? { snapshot: body.snapshot } : {}),
-          ...(body.find !== undefined ? { find: body.find } : {}),
-          ...(body.confirmed === true ? { confirmed: true } : {}),
-          ...(body.inputApproval !== undefined ? { inputApproval: body.inputApproval } : {}),
-          ...(body.expect !== undefined ? { expect: body.expect } : {}),
-        });
+      case "act": {
+        if (!consent.consume(body)) throw new HttpError(403, "Missing, stale or invalid browser consent. Request fresh approval.");
+        const { ref, text, key, replace, snapshot, find, approvedFinding, inputApproval, expect } = body;
+        return browser.act(display, String(body.action ?? ""), { ref, text, key, replace, snapshot, find, approvedFinding, inputApproval, expect });
+      }
       case "scroll":
         return browser.scroll(display, String(body.direction ?? "down"), Number(body.amount ?? 3));
       case "upload":
@@ -915,8 +910,8 @@ const routes: Record<string, Handler> = {
 
   "POST /fs/read": (body: ReadFileRequest): Promise<ReadFileResult> =>
     readFile(body),
-  "POST /fs/write": (body: WriteFileRequest): Promise<WriteFileResult> =>
-    writeFile(body),
+  "POST /fs/write": (body: WriteFileRequest): Promise<WriteFileResult> => writeFile(body),
+  "POST /fs/write-report": (body: WriteFileRequest): Promise<WriteFileResult> => writeFile(body, true),
   "POST /fs/list": (body: ListDirRequest): Promise<ListDirResult> =>
     listDir(body),
   "POST /xwatchdog/events": (body: XWatchdogQuery): Promise<XWatchdogEventsResult> =>

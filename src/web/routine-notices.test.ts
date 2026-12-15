@@ -21,6 +21,7 @@ function wired(owner?: string) {
   const pushBudget = new PushBudget();
   const scheduler: Parameters<typeof routineNotices>[0] = { onLifecycle: undefined };
   const deps = {
+    noticeAllowed: ({ chatKey }: { chatKey: string }) => ["feishu:oc_ops", "dingtalk:cid_ops"].includes(chatKey),
     followUps: { compose: () => undefined, reserve: () => {}, release: () => {}, record: () => {} },
     pushBudget,
     channels: { tryPushToChat: async (chatKey: string, text: string, purpose: OutboundPurpose) => { pushed.push({ chatKey, text, purpose }); return { delivered: true }; } },
@@ -35,7 +36,8 @@ function wired(owner?: string) {
   const explain = async (which: NamedStall) => { scheduler.onLifecycle!({ kind: "stalled", stall: which }); await new Promise(resolve => setImmediate(resolve)); };
   const ended = async (which: NamedEnd) => { scheduler.onLifecycle!({ kind: "ended", ended: which }); await new Promise(resolve => setImmediate(resolve)); };
   const failed = async (which: NamedFailure) => { scheduler.onLifecycle!({ kind: "failed", failure: which }); await new Promise(resolve => setImmediate(resolve)); };
-  return { pushed, told, logged, shown, pushBudget, explain, ended, failed };
+  const idle = (deliver: string) => scheduler.onLifecycle!({ kind: "idle", days: 7, routines: [{ deliver, agent: "ada", name: "Inbox watch", slug: "watch" }] });
+  return { pushed, told, logged, shown, pushBudget, explain, ended, failed, idle };
 }
 
 test("a stalled routine never pollutes its business deliver chat; it escalates to an explicit escalate room or its owner (INV-2646, INV-2960)", async () => {
@@ -69,8 +71,8 @@ test("one that reports to no chat tells its agent's own person; an agent that is
   const shared = wired();
   await shared.explain(stall({ held: true, code: "missing_credentials", reason: "its key is not in the vault" }));
   assert.deepEqual(shared.told.map(row => row.to), ["chris", "lin"], "the admins, not everybody on the roster");
-  assert.match(shared.told[0]!.text, /Routine Inbox watch is paused: its key is not in the vault\. Fix the cause, then turn it on again in Automations\./, "one the host paused says paused, and where it is turned on");
-  assert.match(shared.told[1]!.text, /例行任务「Inbox watch」已被暂停：its key is not in the vault。处理好原因后，在“自动化”里重新开启它。/);
+  assert.equal(shared.told.every(row => !row.text.includes("Inbox watch") && !row.text.includes("vault")), true);
+  assert.notEqual(shared.told[0]!.text, shared.told[1]!.text);
   assert.deepEqual(shared.logged, [], "somebody was reached");
 });
 
@@ -189,4 +191,38 @@ test("an organisation's failing routine is said from its exception episode: thre
   assert.match(told[1]!, new RegExp(`since ${opened.slice(0, 16).replace("T", " ")}`), "and the chat says the same opening");
   assert.equal(hooked[1]!.occurredAt, clock.toISOString(), "and closed at the success");
   help.stop();
+});
+
+test("routine notice destinations are exact operator entries and revocation takes effect immediately", async () => {
+  const { permitsNotice } = await import("./routine-notice-route.ts");
+  const { tempDir } = await import("../testing/temp-dir.ts");
+  const { writeFileSync } = await import("node:fs");
+  const path = tempDir("notice-ops-") + "/routes.json";
+  const row = { agent: "ada", boxId: "box", slug: "watch", purpose: "escalate" as const, chatKey: "im:ops" };
+  assert.equal(permitsNotice(row, path), false);
+  writeFileSync(path, JSON.stringify([row]));
+  assert.equal(permitsNotice(row, path), true);
+  for (const key of Object.keys(row)) assert.equal(permitsNotice({ ...row, [key]: "other" }, path), false);
+  writeFileSync(path, "[");
+  assert.equal(permitsNotice(row, path), false);
+});
+
+test("an unapproved room gets no lifecycle notices even when it has a valid address", async () => {
+  const room = wired();
+  const common = { agent: "ada", slug: "watch", name: "Sensitive", deliver: "im:private", escalate: "im:private", reason: "Sensitive" };
+  await room.explain(stall({ ...common, urgency: "urgent" }));
+  await room.failed(common);
+  await room.ended({ ...common, code: "until", value: "2026-12-01" });
+  room.idle(common.deliver);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(room.pushed, []);
+  assert.equal(room.told.length, 8);
+  assert.equal(room.told.every(row => !row.text.includes("Sensitive")), true);
+});
+
+test("an explicit administrator audience gets a review prompt, not private details", async () => {
+  const room = wired("owner");
+  await room.failed({ agent: "ada", slug: "sensitive", name: "sensitive", escalate: "admins", reason: "sensitive" });
+  assert.deepEqual(room.told.map(row => row.to), ["chris", "lin"]);
+  assert.doesNotMatch(JSON.stringify(room.told), /sensitive/);
 });

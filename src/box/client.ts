@@ -4,6 +4,8 @@
  * Everything the agent does inside the box goes through here.
  */
 
+import { browserKey, browserPublicKey } from "./browser-key.ts";
+import { signAction } from "../protocol/browser-consent.ts";
 import { withBrowserSites } from "./browser-sites-feed.ts";
 import { boxFetch } from "./box-tls.ts"; // over HTTPS the box's certificate is checked or pinned (docs/106 §5 R7)
 import { BOX_PROTOCOL_HEADER } from "../protocol/box-negotiation.ts";
@@ -79,7 +81,8 @@ export class BoxError extends Error {
     message: string,
     readonly status?: number,
     readonly kind: BoxFailure = "protocol",
-    readonly sensitiveInput?: SensitiveInput
+    readonly sensitiveInput?: SensitiveInput,
+    readonly finding?: string
   ) {
     super(message);
     this.name = "BoxError";
@@ -188,7 +191,8 @@ export class BoxClient {
             `be refused again.`,
           response.status,
           "refused",
-          response.status === 428 ? parseSensitiveInput((parsed as { sensitiveInput?: unknown }).sensitiveInput) : undefined
+          response.status === 428 ? parseSensitiveInput((parsed as { sensitiveInput?: unknown }).sensitiveInput) : undefined,
+          response.status === 428 ? message : undefined
         );
       }
       return parsed as T;
@@ -530,8 +534,17 @@ export class BoxClient {
     });
   }
 
-  writeFile(path: string, content: string): Promise<WriteFileResult> {
-    return this.post<WriteFileResult>("/fs/write", { path, content });
+  async writeFile(path: string, content: string, reportPath?: string): Promise<WriteFileResult> {
+    if (reportPath === undefined) return this.post<WriteFileResult>("/fs/write", { path, content });
+    if (path !== reportPath) throw new BoxError("Report path changed before dispatch.", undefined, "refused");
+    // Old boxes would silently ignore an unfamiliar flag on /fs/write.
+    try { return await this.post<WriteFileResult>("/fs/write-report", { path, content }); }
+    catch (error) {
+      if (error instanceof BoxError && error.status === 404) {
+        throw new BoxError("This Box cannot verify the report path. Update the Box or return the report in the reply. No file was written.", 404, "refused");
+      }
+      throw error;
+    }
   }
 
   /**
@@ -568,8 +581,16 @@ export class BoxClient {
    * Drives the browser on a desktop. Longer than the default timeout because a page
    * that is slow to settle is normal, and the service already bounds its own waits.
    */
-  browser(request: BrowserRequest): Promise<BrowserResponse> {
-    return this.post<BrowserResponse>(request.executionScope ? "/browser/scoped" : "/browser", withBrowserSites(request), 120_000);
+  async browser(request: BrowserRequest): Promise<BrowserResponse> {
+    let body = withBrowserSites(request);
+    if (request.confirmed) {
+      const health = await this.health();
+      if (!health.boot_id || health.browserApprovalKey !== browserPublicKey()) {
+        throw new BoxError("Update the Box or provision the host browser approval public key before retrying.", 403, "refused");
+      }
+      body = signAction(body, health.boot_id, browserKey());
+    }
+    return this.post<BrowserResponse>(request.executionScope ? "/browser/scoped" : "/browser", body, 120_000);
   }
 
   listDir(path: string, workOnly = false): Promise<ListDirResult> {

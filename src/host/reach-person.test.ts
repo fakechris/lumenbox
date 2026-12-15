@@ -183,3 +183,10 @@ test("a vendor that will not let the bot write first is a delivery problem, reco
   assert.deepEqual(outbox.entries().map(receipt => [receipt.chatKey, receipt.status]), [["ding:@ana", "dropped"]], "one receipt, closed with the reason");
   assert.equal(outbox.pending().length, 0, "and nothing is left to retry");
 });
+
+test("rejection of a later chunk and errors that only look like refusals leave delivery uncertain", async () => {
+  const { FirstContactDenied, writingFirst } = await import("../channels/person-chat.ts");
+  const { NotDelivered } = await import("./outbox.ts");
+  await assert.rejects(writingFirst(["a", "b"], async text => { if (text === "b") throw new FirstContactDenied("403"); }), FirstContactDenied);
+  await assert.rejects(writingFirst(["a"], async () => { throw new Error("403 Forbidden"); }), error => !(error instanceof NotDelivered));
+});

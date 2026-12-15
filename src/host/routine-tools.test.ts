@@ -114,7 +114,7 @@ test("formatForkPrompt and formatForkSteerPrompt preserve routine delegation con
   assert.match(FORK_PROMPT_LINE, /host:fork/, "child fork prompt explains host:fork relay standing");
 });
 
-test("an unbound synthetic turn withholds Fork, Orchestrate, Delegate, and SendToAgent unless allowed-tools declares them (INV-2957)", async () => {
+test("an unbound turn withholds delegation and run-only tools, a scheduled run gets its declared scope (INV-2957)", async () => {
   const offeredByCase: Record<string, string[]> = {};
 
   // 1) Unattended routine without allowed-tools: orchestration tools withheld.
@@ -149,12 +149,15 @@ test("an unbound synthetic turn withholds Fork, Orchestrate, Delegate, and SendT
     team: [{ name: "Nova" }, { name: "Rex" }],
     says: [],
     drive: async ({ bus, frontId }) => {
+      const toolScope = ["read_file", "Fork", "SendToAgent", "SendRoutineMessage"];
+      registerScenarioRun(bus, "routine/cluster-watch", "run-declared", toolScope);
       bus.sendFromUser(frontId, SCHEDULED_TRIGGER, {
+        routineRunId: "run-declared",
         conversation: "routine/cluster-watch",
         steerable: false,
         lane: "background",
         synthetic: true,
-        toolScope: ["read_file", "Fork", "SendToAgent", "SendRoutineMessage"],
+        toolScope,
       });
       await bus.runExclusive(frontId, { conversation: "routine/cluster-watch" });
     },

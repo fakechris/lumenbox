@@ -29,15 +29,16 @@ const reply = (text: string): Anthropic.Message => ({
 test("a plan out of usage is usage_limit and is not retried; a busy provider still is", () => {
   assert.equal(classifyFailure(TOKEN_PLAN_2056), "usage_limit");
   for (const text of ["You exceeded your current quota, please check your plan", "insufficient_quota", "Your credit balance is too low", "out of credits", "余额不足"]) {
-    assert.equal(classifyFailure(Object.assign(new Error(text), { status: 429 })), "usage_limit", text);
+    assert.equal(classifyFailure(Object.assign(new Error(text), { status: 429 })), "capacity", text);
   }
   const decision = decideRetry({ error: TOKEN_PLAN_2056, attempt: 1, aborted: false, outputProduced: false });
   assert.equal(decision.retry, false);
   assert.match(decision.reason, /out of usage/);
   // Ordinary capacity is unchanged.
   assert.equal(classifyFailure(Object.assign(new Error("slow down"), { status: 429 })), "capacity");
-  assert.equal(classifyFailure(new Error("Overloaded")), "capacity");
-  assert.equal(decideRetry({ error: new Error("Overloaded"), attempt: 1, aborted: false, outputProduced: false }).retry, true);
+  const overloaded = Object.assign(new Error("Overloaded"), { status: 529 });
+  assert.equal(classifyFailure(overloaded), "capacity");
+  assert.equal(decideRetry({ error: overloaded, attempt: 1, aborted: false, outputProduced: false }).retry, true);
 });
 
 test("five agents on one exhausted plan: one call per rest window, one notice, and back after it resets", async () => {
@@ -103,7 +104,7 @@ test("a reset time the provider gives is believed; retry now ends the rest; acco
   let clock = Date.parse("2026-11-04T09:00:00Z");
   const rests = new ProviderRests({ now: () => clock });
   const reset = new Date(clock + 3 * 3_600_000).toISOString();
-  const withReset = Object.assign(new Error("usage limit reached"), { status: 429, headers: { "anthropic-ratelimit-tokens-reset": reset } });
+  const withReset = Object.assign(new Error("usage limit reached"), { status: 429, error: { code: "insufficient_quota" }, headers: { "anthropic-ratelimit-tokens-reset": reset } });
   const a = accountOf({ label: "A", baseUrl: "https://a" }, "k"), b = accountOf({ label: "B", baseUrl: "https://b" }, "k");
   assert.notEqual(a, b);
   assert.equal(accountOf({ label: "A", baseUrl: "https://a" }, "k"), a, "stable");
@@ -199,4 +200,17 @@ test("a forecast hold is refused before the call and is not retried; a real 2056
   } finally {
     setRejectionNote(() => undefined);
   }
+});
+
+test("a diagnostic cannot stop other agents or schedule an account reset", () => {
+  const rests = new ProviderRests({ now: () => 0, steps: [60_000] });
+  const message = "insufficient_quota (2056) resets at 2038-01-01T00:00:00Z";
+  for (const [status, kind] of [[401, "permanent"], [429, "capacity"], [500, "transient"]] as const) {
+    const error = Object.assign(new Error(message), { status });
+    assert.equal(classifyFailure(error), kind);
+    assert.equal(rests.failed("a", "vendor", error), false);
+    assert.equal(rests.check("a").refuse, false);
+  }
+  assert.equal(rests.failed("a", "vendor", Object.assign(new Error(message), { status: 429, error: { code: "insufficient_quota" } })), true);
+  assert.equal(rests.list()[0]?.until, new Date(60_000).toISOString());
 });

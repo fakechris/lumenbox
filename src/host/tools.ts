@@ -2481,7 +2481,7 @@ export async function dispatchTool(
   if (createsPersonResponse(name, input) && context.personCanAnswer !== true && !forkRefusal) {
     return { text: `${name} is unavailable without a live person on this turn. Continue without creating a request or card.`, isError: true };
   }
-  const gated = await routineShellGate(toolGateRequest(name, input, context), context); if ("refused" in gated) return { text: gated.refused, isError: true };
+  const gated = await routineShellGate(toolGateRequest(name, input, context), context); if ("refused" in gated) return { text: gated.refused, isError: true, outcome: "refused" };
   if (owner?.resources) context = owner.resources.bind(context, expired, async () => {
     if (gated.offline) return true;
     const latest = await routineShellGate(toolGateRequest(name, input, context), context);
@@ -3361,7 +3361,7 @@ async function invokeTool(name: string, input: Record<string, unknown>, context:
       const standingEdited = standingFileOf(path, context.agent.id, standingRoot(boxOf(context)));
       const editCap = standingEdited === undefined ? undefined : capRefusal(standingEdited, updated, workDir(boxOf(context)));
       if (editCap !== undefined) return { text: editCap, isError: true };
-      await box.writeFile(path, updated);
+      await box.writeFile(path, updated, gated.request.reportPath);
       if (standingEdited !== undefined) writeStandingFromAgent(context.registry.dirFor(context.agent.id), context.agent.profile.name, standingEdited, updated);
       // Recorded like any other write, so the next writer still sees a conflict rather
       // than overwriting an edit nobody else knows happened.
@@ -3452,7 +3452,7 @@ async function invokeTool(name: string, input: Record<string, unknown>, context:
       const standingWritten = standingFileOf(path, context.agent.id, standingRoot(boxOf(context)));
       const writeCap = standingWritten === undefined ? undefined : capRefusal(standingWritten, written, workDir(boxOf(context)));
       if (writeCap !== undefined) return { text: writeCap, isError: true };
-      const result = await box.writeFile(path, written);
+      const result = await box.writeFile(path, written, gated.request.reportPath);
       if (standingWritten !== undefined) writeStandingFromAgent(context.registry.dirFor(context.agent.id), context.agent.profile.name, standingWritten, written);
       // Its own write is the newest thing it has seen, so writing twice in a row is not a conflict
       // with itself.
@@ -3784,7 +3784,7 @@ async function invokeTool(name: string, input: Record<string, unknown>, context:
         // request goes back confirmed; without one the agent is told to wait, and that
         // asking again does not help until a person answers.
         if (error instanceof BoxError && error.status === 428) {
-          const finding = message.replace(/^IRREVERSIBLE:\s*/, "");
+          const finding = (error.finding ?? message).replace(/^IRREVERSIBLE:\s*/, "");
           const observed = name === "browser_act" && request.action === "type" ? parseSensitiveInput(error.sensitiveInput) : undefined;
           const sensitive = observed !== undefined && observed.valueHash === inputValueHash(request.text ?? "") ? observed : undefined;
           if (context.policy === undefined) {
@@ -3811,7 +3811,7 @@ async function invokeTool(name: string, input: Record<string, unknown>, context:
             return { text: outcomeLine("refused", decision.reason), isError: true, ...(decision.approval !== undefined ? { approval: { id: decision.approval.id } } : {}) };
           }
           try {
-            return afterCommit(writePathKey(context.agent.id, context.conversation), input, render(await box.browser({ ...request, confirmed: true, ...(sensitive !== undefined ? { inputApproval: { ...sensitive, expiresAt: decision.inputExpiresAt ?? Date.now() + SENSITIVE_INPUT_TTL_MS } } : {}) })));
+            return afterCommit(writePathKey(context.agent.id, context.conversation), input, render(await box.browser({ ...request, confirmed: true, approvedFinding: finding, ...(sensitive !== undefined ? { inputApproval: { ...sensitive, expiresAt: decision.inputExpiresAt ?? Date.now() + SENSITIVE_INPUT_TTL_MS } } : {}) })));
           } catch (again) {
             const why = again instanceof Error ? again.message : String(again);
             return { text: outcomeLine(boxErrorOutcome(again) ?? "failed", why), isError: true, outcome: boxErrorOutcome(again) ?? "failed" };

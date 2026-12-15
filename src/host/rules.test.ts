@@ -101,8 +101,8 @@ test("a rule can be written about one person, and an unattributed turn never inh
   assert.deepEqual(mine.principals, ["Chris"]);
 
   const input = { command: "git push origin HEAD" };
-  assert.equal(ruleMatches(mine, "bash", input, { name: "Chris" }), true);
-  assert.equal(ruleMatches(mine, "bash", input, { id: "p-chris", name: "chris" }), true, "the name matches whatever its case");
+  assert.equal(ruleMatches(mine, "bash", input, { name: "Chris" }), false);
+  assert.equal(ruleMatches(mine, "bash", input, { id: "p-chris", name: "chris" }), false, "a caller cannot supply the binding");
   assert.equal(ruleMatches(mine, "bash", input, { name: "Mia" }), false, "somebody else's identical command still asks");
   assert.equal(ruleMatches(mine, "bash", input, undefined), false, "a schedule, a webhook or a restart inherits nothing");
   assert.equal(ruleMatches(mine, "bash", { command: "git tag v1" }, { name: "Chris" }), false, "and it is still about the command");
@@ -164,6 +164,38 @@ test("the grammar's example parses, and every key the grammar lists reaches the 
       if (field.list) assert.deepEqual(spelled[field.target], rule![field.target], `${alias} is ${field.key}`);
     }
   }
+});
+
+test("a unique operator name binds once to its registered id, surviving renames and restart", () => {
+  const dir = tempDir("rule-subjects-");
+  writeFileSync(join(dir,"named.md"),file("effect: allow\nagent: mia\nprincipal: chris"));
+  const roster = {agents: [{id: "a1",name: "Mia"}], principals: [{id:"p1",name:"Chris"}]};
+  const load = () => new RuleStore(dir, undefined, undefined, () => roster);
+  const call = (store:RuleStore, agentId:string, id:string) => store.decide("bash", {}, {agentId, id, name:"Chris", agentName:"Mia"});
+  assert.equal(call(load(),"a1","p1")?.effect, "allow");
+  roster.agents = [{id:"a2",name:"Mia"}];
+  roster.principals = [{id:"p2",name:"Chris"}];
+  const restarted = load();
+  assert.equal(call(restarted,"a1","p1")?.effect,"allow");
+  assert.equal(call(restarted,"a2","p1"),undefined);
+  assert.equal(call(restarted,"a1","p2"),undefined);
+  assert.equal(call(restarted,"A1","p1"),undefined);
+});
+
+test("ambiguous aliases never become authority after a rename. Explicit ids remain usable", () => {
+  const dir = tempDir("rule-collision-");
+  const path = join(dir,"named.md");
+  writeFileSync(path,file("effect: allow\nagent: Nova"));
+  const agents = [{id:"a1",name:"Nova"},{id:"a2",name:"NOVA"}];
+  const store = new RuleStore(dir, undefined, undefined, () => ({agents,principals:[]}));
+  assert.equal(store.ignored().length,1);
+  agents.pop();
+  store.reload();
+  assert.equal(store.decide("bash", {}, {agentId:"a1"}),undefined);
+  writeFileSync(path,file("effect: allow\nagent: a1"));
+  store.reload();
+  assert.equal(store.decide("bash", {}, {agentId:"a1"})?.effect,"allow");
+  assert.equal(store.decide("bash", {}, {agentId:"a2", agentName:"a1"}),undefined);
 });
 
 test("operator resource allowances require a consumed resource field", () => {

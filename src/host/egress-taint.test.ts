@@ -88,3 +88,42 @@ test("office tools and connector calls share one service identity and track outs
     assert.equal(taintOf({ tool: other, input, turnId }, state, [])?.rule, "first-use");
   }
 });
+
+test("sensitive reads survive active-turn pressure and a process restart without retaining service exemptions", async () => {
+  const { StepLedger } = await import("./resume.ts");
+  const { mkdtempSync, rmSync, writeFileSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const root = mkdtempSync(join(tmpdir(),"turn-sources-"));
+  try {
+    const path = join(root,"steps");
+    const steps = new StepLedger(path);
+    const active = new TurnTaint();
+    active.track("fresh", steps);
+    assert.deepEqual(new StepLedger(path).sourcesOf("fresh"),[]);
+    assert.deepEqual(steps.stepsOf("fresh"),{known:false,open:[]});
+    assert.deepEqual(steps.sourcesOf("absent"),["unknown"]);
+    active.track("old", steps);
+    steps.pending("old","step","opaque");
+    active.mark("old","vault");
+    active.markUsed("old","service");
+    for (let i=0; i<600; i++) active.mark(String(i),"outside");
+    const call = {turnId:"old",tool:"bash",input:{}};
+    assert.ok(taintOf(call,active,[]));
+    const recovered = new TurnTaint();
+    recovered.track("old",new StepLedger(path),"old");
+    assert.ok(taintOf(call,recovered,[]));
+    assert.equal(recovered.hasUsed("old","service"),false);
+    recovered.close("old");
+    assert.deepEqual(recovered.sourcesOf("old"),[]);
+    active.track("clean",steps);
+    steps.pending("clean","read","opaque");
+    recovered.track("clean",new StepLedger(path),"clean");
+    assert.deepEqual(recovered.sourcesOf("clean"),[]);
+    writeFileSync(path,JSON.stringify({event:"pending",turnId:"legacy",toolUseId:"step",name:"opaque"}));
+    recovered.track("legacy",new StepLedger(path),"legacy");
+    assert.ok(taintOf({...call,turnId:"legacy"},recovered,[]));
+    recovered.track("failed",new StepLedger(root));
+    assert.throws(() => recovered.mark("failed","vault"));
+  } finally {rmSync(root,{recursive:true,force:true});}
+});

@@ -34,9 +34,10 @@ import { isLoopbackHost } from "../egress/loopback.ts";
  * connector's or an MCP server's result), so the first call to a service this turn has not used
  * yet asks (INV-1366) — even a read sends its arguments, which the outside text may have chosen.
  */
-export type TaintSource = "vault" | "outside";
+export type TaintSource = "vault" | "outside" | "unknown";
 
 const SOURCE_TEXT: Record<TaintSource, string> = {
+  unknown: "material from a turn without a sensitivity checkpoint",
   vault: "a vault secret",
   outside: "content from outside the box",
 };
@@ -53,23 +54,39 @@ export interface Taint {
 /** Where a call would reach: hosts the host could read off the input, or a target it could not. */
 export type Outbound = { hosts: string[] } | { unknown: string };
 
-/**
- * The turns that read private material, by turn id. In memory, bounded: a turn id is unique
- * and a turn is over within hours, so there is nothing to persist and nothing to grow.
- */
+/** Sources follow the open turn. Service first-use exemptions expire at restart. */
 export class TurnTaint {
   private readonly turns = new Map<string, Set<TaintSource>>();
   /** The services (MCP servers, connectors) each turn has already called, for the first-use rule. */
   private readonly used = new Map<string, Set<string>>();
+
+  private readonly ledgers = new Map<string, Pick<import("./resume.ts").StepLedger, "markSource">>();
+
+  track(id: string, steps?: Pick<import("./resume.ts").StepLedger,"markSource" | "sourcesOf" | "beginTracking">, resume?: string): void {
+    if (steps) this.ledgers.set(id, steps);
+    if (!resume) steps?.beginTracking(id);
+    if (resume) {
+      const sources = steps?.sourcesOf(resume) ?? ["unknown" as const];
+      if (resume === id) this.turns.set(id, new Set(sources));
+      else {
+        for (const source of sources) this.mark(id, source);
+        steps?.beginTracking(id);
+      }
+    }
+  }
+
+  close(id: string): void {
+    this.turns.delete(id);
+    this.used.delete(id);
+    this.ledgers.delete(id);
+  }
 
   /** Records that this turn called the service; a later call to it is not a first use. */
   markUsed(turnId: string, service: string): void {
     if (turnId === "") return;
     const set = this.used.get(turnId) ?? new Set<string>();
     set.add(service);
-    this.used.delete(turnId);
     this.used.set(turnId, set);
-    if (this.used.size > 512) this.used.delete(this.used.keys().next().value!);
   }
 
   hasUsed(turnId: string | undefined, service: string): boolean {
@@ -79,10 +96,10 @@ export class TurnTaint {
   mark(turnId: string, source: TaintSource): void {
     if (turnId === "") return;
     const set = this.turns.get(turnId) ?? new Set<TaintSource>();
+    if (set.has(source)) return;
+    this.ledgers.get(turnId)?.markSource(turnId, source);
     set.add(source);
-    this.turns.delete(turnId);
     this.turns.set(turnId, set);
-    if (this.turns.size > 512) this.turns.delete(this.turns.keys().next().value!);
   }
 
   sourcesOf(turnId: string | undefined): TaintSource[] {
@@ -151,14 +168,14 @@ export function taintOf(
   const sources = taint.sourcesOf(call.turnId);
   if (sources.length === 0) return undefined;
   // The egress rule is the vault's: a turn that only read a web page must still be able to browse.
-  if (sources.includes("vault")) {
+  if (sources.includes("vault") || sources.includes("unknown")) {
     const outbound = call.shellOffline && call.tool === "bash" ? undefined : outboundOf(call.tool, call.input);
     if (outbound !== undefined) {
       if (!("hosts" in outbound)) return { sources, target: outbound.unknown };
       if (!allHostsAllowed(outbound.hosts, allow)) return { sources, target: outbound.hosts.join(", ") };
     }
   }
-  if (sources.includes("outside")) {
+  if (sources.includes("outside") || sources.includes("unknown")) {
     const service = serviceOf(call.tool, call.input);
     if (service !== undefined && !taint.hasUsed(call.turnId, service.key)) {
       return { sources: ["outside"], target: service.label, rule: "first-use" };

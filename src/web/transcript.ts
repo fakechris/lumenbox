@@ -1,3 +1,4 @@
+import { admittedText } from "../host/admitted-text.ts";
 import { withTold } from "./said-in-thread.ts";
 /**
  * Turns a stored transcript into something a person can read.
@@ -22,7 +23,7 @@ import { entryChannel } from "../host/model-text.ts";
 import { BUDGET_REPORT, BUDGET_SLICE_REPORT } from "../host/turn-budget.ts";
 import type { HeardRow, SaidRow } from "../agents/heard-record.ts";
 import { activityPhrases, type Phrase } from "../host/activity-phrase.ts";
-import type { HistoryEntry } from "../host/compaction.ts";
+import { type HistoryEntry } from "../host/compaction.ts";
 import { personWordsIn } from "../host/person-word.ts";
 import { askCheckpoints, type AskCheckpoint } from "../host/person-ask.ts";
 import type { ConsentDecision } from "../host/consent-record.ts";
@@ -406,6 +407,13 @@ export function toDisplayEntries(
     if (words.length > 0) {
       owedOpening = true; background = false; asked.clear();
       for (const word of words) push({ kind: "text", role: "user", text: word.text, answers: { task: word.task, title: word.title, what: word.what }, ...stamp(raw) });
+      continue;
+    }
+    const spans = admittedText(raw as HistoryEntry);
+    if (spans && spans.context) {
+      owedOpening = true; background = false; asked.clear();
+      push({ kind: "text", role: "user", text: spans.person, ...stamp(raw) });
+      push({ kind: "trigger", label: "Additional context", provenance: "host", text: spans.context, ...stamp(raw) });
       continue;
     }
     if (heard.length > 0) {
