@@ -58,6 +58,15 @@ export function scopedSpawn(scoped: boolean, command: string, args: string[], op
     ? spawn("/usr/bin/python3", ["-I", "-S", "-c", supervisor, String(process.pid), command, ...args],
       { ...options, env: {}, stdio: [...options.stdio, "pipe"] })
     : spawn(command, args, options);
+  if (process.platform === "darwin" && options.detached && child.pid) {
+    // A fork racing a group signal can inherit the output pipes. Drain the original
+    // group at leader exit, before waiting for pipe close. Never signal a joined group.
+    const group = -child.pid;
+    child.once("exit", (_, signal) => {
+      if (signal !== "SIGKILL") return;
+      try { process.kill(group, "SIGKILL"); } catch { /* Group may already be gone. */ }
+    });
+  }
   if (launch && child.pid) {
     const pipe = child.stdio[3] as Duplex;
     const pid = child.pid;

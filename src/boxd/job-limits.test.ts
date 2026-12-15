@@ -21,7 +21,10 @@ function service(limits = { perAgent: 2, memoryBytes: 64 * 1024 * 1024 }) {
   const cleanup = async () => {
     const running = jobs.list().filter(job => job.running);
     for (const job of running) jobs.kill(job.job_id);
-    for (const job of running) await jobs.wait({ job_id: job.job_id, timeout_ms: 5_000 });
+    for (const job of running) {
+      const ended = await jobs.wait({ job_id: job.job_id, timeout_ms: 5_000 });
+      assert.equal(ended?.running, false, "a cancelled job must close its output pipes");
+    }
     rmSync(dir, { recursive: true, force: true });
   };
   return { jobs, start, cleanup };
