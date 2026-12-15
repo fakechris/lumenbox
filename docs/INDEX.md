@@ -15,28 +15,32 @@ this file and the headers disagree. Edit the header, not this table.
 - **handoff** — what was true at the end of a session. Historical by nature.
 - **manual** — how a person uses the product, one page per concept, in `manual/`, and one page per team in `manual/teams/`. Start at [the manual](manual/README.md).
 
+**Before changing Box permissions**, read [the governing spec](130-box-authority.md).
+It takes precedence for this subject even where a historical decision still applies to its own route.
+
 ## spec
 
 | doc | title | status | updated |
 |---|---|---|---|
-| [01-requirements](01-requirements.md) | Requirements | current | 2026-08-22 |
+| [01-requirements](01-requirements.md) | Requirements | current | 2026-12-15 |
 | [02-product](02-product.md) | Product | current | 2026-11-06 |
 | [03-architecture](03-architecture.md) | Architecture | superseded by [113-system-overview](113-system-overview.md) — four views of the whole system replace three parts and two topologies; isolation, egress, failure model and the desktop contract are restated in §6 there | 2026-11-29 |
-| [04-design](04-design.md) | Design | current | 2026-11-19 |
+| [04-design](04-design.md) | Design | current | 2026-12-15 |
 | [05-data](05-data.md) | Data | current | 2026-12-07 |
 | [08-control-plane](08-control-plane.md) | Control plane | current | 2026-11-06 |
 | [101-speaking-unprompted](101-speaking-unprompted.md) | Speaking unprompted: what a member says to a person nobody asked it to say | current | 2026-12-04 |
 | [106-stable-surface-and-client-api](106-stable-surface-and-client-api.md) | What stays stable: release lines, the stable list, remote access, and the client API | current | 2026-12-06 |
 | [109-organisation-onboarding](109-organisation-onboarding.md) | Joining an organisation: activation, a box and an agent each, the first chat, and what boxes share | current | 2026-11-29 |
-| [11-roadmap](11-roadmap.md) | Roadmap and backlog | current | 2026-09-28 |
+| [11-roadmap](11-roadmap.md) | Roadmap and backlog | current | 2026-12-15 |
 | [111-organisation-administration](111-organisation-administration.md) | Administering an organisation: who may do what, what is recorded, and the Admin's console | current | 2026-12-06 |
-| [113-system-overview](113-system-overview.md) | The whole system: who reaches what, what runs where, and where data lives | current | 2026-12-03 |
+| [113-system-overview](113-system-overview.md) | The whole system: who reaches what, what runs where, and where data lives | current | 2026-12-15 |
+| [130-box-authority](130-box-authority.md) | Box authority and agent autonomy | current | 2026-12-15 |
 | [21-dingtalk-wire](21-dingtalk-wire.md) | The DingTalk wire | current | 2026-12-11 |
-| [22-domain-model](22-domain-model.md) | The domain model: people, doors, workers, rooms | current | 2026-11-30 |
+| [22-domain-model](22-domain-model.md) | The domain model: people, doors, workers, rooms | current | 2026-12-15 |
 | [27-testing-and-release](27-testing-and-release.md) | Testing and release stability: ours, against OpenClaw and Hermes | current | 2026-12-14 |
 | [57-agent-consumer-contract](57-agent-consumer-contract.md) | Agent 消费者合同：谁去拉，谁保证，不同架构怎么统一 | current | 2026-09-15 |
 | [92-web-ui](92-web-ui.md) | The web UI's visual rules: type, spacing, components | current | 2026-11-30 |
-| [93-skills](93-skills.md) | Skills: the SKILL.md contract, where skills live, and how a skill becomes a routine | current | 2026-12-07 |
+| [93-skills](93-skills.md) | Skills: the SKILL.md contract, where skills live, and how a skill becomes a routine | current | 2026-12-15 |
 | [94-catalog](94-catalog.md) | The catalog: experts, crews, connectors and shelf templates | current | 2026-11-29 |
 | [99-user-work](99-user-work.md) | A person's work: requests, work, and what happens inside it | current | 2026-12-14 |
 | [glossary](glossary.md) | Glossary and controlled vocabulary | current | 2026-11-30 |

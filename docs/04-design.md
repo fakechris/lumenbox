@@ -3,9 +3,12 @@
      family: spec
      status: current
      domain: mechanisms
-     updated: 2026-11-19
+     updated: 2026-12-15
 -->
 # Design
+
+> [Box authority](130-box-authority.md) takes precedence for permissions inside and
+> across Boxes. Verify implementation separately for the version in use.
 
 The mechanisms, in enough detail to change them safely. Each section says what the thing does,
 then the decision that is easy to get wrong.
@@ -703,10 +706,11 @@ whose use leaves no trace is the thing an audit exists to prevent. An expired or
 unreadable expiry is dead, which is the safe direction. No read path returns a value;
 a list shows names, descriptions and grants.
 
-Delivery is coupled to host execution on purpose: a granted secret enters exactly one
-host command's environment on the operator's machine and never enters the box, never
-a file, never the prompt. A secret an agent needs *inside* the box cannot be kept out
-of it by definition, and the vault refuses that case rather than leaking into it.
+For holder and destination checks follow [the grant contract](22-domain-model.md).
+Host-only grants exclude the sandbox. An explicit sandbox grant allows a named value to
+reach a command through its environment or supported stdin path (see
+`src/host/sandbox-secrets.ts`). Assume programs inside that trust domain can read it.
+The host keeps values out of prompts and audit records.
 
 ## 27. The door out of the box
 

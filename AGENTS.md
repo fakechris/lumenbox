@@ -1,5 +1,12 @@
 # AGENTS.md
 
+**Before drafting a Box requirement, filing a bug or reviewing a change**, read
+[Box authority and agent autonomy](docs/130-box-authority.md) on current main. In an old
+worktree refresh the main reference and read the current spec there before using local
+history. Cite that revision in Involute. It governs Box permissions wherever older examples
+disagree. Compare both a working task and a forbidden crossing, including how work resumes.
+A spec describes intended behavior. Verify shipped behavior separately.
+
 How agents work on this repository. Written for whatever is reading it — Claude Code, Codex, an
 agent inside a LumenBox box — not for a person, though a person should be able to read it.
 

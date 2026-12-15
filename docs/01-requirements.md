@@ -3,9 +3,12 @@
      family: spec
      status: current
      domain: requirements
-     updated: 2026-08-22
+     updated: 2026-12-15
 -->
 # Requirements
+
+> [Box authority](130-box-authority.md) takes precedence for permissions inside and
+> across Boxes. Verify implementation separately for the version in use.
 
 Written from what the system is for, not from what it currently does. Where the two differ,
 the gap is a finding for [07-review.md](07-review.md) rather than a softened requirement.
@@ -74,7 +77,7 @@ turns, money and trust.
 - F2.3 Priority messages that interrupt work that is not user-driven.
 - F2.4 One turn at a time per agent, whatever wakes it.
 - F2.5 Agents may create agents, and may not delete or overwrite each other.
-- F2.6 Each agent has a desktop no other agent can drive.
+- F2.6 The desktop interface enforces the assigned display. Separate mutually untrusted people at the Box boundary (§N3).
 - F2.7 An agent's tools are part of what it is, and no agent can widen its own set or
   hand a colleague one it does not hold.
 
@@ -175,8 +178,9 @@ objects rather than assumptions.
 - F11.3 **Tasks.** Work that outlives one reply is an object with an assignee, a status history, and
   a reviewer whose acceptance is what "done" means — the one place the board is enforced rather than
   advisory.
-- F11.4 **Credentials.** A secret is granted to a holder with an optional expiry, used only where it
-  never enters the box, and every use is audited. No read path returns a value.
+- F11.4 **Credentials.** Grant a named secret to a holder with an optional expiry. Preserve
+  host-only grants and allow explicitly granted sandbox use. Audit resolution without
+  returning values through the management API. See [grants](22-domain-model.md).
 - F11.5 **Reach.** An agent can reach the host machine (a device, a host CLI) only through an
   explicitly enabled door, and only with a person's per-command approval.
 - F11.6 **Channels.** The agents are reachable from a chat channel, closed by default, with the same
