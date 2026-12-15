@@ -669,7 +669,7 @@ export type TranscriptEntry =
        * use for a list of uuids and never sees this field. Every agent runs in one process against
        * one clock, so ordering was never the missing piece; the link was.
        */
-      causedBy?: readonly string[];
+      causedBy?: readonly string[]; forkReceipts?: { id: string; message: string }[];
       routineRunId?: string;
       /**
        * The person opened this turn, as opposed to a teammate or the harness.
@@ -1975,12 +1975,10 @@ ${outcome.text}`;
     role: "user",
     ...openerText,
     at: new Date().toISOString(),
-    // Which messages caused this turn. Recorded on the entry rather than written into the text: it
-    // is for whoever is reconstructing what happened afterwards, and the model has no use for a
-    // list of uuids. Without it a turn holds no trace of what set it off, so "who caused this" can
-    // not be walked backwards however precisely everything was timed.
+    // Preserve the exact triggering admissions and fork receipts as metadata, never as text.
     ...(routineContext ? { routineRunId: workId } : {}),
     causedBy: inbound.map(message => message.id),
+    ...(inbound.some(m => m.forkReceipt) ? { forkReceipts: inbound.flatMap(m => m.forkReceipt ? [{ id: m.forkReceipt, message: m.id }] : []) } : {}),
     ...(personOpened ? { fromPerson: true as const } : {}), ...speakersOf(inbound),
     ...(chainHops > 0 ? { hops: chainHops } : {}),
     // A continuation wake is the host's text; compaction must never pin it as the ask (INV-766).
@@ -3354,7 +3352,7 @@ ${outcome.text}`;
               : {}),
             askUser: personCanAnswer ? deps.askUser : undefined,
             personCanAnswer,
-            chainHops,
+            chainHops, forkCauses: inbound.map(({ id, forkReceipt }) => ({ id, forkReceipt })),
             showUI: deps.showUI, tell: deps.tell, personWaiting: personCanAnswer && !silenceOffered,
             askSecret: deps.askSecret,
             handOver: personCanAnswer ? deps.handOver : undefined,

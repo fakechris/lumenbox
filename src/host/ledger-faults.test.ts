@@ -49,16 +49,16 @@ for (const seed of [884, 42, 1, 65535]) {
         const ledger = new PendingWork(path);
         const id = ledger.prepare({ agentId: "ada", parent: "main", child: "fork/one", brief: "source check" });
         ledger.admitted(id, 1);
-        const inbox = () => new Inbox<{ text: string }>(inboxPath);
+        const inbox = () => new Inbox<{ text: string; forkReceipt?: string }>(inboxPath);
         const deps: SweepDeps = {
           dropForkAdmissions: () => 0, endForkTurns: () => 0,
           lastWordsOf: () => undefined, agentExists: () => true,
           jobStatus: async () => undefined,
-          noteQueued: (_a, _c, tag) => inbox().pending().some(x => x.message.text.startsWith(tag)),
-          deliver: (agentId, text) => {
+          noteQueued: (_a, _c, id) => inbox().pending().some(x => x.message.forkReceipt === id),
+          deliver: (agentId, text, _c, _w, forkReceipt) => {
             if (point === "refuse-delivery") return false;
             if (point === "throw-before-delivery") throw new Error("injected before delivery");
-            inbox().admit(agentId, { text });
+            inbox().admit(agentId, { text, forkReceipt });
             if (point === "crash-after-delivery") throw new Error("injected after delivery");
             return true;
           },
@@ -67,9 +67,9 @@ for (const seed of [884, 42, 1, 65535]) {
           await assert.rejects(ledger.sweep(deps), /injected/);
         } else await ledger.sweep(deps);
         assert.equal(new PendingWork(path).open().length, point === "settled" ? 0 : 1, `${point}: no early settlement`);
-        // Fresh instances stand in for restart. The inbox's durable tag is the receipt.
-        await new PendingWork(path).sweep({ ...deps, deliver: (agentId, text) => {
-          inbox().admit(agentId, { text });
+        // Fresh instances stand in for restart. The inbox's durable fork id is the receipt.
+        await new PendingWork(path).sweep({ ...deps, deliver: (agentId, text, _c, _w, forkReceipt) => {
+          inbox().admit(agentId, { text, forkReceipt });
           return true;
         } });
         assert.equal(inbox().pending().length, 1, `${point}: exactly one parent notice`);

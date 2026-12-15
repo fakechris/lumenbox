@@ -141,6 +141,7 @@ function foregroundWindowMs(): number {
 }
 
 export interface ToolContext extends TellContext {
+  forkCauses?: import("./fork-events.ts").ForkEvent["causes"];
   delegation?: import("./work-brief.ts").ReadDelegation;
   /** A live person opened this invocation and can answer a new request. */
   personCanAnswer?: boolean;

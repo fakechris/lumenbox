@@ -130,9 +130,9 @@ export interface SweepDeps {
   fail?: (fork: OpenFork, why: string) => boolean;
   lastWordsOf: (agentId: string, conversation: string) => string | undefined;
   /** Queues a system note durably; returns whether it was admitted. */
-  deliver: (agentId: string, text: string, conversation: string, workId?: string) => boolean;
-  /** Whether a note carrying this tag already waits in the parent's inbox. */
-  noteQueued: (agentId: string, conversation: string, tag: string) => boolean;
+  deliver: (agentId: string, text: string, conversation: string, workId?: string, forkReceipt?: string) => boolean;
+  /** Whether the host receipt for this fork already waits in the parent's inbox. */
+  noteQueued: (agentId: string, conversation: string, forkId: string) => boolean;
   agentExists: (agentId: string) => boolean;
   /**
    * What the box says about a delegated job (docs/32 slice two): running, exited with a
@@ -372,7 +372,7 @@ export class PendingWork {
     const refused = new Map<string, string>();
     for (const fork of this.open()) {
       if (fork.kind !== "fork" || inheritedRoutine(fork) || !fork.background || deps.refusal === undefined) continue;
-      if (!deps.agentExists(fork.agentId) || deps.noteQueued(fork.agentId, fork.parent, forkTag(fork.id))) continue;
+      if (!deps.agentExists(fork.agentId) || deps.noteQueued(fork.agentId, fork.parent, fork.id)) continue;
       const why = deps.refusal(fork);
       if (why === undefined) kept.set(fork.child, fork);
       else refused.set(fork.id, why);
@@ -424,7 +424,7 @@ export class PendingWork {
               `. ` +
               (status.log_path !== undefined ? `Its log is at ${status.log_path} — read_file it. ` : "") +
               `Anything it did is an attempt, not a result; nothing was re-run.`,
-            fork.parent, fork.workId
+            fork.parent, fork.workId, fork.id
           );
           if (!admitted) continue;
         }
@@ -434,7 +434,7 @@ export class PendingWork {
       }
       // A late result that reached the parent's inbox before the process died is delivered
       // work, not dropped work: the note is already queued, and it says so.
-      if (exists && deps.noteQueued(fork.agentId, fork.parent, tag)) {
+      if (exists && deps.noteQueued(fork.agentId, fork.parent, fork.id)) {
         this.commit([{ id: fork.id, how: "late" }], now);
         continue;
       }
@@ -460,7 +460,7 @@ export class PendingWork {
               ? `Its last words: "${last.replace(/\s+/g, " ").trim().slice(0, 300)}". `
               : "It had said nothing yet. ") +
             `Anything it did is an attempt, not a result; nothing was re-run. Decide whether the piece still needs doing.`,
-          fork.parent, fork.workId
+          fork.parent, fork.workId, fork.id
         );
         // A note that could not be admitted leaves the record open, so the next start tries
         // again — the one case where staying open is right.
