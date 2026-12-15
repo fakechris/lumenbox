@@ -1,9 +1,10 @@
 import { createPrivateKey, createPublicKey, generateKeyPairSync } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { agentboxHome } from "../config.ts";
+import { agentboxHome, embeddedHostEnabled } from "../config.ts";
 
 export function browserKey(home = agentboxHome()) {
+  if (embeddedHostEnabled()) throw new Error("Browser approvals require a separate host.");
   const file = join(home, "browser-consent.pem");
   try { return createPrivateKey(readFileSync(file)); }
   catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
@@ -19,5 +20,6 @@ export function browserKey(home = agentboxHome()) {
 }
 
 export function browserPublicKey(home?: string) {
+  if (embeddedHostEnabled()) return "";
   return createPublicKey(browserKey(home)).export({ format: "der", type: "spki" }).toString("base64");
 }

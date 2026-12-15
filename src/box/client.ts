@@ -585,7 +585,7 @@ export class BoxClient {
     let body = withBrowserSites(request);
     if (request.confirmed) {
       const health = await this.health();
-      if (!health.boot_id || health.browserApprovalKey !== browserPublicKey()) {
+      if (!health.boot_id || !health.browserApprovalKey || health.browserApprovalKey !== browserPublicKey()) {
         throw new BoxError("Update the Box or provision the host browser approval public key before retrying.", 403, "refused");
       }
       body = signAction(body, health.boot_id, browserKey());

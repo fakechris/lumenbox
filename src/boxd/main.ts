@@ -396,7 +396,7 @@ function proxyVnc(req: IncomingMessage, res: ServerResponse, path: string): void
 type Handler = (body: any) => Promise<unknown>;
 
 /** Background jobs live for the life of the daemon, like the shell sessions do. */
-const browserApprovalKey = process.env.BOXD_BROWSER_APPROVAL_KEY, consent = new BrowserConsent(BOOT_ID, browserApprovalKey);
+const browserApprovalKey = process.env.AGENTBOX_HOST_ENABLED === "1" ? undefined : process.env.BOXD_BROWSER_APPROVAL_KEY, consent = new BrowserConsent(BOOT_ID, browserApprovalKey);
 const scopes = new ExecutionScopes(BOOT_ID);
 const jobs = new JobService(undefined, jobLimitsFrom(process.env), logLimitsFrom(process.env), outputLimitsFrom(process.env), diskSpace); jobs.watchMemory(); jobs.watchLogs(); // per-job memory and per-agent limits (INV-1557)
 /** Delegated engines kept alive between prompts (INV-1234); same directory as the jobs. */
