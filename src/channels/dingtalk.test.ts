@@ -25,7 +25,6 @@ import {
   imageFormatOf,
   freshWebhookOf,
   imSpaceIdFor,
-  isContentRefusal,
   markdownTitle,
   mediaOf,
   outboundRoute,
@@ -294,25 +293,15 @@ test("recorded webhooks expire, and expiry sends pushes over the robot api inste
   assert.equal(freshWebhookOf(undefined, now), undefined);
 });
 
-test("a markdown refusal degrades that chunk and the rest to plain text", async () => {
+test("error wording is not evidence that DingTalk rejected a write", async () => {
   const state = harness();
   let calls = 0;
-  (state.adapter as unknown as { transmit: unknown }).transmit = async (
-    _target: unknown,
-    kind: string,
-    body: string
-  ) => {
-    calls += 1;
-    if (calls === 1) throw new Error("400 invalid format");
-    state.pushes.push({ target: null, kind, body });
+  (state.adapter as unknown as { transmit: unknown }).transmit = async () => {
+    calls++;
+    throw new Error("invalid content in acknowledgement");
   };
-  await state.adapter.sendToChat("dingtalk:cid7", "**bold** plan");
-
-  assert.deepEqual(
-    state.pushes.map(push => push.kind),
-    ["text"]
-  );
-  assert.equal(state.pushes[0]!.body, "**bold** plan");
+  await assert.rejects(state.adapter.sendToChat("dingtalk:cid7", "**bold** plan"), /invalid content/);
+  assert.equal(calls, 1);
 });
 
 test("a delivery failure that is not about formatting is raised, not degraded", async () => {
@@ -394,10 +383,20 @@ test("the media readers agree on what carries bytes", () => {
   assert.deepEqual(flattenRichText("not an array"), { text: "", pictureCodes: [] });
 });
 
-test("refusals about formatting degrade; refusals about delivery do not", () => {
-  assert.equal(isContentRefusal(new Error("400 invalid format")), true);
-  assert.equal(isContentRefusal(new Error("400 content too long")), true);
-  assert.equal(isContentRefusal(new Error("500 internal error")), false);
+test("empty acknowledgements stay unconfirmed on both DingTalk paths", async t => {
+  const recorder = { calls: [] };
+  let writes = 0;
+  recordedFetch(t, recorder, url => {
+    if (url.includes("oauth2/accessToken")) return TOKEN_ANSWER;
+    writes++;
+    return { status: 200, payload: {} };
+  });
+  const adapter = new DingTalkChannel("d1", "secret", () => {});
+  await assert.rejects(adapter.sendToChat("dingtalk:cid7", "**plan**"), /unconfirmed/);
+  const state = adapter as unknown as { conversations: Map<string, { webhook: string }> };
+  state.conversations.set("cid7", { webhook: "https://hook.test/test" });
+  await assert.rejects(adapter.sendToChat("dingtalk:cid7", "**plan**"), /webhook delivery unconfirmed/);
+  assert.equal(writes, 2);
 });
 
 test("one shared markdown verdict across every rendering adapter", () => {
@@ -879,7 +878,7 @@ test("files and images ride the robot api on an uploaded media id", async t => {
       ? TOKEN_ANSWER
       : url.includes("media/upload")
         ? { status: 200, payload: { errcode: 0, media_id: "media-1" } }
-        : { status: 200, payload: {} });
+        : { status: 200, payload: { processQueryKey: "receipt" } });
 
   const adapter = new DingTalkChannel("robot1", "s", () => {});
   const conversations = (adapter as unknown as {

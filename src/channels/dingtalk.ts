@@ -342,17 +342,6 @@ export function freshWebhookOf(
     : undefined;
 }
 
-/**
- * Whether a refused push was about what the words looked like rather than whether
- * they could be delivered. Only the former earns the plain-text fallback — retrying
- * markdown as text against a dead network answers nobody, and degrading on every
- * failure would dress real delivery problems up as formatting ones.
- */
-export function isContentRefusal(error: unknown): boolean {
-  const detail = error instanceof Error ? error.message : String(error);
-  return /content|format|invalid|incorrect/i.test(detail);
-}
-
 const NUDGE_LINE =
   "(You mentioned me with no other words — I am here. Say what you need done and " +
   "I will get on it.)";
@@ -999,33 +988,23 @@ export class DingTalkChannel implements ChannelAdapter {
    *
    * `PushOptions.replyTo` is accepted because the manager hands it to every adapter,
    * but threads do not exist between a person and a DingTalk bot: there is nowhere
-   * to anchor, and inventing an anchor would put a lie in the interface. Markdown
-   * travels as the wire's markdown type; a chunk whose rendering the wire refuses
-   * degrades to plain text for it and every chunk after, so the words arrive either
-   * way — the bargain the Feishu adapter strikes too.
+   * to anchor, and inventing an anchor would put a lie in the interface. An error after the write may mean a lost
+   * acknowledgement. Its wording cannot authorise another send.
    */
   async sendToChat(chatKey: string, text: string, options?: { replyTo?: string }): Promise<void> {
     void options; // see doc comment: anchoring is not expressible on this wire
     const { conversationId } = parseChatKey(chatKey);
-    if (conversationId === "") return; const person = personOfChatKey(chatKey); // a person's key (INV-2221): the robot's one-to-one send by user id, which needs no conversation and lets the bot write first
+    if (conversationId === "") throw new Error("dingtalk delivery unavailable: empty chat");
+    const person = personOfChatKey(chatKey); // a person's key (INV-2221): the robot's one-to-one send by user id, which needs no conversation and lets the bot write first
     if (person !== undefined) return writingFirst(async () => { for (const chunk of chunkText(text, CHUNK_CHARS)) await this.transmit({ route: "direct", conversationId: "", userId: person }, "text", chunk); });
     const known = this.conversations.get(conversationId); // a direct one carries its user id, the road once its webhook has expired (INV-2221)
     const target: ChatTarget = { route: outboundRoute(known?.conversationType), conversationId, ...(known?.userId !== undefined ? { userId: known.userId } : {}) };
     // Decided once for the whole message: per-chunk verdicts would render a long
     // message's plain halves with literal ** markers.
     const markdown = looksLikeMarkdown(text);
-    let degraded = false;
     for (const chunk of chunkText(text, CHUNK_CHARS)) {
-      if (markdown && !degraded) {
-        try {
-          await this.transmit(target, "markdown", chunk, markdownTitle(chunk));
-          continue;
-        } catch (error) {
-          if (!isContentRefusal(error)) throw error;
-          degraded = true;
-        }
-      }
-      await this.transmit(target, "text", chunk);
+      if (markdown) await this.transmit(target, "markdown", chunk, markdownTitle(chunk));
+      else await this.transmit(target, "text", chunk);
     }
   }
 
@@ -1076,8 +1055,11 @@ export class DingTalkChannel implements ChannelAdapter {
         });
         if (!response.ok) throw new Error(await describeFailure(response));
         // A satisfied status can still carry an errcode body; that is a refusal.
-        const verdict = (await response.json().catch(() => ({}))) as { errcode?: number };
-        if (verdict.errcode !== undefined && verdict.errcode !== 0) {
+        const verdict = await response.json().catch(() => null) as { errcode?: unknown } | null;
+        if (typeof verdict?.errcode !== "number") {
+          throw new Error("dingtalk webhook delivery unconfirmed: missing errcode; check before retrying");
+        }
+        if (verdict.errcode !== 0) {
           throw new Error(`webhook errcode ${verdict.errcode}`);
         }
         return;
@@ -1145,6 +1127,10 @@ export class DingTalkChannel implements ChannelAdapter {
       }
     ));
     if (!response.ok) throw new Error(await describeFailure(response));
+    const result = await response.json().catch(() => null) as { processQueryKey?: unknown } | null;
+    if (typeof result?.processQueryKey !== "string" || !result.processQueryKey.trim()) {
+      throw new Error("dingtalk delivery unconfirmed: missing process query key; check before retrying");
+    }
   }
 
   /** Set by the manager before start; a press with no handler is acknowledged and dropped. */
