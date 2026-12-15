@@ -68,7 +68,18 @@ export class RunLedger {
   /** Every line on disk, oldest first, keyed. Throws when the file cannot be read, for the caller to say. */
   read(): RunRecord[] {
     if (this.path === undefined) return [];
-    return readRunLedger(this.path).map(line => ({ ...line, slug: this.placed(line.slug, line.box) }));
+    // Failed journal appends can leave usage-only checkpoints. Join by the
+    // execution identity. They never start or finish runs or increase a sum.
+    const usage = new Map<string, number>();
+    try {
+      for (const row of readRunLedger(this.path + ".usage")) {
+        if (row.activity?.kind === "usage" && row.run && row.boot) usage.set(JSON.stringify([row.boot, row.run]), row.activity.tokens);
+      }
+    } catch (error) { this.log(`Cannot read fallback usage checkpoints: ${String(error)}`); }
+    return readRunLedger(this.path).map(line => {
+      const tokens = line.event === "started" ? usage.get(JSON.stringify([line.boot, line.run])) : undefined;
+      return { ...line, slug: this.placed(line.slug, line.box), ...(tokens !== undefined ? { tokens } : {}) };
+    });
   }
 
   /** Require execution records and receipts to commit before use. */
@@ -79,6 +90,10 @@ export class RunLedger {
         mkdirSync(dirname(this.path), { recursive: true });
         (extra.execution || extra.recovered || event === "receipt" ? appendLineDurably : appendLine)(this.path, JSON.stringify({ slug, ...(boxId !== undefined ? { box: boxId } : {}), at, event, ...extra }));
       } catch (error) {
+        if (event === "execution" && extra.activity?.kind === "usage") {
+          appendLineDurably(this.path + ".usage", JSON.stringify({ slug, at, event, ...extra }));
+          return { slug: key, at, event, ...extra };
+        }
         if (extra.execution || extra.recovered || event === "receipt") throw error;
         this.log(`${slug}: could not write the run history (${error instanceof Error ? error.message : String(error)})`);
       }
