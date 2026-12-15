@@ -9,7 +9,16 @@ export type ScopeBox = Pick<BoxClient, "executionScope">;
 
 export async function revoke(scopes: readonly ProcessScope[], boxFor: (agent: string) => ScopeBox | undefined) {
   const results = await Promise.all(scopes.map(async ({ agent, id }) => {
-    try { return (await boxFor(agent)?.executionScope("close", id))?.confirmed === true; }
+    try {
+      const receipt = await boxFor(agent)?.executionScope("close", id);
+      if (receipt?.confirmed !== true) return false;
+      // A close receipt is scoped to the mechanism the Box observed. It cannot
+      // resolve an uncertain job or an uncertain external effect.
+      const basis = receipt.confirmationBasis;
+      if (basis === "process-group" || basis === "group-and-pipe")
+        console.warn(`[routine] scope ${id} closed (${basis}). Detached processes outside this evidence are unverified.`);
+      return true;
+    }
     catch { return false; }
   }));
   return results.every(Boolean);

@@ -232,7 +232,7 @@ export class AgentBus {
     const work = input.work ? this.workAttention?.link(input.work, input.fromId, target.id, expectsResult) : undefined;
     if (input.work && !work) return "Not sent: the originating user work is no longer current or this sender was not admitted to it.";
     const message: InboundMessage = {
-      execution: { kind: "derived", source: "peer", id: work?.id ?? input.childScope?.routineParent?.runId ?? input.childScope?.workId ?? input.fromId },
+      execution: { kind: "derived", source: "peer", id: work?.id ?? input.childScope?.routineParent?.runId ?? input.childScope?.lineage?.id ?? input.childScope?.workId ?? input.fromId },
       admissionKind: expectsResult ? "peer-request" : "peer-notice",
       ...(work ? { work } : {}), ...(!expectsResult ? {informational: true as const} : {}), ...(input.asked === true ? { asked: true as const } : {}),
       ...(work?.owner === target.id ? { conversation: work.conversation } : {}),

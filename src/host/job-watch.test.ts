@@ -363,3 +363,33 @@ test("a fourth notification remains owed after restart (INV-2814)", async () => 
     } finally { second.stop(); }
   } finally { (await import("node:fs")).rmSync(dir, { recursive: true, force: true }); }
 });
+
+test("a routine owes its background job time to exit, including a silent job, without giving it an independent grant", async () => {
+  const { PendingWork } = await import("./pending-work.ts");
+  const { settleWork, workOfRun } = await import("./work-owed.ts");
+  for (const onEnd of ["record", "wake", "wake_on_failure"] as const) {
+    const ledger = new PendingWork(tempDir("held-job-") + "/pending.jsonl");
+    let finish!: () => void;
+    const ready = new Promise<void>(done => { finish = done; });
+    const box = fakeBox([]);
+    const wait = box.waitForJob.bind(box);
+    box.waitForJob = async (...args) => { await ready; return wait(...args); };
+    const events: string[] = [];
+    const watch = new JobWatch({ ledger: () => ledger, box: () => box, mergeMs: 1, log() {},
+      wake: async () => { events.push("wake"); }, ended: () => { events.push("exit"); } });
+    try {
+      watch.watch({ agentId:"a", jobId:"j", conversation:"c", command:"build", onEnd,
+        execution:{root:"r", boot:"boot", parent:"turn", id:"j"} });
+      assert.equal(ledger.open()[0]?.workId, "r");
+      const settling = settleWork({approvals:()=>[], queued:()=>0, ledger:()=>ledger.open()}, workOfRun("r","a","c"),
+        async () => {}, { onSettled: listener => ledger.onSettled(listener) }).then(() => events.push("closed"));
+      await new Promise(resolve => setImmediate(resolve));
+      assert.deepEqual(events, []);
+      finish();
+      const timer = setTimeout(() => {}, 3000); // Wake coalescing intentionally uses an unref timer.
+      try { await settling; } finally { clearTimeout(timer); }
+      assert.deepEqual(events, onEnd === "wake" ? ["exit","wake","closed"] : ["exit","closed"]);
+      assert.equal(ledger.open().length, 0);
+    } finally { watch.stop(); }
+  }
+});

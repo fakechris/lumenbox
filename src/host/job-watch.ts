@@ -220,6 +220,7 @@ export class JobWatch {
       // The box cannot say what became of the job: a wake that was promised is still owed, as the fact that nobody knows (INV-2851).
       // It used to be told only for a watch taken up after a restart; any other watch ended here in silence, its wake owed until the next start.
       if (job.work && this.deps.isCancelled?.(job.work.id)) { this.paid(watched, "gone"); return; }
+      if (job.execution && job.onEnd === "record") { this.paid(watched, "gone"); return; }
       if (recovered || this.owes(watched)) await this.deps.wake(job.agentId, job.conversation, lostJobNote(watched, detail, recovered), job.work, undefined, job.execution, job.scope).then(() => this.paid(watched, "told"), () => undefined);
     }).finally(() => { this.open.delete(job.jobId); this.reached(watched); this.release(watched); });
   }
@@ -248,13 +249,14 @@ export class JobWatch {
     if (job && this.read.has(job)) this.paid(job, "told");
   }
 
-  /** Writes down the wake a job's end may owe, before the turn moves on. A job whose end only goes on the record owes none. */
+  /** Writes down the wake a job's end may owe, before the turn moves on. A routine also owes its child process time to finish before its resource scope closes. */
   private owe(job: WatchedJob): void {
     const ledger = this.deps.ledger?.();
-    if (ledger === undefined || job.onEnd === "record") return;
+    if (ledger === undefined || (job.onEnd === "record" && !job.execution)) return;
+    const workId = job.execution?.root ?? job.work?.id;
     try {
       ledger.prepare({
-        kind: JOB_WAKE, agentId: job.agentId, parent: job.conversation, child: `wake:${job.jobId}`, brief: job.command, ...(job.work ? { workId: job.work.id } : {}),
+        kind: JOB_WAKE, agentId: job.agentId, parent: job.conversation, child: `wake:${job.jobId}`, brief: job.command, ...(workId ? { workId } : {}),
         data: {
           ...(job.scope ? { scope: job.scope } : {}),
           ...(job.execution ? { execution: job.execution } : { owner: job.owner }), jobId: job.jobId, command: job.command.slice(0, 2_000), startedAt: job.startedAt, onEnd: job.onEnd ?? "wake_on_failure",
