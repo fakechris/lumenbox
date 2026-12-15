@@ -123,7 +123,7 @@ const CHAT_AND_SETUP: Record<Locale, Record<string, string>> = {
     "consent.once": "允许这一次",
     "consent.always": "一直允许",
     "consent.deny": "拒绝",
-    "consent.fallback": "{agent}请你确认\n{description}\n\n/consent {id} 允许\n/consent {id} 拒绝\n{stakes}",
+    "consent.fallback": "{agent}请你确认\n{description}\n\n/consent {id}允许\n/consent {id}拒绝\n{stakes}",
     "consent.app": "请在应用里核对并批准这项操作。它仍在等待你的决定。",
     "consent.gone": "这条确认已经不在等了——可能已经在别处回复过,或者那件事已经走完了。",
     "consent.answered.once": "已允许这一次,{agent}会接着做。",
