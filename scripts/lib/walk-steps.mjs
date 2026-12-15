@@ -2470,15 +2470,15 @@ export const STEPS = [
   },
   {
     // INV-2747: before every sandbox carries an organisation skill, the Admin reads in one block what its set-up does; and a
-    // check line that looks at nothing a rebuild keeps is refused, in the page's language. Read on an organisation, then back.
-    name: "Settings → Team: an organisation skill says what it installs, where, where its state goes, who signs in and how each check decides; a check a rebuild cannot keep is refused",
+    // check with no known storage is visible for review. Publish under distinct names so neither case replaces the other.
+    name: "Settings → Team: an organisation skill says what it installs, where, where its state goes, who signs in and how each check decides; an opaque check warns without preventing publication",
     act: async c => {
       await c.addOtherPerson();
       try {
         const files = Object.fromEntries(["SKILL.md", "scripts/install.sh", "scripts/hello", "vendor/hello"].map(path => [path, readFileSync(new URL(`../../src/host/fixtures/org-skill-hello/${path}`, import.meta.url), "utf8")]));
         await c.api("/api/org-skills/publish", { files });
-        const unkept = { "SKILL.md": files["SKILL.md"].replace(/^installed: .*$/m, "installed: command -v hello") };
-        c.unkeptRefusal = await c.api(`/api/org-skills/publish?lang=${c.lang}`, { files: unkept }).then(() => "published", error => String(error.message));
+        const unkept = { "SKILL.md": files["SKILL.md"].replace(/^name: .*$/m, "name: Opaque tool").replace(/^installed: .*$/m, "installed: command -v hello") };
+        c.opaqueSkill = await c.api(`/api/org-skills/publish?lang=${c.lang}`, { files: unkept });
         await c.page.evaluate(() => { team.people = null; orgSkills.data = null; openSettingsPane("team"); });
         const row = c.page.locator('[data-org-skill="hello-tool"]');
         await row.waitFor({ state: "visible", timeout: 15000 });
@@ -2486,6 +2486,10 @@ export const STEPS = [
         const block = row.locator("[data-org-skill-setup]");
         await block.waitFor({ state: "visible", timeout: 5000 });
         c.setupBlock = await block.innerText();
+        const opaque = c.page.locator('[data-org-skill="opaque-tool"]');
+        await opaque.locator("summary").first().click();
+        c.opaqueBlock = await opaque.locator("[data-org-skill-setup]").innerText();
+        c.opaqueWarnings = await opaque.locator("[data-org-skill-warning]").allInnerTexts();
       } finally {
         await c.restorePersonalRoster();
         await c.open();
@@ -2501,10 +2505,11 @@ export const STEPS = [
         c.t("ui.next.orgSkills.setup.installed", { check: 'test -x "$LUMENBOX_TOOLS/bin/hello"' }),
         c.t("ui.next.orgSkills.setup.signedIn", { check: 'test -s "$LUMENBOX_TOOLS/state/hello-tool/session"' }),
       ];
-      const refusal = c.t("err.org-skill-unkept", { why: "installed: command -v hello" });
+      const check = c.t("ui.next.orgSkills.setup.installed", { check: "command -v hello" });
       return [
         ...sentences.flatMap(words => want(inc(c.setupBlock, words), `the set-up block does not say "${words}": ${JSON.stringify(c.setupBlock)}`)),
-        ...want(inc(c.unkeptRefusal, '"code":"org-skill-unkept"') && inc(c.unkeptRefusal, refusal.slice(0, 40)), `a check line on no volume was not refused in this language: ${c.unkeptRefusal}`),
+        ...want(inc(c.opaqueBlock, check) && inc(c.opaqueBlock, c.t("ui.next.orgSkills.setup.noPrograms")), "the new skill must show its check and disclose the missing program path"),
+        ...want(c.opaqueSkill.published === "opaque-tool" && c.opaqueSkill.warnings?.length && c.opaqueSkill.warnings.every(w => c.opaqueWarnings.includes(w)), "the publisher and reviewer should both see the setup warning"),
       ];
     },
     needs: 0,
