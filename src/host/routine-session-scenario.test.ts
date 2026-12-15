@@ -236,9 +236,11 @@ test("only explicit skill settings select the host sender across a real schedule
     assert.ok(schedule);
     const dir = tempDir("sender-scope-");
     const observations: string[][] = [];
+    const policies: string[] = [];
     const episode = await runEpisode({
       team: [{ name: "Nova", ...(restricted ? { tools: ["ReportRoutineOutcome", "read_file"] } : {}) }], says: [],
-      script: ({ offered, messages }) => {
+      script: ({ offered, messages, system }) => {
+        policies.push(system);
         observations.push(offered);
         if (JSON.stringify(messages.at(-1)).includes("Routine outcome recorded")) return { say: "no external action" };
         return { call: "ReportRoutineOutcome", input: { outcome: "noop", reason: "no changes" } };
@@ -252,6 +254,10 @@ test("only explicit skill settings select the host sender across a real schedule
     });
     episode.cleanup();
     assert.ok(observations.length);
+    for (const policy of policies) {
+      assert.equal(policy.includes("Host-managed routes"), !!schedule.hostOutbound, header);
+      assert.equal(policy.includes("No host route binding at admission"), !schedule.hostOutbound, header);
+    }
     for (const offered of observations) {
       assert.equal(offered.includes("SendRoutineMessage"), expected, header);
       assert.equal(offered.includes("Fork"), !restricted && (schedule.allowedTools?.includes("Fork") ?? true), header + JSON.stringify(offered));

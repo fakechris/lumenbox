@@ -151,6 +151,7 @@ import { forwardedFor } from "./fork-handoff.ts";
 import { applyRoutineOutcomeRoster, resolveTurnWorkId, ROUTINE_OUTCOME_TOOL } from "./routine-outcome.ts";
 import { applyRoutineOutboundRoster, hostExtrasForTurn, ROUTINE_OUTBOUND_TOOL } from "./routine-outbound.ts";
 import { preserveRoutineRun } from "./routine-retry-policy.ts";
+import { routineAuthority } from "./routine-prompt.ts";
 import { isRoutineConversation } from "./routine-session.ts";
 import { resolveForkRuntime } from "./worktree-isolation.ts";
 import type { HostRunner } from "./host-runner.ts"; import { TELL } from "./tell.ts";
@@ -1652,6 +1653,10 @@ async function runContextTurn(agent: AgentRecord, inbound: readonly InboundMessa
       ...(standing !== undefined ? { standing } : {}), ...(person !== undefined ? { person } : {}), ...(orgKnowledge !== undefined ? { orgKnowledge } : {}), ...(memoryConflicts !== undefined ? { memoryConflicts } : {}),
     });
   const builtPromptParts = buildParts(memoryRecall);
+  if (!isolated && !audit && isRoutineConversation(conversation)) {
+    const current = deps.routineRunOf?.(conversation, workId);
+    if (current?.state === "taken" && current.id === workId) builtPromptParts.stable += routineAuthority(current.hostOutbound);
+  }
   if (sideWork) builtPromptParts.stable += SIDE_TURN_NOTE;
   if (work?.isolated) builtPromptParts.stable += WORK_SCOPE_NOTE;
   const promptParts = isolated ? {

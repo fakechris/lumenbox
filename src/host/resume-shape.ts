@@ -12,7 +12,8 @@
  * the step ledger's to decide.
  */
 
-import type { InterruptedTurn } from "./resume.ts";
+import { isRoutineConversation } from "../agents/routine-identity.ts";
+import type { InterruptedTurn, TurnLedger, StepLedger } from "./resume.ts";
 
 interface Entry { role?: string; kind?: string; turnId?: string }
 
@@ -34,4 +35,18 @@ export function resumeMarkerOf(turn: InterruptedTurn) {
     ...(turn.workId !== undefined ? { workId: turn.workId } : {}),
     ...(turn.ending !== undefined ? { ended: turn.ending } : {}), // a turn that had answered is finished, not asked again (INV-2949)
   };
+}
+
+/** Only the scheduler settles an interrupted routine. Retire its turn before
+ * looking at approvals or replayable steps, even before the first scheduler tick.
+ * Forks retain their separate, explicit owner. Never revisit this boot's turns. */
+export function recoveryTurns(turns?: TurnLedger, steps?: StepLedger, only?: (turn: InterruptedTurn) => boolean): InterruptedTurn[] {
+  if (!turns) return [];
+  const candidates = only ? turns.left({ includeForks: true }).filter(only) : turns.left();
+  return candidates.filter(turn => {
+    if (!isRoutineConversation(turn.conversation ?? "")) return true;
+    steps?.closed(turn.id);
+    turns.end(turn.id, "routine-interrupted");
+    return false;
+  });
 }

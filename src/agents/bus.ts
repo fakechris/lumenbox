@@ -4,6 +4,7 @@ import { TurnExits, unfinishedNote, type StartedTurn } from "./turn-exit.ts";
 import { BEGIN_ATTEMPTS, causeOf, COMPLETED, failed, unhandled, type Delivery, type InterruptedBy, type NotStarted, type TurnOutcome } from "./turn-outcome.ts";
 import { messageWorkId, WorkAttention, personMessage, peerWorkConversation, type WorkStamp } from "./work-attention.ts";
 import type { Lane, SendFromUserOptions } from "./admission-options.ts";
+import { schedulerAdmission } from "./routine-identity.ts";
 import type { InboundMessage } from "./admitted-message.ts";
 import { requestInterrupt, type ActiveTurn, type CurrentTurn } from "./active-turn.ts";
 import { InFlight, workerKey } from "./in-flight.ts";
@@ -156,6 +157,7 @@ export class AgentBus {
       if (this.registry.tryGet(item.agentId) === undefined) continue;
       // What this process admitted is already in its hands — queued, or taken by a turn that has not acknowledged it yet (a note the startup sweep delivered): replayed, it would run twice.
       if (this.ownFrom !== undefined && item.seq >= this.ownFrom) continue;
+      if (schedulerAdmission(item.message)) { this.inbox?.drop(item.seq, "routine-interrupted"); continue; }
       if(!this.resourceAllowed(item.message) || this.workAttention?.cancelledMessage(item.message)){this.inbox?.drop(item.seq);continue;}
       const queue = this.pending.get(item.agentId) ?? [];
       const prepared=this.userWork?.prepare(item.agentId,item.message);
