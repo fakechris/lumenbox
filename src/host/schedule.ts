@@ -512,7 +512,8 @@ export class Scheduler {
   private async yields(skill: { slug: string; boxId?: string; urgency?: Urgency }, agent: string): Promise<boolean> {
     if (skill.urgency !== "urgent" || this.makeWay === undefined) return false;
     let over = (): void => {};
-    if (this.makeWay(agent, skill.slug, new Promise<void>(resolve => { over = resolve; }), this.key(skill)) === false) { over(); return false; }
+    // Even a protected run may finish on its own during the bounded wait.
+    this.makeWay(agent, skill.slug, new Promise<void>(resolve => { over = resolve; }), this.key(skill));
     for (let waited = 0; this.live.running(this.key(skill)) && waited < 10_000; waited += 20) await new Promise(resolve => setTimeout(resolve, 20));
     over();
     return !this.live.running(this.key(skill));

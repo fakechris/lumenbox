@@ -176,3 +176,13 @@ test("an office write is the person's own until it names someone else (INV-754)"
   assert.match(sideEffectOf("DingTalkWrite", { action: "calendar_event", attendees: ["u1"] }).action!, /DingTalk event/);
   assert.equal(sideEffectOf("DingTalkWrite", { action: "doc_create", name: "x" }).tier, "self");
 });
+
+test("only the designated read actions of mixed tools can yield after dispatch", async () => {
+  const { requiresReconciliation } = await import("./routine-retry-policy.ts");
+  for (const [name, read, mutation] of [["Jobs", "list", "kill"], ["browser_pages", "list", "close"], ["local_files", "read", "ask"]] as const) {
+    assert.equal(requiresReconciliation(name, { action: read }), false);
+    for (const action of [mutation, "new-action", undefined]) assert.equal(requiresReconciliation(name, { action }), true);
+  }
+  assert.equal(requiresReconciliation("Jobs", { action: "wait" }), true);
+  assert.equal(requiresReconciliation("browser_scroll", {}), true);
+});
