@@ -675,6 +675,7 @@ export type TranscriptEntry =
        * one clock, so ordering was never the missing piece; the link was.
        */
       causedBy?: readonly string[];
+      routineRunId?: string;
       /**
        * The person opened this turn, as opposed to a teammate or the harness.
        *
@@ -1622,6 +1623,8 @@ async function runContextTurn(agent: AgentRecord, inbound: readonly InboundMessa
   // Built once, and the volatile half rebuilt on every continuation — see `rebuildVolatile`. The
   // stable half never changes for one agent, so it is fixed here.
   const routineContext = isRoutineConversation(conversation) && deps.routineRunOf?.(conversation, workId)?.id === workId;
+  const transcript = registry.readTranscript(agent.id, conversation) as TranscriptEntry[];
+  const priorEntries = routineContext ? runBoundary(transcript, workId) : 0;
   const buildParts = (recallToUse: typeof memoryRecall) =>
     buildSystemPromptParts({
       agent,
@@ -1633,7 +1636,7 @@ async function runContextTurn(agent: AgentRecord, inbound: readonly InboundMessa
       sharedMemoryRecall: routineContext ? historicalRecall(sharedMemoryRecall) : sharedMemoryRecall,
       skills: offeredSkills,
       place: placeOf(registry, agent.id, deps.bundles),
-      transcript: routineContext ? [] : registry.readTranscript(agent.id, conversation),
+      transcript: registry.readTranscript(agent.id, conversation).slice(priorEntries),
       heard: isolated || work ? [] : registry.readHeard(agent.id, conversation),
       // Read fresh, which is what makes the plan and the todo list survive a compaction: they are in
       // the prompt rather than in the history a summary replaces.
@@ -1717,8 +1720,6 @@ async function runContextTurn(agent: AgentRecord, inbound: readonly InboundMessa
 
   if (!audit && await deps.rollover?.open({ registry: deps.registry, view: registry, agentId: agent.id, conversation, history: historyConversation, signal, principal: inbound[0]?.principalId }))
     pendingSummaries.delete(`${agent.id}/${historyConversation}`); // prepared against the old summary
-  const transcript = registry.readTranscript(agent.id, conversation) as TranscriptEntry[];
-  const priorEntries = routineContext ? runBoundary(transcript, turnId, continuing) : 0;
   let history = transcript.slice(priorEntries);
 
   // A resumed turn re-executes the safe half of an interrupted tool batch instead of guessing at it. The
@@ -1976,6 +1977,7 @@ ${outcome.text}`;
     // is for whoever is reconstructing what happened afterwards, and the model has no use for a
     // list of uuids. Without it a turn holds no trace of what set it off, so "who caused this" can
     // not be walked backwards however precisely everything was timed.
+    ...(routineContext ? { routineRunId: workId } : {}),
     causedBy: inbound.map(message => message.id),
     ...(personOpened ? { fromPerson: true as const } : {}), ...speakersOf(inbound),
     ...(chainHops > 0 ? { hops: chainHops } : {}),

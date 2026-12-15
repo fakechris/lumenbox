@@ -89,8 +89,8 @@ export function policySource(context: ToolContext) {
 }
 
 /** Keep the disk transcript intact, including all prior receipts. Compaction reads the same suffix. */
-export function runBoundary(entries: readonly import("./turn.ts").TranscriptEntry[], turnId: string, continuing: boolean) {
-  const start = continuing ? entries.findIndex(entry => "turnId" in entry && entry.turnId === turnId) : -1;
+export function runBoundary(entries: readonly import("./turn.ts").TranscriptEntry[], runId: string) {
+  const start = entries.findIndex(entry => entry.role === "user" && "routineRunId" in entry && entry.routineRunId === runId);
   return start < 0 ? entries.length : start;
 }
 

@@ -24,9 +24,14 @@ import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
 useTempDirCleanup();
 
 test("a resumed routine rebuilds only its own history and marks memory without changing the stored fact", () => {
-  const entries = ["past", "current", "current"].map(turnId => ({ role: "user" as const, text: "note", at: "", turnId }));
-  assert.equal(runBoundary(entries, "current", true), 1);
-  assert.equal(runBoundary(entries, "new", false), entries.length);
+  const entries = [
+    { role: "user" as const, text: "old instruction", at: "", turnId: "past", routineRunId: "old" },
+    { role: "user" as const, text: "trigger", at: "", turnId: "parent", routineRunId: "current" },
+    { role: "assistant" as const, text: "parent evidence", at: "", turnId: "parent" },
+    { role: "user" as const, text: "fork result", at: "", turnId: "wake", routineRunId: "current" },
+  ];
+  assert.deepEqual(entries.slice(runBoundary(entries, "current")).map(e => e.text), ["trigger", "parent evidence", "fork result"]);
+  assert.equal(runBoundary(entries, "new"), entries.length);
   const fact = { at: "", kind: "fact" as const, text: "Use the old relay", policyGeneration: "v1" };
   const projection = historicalRecall({ records: [fact], omitted: 0, excluded: 0, method: "empty" });
   assert.match(projection.records[0]!.text, /expired permissions, policy v1/);

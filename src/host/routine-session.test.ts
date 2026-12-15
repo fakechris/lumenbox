@@ -76,6 +76,8 @@ test("a routine's runs keep their cursor in its own conversation through a repla
     const lines = readFileSync(ledger, "utf8").trim().split("\n").map(line => JSON.parse(line));
     const last = lines.findLast(row => row.authority);
     assert.ok(last?.authority.generation);
+    assert.ok(last.run && registry.readTranscript(mia.id, session).some(entry =>
+      (entry as { routineRunId?: string }).routineRunId === last.run), "a fork wake can find its parent by run id");
     last.authority.host = "old-build";
     last.authority.generation = "old";
     last.said = "Never send from this routine";
