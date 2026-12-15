@@ -369,7 +369,11 @@ export class JobService {
         const guard = setTimeout(() => resolve(), 2_000);
         guard.unref?.();
       };
-      child.on("close", code => settle(code ?? 1, this.jobs.get(jobId)?.stopNote));
+      child.on("close", code => {
+        const note = this.jobs.get(jobId)?.stopNote;
+        if (code === null || note !== undefined) status.exitUnknown = true;
+        settle(code ?? 1, note);
+      });
       child.on("error", error => settle(127, `failed to start: ${error.message}\n`));
     });
 
@@ -392,6 +396,7 @@ export class JobService {
     if (job === undefined) return undefined;
     if (job.status.running) {
       // Its group, and what `timeout`/`setsid` moved out of it (INV-1556). Gone already is fine: the close handler records the ending.
+      job.status.exitUnknown = true;
       killTree(job.pid);
     }
     return this.withSize(job.status);

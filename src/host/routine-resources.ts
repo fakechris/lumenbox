@@ -16,6 +16,34 @@ export async function revoke(scopes: readonly ProcessScope[], boxFor: (agent: st
 
 export class RoutineResources {
   private closing = false;
+  // Keep the originating client with the actual launch receipt, never look it up
+  // by job id alone. A replacement Box must not discharge an earlier attempt.
+  private readonly launched = new WeakMap<object, BoxClient>();
+  private readonly pending = new Map<string, import("../protocol/index.ts").JobStartedResult>();
+  awaitExit(id: string, job: import("../protocol/index.ts").JobStartedResult) {
+    if (!this.closing && this.launched.has(job)) this.pending.set(id, job);
+  }
+
+  private async collectExits() {
+    const queries = new Map<BoxClient, ReturnType<BoxClient["jobs"]>>();
+    let timer: number | NodeJS.Timeout | undefined;
+    const deadline = new Promise<undefined>(resolve => { timer = setTimeout(resolve, 1500); });
+    try {
+      await Promise.all([...this.pending].map(async ([id, job]) => {
+        try {
+          const box = this.launched.get(job)!;
+          const query = queries.get(box) ?? box.jobs();
+          queries.set(box, query);
+          const exits = await Promise.race([query, deadline]);
+          const matches = exits?.jobs.filter(row => row.job_id === job.job_id);
+          const row = matches?.length === 1 ? matches[0] : undefined;
+          if (!row || !Number.isSafeInteger(job.pid) || job.pid <= 0 || row.exitUnknown || row.pid !== job.pid || row.log_path !== job.log_path || row.running !== false ||
+              row.interrupted || !Number.isInteger(row.exit_code) || row.exit_code! < 0) return;
+          this.owner.activity?.({ kind: "result", id, outcome: row.exit_code === 0 ? "ok" : "failed" });
+        } catch { /* No trustworthy, durable receipt. The attempt remains pending. */ }
+      }));
+    } finally { clearTimeout(timer); this.pending.clear(); }
+  }
   private leases = new Map<ScopeBox, Promise<ProcessScope>>();
   private readonly desktopLeases = new Map<AbortSignal | ScopeBox, Map<ScopeBox, Promise<ProcessScope>>>();
   private cleanups = new Set<() => void>();
@@ -86,7 +114,10 @@ export class RoutineResources {
             const { id } = await lease;
             if (stillAllowed && !await stillAllowed()) throw new Error("Launch permission changed before dispatch.");
             check();
-            return method.call(receiver, command, { ...options, scope: id });
+            const result = await method.call(receiver, command, { ...options, scope: id });
+            const job = name === "startJob" ? result : result?.still_running;
+            if (job) this.launched.set(job, target);
+            return result;
           };
         }
         // Preserve the receiver so internal calls (e.g. computer -> await health -> post)
@@ -97,7 +128,10 @@ export class RoutineResources {
   }
 
   async close() {
+    const canCollect = this.active;
     this.closing = true;
+    // Observe before revocation. Killing a running job cannot prove its effect.
+    if (canCollect && this.pending.size) await this.collectExits();
     for (const clean of this.cleanups) clean();
     this.cleanups.clear();
     const leases = [this.leases, ...this.desktopLeases.values()].flatMap(group => [...group]);

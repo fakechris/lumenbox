@@ -6,6 +6,7 @@ import type { CommitHow } from "./pending-work.ts";
 import type { ToolEffect } from "./mcp.ts";
 
 export interface ToolOutcome {
+  pendingJob?: import("../protocol/index.ts").JobStartedResult;
   snapshotId?: string; url?: string; sent?: boolean; navigated?: boolean; // browser batch step evidence
   /** Explicit disposition on the last successful whole-plan write. */
   nextStep?: "continue" | "stop";

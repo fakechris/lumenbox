@@ -126,6 +126,43 @@ test("revocation after enqueue fences desktop and browser work without stopping 
   assert.ok(await resources.close());
 });
 
+import { routineAction, shellDisposition } from "./routine-retry-policy.ts";
+import type { RoutineRunMarks } from "./routine-outcome.ts";
+
+test("routine jobs settle only from the same launch's exit receipt before cleanup", async () => {
+  for (const mode of ["finished", "failed", "stopped", "running", "interrupted", "different", "lost"]) {
+    const rows: Activity[] = [];
+    const run: RoutineRunMarks = { state: "taken", activity: row => rows.push(row) };
+    const resources = new RoutineResources(run, () => true); run.resources = resources;
+    let closed = false;
+    const job = { job_id: "job", pid: 24, log_path: "/log" };
+    const promoted = { ...job, job_id: "later", log_path: "/later" };
+    const box = {
+      executionScope: async (action: string) => { closed ||= action === "close"; return { id: "boot/id", confirmed: true }; },
+      exec: async () => ({ still_running: promoted, exit_code: -1, timed_out: false }),
+      startJob: async () => job,
+      jobs: async () => {
+        if (mode === "lost") throw Error("unreachable");
+        return { jobs: [job, promoted].map(entry => ({ ...entry, pid: mode === "different" ? 25 : 24, running: mode === "running" && !closed,
+          exitUnknown: mode === "stopped", interrupted: mode === "interrupted", exit_code: mode === "failed" ? 2 : 0 })) };
+      },
+    };
+    const bound = resources.bind({ agent: { id: "ada" }, box } as unknown as ToolContext, () => false).box!;
+    for (const background of [true, false]) {
+      await routineAction(run, "bash", {}, async () => background
+        ? { text: "started", pendingJob: await bound.startJob("build", {}), outcome: "unknown" }
+        : { text: "adopted", ...shellDisposition(await bound.exec("build", {})) });
+    }
+    assert.equal(rows.filter(r => r.kind === "result").length, 0);
+    assert.ok(await resources.close());
+    const results = rows.filter(r => r.kind === "result");
+    assert.deepEqual(results.map(r => r.outcome), mode === "finished" ? ["ok", "ok"] : mode === "failed" ? ["failed", "failed"] : [], mode);
+  }
+  for (const [exit_code, timed_out, expected] of [[0, false, "ok"], [2, false, "failed"], [124, true, "unknown"], [-1, false, "unknown"]] as const) {
+    assert.equal(shellDisposition({ exit_code, timed_out, stdout: "", stderr: "" }).outcome, expected);
+  }
+});
+
 test("native shell dispatch cannot clear a routine lease while an off-group process holds the observation pipe", {
   skip: process.platform !== "darwin", timeout: 8000,
 }, async t => {

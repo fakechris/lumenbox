@@ -4,6 +4,12 @@ import { sideEffectOf } from "./side-effects.ts";
 import type { ToolOutcome } from "./tool-outcome.ts";
 import type { RoutineRunMarks } from "./routine-outcome.ts";
 
+export function shellDisposition(result: import("../protocol/index.ts").ExecResult): Pick<ToolOutcome, "pendingJob" | "outcome"> {
+  if (result.still_running) return { pendingJob: result.still_running, outcome: "unknown" };
+  if (result.timed_out || !Number.isInteger(result.exit_code) || result.exit_code < 0) return { outcome: "unknown" };
+  return { outcome: result.exit_code === 0 ? "ok" : "failed" };
+}
+
 /** A new invocation cannot safely replace this one. Keep the original request and its receipts. */
 export function preserveRoutineRun(run?: RoutineRunMarks): boolean {
   return !!(run && (run.reconcile || run.parked || run.resumedFrom || run.trigger === "event"));
@@ -24,6 +30,11 @@ export async function routineAction(run: RoutineRunMarks | undefined, name: stri
   const id = noteRoutineAction(run, name, input);
   const result = await invoke();
   if (id && run?.state === "taken") {
+    if (result.pendingJob) {
+      // The tool returned a launch receipt. The attempt stays open across crashes.
+      run.resources?.awaitExit(id, result.pendingJob);
+      return result;
+    }
     const outcome = result.outcome ?? (result.approval || result.unavailable ? "refused" : result.isError ? "failed" : "ok");
     run.activity?.({ kind: "result", id, outcome, delivery: result.delivery });
   }

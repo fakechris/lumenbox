@@ -411,6 +411,8 @@ export interface JobStartedResult {
 }
 
 export interface JobStatus {
+  /** A stop or signal ended the job without a reliable command result. */
+  exitUnknown?: true;
   job_id: string;
   command: string;
   running: boolean; owner?: string; pid?: number; // who started it (`agent:<id>`) and its process (INV-1557)
