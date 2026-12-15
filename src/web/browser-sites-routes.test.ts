@@ -139,7 +139,7 @@ test("sandbox settings expose the embedded approval boundary", async () => {
   try {
     process.env.AGENTBOX_HOST_ENABLED = "1";
     const response = await browserSitesRoute("GET /api/browser-sites", f.deps);
-    assert.equal((response?.body as { embeddedHost?: boolean }).embeddedHost, true);
+    assert.equal((response?.body as { embeddedHost?: boolean } | undefined)?.embeddedHost, true);
   } finally {
     f.cleanup();
     if (old === undefined) delete process.env.AGENTBOX_HOST_ENABLED;
