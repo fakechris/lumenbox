@@ -20,7 +20,7 @@ import { DOCKER_WORK } from "./box-paths.ts";
 import { ORG_SKILL_SETUP_LEDGER } from "./org-skill-setup.ts";
 import { attachOrgSkills } from "./org-skill-sync.ts";
 import { OrgSkills } from "./org-skills.ts";
-import { runRoutine } from "./routine-run.ts";
+import { runRoutine } from "./scenario-routine.ts";
 import { runEpisode, type Script } from "./scenario.ts";
 import { loadSkills, type SkillsLoad } from "./skills.ts";
 import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
@@ -102,7 +102,8 @@ test("a box's own skill declares its tool: rebuilt over the volume without it, t
             await bus.runExclusive(who, { userDriven: true, conversation: options.conversation ?? "main" });
           }),
           settleIn: (agentId, conversation) => conversationIdle(bus, agentId, conversation),
-        }, { agent: frontId, prompt: "[scheduled] hello-report: say who Hello says is signed in.", slug: "hello-report" });
+        }, { agent: frontId, prompt: "[scheduled] hello-report: say who Hello says is signed in.", slug: "hello-report",
+          run: { id: "timed", key: "hello-report", conversation: "routine/hello-report", trigger: "window", state: "taken" } });
         await looked;
         await host.skillsFor().refresh();
       };

@@ -68,15 +68,58 @@ test("step cleanup can retry without ever resuming the routine or losing ordinar
   const turns = () => new TurnLedger(join(dir, "turns"));
   const old = turns();
   for (const id of ["routine/watch", "main"]) old.begin({ id, conversation: id, agentId: "ada", about: "identical request" });
+  old.begin({ id: "child", conversation: "other", agentId: "ada", routineRunId: "old", about: "identical request" });
   new StepLedger(path).pending("routine/watch", "tool", "write_file");
   renameSync(path, saved);
   mkdirSync(path);
   const retry = () => recoveryTurns(turns(), new StepLedger(path)).map(t => t.id);
   assert.deepEqual(retry(), ["main"]);
-  assert.equal(turns().left().length, 2);
+  assert.equal(turns().left().length, 3);
   rmdirSync(path);
   renameSync(saved, path);
   assert.deepEqual(retry(), ["main"]);
   assert.deepEqual(turns().left().map(t => t.id), ["main"]);
   assert.deepEqual(new StepLedger(path).stepsOf("routine/watch").open, []);
+});
+
+test("only the owning boot can finish a routine, and an attempted effect survives takeover (INV-3122)", async () => {
+  const path = join(tempDir("routine-exec-"), "schedule.jsonl");
+  const parsed = parseSchedule("@every 30m");
+  assert.ok("schedule" in parsed);
+  let release!: () => void, starts = 0;
+  const scheduler = () => new Scheduler({
+    path, defaultAgent: () => "ada", now: () => new Date("2026-11-10T12:00:00Z"),
+    definition: async () => "digest",
+    due: async () => [{ slug: "watch", name: "Watch", path: "/p", schedule: parsed.schedule, allowedTools: ["read_file"] }],
+    run: async () => { starts++; await new Promise<void>(resolve => { release = resolve; }); },
+  });
+  const first = scheduler();
+  await first.tick();
+  const run = first.liveRunIn("routine/watch")!;
+  const start = first.executions.result(run.id)!;
+  assert.equal(start.definition, "digest");
+  assert.equal(start.execution?.root, run.id);
+  assert.equal(start.boot, first.executions.boot);
+  assert.deepEqual(start.scope, run.toolScope);
+  assert.ok(start.scope?.includes("read_file") && !start.scope.includes("bash"));
+  assert.equal((await first.runNow("watch")).ok, false);
+  const { dispatchTool } = await import("./tools.ts");
+  const context = { routineRunId: run.id, conversation: "routine/watch", routineRunOf: () => first.liveRunIn("routine/watch", run.id) } as unknown as Parameters<typeof dispatchTool>[2];
+  assert.equal((await dispatchTool("write_file", {}, context)).outcome, "refused");
+  assert.equal(first.executions.write("watch", "finished", { run: run.id, boot: "other" }, () => assert.fail()), false);
+  run.activity!({ kind: "attempt", id: "request", tool: "opaque" });
+  const second = scheduler();
+  assert.equal(second.executions.decision(run.id), "interrupted");
+  assert.equal((await second.runNow("watch")).ok, false);
+  await second.tick();
+  assert.equal(second.executions.result(run.id)?.effect, "unknown");
+  assert.equal(first.liveRunIn("routine/watch"), undefined);
+  assert.equal((await dispatchTool("read_file", {}, context)).outcome, "refused");
+  assert.throws(() => run.activity!({ kind: "attempt", id: "late", tool: "opaque" }));
+  release();
+  await new Promise(resolve => setImmediate(resolve));
+  await scheduler().tick();
+  assert.equal(starts, 1);
+  const rows = readFileSync(path, "utf8").trim().split("\n").map(line => JSON.parse(line));
+  assert.deepEqual(rows.filter(row => row.event === "finished").map(row => [row.run, row.code, row.boot]), [[run.id, "interrupted", second.executions.boot]]);
 });

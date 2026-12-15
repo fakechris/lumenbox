@@ -188,8 +188,11 @@ test("the wake a job's end owes is written down as the watch begins and outlives
       { waitForJob: async () => ({ job_id: "job-build", reason: "exited", running: false, exit_code: 0, tail: "build ready", log_path: "/tmp/build.log" }) } as unknown as Parameters<typeof jobsTool>[2],
       () => false);
     assert.ok(result.afterPersist);
+    first.watch({ agentId: "a1", conversation: "routine/old", jobId: "legacy", command: "task", onEnd: "wake" });
+    first.watch({ agentId: "a1", conversation: "child", jobId: "inherited", command: "task", onEnd: "wake",
+      execution: { root: "run", boot: "old", id: "inherited", parent: "turn" } });
     first.stop();
-    assert.deepEqual(owed(), ["job-build", "job-gone"], "an unpersisted wait must leave a recoverable notification");
+    assert.deepEqual(owed(), ["job-build", "job-gone", "legacy", "inherited"]);
 
     // A new process: nothing in memory, the ledger on disk, the build finished meanwhile and one job the box has forgotten.
     const after: JobWatchBox = {

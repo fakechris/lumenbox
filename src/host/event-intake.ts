@@ -73,6 +73,7 @@ export type Disposition = "answered" | "silent" | "accepted" | "delivered" | "lo
 const CLOSING: readonly Disposition[] = ["answered", "silent", "delivered", "lost", "refused", "reported", "failed"];
 
 export interface EventInput {
+  runId?: string;
   source: EventSource;
   agentId: string;
   /** What it is about, in the source's words: the message, the call's body, the finding. Kept short. */
@@ -149,6 +150,7 @@ type Sent = { delivered: boolean; why?: string };
 export interface ForkSeen { id: string; agentId: string; parent: string; child: string; status: string }
 
 export interface EventIntakeDeps {
+  executions?: import("./routine-execution.ts").RoutineExecutions;
   /** Where the ledger is kept. Absent: in memory, which is what a unit test wants. */
   path?: string;
   bus: {
@@ -275,7 +277,14 @@ export class EventIntake {
   async recover(): Promise<void> {
     for (const event of [...this.events.values()].filter(row => row.open)) {
       // Its run was cut by the restart: the same ending the run has on its own record (INV-2850). The scheduler says it, once, as that run's failure.
-      if (event.source !== "channel") { this.step(event.id, "failed", { detail: CUT_BY_RESTART, cause: INTERRUPTED }); continue; }
+      if (event.source !== "channel") {
+        const authority = this.deps.executions;
+        const decision = authority?.decision(event.runId);
+        if (decision === "active") continue;
+        if (decision === "finished" && event.runId) this.ended(event, workEnd(authority?.result(event.runId)));
+        else this.step(event.id, "failed", { detail: CUT_BY_RESTART, cause: INTERRUPTED });
+        continue;
+      }
       if (event.steps.every(step => step.how !== "accepted")) {
         this.judge(event);
         if (Object.values(event.forks).every(state => state === "settled")) { this.step(event.id, "answered", { detail: "its turn ended with a restart" }); continue; }

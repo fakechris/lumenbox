@@ -1,3 +1,4 @@
+import { registerScenarioRun } from "./scenario-routine.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type Anthropic from "@anthropic-ai/sdk";
@@ -199,6 +200,7 @@ test("explicit Fork from a routine forwards delegation context on spawn and on s
     pendingWork,
     drive: async ({ bus, frontId }) => {
       frontAgentId = frontId;
+      registerScenarioRun(bus, "routine/cluster-watch", "run-1", ["read_file", "Fork"]);
       bus.sendFromUser(frontId, SCHEDULED_TRIGGER, {
         conversation: "routine/cluster-watch",
         steerable: false,
@@ -286,6 +288,7 @@ test("a Fork from a routine outside routine/* gets its delegation on spawn and o
     pendingWork,
     drive: async ({ bus, frontId }) => {
       frontAgentId = frontId;
+      registerScenarioRun(bus, "ops-room", "run-77", ["read_file", "Fork"]);
       bus.sendFromUser(frontId, reworded, { conversation: "ops-room", steerable: false, lane: "background", synthetic: true, toolScope: ["read_file", "Fork"], routineRunId: "run-77" });
       await bus.runExclusive(frontId, { conversation: "ops-room" });
       const deadline = Date.now() + 8_000;

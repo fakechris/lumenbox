@@ -1954,7 +1954,7 @@ ${outcome.text}`;
 
   const turnText = buildTurnPrompt(inbound);
   // Ends of jobs this conversation was not woken for (INV-1613): said once, beside the message, not in the transcript.
-  const endedNote = continuing ? undefined : recordedEndsNote(deps.jobWatch?.takeRecorded(agent.id, conversation, work?.id) ?? []);
+  const endedNote = continuing ? undefined : recordedEndsNote(deps.jobWatch?.takeRecorded(agent.id, conversation, openingRun?.id ?? work?.id) ?? []);
 
   if (!audit && deps.hooks?.has("PreCompact")) {
     await deps.hooks.run("PreCompact", { session_id: turnId, agent_name: agent.profile.name, trigger: "auto" });
@@ -1992,7 +1992,7 @@ ${outcome.text}`;
   } satisfies TranscriptEntry, conversation);
 
   const unattended = !personOpened && inbound.length > 0 && inbound.every(m => m.fromId === "user" && m.synthetic === true && laneOf(m) === "background");
-  // A live run keeps its scope on a continuation without the trigger.
+
   const routineRun = isRoutineConversation(conversation) ? deps.routineRunOf?.(conversation, workId) : undefined;
   const bound = routineRun?.state === "taken" && routineRun.id === workId;
   const shared = sharedRoutineScope(inbound);
@@ -2065,6 +2065,7 @@ ${outcome.text}`;
 
   if (bound && routineRun === openingRun && policyView) {
     routineRun.authority = policyView.describe([...tools, ...deferred, ...(mcpOverBudget && tools.some(t => t.name === "UseMcpTool") ? allowedMcp : [])]);
+    routineRun.activity?.({ kind: "policy", stamp: routineRun.authority.stamp });
     promptParts.stable += routineRun.authority.text;
     system[0] = identity();
   }
@@ -2161,21 +2162,20 @@ ${outcome.text}`;
   let malformedRetries = 0;
   const chinese = readsAsChinese(inbound.map(message => message.text).join("\n"));
 
-  // Setup still belongs to the inbox. Persist the message ids before acknowledging
-  // them, so startup can reconcile a crash between these two synchronous writes.
+  const rootRun = routineRun?.id ?? inbound[0]?.childScope?.routineParent?.runId;
   if (isForkConversation(conversation)) {
     deps.pendingWork?.forks?.started(agent.id, conversation, new Date(), answering.model);
   }
   const agentVersion = agentVersionOf(standing, offeredSkills);
   const configVersion = registry.configVersions.beginTurn({ agentId: agent.id, profile: agent.profile, turnId, conversation, standing: agentVersion.standing, task: taskBinding?.taskId });
-  deps.turns?.begin({ // configVersion: the version this turn is held to until it ends (INV-1669)
+  deps.turns?.begin({
     id: turnId, executionId, ...(audit ? { audit } : {}), boxId: registry.boxOf(agent.id).id, ...(taskBinding ? { taskBinding } : {}),
     agentId: agent.id,
     causedBy: inbound.map(message => message.id),
     ...(deps.caller?.userId !== undefined ? { principalId: deps.caller.userId } : {}),
     ...(personCanAnswer ? { personCanAnswer: true } : {}),
     about: inbound.map(message => message.text).join(" / "),
-    workId, ...(goal === undefined ? {} : { goal }),
+    workId, ...(rootRun ? { routineRunId: rootRun } : {}), ...(goal === undefined ? {} : { goal }),
     ...(conversation !== MAIN_CONVERSATION ? { conversation } : {}),
     ...(deps.resumeOf !== undefined
       ? { resumeOf: deps.resumeOf.id, attempt: deps.resumeOf.attempt }

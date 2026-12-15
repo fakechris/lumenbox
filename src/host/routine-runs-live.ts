@@ -25,6 +25,7 @@
  * window is, to its routines, a host that was not running (`gap`).
  */
 
+import { RoutineExecutions } from "./routine-execution.ts";
 import type { AuthorityCarrier } from "./routine-authority.ts";
 import type { MissedEvents } from "./event-undelivered.ts";
 import type { Urgency } from "./event-urgency.ts";
@@ -116,7 +117,7 @@ export interface LiveDoors {
   holds: RoutineHolds;
   now: () => Date;
   log: (line: string) => void;
-  record: (key: string, event: "finished" | "held", extra: Omit<RunRecord, "slug" | "at" | "event">) => void;
+  record: (key: string, event: "finished" | "held", extra: Omit<RunRecord, "slug" | "at" | "event">) => boolean | void;
   failed: (failure: NamedFailure) => void;
   retry: (skill: Routine, n: number, of: string) => Promise<Started>;
   /** The exception list's line for a run that ended: the scheduler's `finished`. */
@@ -130,7 +131,7 @@ export class LiveRuns {
   private readonly retries = new Map<string, Retry>();
   private readonly accounted = new Map<string, Date>();
   /** The `started` line of each run with no end yet. After the replay at start, those are the runs a restart cut. */
-  private readonly open = new Map<string, RunRecord>();
+  readonly executions = new RoutineExecutions();
   private tickedAt: Date | undefined;
 
   constructor(private readonly doors: LiveDoors) {}
@@ -139,11 +140,11 @@ export class LiveRuns {
   note(record: RunRecord): void {
     const key = record.slug;
     if (accountsWindow(record)) this.accounted.set(key, new Date(record.at));
+    const started = this.executions.open.get(key);
+    this.executions.note(record);
     if (record.event !== "started" && record.event !== "finished") return;
-    const started = this.open.get(key);
     this.forget(key);
-    if (record.event === "started") { this.open.set(key, record); return; }
-    this.open.delete(key);
+    if (record.event === "started") return;
     if (record.retrying === undefined) return;
     this.retries.set(key, {
       ids: record.outcomeAlerts ?? started?.alertIds ?? [],
@@ -160,7 +161,7 @@ export class LiveRuns {
   }
 
   /** The routines whose last run has a start and no end. */
-  unfinished(): string[] { return [...this.open.keys()]; }
+  unfinished(): string[] { return [...this.executions.open.keys()]; }
 
   /** When a window of the routine was last accounted for. */
   lastRun(key: string): Date | undefined { return this.accounted.get(key); }
@@ -170,7 +171,7 @@ export class LiveRuns {
 
   /** Takes the routine for one run, or undefined when a run of it is going. Nothing may be awaited between this and the start it is for. */
   begin(key: string, trigger: RunTrigger = "window"): Run | undefined {
-    if (this.going.has(key)) return undefined;
+    if (this.going.has(key) || this.executions.open.has(key)) return undefined;
     const run: Run = { id: randomUUID(), key, trigger, state: "taken" };
     this.going.set(key, run);
     return run;
@@ -196,12 +197,13 @@ export class LiveRuns {
    * today's report was not coming. It is now one `finished` line, failed as interrupted, noted and said like any other
    * failure — but not counted toward a pause, because the routine did not fail. Written once: the next start finds it ended.
    */
-  closeCut(routineOf: (key: string) => Routine): void {
-    for (const [key, started] of [...this.open]) {
-      if (this.going.has(key)) continue; // this process's own run
+  closeCut(routineOf: (key: string) => Routine, only?: string): void {
+    for (const [key, started] of [...this.executions.open]) {
+      if (only !== undefined && only !== key) continue;
+      if (this.executions.decision(started.run) === "active" || this.going.has(key)) continue; // this process's own run
       const skill = routineOf(key), agent = started.agent ?? "";
       const outcome = { result: "failed" as const, code: INTERRUPTED, reason: CUT_BY_RESTART };
-      this.doors.record(key, "finished", { agent, ...(started.run ? { run: started.run } : {}), ...outcome });
+      if (this.doors.record(key, "finished", { agent, ...(started.boot ? { boot: started.boot } : {}), ...(started.run ? { run: started.run } : {}), ...outcome }) === false) continue;
       try { this.doors.noted?.(skill, agent, outcome, started.alertIds, started.run); this.doors.failed(buildNamedFailure(skill, agent, outcome.reason, started.deliver, undefined)); } catch (error) {
         this.doors.log(`${skill.name}: could not say its run was cut by a restart (${error instanceof Error ? error.message : String(error)})`);
       }
@@ -214,7 +216,7 @@ export class LiveRuns {
     return missed?.note ?? "";
   }
 
-  running(key: string): boolean { return this.going.has(key); }
+  running(key: string): boolean { return this.going.has(key) || this.executions.open.has(key); }
 
   activeFor(key: string): Run | undefined { return this.going.get(key); }
 

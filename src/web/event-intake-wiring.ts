@@ -24,7 +24,7 @@ export interface IntakeHost {
   registry: Pick<AgentRegistry, "readTranscript" | "resolve" | "tryGet" | "box">;
   pendingWork?: Pick<PendingWork, "forks"> | undefined;
   exceptions: ExceptionLedger;
-  scheduler: Pick<Scheduler, "intake" | "makeWay" | "missed">;
+  scheduler: Pick<Scheduler, "intake" | "makeWay" | "missed"> & Partial<Pick<Scheduler, "executions">>;
   /** Approvals waiting on a person, by the agent that asked. */
   policy?: { pending(): readonly { agentId: string }[] };
   settleIn(agentId: string, conversation?: string): Promise<void>;
@@ -53,6 +53,7 @@ export function wireEventIntake(host: IntakeHost, doors: IntakeDoors): EventInta
   const forks = (agentId: string) => host.pendingWork?.forks?.children(agentId) ?? [];
   const redact = doors.redact ?? (text => text);
   const intake = new EventIntake({
+    ...(host.scheduler.executions ? { executions: host.scheduler.executions } : {}),
     path: doors.path,
     bus: host.bus,
     forks,
@@ -83,7 +84,7 @@ export function wireEventIntake(host: IntakeHost, doors: IntakeDoors): EventInta
   });
   host.scheduler.intake = (event, work) => {
     intake.take({
-      source: event.source, agentId: host.registry.resolve(event.agent).id, subject: event.subject, conversation: routineConversation(event.skill.slug),
+      ...(event.runId ? { runId: event.runId } : {}), source: event.source, agentId: host.registry.resolve(event.agent).id, subject: event.subject, conversation: routineConversation(event.skill.slug),
       routine: { slug: event.skill.slug, name: event.skill.name },
       ...(event.skill.urgency !== undefined ? { urgency: event.skill.urgency } : {}), ...(event.replyTo !== undefined ? { replyTo: event.replyTo } : {}),
       ...(event.refused !== undefined ? { refused: event.refused } : {}), ...(event.carried === true ? { carried: true as const } : {}),

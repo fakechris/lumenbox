@@ -39,6 +39,13 @@ export interface RoutineReason {
 
 /** One line of the ledger. Append-only, like everything else durable here. */
 export interface RunRecord {
+  boot?: string;
+  execution?: import("./routine-execution.ts").ExecutionRef;
+  activity?: import("./routine-execution.ts").Activity;
+  recovered?: boolean;
+  effect?: "unknown";
+  definition?: string;
+  scope?: readonly string[];
   authority?: import("./routine-authority.ts").PolicyStamp;
   alertIds?: string[];
   receipt?: import("./routine-incidents.ts").Receipt;
@@ -49,7 +56,7 @@ export interface RunRecord {
   /** On disk, the box the routine lives in when it is not the installation's own (routine-ledger.ts, INV-2756); a line without it is the own box's. */
   box?: string;
   at: string;
-  event: "receipt" | "started" | "finished" | "skipped" | "observed" | "held" | "resumed" | "pause-after" | "ended" | "created" | "unchanged" | "tried";
+  event: "execution" | "receipt" | "started" | "finished" | "skipped" | "observed" | "held" | "resumed" | "pause-after" | "ended" | "created" | "unchanged" | "tried";
   /** On `observed`: what would have run, in one line (INV-1458). */
   would?: string;
   /** On `started` and `finished`: the run's own id (routine-runs-live.ts, INV-2850), so the two lines of one run name each other. Absent on older lines. */
@@ -128,6 +135,7 @@ export function previousPolicy(records: readonly RunRecord[], slug: string, agen
 
 /** One run as a person reads it. */
 export interface RoutineRun {
+  effect?: "unknown";
   authority?: import("./routine-authority.ts").PolicyStamp;
   alertIds?: string[];
   receipts?: import("./routine-incidents.ts").Receipt[];
@@ -202,7 +210,7 @@ export function runsOf(records: readonly RunRecord[], slug: string, options: { l
       const run = open ?? (runs.push({ at: record.at, outcome: "done" }), runs[runs.length - 1]!);
       // A finish that says nothing about its result came from a runner that did not say; it ended, which is done.
       run.outcome = record.result ?? "done";
-      Object.assign(run, pick(record, ["agent", "ms", "tokens", "code", "reason", "retrying", "said", "authority"]));
+      Object.assign(run, pick(record, ["agent", "ms", "tokens", "code", "reason", "retrying", "said", "authority", "effect"]));
       if (record.retrying !== undefined) waiting = run;
       open = undefined;
     } else if (record.event === "skipped") {

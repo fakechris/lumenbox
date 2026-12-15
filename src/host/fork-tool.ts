@@ -18,6 +18,7 @@ import { type CommitHow, forkTag } from "./pending-work.ts";
 import { holdThroughUrgent } from "./urgent-hold.ts";
 import type { ToolOutcome } from "./tool-outcome.ts";
 import { childAdmission, childScope, routedScope, workerFields } from "./child-scope.ts";
+import { childExecution, routineOwner } from "./routine-execution.ts";
 import { collectForkConfigurationNotices, FORK_PREFIX, MAX_FORKS, SILENCE_TOOL, type ToolContext } from "./tools.ts";
 import { TURN_FAILED_LEAD } from "./transient.ts";
 import {
@@ -345,7 +346,7 @@ export async function cancelForkById(
  * restart): it continues when they answer, and nothing is read before then.
  */
 export function reportWhenDone(
-  context: Pick<ToolContext, "agent" | "bus" | "registry" | "pendingWork" | "work" | "workId"> & { box?: ToolContext["box"] },
+  context: Pick<ToolContext, "agent" | "bus" | "registry" | "pendingWork" | "work" | "workId" | "routineRunId" | "routineParent" | "routineRunOf" | "routineOriginOf" | "conversation"> & { box?: ToolContext["box"] },
   target: { id: string; child: string; parent: string },
   childOpen?: () => boolean
 ): Promise<void> {
@@ -362,6 +363,10 @@ export function reportWhenDone(
   const cancelled = (): boolean => CANCELLED_FORKS.has(target.id);
   const tell = (status: Handoff["status"] | "failed", result: string): void => {
     const scope = context.pendingWork?.forks?.get(target.id)?.childScope;
+    if ((context.routineRunId || scope?.routineParent?.runId) && routineOwner(context)?.state !== "taken") {
+      context.pendingWork?.commit([{ id: target.id, how: "late" }]);
+      return;
+    }
     const delivery = bus.deliverSystem(agent.id, parentWakeMessage(target.id, status, result), target.parent, context.work ?? context.workId, undefined, undefined, scope?.principalId, { orgReader: scope?.orgReader });
     context.pendingWork?.commit([{ id: target.id, how: status === "failed" ? "failed" : "late", ...closeNote(delivery) }]);
   };
@@ -665,7 +670,7 @@ export async function runForkTool(input: Record<string, unknown>, context: ToolC
             brief: spec.brief,
             ...(context.workId !== undefined ? { workId: context.workId } : {}),
             ...(context.turnId !== undefined ? { turnId: context.turnId } : {}),
-            ...(context.taskBinding || background ? { data: { ...(context.taskBinding ? { taskBinding: context.taskBinding } : {}), ...(background ? { background: true } : {}) } } : {}),
+            data: { ...childExecution(context, "fork", children[index]!), ...(context.taskBinding ? { taskBinding: context.taskBinding } : {}), ...(background ? { background: true } : {}) },
           })
         );
       }

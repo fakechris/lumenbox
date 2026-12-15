@@ -1,0 +1,121 @@
+/** The schedule ledger owns routine execution. Its other consumers only project a decision.
+ * A boot is one lifetime under the home lock. No timeouts or leases between local workers.
+ */
+import { randomUUID } from "node:crypto";
+import type { RunRecord } from "./routine-runs.ts";
+import type { PolicyStamp } from "./routine-authority.ts";
+
+export interface ExecutionRef {
+  root: string;
+  boot: string;
+  id: string;
+  parent?: string;
+}
+export type Activity =
+  | { kind: "policy"; stamp: PolicyStamp }
+  | { kind: "attempt"; tool: string; id: string }
+  | { kind: "fork" | "job"; ref: ExecutionRef };
+export interface ExecutionOwner {
+  execution?: ExecutionRef;
+  activity?: (event: Activity) => void;
+}
+type Extra = Omit<RunRecord, "slug" | "at" | "event">;
+type Decision = "active" | "interrupted" | "finished" | "unknown";
+
+// The home lock excludes other processes. A replacement scheduler in this process
+// also invalidates callbacks still held by its predecessor.
+const owners = new Map<string, string>();
+
+export class RoutineExecutions {
+  private path?: string;
+  own(path?: string) {
+    if (!path) return;
+    this.path = path;
+    owners.set(path, this.boot);
+  }
+  get current() { return !this.path || owners.get(this.path) === this.boot; }
+  readonly boot = randomUUID();
+  private readonly running = new Map<string, RunRecord>();
+  get open(): ReadonlyMap<string, RunRecord> { return this.running; }
+  private readonly byId = new Map<string, RunRecord>();
+
+  decision(id: string | undefined): Decision {
+    const record = id && this.byId.get(id);
+    if (!record) return "unknown";
+    if (record.event === "finished") return record.code === "interrupted" ? "interrupted" : "finished";
+    // A scope alone cannot reconstruct the original wake, delivery ownership or process isolation.
+    // No generic replay of an inherited run, even if no tool attempt was recorded.
+    return this.current && record.boot === this.boot ? "active" : "interrupted";
+  }
+
+  result(id: string) { return this.byId.get(id); }
+
+  /** Fold only committed facts. Late finishes and receipts never consume another window. */
+  note(row: RunRecord): void {
+    const key = row.slug;
+    if (row.event === "started") {
+      if (row.run && this.byId.has(row.run)) return;
+      this.running.set(key, row);
+      if (row.run) this.byId.set(row.run, row);
+      return;
+    }
+    const start = this.open.get(key);
+    if (!start || row.run !== start.run) return;
+    if (row.event === "execution") {
+      if (start.boot !== row.boot) return;
+      const updated = { ...start, ...(row.activity?.kind === "attempt" ? { effect: "unknown" as const } : {}),
+        ...(row.activity?.kind === "policy" ? { authority: row.activity.stamp } : {}) };
+      this.running.set(key, updated);
+      if (row.run) this.byId.set(row.run, updated);
+    }
+    if (row.event === "finished" && row.retry === undefined) {
+      this.running.delete(key);
+      if (row.run) {
+        this.byId.delete(row.run);
+        this.byId.set(row.run, row);
+        if (this.byId.size > 20_000) {
+          for (const [id, entry] of this.byId) {
+            if (entry.event === "finished") this.byId.delete(id);
+            if (this.byId.size <= 10_000) break;
+          }
+        }
+      }
+    }
+  }
+
+  /** One synchronous compare-and-append under the single host lock. The caller folds the durable
+   * line before this returns. Recovery exclusively owns the interruption of prior boots. */
+  write(key: string, event: RunRecord["event"], extra: Extra, commit: (extra: Extra) => void): boolean {
+    if (!this.current) return false;
+    const current = this.open.get(key);
+    if (event === "started") {
+      if (current || !extra.run || this.byId.has(extra.run)) return false;
+      commit({ ...extra, boot: this.boot, execution: { id: extra.run, root: extra.run, boot: this.boot } });
+    } else if (event === "execution" || (event === "finished" && extra.retry === undefined)) {
+      if (!current || current.run !== extra.run || current.boot !== extra.boot) return false;
+      const recovery = current.boot !== this.boot;
+      if (recovery && (event !== "finished" || extra.code !== "interrupted")) return false;
+      commit({ ...extra, boot: this.boot, ...(current.execution ? { execution: current.execution } : {}),
+        ...(recovery ? { recovered: true, ...(current.authority ? { authority: current.authority } : {}),
+          ...(current.effect || !current.execution ? { effect: "unknown" as const } : {}) } : {}) });
+    } else commit(extra);
+    return true;
+  }
+}
+
+type Context = import("./tools.ts").ToolContext;
+export function routineOwner(context: Pick<Context, "routineParent" | "routineOriginOf" | "routineRunOf" | "conversation">) {
+  const parent = context.routineParent;
+  return parent ? context.routineOriginOf?.(parent.conversation) : context.routineRunOf?.(context.conversation ?? "");
+}
+
+export function childExecution(context: Context, kind: "job" | "fork", id: string) {
+  const run = routineOwner(context);
+  if (!run?.execution) {
+    if (context.routineParent?.runId || context.routineRunId) throw new Error("No active routine execution for this child.");
+    return {};
+  }
+  const ref = { ...run.execution, parent: context.turnId ?? run.execution.id, id };
+  run.activity?.({ kind, ref });
+  return { execution: ref };
+}
