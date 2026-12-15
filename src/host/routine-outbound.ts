@@ -1,7 +1,7 @@
 /**
  * Host-owned declarative outbound send gate for routines (INV-2960).
  *
- * Routines send external messages through `SendRoutineMessage` rather than shelling out to IM CLIs.
+ * Only routines that opt into host delivery use this tool. Skill-owned tools use normal tool policy.
  * The host computes the routine's content hash from `SKILL.md` + helper scripts (never from model
  * input), verifies it against the host-side `RoutineGrantLedger` (INV-2961) and `PolicyGate`, and:
  *   - delivers directly through the host carrier when an active hash-bound grant allows it;
@@ -10,6 +10,7 @@
  *     pollute business delivery chats.
  */
 
+import { createHash } from "node:crypto";
 import { posix } from "node:path";
 import type Anthropic from "@anthropic-ai/sdk";
 import { currentTaskOf } from "./autonomy-level.ts";
@@ -58,12 +59,14 @@ export interface RoutineOutboundResolution {
 }
 
 export interface RoutineOutboundBridge {
+  unavailable?(): boolean;
+  required?(slug: string, agentId: string, declared: boolean): boolean;
   /** What the routine declares it sends, from the skill catalog without reading its files; undefined when it declares nothing. */
   declared(slug: string, agentId: string): Promise<readonly RoutineOutboundDeclaration[] | undefined>;
   /** Resolves the routine's host-computed version hash, box identity, and owner principal. */
   resolve(slug: string, agentId: string): Promise<RoutineOutboundResolution | undefined>;
   /** Carries an authorized routine message through the host's outbound door. */
-  deliver(input: RoutineDelivery & { chatKey: string; body: string }): Promise<{ delivered: boolean; why?: string }>;
+  deliver(input: RoutineDelivery & { chatKey: string; body: string }): Promise<import("./routine-resolve.ts").DeliveryOutcome>;
 }
 
 
@@ -75,7 +78,7 @@ export function routineOutboundToolDefinition(): Anthropic.Tool {
   return {
     name: ROUTINE_OUTBOUND_TOOL,
     description:
-      "Send an external message from a routine through the host's declarative outbound gate instead of raw shell IM CLIs. " +
+      "Deliver through a host channel when the routine requests it. Never substitute for a skill's own sender. " +
       "If the routine's current version has a human-approved structured grant for this action, channel, and target, the host delivers it immediately. " +
       "Otherwise the host intercepts it, parks it in Outbox for human approval (one-off or standing grant for this version), and marks this send blocked.",
     input_schema: {
@@ -174,16 +177,24 @@ export async function computeRoutineContentHash(box: RoutineFiles, skill: { path
 /** Shared non-isolated host tool deps spread into each ToolContext in turn.ts. */
 export function hostExtrasForTurn<T extends { orgKnowledge?: unknown; outbox?: unknown; routineOutbound?: unknown; routineRunOf?: (conversation: string, workId?: string) => { id: string } | undefined }>(
   deps: T,
-  isolated: boolean, workId?: string
-): Pick<T, "orgKnowledge" | "outbox" | "routineOutbound" | "routineRunOf"> {
+  isolated: boolean, workId?: string, parent?: ToolContext["routineParent"]
+): Pick<T, "orgKnowledge" | "outbox" | "routineOutbound" | "routineRunOf"> & { routineOriginOf?: T["routineRunOf"]; routineParent?: ToolContext["routineParent"] } {
   // The live routine Run, so the outcome and Outbox tools record on it as they are called (INV-2973).
   const run = deps.routineRunOf === undefined ? {} : { routineRunOf: ((conversation: string) => {
     const active = deps.routineRunOf?.(conversation, workId);
     return workId === undefined || active?.id === workId ? active : undefined;
   }) as T["routineRunOf"] };
-  if (isolated) return run;
+  const scope = parent ? { ...run, routineParent: parent } : run;
+  if (isolated) return scope;
   return {
-    ...run,
+    ...scope,
+    // A child can record a refusal on the exact originating run. Never let it
+    // report outcomes or make structured sends under that run's identity.
+    ...(parent?.runId ? { routineOriginOf: ((conversation: string) => {
+      if (conversation !== parent.conversation) return undefined;
+      const active = deps.routineRunOf?.(conversation, parent.runId);
+      return active?.id === parent.runId ? active : undefined;
+    }) as T["routineRunOf"] } : {}),
     ...(deps.orgKnowledge !== undefined ? { orgKnowledge: deps.orgKnowledge } : {}),
     ...(deps.outbox !== undefined ? { outbox: deps.outbox } : {}),
     ...(deps.routineOutbound !== undefined ? { routineOutbound: deps.routineOutbound } : {}),
@@ -200,10 +211,10 @@ export function applyRoutineOutboundRoster(
       deferred: roster.deferred.filter(t => t.name !== ROUTINE_OUTBOUND_TOOL),
     };
   }
-  const hasResident = roster.resident.some(t => t.name === ROUTINE_OUTBOUND_TOOL);
-  const deferred = roster.deferred.filter(t => t.name !== ROUTINE_OUTBOUND_TOOL);
-  if (hasResident) return { resident: roster.resident, deferred };
-  return { resident: [...roster.resident, routineOutboundToolDefinition()], deferred };
+  // Make the existing tool resident, never add it back over an agent or sandbox restriction.
+  const tool = roster.deferred.find(t => t.name === ROUTINE_OUTBOUND_TOOL);
+  if (!tool) return roster;
+  return { resident: [...roster.resident, tool], deferred: roster.deferred.filter(t => t !== tool) };
 }
 
 function parkRoutineDraft(
@@ -224,7 +235,7 @@ function parkRoutineDraft(
     context.agent.id,
     input.routine.slug,
     input.routine.declaration,
-    input.routine.contentHash
+    input.routine.contentHash, input.body, input.routine.boxId
   );
   if (existing !== undefined) return { id: existing.id, deduplicated: true };
 
@@ -272,7 +283,7 @@ export async function dispatchRoutineOutbound(
   if (!isRoutineConversation(conversation)) {
     return { text: `Outcome: refused — ${ROUTINE_OUTBOUND_TOOL} is only available inside a routine run.`, isError: true };
   }
-  const slug = routineOfConversation(conversation);
+  const slug = context.routineRunOf?.(conversation)?.routineSlug ?? routineOfConversation(conversation);
   if (slug === undefined) {
     return { text: `Outcome: refused — could not determine routine slug for conversation "${conversation}".`, isError: true };
   }
@@ -311,6 +322,16 @@ export async function dispatchRoutineOutbound(
     return { text: `Outcome: refused — routine "${slug}" could not be verified on disk${why}; nothing was sent.`, isError: true };
   }
 
+  // A different wording, grant or file version cannot prove that an earlier write
+  // was lost. The run itself scopes this hold. Check before creating a draft too.
+  const route = JSON.stringify([declaration.action, declaration.channel, declaration.target]);
+  const held = (state: "pending" | "queued" | "unconfirmed"): ToolOutcome => ({
+    outcome: "unknown", isError: true,
+    text: "Outcome: " + state + " — delivery to " + chatKey + " may have succeeded. Do not resend or rephrase. Verify the recipient's receipt first.",
+  });
+  const prior = run?.deliveryHolds?.get(route);
+  if (prior) return held(prior);
+
   const checkPayload = {
     slug: resolved.slug,
     contentHash: resolved.contentHash,
@@ -336,16 +357,27 @@ export async function dispatchRoutineOutbound(
       ...(resolved.boxId ? { boxId: resolved.boxId } : {}),
       declaration,
     });
-    const sent = run?.incident ? await run.incident.send(chatKey, declaration.action, body, deliver) : await deliver();
+    const key = createHash("sha256").update(JSON.stringify([resolved.boxId, resolved.contentHash, grantVerdict.proof.id, declaration.action, declaration.channel, declaration.target, body])).digest("hex");
+    if (run) run.deliveryHolds ??= new Map();
+    run?.deliveryHolds?.set(route, "pending"); // reserve synchronously, before entering the transport
+    let sent: import("./routine-resolve.ts").DeliveryOutcome;
+    try { sent = run?.incident ? await run.incident.send(chatKey, declaration.action, body, deliver) : await deliver(); }
+    catch { sent = { delivered: false }; }
+    if (!sent.delivered && !sent.notSent) {
+      const state = sent.queued ? "queued" : "unconfirmed";
+      run?.deliveryHolds?.set(route, state);
+      return held(state);
+    }
+    run?.deliveryHolds?.delete(route);
     if (sent.delivered) {
+      run?.failedDeliveries?.delete(key);
       return {
         text: `Outcome: delivered — authorized by routine grant ${grantVerdict.proof.id}; sent to ${chatKey}.`,
       };
     }
-    return {
-      text: `Outcome: failed — host delivery to ${chatKey} failed: ${sent.why ?? "the chat door did not confirm delivery"}.`,
-      isError: true,
-    };
+    if (run) run.failedDeliveries ??= new Map();
+    run?.failedDeliveries?.set(key, sent.why ?? "The message was not sent.");
+    return { text: "Outcome: failed — nothing was sent to " + chatKey + ". " + (sent.why ?? ""), outcome: "failed", isError: true };
   }
 
   // Hard operator deny (rules.yaml deny, spend/stop, etc.) stays refused and does NOT park in Outbox.
@@ -405,14 +437,14 @@ export function reviewSources(host: Pick<import("./orchestrator.ts").Orchestrato
 
 export function routineOutboundForHost(
   host: {
-    scheduler?: Pick<import("./schedule.ts").Scheduler, "keyOf" | "revisions">;
+    scheduler?: Pick<import("./schedule.ts").Scheduler, "keyOf" | "revisions" | "routes">;
     boxEntryOf: (agentId: string) => { id: string };
     skillsFor: (boxId: string) => { refresh: () => Promise<{ skills: readonly Skill[] }> };
     boxClient: (agentId: string) => BoxClient | undefined;
   },
   options: {
     ownerOfAgent?: (agentId: string) => string | undefined;
-    deliverRoutineOutbound?: (chatKey: string, text: string, meta: RoutineDelivery) => Promise<{ delivered: boolean; why?: string }>;
+    deliverRoutineOutbound?: (chatKey: string, text: string, meta: RoutineDelivery) => Promise<import("./routine-resolve.ts").DeliveryOutcome>;
   }
 ): RoutineOutboundBridge {
   return createRoutineOutboundBridge({
@@ -421,7 +453,15 @@ export function routineOutboundForHost(
       return { boxId: entry.id, skills: (await host.skillsFor(entry.id).refresh()).skills };
     },
     boxFor: id => host.boxClient(id),
-    grantHash: (slug, agent, boxId, hash) => host.scheduler?.revisions.grantHash(host.scheduler.keyOf({ slug, boxId }), agent, hash) ?? hash,
+    unavailable: () => !!host.scheduler?.routes.unavailable,
+    required: (slug, agent, declared) => host.scheduler?.routes.required(host.scheduler.keyOf({ slug, boxId: host.boxEntryOf(agent).id }), declared) ?? declared,
+    grantHash: (slug, agent, boxId, hash) => {
+      if (!host.scheduler || !hash) return hash;
+      const key = host.scheduler.keyOf({ slug, boxId });
+      const epoch = host.scheduler.routes.epoch(key);
+      const approved = host.scheduler.revisions.grantHash(key, agent, hash);
+      return epoch ? createHash("sha256").update(JSON.stringify([epoch, approved])).digest("hex") : approved;
+    },
     ...(options.ownerOfAgent !== undefined ? { ownerOf: options.ownerOfAgent } : {}),
     ...(options.deliverRoutineOutbound !== undefined ? { deliver: options.deliverRoutineOutbound } : {}),
   });
@@ -430,11 +470,15 @@ export function routineOutboundForHost(
 export function createRoutineOutboundBridge(deps: {
   skillsFor: (agentId: string) => Promise<{ boxId?: string; skills: readonly Skill[] }>;
   boxFor: (agentId: string) => BoxClient | undefined;
+  unavailable?: () => boolean;
+  required?: RoutineOutboundBridge["required"];
   grantHash?: (slug: string, agent: string, box: string | undefined, hash: string) => string;
   ownerOf?: (agentId: string) => string | undefined;
-  deliver?: (chatKey: string, text: string, meta: RoutineDelivery) => Promise<{ delivered: boolean; why?: string }>;
+  deliver?: (chatKey: string, text: string, meta: RoutineDelivery) => Promise<import("./routine-resolve.ts").DeliveryOutcome>;
 }): RoutineOutboundBridge {
   return {
+    unavailable: deps.unavailable,
+    required: deps.required,
     async declared(slug, agentId) {
       const { skills } = await deps.skillsFor(agentId);
       const outbound = skills.find(candidate => candidate.slug === slug)?.outbound;
@@ -453,6 +497,7 @@ export function createRoutineOutboundBridge(deps: {
       const meta = parseSkillFile(read.files["SKILL.md"] ?? "").meta;
       const declaration = routineOutboundFrom(skill.slug, meta.outbound);
       if ("problem" in declaration || (meta.check?.trim() ?? "") !== (skill.check?.trim() ?? "")) return undefined;
+      if (declaration.outbound?.length) deps.required?.(slug, agentId, true);
       const ownerPrincipalId = deps.ownerOf?.(agentId);
       return {
         slug: skill.slug,

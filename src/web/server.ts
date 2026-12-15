@@ -249,7 +249,7 @@ import { agentFactsRoute, agentWaits } from "./agent-facts.ts";
 import { agentCaseText } from "../host/consent-case.ts";
 import { teamMemoryReviewRoute } from "./team-memory-review-routes.ts";
 import { routineOutboundForHost } from "../host/routine-outbound.ts"; import { outboxRoute } from "./outbox-routes.ts";
-import { chatTarget } from "../host/outbox-drafts.ts";
+import { draftChatFor } from "../host/outbox-drafts.ts";
 import { orgKnowledgeRoute } from "./org-knowledge-routes.ts";
 import { orgCorrectionRoute } from "./org-correction-routes.ts";
 import { pendingReviews } from "../host/team-memory-review.ts";
@@ -713,7 +713,8 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
   const pendingHandovers = new PersonWaits<Handover>(join(agentboxHome(), "handovers.jsonl"), log);
 
   let probeKeeper: ProbeKeeper | undefined; // set once the pauses exist; a probe before that is only broadcast (INV-1553)
-  const routineDoors = routineChatDeliveries({ registry, pushBudget, chats: () => chats, log });
+  const channelBox = (id: string) => channelRecords.find(row => row.id === id)?.boxId;
+  const routineDoors = routineChatDeliveries({ registry, pushBudget, chats: () => chats, log, channelBox });
   const orchestrator = new Orchestrator({ local: lateReach(() => thisComputer.reach),
     mandateWorld: () => mandateWorld(),
     pendingQuestions: (agentId, conversation) => questions.list().filter(item => item.agentId === agentId && item.conversation === conversation && item.expiresAt > Date.now()).length,
@@ -1264,11 +1265,10 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
         try { agent = input.agentName === undefined ? undefined : registry.resolve(input.agentName); }
         catch { return { text: "找不到目标 agent；没有修改目标。" }; }
         if (agent === undefined) return { text: "找不到目标 agent；没有修改目标。" };
-        const principal = principals.resolve(input.identity);
-        const conversation = conversationIdFor(input.conversationKey);
+        const principal = principals.resolve(input.identity), conversation = conversationIdFor(input.conversationKey);
         const agentId = agent.id;
         return goalCommand({
-          tasks: orchestrator.tasks!,
+          tasks: orchestrator.tasks!, resumeAnswer: orchestrator.goalLoop?.resumeAnswerGoal.bind(orchestrator.goalLoop),
           mayUse: () => mayEnterBox(registry.boxOf(agentId), principal.id),
           isStopped: () => orchestrator.policy.isStopped(agentId),
           contextMode: () => registry.contextMode(agentId, conversation),
@@ -2054,7 +2054,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
     }
   const help = startHelpWebhook({ home: agentboxHome(), envUrl: process.env.AGENTBOX_ROUTINE_HELP_WEBHOOK, origin: () => configuredPublicUrl(), host: orchestrator, registry, outbox, sender: outboxSender,
     enabled: organisationOps, turns: channelTurnListeners, chatDoor: key => channels.adapterFor(key), started: startGate.opened, log }); // INV-3000
-  chats = channels; const stopNotices = routineNotices(orchestrator.scheduler, { eventsPath: join(agentboxHome(), "events.jsonl"), started: startGate.opened, followUps, pushBudget, channels, reach, principals, registry, localeOfPerson, broadcast, log, orchestrator, vault }); orchestrator.outboxDrafts.connect({ chatFor: draft => chatTarget(draft, { canSend: key => channels.adapterFor(key)?.sendToChat !== undefined, chatOf: conversation => conversations.chatKeyFor(conversation) }), deliver: carryDraft({ push: (...sent) => channels.tryPushToChat(...sent), outbox }), unsent: draft => unsendDraft(outbox, draft), tell: (agentId, conversation, text, work) => { orchestrator.bus.deliverSystem(agentId, text, conversation,work?.id); }, note: (taskId, text) => { orchestrator.tasks?.update(taskId, { note: text }, "outbox"); }, log }); // an answered Outbox draft is carried, noted and told (INV-1739)
+  chats = channels; const stopNotices = routineNotices(orchestrator.scheduler, { eventsPath: join(agentboxHome(), "events.jsonl"), started: startGate.opened, followUps, pushBudget, channels, reach, principals, registry, localeOfPerson, broadcast, log, orchestrator, vault }); orchestrator.outboxDrafts.connect({ chatFor: draftChatFor(channels, conversations), deliver: carryDraft({ channelBox, push: (...sent) => channels.tryPushToChat(...sent), outbox }), unsent: draft => unsendDraft(outbox, draft), tell: (agentId, conversation, text, work) => { orchestrator.bus.deliverSystem(agentId, text, conversation,work?.id); }, note: (taskId, text) => { orchestrator.tasks?.update(taskId, { note: text }, "outbox"); }, log });
   orchestrator.heldAnswers.hold(); // an approval answered in a chat before the parked turns are restored is kept for them (INV-2849)
   channels.start();
   // What was still on its way when the process last stopped goes again (INV-1460).
@@ -3878,7 +3878,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
         const personalOwner = () => !organisation() ? soleAdmin(principals.list()) : undefined;
         const routineActor = () => personOf() ?? personalOwner(), routineOwner = (id: string) => reach.ownerOf(id)?.id ?? personalOwner();
         const runsRoute = await routineRunsRoute(route, url, orchestrator.scheduler, { readJson: () => readJson(req) as Promise<Record<string, unknown>>, refused: () => refused(), by: routineActor, operator: () => callerRole === "admin" && !!personOf(), owner: routineOwner, review: () => reviewDeps(orchestrator, routineActor, routineOwner,
-          (id, box) => mayReadAgent(id) && registry.boxOf(id).id === box && driveRefusal(id) === undefined), ...runLookup(registry), mayReadAgent, mayReadBox: box => mayReadBox(box ?? registry.box.id) }) ?? eventLedgerRoute(route, url, orchestrator.eventIntake, mayReadAgent, vault) ?? await reminderRoute(route, orchestrator.pendingWork, { readJson: () => readJson(req) as Promise<Record<string, unknown>>, refused: () => refused(), agentName: id => registry.tryGet(id)?.profile.name, mayReadAgent }); if (runsRoute !== undefined) { if (runsRoute.status !== 0) send(res, runsRoute.status, runsRoute.body); return; } /* INV-1665 */ if (route === "GET /api/schedules/results") {
+          (id, box) => mayReadAgent(id) && registry.boxOf(id).id === box && driveRefusal(id) === undefined, personOf), ...runLookup(registry), mayReadAgent, mayReadBox: box => mayReadBox(box ?? registry.box.id) }) ?? eventLedgerRoute(route, url, orchestrator.eventIntake, mayReadAgent, vault) ?? await reminderRoute(route, orchestrator.pendingWork, { readJson: () => readJson(req) as Promise<Record<string, unknown>>, refused: () => refused(), agentName: id => registry.tryGet(id)?.profile.name, mayReadAgent }); if (runsRoute !== undefined) { if (runsRoute.status !== 0) send(res, runsRoute.status, runsRoute.body); return; } /* INV-1665 */ if (route === "GET /api/schedules/results") {
           send(res, 200, visibleResults(url, orchestrator.routineResults, { home: registry.box.id, mayReadBox, mayReadAgent }));
           return;
         }

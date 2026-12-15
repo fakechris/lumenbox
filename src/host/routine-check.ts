@@ -43,6 +43,9 @@
 
 import { posix } from "node:path";
 import type { BoxClient } from "../box/client.ts";
+import { taskCommand } from "./offline-task.ts";
+import { routineShellGate } from "./routine-shell-outbound.ts";
+import { routineConversation } from "./routine-session.ts";
 import { type BoxPlace, routineStateDir } from "./box-paths.ts";
 import type { PolicyGate } from "./policy.ts";
 import type { RoutineStall } from "./routine-stall.ts";
@@ -63,6 +66,7 @@ export type CheckVerdict = { verdict: "changed" | "unchanged"; said?: string } |
 
 /** Just enough of a routine to run its check. */
 export interface Checked {
+  hostOutbound?: boolean;
   slug: string;
   name: string;
   path: string;
@@ -111,7 +115,7 @@ export interface CheckBoxHost {
   registry: { resolve: (nameOrId: string) => { id: string; profile: { name: string } }; boxOwnerTokenFor: (agentId: string) => string | undefined };
   boxFor: (agentId: string) => Pick<BoxClient, "exec"> | undefined;
   boxEntryOf: (agentId: string) => NonNullable<BoxPlace>;
-  policy: Pick<PolicyGate, "check">;
+  policy: Pick<PolicyGate, "check"> & Partial<Pick<PolicyGate, "checkRoutineOutbound">>;
 }
 
 /**
@@ -125,7 +129,7 @@ export type RunCheck = (skill: Checked, agent: string, trial?: "fresh" | "again"
  * Runs a routine's check where its turns run: in its agent's box, as that agent, through the gate its own shell
  * passes. Every refusal is the check failing, with the sentence — which runs the turn, never suppresses it.
  */
-export function boxCheck(host: CheckBoxHost): RunCheck {
+export function boxCheck(host: CheckBoxHost, outbound?: () => import("./routine-outbound.ts").RoutineOutboundBridge): RunCheck {
   return async (skill, agent, trial) => {
     try {
       if (skill.check === undefined) return { verdict: "failed", said: "its file names no check" };
@@ -137,10 +141,15 @@ export function boxCheck(host: CheckBoxHost): RunCheck {
       const cursor = trial === undefined ? state : "/tmp/routine-check-" + posix.basename(state);
       const command = checkCommand(skill.path, skill.check, cursor, trial === "fresh", trial !== undefined);
       if (command === undefined) return { verdict: "failed", said: "its skill's folder cannot be named on a shell line" };
-      const decision = host.policy.check({ kind: "tool", agentId: record.id, agentName: record.profile.name, tool: "bash", input: { command } });
+      const gated = await routineShellGate({ kind: "tool", agentId: record.id, agentName: record.profile.name, tool: "bash", input: { command } }, {
+        agent: record, policy: host.policy, routineOutbound: outbound?.(), check: skill,
+        boxKind: place.kind, boxWorkDir: place.workDir, conversation: routineConversation(skill.slug),
+      });
+      if ("refused" in gated) return { verdict: "failed", said: oneLine(gated.refused) };
+      const decision = host.policy.check(gated.request);
       if (!decision.allow) return { verdict: "failed", said: oneLine(decision.approval !== undefined ? "its command waits for a person's approval; approve it always and the check runs" : `it was refused: ${decision.reason}`) };
       const owner = host.registry.boxOwnerTokenFor(record.id);
-      return readVerdict(await box.exec(command, { timeoutMs: CHECK_TIMEOUT_MS, actor: `agent:${record.id}`, ...(owner !== undefined ? { owner } : {}) }));
+      return readVerdict(await box.exec(taskCommand(command, {}, gated), { timeoutMs: CHECK_TIMEOUT_MS, actor: `agent:${record.id}`, ...(owner !== undefined ? { owner } : {}) }));
     } catch (error) {
       return { verdict: "failed", said: oneLine(`it could not be run: ${error instanceof Error ? error.message : String(error)}`) };
     }

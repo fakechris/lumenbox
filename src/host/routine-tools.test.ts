@@ -47,7 +47,7 @@ function call(id: string, name: string, input: Record<string, unknown>): Anthrop
   } as unknown as Anthropic.Message;
 }
 
-test("routineAllowsTool withholds orchestration fan-out tools on unattended turns unless declared (INV-2957)", () => {
+test("routineAllowsTool withholds orchestration fan-out tools on unbound wakes unless declared (INV-2957)", () => {
   for (const name of ["Fork", "Orchestrate", "Delegate", "SendToAgent"]) {
     assert.ok(ROUTINE_DEFAULT_WITHHELD_TOOLS.has(name), `${name} is withheld by default`);
     assert.equal(routineAllowsTool(name, undefined, true), false, `${name} is withheld on unattended turn without allowed-tools`);
@@ -113,7 +113,7 @@ test("formatForkPrompt and formatForkSteerPrompt preserve routine delegation con
   assert.match(FORK_PROMPT_LINE, /host:fork/, "child fork prompt explains host:fork relay standing");
 });
 
-test("unattended routine turn withholds Fork, Orchestrate, Delegate, and SendToAgent unless allowed-tools declares them (INV-2957)", async () => {
+test("an unbound synthetic turn withholds Fork, Orchestrate, Delegate, and SendToAgent unless allowed-tools declares them (INV-2957)", async () => {
   const offeredByCase: Record<string, string[]> = {};
 
   // 1) Unattended routine without allowed-tools: orchestration tools withheld.
@@ -141,6 +141,8 @@ test("unattended routine turn withholds Fork, Orchestrate, Delegate, and SendToA
   }
   assert.ok(offeredByCase.withoutScope!.includes("read_file"), "regular box tools remain offered");
 
+  assert.ok(!offeredByCase.withoutScope!.includes("SendRoutineMessage"), "an open tool list does not opt into host delivery");
+
   // 2) Unattended routine explicitly listing Fork & SendToAgent in allowed-tools: those are offered, others stay withheld.
   const withExplicit = await runEpisode({
     team: [{ name: "Nova" }, { name: "Rex" }],
@@ -151,7 +153,7 @@ test("unattended routine turn withholds Fork, Orchestrate, Delegate, and SendToA
         steerable: false,
         lane: "background",
         synthetic: true,
-        toolScope: ["read_file", "Fork", "SendToAgent"],
+        toolScope: ["read_file", "Fork", "SendToAgent", "SendRoutineMessage"],
       });
       await bus.runExclusive(frontId, { conversation: "routine/cluster-watch" });
     },
@@ -161,6 +163,7 @@ test("unattended routine turn withholds Fork, Orchestrate, Delegate, and SendToA
     }),
   });
   withExplicit.cleanup();
+  assert.ok(offeredByCase.withExplicit!.includes("SendRoutineMessage"));
 
   assert.ok(offeredByCase.withExplicit!.includes("Fork"), "explicit Fork in allowed-tools is offered");
   assert.ok(offeredByCase.withExplicit!.includes("SendToAgent"), "explicit SendToAgent in allowed-tools is offered");

@@ -39,8 +39,18 @@ function showCurrentWork(attention) {
   var node = $("currentwork"); node.hidden = !attention || attention.status === "answered";
   if (node.hidden) { node.textContent = ""; return; }
   var label = attention.status === "cancelled" ? "{{ui.work.cancelled}}" : attention.status === "waiting" ? "{{ui.work.waiting}}" : "{{ui.work.running}}";
-  var reasons = {"waiting for confirmation":"{{ui.work.confirmationPending}}","unfinished plan":"{{ui.work.planPending}}", "waiting for related work":"{{ui.work.collaborationPending}}", "execution interrupted":"{{ui.work.interrupted}}", "failed":"{{ui.work.failed}}", "aborted":"{{ui.work.interrupted}}", "incomplete":"{{ui.work.incomplete}}"};
-  var reason = attention.reason && attention.reason.indexOf("required tool unavailable:") === 0 ? "{{ui.work.toolMissing}}" : reasons[attention.reason] || attention.reason;
+  var labels = {
+    handoff: "{{ui.wr.blocker.handoff}}",
+    scheduled: "{{ui.wr.blocker.scheduled}}",
+    confirmation: "{{ui.work.confirmationPending}}",
+    plan: "{{ui.work.planPending}}",
+    dependency: "{{ui.work.collaborationPending}}",
+    interrupted: "{{ui.work.interrupted}}",
+    failed: "{{ui.work.failed}}",
+    execution: "{{ui.work.incomplete}}",
+    capability: "{{ui.work.toolMissing}}"
+  };
+  var reason = labels[attention.wait] || attention.reason;
   if (attention.reading && typeof workReadingHtml === "function") { node.innerHTML = workReadingLink(attention.reading) + ' · ' + esc(workReadingPhase(attention.reading)) + workReadingHtml(attention.reading,false); return; }
   node.textContent = label + (reason ? " · " + reason : "") + (attention.held ? " · {{ui.work.held}} " + attention.held : "");
 }

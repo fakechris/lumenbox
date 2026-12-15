@@ -11,6 +11,7 @@ export interface CustomModelSlot {
   wire?: "anthropic" | "openai";
   key?: string;
   legacyAgents?: boolean;
+  allowWorkers?: boolean;
   auth?: "bearer" | "x-api-key";
   maxTokens?: number;
   contextWindow?: number;
@@ -29,7 +30,7 @@ export function customSlotName(value: unknown): string | undefined {
 export function slotOptions(raw: Partial<Record<keyof CustomModelSlot, unknown>>) {
   const result: CustomModelSlot = { name: "" };
   if (raw.auth === "x-api-key" || raw.auth === "bearer") result.auth = raw.auth;
-  for (const key of ["vision", "effort", "promptCaching", "adaptiveThinking"] as const)
+  for (const key of ["allowWorkers", "vision", "effort", "promptCaching", "adaptiveThinking"] as const)
     if (typeof raw[key] === "boolean") result[key] = raw[key];
   for (const key of ["contextWindow", "maxTokens"] as const) {
     const n = raw[key];
@@ -71,6 +72,11 @@ let applied: AgentboxConfig | undefined;
 
 export function applyCustomModelSlots(config?: AgentboxConfig): void {
   applied = config;
+}
+
+/** Explicit data destinations. Neither a fallback nor the selected default grants this role. */
+export function workerSlots() {
+  return applied?.customModelSlots?.filter(s => s.allowWorkers === true && s.name !== DEFAULT_CUSTOM_MODEL_SLOT && s.model && s.baseUrl && s.key) ?? [];
 }
 
 export function appliedCustomSlot(): CustomModelSlot | undefined {

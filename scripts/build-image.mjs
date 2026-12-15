@@ -21,19 +21,27 @@ import { createHash } from "node:crypto";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { boxInputs, runtimeArgs, aptEpoch } from "./box-release.mjs";
+import { requireLockArgs, ARCHES, prepareLocalLocks, requireVerifiedLocks } from "./box-apt.mjs";
+import { boxInputs } from "./box-release.mjs";
 import { engineBuildArgs, publicationTarget, publishImage, publishImageDigest, releaseEngineBuildArgs } from "./image-release.mjs";
 
 process.chdir(fileURLToPath(new URL("..", import.meta.url)));
 
-const CONTEXT = "docker/box";
+// Overridable only so the release CLI's test can hand it a context with a made-up check.
+const CONTEXT = process.env.LUMENBOX_BOX_CONTEXT ?? "docker/box";
 const REPO = process.env.AGENTBOX_IMAGE_REPO ?? "fakechris/lumenbox";
 const VERSION = JSON.parse(readFileSync("package.json", "utf8")).version;
 const [mode, platform, metadataFile] = process.argv.slice(2);
-const pins = mode === "--push-by-digest" || process.env.LUMENBOX_RELEASE_IMAGE === "1"
-  ? releaseEngineBuildArgs(process.env)
-  : engineBuildArgs(process.env);
-const buildArgs = runtimeArgs(pins, process.env.BOX_APT_EPOCH ?? aptEpoch());
+const releaseBuild = mode === "--push-by-digest" || process.env.LUMENBOX_RELEASE_IMAGE === "1";
+const buildArgs = releaseBuild ? [...requireLockArgs, ...releaseEngineBuildArgs(process.env)] : engineBuildArgs(process.env);
+// The Debian packages (INV-3087): a release image installs only a recent, complete check of its
+// architectures; a local build uses one if it is there, and otherwise Debian's current versions.
+const native = { x64: "amd64", arm64: "arm64" }[process.arch] ?? "amd64";
+// An invalid platform checks nothing here; publishImageDigest refuses it below.
+const arches = mode === "--push-by-digest" ? ARCHES.filter(arch => platform === "linux/" + arch)
+  : process.argv.includes("--push") ? ARCHES : [native];
+if (releaseBuild) requireVerifiedLocks(CONTEXT, arches);
+else for (const line of prepareLocalLocks(CONTEXT, ARCHES)) console.log(line);
 if (mode === "--push-by-digest") {
   if (process.env.BOX_INPUTS && process.env.BOX_INPUTS !== boxInputs(CONTEXT, buildArgs)) {
     throw new Error("Native Box inputs differ from the release plan");

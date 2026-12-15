@@ -10,9 +10,13 @@ export function preserveRoutineRun(run?: RoutineRunMarks): boolean {
 /** A failed turn may have crossed a boundary already. This affects replay only, never admission. */
 export function noteRoutineAction(run: RoutineRunMarks | undefined, name: string, input: Record<string, unknown>): void {
   if (!run || run.reconcile || run.state !== "taken") return;
+  if (requiresReconciliation(name, input)) run.reconcile = true;
+}
+
+export function requiresReconciliation(name: string, input: Record<string, unknown>): boolean {
   const { tier } = sideEffectOf(name, input);
-  if (tier !== "observe" && tier !== "self" || opaque.has(name) ||
-    (name === "computer" && Array.isArray(input.actions) && input.actions.some(action => action && isDesktopWrite(action)))) run.reconcile = true;
+  return tier !== "observe" && tier !== "self" || opaque.has(name) ||
+    (name === "computer" && Array.isArray(input.actions) && input.actions.some(action => action && isDesktopWrite(action)));
 }
 
 // These local tools can also act externally without giving the scheduler a replayable operation.

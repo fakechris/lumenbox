@@ -25,6 +25,7 @@
  */
 
 import { type ApprovalEnding, unallowedWords, unreachable } from "./approval-ending.ts";
+import { sameRequest, type WorkStamp } from "../agents/work-attention.ts";
 import type { Phrase } from "./activity-phrase.ts";
 import type { McpManager, ToolEffect } from "./mcp.ts";
 import { MCP_SEPARATOR } from "./mcp.ts";
@@ -79,7 +80,7 @@ export interface EffectsDeps {
   };
   mcp: () => McpManager | undefined;
   /** Queues a system note durably in the conversation; returns whether it was admitted. */
-  deliver: (agentId: string, text: string, conversation: string, workId?: string) => boolean;
+  deliver: (agentId: string, text: string, conversation: string, related?: string | WorkStamp) => boolean;
   /**
    * Runs a member's turn on a reminder that names a chat and reports what it said there — the
    * routine's report door, so nothing reaches a person by a second way. Absent, such a reminder is
@@ -291,7 +292,19 @@ export class Effects {
         });
         continue;
       }
-      if (!this.deps.deliver(reminder.agentId, text, reminder.parent, reminder.workId)) continue;
+      let related: WorkStamp | string | undefined = reminder.workId;
+      if (reminder.child === "task-due" && reminder.workId !== undefined) {
+        // Keep the original stamp all the way into the inbox. Never upgrade an old ID-only note.
+        const saved = reminder.data?.work as WorkStamp | undefined;
+        if (!saved) continue; // Only the task sweep can reconcile a pre-upgrade date with the board.
+        const live = this.deps.returnFor?.(reminder.agentId, reminder.parent, reminder.workId)?.work;
+        if (!live || !sameRequest(saved, live)) {
+          this.deps.pendingWork.commit([{ id: reminder.id, how: "late", why: "dated request no longer matches" }], now);
+          continue;
+        }
+        related = saved;
+      }
+      if (!this.deps.deliver(reminder.agentId, text, reminder.parent, related)) continue;
       this.deps.pendingWork.commit([{ id: reminder.id, how: "done" }], now);
       count += 1;
     }

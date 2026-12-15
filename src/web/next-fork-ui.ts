@@ -20,7 +20,7 @@ export const NEXT_FORK_CSS = `
 .fork-chip[data-status="running"] .fork-chip-dot { background: var(--blue); animation: fork-pulse 1.5s infinite; }
 .fork-chip[data-status="waiting"] .fork-chip-dot { background: var(--warn); }
 .fork-chip[data-status="done"] .fork-chip-dot { background: var(--ok); }
-.fork-chip[data-status="stuck"] .fork-chip-dot, .fork-chip[data-status="fenced"] .fork-chip-dot { background: var(--bad); }
+.fork-chip[data-status="failed"] .fork-chip-dot, .fork-chip[data-status="stuck"] .fork-chip-dot, .fork-chip[data-status="fenced"] .fork-chip-dot { background: var(--bad); }
 .fork-chip-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .fork-chip-title { font-size: 13px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .fork-chip-sub { font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -28,7 +28,7 @@ export const NEXT_FORK_CSS = `
 .fork-chip[data-status="running"] .fork-chip-badge { background: var(--blue-soft); color: var(--blue); }
 .fork-chip[data-status="waiting"] .fork-chip-badge { background: var(--warn-soft); color: var(--warn); }
 .fork-chip[data-status="done"] .fork-chip-badge { background: var(--ok-soft); color: var(--ok); }
-.fork-chip[data-status="stuck"] .fork-chip-badge, .fork-chip[data-status="fenced"] .fork-chip-badge { background: var(--bad-soft); color: var(--bad); }
+.fork-chip[data-status="failed"] .fork-chip-badge, .fork-chip[data-status="stuck"] .fork-chip-badge, .fork-chip[data-status="fenced"] .fork-chip-badge { background: var(--bad-soft); color: var(--bad); }
 .bg-work-bar { flex: none; border-top: 1px solid var(--border); background: var(--surface); padding: 7px 24px; display: flex; align-items: center; gap: 10px; font-size: 12.5px; color: var(--soft); cursor: pointer; }
 .bg-work-bar:hover { background: var(--bg); }
 .bg-work-dots { display: inline-flex; gap: 3px; flex: none; }
@@ -95,6 +95,15 @@ function forkVisibleText(value) {
   return text.slice(0, marker.index).trimEnd();
 }
 
+// Keep the wire lifecycle for steering. A missing verdict is not a request for help.
+function forkDisplay(fork) {
+  var report = fork.status === "stuck" && fork.handoff;
+  if (!report) return { status: fork.status, reason: fork.reason };
+  if (report.status === "unstated") return { status: "unstated", reason: t("ui.next.fork.noVerdict") };
+  if (report.status === "partial") return { status: "partial", reason: report.detail || t("ui.next.fork.partLeft") };
+  return { status: report.status === "failed" ? "failed" : "stuck", reason: report.detail || t("ui.next.fork.noReason") };
+}
+
 function forkStatusLabel(status) {
   var key = "ui.next.fork." + (status || "running");
   return t(key);
@@ -106,7 +115,7 @@ function upsertChatFork(fork) {
   var idx = chat.forks.findIndex(function (item) { return item.id === fork.id; });
   if (idx >= 0) {
     var prev = chat.forks[idx];
-    chat.forks[idx] = Object.assign({}, prev, fork, fork.doing ? {} : { doing: forkActive(fork) ? prev.doing : "" });
+    chat.forks[idx] = Object.assign({}, prev, { handoff: undefined, reason: undefined, waitingFor: undefined, waitingApprovalId: undefined }, fork, fork.doing ? {} : { doing: forkActive(fork) ? prev.doing : "" });
   } else {
     chat.forks = chat.forks.concat([fork]);
   }
@@ -144,12 +153,13 @@ function handleForkEvent(event) {
   return true;
 }
 
-function renderForkChip(fork, open) {
+function renderForkChip(fork, open, lastStep) {
+  var display = forkDisplay(fork);
   var btn = el("button", "fork-chip");
   btn.type = "button";
   btn.dataset.forkId = fork.id;
   btn.dataset.forkChild = fork.child;
-  btn.dataset.status = fork.status || "running";
+  btn.dataset.status = display.status || "running";
   if (screen2.open && screen2.tab === "worker" && forkUi.selectedId === fork.id) btn.dataset.selected = "true";
   btn.appendChild(el("span", "fork-chip-dot"));
   var main = el("span", "fork-chip-main");
@@ -158,10 +168,11 @@ function renderForkChip(fork, open) {
     ? fork.waitingFor
     : forkActive(fork) && forkDoingText(fork.doing)
       ? forkDoingText(fork.doing)
-      : fork.reason || (fork.scope && fork.scope !== fork.title ? fork.scope : "");
+      : display.reason || (fork.scope && fork.scope !== fork.title ? fork.scope : "");
+  if (lastStep) sub = lastStep;
   if (sub) main.appendChild(el("span", "fork-chip-sub", clip(sub, 90)));
   btn.appendChild(main);
-  btn.appendChild(el("span", "fork-chip-badge", forkStatusLabel(fork.status)));
+  btn.appendChild(el("span", "fork-chip-badge", forkStatusLabel(display.status)));
   btn.addEventListener("click", function () { if (open) open(); else openForkInspector(fork.id); });
   return btn;
 }
@@ -325,9 +336,11 @@ function stopForkFromInspector(fork) {
 function guideForkViaParent(fork, agent) {
   var input = $("composer-text");
   if (!input || watchOnly() || !forkCanGuide(fork)) return;
-  var prefix = t("ui.next.fork.guidePrefix", { title: fork.title || fork.brief });
+  var followUp = fork.status === "stuck";
+  var prefix = t(followUp ? "ui.next.fork.verify" : "ui.next.fork.guidePrefix", { title: fork.title || fork.brief });
+  if (followUp) { screen2.open = false; renderScreen(); }
   if (input.value.indexOf(prefix) !== 0) {
-    setChatDraft(chatTarget(), prefix + input.value);
+    setChatDraft(chatTarget(), prefix + (followUp && input.value ? "\\n\\n" : "") + input.value);
   }
   input.focus();
   if (typeof input.setSelectionRange === "function") input.setSelectionRange(input.value.length, input.value.length);
@@ -359,7 +372,8 @@ function forkInspectorBlock(agent) {
   var head = el("div", "fork-pane-head");
   var top = el("div", "fork-pane-top");
   top.appendChild(el("h3", "", fork.title || fork.brief));
-  var badge = el("span", "fork-chip-badge", forkStatusLabel(fork.status));
+  var display = forkDisplay(fork);
+  var badge = el("span", "fork-chip-badge", forkStatusLabel(display.status));
   top.appendChild(badge);
   head.appendChild(top);
   var metaRow = el("div", "fork-pane-meta");
@@ -383,7 +397,27 @@ function forkInspectorBlock(agent) {
     back.addEventListener("click", function () { openPanel(fork.taskId); });
     head.appendChild(back);
   }
+  if (fork.status === "stuck" && display.reason) head.appendChild(el("p", "why", display.reason));
   var acts = el("div", "fork-pane-acts");
+  if (fork.status === "stuck") {
+    var latest = el("button", "act", t("ui.next.fork.latest"));
+    latest.type = "button";
+    latest.addEventListener("click", function () {
+      screen2.open = false;
+      renderScreen();
+      clearChatJump();
+      // An anchored read can end hundreds of entries before the tail.
+      if (chat.anchor || chat.anchorRead) {
+        chat.anchor = null;
+        chat.anchorRead = null;
+        chat.tail = 0;
+        chat.loadedFor = "";
+        chat.jump = true;
+        loadThread();
+      } else scrollToEnd($("view"));
+    });
+    acts.appendChild(latest);
+  }
   if (forkActive(fork) && !watchOnly() && forkUi.asking === fork.id) {
     // The first press says what becomes of what it found and of the work it served (INV-2741); the second stops it.
     var work = fork.taskId ? ((ofWork && ofWork.title) || forkUi.workTitles[fork.taskId] || fork.taskId) : "";
@@ -403,7 +437,7 @@ function forkInspectorBlock(agent) {
     acts.appendChild(stopBtn);
   }
   if (!watchOnly() && forkCanGuide(fork)) {
-    var guideBtn = el("button", "act-primary", t("ui.next.fork.guide", { name: agentName }));
+    var guideBtn = el("button", "act-primary", fork.status === "stuck" ? t("ui.next.fork.followUp") : t("ui.next.fork.guide", { name: agentName }));
     guideBtn.type = "button";
     guideBtn.dataset.forkGuide = fork.id;
     guideBtn.addEventListener("click", function () { guideForkViaParent(fork, agent); });

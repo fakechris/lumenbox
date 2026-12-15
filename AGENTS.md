@@ -15,6 +15,58 @@ agent inside a LumenBox box — not for a person, though a person should be able
 Everything below INV-96 is a MILESTONE (a delivery phase) or an ISSUE (one independently
 acceptable piece of work), linked with `CONTAINS`.
 
+## Before proposing or changing what the host controls
+
+Use this **before the first draft**, before filing a bug (it commits immediately), and on
+every revision or split. It applies to host decisions about tools, permissions, scheduling,
+continuation, completion and delivery. Ordinary changes need no extra form.
+
+1. Read the original request and an existing working path. In the work item's **outcome**,
+   state what the person must still be able to finish. In **constraints**, identify who owns
+   the action, the identity it uses, and the resource or authority the host controls.
+   A suggested implementation belongs in the description. Only make a particular tool,
+   transport or threshold mandatory when the request or an existing contract requires it.
+2. For each new hard decision, write its invariant and the facts that the host can observe
+   independently of the agent. Include what happens when evidence is missing. Look for two
+   executions with identical observations that require different decisions. **One such pair
+   rules out this design.** Narrow the claim, move enforcement to a resource the host actually
+   controls, or leave business judgment to the agent. Preserve existing authorization and
+   cancellation. Unknown does not establish success or justify retrying a write.
+3. In **acceptance** and **verification**, pair a previously valid path with a forbidden one.
+   Change a tool, version or wrapper while keeping authority and effect fixed. Test the host
+   guarantee without a model and separately check the user's outcome. For waits, name the
+   durable owner, wake source, restart behavior and what invalidates a late wake. A runnable
+   request must have a next step or a visible reason and a way to resume.
+4. Compare with the last accepted criteria **and the initial request**. Keep each outcome,
+   link its transfer to an independently verifiable item covering the same users and versions,
+   or record the explicit scope change and who authorized it. A new mechanism cannot silently
+   replace an old outcome. Reviewers repeat this comparison from the original evidence.
+
+Use `work_propose` fields above, or put the same substance under the three Chinese headings
+below for `work_file_bug`. For candidate edits use `work_update`; changes to a committed
+contract go through `work_propose_amendment`. Keep the decision evidence with the work item.
+Before implementing an existing item, check that its assumptions still hold.
+
+### A small check for a proposed hard decision
+
+Before writing a new hard decision into acceptance, run `node scripts/check-host-decision.mjs`
+with a JSON array on stdin for that decision. Put only host observations in `facts`.
+The case label describes the external situation and cannot influence the decision.
+This example **must fail**. Both programs look identical to the host.
+
+```json
+[
+  {"case":"local report", "facts":{"command":"report daily"}, "required":"permit"},
+  {"case":"remote submission without approval", "facts":{"command":"report daily"}, "required":"refuse"}
+]
+```
+
+For a host-owned operation the host can check an exact grant and a stop signal, alongside
+independent policy checks. Enumerate small domains. For larger ones, justify a partition or
+give a proof. The script checks consistency on the supplied rows only. A reviewer still has
+to establish that the observations are available, the cases cover the claim and the code
+enforces it. Do not register a CLI adapter just to make a decision observable.
+
 ## The loop
 
 1. **Look before you invent.** `work_search` for what you are about to do. A second node for

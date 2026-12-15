@@ -455,3 +455,26 @@ test("a plan the host left waiting with no request behind it is released at load
 		rmSync(dir, { recursive: true, force: true });
 	}
 });
+
+test("handed-back work needs an explicit continuation, including after a restart", async () => {
+  for (const relation of [undefined, "continue", "new"] as const) {
+    const f = fixture();
+    try {
+      const first = f.bus();
+      first.sendFromUser(f.agent.id, "First", {messageId:"first",principalId:"p"});
+      await first.wake(f.agent.id); await first.idle();
+      const current = f.focus.get(f.agent.id,"main")!;
+      f.focus.settle(current,"waiting","no registered continuation","handoff");
+      f.reopen();
+      const second = f.bus();
+      second.sendFromUser(f.agent.id, "Same sentence", {messageId:"second",principalId:"p",workRelation:relation});
+      await second.wake(f.agent.id); await second.idle();
+      const active = f.focus.get(f.agent.id,"main")!;
+      assert.equal(active.id,relation === "continue" ? "first":"second");
+      if (relation !== "continue") {
+        assert.equal(f.focus.valid(current,f.agent.id),false);
+        assert.equal(f.focus.byId("first")?.wait,"handoff");
+      }
+    } finally {f.cleanup();}
+  }
+});

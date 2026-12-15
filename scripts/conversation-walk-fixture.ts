@@ -46,6 +46,11 @@ if (expiredRoutine) {
     approvalId: "walk-expiry", kind: "message", target: "dingtalk:walk-brief", body: "private draft", why: "report",
     routine: { slug: "brief", contentHash: "v1", reason: "target_not_declared", declaration: { channel: "dingtalk", action: "send_message", target: "walk-brief" } } });
   await receipts.settled("walk-expiry", { how: "expired", by: "host" });
+  receipts.connect({ chatFor: draft => draft.target, deliver: async () => ({ delivered: false }), tell: () => {} });
+  receipts.record({ id: receipts.newId(), agentId: ada.id, agentName: "Ada", principalId: "chris", conversation: "routine/brief",
+    approvalId: "walk-failed", kind: "message", target: "feishu:walk-unconfirmed", body: "private draft", why: "report",
+    routine: { slug: "brief", contentHash: "v1", reason: "no_grant", declaration: { channel: "feishu", action: "send_message", target: "walk-unconfirmed" } } });
+  await receipts.settled("walk-failed", { how: "allowed", scope: "once", by: "chris" });
 }
 let unsentReply: { chatKey: string; failedWork: string; question: { id: string; title: string } } | undefined;
 if (process.env.WALK_REPLY_FIXTURE === "1" && existsSync(join(root, "src/web/unsent-replies.ts"))) {

@@ -7,7 +7,7 @@
 
 import type { Decision, Draft, OutboxDrafts } from "../host/outbox-drafts.ts";
 import type { PolicyGate } from "../host/policy.ts";
-import { isSignedInPerson, type RoutineGrantLedger, type RoutineGrantProof } from "../host/routine-grants.ts";
+import { approveRoutineRoute, isSignedInPerson, type RoutineGrantLedger, type RoutineGrantProof } from "../host/routine-grants.ts";
 
 import { declaresSend, type RoutineOutboundResolution } from "../host/routine-outbound.ts";
 
@@ -38,17 +38,7 @@ export function answerDraft(deps: OutboxAnswerDeps, id: string, answer: OutboxAn
         !declaresSend(verified, draft.routine.declaration) || draft.routine.reason === "target_not_declared") return { ok: false, why: "undeclared-target" };
     const decided = deps.drafts.decide(draft.id, { decision: "approve" }, by);
     if (!decided.ok) return { ok: false, why: "settled" };
-    const existing = deps.routineGrants.activeProof(draft.routine.slug, draft.agentId);
-    const merged = existing !== undefined && existing.contentHash === draft.routine.contentHash
-      ? [...existing.grants, draft.routine.declaration]
-      : [draft.routine.declaration];
-    const routineGrant = deps.routineGrants.approve({
-      slug: draft.routine.slug,
-      agentId: draft.agentId,
-      contentHash: draft.routine.contentHash,
-      grants: merged,
-      by: decider,
-    });
+    const routineGrant = approveRoutineRoute(deps.routineGrants, draft.agentId, draft.routine, decider);
     deps.policy.grant(draft.approvalId, decider, "once");
     return { ok: true, draft: decided.draft, routineGrant };
   }

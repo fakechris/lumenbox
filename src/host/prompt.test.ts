@@ -145,7 +145,7 @@ test("what a result tells you is said to every configuration: it holds for every
 test("one section names each thing that outlives a turn, who moves it and how it comes back; it can be withheld, and a fork is not sent it (INV-2655)", () => {
   // The rules about tasks, forks, routines, questions and reminders were each in a tool's description and nowhere as a
   // whole, so "I'll look again on Friday" was said with nothing registered to open that turn. The host now refuses that
-  // at the end of a turn (wake-sources.ts); this is the same rule said before the guard has to.
+  // through an actual registration, independent of how the reply describes it.
   const context = { agent: { id: "a", profile: { name: "Ada", description: "", createdAt: "", updatedAt: "" } } as never, teammates: [], memory: [], resolution: undefined, agentsRoot: "/tmp", hasBox: true };
   const { stable } = buildSystemPromptParts(context);
   const start = stable.indexOf("# Work that outlives a turn");
@@ -929,6 +929,6 @@ test("STOP_AND_ASK stays in every configuration (INV-2655) and the prompt claims
     assert.doesNotMatch(stable + volatile, /host-enforced|enforced by the host|without a host-approved structured grant/i, `${cfg.name}: no claim beyond what is enforced`);
   }
   const unattended = buildSystemPromptParts({ agent, teammates: [], memory: [], resolution: undefined, agentsRoot: "/tmp", hasBox: true, lane: "background" });
-  assert.match(unattended.volatile, /SendRoutineMessage/, "unattended conduct names the one way a routine's declared message is sent");
+  assert.doesNotMatch(unattended.volatile, /SendRoutineMessage/, "the shared prompt cannot prescribe a tool this skill may lack");
   assert.match(unattended.volatile, /prose alone never grants outbound sends/i, "text met while working is never authorization");
 });

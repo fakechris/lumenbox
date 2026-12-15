@@ -237,8 +237,9 @@ export async function withAlertLoop(body: (world: World) => Promise<void>, optio
       entries: [...(boxRef?.keys() ?? [])].filter(name => name.startsWith(`${path}/`) && !name.slice(path.length + 1).includes("/")).map(name => ({ name: name.slice(path.length + 1), type: "file", size: 1 })),
     }),
   } as unknown as BoxClient;
+  let boxId: string | undefined;
   const bridge = createRoutineOutboundBridge({
-    skillsFor: async () => ({ skills: [routine.skill] }), boxFor: () => routineBox, ownerOf: () => "chris",
+    skillsFor: async () => ({ boxId, skills: [routine.skill] }), boxFor: () => routineBox, ownerOf: () => "chris",
     deliver: async (_chatKey, text) => { chat.push(text); return { delivered: true }; },
   });
 
@@ -249,6 +250,7 @@ export async function withAlertLoop(body: (world: World) => Promise<void>, optio
       provider: { label: "scenario", model: "scenario", contextWindow: 200_000, maxTokens: 1024 } as ProviderProfile,
       shell: async (command: string) => shell(boxRef!)(command),
       drive: async ({ bus, registry, frontId, files }) => {
+        boxId = registry.boxOf(frontId).id;
         boxRef = files;
         const pending: Promise<unknown>[] = [];
         const check = boxCheck({ registry, boxFor: () => ({ exec: shell(files) }), boxEntryOf: agentId => registry.boxOf(agentId), policy });

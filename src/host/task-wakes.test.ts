@@ -4,6 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { rmSync } from "node:fs";
 import { join } from "node:path";
+import { Effects } from "./effects.ts";
 import { PendingWork } from "./pending-work.ts";
 import { pendingReminders } from "./reminders.ts";
 import { sweepTaskWakes, TaskWakeMarks, waitingNeedsReview } from "./task-wakes.ts";
@@ -57,6 +58,59 @@ test("a due date or a snooze that has come is written down for the assignee once
     const snoozed = board.find(candidate => candidate.id === "t6")!;
     assert.equal(pass([snoozed], new Date("2026-12-08T00:01:00Z")), 1, "the end of a snooze wakes the assignee as well");
     assert.match(String(new PendingWork(ledgerPath).open().at(-1)!.data?.text), /was put off until 2026-12-08T00:00:00Z, and that time has come/);
+
+    // A restart between the board sweep and the inbox cannot assign yesterday's note to today's request.
+    for (const field of ["generation", "epoch"] as const) {
+      const ledger = () => new PendingWork(join(dir, field + ".jsonl"));
+      const stamp = { id: "w", owner: "a1", taskId: due.id, conversation: "feishu-oc_1", epoch: 1, generation: 1 };
+      const fresh = { ...stamp, [field]: 2 };
+      const sweep = (work: typeof stamp) => sweepTaskWakes({
+        tasks: [due], ledger: ledger(), marks: new TaskWakeMarks(join(dir, field + "-marks.json")),
+        workOf: () => work, isAgent: () => true,
+      }, NOW);
+      const delivered: unknown[] = [];
+      const deliver = () => new Effects({
+        pendingWork: ledger(), now: () => NOW, mcp: () => undefined,
+        policy: { pending: () => [], requestConfirmation: () => assert.fail() },
+        returnFor: () => ({ work: fresh, conversation: fresh.conversation }),
+        deliver: (_agent, _text, _parent, work) => { delivered.push(work); return true; },
+      }).deliverDue();
+      assert.equal(sweep(stamp), 1);
+      assert.equal(deliver(), 0);
+      assert.deepEqual(ledger().open(), []);
+      assert.equal(sweep(fresh), 1);
+      assert.equal(deliver(), 1);
+      assert.equal(sweep(fresh), 0);
+      assert.deepEqual(delivered, [fresh]);
+
+      // Pre-upgrade state: the board marked the date but the host stopped before the inbox took the note.
+      const marks = new TaskWakeMarks(join(dir, field + "-marks.json"));
+      marks.set(due.id, due.due + "|", new Set([due.id]));
+      assert.equal(sweep(fresh), 0, "old mark alone has already been delivered");
+      ledger().prepare({ kind: "reminder", child: "task-due", parent: stamp.conversation, agentId: stamp.owner,
+        workId: stamp.id, brief: "legacy", data: { at: NOW.toISOString(), taskId: due.id, text: "stale", verbatim: true }, now: NOW });
+      assert.equal(deliver(), 0, "the delivery loop cannot mint a stamp");
+      const parked = { ...due, workRoot: { state: { ...stamp, status: "waiting" as const, wait: "scheduled" as const, messages: [], peers: [], awaiting: [] } } };
+      for (let i = 0; i < 2; i++) {
+        assert.equal(sweepTaskWakes({ tasks: [parked], ledger: ledger(), marks, isAgent: () => true }, NOW), 0);
+        assert.deepEqual(ledger().open(), [], "an unfocused request leaves no unbound reminder open");
+      }
+      assert.equal(sweep(fresh), 1);
+      assert.match(String(ledger().open()[0]?.data?.text), /is due now/);
+      assert.equal(sweep(fresh), 0);
+      assert.equal(deliver(), 1);
+      assert.equal(deliver(), 0);
+      assert.deepEqual(delivered, [fresh, fresh]);
+
+      marks.set(due.id, due.due + "|", new Set([due.id]));
+      ledger().prepare({ kind: "reminder", child: "task-due", parent: stamp.conversation, agentId: stamp.owner,
+        workId: "former-parent", brief: "legacy", data: { at: NOW.toISOString(), taskId: due.id }, now: NOW });
+      const detached = () => sweepTaskWakes({ tasks: [due], ledger: ledger(), marks, isAgent: () => true }, NOW);
+      assert.equal(detached(), 1, "an independent task retains its own wake");
+      assert.equal(deliver(), 1);
+      assert.equal(delivered.at(-1), undefined, "no inherited authority");
+      assert.equal(detached(), 0);
+    }
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

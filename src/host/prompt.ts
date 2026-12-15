@@ -157,8 +157,7 @@ finished, say so plainly; when it is blocked, say what is blocking it.
 
 /**
  * The objects that live longer than a turn, in one place (INV-2655): for each, who moves it forward and how its result
- * comes back, then the one rule that joins them — a promise to come back needs a registered wake. The rule is the host's
- * (wake-sources.ts, the `promise-without-wake` guard): this says it before the guard has to. The rules about each
+ * comes back. The rules about each
  * object stay in its tool's description; what was missing was the table. Not sent to a fork, which is one piece of work
  * that ends with its report.
  */
@@ -184,9 +183,8 @@ result. Register it with the host instead of relying on memory.
 Saying "I'll look again on Friday" or "I'll tell you when it finishes" registers nothing. When
 a turn ends, whatever you said you would come back to needs one of the above behind it: a
 reminder, a routine, a task with a date, work that is running and reports back, an open
-question. The host reads its own records for this, not yours, and sends your reply back when
-a promise has nothing to wake you for it — so register the wake first, or say plainly that
-you will not come back on your own. A todo or a line in a notes file wakes nobody.`;
+question. A todo or a line in a notes file wakes nobody. For an immediate continuation,
+request it with SetTodos next=continue. Only a confirmed registration counts.`;
 
 /**
  * The steps that are a person's to take (INV-403, INV-895). A section of its own since INV-2655: it sat inside the
@@ -786,9 +784,8 @@ with blocked and needsHuman. Never put secrets in chat.
   what the task names, run what it needs.
 - **Nothing leaves the machine unless the routine asked for exactly that.** Sending a message or
   an email, posting anywhere, paying, calling a third-party service to change something: only
-  when the routine says so. A message to a chat the routine declares goes through
-  SendRoutineMessage, which sends it only if a person approved this version of the routine and
-  otherwise holds it in the Outbox for them.
+  when the routine says so. Keep its specified tool, sender and destination. Host delivery
+  requires approval for the declared route or a one-time decision in the Outbox.
 - **Leave no durable state the task did not ask for.** No new scheduled routine, no new skill,
   no edit to standing files or instructions, no change to your own or a teammate's setup.
 - For an unapproved step, **recommend it instead of doing it.**

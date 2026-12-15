@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { checkDelta, platformLayers } from "./image-delta.mjs";
-import { ENGINE_PINS, engineBuildArgs, publicationTarget, publishedEngineContract, publishImage, publishImageDigest, releaseEngineBuildArgs, releaseEngines, requireDeclaredEngines, requireReleasePlatforms } from "./image-release.mjs";
+import { aptGroups, baseImage, writeLocks } from "./box-apt.mjs";
+import { checkDelta, deltaReport, formalBaseline, layerComponents, platformLayers, platformManifest, releasedBox, reportLine, summaryTable } from "./image-delta.mjs";
+import { ENGINE_PINS, engineBuildArgs, publicationTarget, publishedEngineContract, publishImage, publishImageDigest, releaseEngineBuildArgs, releaseEngines, releaseOnRequest, requireDeclaredEngines, requireReleasePlatforms } from "./image-release.mjs";
 
 test("a native build pushes only its platform by digest without applying tags", () => {
   const opts = { repo: "fakechris/lumenbox", platform: "linux/arm64", metadataFile: "/tmp/build.json", context: "docker/box", buildArgs: ["--build-arg", "PI_VERSION=1"] };
@@ -54,20 +55,32 @@ test("a release tag must carry both runnable Linux platforms, not just attestati
 });
 
 test("local and published builds share pins and refuse incomplete release builds", () => {
-  const env = { OPENCODE_VERSION: "1", CLAUDE_CODE_VERSION: "2", PI_VERSION: "3", MCODE_VERSION: "4", LUMENBOX_RELEASE_IMAGE: "1" };
+  // Baking all four in is still one declaration away (INV-3086), and then nothing is on request.
+  const env = { OPENCODE_VERSION: "1", CLAUDE_CODE_VERSION: "2", PI_VERSION: "3", MCODE_VERSION: "4", LUMENBOX_RELEASE_IMAGE: "1", LUMENBOX_RELEASE_ENGINES: "opencode,claude,pi,mcode" };
   const args = engineBuildArgs(env, () => {});
   for (const name of Object.keys(env).filter(key => key.endsWith("_VERSION"))) assert.ok(args.includes(`${name}=${env[name]}`));
+  assert.ok(!args.some(arg => arg.startsWith("ENGINES_ON_REQUEST=")));
   assert.throws(() => engineBuildArgs({ ...env, PI_VERSION: "" }, () => {}), /refusing.*PI_VERSION/);
-  assert.deepEqual(engineBuildArgs({}, () => {}), []);
+  // Undeclared, the default: an exported Claude Code pin is refused rather than quietly baked in.
+  const { LUMENBOX_RELEASE_ENGINES: _all, ...undeclared } = env;
+  assert.throws(() => engineBuildArgs(undeclared, () => {}), /does not carry claude \(CLAUDE_CODE_VERSION\), mcode \(MCODE_VERSION\), but its pin is set/);
+  assert.deepEqual(engineBuildArgs({}, () => {}), ["--build-arg", "ENGINES_ON_REQUEST=claude,mcode"]);
 });
 
 test("release image builds use the checked-in engine pins and reject overrides", () => {
   const pins = JSON.parse(readFileSync(new URL("../docker/box/engine-versions.json", import.meta.url), "utf8"));
-  const expected = Object.entries(ENGINE_PINS).flatMap(([, name]) => ["--build-arg", `${name}=${pins[name]}`]);
-  assert.deepEqual(releaseEngineBuildArgs({}, () => {}), expected);
-  assert.deepEqual(releaseEngineBuildArgs({ LUMENBOX_RELEASE_ENGINES: "pi", PI_VERSION: "3" }, () => {}), ["--build-arg", "PI_VERSION=3"]);
-  assert.throws(() => releaseEngineBuildArgs({ LUMENBOX_RELEASE_ENGINES: "pi" }, () => {}), /refusing an unpinned release image; missing PI_VERSION/);
+  // The default release (INV-3086): opencode and pi at their pins, Claude Code and MCode on request, unbuilt.
+  assert.deepEqual(releaseEngineBuildArgs({}, () => {}), [
+    "--build-arg", `OPENCODE_VERSION=${pins.OPENCODE_VERSION}`, "--build-arg", `PI_VERSION=${pins.PI_VERSION}`,
+    "--build-arg", "ENGINES_ON_REQUEST=claude,mcode",
+  ]);
+  const all = Object.values(ENGINE_PINS).flatMap(name => ["--build-arg", `${name}=${pins[name]}`]);
+  assert.deepEqual(releaseEngineBuildArgs({ LUMENBOX_RELEASE_ENGINES: "opencode,claude,pi,mcode" }, () => {}), all, "an image that bakes them all in");
+  // A declared subset reads its pin from the file too, so the commercial build needs nothing exported.
+  assert.deepEqual(releaseEngineBuildArgs({ LUMENBOX_RELEASE_ENGINES: "pi" }, () => {}), ["--build-arg", `PI_VERSION=${pins.PI_VERSION}`]);
+  assert.deepEqual(releaseEngineBuildArgs({ LUMENBOX_RELEASE_ENGINES: "pi", PI_VERSION: pins.PI_VERSION }, () => {}), ["--build-arg", `PI_VERSION=${pins.PI_VERSION}`]);
   assert.throws(() => releaseEngineBuildArgs({ OPENCODE_VERSION: "override" }, () => {}), /conflicts with docker\/box\/engine-versions\.json/);
+  assert.throws(() => releaseEngineBuildArgs({ CLAUDE_CODE_VERSION: pins.CLAUDE_CODE_VERSION }, () => {}), /does not carry claude/, "the default release never bakes Claude Code in from a stale export");
 });
 
 test("the release digest CLI passes the checked-in pins to Docker", { skip: process.platform === "win32" }, t => {
@@ -78,27 +91,45 @@ test("the release digest CLI passes the checked-in pins to Docker", { skip: proc
   writeFileSync(docker, '#!/bin/sh\nprintf "%s\\n" "$@" > "$DOCKER_ARGS_FILE"\n', { mode: 0o700 });
 
   const root = fileURLToPath(new URL("..", import.meta.url));
-  const result = spawnSync(process.execPath, [fileURLToPath(new URL("./build-image.mjs", import.meta.url)), "--push-by-digest", "linux/amd64", join(dir, "metadata.json")], {
+  // The real Dockerfile in a context of its own, so a check can be made up without touching docker/box.
+  const context = join(dir, "box");
+  mkdirSync(context);
+  const dockerfile = readFileSync(new URL("../docker/box/Dockerfile", import.meta.url), "utf8");
+  writeFileSync(join(context, "Dockerfile"), dockerfile);
+  const build = () => spawnSync(process.execPath, [fileURLToPath(new URL("./build-image.mjs", import.meta.url)), "--push-by-digest", "linux/amd64", join(dir, "metadata.json")], {
     cwd: root,
     encoding: "utf8",
     env: {
       ...process.env,
       PATH: [dir, process.env.PATH].filter(Boolean).join(delimiter),
       DOCKER_ARGS_FILE: argsFile,
+      LUMENBOX_BOX_CONTEXT: context,
       OPENCODE_VERSION: "",
       CLAUDE_CODE_VERSION: "",
       PI_VERSION: "",
       MCODE_VERSION: "",
     },
   });
+  // INV-3087: no check of Debian's packages for this architecture, no release build, and Docker is never called.
+  const unchecked = build();
+  assert.notEqual(unchecked.status, 0);
+  assert.match(unchecked.stderr, /linux\/amd64: Debian packages were not checked for this build/);
+  assert.ok(!existsSync(argsFile));
+  const locks = Object.fromEntries(aptGroups(dockerfile).map(group => [group.name, []]));
+  writeLocks(context, "amd64", { base: baseImage(dockerfile), resolution: { keyring: "a".repeat(64), indexes: [], locks }, checkedAt: Date.now() });
+  const result = build();
   assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
   const args = readFileSync(argsFile, "utf8").trimEnd().split("\n");
   const pins = JSON.parse(readFileSync(new URL("../docker/box/engine-versions.json", import.meta.url), "utf8"));
   assert.deepEqual(args.slice(0, 4), ["buildx", "build", "--platform", "linux/amd64"]);
-  for (const name of Object.values(ENGINE_PINS)) assert.ok(args.includes(`${name}=${pins[name]}`), `${name} reaches Docker`);
+  for (const name of ["OPENCODE_VERSION", "PI_VERSION"]) assert.ok(args.includes(`${name}=${pins[name]}`), `${name} reaches Docker`);
+  for (const name of ["CLAUDE_CODE_VERSION", "MCODE_VERSION"]) assert.ok(!args.some(arg => arg.startsWith(`${name}=`)), `${name} is installed on request, not built (INV-3086)`);
+  assert.ok(args.includes("ENGINES_ON_REQUEST=claude,mcode"));
+  assert.ok(args.includes("REQUIRE_APT_LOCK=1"));
   assert.ok(args.includes("type=image,name=fakechris/lumenbox,push-by-digest=true,name-canonical=true,push=true"));
   assert.ok(args.includes("type=registry,ref=fakechris/lumenbox:buildcache-amd64,mode=max"));
-  assert.equal(args.at(-1), "docker/box");
+  assert.equal(args.at(-1), context);
+  assert.ok(!args.some(arg => arg.startsWith("APT_EPOCH=")), "the calendar is not a build input");
 });
 
 test("the no-push image check watches every source input to the box build", () => {
@@ -111,11 +142,25 @@ test("the no-push image check watches every source input to the box build", () =
 
 test("a release declares which engines it carries, and the build and the published image are both held to it", () => {
   const all = { opencode: "1", claude: "2", pi: "3", mcode: "4" };
-  // Undeclared, a release is what it has always been: all four, each required.
-  assert.deepEqual(releaseEngines({}), ["opencode", "claude", "pi", "mcode"]);
-  assert.deepEqual(requireDeclaredEngines({ engines: all }, releaseEngines({}), "image:1"), ["opencode 1", "claude 2", "pi 3", "mcode 4"]);
-  assert.throws(() => requireDeclaredEngines({ engines: { ...all, mcode: "" } }, releaseEngines({}), "image:1"), /image:1 carries no mcode: rebuild with MCODE_VERSION exported/);
-  assert.throws(() => requireDeclaredEngines({}, releaseEngines({}), "image:1"), /carries no opencode, claude, pi, mcode/);
+  const everything = { LUMENBOX_RELEASE_ENGINES: "opencode,claude,pi,mcode" };
+  assert.deepEqual(releaseEngines(everything), ["opencode", "claude", "pi", "mcode"]);
+  assert.deepEqual(requireDeclaredEngines({ engines: all }, releaseEngines(everything), "image:1"), ["opencode 1", "claude 2", "pi 3", "mcode 4"]);
+  assert.throws(() => requireDeclaredEngines({ engines: { ...all, mcode: "" } }, releaseEngines(everything), "image:1"), /image:1 carries no mcode: rebuild with MCODE_VERSION exported/);
+  assert.throws(() => requireDeclaredEngines({}, releaseEngines(everything), "image:1"), /carries no opencode, claude, pi, mcode/);
+
+  // Undeclared (INV-3086): opencode and pi carried, Claude Code and MCode offered on request — and the
+  // published image is held to both halves, so the old four-engine image is not mistaken for the new one.
+  const lean = { engines: { opencode: "1", claude: "", pi: "3", mcode: "" }, onRequest: ["claude", "mcode"] };
+  assert.deepEqual(releaseEngines({}), ["opencode", "pi"]);
+  assert.deepEqual(releaseOnRequest({}), ["claude", "mcode"]);
+  assert.deepEqual(requireDeclaredEngines(lean, releaseEngines({}), "image:2", releaseOnRequest({})), ["opencode 1", "pi 3"]);
+  assert.throws(() => requireDeclaredEngines({ engines: all }, releaseEngines({}), "image:2", releaseOnRequest({})),
+    /image:2 carries claude 2, mcode 4, which this release does not declare.*; and offers nothing on request, but this release declares claude, mcode/);
+  assert.throws(() => requireDeclaredEngines({ ...lean, onRequest: ["claude"] }, releaseEngines({}), "image:2", releaseOnRequest({})), /offers claude on request, but this release declares claude, mcode/);
+  assert.deepEqual(releaseOnRequest({ LUMENBOX_RELEASE_ENGINES: "pi" }), [], "a declared release offers nothing it did not name");
+  assert.deepEqual(releaseOnRequest({ LUMENBOX_RELEASE_ENGINES: "pi", LUMENBOX_ON_REQUEST_ENGINES: "opencode" }), ["opencode"]);
+  assert.throws(() => releaseOnRequest({ LUMENBOX_ON_REQUEST_ENGINES: "pi" }), /names pi, which this release already carries/);
+  assert.throws(() => releaseOnRequest({ LUMENBOX_ON_REQUEST_ENGINES: "claude-code" }), /LUMENBOX_ON_REQUEST_ENGINES names claude-code, which is not an engine/);
 
   // A commercial build: pi alone. Only its pin is needed, and only it may be in the image.
   const commercial = { LUMENBOX_RELEASE_ENGINES: "pi", LUMENBOX_RELEASE_IMAGE: "1", PI_VERSION: "3" };
@@ -186,6 +231,84 @@ test("large incremental downloads warn without blocking promotion", () => {
   assert.match(messages.pop(), /^::warning .*linux\/arm64.*1430\.70 MiB.*exceeds 32 MiB/);
   assert.throws(() => platformLayers("repo", "repo:latest", "amd64", inspect), /Expected one/);
   assert.throws(() => platformLayers("repo", "broken", "arm64", () => ({ layers: [{}] })), /Invalid layers/);
+});
+
+test("a release measures each architecture against the Box the last published App release pinned, not latest", () => {
+  const repo = "fakechris/lumenbox";
+  const id = c => `sha256:${c.repeat(64)}`;
+  const notes = (box, digest) => `## Box image\n\nPull ${repo}:${box}.\n\nBox image: \`${repo}:${box}\` (\`${digest}\`)\n`;
+  // The arm64 history INV-3085 was opened for: 0.5.2 pushed its Box (and moved latest), then its
+  // release failed. Sizes reproduce the recorded 937.92 MiB against 0.5.1 and 3.46 MiB against 0.5.2.
+  const daemon = 3628073;
+  const runtime = 983480402 - daemon;
+  const images = {
+    [id("1")]: [{ digest: id("a"), size: 900000000 }, { digest: id("b"), size: 2000000 }], // Box 0.5.1
+    [id("2")]: [{ digest: id("c"), size: runtime }, { digest: id("b"), size: 2000000 }], // Box 0.5.2, never released
+    [id("3")]: [{ digest: id("c"), size: runtime }, { digest: id("d"), size: daemon }, { digest: id("d"), size: daemon }], // candidate; d listed twice
+  };
+  // Each index digest names its image by its first hex digit; so does each platform manifest under it.
+  const platform = (image, arch) => `sha256:${image}${arch === "amd64" ? "a" : "b"}${"0".repeat(62)}`;
+  const inspect = ref => {
+    const at = ref.split("@")[1];
+    if (images[at]) {
+      return { manifests: [{ platform: { os: "unknown", architecture: "unknown" }, digest: id("f") },
+        ...["amd64", "arm64"].map(arch => ({ platform: { os: "linux", architecture: arch }, digest: platform(at[7], arch) }))] };
+    }
+    return { layers: images[id(at[7])] };
+  };
+  const released = [
+    { tag_name: "v0.5.0", draft: false, prerelease: false, body: notes("0.5.0", id("0")) },
+    { tag_name: "v0.5.1", draft: false, prerelease: false, body: notes("0.5.1", id("1")) },
+    { tag_name: "v0.5.2", draft: true, prerelease: false, body: notes("0.5.2", id("2")) }, // the failed run's leftover draft
+    { tag_name: "v0.5.3-rc.1", draft: false, prerelease: true, body: notes("0.5.2", id("2")) },
+  ];
+
+  // Skipping a version: 0.5.2 has no published release, so 0.5.3 is compared with 0.5.1.
+  const base = formalBaseline(released, "0.5.3", repo);
+  assert.deepEqual(base, { app: "0.5.1", box: "0.5.1", digest: id("1") });
+  for (const arch of ["amd64", "arm64"]) {
+    const next = platformManifest(repo, `${repo}@${id("3")}`, arch, inspect);
+    assert.deepEqual(next.order, [id("c"), id("d"), id("d")]);
+    const components = layerComponents(next.order, { history: [
+      { created_by: "ARG APT_EPOCH", empty_layer: true },
+      { created_by: "RUN /bin/sh -c apt-get install -y chromium # buildkit" },
+      { created_by: "COPY boxd.cjs /opt/lumenbox/ # buildkit" },
+      { created_by: "COPY boxd.cjs /opt/lumenbox/ # buildkit" },
+    ] });
+    const report = deltaReport(platformLayers(repo, `${repo}@${base.digest}`, arch, inspect), next.layers, arch, components);
+    assert.equal(report.bytes, 983480402, "a blob listed twice is downloaded once");
+    assert.deepEqual([report.added, report.layers, report.reused], [2, 2, 0]);
+    assert.equal(report.largest.component, "apt-get install -y chromium");
+    assert.match(reportLine(report, base), new RegExp(`^::warning title=Large Box update::linux/${arch}: manifest estimate vs Box 0\\.5\\.1 \\(App 0\\.5\\.1\\): 2/2 new blobs, 937\\.92 MiB new`));
+    // What measuring against latest (0.5.2) said, and why it was wrong.
+    const wrong = deltaReport(platformLayers(repo, `${repo}@${id("2")}`, arch, inspect), next.layers, arch);
+    assert.equal((wrong.bytes / 1048576).toFixed(2), "3.46");
+    assert.doesNotMatch(reportLine(wrong, { app: "0.5.2", box: "0.5.2" }), /::warning/, "small updates only inform");
+  }
+
+  // A whole Box reused across App releases: the App names the older Box, and the same image costs nothing.
+  const reused = formalBaseline([{ tag_name: "v0.5.4", draft: false, prerelease: false, body: notes("0.5.1", id("1")) }], "0.5.5", repo);
+  assert.deepEqual(reused, { app: "0.5.4", box: "0.5.1", digest: id("1") });
+  const same = deltaReport(platformLayers(repo, `${repo}@${id("1")}`, "arm64", inspect), platformLayers(repo, `${repo}@${id("1")}`, "arm64", inspect), "arm64");
+  assert.deepEqual([same.bytes, same.added, same.reused, same.largest], [0, 0, 2, undefined]);
+  assert.doesNotMatch(reportLine(same, reused), /::warning/);
+
+  // No baseline is said as such, with the cold-client download, never as zero.
+  for (const [releases, why] of [[[], /no published App release before 0\.5\.3/], [[{ tag_name: "v0.4.9", draft: false, prerelease: false, body: "notes" }], /App 0\.4\.9 release notes do not name/]]) {
+    const missing = formalBaseline(releases, "0.5.3", repo);
+    assert.equal(missing.digest, undefined);
+    const cold = deltaReport(undefined, platformLayers(repo, `${repo}@${id("3")}`, "amd64", inspect), "amd64");
+    assert.equal(cold.total, 983480402, "a cold client downloads every distinct compressed blob");
+    const line = reportLine(cold, missing);
+    assert.match(line, /^::warning title=Box delta unknown::linux\/amd64: /);
+    assert.match(line, why);
+    assert.match(line, /not zero\)\. A client without the previous Box downloads 937\.92 MiB compressed/);
+    assert.match(summaryTable([cold], missing), /\| linux\/amd64 \| 937\.92 \| unknown \|/);
+  }
+  assert.match(summaryTable([deltaReport(new Map(), new Map([[id("e"), 1048576]]), "arm64")], base), /pinned by App 0\.5\.1.*\n[\s\S]*\| linux\/arm64 \| 1\.00 \| 1\.00 \| 1\/1 \| 0 \| 1\.00 MiB: unknown \|/);
+  assert.equal(releasedBox(notes("0.5.1", id("1")), "someone/else"), undefined, "a pin for another repository is not ours");
+  assert.equal(layerComponents([id("c")], { history: [] }).size, 0, "history that does not line up names nothing");
+  assert.throws(() => formalBaseline(released, "0.5", repo), /Invalid App version/);
 });
 
 test("registry transfer streams only missing compressed layers and validates both length and digest", async () => {

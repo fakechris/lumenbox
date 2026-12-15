@@ -34,6 +34,7 @@ function ignoredLine(ignored) {
 
 /** What an inbox item asks, in the page's own words where the server's are bookkeeping. */
 function owedText(item) {
+  if (item.requestWait === "handoff") return t("ui.wr.blocker.handoff");
   if (item.expired) return t("ui.next.resolve.expired." + item.resolution.help, { at: new Date(item.expired.at).toLocaleString() });
   if (item.choice) return item.choice.question.split("\\n").slice(1).join("\\n").trim();
   if (item.resolution && item.resolution.kind !== "retry") return t("ui.next.resolve." + item.resolution.kind + "Detail");
@@ -72,7 +73,7 @@ function titleVars(parts) {
   return vars;
 }
 function itemTitle(item) {
-  if (item.expired) return t("ui.next.resolve.missed", { name: item.resolution.subject, target: item.expired.target });
+  if (item.expired) return t(item.resolution.help === "unconfirmed" ? "ui.next.resolve.unconfirmed" : "ui.next.resolve.missed", { name: item.resolution.subject, target: item.expired.target });
   if (item.choice) return item.choice.question.split("\\n")[0];
   if (item.resolution && item.resolution.kind === "task") return t("ui.next.resolve.task", { title: item.resolution.subject });
   if (item.resolution && item.resolution.kind === "help") return item.resolution.subject + " · " + t("ui.next.duty." + item.resolution.help);
@@ -501,6 +502,7 @@ function inboxRow(item, readOnly) {
   }
   ((item.answer && item.answer.options) || []).forEach(function (option) {
     var pick = el("button", "act", option);
+    if (item.answer.questionId) pick.disabled = !!store.ui.forms["sending:" + item.answer.questionId];
     pick.addEventListener("click", function () {
       acts.querySelectorAll("button").forEach(function (other) { other.disabled = true; });
       if (item.answer.questionId) {

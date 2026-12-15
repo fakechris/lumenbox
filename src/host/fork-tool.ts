@@ -17,6 +17,7 @@ import { holdThroughPause, pausedJoinText } from "./fork-pause.ts";
 import { type CommitHow, forkTag } from "./pending-work.ts";
 import { holdThroughUrgent } from "./urgent-hold.ts";
 import type { ToolOutcome } from "./tool-outcome.ts";
+import { childAdmission, childScope, routedScope, workerFields } from "./child-scope.ts";
 import { collectForkConfigurationNotices, FORK_PREFIX, MAX_FORKS, SILENCE_TOOL, type ToolContext } from "./tools.ts";
 import { TURN_FAILED_LEAD } from "./transient.ts";
 import {
@@ -232,6 +233,11 @@ export function parentWakeMessage(
   interruptedJoin = false
 ): string {
   const tag = forkId !== undefined ? `${forkTag(forkId)} ` : "";
+  if (handoffStatus === "unstated") {
+    const priority = interruptedJoin ? "Respect the newer instruction first. " : "";
+    return tag + "A fork you started has finished its turn without a verdict. " + priority +
+      "You still own the request. Check the evidence and continue any outstanding work without repeating completed actions.\n\n" + text;
+  }
   const pauseHint =
     forkId !== undefined && (handoffStatus === "blocked" || handoffStatus === "partial")
       ? ` This fork paused (${handoffStatus}). If your context, memory, or existing authorization lets you decide, ` +
@@ -355,7 +361,8 @@ export function reportWhenDone(
   let read = 0;
   const cancelled = (): boolean => CANCELLED_FORKS.has(target.id);
   const tell = (status: Handoff["status"] | "failed", result: string): void => {
-    const delivery = bus.deliverSystem(agent.id, parentWakeMessage(target.id, status, result), target.parent, context.work ?? context.workId);
+    const scope = context.pendingWork?.forks?.get(target.id)?.childScope;
+    const delivery = bus.deliverSystem(agent.id, parentWakeMessage(target.id, status, result), target.parent, context.work ?? context.workId, undefined, undefined, scope?.principalId, { orgReader: scope?.orgReader });
     context.pendingWork?.commit([{ id: target.id, how: status === "failed" ? "failed" : "late", ...closeNote(delivery) }]);
   };
   if (context.work) bus.workAttention?.hold(context.work, target.child);
@@ -463,6 +470,7 @@ export function forkTool(): Anthropic.Tool {
     input_schema: {
       type: "object",
       properties: {
+        ...workerFields(),
         action: { type: "string", enum: [...FORK_ACTIONS] },
         briefs: {
           type: "array",
@@ -523,6 +531,9 @@ export async function runForkTool(input: Record<string, unknown>, context: ToolC
     if (target === undefined) {
       return { text: `No fork matching "${forkId}" exists in this conversation.`, isError: true };
     }
+    const inherited = context.pendingWork?.forks?.get(target.id)?.childScope;
+    if (inherited && (inherited.workId !== context.workId || inherited.principalId !== context.caller?.userId))
+      return { text: "That fork belongs to different work or a different requester.", isError: true };
     if (target.status === "done" || target.status === "cancelled" || target.status === "dropped") {
       return { text: `${target.id}: this fork has already finished (${target.status}); fold its report instead of steering.` };
     }
@@ -571,7 +582,7 @@ export async function runForkTool(input: Record<string, unknown>, context: ToolC
     const steerRoutine = isRoutineConversation(target.parent) || known?.routineRunId !== undefined; // the Run its parent was opened by (INV-2974)
     const steerText = formatForkSteerPrompt(message, known?.forwardedRequest, context.agent.profile.name, steerRoutine);
     const seq = context.bus.sendFromUser(context.agent.id, steerText, {
-      conversation: target.child,
+      conversation: target.child, ...childAdmission(inherited ?? childScope(context), target.id),
       maxTextLength: steerText.length,
       ...(context.work ? { work: context.work } : {}),
       steerable: false,
@@ -603,6 +614,8 @@ export async function runForkTool(input: Record<string, unknown>, context: ToolC
     return { text: `Unknown Fork action "${action}". Use ${FORK_ACTIONS.map(name => `"${name}"`).join(", ")}.`, isError: true };
   }
 
+  const route = routedScope(context, input);
+  if (!route.scope) return route;
   const specs = parseForkSpecs(input.briefs ?? input.workers);
   if (specs.length === 0) {
     return { text: "Fork needs at least one brief.", isError: true };
@@ -743,22 +756,12 @@ export async function runForkTool(input: Record<string, unknown>, context: ToolC
     });
     let result: string;
     try {
+      const scope = route.scope;
       const seq = context.bus.sendFromUser(context.agent.id, promptText, {
         conversation,
         maxTextLength: promptText.length,
         ...(context.work ? { work: context.work } : {}),
-        ...(context.taskBinding && context.turnId && context.workId && forkId
-          ? {
-              taskBinding: {
-                taskId: context.taskBinding.taskId,
-                role: "child" as const,
-                ...(context.taskBinding.progressAdmission
-                  ? { progressAdmission: { ...context.taskBinding.progressAdmission, kind: "child" as const } }
-                  : {}),
-                parent: { conversation: parent, turnId: context.turnId, workId: context.workId, forkId },
-              },
-            }
-          : {}),
+        ...childAdmission(scope, forkId ?? conversation),
         steerable: false,
         origin: "host:fork",
       });
@@ -766,7 +769,7 @@ export async function runForkTool(input: Record<string, unknown>, context: ToolC
         context.pendingWork?.admitted(forkId, seq);
         const taskId = context.taskBinding?.taskId;
         context.pendingWork?.forks?.spawned({
-          id: forkId,
+          id: forkId, childScope: scope,
           agentId: context.agent.id,
           parent,
           child: conversation,
@@ -860,7 +863,7 @@ export async function runForkTool(input: Record<string, unknown>, context: ToolC
           context.agent.id,
           parentWakeMessage(forkId, status, text, false),
           parent,
-          context.work
+          context.work, undefined, undefined, context.caller?.userId, { orgReader: context.caller?.orgReader }
         );
         if (forkId !== undefined) {
           context.pendingWork?.commit([{ id: forkId, how: hows[index]! === "failed" ? "failed" : "late", ...closeNote(delivery) }]);
@@ -950,7 +953,7 @@ export async function runForkTool(input: Record<string, unknown>, context: ToolC
         context.agent.id,
         parentWakeMessage(forkId, status, text, outcome === "steered"),
         parent,
-        context.work
+        context.work, undefined, undefined, context.caller?.userId, { orgReader: context.caller?.orgReader }
       );
       if (forkId !== undefined) {
         context.pendingWork?.commit([{ id: forkId, how: hows[index] === "failed" ? "failed" : "late", ...closeNote(delivery) }]);

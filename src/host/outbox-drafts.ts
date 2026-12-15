@@ -124,7 +124,8 @@ export type Decision =
   | { decision: "reject"; reason: string };
 
 export function missedRoutineSend(draft: Draft): boolean {
-  return draft.status === "expired" && !!draft.routine && !draft.delivery && !draft.seenAt;
+  return !!draft.routine && !draft.seenAt && ((draft.status === "expired" && !draft.delivery) ||
+    (draft.status === "approved" && draft.delivery?.delivered === false));
 }
 
 export class OutboxDrafts {
@@ -143,7 +144,7 @@ export class OutboxDrafts {
 
   /** Writes a draft down; it waits until its consent record is answered. */
   record(draft: Omit<Draft, "status" | "createdAt">): Draft {
-    const kept: Omit<Draft, "status"> = { ...draft, body: draft.body.slice(0, 8000), why: draft.why.slice(0, 300), createdAt: this.now().toISOString() };
+    const kept: Omit<Draft, "status"> = { ...draft, body: draft.routine ? draft.body : draft.body.slice(0, 8000), why: draft.why.slice(0, 300), createdAt: this.now().toISOString() };
     this.append({ event: "drafted", draft: kept });
     return { ...kept, status: "waiting" };
   }
@@ -173,16 +174,16 @@ export class OutboxDrafts {
     return true;
   }
 
-  /** Finds an existing waiting routine outbound draft matching the same target and version hash (INV-2816 dedup). */
+  /** Finds an existing waiting routine outbound draft matching the same target, body, sandbox and version hash (INV-2816 dedup). */
   waitingRoutine(
     agentId: string,
     slug: string,
     declaration: RoutineOutboundDeclaration,
-    contentHash: string
+    contentHash: string, body: string, boxId?: string
   ): Draft | undefined {
     return this.waiting().find(
       draft =>
-        draft.agentId === agentId &&
+        draft.agentId === agentId && draft.body === body && draft.routine?.boxId === boxId &&
         draft.routine !== undefined &&
         draft.routine.slug === slug &&
         draft.routine.contentHash === contentHash &&
@@ -211,7 +212,7 @@ export class OutboxDrafts {
       event: "decided", id, by, at: this.now().toISOString(),
       decision: answer.decision === "reject" ? "rejected" : "approved",
       ...(answer.decision === "reject" ? { reason: answer.reason.trim().slice(0, 300) } : {}),
-      ...(answer.decision === "edit" && answer.body !== draft.body ? { body: answer.body.slice(0, 8000) } : {}),
+      ...(answer.decision === "edit" && answer.body !== draft.body ? { body: draft.routine ? answer.body : answer.body.slice(0, 8000) } : {}),
     });
     return { ok: true, draft: this.get(id)! };
   }
@@ -244,6 +245,7 @@ export class OutboxDrafts {
     }
     const chat = world.chatFor(draft);
     if (chat === undefined) {
+      if (draft.routine) return this.carry(draft, draft.target, world, "No host channel for this routine target.");
       world.tell(draft.agentId, draft.conversation, approvedToDoText(draft),draft.work);
       if (draft.taskId !== undefined) world.note?.(draft.taskId, `Outbox ${draft.id}: ${draft.kind} to ${draft.target} approved by ${draft.decidedBy ?? "a person"}${draft.edited === true ? " (edited)" : ""}; the agent carries it out`);
       return draft;
@@ -265,7 +267,10 @@ export class OutboxDrafts {
     for (const draft of this.list()) {
       if (draft.status !== "approved" || draft.delivery !== undefined) continue;
       const chat = world.chatFor(draft);
-      if (chat === undefined) continue;
+      if (chat === undefined) {
+        if (draft.routine) { await this.carry(draft, draft.target, world, "No host channel for this routine target."); finished.push(draft.id); }
+        continue;
+      }
       const waited = this.now().getTime() - Date.parse(draft.decidedAt ?? draft.createdAt);
       const stale = waited > DRAFT_RESUME_MS ? `its delivery was interrupted by a restart ${Math.round(waited / 3_600_000)} h ago and is not taken up again this late` : undefined;
       await this.carry(draft, chat, world, stale);
@@ -367,6 +372,16 @@ function approvedToDoText(draft: Draft): string {
 }
 
 function deliveredText(draft: Draft): string {
+  if (draft.routine && draft.delivery?.delivered !== true) return "[Outbox " + draft.id + ": delivery unconfirmed. Check the original destination before retrying. Do not switch senders.]";
   if (draft.delivery?.delivered !== true) return `[Outbox ${draft.id}: approved by ${draft.decidedBy ?? "the person"}, but it could not be delivered — ${draft.delivery?.detail ?? "no reason given"}. Nothing was sent. Say so on the task, or find another way to reach ${draft.target}.]`;
   return `[Outbox ${draft.id}: ${draft.decidedBy ?? "the person"} approved your message${draft.edited === true ? " after changing it — the words sent were theirs" : ""}, and it was delivered to ${draft.delivery.where}. It is on the task's record. Do not send it again; carry on with the task.]${draft.edited === true ? `\n\nWhat was sent:\n${draft.body}` : ""}`;
+}
+
+/** Only a configured channel with a send operation can carry a host draft. */
+export function draftChatFor(channels: { adapterFor(key: string): { sendToChat?: unknown } | undefined },
+  conversations: { chatKeyFor(conversation: string): string | undefined }) {
+  return (draft: Draft) => chatTarget(draft, {
+    canSend: key => channels.adapterFor(key)?.sendToChat !== undefined,
+    chatOf: conversation => conversations.chatKeyFor(conversation),
+  });
 }

@@ -20,7 +20,7 @@ import { readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import type Anthropic from "@anthropic-ai/sdk";
 import { TurnLedger } from "./resume.ts";
-import { AgentRegistry } from "../agents/registry.ts";
+import { type Capture, fixture, message, textBlock } from "./testing/turn-fixture.ts";
 import { AgentBus } from "../agents/bus.ts";
 import { WorkAttention } from "../agents/work-attention.ts";
 import { fakeModel, fakeModelReplying } from "./testing/fake-model.ts";
@@ -49,17 +49,12 @@ import { PolicyGate, type PolicyLimits } from "./policy.ts";
 import { UsageLog } from "./usage.ts";
 import type { Tracer } from "./trace.ts";
 import { buildTools, dispatchTool } from "./tools.ts";
-import { replyAfter, replyForMessage } from "./reply.ts";
-import { TRANSIENT_POLICY, TURN_FAILED_LEAD } from "./transient.ts";
+import { replyForMessage } from "./reply.ts";
 
 import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
 import { TestBus } from "../agents/testing/bus.ts";
 
 useTempDirCleanup();
-
-interface Capture {
-  params: Anthropic.MessageCreateParams[];
-}
 
 /**
  * A stand-in for the SDK client that replays canned messages and records the
@@ -70,31 +65,6 @@ function stubClient(
   capture: Capture
 ): { client: Anthropic; capture: Capture } {
   return { client: fakeModelReplying(replies, { capture, streamText: true }), capture };
-}
-
-function message(
-  content: Anthropic.ContentBlock[],
-  stopReason: Anthropic.Message["stop_reason"] = "end_turn"
-): Anthropic.Message {
-  return {
-    id: "msg_test",
-    type: "message",
-    role: "assistant",
-    model: "claude-opus-5",
-    content,
-    stop_reason: stopReason,
-    stop_sequence: null,
-    usage: {
-      input_tokens: 10,
-      output_tokens: 5,
-      cache_read_input_tokens: 0,
-      cache_creation_input_tokens: 0,
-    },
-  } as unknown as Anthropic.Message;
-}
-
-function textBlock(text: string): Anthropic.ContentBlock {
-  return { type: "text", text, citations: null } as Anthropic.ContentBlock;
 }
 
 function toolUseBlock(
@@ -130,12 +100,6 @@ function stubBox() {
     },
   } as unknown as BoxClient;
   return { box, calls };
-}
-
-function fixture() {
-  const root = tempDir("agentbox-turn-");
-  const registry = new AgentRegistry(root);
-  return { registry, cleanup: () => rmSync(root, { recursive: true, force: true }) };
 }
 
 test("system prompt carries the agent's identity and its teammates", () => {
@@ -1636,217 +1600,6 @@ test("the wake limit stops two agents from waking each other forever", async () 
     assert.match(parts[0]!.text, /loop that/, "and the reason names the failure it prevents");
   } finally {
     policy.cleanup();
-    cleanup();
-  }
-});
-
-test("a dropped connection mid-turn is retried, and the turn finishes", async () => {
-  const { registry, cleanup } = fixture();
-  try {
-    const ada = registry.create({ name: "Ada" });
-    const bus = new TestBus(registry, async () => {});
-    const capture: Capture = { params: [] };
-
-    // Two rounds fail with a wrapped ECONNRESET — the shape a real dropped connection has — then the
-    // third succeeds. Before this, the first one ended the turn and the work with it.
-    let attempts = 0;
-    const client = fakeModel(
-      ({ index }) => {
-        attempts += 1;
-        if (index < 2) {
-          throw new Error("fetch failed", {
-            cause: Object.assign(new Error("read ECONNRESET"), { code: "ECONNRESET" }),
-          });
-        }
-        return message([textBlock("finished anyway")]);
-      },
-      { capture }
-    );
-
-    const events: { type: string; discardPartial?: boolean; kind?: string }[] = [];
-    await runTurn(
-      ada,
-      [{ id: "m-test", fromId: "user", fromName: "user", text: "work", priority: false, receivedAt: "" }],
-      new AbortController().signal,
-      {
-        client,
-        registry,
-        bus,
-        box: undefined,
-        resolution: undefined,
-        onEvent: event => events.push(event as { type: string }),
-      }
-    );
-
-    assert.equal(attempts, 3, "two failures, then a success");
-    const transcript = registry.readTranscript(ada.id) as TranscriptEntry[];
-    const last = transcript.at(-1);
-    assert.ok(last && !("kind" in last));
-    assert.match(last.text, /finished anyway/, "the turn reached its own conclusion");
-    assert.equal(transcript.some(entry => !("kind" in entry) && entry.text.includes(TURN_FAILED_LEAD)), false, "a retry that succeeds leaves no failed-turn note");
-
-    // Reported, so a watcher knows why there was a pause rather than assuming a hang.
-    const retries = events.filter(event => event.type === "retrying");
-    assert.equal(retries.length, 2);
-    assert.equal(retries[0]?.kind, "transient");
-    // Nothing had been shown, so there is no partial for the watcher to drop.
-    assert.equal(retries[0]?.discardPartial, false);
-  } finally {
-    cleanup();
-  }
-});
-
-test("a model connection timeout is retried to the limit, then the conversation records that no reply was written", { timeout: 25_000 }, async () => {
-  const { registry, cleanup } = fixture();
-  try {
-    const ada = registry.create({ name: "Ada" });
-    const bus = new TestBus(registry, async () => {});
-    let attempts = 0;
-    const client = fakeModel(() => {
-      attempts += 1;
-      throw Object.assign(new Error("Request timed out."), { name: "APIConnectionTimeoutError" });
-    });
-    await assert.rejects(
-      () => runTurn(
-        ada,
-        [{ id: "m-test", fromId: "user", fromName: "user", text: "box在啊", priority: false, receivedAt: "" }],
-        new AbortController().signal,
-        { client, registry, bus, box: undefined, resolution: undefined }
-      ),
-      /Request timed out\./
-    );
-    assert.equal(attempts, TRANSIENT_POLICY.maxAttempts, "the existing transient budget, then stop");
-    const transcript = registry.readTranscript(ada.id) as TranscriptEntry[];
-    const note = transcript.find(entry => !("kind" in entry) && entry.role === "assistant" && entry.text.includes(TURN_FAILED_LEAD));
-    assert.ok(note && !("kind" in note));
-    assert.equal(note.host, true, "a chat channel must not deliver the host's note as the agent");
-    assert.match(note.text, /The model connection failed and no reply was written/);
-    assert.match(note.text, /Request timed out\./);
-    assert.equal(replyForMessage(transcript, "m-test"), "");
-    assert.equal(replyAfter(transcript, 0), "");
-    const again = historyToMessages(transcript);
-    assert.ok(again.some(message => {
-      const content = message.content;
-      const text = typeof content === "string" ? content : content.map(block => ("text" in block ? block.text : "")).join("\n");
-      return text.includes(TURN_FAILED_LEAD);
-    }), "the next turn can see that this round did not finish");
-  } finally {
-    cleanup();
-  }
-});
-
-test("an overloaded provider is retried by the host alone: requests equal the host's attempts, each one seen (INV-811)", async () => {
-  const { createServer } = await import("node:http");
-  const { createClient } = await import("./provider.ts");
-  const { CAPACITY_POLICY } = await import("./transient.ts");
-  // A real upstream and a real client, as createClient builds it: the SDK's own retries would show
-  // up here as requests the host never counted.
-  let requests = 0;
-  const server = createServer((req, res) => {
-    req.resume();
-    req.on("end", () => {
-      requests += 1;
-      if (requests < CAPACITY_POLICY.maxAttempts) {
-        res.writeHead(529, { "content-type": "application/json" });
-        res.end(JSON.stringify({ type: "error", error: { type: "overloaded_error", message: "Overloaded" } }));
-        return;
-      }
-      res.writeHead(200, { "content-type": "text/event-stream" });
-      const send = (event: string, data: unknown) => res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
-      send("message_start", { type: "message_start", message: { id: "msg_1", type: "message", role: "assistant", model: "fake-3", content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: 5, output_tokens: 1 } } });
-      send("content_block_start", { type: "content_block_start", index: 0, content_block: { type: "text", text: "" } });
-      send("content_block_delta", { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "through at last" } });
-      send("content_block_stop", { type: "content_block_stop", index: 0 });
-      send("message_delta", { type: "message_delta", delta: { stop_reason: "end_turn", stop_sequence: null }, usage: { output_tokens: 3 } });
-      send("message_stop", { type: "message_stop" });
-      res.end();
-    });
-  });
-  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
-  const port = (server.address() as { port: number }).port;
-  process.env.INV811_FAKE_KEY = "test-key";
-  const { registry, cleanup } = fixture();
-  try {
-    const client = createClient({
-      label: "Fake Anthropic", model: "fake-3", maxTokens: 1000, vision: false, adaptiveThinking: false, effort: false,
-      promptCaching: false, auth: "x-api-key", keyEnv: "INV811_FAKE_KEY", baseUrl: `http://127.0.0.1:${port}`,
-    });
-    const events: { type: string; kind?: string }[] = [];
-    await runTurn(
-      registry.create({ name: "Ada" }),
-      [{ id: "m", fromId: "user", fromName: "user", text: "work", priority: false, receivedAt: "" }],
-      new AbortController().signal,
-      { client, registry, bus: new TestBus(registry, async () => {}), box: undefined, resolution: undefined, onEvent: event => events.push(event as { type: string; kind?: string }) }
-    );
-    assert.equal(requests, CAPACITY_POLICY.maxAttempts, "one request per host attempt, not the host's attempts times the SDK's");
-    const retries = events.filter(event => event.type === "retrying");
-    assert.equal(retries.length, CAPACITY_POLICY.maxAttempts - 1, "and every retry is one the host made and reported");
-    assert.ok(retries.every(event => event.kind === "capacity"));
-  } finally {
-    delete process.env.INV811_FAKE_KEY;
-    server.close();
-    cleanup();
-  }
-});
-
-test("an error the provider reports inside a stream that already answered 200 is retried, as the 500 it stands for would be", async () => {
-  const { createServer } = await import("node:http");
-  const { createClient } = await import("./provider.ts");
-  // Seen 2026-12-08: the stream opened and text arrived, then the upstream sent `api_error` ("Upstream stream
-  // ended without a terminal response event"). There is no HTTP status for the SDK to report — the answer was
-  // 200 — so the body's error type is all that says it is the provider's 500. It read as unknown, was not
-  // retried, and the turn was lost; a real upstream and client keep this the shape the SDK really throws.
-  let requests = 0;
-  const server = createServer((req, res) => {
-    req.resume();
-    req.on("end", () => {
-      requests += 1;
-      res.writeHead(200, { "content-type": "text/event-stream" });
-      const send = (event: string, data: unknown) => res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
-      send("message_start", { type: "message_start", message: { id: "msg_1", type: "message", role: "assistant", model: "fake-3", content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: 5, output_tokens: 1 } } });
-      send("content_block_start", { type: "content_block_start", index: 0, content_block: { type: "text", text: "" } });
-      send("content_block_delta", { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: requests === 1 ? "half an ans" : "through at last" } });
-      if (requests === 1) {
-        send("error", { type: "error", error: { type: "api_error", message: "Upstream stream ended without a terminal response event" } });
-        res.end();
-        return;
-      }
-      send("content_block_stop", { type: "content_block_stop", index: 0 });
-      send("message_delta", { type: "message_delta", delta: { stop_reason: "end_turn", stop_sequence: null }, usage: { output_tokens: 3 } });
-      send("message_stop", { type: "message_stop" });
-      res.end();
-    });
-  });
-  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
-  const port = (server.address() as { port: number }).port;
-  process.env.STREAM_API_ERROR_FAKE_KEY = "test-key";
-  const { registry, cleanup } = fixture();
-  try {
-    const ada = registry.create({ name: "Ada" });
-    const client = createClient({
-      label: "Fake Anthropic", model: "fake-3", maxTokens: 1000, vision: false, adaptiveThinking: false, effort: false,
-      promptCaching: false, auth: "x-api-key", keyEnv: "STREAM_API_ERROR_FAKE_KEY", baseUrl: `http://127.0.0.1:${port}`,
-    });
-    const events: { type: string; kind?: string; discardPartial?: boolean }[] = [];
-    await runTurn(
-      ada,
-      [{ id: "m", fromId: "user", fromName: "user", text: "work", priority: false, receivedAt: "" }],
-      new AbortController().signal,
-      { client, registry, bus: new TestBus(registry, async () => {}), box: undefined, resolution: undefined, onEvent: event => events.push(event as { type: string }) }
-    );
-    assert.equal(requests, 2, "the broken stream, then one retry that finished");
-    const retries = events.filter(event => event.type === "retrying");
-    assert.equal(retries.length, 1);
-    assert.equal(retries[0]?.kind, "transient");
-    assert.equal(retries[0]?.discardPartial, true, "the half answer already shown is dropped, not repeated");
-    const transcript = registry.readTranscript(ada.id) as TranscriptEntry[];
-    const last = transcript.at(-1);
-    assert.ok(last && !("kind" in last));
-    assert.match(last.text, /through at last/);
-    assert.equal(transcript.some(entry => !("kind" in entry) && entry.text.includes(TURN_FAILED_LEAD)), false, "a retry that succeeds leaves no failed-turn note");
-  } finally {
-    delete process.env.STREAM_API_ERROR_FAKE_KEY;
-    server.close();
     cleanup();
   }
 });
@@ -3457,49 +3210,23 @@ const MINIMAX_PROFILE = {
   keyEnv: "TEST_KEY",
 };
 
-test("a verdict from memory on a turn with no tool call is sent back once with a forced tool call; the verdict is not the reply (docs/31 1e)", async () => {
+test("reply wording never requests another model round or forces a tool", async () => {
   const { registry, cleanup } = fixture();
   try {
-    const ada = registry.create({ name: "Ada" });
     const bus = new TestBus(registry, async () => {});
     const { box } = stubBox();
-    const capture: Capture = { params: [] };
-    const client = fakeModel(
-      ({ index }) =>
-        index === 0
-          ? message([textBlock("Qwen 没有 27B，GLM 目前公开到 4.x，没有 5.3-flash。")])
-          : index === 1
-            ? message([textBlock("我先查一下。"), toolUseBlock("bash", { command: "curl example" }, "t1")], "tool_use")
-            : message([textBlock("查到了：两个都在 2026 年 8 月 14 日发布。")]),
-      { capture }
-    );
-    await runTurn(
-      ada,
-      [{ id: "m-guard", fromId: "user", fromName: "user", text: "qwen-27B 或 glm-5.3-flash 为基座，详细介绍一下", priority: false, receivedAt: "" }],
-      new AbortController().signal,
-      { client, registry, bus, box, resolution: undefined, provider: MINIMAX_PROFILE }
-    );
-    // Round 1 carried the nudge and demanded a tool call; the nudge itself is not on the record.
-    const second = capture.params[1]!;
-    assert.deepEqual(second.tool_choice, { type: "any" });
-    assert.match(JSON.stringify(second.messages.at(-1)?.content), /\[harness\].*先用工具/);
-    assert.equal(capture.params[2]?.tool_choice, undefined, "the demand is spent after one round");
-    const transcript = registry.readTranscript(ada.id) as { role: string; kind?: string; text?: string }[];
-    assert.ok(!JSON.stringify(transcript).includes("[harness]"), "the nudge is not in the durable record");
-    // The verdict is on the record as blocks, not as a reply; the reply is the checked answer only.
-    const replies = transcript.filter(entry => entry.role === "assistant" && entry.kind === undefined).map(entry => entry.text);
-    assert.deepEqual(replies, ["查到了：两个都在 2026 年 8 月 14 日发布。"]);
-    assert.ok(transcript.some(entry => entry.role === "assistant" && entry.kind === "blocks" && JSON.stringify(entry).includes("没有 27B")));
-    // And the person's message carried the reminder for this model family, in Chinese.
-    const opening = JSON.stringify(capture.params[0]?.messages.at(-1)?.content);
-    assert.match(opening, /<system_reminder>/);
-    assert.match(opening, /先查再说/);
-  } finally {
-    cleanup();
-  }
+    for (const [index, text] of ["Qwen 没有 27B，GLM 目前公开到 4.x。", "我先查一下。", "我稍后再查。", "I'll check tomorrow.", "Would you like me to check?", "I've sent it.", "No such version exists."].entries()) {
+      const agent = registry.create({name:"Worker" + index});
+      const capture: Capture = { params: [] };
+      await runTurn(agent, [{ id: "m-"+index, fromId: "user", fromName: "user", text: "Please report.", priority: false, receivedAt: "" }],
+        new AbortController().signal, {client: fakeModel(() => message([textBlock(text)]), {capture}), registry, bus, box, resolution:undefined, provider:MINIMAX_PROFILE});
+      assert.equal(capture.params.length, 1, text);
+      assert.equal((registry.readTranscript(agent.id).at(-1) as {text?:string}).text, text);
+    }
+  } finally { cleanup(); }
 });
 
-test("a ruling after a tool ran is the model's to make; the guards are bounded and switchable (docs/31 1e)", async () => {
+test("a reply after a tool and a reply without tools both end without semantic retries", async () => {
   const { registry, cleanup } = fixture();
   const previous = process.env.AGENTBOX_GUARDS;
   try {
@@ -3523,7 +3250,7 @@ test("a ruling after a tool ran is the model's to make; the guards are bounded a
     );
     assert.equal(capture.params.length, 2, "no send-back after evidence");
 
-    // A model that keeps offering is sent back twice and then let go.
+    // An offer carries no authority to act.
     const bob = registry.create({ name: "Bob" });
     const stubborn: Capture = { params: [] };
     const offers = fakeModel(() => message([textBlock("要不要我现在去查一下？")]), { capture: stubborn });
@@ -3533,10 +3260,10 @@ test("a ruling after a tool ran is the model's to make; the guards are bounded a
       new AbortController().signal,
       { client: offers, registry, bus, box, resolution: undefined, provider: MINIMAX_PROFILE }
     );
-    assert.equal(stubborn.params.length, 3, "two nudges, then the answer goes out as is");
+    assert.equal(stubborn.params.length, 1);
     const bobSaid = (registry.readTranscript(bob.id) as { role: string; kind?: string; text?: string }[])
       .filter(entry => entry.role === "assistant" && entry.kind === undefined);
-    assert.equal(bobSaid.length, 1, "the third answer is delivered, flagged in the log");
+    assert.equal(bobSaid.length, 1);
 
     // Switched off, the same model ends on round 0.
     process.env.AGENTBOX_GUARDS = "0";

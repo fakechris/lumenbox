@@ -42,6 +42,7 @@ export interface AcpDelegateDeps {
   policy?: PolicyGate;
   /** The note to the agent that delegated, in the conversation it delegated from. */
   deliver: (agentId: string, text: string, conversation: string, workId?: string) => void;
+  onClose?: (jobId: string) => void;
   log?: (line: string) => void;
   now?: () => number;
   /** How long one events poll waits in the box before answering empty. */
@@ -126,6 +127,7 @@ export class AcpDelegates {
   /** Stops watching everything without touching the engines: what a host does on its way out. The records stay, for reattach. */
   stop(): void {
     for (const watch of this.watches.values()) watch.stopped = true;
+    for (const id of this.watches.keys()) this.deps.onClose?.(id);
     this.watches.clear();
   }
 
@@ -316,7 +318,7 @@ export class AcpDelegates {
     watch.closing = (async () => {
       await cleanupBox(watch.box).acpClose({ session_id: watch.jobId });
       watch.stopped = true;
-      this.watches.delete(watch.jobId);
+      this.watches.delete(watch.jobId); this.deps.onClose?.(watch.jobId);
       if (watch.inFlight !== undefined) this.settle(watch, "aborted", reason);
     })();
     try { await watch.closing; } finally { watch.closing = undefined; }
@@ -360,7 +362,11 @@ export class AcpDelegates {
         continue;
       }
       if (known === undefined) {
-        this.settle(watch, "failed", "the box no longer has this session, and a session is not re-run");
+        // A rebuilt or updated box (INV-3086: the new default image may not carry this engine) keeps
+        // the record and the work tree as they are; nothing is replayed and no other engine takes it.
+        this.settle(watch, "failed",
+          `the box no longer has this session, and a session is not re-run: its record and the files it changed stay as they are, and no other engine took it over. ` +
+          `To go on, give ${item.data.engine} a new brief with Delegate; if the box no longer carries ${item.data.engine}, Delegate offers to install it at its pinned version first`);
         continue;
       }
       // Detached: a record from before the restart. Load it, in its own cwd, with the same command.
@@ -432,7 +438,7 @@ export class AcpDelegates {
       if (!page.running) {
         // The engine is gone. A brief in flight is failed; the watch ends either way.
         watch.stopped = true;
-        this.watches.delete(watch.jobId);
+        this.watches.delete(watch.jobId); this.deps.onClose?.(watch.jobId);
         if (watch.inFlight !== undefined) this.settle(watch, "failed", `the engine exited (${page.exit_code ?? "unknown"}) before answering`);
         return;
       }
@@ -468,7 +474,7 @@ export class AcpDelegates {
     }
     if (event.kind === "exit") {
       watch.stopped = true;
-      this.watches.delete(watch.jobId);
+      this.watches.delete(watch.jobId); this.deps.onClose?.(watch.jobId);
       if (watch.inFlight !== undefined) this.settle(watch, "failed", `the engine exited (${event.exit_code ?? "unknown"}) before answering`);
     }
   }

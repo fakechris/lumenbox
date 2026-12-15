@@ -187,3 +187,149 @@ test("revoking cancelled work aborts its in-flight model transport and refuses n
   assert.equal(relay.authenticate(first.route.key,{authorization:`Bearer ${first.route.token}`}),undefined);
   assert.ok(relay.authenticate(second.route.key,{authorization:`Bearer ${second.route.token}`}));
 });
+
+test("Pi and OpenCode delegate on the requesting runtime across a global switch and stop on rotation", async () => {
+  const { dispatchTool } = await import("./tools.ts");
+  const { AgentRegistry } = await import("../agents/registry.ts");
+  const { tempDir } = await import("../testing/temp-dir.ts");
+  const { rmSync } = await import("node:fs");
+  const root = tempDir("relay-selection-");
+  const registry = new AgentRegistry(root);
+  const agent = registry.create({ name: "Ada" });
+  const seen: string[] = [];
+  const providers = await Promise.all(["A", "B", "C"].map(id => listen((req, res) => {
+    seen.push(id + ":" + (req.headers.authorization ?? req.headers["x-api-key"]));
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end('{"usage":{"prompt_tokens":1,"completion_tokens":2}}');
+  })));
+  const profiles = providers.map(({ url }, i) => ({ ...PROFILE, baseUrl: url, keyEnv: "test" + i, model: "model" + i }));
+  let active = profiles[0]!;
+  const { applyCustomModelSlots, customSlotCredential } = await import("../config-custom-models.ts");
+  const { providerForCustomSlot } = await import("./provider.ts");
+  const slot = { name: "team", model: "vendor/model1", baseUrl: providers[1]!.url, wire: "openai" as const, key: "test1" };
+  applyCustomModelSlots({ activityLimit: 400, customModelSlots: [slot] });
+  const selected = providerForCustomSlot(slot);
+  const relay = new ModelRelay({ provider: () => active, key: p => customSlotCredential(p.keyEnv) ?? p.keyEnv });
+  const host = await listen((req, res) => {
+    const match = RELAY_PATH.exec(req.url ?? "");
+    const route = match && relay.authenticate(match[1]!, req.headers);
+    if (!match || !route) return void res.writeHead(401).end();
+    void relay.proxy(req, res, route, match[2]!);
+  });
+  relay.baseUrl = host.url;
+  const locations: string[] = [], files: string[] = [], commands: string[] = [];
+  const box = {
+    exec: async () => ({ stdout: "installed", exit_code: 0 }),
+    writeFile: async (_path: string, text: string) => { locations.push(_path); files.push(text); },
+    startJob: async (command: string, options: { jobId: string }) => {
+      commands.push(command);
+      return { job_id: options.jobId, log_path: "/tmp/log" };
+    },
+  };
+  try {
+    for (const preset of ["pi", "opencode"]) {
+      const result = await dispatchTool("Delegate", { preset, prompt: "check" },
+        { agent, registry, box, boxKind: "docker", modelRelay: relay, delegateProvider: selected } as never);
+      assert.match(result.text, /Delegated to/);
+    }
+    assert.equal(commands.length, 2);
+    for (const command of commands) assert.ok(command.includes("lumenbox/vendor/model1"));
+    assert.equal(files.filter(text => /openai/.test(text) && /model1/.test(text)).length, 2);
+    const send = (route: ReturnType<ModelRelay["active"]>[number], model = "vendor/model1") =>
+      call(host.url + "/relay/" + route.key + "/v1/chat/completions", {
+        headers: { authorization: "Bearer " + route.token }, body: JSON.stringify({ model, messages: [] }),
+      });
+    const routes = relay.active();
+    assert.equal(routes.length, 2);
+    for (const route of routes) assert.equal((await send(route)).status, 200);
+    active = profiles[2]!;
+    for (const route of routes) assert.equal((await send(route)).status, 200);
+    assert.equal((await send(routes[0]!, "different")).status, 403);
+    applyCustomModelSlots({ activityLimit: 400, customModelSlots: [{ ...slot, key: "rotated" }] });
+    for (const route of routes) assert.equal((await send(route)).status, 403);
+    assert.deepEqual(seen, Array(4).fill("B:Bearer test1"));
+    applyCustomModelSlots({ activityLimit: 400, customModelSlots: [{ ...slot, allowWorkers: true }] });
+    const start = (preset: string, workerModel?: string) => dispatchTool("Delegate", { preset, prompt:"check", workerModel },
+      { agent, registry, box, boxKind:"docker", modelRelay:relay, delegateProvider: profiles[0], workId:"original" } as never);
+    const calls = await Promise.all(["pi","opencode"].flatMap(p => [start(p), start(p,"team")]));
+    assert.ok(calls.every(c=>!c.isError));
+    assert.equal(new Set(locations).size, 6, "each concurrent job uses a different config");
+    assert.equal(commands.filter(c=>c.includes("export XDG_DATA_HOME=") && c.includes("mktemp -d")).length, 3);
+    assert.equal(commands.filter(c=>c.includes("export PI_CODING_AGENT_DIR=")).length, 3);
+    const concurrent = relay.active();
+    assert.equal(concurrent.length, 4);
+    for (const route of concurrent) {
+      assert.equal(route.workId,"original");
+      const i = locations.findIndex(p => p.includes(route.key));
+      assert.ok(i >= 0);
+      const chosen = files[i]!.includes("vendor/model1");
+      assert.equal((await send(route, chosen ? "vendor/model1" : "model0")).status,200);
+    }
+    assert.deepEqual(seen.slice(4).sort(),["A:test0","A:test0","B:Bearer test1","B:Bearer test1"]);
+    applyCustomModelSlots({ activityLimit: 400, customModelSlots: [slot] });
+    for (const route of concurrent) {
+      const i = locations.findIndex(p => p.includes(route.key));
+      if (files[i]!.includes("vendor/model1")) assert.equal((await send(route)).status,403);
+      else relay.endJob(route.jobId!);
+    }
+    assert.equal(seen.length,8);
+    assert.ok((await start("pi","team")).isError);
+    assert.equal(commands.length,6);
+    assert.equal(relay.active().length, 0);
+  } finally {
+    host.close();
+    applyCustomModelSlots();
+    for (const endpoint of providers) endpoint.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("worker and reducer bind distinct approved slots, including after restart, without inheriting fallback authority", async () => {
+  const { DEFAULT_CONFIG } = await import("../config.ts");
+  const { applyCustomModelSlots } = await import("../config-custom-models.ts");
+  const { providerForCustomSlot, createClient } = await import("./provider.ts");
+  const { childRuntime, routedScope, itemScope, workerFields } = await import("./child-scope.ts");
+  const seen: string[] = [];
+  const servers = await Promise.all(["A", "B"].map(name => listen((req, res) => {
+    seen.push(name + ":" + req.headers.authorization);
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end('{"id":"x","type":"message","role":"assistant","content":[],"usage":{"input_tokens":1,"output_tokens":2}}');
+  })));
+  const a = { name: "A", baseUrl: servers[0]!.url, model: "lead", key: "keyA", allowWorkers: true };
+  const b = { name: "B", baseUrl: servers[1]!.url, model: "worker", key: "keyB", allowWorkers: true };
+  const apply = (slot: typeof b) => applyCustomModelSlots({ ...DEFAULT_CONFIG, customModelSlots: [a, slot] });
+  try {
+    apply(b);
+    const provider = providerForCustomSlot(a);
+    const primary = { provider, client: createClient(provider) };
+    const ctx = { delegateProvider: provider } as import("./tools.ts").ToolContext;
+    const scope = routedScope(ctx, {workerModel:"B", summaryModel:"A"}, true).scope!;
+    const recovered = JSON.parse(JSON.stringify(scope));
+    assert.doesNotMatch(JSON.stringify([scope,workerFields(true)]), /keyB|127\.0\.0\.1/);
+    const ask = async (scope: typeof recovered) => {
+      const { runtime } = childRuntime(scope, "team", primary, []);
+      await runtime.client.messages.create({ model: runtime.provider.model, max_tokens: 4, messages: [{ role: "user", content: "hello" }] });
+    };
+    await ask(undefined);
+    await ask(itemScope(recovered, 0));
+    await ask(itemScope(recovered, -1));
+    await ask(itemScope(routedScope(ctx, {workerModel:"B"}, true).scope, -1));
+    assert.deepEqual(seen, ["A:Bearer keyA", "B:Bearer keyB", "A:Bearer keyA", "A:Bearer keyA"]);
+    assert.ok(routedScope(ctx,{workerModel:servers[0]!.url}).isError);
+    const active = childRuntime(scope, "team", primary, []).runtime;
+    const params = {model:b.model,max_tokens:4,messages:[{role:"user" as const,content:"private"}]};
+    apply({...b,key:"rotated"});
+    await assert.rejects(async () => active.client.messages.create(params), /credential changed/);
+    apply({...b, baseUrl:a.baseUrl});
+    await assert.rejects(ask(scope), /destination changed/);
+    apply({...b, allowWorkers:false});
+    await assert.rejects(async () => active.client.messages.create(params), /not authorized/);
+    await assert.rejects(async () => active.client.messages.stream(params), /not authorized/);
+    assert.ok(routedScope(ctx,{workerModel:"B"}).isError);
+    assert.throws(() => childRuntime(scope, "team", primary, [{ ...primary, provider: providerForCustomSlot(b) }]), /not authorized/);
+    assert.equal(seen.length,4);
+  } finally {
+    applyCustomModelSlots();
+    for (const server of servers) server.close();
+  }
+});

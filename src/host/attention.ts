@@ -33,6 +33,7 @@ import { askLines, askOf, type PersonAsk } from "./person-ask.ts"; import { rece
 import { questionsOn, STAGE_LABEL, stageWorldOf, type TaskStage, taskStage } from "./task-stage.ts";
 import { routineOfKey } from "./routine-ledger.ts";
 import { endsInAutomations, type StallFacts, stallWords, wayOut } from "./routine-stall.ts";
+import { requestWait } from "./request-settlement.ts";
 import { holdsConversation } from "./task-attention.ts";
 import { ageingArchiveAt } from "./task-aging-sweep.ts";
 import { APPROVAL_MAX_AGE_MS, describeAge } from "./approval-wait.ts";
@@ -79,6 +80,8 @@ export interface AttentionItem {
   duty?: { kind: import("./routine-help.ts").HelpKind; version: number; process: string; alertId?: string };
   /** The task's stage by the table in task-stage.ts (INV-1464), on items that are about a task. */
   stage?: TaskStage;
+  /** The request has no registered continuation and is back with its requester. */
+  requestWait?: "handoff";
   /** For a question asked in a task's conversation: the work that waits on the person through it, which has no item of its own (INV-2750). */
   tasks?: string[];
   /** For a question: whom an answer goes to and the choices offered, so it can be answered where it is listed (INV-1825). */
@@ -346,10 +349,13 @@ export function attentionFor(input: AttentionInput): Attention {
     if (draft.status !== "waiting") {
       if (draft.routine && missedRoutineSend(draft)) {
         const { slug, reason } = draft.routine;
+        const failed = draft.delivery?.delivered === false;
         mine.push({ kind: "exception", decision: false, ref: draft.id, agentId: draft.agentId, with: draft.agentName,
           ...(draft.unowned ? { unowned: true as const } : {}), ignored: { code: "nothing" },
-          title: slug + " was not sent to " + draft.target, detail: "Approval expired. Nothing was sent.",
-          resolution: { kind: "expired", subject: slug, help: reason }, expired: { target: draft.target, at: draft.createdAt } });
+          title: slug + (failed ? " delivery unconfirmed to " : " was not sent to ") + draft.target,
+          detail: failed ? "Delivery unconfirmed. Verify the original sender and group before retrying." : "Approval expired. Nothing was sent.",
+          resolution: { kind: "expired", subject: slug, help: failed ? "unconfirmed" : reason },
+          expired: { target: draft.target, at: draft.delivery?.at ?? draft.createdAt } });
       }
       continue;
     }
@@ -658,6 +664,15 @@ export function attentionFor(input: AttentionInput): Attention {
       continue;
     }
     if (isMe(task.requester)) {
+      if (!answered && !later && stages[task.id] === "person/blocked" && requestWait(task) === "handoff") {
+        mine.push({
+          kind: "waiting", requestWait: "handoff", decision: true, ref: task.id, stage: stages[task.id], title: task.title,
+          detail: "No continuation is scheduled. Open the original conversation to continue this request.",
+          ignored: { code: "stays-stopped" },
+          ...(task.assigneeId ? { with: input.nameOf(task.assigneeId) } : {}),
+        });
+        continue;
+      }
       theirs.push({
         kind: "waiting",
         ref: task.id, stage: stages[task.id],

@@ -11,6 +11,8 @@ on:
       - scripts/build-boxd.mjs
       - scripts/build-hostd.mjs
       - scripts/build-image.mjs
+      - scripts/box-apt.mjs
+      - scripts/box-browser-check.sh
       - scripts/box-release.mjs
       - scripts/box-version-matrix.mjs
       - scripts/image-delta.mjs
@@ -31,6 +33,8 @@ on:
       - scripts/build-boxd.mjs
       - scripts/build-hostd.mjs
       - scripts/build-image.mjs
+      - scripts/box-apt.mjs
+      - scripts/box-browser-check.sh
       - scripts/box-release.mjs
       - scripts/box-version-matrix.mjs
       - scripts/image-delta.mjs
@@ -69,6 +73,15 @@ jobs:
           cache: false
       - run: npm ci
       - run: npm run build:box
+      - name: Resolve the Debian packages natively in the pinned base
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: node scripts/box-apt.mjs resolve "$ARCH"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: apt-lock-${{ matrix.arch }}
+          path: docker/box/apt-lock/${{ matrix.arch }}
+          if-no-files-found: error
       - name: Build image locally with release pins (no push)
         env:
           LUMENBOX_RELEASE_IMAGE: '1'
@@ -81,7 +94,7 @@ jobs:
           import assert from "node:assert/strict";
           import { execFileSync } from "node:child_process";
           import { readFileSync } from "node:fs";
-          import { ENGINE_PINS } from "./scripts/image-release.mjs";
+          import { ENGINE_PINS, releaseEngines, releaseOnRequest, requireDeclaredEngines } from "./scripts/image-release.mjs";
 
           const version = JSON.parse(readFileSync("package.json", "utf8")).version;
           const image = `${process.env.AGENTBOX_IMAGE_REPO}:${version}`;
@@ -89,9 +102,20 @@ jobs:
           assert.equal(platform, `linux/${process.env.ARCH}`);
           const contract = JSON.parse(execFileSync("docker", ["run", "--rm", "--entrypoint", "cat", image, "/etc/lumenbox/contract.json"], { encoding: "utf8" }));
           const pins = JSON.parse(readFileSync("docker/box/engine-versions.json", "utf8"));
-          for (const [engine, name] of Object.entries(ENGINE_PINS)) assert.equal(contract.engines[engine], pins[name], `${engine} in the image contract`);
-          console.log(`verified ${image}: ${platform}; all locked engine versions are in the image contract`);
+          const required = releaseEngines(process.env);
+          requireDeclaredEngines(contract, required, image, releaseOnRequest(process.env));
+          for (const [engine, name] of Object.entries(ENGINE_PINS)) {
+            const installed = required.includes(engine);
+            assert.equal(contract.engines[engine], installed ? pins[name] : "", `${engine} in the image contract`);
+            const probe = installed ? 'command -v "$1"' : '! command -v "$1"';
+            execFileSync("docker", ["run", "--rm", "--entrypoint", "sh", image, "-c", probe, "probe", engine]);
+          }
+          console.log(`verified ${image}: ${platform}; declared engine versions and installed commands match`);
           NODE
+      - name: Open a Chinese page and find its rendered window on the sandbox desktop
+        run: |
+          docker run --rm --init --network none -i -u box -e HOME=/home/box \
+            --entrypoint xvfb-run "$AGENTBOX_IMAGE_REPO:latest" -a sh <scripts/box-browser-check.sh
       - name: Check out the stable host client (v0.5.1)
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:

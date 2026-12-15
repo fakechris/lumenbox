@@ -41,6 +41,7 @@ export function stateName(actor: string | undefined): string {
 }
 
 export interface BoxPaths {
+  routeRoot?: string;
   /** The box's work directory: survives a rebuild, and the default place an engine works in. */
   work: string;
   /** The box's skills directory, projected into each engine's own skills place. */
@@ -100,6 +101,15 @@ export const DOCKER_BOX_PATHS: BoxPaths = {
 
 /** A host work directory is spliced into shell lines unquoted, so it must not need quoting. */
 const PLAIN_PATH = /^\/[A-Za-z0-9._/@+-]*$/;
+
+/** Concurrent jobs must not overwrite another engine configuration, even for the same model. */
+export function routePaths(paths: BoxPaths, engine: string, key: string, env: Record<string, string>): BoxPaths {
+  if (engine !== "pi" && engine !== "opencode") return paths;
+  const root = posix.join(paths.home ? paths.mcpFaces : posix.dirname(paths.homes.pi), key);
+  const home = engine === "pi" ? root : posix.join(root, "opencode");
+  env[engine === "pi" ? "PI_CODING_AGENT_DIR" : "XDG_CONFIG_HOME"] = root;
+  return { ...paths, routeRoot: root, homes: { ...paths.homes, [engine]: home }, skillsAtRun: true };
+}
 
 /** The paths for this agent on this box, or what to do when a host box's work directory cannot be used. */
 export function boxPaths(box: { kind: "docker" | "attached" | "host"; workDir?: string }, agentId: string): BoxPaths | { error: string } {

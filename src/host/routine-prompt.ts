@@ -3,7 +3,6 @@
  */
 
 import { DOCKER_WORK } from "./box-paths.ts";
-import { ROUTINE_OUTBOUND_TOOL } from "./routine-outbound.ts";
 import { ROUTINE_OUTCOME_TOOL } from "./routine-outcome.ts";
 
 /**
@@ -33,9 +32,8 @@ const offers = (offered: readonly string[] | undefined, tool: string) => offered
  */
 export function routinePromptLines(offered: readonly string[] | undefined): { send: string; quiet: (what: string) => string } {
   return {
-    send: offers(offered, ROUTINE_OUTBOUND_TOOL)
-      ? "For external messages, use SendRoutineMessage (never raw shell IM CLIs) so the host verifies grants or parks unapproved sends in Outbox. "
-      : "This routine has no way to send external messages; never use raw shell IM CLIs. ",
+    send: (offers(offered, "bash") ? "Use $LUMENBOX_ROUTINE_STATE for logs and cursors outside the skill. Create it as needed. Set network=true for commands requiring network. " : "") +
+      "Follow the approved skill's delivery instructions. Keep its sender and destination. Report unverified delivery as blocked. ",
     quiet: what => offers(offered, "NothingToSay")
       ? `If ${what}, call NothingToSay with the reason.`
       : `If ${what}, call ${ROUTINE_OUTCOME_TOOL} with outcome noop and the reason.`,
@@ -73,7 +71,7 @@ export function triggerPrompt(
     `You are running the **${skillName}** skill, scheduled ${described}. Read \`${path}\` and follow it.`,
     "",
     deliver === undefined
-      ? `If it produces something, write it under ${work} and say the path — that is how anyone sees it. ` +
+      ? `If it produces a file, write it under ${work} and say the path. ` +
         "If it cannot run, say why in one line rather than retrying: this will come round again."
       : "Your final message is what the chat receives, so make it the thing itself — the brief, the summary, the numbers — not a report that a brief was written. " +
         `Keep routine checks backstage unless the reader needs them. Keep it short enough to read on a phone; put the long version under ${work} and name the file. Report blocked runs privately through ReportRoutineOutcome.`,

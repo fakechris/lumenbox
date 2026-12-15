@@ -89,6 +89,8 @@ import type { McpView } from "./mcp.ts";
 import { MCP_FACE_TOKEN_VARIABLE, type McpFace } from "./mcp-face.ts";
 import { dedupe, dedupeKey, describeFrom, memoryRef, validateRecord } from "./memory.ts"; import { recallMatches } from "./memory-relevance.ts"; import { recallable } from "./memory-scope.ts"; import { orgItemId, type OrgKnowledge } from "./org-knowledge.ts"; import { alreadyPending, forTeamTier, pendingNotice, teamReviewOn } from "./team-memory-review.ts";
 import { guardMemoryCandidate } from "./memory-guard.ts";
+import { routePaths } from "./box-paths.ts";
+import { delegateRoute, routinePeerScope, routedScope, workerFields, runtimeId } from "./child-scope.ts";
 import type { ModelRelay } from "./model-relay.ts";
 import { type OAuthGate, type OAuthProvider, oauthProvider, scrubToken, tokenHeaders } from "./oauth.ts";
 import { dingtalkWrite, feishuWrite } from "./office-write-tools.ts";
@@ -338,7 +340,7 @@ export interface ToolContext extends TellContext {
   /** The fork ledger (docs/32). Absent means forks are not recorded — tests, or nobody. */
   pendingWork?: PendingWork;
   /** Verbatim triggering user request forwarded by the host to spawned forks (INV-2603); the routine Run that opened the turn, if one did (INV-2974). */
-  forwardedRequest?: string; routineRunId?: string;
+  forwardedRequest?: string; routineRunId?: string; routineOriginOf?: RoutineRunOf;
   /** Optional poll/wait overrides for fork approval bubbling tests (INV-2603). */
   forkConsentOptions?: { pollMs?: number; waitMs?: number };
   /** Execution mode (`explore` read-only vs `execute`) and bound working dir for a fork child (INV-2605). */
@@ -352,6 +354,9 @@ export interface ToolContext extends TellContext {
   mcpFace?: McpFace;
   /** The model relay: a delegated engine's model traffic through the host, no key in the box. */
   modelRelay?: ModelRelay;
+  childTools?: readonly string[]; routineParent?: import("./child-scope.ts").ChildScope["routineParent"];
+  workerGrant?: import("./child-scope.ts").WorkerRoute;
+  delegateProvider?: import("./provider.ts").ProviderProfile;
   /** Session capsules: when an engine's own thread is resumed and when it is rotated. */
   delegateSessions?: DelegateSessions;
   /** Engines kept alive as sessions (docs/81), for presets with an ACP form. */
@@ -492,7 +497,7 @@ export { DESKTOP_TOOLS } from "./desktop-tools.ts";
 export const HOST_EXECUTION_UNAVAILABLE = "Host execution is not available on this box.";
 export const PERSON_FACING_TOOLS: ReadonlySet<string> = new Set(["AskUser", "AskSecret", "HandOverDesktop", "ShowUI", "Tell"]);
 export const PERSON_RESPONSE_TOOLS: ReadonlySet<string> = new Set(["AskUser", "HandOverDesktop"]);
-/** Orchestration fan-out tools withheld from unattended routine turns unless declared in `allowed-tools:` (INV-2957). */
+/** Keep unbound synthetic wakes from fanning out by default. */
 export const ROUTINE_DEFAULT_WITHHELD_TOOLS: ReadonlySet<string> = new Set(["Fork", "Orchestrate", "Delegate", "SendToAgent"]);
 const ROUTINE_GATEWAY_TOOLS: ReadonlySet<string> = new Set(["FindMcpTool", "UseMcpTool"]);
 
@@ -938,7 +943,7 @@ export function buildTools(
           type: "object",
           properties: {
             check: { type: "array", items: { type: "string" }, description: "[absolute output path (optional #ZIP-entry), absolute input paths...]. Host compares bytes. Print ONLY the independent recomputation from inputs to foreground stdout. For fields prepend reference (compute), then extract (read output) in separate calls." },
-            command: { type: "string", description: "The command to run." }, ...WHY_FIELD, // INV-1651
+            command: { type: "string" }, network: { type: "boolean", description: "Require network or refuse before launch." }, ...WHY_FIELD,
             secrets: { type: "array", items: { type: "string" }, description: "Secrets the person let your sandbox use, by name, in this command's environment only." },
             secret_stdin: { type: "string", description: "One of them also on stdin, for a --…-stdin flag." },
             ...(canUseDesktop ? { desktop: { type: "boolean", description: "Set true when launching a GUI application. Starts your desktop first. Ordinary shell and file work need no desktop." } } : {}),
@@ -953,9 +958,7 @@ export function buildTools(
             background: {
               type: "boolean",
               description:
-                "Start it and answer at once with a job id, for anything that outlives one call: a long " +
-                "build or test run, a server you need running meanwhile, a delegated engine. Its output " +
-                "goes to a file, so nothing is lost to truncation; use `Jobs` to wait for, read or stop it.",
+                "Start a long-running job. Use Jobs to wait, read its output or stop it.",
             }, ...onEndSchema(), // what its end is worth (INV-1613)
           },
           required: ["command"],
@@ -977,6 +980,7 @@ export function buildTools(
         input_schema: {
           type: "object",
           properties: {
+            ...workerFields(true),
             brief: { type: "string", description: "What the whole job is for, in one line. The person sees it when asked to confirm." },
             items: { type: "array", items: { type: "string" }, description: "One entry per sub-agent: the thing it looks at." },
             prompt: { type: "string", description: "What each sub-agent is asked. Must contain {{item}}, replaced by its item." },
@@ -1448,20 +1452,14 @@ export function buildTools(
     {
       name: "SetTodos",
       description:
-        "Set out the steps you are about to take, and keep them current as you take them. Call " +
-        "this *before* the work when a question needs you to go and find something out — the " +
-        "list is how anyone watching knows what you are doing now and what is left, and it is " +
-        "how you know it yourself after summarisation. It does not need a list to already " +
-        "exist; the first call creates one.\n\n" +
-        "Send the whole list every time, not a change to " +
-        "it. Keep it accurate in both directions: an item left pending after you finished it will " +
-        "make you redo the work, and one marked done that is not will make you skip it.\n\n" +
-        "You get the stored list back, so you can see what it now holds. Whole-list replacement " +
-        "is the only mode — there is no way to amend one item, and a partial list silently " +
-        "discards everything you left out. To clear it, pass an empty list.",
+        "Publish your steps before multi-step work and keep them current. Send the entire list each time. " +
+        "Omitted steps are removed. An empty list clears it. Returns the stored list. " +
+        "A plan alone schedules nothing. To request another turn for this request, set next to continue on the last update. " +
+        "Use the current task's due date for a later check. Wait for host confirmation before reporting registration.",
       input_schema: {
         type: "object",
         properties: {
+          next: { type: "string", enum: ["continue", "stop"], description: "continue requests a bounded continuation when this turn ends with actionable steps. Default stop." },
           todos: {
             type: "array",
             description: "The complete list, in the order you intend to work through it.",
@@ -2487,6 +2485,10 @@ export async function dispatchTool(
   input: Record<string, unknown>,
   context: ToolContext
 ): Promise<ToolOutcome> {
+  const scope = context.routineRunOf?.(context.conversation ?? MAIN_CONVERSATION)?.toolScope;
+  if (scope && !scope.includes(executionTarget(name, input)) &&
+      !(name === "FindMcpTool" && routineAllowsGatewayTool(name, new Set(scope), context.deferredTools ?? [])))
+    return { text: "This tool is outside the current routine's scope.", outcome: "refused", isError: true };
   if (name === "UseMcpTool" && context.deferredTools?.some(tool => tool.name === executionTarget(name, input))) {
     return dispatchTool(executionTarget(name, input), (input.arguments ?? {}) as Record<string, unknown>, context);
   }
@@ -2508,15 +2510,12 @@ export async function dispatchTool(
   if (createsPersonResponse(name, input) && context.personCanAnswer !== true && !forkRefusal) {
     return { text: `${name} is unavailable without a live person on this turn. Continue without creating a request or card.`, isError: true };
   }
+  const gated = await routineShellGate(toolGateRequest(name, input, context), context); if ("refused" in gated) return { text: gated.refused, isError: true };
   // This computer's tools ask the gate themselves, once, after deciding what is reachable (local-tools.ts); never in a fork.
   if (isLocalCall(name) && !isForkConversation(context.conversation)) {
     noteRoutineAction(context.routineRunOf?.(context.conversation ?? MAIN_CONVERSATION), name, input);
     return localTool(name, input, context, { box: boxOfAgent(context), unavailable: HOST_EXECUTION_UNAVAILABLE, ...callFor(context) });
   }
-  // Before the switch, so no tool added later can bypass it. A refusal comes back as a tool error:
-  // the model sees why, and can stop or ask, rather than retrying into a wall.
-  // Who is calling, for whom, on which task and machine: one request (run-later-gate.ts), asked again by a file tool whose write runs later (INV-1861).
-  const gated = await routineShellGate(toolGateRequest(name, input, context), context); if ("refused" in gated) return { text: gated.refused, isError: true }; // a routine's declared send by shell (INV-2972)
   // SendRoutineMessage checks the same request once it has the verified definition and destination.
   const gateRequest = gated.request, decision = name === ROUTINE_OUTBOUND_TOOL ? undefined : context.policy?.check(gateRequest);
   if (decision !== undefined && !decision.allow) {
@@ -2552,6 +2551,7 @@ export async function dispatchTool(
   }
 
   noteRoutineAction(context.routineRunOf?.(context.conversation ?? MAIN_CONVERSATION), name, input);
+  context.orchestrations?.beforeAction(context.conversation ?? MAIN_CONVERSATION, executionTarget(name, input), input);
   switch (name) {
     case "TaskProgress": return runTaskProgressTool(input, context);
     // Reached only when the turn engine did not intercept it, which means it was not offered:
@@ -2721,12 +2721,13 @@ export async function dispatchTool(
         return { text: held.refused, isError: true };
       }
       const secrets = held?.ok, stdinName = secrets?.stdin;
+      const env = gated.stateDir ? { ...secrets?.env, LUMENBOX_ROUTINE_STATE: gated.stateDir } : secrets?.env;
       if (input.desktop === true) await context.ensureDesktop?.();
       if (input.background === true) {
         const jobId = `job-${randomBytes(8).toString("hex")}`; // minted here so the call token can name the job before it exists (INV-784)
-        const started = await box.startJob(taskCommand(command, context), {
+        const started = await box.startJob(taskCommand(command, context, gated), {
           ...(input.cwd ? { cwd: String(input.cwd) } : context.defaultCwd ? { cwd: context.defaultCwd } : {}),
-          ...(secrets !== undefined ? { env: secrets.env } : {}),
+          ...(env ? { env } : {}),
           ...(context.displayIndex !== undefined ? { display: context.displayIndex } : {}),
           ...(context.boxOwner !== undefined ? { owner: context.boxOwner } : {}),
           jobId, actor: `agent:${context.agent.id}`, // the per-agent job limit and pause-by-owner (INV-1557)
@@ -2735,7 +2736,7 @@ export async function dispatchTool(
         context.jobWatch?.watch({ /* watched only when asked (INV-1613); a chosen background job is the agent's own business, so the cap does not kill it */ agentId: context.agent.id, conversation: context.conversation ?? MAIN_CONVERSATION, ...(context.work ? { work: context.work } : {}), jobId: started.job_id, command, onEnd: parseOnEnd(input.on_end) ?? "record", ...(input.wake_when !== undefined ? { wakeWhen: String(input.wake_when) } : {}), capped: false });
         return {
           text:
-            `Started as ${started.job_id} (pid ${started.pid}).\n` +
+            (gated.notice ?? "") + `Started as ${started.job_id} (pid ${started.pid}).\n` +
             `Its output is going to ${started.log_path} — read_file it any time.\n` +
             `Use Jobs to wait for it, watch for a line, or stop it. It keeps running ` +
             `whether or not you wait.` + (secrets !== undefined ? `\n${sandboxSecretsNote(secrets.names, undefined)}` : ""),
@@ -2745,21 +2746,19 @@ export async function dispatchTool(
       const routinesWritten = await shellSkillWrites(box, skillsOf(context), context.templateSetup === undefined ? wrote : [], slug => context.skillProvenance?.routineBorn?.(slug, context.agent.id));
       const compare = await beginComparison(input.check, context, command);
       context.signal?.throwIfAborted();
-      const running = box.exec(taskCommand(command, context), {
+      const running = box.exec(taskCommand(command, context, gated), {
         cwd: input.cwd ? String(input.cwd) : context.defaultCwd,
         timeoutMs: input.timeout_ms ? Number(input.timeout_ms) : undefined,
         ...(context.jobWatch !== undefined ? { foregroundMs } : {}),
-        // Per-agent AND per-conversation session, so each agent keeps its own working
-        // directory and environment without inheriting a teammate's — and two of its
-        // own conversations running at once do not cross cwd or env either.
-        session: `${context.agent.id}/${context.conversation ?? MAIN_CONVERSATION}`,
+        // Isolated commands must not source saved shell state.
+        session: gated.offline ? undefined : `${context.agent.id}/${context.conversation ?? MAIN_CONVERSATION}`,
         // So a GUI the agent launches from the shell opens on its own desktop.
         display: context.displayIndex,
         owner: context.boxOwner,
         // For the box's record: this one is the model's own shell, not housekeeping.
         actor: `agent:${context.agent.id}`,
         ...callFor(context),
-        ...(secrets !== undefined ? { env: secrets.env, ...(stdinName !== undefined ? { stdinEnv: stdinName } : {}) } : {}),
+        ...(env ? { env, ...(stdinName !== undefined ? { stdinEnv: stdinName } : {}) } : {}),
       });
       const result = await unlessStopped(running, context.signal, () => personStopped(context))
         .then(done => (done === undefined || secrets === undefined ? done : secrets.scrub(done)));
@@ -2808,7 +2807,7 @@ export async function dispatchTool(
       const shown = formatExec(result, input.timeout_ms ? Number(input.timeout_ms) : undefined, foregroundMs, ending);
       const said = secrets !== undefined ? `${shown}\n\n${sandboxSecretsNote(secrets.names, stdinName)}` : shown;
       const comparison = typeof compare === "function" ? await compare(result) : compare;
-      return { text: said + await routinesWritten() + (comparison ? "\n" + comparison : ""), outcome: result.timed_out || result.exit_code !== 0 ? "failed" : "ok" };
+      return { text: (gated.notice ?? "") + said + await routinesWritten() + (comparison ? "\n" + comparison : ""), outcome: result.timed_out || result.exit_code !== 0 ? "failed" : "ok" };
     }
 
     case "Orchestrate": {
@@ -2820,11 +2819,13 @@ export async function dispatchTool(
       }
       const parsed = parsePlan(input);
       if ("problem" in parsed) return { text: parsed.problem, isError: true };
+      const route = routedScope(context, input, true);
+      if (!route.scope) return route;
       const submitted = context.orchestrations.submit({
         agentId: context.agent.id,
         agentName: context.agent.profile.name,
         parent: context.conversation ?? MAIN_CONVERSATION,
-        plan: parsed.plan, workId: context.workId, taskId:context.taskBinding?.taskId, principalId: context.caller?.userId,
+        scope: route.scope, plan: parsed.plan, workId: context.workId, taskId:context.taskBinding?.taskId, principalId: context.caller?.userId,
       });
       return { text: submitted.text };
     }
@@ -2845,11 +2846,14 @@ export async function dispatchTool(
       const prompt = String(input.prompt ?? "").trim();
       // Acting on an open session (docs/81): steer, cancel, close, or the next brief.
       if (typeof input.session_id === "string" && input.session_id !== "") {
+        if (input.workerModel !== undefined && !input.cancel && !input.close) return { text: "An open session keeps its model. Start a new session to change it.", isError: true };
         return actOnDelegateSession(context, preset.name, input as Record<string, unknown>, prompt);
       }
       if (prompt === "") {
         return { text: "Delegating needs a brief; the engine cannot ask you what you meant.", isError: true };
       }
+      const chosen = delegateRoute(context, input.workerModel);
+      if (chosen.isError) return chosen;
       const sessionMode = input.mode === "session";
       if (sessionMode && preset.acp === undefined) {
         return { text: `${preset.name} has no session form; run it as a job, or pick ${offered.filter(p => p.acp !== undefined).map(p => p.name).join(", ") || "an engine that has one"}.`, isError: true };
@@ -2889,11 +2893,17 @@ export async function dispatchTool(
       // job, unless the box is attached and cannot reach the host. An engine that cannot
       // speak the provider's wire is refused here, not after its first failed call.
       let env = delegateEnv(preset, paths);
+      if (chosen.route && (Object.keys(env).length || !context.modelRelay || context.boxKind === "attached"))
+        return { text: "This engine cannot reach the selected profile through the host relay. Use Fork or handle the work here.", isError: true };
+      let destination = "";
+      let enginePaths = paths;
       let relayKey: string | undefined;
       let relayFile: { file: string; content: string } | undefined;
       let relayModel: string | undefined;
       if (Object.keys(env).length === 0 && context.modelRelay !== undefined && context.boxKind !== "attached") {
-        const wire = context.modelRelay.wire();
+        const provider = chosen.provider ?? context.delegateProvider ?? context.modelRelay.defaultProfile();
+        destination = runtimeId(provider);
+        const wire = provider.wire === "openai" ? "openai" : "anthropic";
         if (!preset.wires.includes(wire)) {
           return {
             text:
@@ -2903,7 +2913,9 @@ export async function dispatchTool(
             isError: true,
           };
         }
+        relayModel = chosen.route ? provider.model : delegateModel() ?? provider.model;
         const minted = context.modelRelay.mint({
+          provider, model: relayModel, authorized: chosen.authorized,
           agentId: context.agent.id,
           agentName: context.agent.profile.name,
           conversation: context.conversation ?? MAIN_CONVERSATION,
@@ -2912,15 +2924,17 @@ export async function dispatchTool(
         });
         if ("error" in minted) return { text: minted.error, isError: true };
         relayKey = minted.route.key;
-        relayModel = delegateModel() ?? context.modelRelay.model();
         env = preset.relayEnv(minted.url, minted.route.token, relayModel, paths);
-        const config = preset.relayConfig?.(minted.url, "LUMENBOX_RELAY_TOKEN", wire, relayModel, paths);
+        enginePaths = routePaths(paths, preset.name, relayKey, env);
+        const config = preset.relayConfig?.(minted.url, "LUMENBOX_RELAY_TOKEN", wire, relayModel, enginePaths);
         if (config !== undefined) {
           relayFile = config;
           Object.assign(env, config.env);
         }
       }
 
+      let bound = false;
+      try {
       // The job id is ours (docs/32 slice two): minted here, recorded in the ledger before the
       // box hears of it, and handed to boxd, which makes a repeated start idempotent.
       const jobId = `job-${randomBytes(8).toString("hex")}`;
@@ -2935,6 +2949,7 @@ export async function dispatchTool(
           return { text: "A session needs the host's relay, which an attached box cannot reach; run the engine as a job.", isError: true };
         }
         try {
+          if (relayFile) await box.writeFile(relayFile.file, relayFile.content);
           const started = await context.acpDelegates!.start(
             {
               box,
@@ -2942,7 +2957,7 @@ export async function dispatchTool(
               agentName: context.agent.profile.name,
               conversation: context.conversation ?? MAIN_CONVERSATION,
               engine: preset.name,
-              command: delegateCommand(preset, paths, preset.acp!.command(relayModel ?? delegateModel(), paths)),
+              command: delegateCommand(preset, enginePaths, preset.acp!.command(relayModel ?? delegateModel(), enginePaths)),
               cwd: input.cwd ? String(input.cwd) : paths.work,
               env,
               // A session has no face yet; the report comes back as a file (INV-1261).
@@ -2954,6 +2969,7 @@ export async function dispatchTool(
             jobId
           );
           if (relayKey !== undefined) context.modelRelay?.bindJob(relayKey, started.jobId);
+          bound = true;
           return {
             text:
               `Opened a ${preset.name} session as ${started.jobId} and gave it the brief.\n` +
@@ -2981,7 +2997,7 @@ export async function dispatchTool(
             // Which engine's report to read when the job ends (INV-908).
             // The engine, and where it worked: what settling needs to read its report and
             // ask git whether the code landed (INV-1258).
-            data: { engine: preset.name, report: reportFile, ...(input.cwd ? { cwd: String(input.cwd) } : {}) },
+            data: { engine: preset.name, report: reportFile, model: relayModel, workerModel: chosen.route?.name, ...(input.cwd ? { cwd: String(input.cwd) } : {}) },
           });
         } catch (error) {
           return {
@@ -3061,7 +3077,7 @@ export async function dispatchTool(
           conversation: context.conversation ?? MAIN_CONVERSATION,
           preset: preset.name,
           cwd: input.cwd ? String(input.cwd) : "~",
-          model: relayModel ?? delegateModel() ?? "default",
+          model: [destination, relayModel ?? delegateModel() ?? "default"].filter(Boolean).join("/"),
         });
         extraArgs = [extraArgs, preset.session(capsule.id, capsule.resumed)].filter(part => part !== undefined && part !== "").join(" ");
         sessionNote = capsule.resumed
@@ -3083,7 +3099,7 @@ export async function dispatchTool(
 
       let started: Awaited<ReturnType<typeof box.startJob>>;
       try {
-        started = await box.startJob(delegateCommand(preset, paths, preset.run(quoteForShell(briefed), relayModel ?? delegateModel(), extraArgs, paths)), {
+        started = await box.startJob(delegateCommand(preset, enginePaths, preset.run(quoteForShell(briefed), relayModel ?? delegateModel(), extraArgs, enginePaths, relayKey !== undefined)), {
           ...(input.cwd ? { cwd: String(input.cwd) } : {}),
           ...(Object.keys(jobEnv).length > 0 ? { env: jobEnv } : {}),
           ...(context.boxOwner !== undefined ? { owner: context.boxOwner } : {}),
@@ -3098,6 +3114,7 @@ export async function dispatchTool(
       }
       // A box from before slice two mints its own id; the ledger then follows the box's.
       if (relayKey !== undefined) context.modelRelay?.bindJob(relayKey, started.job_id);
+      bound = true;
       if (started.job_id !== jobId) {
         if (routeKey !== undefined) context.mcpFace?.bindJob(routeKey, started.job_id);
         if (pendingId !== undefined) {
@@ -3113,7 +3130,7 @@ export async function dispatchTool(
           faceNote +
           sessionNote +
           (relayKey !== undefined
-            ? `Its model traffic goes through this host to ${relayModel ?? "the configured model"}; the host set its ANTHROPIC_BASE_URL, token and model for this run, so there is nothing for you to export and no key to ask anyone for; its spend is recorded here as yours.\n`
+            ? `Its model traffic goes through this host to ${relayModel ?? "the configured model"}; the host supplied a per-run route and token, so there is nothing for you to export and no key to ask anyone for; its spend is recorded here as yours.\n`
             : Object.keys(env).length > 0
               ? "It is billed through this installation, so its spend is on the same budget as yours.\n"
               : context.boxKind === "attached"
@@ -3123,6 +3140,9 @@ export async function dispatchTool(
           `${ASYNC_CONTRACT} It is doing the work; you are still the one who ` +
           `has to check it did the right thing.`,
       };
+      } finally {
+        if (!bound && relayKey) context.modelRelay?.revoke(relayKey, "delegation did not start");
+      }
     }
 
     case "Jobs": return jobsTool(input, context, requireBox(context), () => personStopped(context));
@@ -4208,7 +4228,7 @@ export async function dispatchTool(
       if (wake !== undefined && !wake.allow) return { text: wake.reason, isError: true };
 
       const ack = context.bus.send({
-        fromId: context.agent.id,
+        fromId: context.agent.id, childScope: routinePeerScope(context),
         toId: targetId,
         text: String(input.message ?? ""),
         priority: input.priority === true, work: context.work, expectResult: input.expect_result !== false, asked: context.unrequested !== true,
@@ -4284,10 +4304,14 @@ export async function dispatchTool(
       });
       const rejected = validateTodos(todos);
       if (rejected !== undefined) return { text: rejected.reason, isError: true };
+      if (input.next !== undefined && input.next !== "continue" && input.next !== "stop")
+        return { text: "Unknown next action. Use continue or stop.", isError: true };
+      if (input.next === "continue" && !todos.some(todo => todo.status === "doing" || todo.status === "pending"))
+        return { text: "Continuation requires an actionable step. No change made.", isError: true };
       context.registry.writeTodos(context.agent.id, todos, context.conversation);
       // The whole new list, echoed back. The system prompt is built once per turn, so this is what
       // makes an update at round 5 visible at round 300.
-      return { text: describeTodos(todos) };
+      return { text: describeTodos(todos), nextStep: input.next === "continue" ? "continue" : "stop" };
     }
 
     case "CreateAgent": {

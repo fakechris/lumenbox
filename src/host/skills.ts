@@ -12,7 +12,7 @@ import { residenceFrom, type Residence } from "./skill-residence.ts";
 import { routineCheckFrom } from "./routine-check.ts";
 import { type RoutineEnd, routineEndFrom } from "./routine-end.ts";
 import { type RoutineOutboundDeclaration, routineOutboundFrom } from "./routine-grants.ts";
-import { declaredTools } from "./side-effects.ts";
+import { declaredTools, routineReadDefaults, routineReadTool } from "./side-effects.ts";
 import { declaresDesktop } from "./desktop-tools.ts";
 import { engineToolNames } from "./engine-tools.ts";
 import { DOCKER_BOX_PATHS } from "./box-paths.ts";
@@ -534,7 +534,9 @@ export function skillFrom(
   // Advice, never refusal (INV-755): shown on the skills page for a skill an agent wrote, where
   // nobody reviewed the wording before it started deciding whether the skill gets used.
   const hints = parsed.meta.authored_by ? authoringHints(parsed).map(hint => `${slug}: ${hint}`) : [];
-  const note = [descriptionNote, toolNote, ...hints].filter((line): line is string => line !== undefined).join("\n") || undefined;
+  const removed = handling === "read-only" ? allowed?.tools.filter(name => !routineReadTool(name)) : undefined;
+  const readNote = removed?.length ? slug + " excludes these tools in read-only mode: " + removed.join(", ") : undefined;
+  const note = [descriptionNote, toolNote, readNote, ...hints].filter((line): line is string => line !== undefined).join("\n") || undefined;
 
   // Likewise a delivery target with nothing to deliver: the person meant to schedule it.
   const deliver = parsed.meta.deliver?.trim();
@@ -603,7 +605,7 @@ export function skillFrom(
       ...(parsed.meta.escalate !== undefined && parsed.meta.escalate.trim() !== "" ? { escalate: parsed.meta.escalate.trim() } : {}),
       ...(handling ? { handling } : {}),
       ...(handling === "read-only" ? {
-        allowedTools: ["read_file", "list_dir", "NothingToSay", "ReportRoutineOutcome"].filter(name => !allowed || allowed.tools.includes(name)),
+        allowedTools: (allowed?.tools ?? routineReadDefaults()).filter(routineReadTool),
       } : allowed !== undefined ? { allowedTools: allowed.tools } : {}),
       ...(skillNeedsFrom(parsed.meta) !== undefined ? { needs: skillNeedsFrom(parsed.meta)! } : {}),
       ...(setup.setup !== undefined ? { setup: setup.setup } : {}),

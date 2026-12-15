@@ -6,6 +6,8 @@ import type { CommitHow } from "./pending-work.ts";
 import type { ToolEffect } from "./mcp.ts";
 
 export interface ToolOutcome {
+  /** Explicit disposition on the last successful whole-plan write. */
+  nextStep?: "continue" | "stop";
   text: string;
   /** Acknowledge the result only after its transcript entry is durable. */
   afterPersist?: () => Promise<void>;
@@ -109,9 +111,18 @@ export function toolResultBlock(
 
 /** Project only unresolved actions in this turn. Never retain raw arguments in a notice. */
 export class ExecutionNotice {
+  // Failed follow-up registration matters even when the model drops its promise.
+  // Track by task, so a corrected date clears that task only. Do not store the note or date.
+  private readonly rejectedDates = new Set<string>();
   private actions = new Map<string, { tool: string; state: "approval" | "refused" | "unknown" }>();
   get blocked(): boolean { return this.actions.size > 0; }
   record(tool: string, input: unknown, result: ToolOutcome): void {
+    if (tool === "Tasks" && input && typeof input === "object" && "action" in input && input.action === "update" &&
+        "id" in input && typeof input.id === "string" && "due" in input && typeof input.due === "string" && input.due.trim()) {
+      const id = createHash("sha256").update(input.id).digest("hex");
+      if (result.isError && !result.approval) this.rejectedDates.add(id);
+      else if (!result.isError && !result.approval) this.rejectedDates.delete(id);
+    }
     const key = createHash("sha256").update(JSON.stringify([tool, input])).digest("hex");
     const state = result.approval ? "approval" : result.outcome;
     if (state === "approval" || state === "refused" || state === "unknown") this.actions.set(key, { tool, state });
@@ -119,7 +130,8 @@ export class ExecutionNotice {
   }
   /** The model text has already streamed. Only the host status is new. */
   suffix(waiting: boolean, chinese: boolean, incomplete?: string): string {
-    const details = [incomplete, this.actionStatus(waiting, chinese)].filter(Boolean);
+    const date = this.rejectedDates.size ? (chinese ? "任务日期更新失败，不能据此确认已安排复查。" : "The task date update failed. It does not confirm a follow-up.") : undefined;
+    const details = [incomplete, date, this.actionStatus(waiting, chinese)].filter(Boolean);
     return details.length ? `\n\nLumenBox · ${details.join(" ")}` : "";
   }
   private actionStatus(waiting: boolean, chinese: boolean) {

@@ -8,7 +8,8 @@ import { closesWithTurn, planHolds } from "./task-attention.ts"; import { owedCo
 import { POPPY_TOOLS } from "./poppy-tools.ts";
 import { needsComputer } from "./tool-capabilities.ts"; import { EVAL_WITHHELD_TOOLS, MissingTools } from "./missing-tools.ts";
 import { SIDE_TURN_NOTE, sideTurnBudget } from "../agents/side-work.ts";
-import { waitHow, whyWaiting, workHistoryConversation, workRegistry } from "../agents/work-attention.ts";
+import { requestOutcome } from "./request-settlement.ts";
+import { waitHow, workHistoryConversation, workRegistry } from "../agents/work-attention.ts";
 import { progressContext as openProgressContext, selectedProgressBinding } from "./progress-admission.ts";
 import { admittedTaskBinding, takenTaskBinding, hasAdmittedTask } from "./execution-binding.ts";
 import { observeExecution, observedReplay } from "./execution-observer.ts";
@@ -124,7 +125,7 @@ import type { BoxClass } from "../box/access.ts";
 import { emptySectionFaults, buildSystemPromptParts, buildTurnPrompt,
   chatFilesRoot, turnReminderFor, WORK_SCOPE_NOTE,
 } from "./prompt.ts";
-import { closingNudge, guardsEnabled, readsAsChinese } from "./guards.ts"; import { TurnGuards } from "./turn-guards.ts";
+import { closingNudge, guardsEnabled, readsAsChinese } from "./guards.ts";
 import { malformedNudge, malformedOutput, sanitizeHistoryText } from "./output-integrity.ts";
 import { type GoalTurnReport, isWorkingTool } from "./goal-loop.ts";
 import { type BudgetSlice, sliceOrigin } from "./long-request.ts";
@@ -577,8 +578,6 @@ export interface TurnDeps {
   turnBudget?: TurnBudgetConfig; resultChecks?: ResultChecks;
   /** The fork ledger (docs/32): forks are recorded before they start and committed here. */
   pendingWork?: PendingWork;
-  /** A turn ended still promising a later turn that nothing registered will open (INV-2652). */
-  unheldPromise?: (agentId: string, conversation: string, said: string) => void;
   /** Acts on the effects a tool result asks for (INV-861). Absent means results are text only. */
   effects?: Effects;
   /** Runs fan-out plans (INV-862). */
@@ -1060,7 +1059,7 @@ export async function compactHistory(options: {
   // agent's own wire, not abort the turn before compaction even starts.
   let summaryRuntime: { client: Anthropic; profile: ProviderProfile };
   try {
-    summaryRuntime = summaryRuntimeFor(provider, client);
+    summaryRuntime = isForkConversation(conversation) ? { profile: provider, client } : summaryRuntimeFor(provider, client);
   } catch (error) {
     log(
       `summary provider unusable (${error instanceof Error ? error.message : String(error)}); ` +
@@ -1382,6 +1381,7 @@ async function runContextTurn(agent: AgentRecord, inbound: readonly InboundMessa
       (inbound[0]?.goal ? bus.workAttention.existing(agent.id, conversation, inbound[0].goal.workId, inbound[0].goal.taskId) : deps.resumeOf?.workId ? bus.workAttention.existing(agent.id, conversation, deps.resumeOf.workId) : undefined) : undefined;
   const historyConversation = workHistoryConversation(work, agent.id, conversation);
   const notice = new ExecutionNotice();
+  let nextStep: ToolOutcome["nextStep"];
   const delegation = new ReadDelegation(); delegation.add(inbound);
   let blockedCapability: string | undefined; let confirmationPending = false, questionDelivered = false; const missing = new MissingTools(deps.evalMode === true);
   const registry = workRegistry(deps.registry, agent.id, conversation, historyConversation, work, entry => personAuthoredText(entry as HistoryEntry) ?? (givesTasks(entryChannel(entry as HistoryEntry)) ? entry.text : undefined));
@@ -1408,7 +1408,7 @@ async function runContextTurn(agent: AgentRecord, inbound: readonly InboundMessa
   const activeFork = isForkConversation(conversation)
     ? deps.pendingWork?.forks?.byChildConversation(agent.id, conversation)
     : undefined;
-  const forkRuntime = resolveForkRuntime(activeFork?.mode, deps.provider, client);
+  const forkRuntime = resolveForkRuntime(inbound[0]?.childScope?.runtime ? undefined : activeFork?.mode, deps.provider, client);
   client = forkRuntime.client;
   const provider = forkRuntime.provider ?? FULL_CLAUDE;
   let answering = provider;
@@ -1472,6 +1472,7 @@ async function runContextTurn(agent: AgentRecord, inbound: readonly InboundMessa
       agentId: agent.id,
       agentName: agent.profile.name,
       provider: profile.label,
+      ...(inbound[0]?.childScope?.worker ? { workerModel: profile.customModelSlot } : {}),
       model: profile.model,
       usage,
       workId,
@@ -1534,20 +1535,26 @@ async function runContextTurn(agent: AgentRecord, inbound: readonly InboundMessa
     endedHow = how;
     yieldedToPerson = category === SEND_NOW;
     if (work?.owner === agent.id && work.conversation === conversation && bus.workAttention?.valid(work, agent.id)) {
-      // A request carried across budgets is over when this turn answers it (INV-1823).
-      const answering = goal !== undefined && !quietGoal && how === "done";
-      const unfinished = planHolds(bus.workAttention.byId(work.id), goal !== undefined, registry.readDurableState(agent.id, conversation).todos, answering ? undefined : deps.tasks?.get(taskBinding?.taskId ?? work.taskId ?? ""), conversation);
-      const unavailable = bus.workAttention.get(work.owner, work.conversation)?.unavailable?.[0];
-      const pendingPeers = owedCount(owedTo({ approvals: () => deps.policy?.pending() ?? [], queued: (id, of) => bus.relatedPending(id, of), ledger: () => deps.pendingWork?.open() ?? [] }, { ...work, awaiting: bus.workAttention.byId(work.id)?.awaiting ?? [] }, workId)); // one count of what it is owed (work-owed.ts)
-      const asked = waitHow(
-        how, stoppedBy === "person", toolsUsedThisTurn.size, modelAuthRejected, connectionFailed,
-      );
-      const [reason, wait] = whyWaiting({ lacking: blockedCapability ?? unavailable?.tool, how: asked, confirmationPending, pendingPeers: pendingPeers > 0, unfinished: !!unfinished });
-      bus.workAttention.settle(work, wait === undefined ? "answered" : "waiting", reason, wait);
+      const current = bus.workAttention.byId(work.id)!;
+      const read = () => deps.tasks?.get(current.taskId ?? "");
+      const carrier = read();
+      const unfinished = planHolds(current, goal !== undefined, registry.readDurableState(agent.id, conversation).todos,
+        carrier?.pursuit?.completion === "answer" && !quietGoal && how === "done" ? undefined : carrier, conversation);
+      const owed = owedTo({ approvals: () => deps.policy?.pending() ?? [], queued: (id, of) => bus.relatedPending(id, of), ledger: () => deps.pendingWork?.open() ?? [] }, current, workId);
+      const decision = requestOutcome({
+        work: current, how: waitHow(how, stoppedBy === "person", toolsUsedThisTurn.size, modelAuthRejected, connectionFailed),
+        confirmation: confirmationPending, lacking: blockedCapability ?? current.unavailable?.[0]?.tool,
+        owed: owedCount(owed) > 0, unfinished, now: Date.now(),
+        requested: quietGoal || (nextStep === "continue" && how === "done" && !signal.aborted),
+      }, read, () => !goal && !audit && !isolated && deps.continueAcrossBudget?.({
+        taskId: current.taskId, workId: current.id, agentId: agent.id, conversation, turnId, requested: true,
+        worked: [...toolsUsedThisTurn].some(isWorkingTool), origin: sliceOrigin(personOpened, inbound),
+      }) === true);
+      bus.workAttention.settle(work, decision.status, decision.reason, decision.wait, decision.status === "waiting" ? decision.onDrain : undefined);
       // A request answered in its own turn closes its card (INV-1822): the board's own rule for a turn
       // ending, which the chat door applied and the web door never reached. A turn that put up a card
       // has not finished the exchange: a press on it continues this work.
-      const card = wait === undefined && !toolsUsedThisTurn.has("ShowUI") ? deps.tasks?.get(taskBinding?.taskId ?? work.taskId ?? "") : undefined;
+      const card = decision.status === "answered" && !toolsUsedThisTurn.has("ShowUI") ? read() : undefined;
       if (closesWithTurn(card)) deps.tasks!.turnFinished(card!.id);
     }
     deps.tasks?.progress.close(progressContext);
@@ -1593,7 +1600,7 @@ async function runContextTurn(agent: AgentRecord, inbound: readonly InboundMessa
     conversation === MAIN_CONVERSATION
       ? undefined
       : deps.scopes?.boundTo(conversation, conversationIdFor);
-  const listed = narrowTools(scope?.tools ?? agent.profile.tools, chatScope?.tools);
+  const listed = narrowTools(narrowTools(scope?.tools ?? agent.profile.tools, chatScope?.tools), inbound[0]?.childScope?.tools);
   // An explicit list written before ShowUI existed froze without it (INV-1276): eight agents on one
   // box said "that is Ada's tool". A list that lets the agent ask the person lets it show them a
   // card — the same class of tool — so the upgrade happens here, at resolution, not on disk.
@@ -1690,12 +1697,11 @@ async function runContextTurn(agent: AgentRecord, inbound: readonly InboundMessa
     "<host_context>\nAssembled by the host for this turn: the tasks, plan, memory and roster " +
     "that would otherwise be system text. Not the person's words — the request is the " +
     `message above.\n\n${volatile}\n</host_context>`;
-  const system: Anthropic.TextBlockParam[] = volatileInTail
-    ? [{ type: "text", text: promptParts.stable }]
-    : [
-        { type: "text", text: promptParts.stable, ...cache },
-        { type: "text", text: promptParts.volatile + forkLine, ...cache },
-      ];
+  // A fallback can change the model inside a turn. Keep the model ID out of history and Box state.
+  const stable = () => `${promptParts.stable}\n\nCurrent model ID: ${JSON.stringify(answering.model)}`;
+  const identity = (): Anthropic.TextBlockParam => ({ type: "text", text: stable(), ...cache });
+  let system = [identity()];
+  if (!volatileInTail) system.push({ type: "text", text: promptParts.volatile + forkLine, ...cache });
 
   // A stop belongs to the turn that was running. Clearing it as the next turn starts means a
   // person's next instruction is not silently refused — which would read as the agent having broken
@@ -1737,7 +1743,7 @@ async function runContextTurn(agent: AgentRecord, inbound: readonly InboundMessa
           files: deps.files,
           claims: deps.claims,
           policy: deps.policy,
-          caller: deps.caller, ...hostExtrasForTurn(deps, isolated, workId),
+          caller: deps.caller, ...hostExtrasForTurn(deps, isolated, workId, inbound[0]?.childScope?.routineParent),
           ...(deps.callerName !== undefined ? { callerName: deps.callerName } : {}),
           ...(deps.callerIdentities !== undefined ? { callerIdentities: deps.callerIdentities } : {}),
           displayIndex: deps.displayIndex,
@@ -1835,7 +1841,7 @@ async function runContextTurn(agent: AgentRecord, inbound: readonly InboundMessa
             files: deps.files,
             claims: deps.claims,
             policy: deps.policy,
-            caller: deps.caller, ...hostExtrasForTurn(deps, isolated, workId),
+            caller: deps.caller, ...hostExtrasForTurn(deps, isolated, workId, inbound[0]?.childScope?.routineParent),
             ...(deps.callerName !== undefined ? { callerName: deps.callerName } : {}),
             displayIndex: deps.displayIndex,
             ensureDesktop: deps.ensureDesktop,
@@ -1975,10 +1981,13 @@ ${outcome.text}`;
   } satisfies TranscriptEntry, conversation);
 
   const unattended = !personOpened && inbound.length > 0 && inbound.every(m => m.fromId === "user" && m.synthetic === true && laneOf(m) === "background");
-  // Narrowed only when every message opening this turn came from a routine that declared its
-  // tools. A person's message carries no scope, so a turn a person drives is never narrowed, and
-  // two routines batched into one turn get only what both named.
-  const routineScope = sharedRoutineScope(inbound);
+  // A live run keeps its scope on a continuation without the trigger.
+  const routineRun = isRoutineConversation(conversation) ? deps.routineRunOf?.(conversation, workId) : undefined;
+  const bound = routineRun?.state === "taken" && routineRun.id === workId;
+  const shared = sharedRoutineScope(inbound);
+  const routineScope = bound && routineRun.toolScope ? new Set(routineRun.toolScope.filter(t => !shared || shared.has(t))) : shared;
+  const unbound = !bound && (unattended || (isRoutineConversation(conversation) && !personOpened));
+  const childTools = routineScope ? narrowTools(effectiveTools, [...routineScope]) : effectiveTools;
   // MCP tools of this box (INV-2806) narrowed by bundles + allowlist (INV-439, INV-2720).
   const boxServers = deps.bundles?.forBox(registry.boxOf(agent.id))?.mcpServers, mcp = deps.mcp?.forBox(registry.boxOf(agent.id).id);
   const currentAllowedMcp = () => (deps.templateSetup !== undefined ? [] : (mcp?.toolsFor(boxServers) ?? [])).filter(tool => toolAllowed(effectiveTools, tool.name) && (!routineScope || routineScope.has(tool.name)));
@@ -2032,12 +2041,12 @@ ${outcome.text}`;
     // wherever a person opened the turn and is reading for the answer.
     .filter(tool => silenceOffered || tool.name !== SILENCE_TOOL)
     .filter(tool => isRoutineConversation(conversation) || (tool.name !== ROUTINE_OUTCOME_TOOL && tool.name !== ROUTINE_OUTBOUND_TOOL))
-    // Routine scope (INV-691) + default withholding of fan-out tools on unattended routines (INV-2957).
-    .filter(tool => routineAllowsTool(tool.name, routineScope, unattended || (isRoutineConversation(conversation) && !personOpened)))
+    .filter(tool => routineAllowsTool(tool.name, routineScope, unbound))
     .filter(tool => !audit || AUDIT_READ_TOOLS.has(tool.name));
   const routineOutcomeOffered = isRoutineConversation(conversation) && !isForkConversation(conversation) && !audit;
   const baseRoster = applyRoutineOutcomeRoster(splitRoster(toolsInBox(delegateIn(offered, deps.boxEngines), { kind: deps.boxKind, workDir: deps.boxWorkDir }), silenceOffered), routineOutcomeOffered);
-  const roster = applyRoutineOutboundRoster(baseRoster, routineOutcomeOffered && (routineScope === undefined || routineScope.has(ROUTINE_OUTBOUND_TOOL)));
+  const roster = applyRoutineOutboundRoster(baseRoster, routineOutcomeOffered &&
+    (routineScope?.has(ROUTINE_OUTBOUND_TOOL) ?? deps.routineRunOf?.(conversation, workId)?.hostOutbound === true));
   const deferred = roster.deferred;
   const tools: Anthropic.Tool[] = [...roster.resident, ...directMcp, ...gatewayTools(deferred)]
     .filter(tool => routineAllowsGatewayTool(tool.name, routineScope, deferred))
@@ -2075,7 +2084,7 @@ ${outcome.text}`;
   // `promptHash`, and it moves with skills, MCP servers and the lane. Compared with the previous turn in this conversation
   // so the ledger says *which* part moved. Record and compare only: nothing here changes the prompt.
   const promptFingerprint: PromptFingerprint = {
-    stable: promptHashOf(promptParts.stable),
+    stable: promptHashOf(stable()),
     volatile: promptHashOf(promptParts.volatile),
     tools: promptHashOf(toolsFingerprintOf(tools)),
   };
@@ -2123,21 +2132,11 @@ ${outcome.text}`;
     if (peerRecord === undefined) return;
     const names = [peer.fromId.toLowerCase(), (peerRecord?.profile.name ?? peer.fromName).toLowerCase()];
     if (names.some(name => messagedThisTurn.has(name))) return;
-    const ack = deps.bus.send({ fromId: agent.id, toId: peer.fromId, text, relayed: true, hops: chainHops, work, asked: !unrequestedTurn(inbound, work, personOpened, registry) });
+    const origin = inbound[0]?.childScope;
+    const childScope = origin?.routineParent ? { routineParent: origin.routineParent, tools: origin.tools, boxId: origin.boxId } : undefined;
+    const ack = deps.bus.send({ fromId: agent.id, toId: peer.fromId, text, relayed: true, hops: chainHops, work, childScope, asked: !unrequestedTurn(inbound, work, personOpened, registry) });
     console.error(`[turn] ${agent.profile.name}: prose reply carried to ${peer.fromName}: ${ack.slice(0, 80)}`);
   };
-  // How many tool calls this turn has made, across continuations: the structural signal the
-  // guards read (docs/31 layer 1e). A ruling reached with this at zero is a ruling from memory.
-  let toolCallsInTurn = 0;
-  // Their names, for the claim guard (INV-779): "已发送" with no reach-tier call this turn.
-  const toolNamesInTurn: string[] = [];
-  // The guards and what stood registered to wake this agent as the turn began (turn-guards.ts, INV-2652); and a one-time closing nudge.
-  const guards = new TurnGuards(agent.profile.name, () => ({
-    agentId: agent.id, agentName: agent.profile.name, conversation, now: Date.now(),
-    ledger: deps.pendingWork?.open(), tasks: deps.tasks?.list(), routines: deps.skills, jobs: deps.jobWatch?.openJobs(agent.id, conversation),
-    ...(confirmationPending ? { asked: questionDelivered ? "question" as const : "approval" as const } : {}),
-    ...(goal !== undefined ? { goal: "the goal this conversation is pursuing" } : {}),
-  }), said => deps.unheldPromise?.(agent.id, conversation, said));
   let closingNudged = false;
   // The delivery gate (INV-692) sends the model back at most this many times per turn.
   let deliverableNudges = 0;
@@ -2170,7 +2169,7 @@ ${outcome.text}`;
     // same code with newer state, not a different prompt.
     model: provider.model,
     build: buildInfo(),
-    promptHash: promptHashOf(promptParts.stable, promptParts.volatile),
+    promptHash: promptHashOf(stable(), promptParts.volatile),
     promptFingerprint,
     ...(promptChanged !== undefined ? { promptChanged } : {}),
     volatileInTail,
@@ -2296,7 +2295,7 @@ ${outcome.text}`;
   let newerChecked = false;
   // Set while the newer-message look is the round in flight: the reply it is about.
   let newerLook: string | undefined;
-  // A guard's tool choice is spent by the next request (docs/31 layer 1d/1e).
+  // A closing round can withhold tools for one request.
   let forceTools: Anthropic.MessageCreateParams["tool_choice"] | undefined;
   let closingReply = false;
   if (hadAnswered(deps.resumeOf)) { finish("done"); return; } // INV-2949
@@ -2313,11 +2312,11 @@ ${outcome.text}`;
     if (spend === "warn") budgetWarningDue = true;
     if (spend === "hit" || spendHit !== undefined || goalCap) {
       const continued = goal !== undefined || (spendHit === undefined && work !== undefined && deps.continueAcrossBudget?.({
-        taskId: taskBinding?.taskId ?? work.taskId, turnId, workId, agentId: agent.id, conversation,
+        taskId: work.taskId, turnId, workId: work.id, agentId: agent.id, conversation, requested: nextStep === "continue",
         worked: [...toolsUsedThisTurn].some(isWorkingTool), origin: sliceOrigin(personOpened, inbound),
       }) === true);
       const { note, reason } = turnLimitReport(budget, callsThisTurn, chinese, continued, spendHit, goalCap,
-        deps.tasks?.get(taskBinding?.taskId ?? work?.taskId ?? ""), turnId);
+        deps.tasks?.get(work?.taskId ?? taskBinding?.taskId ?? ""), turnId);
       const report = withCheckpoints(note, registry.readDurableState(agent.id, conversation));
       registry.appendTranscript(agent.id, { role: "assistant", text: report, at: new Date().toISOString(), turnId, executionId, attempt, textThrough } satisfies TranscriptEntry, conversation);
       emit({ type: "text", agentId: agent.id, agentName: agent.profile.name, delta: report });
@@ -2357,8 +2356,7 @@ ${outcome.text}`;
     });
     if (steered.length > 0) {
       // A person who speaks into a turn nobody was waiting on is now waited on (review R6):
-      // silence is withdrawn — the tool refuses from here — and the guards read the rest of
-      // the turn as theirs.
+      // silence is withdrawn and the tool refuses from here.
       if (steered.some(message => message.fromId === "user" && message.synthetic !== true)) {
         personOpened = true;
         personCanAnswer = true;
@@ -2597,7 +2595,18 @@ ${outcome.text}`;
       // Everything else: was this a failure a retry could fix? A long turn is exposed to a dropped
       // connection precisely because it holds one open the longest, and before this a single blip
       // ended the turn and the work with it.
-      const fallback = classifyFailure(error) === "usage_limit" ? nextFallback(deps.fallbacks ?? [], triedProviders) : undefined; if (fallback !== undefined) { triedProviders.add(fallbackKey(fallback.provider)); const line = switchLine(answering, fallback.provider); client = fallback.client; answering = fallback.provider; console.error(`[turn] ${agent.profile.name}: ${line}`); emit({ type: "retrying", agentId: agent.id, round, attempt: attempts, delayMs: 0, kind: "usage_limit", discardPartial: outputProduced, detail: line }); round -= 1; continue; } const retry = decideRetry({ // before it: the round goes on with another provider, its messages and all (INV-1578)
+      const fallback = classifyFailure(error) === "usage_limit" ? nextFallback(deps.fallbacks ?? [], triedProviders) : undefined;
+      if (fallback !== undefined) {
+        triedProviders.add(fallbackKey(fallback.provider));
+        const line = switchLine(answering, fallback.provider);
+        client = fallback.client;
+        answering = fallback.provider;
+        system = [identity(), ...system.slice(1)];
+        console.error(`[turn] ${agent.profile.name}: ${line}`); emit({ type: "retrying", agentId: agent.id, round, attempt: attempts, delayMs: 0, kind: "usage_limit", discardPartial: outputProduced, detail: line });
+        round -= 1;
+        continue;
+      }
+      const retry = decideRetry({ // before it: the round goes on with another provider, its messages and all (INV-1578)
         error,
         attempt: recoveries.attempt,
         preserveRun: preserveRoutineRun(deps.routineRunOf?.(conversation, workId)),
@@ -2746,6 +2755,7 @@ ${outcome.text}`;
       // child costable, which is the case an estimate cares about most.
       conversation,
       ...(activeFork !== undefined ? { forkId: activeFork.id } : {}),
+      ...(inbound[0]?.childScope?.worker ? { workerModel: answering.customModelSlot } : {}),
       ...(activeFork?.mode !== undefined ? { forkMode: activeFork.mode } : {}),
       // Who this spend is on behalf of. Absent when no person drove it — a wake, a
       // scheduled run — which is exactly what byPrincipalSince groups separately.
@@ -2816,7 +2826,7 @@ ${outcome.text}`;
     if (closingReply) response.content = response.content.filter(block => block.type !== "tool_use");
     // The output gate (INV-761): a response with no structured call whose text is a call written out, or a loop
     // that ran to the cap, is not an answer. Discarded before it reaches the transcript — which is what the
-    // channels deliver from — and before any guard reads it; asked for once more; a second one fails the turn
+    // channels deliver from. Ask once more. A second failure ends the turn
     // rather than delivering it and letting the channel call the task done. Never "continue": that pays again
     // for more of the loop.
     if (!response.content.some(block => block.type === "tool_use")) {
@@ -2893,7 +2903,6 @@ ${outcome.text}`;
       );
     }
 
-    guards.answered(toolUses.length);
 
     // Deliberate silence (INV-775): the model looked and decided there is nothing to do. The turn ends here —
     // nothing is delivered, no nudge asks it to say more, and the reason is on the record beside the call.
@@ -2937,21 +2946,6 @@ ${outcome.text}`;
         .filter((block): block is Anthropic.TextBlock => block.type === "text")
         .map(block => block.text)
         .join("");
-
-      const sendBack = guards.check(finalText, { personOpened, offered: tools, toolCalls: toolCallsInTurn, toolNames: toolNamesInTurn, chinese });
-      if (sendBack !== undefined) {
-        registry.appendTranscript(agent.id, {
-          role: "assistant",
-          kind: "blocks",
-          blocks: response.content.filter((block): block is Anthropic.TextBlock => block.type === "text"),
-          at: new Date().toISOString(),
-          turnId, executionId, attempt, textThrough,
-        } satisfies TranscriptEntry, conversation);
-        messages.push({ role: "user", content: sendBack.nudge });
-        if (sendBack.forceTools) forceTools = { type: "any" };
-        finishing = false;
-        continue;
-      }
 
       // The quote gate (INV-660, wired up here by INV-665): anything this turn put in
       // quotation marks is checked against what this turn actually read, before the person
@@ -3146,8 +3140,6 @@ ${outcome.text}`;
     }
     // Tool calls mean the model is working again, so steering is welcome at the next boundary.
     finishing = false;
-    toolCallsInTurn += toolUses.length;
-    toolNamesInTurn.push(...toolUses.map(use => use.name));
 
     // Text followed only by bookkeeping calls is not narration — it is the answer, filed. Measured on t51: the
     // agent wrote its whole analysis, then tidied up (`Tasks.update`, `RememberFact`), and the tidying demoted
@@ -3301,7 +3293,7 @@ ${outcome.text}`;
       else if (blockedCapability) outcome = { text: "Not executed: this user work is waiting for its required tool. No unrelated work may replace it.", isError: true };
       else if (audit && (!auditValid() || !auditToolAllowed(audit, toolUse.name, toolInput))) {
         outcome = { text: "Review refused: this audit may only read its current evidence. It cannot create probe tasks, change work, send messages or write memory.", isError: true };
-      } else if (isolated || (routineScope !== undefined && !canDispatch) || missing.known(calledTool) || ((effectiveTools !== undefined || PERSON_FACING_TOOLS.has(toolUse.name) || (deps.evalMode === true && EVAL_WITHHELD_TOOLS.has(toolUse.name))) && !offeredHere || !!work && requiredComputerTool && !offeredCapability)) {
+      } else if (isolated || (calledTool === ROUTINE_OUTBOUND_TOOL && !offeredCapability) || !routineAllowsTool(calledTool, undefined, unbound && !routineScope) || (routineScope !== undefined && !canDispatch) || missing.known(calledTool) || ((effectiveTools !== undefined || PERSON_FACING_TOOLS.has(toolUse.name) || (deps.evalMode === true && EVAL_WITHHELD_TOOLS.has(toolUse.name))) && !offeredHere || !!work && requiredComputerTool && !offeredCapability)) {
         if (work && !isolated && requiredComputerTool) { bus.workAttention?.capability(work, agent.id, calledTool, false); if (!missing.note(calledTool, "not offered in this run")) blockedCapability = calledTool; }
         outcome = { text: isolated ? `Tools are disabled in ${contextMode} context.` : missing.known(calledTool) ? missing.answer(calledTool) : calledTool === "RunOnHost" && !deps.hostRunner?.enabled ? HOST_EXECUTION_UNAVAILABLE : "This tool is unavailable in the current execution context.", isError: true };
       } else if (goal?.verify !== undefined && toolUse.name === "bash" && !commandIsConfirmed(goal, String((toolInput as { command?: unknown }).command ?? ""))) {
@@ -3352,7 +3344,7 @@ ${outcome.text}`;
             files: deps.files,
             claims: deps.claims,
             policy: deps.policy, ...(reviewAsks !== undefined ? { reviewAsks } : {}),
-            caller: deps.caller, ...hostExtrasForTurn(deps, isolated, workId),
+            caller: deps.caller, ...hostExtrasForTurn(deps, isolated, workId, inbound[0]?.childScope?.routineParent),
           ...(deps.callerName !== undefined ? { callerName: deps.callerName } : {}),
           ...(deps.callerIdentities !== undefined ? { callerIdentities: deps.callerIdentities } : {}),
             display: deps.display,
@@ -3388,7 +3380,7 @@ ${outcome.text}`;
             pendingWork: deps.pendingWork,
             orchestrations: deps.orchestrations, createBesideBatch: deps.createBesideBatch,
             mcpFace: deps.mcpFace,
-            ...(deps.modelRelay !== undefined ? { modelRelay: deps.modelRelay } : {}),
+            modelRelay: deps.modelRelay, delegateProvider: answering, workerGrant: inbound[0]?.childScope?.worker, childTools,
             ...(deps.delegateSessions !== undefined ? { delegateSessions: deps.delegateSessions } : {}),
             ...(deps.acpDelegates !== undefined ? { acpDelegates: deps.acpDelegates } : {}),
             ...(deps.boxKind !== undefined ? { boxKind: deps.boxKind } : {}), ...(deps.boxWorkDir !== undefined ? { boxWorkDir: deps.boxWorkDir } : {}), ...(deps.boxEngines !== undefined ? { boxEngines: deps.boxEngines } : {}),
@@ -3418,7 +3410,7 @@ ${outcome.text}`;
       if (routed) outcome = { ...outcome, text: routed }; else if (work && outcome.unavailable) blockedCapability = outcome.unavailable; // an eval run goes on (host/missing-tools.ts)
       if (work && requiredComputerTool && !outcome.isError) bus.workAttention?.capability(work, agent.id, calledTool, true);
       notice.record(calledTool, targetInput, outcome);
-      if (!outcome.isError) guards.called(calledTool, targetInput);
+      if (calledTool === "SetTodos" && !outcome.isError) nextStep = outcome.nextStep;
       if (!outcome.isError && ["AskUser", "AskSecret", "HandOverDesktop"].includes(toolUse.name)) { confirmationPending = true; questionDelivered ||= toolUse.name === "AskUser"; }
       if (outcome.approval !== undefined) {
         confirmationPending = true;

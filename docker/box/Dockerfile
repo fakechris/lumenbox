@@ -2,15 +2,24 @@
 #
 # Deliberately not systemd-based: a plain entrypoint script that supervises a
 # handful of processes is easier to debug and does not need a privileged container.
-# Pinned by digest, not by tag: `debian:12-slim` moves, so two builds a month apart are
-# two different base systems and "it worked last week" stops being evidence. The tag is
-# kept in the comment because the digest says nothing to a person reading it.
+# Pinned by digest, not by tag: a floating tag moves, so two builds a month apart are
+# two different base systems and "it worked last week" stops being evidence.
 #
 # A frozen digest with nothing to unfreeze it is a slow-motion CVE, so the pairing is the
-# point: .github/dependabot.yml watches this file weekly and opens the PR that moves the
+# point: .github/dependabot.yml watches this file daily and opens the PR that moves the
 # digest, and scripts/release-check.mjs refuses a build whose base is not pinned.
-# debian:12-slim as of 2026-09-01
-FROM debian@sha256:3cda3ca472ce45507a5109c6a3907093e24d9ae67d55954c9a07a45665dafba2 AS runtime
+#
+# The digest is written once, here. Every stage below starts from `debian-base`, so the runtime and
+# the engine builder run on the same glibc and nothing can drift onto a second Debian (INV-3088).
+#
+# Stages (INV-3088): `system` (desktop, tools, Node) → `runtime` (the rest of the desktop, Python,
+# and Chromium last) → `box`. Each engine is built in `engine-build`: the shared base plus Node,
+# copied by content from `system`, so a Chromium or desktop update never reruns an engine install
+# and the engine layers a user already has stay byte-identical.
+# Verify /etc/os-release in the pinned image when reviewing a digest update.
+FROM debian@sha256:3cda3ca472ce45507a5109c6a3907093e24d9ae67d55954c9a07a45665dafba2 AS debian-base
+
+FROM debian-base AS system
 
 ENV DEBIAN_FRONTEND=noninteractive \
     LANG=C.UTF-8 \
@@ -24,27 +33,39 @@ ENV DEBIAN_FRONTEND=noninteractive \
 # 1. The computer-use toolchain. xdotool synthesizes input, ffmpeg captures the
 #    framebuffer, xrandr/xdpyinfo report geometry, xmodmap lends keycodes to
 #    unmapped Unicode characters.
-# Refresh apt and Chromium on the first release in each seven-day interval, even with a warm BuildKit cache.
-ARG APT_EPOCH=local
-RUN apt-get update && apt-get install -y --no-install-recommends \
+#
+# Every apt group below is `RUN apt-install <group> <packages>`, installed from the lock COPY'd
+# just before it (INV-3087). A release resolves each group natively per architecture, in this
+# base, against Debian's signed indexes, before it builds (scripts/box-apt.mjs). A lock changes
+# when a package changes, including a dependency or a security update, and never because a week
+# went by. So an unchanged Debian keeps every layer, and an update rebuilds from its own group.
+# Locks are per architecture. A local build without a recent check has none, or `unlocked`
+# placeholders, and installs Debian's current versions: the trailing `*` lets a lock be absent
+# (beside apt-install, which is always there), so a plain `docker build docker/box` still works.
+# The resolver resolves the groups cumulatively, in file order, so every group sits on the one
+# chain debian-base → system → runtime. No other stage installs a Debian package (INV-3088).
+ARG TARGETARCH
+ARG REQUIRE_APT_LOCK=0
+COPY --chmod=0755 apt-install /usr/local/sbin/apt-install
+COPY apt-install apt-lock/${TARGETARCH}/desktop.lock* /etc/lumenbox/apt-lock/
+RUN apt-install desktop \
       xvfb x11vnc xdotool xauth x11-xserver-utils x11-utils xinput \
       x11-apps \
       ffmpeg \
       xfwm4 xfconf dbus-x11 \
       at-spi2-core python3-gi gir1.2-atspi-2.0 \
       novnc websockify \
-      fonts-dejavu-core fonts-noto-color-emoji \
-    && rm -rf /var/lib/apt/lists/*
+      fonts-dejavu-core fonts-noto-color-emoji
 
 # 2. General-purpose tools the agents reach for through the bash tool.
-RUN apt-get update && apt-get install -y --no-install-recommends \
+COPY apt-install apt-lock/${TARGETARCH}/tools.lock* /etc/lumenbox/apt-lock/
+RUN apt-install tools \
       ca-certificates curl wget gnupg \
       git jq ripgrep less vim-tiny procps psmisc \
       python3 python3-venv \
       poppler-utils \
       sudo tini snoopy \
       tzdata \
-    && rm -rf /var/lib/apt/lists/* \
     # ripgrep starts one thread per core by default, so on a twelve-core engine every agent scan
     # ran seven (2026-11-04). Two by default; an explicit -j still wins (INV-1557).
     # And a search of the workspace does not walk the box's own job logs and spool — even with
@@ -84,11 +105,12 @@ RUN dpkgArch="$(dpkg --print-architecture)" \
     && node --version | grep -q "^v22\." \
     && node -e "if (typeof WebSocket !== \"function\") { throw new Error(\"no WebSocket global\") }"
 
-# 4. Chromium for browser work. Installed from Debian rather than Google's repo so
-#    the image builds on both amd64 and arm64.
-RUN apt-get update && apt-get install -y --no-install-recommends \
-      chromium chromium-sandbox \
-    && rm -rf /var/lib/apt/lists/*
+FROM system AS runtime
+# ARGs end at a stage boundary; the apt groups below need both again.
+ARG TARGETARCH
+ARG REQUIRE_APT_LOCK=0
+
+# 4. (Chromium is the last runtime layer, at "9." below, INV-3088.)
 
 # 5. Two unprivileged users, not one.
 #
@@ -114,27 +136,6 @@ RUN useradd --create-home --shell /usr/sbin/nologin --uid 1001 hostd \
     && chmod 1777 /tmp/.X11-unix
 
 # 6. (The context COPYs live at the end of this file — see "build-context payloads" there.)
-
-# Chromium's managed policy. Two things it turns off, both of which are traps for an
-# agent rather than merely untidy:
-#
-# The "unsupported command-line flag: --no-sandbox" infobar. The flag is deliberate — the
-# container is the security boundary here, and giving Chromium's own sandbox what it needs
-# would mean handing the container SYS_ADMIN or an unconfined seccomp profile, which is a
-# worse trade. The bar itself shifts the page down, sits over content, and reappears on
-# every launch, so it is something the model has to notice and dismiss forever.
-#
-# The default-browser and first-run prompts, for the same reason: a modal on first launch
-# is a step no agent should have to discover.
-#
-# Managed policy rather than flags, because flags do not reach the warning bar.
-RUN mkdir -p /etc/chromium/policies/managed \
-    && printf '%s\n' '{' \
-      '  "CommandLineFlagSecurityWarningsEnabled": false,' \
-      '  "DefaultBrowserSettingEnabled": false,' \
-      '  "PromotionalTabsEnabled": false,' \
-      '  "MetricsReportingEnabled": false' \
-      '}' > /etc/chromium/policies/managed/agentbox.json
 
 # 1337 is the daemon; 7777 is the web UI when the orchestrator runs in here.
 EXPOSE 1337 7777
@@ -176,12 +177,12 @@ EXPOSE 1337 7777
 #    the shared framebuffer and there is nothing behind them to blend with. picom gives
 #    every window an off-screen buffer and combines them, which is what makes a
 #    translucent dock (and shadows, and rounded corners) possible at all.
-RUN apt-get update && apt-get install -y --no-install-recommends \
+COPY apt-install apt-lock/${TARGETARCH}/desktop-apps.lock* /etc/lumenbox/apt-lock/
+RUN apt-install desktop-apps \
       xterm xfce4-terminal thunar pcmanfm wmctrl dconf-cli \
       picom plank \
       autocutsel xclip \
-      adwaita-icon-theme tango-icon-theme fonts-noto-cjk \
-    && rm -rf /var/lib/apt/lists/*
+      adwaita-icon-theme tango-icon-theme fonts-noto-cjk
 
 # A wallpaper, generated rather than shipped: ffmpeg is already here, and a real
 # gradient is the difference between a desktop that looks configured and one that looks
@@ -243,8 +244,8 @@ RUN mkdir -p /home/box/Desktop /home/box/.config/pcmanfm/default \
     && cp -a /home/box/Desktop /home/box/.config /usr/local/share/agentbox/skel/
 
 # X-Resource client identities are required for fail-closed idle desktop reclamation.
-RUN apt-get update && apt-get install -y --no-install-recommends python3-xlib \
-    && rm -rf /var/lib/apt/lists/*
+COPY apt-install apt-lock/${TARGETARCH}/xlib.lock* /etc/lumenbox/apt-lock/
+RUN apt-install xlib python3-xlib
 
 # Real Office/PDF writers, including their pinned transitive dependencies. Install into
 # Debian's local Python directory: both ordinary python3 and system desktop scripts keep
@@ -258,7 +259,8 @@ RUN python3 -m venv /tmp/document-deps \
       -r /opt/box-checks/requirements.txt \
     && rm -rf /tmp/document-deps
 # uv (Python package & virtual-env manager) for fast, isolated Python installs.
-# Placed after the heavy apt/Chromium layers so bumping UV_VERSION does not bust their cache.
+# Placed after the heavy apt layers so bumping UV_VERSION does not bust their cache. Chromium comes
+# after it: a browser security update is far more frequent than a uv bump (INV-3088).
 # Debian's system Python is PEP 668 externally-managed without global pip; uv lets agents
 # create /home/box/work/.venv or run `uv run --with ...` cleanly on both amd64 and arm64.
 ARG UV_VERSION=0.7.12
@@ -285,35 +287,88 @@ RUN printf '\n%s\n' \
     # A search of the workspace does not walk the installed packages below either (INV-1558).
     && printf '%s\n' '**/.lumenbox/tools/' >> /etc/ripgrep-ignore
 
-# Each engine starts from the same runtime. A new pin invalidates only
+# 9. Chromium for browser work, the last layer of the runtime (INV-3088). Installed from Debian
+#    rather than Google's repo so the image builds on both amd64 and arm64. Chromium updates far
+#    more often than anything above it, so it goes after the desktop, the tools, Python and uv.
+#    A browser security update then rebuilds this group and the payload layers after it. The
+#    desktop, Python and engine layers stay as they were. Its lock holds only what Chromium adds:
+#    the GTK, X and font libraries it shares with the desktop are already installed by the earlier
+#    groups, so they stay in those reusable layers. A change to one of them changes that group's
+#    lock, and the release log lists it (scripts/box-apt.mjs lockSummary).
+#
+# Chromium's managed policy, written first, in its own small layer that a browser update leaves
+# alone (dpkg does not touch a file no package owns). Two things it turns off, both of which are
+# traps for an agent rather than merely untidy:
+#
+# The "unsupported command-line flag: --no-sandbox" infobar. The flag is deliberate — the
+# container is the security boundary here, and giving Chromium's own sandbox what it needs
+# would mean handing the container SYS_ADMIN or an unconfined seccomp profile, which is a
+# worse trade. The bar itself shifts the page down, sits over content, and reappears on
+# every launch, so it is something the model has to notice and dismiss forever.
+#
+# The default-browser and first-run prompts, for the same reason: a modal on first launch
+# is a step no agent should have to discover.
+#
+# Managed policy rather than flags, because flags do not reach the warning bar.
+RUN mkdir -p /etc/chromium/policies/managed \
+    && printf '%s\n' '{' \
+      '  "CommandLineFlagSecurityWarningsEnabled": false,' \
+      '  "DefaultBrowserSettingEnabled": false,' \
+      '  "PromotionalTabsEnabled": false,' \
+      '  "MetricsReportingEnabled": false' \
+      '}' > /etc/chromium/policies/managed/agentbox.json
+
+# The browser and its sandbox are one group, checked together. The checks after the install fail
+# the build if the policy did not survive the install, the launcher script or the browser binary
+# is not there, or the sandbox helper lost its setuid bit.
+COPY apt-install apt-lock/${TARGETARCH}/chromium.lock* /etc/lumenbox/apt-lock/
+RUN apt-install chromium chromium chromium-sandbox \
+    && test -s /etc/chromium/policies/managed/agentbox.json \
+    && test -x /usr/bin/chromium \
+    && test -x /usr/lib/chromium/chromium \
+    && test -u /usr/lib/chromium/chrome-sandbox
+
+# The engines' build environment: the shared Debian base plus Node, and nothing else (INV-3088).
+# Node is copied by content from `system`, so a desktop or tools update that reruns the Node step
+# yields the same files and leaves every engine install cached. Chromium, the desktop and Python
+# are not under an engine at all. Node and npm carry their own CA store, so no Debian package is
+# needed here, and the apt resolver's single chain stays intact.
+FROM debian-base AS engine-build
+ENV HOME=/home/box
+COPY --link --from=system /usr/local/bin/ /usr/local/bin/
+COPY --link --from=system /usr/local/lib/node_modules/ /usr/local/lib/node_modules/
+
+# Each engine starts from engine-build. A new pin invalidates only
 # its own npm install. Keep root's download cache out of all exported layers.
 # pi runs without install hooks. mcode needs its native sqlite install hook.
 # Pin every enabled engine so an upgrade cannot change delegated work underneath an installation.
 # Pass e.g. --build-arg OPENCODE_VERSION=0.4.2 at build time. Empty pins leave engines disabled.
+# A release pins opencode and pi only (scripts/image-release.mjs, INV-3086); claude and mcode keep
+# their stages so LUMENBOX_RELEASE_ENGINES can still bake them in, and cost nothing when unpinned.
 # Skills are linked into the engines' search paths. Relay credentials are supplied per run and never enter the image.
 # mcode needs Node 22.19+ and a temporary MINIMAX_DATA_DIR for its per-run profile (INV-1233).
-FROM runtime AS engine-opencode
+FROM engine-build AS engine-opencode
 ARG OPENCODE_VERSION=""
 RUN --mount=type=cache,target=/home/box/.npm \
     mkdir -p /opt/engine && if [ -n "$OPENCODE_VERSION" ]; then \
       npm install -g --prefix /opt/engine "opencode-ai@${OPENCODE_VERSION}"; \
     fi
 
-FROM runtime AS engine-claude
+FROM engine-build AS engine-claude
 ARG CLAUDE_CODE_VERSION=""
 RUN --mount=type=cache,target=/home/box/.npm \
     mkdir -p /opt/engine && if [ -n "$CLAUDE_CODE_VERSION" ]; then \
       npm install -g --prefix /opt/engine "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}"; \
     fi
 
-FROM runtime AS engine-pi
+FROM engine-build AS engine-pi
 ARG PI_VERSION=""
 RUN --mount=type=cache,target=/home/box/.npm \
     mkdir -p /opt/engine && if [ -n "$PI_VERSION" ]; then \
       npm install -g --prefix /opt/engine --ignore-scripts "@earendil-works/pi-coding-agent@${PI_VERSION}"; \
     fi
 
-FROM runtime AS engine-mcode
+FROM engine-build AS engine-mcode
 ARG MCODE_VERSION=""
 RUN --mount=type=cache,target=/home/box/.npm \
     mkdir -p /opt/engine && if [ -n "$MCODE_VERSION" ]; then \
@@ -442,9 +497,24 @@ RUN set -e; \
 # The image contract: what this build carries, readable by boxd (in /health) and by the host
 # at box up, so "which engines does this box have" is a fact the box states rather than a
 # probe. Versions are the build args above; empty means not carried.
-RUN mkdir -p /etc/lumenbox \
-    && printf '{"contract":1,"engines":{"opencode":"%s","claude":"%s","pi":"%s","mcode":"%s"},"builtAt":"%s"}\n' \
-       "$OPENCODE_VERSION" "$CLAUDE_CODE_VERSION" "$PI_VERSION" "$MCODE_VERSION" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+#
+# `onRequest` names the engines this image does not carry but a host may offer to install, at
+# the host's pinned version on the work volume (INV-3086). The release default carries opencode
+# and pi and offers claude and mcode this way; a commercial pi-only build offers none. An engine
+# named here is never also carried, and a host that predates the field simply does not offer it.
+ARG ENGINES_ON_REQUEST=""
+RUN set -e; mkdir -p /etc/lumenbox; onRequest=""; \
+    for engine in $(printf '%s' "$ENGINES_ON_REQUEST" | tr ',' ' '); do \
+      case "$engine" in \
+        opencode) carried="$OPENCODE_VERSION" ;; claude) carried="$CLAUDE_CODE_VERSION" ;; \
+        pi) carried="$PI_VERSION" ;; mcode) carried="$MCODE_VERSION" ;; \
+        *) echo "ENGINES_ON_REQUEST names $engine, which is not an engine" >&2; exit 1 ;; \
+      esac; \
+      if [ -n "$carried" ]; then echo "ENGINES_ON_REQUEST names $engine, which this image carries" >&2; exit 1; fi; \
+      onRequest="${onRequest:+$onRequest,}\"$engine\""; \
+    done; \
+    printf '{"contract":1,"engines":{"opencode":"%s","claude":"%s","pi":"%s","mcode":"%s"},"onRequest":[%s],"builtAt":"%s"}\n' \
+       "$OPENCODE_VERSION" "$CLAUDE_CODE_VERSION" "$PI_VERSION" "$MCODE_VERSION" "$onRequest" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
        > /etc/lumenbox/contract.json
 
 # Independent layers so one new bundle does not invalidate its siblings.

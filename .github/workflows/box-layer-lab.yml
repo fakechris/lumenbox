@@ -5,7 +5,10 @@ on:
     paths:
       - .github/workflows/box-layer-lab.yml
       - scripts/box-layer-lab.mjs
+      - scripts/box-apt.mjs
+      - docker/box/apt-install
       - scripts/box-transfer.mjs
+      - scripts/image-delta.mjs
       - scripts/box-release.mjs
       - scripts/image-release.mjs
       - docker/box/Dockerfile
@@ -23,7 +26,9 @@ jobs:
           - arch: arm64
             runner: ubuntu-24.04-arm
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 100
+    # Seven builds: three uncached (baseline, cold, refresh) and four from the baseline's cache
+    # (daemon, engine, default, chromium; INV-3088 added the last two, about a Chromium install more).
+    timeout-minutes: 140
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -36,6 +41,8 @@ jobs:
           go-version-file: src/xwatchdog/go.mod
           cache: false
       - run: npm ci && npm run build:box
+      - name: Resolve the Debian packages natively in the pinned base
+        run: node scripts/box-apt.mjs resolve ${{ matrix.arch }}
       - run: node scripts/box-layer-lab.mjs ${{ matrix.arch }} transfer.json
       - if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02

@@ -93,3 +93,13 @@ test("a run of a routine that declares allowed-tools is offered what it declared
   await runRoutine(host, { agent: mia.id, prompt: "[scheduled] brief", slug: "morning-brief", deliver: "dingtalk:c", toolScope: ["WebSearch", "read_file", "NothingToSay"] });
   assert.deepEqual([...(offered ?? [])].sort(), ["Checkpoint", "NothingToSay", "ReportRoutineOutcome", "WebSearch", "read_file"]);
 });
+
+test("a schedule does not prescribe a sender, infer a transport or override a withheld tool", async () => {
+  const { applyRoutineOutboundRoster } = await import("./routine-outbound.ts");
+  for (const scope of [undefined, ["bash"], ["read_file"], ["SendRoutineMessage", "bash"]]) {
+    const prompt = triggerPrompt("Daily", "/p", "daily", undefined, undefined, undefined, scope);
+    assert.doesNotMatch(prompt, /SendRoutineMessage|never raw shell|no way to send/);
+    assert.match(prompt, /Keep its sender and destination/);
+  }
+  assert.deepEqual(applyRoutineOutboundRoster({ resident: [], deferred: [] }, true), { resident: [], deferred: [] });
+});

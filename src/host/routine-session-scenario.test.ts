@@ -223,3 +223,92 @@ test("a read-only delegation can reach a human without any chat or approval tool
     },
   });
 });
+
+test("only explicit skill settings select the host sender across a real scheduler turn", async () => {
+  const { parseSkillFile, skillFrom } = await import("./skills.ts");
+  const { routinesOf } = await import("./routine-kinds.ts");
+  for (const [header, expected, restricted] of [["", false, false], ["outbound: send_alert:feishu:oc_ops", true, false],
+    ["allowed-tools: Fork", false, false], ["", false, true], ["handling: read-only\nallowed-tools: WebFetch, Fork, write_file", false, false],
+    ["outbound: send_alert:feishu:oc_ops\nallowed-tools: bash", false, false], ["allowed-tools: bash, SendRoutineMessage", true, false]] as const) {
+    const parsed = skillFrom("sync", parseSkillFile("---\nname: Sync\ndescription: Check service\nschedule: @every 15m\n" + header + "\n---\nUse the configured service client."));
+    assert.ok("skill" in parsed);
+    const [schedule] = routinesOf("default", [parsed.skill]).scheduled;
+    assert.ok(schedule);
+    const dir = tempDir("sender-scope-");
+    const observations: string[][] = [];
+    const episode = await runEpisode({
+      team: [{ name: "Nova", ...(restricted ? { tools: ["ReportRoutineOutcome", "read_file"] } : {}) }], says: [],
+      script: ({ offered, messages }) => {
+        observations.push(offered);
+        if (JSON.stringify(messages.at(-1)).includes("Routine outcome recorded")) return { say: "no external action" };
+        return { call: "ReportRoutineOutcome", input: { outcome: "noop", reason: "no changes" } };
+      },
+      drive: async ({ bus, registry, frontId }) => {
+        const world = await routineWorld({ bus, registry, frontId }, dir, () => [{ ...schedule, boxId: undefined }]);
+        assert.deepEqual(await world.start().runNow("sync"), { ok: true });
+        await world.settled();
+        assert.deepEqual(world.pushed, []);
+      },
+    });
+    episode.cleanup();
+    assert.ok(observations.length);
+    for (const offered of observations) {
+      assert.equal(offered.includes("SendRoutineMessage"), expected, header);
+      assert.equal(offered.includes("Fork"), !restricted && (schedule.allowedTools?.includes("Fork") ?? true), header + JSON.stringify(offered));
+      if (header.includes("read-only")) {
+        assert.ok(offered.includes("WebFetch"));
+        assert.ok(!offered.includes("write_file"));
+      }
+    }
+  }
+});
+
+test("a scheduled peer inherits only the intersection and cannot launch on an unapproved route", async () => {
+  const { parseSchedule } = await import("./schedule.ts");
+  const parsed = parseSchedule("@every 1d");
+  assert.ok("schedule" in parsed);
+  const dir = tempDir("routine-peer-");
+  let sent = false, attempts = 0, reported = false;
+  let peerDone!: () => void;
+  const peerFinished = new Promise<void>(resolve => { peerDone = resolve; });
+  const reports: string[] = [], launched: string[] = [], rosters: string[][] = [];
+  const episode = await runEpisode({
+    team: [{ name: "Nova" }, { name: "Rex", tools: ["bash", "read_file", "write_file"] }], says: [],
+    shell: async command => { launched.push(command); return { stdout: "", stderr: "", exit_code: 0, timed_out: false }; },
+    script: async ({ agent, offered, messages }) => {
+      if (agent === "Rex") {
+        rosters.push(offered);
+        if (!attempts++) return { call: "bash", input: { command: "opaque", network: true } };
+        reports.push(JSON.stringify(messages.at(-1)));
+        peerDone();
+        return { say: "Review complete." };
+      }
+      if (!sent) {
+        sent = true;
+        return { call: "SendToAgent", input: { target_id: "Rex", message: "Check the records", expect_result: false } };
+      }
+      await peerFinished;
+      if (!reported) {
+        reported = true;
+        return { call: "ReportRoutineOutcome", input: { outcome: "done" } };
+      }
+      return { say: "Recorded." };
+    },
+    drive: async ({ bus, registry, frontId }) => {
+      const world = await routineWorld({ bus, registry, frontId }, dir, () => [{
+        slug: "sync", name: "Sync", path: "/home/box/work/skills/sync/SKILL.md", schedule: parsed.schedule,
+        hostOutbound: true, allowedTools: ["SendToAgent", "bash", "read_file", "Fork"], whenIdle: "run",
+      }]);
+      const scheduler = world.start();
+      assert.deepEqual(await scheduler.runNow("sync"), { ok: true });
+      await world.settled();
+      await conversationIdle(bus, registry.resolve("Rex").id, "main");
+      assert.equal(scheduler.runs("sync")[0]?.outcome, "blocked");
+      assert.match(scheduler.runs("sync")[0]?.reason ?? "", /could not be verified/);
+    },
+  });
+  episode.cleanup();
+  assert.ok(rosters.length && rosters.every(row => row.includes("read_file") && !row.includes("Fork") && !row.includes("write_file")));
+  assert.match(reports.join(""), /could not be verified/);
+  assert.deepEqual(launched, []);
+});

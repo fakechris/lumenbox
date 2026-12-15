@@ -25,7 +25,7 @@
 | `deep-research` | deep-research | Structured deep research workflow with human-in-the-loop control. | 按需 | hub |
 | `diagnose` | diagnose | Disciplined diagnosis loop for hard bugs and performance regressions. | 按需 | hub |
 | `dingtalk` | dingtalk | Use when someone asks you to create a DingTalk (钉钉) document or put an event on their 钉钉日程 through the connected DingTalk app. | 按需 | starter |
-| `engine-check` | engine-check | Install a coding engine (Claude Code, pi or opencode) into this box on request and prove the delegation path end to end — the install, a real delegated task through the host's model relay, a permission prompt that reaches the person, and a resumed thread. | 按需 | hub |
+| `engine-check` | engine-check | Install a coding engine (opencode, pi, Claude Code or MiniMax Code) into this box on request and prove the delegation path end to end — the install, a real delegated task through the host's model relay, a permission prompt that reaches the person, and a resumed thread. | 按需 | hub |
 | `errands` | errands | Open before you book, buy, order or apply on someone's behalf — flights, stays, restaurant tables or picks, food delivery, rides, shopping, job applications. | 按需 | hub |
 | `export-template` | export-template | Create a shareable template of yourself. | 按需 | starter |
 | `feishu` | feishu | Use when someone asks you to put work into Feishu (飞书) or read it there — write a 飞书文档, add or update rows in a 多维表格, put an event on the 飞书日程, create or finish a 飞书任务 — or to read a Feishu document. | 按需 | starter |

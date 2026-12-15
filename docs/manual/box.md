@@ -4,7 +4,7 @@
      status: current
      covers: box
      audience: user
-     updated: 2026-12-04
+     updated: 2026-12-14
 -->
 # Sandbox
 
@@ -83,6 +83,15 @@ in the app; *Apply update* only appears when a new image is available.
   environments made with `uv`, packages from `npm install -g`, and the package caches. What they
   install with `apt` or `sudo` is in the image layer and is gone after a rebuild or an update. The
   image carries Python with `uv`, and Node with `npm`; no Go or Rust.
+- The sandbox comes with two coding engines an agent can hand repository work to: opencode and pi.
+  Claude Code and MiniMax Code are not in it until someone asks: the agent asks you first, then
+  installs the pinned version into the work folder, where it survives a rebuild and an update. Your
+  model is inherited by default. Under Settings, a named custom model’s endpoint options let you
+  authorize all agents to send work to it. A new delegation can select that profile independently
+  of the engine and fallback list. An external relay or attached sandbox cannot use this selection.
+  Existing sessions keep their original destination. A sandbox on an older image keeps the engines it
+  had. If an earlier task named an engine the updated sandbox does not have yet, the task stays in
+  the record and is not rerun on another engine; ask the agent to install that engine and continue.
 - If something outside LumenBox stops the local sandbox, LumenBox starts it again. A sandbox you stopped with
   `agentbox box down` stays stopped.
 

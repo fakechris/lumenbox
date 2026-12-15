@@ -21,7 +21,7 @@ import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
 
 useTempDirCleanup();
 
-type RunChild = (agentId: string, conversation: string, brief: string) => Promise<string>;
+type RunChild = import("./orchestrate.ts").OrchestrationDeps["runChild"];
 
 function harness(confirmAt?: number, isCancelled?: (work: string) => boolean) {
   const dir = tempDir("agentbox-orchestrate-");
@@ -78,6 +78,37 @@ function plan(items: number, reduce = false): OrchestrationPlan {
 }
 
 const who = { agentId: "ada", agentName: "Ada", parent: "main" };
+
+test("an open plan keeps its original scope across turns, fallback and restart", async t => {
+  const h = harness(1);
+  t.after(h.cleanup);
+  const scope = {
+    boxId: "team", principalId: "member", workId: "work", tools: ["read_file", "ls"], runtime: "original",
+    binding: { taskId: "task", role: "child" as const,
+      parent: { conversation: "main", turnId: "one", workId: "work", forkId: "" } },
+  };
+  const input = { ...who, plan: plan(2), workId: "work", scope };
+  const child = answering();
+  const approval = h.make(child.runChild).submit(input).approval!;
+  const next = h.make(child.runChild);
+  const retry = { ...input, scope: { ...scope, runtime: "fallback", tools: ["ls", "read_file"],
+    binding: { ...scope.binding, parent: { ...scope.binding.parent, turnId: "two" } } } };
+  assert.match(next.submit(retry).text, /already waiting/);
+  assert.deepEqual(h.ledger().open()[0]?.data?.scope, scope);
+  h.policy.grant(approval.id);
+  next.settleApproval(approval.id, { how: "allowed", by: "user", scope: "once" });
+  assert.match(next.submit(retry).text, /already running/);
+  for (const route of ["worker", "summaryWorker"]) {
+    const changed = { ...input, scope: { ...scope, [route]: { name: "other", runtime: "other" } } };
+    assert.match(next.submit(changed).text, /model change was not applied/);
+  }
+  await next.idle();
+  assert.equal(child.briefs.length, 2);
+  for (const change of [{}, { principalId: "other" }, { boxId: "other" }, { tools: [] }, { tools: undefined },
+    { orgReader: { member: "other", gateway: true } }, { binding: { ...scope.binding, taskId: "other" } }]) {
+    assert.ok(next.submit({ ...input, scope: { ...scope, ...change } }).approval);
+  }
+});
 
 test("a plan is data: missing pieces are refused with the reason", () => {
   assert.match((parsePlan({ items: ["a"], prompt: "{{item}}" }) as { problem: string }).problem, /needs a brief/);
@@ -349,15 +380,102 @@ test("the reducer and parent receive complete plan messages beyond chat length",
   }
 });
 
-test("successful items cannot hide a failed summary", async () => {
-  const h = harness();
-  const host = h.make(async (_agent, _conversation, brief) => {
-    if (brief.includes("The last step of")) throw new Error("context exceeded");
-    return 'price\nHANDOFF: {"status":"done","reason":"ok"}';
+test("identical plans keep distinct work and caller through approval and restart, including the reducer", async () => {
+  const h = harness(1);
+  const first = h.make(answering().runChild);
+  const approvals = ["one", "two"].map(workId => {
+    const scope = { workId, principalId: workId, tools: ["read_file"], boxId: "team", runtime: "pinned" };
+    const row = first.submit({ ...who, workId, principalId: workId, scope, plan: plan(2, true) });
+    assert.ok(row.approval);
+    return row.approval.id;
   });
-  host.submit({ ...who, plan: plan(3, true) });
+  assert.equal(h.ledger().open().length, 2);
+  const calls: string[] = [];
+  const next = h.make(async (_a, _c, _b, workId, _p, scope, id) => {
+    calls.push(JSON.stringify([workId, scope, id?.split("/").at(-1)]));
+    return 'ok\nHANDOFF: {"status":"done","reason":"ok"}';
+  });
+  for (const id of new Set(approvals)) {
+    h.policy.grant(id);
+    next.settleApproval(id, { how: "allowed", by: "user", scope: "once" });
+    await next.idle();
+  }
+  for (const workId of ["one", "two"]) for (const index of ["0", "1", "-1"]) {
+    assert.ok(calls.includes(JSON.stringify([workId, { workId, principalId: workId, tools: ["read_file"], boxId: "team", runtime: "pinned" }, index])));
+  }
+});
+
+test("a crash after an opaque action reconciles that item and runs only untouched work", async () => {
+  const h = harness();
+  const first = h.make(async (_a, conversation) => {
+    first.beforeAction(conversation, "bash", { command: "sync" });
+    return new Promise<string>(() => {});
+  }, 1);
+  first.submit({ ...who, plan: plan(2) });
+  const child = answering();
+  const next = h.make(child.runChild);
+  next.recover();
+  await next.idle();
+  assert.equal(child.briefs.length, 1);
+  assert.match(child.briefs[0]!, /Item 2 of 2/);
+  assert.match(h.delivered[0]!.text, /partial.*[\s\S]*Check the original receipt/);
+});
+
+test("revoked child endpoint or changed box cannot receive delegated context", async () => {
+  const { runtimeId, childRuntime } = await import("./child-scope.ts");
+  const provider = resolveProvider("anthropic");
+  const primary = { provider, client: {} as Anthropic };
+  const scope = { runtime: runtimeId(provider), boxId: "team" };
+  const other = { ...primary, provider: { ...provider, baseUrl: "https://other.invalid" } };
+  assert.throws(() => childRuntime(scope, "team", other, []), /no longer authorized/);
+  assert.throws(() => childRuntime(scope, "other", primary, []), /box changed/);
+  assert.deepEqual(childRuntime(scope, "team", primary, [other]), { runtime: primary, fallbacks: [] });
+});
+
+test("a failed reducer returns item receipts and its error without repeating actions", async t => {
+  const h = harness();
+  t.after(h.cleanup);
+  let calls = 0, reduction = "";
+  const host = h.make(async (_agent, _conversation, brief) => {
+    const n = /Item (\d+) of/.exec(brief)?.[1];
+    if (!n) { reduction = brief; throw Error("context exceeded"); }
+    calls++;
+    return `receipt-${n} ${"x".repeat(9000)}\nHANDOFF: {"status":"done","reason":"ok"}`;
+  });
+  host.submit({ ...who, plan: plan(80, true) });
   await host.idle();
-  assert.match(h.delivered[0]!.text, /partial .*summary failed[\s\S]*context exceeded/);
+  assert.equal(calls, 80);
+  const report = h.delivered[0]!.text;
+  assert.ok(reduction.length <= 65536);
   const last = JSON.parse(readFileSync(join(h.dir, "pending-work.jsonl"), "utf8").trim().split("\n").at(-1)!);
   assert.equal(last.how, "partial");
+  assert.match(report, /partial .*summary failed[\s\S]*context exceeded/);
+  for (const text of [reduction, report]) {
+    assert.match(text, /truncated/);
+    for (let n = 1; n <= 80; n++) assert.ok(text.includes(`receipt-${n} `));
+  }
+});
+
+test("a blocked reducer cannot hide completed or unresolved items", async t => {
+  const h = harness();
+  t.after(h.cleanup);
+  const host = h.make(async (_a, _c, brief) => brief.includes("The last step")
+    ? 'x'.repeat(8000) + 'No ranking\nHANDOFF: {"status":"blocked","reason":"missing source"}'
+    : 'vendor price 42\nHANDOFF: {"status":"done","reason":"ok"}');
+  host.submit({ ...who, plan: plan(2, true) });
+  await host.idle();
+  assert.match(h.delivered[0]!.text, /missing source[\s\S]*vendor price 42/);
+});
+
+test("unreduced results share a bounded parent message including item labels and plan title", async t => {
+  const h = harness();
+  t.after(h.cleanup);
+  const host = h.make(async (_a, _c, brief) => "receipt-" + /Item (\d+) of/.exec(brief)?.[1] + " " + "x".repeat(5000));
+  host.submit({ ...who, plan: { ...plan(80), brief: "b".repeat(70000) } });
+  await host.idle();
+  const report = h.delivered[0]!.text;
+  assert.ok(report.length <= 65536);
+  assert.match(report, /truncated/);
+  assert.match(report, /receipt-1 /);
+  assert.match(report, /receipt-80 /);
 });

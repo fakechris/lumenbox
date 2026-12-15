@@ -6,10 +6,10 @@ import { ResultChecks } from "./result-check-policy.ts";
 import { runResultCheck } from "./result-check-runner.ts"; import { settleDelivered, settleReviews, type SettleWorld } from "./review-settle.ts";
 import { requestsResultCheck } from "./task-delivery.ts";
 import { taskAttentionChanged, wakeOnPersonWord } from "./task-attention.ts"; import { workOf } from "./person-word.ts"; import { taskHasStanding } from "./turn-standing.ts"; import { HeardRecord } from "../agents/heard-record.ts";
-import { continueAcrossBudget, longRequestLimits } from "./long-request.ts";
+import { longRequestLimits } from "./long-request.ts";
 import { summarizeTaskProgress } from "./task-progress.ts";
 import { progressLines } from "./task-progress-view.ts";
-import { WorkAttention, workStateConversation } from "../agents/work-attention.ts";
+import { WorkAttention, type WorkStamp, workStateConversation } from "../agents/work-attention.ts";
 import { randomUUID } from "node:crypto";
 import { auditConversation, auditCurrent, isAuditConversation } from "./audit-context.ts";
 import { admitProgressMessage } from "./progress-admission.ts";
@@ -37,7 +37,7 @@ import { boxCheck } from "./routine-check.ts";
 import { routinesOf } from "./routine-kinds.ts";
 import { BorrowedDesktops, turnDesktop } from "./borrowed-desktop.ts";
 import { desktopLostNote } from "./routine-desktop.ts";
-import { routineBusy } from "./routine-start.ts"; import { ExceptionLedger, routineReports, noteRoutineEnded, noteRoutineStall, noteTurnEnd, noteUnheldPromise } from "./exceptions.ts";
+import { routineBusy } from "./routine-start.ts"; import { ExceptionLedger, routineReports, noteRoutineEnded, noteRoutineStall, noteTurnEnd } from "./exceptions.ts";
 import { learningsDir } from "./learnings.ts";
 import { boxLearningsDir } from "./site-learnings.ts";
 import { replyAfter, replyForMessage, silenceAfter, silenceForMessage } from "./reply.ts";
@@ -119,6 +119,7 @@ import { intersectTools } from "./catalog.ts";
 import { DisplayLease } from "../box/display-lease.ts";
 import { AttachedBoxProvisioner, resolveBoxProvisioner, type BoxProvisioner } from "../box/provisioner.ts";
 import { type BoxEntry, desktopIndexOn, tokenOf } from "../box/boxes.ts";
+import { planChild, childAdmission, childRuntime } from "./child-scope.ts";
 import { classifyBox, type BoxClass } from "../box/access.ts";
 import type { ResolutionConfig, DesktopResources } from "../protocol/index.ts";
 import { stopAgent } from "./stop.ts";
@@ -643,6 +644,7 @@ export class Orchestrator {
     for (const entry of this.registry.listBoxes()) {
       if (!this.boxClients.has(entry.id)) continue;
       const { skills } = await this.skillsFor(entry.id).refresh();
+      for (const s of skills) if (s.outbound?.length) this.scheduler.routes.required(this.scheduler.keyOf({ slug: s.slug, boxId: entry.id }), true);
       out.push({ boxId: entry.id, skills });
     }
     return out;
@@ -682,7 +684,7 @@ export class Orchestrator {
     allowed: skill => !this.governance.revoked(routineResource(skill)),
     homeBox: () => this.registry.box.id, // its routines keep their bare slug in the run ledger; another box's are told apart (INV-2756)
     precheck: async (skill, agent) => this.credentials.forRoutine(skill, agent), // skipped and held with missing_credentials (INV-1666)
-    check: boxCheck(this), // its own check before a window, in its box and as its agent (routine-check.ts, INV-2653)
+    check: boxCheck(this, () => routineOutboundForHost(this, this.options)),
     idle: { lastPersonAt: boxId => lastPersonMessage(this.bus.heard, this.registry.agentsIn(boxId ?? this.registry.box.id).map(agent => agent.id)), continuous: id => this.spendLimits?.alertsOnly(id) === true }, spentSinceAgent: (sinceMs, agentId) => this.usage.spentSinceAgent(sinceMs, agentId), workDirOf: agent => workDir(this.registry.tryGet(agent) !== undefined ? this.boxEntryOf(agent) : undefined), // the run's prompt names its box's (INV-1737)
     due: async () => [...this.heartbeats(), ...(await this.skillsEverywhere()).flatMap(({ boxId, skills }) => routinesOf(boxId, skills).scheduled)],
     hooked: async () => (await this.skillsEverywhere()).flatMap(({ boxId, skills }) => routinesOf(boxId, skills).hooked),
@@ -958,20 +960,10 @@ export class Orchestrator {
         : new Orchestrations({ returnFor: (a,c,id) => this.bus.workAttention?.returnTo(a,c,id), isCancelled: id => !!this.bus.workAttention?.cancelled(id),
             pendingWork: this.pendingWork,
             policy: this.policy,
-            // Fork children retain their admitted work while keeping separate histories.
-            runChild: async (agentId, conversation, brief, workId, parent) => {
-              const work = workId ? this.bus.workAttention?.forId(agentId, parent ?? "main", workId) : undefined;
-              if (workId && !work) throw new Error("Plan work is cancelled or no longer admitted");
-              this.bus.sendFromUser(agentId, brief, { conversation, ...(work ? {work} : {}), steerable: false, origin: "host:orchestrate", maxTextLength: brief.length });
-              await this.bus.runExclusive(agentId, { conversation });
-              return (this.registry.readTranscript(agentId, conversation) as { role?: string; kind?: string; text?: string }[])
-                .filter(entry => entry.role === "assistant" && entry.kind === undefined && typeof entry.text === "string")
-                .map(entry => entry.text as string)
-                .join("\n\n");
-            },
+            runChild: (...args) => planChild(this.bus, this.registry)(...args),
             readHandoff, ...(this.tasks !== undefined ? { board: planCards(this.tasks) } : {}), // a plan from a turn working a task: its items are cards that task waits on (INV-1740)
             // The chat limit would silently omit the last items from an assembled report.
-            deliver: (a, report, c, id) => told(this.bus.deliverSystem(a, report, c, id, undefined, undefined, undefined, report.length), a),
+            deliver: (a, report, c, id, scope) => told(this.bus.deliverSystem(a, report, c, id, undefined, undefined, scope?.principalId, { maxTextLength: report.length, orgReader: scope?.orgReader }), a),
             ...orchestrationSettings(process.env),
             resultsDir: () => process.env.AGENTBOX_ORCHESTRATIONS ?? join(agentboxHome(), "orchestrations"),
             log: line => console.error(`[orchestrate] ${line}`),
@@ -996,6 +988,7 @@ export class Orchestrator {
       deliver: (agentId, text, conversation, workId) => {
         this.bus.deliverSystem(agentId, text, conversation, workId);
       },
+      onClose: id => this.modelRelay.endJob(id),
       log: line => console.error(`[acp] ${line}`),
     });
     this.modelRelay = new ModelRelay({ isCancelled: id => !!this.bus.workAttention?.cancelled(id),
@@ -1004,6 +997,7 @@ export class Orchestrator {
       usage: () => this.usage,
       log: line => console.error(`[model-relay] ${line}`),
     });
+    this.pendingWork?.onSettled(item => { if (item.kind === "delegate" && !item.data?.mode) this.modelRelay.endJob(item.child); });
     const inbox = options.inbox === null ? undefined : (options.inbox ??
       new Inbox<InboundMessage>(inboxPath(), line => console.error(`[inbox] ${line}`)));
     // A crash between turn.begin and inbox.start leaves both records. The turn owns
@@ -1807,6 +1801,11 @@ export class Orchestrator {
     conversation: string,
     acknowledge: () => void, { turnId, executionId }: Pick<TurnDeps, "turnId" | "executionId">
   ): Promise<TurnOutcome> {
+    // A resume or continuation may carry only the conversation. Restore the original admission.
+    if (conversation.startsWith("fork/") && inbound[0] && !inbound[0].childScope) {
+      const fork = this.pendingWork?.forks?.byChildConversation(agent.id, conversation);
+      if (fork?.childScope) inbound = [{ ...inbound[0], ...childAdmission(fork.childScope, fork.id) }, ...inbound.slice(1)];
+    }
     const principalId = inbound[0]?.principalId; await this.turnOpening(agent.id, inbound).catch(() => undefined);
     return this.executionCaller.run({
       agentId: agent.id,
@@ -1838,7 +1837,9 @@ export class Orchestrator {
 
     // Agent identity and runtime are separate: an agent may name its own provider or
     // model, and gets its own client for it. Absent, it runs on the installation's.
-    const runtime = this.runtimeForAgent(agent);
+    const primary = this.runtimeForAgent(agent);
+    const { runtime, fallbacks } = childRuntime(inbound[0]?.childScope, agentBoxId, primary,
+      this.fallbackRuntimes.for(fallbackNames(agent.profile.fallbackProviders, loadConfig(() => {}).fallbackProviders, primary.provider)));
 
     return runTurn(agent, inbound, signal, {
       ...ends,
@@ -1859,7 +1860,7 @@ export class Orchestrator {
         ? { callerIdentities: this.options.principalIdentities(this.callerFor(agent.id)!.userId!) ?? [] }
         : {}),
       skills,
-      client: runtime.client, fallbacks: this.fallbackRuntimes.for(fallbackNames(agent.profile.fallbackProviders, loadConfig(() => {}).fallbackProviders, runtime.provider)),
+      client: runtime.client, fallbacks,
       registry: this.registry,
       files: this.files,
       routineRunOf: (c, id) => this.scheduler.liveRunIn(c, id),
@@ -1921,7 +1922,7 @@ export class Orchestrator {
       boxEngines: this.boxEngines.get(this.boxEntryOf(agent.id).id),
       // The same cheap profile the summariser and the note-taker use: choosing memories is the least interesting work here.
       selectMemory: prompt => this.askCheaply(agent, prompt),
-      unheldPromise: (agentId, conversation, said) => noteUnheldPromise(this.exceptions, agentId, conversation, said),
+
       resultChecks: this.resultChecks, skillProvenance: this.skillProvenance, jobWatch: this.jobWatch, verifications: this.verifications, syncStanding: agentId => this.memoryMirror.sync(agentId), person: principalId => this.renderPerson(principalId), orgKnowledge: this.orgKnowledge, conflicts: this.conflicts, outbox: this.outboxDrafts, ...(this.spendLimits !== undefined ? { spendLimits: this.spendLimits } : {}),
       ...(this.templateSetups.has(agent.id) ? { templateSetup: this.templateSetups.get(agent.id)! } : {}),
       templates: this.templates, hooks: this.hooks,
@@ -1937,7 +1938,7 @@ export class Orchestrator {
       // Watched on the way past rather than subscribed to elsewhere: a turn that gave up
       // in a loop is the fourth pitfall source, and this is the one place that has the
       // report, the agent and what it was asked to do all in hand.
-      continueAcrossBudget: slice => this.tasks !== undefined && this.goalLoop !== undefined && continueAcrossBudget(this.tasks, slice, longRequestLimits(loadConfig().longWork, loadConfig().effort)),
+      continueAcrossBudget: slice => this.goalLoop !== undefined && this.goalLoop.registerContinuation(slice, longRequestLimits(loadConfig().longWork, loadConfig().effort)),
       ...(this.goalGate !== undefined ? { goalGate: this.goalGate } : {}),
       onEvent: event => {
         if (!inbound.some(message => message.audit) && event.type === "stuck" && event.agentId === agent.id) {
@@ -2337,7 +2338,7 @@ export class Orchestrator {
     return stopAgent(this.policy, this.bus, agentId, by, sendNow);
   }
 
-  private readonly tell = (agentId: string, text: string, conversation: string, workId?: string) => told(this.bus.deliverSystem(agentId, text, conversation, workId), agentId);
+  private readonly tell = (agentId: string, text: string, conversation: string, related?: string | WorkStamp) => told(this.bus.deliverSystem(agentId, text, conversation, related), agentId);
 
   /** `submit`, with a refusal thrown. */
   prompt(...message: Parameters<Orchestrator["submit"]>): Promise<void> { return this.submit(...message).then(orThrow); }

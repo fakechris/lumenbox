@@ -42,6 +42,13 @@ export type SandboxSecretsOutcome = { ok: SandboxSecrets } | { refused: string; 
 
 const NAME = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/;
 
+export function requestedSecrets(asked: unknown, stdin: unknown) {
+  const names = Array.isArray(asked) ? [...new Set(asked.map(item => String(item).trim()).filter(name => name !== ""))] : [];
+  const stdinName = typeof stdin === "string" && stdin.trim() !== "" ? stdin.trim() : undefined;
+  if (stdinName !== undefined && !names.includes(stdinName)) names.push(stdinName);
+  return { names, stdinName };
+}
+
 /** Resolves the secrets a sandbox command named, or says plainly why the command will not run. */
 export function sandboxSecretsFor(
   context: Pick<ToolContext, "vault" | "agent" | "caller" | "policy" | "turnId">,
@@ -50,9 +57,7 @@ export function sandboxSecretsFor(
   command: string,
   background: boolean
 ): SandboxSecretsOutcome | undefined {
-  const names = Array.isArray(asked) ? [...new Set(asked.map(item => String(item).trim()).filter(name => name !== ""))] : [];
-  const stdinName = typeof stdin === "string" && stdin.trim() !== "" ? stdin.trim() : undefined;
-  if (stdinName !== undefined && !names.includes(stdinName)) names.push(stdinName);
+  const { names, stdinName } = requestedSecrets(asked, stdin);
   if (names.length === 0) return undefined;
   const bad = names.find(name => !NAME.test(name));
   if (bad !== undefined) return { refused: `Not run: ${JSON.stringify(bad)} is not a secret's name (letters, digits and _).` };

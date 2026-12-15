@@ -90,6 +90,18 @@ export function planHash(plan: OrchestrationPlan): string {
   return createHash("sha256").update(canonical).digest("hex").slice(0, 16);
 }
 
+// The admitted run retains its original model and turn. A later turn can only discover
+// that it is still open, never replace that execution scope.
+function planBoundary(scope?: ChildScope, principalId?: unknown, taskId?: unknown) {
+  return JSON.stringify([
+    principalId ?? scope?.principalId, scope?.principalId,
+    scope?.orgReader?.member, scope?.orgReader?.gateway,
+    scope?.boxId, scope?.workId,
+    scope?.tools && [...new Set(scope.tools)].sort(),
+    taskId ?? scope?.binding?.taskId, scope?.binding?.taskId, scope?.binding?.role,
+  ]);
+}
+
 /** How many sub-agent turns a plan costs. */
 export function planCalls(plan: OrchestrationPlan): number {
   return plan.items.length + (plan.reduce !== undefined ? 1 : 0);
@@ -104,13 +116,53 @@ export function itemBrief(plan: OrchestrationPlan, index: number): string {
   );
 }
 
-export function reduceBrief(plan: OrchestrationPlan, results: readonly ItemResult[]): string {
-  const answers = results
-    .map(result => `--- item ${result.index + 1}: ${plan.items[result.index] ?? ""} (${result.status}) ---\n${result.text}`)
-    .join("\n\n");
-  return `The last step of "${plan.brief}".\n\n${(plan.reduce ?? "").split("{{results}}").join(answers)}`;
+// A transport accepting arbitrary message lengths does not imply an unbounded model window.
+// Keep short reports intact. If necessary share space across items so the tail is represented too.
+const REDUCE_CHARS = 64 * 1024;
+function clipped(text: string, limit: number) {
+  return text.length <= limit ? text : text.slice(0, limit - 1) + "…";
 }
 
+function itemReports(plan: OrchestrationPlan, results: readonly ItemResult[], budget: number, limit = Infinity) {
+  const size = results.reduce((total, r) => total + (plan.items[r.index]?.length ?? 0) + r.text.length + 40, 0);
+  const capacity = Math.floor((budget - 200) / 32);
+  const omitted = Math.max(0, results.length - capacity);
+  const visible = omitted ? [...results.slice(0, Math.ceil(capacity / 2)), ...results.slice(-Math.floor(capacity / 2))] : results;
+  const perItem = size <= budget ? Infinity : Math.floor((budget - 200) / Math.max(1, visible.length));
+  const rows: string[] = [];
+  let truncated = omitted > 0;
+  for (const result of visible) {
+    if (perItem < 80) {
+      const prefix = `#${result.index + 1} ${result.status}: `;
+      rows.push(prefix + clipped(result.text, perItem - prefix.length - 2));
+      truncated = true;
+      continue;
+    }
+    const name = plan.items[result.index] ?? "";
+    const label = clipped(name, Math.max(8, Math.floor(perItem / 4)));
+    const header = `--- item ${result.index + 1}: ${label} (${result.status}) ---\n`;
+    const text = clipped(result.text, Math.min(limit, Math.max(16, perItem - header.length - 2)));
+    truncated ||= label !== name || text !== result.text;
+    rows.push(header + text);
+  }
+  const body = rows.join("\n\n");
+  if (!truncated && body.length <= budget) return { text: body, truncated: false };
+  const notice = `[Item reports truncated. ${results.length} items in total. ${omitted} middle items omitted. State any gaps. Do not infer missing facts or repeat actions.]\n`;
+  return { text: notice + clipped(body, budget - notice.length), truncated: true };
+}
+
+function reduction(plan: OrchestrationPlan, results: readonly ItemResult[]) {
+  const parts = (plan.reduce ?? "").split("{{results}}");
+  parts[0] = `The last step of "${plan.brief}".\n\n${parts[0]}`;
+  if (parts.length < 2) return undefined;
+  const room = Math.floor((REDUCE_CHARS - parts.join("").length) / (parts.length - 1));
+  if (room < 512) return undefined;
+  const reports = itemReports(plan, results, room);
+  return { brief: parts.join(reports.text), truncated: reports.truncated };
+}
+
+import { requiresReconciliation } from "./routine-retry-policy.ts";
+import { itemScope, type ChildScope } from "./child-scope.ts";
 export interface OrchestrationDeps {
   returnFor?: (agentId:string,conversation:string,workId:string) => import("../agents/work-attention.ts").WorkReturn | undefined;
   isCancelled?: (workId: string) => boolean;
@@ -123,11 +175,11 @@ export interface OrchestrationDeps {
    * Runs one sub-agent turn in a fork conversation of the agent and returns its final message,
    * handoff line included. Throws when the turn could not run.
    */
-  runChild: (agentId: string, conversation: string, brief: string, workId?: string, parent?: string) => Promise<string>;
+  runChild: (agentId: string, conversation: string, brief: string, workId?: string, parent?: string, scope?: ChildScope, itemId?: string) => Promise<string>;
   /** Reads the handoff line off a child's answer (tools.ts `readHandoff`). */
   readHandoff: (text: string) => { status: "done" | "partial" | "blocked" | "unstated"; body: string; reason?: string };
   /** Queues a system note durably in the conversation; returns whether it was admitted. */
-  deliver: (agentId: string, text: string, conversation: string, workId?: string) => boolean;
+  deliver: (agentId: string, text: string, conversation: string, workId?: string, scope?: ChildScope) => boolean;
   /** Where each plan's answers are kept, one file per plan hash. Resolved when first needed. */
   resultsDir: string | (() => string);
   confirmAt?: number;
@@ -150,6 +202,7 @@ export interface PlanBoard {
 }
 
 interface Running {
+  scope?: ChildScope;
   workId?: string;
   id: string;
   agentId: string;
@@ -180,6 +233,17 @@ export function orchestrationSettings(env: NodeJS.ProcessEnv): Pick<Orchestratio
 }
 
 export class Orchestrations {
+  private readonly executing = new Map<string, { running: Running; index: number }>();
+
+  // On interruption a recorded receipt always wins. Until then, do not repeat an uncertain write.
+  beforeAction(conversation: string, name: string, input: Record<string, unknown>) {
+    const item = this.executing.get(conversation);
+    if (!item || !requiresReconciliation(name, input)) return;
+    this.keep(item.running, { index: item.index, status: "blocked",
+      text: `Interrupted during ${name} in ${conversation}. Check the original receipt before doing more work. Do not repeat the operation.` });
+    this.executing.delete(conversation);
+  }
+
   private readonly active = new Map<string, Promise<void>>();
 
   constructor(private readonly deps: OrchestrationDeps) {}
@@ -228,23 +292,30 @@ export class Orchestrations {
     const plan = work.data?.plan as OrchestrationPlan | undefined;
     if (plan === undefined || !Array.isArray(plan.items)) return undefined;
     const cards = Array.isArray(work.data?.cards) ? (work.data.cards as unknown[]).map(String) : [];
-    return { workId: work.workId, id: work.id, agentId: work.agentId, parent: work.parent, plan, hash: String(work.data?.hash ?? planHash(plan)), cards };
+    return { ...(work.data?.scope ? { scope: work.data.scope as ChildScope } : {}), workId: work.workId, id: work.id, agentId: work.agentId, parent: work.parent, plan, hash: String(work.data?.hash ?? planHash(plan)), cards };
   }
 
   /**
    * Takes a plan from a turn. Returns what the model is told, and the approval when the person has
    * to confirm first. A plan identical to one still open is not started twice.
    */
-  submit(input: { taskId?:string; workId?: string; principalId?: string | undefined; agentId: string; agentName: string; parent: string; plan: OrchestrationPlan }): { text: string; approval?: { id: string } } {
+  submit(input: { scope?: ChildScope; taskId?:string; workId?: string; principalId?: string | undefined; agentId: string; agentName: string; parent: string; plan: OrchestrationPlan }): { text: string; approval?: { id: string } } {
     if (input.workId && this.deps.isCancelled?.(input.workId)) return {text:"Work cancelled; no plan was started."};
     const hash = planHash(input.plan);
     const calls = planCalls(input.plan);
-    const already = this.open().find(work => work.agentId === input.agentId && work.data?.hash === hash);
+    const boundary = planBoundary(input.scope, input.principalId, input.taskId);
+    const already = this.open().find(work =>
+      work.agentId === input.agentId && work.parent === input.parent && work.workId === input.workId &&
+      work.data?.hash === hash &&
+      planBoundary(work.data.scope as ChildScope | undefined, work.data.principalId, work.data.taskId) === boundary);
     if (already !== undefined) {
+      const routes = (s?: ChildScope) => JSON.stringify([s?.runtime, s?.worker?.runtime, s?.summaryWorker?.runtime]);
+      const changed = routes(input.scope) !== routes(already.data?.scope as ChildScope | undefined);
       return {
         text:
           `This plan is already ${already.admitted ? "running" : "waiting for the person to confirm"}; its result will ` +
-          `arrive here as one message. Do not submit it again.`,
+          "arrive here as one message. Do not submit it again." +
+          (changed ? " The requested model change was not applied. This plan keeps its original models to avoid repeating actions." : ""),
       };
     }
     const confirmAt = this.deps.confirmAt ?? Infinity;
@@ -269,7 +340,7 @@ export class Orchestrations {
       parent: input.parent,
       child: `plan:${hash}`,
       brief: input.plan.brief,
-      data: { plan: input.plan, hash, ...(approval !== undefined ? { approvalId: approval.id } : {}) },
+      data: { plan: input.plan, hash, principalId: input.principalId, taskId: input.taskId, ...(input.scope ? { scope: input.scope } : {}), ...(approval !== undefined ? { approvalId: approval.id } : {}) },
     });
     let cards: string[] = [];
     try {
@@ -291,7 +362,7 @@ export class Orchestrations {
           `resubmit, poll, or predict it.`,
       };
     }
-    this.start({ workId: input.workId, id, agentId: input.agentId, parent: input.parent, plan: input.plan, hash, cards });
+    this.start({ ...(input.scope ? { scope: input.scope } : {}), workId: input.workId, id, agentId: input.agentId, parent: input.parent, plan: input.plan, hash, cards });
     return {
       text:
         `Started ${calls} sub-agent turn(s) for "${input.plan.brief}" in the background. The result arrives ` +
@@ -311,7 +382,7 @@ export class Orchestrations {
         continue;
       }
       const words = planEnded(running.plan.brief, ending);
-      if (this.deps.deliver(work.agentId, words.agent, work.parent, work.workId)) {
+      if (this.deps.deliver(work.agentId, words.agent, work.parent, work.workId, running.scope)) {
         this.deps.pendingWork.dropped(work.id, ending.how);
         for (const card of running.cards) this.deps.board?.settle(card, "failed", words.card);
       }
@@ -335,7 +406,7 @@ export class Orchestrations {
         continue;
       }
       if (waiting.has(String(work.data.approvalId))) continue;
-      if (this.deps.deliver(work.agentId, `[The plan "${running.plan.brief}" was waiting for a confirmation that is gone after a restart; nothing ran. Submit it again if it is still wanted.]`, work.parent, work.workId)) {
+      if (this.deps.deliver(work.agentId, `[The plan "${running.plan.brief}" was waiting for a confirmation that is gone after a restart; nothing ran. Submit it again if it is still wanted.]`, work.parent, work.workId, running.scope)) {
         this.deps.pendingWork.dropped(work.id, "restart");
         for (const card of running.cards) this.deps.board?.settle(card, "failed", "its confirmation was lost in a restart; nothing ran");
         outcome.closed += 1;
@@ -359,14 +430,20 @@ export class Orchestrations {
   }
 
   private async runOne(running: Running, index: number, brief: string): Promise<ItemResult> {
-    const conversation = `fork/${running.parent}-plan-${running.hash.slice(0, 8)}-${index < 0 ? "reduce" : index + 1}-${Date.now().toString(36)}`;
+    const conversation = `fork/${running.parent}-plan-${running.id}-${index < 0 ? "reduce" : index + 1}-${Date.now().toString(36)}`;
+    this.executing.set(conversation, { running, index });
     try {
-      const said = await this.deps.runChild(running.agentId, conversation, brief, running.workId, running.parent);
+      const said = await this.deps.runChild(running.agentId, conversation, brief, running.workId, running.parent, itemScope(running.scope, index), `${running.id}/${index}`);
       const handoff = this.deps.readHandoff(said);
       const text = handoff.body.trim() === "" ? "(said nothing)" : handoff.body.trim();
-      return { index, status: handoff.status, text: handoff.reason !== undefined && handoff.status !== "done" ? `${text}\n(${handoff.reason})` : text };
+      if (handoff.reason === undefined || handoff.status === "done") return { index, status: handoff.status, text };
+      // Item cards use the first line of the answer. A reducer has no card and its preview can be clipped.
+      const reason = `(${handoff.reason})`;
+      return { index, status: handoff.status, text: index < 0 ? `${reason}\n${text}` : `${text}\n${reason}` };
     } catch (error) {
       return { index, status: "failed", text: error instanceof Error ? error.message : String(error) };
+    } finally {
+      this.executing.delete(conversation);
     }
   }
 
@@ -396,7 +473,12 @@ export class Orchestrations {
     if (running.plan.reduce !== undefined) {
       summary = known.get(-1);
       if (summary === undefined) {
-        summary = await this.runOne(running, -1, reduceBrief(running.plan, items));
+        const input = reduction(running.plan, items);
+        summary = input ? await this.runOne(running, -1, input.brief)
+          : { index: -1, status: "failed", text: "The summary instructions leave no room for item reports." };
+        if (input?.truncated && summary.status === "done") {
+          summary = { ...summary, status: "partial", text: "Summary based on truncated item reports.\n" + summary.text };
+        }
         if (running.workId && this.deps.isCancelled?.(running.workId)) return;
         this.keep(running, summary);
       }
@@ -406,17 +488,13 @@ export class Orchestrations {
     const incomplete = summary?.status === "done" ? undefined : summary?.status;
     const outcome = incomplete && counts.result === "done" ? "partial" : counts.result;
     const status = incomplete ? `${outcome} (${counts.doneCount} of ${items.length} items done; summary ${incomplete})` : describeRunResult(counts);
-    const header = `[The plan "${running.plan.brief}" finished ${status}.`;
-    const body =
-      summary !== undefined
-        ? `${header} The summary:]\n\n${summary.text}`
-        : `${header}]\n\n${items
-            .map(result => {
-              const text = result.text.length > ITEM_REPORT_CHARS ? `${result.text.slice(0, ITEM_REPORT_CHARS)}\n… (cut at ${ITEM_REPORT_CHARS} characters)` : result.text;
-              return `--- item ${result.index + 1}: ${running.plan.items[result.index] ?? ""} (${result.status}) ---\n${text}`;
-            })
-            .join("\n\n")}`;
-    if (this.deps.deliver(running.agentId, body, running.parent, running.workId)) {
+    const header = `[The plan "${clipped(running.plan.brief, ITEM_REPORT_CHARS)}" finished ${status}.`;
+    const body = summary?.status === "done"
+      ? `${header} The summary:]\n\n${summary.text}`
+      : summary
+        ? `${header} Keep these results. Do not repeat completed actions.]\n${clipped(summary.text, ITEM_REPORT_CHARS)}\n\n${itemReports(running.plan, items, REDUCE_CHARS).text}`
+        : `${header}]\n\n${itemReports(running.plan, items, REDUCE_CHARS - header.length - 3, ITEM_REPORT_CHARS).text}`;
+    if (this.deps.deliver(running.agentId, body, running.parent, running.workId, running.scope)) {
       this.deps.pendingWork.commit([{ id: running.id, how: outcome, why: status }]);
       if (running.cards.length === running.plan.items.length) running.cards.forEach((card, index) => { const item = known.get(index); if (item !== undefined) this.deps.board?.settle(card, item.status, item.text); });
       else for (const card of running.cards) this.deps.board?.settle(card, outcome === "failed" || incomplete ? "failed" : outcome, status);

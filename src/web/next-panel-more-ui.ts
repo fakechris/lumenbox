@@ -33,8 +33,8 @@ function forksBlock(task) {
   var box = section(t("ui.next.panel.forks", { n: forks.length })), list = el("div", "fork-strip");
   forks.forEach(function (fork) {
     var last = (fork.steps || [])[(fork.steps || []).length - 1] || {}, step = "ui.next.fork.step." + String(last.event || "").replace("fork.", "");
-    var did = [fork.waitingFor || fork.reason || (MSG[step] ? t(step) : ""), agoText(fork.lastAt)].filter(Boolean).join(" · ");
-    list.appendChild(renderForkChip(Object.assign({}, fork, { waitingFor: "", doing: "", scope: "", reason: did }), function () { openTaskFork(fork, task); }));
+    var did = [fork.waitingFor || forkDisplay(fork).reason || (MSG[step] ? t(step) : ""), agoText(fork.lastAt)].filter(Boolean).join(" · ");
+    list.appendChild(renderForkChip(fork, function () { openTaskFork(fork, task); }, did));
   });
   box.appendChild(list);
   return box;

@@ -1,88 +1,84 @@
-/**
- * A routine's declared send made with a bare shell command goes through the same gate (INV-2972).
- *
- * A routine declares where it sends (`outbound: send_alert:dingtalk:cid_ops` in its SKILL.md), and
- * SendRoutineMessage holds that send to a person's grant for this version of the routine. A shell
- * command reaches the same chat with no tool in between — the incident's path — so before the gate
- * judges a `bash` call in a routine's conversation, the host asks whether the command is that send:
- * it names a declared target, or runs one of the routine's own files that names one. If it is, the
- * call carries the routine's declaration and the hash of its files read now, and the gate decides it
- * like any declared send: refused without a grant for this exact version, and with one still subject
- * to every other question the gate asks.
- *
- * What this does not see: a target assembled at run time (an environment variable, a file outside
- * the routine's folder, a download, a string built in the shell). That is egress in general, not the
- * routine's declared step.
- */
-
-import type { PolicyRequest } from "./policy.ts";
-import type { RoutineOutboundAction, RoutineOutboundDeclaration } from "./routine-grants.ts";
-import { ROUTINE_OUTBOUND_TOOL } from "./routine-outbound.ts";
+/** Enforce capabilities before launch. The host cannot infer a CLI's effect or recipient. */
+import { createHash } from "node:crypto";
+import { routineExternal } from "./side-effects.ts";
+import { requestedSecrets } from "./sandbox-secrets.ts";
+import type { PolicyGate, PolicyRequest } from "./policy.ts";
+import { routineStateDir } from "./box-paths.ts";
 import { markRoutineParked } from "./routine-outcome.ts";
-import { isRoutineConversation, routineOfConversation } from "./routine-session.ts";
+import { routineOfConversation } from "./routine-session.ts";
 import type { ToolContext } from "./tools.ts";
 
 type ToolRequest = Extract<PolicyRequest, { kind: "tool" }>;
+type Launch = { request: ToolRequest; offline?: boolean; notice?: string; stateDir?: string; cwdFile?: string; restore?: boolean };
 
-/** Whether `text` holds `word` standing on its own: not inside a longer identifier. */
-export function namesWord(text: string, word: string): boolean {
-  if (word === "") return false;
-  const escaped = word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  return new RegExp(`(^|[^A-Za-z0-9_-])${escaped}($|[^A-Za-z0-9_-])`).test(text);
-}
+type LaunchContext = Pick<ToolContext, "routineParent" | "routineOriginOf" | "conversation" | "routineRunOf" |
+  "routineOutbound" | "boxKind" | "boxWorkDir" | "defaultCwd" | "mcp"> & {
+  agent: { id: string };
+  registry?: ToolContext["registry"];
+  policy?: Partial<Pick<PolicyGate, "checkRoutineOutbound">>;
+  check?: { slug: string; hostOutbound?: boolean; boxId?: string };
+};
 
-/** The declarations a command reaches: named in it, or named in one of the routine's files that it names. */
-export function declarationsReached(
-  command: string,
-  declared: readonly RoutineOutboundDeclaration[],
-  routine: { dir: string; files: Readonly<Record<string, string>> }
-): RoutineOutboundDeclaration[] {
-  const named = (text: string) => declared.filter(item => namesWord(text, item.target));
-  const direct = named(command);
-  if (direct.length > 0) return direct;
-  for (const [name, content] of Object.entries(routine.files)) {
-    // SKILL.md names its targets in its own frontmatter; reading it is not sending.
-    if (name === "SKILL.md") continue;
-    const path = name.startsWith("/") ? name : `${routine.dir}/${name}`;
-    const base = name.slice(name.lastIndexOf("/") + 1);
-    if (!(command.includes(path) || namesWord(command, name) || namesWord(command, base))) continue;
-    const through = named(content);
-    if (through.length > 0) return through;
-  }
-  return [];
-}
-
-/**
- * The gate request for a tool call, with the routine's declared send attached when a shell command in
- * a routine's conversation is one; or the refusal when it is and no grant covers it.
- */
-export async function routineShellGate(request: ToolRequest, context: ToolContext): Promise<{ request: ToolRequest } | { refused: string }> {
-  const conversation = context.conversation ?? "";
-  const bridge = context.routineOutbound, policy = context.policy;
-  if (request.tool !== "bash" || !isRoutineConversation(conversation) || bridge === undefined || policy === undefined) return { request };
-  const slug = routineOfConversation(conversation);
+export async function routineShellGate(request: ToolRequest, context: LaunchContext): Promise<Launch | { refused: string }> {
+  const mcp = !!request.gateway || context.mcp?.owns(request.tool);
+  // Structured sends have a separate exact-route check and approval queue.
+  if (!mcp && (request.tool === "SendRoutineMessage" || !routineExternal(request.tool))) return { request };
+  const input = request.input;
+  if (!mcp && request.tool === "Delegate" && typeof input.session_id === "string" && input.session_id &&
+      (input.close === true || input.cancel === true)) return { request };
+  const conversation = context.routineParent?.conversation ?? context.conversation ?? "";
+  const runOf = context.routineParent ? context.routineOriginOf : context.routineRunOf;
+  const run = runOf?.(conversation);
+  const slug = context.check?.slug ?? context.routineParent?.routineSlug ?? run?.routineSlug ?? routineOfConversation(conversation);
   if (slug === undefined) return { request };
-  const declared = await bridge.declared(slug, context.agent.id);
-  if (declared === undefined) return { request };
-  const resolved = await bridge.resolve(slug, context.agent.id);
-  if (resolved === undefined) return { request };
-  const command = String(request.input.command ?? "");
-  const reached = declarationsReached(command, declared, resolved);
-  if (reached.length === 0) return { request };
-  const sendInstead = `Send it with ${ROUTINE_OUTBOUND_TOOL}: the host holds it in the Outbox for a person to approve this version of the routine. Nothing was sent.`;
-  // A refused send blocks the run, on the Run as it is refused: a `done` declared later in the run does not undo it (INV-2973).
-  const refuse = (refused: string) => {
-    markRoutineParked(context.routineRunOf, conversation, { reason: `a shell send to a declared chat was refused: ${refused.replace(/^Outcome: refused — /, "").slice(0, 200)}` });
-    return { refused };
+  const stateDir = routineStateDir({ kind: context.boxKind, workDir: context.boxWorkDir }, slug) + "/data";
+  const { routineOutbound: bridge, policy, agent } = context;
+  const bound = context.check?.hostOutbound || context.routineParent?.hostOutbound || run?.hostOutbound;
+  const origin = context.routineParent?.agentId ?? agent.id;
+  const restricted = (reason: string): Launch | { refused: string } => {
+    const why = reason + " The signed-in owner can review this version under Automations → Outbound permissions.";
+    if (!mcp && request.tool === "bash" && context.boxKind !== "host" && input.network !== true &&
+        !input.desktop && !requestedSecrets(input.secrets, input.secret_stdin).names.length) {
+      const session = createHash("sha256").update(JSON.stringify([agent.id, context.conversation])).digest("hex");
+      const cwdFile = context.check || input.background === true ? undefined : stateDir + "/.cwd-" + session;
+      return { request, stateDir, cwdFile, restore: !input.cwd && !context.defaultCwd, offline: true, notice: "Network isolated for this shell command only. " + why + "\n" };
+    }
+    if (!run?.parked?.draftId) markRoutineParked(runOf, conversation, { reason: "Network launch refused. " + why });
+    return { refused: "Outcome: refused — " + (request.tool === "bash" ? "no command ran. " : "tool did not run. ") + why };
   };
-  if (resolved.unverified !== undefined) {
-    return refuse(`Outcome: refused — this command sends to a chat routine "${slug}" declares, and the routine could not be verified on disk (${resolved.unverified}). ${sendInstead}`);
+
+  const unreadable = "The current routine definition or its outbound permissions could not be verified.";
+  let declared: readonly import("./routine-grants.ts").RoutineOutboundDeclaration[] | undefined;
+  let resolved: import("./routine-outbound.ts").RoutineOutboundResolution | undefined;
+  try {
+    declared = bridge ? await bridge.declared(slug, origin) : undefined;
+    const required = bridge?.required?.(slug, origin, !!declared?.length);
+    if (bridge?.unavailable?.()) {
+      const reason = "Cannot verify outbound permissions. Restore the host routine ledger before running commands.";
+      if (!run?.parked?.draftId) markRoutineParked(runOf, conversation, { reason });
+      return { refused: "Outcome: refused — " + reason };
+    }
+    if (!bound && !required && !declared?.length) return { request, stateDir };
+    resolved = await bridge?.resolve(slug, agent.id);
+  } catch { return restricted(unreadable); }
+  if (context.routineParent?.runId && run?.state !== "taken")
+    return restricted("The originating routine run is no longer active.");
+  const boxId = context.check?.boxId ?? context.registry?.boxOf?.(agent.id)?.id;
+  if (!policy?.checkRoutineOutbound || !declared?.length || !resolved?.contentHash || resolved.unverified || resolved.slug !== slug ||
+      (boxId && resolved.boxId !== boxId) || declared.length !== resolved.declared?.length ||
+      declared.some(({ action, channel, target }) => !resolved.declared?.some(d =>
+        d.action === action && d.channel === channel && d.target === target))) {
+    return restricted(unreadable);
   }
-  const checks = reached.map(item => ({ slug: resolved.slug, contentHash: resolved.contentHash, action: item.action as RoutineOutboundAction, channel: item.channel, target: item.target }));
-  for (const check of checks) {
-    const verdict = policy.checkRoutineOutbound({ ...check, agentId: context.agent.id });
-    if (!verdict.allowed) return refuse(`Outcome: refused — ${verdict.message} ${sendInstead}`);
+  // The shell is opaque. A partial grant cannot unlock it. Target-level enforcement
+  // and delivery receipts are available only for structured host sends.
+  const checks = declared.map(({ action, channel, target }) => ({
+    slug, contentHash: resolved.contentHash, action, channel, target,
+  }));
+  // A teammate needs its own approval as well. It cannot lend its grant to the originator.
+  for (const agentId of new Set([origin, agent.id])) for (const check of checks) {
+    const verdict = policy.checkRoutineOutbound({ ...check, agentId });
+    if (!verdict.allowed) return restricted(verdict.message);
   }
-  // Every target it reaches is granted; the gate re-checks the first and asks everything else it asks of a command.
-  return { request: { ...request, routineOutbound: checks[0]! } };
+  return { request: { ...request, routineOutbound: checks[0] }, stateDir };
 }

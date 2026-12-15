@@ -2,7 +2,7 @@
      title: The Delegate support matrix: presets × providers × scenarios
      family: guide
      status: current
-     updated: 2026-10-26
+     updated: 2026-12-14
 -->
 # The Delegate support matrix: presets × providers × scenarios
 
@@ -31,6 +31,12 @@ server does. Each cell gets a scratch `AGENTBOX_HOME` and its own directory unde
 A preset with no session form (opencode, pi: one-shot `run`) gets n/a for followup and recycle
 with that reason. A missing engine is a FAIL naming the pinned package; `--install` runs
 Delegate's own install job and waits for it, reporting the job's exit and log tail when it fails.
+
+Since INV-3086 the release image carries opencode and pi only; claude and mcode are pinned in
+`docker/box/engine-versions.json` and named `onRequest` in the image's contract, so on a box from
+that image their cells need `--install` (the install is part of what the cell proves). An image
+built with `LUMENBOX_RELEASE_ENGINES=opencode,claude,pi,mcode` carries all four, as every release
+before it did.
 
 ```
 node --experimental-transform-types scripts/preset-matrix.mjs --dry-run
