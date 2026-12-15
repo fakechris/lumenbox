@@ -60,7 +60,7 @@ const DECLARED: Record<string, SideEffect & { mixed?: boolean; external?: boolea
   WebFetch: { explore: true, external: true, tier: "observe" },
   PoppyDiscover: { explore: true, external: true, tier: "observe" },
   // Decided per call by its method, like connector_request (sideEffectOf); this is the default.
-  PoppyRequest: { tier: "reach", action: "send a signed request to a company" },
+  PoppyRequest: { mixed: true, tier: "reach", action: "send a signed request to a company" },
   PoppyStatus: { explore: true, external: true, tier: "observe" },
   // A message the agent wrote, sent to a company's own agent: past the box, to somebody else.
   PoppyConverse: { tier: "reach", action: "send a message to a company's agent" },
@@ -146,6 +146,12 @@ const DECLARED: Record<string, SideEffect & { mixed?: boolean; external?: boolea
 export function routineExternal(name: string): boolean {
   const entry = Object.hasOwn(DECLARED, name) ? DECLARED[name] : undefined;
   return !entry || !!entry.external || entry.tier === "reach" || entry.tier === "credential" || entry.tier === "irreversible";
+}
+
+/** Only a fixed declaration can be a floor for every call. A sample input cannot prove that. */
+export function fixedToolTier(name: string): SideEffectTier | undefined {
+  const entry = Object.hasOwn(DECLARED, name) ? DECLARED[name] : undefined;
+  return entry?.mixed ? undefined : entry?.tier;
 }
 
 export function routineReadDefaults(): string[] {
