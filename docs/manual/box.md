@@ -27,6 +27,11 @@ the sidebar, where the footer shows the sandbox and each agent's row shows what 
   is hundreds of megabytes.
 - **Update the sandbox:** Settings → Sandboxes shows an available image update at the top. Choose
   *Apply update* to wait for the agents to finish their work before updating.
+- **Personal Kubernetes sandboxes** can be updated by their owner or an organisation admin. In Settings → Sandboxes,
+  choose *Update sandbox* on the relevant sandbox and compare the current image with the organisation image.
+  If an agent or background job is active, retry when it finishes. Confirming briefly disconnects the desktop.
+  Files, settings and agents stay in place. If verification fails, the server tries to restore the previous image.
+  If the sandbox remains unavailable, choose *Restore or retry*.
 - **Add a sandbox:** press `+ box` in the sandbox bar at the top, or Settings → Sandboxes → *Attach* to
   drive a sandbox on another machine.
 - **Watch an agent:** pick the agent, then open the *Desktop* tab on the right.

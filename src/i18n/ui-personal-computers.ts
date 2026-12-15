@@ -28,7 +28,7 @@ export const UI_PERSONAL_COMPUTERS: Record<string, readonly [string, string]> = 
   "ui.personal.state.interrupted": ["操作中断", "Interrupted"],
   "ui.personal.update": ["更新沙盒", "Update sandbox"],
   "ui.personal.updateTitle": ["更新「{name}」？", "Update {name}?"],
-  "ui.personal.target": ["组织目标镜像 {image}", "Organisation image {image}"],
+  "ui.personal.target": ["组织目标镜像{image}", "Organisation image {image}"],
   "ui.personal.updateNote": ["更新会短暂断开桌面。文件、配置和智能体会保留。若有智能体或后台任务正在运行，请等它们结束后再试。", "The desktop will disconnect briefly. Files, settings and agents stay in place. If an agent or background job is active, try again when it finishes."],
   "ui.personal.update.updated": ["沙盒已更新并重新连接", "Sandbox updated and reconnected."],
   "ui.personal.update.rolled_back": ["更新未通过检查，已恢复原镜像并重新连接。", "The update failed verification. The previous image is running and connected again."],
