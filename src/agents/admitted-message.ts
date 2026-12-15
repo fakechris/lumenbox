@@ -4,7 +4,11 @@ import type { GoalMarker } from "../host/goal-mode.ts";
 import type { ResumeMarker } from "../host/resume.ts";
 import type { Lane } from "./admission-options.ts";
 
+/** Assigned by the bus at the door, before focus and durable admission. */
+export type AdmissionKind = "person" | "host" | "peer-request" | "peer-notice";
+
 export interface InboundMessage {
+  admissionKind?: AdmissionKind; // absent on older inbox entries
   orgReader?: import("../host/org-reads.ts").MemberStamp;
   jobBatch?: import("./job-receipt.ts").JobBatch;
   /** Explicit transport relation; no component infers task ownership from conversation activity. */
