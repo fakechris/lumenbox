@@ -1,3 +1,4 @@
+import { fixtureAdmission } from "../testing/admission.ts";
 /**
  * The one intake for events, on the real stack with a scripted model (INV-2643, docs/117 §3.3, docs/43).
  *
@@ -76,7 +77,7 @@ async function hostOver(world: { bus: AgentBus; registry: AgentRegistry; frontId
         const run = runRoutine({
           registry, bus, usage: { spentByTurns: () => 0 },
           prompt: (who, text, options) => registry.withContext(who, options.conversation ?? "main", async () => {
-            bus.sendFromUser(who, text, options);
+            bus.sendFromUser(who, text, fixtureAdmission(options));
             await bus.runExclusive(who, { conversation: options.conversation ?? "main" });
           }),
           settleIn: (agentId, conversation) => conversationIdle(bus, agentId, conversation),
@@ -112,7 +113,7 @@ async function hostOver(world: { bus: AgentBus; registry: AgentRegistry; frontId
     const ask = async (chat: string, messageId: string, text: string): Promise<void> => {
       const conversation = conversationIdFor(chat);
       const reply = await answerEvent(intake, { agentId: frontId, subject: text, conversation, replyTo: chat, messageId }, async () => {
-        bus.sendFromUser(frontId, text, { conversation, steerable: false, messageId });
+        bus.sendFromUser(frontId, text, fixtureAdmission({ conversation, steerable: false, messageId }));
         await bus.runExclusive(frontId, { userDriven: true, conversation });
         await conversationIdle(bus, frontId, conversation);
         return replyFor(frontId, messageId, conversation);

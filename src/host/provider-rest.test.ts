@@ -1,3 +1,4 @@
+import { fixturePrompt } from "../testing/admission.ts";
 /**
  * A plan that is out of usage is not a busy provider (INV-1577): it is not retried, and the account
  * rests for every agent at once, with one call per rest window to find out whether it came back.
@@ -144,9 +145,9 @@ test("scenario: five agents' turns on an exhausted plan — one call reaches the
       onBusEvent: event => { if (event.type === "turn_failed") errors.push(event.error); } });
 
     // The first agent's turn finds out; the four whose turns come after it never reach the provider.
-    await orch.prompt(agents[0]!.id, "what changed today?", { userId: "chris" }).catch(() => undefined);
+    await orch.prompt(agents[0]!.id, "what changed today?", { userId: "chris" }, fixturePrompt({ userId: "chris" }, {})).catch(() => undefined);
     assert.equal(calls, 1, "the first call, and not retried");
-    const waited = await Promise.allSettled(agents.slice(1).map(agent => orch.prompt(agent.id, "what changed today?", { userId: "chris" })));
+    const waited = await Promise.allSettled(agents.slice(1).map(agent => orch.prompt(agent.id, "what changed today?", { userId: "chris" }, fixturePrompt({ userId: "chris" }, {}))));
     for (const outcome of waited) if (outcome.status === "rejected") errors.push(String((outcome.reason as Error)?.message ?? outcome.reason));
     assert.equal(calls, 1, "one call for five agents, not three per agent");
     assert.equal(notices.filter(event => event.type === "resting").length, 1, "people hear once");
@@ -154,7 +155,7 @@ test("scenario: five agents' turns on an exhausted plan — one call reaches the
 
     exhausted = false;
     clock += 15 * 60_000 + 1;
-    await orch.prompt(agents[0]!.id, "and now?", { userId: "chris" });
+    await orch.prompt(agents[0]!.id, "and now?", { userId: "chris" }, fixturePrompt({ userId: "chris" }, {}));
     assert.equal(calls, 2, "the probe");
     const last = registry.readTranscript(agents[0]!.id).at(-1) as { text?: string; blocks?: { text?: string }[] };
     assert.match(JSON.stringify(last), /Here is the summary/);

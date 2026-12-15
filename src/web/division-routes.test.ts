@@ -1,3 +1,4 @@
+import { fixtureAdmission } from "../testing/admission.ts";
 /**
  * The division of work through the real server (INV-1667): a thread's forks are folded under it on
  * `/api/conversations`, a task's forks ride on it on `/api/tasks`, and a fork's thread refuses a
@@ -117,7 +118,7 @@ test("fork cancel route waits for its child turn to stop before recording cancel
         else signal.addEventListener("abort", () => resolve(), { once: true });
       });
     });
-    bus.sendFromUser(agent.id, "work", { conversation: child });
+    bus.sendFromUser(agent.id, "work", fixtureAdmission({ conversation: child }));
     const turn = bus.runExclusive(agent.id, { conversation: child });
     const deadline = Date.now() + 5_000;
     while (!bus.isActive(agent.id, child) && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 5));
@@ -220,7 +221,7 @@ test("a lost attached-Box job watch cannot authorize fork worktree cleanup", asy
     const bus = new TestBus(registry, async (_record, _inbound, signal) => {
       await new Promise<void>(resolve => signal.aborted ? resolve() : signal.addEventListener("abort", () => resolve(), { once: true }));
     });
-    bus.sendFromUser(agent.id, "work", { conversation: child });
+    bus.sendFromUser(agent.id, "work", fixtureAdmission({ conversation: child }));
     const turn = bus.runExclusive(agent.id, { conversation: child });
     const deadline = Date.now() + 5_000;
     while (!bus.isActive(agent.id, child) && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 5));

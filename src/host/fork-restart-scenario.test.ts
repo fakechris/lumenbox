@@ -1,3 +1,4 @@
+import { fixtureAdmission, fixturePrompt } from "../testing/admission.ts";
 /**
  * Background forks across a restart of the host, on the real stack (INV-2644, docs/43).
  *
@@ -155,7 +156,7 @@ test("a background fork in the middle of its work when the host restarts goes on
       }
       return /Started 1 fork in the background/.test(seen(request)) ? say("On it.") : call("Fork", { briefs: ["look up alpha"], background: true });
     });
-    void first.prompt(f.ada.id, "Look up alpha.");
+    void first.prompt(f.ada.id, "Look up alpha.", undefined, fixturePrompt(undefined, {}));
     await settled(() => forkRounds === 2 && first.bus.activeTurnsOf(f.ada.id) === 1, "the fork is in its second round and the parent's turn is over");
     const [fork] = forksOf(first, f.ada.id);
     assert.ok(fork, "the fork is on record");
@@ -206,7 +207,7 @@ test("a background fork that keeps taking the host down ends as partial with wha
       return /Started 1 fork in the background/.test(seen(request)) ? say("On it.") : call("Fork", { briefs: ["look up beta"], background: true });
     };
     const first = await f.start(dying);
-    void first.prompt(f.ada.id, "Look up beta.");
+    void first.prompt(f.ada.id, "Look up beta.", undefined, fixturePrompt(undefined, {}));
     await settled(() => forkRounds === 2 && first.bus.activeTurnsOf(f.ada.id) === 1, "the fork is in its second round and the parent's turn is over");
     const fork = forksOf(first, f.ada.id)[0]!;
 
@@ -256,7 +257,7 @@ test("a background fork whose turn fails after the host restarts is reported to 
       }
       return /Started 1 fork in the background/.test(seen(request)) ? say("On it.") : call("Fork", { briefs: ["look up delta"], background: true });
     });
-    void first.prompt(f.ada.id, "Look up delta.");
+    void first.prompt(f.ada.id, "Look up delta.", undefined, fixturePrompt(undefined, {}));
     await settled(() => forkRounds === 2 && first.bus.activeTurnsOf(f.ada.id) === 1, "the fork is in its second round and the parent's turn is over");
     const fork = forksOf(first, f.ada.id)[0]!;
 
@@ -297,7 +298,7 @@ test("a fork a steer started again survives a restart: it goes on and reports on
       if (steered) return say("Told it to take B.");
       return /Started 1 fork in the background/.test(text) ? say("On it.") : call("Fork", { briefs: ["pick a candidate"], background: true });
     });
-    void first.prompt(f.ada.id, "Pick a candidate.");
+    void first.prompt(f.ada.id, "Pick a candidate.", undefined, fixturePrompt(undefined, {}));
     await settled(() => forkRounds === 2 && first.bus.activeTurnsOf(f.ada.id) === 1, "the steered fork is at work again and the parent's turn is over");
     const fork = forksOf(first, f.ada.id)[0]!;
     assert.equal(fork.status, "running");
@@ -342,7 +343,7 @@ test("a fork a steer started again whose turn then fails is reported to its pare
       if (steered) return say("Reading D could not be taken; I will say so.");
       return /Started 1 fork in the background/.test(text) ? say("On it.") : call("Fork", { briefs: ["pick a reading"], background: true });
     });
-    void orch.prompt(f.ada.id, "Pick a reading.");
+    void orch.prompt(f.ada.id, "Pick a reading.", undefined, fixturePrompt(undefined, {}));
     const reports = () => forksOf(orch, f.ada.id)[0]?.steps.filter(step => step.event === "fork.reported").length ?? 0;
     await settled(() => reports() === 2 && orch.pendingWork!.open().length === 0, "the steered fork reported a second time");
     await orch.settle(5_000);
@@ -365,7 +366,7 @@ for (const pausedWhen of ["before the fork starts", "in the middle of the fork's
         dirFor: id => orch.registry.dirFor(id),
         interrupt: (ids, why) => orch.bus.interruptAgents(ids, why),
         box: () => undefined,
-        tell: async (id, text) => { orch.bus.sendFromUser(id, text, { synthetic: true, steerable: false }); },
+        tell: async (id, text) => { orch.bus.sendFromUser(id, text, fixtureAdmission({ synthetic: true, steerable: false })); },
         wake: id => { void orch.bus.wake(id); },
         receipt: () => {},
         log: () => {},
@@ -383,7 +384,7 @@ for (const pausedWhen of ["before the fork starts", "in the middle of the fork's
       });
       const pauses = pausesOf(first);
       pauseNow = () => pauses.barrier([f.ada.id], "Chris", "hold on");
-      void first.prompt(f.ada.id, "Look up gamma.");
+      void first.prompt(f.ada.id, "Look up gamma.", undefined, fixturePrompt(undefined, {}));
       if (midTurn) {
         await settled(() => forkRounds === 1, "the fork is at work");
         await pauses.pause(f.ada.id, "Chris", "hold on");

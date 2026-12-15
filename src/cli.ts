@@ -4,6 +4,7 @@
  * agentbox CLI.
  */
 
+import { personRoot } from "./agents/principal-root.ts";
 import { randomBytes, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
@@ -955,7 +956,7 @@ async function cmdChat(argv: string[]): Promise<number> {
     const runOne = async (text: string): Promise<boolean> => {
       let ok = true;
       try {
-        await orchestrator.prompt(agent.id, text);
+        await orchestrator.prompt(agent.id, text, undefined, { execution: personRoot() });
         await orchestrator.settle();
       } catch (error) {
         renderer.endStream();
@@ -1713,7 +1714,7 @@ async function main(): Promise<number> {
           try {
             await task.setup?.({ orchestrator, token });
             const before = registry.readTranscript(gold.id).length;
-            await orchestrator.prompt(gold.id, task.prompt({ teammateName: "Silver", token }));
+            await orchestrator.prompt(gold.id, task.prompt({ teammateName: "Silver", token }), undefined, { execution: personRoot() });
             await orchestrator.settle();
             const reply = orchestrator.replySince(gold.id, before);
             let verdict = await task.check({

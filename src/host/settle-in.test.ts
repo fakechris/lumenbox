@@ -1,3 +1,4 @@
+import { fixtureAdmission, fixturePrompt } from "../testing/admission.ts";
 /**
  * INV-2638: whoever waits on one reply waits on that reply's conversation, not on everybody.
  *
@@ -62,7 +63,7 @@ async function busyElsewhere(respond: (text: string) => Anthropic.Message | Prom
       return says("Reconciled.");
     }),
   });
-  const long = orch.prompt(ada.id, LONG, undefined, { steerable: false, lane: "background", synthetic: true });
+  const long = orch.prompt(ada.id, LONG, undefined, fixturePrompt(undefined, { steerable: false, lane: "background", synthetic: true }));
   await within(started.passed, "the long turn never reached the model");
   /** The long turn ends: nothing is in flight in the main conversation after this. */
   const endLong = async () => { release.open(); await long.catch(() => {}); };
@@ -105,7 +106,7 @@ test("a chat question is answered when its own turn ends, while the member's mai
     const conversation = conversationIdFor(CHAT), messageId = randomUUID();
     // The channel path's own three steps (web/server.ts `ask`): the turn, the wait, the reply read back by message.
     const answered = (async () => {
-      await orch.prompt(ada.id, "Where is the March export?", { userId: "feishu:ou_lin" }, { conversation, steerable: false, messageId });
+      await orch.prompt(ada.id, "Where is the March export?", { userId: "feishu:ou_lin" }, fixturePrompt({ userId: "feishu:ou_lin" }, { conversation, steerable: false, messageId }));
       await orch.settleIn(ada.id, conversation);
       return orch.replyForMessage(ada.id, messageId, conversation);
     })();
@@ -125,7 +126,7 @@ test("the wait still covers the same conversation: a turn opened there by what a
   try {
     const { orch, ada } = world;
     const conversation = conversationIdFor(CHAT), order: string[] = [];
-    const asking = orch.prompt(ada.id, "Where is the March export?", { userId: "feishu:ou_lin" }, { conversation, steerable: false, messageId: randomUUID() });
+    const asking = orch.prompt(ada.id, "Where is the March export?", { userId: "feishu:ou_lin" }, fixturePrompt({ userId: "feishu:ou_lin" }, { conversation, steerable: false, messageId: randomUUID() }));
     await within(firstStarted.passed, "the question's turn never reached the model");
     // Lands for this conversation while its turn runs and is never steering: it opens a turn of its own after.
     orch.bus.deliverSystem(ada.id, "A late result for this chat.", conversation);
@@ -148,11 +149,11 @@ test("an installation that never goes quiet does not fail the answer: a paused c
     await world.endLong();
     // Paused with something queued: no turn starts for it and its message stays ready, for as long as the pause lasts.
     writePause(registry.dirFor(lin.id), { by: "test", at: new Date().toISOString(), reason: "held" });
-    orch.bus.sendFromUser(lin.id, "An errand from before the pause.", { synthetic: true });
+    orch.bus.sendFromUser(lin.id, "An errand from before the pause.", fixtureAdmission({ synthetic: true }));
     await assert.rejects(orch.settle(40), /did not settle/, "a wait on everybody ends as an error here");
     const conversation = conversationIdFor(CHAT), messageId = randomUUID();
     const answered = (async () => {
-      await orch.prompt(ada.id, "Where is the March export?", { userId: "feishu:ou_lin" }, { conversation, steerable: false, messageId });
+      await orch.prompt(ada.id, "Where is the March export?", { userId: "feishu:ou_lin" }, fixturePrompt({ userId: "feishu:ou_lin" }, { conversation, steerable: false, messageId }));
       await orch.settleIn(ada.id, conversation);
       return orch.replyForMessage(ada.id, messageId, conversation);
     })();

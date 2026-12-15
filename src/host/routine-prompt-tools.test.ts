@@ -1,3 +1,4 @@
+import { fixturePrompt } from "../testing/admission.ts";
 /**
  * A routine is offered every tool its own prompt tells it to call (INV-2974).
  *
@@ -122,7 +123,7 @@ test("a person's question in a routine thread gets no run-only tools", async () 
         usage: { input_tokens: 10, output_tokens: 4 },
       } as never), { capture }),
     });
-    await orch.prompt(agent.id, "What happened?", { userId: "owner" }, { conversation: "routine/watch" });
+    await orch.prompt(agent.id, "What happened?", { userId: "owner" }, fixturePrompt({ userId: "owner" }, { conversation: "routine/watch" }));
     const names = capture.params[0]?.tools?.flatMap(t => "name" in t ? [t.name] : []);
     assert.ok(names?.length);
     assert.ok(!names.includes("ReportRoutineOutcome"));

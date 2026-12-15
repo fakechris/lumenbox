@@ -1,3 +1,4 @@
+import { fixturePrompt } from "../testing/admission.ts";
 /**
  * Resumption through the orchestrator, which is where the claim actually has to hold.
  *
@@ -354,7 +355,7 @@ for (const outcome of ["allow", "deny", "expire", "stop", "allow-before-restore"
         if (firstRound === 1) return call("c1", "bash", { command: "rm -rf build" });
         return new Promise<never>(() => {});
       });
-      void first.prompt(ada.id, "clean the build");
+      void first.prompt(ada.id, "clean the build", undefined, fixturePrompt(undefined, {}));
       await new Promise(resolve => setTimeout(resolve, 100));
       assert.equal(firstRound, 2, "the first turn is waiting after the approval request");
       assert.equal(first.policy.pending().length, 1);
@@ -589,7 +590,7 @@ test("scenario: an approval outstanding at restart parks the turn, even though i
       // The model request after the refusal: the process dies inside it.
       return new Promise<never>(() => {});
     });
-    void first.prompt(ada.id, "clean the build");
+    void first.prompt(ada.id, "clean the build", undefined, fixturePrompt(undefined, {}));
     await new Promise(resolve => setTimeout(resolve, 100));
     assert.equal(round, 2, "the process is inside the model request after the approval was asked");
     assert.equal(first.policy.pending().length, 1);
@@ -771,7 +772,7 @@ test("scenario: a three-step task killed at step 2 restarts running only step 3"
     });
     const hang = new Promise<never>(() => {});
     (first.boxFor(ada.id) as unknown as { exec: unknown }).exec = () => (dying = hang);
-    void first.prompt(ada.id, "run the three steps");
+    void first.prompt(ada.id, "run the three steps", undefined, fixturePrompt(undefined, {}));
     await new Promise(resolve => setTimeout(resolve, 100));
     assert.ok(dying !== undefined, "the process is inside step 2");
     assert.deepEqual(f.ran, ["write:/home/box/work/1.txt"]);
@@ -853,7 +854,7 @@ for (const answerIndex of [0, 1]) {
             requestReached();
             return new Promise<never>(() => {});
           });
-          void first.prompt(ada.id, "clean both builds");
+          void first.prompt(ada.id, "clean both builds", undefined, fixturePrompt(undefined, {}));
           await requested;
           assert.equal(first.policy.pending().length, 2);
           const turnId = f.ledger().interrupted()[0]!.id;
@@ -938,7 +939,7 @@ test("an approval whose turn ended by saying it waits survives the sweep, and a 
       if (round === 2) return say("I asked for your approval to clean the build.");
       return round === 3 ? call("c2", "bash", { command: "rm -rf build" }) : say("Cleaned.");
     });
-    void orch.prompt(ada.id, "clean the build");
+    void orch.prompt(ada.id, "clean the build", undefined, fixturePrompt(undefined, {}));
     await orch.settle();
     assert.equal(orch.policy.pending().length, 1, "the card is still on the screen");
     const approvalId = orch.policy.pending()[0]!.id;

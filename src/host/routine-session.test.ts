@@ -1,3 +1,4 @@
+import { fixturePrompt } from "../testing/admission.ts";
 /**
  * A routine's own conversation on a whole host (INV-2641): what the orchestrator, its scheduler and its
  * work bookkeeping do together, which the pieces cannot show apart. The week-long episode is in
@@ -113,7 +114,7 @@ test("a routine's runs keep their cursor in its own conversation through a repla
     const manifest = exportAudit({ home: dir, registry, out: join(dir, "export"), box: registry.boxOf(mia.id).id, from: "2000-01-01T00:00:00Z", to: "2100-01-01T00:00:00Z" });
     assert.ok((manifest.files[join("transcripts", mia.id, `${session}.epoch-1.jsonl`)] ?? 0) > 0, "its transcript, every stretch, is in the audit export");
 
-    await host.prompt(mia.id, "hello");
+    await host.prompt(mia.id, "hello", undefined, fixturePrompt(undefined, {}));
     assert.deepEqual(other.length, 1, "a person's turn in the main conversation is sent none of it");
     assert.doesNotMatch(other[0]!, /Queue checked|run record/);
     host.scheduler.stop();

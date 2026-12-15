@@ -1,3 +1,4 @@
+import { fixtureAdmission } from "../testing/admission.ts";
 /**
  * Integration tests for the turn loop, with the model and the box stubbed.
  *
@@ -2526,7 +2527,7 @@ test("a user message during a running turn steers the next round instead of wait
     const bus = new TestBus(registry, async () => {});
     const box = {
       exec: async () => {
-        bus.sendFromUser(ada.id, "actually, also change the title");
+        bus.sendFromUser(ada.id, "actually, also change the title", fixtureAdmission());
         return { stdout: "ok", stderr: "", exit_code: 0, timed_out: false };
       },
     } as unknown as BoxClient;
@@ -3048,7 +3049,7 @@ test("steering is left queued while the model is finishing: a Stop hook's send-b
       ({ index }) => {
         if (index === 0) {
           // The user's follow-up lands while the model is producing its final text.
-          bus.sendFromUser(ada.id, "one more thing: rename it");
+          bus.sendFromUser(ada.id, "one more thing: rename it", fixtureAdmission());
           return message([textBlock("done")]);
         }
         return message([textBlock("goodbye")]);
@@ -3570,7 +3571,7 @@ test("a background fork returns at once and its findings arrive in the parent as
       for (const m of inbound) woken.push(`${conversation}:${m.fromId}:${m.text.slice(0, 40)}`);
       await runTurn(agent, inbound, signal, { client, registry, bus, box: stubBox().box, resolution: undefined, conversation });
     });
-    bus.sendFromUser(ada.id, "how many files?");
+    bus.sendFromUser(ada.id, "how many files?", fixtureAdmission());
     await bus.wake(ada.id);
     await bus.idle();
     // The child ran in its fork conversation, and its findings came back to main as a system message.

@@ -1,3 +1,4 @@
+import { fixtureAdmission } from "../testing/admission.ts";
 /**
  * The race catalog: every check-then-act across an await, both orders, on purpose.
  *
@@ -82,8 +83,8 @@ test("R1a: a message landing before the drain is consumed by that turn", async (
     const { turns, runner } = gatedRunner();
     const bus = new TestBus(registry, runner);
 
-    bus.sendFromUser(ada.id, "first");
-    bus.sendFromUser(ada.id, "second"); // lands before any turn starts: same drain
+    bus.sendFromUser(ada.id, "first", fixtureAdmission());
+    bus.sendFromUser(ada.id, "second", fixtureAdmission()); // lands before any turn starts: same drain
     const done = bus.wake(ada.id);
     await tick();
 
@@ -104,11 +105,11 @@ test("R1b: a message landing after the drain gets its own follow-up turn, exactl
     const { turns, runner } = gatedRunner();
     const bus = new TestBus(registry, runner);
 
-    bus.sendFromUser(ada.id, "first");
+    bus.sendFromUser(ada.id, "first", fixtureAdmission());
     const done = bus.wake(ada.id);
     await tick(); // turn 1 is parked, its drain already taken
 
-    bus.sendFromUser(ada.id, "second"); // strictly after the drain
+    bus.sendFromUser(ada.id, "second", fixtureAdmission()); // strictly after the drain
     assert.equal(turns.length, 1, "still inside turn 1");
     turns[0]!.release();
     // The wake loop parks the follow-up turn on its own gate; release it when it appears.
@@ -153,7 +154,7 @@ test("R2a: priority lands mid-turn — the background turn is aborted and the me
       event => events.push(event)
     );
 
-    bus.sendFromUser(ada.id, "slow background work", { synthetic: true, lane: "background" });
+    bus.sendFromUser(ada.id, "slow background work", fixtureAdmission({ synthetic: true, lane: "background" }));
     const done = bus.wake(ada.id);
     await tick(); // turn 1 parked, holding the signal
 
@@ -196,7 +197,7 @@ test("R2b: priority lands after the turn finished — no abort, consumed by the 
       }
     );
 
-    bus.sendFromUser(ada.id, "quick work");
+    bus.sendFromUser(ada.id, "quick work", fixtureAdmission());
     await bus.wake(ada.id); // turn fully finished
 
     bus.send({ fromId: bob.id, toId: ada.id, text: "urgent", priority: true });
@@ -225,7 +226,7 @@ test("R3: removal before the turn starts fails the turn and leaves no zombie dir
     const { runner } = gatedRunner();
     const bus = new TestBus(registry, runner, event => events.push(event));
 
-    bus.sendFromUser(ada.id, "work that will never start");
+    bus.sendFromUser(ada.id, "work that will never start", fixtureAdmission());
     registry.remove(ada.id, { archive: false }); // lands before any wake
     assert.ok(!existsSync(dir), "removed");
 
@@ -254,7 +255,7 @@ test("R4: a peer message during the recipient's turn arrives on the next turn, e
     const { turns, runner } = gatedRunner();
     const bus = new TestBus(registry, runner);
 
-    bus.sendFromUser(ada.id, "long task");
+    bus.sendFromUser(ada.id, "long task", fixtureAdmission());
     const done = bus.wake(ada.id);
     await tick(); // Ada's turn parked, drain taken
 
@@ -287,14 +288,14 @@ test("R5: interleaved arrivals never cross lanes, whatever the order", async () 
     const { turns, runner } = gatedRunner();
     const bus = new TestBus(registry, runner);
 
-    bus.sendFromUser(ada.id, "room-1");
-    bus.sendFromUser(ada.id, "tg-1", { conversation: "telegram-9" });
+    bus.sendFromUser(ada.id, "room-1", fixtureAdmission());
+    bus.sendFromUser(ada.id, "tg-1", fixtureAdmission({ conversation: "telegram-9" }));
     const done = bus.wake(ada.id);
     await tick(); // both lanes parked
 
     // Late arrivals for both lanes while both are mid-turn.
-    bus.sendFromUser(ada.id, "tg-2", { conversation: "telegram-9" });
-    bus.sendFromUser(ada.id, "room-2");
+    bus.sendFromUser(ada.id, "tg-2", fixtureAdmission({ conversation: "telegram-9" }));
+    bus.sendFromUser(ada.id, "room-2", fixtureAdmission());
 
     // Release in reverse order of start, on purpose: order between lanes is free.
     for (const turn of [...turns].reverse()) turn.release();
@@ -326,11 +327,11 @@ test("R6a: a running turn steers; the queued follow-up drains empty and runs not
     const { turns, runner } = gatedRunner();
     const bus = new TestBus(registry, runner);
 
-    bus.sendFromUser(ada.id, "long task");
+    bus.sendFromUser(ada.id, "long task", fixtureAdmission());
     const done = bus.wake(ada.id);
     await tick(); // turn 1 parked
 
-    bus.sendFromUser(ada.id, "actually, also do X");
+    bus.sendFromUser(ada.id, "actually, also do X", fixtureAdmission());
     const followUp = bus.runExclusive(ada.id, { userDriven: true }); // what prompt() does
 
     // The running turn takes it, as runTurn would at a round boundary.
@@ -355,13 +356,13 @@ test("R6b: the turn finishes first; the message runs as an ordinary next turn", 
     const { turns, runner } = gatedRunner();
     const bus = new TestBus(registry, runner);
 
-    bus.sendFromUser(ada.id, "quick task");
+    bus.sendFromUser(ada.id, "quick task", fixtureAdmission());
     const done = bus.wake(ada.id);
     await tick();
     turns[0]!.release();
     await done; // fully finished; nothing steered
 
-    bus.sendFromUser(ada.id, "next thing");
+    bus.sendFromUser(ada.id, "next thing", fixtureAdmission());
     const followUp = bus.runExclusive(ada.id, { userDriven: true });
     await until(() => turns.length === 2, "the ordinary turn started");
     turns[1]!.release();
@@ -382,8 +383,8 @@ test("R6c: steering never takes a peer message or a kickoff flagged steerable:fa
     const bus = new TestBus(registry, runner);
 
     bus.send({ fromId: bob.id, toId: ada.id, text: "peer note" });
-    bus.sendFromUser(ada.id, "scheduled kickoff", { steerable: false });
-    bus.sendFromUser(ada.id, "steer me", { conversation: "telegram-1" });
+    bus.sendFromUser(ada.id, "scheduled kickoff", fixtureAdmission({ steerable: false }));
+    bus.sendFromUser(ada.id, "steer me", fixtureAdmission({ conversation: "telegram-1" }));
 
     assert.deepEqual(bus.takeSteering(ada.id, "main"), [], "main: the peer note and the kickoff stay queued");
     assert.deepEqual(
@@ -412,7 +413,7 @@ test("queuedCount and isActive answer per conversation, while turns run", async 
     assert.equal(bus.isActive(ada.id, "chat-1"), false);
     assert.equal(bus.queuedCount(ada.id, "chat-1"), 0);
 
-    bus.sendFromUser(ada.id, "task one", { conversation: "chat-1" });
+    bus.sendFromUser(ada.id, "task one", fixtureAdmission({ conversation: "chat-1" }));
     const done = bus.wake(ada.id);
     await tick(); // turn parked, drain taken
 
@@ -421,7 +422,7 @@ test("queuedCount and isActive answer per conversation, while turns run", async 
     assert.equal(bus.isActive(ada.id, "chat-2"), false, "another conversation is idle");
     assert.deepEqual(bus.activeConversationsOf(ada.id), ["chat-1"], "and which ones are running, by name (INV-1926)");
 
-    bus.sendFromUser(ada.id, "task two", { conversation: "chat-1" });
+    bus.sendFromUser(ada.id, "task two", fixtureAdmission({ conversation: "chat-1" }));
     assert.equal(bus.queuedCount(ada.id, "chat-1"), 1, "waiting behind the running turn");
     assert.equal(bus.queuedCount(ada.id, "chat-2"), 0);
 
@@ -453,9 +454,9 @@ test("a turn takes one lane at a time, highest first, and never mixes them", asy
 
     // Queued in the wrong order on purpose: background first, then a teammate, then
     // the person — arrival order must not decide this.
-    bus.sendFromUser(ada.id, "nightly digest", { lane: "background" });
+    bus.sendFromUser(ada.id, "nightly digest", fixtureAdmission({ lane: "background" }));
     bus.send({ fromId: registry.create({ name: "Bob" }).id, toId: ada.id, text: "peer note" });
-    bus.sendFromUser(ada.id, "what is the status?");
+    bus.sendFromUser(ada.id, "what is the status?", fixtureAdmission());
 
     assert.deepEqual(
       bus.drain(ada.id, "main").map(m => m.text),
@@ -512,11 +513,11 @@ test("kickoffs queued together each get a turn of their own; chat messages still
     const { turns, runner } = gatedRunner();
     const bus = new TestBus(registry, runner);
 
-    bus.sendFromUser(ada.id, "link one", { steerable: false });
-    bus.sendFromUser(ada.id, "link two", { steerable: false });
-    bus.sendFromUser(ada.id, "a thought");
-    bus.sendFromUser(ada.id, "its second line");
-    bus.sendFromUser(ada.id, "link three", { steerable: false });
+    bus.sendFromUser(ada.id, "link one", fixtureAdmission({ steerable: false }));
+    bus.sendFromUser(ada.id, "link two", fixtureAdmission({ steerable: false }));
+    bus.sendFromUser(ada.id, "a thought", fixtureAdmission());
+    bus.sendFromUser(ada.id, "its second line", fixtureAdmission());
+    bus.sendFromUser(ada.id, "link three", fixtureAdmission({ steerable: false }));
     const done = bus.wake(ada.id);
 
     await until(() => turns.length === 1, "turn 1");
@@ -546,7 +547,7 @@ test("the agents with a turn in flight are named whole: worker keys split on NUL
     const ada = registry.create({ name: "Ada" });
     const { turns, runner } = gatedRunner();
     const bus = new TestBus(registry, runner);
-    bus.sendFromUser(ada.id, "work");
+    bus.sendFromUser(ada.id, "work", fixtureAdmission());
     const done = bus.wake(ada.id);
     await until(() => turns.length === 1, "the turn started");
     assert.deepEqual(bus.activeAgentIds(), [ada.id]);
@@ -569,7 +570,7 @@ test("interruptAgents stops a real turn in flight for the named agents only, and
       await new Promise<void>(resolve => { if (signal.aborted) resolve(); signal.addEventListener("abort", () => { aborted.push(agent.id); resolve(); }); setTimeout(resolve, 2000); });
     };
     const bus = new TestBus(registry, runner as never, event => events.push(event));
-    bus.sendFromUser(ada.id, "work"); bus.sendFromUser(bob.id, "work");
+    bus.sendFromUser(ada.id, "work", fixtureAdmission()); bus.sendFromUser(bob.id, "work", fixtureAdmission());
     const done = Promise.all([bus.wake(ada.id), bus.wake(bob.id)]);
     await until(() => bus.activeAgentIds().length === 2, "both turns started");
     assert.deepEqual(bus.interruptAgents([ada.id], "box_down"), [ada.id]);

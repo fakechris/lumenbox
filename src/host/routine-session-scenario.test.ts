@@ -1,3 +1,4 @@
+import { fixtureAdmission } from "../testing/admission.ts";
 /**
  * A routine's own conversation, on the real stack with a scripted model (docs/43): two routines
  * firing every 10 and 15 minutes, and one that reports to a chat.
@@ -36,7 +37,7 @@ async function routineWorld(world: { bus: AgentBus; registry: AgentRegistry; fro
   const host = (registry: AgentRegistry): import("./routine-run.ts").RoutineRunHost => ({
     registry, bus: world.bus, usage: { spentByTurns: () => 0 },
     prompt: (agent, text, options) => world.registry.withContext(agent, options.conversation ?? "main", async () => {
-      world.bus.sendFromUser(agent, text, options);
+      world.bus.sendFromUser(agent, text, fixtureAdmission(options));
       await world.bus.runExclusive(agent, { userDriven: true, conversation: options.conversation ?? "main" });
     }),
     settleIn: (agentId, conversation) => conversationIdle(world.bus, agentId, conversation),
@@ -179,7 +180,7 @@ test("a routine that reports to a chat runs in its own conversation: the chat is
       assert.ok("schedule" in parsed);
       const world = await routineWorld({ bus, registry, frontId }, dir, () => [{ slug: "morning-brief", name: "Morning brief", path: "/home/box/work/skills/morning-brief/SKILL.md", schedule: parsed.schedule, deliver: chat, deliverWhen: "always", whenIdle: "run" }]);
       const scheduler = world.start();
-      bus.sendFromUser(frontId, "good morning", { conversation: chatConversation });
+      bus.sendFromUser(frontId, "good morning", fixtureAdmission({ conversation: chatConversation }));
       await bus.runExclusive(frontId, { userDriven: true, conversation: chatConversation });
       const before = registry.readTranscript(frontId, chatConversation).length;
       for (let run = 0; run < 2; run++) { assert.deepEqual(await scheduler.runNow("morning-brief"), { ok: true }); await world.settled(); }

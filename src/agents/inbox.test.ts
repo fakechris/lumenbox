@@ -1,3 +1,4 @@
+import { fixtureAdmission } from "../testing/admission.ts";
 /**
  * Tests for durable admission.
  *
@@ -165,7 +166,7 @@ test("a message accepted before a restart is run after it, once", async () => {
       () => {},
       new Inbox<InboundMessage>(path)
     );
-    accepting.sendFromUser(ada.id, "write the report");
+    accepting.sendFromUser(ada.id, "write the report", fixtureAdmission());
 
     // Its replacement.
     const seen: string[] = [];

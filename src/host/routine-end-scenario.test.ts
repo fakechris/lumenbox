@@ -1,3 +1,4 @@
+import { fixtureAdmission } from "../testing/admission.ts";
 /**
  * A routine's end and a new routine's first mode, on the real stack with a scripted model (docs/43):
  * the agent's own write_file and edit_file calls, the real parse of what landed in the box, the
@@ -82,7 +83,7 @@ test("an agent-written routine with no mode observes; one asked for ten nights r
               const run = runRoutine({
                 registry, bus, usage: { spentByTurns: () => 0 },
                 prompt: (id, text, options) => registry.withContext(id, options.conversation ?? "main", async () => {
-                  bus.sendFromUser(id, text, options);
+                  bus.sendFromUser(id, text, fixtureAdmission(options));
                   await bus.runExclusive(id, { userDriven: true, conversation: options.conversation ?? "main" });
                 }),
                 settleIn: (agentId, conversation) => conversationIdle(bus, agentId, conversation),

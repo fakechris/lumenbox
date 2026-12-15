@@ -1,3 +1,4 @@
+import { fixtureAdmission } from "../testing/admission.ts";
 /** The start gate, and the bus's hold on it (INV-2852): what arrives while a host recovers is kept, and run once the recovery has ended. */
 
 import { test } from "node:test";
@@ -57,9 +58,9 @@ test("a bus held by the gate admits and queues but runs no turn until it opens, 
     bus.holdUntil = gate.opened;
 
     // Two doors: a wake for what is queued, and a caller that waits for its own turn.
-    bus.sendFromUser(ada.id, "queued before the recovery ended");
+    bus.sendFromUser(ada.id, "queued before the recovery ended", fixtureAdmission());
     const woken = bus.wake(ada.id);
-    bus.sendFromUser(ada.id, "asked in a chat", { conversation: "feishu-chat-1", steerable: false });
+    bus.sendFromUser(ada.id, "asked in a chat", fixtureAdmission({ conversation: "feishu-chat-1", steerable: false }));
     const asked = bus.runExclusive(ada.id, { userDriven: true, conversation: "feishu-chat-1" });
     for (let round = 0; round < 20; round++) await loopRound();
     assert.equal(turns.length, 0, "no turn while the host recovers");

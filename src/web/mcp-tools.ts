@@ -1,3 +1,4 @@
+import { personRoot } from "../agents/principal-root.ts";
 import type { ProgressSourceAccess } from "../host/task-progress.ts";
 /**
  * The person's side door, as tools (docs/14, INV-1358): what an outside MCP client — another
@@ -115,7 +116,7 @@ export function mcpServerTools(deps: McpToolsDeps): McpServerTool[] {
         // The reply is read by the message's own id, so a turn queued beside it is never taken for its answer.
         const messageId = randomUUID();
         void orchestrator
-          .prompt(agent.id, brief, { userId: principalId }, { lane: "agent", messageId, ...(task ? { taskBinding: { taskId: task.id, role: "executor" as const } } : {}) })
+          .prompt(agent.id, brief, { userId: principalId }, { execution: personRoot(principalId), lane: "agent", messageId, ...(task ? { taskBinding: { taskId: task.id, role: "executor" as const } } : {}) })
           .then(() => {
             if (task === undefined) return;
             const said = orchestrator.replyForMessage(agent.id, messageId);

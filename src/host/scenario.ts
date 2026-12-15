@@ -1,3 +1,4 @@
+import { personRoot } from "../agents/principal-root.ts";
 import { executionDisagreement } from "./work-execution.ts";
 import { type BudgetSlice, longRequestLimits } from "./long-request.ts";
 import { taskAttentionChanged, wakeOnPersonWord } from "./task-attention.ts";
@@ -661,7 +662,7 @@ export async function runEpisode(options: EpisodeOptions): Promise<EpisodeResult
 
   const say = async (line: string, workRelation?: "new" | "continue"): Promise<void> => {
     const before = registry.readTranscript(front.id).length;
-    bus.sendFromUser(front.id, line, { workRelation, principalId: options.principalId });
+    bus.sendFromUser(front.id, line, { execution: personRoot(options.principalId), workRelation, principalId: options.principalId });
     await bus.wake(front.id);
     await bus.idle();
     if (rememberer === undefined) return;
