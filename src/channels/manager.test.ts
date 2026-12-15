@@ -2494,15 +2494,12 @@ test("the word the upgrade notice asks for is the word this manager answers to",
   // handles reads exactly like a working feature right up until somebody uses it, and the
   // two halves live in different files with no compiler relationship — so the test is the
   // relationship. If either side is reworded, this fails.
-  const { UPGRADE_WORD } = await import("../host/upgrade.ts");
-  assert.equal(parseUpgradeApproval(UPGRADE_WORD), true);
-  assert.equal(parseUpgradeApproval("升级"), true, "and in the language the chat is in");
-  assert.equal(parseUpgradeApproval("  Upgrade.  "), true, "as somebody actually types it");
-
-  // Whole-message, and for a sharper reason than the other verbs: this one authorises
-  // destroying a box, so a sentence *about* upgrading must never be read as consent.
-  assert.equal(parseUpgradeApproval("upgrade the deploy script"), false);
-  assert.equal(parseUpgradeApproval("升级一下文档里的版本号"), false);
+  const { UPGRADE_WORD, upgradePrompt } = await import("../host/upgrade.ts");
+  assert.ok(upgradePrompt("123456abcdef", "version").includes(UPGRADE_WORD + " 123456abcdef"));
+  assert.equal(parseUpgradeApproval(UPGRADE_WORD + " 123456abcdef"), "123456abcdef");
+  for (const phrase of ["升级", "upgrade", "/upgrade", "upgrade the deploy script", "/upgrade bad", "/upgrade 123456abcdef later"]) {
+    assert.equal(parseUpgradeApproval(phrase), undefined);
+  }
 });
 
 test("approving an upgrade needs a question pending and an admin to answer it", async () => {
@@ -2529,15 +2526,17 @@ test("approving an upgrade needs a question pending and an admin to answer it", 
   manager.register(adapter, true, "test");
   await started(manager);
 
-  const say = (identity: string) =>
-    adapter.inject({ identity, chatKey: "telegram:room", senderLabel: "who", text: "upgrade" });
+  const say = (identity: string, id = "123456abcdef") =>
+    adapter.inject({ identity, chatKey: "telegram:room", senderLabel: "who", text: "/upgrade " + id });
 
   // Nothing pending: the word is somebody talking about upgrading something, not
   // answering a question nobody asked. Not silence, and not a refusal either.
   assert.equal(await say("telegram:1"), NO_UPGRADE_WAITING);
   assert.deepEqual(approvals, []);
 
-  waiting = "0.31";
+  waiting = "123456abcdef";
+  assert.equal(await say("telegram:1", "0123456789ab"), NO_UPGRADE_WAITING);
+  assert.deepEqual(approvals, []);
 
   // Pending, but a driver is not an admin. A driver commands agents inside the rules;
   // replacing the machine they run on is changing the rules.
