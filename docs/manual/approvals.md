@@ -121,14 +121,12 @@ rule ([Rules reference](reference-rules.md)).
   plainly writes it (a redirection, `tee`, `cp`, `mv`). A program that writes such a file itself
   is not seen. A task at L1 or L2 is refused such a write instead of asking.
 
+**Browser confirmation.** Managed Docker and Kubernetes sandboxes receive the host verification key at creation. Update existing sandboxes before using browser approvals. On a separately managed sandbox, set `BOXD_BROWSER_APPROVAL_KEY` to the base64 DER public key (SPKI) exported from the host's `browser-consent.pem`. Keep the private key on the host. Update the public key when the host key changes.
+
+The sandbox verifies the host signature for one request, one daemon start and a limited time. Check the destination again if the page changes. Page labels alone cannot establish what a website will do. This check covers the browser tool only.
+
 ## Next
 
 - [Agent](agent.md): where Configure is.
 - [Channels](channels.md): answering from Feishu or DingTalk.
 - [Automations](automations.md): what happens to a routine that lacks a credential.
-
-### Browser confirmation after a Box update
-
-Use a current host and Box together. Managed Docker and Kubernetes boxes receive a verification key when created. Update existing boxes before using grants. If you manage boxd separately, provision BOXD_BROWSER_APPROVAL_KEY with the base64 DER public key (SPKI) exported from the host's browser-consent.pem in its installation directory. Keep the private file on the host. A different host key requires reprovisioning.
-
-The Box checks the host signature, daemon boot, request and expiration, and consumes a grant once. If the page or Box has changed, inspect the destination before requesting a fresh grant. Page labels can help identify risky controls but cannot establish what an arbitrary site will do. This check covers browser actions, not other clients controlling the same desktop.
