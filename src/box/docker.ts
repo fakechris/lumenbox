@@ -16,7 +16,7 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { BOXD_PORT, UI_PORT } from "../protocol/index.ts";
 import { boxNetworkArguments, describeOutbound, gateNameFor, networkNameFor, outboundPlan, prepareBoxNetwork, removeGate, startGate, stopGate, type OutboundPlan } from "./box-network.ts";
-import { assertCompatible, BoxClient } from "./client.ts"; import { ensureCpuLimit } from "./box-cpus.ts"; import { redactSecretAssignments, secretsOutOfArgs } from "./secret-env.ts"; import { runContainer } from "./run-container.ts";
+import { assertCompatible, BoxClient } from "./client.ts"; import { ensureCpuLimit } from "./box-cpus.ts"; import { secretsOutOfArgs } from "./secret-env.ts"; import { runContainer } from "./run-container.ts";
 import { DockerError, RecreateRefusedError } from "./docker-error.ts";
 import { withContainerIntent } from "./container-intent.ts";
 import { ensureLocalImage } from "./ensure-image.ts";
@@ -307,9 +307,9 @@ export async function docker(
   args: readonly string[],
   timeoutMs = 120_000
 ): Promise<string> {
-  const secretFree = secretsOutOfArgs(args); // INV-1560: secret values travel as environment, not argv
+  const secretFree = args[0] === "run" ? secretsOutOfArgs(args) : { args, cleanup() {}, redact: (s: string) => s };
   try {
-    const { stdout } = await execFileAsync("docker", secretFree.args, { env: { ...process.env, ...secretFree.env },
+    const { stdout } = await execFileAsync("docker", secretFree.args, {
       timeout: timeoutMs,
       maxBuffer: 16 * 1024 * 1024,
     });
@@ -322,8 +322,8 @@ export async function docker(
     const how =
       stderr ||
       `${failure.message.replace(/\n[\s\S]*$/, "")} (exit ${String(failure.code ?? "?")}${failure.signal ? `, signal ${failure.signal}` : ""}; docker resolved on PATH=${(process.env.PATH ?? "").split(":").slice(0, 3).join(":")}…)`;
-    throw new DockerError(redactSecretAssignments(`docker ${args[0]} failed: ${how}`), redactSecretAssignments(stderr));
-  }
+    throw new DockerError(secretFree.redact(`docker ${args[0]} failed: ${how}`), secretFree.redact(stderr));
+  } finally { secretFree.cleanup(); }
 }
 
 /** docker pull/push talk on stderr for the whole transfer. A person waiting needs those lines. */
