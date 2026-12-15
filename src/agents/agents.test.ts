@@ -981,6 +981,11 @@ test("the same message to the same teammate within minutes is refused as a repea
     assert.match(first, /Recorded and queued/);
     const second = bus.send({ fromId: ada.id, toId: bob.id, text: "status?" });
     assert.match(second, /Not sent: you sent Bob this exact message/);
+    const send = (runId: string) => bus.send({ fromId: ada.id, toId: bob.id, text: "status?",
+      childScope: { routineParent: { agentId: ada.id, conversation: "routine/test", runId } } });
+    assert.match(send("first"), /Recorded and queued/);
+    assert.match(send("first"), /Not sent/);
+    assert.match(send("next"), /Recorded and queued/);
     const different = bus.send({ fromId: ada.id, toId: bob.id, text: "status of t3?" });
     assert.match(different, /Recorded and queued/);
   } finally {

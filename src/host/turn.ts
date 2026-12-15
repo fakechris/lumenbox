@@ -154,7 +154,7 @@ import { preserveRoutineRun } from "./routine-retry-policy.ts";
 import { routinePolicy, runBoundary, historicalState, historicalRecall } from "./routine-authority.ts";
 import { isRoutineConversation } from "./routine-session.ts";
 import { resolveForkRuntime } from "./worktree-isolation.ts";
-import type { HostRunner } from "./host-runner.ts"; import { TELL } from "./tell.ts";
+import type { HostRunner } from "./host-runner.ts";
 import type { Vault } from "./vault.ts";
 import type { OAuthGate } from "./oauth.ts";
 import type { TaskStore } from "./tasks.ts";
@@ -1602,11 +1602,7 @@ async function runContextTurn(agent: AgentRecord, inbound: readonly InboundMessa
     conversation === MAIN_CONVERSATION
       ? undefined
       : deps.scopes?.boundTo(conversation, conversationIdFor);
-  const listed = narrowTools(narrowTools(scope?.tools ?? agent.profile.tools, chatScope?.tools), inbound[0]?.childScope?.tools);
-  // An explicit list written before ShowUI existed froze without it (INV-1276): eight agents on one
-  // box said "that is Ada's tool". A list that lets the agent ask the person lets it show them a
-  // card — the same class of tool — so the upgrade happens here, at resolution, not on disk.
-  const narrowed = listed !== undefined && listed.includes("AskUser") ? [...new Set([...listed, "ShowUI", TELL])] : listed; // and lets it tell them one thing (INV-1853)
+  const narrowed = narrowTools(narrowTools(scope?.tools ?? agent.profile.tools, chatScope?.tools), inbound[0]?.childScope?.tools);
   // A template setup turn holds files and memory and a way to ask, nothing that reaches out
   // (docs/29 §5.3): the recipe it is installing is third-party text, and installing yourself
   // is not a reason to message anyone. The same narrowing applies when offering and executing tools.
@@ -3210,7 +3206,7 @@ ${outcome.text}`;
      * ledger past the end of the batch: it closes when the person answers, so a restart in
      * the meantime parks on the answer instead of continuing as if nothing were pending.
      */
-    const awaitingPerson = new Set<string>();
+    const awaitingPerson = new Set<string>(), replayed = new Set<string>();
     const runOne = async (
       toolUse: Anthropic.ToolUseBlock
     ): Promise<{ block: Anthropic.ToolResultBlockParam } & Pick<ToolOutcome, "recordAs" | "commit" | "afterPersist">> => {
@@ -3328,9 +3324,10 @@ ${outcome.text}`;
         // disk leaves this call open in the ledger, which is what lets a restart continue
         // this turn instead of guessing at it.
         deps.steps?.pending(turnId, toolUse.id, toolUse.name);
-        // An identical call past the budget's repeats is answered from the last run (INV-1354).
+        // Refusals are not fresh observations (INV-3181).
         const replay = needsFreshObservation(toolUse.name, (toolUse.input ?? {}) as Record<string, unknown>, allowedMcp) ? undefined : budget.replayFor(toolUse.name, toolUse.input ?? {});
         if (replay !== undefined) {
+          replayed.add(toolUse.id);
           const previous = (Array.isArray(replay) ? replay : []).find((part): part is Anthropic.TextBlockParam => (part as { type?: string }).type === "text");
           outcome = { isError: true, text: `Outcome: refused — repeat limit reached; this call was not executed. Current effects are unverified; reconcile the target before further action. Historical result:\n${previous?.text ?? ""}\n\n${replayNote(toolUse.name, budget.repeatsOf(toolUse.name, toolUse.input ?? {}) + 1, chinese)}` };
           toolSpan?.end({}, new Error("repeat limit reached"));
@@ -3393,7 +3390,6 @@ ${outcome.text}`;
             toolUseId: toolUse.id,
             conversation,
             memorySources: inbound.map(message => `message:${message.id}`),
-            toolsUsedThisTurn,
             callsThisTurn,
           }
         );
@@ -3520,7 +3516,8 @@ ${outcome.text}`;
     for (const entry of done) {
       results.push(redactResult(entry.block, redactHost));
     }
-    // The 80% warning rides on the last result of the round, once (INV-1354).
+    const observed = results.filter(result => !replayed.has(result.tool_use_id));
+    const resultHash = observed.length ? resultHashOf(observed) : undefined;
     if ((budgetWarningDue || spendWarning !== undefined) && results.length > 0) {
       const lines = [...(budgetWarningDue ? [budgetWarning(budget, chinese)] : []), ...(spendWarning !== undefined ? [spendWarning] : [])]; budgetWarningDue = false; spendWarning = undefined; // and the spend reminder, the same way (INV-1615)
       const last = results[results.length - 1]!;
@@ -3594,15 +3591,11 @@ ${outcome.text}`;
     messages.push({ role: "user", content: readLoadNote === undefined ? results : [...results, readLoadNote] });
     if (step.pending) continue;
 
-    // What this round did, reduced to what decides whether anything is happening. Recorded after the
-    // tools ran, so a todo ticked off during the round counts as the change it is.
     rounds.push({
       signatures: toolUses.map(use => signatureOf(use.name, use.input)),
-      stateHash: stateHashOf(registry.readDurableState(agent.id, conversation)), resultHash: resultHashOf(results),
+      stateHash: stateHashOf(registry.readDurableState(agent.id, conversation)), resultHash,
     });
 
-    // Detected as it starts rather than at the limit. An agent repeating one call has already wasted
-    // every round since the second; there is nothing to learn from letting it do three hundred more.
     const loop = detectLoop(rounds);
     if (loop !== undefined) {
       const report = withCheckpoints(loopReport(loop, round + 1), registry.readDurableState(agent.id, conversation));

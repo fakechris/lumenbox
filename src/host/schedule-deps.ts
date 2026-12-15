@@ -86,7 +86,7 @@ export interface SchedulerDeps {
    * Who the host saw write this skill, when it saw anyone (skill-provenance.ts). What lets a skill
    * run as the agent that wrote it, and nobody else.
    */
-  writerOf?: (slug: string) => { agentId: string; agentName: string } | undefined;
+  writerOf?: (slug: string, boxId?: string) => { agentId: string; agentName: string } | undefined;
   now?: () => Date;
   log?: (line: string) => void;
   /** What an agent has been billed since a moment, so each run's cost goes on its record. */

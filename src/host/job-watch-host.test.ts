@@ -44,7 +44,7 @@ function host(box: () => JobWatchBox | undefined) {
     return { stamp, card: stamp.taskId! };
   };
   /** The turn ends with the job still running: the work waits for related work. */
-  const waits = (stamp: WorkStamp) => attention.settle(stamp, "waiting", "waiting for related work", "dependency");
+  const waits = (stamp: WorkStamp) => attention.settle(stamp, "waiting", "waiting for related work", "dependency", "answered");
   /** A message that is not part of the work: a routine's run, a teammate's note. The conversation holds these behind a work that waits. */
   const next = (id: string, conversation = "main") => ({ id, fromId: "system", fromName: "host", text: "the daily digest is due", priority: false, receivedAt: T0.toISOString(), conversation });
   return { tasks, attention, ledger, watch, woken, sent, request, waits, next, tick: (now: Date) => minute(now), setActive: (value: boolean) => { active = value; } };
@@ -134,7 +134,7 @@ test("while its computer cannot be asked, a job is not read as running: the work
   const h = host(() => box);
   const { stamp, card } = h.request("m1");
   h.watch.watch({ agentId: "mia", conversation: "main", jobId: "job-1", command: "npm test", onEnd: "wake", work: stamp });
-  h.waits(stamp);
+  h.attention.settle(stamp, "waiting", "waiting for related work", "dependency", "continue");
   assert.equal(h.watch.workJobs(stamp.id).length, 1, "running, as far as anybody can tell");
 
   // The tunnel drops: the wait under way fails, and so does the next.
@@ -153,6 +153,7 @@ test("while its computer cannot be asked, a job is not read as running: the work
   mode = "running";
   await until(() => h.attention.byId(stamp.id)!.wait === "dependency");
   const back = h.tasks.get(card)!;
+  assert.equal(back.workRoot!.state.onDrain, "continue", "a temporary disconnect cannot consume a continuation");
   assert.deepEqual([back.workRoot!.state.reason, back.workRoot!.state.unavailable], ["waiting for related work", undefined]);
   assert.equal(h.watch.workJobs(stamp.id).length, 1);
   h.watch.stop();
