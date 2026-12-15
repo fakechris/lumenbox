@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { join } from "node:path";
 import { OutboxSender } from "../channels/outbox-sender.ts";
 import { ExceptionLedger, noteRoutineHelp } from "../host/exceptions.ts";
-import { Outbox } from "../host/outbox.ts";
+import { NotDelivered, Outbox } from "../host/outbox.ts";
 import { RoutineGrantLedger } from "../host/routine-grants.ts";
 import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
 import { receiptChecks } from "./routine-receipts.ts";
@@ -20,7 +20,7 @@ function setup() {
   const state = { incarnation: 1, hash: "a".repeat(64), owner: "chris", address: "feishu:private", stopped: false, online: false, reads: true, calls: 0, day: 1 };
   const approve = () => grants.approve({ slug, agentId, grants: [declaration], contentHash: state.hash, by: "user:chris" });
   const grantId = approve().id;
-  const adapter = { async sendToChat() { state.calls++; if (!state.online) throw new Error("offline"); } };
+  const adapter = { async sendToChat() { state.calls++; if (!state.online) throw new NotDelivered("offline"); } };
   const input = { adapter, chatKey, text: "report", purpose: { kind: "routine", slug, grantId, delivery: { declaration, slug, agentId, grantId, boxId } } } as const;
   const check = receiptChecks({
     incarnationOf: () => state.incarnation, grants, exceptions, ordinary: () => ({ allow: true }), box: () => boxId, stopped: () => state.stopped, refused: () => undefined,

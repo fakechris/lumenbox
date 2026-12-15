@@ -72,7 +72,7 @@ import type { SocketLine } from "./status-line.ts";
 import { roomFactsOf, type RoomFacts } from "./dingtalk-room.ts";
 import { CardNames, CardPresses, unknownCardWords } from "./dingtalk-press.ts";
 import { ExternalCardSenders, identityOf, isExternalIdentity, senderOf, staffIdOf, SENDER_ID_PREFIX } from "./dingtalk-sender.ts";
-import { personOfChatKey, writingFirst } from "./person-chat.ts";
+import { FirstContactDenied, personOfChatKey, writingFirst } from "./person-chat.ts";
 
 /**
  * The callback topic a bot's messages arrive on, and its REST twin's path.
@@ -995,8 +995,8 @@ export class DingTalkChannel implements ChannelAdapter {
     void options; // see doc comment: anchoring is not expressible on this wire
     const { conversationId } = parseChatKey(chatKey);
     if (conversationId === "") throw new Error("dingtalk delivery unavailable: empty chat");
-    const person = personOfChatKey(chatKey); // a person's key (INV-2221): the robot's one-to-one send by user id, which needs no conversation and lets the bot write first
-    if (person !== undefined) return writingFirst(async () => { for (const chunk of chunkText(text, CHUNK_CHARS)) await this.transmit({ route: "direct", conversationId: "", userId: person }, "text", chunk); });
+    const person = personOfChatKey(chatKey);
+    if (person !== undefined) return writingFirst(chunkText(text, CHUNK_CHARS), chunk => this.transmit({ route: "direct", conversationId: "", userId: person }, "text", chunk));
     const known = this.conversations.get(conversationId); // a direct one carries its user id, the road once its webhook has expired (INV-2221)
     const target: ChatTarget = { route: outboundRoute(known?.conversationType), conversationId, ...(known?.userId !== undefined ? { userId: known.userId } : {}) };
     // Decided once for the whole message: per-chunk verdicts would render a long
@@ -1088,9 +1088,7 @@ export class DingTalkChannel implements ChannelAdapter {
     msgKey: string,
     msgParam: Record<string, unknown>
   ): Promise<void> {
-    // Each route is missing exactly one address: a group push without the room, or a
-    // direct push without the person, would go out with an empty identifier and fail
-    // at the vendor after looking deliverable here.
+    // Validate the address for each route before contacting the vendor.
     if (target.route === "group" && target.conversationId === "") {
       throw new Error("nowhere to deliver: the group's conversation id is blank");
     }
@@ -1126,6 +1124,7 @@ export class DingTalkChannel implements ChannelAdapter {
         signal: AbortSignal.timeout(15_000),
       }
     ));
+    if (response.status === 403) throw new FirstContactDenied(await describeFailure(response));
     if (!response.ok) throw new Error(await describeFailure(response));
     const result = await response.json().catch(() => null) as { processQueryKey?: unknown } | null;
     if (typeof result?.processQueryKey !== "string" || !result.processQueryKey.trim()) {
