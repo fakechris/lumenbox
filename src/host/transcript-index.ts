@@ -32,6 +32,7 @@
  * and every snippet is scrubbed again on the way out, against the values held then.
  */
 
+import { admittedText } from "./admitted-text.ts";
 import { closeSync, existsSync, fstatSync, openSync, readSync, rmSync, statSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync, type StatementSync } from "node:sqlite";
@@ -102,6 +103,13 @@ export function piecesOf(entry: unknown): Piece[] {
   if (typed.kind !== undefined || text.trim() === "") return [];
   if (typed.role === "assistant") return [{ role: typed.host === true ? "host" : "member", kind: typed.host === true ? "notice" : "message", text }];
   if (typed.role !== "user") return [];
+
+  const spans = admittedText(entry as HistoryEntry);
+  if (spans) {
+    const pieces: Piece[] = [{ role: "person", kind: "message", text: spans.person }];
+    if (spans.context) pieces.push({ role: "host", kind: "notice", text: spans.context });
+    return pieces;
+  }
 
   // A reminder block in an old record is LumenBox's, whoever's message it rode on.
   const pieces: Piece[] = (text.match(REMINDER_BLOCK) ?? []).map(block => ({ role: "host", kind: "reminder", text: block }));

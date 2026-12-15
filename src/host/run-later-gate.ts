@@ -10,6 +10,8 @@
 import type { BoxClient } from "../box/client.ts";
 import { MAIN_CONVERSATION } from "../agents/registry.ts";
 import { currentTaskOf, handsBack, keepsOwnWork } from "./autonomy-level.ts";
+import { hasFileTarget } from "./rules.ts";
+import { resolveChildToolPath } from "./worktree-isolation.ts";
 import { memoryDir, orgSkillsDir, skillsDir, standingRoot, templatesDir, workDir } from "./box-paths.ts";
 import { splitWhy } from "./consent-case.ts";
 import type { PolicyRequest } from "./policy.ts";
@@ -35,7 +37,8 @@ export function toolGateRequest(name: string, input: Record<string, unknown>, co
   const box = { kind: context.boxKind, workDir: context.boxWorkDir };
   // Nor does a note or a report kept in the work folder, away from the agent's own skills, routines and memory (INV-2407).
   const own = { work: workDir(box), apart: [skillsDir(box), orgSkillsDir(box), memoryDir(box), standingRoot(box), templatesDir(box)], runsLater: (path: string) => runLaterPath(path) !== undefined };
-  const level = handsBack(name, asked, task?.id) || keepsOwnWork(name, asked, own, task?.id) ? undefined : task?.level;
+  const report = !external && keepsOwnWork(name, asked, own, task?.id);
+  const level = (!external && handsBack(name, asked, task?.id)) || report ? undefined : task?.level;
   const inFork = isForkConversation(context.conversation);
   const fork = inFork && context.conversation !== undefined
     ? context.pendingWork?.forks?.byChildConversation(context.agent.id, context.conversation)
@@ -49,12 +52,15 @@ export function toolGateRequest(name: string, input: Record<string, unknown>, co
     agentId: context.agent.id,
     agentName: context.agent.profile.name,
     tool: name, ...(gateway ? { gateway } : {}),
-    input: asked,
+    ...(external ? { external: true as const } : {}),
+    input: !external && hasFileTarget(name) && name !== "browser_upload" && typeof asked.path === "string"
+      ? { ...asked, path: resolveChildToolPath(asked.path, context.defaultCwd) } : asked,
     ...(annotatedWhy !== undefined ? { why: annotatedWhy } : {}),
     ...(inFork ? { harnessResumes: true } : {}),
     // Whose turn this is, so a rule a person wrote about their own routine work applies from whichever door they drove it (INV-156).
     ...(context.caller?.userId !== undefined ? { principalId: context.caller.userId } : {}),
     ...(context.callerName !== undefined ? { principalName: context.callerName } : {}),
+    ...(report && name !== "DeliverFile" && (task?.level === 1 || task?.level === 2) ? { reportPath: String(asked.path) } : {}),
     ...(level !== undefined ? { taskLevel: level, defaultTaskLevel: task?.levelBy === "rule" } : {}),
     ...(context.boxKind === "host" ? { onHostBox: true as const } : {}), // a write on the person's own machine asks (INV-1700)
     ...(context.turnId !== undefined ? { turnId: context.turnId } : {}),

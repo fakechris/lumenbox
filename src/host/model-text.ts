@@ -122,16 +122,18 @@ export const CHANNELS: readonly Channel[] = [
 const HOST_OPENINGS: readonly RegExp[] = [/^<host_notification\b/, /^\[from the host \(/];
 
 /** The channel of a message queued to an agent: the one place this is decided (INV-1579). */
-export function inboundChannel(message: { fromId: string; origin?: string; text: string }): ChannelId {
+export function inboundChannel(message: { fromId: string; origin?: string; text: string; admissionKind?: string }): ChannelId {
   if (message.fromId !== "user") return "teammate";
   if (message.origin !== undefined) return "host";
-  return textChannel(message.text) ?? "person";
+  if (message.admissionKind === "person") return "person";
+  return textChannel(message.text) ?? (message.admissionKind === "host" ? "host" : "person");
 }
 
 /** The channel of a transcript entry the model will read as a user message. */
 export function entryChannel(entry: HistoryEntry): ChannelId {
   // A routine's trigger is the host's wording and still the person's standing (PERSON_VOICE "routine"): it reads here as it is queued.
   if (isHostAuthored(entry) && !isRoutineTrigger(entry)) return "host";
+  if (!("kind" in entry) && entry.role === "user" && entry.personRanges?.length && entry.fromPerson) return "person";
   const text = (entry as { text?: unknown }).text;
   return typeof text === "string" ? (textChannel(text) ?? "person") : "person";
 }

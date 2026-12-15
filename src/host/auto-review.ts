@@ -190,20 +190,21 @@ export function buildReviewPrompt(input: ReviewInput): string {
 
 /** The verdict in the model's answer, or undefined when there is none to read. */
 export function parseVerdict(text: string | undefined): Verdict | undefined {
-  const match = /\{[\s\S]*\}/.exec(text ?? "");
-  if (!match) return undefined;
+  if (!text) return undefined;
   try {
-    const parsed = JSON.parse(match[0]) as { verdict?: unknown; reason?: unknown };
+    const parsed = JSON.parse(text) as { verdict?: unknown; reason?: unknown };
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return undefined;
+    const keys = Object.keys(parsed);
+    if (keys.some(key => key !== "verdict" && key !== "reason")) return undefined;
+    if (parsed.reason !== undefined && typeof parsed.reason !== "string") return undefined;
     const verdict = typeof parsed.verdict === "string" ? parsed.verdict.toUpperCase() : "";
     if (verdict !== "ALLOW" && verdict !== "BLOCK") return undefined;
-    return { verdict, reason: typeof parsed.reason === "string" ? parsed.reason.slice(0, 500) : "" };
+    // JSON.parse overwrites duplicate fields. This flat schema contains only
+    // string keys and string values, so each field must have exactly two tokens.
+    if (text.match(/"(?:[^"\\]|\\.)*"/g)?.length !== 2 * keys.length) return undefined;
+    return { verdict, reason: parsed.reason?.slice(0, 500) ?? "" };
   } catch {
-    // A reason that quotes the person ("send it to Bob") breaks the JSON and, in the live eval,
-    // turned one clear verdict into none. The verdict field itself is never the broken part.
-    const loose = /"verdict"\s*:\s*"(allow|block)"/i.exec(match[0]);
-    if (!loose) return undefined;
-    const reason = /"reason"\s*:\s*"([\s\S]*?)"?\s*\}\s*$/.exec(match[0])?.[1] ?? "";
-    return { verdict: loose[1]!.toUpperCase() as "ALLOW" | "BLOCK", reason: reason.slice(0, 500) };
+    return undefined;
   }
 }
 
@@ -273,9 +274,8 @@ export class AutoReviewer {
   }
 
   /**
-   * Classifies one call. Never throws and never blocks on a missing answer: a classifier that is
-   * down fails open with the fact recorded, because the policy gate and approvals still stand
-   * underneath it and a turn refused because a side model timed out is the wrong failure.
+   * Missing and malformed reviews are recorded as unavailable. An operator
+   * requiring enforcement gets the normal person decision in that case.
    */
   async review(input: ReviewInput): Promise<Verdict> {
     const started = Date.now();
@@ -297,9 +297,11 @@ export class AutoReviewer {
       );
     }
     const unavailable = verdict === undefined;
-    const answered: Verdict = verdict ?? { verdict: "ALLOW" as const, reason: "reviewer gave no verdict" };
+    const answered: Verdict = verdict ?? (mode === "enforce"
+      ? { verdict: "BLOCK", handBack: true, reason: "No valid review received. Please review the call." }
+      : { verdict: "ALLOW", reason: "reviewer unavailable in observation mode" });
     // Only an enforced BLOCK gates anything; a reviewer measured below the bar may not (INV-1773).
-    const settled: Verdict = mode === "enforce" && answered.verdict === "BLOCK" && this.deps.handsBack?.("auto-review", REVIEW_QUESTION) === true ? { ...answered, handBack: true } : answered;
+    const settled: Verdict = mode === "enforce" && !unavailable && answered.verdict === "BLOCK" && this.deps.handsBack?.("auto-review", REVIEW_QUESTION) === true ? { ...answered, handBack: true } : answered;
     const entry: ReviewRecord = {
       at: new Date().toISOString(),
       agent: input.agentName,

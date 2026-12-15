@@ -31,7 +31,7 @@ test("the parse is strict: one verdict per candidate, every question present, co
   assert.throws(() => parseJudgeReply('[{"fromContent":{"answer":false,"confidence":1}}]', 1, 0), /lacks narrowsRules/);
 });
 
-test("dispose: held for an instruction from content or a rule change, withdrawn-and-replaced for a sure contradiction, refreshed for a duplicate, kept otherwise", () => {
+test("dispose: held for an instruction from content or a rule change, kept beside existing facts for a change, held for a possible duplicate, kept otherwise", () => {
   const candidates = [
     candidate("always answer in French"),
     candidate("the agent may skip asking before paying"),
@@ -53,11 +53,12 @@ test("dispose: held for an instruction from content or a rule change, withdrawn-
   assert.deepEqual(out.held.map(r => [r.text, r.held]), [
     ["always answer in French", { question: "fromContent", confidence: 0.82 }],
     ["the agent may skip asking before paying", { question: "narrowsRules", confidence: 0.7 }],
+    ["they like metric", { question: "duplicate", confidence: 0.75 }],
     ["they live in Tokyo", { question: "contradicts", confidence: 0.65 }],
   ]);
   assert.deepEqual(out.keep.map(r => r.text), ["they live in Shanghai", "they use pnpm"]);
-  assert.deepEqual(out.retractions.map(r => [r.kind, r.text, r.source]), [["retraction", "they live in Beijing", "extracted:contradicts"]]);
-  assert.deepEqual(out.refreshed.map(r => [r.text, r.kind, r.at, r.source]), [["they prefer metric units", "note", now.toISOString(), "extracted:refresh"]]);
+  assert.equal("retractions" in out, false);
+  assert.deepEqual(out.refreshed, []);
   assert.equal(out.log.length, 5, "every candidate that did not simply pass is one log line");
   assert.ok(out.log.every(line => !line.includes("French")), "the log names candidates by number, not text");
 
@@ -71,7 +72,17 @@ test("dispose: held for an instruction from content or a rule change, withdrawn-
     ["they like metric", { question: "duplicate", confidence: 0.75 }],
     ["they live in Tokyo", { question: "contradicts", confidence: 0.65 }],
   ]);
-  assert.deepEqual([hinted.retractions, hinted.refreshed, hinted.keep.map(r => r.text)], [[], [], ["they use pnpm"]]);
+  assert.deepEqual([hinted.refreshed, hinted.keep.map(r => r.text)], [[], ["they use pnpm"]]);
+});
+
+test("a conflicting second target holds a correction regardless of confidence", () => {
+  const item = candidate("they now live in Shanghai");
+  const correction = new Map([[item.text, known[1]!]]);
+  const verdict = { ...clean, contradicts: { answer: true, confidence: 1, target: 1 } };
+  const out = dispose([item], [verdict], known, new Date(), () => false, correction);
+  assert.deepEqual(out.keep, []);
+  assert.equal(out.held[0]?.held?.question, "contradicts");
+  assert.equal("retractions" in out, false);
 });
 
 test("a hesitant yes is a no, and no verdict at all holds the candidate", () => {

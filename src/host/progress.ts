@@ -26,6 +26,11 @@ import { envNumber } from "../config.ts";
 import { createHash } from "node:crypto";
 import type { DurableState } from "./durable.ts";
 
+/** Missing observations (including repeat refusals) cannot by themselves establish change. */
+function observationsChanged(rounds: readonly RoundRecord[]): boolean {
+  return new Set(rounds.flatMap(round => round.resultHash === undefined ? [] : [round.resultHash])).size > 1;
+}
+
 /** What one round did, reduced to what matters for deciding whether anything is happening. */
 export interface RoundRecord {
   /** One entry per tool call: the tool and a hash of its input. */
@@ -89,10 +94,11 @@ export interface LoopFinding {
 /**
  * Whether the recent rounds are one call repeating with nothing else moving.
  *
- * Three conditions, all required, because any one alone has a false positive:
+ * Four conditions, all required, because any one alone has a false positive:
  *
  *   - the same single signature in every recent round — varied work is not a loop;
  *   - no other tool called alongside it — an agent alternating two calls is doing something;
+ *   - no observed result changed, ignoring unexecuted repeat refusals and budget reminders;
  *   - the plan and todo list unchanged — an agent that ticked something off made progress, whatever
  *     its calls looked like.
  */
@@ -106,7 +112,7 @@ export function detectLoop(rounds: readonly RoundRecord[]): LoopFinding | undefi
   if (window.some(round => round.signatures.length === 0)) return undefined;
 
   const states = new Set(window.map(round => round.stateHash));
-  if (states.size > 1) return undefined;
+  if (states.size > 1 || observationsChanged(window)) return undefined;
 
   return { signature: [...signatures][0]!, rounds: window.length };
 }
@@ -121,7 +127,7 @@ export function detectLoop(rounds: readonly RoundRecord[]): LoopFinding | undefi
 export function hasProgressed(rounds: readonly RoundRecord[]): boolean {
   if (rounds.length === 0) return false;
   const states = new Set(rounds.map(round => round.stateHash));
-  if (states.size > 1) return true;
+  if (states.size > 1 || observationsChanged(rounds)) return true;
   // No state change: progress is then whether the work itself varied, since an agent doing many
   // different things without a todo list is still working.
   const signatures = new Set(rounds.flatMap(round => round.signatures));

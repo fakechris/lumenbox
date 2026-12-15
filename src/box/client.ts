@@ -530,8 +530,17 @@ export class BoxClient {
     });
   }
 
-  writeFile(path: string, content: string): Promise<WriteFileResult> {
-    return this.post<WriteFileResult>("/fs/write", { path, content });
+  async writeFile(path: string, content: string, reportPath?: string): Promise<WriteFileResult> {
+    if (reportPath === undefined) return this.post<WriteFileResult>("/fs/write", { path, content });
+    if (path !== reportPath) throw new BoxError("Report path changed before dispatch.", undefined, "refused");
+    // Old boxes would silently ignore an unfamiliar flag on /fs/write.
+    try { return await this.post<WriteFileResult>("/fs/write-report", { path, content }); }
+    catch (error) {
+      if (error instanceof BoxError && error.status === 404) {
+        throw new BoxError("This Box cannot verify the report path. Update the Box or return the report in the reply. No file was written.", 404, "refused");
+      }
+      throw error;
+    }
   }
 
   /**

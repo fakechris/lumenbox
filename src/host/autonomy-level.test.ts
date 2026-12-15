@@ -74,3 +74,14 @@ test("keeping its own notes is not what a level refuses: a file in the work fold
   ]) assert.equal(kept("write_file", path), false, path);
   for (const tool of ["bash", "browser_open", "SendToAgent", "FeishuWrite", "DingTalkWrite", "RememberFact"]) assert.equal(kept(tool, "/home/box/work/x.md"), false, tool);
 });
+
+test("return exemptions require the host tool and the bound task, including MCP gateways", async () => {
+  const { toolGateRequest } = await import("./run-later-gate.ts");
+  const context = { agent: { id: "a", profile: { name: "A" } }, taskBinding: { taskId: "one" },
+    tasks: { forAgent: () => [{ id: "one", level: 2, status: "doing" }] } } as never;
+  for (const [tool, args] of [["Tell", {}], ["DeliverFile", { task_id: "one" }]] as const) {
+    assert.equal(toolGateRequest(tool, args, context).taskLevel, undefined);
+    assert.equal(toolGateRequest("UseMcpTool", { tool, arguments: args }, context).taskLevel, 2);
+  }
+  assert.equal(toolGateRequest("DeliverFile", { task_id: "two" }, context).taskLevel, 2);
+});
