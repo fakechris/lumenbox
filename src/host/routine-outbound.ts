@@ -179,9 +179,9 @@ export function hostExtrasForTurn<T extends { orgKnowledge?: unknown; outbox?: u
   isolated: boolean, workId?: string, parent?: ToolContext["routineParent"]
 ): Pick<T, "orgKnowledge" | "outbox" | "routineOutbound" | "routineRunOf"> & { routineOriginOf?: T["routineRunOf"]; routineParent?: ToolContext["routineParent"] } {
   // The live routine Run, so the outcome and Outbox tools record on it as they are called (INV-2973).
-  const run = deps.routineRunOf === undefined ? {} : { routineRunOf: ((conversation: string) => {
+  const run = !workId || deps.routineRunOf === undefined ? {} : { routineRunOf: ((conversation: string) => {
     const active = deps.routineRunOf?.(conversation, workId);
-    return workId === undefined || active?.id === workId ? active : undefined;
+    return active?.id === workId ? active : undefined;
   }) as T["routineRunOf"] };
   const scope = parent ? { ...run, routineParent: parent } : run;
   if (isolated) return scope;

@@ -1444,7 +1444,7 @@ async function runContextTurn(agent: AgentRecord, inbound: readonly InboundMessa
   const sideWork = inbound.some(message => message.side === true);
   const quietGoal = goal !== undefined && (goal.finishOnly || deps.tasks?.get(goal.taskId)?.pursuit?.completion !== "answer");
   let taskBinding = admittedTaskBinding({ agentId: agent.id, conversation, inbound, tasks: deps.tasks, goal, resume: deps.resumeOf });
-  const workId = resolveTurnWorkId(deps, inbound, conversation, work, goal, taskBinding, randomUUID);
+  const workId = resolveTurnWorkId(deps, inbound, work, goal, taskBinding, randomUUID);
   const executionId = deps.executionId ?? randomUUID(), attempt = deps.resumeOf?.attempt ?? 1;
   const personStopped = () => signal.reason === PERSON_STOP || step.stepSignal.reason === PERSON_STOP || step.request?.by === "person";
   if (deps.tasks && !taskBinding && hasAdmittedTask({ agentId: agent.id, conversation, inbound, tasks: deps.tasks, goal, resume: deps.resumeOf }))
