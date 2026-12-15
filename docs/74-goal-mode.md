@@ -278,13 +278,12 @@ usage 按权重折算加到 `pursuit.spent.cost`，单位是"折算输入 token"
 四道闸里的"停滞"只看 plan + todos + 工作区的 hash 没变，判不出"换了说法再试同一招"。现在每次续跑结束，host
 用便宜档问一个问题——这一轮试了什么假设、做了什么、结果如何、是新假设 / 重复旧假设 / 收尾——答案记进
 `pursuit.experiments`（最多 20 条，最旧的丢）。下一轮的续跑提示附上账本摘要，并要求：不得重复账本里失败过
-的假设；没有新假设就报告 blocked 而不是继续。接了 judge 时，停滞判定改为**连续两轮被判重复**（`repeating`），
-hash 不变本身不再暂停——一轮试了新东西但失败，hash 也不变；没接 judge 时沿用 hash 规则。`/goal` 显示账本。
+的假设；没有新假设就报告 blocked 而不是继续。实验标签只供阅读。停滞按计划、待办、工作区和已完成工具调用及结果的指纹判断。连续两次指纹相同会暂停，即使评审不可用或给出不同标签。
 
 ```
 Task.pursuit.experiments?: [{ n, kind: "new" | "repeat" | "wrapup", hypothesis, action, outcome, at }]
 Task.pursuit.spent.repeatStreak?: number
-pausedReason 增 "repeating"
+旧记录仍可显示 "repeating"
 ```
 
 ## 9. 从门进来的目标（INV-1507，2026-11-02）

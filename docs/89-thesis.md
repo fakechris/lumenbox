@@ -202,7 +202,7 @@ outside.
 - **Goal mode** has four stops: several rounds with no work done, several rounds with nothing
   changed, a cap on attempts, and a cap on time or cost. At the line it pauses and reports rather
   than stopping silently. Continuing runs keep an **experiment ledger** recording the hypothesis
-  each round tried and how it went. Two rounds repeating an old hypothesis pause the run; having
+  each round tried and how it went. Labels are advisory. Having
   no new hypothesis is reported as blocked. "Done" is not for the worker to say: another session
   checks the checklist.
 - **The attention table** derives mechanically, from one mutually exclusive and exhaustive table,
