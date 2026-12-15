@@ -119,7 +119,8 @@ export function routineNotices(scheduler: Pick<Scheduler, "onLifecycle">, deps: 
   const toPeople = (about: string, exempt: boolean, target?: string) => async (agentId: string | undefined, text: (locale: Locale) => string) => {
     const owner = target !== "admins" && agentId !== undefined ? deps.reach.ownerOf(agentId) : undefined;
     const people = owner !== undefined ? [owner.id] : deps.principals.list().filter(person => deps.principals.roleOf(person.id) === "admin").map(person => person.id);
-    const sent = await Promise.all(people.map(id => deps.reach.tell(id, (owner ? text : review)(deps.localeOfPerson(id)), { about: owner ? about : "routine notice", ...(exempt ? { exempt } : {}), ...(agentId !== undefined ? { from: agentId } : {}) })));
+    const sent = await Promise.all(people.map(id => deps.reach.tell(id, (owner ? text : review)(deps.localeOfPerson(id)), {
+      about: owner ? about : "routine notice", ...(exempt ? { exempt } : {}), ...(agentId !== undefined ? { from: agentId } : {}) })));
     return sent.find(result => result.delivered) ?? sent[0] ?? { delivered: false, why: "its agent is no one person's and there is no admin to tell" };
   };
   const ledger = deps.orchestrator?.exceptions;
