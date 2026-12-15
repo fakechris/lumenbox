@@ -9,7 +9,7 @@ import { POPPY_TOOLS } from "./poppy-tools.ts";
 import { needsComputer } from "./tool-capabilities.ts"; import { EVAL_WITHHELD_TOOLS, MissingTools } from "./missing-tools.ts";
 import { SIDE_TURN_NOTE, sideTurnBudget } from "../agents/side-work.ts";
 import { requestOutcome } from "./request-settlement.ts";
-import { waitHow, workHistoryConversation, workRegistry } from "../agents/work-attention.ts";
+import { personMessage, waitHow, workHistoryConversation, workRegistry } from "../agents/work-attention.ts";
 import { progressContext as openProgressContext, selectedProgressBinding } from "./progress-admission.ts";
 import { admittedTaskBinding, takenTaskBinding, hasAdmittedTask } from "./execution-binding.ts";
 import { observeExecution, observedReplay } from "./execution-observer.ts";
@@ -1936,7 +1936,7 @@ ${outcome.text}`;
   }
 
   // A person, as opposed to the harness wearing the person's shape: a timer, a webhook, a resume and a first run all arrive as `fromId: "user"`, which is only what opens a turn.
-  let personOpened = inbound.some(message => message.fromId === "user" && message.synthetic !== true);
+  let personOpened = inbound.some(personMessage);
   const cued = inbound.some(message => inboundChannel(message) === "cue"); // the host's text, set off by a person who is waiting on what it starts (INV-829)
   let personCanAnswer = personOpened || cued || inbound.some(message => message.goal !== undefined || message.resumeOf?.personCanAnswer === true);
   /**
@@ -2357,14 +2357,14 @@ ${outcome.text}`;
       for (const batch of sendingNow ? messages.map(message => [message]) : [messages]) registry.appendTranscript(agent.id, {
         role: "user", text: buildTurnPrompt(batch), at: new Date().toISOString(),
         causedBy: batch.map(message => message.id),
-        ...(batch.some(message => message.fromId === "user" && message.synthetic !== true) ? { fromPerson: true as const } : {}), ...speakersOf(batch),
+        ...(batch.some(personMessage) ? { fromPerson: true as const } : {}), ...speakersOf(batch),
         turnId, executionId, attempt, textThrough,
       } satisfies TranscriptEntry, conversation);
     });
     if (steered.length > 0) {
       // A person who speaks into a turn nobody was waiting on is now waited on (review R6):
       // silence is withdrawn and the tool refuses from here.
-      if (steered.some(message => message.fromId === "user" && message.synthetic !== true)) {
+      if (steered.some(personMessage)) {
         personOpened = true;
         personCanAnswer = true;
         silenceOffered = false;
@@ -3376,7 +3376,7 @@ ${outcome.text}`;
               : {}),
             askUser: personCanAnswer ? deps.askUser : undefined,
             personCanAnswer,
-            chainHops,
+            chainHops, personOpened,
             showUI: deps.showUI, tell: deps.tell, personWaiting: personCanAnswer && !silenceOffered,
             askSecret: deps.askSecret,
             handOver: personCanAnswer ? deps.handOver : undefined,

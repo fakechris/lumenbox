@@ -94,7 +94,7 @@ function isSteering(message: InboundMessage): boolean {
 }
 export class AgentBus {
   /** Recent sends per sender→recipient, for the repeat check in `send`. */
-  private readonly recentSends = new Map<string, { text: string; at: number }[]>();
+  private readonly recentSends = new Map<string, { text: string; at: number; scope: string }[]>();
   /** Chains the budget stopped, keyed sender→recipient; cleared when a person-opened turn sends. */
   private readonly paused = new Map<string, PausedChain>();
   private readonly pending = new Map<string, InboundMessage[]>(); readonly batchLimits = batchLimitsFrom(); // how much one turn takes (INV-1572)
@@ -194,7 +194,7 @@ export class AgentBus {
     asked?: boolean;
     relayed?: boolean;
     /** Chain budget (INV-1277). Zero for a person, otherwise one more than the inbound hop count. */
-    hops?: number;
+    hops?: number; personOpened?: boolean;
   }): string {
     const text = clampMessage(input.text ?? "", AGENT_MESSAGE_MAX_LENGTH);
     if (text.length === 0) return "Message was empty; nothing was sent.";
@@ -216,7 +216,8 @@ export class AgentBus {
     const recentKey = `${input.fromId}→${input.toId}`;
     const now = Date.now();
     const recent = (this.recentSends.get(recentKey) ?? []).filter(entry => now - entry.at < DUPLICATE_SEND_WINDOW_MS);
-    const repeat = recent.find(entry => entry.text === text);
+    const scope = JSON.stringify([input.work?.id, input.work?.generation, input.work?.epoch, input.childScope, input.expectResult !== false, priority, input.relayed === true]);
+    const repeat = recent.find(entry => entry.text === text && entry.scope === scope);
     if (repeat !== undefined) {
       this.recentSends.set(recentKey, recent);
       return (
@@ -225,13 +226,9 @@ export class AgentBus {
       );
     }
 
-    // The chain budget (INV-1277). Checked here rather than in the SendToAgent tool so the
-    // prose relay and the host's own notices are covered too; a send from a person-opened turn
-    // (hops 0) clears what this pair had paused, because the person is back in the loop.
+    // Hop count measures chain depth. Both unattended work and people can start at zero.
     const hops = input.hops ?? 0;
-    if (hops === 0) {
-      for (const key of [...this.paused.keys()]) if (key.startsWith(`${input.fromId}→`) || key.endsWith(`→${input.fromId}`)) this.paused.delete(key);
-    } else if (hops > teammateHopBudget()) {
+    if (hops > teammateHopBudget()) {
       const record: PausedChain = { fromId: input.fromId, fromName, toId: target.id, toName: target.profile.name, hops, at: new Date().toISOString() };
       this.paused.set(recentKey, record);
       this.onEvent({ type: "chain_paused", ...record });
@@ -262,7 +259,11 @@ export class AgentBus {
     };
 
     this.enqueue(input.toId, message);
-    recent.push({ text, at: now });
+    if (input.personOpened) {
+      this.paused.delete(recentKey);
+      this.paused.delete(`${input.toId}→${input.fromId}`);
+    }
+    recent.push({ text, at: now, scope });
     this.recentSends.set(recentKey, recent.slice(-20));
     this.onEvent({
       type: "message_sent",
@@ -420,7 +421,7 @@ export class AgentBus {
     // conversation — a priority note in the team room does not abort a Telegram task.
     const key = workerKey(agentId, message.conversation ?? MAIN_CONVERSATION);
     const running = this.active.get(key);
-    if (running && !running.userDriven) requestInterrupt(running, { by: "priority_message", reason: "priority_message" });
+    if (running && !running.userDriven && (!running.forPerson || personMessage(message))) requestInterrupt(running, { by: "priority_message", reason: "priority_message" });
     return admission;
   }
 
