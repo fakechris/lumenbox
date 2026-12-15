@@ -39,6 +39,9 @@ export type ChannelType = "feishu" | "dingtalk" | "telegram" | "tailmsg";
 
 export const GRANDFATHERED_TYPES: readonly ChannelType[] = ["feishu", "dingtalk", "telegram"];
 
+/** Missing by means legacy display-name rules, never an implicit ID grant. */
+export type RoomRules = { by?: "chatKey"; allow: string[]; deny: string[] };
+
 export interface ChannelRecord {
   /** Immutable. Mints identities (`<id>:ou_x`) and chatKeys. Grandfathered rows: the type. */
   id: string;
@@ -73,20 +76,8 @@ export interface ChannelRecord {
    * line in a busy room is a bot people mute.
    */
   groupMessages?: "all" | "addressed";
-  /**
-   * Which rooms this door answers in, by the room's own name (INV-429).
-   *
-   * `deny` wins and is absolute: a prefix here means the door never answers there,
-   * whatever else says. A non-empty `allow` makes the door an allowlist: it answers in a
-   * room whose name starts with one of these, in a direct message, and nowhere else.
-   * Both empty is today's behaviour — every room this bot was added to.
-   *
-   * **Names, because that is what a person writing the rule can see.** The cost is that a
-   * renamed room changes side, and a room whose name we could not read is refused while
-   * an allowlist exists — fail-closed, since the alternative is answering in a room the
-   * operator meant to keep out.
-   */
-  autoJoin?: { allow: string[]; deny: string[] };
+  /** Stable room keys scoped to this door. See docs/50 I3 for explicit migration. */
+  autoJoin?: RoomRules;
   /** A tailmsg door's own settings (INV-1288): who may write, how loudly each may wake, the port. */
   tailmsg?: TailmsgRecordConfig;
   /**
@@ -101,31 +92,22 @@ export interface ChannelRecord {
   createdAt: string;
 }
 
-/**
- * Whether this door answers in a room, by the room's name (INV-429).
- *
- * Three answers, and the third is the one that matters: `unknown` means an allowlist is in
- * force and we could not read the room's name. Answering anyway would make the allowlist
- * decorative on exactly the rooms it was written for, so the caller refuses — and says so,
- * because a door that goes quiet without a reason reads as a broken bot.
- */
+/** Mutable labels cannot grant access. No automatic translation of past room names. */
 export function roomDecision(
-  rules: { allow: string[]; deny: string[] } | undefined,
-  roomName: string | undefined
-): "answer" | "refuse" | "unknown" {
+  rules: RoomRules | undefined,
+  door: string,
+  key: string | undefined,
+): "answer" | "refuse" | "unknown" | "migrate" {
   if (rules === undefined) return "answer";
-  const deny = rules.deny ?? [];
-  const allow = rules.allow ?? [];
-  if (deny.length === 0 && allow.length === 0) return "answer";
-  const name = roomName?.trim();
-  if (name === undefined || name === "") return allow.length > 0 ? "unknown" : "answer";
-  const starts = (prefixes: readonly string[]): boolean =>
-    prefixes.some(prefix => prefix.trim() !== "" && name.toLowerCase().startsWith(prefix.trim().toLowerCase()));
-  // Deny is absolute and checked first: a room named on both lists is denied, because the
-  // list that says "never" is the one somebody wrote about a specific mistake.
-  if (starts(deny)) return "refuse";
-  if (allow.length === 0) return "answer";
-  return starts(allow) ? "answer" : "refuse";
+  if (!rules || !Array.isArray(rules.allow) || !Array.isArray(rules.deny)) return "migrate";
+  const { allow, deny } = rules;
+  if (!allow.length && !deny.length && rules.by === undefined) return "answer";
+  const valid = (value: unknown): value is string =>
+    typeof value === "string" && value.startsWith(door + ":") && /^[^:\s]+:[^:\s]+$/.test(value);
+  if (rules.by !== "chatKey" || !allow.every(valid) || !deny.every(valid)) return "migrate";
+  if (!valid(key)) return "unknown";
+  if (deny.includes(key)) return "refuse";
+  return allow.length === 0 || allow.includes(key) ? "answer" : "refuse";
 }
 
 export const CHANNEL_RECORDS_FILENAME = "channels.json";
@@ -200,7 +182,7 @@ export function upsertChannelRecord(
     name?: string;
     defaultAgent?: string | null;
     groupMessages?: "all" | "addressed";
-    autoJoin?: { allow: string[]; deny: string[] };
+    autoJoin?: RoomRules;
     guest?: "on" | "off";
     tailmsg?: TailmsgRecordConfig;
   },
@@ -216,6 +198,9 @@ export function upsertChannelRecord(
   }
   if ((GRANDFATHERED_TYPES as readonly string[]).includes(id) && id !== input.type) {
     throw new Error(`"${id}" is the ${id} adapter's own namespace; a ${input.type} door cannot take it.`);
+  }
+  if (roomDecision(input.autoJoin, id, undefined) === "migrate") {
+    throw new Error("Use autoJoin.by=chatKey with complete room keys for this door (docs/50 I3).");
   }
   const records = ensureChannelRecords(path, boxId);
   const existing = records.find(record => record.id === id);
@@ -257,6 +242,8 @@ export function upsertChannelRecord(
         incarnation: 1,
         boxId,
         ...(input.defaultAgent ? { defaultAgent: input.defaultAgent } : {}),
+        ...(input.autoJoin !== undefined ? { autoJoin: input.autoJoin } : {}),
+        ...(input.guest !== undefined ? { guest: input.guest } : {}),
         ...(input.tailmsg !== undefined ? { tailmsg: input.tailmsg } : {}),
         createdAt: new Date().toISOString(),
       },
