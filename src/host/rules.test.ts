@@ -31,7 +31,8 @@ test("a rule file needs frontmatter, a known effect and a body", () => {
 
 test("every matcher a rule states must hold; a rule with none matches nothing structurally", () => {
   const rule = parseRuleFile("r", file("effect: allow\ntool: bash\ncommand: jira comment")).rule!;
-  assert.equal(ruleMatches(rule, "bash", { command: "jira comment --issue X-1 'ok'" }), true);
+  assert.equal(ruleMatches(rule, "bash", { command: "jira comment --issue X-1 ok" }), true);
+  assert.equal(ruleMatches(rule, "bash", { command: "jira comment --issue X-1 'ok'" }), false);
   assert.equal(ruleMatches(rule, "bash", { command: "jira issue delete X-1" }), false);
   assert.equal(ruleMatches(rule, "RunOnHost", { command: "jira comment" }), false, "tool must match");
   const any = parseRuleFile("r", file("effect: deny\ntool: *\ncommand: rm -rf")).rule!;
@@ -163,4 +164,15 @@ test("the grammar's example parses, and every key the grammar lists reaches the 
       if (field.list) assert.deepEqual(spelled[field.target], rule![field.target], `${alias} is ${field.key}`);
     }
   }
+});
+
+test("only literal word prefixes can grant authority, compound restrictions remain in force", () => {
+  const rule = (effect: string, command = "npm test") => parseRuleFile("test", file("effect: " + effect + "\ntool: bash\ncommand: " + command)).rule!;
+  for (const command of ["npm test", "npm   test -- --watch=false"]) assert.ok(ruleMatches(rule("allow"), "bash", { command }));
+  for (const tail of ["ing", " && other", ";other", " | other", " $(other)", " `other`", " > out", "\nother", " *"]) {
+    const command = "npm test" + tail;
+    assert.equal(ruleMatches(rule("allow"), "bash", { command }), false, tail);
+    for (const effect of ["ask", "deny"]) assert.ok(ruleMatches(rule(effect), "bash", { command }));
+  }
+  assert.equal(ruleMatches(rule("allow", "npm test && other"), "bash", { command: "npm test && other" }), false);
 });
