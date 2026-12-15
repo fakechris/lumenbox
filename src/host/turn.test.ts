@@ -3529,11 +3529,13 @@ test("a turn opened by a teammate is offered no tool that reaches the person", a
     const bob = registry.create({ name: "Bob" });
     const bus = new TestBus(registry, async () => {});
     const capture: Capture = { params: [] };
+    registry.appendTranscript(ada.id, {role:"user", text:"An earlier request", fromPerson:true, at:new Date().toISOString()});
     const { client } = stubClient([message([textBlock("noted")])], capture);
     await runTurn(ada, [peerMessage(bob, "what colour?", true)], new AbortController().signal, {
       client, registry, bus, box: undefined, resolution: undefined, askUser: async () => "in the app",
     });
     const offered = (capture.params[0]!.tools ?? []).map(tool => ("name" in tool ? tool.name : ""));
+    assert.ok(!offered.includes("Tell") && !offered.includes("ShowUI"), "old transcript entries provide no return channel");
     assert.ok(!offered.includes("AskUser"), "AskUser withheld on a peer-opened turn");
     assert.ok(!offered.includes("AskSecret"));
     const system = String(capture.params[0]!.system ?? "");

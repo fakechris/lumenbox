@@ -652,16 +652,6 @@ const FULL_CLAUDE: ProviderProfile = {
  * called nothing. An audit trail the model can forge is not an audit trail.
  * `tool_use` and `tool_result` blocks are a separate channel it cannot type into.
  */
-/**
- * Whether the person has ever opened a turn in this transcript.
- *
- * Read from the stored entries rather than kept as state: the transcript is already the record
- * of who said what, and a second store of the same fact is a second thing to keep true.
- */
-export function personHasSpoken(history: readonly TranscriptEntry[]): boolean {
-  return history.some(entry => (entry as { fromPerson?: boolean }).fromPerson === true);
-}
-
 export type TranscriptEntry =
   | {
       role: "user" | "assistant";
@@ -1385,6 +1375,7 @@ async function runContextTurn(agent: AgentRecord, inbound: readonly InboundMessa
   const notice = new ExecutionNotice();
   let nextStep: ToolOutcome["nextStep"];
   const delegation = new ReadDelegation(); delegation.add(inbound);
+  const refused = new Set<string>();
   let blockedCapability: string | undefined; let confirmationPending = false, questionDelivered = false; const missing = new MissingTools(deps.evalMode === true);
   const registry = workRegistry(deps.registry, agent.id, conversation, historyConversation, work, entry => personAuthoredText(entry as HistoryEntry));
   const audit = admittedAudit(inbound);
@@ -1938,12 +1929,9 @@ ${outcome.text}`;
   let personOpened = inbound.some(personMessage);
   const cued = inbound.some(message => inboundChannel(message) === "cue"); // the host's text, set off by a person who is waiting on what it starts (INV-829)
   let personCanAnswer = personOpened || cued || inbound.some(message => message.goal !== undefined || message.resumeOf?.personCanAnswer === true);
-  /**
-   * Whether the person is a party to this conversation at all: they opened this turn, or they
-   * have spoken here before. False for a worker that only ever hears from teammates.
-   */
-  const personIsHere =
-    personCanAnswer || personHasSpoken(registry.readTranscript(agent.id, conversation) as TranscriptEntry[]);
+  // A channel binding is a return route for Tell, not evidence anyone can answer a question.
+  const personIsHere = personCanAnswer || (work?.owner === agent.id && work.conversation === conversation);
+  const canNotifyChat = deps.tell?.hasChat?.(conversation) === true;
   /**
    * How far this turn is from a person (INV-1277): 0 when a person opened it, else one past the
    * deepest teammate message that woke it. Every message this turn sends carries it, and the bus
@@ -2033,7 +2021,7 @@ ${outcome.text}`;
   const offered = currentTools()
     // Require a return path to a person before offering interactive tools.
     .filter(tool => (tool.name !== "TaskProgress" || deps.tasks !== undefined) && (!POPPY_TOOLS.has(tool.name) || deps.poppyManager !== undefined))
-    .filter(tool => !(!personIsHere && PERSON_FACING_TOOLS.has(tool.name)))
+    .filter(tool => personIsHere || !PERSON_FACING_TOOLS.has(tool.name) || (tool.name === "Tell" && canNotifyChat))
     // Current human ingress gates person-response tools; eval mode withholds host-UI confirmation tools.
     .filter(tool => personCanAnswer || !PERSON_RESPONSE_TOOLS.has(tool.name))
     .filter(tool => !deps.evalMode || !EVAL_WITHHELD_TOOLS.has(tool.name))
@@ -3208,6 +3196,7 @@ ${outcome.text}`;
       at: requestedAt, messageAt: textAt,
       turnId, executionId, attempt, textThrough, ...(told ? { told: true as const } : {}), // what the person was shown is marked as shown (INV-1841)
     } satisfies TranscriptEntry, conversation);
+    const repeated: string[] = [], unavailable: string[] = [];
     const results: Anthropic.ToolResultBlockParam[] = [];
     /** Tool-use ids whose stored text differs from what the model was shown. */
     const withheld = new Map<string, string>();
@@ -3301,7 +3290,9 @@ ${outcome.text}`;
         outcome = { text: "Review refused: this audit may only read its current evidence. It cannot create probe tasks, change work, send messages or write memory.", isError: true };
       } else if (isolated || !canDispatch || !routineAllowsTool(calledTool, undefined, unbound && !routineScope) || missing.known(calledTool)) {
         if (activeFork && !canDispatch) deps.pendingWork?.forks?.fenced(agent.id, conversation, calledTool);
-        if (work && !isolated && requiredComputerTool) { bus.workAttention?.capability(work, agent.id, calledTool, false); if (!missing.note(calledTool, "not offered in this run")) blockedCapability = calledTool; }
+        if (work && !isolated && requiredComputerTool && !missing.note(calledTool, "not offered in this run")) {
+          unavailable.push(calledTool); if (refused.has(calledTool)) repeated.push(calledTool);
+        }
         outcome = { text: isolated ? `Tools are disabled in ${contextMode} context.` : missing.known(calledTool) ? missing.answer(calledTool) : unavailableMessage(calledTool, toolUse.name, !!box, !!deps.hostRunner?.enabled), isError: true };
       } else if (goal?.verify !== undefined && toolUse.name === "bash" && !commandIsConfirmed(goal, String((toolInput as { command?: unknown }).command ?? ""))) {
         // A verifier runs what the person confirmed and nothing else (review R3): the checklist
@@ -3560,8 +3551,15 @@ ${outcome.text}`;
     schemaGuard.throwIfTripped();
     if (cut() === "stopped") throw new TurnAborted();
 
+    for (const tool of unavailable) refused.add(tool);
+    // A refused call says nothing about whether the other calls can make progress.
+    // Yield only when the entire batch repeated refusals the model has already seen.
+    if (work && !blockedCapability && repeated.length === toolUses.length && repeated.length > 0) {
+      blockedCapability = repeated[0]!;
+      if (work.owner !== agent.id) bus.workAttention?.capability(work, agent.id, blockedCapability, "not-offered");
+    }
     if (blockedCapability) {
-      const text = toolUnavailableNote(chinese, blockedCapability);
+      const text = toolUnavailableNote(chinese, blockedCapability, repeated.length === toolUses.length);
       registry.appendTranscript(agent.id, { role: "assistant", text, at: new Date().toISOString(), turnId, executionId, attempt, textThrough } satisfies TranscriptEntry, conversation);
       emit({ type: "text", agentId: agent.id, agentName: agent.profile.name, delta: text });
       relayProseToPeer(text); finish("incomplete", "tool_unavailable"); return;

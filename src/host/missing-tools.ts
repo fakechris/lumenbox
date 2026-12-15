@@ -1,15 +1,8 @@
 /**
- * A computer tool the work needs that this run cannot have — the desktop that will not start, a
- * host runner that is off, one not on the agent's list (docs/105, INV-2196). Only these stop a
- * turn; any other refused tool already lets the agent go on, eval run or not.
- *
- * With a person there, the turn stops at the first such call and tells them what to restore
- * (INV-1797): the person can fix it, and an agent that routes around a missing capability is
- * an agent that may claim what it could not do. In an eval run (`AGENTBOX_EVAL=1`) nobody can
- * restore anything before the run ends, so stopping only waits for the benchmark's timeout.
- * There the agent is told, once and in the same words for the rest of the turn, that the tool
- * is gone: do the work another way if there is one, and if there is not, say so and stop. The
- * work is still marked as lacking the tool, so the record says what was missing.
+ * A dispatched computer tool can report a real outage. A name absent from the offer
+ * only describes this turn's scope. A person can still use another authorized tool.
+ * Repeated all-refusal rounds return control (INV-3185). In eval runs nobody can
+ * restore the resource, so we cache the refusal and tell the model to route around it.
  */
 
 /** Host-UI confirmation/handoff tools withheld in unattended eval runs (AGENTBOX_EVAL=1). */

@@ -53,7 +53,7 @@ test("the incident's shapes: prose without a declaration is unreported and reach
     await w.windows(1);
     await w.settle();
     assert.equal(w.last().outcome, "failed");
-    assert.match(w.last().reason ?? "", /Wire protocol error: 2 consecutive tool calls arrived with empty arguments/);
+    assert.match(w.last().reason ?? "", /read_file missing path/);
     assert.equal(classifyFailure(w.last().reason ?? ""), "wire_protocol_error", "a protocol error, not a tool error the model apologises for");
     assert.ok(!w.commands.includes(""), "neither empty call ran");
 
