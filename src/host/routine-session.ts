@@ -117,6 +117,15 @@ export function reportedLine(said: string, silent?: { reason: string }): string 
   return text === "" ? undefined : text.length > REPORTED_CHARS ? `${text.slice(0, REPORTED_CHARS - 1)}…` : text;
 }
 
+// Only host-defined codes, never a model explanation, endpoint error or prior refusal.
+const causes = new Map([
+  ["help_credential", "credentials missing"], ["help_input", "input missing"], ["help_risk", "review needed"],
+  ["outbox_pending", "outbound action held"], ["delivery_unconfirmed", "delivery unconfirmed"],
+  ["delivery_queued", "delivery queued"], ["definition_unavailable", "definition unavailable"],
+  ["awaiting_clarification", "clarification pending"], ["desktop_unavailable", "desktop unavailable"],
+  ["turn_not_started", "turn did not start"], ["check_failing", "source check failing"], ["superseded_by_urgent", "preempted by urgent work"],
+]);
+
 /**
  * What every run of a routine opens with, after its trigger: its own last runs, and where to keep
  * what the next one needs. `runs` is the scheduler's list, newest first. Windows that did not run are
@@ -126,7 +135,8 @@ export function runRecord(runs: readonly RoutineRun[]): string {
   const ended = runs.filter(run => run.outcome !== "running" && run.outcome !== "skipped").slice(0, RECORD_RUNS);
   const lines = ended.map(run => {
     const how = run.outcome === "interrupted" ? "interrupted by a restart" : run.outcome;
-    return `- ${run.at.slice(0, 16).replace("T", " ")}Z: ${how} [expired permissions, policy ${run.authority?.generation ?? "legacy"}]`;
+    const cause = run.code && causes.get(run.code);
+    return `- ${run.at.slice(0, 16).replace("T", " ")}Z: ${how}${cause ? " (" + run.code + ", " + cause + ")" : ""} [policy ${run.authority?.generation ?? "legacy"}]`;
   });
   return [
     "",
