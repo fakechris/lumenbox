@@ -18,7 +18,7 @@
 
 import type { InboundMessage } from "./manager.ts";
 
-export type RoomFacts = Pick<InboundMessage, "privateChat" | "addressed" | "chatName">;
+export type RoomFacts = Pick<InboundMessage, "privateChat" | "addressed" | "chatName" | "roomKey">;
 
 export function roomFactsOf(message: {
   conversationType?: string;

@@ -40,7 +40,7 @@ import { type Addressed, type EndedWaitCard, type SentWaitCard, WaitCards } from
 import { claimsReference, contextMode, isContextCommand, isGoalCommand, isPlainRetry, isRecoveryCommand, isRetryCommand, parseAcceptance, parseAddress, parseBind, parseBoardRequest, parseContinuation, parseDesktopRequest, parseDigestRequest, parseHelpRequest, parseMeetingJoinRequest, parseRecoveryCommand, parseRosterRequest, parseSchedulesRequest, parseScopeRequest, parseScreenRequest, parseStopRequest, parseUpgradeApproval, renderHelp, chatCommand } from "./commands.ts";
 export { parseAcceptance, parseAddress, parseApprovalReply, parseBind, parseBoardRequest, parseDesktopRequest, parseDigestRequest, parseMeetingJoinRequest, parseRosterRequest, parseSchedulesRequest, parseScopeRequest, parseScreenRequest, parseStopRequest, parseUpgradeApproval, type ApprovalReply, type DigestRequest, type ScopeRequest } from "./commands.ts";
 import type { ApprovalReply } from "./commands.ts";
-import { roomDecision } from "./identity.ts"; import { personChatKey } from "./person-chat.ts";
+import { type RoomRules, roomDecision } from "./identity.ts"; import { personChatKey } from "./person-chat.ts";
 import type { Ingress } from "./ingress.ts";
 import type { Messages } from "./messages.ts";
 import { randomUUID } from "node:crypto";
@@ -103,10 +103,9 @@ export interface InboundMessage {
    * (a Telegram chat id already is one).
    */
   chatKey?: string;
-  /**
-   * The room's own name, when the adapter knows it — what a door's room rules match on
-   * (INV-429). Absent is normal for a direct message and for platforms that do not say.
-   */
+  /** Stable room identity from the wire, independent of routing or sender fallbacks. */
+  roomKey?: string;
+  /** Display only. */
   chatName?: string;
   /**
    * The wire's own id for this message, when it has one. It is what a reply anchors
@@ -415,7 +414,7 @@ export interface ChannelManagerDeps extends ReplyOutcomeDeps {
   /** The door's group-message rule (identity.ts `groupMessages`). Absent means `all`. */
   groupMessagesFor?: (adapterName: string) => "all" | "addressed" | undefined;
   /** The door's room rules and guest switch (INV-429), by adapter name. */
-  roomRulesFor?: (adapterName: string) => { allow: string[]; deny: string[] } | undefined;
+  roomRulesFor?: (adapterName: string) => RoomRules | undefined;
   guestFor?: (adapterName: string) => "on" | "off" | undefined;
   guestTurn?: (adapterName: string, message: InboundMessage) => Promise<{ reply?: string } | undefined>; // a guest's addressed group message: a guest turn when the host says so, `reply` undefined for silence; undefined means knock (INV-1708)
   /**
@@ -1266,6 +1265,16 @@ export class ChannelManager {
     adapter: ChannelAdapter,
     message: InboundMessage
   ): Promise<string | undefined> {
+    // Room policy applies before invite redemption, guest admission and work.
+    const key = message.chatKey && message.roomKey !== message.chatKey ? undefined : message.roomKey;
+    const room = message.privateChat === true ? "answer" : roomDecision(this.deps.roomRulesFor?.(adapter.name), adapter.name, key);
+    if (room !== "answer") {
+      if (message.messageId !== undefined) this.deps.ingress?.decided(message.messageId, "refused", message.identity);
+      this.deps.log(room === "migrate"
+        ? "channel " + adapter.name + ": group access paused. Replace legacy or invalid autoJoin rules with verified chatKeys in channels.json (docs/50 I3)."
+        : "channel " + adapter.name + ": group access refused by room policy (" + room + ")");
+      return undefined;
+    }
     // Button labels are data, not commands such as "停" or "桌面".
     if (message.questionId !== undefined) message = { ...message, text: `/answer ${message.questionId} ${message.text}` };
     // An invite code is checked before the allow list: the sender not being on it yet
@@ -1275,19 +1284,6 @@ export class ChannelManager {
       // A fate, or the catch-up sweep re-offers the code every ten minutes for two hours.
       if (message.messageId !== undefined) this.deps.ingress?.decided(message.messageId, "admitted");
       return this.deps.bind(code, message.identity, message.senderLabel);
-    }
-
-    // Which rooms this door answers in (INV-429). Before identity, before the knock:
-    // a room the operator kept out is not a place to explain oneself in; a direct message is in no room (INV-2225).
-    const room = message.privateChat === true ? "answer" : roomDecision(this.deps.roomRulesFor?.(adapter.name), message.chatName);
-    if (room !== "answer" && message.chatKey !== undefined) {
-      if (message.messageId !== undefined) this.deps.ingress?.decided(message.messageId, "refused", message.identity);
-      this.deps.log(
-        room === "refuse"
-          ? `channel ${adapter.name}: not answering in ${message.chatName ?? message.chatKey} — the door's room rules exclude it`
-          : `channel ${adapter.name}: ${message.chatKey} has an allowlist and no readable name; staying out of it`
-      );
-      return undefined;
     }
 
     if (message.admittedByDoor !== true && !this.deps.mayDrive(message.identity)) {

@@ -809,6 +809,7 @@ export class DingTalkChannel implements ChannelAdapter {
       return;
     }
 
+    const room = { ...roomFactsOf(payload), ...(payload.conversationId ? { roomKey: this.name + ":" + payload.conversationId } : {}) };
     const chatKey = `${this.name}:${
       payload.conversationId ?? payload.senderStaffId ?? payload.senderId ?? "unknown"
     }`;
@@ -911,7 +912,7 @@ export class DingTalkChannel implements ChannelAdapter {
         senderLabel(payload, sender),
         "",
         attachments,
-        roomFactsOf(payload), onMessage
+        room, onMessage
       );
       return;
     }
@@ -963,7 +964,7 @@ export class DingTalkChannel implements ChannelAdapter {
       senderLabel(payload, sender),
       body,
       files,
-      roomFactsOf(payload), onMessage
+      room, onMessage
     );
   }
 
