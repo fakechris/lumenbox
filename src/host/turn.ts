@@ -122,7 +122,7 @@ import { keptPointer, parseKeptPointer } from "./fetched.ts";
 import { checkQuotes, quoteReportLine } from "./quote-check.ts"; import { answerAfterSendBack, NOT_YET_SEEN } from "./sent-back.ts"; import { unrequestedTurn } from "./turn-standing.ts";
 import { deliverableReport, MAX_DELIVERABLE_NUDGES, outboxFindings } from "./deliverables.ts";
 import type { BoxClass } from "../box/access.ts";
-import { emptySectionFaults, buildSystemPromptParts, buildTurnPrompt,
+import { emptySectionFaults, buildSystemPromptParts, buildTurnPrompt, turnOpener,
   chatFilesRoot, turnReminderFor, WORK_SCOPE_NOTE,
 } from "./prompt.ts";
 import { closingNudge, guardsEnabled, readsAsChinese } from "./guards.ts";
@@ -683,7 +683,7 @@ export type TranscriptEntry =
        * talked to this agent in this conversation. That is what decides whether it may reach
        * them (docs/42 §2) — a worker nobody has spoken to has no chat anyone is reading.
        */
-      fromPerson?: true; by?: readonly string[]; // by: who spoke, by principal (INV-2340); question-expiry.ts speakersOf writes it, spokeSince reads it
+      fromPerson?: true; personRanges?: readonly [number, number][]; by?: readonly string[]; // by: who spoke, by principal (INV-2340); question-expiry.ts speakersOf writes it, spokeSince reads it
       /** Turns from a person when a teammate opened this one (INV-1277); absent means 0. */
       hops?: number;
       /**
@@ -1961,7 +1961,7 @@ ${outcome.text}`;
   let silenceOffered =
     deps.resumeOf === undefined && !cued && (!personOpened || inbound.every(message => message.addressed === false));
 
-  const turnText = buildTurnPrompt(inbound);
+  const openerText = turnOpener(inbound), turnText = openerText.text;
   // Ends of jobs this conversation was not woken for (INV-1613): said once, beside the message, not in the transcript.
   const endedNote = continuing ? undefined : recordedEndsNote(deps.jobWatch?.takeRecorded(agent.id, conversation, openingRun?.id ?? work?.id) ?? []);
 
@@ -1985,7 +1985,7 @@ ${outcome.text}`;
 
   if (!continuing) registry.appendTranscript(agent.id, {
     role: "user",
-    text: turnText,
+    ...openerText,
     at: new Date().toISOString(),
     // Which messages caused this turn. Recorded on the entry rather than written into the text: it
     // is for whoever is reconstructing what happened afterwards, and the model has no use for a
@@ -2352,7 +2352,7 @@ ${outcome.text}`;
       // The transcript takes custody before inbox.start. Startup reconciles causedBy
       // against this open turn, including a crash between the two writes.
       for (const batch of sendingNow ? messages.map(message => [message]) : [messages]) registry.appendTranscript(agent.id, {
-        role: "user", text: buildTurnPrompt(batch), at: new Date().toISOString(),
+        role: "user", ...turnOpener(batch), at: new Date().toISOString(),
         causedBy: batch.map(message => message.id),
         ...(batch.some(personMessage) ? { fromPerson: true as const } : {}), ...speakersOf(batch),
         turnId, executionId, attempt, textThrough,
