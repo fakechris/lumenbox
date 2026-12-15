@@ -908,11 +908,12 @@ test("ask forces an approval with the rule on the card; allow lifts the operator
     assert.match(gate.pending()[0]?.description ?? "", /^\[rule ask-deploy\] Ada: bash — \.\/deploy prod/);
 
     // The configured list says every `jira ` command asks; the allow rule lifts it.
-    assert.equal(gate.check(toolRequest("jira comment X-1 'done'")).allow, true);
+    assert.equal(gate.check(toolRequest("jira comment X-1 done")).allow, true);
+    assert.equal(gate.check(toolRequest("jira comment X-1 'done'")).allow, false);
     assert.equal(gate.check(toolRequest("jira issue delete X-1")).allow, false, "outside the rule, the list still asks");
 
     // Not the operator's to lift: a host command always asks, whatever the rule says.
-    const host = gate.check({ kind: "tool", agentId: "agent-1", agentName: "Ada", tool: "RunOnHost", input: { command: "jira comment X-1 'done'" } });
+    const host = gate.check({ kind: "tool", agentId: "agent-1", agentName: "Ada", tool: "RunOnHost", input: { command: "jira comment X-1 done" } });
     assert.equal(host.allow, false);
     // Nor the box's irreversible finding.
     const pay = gate.check({ kind: "tool", agentId: "agent-1", agentName: "Ada", tool: "browser_act", input: { command: "jira comment", action: "click" }, irreversible: 'pay or order: click button "Pay"' });
@@ -1096,11 +1097,16 @@ test("on a host box a write asks by default, a look does not, and an operator's 
     assert.ok(!write.allow && write.approval !== undefined, "with an approval card, not a refusal");
     assert.equal(gate.check(onHost("bash", { command: "rm -rf /Users/p/proj" })).allow, false, "a destructive command asks");
     assert.equal(gate.check(onHost("write_file", { path: "/Users/p/proj/src/a.ts", content: "x" })).allow, false, "a file write asks");
-    assert.equal(gate.check(onHost("bash", { command: "git status && ls -la" })).allow, true, "a look does not ask");
+    // An inspection hint can never provide the missing authority, even for a new command.
+    for (const command of ["git status", "ls -la", "cat README.md", "git status && ls -la", "sed -n '1e tool'", "sort -o out", "git log --output=out", "rg --pre tool", "new-program"]) {
+      const decision = gate.check(onHost("bash", { command }));
+      assert.ok(!decision.allow && decision.approval, command);
+    }
     assert.equal(gate.check(onHost("read_file", { path: "/Users/p/proj/a.ts" })).allow, true, "a read does not ask");
 
     assert.equal(gate.check(onHost("write_file", { path: "/Users/p/proj/notes/today.md", content: "x" })).allow, true, "the allowed directory is lifted");
     assert.equal(gate.check(onHost("write_file", { path: "/Users/p/proj/notes/../src/a.ts", content: "x" })).allow, false, "judged where the path lands");
+    assert.equal(gate.check(onHost("bash", { command: "npm test && other" })).allow, false);
     assert.equal(gate.check(onHost("bash", { command: "npm test" })).allow, true, "the allowed command is lifted");
 
     assert.equal(gate.check({ kind: "tool", agentId: "agent-1", agentName: "Ada", tool: "bash", input: { command: "echo x > /home/box/work/a" } }).allow, true, "in a Docker box nothing changes");

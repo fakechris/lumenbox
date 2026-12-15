@@ -261,7 +261,7 @@ export interface ToolContext extends TellContext {
   registry: AgentRegistry;
   bus: AgentBus;
   /** Turns from a person for this turn (INV-1277); every send carries it. */
-  chainHops?: number; personOpened?: boolean;
+  chainHops?: number;
   box: BoxClient | undefined;
   /**
    * Which desktop this agent drives. Each agent has its own, so their input and
@@ -2435,7 +2435,7 @@ function tellAssignee(
   if (assigneeId === undefined || assigneeId === context.agent.id) return "";
   const ack = context.bus.send({
     fromId: context.agent.id,
-    hops: context.chainHops ?? 0, personOpened: context.personOpened, asked: context.unrequested !== true,
+    hops: context.chainHops ?? 0, asked: context.unrequested !== true, // the request's standing travels with the assignment (INV-1844)
     toId: assigneeId,
     text:
       `Task ${taskId} is assigned to you: "${title}". Read it with Tasks (action: read, id: ${taskId}), ` +
@@ -2453,7 +2453,7 @@ function tellAssignee(
 function greetNewAgent(context: ToolContext, newId: string): void {
   context.bus.send({
     fromId: context.agent.id,
-    hops: context.chainHops ?? 0, personOpened: context.personOpened,
+    hops: context.chainHops ?? 0,
     toId: newId,
     text:
       `You were just created by ${context.agent.profile.name}. Your description says what you own. ` +
@@ -4248,7 +4248,7 @@ async function invokeTool(name: string, input: Record<string, unknown>, context:
         toId: targetId,
         text: String(input.message ?? ""),
         priority: input.priority === true, work: context.work, expectResult: input.expect_result !== false, asked: context.unrequested !== true,
-        hops: context.chainHops ?? 0, personOpened: context.personOpened,
+        hops: context.chainHops ?? 0,
       });
       return { text: ack };
     }

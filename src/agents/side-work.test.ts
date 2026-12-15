@@ -129,13 +129,14 @@ test("work that is about to move by itself has nothing started beside it; an err
   const focus = new WorkAttention();
   const person: InboundMessage = { id: "m1", fromId: "user", fromName: "Chris", text: "Migrate", priority: false, receivedAt: "" };
   const stamp = focus.begin("mia", "main", [person])!;
-  const errand: InboundMessage = { id: "m2", fromId: "bob", fromName: "Bob", text: "Is staging green?", priority: true, receivedAt: "" };
+  const errand: InboundMessage = { admissionKind: "peer-request", id: "m2", fromId: "bob", fromName: "Bob", text: "Is staging green?", priority: true, receivedAt: "" };
   focus.settle(stamp, "waiting", "turn_budget", "execution");
   assert.equal(isSideWork(focus, "mia", errand), false, "between two slices of the person's own work");
   focus.settle(stamp, "waiting", "waiting for confirmation", "confirmation");
   assert.equal(isSideWork(focus, "mia", errand), true, "while it waits for the person");
-  assert.equal(isSideWork(focus, "mia", { ...errand, fromId: "system" }), false, "the host's own notices wait for the person's conversation");
-  assert.equal(isSideWork(focus, "mia", { ...errand, informational: true }), false);
+  assert.equal(isSideWork(focus, "mia", { ...errand, admissionKind: "host", fromId: "system" }), false, "the host's own notices wait for the person's conversation");
+  assert.equal(isSideWork(focus, "mia", { ...errand, admissionKind: "peer-notice", informational: true }), false);
+  assert.equal(isSideWork(focus, "mia", { ...errand, admissionKind: undefined }), false, "legacy peer messages have no side admission");
   assert.equal(sideTurnBudget([{ ...errand, side: true }], { calls: 60, repeats: 3 })!.calls, SIDE_CALLS);
   assert.equal(sideTurnBudget([{ ...errand, side: true, work: stamp }], { calls: 60, repeats: 3 })!.calls, 60, "stamped work for somebody is real work");
   assert.equal(sideTurnBudget([errand], { calls: 60, repeats: 3 })!.calls, 60);

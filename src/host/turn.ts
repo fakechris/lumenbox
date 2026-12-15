@@ -77,7 +77,7 @@ import { chooseRelevant, memoryProjectionManifest, SHARED_CHAR_BUDGET, type Memo
 import { egressDeniedBlock, type NetworkEventLog } from "../egress/events.ts";
 import { needsReview, type ReviewInput, type ReviewMode, type Verdict } from "./auto-review.ts";
 import type { HookRunner } from "./hooks.ts";
-import { laneOf } from "../agents/bus.ts"; import { entryChannel, givesTasks, inboundChannel } from "./model-text.ts";
+import { laneOf } from "../agents/bus.ts"; import { inboundChannel } from "./model-text.ts";
 import { TEMPLATE_SETUP_TOOLS } from "./template.ts";
 import {
   activeWindow,
@@ -1386,7 +1386,7 @@ async function runContextTurn(agent: AgentRecord, inbound: readonly InboundMessa
   let nextStep: ToolOutcome["nextStep"];
   const delegation = new ReadDelegation(); delegation.add(inbound);
   let blockedCapability: string | undefined; let confirmationPending = false, questionDelivered = false; const missing = new MissingTools(deps.evalMode === true);
-  const registry = workRegistry(deps.registry, agent.id, conversation, historyConversation, work, entry => personAuthoredText(entry as HistoryEntry) ?? (givesTasks(entryChannel(entry as HistoryEntry)) ? entry.text : undefined));
+  const registry = workRegistry(deps.registry, agent.id, conversation, historyConversation, work, entry => personAuthoredText(entry as HistoryEntry));
   const audit = admittedAudit(inbound);
   const auditValid = () => !audit || !!audit.planId && !!deps.tasks?.get(audit.taskId) && auditCurrent(audit, agent.id, conversation, deps.tasks) && deps.resultChecks?.active(deps.tasks.get(audit.taskId)!, audit.planId, agent.id) === true;
   if ((isAuditConversation(conversation) || inbound.some(message => message.origin === "host:audit")) && (!audit || !auditValid())) return;
@@ -3376,7 +3376,7 @@ ${outcome.text}`;
               : {}),
             askUser: personCanAnswer ? deps.askUser : undefined,
             personCanAnswer,
-            chainHops, personOpened,
+            chainHops,
             showUI: deps.showUI, tell: deps.tell, personWaiting: personCanAnswer && !silenceOffered,
             askSecret: deps.askSecret,
             handOver: personCanAnswer ? deps.handOver : undefined,

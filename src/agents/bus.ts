@@ -1,8 +1,9 @@
+import { isBareContinue } from "../channels/commands.ts";
 import { afterPreemption, isSideWork, SIDE_LANE, SIDE_SPENT_REASON, sideBatch } from "./side-work.ts";
 import { TurnCustody } from "./turn-custody.ts";
 import { TurnExits, unfinishedNote, type StartedTurn } from "./turn-exit.ts";
 import { BEGIN_ATTEMPTS, causeOf, COMPLETED, failed, unhandled, type Delivery, type InterruptedBy, type NotStarted, type TurnOutcome } from "./turn-outcome.ts";
-import { messageWorkId, WorkAttention, personMessage, peerWorkConversation, type WorkStamp } from "./work-attention.ts";
+import { messageWorkId, WorkAttention, personMessage, userAdmission, peerWorkConversation, type WorkStamp } from "./work-attention.ts";
 import type { Lane, SendFromUserOptions } from "./admission-options.ts";
 import { schedulerAdmission } from "./routine-identity.ts";
 import type { InboundMessage } from "./admitted-message.ts";
@@ -194,7 +195,7 @@ export class AgentBus {
     asked?: boolean;
     relayed?: boolean;
     /** Chain budget (INV-1277). Zero for a person, otherwise one more than the inbound hop count. */
-    hops?: number; personOpened?: boolean;
+    hops?: number;
   }): string {
     const text = clampMessage(input.text ?? "", AGENT_MESSAGE_MAX_LENGTH);
     if (text.length === 0) return "Message was empty; nothing was sent.";
@@ -226,7 +227,7 @@ export class AgentBus {
       );
     }
 
-    // Hop count measures chain depth. Both unattended work and people can start at zero.
+    // Hop count limits a relay. It says nothing about the author of a new admission.
     const hops = input.hops ?? 0;
     if (hops > teammateHopBudget()) {
       const record: PausedChain = { fromId: input.fromId, fromName, toId: target.id, toName: target.profile.name, hops, at: new Date().toISOString() };
@@ -245,6 +246,7 @@ export class AgentBus {
     const work = input.work ? this.workAttention?.link(input.work, input.fromId, target.id, expectsResult) : undefined;
     if (input.work && !work) return "Not sent: the originating user work is no longer current or this sender was not admitted to it.";
     const message: InboundMessage = {
+      admissionKind: expectsResult ? "peer-request" : "peer-notice",
       ...(work ? { work } : {}), ...(!expectsResult ? {informational: true as const} : {}), ...(input.asked === true ? { asked: true as const } : {}),
       ...(work?.owner === target.id ? { conversation: work.conversation } : {}),
       ...(input.childScope ? { childScope: input.childScope, steerable: false } : {}),
@@ -259,10 +261,6 @@ export class AgentBus {
     };
 
     this.enqueue(input.toId, message);
-    if (input.personOpened) {
-      this.paused.delete(recentKey);
-      this.paused.delete(`${input.toId}→${input.fromId}`);
-    }
     recent.push({ text, at: now, scope });
     this.recentSends.set(recentKey, recent.slice(-20));
     this.onEvent({
@@ -300,7 +298,7 @@ export class AgentBus {
     if (this.workAttention && !this.workAttention.eligible(target.id, message.conversation ?? MAIN_CONVERSATION, message) && !isSideWork(this.workAttention, target.id, message)) return `${promise} Held while their current user work is unfinished; priority does not interrupt it. Do not poll or ask for receipt.`;
     if (!expectsResult) return `${promise} This is informational; no result is awaited and no acknowledgement reply is requested.`;
     return priority
-      ? `${promise} Marked priority, so it interrupts their current non-user work and wakes them now.`
+      ? `${promise} Marked priority. Work serving a person is not interrupted.`
       : promise;
   }
 
@@ -389,6 +387,7 @@ export class AgentBus {
     // Recorded before it is queued, and before the sender is told anything. The other order would
     // acknowledge work that is not yet written down, which is the whole failure being fixed.
     if (!this.resourceAllowed(message)) throw Error("This resource was stopped by the operator.");
+    if (personMessage(message) && !message.workRelation && isBareContinue(message.text)) message = { ...message, continuationCommand: true };
     const prepared=this.userWork?.prepare(agentId,message);
     if (prepared && "how" in prepared) return prepared;
     message=prepared?.message??message;
@@ -400,6 +399,9 @@ export class AgentBus {
     this.userWork?.committed(message,admission);
     if (this.workAttention?.cancelledMessage(message)) { this.inbox?.drop(admission); return admission; }
     const queue = this.pending.get(agentId) ?? [];
+    if (message.admissionKind === "person" && !retained) {
+      for (const [key, chain] of this.paused) if (chain.fromId === agentId || chain.toId === agentId) this.paused.delete(key);
+    }
     queue.push({ ...message, admission });
     this.pending.set(agentId, queue);
     onAdmitted?.(message.id, message.receivedAt);
@@ -480,6 +482,7 @@ export class AgentBus {
   /** The same, with a refusal by the work's state returned as the not-started outcome it is, for a caller that answers with its code. */
   admitFromUser(agentId: string, text: string, options: SendFromUserOptions = {}): number | undefined | NotStarted {
     return this.admit(agentId, {
+      admissionKind: userAdmission(options),
       id: options.messageId ?? randomUUID(),
       ...(options.work ? {work: options.work} : {}), ...(options.workRelation?{workRelation:options.workRelation}:{}),
       ...(options.audit !== undefined ? { audit: options.audit } : {}),
