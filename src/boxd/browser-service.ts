@@ -469,6 +469,7 @@ export function pageBudgetReason(open: number, budget = PAGE_BUDGET): string | u
 }
 
 export interface BrowserResult {
+  navigated?: boolean;
   progress?: ComputerProgress;
   verification?: ActionVerification;
   url: string;
@@ -1900,7 +1901,7 @@ export class BrowserService {
     const judged = before === undefined ? { effect: "unverifiable" as const, changed: [] } : judgeEffect(before, after, navigated, pageChanged);
     const verification = verifyBrowserExpectation(options.expect, after, options.expect?.appears !== undefined ? await page.visibleText() : "");
     const progress: ComputerProgress = { executed_count: 1, dispatch: "sent" };
-    return { ...result, ...judged, progress, verification, outcome: actionOutcome({ progress, verification }) };
+    return { ...result, ...judged, navigated, progress, verification, outcome: actionOutcome({ progress, verification }) };
     } catch (error) {
       // The irreversible gate runs before dispatch and still goes through host policy.
       if (error instanceof IrreversibleActionError || error instanceof StaleSnapshotError) throw error;

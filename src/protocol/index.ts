@@ -1001,6 +1001,7 @@ export interface ActExpectation {
 }
 
 export interface BrowserResponse {
+  navigated?: boolean;
   progress?: ComputerProgress;
   verification?: ActionVerification;
   url: string;
