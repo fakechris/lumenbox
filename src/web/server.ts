@@ -231,7 +231,7 @@ import {
   presentedSecret,
   liveSecrets,
   presentedSignature,
-  presentedTimestamp, webhookCaller, waitSecondsOf, notStarted,
+  presentedTimestamp, webhookCaller, waitSecondsOf, webhookProblem,
   secretMatches,
   signatureMatches,
   withinReplayWindow,
@@ -2784,10 +2784,10 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
 
     const waitSeconds = waitSecondsOf(query.get("wait")), from = webhookCaller(req.headers);
     const fired = await orchestrator.scheduler.fireWebhook(record, body, from, waitSeconds > 0 ? { wait: waitingSince + waitSeconds * 1000 } : {});
-    webhooks.record(id, fired.ok ? "ran" : "refused");
+    webhooks.record(id, fired.ok || fired.accepted ? "ran" : "refused");
     if (!fired.ok) {
       log(`webhook ${id} (${record.slug}): ${fired.reason}`);
-      send(res, 409, notStarted(fired));
+      send(res, 409, webhookProblem(fired));
       return;
     }
     const done = waitSeconds > 0 && fired.pending !== true;
