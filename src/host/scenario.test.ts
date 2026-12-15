@@ -519,7 +519,7 @@ test("a foreground command finishing later returns to its waiting user work; an 
   episode.cleanup();
 });
 
-test("a sleep-poll command under active work is recorded instead of waking the agent on exit 0", async () => {
+test("a delayed check honors explicit wake under active work", async () => {
   const { JobWatch } = await import("./job-watch.ts");
   const { WorkAttention } = await import("../agents/work-attention.ts");
   let finishPoll!: () => void;
@@ -546,7 +546,7 @@ test("a sleep-poll command under active work is recorded instead of waking the a
       return watchRef;
     },
     script: () => {
-      if (modelCalls++ === 0) return { call: "bash", input: { command: "sleep 12; stat /tmp/download.tgz" } };
+      if (modelCalls++ === 0) return { call: "bash", input: { command: "sleep 12; stat /tmp/download.tgz", on_end: "wake" } };
       return { say: "Checking download." };
     },
     drive: async ({ bus, frontId }) => {
@@ -556,8 +556,8 @@ test("a sleep-poll command under active work is recorded instead of waking the a
       finishPoll();
       await new Promise(r => setTimeout(r, 40));
       await bus.idle();
-      assert.equal(wakes, 0, "sleep-poll exit 0 must not wake the agent into another turn");
-      assert.equal(watchRef.takeRecorded(frontId, "main").map(r => r.jobId).includes("poll-job"), true, "ended poll is recorded for the next turn");
+      assert.equal(wakes, 1);
+      assert.equal(watchRef.takeRecorded(frontId, "main").map(r => r.jobId).includes("poll-job"), false);
     },
   });
   episode.cleanup();
