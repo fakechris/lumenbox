@@ -119,9 +119,9 @@ export function reportedLine(said: string, silent?: { reason: string }): string 
 
 // Only host-defined codes, never a model explanation, endpoint error or prior refusal.
 const causes = new Map([
-  ["help_credential", "credentials missing"], ["help_input", "input missing"], ["help_risk", "review needed"],
+  ["help_credential", "credential help requested"], ["help_input", "input help requested"], ["help_risk", "review requested"],
   ["outbox_pending", "outbound action held"], ["delivery_unconfirmed", "delivery unconfirmed"],
-  ["delivery_queued", "delivery queued"], ["definition_unavailable", "definition unavailable"],
+  ["delivery_queued", "delivery queued"], ["definition_unavailable", "definition or outbound permissions could not be verified"],
   ["awaiting_clarification", "clarification pending"], ["desktop_unavailable", "desktop unavailable"],
   ["turn_not_started", "turn did not start"], ["check_failing", "source check failing"], ["superseded_by_urgent", "preempted by urgent work"],
 ]);

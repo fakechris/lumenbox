@@ -141,7 +141,8 @@ test("the run record is a few lines of host status without earlier claims or raw
   assert.match(record, /failed \[policy legacy\]/);
   assert.doesNotMatch(record, /xxxx|Checked: 3/);
   const failed = runRecord([{ at: "2026-12-04", outcome: "blocked", code: "help_credential", reason: "obsolete rule", said: "old claim" }]);
-  assert.match(failed, /help_credential/);
+  assert.match(failed, /credential help requested/);
+  assert.match(runRecord([{ at: "now", outcome: "failed", code: "definition_unavailable" }]), /definition or outbound permissions/);
   assert.doesNotMatch(failed, /obsolete rule|old claim/);
   assert.doesNotMatch(record, /skipped|running|paused/, "a window that did not run is said once, by the note about skipped windows, not here");
   assert.match(record, /Keep what the next run needs[^\n]*with Checkpoint/, "and it says where to keep what the next run needs");
