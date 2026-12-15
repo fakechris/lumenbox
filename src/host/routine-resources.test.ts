@@ -133,7 +133,7 @@ test("routine jobs settle only from the same launch's exit receipt before cleanu
   for (const mode of ["finished", "failed", "stopped", "running", "interrupted", "different", "lost"]) {
     const rows: Activity[] = [];
     const run: RoutineRunMarks = { state: "taken", activity: row => rows.push(row) };
-    const resources = run.resources = new RoutineResources(run, () => true);
+    const resources = new RoutineResources(run, () => true); run.resources = resources;
     let closed = false;
     const job = { job_id: "job", pid: 24, log_path: "/log" };
     const box = {
