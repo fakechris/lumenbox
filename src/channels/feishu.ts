@@ -1003,9 +1003,9 @@ export class FeishuChannel implements ChannelAdapter {
     onMessage: (message: InboundMessage) => Promise<string | undefined>
   ): Promise<void> {
     this.messageHandler = onMessage;
-    // Before anything connects: a second consumer on the same app id would not fail,
-    // it would silently take half the events. Refused loudly instead.
-    const owner = this.releaseLock = acquireConsumerLock(this.appId);
+    // Lock before connecting. A second consumer silently takes half the events.
+    const owner = acquireConsumerLock(this.appId);
+    this.releaseLock = owner;
     const lark = await import("@larksuiteoapi/node-sdk");
     if (this.releaseLock !== owner) return;
     const domain = process.env.FEISHU_DOMAIN === "lark" ? lark.Domain.Lark : lark.Domain.Feishu;
