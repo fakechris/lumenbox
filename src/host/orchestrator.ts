@@ -1802,11 +1802,16 @@ export class Orchestrator {
     conversation: string,
     acknowledge: () => void, { turnId, executionId }: Pick<TurnDeps, "turnId" | "executionId">
   ): Promise<TurnOutcome> {
-    // A resume or continuation may carry only the conversation. Restore the original admission.
-    if (conversation.startsWith("fork/") && inbound[0] && !inbound[0].childScope) {
-      const fork = this.pendingWork?.forks?.byChildConversation(agent.id, conversation);
-      if (fork?.childScope) inbound = [{ ...inbound[0], ...childAdmission(fork.childScope, fork.id) }, ...inbound.slice(1)];
+    const first = inbound[0], owner = first?.resumeOf?.recoveryOwner;
+    if (first && owner?.kind === "child") {
+      const ref = first.resumeOf?.taskBinding?.parent?.forkId ?? first.resumeOf!.id;
+      inbound = [{ ...first, ...childAdmission(owner.scope, ref) }, ...inbound.slice(1)];
     }
+    if (isForkChild(conversation) && !inbound[0]?.childScope) {
+      throw new Error("Missing child admission. Review the original work with the parent before starting a new fork.");
+    }
+    if (inbound[0]?.childScope?.routineParent && !inbound[0].childScope.routineParent.runId)
+      throw new Error("The parent routine execution cannot be verified. Start from its next authorized run.");
     const principalId = inbound[0]?.principalId; await this.turnOpening(agent.id, inbound).catch(() => undefined);
     return this.executionCaller.run({
       agentId: agent.id,

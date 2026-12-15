@@ -1621,7 +1621,9 @@ async function runContextTurn(agent: AgentRecord, inbound: readonly InboundMessa
   const offeredSkills = isolated ? [] : narrowSkills(deps.skills ?? [], deps.bundles?.forBox(registry.boxOf(agent.id)));
   const visibleSkillCount = visibleTo(offeredSkills, agent.profile.name).length;
   // Project history against the same admission policy used to describe the final tool roster.
-  const openingRun = isRoutineConversation(conversation) ? deps.routineRunOf?.(conversation, workId) : undefined;
+  const openingRun = inbound[0]?.routineRunId ? deps.routineRunOf?.(conversation, workId) : undefined;
+  if (inbound[0]?.routineRunId && openingRun?.id !== workId && deps.routineRunOf)
+    throw new Error("The originating routine is no longer active.");
   const routineContext = openingRun?.id === workId;
   const rootRun = openingRun?.id ?? inbound[0]?.childScope?.routineParent?.runId;
   const currentTools = () => buildTools(
@@ -2003,7 +2005,7 @@ ${outcome.text}`;
 
   const unattended = !personOpened && inbound.length > 0 && inbound.every(m => m.fromId === "user" && m.synthetic === true && laneOf(m) === "background");
 
-  const routineRun = isRoutineConversation(conversation) ? deps.routineRunOf?.(conversation, workId) : undefined;
+  const routineRun = openingRun ? deps.routineRunOf?.(conversation, workId) : undefined;
   const bound = routineRun?.state === "taken" && routineRun.id === workId;
   const routineScope = bound && routineRun.toolScope ? new Set(routineRun.toolScope.filter(t => !replayScope || replayScope.has(t))) : replayScope;
   const unbound = !bound && (unattended || (isRoutineConversation(conversation) && !personOpened));
@@ -2164,6 +2166,8 @@ ${outcome.text}`;
     ...(deps.caller?.userId !== undefined ? { principalId: deps.caller.userId } : {}),
     ...(personCanAnswer ? { personCanAnswer: true } : {}),
     about: inbound.map(message => message.text).join(" / "),
+    recoveryOwner: inbound[0]?.childScope ? { kind: "child", scope: inbound[0].childScope } :
+      personOpened ? { kind: "person" } : deps.resumeOf?.recoveryOwner,
     workId, ...(rootRun ? { routineRunId: rootRun } : {}), ...(goal === undefined ? {} : { goal }),
     ...(conversation !== MAIN_CONVERSATION ? { conversation } : {}),
     ...(deps.resumeOf !== undefined

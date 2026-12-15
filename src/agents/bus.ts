@@ -135,13 +135,6 @@ export class AgentBus {
     readonly workAttention?: WorkAttention, private readonly userWork?: UserWork
   ) { this.onEvent = isolated(onEvent, error => console.error(`[bus] an event listener failed: ${String(error)}`)); this.exits = new TurnExits(this.onEvent, this.flight); } // told in isolation: a failing listener fails no turn (INV-2848)
 
-  /**
-   * Re-queues work that was accepted but never begun, and says what it found.
-   *
-   * Called once at startup. Only unstarted messages are here — a turn marks its messages started
-   * before anything runs — so nothing replayed has executed anything, and re-queueing it cannot
-   * duplicate a side effect.
-   */
   resourcePause: (agentId: string) => ReturnType<typeof readPause> = () => undefined;
   /** Who said each message a turn starts on, as the host knows it (heard-record.ts, INV-1845). */
   heard?: import("./heard-record.ts").HeardRecord;
@@ -151,6 +144,7 @@ export class AgentBus {
   private ownFrom: number | undefined; // the first admission this process made
   /** Set by a host that is still recovering (start-gate.ts, INV-2852): no turn runs before it resolves, and what is admitted meanwhile stays queued. */ holdUntil?: Promise<unknown>;
   private inboxReplayed = false;
+  /** Requeue unstarted admissions once at startup, retaining their original owner. */
   recover(): number {
     const pending = this.inbox?.pending() ?? [];
     let restored = 0;
@@ -642,6 +636,7 @@ export class AgentBus {
       id: randomUUID(),
       fromId: SYSTEM_SENDER,
       fromName: SYSTEM_SENDER,
+      ...(options?.routineRunId ? { routineRunId: options.routineRunId } : {}),
       text: clampMessage(text, options?.maxTextLength ?? AGENT_MESSAGE_MAX_LENGTH),
       priority: false,
       receivedAt: new Date().toISOString(),
@@ -997,4 +992,4 @@ export class AgentBus {
     return total;
   }
 }
-type SystemOptions = { maxTextLength?: number; orgReader?: InboundMessage["orgReader"] };
+type SystemOptions = { routineRunId?: string; maxTextLength?: number; orgReader?: InboundMessage["orgReader"] };

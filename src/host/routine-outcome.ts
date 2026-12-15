@@ -246,7 +246,7 @@ export function applyRoutineOutcomeRoster(
   return { resident: [...roster.resident, routineOutcomeToolDefinition()], deferred };
 }
 
-/** Resolves the turn's workId, inheriting the active routine Run.id when in a routine conversation (INV-2958). */
+/** Resolves the turn's workId, inheriting only an admitted routine Run.id (INV-2958). */
 export function resolveTurnWorkId(
   deps: { resumeOf?: { workId?: string } | undefined; routineRunOf?: ((conversation: string) => { id: string } | undefined) | undefined },
   inbound: readonly { routineRunId?: string | undefined }[],
@@ -256,12 +256,15 @@ export function resolveTurnWorkId(
   taskBinding: { role: string; progressAdmission?: { rootWorkId: string } | undefined } | undefined,
   fallback: () => string
 ): string {
+  const root = inbound[0]?.routineRunId;
+  if (inbound.some(m => m.routineRunId !== root) ||
+      (root && [deps.resumeOf?.workId, goal?.workId, work?.id].some(id => id && id !== root)))
+    throw new Error("Conflicting routine execution references.");
   return (
     deps.resumeOf?.workId ??
     goal?.workId ??
     work?.id ??
-    inbound.find(m => m.routineRunId !== undefined)?.routineRunId ??
-    deps.routineRunOf?.(conversation)?.id ??
+    root ??
     (taskBinding?.role === "executor" ? taskBinding.progressAdmission?.rootWorkId : undefined) ??
     fallback()
   );

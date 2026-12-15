@@ -28,6 +28,7 @@ export function cutBeforeFirstStep(transcript: readonly unknown[], turnId: strin
  */
 export function resumeMarkerOf(turn: InterruptedTurn) {
   return {
+    ...(turn.recoveryOwner ? { recoveryOwner: turn.recoveryOwner } : {}),
     ...(turn.taskBinding !== undefined ? { taskBinding: turn.taskBinding } : {}),
     id: turn.id,
     attempt: turn.cleanExit ? turn.attempt : turn.attempt + 1,
@@ -46,7 +47,9 @@ export function recoveryTurns(turns?: TurnLedger, steps?: StepLedger, only?: (tu
   return candidates.filter(turn => {
     const decision = executions?.decision(turn.routineRunId ?? turn.workId) ?? "unknown";
     if (decision === "active") return false;
-    if (decision === "unknown" && !turn.routineRunId && !legacyRoutineLane(turn.conversation ?? "")) return true;
+    const owner = turn.recoveryOwner;
+    if (decision === "unknown" && !turn.routineRunId && !(owner?.kind === "child" && owner.scope.routineParent) &&
+        (owner || !legacyRoutineLane(turn.conversation ?? ""))) return true;
     // A failed close leaves cleanup discoverable on the next boot, never runnable.
     if (steps?.closed(turn.id) === false) return false;
     turns.end(turn.id, "routine-interrupted");

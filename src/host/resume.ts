@@ -100,6 +100,7 @@ interface BeginRecord {
    * Optional because records written before the field existed have to keep replaying, and an
    * id synthesised for them would join their rows to nothing while looking like a grouping.
    */
+  recoveryOwner?: RecoveryOwner;
   routineRunId?: string;
   workId?: string;
   goal?: GoalMarker;
@@ -222,11 +223,14 @@ type LedgerRecord = BeginRecord | EndRecord | CleanRecord | EndingRecord | Execu
 /** How the approval a turn was parked on ended, for the result its waiting call is given. `gone`: it no longer waits and nothing says how. */
 export interface InterruptedTurnApproval { id: string; how: "allowed" | "refused" | "expired" | "gone" }
 
+export type RecoveryOwner = { kind: "person" } | { kind: "child"; scope: import("./child-scope.ts").ChildScope };
+
 /** Persisted on the recovery admission, so a second restart retains its lineage. */
 export interface ResumeMarker {
   taskBinding?: TaskBinding;
   id: string;
   attempt: number;
+  recoveryOwner?: RecoveryOwner;
   routineRunId?: string;
   workId?: string;
   personCanAnswer?: true;
@@ -267,6 +271,7 @@ export interface InterruptedTurn {
    * case: it goes into the begin record and never comes out of this shape, so the lineage
    * exists on disk and never reaches the code that resumes.
    */
+  recoveryOwner?: RecoveryOwner;
   routineRunId?: string;
   workId?: string;
   goal?: GoalMarker;
@@ -320,6 +325,7 @@ export class TurnLedger {
     about: string;
     id: string;
     resumeOf?: string;
+    recoveryOwner?: RecoveryOwner;
     routineRunId?: string;
     workId?: string;
     goal?: GoalMarker;
@@ -351,6 +357,7 @@ export class TurnLedger {
       agentId: options.agentId,
       at: (options.now ?? new Date()).toISOString(), boot: this.boot,
       ...(options.resumeOf !== undefined ? { resumeOf: options.resumeOf } : {}),
+      ...(options.recoveryOwner ? { recoveryOwner: options.recoveryOwner } : {}),
       ...(options.routineRunId ? { routineRunId: options.routineRunId } : {}), ...(options.workId !== undefined ? { workId: options.workId } : {}),
       ...(options.goal !== undefined ? { goal: options.goal } : {}),
       ...(options.personCanAnswer === true ? { personCanAnswer: true as const } : {}),
@@ -535,6 +542,7 @@ export class TurnLedger {
           ...(record.conversation !== undefined ? { conversation: record.conversation } : {}),
           ...(record.contextEpoch !== undefined ? { contextEpoch: record.contextEpoch } : {}),
           ...(record.contextMode !== undefined ? { contextMode: record.contextMode } : {}),
+          ...(record.recoveryOwner ? { recoveryOwner: record.recoveryOwner } : {}),
           ...(record.routineRunId ? { routineRunId: record.routineRunId } : {}), ...(record.workId !== undefined ? { workId: record.workId } : {}),
           ...(record.goal !== undefined ? { goal: record.goal } : {}),
           ...(record.personCanAnswer === true ? { personCanAnswer: true as const } : {}),
