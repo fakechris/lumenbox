@@ -80,7 +80,7 @@ export const MODEL_AUTH_REJECTED = "model_auth_rejected";
 export interface CurrentWork extends WorkStamp {
   wait?: WorkWait;
   /** A quiet dependency settlement must return outstanding work, never close it. */
-  onDrain?: "reassess" | "continue";
+  onDrain?: "answered" | "reassess" | "continue";
   unresolved?: true;
   principal?: string;
   status: "running" | "waiting" | "answered" | "cancelled";
@@ -137,7 +137,7 @@ function validRecord(row: CurrentWork): boolean {
     isStrings(row.awaiting ?? []) &&
     WORK_STATUSES.includes(row.status) &&
     (row.wait === undefined || typeof row.wait === "string" && Object.hasOwn(WORK_WAITS, row.wait)) &&
-    (row.onDrain === undefined || row.onDrain === "reassess" || row.onDrain === "continue") &&
+    (row.onDrain === undefined || row.onDrain === "answered" || row.onDrain === "reassess" || row.onDrain === "continue") &&
     (row.unresolved === undefined || row.unresolved === true) &&
     (row.executions === undefined ||
       (Array.isArray(row.executions) &&
@@ -629,13 +629,14 @@ export class WorkAttention {
     work.told = [...(work.told ?? []), { at, text: text.slice(0, 200) }].slice(-TOLD_KEPT);
     this.save();
   }
-  settle(stamp: WorkStamp, status: CurrentWork["status"], reason?: string, wait?: WorkWait, onDrain?: "reassess" | "continue"): void {
+  settle(stamp: WorkStamp, status: CurrentWork["status"], reason?: string, wait?: WorkWait, onDrain?: CurrentWork["onDrain"]): void {
     const value = this.live(stamp);
     if (!value) return;
     value.status = status;
     value.reason = reason;
     value.wait = status === "waiting" ? wait : undefined;
-    value.onDrain = value.wait === "dependency" ? onDrain : undefined;
+    // Losing contact with a dependency affects availability, not whether the request was answered.
+    value.onDrain = value.wait === "dependency" || value.wait === "capability" ? onDrain ?? value.onDrain : undefined;
     this.save();
   }
   cancelled(id: string): CancelledWork | undefined {

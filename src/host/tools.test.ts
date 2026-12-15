@@ -417,7 +417,7 @@ test("PackTemplate packs from the live files and stages a version the bot cannot
   }
 });
 
-test("a reviewer that has checked nothing this turn cannot accept a task", async () => {
+test("review authority follows the task and its submission across turns", async () => {
   const { TaskStore } = await import("./tasks.ts");
   const { mkdtempSync, rmSync } = await import("node:fs");
   const { tmpdir } = await import("node:os");
@@ -433,22 +433,16 @@ test("a reviewer that has checked nothing this turn cannot accept a task", async
         registry: { tryGet: () => undefined, list: () => [] } as never,
         bus: {} as never,
         tasks,
-        toolsUsedThisTurn: new Set(used),
+        callsThisTurn: used,
       }) as unknown as Parameters<typeof dispatchTool>[2];
-
-    // Only the board has been touched: the reviewer read a summary and looked at nothing.
-    const refused = await dispatchTool("Tasks", { action: "update", id: "t1", status: "done" }, contextFor(["Tasks"]));
-    assert.ok(refused.isError, refused.text);
-    assert.match(refused.text, /checked nothing yet/);
-    assert.equal(tasks.get("t1")?.status, "review", "nothing moved");
 
     // Sending it back needs no inspection to be allowed — a note is not a verdict.
     const back = await dispatchTool("Tasks", { action: "update", id: "t1", status: "doing", note: "tests?" }, contextFor(["Tasks"]));
     assert.ok(!back.isError, back.text);
     tasks.deliveryCommand("t1", "submit", "ada");
 
-    // After a real look, acceptance stands.
-    const accepted = await dispatchTool("Tasks", { action: "update", id: "t1", status: "done" }, contextFor(["read_file", "Tasks"]));
+    // The assigned reviewer can use evidence checked before this turn.
+    const accepted = await dispatchTool("Tasks", { action: "update", id: "t1", status: "done" }, contextFor(["Tasks"]));
     assert.ok(!accepted.isError, accepted.text);
     assert.equal(tasks.get("t1")?.status, "done");
   } finally {
@@ -492,7 +486,6 @@ test("a skill that names the host's ledgers is not written, and a reviewer's acc
       registry: { tryGet: () => undefined, list: () => [] } as never,
       bus: {} as never,
       tasks,
-      toolsUsedThisTurn: new Set(["read_file", "bash", "Tasks"]),
       callsThisTurn: ["read_file src/app.ts", "bash npm test", "Tasks update"],
     } as unknown as Parameters<typeof dispatchTool>[2];
     const accepted = await dispatchTool("Tasks", { action: "update", id: "t1", status: "done" }, reviewer);

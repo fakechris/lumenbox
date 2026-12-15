@@ -216,15 +216,6 @@ export function markdownPost(text: string): string {
 export { looksLikeMarkdown } from "./markdown.ts";
 
 /**
- * Feishu words a malformed post as a content/format problem; the network words
- * itself otherwise. Only the former earns the plain-text fallback.
- */
-function isContentRefusal(error: unknown): boolean {
-  const detail = error instanceof Error ? error.message : String(error);
-  return /content|format|invalid|incorrect/i.test(detail);
-}
-
-/**
  * A chatKey split into the room and, when the key names one, the topic thread in it.
  *
  * `feishu:{chatId}` addresses the room; `feishu:{chatId}:{rootId}` addresses one topic
@@ -649,10 +640,7 @@ export class FeishuChannel implements ChannelAdapter {
    */
   private readonly chatTypes = new Map<string, string>();
   /**
-   * chat_id → the room's own name, for the door's room rules (INV-429). Filled by the
-   * catch-up sweep, which lists every chat this bot is in anyway. A room whose name is
-   * not here yet is reported as unnamed, and an allowlisted door stays out of it rather
-   * than guessing — fail-closed, and self-correcting on the next sweep.
+   * Room labels from catch-up are presentation metadata only. Admission uses the room ID.
    */
   private readonly chatNames = new Map<string, string>();
   /** Held while this process is the app's websocket consumer. */
@@ -1074,6 +1062,7 @@ export class FeishuChannel implements ChannelAdapter {
             .then(senderLabel =>
               this.messageHandler!({
                 identity: `${this.name}:${openId}`,
+                ...(chatId ? { roomKey: this.name + ":" + chatId } : {}),
                 ...(targetChatId !== "" ? { chatKey: `${this.name}:${targetChatId}` } : {}),
                 ...(threadKey !== undefined ? { threadKey } : {}),
                 ...(cardMessageId !== undefined ? { messageId: cardMessageId } : {}),
@@ -1407,6 +1396,8 @@ export class FeishuChannel implements ChannelAdapter {
               const reply = await onMessage({
                 identity,
                 chatKey: `${this.name}:${chatId}`,
+                roomKey: this.name + ":" + chatId,
+                ...(data.message?.chat_type === "p2p" ? { privateChat: true } : {}),
                 threadKey: this.conversationKeyFor(data.message ?? {}),
                 messageId,
                 senderLabel,
@@ -1484,7 +1475,7 @@ export class FeishuChannel implements ChannelAdapter {
           this.log(`channel ${this.name}: meeting invite ${meetingNo} via video_chat message`);
           void onMessage({
             identity: inviteIdentity,
-            ...(chatId !== "" ? { chatKey: `${this.name}:${chatId}` } : {}),
+            ...(chatId !== "" ? { roomKey: this.name + ":" + chatId, chatKey: `${this.name}:${chatId}` } : {}),
             messageId,
             senderLabel: invite.inviterName !== "" ? invite.inviterName : inviteIdentity,
             text: meetingInvitePrompt(invite, { allowRemoteControl: this.meetingRemoteControl }),
@@ -1583,10 +1574,8 @@ export class FeishuChannel implements ChannelAdapter {
             return onMessage({
               identity,
               chatKey: `${this.name}:${chatId}`,
+              roomKey: this.name + ":" + chatId,
               ...(data.message?.chat_type === "p2p" ? { privateChat: true } : {}),
-              // The room's name when the sweep has seen it, for the door's room rules
-              // (INV-429). Absent is honest: an allowlisted door stays out rather than
-              // guessing, and the next sweep fills it in.
               ...(this.chatNames.get(chatId) !== undefined ? { chatName: this.chatNames.get(chatId)! } : {}),
               threadKey: this.conversationKeyFor(data.message ?? {}),
               ...(messageId !== undefined ? { messageId } : {}),
@@ -1785,9 +1774,7 @@ export class FeishuChannel implements ChannelAdapter {
         if (data?.has_more !== true || data.page_token === undefined) break;
         chatPage = data.page_token;
       }
-      // The room names this bot can see, kept for the door's room rules (INV-429). The
-      // sweep already lists every chat; remembering the name costs nothing and saves an
-      // API call per unknown room on the hot path.
+      // Cache optional display names from the existing listing.
       for (const chat of items) {
         if (chat.chat_id !== undefined && chat.name !== undefined && chat.name !== "") this.chatNames.set(chat.chat_id, chat.name);
       }
@@ -2079,21 +2066,10 @@ export class FeishuChannel implements ChannelAdapter {
     // Markdown or plain is decided once for the whole message: per-chunk decisions
     // would render a long message's plain halves with literal ** markers.
     const markdown = looksLikeMarkdown(text);
-    let degraded = false;
     for (let at = 0; at < text.length; at += FeishuChannel.CHUNK) {
       const chunk = text.slice(at, at + FeishuChannel.CHUNK);
-      if (markdown && !degraded) {
-        try {
-          await connectRetry(() => this.post(chatId, "post", markdownPost(chunk), anchor, chatKey));
-          continue;
-        } catch (error) {
-          // A refused post is about the formatting; the words still deserve
-          // delivery, so this chunk and every later one goes as plain text.
-          if (!isContentRefusal(error)) throw error;
-          degraded = true;
-        }
-      }
-      await connectRetry(() => this.post(chatId, "text", JSON.stringify({ text: chunk }), anchor, chatKey));
+      const content = markdown ? markdownPost(chunk) : JSON.stringify({ text: chunk });
+      await connectRetry(() => this.post(chatId, markdown ? "post" : "text", content, anchor, chatKey));
     }
   }
 

@@ -181,7 +181,6 @@ export class Scheduler {
     return this.live.persist(key, event, extra, fields =>
       this.remember(this.ledger.append(key, event, this.now().toISOString(), fields)));
   }
-  /** A routine's key in all of the scheduler's state: its slug in the installation's own box, else its slug and box. */
   keyOf(routine: { slug: string; boxId?: string | undefined }): string {
     return this.ledger.key(routine);
   }
@@ -443,10 +442,11 @@ export class Scheduler {
         outcome = { result: "failed", reason };
       })
       .finally(async () => {
+        const tokens = this.executions.usage(run, outcome.tokens, () => this.deps.spentSinceAgent?.(startedAt.getTime(), agent), this.log);
         if (!await run.resources!.close()) {
           const reason = "Could not confirm process exit. Reconnect the sandbox and verify isolation before retrying.";
           this.live.fault(run.key, agent, reason);
-          outcome = { result: "failed", code: "isolation_unconfirmed", reason };
+          outcome = { result: "failed", code: "isolation_unconfirmed", reason, tokens };
           this.live.end(run);
           return;
         }
@@ -471,11 +471,9 @@ export class Scheduler {
           ...(outcome.result !== undefined ? { result: outcome.result } : {}),
           ...(outcome.code !== undefined ? { code: outcome.code } : {}), ...(outcome.reason !== undefined ? { reason: outcome.reason.slice(0, 300) } : {}),
           ...(outcome.said !== undefined ? { said: outcome.said } : {}),
-          ms: this.now().getTime() - startedAt.getTime(),
-          // The run's own turns' tokens when it says (INV-2153); the agent's since the start only for a runner that cannot.
-          ...(outcome.tokens !== undefined ? { tokens: outcome.tokens } : this.deps.spentSinceAgent !== undefined ? { tokens: this.deps.spentSinceAgent(startedAt.getTime(), agent) } : {}),
+          ms: this.now().getTime() - startedAt.getTime(), ...(tokens !== undefined ? { tokens } : {}),
         })) {
-          outcome = { result: "failed", code: "journal_unavailable", reason: this.live.faultOf(run.key) ?? "Lost execution ownership." };
+          outcome = { result: "failed", code: "journal_unavailable", tokens, reason: this.live.faultOf(run.key) ?? "Lost execution ownership." };
           return;
         }
         if (!this.live.end(run, outcome)) return;

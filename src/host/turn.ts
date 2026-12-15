@@ -154,7 +154,7 @@ import { preserveRoutineRun, requiresReconciliation } from "./routine-retry-poli
 import { routinePolicy, runBoundary, historicalState, historicalRecall } from "./routine-authority.ts";
 import { isRoutineConversation } from "./routine-session.ts";
 import { resolveForkRuntime } from "./worktree-isolation.ts";
-import type { HostRunner } from "./host-runner.ts"; import { TELL } from "./tell.ts";
+import type { HostRunner } from "./host-runner.ts";
 import type { Vault } from "./vault.ts";
 import type { OAuthGate } from "./oauth.ts";
 import type { TaskStore } from "./tasks.ts";
@@ -1525,8 +1525,8 @@ async function runContextTurn(agent: AgentRecord, inbound: readonly InboundMessa
   let lastFinalText: string | undefined, sentBack: string | undefined; // sentBack: an answer a gate held for another look (sent-back.ts)
   /** The whole turn's spend, for a goal's budget (INV-772). */
   const turnUsage = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 };
-  // The first specific failure class this turn saw, kept across retries (INV-1235): filed under what first went wrong, not the last wrapper.
-  let failureSeen: FailureCategory | undefined, modelAuthRejected = false, connectionFailed = false;
+  // Keep the first diagnosis separate from retry evidence (INV-1235).
+  let modelFailure: FailureCategory | undefined, failureSeen: FailureCategory | undefined, modelAuthRejected = false, connectionFailed = false;
   const noteFailureClass = (error: unknown): FailureCategory => {
     failureSeen = keepFirstSpecific(failureSeen, classifyFailureOf(error));
     return failureSeen;
@@ -1560,7 +1560,7 @@ async function runContextTurn(agent: AgentRecord, inbound: readonly InboundMessa
       if (closesWithTurn(card)) deps.tasks!.turnFinished(card!.id);
     }
     deps.tasks?.progress.close(progressContext);
-    deps.turns?.end(turnId, how, new Date(), category, keptThisTurn);
+    deps.turns?.end(turnId, how, new Date(), category, keptThisTurn, modelFailure);
     deps.steps?.closed(turnId); registry.configVersions.release(turnId); // the version it held (INV-1669)
     deps.onEnd?.({ how, category });
   };
@@ -1602,11 +1602,7 @@ async function runContextTurn(agent: AgentRecord, inbound: readonly InboundMessa
     conversation === MAIN_CONVERSATION
       ? undefined
       : deps.scopes?.boundTo(conversation, conversationIdFor);
-  const listed = narrowTools(narrowTools(scope?.tools ?? agent.profile.tools, chatScope?.tools), inbound[0]?.childScope?.tools);
-  // An explicit list written before ShowUI existed froze without it (INV-1276): eight agents on one
-  // box said "that is Ada's tool". A list that lets the agent ask the person lets it show them a
-  // card — the same class of tool — so the upgrade happens here, at resolution, not on disk.
-  const narrowed = listed !== undefined && listed.includes("AskUser") ? [...new Set([...listed, "ShowUI", TELL])] : listed; // and lets it tell them one thing (INV-1853)
+  const narrowed = narrowTools(narrowTools(scope?.tools ?? agent.profile.tools, chatScope?.tools), inbound[0]?.childScope?.tools);
   // A template setup turn holds files and memory and a way to ask, nothing that reaches out
   // (docs/29 §5.3): the recipe it is installing is third-party text, and installing yourself
   // is not a reason to message anyone. The same narrowing applies when offering and executing tools.
@@ -1639,8 +1635,7 @@ async function runContextTurn(agent: AgentRecord, inbound: readonly InboundMessa
     connectorsFor(deps, agent, registry, conversation, workId),
     activeFork?.mode
   );
-  // A transcript proves a previous request, never present authority. Use the same
-  // current box and agent roster on both recovery paths, then dispatch under policy.
+  // Both replay paths must use the current roster (INV-3134).
   const replayScope = sharedRoutineScope(inbound);
   const replayTools = replayScope ? narrowTools(effectiveTools, [...replayScope]) : effectiveTools;
   const resumable = deps.resumeOf && !isolated
@@ -2647,7 +2642,9 @@ ${outcome.text}`;
       console.error(
         `[turn] ${agent.profile.name}: giving up on round ${round}: ${recoveries.exhausted ? "cumulative retry limit reached" : retry.reason}`
       );
-      modelAuthRejected = classifyStructuredFailureOf(error) === "auth";
+      modelFailure = classifyStructuredFailureOf(error);
+      modelAuthRejected = modelFailure === "auth";
+      if (recoveries.exhausted) modelFailure = undefined;
       throw recoveries.exhausted ? new Error("The cumulative model recovery allowance is exhausted; progress is partial.", { cause: error }) : error;
     }
 
@@ -3401,7 +3398,6 @@ ${outcome.text}`;
             toolUseId: toolUse.id,
             conversation,
             memorySources: inbound.map(message => `message:${message.id}`),
-            toolsUsedThisTurn,
             callsThisTurn,
           }
         );

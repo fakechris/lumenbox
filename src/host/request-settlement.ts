@@ -113,7 +113,7 @@ export function requestOutcome(f: RequestFacts, read: () => Task | undefined, re
       status: "waiting",
       wait: "dependency",
       reason: "waiting for related work",
-      onDrain: !f.unfinished ? undefined : source === "plan" && immediate ? "continue" : "reassess",
+      onDrain: !f.unfinished && f.how === "done" ? "answered" : source === "plan" && immediate ? "continue" : "reassess",
     };
 
   if (source === "person") return waitFor("confirmation", "waiting for a reply on the task");

@@ -11,6 +11,7 @@ import type Anthropic from "@anthropic-ai/sdk";
 import { MAIN_CONVERSATION } from "../agents/registry.ts";
 import { ASYNC_CONTRACT } from "./async-contract.ts";
 import { stopAndConfirmJob } from "./job-watch.ts";
+import { stopUnconfirmed } from "./fork-events.ts";
 import { formatForkPrompt, formatForkSteerPrompt, type Handoff, parseForkSpecs, readHandoff } from "./fork-handoff.ts";
 import { isRoutineConversation } from "./routine-session.ts";
 import { holdThroughPause, pausedJoinText } from "./fork-pause.ts";
@@ -93,14 +94,14 @@ function resolveForkTarget(
   context: Pick<ToolContext, "agent" | "pendingWork">,
   forkRef: string,
   parent?: string
-): { id: string; child: string; parent: string; status?: string; reason?: string } | undefined {
+): { id: string; child: string; parent: string; status?: string; stopUnconfirmed?: boolean } | undefined {
   const ref = forkRef.trim();
   if (ref === "") return undefined;
   const fromEvents =
     context.pendingWork?.forks?.get(ref) ??
     context.pendingWork?.forks?.byChildConversation(context.agent.id, ref);
   if (fromEvents !== undefined && fromEvents.agentId === context.agent.id && (parent === undefined || fromEvents.parent === parent)) {
-    return { id: fromEvents.id, child: fromEvents.child, parent: fromEvents.parent, status: fromEvents.status, reason: fromEvents.reason };
+    return { id: fromEvents.id, child: fromEvents.child, parent: fromEvents.parent, status: fromEvents.status, stopUnconfirmed: stopUnconfirmed(fromEvents) };
   }
   const open = context.pendingWork
     ?.open()
@@ -204,18 +205,22 @@ function managedWorktreeForFork(context: Pick<ToolContext, "pendingWork">, forkI
   return restored;
 }
 
-export async function settleChildWorktree(
+export async function settleChildWorktree(...args: Parameters<typeof childWorktreeResult>): Promise<string | undefined> {
+  return (await childWorktreeResult(...args))?.text;
+}
+
+async function childWorktreeResult(
   context: Pick<ToolContext, "pendingWork"> & { box?: ToolContext["box"] },
   forkId: string | undefined,
   status: Handoff["status"] | "failed",
   options?: { keepOnUnfinished?: boolean }
-): Promise<string | undefined> {
+): Promise<{ text: string; cleaned: boolean } | undefined> {
   if (forkId === undefined || context.box === undefined) return undefined;
   const fork = context.pendingWork?.forks?.get(forkId);
   const wt = managedWorktreeForFork(context, forkId);
   if (wt === undefined) {
     return fork?.worktreePath !== undefined
-      ? `${fork.worktreeBranch ?? "managed worktree"} @ ${fork.worktreePath} — not cleaned: persisted recovery metadata is incomplete`
+      ? { cleaned: false, text: `${fork.worktreeBranch ?? "managed worktree"} @ ${fork.worktreePath} — not cleaned: persisted recovery metadata is incomplete` }
       : undefined;
   }
   const keepOnUnfinished = options?.keepOnUnfinished ?? (status === "blocked" || status === "partial" || status === "failed");
@@ -224,7 +229,7 @@ export async function settleChildWorktree(
   const tail = landing.cleaned
     ? `cleaned${landing.cleanupWarning !== undefined ? `; ${landing.cleanupWarning}` : ""}`
     : `not cleaned: ${landing.keptReason ?? "work preserved"}`;
-  return `${wt.branch} @ ${wt.path} — ${landing.summary} (${tail})`;
+  return { cleaned: landing.cleaned, text: `${wt.branch} @ ${wt.path} — ${landing.summary} (${tail})` };
 }
 
 export function parentWakeMessage(
@@ -434,18 +439,21 @@ export async function expireKeptWorktrees(
   if (forks === undefined || context.box === undefined) return { removed, kept };
   for (const fork of forks.children(context.agent.id)) {
     if (fork.worktreePath === undefined || (fork.status !== "stuck" && fork.status !== "dropped")) continue;
-    if (now - Date.parse(fork.lastAt) < KEPT_WORKTREE_MS || fork.steps.some(step => step.detail?.startsWith(EXPIRED) === true)) continue;
-    const status = await settleChildWorktree(context, fork.id, "failed", { keepOnUnfinished: false });
-    if (status === undefined) continue;
+    const at = Date.parse(fork.lastAt);
+    if (!Number.isFinite(at) || now - at < KEPT_WORKTREE_MS || stopUnconfirmed(fork)) continue;
+    if (fork.steps.at(-1)?.event === "fork.retained") continue;
+    const result = await childWorktreeResult(context, fork.id, "failed", { keepOnUnfinished: false });
+    if (!result) continue;
+    const status = result.text;
     const days = Math.round(KEPT_WORKTREE_MS / 86_400_000);
-    if (/\(cleaned/.test(status)) {
+    if (result.cleaned) {
       forks.cancelled(fork.id, `${EXPIRED}: nothing was left in its worktree after ${days} days, so it was removed`);
       forks.reported(fork.id, "cancelled", `${EXPIRED}: worktree removed`, new Date(), status);
       removed.push(fork.id);
       continue;
     }
     // Recorded before the note, so a note that fails is not sent again on every spawn.
-    forks.reported(fork.id, fork.status === "dropped" ? "failed" : (fork.reason?.split(":")[0] ?? "partial"), `${EXPIRED}: its worktree still holds work and was kept`, new Date(), status);
+    forks.retained(fork.id, status, new Date(now));
     context.bus.deliverSystem(
       context.agent.id,
       `${forkTag(fork.id)} The worktree of a fork that stopped ${days} days ago ("${fork.title ?? fork.brief}") still holds work that is ` +
@@ -542,7 +550,7 @@ export async function runForkTool(input: Record<string, unknown>, context: ToolC
     if (target.status === "done" || target.status === "cancelled" || target.status === "dropped") {
       return { text: `${target.id}: this fork has already finished (${target.status}); fold its report instead of steering.` };
     }
-    if (target.reason?.includes("stop unconfirmed")) {
+    if (target.stopUnconfirmed) {
       return { text: `${target.id}: cancellation is unconfirmed; retry cancellation before steering.`, isError: true };
     }
     if (!recordSteerSeen(target.id, message)) {

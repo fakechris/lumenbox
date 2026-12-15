@@ -165,6 +165,7 @@ interface EndRecord {
   how: string;
   /** The failure class, when `how` is failed (failure-taxonomy.ts). */
   category?: string;
+  modelFailure?: string;
   /**
    * What this turn read and kept, as the self-describing pointers say it (INV-659, INV-665).
    *
@@ -445,13 +446,14 @@ export class TurnLedger {
   }
 
   /** Records that a turn is over, however it ended. */
-  end(id: string, how: string, now = new Date(), category?: string, evidence?: readonly KeptEvidence[]): void {
+  end(id: string, how: string, now = new Date(), category?: string, evidence?: readonly KeptEvidence[], modelFailure?: string): void {
     this.append({
       id,
       event: "end",
       at: now.toISOString(),
       how,
       ...(category !== undefined ? { category } : {}),
+      ...(modelFailure !== undefined ? { modelFailure } : {}),
       ...(evidence !== undefined && evidence.length > 0 ? { evidence: [...evidence] } : {}),
     });
     this.executionCommitted(id); this.pendingExecution.delete(id);
@@ -583,12 +585,12 @@ export class TurnLedger {
    * result and cost are read from. By the message's id rather than by agent and time, so a neighbouring
    * chat of the same agent that failed meanwhile is not taken for the routine's turn.
    */
-  turnsOf(messageId: string): { ids: Set<string>; ends: { how: string; category?: string }[] } {
+  turnsOf(messageId: string): { ids: Set<string>; ends: { how: string; category?: string; modelFailure?: string }[] } {
     const ids = new Set<string>();
-    const ends: { how: string; category?: string }[] = [];
+    const ends: { how: string; category?: string; modelFailure?: string }[] = [];
     for (const record of this.read()) {
       if (record.event === "begin" && (record.causedBy?.includes(messageId) === true || (record.resumeOf !== undefined && ids.has(record.resumeOf)))) ids.add(record.id);
-      else if (record.event === "end" && ids.has(record.id)) ends.push({ how: record.how, ...(record.category !== undefined ? { category: record.category } : {}) });
+      else if (record.event === "end" && ids.has(record.id)) ends.push({ how: record.how, ...(record.modelFailure ? { modelFailure: record.modelFailure } : {}), ...(record.category !== undefined ? { category: record.category } : {}) });
     }
     return { ids, ends };
   }

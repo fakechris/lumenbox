@@ -118,6 +118,7 @@ export class TelegramChannel implements ChannelAdapter {
     const chatId = update.message.chat.id;
     const from = update.message.from;
     return {
+      roomKey: "telegram:" + chatId,
       identity: `telegram:${chatId}`,
       ...(update.message.chat.type === "private" ? { privateChat: true } : {}),
       senderLabel: from?.username ?? from?.first_name ?? String(chatId),
