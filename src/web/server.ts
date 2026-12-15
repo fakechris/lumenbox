@@ -300,7 +300,7 @@ import { DiskWatch, type Statfs } from "../host/disk-watch.ts";
 import { BootstrapAdmins } from "../host/bootstrap.ts";
 import { ADMINISTRATION_LEDGER, adminActor, administrationLedger, auditLedgerAt, auditStatus, recorded, type AdminAct } from "../host/admin-ledger.ts";
 import { configChangeNames, quotaActs, scopeActs, unrecorded, unrecordedMint } from "./admin-act.ts";
-import { boxRules } from "./personal-box-routes.ts";
+import { boxRules, upgradeChecks } from "./personal-box-routes.ts";
 import { boxRegistrationModeAt, openRoster, PERSONAL_ONLY_KEY, PersonalInstallationOnly, roleLabel } from "../host/installation.ts";
 import { redeemInvite } from "../host/invite-redeem.ts";
 import { installationRoute, mergeRoute, routeErrorReply } from "./installation-routes.ts";
@@ -911,7 +911,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
   const members = new MemberOnboarding({ registry, principals, boxes: personalBoxes, log, locale: localeOfPerson, memberTemplate: () => loadConfig().memberTemplate,
     changed: () => broadcast({ type: "activation_progress" }), reconnectBox: entry => orchestrator.reconnectBox(entry),
     importTemplate: async (template, boxId, owner) => (await orchestrator.importTemplate(template, { caller: { userId: owner }, boxId, connected: ["browser", ...channelRecords.map(record => record.type)], log })).agent });
-  const reconnectPersonalBox = (id: string) => members.reconnected(id); // the retry route's box up: its person told if their activation made it and nobody has (INV-2304)
+  const reconnectPersonalBox = (id: string) => members.reconnected(id); // Retry onboarding (INV-2304).
   const autoBoxes = new AutoPersonalBoxes({ home: join(agentboxHome(), "personal-boxes"), boxes: personalBoxes, quota: personalQuota, eligible: mayProvision, log,
     ready: (id, atActivation) => members.boxReady(id, atActivation), changed: () => broadcast({ type: "activation_progress" }),
     // At activation or at the first page load (INV-2220, INV-2203); by default where the boxes are the cluster's (or a given driver's), not this machine's Docker.
@@ -3698,7 +3698,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
         if (url.pathname === "/api/personal-boxes" || url.pathname.startsWith("/api/personal-boxes/")) {
           await personalBoxRoute(route, { boxes: personalBoxes, principals, identity: caller.userId, quota: personalQuota, authorize: mayProvision,
             connections: () => kubernetes ? orchestrator.boxStatus() : undefined,
-            residents: residentRules.residents, record: adminAct,
+            residents: residentRules.residents, record: adminAct, upgrade: upgradeChecks(orchestrator),
             reconnect: reconnectPersonalBox, auto: autoBoxes, tell: (id, words, vars) => void reach.tell(id, tr(`personal-box.${words}`, localeOfPerson(id), vars), { about: "personal computer hand-over", exempt: true }),
             read: () => readJson(req), send: (status, body) => send(res, status, body), error: apiError });
           return;

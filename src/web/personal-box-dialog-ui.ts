@@ -44,6 +44,17 @@ function computerLoss(boxes) {
   return t("ui.personal.loss", { agents: agents.length ? agents.join(", ") : t("ui.personal.noAgents") });
 }
 
+function updateComputerDialog(box, update) {
+  var request = { id: box.id, owner: box.owner, from: box.image, target: box.updateImage };
+  computerDialog(t("ui.personal.updateTitle", { name: box.name }), function (body, action) {
+    body.style.overflowWrap = "anywhere";
+    body.appendChild(computerElement("div", t("ui.personal.image", { image: request.from })));
+    body.appendChild(computerElement("div", t("ui.personal.target", { image: request.target })));
+    body.appendChild(computerElement("p", t("ui.personal.updateNote")));
+    action(t("ui.personal.update"), false, function (close) { close(); update(request); });
+  });
+}
+
 function deleteComputerDialog(box, erase) {
   var agentIds = (box.agentIds || []).slice();
   computerDialog(t("ui.personal.deleteTitle", { name: box.name }), function (body, action) {

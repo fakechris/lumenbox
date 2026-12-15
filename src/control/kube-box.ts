@@ -442,6 +442,33 @@ export class KubeBoxes {
     await this.waitReady(name);
   }
 
+  /** Explicit image change. Keep the Service, Secret, network policy and both claims in place.
+   * A failed launch may leave no pod for the rollback to replace. */
+  async replacePod(placement: KubeBoxPlacement, previous: string, beforeRemove?: () => Promise<void>): Promise<void> {
+    const { name } = placement;
+    const { pod, pvcs } = this.manifests(placement);
+    if (beforeRemove) {
+      const volumes = await Promise.all(pvcs.map(pvc => this.options.api.getPvc(pvc.metadata.name)));
+      if (volumes.some(volume => !volume || volume.metadata.deletionTimestamp)) throw new Error("Sandbox storage unavailable.");
+    }
+    const current = await this.options.api.getPod(name);
+    const containers = current?.spec.containers;
+    if (current && (current.metadata.labels?.[INSTANCE] !== name ||
+        current.metadata.labels?.["agentbox/box"] !== placement.owner["agentbox/box"] ||
+        !Array.isArray(containers) || containers[0]?.image !== previous)) throw new Error("The running sandbox changed. Refresh before updating.");
+    if (beforeRemove) {
+      if (!current || current.metadata.deletionTimestamp || !current.status?.conditions?.some(c => c.type === "Ready" && c.status === "True"))
+        throw new Error("The sandbox is no longer ready.");
+      await beforeRemove();
+    }
+    if (current) {
+      await this.options.api.deletePod(name);
+      await this.waitPodGone(name);
+    }
+    await this.options.api.applyPod(pod);
+    await this.waitReady(name);
+  }
+
   /** The Secret alone, re-written from the placement's tokens: what a pod started after this is given. Nothing running changes. */
   async applySecret(placement: KubeBoxPlacement): Promise<void> {
     await this.options.api.applySecret(this.manifests(placement).secret);

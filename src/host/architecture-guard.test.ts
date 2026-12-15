@@ -470,6 +470,7 @@ const ADMIN_ROUTES: Record<string, AdminRouteRecord> = {
   "POST /api/org-knowledge/promote": { ledger: "org-knowledge.jsonl", writer: "host/org-knowledge.ts" },
   "POST /api/org-knowledge/review/decide": { ledger: "org-knowledge.jsonl", writer: "host/org-knowledge.ts" },
   // Computers
+  "POST /api/personal-boxes/upgrade": { acts: ["personal-box.upgrade"] },
   "POST /api/personal-boxes/admin": { acts: ["personal-box."] },
   "POST /api/personal-boxes/admin-cleanup": { acts: ["personal-box.cleanup"] },
   "POST /api/personal-boxes/": { not: "a member's own computers: create, remove, answer a hand-over (the answer is written as personal-box.transfer)" },

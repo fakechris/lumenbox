@@ -50,7 +50,13 @@ export interface RecoveredBox {
   reason?: string;
   image?: string;
 }
+export type BoxUpgrade = {
+  beforeRemove(): Promise<void>;
+  verify(): Promise<string | undefined>;
+};
+
 export interface PersonalBoxDriver {
+  upgrade?(record: PersonalBoxRecord, hooks: BoxUpgrade): Promise<import("../box/box-update.ts").UpdateResult>;
   readonly image?: string;
   /** One box's memory request as the allocator places it (`4Gi`): what starting a box asks of the cluster. Absent where the backend does not say. */
   readonly memoryRequest?: string;
@@ -238,6 +244,7 @@ export class PersonalBoxes {
       .filter(row => row.status !== "deleted" && (owner === undefined || (row.owner === owner && !row.retained))));
   }
   private summary(row: PersonalBoxRecord) {
+    const updateImage = this.target(row);
     return {
       id: row.id,
       owner: row.owner,
@@ -245,6 +252,7 @@ export class PersonalBoxes {
       name: row.displayName ?? row.name,
       createdAt: row.createdAt,
       image: row.image,
+      ...(updateImage ? { updateImage } : {}),
       retained: row.retained === true,
       pendingRemoval: row.status === "deleting",
       status: row.worker && !this.running(row) ? "interrupted" as const : row.status,
@@ -340,6 +348,61 @@ export class PersonalBoxes {
     if (!created) return row;
     return this.start(row, stillAuthorized);
   }
+  private target(row: PersonalBoxRecord) {
+    const { driver } = this.options;
+    if (!driver.upgrade || row.status !== "ready" || row.retained || !row.image || !driver.image || row.image === driver.image) return;
+    const version = (image: string) => /:(?:v)?(\d+\.\d+\.\d+)(?:@.*)?$/.exec(image)?.[1];
+    const from = version(row.image), to = version(driver.image);
+    if (from && to && from.localeCompare(to, "en", { numeric: true }) > 0) return;
+    return driver.image;
+  }
+
+  /** An upgrade keeps the existing allocation, endpoint and residents. The same
+   * cross-process lock protects removal, transfer, restart and rollback. */
+  async upgrade(owner: string, id: string, from: string, target: string, hooks: BoxUpgrade) {
+    const driver = this.options.driver;
+    const row = this.transaction(db => {
+      const current = this.own(db, owner, id);
+      if (!target || this.target(current) !== target || current.image !== from) throw new Error("Refresh the sandbox and review the images again.");
+      this.acquire(id);
+      return current;
+    });
+    let replacing = false;
+    try {
+      const result = await driver.upgrade!(row, {
+        beforeRemove: async () => {
+          await hooks.beforeRemove();
+          this.options.checkResidents?.(id, false);
+          this.transaction(db => {
+            const current = this.own(db, owner, id);
+            if (this.target(current) !== target || current.image !== from) throw new Error("Sandbox changed before update.");
+            current.worker = process.pid;
+            current.status = "provisioning";
+            this.save(db, current);
+          });
+          replacing = true;
+        },
+        verify: hooks.verify,
+      });
+      if (!replacing) throw new Error(result.detail);
+      this.transaction(db => {
+        const current = this.own(db, owner, id);
+        delete current.worker;
+        if (result.outcome === "updated" || result.outcome === "rolled_back") {
+          current.status = "ready";
+          current.image = result.outcome === "updated" ? target : from;
+          delete current.error;
+          delete current.stateReason;
+        } else {
+          current.status = "failed";
+          current.error = "Could not verify the sandbox after updating. Data is preserved. Retry recovery.";
+        }
+        this.save(db, current);
+      });
+      return result.outcome;
+    } finally { this.release(id); }
+  }
+
   async retry(
     owner: string,
     id: string,

@@ -168,6 +168,8 @@ export const SERVER_ERRORS = {
   "err.personal-box-sign-in": ["请先以成员身份登录，再管理你的沙盒。", "Sign in as a member to manage your sandbox."],
   "err.personal-box-action-unknown": ["沙盒没有这个操作。", "There is no such action for a sandbox."],
   "err.personal-box-revoked": ["你管理沙盒的权限已被收回。", "Your permission to manage sandboxes was revoked."],
+  "err.personal-box-update-stale": ["沙盒版本或组织目标已变化，请刷新后重新核对。", "The current or requested image changed. Refresh and review both images."],
+  "err.personal-box-update-unavailable": ["暂时无法更新。请确认沙盒连接正常、存储可用，且智能体和后台任务均已结束，再刷新重试。", "Update unavailable. Check the sandbox connection and storage, wait for agents and background jobs to finish, then refresh and try again."],
   "err.personal-box-params": ["沙盒操作的参数不对。", "The sandbox action has invalid parameters."],
   "err.personal-box-managed": ["这个沙盒属于一个人：请用 设置 → 沙盒 管理它。", "This sandbox is one person's: manage it in Settings → Sandboxes."],
   "err.personal-box-remove": ["请在 设置 → 沙盒 删除它，并选择是否保留数据。", "Delete it in Settings → Sandboxes, and choose whether to keep its data."],

@@ -133,7 +133,8 @@ function renderBoxes(view) {
 function runComputer(path, body, created) {
   if (boxes.computerBusy) return;
   boxes.computerBusy = true; render();
-  postJson("/api/personal-boxes/" + path, body).then(function () {
+  postJson("/api/personal-boxes/" + path, body).then(function (result) {
+    if (path === "upgrade") toast(t("ui.personal.update." + result.outcome));
     if (created) boxes.computerRequest = "";
   }, failed).finally(function () { boxes.computerBusy = false; refresh(); });
 }
@@ -164,6 +165,15 @@ function computerText(tag, className, text) {
   node.style.whiteSpace = "normal";
   node.style.overflowWrap = "anywhere";
   return node;
+}
+
+function personalUpdateButton(box) {
+  var button = el("button", "act", t("ui.personal.update"));
+  button.disabled = boxes.computerBusy;
+  button.addEventListener("click", function () {
+    updateComputerDialog(box, function (request) { runComputer("upgrade", request); });
+  });
+  return button;
 }
 
 function computerRow(box, mine, people, locked) {
@@ -200,6 +210,10 @@ function computerRow(box, mine, people, locked) {
     var data = Object.assign({ id: box.id }, extra || {});
     if (!mine) data.action = action;
     runComputer(mine ? action : "admin", data);
+  }
+  if (box.status === "ready" && box.updateImage && !box.orphaned && !locked) {
+    body.appendChild(computerText("div", "why", t("ui.personal.target", { image: box.updateImage })));
+    acts.appendChild(personalUpdateButton(box));
   }
   if (asked && mine) {
     button(t("ui.personal.transferAgree"), function () { runComputer("transfer-answer", { id: box.id, agree: true }); });
@@ -265,6 +279,7 @@ function renderPersonalComputers(view) {
     allocations.appendChild(el("span", "chip", [person.name, computerQuota(person)].concat(person.waitingForQuota ? [t("ui.personal.waiting")] : []).join(" · ")));
   });
   teamBoxes.appendChild(allocations);
+  if (boxes.computerBusy && !mine) teamBoxes.appendChild(el("p", "why", t("ui.personal.working")));
   if (!inventory.boxes.length) list2.appendChild(el("p", "why", t("ui.personal.none")));
   inventory.boxes.forEach(function (box) { list2.appendChild(computerRow(box, false, inventory.people, false)); });
   teamBoxes.appendChild(list2); view.appendChild(teamBoxes);

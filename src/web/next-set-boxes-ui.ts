@@ -193,13 +193,20 @@ function attachBlock() {
 }
 
 function clusterBlock() {
-  var section = el("section", "setting"), personal = boxSet.personal;
+  var section = el("section", "setting"), personal = (typeof boxes !== "undefined" && boxes.personal?.inventory) || boxSet.personal;
   section.appendChild(fact(t("ui.next.boxset.backend"), "Kubernetes"));
   section.appendChild(fact(t("ui.next.boxset.namespace"), boxSet.list.namespace));
   section.appendChild(el("h2", "group", t("ui.next.boxset.personalPods")));
+  if (typeof boxes !== "undefined" && boxes.computerBusy) section.appendChild(el("p", "why", t("ui.personal.working")));
   if (personal && !personal.boxes.length) section.appendChild(el("p", "why", t("ui.next.boxset.noPersonalPods")));
   if (personal) personal.boxes.forEach(function (box) {
-    section.appendChild(fact(box.name, [box.podStatus, box.status === "unreachable" ? t("ui.next.box.off") : box.status].filter(Boolean).join(" · ")));
+    var name = [box.name, box.ownerName].filter(Boolean).join(" · ");
+    section.appendChild(fact(name, [box.podStatus, box.status === "unreachable" ? t("ui.next.box.off") : t("ui.personal.state." + box.status)].filter(Boolean).join(" · ")));
+    if (box.image) section.appendChild(computerText("div", "why", t("ui.personal.image", { image: box.image })));
+    if (box.status === "ready" && box.updateImage && !box.orphaned) {
+      section.appendChild(computerText("div", "why", t("ui.personal.target", { image: box.updateImage })));
+      section.appendChild(personalUpdateButton(box));
+    }
     if (box.error || box.status === "unreachable") section.appendChild(el("p", "why", box.error || podUnreachable(box.connectionError)));
     if (["failed", "unreachable", "interrupted"].includes(box.status)) {
       section.appendChild(personalBoxRetry(box.id, loadBoxSet));
