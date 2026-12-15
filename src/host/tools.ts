@@ -122,7 +122,7 @@ import {
   TEMPLATE_SOURCE_PREFIX,
 } from "./template.ts";
 import { describeDeferred } from "./tool-roster.ts";
-import { guardShellCommand } from "./ui-automation-guard.ts";
+import { shellDisposition } from "./routine-retry-policy.ts"; import { guardShellCommand } from "./ui-automation-guard.ts";
 import { runLaterContentCheck, toolGateRequest } from "./run-later-gate.ts";
 import type { Vault } from "./vault.ts";
 import { canSearch, type FetchedPage, fetchPage, guardUrl, isSearchEngine, MAX_TEXT, pageReadOutcome, searchWeb, WebError } from "./web.ts";
@@ -2725,7 +2725,7 @@ async function invokeTool(name: string, input: Record<string, unknown>, context:
         });
         context.jobWatch?.watch({ ...childExecution(context, "job", started.job_id), agentId: context.agent.id, conversation: context.conversation ?? MAIN_CONVERSATION, ...(context.work ? { work: context.work } : {}), jobId: started.job_id, command, onEnd: parseOnEnd(input.on_end) ?? "record", ...(input.wake_when !== undefined ? { wakeWhen: String(input.wake_when) } : {}), capped: false });
         return {
-          text:
+          pendingJob: started, outcome: "unknown", text:
             (gated.notice ?? "") + `Started as ${started.job_id} (pid ${started.pid}).\n` +
             `Its output is going to ${started.log_path} — read_file it any time.\n` +
             `Use Jobs to wait for it, watch for a line, or stop it. It keeps running ` +
@@ -2756,7 +2756,7 @@ async function invokeTool(name: string, input: Record<string, unknown>, context:
       if (result === undefined) {
         if (!context.conversation?.startsWith(FORK_PREFIX)) {
           void running.then(late => late.still_running && context.jobWatch?.kill(late.still_running.job_id, context.agent.id)).catch(() => undefined);
-          return { text: interruptedCommand(context.signal), isError: true, outcome: "failed" };
+          return { text: interruptedCommand(context.signal), isError: true, outcome: "unknown" };
         }
         try {
           const late = await running;
@@ -2764,15 +2764,15 @@ async function invokeTool(name: string, input: Record<string, unknown>, context:
             const stopped = await stopAndConfirmJob(box, late.still_running.job_id);
             if (!stopped.confirmed) {
               context.jobWatch?.noteUnconfirmedStop(context.agent.id, context.conversation ?? MAIN_CONVERSATION, stopped.reason ?? "job exit was not confirmed");
-              return { text: `${interruptedCommand(context.signal)} Stop requested for ${late.still_running.job_id}; process exit is unconfirmed.`, isError: true, outcome: "failed" };
+              return { text: `${interruptedCommand(context.signal)} Stop requested for ${late.still_running.job_id}; process exit is unconfirmed.`, isError: true, outcome: "unknown" };
             }
           }
         } catch (error) {
           const detail = error instanceof Error ? error.message : String(error);
           context.jobWatch?.noteUnconfirmedStop(context.agent.id, context.conversation ?? MAIN_CONVERSATION, `foreground command outcome is unknown: ${detail}`);
-          return { text: `${interruptedCommand(context.signal)} Foreground command outcome is unknown; its worktree was not settled.`, isError: true, outcome: "failed" };
+          return { text: `${interruptedCommand(context.signal)} Foreground command outcome is unknown; its worktree was not settled.`, isError: true, outcome: "unknown" };
         }
-        return { text: interruptedCommand(context.signal), isError: true, outcome: "failed" };
+        return { text: interruptedCommand(context.signal), isError: true, outcome: "unknown" };
       }
       // A command that outlived its window runs on as a job; the watch wakes this agent when it ends (INV-1461).
       const ending = { onEnd: foregroundOnEnd(input.on_end, !!context.work) };
@@ -2790,7 +2790,7 @@ async function invokeTool(name: string, input: Record<string, unknown>, context:
       const shown = formatExec(result, input.timeout_ms ? Number(input.timeout_ms) : undefined, foregroundMs, ending);
       const said = secrets !== undefined ? `${shown}\n\n${sandboxSecretsNote(secrets.names, stdinName)}` : shown;
       const comparison = typeof compare === "function" ? await compare(result) : compare;
-      return { text: (gated.notice ?? "") + said + await routinesWritten() + (comparison ? "\n" + comparison : ""), outcome: result.timed_out || result.exit_code !== 0 ? "failed" : "ok" };
+      return { text: (gated.notice ?? "") + said + await routinesWritten() + (comparison ? "\n" + comparison : ""), ...shellDisposition(result) };
     }
 
     case "Orchestrate": {

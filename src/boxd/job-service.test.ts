@@ -71,7 +71,7 @@ test("a wait can end when the line appears, not only when the job does", async (
 
     // And it can be stopped, which is the other half of starting something endless.
     const killed = jobs.kill(started.job_id);
-    assert.ok(killed !== undefined);
+    assert.equal(killed?.exitUnknown, true);
     const after = await jobs.wait({ job_id: started.job_id, timeout_ms: 5_000 });
     assert.equal(after?.running, false);
   } finally {
