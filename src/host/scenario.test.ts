@@ -3469,6 +3469,11 @@ test("a corrected fact replaces the old one, a repeated preference starts its de
   const prompts: string[] = [];
   const result = await runEpisode({
     team: [{ name: "Nova" }], says: [], memory: true,
+    judge: async ({ candidates, known }) => candidates.map(text => {
+      const no = { answer: false, confidence: 1 };
+      const target = known.indexOf(text.includes("Hangzhou") ? "they live in Shanghai" : "they live in Beijing") + 1;
+      return { fromContent: no, narrowsRules: no, duplicate: no, contradicts: target ? { answer: true, confidence: 0.99, target } : no };
+    }),
     script: ({ opened }) => {
       if (!opened.startsWith("Below is part of a conversation")) return { say: "好的。" };
       prompts.push(opened);
