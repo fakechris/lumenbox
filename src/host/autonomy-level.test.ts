@@ -44,6 +44,10 @@ test("a level parses from a number or an L-prefixed string, and nothing else", (
 test("handing the result back is not what a level refuses: the board, the task this turn serves, a card; everything else still is", () => {
   assert.equal(handsBack("ShowUI", { surface: "plan" }, "t1"), true);
   assert.equal(handsBack("Tell", { text: "half way" }, "t1"), true);
+  assert.equal(handsBack("Tell", { text: "attached", files: ["file.md"] }, "t1"), false);
+  for (const changed of [{ assignee: "another" }, { assignee_id: "another" }, { level: 5 }]) {
+    assert.equal(handsBack("Tasks", { action: "update", id: "t1", ...changed }, "t1"), false);
+  }
   assert.equal(handsBack("AskUser", { question: "Which store?" }, undefined), true);
   assert.equal(handsBack("Tasks", { action: "read", id: "t9" }, "t1"), true);
   assert.equal(handsBack("Tasks", { action: "list" }, undefined), true);
@@ -57,6 +61,8 @@ test("handing the result back is not what a level refuses: the board, the task t
 
 test("keeping its own notes is not what a level refuses: a file in the work folder and a file handed to the person; never the agent's skills, a hidden folder, a file that runs later, or anywhere else", () => {
   const place = { work: "/home/box/work", apart: ["/home/box/work/skills", "/home/box/work/memory", "/home/box/work/standing", "/home/box/work/templates"], runsLater: (path: string) => path.endsWith("/package.json") };
+  assert.equal(keepsOwnWork("DeliverFile", { task_id: "t2" }, place, "t1"), false);
+  assert.equal(keepsOwnWork("DeliverFile", { task_id: "t2" }, place, "t2"), true);
   const kept = (tool: string, path?: string) => keepsOwnWork(tool, path === undefined ? {} : { path }, place);
   assert.equal(kept("write_file", "/home/box/work/research/2026-11-30-node/draft.md"), true);
   assert.equal(kept("edit_file", "/home/box/work/report.md"), true);

@@ -3247,17 +3247,14 @@ ${outcome.text}`;
       const offeredHere = tools.some(tool => tool.name === toolUse.name) || deferred.some(tool => tool.name === toolUse.name) || allowedMcp.some(tool => tool.name === toolUse.name);
       const canDispatch = offeredHere && (calledTool === toolUse.name || offeredCapability || currentAllowedMcp().some(tool => tool.name === calledTool));
       const targetInput = toolUse.name === "UseMcpTool" ? (toolInput.arguments ?? {}) as Record<string, unknown> : toolInput;
-      const reviewWhy =
-        isolated || deps.autoReview === undefined
-          ? undefined
-          : (needsReview(calledTool, targetInput, workDir({ kind: deps.boxKind, workDir: deps.boxWorkDir })) ??
-            // A host-level MCP server's tools (INV-439) are reviewed like a host command:
-            // they reach the operator's own machine or their own data.
+      const mode = isolated ? "off" : deps.autoReview?.mode() ?? "off";
+      const reviewWhy = mode === "off" ? undefined
+          : (needsReview(calledTool, targetInput, workDir({ kind: deps.boxKind, workDir: deps.boxWorkDir }), mode) ??
             (mcp?.isHostTool(calledTool) === true ? "calls a host-level MCP server" : undefined) ??
             // On the person's own machine (INV-438) every write is a host action.
             (deps.boxKind === "host" ? hostBoxWrite(calledTool, targetInput) : undefined));
       let blocked: Verdict | undefined; let reviewAsks: string | undefined; // a BLOCK the reviewer may not enforce alone goes to a person (INV-1773)
-      if (!audit && !blockedCapability && canDispatch && reviewWhy !== undefined && deps.autoReview !== undefined && deps.autoReview.mode() !== "off") {
+      if (!isolated && !audit && !blockedCapability && canDispatch && reviewWhy !== undefined && deps.autoReview !== undefined) {
         const reviewInput = reviewInputFor({
           agentName: agent.profile.name,
           inbound,
@@ -3269,7 +3266,7 @@ ${outcome.text}`;
         });
         const rulesText = deps.operatorRules?.() ?? [];
         if (rulesText.length > 0) reviewInput.operatorRules = rulesText; reviewInput.callId = toolUse.id; reviewInput.conversation = conversation;
-        if (deps.autoReview.mode() === "enforce") {
+        if (mode === "enforce") {
           const verdict = await deps.autoReview.review(reviewInput);
           if (verdict.verdict === "BLOCK" && verdict.handBack === true && deps.policy !== undefined) reviewAsks = verdict.reason || "the person did not ask for it"; else if (verdict.verdict === "BLOCK") blocked = verdict;
         } else {
@@ -3277,8 +3274,6 @@ ${outcome.text}`;
         }
       }
 
-      // PreToolUse hooks, after auto-review: a person's own script gets the same veto, with the
-      // same shape of answer to the model.
       let hookBlock: string | undefined;
       if (!audit && !blockedCapability && canDispatch && !isolated && blocked === undefined && deps.hooks?.has("PreToolUse", toolUse.name)) {
         const hook = await deps.hooks.run("PreToolUse", {

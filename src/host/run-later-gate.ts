@@ -35,7 +35,7 @@ export function toolGateRequest(name: string, input: Record<string, unknown>, co
   const box = { kind: context.boxKind, workDir: context.boxWorkDir };
   // Nor does a note or a report kept in the work folder, away from the agent's own skills, routines and memory (INV-2407).
   const own = { work: workDir(box), apart: [skillsDir(box), orgSkillsDir(box), memoryDir(box), standingRoot(box), templatesDir(box)], runsLater: (path: string) => runLaterPath(path) !== undefined };
-  const level = handsBack(name, asked, task?.id) || keepsOwnWork(name, asked, own) ? undefined : task?.level;
+  const level = handsBack(name, asked, task?.id) || keepsOwnWork(name, asked, own, task?.id) ? undefined : task?.level;
   const inFork = isForkConversation(context.conversation);
   const fork = inFork && context.conversation !== undefined
     ? context.pendingWork?.forks?.byChildConversation(context.agent.id, context.conversation)

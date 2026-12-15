@@ -13,6 +13,17 @@ import {
   type ReviewRecord,
 } from "./auto-review.ts";
 
+test("enforcement treats shell and authenticated connector calls as opaque", () => {
+  for (const command of ["ls", "my-cli", "file.txt"]) {
+    assert.ok(needsReview("bash", { command }, undefined, "enforce"));
+  }
+  assert.ok(needsReview("connector_request", { method: "GET" }, undefined, "enforce"));
+  assert.equal(needsReview("read_file", { path: "/a" }, undefined, "enforce"), undefined);
+  for (const path of ["~/worker/a", "/home/box/work/../outside", "~/work/../outside"]) {
+    assert.ok(needsReview("write_file", { path }, undefined, "enforce"));
+  }
+});
+
 test("the reviewed class is the calls that bind the world, not the reads", () => {
   const reviewed: [string, Record<string, unknown>][] = [
     ["RunOnHost", { command: "ls" }],

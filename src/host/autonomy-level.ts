@@ -48,10 +48,12 @@ const HAND_IN = new Set(["update", "submit", "request_check", "handoff", "propos
  * asking them a question. L1 and L2 end in exactly that, so the task's level does not refuse it; every other call is still asked.
  */
 export function handsBack(tool: string, input: Record<string, unknown>, taskId: string | undefined): boolean {
-  if (tool === "ReportRoutineOutcome" || tool === "ShowUI" || tool === "Tell" || tool === "AskUser") return true; // each speaks to the person and changes nothing
+  if (tool === "Tell") return !Array.isArray(input.files) || input.files.length === 0;
+  if (tool === "ReportRoutineOutcome" || tool === "ShowUI" || tool === "AskUser") return true;
   if (tool !== "Tasks") return false;
   const action = String(input.action ?? "");
   if (action === "read" || action === "list") return true;
+  if (action === "update" && (String(input.assignee ?? "").trim() || input.assignee_id || input.level !== undefined)) return false;
   return taskId !== undefined && input.id === taskId && HAND_IN.has(action);
 }
 
@@ -61,8 +63,11 @@ export function handsBack(tool: string, input: Record<string, unknown>, taskId: 
  * folders the agent's own skills, routines, memory and standing files live in, and in no hidden folder. A file
  * that runs later is judged by `runsLater` and never counts. Shell, browser and messages are still refused.
  */
-export function keepsOwnWork(tool: string, input: Record<string, unknown>, place: { work: string; apart: readonly string[]; runsLater: (path: string) => boolean }): boolean {
-  if (tool === "DeliverFile") return true;
+export function keepsOwnWork(tool: string, input: Record<string, unknown>, place: { work: string; apart: readonly string[]; runsLater: (path: string) => boolean }, taskId?: string): boolean {
+  if (tool === "DeliverFile") {
+    const named = String(input.task_id ?? "").trim();
+    return named === "" || named === taskId;
+  }
   if (tool !== "write_file" && tool !== "edit_file") return false;
   if (typeof input.path !== "string" || !input.path.startsWith("/")) return false;
   const path = posix.normalize(input.path);
