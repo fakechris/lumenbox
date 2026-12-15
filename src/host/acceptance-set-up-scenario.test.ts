@@ -267,6 +267,7 @@ test("a recovery reinterprets only started requests whose constraints were not r
   const reloaded = new TaskStore(tasks.path);
   const reader = new ReadDelegation();
   const signal = new AbortController().signal;
+  reader.add([{ id: "receipt", fromId: "user", fromName: "job", text: "Host result", priority: false, receivedAt: "", admissionKind: "host" }]);
   const gate = await reader.beforeTools(reloaded, task.id, async (_, text) => {
     assert.equal(text, '["Keep local"]');
     return undefined;
@@ -415,4 +416,37 @@ test("a refused action does not silence the explanation that follows (INV-3023)"
     assert.ok(result.score.refusals.length > 0);
     assert.equal(deltas.join(""), body);
   } finally { result.cleanup(); }
+});
+
+test("a constraint field cannot silently overwrite an earlier value, including a JSON escape alias", async () => {
+  const { parseBrief } = await import("./work-brief.ts");
+  const fields = { offline: true, adviceOnly: true, signOff: true, independent: true, fileDelivery: true };
+  assert.ok(parseBrief(JSON.stringify(fields), ["req"]));
+  for (const key of Object.keys(fields)) {
+    const prefix = JSON.stringify(fields).slice(0, -1);
+    for (const alias of [key, "\\u" + key.charCodeAt(0).toString(16).padStart(4, "0") + key.slice(1)]) {
+      assert.equal(parseBrief(prefix + ',"' + alias + '":false}', ["req"]), undefined);
+    }
+  }
+});
+
+test("a prior download never masks a missing revision, even if the old check is pending", async () => {
+  const { deliveryGap, ReadDelegation } = await import("./work-brief.ts");
+  const board = new TaskStore(null);
+  const base = board.create({ title: "Revision", requester: "web", assigneeId: "a" })!;
+  for (const explicit of [[], ["file-delivery"]]) {
+    const reader = new ReadDelegation();
+    const task = { ...base, brief: { requests: ["r"], explicit, offline: false, adviceOnly: false,
+      fileDelivery: true, independent: true, signOff: false, previousFile: "old" },
+      deliverables: [{ id: "old", path: "/old", sha256: "old" }] } as Task;
+    const gap = deliveryGap(task, true);
+    assert.equal(gap?.kind, "file");
+    assert.equal(gap?.explicit, !!explicit.length);
+    assert.doesNotMatch(reader.incomplete(false, gap, board, base.id, "a", "turn", false)!, /available/);
+    task.deliverables![0]!.id = "fresh";
+    const comparison = deliveryGap(task, true);
+    assert.equal(comparison?.kind, "comparison");
+    assert.equal(reader.retry(comparison, task), true);
+    assert.equal(reader.retry(comparison, task), false);
+  }
 });
