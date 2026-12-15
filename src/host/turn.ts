@@ -9,7 +9,7 @@ import { POPPY_TOOLS } from "./poppy-tools.ts";
 import { needsComputer } from "./tool-capabilities.ts"; import { EVAL_WITHHELD_TOOLS, MissingTools } from "./missing-tools.ts";
 import { SIDE_TURN_NOTE, sideTurnBudget } from "../agents/side-work.ts";
 import { requestOutcome } from "./request-settlement.ts";
-import { waitHow, workHistoryConversation, workRegistry } from "../agents/work-attention.ts";
+import { personMessage, waitHow, workHistoryConversation, workRegistry } from "../agents/work-attention.ts";
 import { progressContext as openProgressContext, selectedProgressBinding } from "./progress-admission.ts";
 import { admittedTaskBinding, takenTaskBinding, hasAdmittedTask } from "./execution-binding.ts";
 import { observeExecution, observedReplay } from "./execution-observer.ts";
@@ -77,7 +77,7 @@ import { chooseRelevant, memoryProjectionManifest, SHARED_CHAR_BUDGET, type Memo
 import { egressDeniedBlock, type NetworkEventLog } from "../egress/events.ts";
 import { needsReview, type ReviewInput, type ReviewMode, type Verdict } from "./auto-review.ts";
 import type { HookRunner } from "./hooks.ts";
-import { laneOf } from "../agents/bus.ts"; import { entryChannel, givesTasks, inboundChannel } from "./model-text.ts";
+import { laneOf } from "../agents/bus.ts"; import { inboundChannel } from "./model-text.ts";
 import { TEMPLATE_SETUP_TOOLS } from "./template.ts";
 import {
   activeWindow,
@@ -1386,7 +1386,7 @@ async function runContextTurn(agent: AgentRecord, inbound: readonly InboundMessa
   let nextStep: ToolOutcome["nextStep"];
   const delegation = new ReadDelegation(); delegation.add(inbound);
   let blockedCapability: string | undefined; let confirmationPending = false, questionDelivered = false; const missing = new MissingTools(deps.evalMode === true);
-  const registry = workRegistry(deps.registry, agent.id, conversation, historyConversation, work, entry => personAuthoredText(entry as HistoryEntry) ?? (givesTasks(entryChannel(entry as HistoryEntry)) ? entry.text : undefined));
+  const registry = workRegistry(deps.registry, agent.id, conversation, historyConversation, work, entry => personAuthoredText(entry as HistoryEntry));
   const audit = admittedAudit(inbound);
   const auditValid = () => !audit || !!audit.planId && !!deps.tasks?.get(audit.taskId) && auditCurrent(audit, agent.id, conversation, deps.tasks) && deps.resultChecks?.active(deps.tasks.get(audit.taskId)!, audit.planId, agent.id) === true;
   if ((isAuditConversation(conversation) || inbound.some(message => message.origin === "host:audit")) && (!audit || !auditValid())) return;
@@ -1936,7 +1936,7 @@ ${outcome.text}`;
   }
 
   // A person, as opposed to the harness wearing the person's shape: a timer, a webhook, a resume and a first run all arrive as `fromId: "user"`, which is only what opens a turn.
-  let personOpened = inbound.some(message => message.fromId === "user" && message.synthetic !== true);
+  let personOpened = inbound.some(personMessage);
   const cued = inbound.some(message => inboundChannel(message) === "cue"); // the host's text, set off by a person who is waiting on what it starts (INV-829)
   let personCanAnswer = personOpened || cued || inbound.some(message => message.goal !== undefined || message.resumeOf?.personCanAnswer === true);
   /**
@@ -2357,14 +2357,14 @@ ${outcome.text}`;
       for (const batch of sendingNow ? messages.map(message => [message]) : [messages]) registry.appendTranscript(agent.id, {
         role: "user", text: buildTurnPrompt(batch), at: new Date().toISOString(),
         causedBy: batch.map(message => message.id),
-        ...(batch.some(message => message.fromId === "user" && message.synthetic !== true) ? { fromPerson: true as const } : {}), ...speakersOf(batch),
+        ...(batch.some(personMessage) ? { fromPerson: true as const } : {}), ...speakersOf(batch),
         turnId, executionId, attempt, textThrough,
       } satisfies TranscriptEntry, conversation);
     });
     if (steered.length > 0) {
       // A person who speaks into a turn nobody was waiting on is now waited on (review R6):
       // silence is withdrawn and the tool refuses from here.
-      if (steered.some(message => message.fromId === "user" && message.synthetic !== true)) {
+      if (steered.some(personMessage)) {
         personOpened = true;
         personCanAnswer = true;
         silenceOffered = false;

@@ -35,6 +35,7 @@ import { join, resolve, sep } from "node:path";
 import { agentboxHome } from "../config.ts";
 import { bindRule, type RuleDirectory } from "./rule-subjects.ts";
 import { fieldValue, isRuleEffect, RULE_EFFECTS, RULE_FIELDS, ruleField, type RuleEffect, type RuleFieldTarget } from "./rules-grammar.ts";
+import { plainWords, prefixCovers } from "./command-prefix.ts";
 import { namesTool } from "./local-tool-names.ts";
 
 export type { RuleEffect } from "./rules-grammar.ts";
@@ -170,7 +171,9 @@ export function ruleMatches(
   if (rule.tools.length > 0 && !rule.tools.includes("*") && !namesTool(rule.tools, tool)) return false; // a rule naming RunOnHost names local_run (INV-2394)
   if (rule.commands.length > 0) {
     const command = typeof input.command === "string" ? input.command.trim() : "";
-    if (command === "" || !rule.commands.some(prefix => command.startsWith(prefix))) return false;
+    if (command === "" || !rule.commands.some(prefix => rule.effect === "allow"
+      ? prefixCovers(plainWords(prefix) ?? [], command)
+      : command.startsWith(prefix))) return false;
   }
   if (rule.hosts.length > 0) {
     const host = hostOfInput(input);

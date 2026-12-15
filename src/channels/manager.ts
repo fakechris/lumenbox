@@ -798,13 +798,13 @@ export class ChannelManager {
   }
 
   private startAdapter(adapter: ChannelAdapter): void {
-    // A button in a room is pressable by whoever the room trusts to drive — the same set the text verbs trust — checked at press time, not at render time, because a card
-    // outlives the moment it was posted.
     adapter.onApprovalAction?.(async press => {
       if (!this.deps.mayDrive(press.identity)) return undefined;
+      if (!this.waitCards.addressedTo(press.approvalId, adapter.name, press.identity)) return CONSENT_GONE;
       const result = this.waitCards.tryApproval(press.approvalId, this.awaitingApproval,
         () => this.deps.answerApproval?.(press.approvalId, press.reply, press.identity),
         () => this.deps.approvalWaiting?.(press.approvalId) === true);
+      if (!result.settled && result.line) await adapter.send(press.identity, result.line);
       return result.settled ? result.line ?? CONSENT_GONE : undefined;
     });
     adapter
@@ -995,8 +995,7 @@ export class ChannelManager {
   }
 
   /**
-   * Pushes a pending approval to whoever last drove this agent from a chat, and
-   * remembers it so a one-word reply from them answers it. Nothing when the agent was
+   * Pushes a pending approval and remembers its target. Nothing when the agent was
    * not driven from a channel — the web page covers that. False when it reached no chat.
    */
   notifyApproval(agentId: string, approvalId: string, agentName: string, description: string, action?: string, agentCase?: string,
@@ -1639,8 +1638,8 @@ export class ChannelManager {
     } else if (answering === undefined && parseStopRequest(text)) {
       return NOTHING_RUNNING;
     } else if (answering === undefined && parseAcceptance(text)) {
-      // "可以" with a task waiting on this person closes it; with nothing waiting it is chat.
-      const waiting = this.lastTask.get(conversationKey);
+      const waiting = parseAcceptance(text);
+      if (waiting !== this.lastTask.get(conversationKey)) return "请核对这段对话中等待验收的任务编号。";
       if (waiting !== undefined && this.deps.board?.accept !== undefined) {
         const verdict = this.deps.board.accept(waiting, message.identity);
         if (verdict === "done") {
@@ -1648,6 +1647,7 @@ export class ChannelManager {
           return accepted(waiting);
         }
       }
+      return "这项任务未验收，请在应用里核对任务状态和验收人。";
     }
 
     // Explicit references retain their agent; otherwise the door owns the default.
@@ -1746,7 +1746,7 @@ export class ChannelManager {
    */
   private readonly runningWork = new Map<string, { agentName: string | undefined; identity: string; adapterName: string; taskId?: string }[]>();
 
-  /** The conversation's most recent board task — what an acceptance word refers to. */
+  /** The task a targeted review command can accept in this conversation. */
   private readonly lastTask = new Map<string, string>();
 
   /** Explicit question bindings. Ordinary messages neither consume nor answer them. */

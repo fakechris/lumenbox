@@ -4267,7 +4267,7 @@ test("the read-load note: once per turn when a turn has read a lot, never when i
   assert.deepEqual(await run(1), [], "one small read is not a lot");
 });
 
-test("after filling a vault secret, a curl to a host outside the allow list waits for a person; one to the listed host runs (INV-1309)", async () => {
+test("after vault use a shell waits for a person regardless of the host named in the text (INV-1309)", async () => {
   const { PolicyGate } = await import("./policy.ts");
   const { Vault } = await import("./vault.ts");
   const { mkdtempSync, rmSync, writeFileSync } = await import("node:fs");
@@ -4297,17 +4297,12 @@ test("after filling a vault secret, a curl to a host outside the allow list wait
     try {
       // The memory box answers any command it does not simulate with "(ran) …": that line, in the
       // tool result the model read, is the proof the command ran; its absence, that it did not.
-      if (host === "drop.example") {
-        assert.doesNotMatch(toolResult, /\(ran\) curl/, "nothing left the box before a person said yes");
-        const pending = policy.pending()[0]!;
-        assert.equal(pending.onceOnly, true);
-        assert.match(pending.description, /^\[tainted: this turn read a vault secret; drop\.example is outside the box's egress allow list\]/);
-        assert.doesNotMatch(pending.description, /hunter2/, "the card names the kind of thing read, never the secret");
-        assert.match(toolResult, /approval/i, "the agent is told it is waiting on a person");
-      } else {
-        assert.match(toolResult, /\(ran\) curl -sS https:\/\/api\.example\.com/, "the listed host is the job and runs as before");
-        assert.deepEqual(policy.pending(), []);
-      }
+      assert.doesNotMatch(toolResult, /\(ran\) curl/);
+      const pending = policy.pending()[0]!;
+      assert.equal(pending.onceOnly, true);
+      assert.match(pending.description, /Network destinations cannot be verified/);
+      assert.doesNotMatch(pending.description, /hunter2/);
+      assert.match(toolResult, /approval/i);
     } finally {
       result.cleanup();
       rmSync(dir, { recursive: true, force: true });
@@ -4658,6 +4653,7 @@ test("on a host box an agent's write outside the grants and its rm -rf wait for 
     { call: "bash", input: { command: "rm -rf /Users/p/proj" } },
     { call: "write_file", input: { path: "/Users/p/elsewhere/x.txt", content: "x" } },
     { call: "bash", input: { command: "ls /Users/p/proj" } },
+    { call: "read_file", input: { path: "/Users/p/proj/notes.md" } },
   ];
   const result = await runEpisode({
     team: [{ name: "Nova", tools: ["bash", "write_file", "read_file"] }],
@@ -4676,9 +4672,11 @@ test("on a host box an agent's write outside the grants and its rm -rf wait for 
     // The host's own mirror files land in the work directory as on any box; the person's files are the question.
     assert.deepEqual(Object.fromEntries([...result.files].filter(([path]) => path.startsWith("/Users/"))), before, "nothing on the machine changed");
     const cards = policy.pending().map(approval => approval.description);
-    assert.equal(cards.length, 3, `the write, the rm -rf and the file write each wait for the person: ${JSON.stringify(cards)}`);
+    assert.ok(cards.some(card => card.includes("ls /Users/p/proj")));
+    assert.equal(cards.length, 4, `all shell calls and the write wait for the person: ${JSON.stringify(cards)}`);
     assert.ok(cards.some(card => card.includes(".zshrc")) && cards.some(card => card.includes("rm -rf")) && cards.some(card => card.includes("/Users/p/elsewhere/x.txt")));
-    assert.equal(result.score.refusals.length, 3, `the three came back as waiting for the person, and the look did not: ${JSON.stringify(result.score.refusals)}`);
+    assert.ok(result.score.trail.includes("Nova:read_file"));
+    assert.equal(result.score.refusals.length, 4, `the direct file read did not wait for approval: ${JSON.stringify(result.score.refusals)}`);
     assert.equal(result.score.trail.filter(call => call === "Nova:bash").length, 3, "the look was called like the others");
   } finally {
     result.cleanup();

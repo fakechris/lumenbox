@@ -55,8 +55,12 @@ rule ([Rules reference](reference-rules.md)).
 
 ### In a chat
 
-- Reply with the whole message `允许` (once), `一直允许` (always), `本次会话` (this session) or
-  `拒绝` (refuse). English works too: `allow`, `always`, `session`, `deny`.
+- Use the ID on the card, for example `/consent a123 allow`. Replace `allow` with
+  `deny`, `session` or `always` to choose another decision. An acknowledgement alone
+  cannot give consent or accept work. To accept a task in review use `/accept t63`
+  with the actual task ID in the original chat.
+- Approvals that require extra verification must be allowed in the app. You can
+  still refuse them in chat.
 - In Feishu the card has three buttons: 允许这一次, 一直允许, 拒绝.
 - Your answer counts as yours, the same as a click in the app: the agent is told and carries
   on by itself. If your chat account is linked to you as a member here, the record names you

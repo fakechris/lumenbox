@@ -32,7 +32,6 @@ import type { WorkReturn } from "../agents/work-attention.ts";
 
 import { hostBoxWrite } from "./host-box.ts"; import { runLaterOf, type RunLaterFinding } from "./run-later-paths.ts"; import { runLaterAction } from "./run-later-words.ts";
 import { SENSITIVE_INPUT_TTL_MS, type SensitiveInput } from "../protocol/sensitive-input.ts";
-import { classifyShell } from "./shell-readonly.ts";
 import { envNumber } from "../config.ts";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { appendLine, appendLineDurably, type LedgerKind } from "./jsonl.ts"; import { COMPACT_AT, compactPolicyLog } from "./policy-compact.ts";
@@ -79,6 +78,8 @@ export type PolicyRequest =
       kind: "tool";
       gateway?: Record<string, unknown>;
       defaultTaskLevel?: boolean;
+      /** Set only by the host launch path that also applies the offline process wrapper. */
+      shellOffline?: true;
       agentId: string;
       agentName: string;
       tool: string;
@@ -577,7 +578,8 @@ export class PolicyGate {
     // An approved, version-bound send satisfies the default L4 outward question only.
     // A person who explicitly chose a scope still gets exactly that scope.
     const coveredDefault = coveredSend && request.taskLevel === 4 && request.defaultTaskLevel;
-    const byLevel = request.taskLevel !== undefined && !coveredDefault ? levelAllows(request.taskLevel, tier) : "allow";
+    const networkShell = request.tool === "bash" && !request.defaultTaskLevel && !request.shellOffline;
+    const byLevel = request.taskLevel !== undefined && !coveredDefault ? levelAllows(request.taskLevel, networkShell ? "reach" : tier) : "allow";
     if (byLevel === "deny") return { decision: { allow: false, reason: `This task is at L${request.taskLevel}: it stops before acting on the world — hand back what you have (a summary at L1, a plan at L2) and say what the next step would be.` } };
     if (routineGrant !== undefined && !routineGrant.allowed) return { decision: { allow: false, reason: routineGrant.message } };
     const hostBoxAsk = request.onHostBox === true ? hostBoxWrite(request.tool, request.input) : undefined;
@@ -613,7 +615,8 @@ export class PolicyGate {
         ? `[delegated engine${request.delegated.jobId !== undefined ? ` ${request.delegated.jobId}` : ""}] ${describeRequest(request)}`
         : describeRequest(request);
     // The rule that asked is on the card, so the person knows why they are being asked; so is the taint.
-    const ruled = rule?.effect === "ask" ? `[rule ${rule.id}] ${described}` : described;
+    const launch = request.tool === "bash" && request.shellOffline ? `[network isolated] ${described}` : described;
+    const ruled = rule?.effect === "ask" ? `[rule ${rule.id}] ${launch}` : launch;
     const description = this.lastTaint !== undefined ? `${describeTaint(this.lastTaint)} ${ruled}` : ruled;
     // Refused outright, not truncated: see `tooLargeToApprove`.
     const tooLarge = tooLargeToApprove(description);
@@ -642,9 +645,7 @@ export class PolicyGate {
         inputGrant: { key: inputKey!, fingerprint: reused.fingerprint } };
     }
 
-    // A standing or session grant covers this exact action without being consumed.
-    // Each use still writes an approval-used row, so the audit trail says every time
-    // the grant did work, not only the day it was given.
+    // Standing and session grants still record each use.
     const standing = this.always.get(actionFingerprint);
     if (standing !== undefined) {
       return {
