@@ -59,7 +59,7 @@ function room(dir: string, clock: { at: number }) {
   const door = quietChatDoor(outbox, queue, { conversationOf: chatKey => chatKey.replace(":", "-"), push: (chatKey, text, purpose) => outbox.send({ adapter, chatKey, text, purpose }) });
   const push = (text: string, more: object = {}) => door.send({ adapter, chatKey: "feishu:oc_room", text, purpose: { kind: "notice", about: "report from a1", from: "a1", ...more } });
   const message = (fromId: string, more: Partial<InboundMessage> = {}): InboundMessage =>
-    ({ id: `m${++seq}`, fromId, fromName: fromId, text: "…", priority: false, receivedAt: new Date(clock.at).toISOString(), ...more }) as InboundMessage;
+    ({ id: `m${++seq}`, fromId, admissionKind: fromId === "user" && !more.synthetic && !more.origin ? "person" : "host", fromName: fromId, text: "…", priority: false, receivedAt: new Date(clock.at).toISOString(), ...more }) as InboundMessage;
   const hears = (fromId: string, more: Partial<InboundMessage> = {}) => { const heardNow = message(fromId, more); heard.note("a1", "feishu-oc_room", [heardNow], id => id === "a2"); return heardNow.id; };
   return { heard, queue, sent, open, push, hears, door };
 }

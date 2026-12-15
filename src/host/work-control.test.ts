@@ -17,7 +17,7 @@ import {fakeModel} from "./testing/fake-model.ts";
 import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
 
 useTempDirCleanup();
-const user=(id:string)=>({id,fromId:"user",fromName:"Chris",principalId:"chris",text:"Install the package",priority:false,receivedAt:new Date().toISOString()});
+const user=(id:string)=>({id,admissionKind: "person" as const, fromId: "user",fromName:"Chris",principalId:"chris",text:"Install the package",priority:false,receivedAt:new Date().toISOString()});
 
 test("the real host revokes a task and its native waits before callbacks, retains other work, and rejects stale previews", async()=>{
   const dir=tempDir("work-control-host-"), previous=process.env.AGENTBOX_HOME;process.env.AGENTBOX_HOME=dir;

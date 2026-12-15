@@ -17,7 +17,7 @@ test("a command returning after cancellation is stopped and recorded without rev
   const dir=tempDir("late-command-");
   try{
     const registry=new AgentRegistry(dir),agent=registry.create({name:"Mia"}),focus=new WorkAttention(join(dir,"attention.json")),pending=new PendingWork(join(dir,"pending.jsonl"));
-    const root=focus.begin(agent.id,"main",[{id:"request",fromId:"user",fromName:"Chris",text:"Build the package",priority:false,receivedAt:""}])!;
+    const root=focus.begin(agent.id,"main",[{id:"request",admissionKind: "person" as const, fromId: "user",fromName:"Chris",text:"Build the package",priority:false,receivedAt:""}])!;
     const bus=new TestBus(registry,async()=>{},()=>{},undefined,false,undefined,focus);let finish!:()=>void,started=false;const done=new Promise<void>(r=>{finish=r;}),killed:string[]=[];
     const base={startJob:async()=>{await done;started=true;return {job_id:"late-job"};},killJob:async(id:string)=>{assert.equal(started,true);killed.push(id);},waitForJob:async()=>({running:false})};
     const box=workBox(base as never,root,agent.id,"main",bus,pending)!;
@@ -39,7 +39,7 @@ test("revocation still permits native ACP cleanup, including a session opening a
     const registry=new AgentRegistry(dir),agent=registry.create({name:"Mia"}),focus=new WorkAttention(join(dir,"attention.json")),pending=new PendingWork(join(dir,"pending.jsonl"));
     const bus=new TestBus(registry,async()=>{},()=>{},undefined,false,undefined,focus);
     for(const late of [true,false]){
-      const root=focus.begin(agent.id,"main",[{id:`request-${late}`,fromId:"user",fromName:"Chris",text:"Build",priority:false,receivedAt:"",steerable:false}])!;
+      const root=focus.begin(agent.id,"main",[{id:`request-${late}`,admissionKind: "person" as const, fromId: "user",fromName:"Chris",text:"Build",priority:false,receivedAt:"",steerable:false}])!;
       let opened=false,closed=0,cancels=0,release!:()=>void;
       const ready=new Promise<void>(resolve=>{release=resolve;});
       const base={acpOpen:async()=>{if(late)await ready;opened=true;return {engine_session_id:"engine",log_path:"log"};},

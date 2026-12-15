@@ -56,7 +56,7 @@ test("an ask stays the ask, with its options and whom it waits on, when lines la
   assert.equal(told.length, 0);
 
   // The person answers by typing in the conversation: the newest ask that stands is found without the line that made it.
-  answerTyped(tasks, MIA, { id: "m1", fromId: "user", fromName: "user", text: "EU first", priority: false, receivedAt: "", principalId: PERSON } as never, at(60).getTime());
+  answerTyped(tasks, MIA, { id: "m1", admissionKind: "person" as const, fromId: "user", fromName: "user", text: "EU first", priority: false, receivedAt: "", principalId: PERSON } as never, at(60).getTime());
   const answered = tasks.get(task.id)!;
   assert.deepEqual([receiptOf(answered, isAgent)?.what, receiptOf(answered, isAgent)?.text, receiptOf(answered, isAgent)?.heard], ["answered", "EU first", true]);
   assert.equal(answered.wait!.answer!.by, PERSON, "answered by whom, in which line, and that it was typed");

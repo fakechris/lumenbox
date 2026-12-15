@@ -59,7 +59,9 @@ test("a job that fails twice is one entry counting 2; only the agent can start a
       jobWatch: ({ bus, box: episodeBox }) => {
         watch = new JobWatch({
           box: () => episodeBox as unknown as JobWatchBox,
-          wake: async (agentId, conversation, text) => { bus.deliverSystem(agentId, text, conversation); },
+          started: job => { if (job.work) bus.workAttention?.hold(job.work, job.jobId); },
+          released: job => { if (job.work) bus.workAttention?.release(job.work, job.jobId); },
+          wake: async (agentId, conversation, text, work) => { bus.deliverSystem(agentId, text, conversation, work); },
           ended: (job, end) => noteJobEnd(ledger, job, end),
           log: () => {},
           mergeMs: 1,

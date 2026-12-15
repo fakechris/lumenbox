@@ -128,7 +128,7 @@ test("when the person speaks, side work in flight is interrupted, the person goe
 test("work that is about to move by itself has nothing started beside it; an errand without a work stamp gets a small budget", async () => {
   const { isSideWork, sideTurnBudget, SIDE_CALLS } = await import("./side-work.ts");
   const focus = new WorkAttention();
-  const person: InboundMessage = { id: "m1", fromId: "user", fromName: "Chris", text: "Migrate", priority: false, receivedAt: "" };
+  const person: InboundMessage = { id: "m1", admissionKind: "person" as const, fromId: "user", fromName: "Chris", text: "Migrate", priority: false, receivedAt: "" };
   const stamp = focus.begin("mia", "main", [person])!;
   const errand: InboundMessage = { admissionKind: "peer-request", id: "m2", fromId: "bob", fromName: "Bob", text: "Is staging green?", priority: true, receivedAt: "" };
   focus.settle(stamp, "waiting", "turn_budget", "execution");

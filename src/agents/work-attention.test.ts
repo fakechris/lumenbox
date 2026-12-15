@@ -11,7 +11,7 @@ import { TestBus } from "./testing/bus.ts";
 
 useTempDirCleanup();
 
-const user = (id: string): InboundMessage => ({ id, fromId: "user", fromName: "Chris", principalId: "p", text: "Install the package", priority: false, receivedAt: new Date().toISOString() });
+const user = (id: string): InboundMessage => ({ id, admissionKind: "person" as const, fromId: "user", fromName: "Chris", principalId: "p", text: "Install the package", priority: false, receivedAt: new Date().toISOString() });
 test("waiting user work survives restart; unrelated priority cannot enter, a granted worker can return, and late generations cannot publish", () => {
   const directory = tempDir("work-attention-");
   try {

@@ -10,7 +10,8 @@ export function fixtureAdmission(options: SendFromUserOptions = {}): Admission {
     : options.goal ? {kind:"derived",source:"goal",id:options.goal.workId}
     : options.audit ? {kind:"derived",source:"audit",id:options.audit.taskId}
     : options.childScope ? {kind:"derived",source:"child",id:options.childScope.workId ?? "fixture"}
-    : options.synthetic || options.origin || options.jobBatch ? {kind:"root",source:"integration",subject:"fixture"}
+    : options.jobBatch ? options.work ? {kind:"derived",source:"job",id:options.work.id} : {kind:"host",source:"notice"}
+    : options.synthetic || options.origin ? {kind:"root",source:"integration",subject:"fixture"}
     : personRoot(options.principalId);
   return {...options, execution};
 }

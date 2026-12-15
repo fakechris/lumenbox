@@ -19,7 +19,7 @@ useTempDirCleanup();
 
 const human = (id: string): InboundMessage => ({
 	id,
-	fromId: "user",
+	admissionKind: "person" as const, fromId: "user",
 	fromName: "Chris",
 	principalId: "p",
 	text: "Install the skill",
@@ -419,7 +419,7 @@ test("a damaged cancellation still revokes its work (INV-1822)", () => {
   const damaged = { id: "stopped", owner: "a", conversation: "main", generation: 1, epoch: 0, sourceMessages: ["m1"] } as never;
   const focus = new WorkAttention(undefined, () => 0, { load: () => ({ records: [], cancellations: [damaged] }), save: () => {} });
   assert.ok(focus.cancelled("stopped"), "a stopped piece of work does not start again because its record was damaged");
-  assert.equal(focus.cancelledMessage({ id: "m1", fromId: "user", fromName: "p", text: "again", priority: false, receivedAt: "" }), true, "nor does the message that asked for it");
+  assert.equal(focus.cancelledMessage({ id: "m1", admissionKind: "person" as const, fromId: "user", fromName: "p", text: "again", priority: false, receivedAt: "" }), true, "nor does the message that asked for it");
   assert.equal(focus.rejected().length, 1);
 });
 

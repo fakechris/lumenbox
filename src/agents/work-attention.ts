@@ -96,7 +96,7 @@ export interface CurrentWork extends WorkStamp {
 export const messageWorkId = (message: InboundMessage): string | undefined =>
   message.work?.id ?? message.goal?.workId ?? message.resumeOf?.workId ?? message.taskBinding?.parent?.workId;
 export const personMessage = (message: InboundMessage): boolean =>
-  message.fromId === "user" && message.admissionKind === "person" &&
+  message.fromId === "user" && message.admissionKind === "person" && !message.synthetic && message.origin === undefined &&
   (!message.execution || message.execution.source === "person");
 const keyOf = (agent: string, conversation: string) => JSON.stringify([agent, conversation]);
 /** Told lines kept on one piece of work: the newest, enough to say what the person already knows. */

@@ -21,7 +21,7 @@ import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
 
 useTempDirCleanup();
 
-const person = (id: string) => ({ id, fromId: "user", fromName: "Chris", principalId: "chris", text: "Install the package", priority: false, receivedAt: new Date().toISOString() });
+const person = (id: string) => ({ id, admissionKind: "person" as const, fromId: "user", fromName: "Chris", principalId: "chris", text: "Install the package", priority: false, receivedAt: new Date().toISOString() });
 
 async function finished(host: Orchestrator, slug: string) {
   for (let i = 0; i < 200 && host.scheduler.runs(slug)[0]?.outcome === "running"; i++) await new Promise(resolve => setTimeout(resolve, 5));

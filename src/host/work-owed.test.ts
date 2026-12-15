@@ -18,7 +18,7 @@ useTempDirCleanup();
 
 const T0 = new Date("2026-12-10T09:00:00Z");
 const at = (seconds: number) => new Date(T0.getTime() + seconds * 1000);
-const said = (id: string) => ({ id, fromId: "user", fromName: "user", text: "build it and tell me", priority: false, receivedAt: "" });
+const said = (id: string) => ({ id, admissionKind:"person" as const, fromId:"user", fromName: "user", text: "build it and tell me", priority: false, receivedAt: "" });
 const until = async (reached: () => boolean): Promise<void> => { for (let tries = 0; tries < 400 && !reached(); tries += 1) await new Promise(resolve => setTimeout(resolve, 5)); };
 
 /** One host as the rule reads it: real work roots, a real ledger on disk, a real job watch, wired as the host wires them. */

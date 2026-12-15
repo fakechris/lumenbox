@@ -619,7 +619,7 @@ test("where the host recorded who said a message, that decides; the text's openi
     const heard = new HeardRecord(dir), at = "2026-11-13T00:00:00.000Z";
     const message = (id: string, extra: Record<string, unknown>) => ({ id, fromId: "user", fromName: "user", text: "", priority: false, receivedAt: at, ...extra }) as never;
     heard.note("ada", "main", [
-      message("m-pasted", { principalId: "chris" }), // a person pasting the host's own audit wording
+      message("m-pasted", { admissionKind:"person", principalId: "chris" }), // a person pasting the host's own audit wording
       message("m-audit", { origin: "host:audit", synthetic: true }), // the host, in words that look like anyone's
       message("m-mate", { fromId: "id-Bob", fromName: "Bob", asked: true }),
       message("m-loose", { fromId: "id-Bob", fromName: "Bob" }),
