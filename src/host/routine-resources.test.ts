@@ -125,3 +125,30 @@ test("revocation after enqueue fences desktop and browser work without stopping 
   assert.deepEqual(ran, ["/browser/scoped"]);
   assert.ok(await resources.close());
 });
+
+test("native shell dispatch cannot clear a routine lease while an off-group process holds the observation pipe", {
+  skip: process.platform !== "darwin", timeout: 8000,
+}, async t => {
+  const { ExecutionScopes } = await import("../boxd/execution-scopes.ts");
+  const { runShell } = await import("../boxd/shell-service.ts");
+  const { retireProcesses } = await import("./routine-resources.ts");
+  const scopes = new ExecutionScopes("daemon");
+  const routes = scopes.routes(async () => {});
+  const box = {
+    executionScope: async (action: string, id = "") => routes["POST /jobs/scope"]({ action, id }),
+    exec: async (command: string, { scope }: { scope: string }) => runShell({ command }, {}, undefined, undefined, scopes.tracker(scope)),
+  };
+  const rows: Activity[] = [];
+  const resources = new RoutineResources({ activity: row => rows.push(row) }, () => true);
+  const bound = resources.bind({ agent: { id: "ada" }, box } as unknown as ToolContext, () => false).box!;
+  const command = await bound.exec("set -m; sleep 10 </dev/null >/dev/null 2>&1 & echo $!");
+  const pid = Number(command.stdout.trim());
+  assert.ok(Number.isSafeInteger(pid) && pid > 1);
+  t.after(() => { try { process.kill(pid, "SIGKILL"); } catch {} });
+  assert.ok(process.kill(pid, 0));
+  assert.equal(await resources.close(), false);
+  assert.equal(await retireProcesses({
+    slug: "watch", at: new Date().toISOString(), event: "started", agent: "ada", run: "r",
+    scopes: rows.flatMap(row => row.kind === "scope" ? [row.scope] : []),
+  }, () => box), false);
+});
