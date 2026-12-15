@@ -18,6 +18,7 @@
  * honest episodes finished in 3–40 calls, the runaways in 100–362.
  */
 
+import { isDeepStrictEqual } from "node:util";
 import type Anthropic from "@anthropic-ai/sdk";
 import { signatureOf } from "./progress.ts";
 
@@ -67,7 +68,7 @@ export class TurnBudget {
   }
 
   /** A call that ran, and what it returned, so the next identical one can be answered from here. */
-  ran(tool: string, input: unknown, result: Anthropic.ToolResultBlockParam["content"], changedTheWorld = false): void {
+  ran(tool: string, input: unknown, result: Anthropic.ToolResultBlockParam["content"], changedTheWorld = false, externalResult = false): void {
     const key = signatureOf(tool, input);
     const entry = this.seen.get(key);
     // Past the limit the stored result is the last real one; a replay must not replace it with itself.
@@ -76,7 +77,10 @@ export class TurnBudget {
     // a different call that acted starts every other call's run of repeats afresh. The total still
     // stands, so two calls taking turns cannot go round for ever.
     if (changedTheWorld) for (const [other, seen] of this.seen) if (other !== key) seen.count = 0;
-    this.seen.set(key, { count: (entry?.count ?? 0) + 1, total: (entry?.total ?? 0) + 1, result: kept });
+    // A changed successful MCP response resets consecutive repeats only. The absolute
+    // cap still applies to a service returning unique values indefinitely.
+    const changed = externalResult && entry !== undefined && !isDeepStrictEqual(entry.result, kept);
+    this.seen.set(key, { count: changed ? 1 : (entry?.count ?? 0) + 1, total: (entry?.total ?? 0) + 1, result: kept });
   }
 
   /** How many times this exact call has run. */

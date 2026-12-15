@@ -68,26 +68,10 @@ export function idempotencyOf(tool: string): Idempotency {
   return Object.hasOwn(TOOL_IDEMPOTENCY, tool) ? TOOL_IDEMPOTENCY[tool]! : { kind: "unsafe" };
 }
 
-/**
- * HTTP's own answer, for the connector door: the method says it, and a caller that sent an
- * idempotency key says it louder. `POST` and `PATCH` are unsafe by definition; `PUT` and
- * `DELETE` are idempotent by definition; `GET` and `HEAD` are reads.
- */
-export function idempotencyOfHttp(method: string, headers: Record<string, unknown> = {}): Idempotency {
+/** Generic connectors have no verified replay contract for writes. */
+export function idempotencyOfHttp(method: string): Idempotency {
   const verb = method.trim().toUpperCase();
-  if (verb === "GET" || verb === "HEAD") return { kind: "read" };
-  if (verb === "PUT" || verb === "DELETE") return { kind: "idempotent", key: "method" };
-  const keyed = Object.keys(headers).some(name => /^idempotency-key$/i.test(name));
-  return keyed ? { kind: "idempotent", key: "Idempotency-Key" } : { kind: "unsafe" };
-}
-
-/** What an MCP server's own annotations say, when it says anything (MCP `tools/list`). */
-export function idempotencyOfAnnotations(annotations: Record<string, unknown> | undefined): Idempotency | undefined {
-  if (annotations === undefined) return undefined;
-  if (annotations.readOnlyHint === true) return { kind: "read" };
-  if (annotations.idempotentHint === true) return { kind: "idempotent" };
-  if (annotations.idempotentHint === false) return { kind: "unsafe" };
-  return undefined;
+  return verb === "GET" || verb === "HEAD" ? { kind: "read" } : { kind: "unsafe" };
 }
 
 export interface RetryPlan {
