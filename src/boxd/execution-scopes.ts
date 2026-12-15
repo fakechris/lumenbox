@@ -1,11 +1,13 @@
+import { receiptFor } from "./scope-supervisor.ts";
 import { randomUUID } from "node:crypto";
 import type { ChildProcess } from "node:child_process";
 import { killTree, readProcessTable, treeOf } from "./process-tree.ts";
 
 // The lease is local to this daemon boot. Closing first disallows new spawns,
 // including requests already waiting for the display. Never signal a saved PID on restart.
-type Scope = { children: Set<ChildProcess>; draining: Set<number>; timer?: NodeJS.Timeout; closed: boolean };
+type Scope = { pending: number; uncertain: boolean; children: Set<ChildProcess>; draining: Set<number>; timer?: NodeJS.Timeout; closed: boolean };
 export class ExecutionScopes {
+  private readonly retired = new Set<string>();
   private readonly scopes = new Map<string, Scope>();
   constructor(private readonly boot: string, private readonly lifetime = 60_000) {}
 
@@ -27,7 +29,7 @@ export class ExecutionScopes {
 
   open() {
     const id = this.boot + "/" + randomUUID();
-    this.scopes.set(id, { children: new Set(), draining: new Set(), closed: false });
+    this.scopes.set(id, { pending: 0, uncertain: false, children: new Set(), draining: new Set(), closed: false });
     this.renew(id);
     return id;
   }
@@ -54,9 +56,16 @@ export class ExecutionScopes {
     const scope = this.active(id);
     return (child: ChildProcess) => {
       if (!child.pid) return;
+      this.retired.delete(id);
       scope.children.add(child);
+      const receipt = receiptFor(child);
+      if (receipt) {
+        scope.pending++;
+        void receipt.then(ok => { scope.uncertain ||= !ok; scope.pending--; });
+      }
       child.once("exit", () => {
         scope.children.delete(child);
+        if (receipt) return; // The subreaper provides stronger evidence than the process group.
         // A detached shell may finish before its background process group.
         const group = child.pid!;
         scope.draining.add(-group);
@@ -69,12 +78,13 @@ export class ExecutionScopes {
   async close(id: string): Promise<boolean> {
     if (!id.startsWith(this.boot + "/")) return false;
     const scope = this.scopes.get(id);
-    if (!scope) return true;
+    if (!scope) return this.retired.has(id);
     scope.closed = true;
     clearTimeout(scope.timer);
     const table = readProcessTable();
     for (const child of scope.children) {
       if (!child.pid || child.exitCode !== null || child.signalCode !== null) continue;
+      if (receiptFor(child)) { killTree(child.pid, table); continue; }
       scope.draining.add(-child.pid);
       for (const pid of treeOf(child.pid, table).pids) scope.draining.add(pid);
       killTree(child.pid, table);
@@ -85,7 +95,10 @@ export class ExecutionScopes {
           if ((error as NodeJS.ErrnoException).code === "ESRCH") scope.draining.delete(pid);
         }
       }
-      if (!scope.children.size && !scope.draining.size) {
+      if (scope.uncertain) return false;
+      if (!scope.children.size && !scope.draining.size && !scope.pending) {
+        this.retired.add(id);
+        if (this.retired.size > 4096) this.retired.delete(this.retired.values().next().value!);
         this.scopes.delete(id);
         return true;
       }

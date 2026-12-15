@@ -389,3 +389,9 @@ test("durable owners distinguish human prompts, child scopes and retired routine
   assert.equal(resolveTurnWorkId({}, [{}], undefined, undefined, undefined, () => "new"), "new");
   assert.throws(() => resolveTurnWorkId({}, [{ routineRunId: "one" }, { routineRunId: "two" }], undefined, undefined, undefined, () => "new"));
 });
+test("a legacy interrupted run without a scope journal differs from a journal proving no lease", async () => {
+  const { retireProcesses } = await import("./routine-resources.ts");
+  const start = { event: "started" as const, slug: "watch", at: new Date().toISOString(), agent: "ada", run: "legacy" };
+  assert.equal(await retireProcesses(start), false);
+  assert.equal(await retireProcesses({ ...start, scopes: [] }), true);
+});

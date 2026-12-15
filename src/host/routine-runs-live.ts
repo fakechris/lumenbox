@@ -205,7 +205,7 @@ export class LiveRuns {
 
   isolationPending(key: string) {
     const row = this.executions.open.get(key);
-    return row?.run && row.scopes?.length && !this.going.has(key) && this.needsIsolationCheck.get(key) === row.run
+    return row?.run && !this.going.has(key) && this.needsIsolationCheck.get(key) === row.run
       ? { run: row.run, agent: row.agent } : undefined;
   }
 
@@ -221,7 +221,7 @@ export class LiveRuns {
       if (only !== undefined && only !== key) continue;
       if (this.going.has(key) || (this.executions.decision(started.run) === "active" && !this.faultOf(key))) continue; // this process's own run
       const skill = routineOf(key), agent = started.agent ?? "";
-      if (started.scopes?.length && !await retireProcesses(started, boxFor)) {
+      if (!await retireProcesses(started, boxFor)) {
         if (this.executions.open.get(key)?.run !== started.run || !this.executions.current) continue;
         if (started.run) this.needsIsolationCheck.set(key, started.run);
         this.fault(key, agent, "Cannot confirm that the previous processes stopped. Reconnect the original sandbox or verify isolation before retrying.");

@@ -1,3 +1,4 @@
+import { stopSupervisor } from "./scope-supervisor.ts";
 /**
  * Everything a job started, for stopping it (INV-1556).
  *
@@ -59,6 +60,7 @@ export function readProcessTable(proc = "/proc"): ProcessRow[] {
 
 /** SIGKILLs `root`'s group, its whole tree and the groups led inside it. Returns how many processes it reached. */
 export function killTree(root: number, table: readonly ProcessRow[] = readProcessTable()): number {
+  if (stopSupervisor(root)) return 1;
   const { pids, groups } = treeOf(root, table);
   let reached = 0;
   const signal = (target: number) => {

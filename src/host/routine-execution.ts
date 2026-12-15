@@ -115,7 +115,7 @@ export class RoutineExecutions {
     const current = this.open.get(key);
     if (event === "started") {
       if (current || !extra.run || this.byId.has(extra.run)) return false;
-      commit({ ...extra, boot: this.boot, execution: { id: extra.run, root: extra.run, boot: this.boot } });
+      commit({ ...extra, scopes: [], boot: this.boot, execution: { id: extra.run, root: extra.run, boot: this.boot } });
     } else if (event === "execution" || (event === "finished" && extra.retry === undefined)) {
       if (!current || current.run !== extra.run || current.boot !== extra.boot) return false;
       const recovery = current.boot !== this.boot;

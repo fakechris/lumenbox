@@ -8,7 +8,8 @@
  */
 
 import { envNumber } from "../config.ts";
-import { spawn, type ChildProcess } from "node:child_process";
+import type { ChildProcess } from "node:child_process";
+import { scopedSpawn, stopSupervisor } from "./scope-supervisor.ts";
 import { createHash } from "node:crypto";
 import { closeSync, mkdirSync, openSync, readdirSync, statSync, unlinkSync, writeSync } from "node:fs";
 import { join } from "node:path";
@@ -444,7 +445,7 @@ export function runShell(request: ExecRequest, pinned: Record<string, string> = 
     // Inherited by everything the command starts, which is the point — the expensive thing
     // is usually a build, not the shell. Not a guarantee: the agent has sudo and could
     // renice itself back. It is the same accident-prevention line as the desktop tokens.
-    const child = spawn(argv.command, argv.args, {
+    const child = scopedSpawn(!!onSpawn, argv.command, argv.args, {
       // With a session the script does its own cd; without one, honour the request.
       cwd: startIn,
       env: {
@@ -523,7 +524,7 @@ export function runShell(request: ExecRequest, pinned: Record<string, string> = 
     const timer = setTimeout(() => {
       timedOut = true;
       try {
-        process.kill(-child.pid!, "SIGKILL");
+        if (!stopSupervisor(child.pid!)) process.kill(-child.pid!, "SIGKILL");
       } catch {
         child.kill("SIGKILL");
       }

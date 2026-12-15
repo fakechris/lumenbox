@@ -35,3 +35,45 @@ test("a failed group stop still requires an independent exit check", async t => 
   assert.ok(await scopes.close(id));
   assert.deepEqual(signals, ["SIGKILL", 0]);
 });
+
+import { scopedSpawn } from "./scope-supervisor.ts";
+
+test("only previously confirmed ids have idempotent close receipts", async () => {
+  const scopes = new ExecutionScopes("boot");
+  const id = scopes.open();
+  assert.equal(await scopes.close("boot/missing"), false);
+  assert.ok(await scopes.close(id));
+  assert.ok(await scopes.close(id));
+});
+
+for (const end of ["normal", "cancel", "lost receipt"]) test("Linux scope subreaper: " + end, {
+  skip: process.platform !== "linux", timeout: 8000,
+}, async t => {
+  const scopes = new ExecutionScopes("boot"), id = scopes.open();
+  const command = end === "lost receipt" ? "echo $$; exec sleep 30" :
+    'setsid sleep 30 </dev/null >/dev/null 2>&1 & echo $!; ' + (end === "normal" ? "exit 7" : "wait");
+  const child = scopedSpawn(true, "/bin/sh", ["-c", command], {
+    detached: true, env: { PATH: "/usr/bin:/bin" }, stdio: ["ignore", "pipe", "pipe"],
+  });
+  scopes.tracker(id)(child);
+  child.stderr.on("data", data => t.diagnostic(String(data)));
+  const exited = once(child, "exit");
+  const pid = Number(String((await Promise.race([once(child.stdout, "data"), exited.then(() => [])]))[0]).trim());
+  assert.ok(Number.isSafeInteger(pid) && pid > 1);
+  t.after(() => { try { process.kill(pid, "SIGKILL"); } catch {} });
+  if (end === "normal") assert.equal((await exited)[0], 7);
+  if (end === "lost receipt") child.kill("SIGKILL");
+  assert.equal(await scopes.close(id), end !== "lost receipt");
+  if (end !== "lost receipt") assert.throws(() => process.kill(pid, 0), { code: "ESRCH" });
+});
+
+test("cancelling immediately after spawn still produces a Linux cleanup receipt", {
+  skip: process.platform !== "linux", timeout: 8000,
+}, async () => {
+  const scopes = new ExecutionScopes("boot"), id = scopes.open();
+  const child = scopedSpawn(true, "/bin/sleep", ["10"], {
+    detached: true, env: {}, stdio: ["ignore", "pipe", "pipe"],
+  });
+  scopes.tracker(id)(child);
+  assert.ok(await scopes.close(id));
+});
