@@ -67,9 +67,8 @@ export const WORK_WAITS = {
   model_auth_rejected: { endsWhen: "credentials-replaced", dispatch: false, pause: "error", side: true, custody: true, proof: "event", join: "conversation" },
 } as const satisfies Record<string, WaitPolicy>;
 export type WorkWait = keyof typeof WORK_WAITS;
-export const isBareContinue = (text: string): boolean => /^(?:继续|continue)[.!。！]?$/iu.test(text.trim());
 export const asksToContinue = (message: InboundMessage): boolean =>
-  message.workRelation === "continue" || (message.workRelation !== "new" && isBareContinue(message.text));
+  personMessage(message) && (message.workRelation === "continue" || (message.workRelation === undefined && message.continuationCommand === true));
 export function joinsCurrentRequest(message: InboundMessage, previous: CurrentWork): boolean {
   return message.workRelation !== "new" && message.steerable !== false &&
     (asksToContinue(message) || !explicitContinuation(previous));
@@ -96,8 +95,13 @@ export interface CurrentWork extends WorkStamp {
 }
 export const messageWorkId = (message: InboundMessage): string | undefined =>
   message.work?.id ?? message.goal?.workId ?? message.resumeOf?.workId ?? message.taskBinding?.parent?.workId;
+/** Compatibility for pre-stamp user rows and the admission options at the door. */
+export function userAdmission(message: Pick<InboundMessage, "synthetic" | "origin" | "resumeOf" | "goal" | "audit" | "jobBatch" | "routineRunId" | "childScope">): "host" | "person" {
+  return message.synthetic || message.origin !== undefined || message.resumeOf || message.goal || message.audit ||
+    message.jobBatch || message.routineRunId || message.childScope ? "host" : "person";
+}
 export const personMessage = (message: InboundMessage): boolean =>
-  message.fromId === "user" && !message.synthetic && !message.origin && !message.resumeOf && !message.goal;
+  message.fromId === "user" && (message.admissionKind ?? userAdmission(message)) === "person";
 const keyOf = (agent: string, conversation: string) => JSON.stringify([agent, conversation]);
 /** Told lines kept on one piece of work: the newest, enough to say what the person already knows. */
 const TOLD_KEPT = 5;

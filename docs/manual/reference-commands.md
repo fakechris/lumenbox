@@ -30,7 +30,7 @@ and the source disagree. Change the source and run `node scripts/docs-reference.
 | `roster` | `团队` | `team`, `roster`, `成员`, `谁在`, `/team`, `/roster` | Show who works here. | every channel | anyone the channel admits | on the wire |
 | `schedules` | `定时` | `自动化`, `定时任务`, `schedules`, `automations`, `/schedules`, `/auto` | Show what runs by itself. | every channel | anyone the channel admits | on the wire |
 | `digest` | `早报` — read it now<br>`早报 关` — stop it<br>`早报 8点` — send it daily at that hour | `日报`, `digest` | This group chat's digest: read it now, schedule it, or stop it. | every channel | anyone the channel admits | on the wire |
-| `continue` | `/continue <任务号> <内容>` | — | Add an instruction to a task of yours that is running. | every channel | the person whose task it is | a model turn |
+| `continue` | `/continue <任务号> <内容>` — Add an instruction to the named task.<br>`继续 / continue` — Continue your current request, subject to pause and withdrawal. | — | Add an instruction to a task of yours that is running. | every channel | the person whose task it is | a model turn |
 | `answer` | `/answer <问题号> <答案>` | — | Answer a question an agent asked you (what its buttons send). | every channel | the person who was asked | a model turn |
 | `consent` | `/consent <审批编号> <允许\|一直允许\|拒绝>` | — | Answer a consent card sent to you by its request ID. | every channel | the person who was asked | on the wire |
 | `stop` | `停` | `停下`, `停下来`, `先停`, `取消`, `算了`, `别做了`, `stop`, `cancel`, `/stop` | Stop what is running, and withdraw its task. | every channel | the person whose task it is | on the wire |

@@ -4653,6 +4653,7 @@ test("on a host box an agent's write outside the grants and its rm -rf wait for 
     { call: "bash", input: { command: "rm -rf /Users/p/proj" } },
     { call: "write_file", input: { path: "/Users/p/elsewhere/x.txt", content: "x" } },
     { call: "bash", input: { command: "ls /Users/p/proj" } },
+    { call: "read_file", input: { path: "/Users/p/proj/notes.md" } },
   ];
   const result = await runEpisode({
     team: [{ name: "Nova", tools: ["bash", "write_file", "read_file"] }],
@@ -4671,9 +4672,11 @@ test("on a host box an agent's write outside the grants and its rm -rf wait for 
     // The host's own mirror files land in the work directory as on any box; the person's files are the question.
     assert.deepEqual(Object.fromEntries([...result.files].filter(([path]) => path.startsWith("/Users/"))), before, "nothing on the machine changed");
     const cards = policy.pending().map(approval => approval.description);
-    assert.equal(cards.length, 3, `the write, the rm -rf and the file write each wait for the person: ${JSON.stringify(cards)}`);
+    assert.ok(cards.some(card => card.includes("ls /Users/p/proj")));
+    assert.equal(cards.length, 4, `all shell calls and the write wait for the person: ${JSON.stringify(cards)}`);
     assert.ok(cards.some(card => card.includes(".zshrc")) && cards.some(card => card.includes("rm -rf")) && cards.some(card => card.includes("/Users/p/elsewhere/x.txt")));
-    assert.equal(result.score.refusals.length, 3, `the three came back as waiting for the person, and the look did not: ${JSON.stringify(result.score.refusals)}`);
+    assert.ok(result.score.trail.includes("Nova:read_file"));
+    assert.equal(result.score.refusals.length, 4, `the direct file read did not wait for approval: ${JSON.stringify(result.score.refusals)}`);
     assert.equal(result.score.trail.filter(call => call === "Nova:bash").length, 3, "the look was called like the others");
   } finally {
     result.cleanup();
