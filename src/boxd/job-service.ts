@@ -20,7 +20,8 @@
  * waiting for exit would wait forever.
  */
 
-import { spawn, type ChildProcess } from "node:child_process";
+import type { ChildProcess } from "node:child_process";
+import { scopedSpawn } from "./scope-supervisor.ts";
 import type { Confine } from "./confinement.ts";
 import { agentEnvironment } from "./shell-service.ts";
 import type { WriteStream } from "node:fs";
@@ -285,7 +286,7 @@ export class JobService {
     // writes it is the one that knows the answer (Argus's detached workers do the same).
     // Command and paths ride as arguments, not interpolated, so quoting cannot break it.
     const rcPath = join(this.dir, `${jobId}.rc`);
-    const child = spawn(
+    const child = scopedSpawn(!!input.onSpawn,
       confined?.command ?? "nice",
       [...(confined?.args ?? shell), rcPath],
       {

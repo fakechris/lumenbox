@@ -110,5 +110,8 @@ export class RoutineResources {
 }
 
 export async function retireProcesses(row: RunRecord, boxFor?: (agent: string) => ScopeBox | undefined) {
+  // New starts always journal an explicit empty set before the first lease.
+  // A legacy run with a verifiable owner needs an operator attestation.
+  if (row.scopes === undefined && row.run && row.agent) return false;
   return !row.scopes?.length || (!!boxFor && await revoke(row.scopes, boxFor));
 }

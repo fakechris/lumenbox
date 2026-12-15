@@ -348,3 +348,10 @@ test("only verified delivery discharges a desktop attempt when the business post
   }
   assert.deepEqual(ledger.open.get("watch")?.pendingEffects?.map(e => e.id), ["unknown", "delivery_uncertain", "delivered_unverified"]);
 });
+
+test("a legacy interrupted run without a scope journal differs from a journal proving no lease", async () => {
+  const { retireProcesses } = await import("./routine-resources.ts");
+  const start = { event: "started" as const, slug: "watch", at: new Date().toISOString(), agent: "ada", run: "legacy" };
+  assert.equal(await retireProcesses(start), false);
+  assert.equal(await retireProcesses({ ...start, scopes: [] }), true);
+});
