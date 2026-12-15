@@ -2255,7 +2255,7 @@ ${outcome.text}`;
         conversation,
         how: endedHow === "waiting_confirmation" && !questionDelivered ? "empty_output" : endedHow ?? "failed", ...(stoppedBy !== undefined ? { stopReason: stoppedBy } : {}),
         ...(yieldedToPerson ? { yieldedToPerson: true as const } : {}),
-        worked: rounds.length > 0, activity: resultHashOf(rounds),
+        worked: [...toolsUsedThisTurn].some(isWorkingTool), activity: resultHashOf(rounds),
         cost: weightedCost(turnUsage, provider.tokenWeights ?? DEFAULT_TOKEN_WEIGHTS) + asideCost,
         ...(lastFinalText !== undefined ? { finalText: lastFinalText } : {}),
       });

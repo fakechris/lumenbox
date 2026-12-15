@@ -7,7 +7,7 @@ import { progressScope } from "./task-progress.ts";
  * A pursuit that is `active` is kept moving by the host: whenever its conversation goes quiet,
  * one continuation wake is started — never queued behind a person, never more than one at a
  * time — and the turn it opens runs under the pursuit's `workId`. Four stops bound it: three
- * continuations in a row that completed no tool round (anti-spin), plan + todos + workspace + tool receipts
+ * continuations in a row that used only bookkeeping (anti-spin), plan + todos + workspace + tool receipts
  * unchanged across continuations (stalled), a count of continuations, and active time. At a
  * count or time limit the last turn is one round with no tools that reports where things
  * stand, and that report is the one continuation text the person is sent. A continuation
@@ -100,7 +100,7 @@ export interface GoalTurnReport {
   yieldedToPerson?: true;
   /** Digest of completed tool rounds, excluding assistant prose and invocation IDs. */
   activity?: string;
-  /** Whether the turn completed any tool round. */
+  /** Whether a tool outside host bookkeeping ran. Independent of the activity digest. */
   worked: boolean;
   /** The turn's final text, when it had one. Delivered only for a finish-only turn. */
   finalText?: string;
