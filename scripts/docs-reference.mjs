@@ -137,10 +137,19 @@ async function conditions(names) {
 }
 
 /** The tier as the gate reads it; per call when the input decides. */
-function tierOf(name, sideEffectOf, tierAsks) {
+function tierOf(tool, sideEffectOf, tierAsks) {
+  const name = tool.name;
   const plain = sideEffectOf(name, {});
   const reaching = sideEffectOf(name, { method: "POST", connector: "the service", share_with: ["someone"], attendees: ["someone"], assignees: ["someone"] });
   const asks = effect => (tierAsks(effect.tier) ? `yes${effect.action ? `: “${effect.action}”` : ""}` : "no");
+  const other = (tool.input_schema?.properties?.action?.enum ?? []).flatMap(action => {
+    const effect = sideEffectOf(name, { action });
+    return effect.tier === plain.tier ? [] : [{ action, effect }];
+  });
+  if (other.length) return {
+    tier: [plain.tier, ...other.map(({ action, effect }) => `${action}: ${effect.tier}`)].join(", "),
+    consent: [asks(plain), ...other.map(({ action, effect }) => `${action}: ${asks(effect)}`)].join("; "),
+  };
   if (plain.tier === reaching.tier && plain.action === reaching.action) return { tier: plain.tier, consent: asks(plain) };
   return { tier: `${plain.tier}, or ${reaching.tier} by call`, consent: `${asks(plain)}; by call ${asks(reaching)}` };
 }
@@ -160,7 +169,7 @@ async function renderTools(zh = false) {
   const rows = [...tools]
     .sort((a, b) => a.name.localeCompare(b.name))
     .map(tool => {
-      const { tier, consent } = tierOf(tool.name, sideEffectOf, tierAsks);
+      const { tier, consent } = tierOf(tool, sideEffectOf, tierAsks);
       const { needs, fork } = when.get(tool.name);
       const routineSend = tool.name === "SendRoutineMessage";
       const offered = routineSend
