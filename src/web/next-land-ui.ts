@@ -198,4 +198,69 @@ function goToItem(item) {
   if (place) { place.go(); return true; }
   return false;
 }
+
+function sendQuestionAnswer(item, text, controls, onSent) {
+  var answer = String(text || "").trim();
+  if (!answer || !item.answer || !item.answer.questionId) return;
+  var key = "sending:" + item.answer.questionId;
+  if (store.ui.forms[key]) return;
+  store.ui.forms[key] = true;
+  controls.forEach(function (control) { control.disabled = true; });
+  postJson("/api/prompt", { agent: item.answer.agentId, conversation: item.answer.conversation, questionId: item.answer.questionId, text: answer }).then(function () {
+    delete store.ui.forms[key];
+    onSent();
+    readAgain(["attention", "state"]);
+    var conversation = item.answer.conversation || "main";
+    if (chat.agentId === item.answer.agentId) {
+      if (chat.anchor && chat.anchor.question === item.answer.questionId) chat.anchor = null;
+      if (chat.topics && chat.topics[conversation]) openTopic(conversation, true);
+      if ((chat.focus || chat.conversation || "main") === conversation) {
+        chat.tail = 0; chat.loading = ""; chat.loadedFor = ""; chat.entries = [];
+        if (next.view === "chat") loadThread();
+      }
+    }
+  }, function (error) {
+    delete store.ui.forms[key];
+    controls.forEach(function (control) { control.disabled = false; });
+    render();
+    failed(error);
+    if (error && (error.status === 403 || error.status === 409)) readAgain(["attention", "state"]);
+  });
+}
+
+function holdAnswerPress(event) {
+  if (!event.isPrimary || event.button !== 0) return;
+  var previous = store.ui.answerPress;
+  var press = { drawing: next.drawn, redraw: !!(previous && previous.drawing === next.drawn && previous.redraw) };
+  store.ui.answerPress = press;
+  function release(ended) {
+    if (ended.type !== "blur" && ended.pointerId !== event.pointerId) return;
+    window.removeEventListener("pointerup", release, true);
+    window.removeEventListener("pointercancel", release, true);
+    window.removeEventListener("blur", release);
+    // Let the browser dispatch its normal click, including cancellation when released off the button.
+    setTimeout(function () {
+      if (store.ui.answerPress !== press) return;
+      store.ui.answerPress = null;
+      if (press.redraw) render();
+    }, 0);
+  }
+  window.addEventListener("pointerup", release, true);
+  window.addEventListener("pointercancel", release, true);
+  window.addEventListener("blur", release);
+}
+
+function questionAnswerForm(item, onSent) {
+  var form = el("div", "question-answer"), input = el("textarea"), send = el("button", "act-primary", t("ui.next.act.send"));
+  input.placeholder = t("ui.next.teach.answerPlaceholder"); input.setAttribute("aria-label", input.placeholder);
+  if (item.answer && item.answer.questionId) {
+    input.dataset.editKey = "question:" + item.answer.questionId;
+    input.disabled = send.disabled = !!store.ui.forms["sending:" + item.answer.questionId];
+  }
+  send.type = "button";
+  send.addEventListener("pointerdown", holdAnswerPress);
+  send.addEventListener("click", function () { sendQuestionAnswer(item, input.value, [input, send], onSent); });
+  form.appendChild(input); form.appendChild(send);
+  return form;
+}
 `;

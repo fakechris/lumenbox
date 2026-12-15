@@ -53,12 +53,16 @@ function questionCard(page: Record<string, (...args: any[]) => any>, questionId:
 }
 
 test("what was typed for one question stays with that question when the list above it changes, and is dropped when its question is gone (04-F4)", () => {
-  const globals: Record<string, unknown> = { document: { activeElement: null }, el, t: (key: string) => key, sendQuestionAnswer: () => {} };
+  const forms: Record<string, boolean> = {};
+  const globals: Record<string, unknown> = { store: { ui: { forms } }, document: { activeElement: null }, el, t: (key: string) => key, sendQuestionAnswer: () => {}, holdAnswerPress: () => {} };
   const page = pageFunctions([...EDITS, "questionAnswerForm"], globals);
   const draw = (...ids: string[]) => { const view = el("div"); for (const id of ids) view.appendChild(questionCard(page, id)); return view; };
   // Two questions with the same box; the person typed into the second.
   let view = draw("q1", "q2");
   type(fields(view)[1]!, "Europe");
+  forms["sending:q2"] = true;
+  assert.deepEqual(fields(draw("q1", "q2")).map(field => field.disabled), [false, true]);
+  delete forms["sending:q2"];
   // The first is answered elsewhere and leaves: the second is now the only box. Its words stay its own.
   let after = draw("q2");
   page.restoreEdits!(after, page.keepEdits!(view));

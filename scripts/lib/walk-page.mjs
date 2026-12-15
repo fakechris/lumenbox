@@ -13,6 +13,39 @@ export async function until(page, check, ms = 15000, every = 100) {
   }
 }
 
+/** Time the page from the actual Send click, not from Playwright opening and filling the Inbox. */
+export function observeInboxAnswer(questionId) {
+  const form = '#view .row[data-question-id="' + CSS.escape(questionId) + '"] .question-answer';
+  const timing = { formGone: null, needsGone: null };
+  window.__walkInboxAnswer = timing;
+  document.addEventListener("click", function pressed(event) {
+    if (!event.target.closest(form + " button")) return;
+    document.removeEventListener("click", pressed, true);
+    const sentAt = performance.now();
+    const observer = new MutationObserver(() => {
+      const elapsed = performance.now() - sentAt;
+      if (!document.querySelector(form)) timing.formGone ??= elapsed;
+      const badge = document.getElementById("needs");
+      if (!badge || badge.hidden || !badge.getClientRects().length) timing.needsGone ??= elapsed;
+      if (timing.formGone !== null && timing.needsGone !== null) observer.disconnect();
+    });
+    observer.observe(document.body, { childList: true, subtree: true, attributes: true });
+  }, true);
+}
+
+/** Read both boxes synchronously; a redraw can detach a locator's handle before boundingBox runs. */
+export function readQuestionLanding({ questionId, conversation }) {
+  const view = document.getElementById("view");
+  const topic = view.querySelector(`[data-topic="${CSS.escape(conversation)}"]`);
+  const card = topic?.querySelector(`.ask.landed[data-question-id="${CSS.escape(questionId)}"]`);
+  const bounds = node => {
+    if (!node?.getClientRects().length) return null;
+    const { top, bottom } = node.getBoundingClientRect();
+    return { top, bottom };
+  };
+  return { card: bounds(card), view: bounds(view) };
+}
+
 /**
  * The page has caught up with the conversation it has open: no working line, no message of the person's still being sent, and
  * no re-read of the thread in flight. Run in the page (`page.evaluate`); the names are the page's own (next-chat-ui.ts,
