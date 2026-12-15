@@ -147,7 +147,7 @@ function orgItemsBlock() {
     if (may.unverify) correct("unverify", t("ui.next.memory.unverify"), false);
     if (may.supersede) correct("supersede", t("ui.next.memory.supersede"), true);
     if (may.retract) correct("retract", t("ui.next.mine.retract"), false);
-    line.className = "row"; line.appendChild(text); line.appendChild(acts); line.appendChild(under); box.appendChild(line);
+    line.className = "row memory-correction"; line.appendChild(text); line.appendChild(acts); line.appendChild(under); box.appendChild(line);
   });
   return box;
 }

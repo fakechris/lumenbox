@@ -62,8 +62,9 @@ function dutyControls(item, node, open, body, acts, under) {
         else if (field) payload.text = field.value.trim();
         postJson("/api/exceptions/" + (action === "dismiss" ? "dismiss" : "duty"), payload).then(function (result) {
           delete store.ui.forms[key];
-          toast(result && result.repaired ? label("repaired") : t("ui.next.duty.saved." + action));
-          refresh();
+          var message = result && result.repaired ? label("repaired") : t("ui.next.duty.saved." + action);
+          settle(node, message);
+          toast(message);
         }, function (error) { draft.sending = false; failed(error); render(); });
       });
       function validate() { submit.disabled = !!draft.sending || !!(field && action !== "decline" && !field.value.trim()); }

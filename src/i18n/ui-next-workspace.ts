@@ -99,7 +99,7 @@ export const UI_NEXT_WORKSPACE: Record<string, readonly [zh: string, en: string]
   "ui.next.duty.confirm.handoff": ["请选择接手人。交接后由对方处理这条求助。", "Choose who will take responsibility for this request."],
   "ui.next.duty.confirm.resume": ["确认已修复连接。智能体会重新检查连接，检查通过后继续。", "After you fix the connection, the agent can check it again and continue."],
   "ui.next.duty.confirm.dismiss": ["关闭后，这条求助会从列表移除。本次任务不会重跑，也不会批准任何操作。后续定时任务不受影响。", "Closing removes this request without retrying or approving anything. Future runs are unchanged."],
-  "ui.next.duty.saved.ask": ["已发送追问，等待智能体回复", "Question sent. Waiting for the agent."],
+  "ui.next.duty.saved.ask": ["追问已处理，请查看回复", "Clarification complete. Review the reply."],
   "ui.next.duty.saved.decline": ["已拒绝当前方案，智能体将另寻办法", "The agent will look for another approach."],
   "ui.next.duty.saved.answer": ["已提交资料，任务继续执行", "Information sent. The task is resuming."],
   "ui.next.duty.saved.resume": ["已请求复查连接", "Connection check requested."],

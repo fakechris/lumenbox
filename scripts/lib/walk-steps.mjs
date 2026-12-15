@@ -160,7 +160,7 @@ export const STEPS = [
         duty: { process: "watch", kind: "risk", version: 2, alertId: "long-alert-id-".repeat(5), runId: "original" } };
       const routes = [
         ["**/api/attention*", r => r.fulfill({ json: { mine: [item], unread: [] } })],
-        ["**/api/exceptions*", r => {
+        [/\/api\/exceptions(?:\/.*)?$/, r => {
           if (r.request().method() === "POST") posts.push(r.request().postDataJSON());
           return r.fulfill({ json: { shifts: { "desk-review": [{ id: "lee", name: "Lee" }] } } });
         }],
@@ -195,6 +195,13 @@ export const STEPS = [
         c.dutyReview.push(...want(!await row.locator("textarea").inputValue(), "draft reused for another decision"));
         await handle.click();
         c.dutyReview.push(...want(!await row.locator(".under *").count() && posts.length === 0, "review or collapse took action"));
+        await handle.click();
+        await row.locator(".act-primary").click();
+        const replied = page.waitForResponse(r => r.url().endsWith("/api/exceptions/duty"));
+        await row.getByRole("button", { name: c.t("ui.next.duty.ask"), exact: true }).click();
+        await replied;
+        c.dutyReview.push(...want(posts.length === 1 && posts[0].id === item.ref && posts[0].version === 2 &&
+          posts[0].text === "private question" && posts[0].action === "ask", "submission did not use the reviewed version and question"));
       } finally {
         for (const [pattern, serve] of routes) await page.unroute(pattern, serve);
         await page.setViewportSize(size);
