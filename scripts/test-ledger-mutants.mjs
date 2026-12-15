@@ -9,6 +9,7 @@ import { hermeticEnv } from "./test-env.mjs";
 
 const source = fileURLToPath(new URL("../", import.meta.url));
 const mutants = [
+  { name: "infer-nondelivery-from-text", file: "src/channels/outbox-sender.ts", from: "!receipt.incident && conversationGone(error)", to: "conversationGone(error)", witness: "a post-dispatch exception", test: "src/channels/outbox-sender.test.ts" },
   { name: "drop-human-admission", file: "src/agents/routine-identity.ts", from: "!personMessage(message) && legacyRoutineLane", to: "legacyRoutineLane", witness: "a human request queued", test: "src/host/routine-recovery.test.ts" },
   { name: "forget-unknown-effect", file: "src/host/routine-incidents.ts", from: 'record.effect === "unknown"', to: 'false', witness: "unknown CLI actions", test: "src/host/routine-incidents.test.ts" },
   { name: "accept-unconfirmed-isolation", file: "src/host/routine-resources.ts", from: "return results.every(Boolean);", to: "return true;", witness: "unverified prior processes", test: "src/host/routine-recovery.test.ts" },

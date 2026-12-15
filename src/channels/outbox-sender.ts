@@ -138,11 +138,13 @@ export class OutboxSender {
         return { delivered: true };
       } catch (error) {
         const why = `could not send to ${input.chatKey} — ${error instanceof Error ? error.message : String(error)}`;
-        if (conversationGone(error)) {
+        // After dispatch, exception text cannot prove non-delivery. Only the
+        // receipt owner can settle a routine attempt with no acknowledgement.
+        if (!receipt.incident && conversationGone(error)) {
           this.outbox.dropped(id, why);
           this.noted("dropped", { id, chatKey: input.chatKey, attempts: tried + 1, error: why });
           this.log(`outbox: ${id} dropped; ${why}`);
-          return { delivered: false, ...(receipt.incident ? { notSent: true } : {}), why };
+          return { delivered: false, why };
         }
         this.outbox.failed(id, why);
         const next = tried + 1;

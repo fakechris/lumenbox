@@ -86,3 +86,24 @@ test("after a restart, what was pending goes again through the door it was for",
     assert.deepEqual(outbox.pending().map(r => r.id), ["r2"]);
   } finally { cleanup(); }
 });
+
+test("a post-dispatch exception cannot settle a routine receipt or authorize a retry", async () => {
+  const path = join(tempDir("receipt-unknown-"), "outbox.jsonl");
+  let calls = 0;
+  const open = () => new OutboxSender(new Outbox(path), () => {}, async () => assert.fail("unexpected retry"));
+  const chatKey = "test:room";
+  for (const message of ["forbidden", "chat not found", "timeout", "回执丢失"]) {
+    const incident = "attempt-" + calls;
+    const adapter = { sendToChat: async () => { calls++; throw Error(message); } };
+    const input = { adapter, chatKey, text: "report", purpose: { kind: "notice" as const, about: "report", incident } };
+    const result = await open().send(input);
+    assert.equal(result.delivered, false);
+    assert.equal(result.notSent, undefined);
+    assert.equal(new Outbox(path).get(incident)?.status, "pending");
+    const next = open();
+    assert.equal(await next.resume(() => adapter), 0);
+    assert.equal((await next.retry(chatKey, adapter)).tried, 0);
+    assert.equal((await next.send(input)).delivered, false);
+  }
+  assert.equal(calls, 4);
+});
