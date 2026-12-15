@@ -1988,10 +1988,7 @@ ${outcome.text}`;
     role: "user",
     text: turnText,
     at: new Date().toISOString(),
-    // Which messages caused this turn. Recorded on the entry rather than written into the text: it
-    // is for whoever is reconstructing what happened afterwards, and the model has no use for a
-    // list of uuids. Without it a turn holds no trace of what set it off, so "who caused this" can
-    // not be walked backwards however precisely everything was timed.
+    // Preserve the exact triggering admissions and fork receipts as metadata, never as text.
     ...(routineContext ? { routineRunId: workId } : {}),
     causedBy: inbound.map(message => message.id),
     ...(inbound.some(m => m.forkReceipt) ? { forkReceipts: inbound.flatMap(m => m.forkReceipt ? [{ id: m.forkReceipt, message: m.id }] : []) } : {}),
