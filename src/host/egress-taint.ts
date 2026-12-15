@@ -61,12 +61,16 @@ export class TurnTaint {
 
   private readonly ledgers = new Map<string, Pick<import("./resume.ts").StepLedger, "markSource">>();
 
-  track(id: string, steps?: Pick<import("./resume.ts").StepLedger,"markSource" | "sourcesOf">, resume?: string): void {
+  track(id: string, steps?: Pick<import("./resume.ts").StepLedger,"markSource" | "sourcesOf" | "beginTracking">, resume?: string): void {
     if (steps) this.ledgers.set(id, steps);
+    if (!resume) steps?.beginTracking(id);
     if (resume) {
       const sources = steps?.sourcesOf(resume) ?? ["unknown" as const];
       if (resume === id) this.turns.set(id, new Set(sources));
-      else for (const source of sources) this.mark(id, source);
+      else {
+        for (const source of sources) this.mark(id, source);
+        steps?.beginTracking(id);
+      }
     }
   }
 

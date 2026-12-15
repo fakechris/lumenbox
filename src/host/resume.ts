@@ -742,8 +742,9 @@ const STEP_COMPACT_AT = envNumber("AGENTBOX_STEP_LEDGER_COMPACT_AT", 5_000);
 
 type Source = import("./egress-taint.ts").TaintSource;
 type StepRecord =
+  | { turnId: string; event: "tracking" }
   | { turnId: string; event: "source"; source: Source }
-  | { turnId: string; event: "pending"; tracked?: true; toolUseId: string; name: string; at: string }
+  | { turnId: string; event: "pending"; toolUseId: string; name: string; at: string }
   | { turnId: string; event: "settled"; toolUseId: string; at: string }
   | { turnId: string; event: "awaiting_approval"; toolUseId: string; approvalId: string; at: string }
   | { turnId: string; event: "closed"; at: string };
@@ -785,7 +786,13 @@ export class StepLedger {
 
   /** Written before the call is dispatched. */
   pending(turnId: string, toolUseId: string, name: string, now = new Date()): void {
-    this.append({ turnId, event: "pending", tracked: true, toolUseId, name, at: now.toISOString() }, true);
+    this.append({ turnId, event: "pending", toolUseId, name, at: now.toISOString() }, true);
+  }
+
+  /** Proves tracking preceded the first model call, even when no tool ran.
+   * Missing evidence recovers as unknown. This alone is never a dispatched step. */
+  beginTracking(turnId: string): void {
+    this.append({turnId, event:"tracking"});
   }
 
   /** Persist the category only. A failed checkpoint must stop dispatch before the read. */
@@ -795,7 +802,7 @@ export class StepLedger {
 
   sourcesOf(id: string): Source[] {
     const records = this.read().filter(record => record.turnId === id);
-    if (!records.length || records.some(r => r.event === "pending" && !r.tracked)) return ["unknown"];
+    if (!records.some(r => r.event === "tracking")) return ["unknown"];
     return records.flatMap(record => record.event !== "source" ? [] :
       [record.source === "outside" || record.source === "vault" ? record.source : "unknown"]);
   }
@@ -848,7 +855,7 @@ export class StepLedger {
   private openByTurn(): Map<string, Map<string, OpenStep>> {
     const turns = new Map<string, Map<string, OpenStep>>();
     for (const record of this.read()) {
-      if (record.event === "source") continue;
+      if (record.event === "source" || record.event === "tracking") continue;
       let open = turns.get(record.turnId);
       if (open === undefined) {
         open = new Map();

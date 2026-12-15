@@ -87,6 +87,10 @@ test("sensitive reads survive active-turn pressure and a process restart without
     const path = join(root,"steps");
     const steps = new StepLedger(path);
     const active = new TurnTaint();
+    active.track("fresh", steps);
+    assert.deepEqual(new StepLedger(path).sourcesOf("fresh"),[]);
+    assert.deepEqual(steps.stepsOf("fresh"),{known:false,open:[]});
+    assert.deepEqual(steps.sourcesOf("absent"),["unknown"]);
     active.track("old", steps);
     steps.pending("old","step","opaque");
     active.mark("old","vault");
@@ -100,6 +104,7 @@ test("sensitive reads survive active-turn pressure and a process restart without
     assert.equal(recovered.hasUsed("old","service"),false);
     recovered.close("old");
     assert.deepEqual(recovered.sourcesOf("old"),[]);
+    active.track("clean",steps);
     steps.pending("clean","read","opaque");
     recovered.track("clean",new StepLedger(path),"clean");
     assert.deepEqual(recovered.sourcesOf("clean"),[]);
