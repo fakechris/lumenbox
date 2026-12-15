@@ -33,6 +33,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve, sep } from "node:path";
 import { agentboxHome } from "../config.ts";
+import { bindRule, type RuleDirectory } from "./rule-subjects.ts";
 import { fieldValue, isRuleEffect, RULE_EFFECTS, RULE_FIELDS, ruleField, type RuleEffect, type RuleFieldTarget } from "./rules-grammar.ts";
 import { namesTool } from "./local-tool-names.ts";
 
@@ -160,19 +161,12 @@ export function ruleMatches(
   const agents = rule.agents ?? [];
   const paths = rule.paths ?? [];
   if (rule.tools.length === 0 && rule.commands.length === 0 && rule.hosts.length === 0 && paths.length === 0 && rule.principals.length === 0 && agents.length === 0) return false;
-  if (agents.length > 0) {
-    // The same fail-closed shape as a principal: a rule about one agent never reaches a call nobody named.
-    const calling = [caller?.agentId, caller?.agentName].filter((value): value is string => value !== undefined && value !== "").map(value => value.toLowerCase());
-    if (!agents.some(value => calling.includes(value.toLowerCase()))) return false;
-  }
-  if (rule.principals.length > 0) {
-    // Fail closed on an unattributed turn: a schedule, a webhook and a restart all arrive
-    // with nobody attached, and a person's standing allowance is not theirs to inherit.
-    const named = [caller?.id, caller?.name].filter((value): value is string => value !== undefined && value !== "");
-    if (named.length === 0) return false;
-    const wanted = rule.principals.map(value => value.toLowerCase());
-    if (!named.some(value => wanted.includes(value.toLowerCase()))) return false;
-  }
+  const matches = (values: readonly string[], id?: string, name?: string) => {
+    if (!values.length) return true;
+    if (rule.effect === "allow") return !!id && values.includes(id);
+    return values.some(value => [id,name].some(s => !!s && s.toLowerCase() === value.toLowerCase()));
+  };
+  if (!matches(agents, caller?.agentId, caller?.agentName) || !matches(rule.principals, caller?.id, caller?.name)) return false;
   if (rule.tools.length > 0 && !rule.tools.includes("*") && !namesTool(rule.tools, tool)) return false; // a rule naming RunOnHost names local_run (INV-2394)
   if (rule.commands.length > 0) {
     const command = typeof input.command === "string" ? input.command.trim() : "";
@@ -227,7 +221,9 @@ export class RuleStore {
     private readonly dir: string = rulesDir(),
     /** Told once when the set of rules changes, with what it became — the audit row. */
     private readonly onChange: (change: { hash: string; ids: string[]; problems: { id: string; problem: string }[] }) => void = () => {},
-    private readonly log: (line: string) => void = () => {}
+    private readonly log: (line: string) => void = () => {},
+    private readonly directory?: RuleDirectory,
+    private readonly bindings = join(dir, ".subjects")
   ) {
     this.reload();
   }
@@ -246,7 +242,10 @@ export class RuleStore {
           continue;
         }
         const parsed = parseRuleFile(id, content);
-        if (parsed.rule !== undefined) rules.push(parsed.rule);
+        if (parsed.rule !== undefined) {
+          try { rules.push(bindRule(parsed.rule, this.bindings, this.directory)); }
+          catch { problems.push({ id, problem: "Cannot verify allowance identity. Check the roster, use exact registered ids and ensure the identity bindings directory is writable." }); }
+        }
         else problems.push({ id, problem: parsed.problem ?? "invalid" });
       }
     }
