@@ -196,6 +196,7 @@ for (const point of ["start", "finish"]) test("journal fault at " + point + " is
     run: async () => {
       calls++;
       if (point === "finish" && calls === 1) { renameSync(path, saved); mkdirSync(path); }
+      return { result: "done", tokens: 123 };
     },
   });
   scheduler.failExplain = failure => failures.push(failure.reason);
@@ -206,9 +207,15 @@ for (const point of ["start", "finish"]) test("journal fault at " + point + " is
   assert.equal(scheduler.liveRunIn("routine/watch"), undefined);
   assert.match(failures[0]!, /journal unavailable/);
   rmdirSync(path);
-  if (point === "finish") renameSync(saved, path);
+  if (point === "finish") {
+    renameSync(saved, path);
+    const { RunLedger } = await import("./routine-ledger.ts");
+    const loaded = new RunLedger(path, () => undefined, () => {}).read();
+    assert.equal(loaded.find(row => row.event === "started")?.tokens, 123, "fresh reader recovers the usage checkpoint");
+  }
   await scheduler.tick();
   assert.equal(scheduler.inFlight("watch"), false);
+  if (point === "finish") assert.equal(scheduler.runs("watch")[0]?.tokens, 123);
   assert.equal((await scheduler.runNow("watch")).ok, true);
 });
 
@@ -226,6 +233,7 @@ test("unverified prior processes block takeover and an isolation check cannot se
       const run = args[9]!;
       run.activity!({ kind: "attempt", tool: "bash", id: "attempt" });
       run.activity!({ kind: "scope", scope: { agent: "ada", id: "box/id" } });
+      run.activity!({ kind: "usage", tokens: 91 });
       await new Promise(() => {});
     },
   });
@@ -246,6 +254,7 @@ test("unverified prior processes block takeover and an isolation check cannot se
   assert.equal((await verify(false))?.status, 403);
   assert.equal((await verify(true))?.status, 200);
   assert.equal(next.isolationPending("watch"), undefined);
+  assert.equal(next.executions.result(id)?.tokens, 91);
   connected = true;
   const restored = newHost();
   await restored.tick();

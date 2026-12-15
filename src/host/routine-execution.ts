@@ -12,6 +12,7 @@ export interface ExecutionRef {
   parent?: string;
 }
 export type Activity =
+  | { kind: "usage"; tokens: number }
   | { kind: "scope"; scope: import("./routine-resources.ts").ProcessScope }
   | { kind: "policy"; stamp: PolicyStamp }
   | { kind: "attempt"; tool: string; id: string }
@@ -50,6 +51,20 @@ export class RoutineExecutions {
     return this.current && record.boot === this.boot ? "active" : "interrupted";
   }
 
+  /** Capture consumption before cleanup. Neither the legacy estimate nor
+   * checkpoint I/O may prevent resource revocation. */
+  usage(run: ExecutionOwner & { id: string; state: string }, actual: number | undefined, estimate: () => number | undefined,
+    log: (message: string) => void): number | undefined {
+    let tokens = actual;
+    try {
+      tokens ??= estimate();
+      if (tokens !== undefined && run.state !== "ended") run.activity?.({ kind: "usage", tokens });
+    } catch (error) {
+      log(`Usage checkpoint failed for ${run.id} (${tokens ?? "unknown"} tokens): ${String(error)}`);
+    }
+    return tokens;
+  }
+
   result(id: string) { return this.byId.get(id); }
 
   /** Fold only committed facts. Late finishes and receipts never consume another window. */
@@ -67,6 +82,7 @@ export class RoutineExecutions {
       if (start.boot !== row.boot) return;
       const updated = { ...start,
         ...(row.activity?.kind === "scope" ? { scopes: [...(start.scopes ?? []), row.activity.scope] } : {}), ...(row.activity?.kind === "attempt" ? { effect: "unknown" as const } : {}),
+        ...(row.activity?.kind === "usage" ? { tokens: row.activity.tokens } : {}),
         ...(row.activity?.kind === "policy" ? { authority: row.activity.stamp } : {}) };
       this.running.set(key, updated);
       if (row.run) this.byId.set(row.run, updated);
@@ -98,7 +114,8 @@ export class RoutineExecutions {
       if (!current || current.run !== extra.run || current.boot !== extra.boot) return false;
       const recovery = current.boot !== this.boot;
       if (recovery && (event !== "finished" || extra.code !== "interrupted")) return false;
-      commit({ ...extra, boot: this.boot, ...(current.execution ? { execution: current.execution } : {}),
+      commit({ ...(event === "finished" && current.tokens !== undefined ? { tokens: current.tokens } : {}),
+        ...extra, boot: this.boot, ...(current.execution ? { execution: current.execution } : {}),
         ...(recovery || extra.code === "interrupted" ? { recovered: true, ...(current.authority ? { authority: current.authority } : {}),
           ...(current.effect || !current.execution ? { effect: "unknown" as const } : {}) } : {}) });
     } else commit(extra);
