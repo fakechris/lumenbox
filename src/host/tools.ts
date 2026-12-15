@@ -95,7 +95,7 @@ import { routePaths } from "./box-paths.ts";
 import { delegateRoute, routinePeerScope, routedScope, workerFields, runtimeId } from "./child-scope.ts";
 import type { ModelRelay } from "./model-relay.ts";
 import { type OAuthGate, type OAuthProvider, oauthProvider, scrubToken, tokenHeaders } from "./oauth.ts";
-import { dingtalkWrite, feishuWrite } from "./office-write-tools.ts";
+import { dingtalkWrite, feishuWrite } from "./office-write-tools.ts"; import { officeConnector } from "./office-write.ts";
 import { prepareDesktop, withOperationTool } from "./operation-tool.ts"; import { ORG_CORRECTION_TOOL, runOrgCorrectionTool, withOrgCorrectionTool } from "./org-correction-tool.ts"; import { OUTBOX_TOOL, runOutboxTool, withOutboxTool } from "./outbox-tool.ts"; import type { OutboxDrafts } from "./outbox-drafts.ts";
 import { type Orchestrations, parsePlan } from "./orchestrate.ts";
 import type { PendingWork } from "./pending-work.ts";
@@ -3489,13 +3489,13 @@ async function invokeTool(name: string, input: Record<string, unknown>, context:
     }
 
     case "FeishuWrite": {
-      const auth = await connectorAuth(context, "feishu");
+      const auth = await connectorAuth(context, officeConnector(name));
       if ("refused" in auth) return { text: auth.refused, isError: true };
       return feishuWrite(input, context, auth, process.env.AGENTBOX_FEISHU_DOMAIN);
     }
 
     case "DingTalkWrite": {
-      const auth = await connectorAuth(context, "dingtalk");
+      const auth = await connectorAuth(context, officeConnector(name));
       if ("refused" in auth) return { text: auth.refused, isError: true };
       return dingtalkWrite(input, context, auth);
     }

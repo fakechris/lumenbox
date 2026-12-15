@@ -60,7 +60,7 @@ const DECLARED: Record<string, SideEffect & { mixed?: boolean; external?: boolea
   WebFetch: { explore: true, external: true, tier: "observe" },
   PoppyDiscover: { explore: true, external: true, tier: "observe" },
   // Decided per call by its method, like connector_request (sideEffectOf); this is the default.
-  PoppyRequest: { tier: "reach", action: "send a signed request to a company" },
+  PoppyRequest: { mixed: true, tier: "reach", action: "send a signed request to a company" },
   PoppyStatus: { explore: true, external: true, tier: "observe" },
   // A message the agent wrote, sent to a company's own agent: past the box, to somebody else.
   PoppyConverse: { tier: "reach", action: "send a message to a company's agent" },
@@ -127,10 +127,9 @@ const DECLARED: Record<string, SideEffect & { mixed?: boolean; external?: boolea
 
   // Past the box.
   browser_upload: { tier: "reach", action: "upload a file from the box to a web page" },
-  // Office writes (INV-754): the person's own documents, tables, tasks and calendar are `self`;
-  // the call is raised to `reach` when it names anyone else — see `sideEffectOf`.
-  FeishuWrite: { external: true, tier: "self" },
-  DingTalkWrite: { external: true, tier: "self" },
+  // The service owns resource visibility. Omitting recipients cannot establish privacy.
+  FeishuWrite: { external: true, tier: "reach", mixed: true, action: "change a resource in Feishu" },
+  DingTalkWrite: { external: true, tier: "reach", action: "change a resource in DingTalk" },
 
   // Authority.
   RunOnHost: { tier: "credential", action: "run a command on the person's own machine" },
@@ -147,6 +146,12 @@ const DECLARED: Record<string, SideEffect & { mixed?: boolean; external?: boolea
 export function routineExternal(name: string): boolean {
   const entry = Object.hasOwn(DECLARED, name) ? DECLARED[name] : undefined;
   return !entry || !!entry.external || entry.tier === "reach" || entry.tier === "credential" || entry.tier === "irreversible";
+}
+
+/** Only a fixed declaration can be a floor for every call. A sample input cannot prove that. */
+export function fixedToolTier(name: string): SideEffectTier | undefined {
+  const entry = Object.hasOwn(DECLARED, name) ? DECLARED[name] : undefined;
+  return entry?.mixed ? undefined : entry?.tier;
 }
 
 export function routineReadDefaults(): string[] {
@@ -192,12 +197,12 @@ export function sideEffectOf(tool: string, input: Record<string, unknown> = {}):
     return { tier: "reach", action: `send a signed request that changes something at ${host}` };
   }
   if (tool === "FeishuWrite" || tool === "DingTalkWrite") {
+    if (tool === "FeishuWrite" && input.action === "bitable_search") return { tier: "self" };
     const others = (key: string) => Array.isArray(input[key]) && (input[key] as unknown[]).some(item => typeof item === "string" && item.trim() !== "");
     const service = tool === "FeishuWrite" ? "Feishu" : "DingTalk";
-    if (others("share_with")) return { tier: "reach", action: `share a ${service} document with other people` };
-    if (others("attendees")) return { tier: "reach", action: `invite other people to a ${service} event` };
-    if (others("assignees")) return { tier: "reach", action: `assign a ${service} task to someone else` };
-    return { tier: "self" };
+    if (input.action === "doc_create" && tool === "FeishuWrite" && others("share_with")) return { tier: "reach", action: `share a ${service} document with other people` };
+    if (input.action === "calendar_event" && others("attendees")) return { tier: "reach", action: `invite other people to a ${service} event` };
+    if (input.action === "task_create" && tool === "FeishuWrite" && others("assignees")) return { tier: "reach", action: `assign a ${service} task to someone else` };
   }
   const declared = DECLARED[tool];
   if (declared !== undefined) {

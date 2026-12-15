@@ -1,7 +1,8 @@
 /** The taint rule's pure parts (INV-1309): where a call reaches, and when a tainted turn is asked. */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { allHostsAllowed, describeTaint, outboundOf, serviceOf, taintOf, TurnTaint } from "./egress-taint.ts";
+import { readsExternalContent } from "./remember.ts";
+import { noteAllowedCall, allHostsAllowed, describeTaint, outboundOf, serviceOf, taintOf, TurnTaint } from "./egress-taint.ts";
 
 test("where a call reaches: urls, shell commands with hosts, network commands without one, engines and services", () => {
   assert.deepEqual(outboundOf("WebFetch", { url: "https://api.example.com/v1/x" }), { hosts: ["api.example.com"] });
@@ -19,8 +20,8 @@ test("where a call reaches: urls, shell commands with hosts, network commands wi
   assert.deepEqual(outboundOf("connector_request", { method: "GET" }), {unknown: "a connected service"});
   assert.equal(outboundOf("read_file", { path: "/x" }), undefined);
   assert.equal(outboundOf("browser_act", { action: "click", ref: "e1" }), undefined);
-  assert.deepEqual(outboundOf("FeishuWrite", { share_with: ["someone"] }), { unknown: "share a Feishu document with other people" });
-  assert.equal(outboundOf("FeishuWrite", { title: "mine" }), undefined);
+  assert.deepEqual(outboundOf("FeishuWrite", { action:"doc_create", share_with: ["someone"] }), { unknown: "share a Feishu document with other people" });
+  for (const action of ["doc_create", "doc_append", "bitable_search"]) assert.ok(outboundOf("FeishuWrite", {action}));
 });
 
 test("the allow list: exact, wildcard, port; an empty list names nobody", () => {
@@ -75,6 +76,17 @@ test("outside content taints only first uses of services, never the egress rule 
   taint.mark("t1", "vault");
   assert.ok(call("bash", { command: "work" })?.sources.includes("vault"));
   assert.equal(serviceOf("WebFetch", {}), undefined);
+});
+
+test("office tools and connector calls share one service identity and track outside responses", () => {
+  for (const [tool, connector, other] of [["FeishuWrite", "feishu", "DingTalkWrite"], ["DingTalkWrite", "dingtalk", "FeishuWrite"]] as const) {
+    const state = new TurnTaint(), turnId = "request";
+    const input = { action: "bitable_search", connector: "unrelated" };
+    noteAllowedCall(state, { tool, input, turnId }, readsExternalContent);
+    assert.deepEqual(state.sourcesOf(turnId), ["outside"]);
+    assert.equal(taintOf({ tool: "connector_request", input: { connector }, turnId }, state, []), undefined);
+    assert.equal(taintOf({ tool: other, input, turnId }, state, [])?.rule, "first-use");
+  }
 });
 
 test("sensitive reads survive active-turn pressure and a process restart without retaining service exemptions", async () => {

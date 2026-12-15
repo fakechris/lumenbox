@@ -23,6 +23,7 @@
  *     process it starts. Only a host-enforced offline launch exempts that process.
  */
 import { MCP_SEPARATOR } from "./mcp.ts";
+import { officeConnector } from "./office-write.ts";
 import { sideEffectOf } from "./side-effects.ts";
 import { permitted } from "../egress/relay.ts";
 import { isLoopbackHost } from "../egress/loopback.ts";
@@ -134,6 +135,9 @@ export function outboundOf(tool: string, input: Record<string, unknown>): Outbou
       return { unknown: "a delegated engine, which has a network of its own" };
     case "browser_upload":
       return { unknown: "the web page currently open" };
+    case "FeishuWrite":
+      if (input.action === "bitable_search") return {unknown: "a connected service"};
+      break;
     case "connector_request":
     case "PoppyRequest":
       return { unknown: "a connected service" };
@@ -190,11 +194,8 @@ export function serviceOf(tool: string, input: Record<string, unknown>): { key: 
     const server = tool.slice(0, tool.indexOf(MCP_SEPARATOR));
     return { key: `mcp:${server}`, label: `the ${server} MCP server` };
   }
-  if (tool === "connector_request") {
-    const connector = String(input.connector ?? "").trim().toLowerCase();
-    return connector === "" ? undefined : { key: `connector:${connector}`, label: `the ${connector} connector` };
-  }
-  return undefined;
+  const connector = tool === "connector_request" ? String(input.connector ?? "").trim().toLowerCase() : officeConnector(tool);
+  return connector ? { key: `connector:${connector}`, label: `the ${connector} connector` } : undefined;
 }
 
 /** The card's and the record's words for a taint: the kind of thing read, never its content. */
