@@ -9,7 +9,7 @@ import { taskAttentionChanged, wakeOnPersonWord } from "./task-attention.ts"; im
 import { longRequestLimits } from "./long-request.ts";
 import { summarizeTaskProgress } from "./task-progress.ts";
 import { progressLines } from "./task-progress-view.ts";
-import { WorkAttention, type WorkStamp, workStateConversation } from "../agents/work-attention.ts";
+import { userAdmission, WorkAttention, type WorkStamp, workStateConversation } from "../agents/work-attention.ts";
 import { randomUUID } from "node:crypto";
 import { auditConversation, auditCurrent, isAuditConversation } from "./audit-context.ts";
 import { admitProgressMessage } from "./progress-admission.ts";
@@ -153,7 +153,7 @@ import { conversationIdle } from "../agents/conversation-idle.ts";
 import type { HostProcessDeps, HostRunner } from "./host-runner.ts";
 import type { Vault } from "./vault.ts";
 import type { OAuthGate } from "./oauth.ts";
-import { readsExternalContent, Rememberer, summariseExchange, turnReadOutside } from "./remember.ts"; import { inboundChannel } from "./model-text.ts";
+import { readsExternalContent, Rememberer, summariseExchange, turnReadOutside } from "./remember.ts";
 import type { HistoryEntry } from "./compaction.ts";
 import { memoryRef } from "./memory.ts";
 import type { PitfallSource } from "./pitfalls.ts";
@@ -2392,7 +2392,7 @@ export class Orchestrator {
       void this.rememberer
         .record({
           agentId: agent.id,
-          text: summariseExchange(text, said, options.synthetic === true || inboundChannel({ fromId: "user", text, ...(options.origin !== undefined ? { origin: options.origin } : {}) }) !== "person" ? "host" : "person"),
+          ...summariseExchange(text, said, userAdmission(options)),
           ref,
           conversation,
           ...(external ? { external: true } : {}),

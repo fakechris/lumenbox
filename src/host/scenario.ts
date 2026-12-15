@@ -676,7 +676,8 @@ export async function runEpisode(options: EpisodeOptions): Promise<EpisodeResult
       before,
       tool => readsExternalContent(tool) || options.mcp?.pollutesMemory?.(tool) === true
     );
-    if (said !== "") await rememberer.record({ agentId: front.id, text: summariseExchange(line, said), ref: memoryRef("main", new Date()), conversation: "main", ...(last?.at !== undefined ? { at: last.at } : {}), ...(external ? { external: true } : {}) });
+    if (said !== "") await rememberer.record({ agentId: front.id, ...summariseExchange(line, said, "person"),
+      ref: memoryRef("main", new Date()), conversation: "main", ...(last?.at !== undefined ? { at: last.at } : {}), ...(external ? { external: true } : {}) });
     await rememberer.settle(front.id);
   };
   if (options.drive !== undefined) await options.drive({ bus, registry, frontId: front.id, files, surfaces: shownSurfaces, say, ...(goalLoop !== undefined ? { goalLoop } : {}) });
