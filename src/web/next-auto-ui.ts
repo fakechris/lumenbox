@@ -264,7 +264,7 @@ function autoRuns(routine) {
     box.appendChild(verify);
   }
   (auto.runs.waiting || []).forEach(function (run) {
-    var item = run.receipt, line = el("div", "fact"), effect = item.action === "verify_effect";
+    var item = run.receipt, line = el("div", "fact"), effect = item.kind === "effect";
     line.appendChild(el("span", "why", [run.ids.join(", "), item.destination, effect ? run.run : item.action].filter(Boolean).join(" · ")));
     box.appendChild(line);
     if (!canDriveAgents()) return;

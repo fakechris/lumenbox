@@ -374,9 +374,13 @@ export class Scheduler {
     start: (input: string) => Promise<void | RunEnd>,
     started: Pick<RunRecord, "deliver" | "manual" | "retry" | "retryOf" | "check" | "checkSaid"> = {},
     response?: { duty: DutyResume; definition?: string }
-  ): Promise<{ completion: Promise<Partial<RunEnd>> }> {
+  ): Promise<{ completion: Promise<Partial<RunEnd>>; declined?: string }> {
     // Await admission so callers can observe the run immediately, never the agent's work.
-    const declined = () => { this.live.end(run); return { completion: Promise.resolve({} as Partial<RunEnd>) }; };
+    const declined = () => {
+      this.live.end(run);
+      const reason = this.live.faultOf(run.key) ?? "Routine admission expired before launch.";
+      return { declined: reason, completion: Promise.resolve({ result: "failed", code: "turn_not_started", reason } as Partial<RunEnd>) };
+    };
     if (this.deps.allowed?.(skill) === false || this.incidents.reviewRequired(run.key)) return declined();
     const definition = this.deps.definition
       ? await this.deps.definition(agent, skill.slug, skill.process?.revision).catch(() => undefined) : undefined;
@@ -820,13 +824,11 @@ export class Scheduler {
     }) + this.past(skill, taken);
     const deliver = skill.deliver !== undefined ? { deliver: skill.deliver } : {};
 
-    // The caller asked to be told what happened, and is holding a connection open for it. Awaited
-    // here rather than fired and forgotten, and the bookkeeping is the same either way.
     if (options.wait !== undefined && this.deps.runAndSay !== undefined) {
       const runAndSay = this.deps.runAndSay;
       let said: string | undefined;
       let failure: string | undefined;
-      const { completion: run } = await this.launch(skill, agent, taken, prompt, async input => {
+      const { completion: run, declined } = await this.launch(skill, agent, taken, prompt, async input => {
         try {
           const got = await runAndSay(agent, input, skill.allowedTools, skill.slug, taken);
           if (typeof got === "string") { said = got; return taken.alertIds ? { result: "done" as const } : undefined; }
@@ -841,14 +843,17 @@ export class Scheduler {
           throw error;
         }
       }, deliver);
+      if (declined) return { ok: false, reason: declined };
       this.event({ ...called, runId: taken.id }, run);
-      const result = run.then(() => failure === undefined ? { ok: true as const, ...(said !== undefined ? { said } : {}) } : { ok: false as const, reason: failure });
+      const result = run.then(end => end.result === "failed" ? { ok: false as const, reason: failure ?? "Routine failed." } :
+        failure === undefined ? { ok: true as const, ...(said !== undefined ? { said } : {}) } : { ok: false as const, reason: failure });
       return typeof options.wait === "number" ? waitForWebhookRun(result, options.wait) : result;
     }
 
-    const { completion } = await this.launch(skill, agent, taken, prompt, input => this.deps.run(
+    const { completion, declined } = await this.launch(skill, agent, taken, prompt, input => this.deps.run(
       agent, input, skill.deliver, skill.slug, skill.allowedTools, skill.deliverWhen, undefined, undefined, skill.urgency, taken
     ), deliver);
+    if (declined) return { ok: false, reason: declined };
     this.event({ ...called, runId: taken.id }, completion);
     return { ok: true };
   }
@@ -959,13 +964,12 @@ export class Scheduler {
     // different code path that skipped the very thing a person clicks it to test.
     const opening = this.opening(skill, agent, run);
     const start = (input: string) => this.deps.run(agent, input, skill.deliver, skill.slug, skill.allowedTools, skill.deliverWhen, undefined, undefined, skill.urgency, run);
-    const { completion } = await this.launch(skill, agent, run, opening, start, {
+    const { completion, declined } = await this.launch(skill, agent, run, opening, start, {
       ...(skill.deliver !== undefined ? { deliver: skill.deliver } : {}),
       ...(retry !== undefined ? { retry, ...(retryOf !== undefined ? { retryOf } : {}) } : { manual: true }),
     });
     void completion.then(end => this.found(skill, agent, end));
-    const fault = this.live.faultOf(key);
-    if (fault) return { ok: false, reason: fault };
+    if (declined) return { ok: false, reason: declined };
     return { ok: true };
   }
 

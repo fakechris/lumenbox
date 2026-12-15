@@ -52,7 +52,7 @@ export class RoutineResources {
       if (!this.active || expired() || context.signal?.aborted || context.policy?.isStopped(context.agent.id)) throw new Error("Routine execution stopped.");
     };
     return { ...context, box: new Proxy(box, {
-      get: (target, name) => {
+      get: (target, name, receiver) => {
         const method = Reflect.get(target, name);
         if (typeof method !== "function") return method;
         if (name === "exec" || name === "startJob") {
@@ -63,10 +63,12 @@ export class RoutineResources {
             const { id } = await lease;
             if (stillAllowed && !await stillAllowed()) throw new Error("Launch permission changed before dispatch.");
             check();
-            return method.call(target, command, { ...options, scope: id });
+            return method.call(receiver, command, { ...options, scope: id });
           };
         }
-        return (...args: unknown[]) => { check(); return method.apply(target, args); };
+        // Preserve the receiver so internal calls (e.g. computer -> await health -> post)
+        // also cross this check after asynchronous preparation.
+        return (...args: unknown[]) => { check(); return method.apply(receiver, args); };
       }
     }) };
   }

@@ -135,11 +135,12 @@ test("ordinary delivery reserves the destination before transport and survives a
   const path = join(tempDir("report-"), "schedule");
   const parsed = parseSchedule("@every 30m");
   assert.ok("schedule" in parsed);
-  let attempts = 0;
+  let attempts = 0, starts = 0, now = Date.now();
   const make = () => new Scheduler({
-    path, defaultAgent: () => "ada",
+    path, now: () => new Date(now), defaultAgent: () => "ada",
     due: async () => [{ slug: "report", name: "Report", path: "/p", schedule: parsed.schedule }],
     run: async (...args) => {
+      starts++;
       const current = args[9]!;
       await current.incident!.send("room", "report", "body " + current.id, async () => {
         attempts++;
@@ -152,7 +153,12 @@ test("ordinary delivery reserves the destination before transport and survives a
   await make().runNow("report");
   await new Promise(resolve => setImmediate(resolve));
   const next = make(), row = next.incidents.waiting("report")[0]!;
+  // A manual replay is refused. A fresh scheduled window may do independent work.
   assert.equal((await next.runNow("report")).ok, false);
+  now += 3600000;
+  await next.tick();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(starts, 2);
   assert.equal(attempts, 1);
   assert.equal(next.incidents.confirm("report", row.run, row.receipt.id, true, "other", () => false), false);
   assert.ok(next.incidents.confirm("report", row.run, row.receipt.id, true, "owner", () => true));
@@ -246,4 +252,19 @@ test("unverified prior processes block takeover and an isolation check cannot se
   assert.equal((await restored.runNow("watch")).ok, false);
   assert.equal(restored.incidents.waiting("watch")[0]?.run, id);
   assert.equal(starts, 1);
+});
+
+test("webhook callers see a rejected journal admission in both modes", async () => {
+  const path = join(tempDir("hook-fault-"), "ledger");
+  const hook = { slug: "watch", name: "Watch", path: "/p", webhook: true };
+  let calls = 0;
+  const scheduler = new Scheduler({ path, defaultAgent: () => "ada", due: async () => [], hooked: async () => [hook],
+    run: async () => { calls++; }, runAndSay: async () => { calls++; return ""; } });
+  mkdirSync(path);
+  for (const options of [{}, { wait: true as const }]) {
+    const reply = await scheduler.fireWebhook(hook, "event", undefined, options);
+    assert.ok(!reply.ok && reply.reason.includes("journal unavailable"));
+    assert.equal(scheduler.inFlight("watch"), false);
+  }
+  assert.equal(calls, 0);
 });

@@ -67,3 +67,21 @@ test("the real sandbox client binds a foreground process before it becomes a job
   assert.equal(end.timed_out, false);
   assert.notEqual(end.exit_code, 0);
 });
+
+test("stop during a sandbox capability check prevents the internal desktop POST", async () => {
+  const { BoxClient } = await import("../box/client.ts");
+  const { BOXD_PROTOCOL } = await import("../protocol/index.ts");
+  const box = new BoxClient({ baseUrl: "http://127.0.0.1:1", token: "fixture" });
+  let posts = 0, stopped = false;
+  Object.assign(box, {
+    health: async () => {
+      stopped = true;
+      return { protocol: BOXD_PROTOCOL, desktop_contract: { version: 1, snapshot_refs: true, final_observation: true, batch_progress: true } };
+    },
+    post: async () => { posts++; },
+  });
+  const resources = new RoutineResources({}, () => true);
+  const scoped = resources.bind({ agent: { id: "ada" }, box } as unknown as ToolContext, () => stopped);
+  await assert.rejects(scoped.box!.computer([{ action: "click", coordinate: [1, 2] }]), /stopped/);
+  assert.equal(posts, 0);
+});

@@ -2565,7 +2565,9 @@ export async function dispatchTool(
   }
 
   if (expired()) return stopped;
-  noteRoutineAction(owner, name, input);
+  // The transport writes its own durable pending receipt before it can send.
+  if (name === ROUTINE_OUTBOUND_TOOL && owner?.incident) owner.reconcile = true;
+  else noteRoutineAction(owner, name, input);
   context.orchestrations?.beforeAction(context.conversation ?? MAIN_CONVERSATION, executionTarget(name, input), input);
   switch (name) {
     case "TaskProgress": return runTaskProgressTool(input, context);

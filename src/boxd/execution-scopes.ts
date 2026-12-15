@@ -55,7 +55,8 @@ export class ExecutionScopes {
         scope.children.delete(child);
         // A detached shell may finish before its background process group.
         const group = child.pid!;
-        try { process.kill(-group, "SIGKILL"); scope.draining.add(-group); } catch { /* checked on close */ }
+        scope.draining.add(-group);
+        try { process.kill(-group, "SIGKILL"); } catch { /* Only ESRCH during verification proves exit. */ }
       });
       if (scope.closed) killTree(child.pid);
     };
