@@ -98,7 +98,7 @@ export interface GoalTurnReport {
   /** A bounded execution slice ending normally, distinct from an execution failure. */
   stopReason?: "turn_budget" | "goal_budget" | "rounds" | "spend_limit" | "person";
   yieldedToPerson?: true;
-  /** Digest of completed tool rounds, excluding assistant prose and invocation IDs. */
+  /** Digest of unique operations and execution statuses, excluding rendered output. */
   activity?: string;
   /** Whether a tool outside host bookkeeping ran. Independent of the activity digest. */
   worked: boolean;

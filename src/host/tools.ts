@@ -6,7 +6,7 @@ import { isDeliveryAction } from "./task-delivery.ts"; import { evidenceDigest }
 import { executionTarget } from "./tool-roster.ts"; import { resolveAllowedMcpTools, type AllowedMcpTools } from "./mcp-view.ts";
 import { TASK_PROGRESS_TOOL, runTaskProgressTool } from "./task-progress-tool.ts";
 import { childExecution, routineOwner } from "./routine-execution.ts";
-import { routineAction } from "./routine-retry-policy.ts";
+import { routineAction, shellDisposition } from "./routine-retry-policy.ts";
 import { policySource } from "./routine-authority.ts";
 import { ROUTINE_OUTCOME_TOOL, type RoutineRunOf, dispatchRoutineOutcome, routineOutcomeToolDefinition } from "./routine-outcome.ts";
 import { ROUTINE_OUTBOUND_TOOL, type RoutineOutboundBridge, dispatchRoutineOutbound, routineOutboundToolDefinition } from "./routine-outbound.ts"; import { routineShellGate } from "./routine-shell-outbound.ts";
@@ -122,7 +122,7 @@ import {
   TEMPLATE_SOURCE_PREFIX,
 } from "./template.ts";
 import { describeDeferred } from "./tool-roster.ts";
-import { shellDisposition } from "./routine-retry-policy.ts"; import { guardShellCommand } from "./ui-automation-guard.ts";
+import { guardShellCommand } from "./ui-automation-guard.ts";
 import { runLaterContentCheck, toolGateRequest } from "./run-later-gate.ts";
 import type { Vault } from "./vault.ts";
 import { canSearch, type FetchedPage, fetchPage, guardUrl, isSearchEngine, MAX_TEXT, pageReadOutcome, searchWeb, WebError } from "./web.ts";
@@ -2790,7 +2790,8 @@ async function invokeTool(name: string, input: Record<string, unknown>, context:
       const shown = formatExec(result, input.timeout_ms ? Number(input.timeout_ms) : undefined, foregroundMs, ending);
       const said = secrets !== undefined ? `${shown}\n\n${sandboxSecretsNote(secrets.names, stdinName)}` : shown;
       const comparison = typeof compare === "function" ? await compare(result) : compare;
-      return { text: (gated.notice ?? "") + said + await routinesWritten() + (comparison ? "\n" + comparison : ""), ...shellDisposition(result) };
+      return { text: (gated.notice ?? "") + said + await routinesWritten() + (comparison ? "\n" + comparison : ""),
+        processStatus: result.still_running ? "running" : result.timed_out ? "timeout" : result.exit_code, ...shellDisposition(result) };
     }
 
     case "Orchestrate": {
