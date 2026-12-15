@@ -306,13 +306,10 @@ export async function restartAndCheck(point: string, root: string, died: Death):
     const transcript = fresh.registry.readTranscript(ada.id) as { role: string; kind?: string; text?: string; blocks?: { type: string; content?: { text?: string }[] | string }[] }[];
     const resultTexts = transcript.filter(e => e.kind === "results").flatMap(e => e.blocks ?? []).map(b => (typeof b.content === "string" ? b.content : (b.content ?? []).map(p => p.text ?? "").join("\n")));
     const unknowns = resultTexts.filter(t => /outcome_unknown/.test(t)).length;
-    // `bash` is the one call here the protocol declares unsafe: cut between its dispatch and its
-    // result, it is answered outcome_unknown and the model goes to look. `read_file` is a read and
-    // `write_file` with the whole content is declared idempotent (INV-525), so both are re-run by the
-    // host; the re-run write finds the same content and changes nothing, which is what "at most once" measures.
-    if (/^effect:bash:|^results:before:1$/.test(point)) assert.ok(unknowns >= 1, `${point}: a call cut between dispatch and its result reads outcome_unknown`);
+    // Neither a command nor a target path deduplicates a request. Only reads replay.
+    if (/^effect:(bash|write):|^results:before:[13]$/.test(point)) assert.ok(unknowns >= 1, `${point}: a call cut between dispatch and its result reads outcome_unknown`);
     else assert.equal(unknowns, 0, `${point}: only an unsafe call cut mid-flight is called unknown`);
-    if (/^effect:(read|write):|^results:before:[23]$/.test(point)) assert.ok(resultTexts.some(t => /Re-run on resume/.test(t)), `${point}: the interrupted read or idempotent write is re-run by the host`);
+    if (/^effect:read:|^results:before:2$/.test(point)) assert.ok(resultTexts.some(t => /Re-run on resume/.test(t)), `${point}: the interrupted read is re-run by the host`);
     if (/^results:after:|^model:|^turn:end$/.test(point)) assert.ok(!resultTexts.some(t => /Re-run on resume|not_started/.test(t)), `${point}: a call whose result is on disk is neither re-run nor restarted`);
     assert.ok(transcript.some(e => e.role === "assistant" && e.text?.includes("done")), `${point}: the turn ends where the uninterrupted one would`);
     assert.deepEqual(new TurnLedger(paths(root).turns).interrupted(), [], `${point}: no turn is left open`);
