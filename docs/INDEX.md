@@ -50,7 +50,7 @@ It takes precedence for this subject even where a historical decision still appl
 | doc | title | status | updated |
 |---|---|---|---|
 | [manual/agent](manual/agent.md) | Agent | current | 2026-11-27 |
-| [manual/approvals](manual/approvals.md) | Approvals | current | 2026-12-04 |
+| [manual/approvals](manual/approvals.md) | Approvals | current | 2026-12-15 |
 | [manual/automations](manual/automations.md) | Automations | current | 2026-12-07 |
 | [manual/box](manual/box.md) | Sandbox | current | 2026-12-14 |
 | [manual/channels](manual/channels.md) | Channels | current | 2026-12-04 |
