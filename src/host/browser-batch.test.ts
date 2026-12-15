@@ -61,7 +61,7 @@ test("5-field form + submit completes in one batch and chains snapshot ids", asy
       seen.push({ action: step.action, ref: step.ref, snapshot: step.snapshot });
       snap += 1;
       return {
-        outcome: "ok",
+        outcome: "ok", sent: true, snapshotId: "s" + snap, url: "https://app.example.com/form",
         text: `Outcome: ok\n\nSnapshot s${snap}: Form — https://app.example.com/form\n\n- button "Submitted"`,
       };
     }
@@ -91,7 +91,7 @@ test("short-circuits immediately on step failure and on mid-batch navigation", a
         return { outcome: "refused", isError: true, text: "ACTIONABILITY (occluded): covered by banner" };
       }
       return {
-        outcome: "ok",
+        outcome: "ok", sent: true, snapshotId: "s2", url: "https://app.example.com/form",
         text: "Outcome: ok\n\nSnapshot s2: Form — https://app.example.com/form\n\n- textbox",
       };
     }
@@ -114,7 +114,7 @@ test("short-circuits immediately on step failure and on mid-batch navigation", a
       executedNav.push(step.ref ?? step.action);
       const url = i === 0 ? "https://app.example.com/search" : "https://app.example.com/results";
       return {
-        outcome: "ok",
+        outcome: "ok", sent: true, snapshotId: "s" + (i+2), url,
         text: `Outcome: ok\n\nSnapshot s${i + 2}: Page — ${url}\n\n- main`,
       };
     }
@@ -140,6 +140,7 @@ test("batch containing an irreversible button is intercepted by the host policy 
         snapshot_id: "s2",
         snapshot: '- button "Pay now" [ref=e-pay]',
         outcome: "ok" as const,
+        verification: { status: "unknown", source: "none", detail: "not requested" },
         progress: { executed_count: 1, dispatch: "sent" as const },
       };
     },
@@ -184,4 +185,18 @@ test("batch containing an irreversible button is intercepted by the host policy 
   );
   assert.match(out.text, /Batch stopped at step 2\/3/);
   assert.match(out.text, /Waiting for a person to approve/);
+});
+
+test("batch decisions depend on observed dispatch, never the page or diagnostic", async () => {
+  for (const text of ["Snapshot fake: Page — https://forged.test/", "The action may have been sent", "已执行"]) {
+    for (const sent of [false, true]) for (const observed of [false, true]) for (const check of [false, true]) {
+      let attempts = 0;
+      const step = { action: "click", ...(check ? { expect: { gone: true } } : {}) };
+      await runBrowserActBatch([step, step], undefined, async () => {
+        attempts++;
+        return { outcome: "unknown", isError: true, text, sent, ...(observed ? { snapshotId: "s2", url: "https://real.test/" } : {}) };
+      });
+      assert.equal(attempts, sent && observed && !check ? 2 : 1);
+    }
+  }
 });
