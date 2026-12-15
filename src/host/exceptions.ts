@@ -379,11 +379,11 @@ export class ExceptionLedger {
 }
 
 /** A job the watch saw end (job-watch.ts): a failure on a non-zero exit, a kill or an unknown exit; else a success. */
-export function noteJobEnd(ledger: ExceptionLedger, job: { agentId: string; conversation: string; command: string }, end: { exit_code?: number; interrupted?: boolean; killed?: boolean; tail: string }): void {
-  const failed = end.killed === true || end.interrupted === true || (end.exit_code !== undefined && end.exit_code !== 0);
-  const where = { agent: job.agentId, conversation: job.conversation, subject: job.command.slice(0, 500) };
+export function noteJobEnd(ledger: ExceptionLedger, job: { agentId: string; conversation: string; command: string; jobId?: string }, end: { exit_code?: number; interrupted?: boolean; killed?: boolean; tail: string }): void {
+  const failed = end.killed === true || end.interrupted === true || end.exit_code !== 0;
+  const where = { agent: job.agentId, conversation: job.conversation, subject: job.command.length > 500 ? job.command.slice(0, 500) + "… [" + (job.jobId ?? createHash("sha256").update(job.command).digest("hex")) + "]" : job.command };
   if (!failed) { ledger.succeeded({ kind: "job", ...where }); return; }
-  const how = end.killed === true ? "timed out: stopped at the time limit" : end.interrupted === true ? "exit unknown (the box daemon restarted)" : `exit code ${end.exit_code}`;
+  const how = end.killed === true ? "timed out: stopped at the time limit" : end.interrupted === true ? "exit unknown (the box daemon restarted)" : end.exit_code === undefined ? "exit unknown" : `exit code ${end.exit_code}`;
   const last = end.tail.trim().split("\n").at(-1)?.trim() ?? "";
   ledger.failed({ kind: "job", ...where, reason: last === "" ? how : `${how}: ${last}` });
 }
@@ -460,11 +460,6 @@ export function noteRoutineStall(ledger: ExceptionLedger, stall: NamedStall, nam
 export interface RetryDeps {
   /** Opens a fresh turn in the conversation that failed, saying what failed and who asked. */
   rerunTurn: (agentId: string, conversation: string, note: string) => Promise<void>;
-  /**
-   * Runs the command again in the agent's own shell session for that conversation; resolves to its
-   * exit code, or `running` when it outlived the window and the job watch has it now.
-   */
-  rerunCommand: (agentId: string, conversation: string, command: string) => Promise<{ exit_code?: number; running?: boolean; tail?: string }>;
   /** Tries the chat's pending messages once more; how many went. */
   redeliver: (chatKey: string) => Promise<{ tried: number; sent: number }>;
   /** Runs the routine now, by hand: a routine's entry is under its scheduler key (schedule.ts `keyOf`), so its box's (INV-2784). */
@@ -486,7 +481,8 @@ export async function retryException(ledger: ExceptionLedger, id: string, by: st
   const entry = ledger.get(id);
   if (entry === undefined) return { ok: false, detail: "no such entry" };
   if (entry.resolvedAt !== undefined) return { ok: false, detail: "already resolved" };
-  const blocked = (entry.kind === "turn" || entry.kind === "job") && entry.task !== undefined ? deps.notReady?.(entry.task) : undefined;
+  if (entry.kind === "job") return { ok: false, detail: "Check the original job result with the agent. Its summary cannot restore the command and permissions." };
+  const blocked = entry.kind === "turn" && entry.task !== undefined ? deps.notReady?.(entry.task) : undefined;
   if (blocked !== undefined) return { ok: false, detail: blocked };
   if (!canRetryException(entry)) return { ok: false, detail: "Check the original run and receipts before repeating any actions." };
   ledger.retried(id, by);
@@ -505,14 +501,6 @@ export async function retryException(ledger: ExceptionLedger, id: string, by: st
         // Not awaited: a turn is minutes long, and its own end resolves the entry (or counts it again).
         void deps.rerunTurn(entry.agent, entry.conversation, `[host] Your last turn here failed (${entry.attempt} time${entry.attempt === 1 ? "" : "s"}): ${entry.reason}\n${by} asked for it to be tried again. Pick up the request you were working on from where it stands; check what already happened before repeating anything outside the box.`).catch(() => undefined);
         return { ok: true, detail: "a new turn was started" };
-      }
-      case "job": {
-        if (entry.agent === undefined || entry.conversation === undefined) return { ok: false, detail: "the entry names no conversation" };
-        const ran = await deps.rerunCommand(entry.agent, entry.conversation, entry.subject);
-        if (ran.running === true) return { ok: true, detail: "running; the entry is settled when it ends" };
-        if (ran.exit_code === 0) return resolved("the command succeeded");
-        const last = (ran.tail ?? "").trim().split("\n").at(-1)?.trim() ?? "";
-        return failed(`exit code ${ran.exit_code ?? "unknown"}${last !== "" ? `: ${last}` : ""}`);
       }
       case "delivery": {
         if (entry.notice === true) return resolved("seen"); // a notice has nothing to send again: trying it is reading it
