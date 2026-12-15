@@ -539,6 +539,7 @@ export interface HealthResult {
   capabilities?: string[];
   /** Made once as boxd starts (INV-2838). */
   boot_id?: string;
+  browserApprovalKey?: string;
   display: string;
   /** True on a box with no desktop by design — the person's own machine (INV-438). */
   headless?: boolean;
@@ -967,6 +968,7 @@ export interface BrowserRequest extends DisplayGuardProjection {
    * check is satisfied. Set by the host after the policy gate said so; never by the model.
    */
   confirmed?: boolean;
+  approvedFinding?: string;
   /** Host-held consent for a sensitive type; box rechecks target origin/category/value. */
   inputApproval?: import("./sensitive-input.ts").SensitiveInputApproval;
   /**

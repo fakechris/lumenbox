@@ -236,6 +236,22 @@ supervise() {
   done
 }
 
+if [[ "${AGENTBOX_HOST_ENABLED:-0}" == "1" ]]; then
+# hostd's state: transcripts, agent profiles, desktop-owner tokens, config. Private to
+# hostd, which is the point of it being a separate user.
+AGENTBOX_HOME="${AGENTBOX_HOME:-/home/hostd/.agentbox}"
+mkdir -p "${AGENTBOX_HOME}"
+chown -R hostd:hostd /home/hostd 2>/dev/null || true
+chmod 700 /home/hostd "${AGENTBOX_HOME}" 2>/dev/null || true
+
+BOXD_BROWSER_APPROVAL_KEY=$(as_hostd node -e '
+  const fs = require("node:fs"), crypto = require("node:crypto"), file = process.argv[1];
+  if (!fs.existsSync(file)) fs.writeFileSync(file, crypto.generateKeyPairSync("ed25519").privateKey.export({ type:"pkcs8", format:"pem" }), { mode:0o600, flag:"wx" });
+  process.stdout.write(crypto.createPublicKey(fs.readFileSync(file)).export({ type:"spki", format:"der" }).toString("base64"));
+' "${AGENTBOX_HOME}/browser-consent.pem")
+export BOXD_BROWSER_APPROVAL_KEY
+fi
+
 log "starting boxd"
 supervise boxd as_user box env HOME=/home/box BOXD_TOKEN="${BOXD_TOKEN}" \
   node /opt/boxd/boxd.cjs &
@@ -260,13 +276,6 @@ if ! curl -fsS http://127.0.0.1:1337/health > /dev/null 2>&1; then
   log "FATAL: boxd did not come up; not starting the orchestrator"
   exit 1
 fi
-
-# hostd's state: transcripts, agent profiles, desktop-owner tokens, config. Private to
-# hostd, which is the point of it being a separate user.
-AGENTBOX_HOME="${AGENTBOX_HOME:-/home/hostd/.agentbox}"
-mkdir -p "${AGENTBOX_HOME}"
-chown -R hostd:hostd /home/hostd 2>/dev/null || true
-chmod 700 /home/hostd "${AGENTBOX_HOME}" 2>/dev/null || true
 
 log "starting the orchestrator as hostd (web UI on 7777)"
 # Over loopback: the orchestrator and the daemon are in the same container now, so this

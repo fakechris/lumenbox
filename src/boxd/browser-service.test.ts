@@ -392,13 +392,13 @@ test("the person's details going into a third-party page are asked about, naming
   assert.match(sensitiveInputReason(field({ label: "Notes" }), "13812345678", shop) ?? "", /phone number/);
   assert.match(sensitiveInputReason(field({ label: "Notes" }), "4111 1111 1111 1111", shop) ?? "", /payment card/);
   assert.match(sensitiveInputReason(field({ label: "Notes" }), "11010519491231002X", shop) ?? "", /identity number/);
-  // Not asked: an ordinary field, a number that is not a card, nothing typed, this machine, a sign-in.
+  // Not asked: an ordinary field, a number that is not a card, nothing typed.
   assert.equal(sensitiveInputReason(field({ label: "Search" }), "running shoes", shop), undefined);
   assert.equal(sensitiveInputReason(field({ label: "Quantity" }), "4111111111111112", shop), undefined, "fails Luhn: an order number, not a card");
   assert.equal(sensitiveInputReason(field({ type: "tel" }), "", shop), undefined);
-  assert.equal(sensitiveInputReason(field({ type: "tel" }), "13812345678", "localhost:3000"), undefined);
+  for (const host of ["localhost:3000", ""]) assert.match(sensitiveInputReason(field({ type: "tel" }), "13812345678", host) ?? "", /phone number/);
   assert.match(sensitiveInputReason(field({ type: "tel" }), "13812345678", "127.evil.com") ?? "", /phone number/, "a name that starts like 127. is somebody's site");
-  assert.equal(sensitiveInputReason(field({ type: "email", signIn: true }), "me@example.com", "github.com"), undefined, "signing in is what naming the site asked for");
+  assert.match(sensitiveInputReason(field({ type: "email", signIn: true }), "me@example.com", "github.com") ?? "", /email address/);
   assert.match(sensitiveInputReason(field({ autocomplete: "cc-number", signIn: true }), "4111111111111111", shop) ?? "", /payment card/, "a card is still a card on a form with a password");
 });
 
