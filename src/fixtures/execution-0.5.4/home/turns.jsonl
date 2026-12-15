@@ -1,0 +1,2 @@
+{"id":"parent-turn","event":"begin","agentId":"6e970fa4-9009-4acc-a310-6c066468719e","at":"2026-12-15T23:15:38.075Z","boot":"fa9efe93-3286-4cff-86fa-36e95636c9bf","workId":"abe7b8bd-6573-45ac-b936-bd37b7bf690b","attempt":1,"about":"Check the report","conversation":"routine/watch"}
+{"id":"child-turn","event":"begin","agentId":"6e970fa4-9009-4acc-a310-6c066468719e","at":"2026-12-15T23:15:38.082Z","boot":"fa9efe93-3286-4cff-86fa-36e95636c9bf","workId":"abe7b8bd-6573-45ac-b936-bd37b7bf690b","attempt":1,"about":"Review the report","conversation":"fork/watch-child"}
