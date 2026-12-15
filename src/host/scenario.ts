@@ -142,7 +142,7 @@ export interface EpisodeResult {
 }
 
 /** A box that keeps its files in a Map, so a scenario can assert on what landed. */
-function memoryBox(files: Map<string, string>, overrides: Partial<BoxClient> = {}, wrote?: (path: string, content: string) => void, shell?: BoxClient["exec"]): BoxClient {
+function memoryBox(files: Map<string, string>, overrides: Partial<BoxClient> = {}, wrote?: (path: string, content: string, reportPath?: string) => void, shell?: BoxClient["exec"]): BoxClient {
   const box = {
     executionScope: async (action: string) => action === "open" ? { id: crypto.randomUUID() } : { confirmed: true },
     ...overrides,
@@ -168,9 +168,9 @@ function memoryBox(files: Map<string, string>, overrides: Partial<BoxClient> = {
       if (looked !== undefined) return { exit_code: looked.exit, stdout: looked.stdout, stderr: "" };
       return { exit_code: 0, stdout: `(ran) ${command}`, stderr: "" };
     },
-    writeFile: async (path: string, content: string) => {
+    writeFile: async (path: string, content: string, reportPath?: string) => {
       files.set(path, content);
-      wrote?.(path, content); // after the write has landed: throwing here is an acknowledgement that never arrived
+      wrote?.(path, content, reportPath); // after the write has landed: throwing here is an acknowledgement that never arrived
       return { path, bytes: content.length };
     },
     readFile: overrides.readFile ?? (async (path: string) => {
@@ -398,7 +398,7 @@ export interface EpisodeOptions {
    */
   box?: Partial<BoxClient>;
   /** Called after each file write has landed in the memory box; throwing models a write whose acknowledgement was lost (INV-1823). */
-  wrote?: (path: string, content: string) => void;
+  wrote?: (path: string, content: string, reportPath?: string) => void;
   /** A desktop index, so browser tools are offered and reach the scripted box rather than refusing for want of a display. */
   display?: number;
   /** Who has each desktop and which are lent, as the orchestrator keeps it (INV-2684). */

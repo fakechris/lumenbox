@@ -915,8 +915,8 @@ const routes: Record<string, Handler> = {
 
   "POST /fs/read": (body: ReadFileRequest): Promise<ReadFileResult> =>
     readFile(body),
-  "POST /fs/write": (body: WriteFileRequest): Promise<WriteFileResult> =>
-    writeFile(body),
+  "POST /fs/write": (body: WriteFileRequest): Promise<WriteFileResult> => writeFile(body),
+  "POST /fs/write-report": (body: WriteFileRequest): Promise<WriteFileResult> => writeFile(body, true),
   "POST /fs/list": (body: ListDirRequest): Promise<ListDirResult> =>
     listDir(body),
   "POST /xwatchdog/events": (body: XWatchdogQuery): Promise<XWatchdogEventsResult> =>

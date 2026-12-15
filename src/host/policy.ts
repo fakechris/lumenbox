@@ -79,7 +79,7 @@ export type PolicyRequest =
       gateway?: Record<string, unknown>; external?: true;
       defaultTaskLevel?: boolean;
       /** Set only by the host launch path that also applies the offline process wrapper. */
-      shellOffline?: true;
+      shellOffline?: true; reportPath?: string;
       agentId: string;
       agentName: string;
       tool: string;
