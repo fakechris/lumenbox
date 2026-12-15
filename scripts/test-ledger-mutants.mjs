@@ -9,6 +9,7 @@ import { hermeticEnv } from "./test-env.mjs";
 
 const source = fileURLToPath(new URL("../", import.meta.url));
 const mutants = [
+  { name: "mark-current-checkpoint-stale", file: "src/host/routine-authority.ts", from: "entry.policyGeneration === generation", to: "false", witness: "a resumed routine rebuilds only its own history", test: "src/host/routine-outcome.test.ts" },
   { name: "close-before-resume-admission", file: "src/host/orchestrator.ts", from: "this.bus.sendFromUser(agent.id, resumePrompt(turn.about, turn.at), {", to: 'this.turns?.end(turn.id, "resumed"); this.bus.sendFromUser(agent.id, resumePrompt(turn.about, turn.at), {', witness: "recovery admission failure", test: "src/host/admission-handoff.sweep.ts" },
   { name: "start-steering-before-record", file: "src/agents/bus.ts", from: "record?.(taken);", to: "this.inbox?.start(taken.map(message => message.admission)); record?.(taken);", witness: "SIGKILL at steering", test: "src/host/admission-handoff-kill-turn.sweep.ts" },
   { name: "dispatch-without-checkpoint", file: "src/host/resume.ts", from: 'this.append({ turnId, event: "pending", toolUseId, name, at: now.toISOString() }, true);', to: 'this.append({ turnId, event: "pending", toolUseId, name, at: now.toISOString() });', witness: "dispatch refuses to proceed", test: "src/host/ledger-faults.test.ts" },
@@ -18,8 +19,8 @@ const mutants = [
   { name: "replay-unknown-effect", file: "src/host/turn.ts", from: "safeToReplay(call.name, input) || replaysToSameState(call.name, input)", to: "true", witness: "killed after dispatch and before the result", test: "src/host/resume-integration.test.ts" },
   { name: "settle-before-delivery", file: "src/host/pending-work.ts", sites: 2, from: "if (!admitted) continue;", to: "if (false) continue;", witness: "parent delivery must precede settlement", test: "src/host/ledger-faults.test.ts" },
   { name: "repeat-policy-notice", file: "src/host/routine-authority.ts", from: "changed.length ?", to: "true ?", witness: "a routine's runs keep their cursor", test: "src/host/routine-session.test.ts" },
-  { name: "reinject-previous-report", file: "src/host/routine-session.ts", from: "[expired permissions, policy", to: "${run.said} [expired permissions, policy", witness: "the run record is a few lines", test: "src/host/routine-session.test.ts" },
-  { name: "ignore-grant-invalidation", file: "src/host/routine-authority.ts", from: "run.hostOutbound, binding]", to: "run.hostOutbound]", witness: "policy inspection returns the offered snapshot", test: "src/host/routine-outcome.test.ts" },
+  { name: "reinject-previous-report", file: "src/host/routine-session.ts", from: "[policy ${run.authority", to: "${run.said} [policy ${run.authority", witness: "the run record is a few lines", test: "src/host/routine-session.test.ts" },
+  { name: "ignore-grant-invalidation", file: "src/host/routine-authority.ts", from: "run.hostOutbound, binding.mode, grants]", to: "run.hostOutbound, binding.mode]", witness: "policy inspection returns the offered snapshot", test: "src/host/routine-outcome.test.ts" },
 ];
 
 function run(root, test) {

@@ -44,6 +44,7 @@ import type { KnowledgeFields } from "./memory-scope.ts";
 /** A single thing remembered. One JSON object per line, appended, never edited in place. Scope, surface, owner and evidence: memory-scope.ts (docs/98 §4). */
 export interface MemoryRecord extends KnowledgeFields {
   policyGeneration?: string;
+  policyLabel?: string;
   at: string;
   kind: MemoryKind;
   text: string;
@@ -356,7 +357,7 @@ export function renderMemoryIndex(omitted: readonly MemoryRecord[], budget = MEM
   for (const record of [...omitted].sort((a, b) => b.at.localeCompare(a.at))) {
     const flat = record.text.replace(/\s+/g, " ").trim();
     const head = flat.length > INDEX_HEAD_CHARS ? `${flat.slice(0, INDEX_HEAD_CHARS)}…` : flat;
-    const line = `- ${record.at.slice(0, 10)} ${record.kind}: ${head}`;
+    const line = `- ${record.policyLabel ?? ""}${record.at.slice(0, 10)} ${record.kind}: ${head}`;
     if (used + line.length + 1 > budget) break;
     lines.push(line);
     used += line.length + 1;
@@ -460,7 +461,7 @@ export function renderSharedMemory(
     const day = record.at.slice(0, 10);
     const who = record.via === undefined ? "" : ` — ${nameOf(record.via)}`;
     const about = record.about === undefined ? "" : ` (about ${record.about})`;
-    return `- (${day})${about} ${record.text}${who}`;
+    return `- ${record.policyLabel ?? ""}(${day})${about} ${record.text}${who}`;
   });
   const tail =
     recalled.omitted > 0 ? [``, `${recalled.omitted} more are not shown.`] : [];
@@ -505,10 +506,9 @@ export function renderMemory(recalled: MemoryRecall, mirrorDir?: string): string
 
   const lines = recalled.records.map(record => {
     const day = record.at.slice(0, 10);
-    // The kind is shown because it says how much to trust the line: something the agent chose to
-    // keep is not the same as something extracted from a conversation without review.
+    // Distinguish reviewed facts from automatic extractions.
     const mark = record.kind === "fact" ? "" : ` [${record.kind}]`;
-    return `- (${day})${mark} ${record.text}`;
+    return `- ${record.policyLabel ?? ""}(${day})${mark} ${record.text}`;
   });
 
   // Memory is quoted, not commanded. A line that reads like an instruction is a record of

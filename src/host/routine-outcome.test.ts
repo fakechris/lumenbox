@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { AgentRegistry } from "../agents/registry.ts";
-import { describeAuthority, historicalRecall, runBoundary } from "./routine-authority.ts";
+import { routinePolicy, historicalState, historicalRecall, runBoundary } from "./routine-authority.ts";
 import { RoutineGrantLedger, routineContentHash } from "./routine-grants.ts";
 import { ExceptionLedger, noteRoutineEnd } from "./exceptions.ts";
 import { PendingWork } from "./pending-work.ts";
@@ -33,8 +33,18 @@ test("a resumed routine rebuilds only its own history and marks memory without c
   assert.deepEqual(entries.slice(runBoundary(entries, "current")).map(e => e.text), ["trigger", "parent evidence", "fork result"]);
   assert.equal(runBoundary(entries, "new"), entries.length);
   const fact = { at: "", kind: "fact" as const, text: "Use the old relay", policyGeneration: "v1" };
-  const projection = historicalRecall({ records: [fact], omitted: 0, excluded: 0, method: "empty" });
-  assert.match(projection.records[0]!.text, /expired permissions, policy v1/);
+  const sources = [{ policyGeneration: "v2" }, { policyGeneration: "v1" }, {}];
+  const records = sources.map(s => ({ text: fact.text, at: "", kind: fact.kind, ...s }));
+  const projection = historicalRecall({ records, omitted: 0, excluded: 0, method: "empty" }, "v2");
+  const notes = sources.map(s => ({ name: "cursor", value: "000123", at: "", partial: false, ...s }));
+  const checkpoints = historicalState({ checkpoints: notes }, "v2").checkpoints!;
+  for (const rows of [projection.records, checkpoints]) {
+    assert.equal(rows[0]!.policyLabel, undefined);
+    assert.match(rows[1]!.policyLabel!, /prior policy v1/);
+    assert.match(rows[2]!.policyLabel!, /prior policy legacy/);
+  }
+  assert.ok(checkpoints.every(c => c.value === "000123" && c.name === "cursor"));
+  assert.ok(projection.records.every(r => r.text === fact.text));
   assert.equal(fact.text, "Use the old relay");
 });
 
@@ -45,13 +55,20 @@ test("policy inspection returns the offered snapshot without declaring an outcom
   const files = { "SKILL.md": "daily" }, contentHash = routineContentHash(files);
   const declared = [{ action: "post_update" as const, channel: "feishu", target: "ops" }];
   const run: RoutineRunMarks = { state: "taken", hostOutbound: true, routineSlug: slug };
-  const read = () => describeAuthority(run, agentId, boxId, {
+  const read = async (tool = "read_file") => (await routinePolicy(run, agentId, boxId, {
     routineOutbound: { declared: async () => declared, resolve: async () => ({ slug, boxId, contentHash, declared, dir, files }) },
     policy: { checkRoutineOutbound: check => ledger.verify(check) },
-  }, [{ name: ROUTINE_OUTCOME_TOOL }, { name: "read_file" }]);
+  })).describe([{ name: ROUTINE_OUTCOME_TOOL }, { name: tool }]);
   const initial = await read();
   assert.match(initial.text, /requires owner approval/);
-  run.previousAuthority = initial.stamp;
+  run.previousAuthority = { ...initial.stamp, host: "different build" };
+  const disconnected = await read("UseMcpTool");
+  assert.equal(disconnected.stamp.generation, initial.stamp.generation);
+  assert.doesNotMatch(disconnected.text, /Permissions changed/);
+  assert.match(disconnected.text, /UseMcpTool/);
+  run.toolScope = ["read_file"];
+  assert.notEqual((await read()).stamp.generation, initial.stamp.generation);
+  delete run.toolScope;
   ledger.approve({ agentId, slug, grants: declared, contentHash, by: "user:owner" });
   run.authority = await read();
   assert.notEqual(run.authority.stamp.generation, initial.stamp.generation);

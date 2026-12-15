@@ -63,7 +63,7 @@ test("a routine's runs keep their cursor in its own conversation through a repla
     assert.equal((registry.readTranscript(mia.id, session) as { text?: string }[]).filter(entry => entry.text?.startsWith("[scheduled]")).length, 2, "which holds only the runs since");
     assert.equal(registry.readAllContextTranscripts(mia.id, session).some(entry => (entry as { kind?: string }).kind === "summary"), false, "and nothing was summarised to make room");
     assert.doesNotMatch(openings[SESSION_RUNS]!, /Queue checked, 1 so far/, "the first run of the new stretch is not sent the old one");
-    assert.match(openings[SESSION_RUNS]!, /done \[expired permissions, policy /);
+    assert.match(openings[SESSION_RUNS]!, /done \[policy /);
     assert.match(openings[0]!, /\[run record\].*No earlier run is on record\./);
     assert.deepEqual(registry.readTranscript(mia.id), [], "the main conversation holds nothing of any run");
 
@@ -78,7 +78,7 @@ test("a routine's runs keep their cursor in its own conversation through a repla
     assert.ok(last?.authority.generation);
     assert.ok(last.run && registry.readTranscript(mia.id, session).some(entry =>
       (entry as { routineRunId?: string }).routineRunId === last.run), "a fork wake can find its parent by run id");
-    last.authority.host = "old-build";
+    last.authority.tools = "old-scope";
     last.authority.generation = "old";
     last.said = "Never send from this routine";
     writeFileSync(ledger, lines.map(row => JSON.stringify(row)).join("\n") + "\n");
@@ -93,8 +93,8 @@ test("a routine's runs keep their cursor in its own conversation through a repla
     const before = registry.readTranscript(mia.id, session).length;
     assert.equal((await run())?.outcome, "done");
     const request = policies.at(-1)! + openings.at(-1)!;
-    assert.match(request, /Receipt A remains uncertain. Old relay only. \[expired permissions, policy old\]/);
-    assert.match(request, /Permissions changed since the previous run: host/);
+    assert.match(request, /\[prior policy old\] \*\*receipt\*\*.*Receipt A remains uncertain. Old relay only\./);
+    assert.match(request, /Permissions changed since the previous run: tools/);
     assert.doesNotMatch(request, /Prior refusal|Never send from this routine/);
     assert.match(policies.at(-1)!, /No host route binding at admission/);
     assert.doesNotMatch(policies.at(-1)!, /only the old relay/);
@@ -132,14 +132,18 @@ test("a routine's conversation is replaced after a few runs, at a bound of entri
   assert.equal(sessionSpent([{ ...trigger, fromPerson: true }, said, { ...trigger, fromPerson: true }]), undefined, "a person who typed a trigger's words is not a run");
 });
 
-test("the run record is a few lines however long the routine has run, and says what each run reported", () => {
+test("the run record is a few lines of host status without earlier claims or raw errors", () => {
   const long = "x".repeat(5_000);
   const history = Array.from({ length: 500 }, (_, n) => ({ at: `2026-12-03T${String(n % 24).padStart(2, "0")}:00:00.000Z`, outcome: n % 7 === 0 ? ("failed" as const) : ("done" as const), reason: long, said: "Checked: 3 new orders.", agent: "Mia" }));
   const record = runRecord([{ at: "2026-12-04T00:00:00.000Z", outcome: "skipped", reason: "Mia is paused" }, { at: "2026-12-04T00:00:00.000Z", outcome: "running" }, ...history]);
   assert.ok(record.length < 1_500, `bounded: ${record.length} characters for 500 runs`);
   assert.equal(record.split("\n- ").length - 1, 3, "its last three runs");
-  assert.match(record, /failed \[expired permissions, policy legacy\]/);
+  assert.match(record, /failed \[policy legacy\]/);
   assert.doesNotMatch(record, /xxxx|Checked: 3/);
+  const failed = runRecord([{ at: "2026-12-04", outcome: "blocked", code: "help_credential", reason: "obsolete rule", said: "old claim" }]);
+  assert.match(failed, /credential help requested/);
+  assert.match(runRecord([{ at: "now", outcome: "failed", code: "definition_unavailable" }]), /definition or outbound permissions/);
+  assert.doesNotMatch(failed, /obsolete rule|old claim/);
   assert.doesNotMatch(record, /skipped|running|paused/, "a window that did not run is said once, by the note about skipped windows, not here");
   assert.match(record, /Keep what the next run needs[^\n]*with Checkpoint/, "and it says where to keep what the next run needs");
 });

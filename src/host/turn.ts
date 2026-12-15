@@ -151,7 +151,7 @@ import { forwardedFor } from "./fork-handoff.ts";
 import { applyRoutineOutcomeRoster, resolveTurnWorkId, ROUTINE_OUTCOME_TOOL } from "./routine-outcome.ts";
 import { applyRoutineOutboundRoster, hostExtrasForTurn, ROUTINE_OUTBOUND_TOOL } from "./routine-outbound.ts";
 import { preserveRoutineRun } from "./routine-retry-policy.ts";
-import { describeAuthority, runBoundary, historicalState, historicalRecall } from "./routine-authority.ts";
+import { routinePolicy, runBoundary, historicalState, historicalRecall } from "./routine-authority.ts";
 import { isRoutineConversation } from "./routine-session.ts";
 import { resolveForkRuntime } from "./worktree-isolation.ts";
 import type { HostRunner } from "./host-runner.ts"; import { TELL } from "./tell.ts";
@@ -1620,9 +1620,12 @@ async function runContextTurn(agent: AgentRecord, inbound: readonly InboundMessa
   // computed once, so the per-turn reminder never points at a list the prompt does not contain.
   const offeredSkills = isolated ? [] : narrowSkills(deps.skills ?? [], deps.bundles?.forBox(registry.boxOf(agent.id)));
   const visibleSkillCount = visibleTo(offeredSkills, agent.profile.name).length;
-  // Built once, and the volatile half rebuilt on every continuation — see `rebuildVolatile`. The
-  // stable half never changes for one agent, so it is fixed here.
-  const routineContext = isRoutineConversation(conversation) && deps.routineRunOf?.(conversation, workId)?.id === workId;
+  // Project history against the same admission policy used to describe the final tool roster.
+  const openingRun = isRoutineConversation(conversation) ? deps.routineRunOf?.(conversation, workId) : undefined;
+  const routineContext = openingRun?.id === workId;
+  const policyView = routineContext && openingRun.state === "taken" && !audit && !isolated
+    ? await routinePolicy(openingRun, agent.id, registry.boxOf(agent.id)?.id, deps, effectiveTools) : undefined;
+  const generation = policyView?.stamp.generation;
   const readHistory = () => {
     const entries = registry.readTranscript(agent.id, conversation) as TranscriptEntry[];
     return routineContext ? entries.slice(runBoundary(entries, workId)) : entries;
@@ -1632,17 +1635,17 @@ async function runContextTurn(agent: AgentRecord, inbound: readonly InboundMessa
       agent,
       teammates: isolated ? [] : teammatesOf(registry, agent.id),
       memory: ownMemory,
-      memoryRecall: routineContext ? historicalRecall(recallToUse) : recallToUse,
+      memoryRecall: historicalRecall(recallToUse, generation),
       memoryQuery,
       sharedMemory,
-      sharedMemoryRecall: routineContext ? historicalRecall(sharedMemoryRecall) : sharedMemoryRecall,
+      sharedMemoryRecall: historicalRecall(sharedMemoryRecall, generation),
       skills: offeredSkills,
       place: placeOf(registry, agent.id, deps.bundles),
       transcript: readHistory(),
       heard: isolated || work ? [] : registry.readHeard(agent.id, conversation),
       // Read fresh, which is what makes the plan and the todo list survive a compaction: they are in
       // the prompt rather than in the history a summary replaces.
-      durable: isolated ? {} : historicalState(registry.readDurableState(agent.id, conversation), routineContext),
+      durable: isolated ? {} : historicalState(registry.readDurableState(agent.id, conversation), generation),
       tasks: isolated ? [] : deps.tasks?.forAgent(agent.id).filter(task => !(sideWork && task.workRoot?.state.owner === agent.id && task.workRoot.state.status !== "answered" && task.workRoot.state.status !== "cancelled")).filter(task => (!work || task.id === taskBinding?.taskId || !!task.pursuit && task.conversation === conversation && !["complete", "cleared"].includes(task.pursuit.status)) && ( registry.contextVersion(agent.id, conversation) === 0 || (task.conversation ?? MAIN_CONVERSATION) === conversation)), ...(deps.tasks !== undefined ? { taskBoard: deps.tasks } : {}),
       resolution: deps.resolution,
       ...(deps.boxAccess !== undefined ? { boxAccess: deps.boxAccess } : {}),
@@ -2060,8 +2063,8 @@ ${outcome.text}`;
     .filter(tool => routineAllowsGatewayTool(tool.name, routineScope, deferred))
     .filter(tool => !audit || AUDIT_READ_TOOLS.has(tool.name));
 
-  if (bound && !audit && !isolated) {
-    routineRun.authority = await describeAuthority(routineRun, agent.id, registry.boxOf(agent.id)?.id, deps, [...tools, ...deferred, ...(mcpOverBudget && tools.some(t => t.name === "UseMcpTool") ? allowedMcp : [])]);
+  if (bound && routineRun === openingRun && policyView) {
+    routineRun.authority = policyView.describe([...tools, ...deferred, ...(mcpOverBudget && tools.some(t => t.name === "UseMcpTool") ? allowedMcp : [])]);
     promptParts.stable += routineRun.authority.text;
     system[0] = identity();
   }

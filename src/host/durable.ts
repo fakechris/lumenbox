@@ -79,6 +79,7 @@ export interface DurableState {
  */
 export interface Checkpoint {
   policyGeneration?: string;
+  policyLabel?: string;
   name: string;
   value: string;
   at: string;
@@ -173,7 +174,7 @@ const RENDERERS: Record<DurableBlockId, Renderer> = {
 const RENDER_CHECKPOINTS: Renderer = state => {
   const checkpoints = state.checkpoints ?? [];
   if (checkpoints.length === 0) return undefined;
-  const lines = checkpoints.map(entry => `- **${entry.name}**${entry.partial ? " (partial)" : ""} — ${entry.at.slice(0, 16).replace("T", " ")}: ${entry.value}`);
+  const lines = checkpoints.map(entry => `- ${entry.policyLabel ?? ""}**${entry.name}**${entry.partial ? " (partial)" : ""} — ${entry.at.slice(0, 16).replace("T", " ")}: ${entry.value}`);
   return [
     `## Your checkpoints (${checkpoints.length})`,
     "",
