@@ -3132,13 +3132,7 @@ ${outcome.text}`;
     // Tool calls mean the model is working again, so steering is welcome at the next boundary.
     finishing = false;
 
-    // Text followed only by bookkeeping calls is not narration — it is the answer, filed. Measured on t51: the
-    // agent wrote its whole analysis, then tidied up (`Tasks.update`, `RememberFact`), and the tidying demoted
-    // the answer to a folded step nobody was shown; the person's screen said "已记下。等你下一步。" Whether text is "the
-    // answer" was being decided by whether a tool call happened to follow it — a fact about sequencing, not
-    // content. So: when every call in the round files a conclusion rather than gathers evidence, the text lands
-    // in the transcript now, where the reply is read from. The floor keeps a genuine one-line "记一下" from being
-    // promoted into an answer.
+    // Preserve substantial text beside filing calls for channel delivery (INV-1264).
     const roundText = response.content
       .filter((block): block is Anthropic.TextBlock => block.type === "text")
       .map(block => block.text).join("");
@@ -3489,7 +3483,12 @@ ${outcome.text}`;
       // what the record keeps are two different things, and the block that goes to the
       // model must not carry the substitute anywhere it could be mistaken for the answer.
       return {
-        block: (() => { const block = toolResultBlock(toolUse.id, outcome); budget.ran(toolUse.name, toolUse.input ?? {}, block.content, !outcome.isError && actsOnTheBox(toolUse.name)); return block; })(),
+        block: (() => {
+          const block = toolResultBlock(toolUse.id, outcome);
+          const external = toolUse.name === "UseMcpTool" || allowedMcp.some(tool => tool.name === toolUse.name);
+          budget.ran(toolUse.name, toolUse.input ?? {}, block.content, !outcome.isError && actsOnTheBox(toolUse.name), external && !outcome.isError);
+          return block;
+        })(),
         afterPersist: outcome.afterPersist,
         ...(outcome.recordAs !== undefined ? { recordAs: outcome.recordAs } : {}),
         ...(outcome.commit !== undefined ? { commit: outcome.commit } : {}),

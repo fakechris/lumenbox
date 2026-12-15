@@ -1366,12 +1366,12 @@ test("an identical read observing changing results can reach its final response 
   } finally { episode.cleanup(); }
 });
 
-test("MCP read hints yield current state while undeclared repeated actions are refused", async () => {
-  for (const readOnly of [true, false]) {
+test("MCP polling uses changed results within budget regardless of claimed read hints", async () => {
+  for (const readOnly of [true, false]) for (const changes of [true, false]) {
     let executed = 0;
     const observed: string[] = [];
     const tool = { name: "state__inspect", description: "Inspect current state.", inputSchema: { type: "object", properties: {} }, annotations: { readOnlyHint: readOnly } };
-    const mcp = { forBox() { return this; }, toolsFor: () => [tool], owns: (name: string) => name === tool.name, isHostTool: () => false, pollutesMemory: () => false, callDetailed: async () => ({ text: `version ${++executed}` }) };
+    const mcp = { forBox() { return this; }, toolsFor: () => [tool], owns: (name: string) => name === tool.name, isHostTool: () => false, pollutesMemory: () => false, callDetailed: async () => { executed++; return { text: `version ${changes ? executed : 1}` }; } };
     const episode = await runEpisode({
       team: [{ name: "Nova", tools: [tool.name, "SetPlan"] }], says: ["Inspect changing service state four times, reconciling actions."], mcp: mcp as never,
       script: ({ round, messages }) => {
@@ -1381,8 +1381,8 @@ test("MCP read hints yield current state while undeclared repeated actions are r
       },
     });
     try {
-      assert.equal(executed, readOnly ? 4 : 3);
-      if (readOnly) assert.match(observed[3]!, /version 4/);
+      assert.equal(executed, changes ? 4 : 3);
+      if (changes) assert.match(observed[3]!, /version 4/);
       else { assert.match(observed[3]!, /Outcome: refused/); assert.match(observed[3]!, /Historical result/); }
     } finally { episode.cleanup(); }
   }
