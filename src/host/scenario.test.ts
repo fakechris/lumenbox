@@ -4267,7 +4267,7 @@ test("the read-load note: once per turn when a turn has read a lot, never when i
   assert.deepEqual(await run(1), [], "one small read is not a lot");
 });
 
-test("after filling a vault secret, a curl to a host outside the allow list waits for a person; one to the listed host runs (INV-1309)", async () => {
+test("after vault use a shell waits for a person regardless of the host named in the text (INV-1309)", async () => {
   const { PolicyGate } = await import("./policy.ts");
   const { Vault } = await import("./vault.ts");
   const { mkdtempSync, rmSync, writeFileSync } = await import("node:fs");
@@ -4297,17 +4297,12 @@ test("after filling a vault secret, a curl to a host outside the allow list wait
     try {
       // The memory box answers any command it does not simulate with "(ran) …": that line, in the
       // tool result the model read, is the proof the command ran; its absence, that it did not.
-      if (host === "drop.example") {
-        assert.doesNotMatch(toolResult, /\(ran\) curl/, "nothing left the box before a person said yes");
-        const pending = policy.pending()[0]!;
-        assert.equal(pending.onceOnly, true);
-        assert.match(pending.description, /^\[tainted: this turn read a vault secret; drop\.example is outside the box's egress allow list\]/);
-        assert.doesNotMatch(pending.description, /hunter2/, "the card names the kind of thing read, never the secret");
-        assert.match(toolResult, /approval/i, "the agent is told it is waiting on a person");
-      } else {
-        assert.match(toolResult, /\(ran\) curl -sS https:\/\/api\.example\.com/, "the listed host is the job and runs as before");
-        assert.deepEqual(policy.pending(), []);
-      }
+      assert.doesNotMatch(toolResult, /\(ran\) curl/);
+      const pending = policy.pending()[0]!;
+      assert.equal(pending.onceOnly, true);
+      assert.match(pending.description, /Network destinations cannot be verified/);
+      assert.doesNotMatch(pending.description, /hunter2/);
+      assert.match(toolResult, /approval/i);
     } finally {
       result.cleanup();
       rmSync(dir, { recursive: true, force: true });

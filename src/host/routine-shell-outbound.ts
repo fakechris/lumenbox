@@ -13,14 +13,30 @@ type ToolRequest = Extract<PolicyRequest, { kind: "tool" }>;
 type Launch = { request: ToolRequest; offline?: boolean; notice?: string; stateDir?: string; cwdFile?: string; restore?: boolean };
 
 type LaunchContext = Pick<ToolContext, "routineParent" | "routineOriginOf" | "conversation" | "routineRunOf" |
-  "routineOutbound" | "boxKind" | "boxWorkDir" | "defaultCwd" | "mcp"> & {
+  "tasks" | "taskBinding" | "routineOutbound" | "boxKind" | "boxWorkDir" | "defaultCwd" | "mcp"> & {
   agent: { id: string };
   registry?: ToolContext["registry"];
-  policy?: Partial<Pick<PolicyGate, "checkRoutineOutbound">>;
+  policy?: Partial<Pick<PolicyGate, "checkRoutineOutbound" | "taint">>;
   check?: { slug: string; hostOutbound?: boolean; boxId?: string };
 };
 
 export async function routineShellGate(request: ToolRequest, context: LaunchContext): Promise<Launch | { refused: string }> {
+  const launch = await resolveLaunch(request, context);
+  if ("refused" in launch || request.tool !== "bash" || request.gateway || context.mcp?.owns(request.tool)) return launch;
+  const input = request.input;
+  const offlineTask = context.taskBinding && context.tasks?.get(context.taskBinding.taskId)?.offline;
+  const explicitLevel = !request.defaultTaskLevel && (request.taskLevel === 3 || request.taskLevel === 4);
+  const isolated = context.boxKind !== "host" && !input.network && !input.desktop &&
+    !requestedSecrets(input.secrets, input.secret_stdin).names.length;
+  // The same launch object drives both foreground and background taskCommand. Never
+  // derive the policy exemption from a request flag without enforcing it at launch.
+  const tainted = context.policy?.taint?.sourcesOf(request.turnId).includes("vault");
+  if (!launch.offline && !(isolated && (offlineTask || explicitLevel || (tainted && input.network === false)))) return launch;
+  return { ...launch, offline: true, request: { ...launch.request, shellOffline: true },
+    notice: launch.notice ?? "Network isolated for this command. Request network: true if needed.\n" };
+}
+
+async function resolveLaunch(request: ToolRequest, context: LaunchContext): Promise<Launch | { refused: string }> {
   const mcp = !!request.gateway || context.mcp?.owns(request.tool);
   // Structured sends have a separate exact-route check and approval queue.
   if (!mcp && (request.tool === "SendRoutineMessage" || !routineExternal(request.tool))) return { request };
