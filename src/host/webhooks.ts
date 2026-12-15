@@ -425,6 +425,6 @@ export type WebhookReply = { ok: true; said?: string; pending?: true } | { ok: f
 /** Public projection of the settled run. Private failures and provisional text never cross this boundary. */
 export function webhookResult(name: string, end: Partial<RunEnd>, said?: string): WebhookReply {
   if (isRoutineSuccess(end.result)) return { ok: true, ...(said !== undefined ? { said } : {}) };
-  if (end.code === NOT_STARTED) return { ok: false, reason: `${name} did not run: its agent is busy with an earlier request; send it again later.` };
+  if (end.code === NOT_STARTED) return { ok: false, reason: `${name} did not start. Review its status in Automations before retrying.` };
   return { ok: false, accepted: true, reason: `Routine ${end.code === "interrupted" ? "interrupted" : end.result ?? "unconfirmed"}. Verify the result in Automations before retrying.` };
 }

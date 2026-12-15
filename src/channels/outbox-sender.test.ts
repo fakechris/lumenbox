@@ -107,3 +107,19 @@ test("a post-dispatch exception cannot settle a routine receipt or authorize a r
   }
   assert.equal(calls, 4);
 });
+
+test("an event result receipt survives a new day and different wording without merging siblings", async () => {
+  const { outbox, cleanup } = harness();
+  try {
+    const sent: string[] = [];
+    const adapter = { sendToChat: async (_chat: string, text: string) => { sent.push(text); } };
+    const send = (day: number, eventReceipt: string, text: string) =>
+      new OutboxSender(outbox, () => {}, undefined, () => new Date(Date.UTC(2026, 11, day))).send({
+        adapter, chatKey: "test:room", text, purpose: { kind: "notice", about: "event result", eventReceipt },
+      });
+    assert.equal((await send(1, "event-1/fork-1", "answer")).delivered, true);
+    assert.equal((await send(2, "event-1/fork-1", "edited")).duplicate, true);
+    assert.equal((await send(2, "event-1/fork-2", "answer")).delivered, true);
+    assert.deepEqual(sent, ["answer", "answer"]);
+  } finally { cleanup(); }
+});
