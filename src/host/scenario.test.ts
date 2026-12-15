@@ -2109,23 +2109,18 @@ test("creating a team: every agent is live at once, in the creator's box, and to
   }
 });
 
-// ── 2026-09-08, dr eggbot's interview ─────────────────────────────────────────────────────
-//
-// What happened: asked to create one agent, dr eggbot asked the person five preference questions
-// in a row — for an agent that did not exist yet, so every answer landed in the wrong memory.
-
-test("a run of questions is cut off at two, and the refusal says to decide", async () => {
+test("a third explicit decision can reach a person without a filler tool call", async () => {
   let asked = 0;
   const script: Script = ({ agent }) => {
     if (agent !== "Asker") return { say: "ok" };
+    if (asked === 3) return {say:"Thanks"};
     asked += 1;
     return { call: "AskUser", input: { question: `question ${asked}?`, options: ["a", "b"], default: "a" } };
   };
   const episode = await runEpisode({ team: [{ name: "Asker" }], says: ["make me a pi development agent"], script, maxRounds: 12 });
   try {
-    assert.equal(episode.score.questions, 2, `two questions reached the person, not ${episode.score.questions}`);
-    assert.ok(episode.score.questionsRefused >= 1, `the rest were refused: ${episode.score.refusals.join(" | ")}`);
-    assert.match(episode.score.refusals.join(" "), /Decide this one yourself/);
+    assert.equal(episode.score.questions, 3);
+    assert.equal(episode.score.questionsRefused, 0);
   } finally {
     episode.cleanup();
   }

@@ -3398,7 +3398,6 @@ ${outcome.text}`;
             toolUseId: toolUse.id,
             conversation,
             memorySources: inbound.map(message => `message:${message.id}`),
-            toolsUsedThisTurn,
             callsThisTurn,
           }
         );
