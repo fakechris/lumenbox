@@ -1,7 +1,7 @@
 import { connectorTool, readCaller } from "./connector-tools.ts";
 import { beginComparison } from "./artifact-check.ts";
 import { offlineRefusal, taskCommand } from "./offline-task.ts";
-import { deliveryTool, reviewerInspectionRefusal } from "./task-delivery-tools.ts"; import { PROPOSED_INSTEAD } from "./turn-standing.ts";
+import { deliveryTool } from "./task-delivery-tools.ts"; import { PROPOSED_INSTEAD } from "./turn-standing.ts";
 import { isDeliveryAction } from "./task-delivery.ts"; import { evidenceDigest } from "./review-dispatch.ts";
 import { executionTarget } from "./tool-roster.ts"; import { resolveAllowedMcpTools, type AllowedMcpTools } from "./mcp-view.ts";
 import { TASK_PROGRESS_TOOL, runTaskProgressTool } from "./task-progress-tool.ts";
@@ -328,12 +328,7 @@ export interface ToolContext extends TellContext {
    */
   toolUseId?: string;
   /**
-   * The tools this turn has called so far, this one included. A reviewer accepting a task
-   * with nothing here but `Tasks` has read the assignee's summary and checked nothing.
-   */
-  toolsUsedThisTurn?: ReadonlySet<string>;
-  /**
-   * The same calls, one line each, in order — what a reviewer's acceptance is recorded
+   * Calls on this turn, one line each, in order — what a reviewer's acceptance is recorded
    * against: "read_file src/app.ts", "bash npm test". The evidence a later reader can
    * check, where the reviewer's prose is what it thought of it.
    */
@@ -1092,8 +1087,7 @@ export function buildTools(
           "person taps. Never number choices in your prose and wait for a digit; that is this " +
           "tool's job. Each option is one plain string.\n\n" +
           "Name a `default`: what you do if they say something else or nothing. The person can " +
-          "move past a question, and you then proceed on that default. Two questions in a row is " +
-          "the most this tool allows; a third is refused and you decide.",
+          "move past a question. Group related questions and avoid unnecessary interruptions. Defaults never grant consent.",
         input_schema: {
           type: "object",
           properties: {
@@ -2387,41 +2381,6 @@ export function describeCall(tool: string, input: Record<string, unknown>): stri
 }
 
 /**
- * How many of the agent's most recent turns in this conversation were nothing but a question.
- * Read from the transcript: an assistant blocks entry whose only tool call is AskUser, with
- * the person's reply between. Stops at the first turn that did anything else.
- */
-export function consecutiveQuestions(context: ToolContext): number {
-  let entries: unknown[];
-  try {
-    entries = context.registry.readTranscript(context.agent.id, context.conversation ?? MAIN_CONVERSATION) as unknown[];
-  } catch {
-    return 0;
-  }
-  let count = 0;
-  // A trailing `blocks` entry with no results after it is the batch being run right now — it
-  // is on disk before its tools run (INV-774) — and this call is one of it, not a turn before it.
-  const last = entries[entries.length - 1] as { kind?: string } | undefined;
-  const from = last?.kind === "blocks" ? entries.length - 2 : entries.length - 1;
-  for (let index = from; index >= 0; index -= 1) {
-    const entry = entries[index] as { role?: string; kind?: string; blocks?: { type?: string; name?: string }[]; text?: string };
-    if (entry.role !== "assistant") continue;
-    if (entry.kind === "blocks" && Array.isArray(entry.blocks)) {
-      const calls = entry.blocks.filter(block => block.type === "tool_use");
-      if (calls.length > 0) {
-        if (calls.every(block => block.name === "AskUser")) { count += 1; continue; }
-        return count;
-      }
-      continue;
-    }
-    // Plain prose after a question is the agent's "asked, waiting" line, not work.
-    if (entry.kind === undefined && typeof entry.text === "string") continue;
-    return count;
-  }
-  return count;
-}
-
-/**
  * Assigning a task is telling someone. Bot Boss put t158 on dr eggbot and nothing woke dr
  * eggbot, so the board said "assigned" and the work sat for an hour (2026-09-08). The note is
  * carried by the host, not relayed, so the assignee's prose answer comes back to the requester.
@@ -3287,17 +3246,6 @@ async function invokeTool(name: string, input: Record<string, unknown>, context:
         : undefined;
       // The schema requires a default and so does this, before anything is sent (INV-2975): it is what the person is shown they get by moving on.
       const fallback = typeof input.default === "string" && input.default.trim() !== "" ? input.default.trim() : undefined;
-      // The budget (docs/42 §5). dr eggbot asked five questions in a row for an agent that
-      // did not exist yet; each was a stall. Two consecutive question-only turns in this
-      // conversation is the most; the third is refused with the instruction to decide.
-      if (consecutiveQuestions(context) >= 2) {
-        return {
-          text:
-            "Not asked: your last two turns here were questions. Decide this one yourself, say " +
-            "plainly which way you went and why, and go on — the person can correct you.",
-          isError: true,
-        };
-      }
       if (context.askUser === undefined) {
         return {
           text:
@@ -4715,8 +4663,6 @@ async function invokeTool(name: string, input: Record<string, unknown>, context:
             context.delegation?.declare(board, target, input.brief)) return { text: "Constraints recorded. Continue the task." };
           return { isError: true, text: "Invalid or unsolicited brief. Supply all five boolean fields for the current request only." };
         }
-        const refusal = status === "done" ? reviewerInspectionRefusal(target, context.agent.id, context.toolsUsedThisTurn) : undefined;
-        if (refusal) return { text: refusal, isError: true };
         const assigneeRaw = String(input.assignee ?? "").trim();
         const assigneeId = assigneeRaw === "" ? undefined : resolveAssignee(assigneeRaw);
         if (assigneeRaw !== "" && assigneeId === undefined) {
