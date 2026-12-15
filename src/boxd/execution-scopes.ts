@@ -1,13 +1,14 @@
-import { receiptFor } from "./scope-supervisor.ts";
+import { drainFor, receiptFor } from "./scope-supervisor.ts";
 import { randomUUID } from "node:crypto";
 import type { ChildProcess } from "node:child_process";
 import { killTree, readProcessTable, treeOf } from "./process-tree.ts";
 
 // The lease is local to this daemon boot. Closing first disallows new spawns,
 // including requests already waiting for the display. Never signal a saved PID on restart.
-type Scope = { pending: number; uncertain: boolean; children: Set<ChildProcess>; draining: Set<number>; timer?: NodeJS.Timeout; closed: boolean };
+type Basis = "no-process" | "process-group" | "group-and-pipe" | "linux-subreaper";
+type Scope = { basis: Basis; pending: number; uncertain: boolean; children: Set<ChildProcess>; draining: Set<number>; timer?: NodeJS.Timeout; closed: boolean };
 export class ExecutionScopes {
-  private readonly retired = new Set<string>();
+  private readonly retired = new Map<string, Basis>();
   private readonly scopes = new Map<string, Scope>();
   constructor(private readonly boot: string, private readonly lifetime = 60_000) {}
 
@@ -15,7 +16,10 @@ export class ExecutionScopes {
     return {
       "POST /jobs/scope": async ({ action, id }: { action: string; id: string }) => {
         if (action === "open") return { id: this.open() };
-        if (action === "close") return { confirmed: await this.close(id) };
+        if (action === "close") {
+          const confirmationBasis = this.scopes.get(id)?.basis ?? this.retired.get(id);
+          return { confirmed: await this.close(id), confirmationBasis };
+        }
         if (action !== "renew") throw new Error("Invalid scope action");
         this.renew(id);
         return { confirmed: true };
@@ -29,7 +33,7 @@ export class ExecutionScopes {
 
   open() {
     const id = this.boot + "/" + randomUUID();
-    this.scopes.set(id, { pending: 0, uncertain: false, children: new Set(), draining: new Set(), closed: false });
+    this.scopes.set(id, { basis: "no-process", pending: 0, uncertain: false, children: new Set(), draining: new Set(), closed: false });
     this.renew(id);
     return id;
   }
@@ -59,9 +63,13 @@ export class ExecutionScopes {
       this.retired.delete(id);
       scope.children.add(child);
       const receipt = receiptFor(child);
-      if (receipt) {
+      const pipe = drainFor(child);
+      const evidence = receipt ?? pipe;
+      const basis = receipt ? "linux-subreaper" : pipe ? "group-and-pipe" : "process-group";
+      scope.basis = scope.basis === "no-process" || scope.basis === basis ? basis : "process-group";
+      if (evidence) {
         scope.pending++;
-        void receipt.then(ok => { scope.uncertain ||= !ok; scope.pending--; });
+        void evidence.then(ok => { scope.uncertain ||= !ok; scope.pending--; });
       }
       child.once("exit", () => {
         scope.children.delete(child);
@@ -95,11 +103,11 @@ export class ExecutionScopes {
           if ((error as NodeJS.ErrnoException).code === "ESRCH") scope.draining.delete(pid);
         }
       }
-      if (scope.uncertain) return false;
       if (!scope.children.size && !scope.draining.size && !scope.pending) {
-        this.retired.add(id);
-        if (this.retired.size > 4096) this.retired.delete(this.retired.values().next().value!);
         this.scopes.delete(id);
+        if (scope.uncertain) return false;
+        this.retired.set(id, scope.basis);
+        if (this.retired.size > 4096) this.retired.delete(this.retired.keys().next().value!);
         return true;
       }
       await new Promise(resolve => setTimeout(resolve, 20));

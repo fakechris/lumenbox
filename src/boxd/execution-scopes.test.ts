@@ -77,3 +77,29 @@ test("cancelling immediately after spawn still produces a Linux cleanup receipt"
   scopes.tracker(id)(child);
   assert.ok(await scopes.close(id));
 });
+
+for (const escaped of [true, false]) test("Darwin scope reports " + (escaped ? "a surviving off-group child" : "ordinary exit"), {
+  skip: process.platform !== "darwin", timeout: 8000,
+}, async t => {
+  const scopes = new ExecutionScopes("boot"), id = scopes.open();
+  const close = scopes.routes(async () => {})["POST /jobs/scope"];
+  const child = scopedSpawn(true, "/bin/bash", ["-c", escaped
+    ? "set -m; sleep 10 </dev/null >/dev/null 2>&1 & echo $!"
+    : "sleep 0.02 & wait; echo 0"], {
+    detached: true, env: { PATH: "/usr/bin:/bin" }, stdio: ["ignore", "pipe", "pipe"],
+  });
+  scopes.tracker(id)(child);
+  let output = "";
+  child.stdout.on("data", data => { output += data; });
+  await Promise.all([once(child, "exit"), once(child.stdout, "end")]);
+  const pid = Number(output.trim());
+  if (escaped) {
+    assert.ok(Number.isSafeInteger(pid) && pid > 1);
+    t.after(() => { try { process.kill(pid, "SIGKILL"); } catch {} });
+    assert.ok(process.kill(pid, 0));
+  }
+  const result = await close({ action: "close", id });
+  assert.equal(result.confirmed, !escaped);
+  assert.equal(await scopes.close(id), !escaped, "an unconfirmed scope is never promoted by closing it twice");
+  assert.equal(result.confirmationBasis, "group-and-pipe");
+});

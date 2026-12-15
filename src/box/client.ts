@@ -379,7 +379,7 @@ export class BoxClient {
   }
 
   executionScope(action: "open" | "renew" | "close", id?: string) {
-    return this.post<{ id?: string; confirmed?: boolean }>("/jobs/scope", { action, id }, 5000);
+    return this.post<{ id?: string; confirmed?: boolean; confirmationBasis?: "no-process" | "process-group" | "group-and-pipe" | "linux-subreaper" }>("/jobs/scope", { action, id }, 5000);
   }
 
   exec(
