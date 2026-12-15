@@ -3405,7 +3405,7 @@ async function invokeTool(name: string, input: Record<string, unknown>, context:
       const standingEdited = standingFileOf(path, context.agent.id, standingRoot(boxOf(context)));
       const editCap = standingEdited === undefined ? undefined : capRefusal(standingEdited, updated, workDir(boxOf(context)));
       if (editCap !== undefined) return { text: editCap, isError: true };
-      await box.writeFile(path, updated);
+      await box.writeFile(path, updated, gated.request.reportPath);
       if (standingEdited !== undefined) writeStandingFromAgent(context.registry.dirFor(context.agent.id), context.agent.profile.name, standingEdited, updated);
       // Recorded like any other write, so the next writer still sees a conflict rather
       // than overwriting an edit nobody else knows happened.
@@ -3496,7 +3496,7 @@ async function invokeTool(name: string, input: Record<string, unknown>, context:
       const standingWritten = standingFileOf(path, context.agent.id, standingRoot(boxOf(context)));
       const writeCap = standingWritten === undefined ? undefined : capRefusal(standingWritten, written, workDir(boxOf(context)));
       if (writeCap !== undefined) return { text: writeCap, isError: true };
-      const result = await box.writeFile(path, written);
+      const result = await box.writeFile(path, written, gated.request.reportPath);
       if (standingWritten !== undefined) writeStandingFromAgent(context.registry.dirFor(context.agent.id), context.agent.profile.name, standingWritten, written);
       // Its own write is the newest thing it has seen, so writing twice in a row is not a conflict
       // with itself.
