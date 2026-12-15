@@ -1,5 +1,7 @@
 /** Telegram against the adapter contract (INV-129): updates through inboundOf, no network. */
 
+import assert from "node:assert/strict";
+import { test } from "node:test";
 import { TelegramChannel } from "./telegram.ts";
 import { runAdapterContract, type ContractEvent } from "./contract.ts";
 import type { InboundMessage } from "./manager.ts";
@@ -34,4 +36,17 @@ runAdapterContract({
       dropped: () => dropped,
     };
   },
+});
+
+test("Telegram addresses are scoped to vendor entities and the current bot id", () => {
+  const adapter = new TelegramChannel("token", () => {});
+  Object.assign(adapter, { bot: { id: 7, username: "alice" } });
+  const message = { text: "hi @Alice", chat: { id: 33, type: "group" } };
+  const update = { update_id: 1, message };
+  assert.notEqual(adapter.inboundOf(update)?.addressed, true);
+  assert.equal(adapter.inboundOf({ ...update, message: { ...message, entities: [{ type: "mention", offset: 3, length: 6 }] } })?.addressed, true);
+  for (const id of [7, 9]) {
+    const reply = { ...message, reply_to_message: { from: { id } } };
+    assert.equal(adapter.inboundOf({ ...update, message: reply })?.addressed === true, id === 7);
+  }
 });

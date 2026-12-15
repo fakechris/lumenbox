@@ -28,7 +28,7 @@
  */
 
 import { createHash } from "node:crypto";
-import { handler, shiftNotice, type DutyEvent, helpText, isHelpKind, type RoutineHelp, type HelpKind } from "./routine-help.ts";
+import { handler, shiftNotice, type DutyEvent, helpText, isHelpCode, type RoutineHelp, type HelpKind } from "./routine-help.ts";
 import { canRetryException, type RoutineWork } from "./routine-retry-policy.ts";
 import { isRoutineSuccess } from "./run-result.ts";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
@@ -415,8 +415,7 @@ export function noteRoutineHelp(ledger: ExceptionLedger, slug: string, agent: st
 }
 
 export function noteRoutineEnd(ledger: ExceptionLedger, slug: string, agent: string, result: string | undefined, reason: string | undefined, code?: string, alertIds?: string[], run?: string, inspect?: boolean): void {
-  const kind = code?.startsWith("help_") ? code.slice(5) : undefined;
-  if (result === "blocked" && (code === "outbox_pending" || isHelpKind(kind) || code === "awaiting_clarification")) return; // persisted synchronously before the tool acknowledged it
+  if (result === "blocked" && (code === "outbox_pending" || isHelpCode(code) || code === "awaiting_clarification")) return; // persisted synchronously before the tool acknowledged it
   if (result === "unreported" || result === "failed" || result === "blocked") {
     const fallback = result === "unreported" ? "the run ended without saying how it went" : result === "blocked" ? "the run was blocked" : "the run failed";
     const work = { ...(inspect || code === "delivery_unconfirmed" || code === "interrupted" ? { inspect: true } : {}),

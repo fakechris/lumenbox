@@ -8,7 +8,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { buildWakePrompt, parseWakePrompt } from "../host/prompt.ts";
+import { turnOpener, buildWakePrompt, parseWakePrompt } from "../host/prompt.ts";
 import { toDisplayEntries } from "./transcript.ts";
 import { messagesOf } from "./client-api/conversations.ts";
 import { questionCallIds } from "./question-inbox.ts";
@@ -27,6 +27,16 @@ const inbound = (from: string, text: string, priority = false) => ({
   text,
   priority,
   receivedAt: "2026-08-18T00:00:00.000Z",
+});
+
+test("mixed batches render only admitted text as a person request", () => {
+  const entry = { ...turnOpener([
+    { admissionKind: "host", fromId: "user", text: "host note" },
+    { admissionKind: "person", fromId: "user", text: "actual request" },
+  ] as never), fromPerson: true, role: "user", at: "" };
+  const shown = toDisplayEntries([entry], []);
+  assert.deepEqual(shown.map(row => row.kind), ["text", "trigger"]);
+  assert.equal(shown[0]?.kind === "text" && shown[0].text, "actual request");
 });
 
 test("message ages distinguish repeated replies from tool narration", () => {

@@ -1,3 +1,4 @@
+import { isHelpCode } from "./routine-help.ts";
 import { createHash } from "node:crypto";
 import type { RunRecord } from "./routine-runs.ts";
 import type { Run } from "./routine-runs-live.ts";
@@ -101,7 +102,7 @@ export class RoutineIncidents {
     for (const id of origin.ids) {
       const entry = this.alerts.get(identity(key, id))!;
       if (record.event === "finished" && record.outcomeAlerts?.includes(id)) {
-        if (record.code?.startsWith("help_")) entry.help = true;
+        if (isHelpCode(record.code)) entry.help = true;
         if (record.result === "done" || (record.result === "noop" && !entry.help)) entry.done = true;
       }
       const receipt = record.receipt;

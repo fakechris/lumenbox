@@ -30,8 +30,8 @@ import {
 test("a model request timeout is transient, and a rejected request that mentions one stays rejected", () => {
   const timedOut = Object.assign(new Error("Request timed out."), { name: "APIConnectionTimeoutError" });
   assert.equal(classifyFailure(timedOut), "transient");
-  assert.equal(classifyFailure(new Error("timeout")), "transient");
-  assert.equal(classifyFailure(new Error("The upstream request timed out.")), "transient");
+  assert.equal(classifyFailure(new Error("timeout")), "unknown");
+  assert.equal(classifyFailure(new Error("The upstream request timed out.")), "unknown");
   assert.equal(policyFor("transient"), TRANSIENT_POLICY);
   assert.equal(TRANSIENT_POLICY.maxAttempts, 4);
   assert.equal(decideRetry({ error: timedOut, attempt: 1, aborted: false, outputProduced: false }).retry, true);
@@ -39,15 +39,15 @@ test("a model request timeout is transient, and a rejected request that mentions
   assert.equal(decideRetry({ error: timedOut, attempt: TRANSIENT_POLICY.maxAttempts, aborted: false, outputProduced: false }).retry, false);
 
   // Permanent still wins: the words "timed out" must not retry a rejected credential.
-  assert.equal(classifyFailure(new Error("Request timed out. invalid api key")), "permanent");
+  assert.equal(classifyFailure(new Error("Request timed out. invalid api key")), "unknown");
   assert.equal(classifyFailure(Object.assign(new Error("Request timed out."), { status: 401 })), "permanent");
-  assert.equal(classifyFailure(new Error("rate limit exceeded after timeout")), "capacity");
+  assert.equal(classifyFailure(new Error("rate limit exceeded after timeout")), "unknown");
 
   assert.equal(modelConnectionFailed(timedOut), true);
-  assert.equal(modelConnectionFailed(new Error("timeout")), true);
+  assert.equal(modelConnectionFailed(new Error("timeout")), false);
   assert.equal(modelConnectionFailed(new FirstTokenStallError(120_000)), true);
   assert.equal(modelConnectionFailed(Object.assign(new Error("read ECONNRESET"), { code: "ECONNRESET" })), true);
-  assert.equal(modelConnectionFailed(new Error("fetch failed", { cause: new Error("socket hang up") })), true);
+  assert.equal(modelConnectionFailed(new Error("fetch failed", { cause: new Error("socket hang up") })), false);
   // A bare server error is retried, and it is not told as a connection failure.
   assert.equal(modelConnectionFailed(Object.assign(new Error("x"), { status: 500 })), false);
   assert.equal(modelConnectionFailed(new Error("Request timed out. invalid api key")), false);
@@ -86,13 +86,13 @@ test("a dropped connection is transient however deeply it is wrapped", () => {
   assert.equal(classifyFailure(aggregate), "transient");
 
   // Message-only, for the layers that stringify and lose `code`.
-  assert.equal(classifyFailure(new Error("socket hang up")), "transient");
-  assert.equal(classifyFailure("Premature close"), "transient");
+  assert.equal(classifyFailure(new Error("socket hang up")), "unknown");
+  assert.equal(classifyFailure("Premature close"), "unknown");
 });
 
 test("a rejected request stays permanent even inside a transient-looking wrapper", () => {
   // The dangerous direction: retrying a 400 forever burns money and hides the real error.
-  const inner = new Error("invalid_request_error: messages: at least one message is required");
+  const inner = Object.assign(new Error("invalid_request_error: messages: at least one message is required"), { status: 400 });
   assert.equal(classifyFailure(inner), "permanent");
   assert.equal(
     classifyFailure(new Error("connection closed", { cause: inner })),
@@ -100,16 +100,16 @@ test("a rejected request stays permanent even inside a transient-looking wrapper
     "a wrapper must not make a permanent error look retryable"
   );
   assert.equal(classifyFailure(Object.assign(new Error("nope"), { status: 401 })), "permanent");
-  assert.equal(classifyFailure(new Error("invalid x-api-key")), "permanent");
-  // Out of credit is not retried either, but it is the plan, not the request: usage_limit rests the account (INV-1577).
-  assert.equal(classifyFailure(new Error("Your credit balance is too low")), "usage_limit");
+  assert.equal(classifyFailure(new Error("invalid x-api-key")), "unknown");
+  // Wording alone cannot establish an account-wide hold.
+  assert.equal(classifyFailure(new Error("Your credit balance is too low")), "unknown");
 });
 
 test("a busy provider is its own kind, retried sooner and fewer times", () => {
   assert.equal(classifyFailure(Object.assign(new Error("slow down"), { status: 429 })), "capacity");
   assert.equal(classifyFailure(Object.assign(new Error("busy"), { status: 529 })), "capacity");
-  assert.equal(classifyFailure(new Error("Overloaded")), "capacity");
-  assert.equal(classifyFailure(new Error("rate_limit_error")), "capacity");
+  assert.equal(classifyFailure(new Error("Overloaded")), "unknown");
+  assert.equal(classifyFailure(new Error("rate_limit_error")), "unknown");
 
   // Hammering a busy provider is what turns a rate limit into a longer one, so it gets less patience
   // than a dropped connection — which is probably talking to something that is fine.
@@ -138,10 +138,12 @@ test("server errors retry and other client errors do not", () => {
   assert.equal(decideRetry({ error: inStream("api_error", "Upstream stream ended"), attempt: 1, aborted: false, outputProduced: true }).retry, true);
   // Wrapped, as a relay or a retry layer wraps it.
   assert.equal(classifyFailure(new Error("wrapper", { cause: inStream("api_error", "Upstream stream ended") })), "transient");
-  // It stands for a 500, so it ranks as one: what is more specific still wins, and a request that was wrong still is.
-  assert.equal(classifyFailure(inStream("api_error", "invalid api key")), "permanent");
-  assert.equal(classifyFailure(inStream("api_error", "Your credit balance is too low")), "usage_limit");
-  assert.equal(classifyFailure(inStream("api_error", "The service is overloaded")), "capacity");
+  // A provider's structured type is stronger than prose echoed in the payload.
+  for (const detail of ["invalid api key", "Your credit balance is too low", "The service is overloaded"]) {
+    assert.equal(classifyFailure(inStream("api_error", detail)), "transient");
+    assert.equal(classifyFailure(inStream("authentication_error", detail)), "permanent");
+    assert.equal(classifyFailure(inStream("rate_limit_error", detail)), "capacity");
+  }
   assert.equal(classifyFailure(inStream("api_error", "bad gateway", { status: 400 })), "permanent");
   // Other types read as before, and a body that names no type decides nothing.
   assert.equal(classifyFailure(inStream("invalid_request_error", "model: unknown model")), "permanent");
@@ -267,4 +269,12 @@ test("a routine can wait through a gateway outage on the same request without re
   assert.equal(decideRetry({ ...routine, attempt: routine.attempt + 3 }).retry, false);
   assert.equal(decideRetry({ ...routine, aborted: true }).retry, false);
   assert.equal(decideRetry({ ...routine, error: { status: 401 } }).retry, false);
+});
+
+test("free-form diagnostics cannot authorize paid retries", () => {
+  for (const message of ["connection closed", "rate_limit_error", "timed out", "Overloaded"]) {
+    const error = new Error(message);
+    assert.equal(decideRetry({ error, attempt: 1, aborted: false, outputProduced: false }).retry, false);
+    assert.equal(decideRetry({ error: Object.assign(error, { status: 503 }), attempt: 1, aborted: false, outputProduced: false }).retry, true);
+  }
 });

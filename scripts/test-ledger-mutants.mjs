@@ -9,8 +9,7 @@ import { hermeticEnv } from "./test-env.mjs";
 
 const source = fileURLToPath(new URL("../", import.meta.url));
 const mutants = [
-  { name: "unreviewed-wake", file: "src/host/job-watch-host.ts", from: 'origin: "host:jobs",', to: '', witness: "every production user admission", test: "src/host/admission-boundary.test.ts" },
-  { name: "infer-nondelivery-from-text", file: "src/channels/outbox-sender.ts", from: "!receipt.incident && conversationGone(error)", to: "conversationGone(error)", witness: "a post-dispatch exception", test: "src/channels/outbox-sender.test.ts" },
+  { name: "infer-nondelivery-from-text", file: "src/channels/outbox-sender.ts", from: "!(error instanceof NotDelivered)", to: "!(error instanceof NotDelivered) && !/forbidden|timeout/i.test(String(error))", witness: "a post-dispatch exception", test: "src/channels/outbox-sender.test.ts" },
   { name: "drop-human-admission", file: "src/agents/routine-identity.ts", from: "!personMessage(message) && legacyRoutineLane", to: "legacyRoutineLane", witness: "a human request queued", test: "src/host/routine-recovery.test.ts" },
   { name: "forget-unknown-effect", file: "src/host/routine-incidents.ts", from: 'record.effect === "unknown"', to: 'false', witness: "unknown CLI actions", test: "src/host/routine-incidents.test.ts" },
   { name: "accept-unconfirmed-isolation", file: "src/host/routine-resources.ts", from: "return results.every(Boolean);", to: "return true;", witness: "unverified prior processes", test: "src/host/routine-recovery.test.ts" },
@@ -28,6 +27,7 @@ const mutants = [
   { name: "settle-before-delivery", file: "src/host/pending-work.ts", sites: 2, from: "if (!admitted) continue;", to: "if (false) continue;", witness: "parent delivery must precede settlement", test: "src/host/ledger-faults.test.ts" },
   { name: "repeat-policy-notice", file: "src/host/routine-authority.ts", from: "changed.length ?", to: "true ?", witness: "a routine's runs keep their cursor", test: "src/host/routine-session.test.ts" },
   { name: "reinject-previous-report", file: "src/host/routine-session.ts", from: "[policy ${run.authority", to: "${run.said} [policy ${run.authority", witness: "the run record is a few lines", test: "src/host/routine-session.test.ts" },
+  { name: "unreviewed-wake", file: "src/host/job-watch-host.ts", from: 'origin: "host:jobs",', to: '', witness: "every production user admission", test: "src/host/admission-boundary.test.ts" },
   { name: "ignore-grant-invalidation", file: "src/host/routine-authority.ts", from: "run.hostOutbound, binding.mode, grants]", to: "run.hostOutbound, binding.mode]", witness: "policy inspection returns the offered snapshot", test: "src/host/routine-outcome.test.ts" },
 ];
 

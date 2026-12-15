@@ -31,7 +31,8 @@ test("a plain task: outcome, stage, mandate, history as data; the text is what i
   const task = board.create({ title: "Count the October sales", requester: "p1", assigneeId: "a1" })!;
   board.update(task.id, { status: "doing", note: "started" }, "a1");
   for (let i = 0; i < 14; i++) board.update(task.id, { note: `step ${i}` }, "a1");
-  board.deliveryCommand(task.id, "handoff", "a1", { note: "incomplete (turn_budget): 60 model calls, handed back" });
+  board.deliveryCommand(task.id, "handoff", "a1", { stopReason:"turn_budget", note:"different wording" });
+  for (let i = 0; i < 35; i++) board.update(task.id, {note: `later note ${i}`}, "a1");
   const status = door(board, () => ({ undelivered: false, questionPending: false, active: false }));
   const now = board.get(task.id)!;
   const expectedText = `${describeOutcome(outcomeOf(now))}\n${describeTask(now, nameOf)}\n${now.history.map(change => `  ${change.at} ${nameOf(change.by)} ${change.status ?? ""} ${change.note ?? ""}`.trimEnd()).join("\n")}`;

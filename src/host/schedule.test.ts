@@ -1017,7 +1017,7 @@ test("a waiting webhook whose turn never started is told it did not run, and thr
     for (let call = 0; call < 3; call++) {
       const fired = await scheduler.fireWebhook({ slug: hook.slug }, "payload", undefined, { wait: true });
       assert.equal(fired.ok, false, "never {ok:true} with empty text");
-      assert.match(!fired.ok ? fired.reason : "", /Intake did not run: its agent is busy with an earlier request; send it again later/);
+      assert.match(!fired.ok ? fired.reason : "", /Intake did not start. Review its status in Automations before retrying/);
       assert.doesNotMatch(!fired.ok ? fired.reason : "", /secret plan/, "the caller holds the routine's secret, not the chat: no wait reason");
       assert.equal(scheduler.runs(hook.slug)[0]?.outcome, "failed");
       assert.match(scheduler.runs(hook.slug)[0]?.reason ?? "", /its turn did not start/);
@@ -1802,4 +1802,35 @@ test("rerunMissed never resumes a hold and consumes only the missed window shown
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("listener identity follows durable admission across restart, not reads, text or bare message IDs", async () => {
+  const path = join(tempDir("listener-admission-"), "runs");
+  let fail = true;
+  const seen: string[] = [];
+  const open = () => new Scheduler({
+    path, due: async () => [], defaultAgent: () => "ada",
+    listeners: async () => {
+      if (fail) { fail = false; throw new Error("offline"); }
+      return ["a", "b"].map(slug => ({ slug, name: slug, path: "/p", match: "/observe/i" }));
+    },
+    run: async (_agent, _prompt, chat) => { seen.push(chat!); return { result: "done" }; },
+  });
+  const first = open(), message = { chatKey: "test:room", messageId: "unique-id", text: "observe" };
+  assert.deepEqual(await first.heard(message), []);
+  assert.deepEqual(await first.heard(message), ["a", "b"]);
+  await new Promise(resolve => setImmediate(resolve));
+  const next = open();
+  assert.deepEqual(await next.heard({ ...message, text: "observe again" }), []);
+  assert.deepEqual(await next.heard({ ...message, chatKey: "test:other" }), ["a", "b"]);
+  assert.deepEqual(seen, ["test:room", "test:room", "test:other", "test:other"]);
+  assert.equal(readFileSync(path, "utf8").includes(message.messageId), false);
+});
+
+test("a listener pattern cannot hold the scheduler indefinitely", async () => {
+  const { listenerMatches } = await import("./routine-kinds.ts");
+  let failed = false;
+  assert.equal(listenerMatches("/^(a+)+$/", "a".repeat(64) + "b", () => { failed = true; }), false);
+  assert.equal(failed, true);
+  assert.equal(listenerMatches("/a+/i", "A"), true);
 });

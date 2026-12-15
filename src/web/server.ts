@@ -1575,19 +1575,11 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
       // The agent the door was given for this person, asked again here (INV-2221): among the agents they may reach, never a name over the whole installation, never the first agent.
       const agent = chatRoute.asked(agentName, identity);
       if (typeof agent === "string") return agent;
-      // The thread rides along, so a later question or approval from this work goes
-      // back into the topic that asked instead of loose at the bottom of the room.
-      channels.remember(agent.id, identity.split(":")[0] ?? "", identity, threadKey ?? chatKey, {
+      // Only human senders are return addresses for approvals.
+      if (!origin?.peer) channels.remember(agent.id, identity.split(":")[0] ?? "", identity, threadKey ?? chatKey, {
         conversation: conversationIdFor(threadKey ?? chatKey), principalId: principals.resolve(identity).id,
       });
-      // Each outside chat is its own conversation thread: two groups talking to the
-      // same agent never read each other's context. Permission stays with the person
-      // (identity); context stays with the room (chatKey); spend is billed to the
-      // principal the identity resolves to, so one person's several phones are one bill.
-      // The thread, not the chat. A room running for days was one unbounded transcript,
-      // so a finished investigation kept steering unrelated questions; every mature
-      // integration read for this keys on the thread and falls back to the message. The
-      // chat stays the address — replies, files and the outbox still go to the room.
+      // The conversation follows the thread. Rights and billing stay with the sender.
       const conversation = conversationIdFor(threadKey ?? chatKey);
       conversations.record(conversation, threadKey ?? chatKey);
       // A topic's first direct message materialises its session (INV-436): it inherits
@@ -1650,7 +1642,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
       if (taskId !== undefined) {
         void orchestrator.retitleTask(agent.id, taskId, text).catch(() => {});
       }
-      const prompt = promptAdmission(broadcast, agent.id, origin?.messageId ?? randomUUID(), text, principal, conversation);
+      const prompt = origin?.peer ? { messageId: origin.messageId, synthetic: true, origin: "host:tailmsg" } : promptAdmission(broadcast, agent.id, origin?.messageId ?? randomUUID(), text, principal, conversation);
       // The card's one-line answer to "what is it doing": each tool call as it starts,
       // for this agent in this conversation only. Coarse on purpose — a card is not a
       // transcript, and the transcript is where the real record already lives. The
